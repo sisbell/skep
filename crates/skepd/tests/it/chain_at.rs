@@ -15,35 +15,13 @@
 use crate::common;
 
 use common::{
-    acked_addr, acked_at, get, json, op, open_session, spawn, CLAIMANT_ACCOUNT,
-    CLAIMANT_PRINCIPAL,
+    acked_addr, acked_at, claimed_board, commit, get, health, json, op, open_session, spawn,
+    CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL,
 };
 use serde_json::Value;
 
 /// The chain's genesis seed as the wire renders it: sixty-four `0`s.
 const GENESIS_HEX: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-
-/// The `/health` pair — `(log_position, chain_head)`.
-fn health(port: u16) -> (u64, String) {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health");
-    let v = json(&body);
-    (
-        v["log_position"].as_u64().expect("log_position"),
-        v["chain_head"].as_str().expect("chain_head").to_string(),
-    )
-}
-
-/// One committing write as `session`: a fresh private draft under the
-/// claimant's account. Returns the committed position.
-fn commit(port: u16, session: &str) -> u64 {
-    let v = op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    );
-    acked_at(&v)
-}
 
 /// `GET /chain?<query>` → `(status, body)`.
 fn chain_raw(port: u16, query: &str) -> (u16, Value) {
@@ -137,9 +115,7 @@ fn chain_at_answers_every_saved_health_pair_and_equals_health_at_the_head() {
 /// moment one is released.
 #[test]
 fn chain_at_refuses_as_op_at_does() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     // beyond_head, carrying the head.
@@ -207,9 +183,7 @@ fn chain_at_refuses_as_op_at_does() {
 /// `/health` likewise carries no such member.
 #[test]
 fn chain_at_serves_the_value_alone_no_salt_and_no_marker_byte() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let at = commit(port, &owner);
     let (st, body) = get(port, &format!("/chain?at={at}"));

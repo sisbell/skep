@@ -11,29 +11,13 @@ use common::*;
 
 #[test]
 fn sibling_insert_rejects_not_owner_with_the_document_in_site_addr() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // Two SIBLING principals, each delegated directly under node [1] by the
     // bootstrap session (not one under the other — exactness is the store
     // suite's job; the sibling probe is the wire's).
-    let boot = open_session(port, 0);
-    let delegate = |id: u64| {
-        let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
-        let prefix =
-            expect_resp(&v, "maybe_addr")["addr"].as_str().expect("delegable prefix").to_string();
-        let v = op(
-            port,
-            Some(&boot),
-            &format!(r#"{{"op":"delegate","new_prefix":"{prefix}","new_id":{id}}}"#),
-        );
-        acked_addr(&v)
-    };
-    let account1 = delegate(1);
-    let _account2 = delegate(2);
-    let s1 = open_session(port, 1);
-    let s2 = open_session(port, 2);
+    let (account1, s1) = bootstrap_delegate(port, 1);
+    let (_account2, s2) = bootstrap_delegate(port, 2);
 
     // MINT-FIRST (RES-26): an account's first document is its doc 1, born
     // published, where a bare owner write is gated by design — the probe
@@ -100,26 +84,10 @@ fn foreign_nullify_target_rejects_not_owner_naming_the_link() {
     // The v1 nullify target policy over the wire: owning the retraction's
     // home does not license retracting someone else's link — the rejection
     // names the TARGET in site.addr.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
-    let boot = open_session(port, 0);
-    let delegate = |id: u64| {
-        let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
-        let prefix =
-            expect_resp(&v, "maybe_addr")["addr"].as_str().expect("delegable prefix").to_string();
-        let v = op(
-            port,
-            Some(&boot),
-            &format!(r#"{{"op":"delegate","new_prefix":"{prefix}","new_id":{id}}}"#),
-        );
-        acked_addr(&v)
-    };
-    let account1 = delegate(1);
-    let account2 = delegate(2);
-    let s1 = open_session(port, 1);
-    let s2 = open_session(port, 2);
+    let (account1, s1) = bootstrap_delegate(port, 1);
+    let (account2, s2) = bootstrap_delegate(port, 2);
 
     // MINT-FIRST (RES-26): each account's doc 1 is born published, so the
     // working documents below are second, private mints.

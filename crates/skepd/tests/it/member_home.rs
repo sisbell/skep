@@ -38,10 +38,6 @@ use crate::common;
 use common::*;
 use serde_json::{json, Value};
 
-/// The citation type, a seeded commons type (`3.13`): the one type every
-/// link here carries, named in the address form.
-const T_CITATION: &str = "1.1.0.1.0.1.0.3.13";
-
 /// The two passages, per-byte.
 const P: &str = "the quick brown fox jumps over the lazy dog";
 const Q: &str = "and the dish ran away with the spoon";
@@ -88,11 +84,6 @@ fn q_ispan(e: &str) -> (String, u64) {
 /// width's last component.
 fn p_slot(e: &str) -> Value {
     json!([{"start": format!("{e}.0.1.1"), "width": format!("0.0.0.0.0.0.0.{P_LEN}")}])
-}
-
-/// A citation link homed in `home` FROM `from` TO `to`, each slot JSON.
-fn citation(home: &str, from: &str, to: &str) -> String {
-    link_frame(home, from, to, &addrs_slot(&[T_CITATION]))
 }
 
 /// The retracted-links read over content ordinals `from ..` of `d`, as
@@ -170,13 +161,6 @@ fn third_member(port: u16, signed: &str, c: &Chain) -> String {
     e3
 }
 
-/// The change-feed entries past `since`, as `token` (`None` = the guest).
-fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
-    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), token, b"");
-    assert_eq!(st, 200, "/changes: {}", String::from_utf8_lossy(&body));
-    json(&body)["changes"].as_array().expect("changes").clone()
-}
-
 /// M1 — PUB-2.15 at the link write (wire.md §Links (writes), ownership): S's
 /// `make_link` homed in `E.2`, its endsets P as V-specs on `E.2` and on
 /// `E.1`, attested, is acked with an address; B's same frame meets the
@@ -186,11 +170,7 @@ fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
 /// everything (PUB-6.37).
 #[test]
 fn a_link_homed_in_a_member_is_admitted_signed_refused_bare_and_registered_first() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let Chain { e, e1, e2, .. } = chain(port, &signed, &bare);
     let frame = citation(&e2, &vspec(&e2, 1, P_LEN), &vspec(&e1, 1, P_LEN));
 
@@ -215,11 +195,7 @@ fn a_link_homed_in_a_member_is_admitted_signed_refused_bare_and_registered_first
 /// `E.1`'s none.
 #[test]
 fn the_link_lands_in_the_members_own_subspace_and_the_members_content_does_not_grow() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let Chain { e, e1, e2, .. } = chain(port, &signed, &bare);
     let extent_before = content_extent(port, None, &e2);
     let image_before = image_ispans(port, None, &e2, 1, P_LEN + Q_LEN);
@@ -260,11 +236,7 @@ fn the_link_lands_in_the_members_own_subspace_and_the_members_content_does_not_g
 /// the draft `F` is `withheld`.
 #[test]
 fn the_link_is_found_by_identity_at_every_version_sharing_the_bytes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let Chain { e, e1, e2, f } = chain(port, &signed, &bare);
     let l1 = acked_addr(&op(port, Some(&signed), &citation(&e2, &vspec(&e2, 1, P_LEN), &vspec(&e1, 1, P_LEN))));
     assert_eq!(l1, format!("{e2}.0.2.1"));
@@ -286,11 +258,7 @@ fn the_link_is_found_by_identity_at_every_version_sharing_the_bytes() {
 /// whose FROM is Q's V-spec IS found at `E.3` and NOT at `E.1`.
 #[test]
 fn a_link_is_absent_where_its_bytes_are_absent() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed, &bare);
     let Chain { e, e1, e2, .. } = &c;
     let l_p = acked_addr(&op(port, Some(&signed), &citation(e2, &vspec(e2, 1, P_LEN), &vspec(e1, 1, P_LEN))));
@@ -317,11 +285,7 @@ fn a_link_is_absent_where_its_bytes_are_absent() {
 /// published homes answer anyone).
 #[test]
 fn the_home_slot_names_the_member_alone_or_the_document_for_any_reader() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed, &bare);
     let e11 = daughter(port, &signed, &c);
     let e3 = third_member(port, &signed, &c);
@@ -372,11 +336,7 @@ fn the_home_slot_names_the_member_alone_or_the_document_for_any_reader() {
 /// predicate: only rows whose home you may read).
 #[test]
 fn the_ceremonys_edit_link_homes_the_successor_in_the_member_and_the_claim_in_the_draft() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let Chain { e1, e2, f, .. } = chain(port, &signed, &bare);
     let l = acked_addr(&op(port, Some(&bare), &citation(&f, &vspec(&f, 1, P_LEN), NONE)));
     assert_eq!(l, format!("{f}.0.2.1"), "the private link, F's own");
@@ -420,11 +380,7 @@ fn the_ceremonys_edit_link_homes_the_successor_in_the_member_and_the_claim_in_th
 /// `{home: [E.2]}`, and found by content at every member holding P.
 #[test]
 fn the_daughter_is_a_home_under_its_base_and_its_document() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed, &bare);
     let e11 = daughter(port, &signed, &c);
     let Chain { e, e1, e2, .. } = &c;
@@ -449,11 +405,7 @@ fn the_daughter_is_a_home_under_its_base_and_its_document() {
 /// the record's home and the target's.
 #[test]
 fn a_retraction_homed_in_the_member_removes_the_link_everywhere() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let Chain { e, e1, e2, f } = chain(port, &signed, &bare);
     let made = op(port, Some(&signed), &citation(&e2, &vspec(&e2, 1, P_LEN), &vspec(&e1, 1, P_LEN)));
     let (l1, l1_at) = (acked_addr(&made), acked_at(&made));
@@ -504,11 +456,7 @@ fn a_retraction_homed_in_the_member_removes_the_link_everywhere() {
 /// `/op-at` answers the link, and at the position before it nothing.
 #[test]
 fn the_feed_row_of_a_member_homed_link_names_the_member() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let Chain { e1, e2, .. } = chain(port, &signed, &bare);
 
     let before = head_position(port);
@@ -545,11 +493,7 @@ fn the_feed_row_of_a_member_homed_link_names_the_member() {
 /// other member's; the row names `E.3` first.
 #[test]
 fn the_publication_s_links_entry_lands_in_the_members_own_subspace_and_is_found_by_identity() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let Chain { e, e1, e2, f } = chain(port, &signed, &bare);
     let head = json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position");
     let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&e2, P_LEN + Q_LEN)), None, &shot_ispans(port, None, &e2, 1, P_LEN + Q_LEN))).expect("a frame");

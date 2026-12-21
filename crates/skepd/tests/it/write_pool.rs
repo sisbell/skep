@@ -82,17 +82,6 @@ fn draft_frame() -> String {
     create_frame(CLAIMANT_ACCOUNT, None)
 }
 
-/// The `/health` pair — `(log_position, chain_head)`.
-fn health(port: u16) -> (u64, String) {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    let v = json(&body);
-    (
-        v["log_position"].as_u64().expect("log_position"),
-        v["chain_head"].as_str().expect("chain_head").to_string(),
-    )
-}
-
 /// The position the LATEST head record names — the head-record atom at
 /// content position 1 of the bare `H`, read as the guest (`H` is published)
 /// — or `None` where no head stands.
@@ -110,16 +99,6 @@ fn latest_head_position(port: u16) -> Option<u64> {
         .iter()
         .find_map(|it| it.get("atom").and_then(Value::as_str))?;
     serde_json::from_str::<Value>(atom).ok()?["position"].as_u64()
-}
-
-/// The wall clock now, in unix milliseconds — the head writer's own domain,
-/// so a reading set through the seam is relative to now rather than a small
-/// number a resumed origin would dwarf into "not yet an hour".
-fn clock_origin() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_millis() as u64
 }
 
 /// THE HOLD's RELEASE on every path: a worker parked at the guard's hold is
@@ -144,9 +123,7 @@ impl Drop for Released {
 /// and the pool is whole again.
 #[test]
 fn w_held_the_next_write_is_refused_at_once_and_health_answers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let frame = draft_frame();
     let before = head_position(port);
@@ -201,9 +178,7 @@ fn w_held_the_next_write_is_refused_at_once_and_health_answers() {
 /// exactly those — and the pool is whole again.
 #[test]
 fn parked_writers_hold_their_permits_and_the_one_past_the_pool_is_refused_before_the_lock() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let frame = draft_frame();
     let before = head_position(port);
@@ -301,9 +276,7 @@ fn parked_writers_hold_their_permits_and_the_one_past_the_pool_is_refused_before
 /// write's permit returns; the W − 1 stay held, so exactly one comes back.
 #[test]
 fn the_head_writers_commit_takes_no_permit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let daemon = sd.daemon();
     let held: Vec<_> = (1..W)
@@ -344,9 +317,7 @@ fn the_head_writers_commit_takes_no_permit() {
 /// verified I-address to the account bound.
 #[test]
 fn the_registry_sequence_meets_the_pool() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     // The registrar's board, as `registry.rs` stands it up: the console, the
     // node account delegated from principal 0 and keyed by a hire.
     let console = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());

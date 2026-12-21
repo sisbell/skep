@@ -13,6 +13,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::common::docs::{read, root, unled};
+
 /// The file's name, spelled once: the control inputs below build their
 /// citations from it, so this file's own text cites no section.
 const NAME: &str = "ARCHITECTURE.md";
@@ -24,15 +26,6 @@ const SECTIONS: [&str; 4] =
 /// The most bytes the file may hold: room for a map of the layout, and
 /// none for a second account of the crates.
 const BOUND: usize = 12_288;
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn read(path: &Path) -> String {
-    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    String::from_utf8_lossy(&bytes).into_owned()
-}
 
 fn architecture_md() -> String {
     read(&root().join(NAME))
@@ -147,16 +140,6 @@ fn the_file_stays_within_its_bound() {
         "{NAME} is {size} bytes, past its bound of {BOUND}: it is a map of the layout, and what a crate \
          does or how goes in the crate's own docs"
     );
-}
-
-/// A line with a comment's leader, `//!`, `///`, `//` or `#`, and the space
-/// before and after it, taken off.
-fn unled(line: &str) -> &str {
-    let line = line.trim_start();
-    ["//!", "///", "//", "#"]
-        .iter()
-        .find_map(|leader| line.strip_prefix(leader))
-        .map_or(line, str::trim_start)
 }
 
 /// Each citation of one of the file's sections in `text`: its line's number

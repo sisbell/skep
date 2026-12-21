@@ -116,9 +116,7 @@ fn seed(port: u16) -> Board {
 /// clamped to one.
 #[test]
 fn the_count_by_home_sums_to_the_census_and_drops_the_excepted_homes_links() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let [a, b] = &board.drafts;
     let census = |token: Option<&str>| count_v(port, token, CLAIMANT_DOC1, 1, 1);
@@ -202,9 +200,7 @@ fn the_count_by_home_sums_to_the_census_and_drops_the_excepted_homes_links() {
 /// list is — the list at the cap admitted.
 #[test]
 fn the_count_by_home_is_withheld_bounded_by_its_document_and_refuses_an_over_long_except() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let [a, _] = &board.drafts;
 

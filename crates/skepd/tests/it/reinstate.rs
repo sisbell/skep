@@ -28,27 +28,11 @@ fn element(doc: &str, ordinal: u64) -> String {
     format!("{doc}.0.1.{ordinal}")
 }
 
-/// One ispan as the client states it: the origin, the first address, the
-/// width — the publish shot's form.
-fn ispan(origin: &str, i_start: &str, width: u64) -> String {
-    format!(r#"{{"origin":"{origin}","i_start":"{i_start}","width":"{width}"}}"#)
-}
-
 fn reinstate(doc: &str, at: u64, ispans: &[String]) -> String {
     format!(
         r#"{{"op":"reinstate","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"ispans":[{}]}}"#,
         ispans.join(",")
     )
-}
-
-/// The shot: `base` with the extent the staged copy took (both or neither),
-/// the staging `draft` when there is one, and the ispans.
-fn publish(doc: &str, base: Option<(&str, u64)>, draft: Option<&str>, ispans: &[String]) -> String {
-    let base = base
-        .map(|(m, extent)| format!(r#","base":"{m}","base_extent":"{extent}""#))
-        .unwrap_or_default();
-    let draft = draft.map(|d| format!(r#","draft":"{d}""#)).unwrap_or_default();
-    format!(r#"{{"op":"publish","doc":"{doc}"{base}{draft},"ispans":[{}]}}"#, ispans.join(","))
 }
 
 /// A `make_link` homed in `home` whose `from` RESOLVES content ordinals
@@ -62,17 +46,6 @@ fn link_from(port: u16, session: &str, home: &str, source: &str, from: u64, widt
             r#"{{"op":"make_link","home":"{home}","from":[{{"source":"{source}","span":{{"start":"1.{from}","width":"0.{width}"}}}}],"to":{{"addrs":[]}},"ty":{{"addrs":["{home}.0.3.6.{ghost}"]}}}}"#
         ),
     ))
-}
-
-fn region(doc: &str, from: u64, width: u64) -> String {
-    format!(r#""d":"{doc}","region":[{{"start":"1.{from}","width":"0.{width}"}}]"#)
-}
-
-/// The active links whose endsets touch content ordinals `from ..` of
-/// `doc` — the region read, through the arrangement.
-fn count_v(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> u64 {
-    let v = op(port, token, &format!(r#"{{"op":"count_v",{}}}"#, region(doc, from, width)));
-    expect_resp(&v, "count")["n"].as_u64().expect("n")
 }
 
 fn links_v(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> Vec<String> {
@@ -129,27 +102,6 @@ fn text(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64) -> Str
         .collect()
 }
 
-/// The content extent `doc` answers — its content span's width, `0` when
-/// the set carries none.
-fn content_extent(port: u16, token: Option<&str>, doc: &str) -> u64 {
-    let v = op(port, token, &format!(r#"{{"op":"retrieve_doc_v_span_set","doc":"{doc}"}}"#));
-    expect_resp(&v, "span_set")["set"]
-        .as_array()
-        .expect("set")
-        .iter()
-        .find(|s| s["start"].as_str() == Some("1.1"))
-        .map(|s| {
-            s["width"]
-                .as_str()
-                .expect("width")
-                .strip_prefix("0.")
-                .expect("a depth-2 width")
-                .parse()
-                .expect("a count")
-        })
-        .unwrap_or(0)
-}
-
 /// A PERMANENT store refusal carrying neither `detail` nor `site`.
 fn assert_permanent(v: &Value, code: &str) {
     let rej = expect_resp(v, "rejected");
@@ -167,9 +119,7 @@ fn assert_permanent(v: &Value, code: &str) {
 /// the SAME address: no new link, no new bytes, one ispan as before.
 #[test]
 fn a_reinstated_span_brings_its_links_back_at_the_same_address() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let token = Some(owner.as_str());
     let draft = draft_with(port, &owner, "hello world");
@@ -220,11 +170,7 @@ fn a_reinstated_span_brings_its_links_back_at_the_same_address() {
 /// extent. Into a draft the same ispan lands: the control.
 #[test]
 fn a_reinstate_into_a_published_document_is_refused_by_name_and_the_document_is_unchanged() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let draft = draft_with(port, &bare, "ab");
     let own = ispan(&draft, &element(&draft, 1), 2);
     let extent = content_extent(port, None, CLAIMANT_DOC1);
@@ -248,7 +194,7 @@ fn a_reinstate_into_a_published_document_is_refused_by_name_and_the_document_is_
     let member = acked_addr(&op(
         port,
         Some(&signed),
-        &publish(
+        &publish_frame(
             CLAIMANT_DOC1,
             Some((CLAIMANT_DOC1, extent)),
             None,
@@ -285,10 +231,7 @@ fn a_reinstate_into_a_published_document_is_refused_by_name_and_the_document_is_
 /// re-minted at the shot, and the link lost in the new version.
 #[test]
 fn a_reinstated_ispan_of_the_editions_own_bytes_rides_the_next_shot_by_reference_with_its_link() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mine = Some(owner.as_str());
 
@@ -300,7 +243,7 @@ fn a_reinstated_ispan_of_the_editions_own_bytes_rides_the_next_shot_by_reference
     let member1 = acked_addr(&op(
         port,
         Some(&signed),
-        &publish(&edition, None, Some(&d0), &[ispan(&d0, &element(&d0, 1), 5)]),
+        &publish_frame(&edition, None, Some(&d0), &[ispan(&d0, &element(&d0, 1), 5)]),
     ));
     let own_ispan = (element(&edition, 1), "5".to_string());
     assert_eq!(image(port, None, &member1, 1, 5), vec![own_ispan.clone()], "the edition's own I-space");
@@ -342,7 +285,7 @@ fn a_reinstated_ispan_of_the_editions_own_bytes_rides_the_next_shot_by_reference
     let member2 = acked_addr(&op(
         port,
         Some(&signed),
-        &publish(&edition, Some((&member1, 5)), Some(&d1), &[ispan(&edition, &element(&edition, 1), 5)]),
+        &publish_frame(&edition, Some((&member1, 5)), Some(&d1), &[ispan(&edition, &element(&edition, 1), 5)]),
     ));
     assert_ne!(member2, member1);
     assert_eq!(
@@ -373,9 +316,7 @@ fn a_reinstated_ispan_of_the_editions_own_bytes_rides_the_next_shot_by_reference
 /// refused request committing nothing and a duplicate admitted.
 #[test]
 fn the_wire_frame_is_the_op_and_a_write_on_op_at_is_refused() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mine = Some(owner.as_str());
 

@@ -88,7 +88,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
@@ -99,8 +99,9 @@ use skep_util::notice::{Class, Moment};
 use skepd::tools::{self, HoleCheck};
 
 use crate::common::{
-    acked_addr, acked_at, claim_board, expect_resp, get, head_position, json, op, open_session,
-    parse_response, spawn, spawn_unclaimed, CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL, T_ENROLL,
+    acked_addr, acked_at, active_segment, claim_board, copy_board, expect_resp, get, head_position,
+    json, op, open_session, parse_response, spawn, spawn_unclaimed, CLAIMANT_ACCOUNT,
+    CLAIMANT_PRINCIPAL, T_ENROLL,
 };
 
 /// THE WORKER FAULT's VARIABLE — the binary's test door (`main.rs`, read
@@ -597,37 +598,6 @@ fn commits_above(port: u16, position: u64) -> Vec<String> {
         .iter()
         .map(|row| format!("{} at {}", row["op"], row["at"]))
         .collect()
-}
-
-/// The board's ACTIVE segment under `dir`: the `seg-<n>.wal` with the
-/// highest `n`, the one file the open's tail cut can shorten.
-fn active_segment(dir: &Path) -> PathBuf {
-    fs::read_dir(dir)
-        .expect("the board")
-        .map(|e| e.expect("an entry").path())
-        .filter_map(|p| {
-            let name = p.file_name()?.to_str()?.to_string();
-            let n: u64 = name.strip_prefix("seg-")?.strip_suffix(".wal")?.parse().ok()?;
-            Some((n, p))
-        })
-        .max_by_key(|(n, _)| *n)
-        .map(|(_, p)| p)
-        .expect("a segment")
-}
-
-/// `src` copied whole under `dst` — the copy the runbook has the inventory
-/// run over, so its open cuts the copy's tail and never the board's.
-fn copy_dir(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).expect("the copy's directory");
-    for entry in fs::read_dir(src).expect("the board lists") {
-        let entry = entry.expect("an entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("a file type").is_dir() {
-            copy_dir(&entry.path(), &to);
-        } else {
-            fs::copy(entry.path(), &to).expect("copy a file");
-        }
-    }
 }
 
 /// The beginning's line, after its head: the open found no journal in the
@@ -1157,7 +1127,7 @@ fn the_open_says_the_bytes_it_cut_off_a_torn_tail_once_and_nothing_after_a_clean
     drop(f);
     assert_eq!(len_of(&segment), clean_len + GARBAGE);
     let copy = tmp.path().join("copy");
-    copy_dir(&dir, &copy);
+    copy_board(&dir, &copy);
     let v = tools::inventory(&copy, HoleCheck::LengthOnly).expect("the inventory over the copy");
     let inventoried = v["journal"]["tail_cut"].as_u64().expect("a count, never null");
     assert_eq!(

@@ -28,13 +28,6 @@ use crate::common;
 use common::*;
 use serde_json::{json, Value};
 
-/// The feed's entries since `since`, as `token` reads them.
-fn changes_since(port: u16, token: &str, since: u64) -> Vec<Value> {
-    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), Some(token), b"");
-    assert_eq!(st, 200, "changes: {}", String::from_utf8_lossy(&body));
-    json(&body)["changes"].as_array().expect("changes").clone()
-}
-
 /// The rejection `v` carries: its code and the change its site names.
 fn refused(v: &Value) -> (String, Option<u64>) {
     let rej = expect_resp(v, "rejected");
@@ -56,9 +49,7 @@ fn with_id(frame: &str, id: &str) -> String {
 /// acknowledged by `ack`.
 #[test]
 fn an_edit_of_several_changes_is_one_commit_and_one_row_or_nothing() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, "abcdef");
     let before = head_position(port);
@@ -82,7 +73,7 @@ fn an_edit_of_several_changes_is_one_commit_and_one_row_or_nothing() {
     let image = image_ispans(port, Some(&owner), &draft, 1, 8);
     let minted: Vec<(u64, u64)> = image.iter().filter(|(start, _)| ordinal(start) >= ordinal(&first) && start.starts_with(&stem)).map(|(start, w)| (ordinal(start) - ordinal(&first), *w)).collect();
     assert_eq!(minted, vec![(0, 1), (1, 2), (3, 1)], "X, YY and Z from the ack's address on: {image:?}");
-    let rows = changes_since(port, &owner, before);
+    let rows = changes_since(port, Some(&owner), before);
     assert_eq!(rows.len(), 1, "one call, one row: {rows:?}");
     let row = &rows[0];
     assert_eq!((row["op"].as_str(), row["at"].as_u64()), (Some("edit"), Some(at)), "{row}");
@@ -104,10 +95,7 @@ fn an_edit_of_several_changes_is_one_commit_and_one_row_or_nothing() {
 /// lands.
 #[test]
 fn the_board_refuses_an_edit_in_one_order_and_types_every_edit_against_its_commit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let stranger = seat_stranger(port, 77);
     let edition = edition_with(port, &signed, "abc");
@@ -179,9 +167,7 @@ fn the_board_refuses_an_edit_in_one_order_and_types_every_edit_against_its_commi
 /// touch land.
 #[test]
 fn the_parse_refuses_a_misordered_an_overlong_an_attested_and_a_whole_form_frame() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, "abcdef");
     let before = head_position(port);
@@ -219,9 +205,7 @@ fn the_parse_refuses_a_misordered_an_overlong_an_attested_and_a_whole_form_frame
 /// call landed.
 #[test]
 fn an_edit_sent_again_lands_once_and_its_row_tells_a_sender_who_lost_the_answer() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, "abc");
     let typed = head_position(port);
@@ -262,10 +246,7 @@ fn an_edit_sent_again_lands_once_and_its_row_tells_a_sender_who_lost_the_answer(
 /// tells the same, its row carrying no landing's terms.
 #[test]
 fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
@@ -320,7 +301,7 @@ fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() 
     assert_eq!(ack["head_moved"].as_str(), Some(v2.as_str()), "the tell rides the address ack: {ack}");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 5), "abc!a");
     assert_eq!(doc_entry(port, Some(&owner), &draft)["merge"]["at"].as_u64(), Some(relanded), "an edit stamps no marker");
-    let rows: Vec<Value> = changes_since(port, &owner, before).into_iter().filter(|r| r["docs"] == json!([draft])).collect();
+    let rows: Vec<Value> = changes_since(port, Some(&owner), before).into_iter().filter(|r| r["docs"] == json!([draft])).collect();
     let named: Vec<(Option<&str>, Option<u64>)> = rows.iter().map(|r| (r["op"].as_str(), r["at"].as_u64())).collect();
     assert_eq!(
         named,
@@ -343,9 +324,7 @@ fn the_feed_names_a_call_by_its_frame_and_a_landing_is_set_arrangements_alone() 
 /// `edit` there.
 #[test]
 fn a_draft_of_five_thousand_ispans_takes_a_change_of_one_stretch() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, &"a".repeat(2_501));
     // A byte placed before each of positions 2 to 2,501: the one ispan of
@@ -411,9 +390,7 @@ fn cut_draft(port: u16, owner: &str, pieces: u64) -> String {
 #[test]
 fn a_write_that_would_leave_an_ispan_list_past_its_cap_is_refused_and_one_at_the_cap_lands() {
     let cap = skep_arrangement::MAX_LIST_ISPANS as u64;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let source = draft_with(port, &owner, "z");
     let draft = cut_draft(port, &owner, cap / 2 - 1);
@@ -430,7 +407,7 @@ fn a_write_that_would_leave_an_ispan_list_past_its_cap_is_refused_and_one_at_the
     // And what it leaves: no position drawn, no row, the draft as it stood.
     let nothing_written = |before: u64, extent: u64| {
         assert_eq!(head_position(port), before, "a refused write draws no position");
-        assert!(changes_since(port, &owner, before).is_empty(), "and no row");
+        assert!(changes_since(port, Some(&owner), before).is_empty(), "and no row");
         assert_eq!(content_extent(port, Some(&owner), &draft), extent, "and the draft is as it stood");
     };
     // One short of the cap: two bytes at two places would leave one ispan
@@ -485,9 +462,7 @@ fn a_write_that_would_leave_an_ispan_list_past_its_cap_is_refused_and_one_at_the
 #[test]
 fn an_edit_mints_a_cell_through_the_media_door_and_its_commit_enters_the_cell_index() {
     const LEASE_MS: u64 = 7 * 24 * 3600 * 1000;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let (named, unnamed) = (seeded_bytes(3_000, 1), seeded_bytes(4_000, 2));
     let draft = owner_draft(port, &token);

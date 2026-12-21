@@ -19,10 +19,10 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::common::{
-    self, acked_addr, acked_at, create_doc, device_key, doc_entry, doc_metadata_frame,
-    expect_resp, get, ghost_ty, http, insert_text, json, link_frame, op, op_at, open_session,
-    open_signed_session, ispan, shot, sole, spawn, spawn_seeded, version_of, CLAIMANT_ACCOUNT,
-    CLAIMANT_DOC1, CLAIMANT_PRINCIPAL,
+    acked_addr, acked_at, atom_str, claimed_board, clock_origin, commit, create_doc, device_key,
+    doc_entry, doc_metadata_frame, expect_resp, get, ghost_ty, http, insert_text, ispan, json,
+    link_frame, op, op_at, open_session, open_signed_session, self, shot, sole, spawn, spawn_seeded,
+    version_of, CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL,
 };
 use serde_json::Value;
 use skepd::Skepd;
@@ -43,16 +43,6 @@ const ATOM: &str = "1.0.1.0.1.0.1.1";
 /// after a test's origin, so a step of an hour and a minute passes both.
 const HOUR_MILLIS: u64 = 60 * 60 * 1000;
 const MINUTE_MILLIS: u64 = 60 * 1000;
-
-/// The wall clock now, in unix milliseconds — the writer's own domain, whose
-/// hour is measured from the feed's recorded times, so every seam reading
-/// here is set relative to now.
-fn clock_origin() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_millis() as u64
-}
 
 /// The five feed files (wire.md §The change feed), the daemon's testimony;
 /// the attest store beside them is the journal's and stays.
@@ -143,20 +133,6 @@ fn row_at(port: u16, token: Option<&str>, at: u64) -> Value {
     row
 }
 
-/// The raw atom string at content position 1 of `doc`, read as the guest, or
-/// `None` where no member or atom stands there.
-fn atom_str(port: u16, doc: &str) -> Option<String> {
-    let v = op(
-        port,
-        None,
-        &format!(
-            r#"{{"op":"retrieve_v","specs":[{{"doc":"{doc}","span":{{"start":"1.1","width":"0.1"}}}}]}}"#
-        ),
-    );
-    let items = v.get("items")?.as_array()?;
-    items.iter().find_map(|it| it.get("atom").and_then(Value::as_str)).map(str::to_string)
-}
-
 /// The latest time record off the bare `T`, parsed; `None` while `T` has no
 /// member.
 fn time_record(port: u16) -> Option<Value> {
@@ -172,15 +148,6 @@ fn link_in(port: u16, session: &str, home: &str, n: u64) -> (String, u64) {
         &link_frame(home, r#"{"addrs":[]}"#, r#"{"addrs":[]}"#, &ghost_ty(home, n)),
     );
     (acked_addr(&v), acked_at(&v))
-}
-
-/// One committing write as `session`: a private draft; its position.
-fn commit(port: u16, session: &str) -> u64 {
-    acked_at(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
 }
 
 /// Drives the writers' hour through the seam: the clock at `clock`, then one
@@ -201,9 +168,7 @@ fn pass_the_hour(sd: &Skepd, session: &str, clock: u64) -> u64 {
 /// system account's seeded documents answer the genesis coordinate.
 #[test]
 fn every_minted_address_answers_the_position_of_the_commit_that_minted_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
 
@@ -549,9 +514,7 @@ fn the_head_is_untouched_by_the_hour_record_which_lands_hourly_and_only_when_the
 /// byte — and a checkpoint written and reloaded reproduces it.
 #[test]
 fn the_position_map_is_the_same_live_from_genesis_and_from_a_checkpoint() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let doc = create_doc(port, &owner, CLAIMANT_ACCOUNT);
@@ -608,9 +571,7 @@ fn the_position_map_is_the_same_live_from_genesis_and_from_a_checkpoint() {
 /// `at` and a `time` — one read, no feed walk.
 #[test]
 fn a_session_opening_on_a_board_of_three_thousand_positions_dates_the_first_link_in_one_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let doc = create_doc(port, &owner, CLAIMANT_ACCOUNT);
     let (link, link_at) = link_in(port, &owner, &doc, 7);
@@ -651,9 +612,7 @@ fn link_list(links: &[&str]) -> String {
 /// past position alike, and every dated entry dated, the last as the first.
 #[test]
 fn a_link_list_answers_each_link_in_its_place_dated_as_a_list_of_one_is() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (first, _) = link_in(port, &signed, CLAIMANT_DOC1, 7);
@@ -768,9 +727,7 @@ fn retract_from(port: u16, session: &str, home: &str, target: &str) -> (String, 
 /// member, for an active link and a retracted one, are said (`D-MEASURE`).
 #[test]
 fn a_read_links_entry_carries_its_earliest_retraction_for_the_links_its_reader_may_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let draft = create_doc(port, &owner, CLAIMANT_ACCOUNT);

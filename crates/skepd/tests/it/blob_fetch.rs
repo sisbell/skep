@@ -11,7 +11,6 @@
 //! (b) THE BYTES SERVED ARE THE BYTES THE CELL NAMES; M-I7 (a) THE BYTES
 //! INERT AT THE FETCH; M-I5 (f) BOUNDED BY A POOL, NEVER A QUEUE.
 
-use std::path::Path;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -19,12 +18,6 @@ use serde_json::Value;
 use crate::common;
 use crate::media::{seed_pre_fence_draft, unknown_schema_value};
 use common::*;
-
-/// The fetch's wire, as the fixture pins it.
-fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media/fetch.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).expect("read fetch.json")).expect("JSON")
-}
 
 /// The I-address of content ordinal `n` in document `doc`.
 fn i_at(doc: &str, n: u64) -> String {
@@ -82,10 +75,8 @@ fn cell_i(port: u16, token: &str, member: &str) -> String {
 /// `{"resp":"rejected"}` document, never a transport `{"error"}`.
 #[test]
 fn the_shape_and_the_gates_rejection_take_their_statuses() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let fx = fixture();
+    let (_dir, sd, port) = claimed_board();
+    let fx = media_fixture("fetch.json");
     assert_eq!(fx["path"].as_str(), Some(BLOB_FETCH));
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     // Step 0: the query's own shape — absent, empty, unparseable, wrong name.
@@ -157,9 +148,7 @@ fn the_shape_and_the_gates_rejection_take_their_statuses() {
 /// `no_value` position and a `not_a_cell` value each answer their 404.
 #[test]
 fn the_owner_and_the_grantee_fetch_the_whole_file_and_absences_are_named() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bytes = seeded_bytes(20_000, 7);
@@ -200,9 +189,7 @@ fn the_owner_and_the_grantee_fetch_the_whole_file_and_absences_are_named() {
 /// Content-Range).
 #[test]
 fn a_published_picture_is_served_to_the_guest_with_every_header() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bytes = seeded_bytes(5_000, 11);
@@ -216,7 +203,7 @@ fn a_published_picture_is_served_to_the_guest_with_every_header() {
         &publish_frame(&edition, None, Some(&draft), &[ispan(&draft, &i_at(&draft, 1), 1)]),
     ));
     let i = cell_i(port, &owner, &member);
-    let fx = fixture();
+    let fx = media_fixture("fetch.json");
     let (st, headers, body) = fetch(port, None, &i);
     assert_eq!(
         st,
@@ -261,9 +248,7 @@ fn a_published_picture_is_served_to_the_guest_with_every_header() {
 /// carrying `hash` and `size`, the cell's own, and no byte served.
 #[test]
 fn a_missing_or_damaged_file_is_named_and_no_byte_is_served() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let bytes = b"a picture whose file the store loses";
     put_whole(port, &owner, bytes);
@@ -349,9 +334,7 @@ fn a_blind_cell_is_named_and_an_unknown_schema_halts() {
 /// permit, so it is told as itself and never as `fetch_busy`.
 #[test]
 fn the_fetch_pool_bounds_the_route() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bytes = b"a small published picture";
@@ -373,7 +356,7 @@ fn the_fetch_pool_bounds_the_route() {
         .collect();
     assert_eq!(
         held.len(),
-        fixture()["pool"].as_u64().unwrap() as usize,
+        media_fixture("fetch.json")["pool"].as_u64().unwrap() as usize,
         "the pool's whole count held"
     );
     let (st, _, body) = fetch(port, None, &i);
@@ -418,9 +401,7 @@ fn the_fetch_pool_bounds_the_route() {
 /// before the cut.
 #[test]
 fn a_closed_session_cuts_the_stream_at_the_time_interval() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     // A file of several chunks, under the byte interval, so only the clock
     // can make the re-check due.
@@ -434,7 +415,7 @@ fn a_closed_session_cuts_the_stream_at_the_time_interval() {
     stream.read_until_body(4096, Duration::from_secs(10));
     // Close the session, move the clock past the time interval, release.
     close_session(port, &owner);
-    let interval = fixture()["recheck_interval_ms"].as_u64().unwrap();
+    let interval = media_fixture("fetch.json")["recheck_interval_ms"].as_u64().unwrap();
     sd.daemon().advance_media_clock_ms(interval + 1);
     seam.release();
     let end = stream.read_to_end();
@@ -452,11 +433,9 @@ fn a_closed_session_cuts_the_stream_at_the_time_interval() {
 /// larger than that interval. REPORTED: the bytes received.
 #[test]
 fn a_closed_session_cuts_the_stream_at_the_byte_interval() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let interval = fixture()["recheck_bytes"].as_u64().unwrap();
+    let interval = media_fixture("fetch.json")["recheck_bytes"].as_u64().unwrap();
     // A file past the byte interval by one chunk.
     let bytes = seeded_bytes(interval as usize + 64 * 1024, 17);
     put_whole(port, &owner, &bytes);
@@ -492,9 +471,7 @@ fn a_closed_session_cuts_the_stream_at_the_byte_interval() {
 /// signal.
 #[test]
 fn a_revoked_grant_cuts_the_grantees_stream_its_session_alive() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     // Several chunks, under the byte interval: only the clock makes the
@@ -513,7 +490,7 @@ fn a_revoked_grant_cuts_the_grantees_stream_its_session_alive() {
     stream.read_until_body(4096, Duration::from_secs(10));
     // Revoke the share, move the clock past the time interval, release.
     revoke_grant(port, &signed, &grant);
-    let interval = fixture()["recheck_interval_ms"].as_u64().unwrap();
+    let interval = media_fixture("fetch.json")["recheck_interval_ms"].as_u64().unwrap();
     sd.daemon().advance_media_clock_ms(interval + 1);
     seam.release();
     let end = stream.read_to_end();
@@ -537,9 +514,7 @@ fn a_revoked_grant_cuts_the_grantees_stream_its_session_alive() {
 /// fetch of the same picture is served whole afterwards.
 #[test]
 fn a_dead_requesters_stream_of_a_published_picture_is_cut() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bytes = seeded_bytes(200_000, 23);
@@ -558,7 +533,7 @@ fn a_dead_requesters_stream_of_a_published_picture_is_cut() {
     stream.read_until_body(4096, Duration::from_secs(10));
     // Close the session, move the clock past the time interval, release.
     close_session(port, &owner);
-    let interval = fixture()["recheck_interval_ms"].as_u64().unwrap();
+    let interval = media_fixture("fetch.json")["recheck_interval_ms"].as_u64().unwrap();
     sd.daemon().advance_media_clock_ms(interval + 1);
     seam.release();
     let end = stream.read_to_end();
@@ -585,9 +560,7 @@ fn a_dead_requesters_stream_of_a_published_picture_is_cut() {
 /// one read, expanded by their widths, are those twelve.
 #[test]
 fn retrieve_i_answers_one_item_a_stretch_and_its_positions_are_the_single_reads() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)));
     let typed = |at: u64, values: &str| {
@@ -645,9 +618,7 @@ fn retrieve_i_answers_one_item_a_stretch_and_its_positions_are_the_single_reads(
 /// a guest, `doc_not_registered` for an unregistered document.
 #[test]
 fn retrieve_i_and_content_frontier_live_and_as_of_a_position() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, "abc");
     let i = i_at(&draft, 1);

@@ -78,12 +78,6 @@ use crate::common;
 use common::*;
 use serde_json::{json, Value};
 
-/// The citation type, a seeded commons type (`3.13`), named in the address
-/// form: the one type every link here carries.
-const T_CITATION: &str = "1.1.0.1.0.1.0.3.13";
-/// The publish shot's correspondence record class (the link-sets design
-/// §5.7), excluded from every enumeration of originals by its exact type.
-const T_CORRESPONDENCE: &str = "1.1.0.1.0.1.0.3.102.1";
 
 /// The passages, per-byte: P the edition's standing text, Q a second passage
 /// beside it, Z the note, W the draft's new words.
@@ -140,11 +134,6 @@ fn p_ispan(e: &str) -> (String, u64) {
 fn i_slot(start: &str, width: u64) -> Value {
     let zeros = start.split('.').count() - 1;
     json!([{"start": start, "width": format!("{}{width}", "0.".repeat(zeros))}])
-}
-
-/// A citation link homed in `home` FROM `from` TO `to`, each slot JSON.
-fn citation(home: &str, from: &str, to: &str) -> String {
-    link_frame(home, from, to, &addrs_slot(&[T_CITATION]))
 }
 
 /// The board's chain: `E` holding P, `E.1` and `E.2` holding it by reference.
@@ -403,13 +392,6 @@ fn offered_by_publication_alone(
         .collect()
 }
 
-/// The change-feed entries past `since`, as `token` (`None` = the guest).
-fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
-    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), token, b"");
-    assert_eq!(st, 200, "/changes: {}", String::from_utf8_lossy(&body));
-    json(&body)["changes"].as_array().expect("changes").clone()
-}
-
 /// R1 — the original stands beside its copy (PUB-6.22; the ruling): after
 /// the accept, `read_link L` answers verbatim and `L` is still discoverable
 /// from `E`; `find_links_v` over P at `E.2` answers `L` and `L′` for S — and
@@ -420,11 +402,7 @@ fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
 /// unreadable, PUB-6.13).
 #[test]
 fn the_accepted_original_stands_beside_its_copy_superseded_and_unretracted() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, l, w } = notes_and_original(port, &bare, &c);
     let Chain { e, e2, .. } = &c;
@@ -470,11 +448,7 @@ fn the_accepted_original_stands_beside_its_copy_superseded_and_unretracted() {
 /// the published `E` ("`E` no row").
 #[test]
 fn the_filter_drops_the_accepted_original_on_all_three_keys_and_offers_an_unclaimed_one() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, l, w } = notes_and_original(port, &bare, &c);
     let Chain { e, e2, .. } = &c;
@@ -528,11 +502,7 @@ fn the_filter_drops_the_accepted_original_on_all_three_keys_and_offers_an_unclai
 /// failing — where the contrast keyed on (i) alone would drop it for good.
 #[test]
 fn retracting_the_copy_leaves_its_claim_active_and_offers_the_original_again() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, l, w } = notes_and_original(port, &bare, &c);
     let Chain { e, e2, .. } = &c;
@@ -592,11 +562,7 @@ fn retracting_the_copy_leaves_its_claim_active_and_offers_the_original_again() {
 /// `M` off the list again.
 #[test]
 fn a_put_back_passage_offers_its_original_again_and_takes_a_second_claim() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Chain { e, e2, .. } = &c;
     let d = draft_with(port, &bare, W);
@@ -766,11 +732,7 @@ fn the_accept_reaches_no_other_arrangement_of_the_words_where_the_retraction_rea
     };
 
     // Board 1: the accept, nothing retracted.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (c, Notes { n, l, w }, f) = with_f(port, &signed, &bare);
     let a = accept(port, &signed, &c.e2, &n, &l, &vspec(&c.e2, 1, P_LEN), &vspec(&n, 1, Z_LEN));
     assert_eq!(
@@ -782,11 +744,7 @@ fn the_accept_reaches_no_other_arrangement_of_the_words_where_the_retraction_rea
     sd.shutdown();
 
     // Board 2: the ruled retraction instead.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (c, Notes { n, l, w }, f) = with_f(port, &signed, &bare);
     let a = accept(port, &signed, &c.e2, &n, &l, &vspec(&c.e2, 1, P_LEN), &vspec(&n, 1, Z_LEN));
     let v = op(port, Some(&signed), &nullify_frame(&n, &l));
@@ -810,9 +768,7 @@ fn the_accept_reaches_no_other_arrangement_of_the_words_where_the_retraction_rea
 /// answers the one claim.
 #[test]
 fn a_second_publication_reading_after_the_first_claim_offers_the_original_no_more() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let s1 = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let s2 = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     assert_ne!(s1, s2, "two sessions under one key");
@@ -839,9 +795,7 @@ fn a_second_publication_reading_after_the_first_claim_offers_the_original_no_mor
 /// answers `L′` and `L″` — and `L` for S. The race shown: no arm closes it.
 #[test]
 fn two_publications_that_both_read_first_mint_two_copies_and_two_claims() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let s1 = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let s2 = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
@@ -887,11 +841,7 @@ fn two_publications_that_both_read_first_mint_two_copies_and_two_claims() {
 /// claim by `in_claims`); no `nullify` row.
 #[test]
 fn the_feed_shows_two_commits_per_accepted_link_and_no_retraction() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, l, .. } = notes_and_original(port, &bare, &c);
     let Chain { e2, .. } = &c;
@@ -938,11 +888,7 @@ fn the_feed_shows_two_commits_per_accepted_link_and_no_retraction() {
 /// private: nothing floats.
 #[test]
 fn a_passage_put_back_from_the_members_identity_offers_its_accepted_original_no_more() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     // E: P then Q; E.1 holds both by reference.
     let e = edition_with(port, &signed, P);
     deposit_text(port, &signed, &e, P_LEN + 1, Q);
@@ -1006,11 +952,7 @@ fn a_passage_put_back_from_the_members_identity_offers_its_accepted_original_no_
 /// not built here — so this case pins the key's read.)
 #[test]
 fn a_daughters_accepted_originals_are_not_offered_again_on_its_line() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, l, w } = notes_and_original(port, &bare, &c);
     let d = draft_with(port, &bare, W);
@@ -1093,10 +1035,7 @@ fn a_daughters_accepted_originals_are_not_offered_again_on_its_line() {
 /// reads committed, a retracted one does not.
 #[test]
 fn a_carriages_liveness_reads_at_the_member_and_not_at_the_bare_set() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let c = chain(port, &signed);
     let s = published_edition(port, &signed);
     let k = acked_addr(&op(port, Some(&signed), &citation(&s, &vspec(&c.e2, 1, P_LEN), NONE)));
@@ -1125,11 +1064,7 @@ fn a_carriages_liveness_reads_at_the_member_and_not_at_the_bare_set() {
 /// row naming the member first and `N` beside it for the owner.
 #[test]
 fn the_publication_s_links_entry_lands_the_copy_and_the_claim_in_one_commit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, l, .. } = notes_and_original(port, &bare, &c);
     let Chain { e, e2, .. } = &c;
@@ -1179,11 +1114,7 @@ fn the_publication_s_links_entry_lands_the_copy_and_the_claim_in_one_commit() {
 /// selection, never to a whole-work end's presence.
 #[test]
 fn the_region_read_answers_a_whole_work_link_at_every_passage_and_the_filter_offers_it_never() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, l, w } = notes_and_original(port, &bare, &c);
     let Chain { e, e2, .. } = &c;
@@ -1213,11 +1144,7 @@ fn the_region_read_answers_a_whole_work_link_at_every_passage_and_the_filter_off
 /// all the same; the same shot with `old` the passage link `L` lands (R12).
 #[test]
 fn the_door_refuses_an_accept_whose_original_is_a_whole_work_link() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let c = chain(port, &signed);
     let Notes { n, w, .. } = notes_and_original(port, &bare, &c);
     let Chain { e, e2, .. } = &c;

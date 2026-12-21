@@ -16,7 +16,9 @@
 //!
 //! No test pins a rule's words, a count of rules or the file's size.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::common::docs::{read, root};
 
 /// The file's name, spelled once.
 const NAME: &str = "PATTERNS.md";
@@ -31,15 +33,6 @@ const LINES: [&str; 3] = ["**Holds it:**", "**Checked by:**", "**Closed:**"];
 
 /// The most words a sentence may hold, a code span counted as one.
 const MOST_WORDS: usize = 30;
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn read(path: &Path) -> String {
-    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    String::from_utf8_lossy(&bytes).into_owned()
-}
 
 fn patterns_md() -> String {
     read(&root().join(NAME))

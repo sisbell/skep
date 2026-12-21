@@ -33,10 +33,6 @@ fn standing(port: u16, token: &str, doc: &str) -> (Option<String>, Option<String
     (s("base"), s("base_copied"), meta["merge"].clone())
 }
 
-fn some(s: &str) -> Option<String> {
-    Some(s.to_string())
-}
-
 /// The ispans `image` answers for content ordinals `from ..` of `doc`, in the
 /// frame builder's form.
 fn ispans_of(port: u16, token: &str, doc: &str, from: u64, width: u64) -> Vec<(String, String, u64)> {
@@ -55,13 +51,6 @@ fn assert_permanent(v: &Value, code: &str) {
     let rej = expect_resp(v, "rejected");
     assert_eq!(rej["code"].as_str(), Some(code), "{v}");
     assert_eq!(rej["disposition"].as_str(), Some("permanent"), "{v}");
-}
-
-/// The feed's entries since `since`, as `token` reads them.
-fn changes_since(port: u16, token: &str, since: u64) -> Vec<Value> {
-    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), Some(token), b"");
-    assert_eq!(st, 200, "changes: {}", String::from_utf8_lossy(&body));
-    json(&body)["changes"].as_array().expect("changes").clone()
 }
 
 /// The edition holding `abc`, its version 1, and a staging draft of it
@@ -87,10 +76,7 @@ fn family(port: u16, signed: &str, owner: &str) -> (String, String, String) {
 /// and arrangement; and a write on `/op-at` is refused at the transport.
 #[test]
 fn a_landing_sets_the_arrangement_records_the_base_and_the_marker_in_one_commit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (edition, v1, draft) = family(port, &signed, &owner);
     let side = format!("{v1}.1");
@@ -108,7 +94,7 @@ fn a_landing_sets_the_arrangement_records_the_base_and_the_marker_in_one_commit(
     let marker = serde_json::json!({"at": at, "head": v1, "head_copied": "3", "sides": [side]});
     assert_eq!(standing(port, &owner, &draft), (some(&v1), some("3"), marker.clone()), "the base re-recorded, the marker beside it");
     // The feed row: the draft, the base and the merge recorded.
-    let rows = changes_since(port, &owner, before);
+    let rows = changes_since(port, Some(&owner), before);
     assert_eq!(rows.len(), 1, "one write, one row: {rows:?}");
     let row = &rows[0];
     assert_eq!(row["op"].as_str(), Some("set_arrangement"), "{row}");
@@ -163,10 +149,7 @@ fn a_landing_sets_the_arrangement_records_the_base_and_the_marker_in_one_commit(
 /// written; and a position beside no `base` is `malformed` at the parse.
 #[test]
 fn a_merge_taken_out_is_put_back_with_its_landings_own_position() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (edition, v1, draft) = family(port, &signed, &owner);
     let side = format!("{v1}.1");
@@ -196,7 +179,7 @@ fn a_merge_taken_out_is_put_back_with_its_landings_own_position() {
     let restored = acked_at(&op(port, Some(&owner), &put_back(landed)));
     assert_eq!(standing(port, &owner, &draft), (some(&v1), some("3"), marker), "the marker as the landing left it, its `at` the landing's");
     assert_eq!(text_of(port, Some(&owner), &draft, 1, 2), "bc", "the words as sent");
-    let rows = changes_since(port, &owner, before);
+    let rows = changes_since(port, Some(&owner), before);
     let row = rows.iter().find(|r| r["at"].as_u64() == Some(restored)).expect("the write's row");
     assert_eq!(row["merge"], serde_json::json!({"at": landed, "head": v1, "sides": [side]}), "the row names the position put back: {row}");
     assert_eq!(row["base"].as_str(), Some(v1.as_str()), "{row}");
@@ -211,10 +194,7 @@ fn a_merge_taken_out_is_put_back_with_its_landings_own_position() {
 /// took between stands past it.
 #[test]
 fn a_landing_composed_on_an_older_head_lands_and_tells_the_newer_one() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (edition, v1, draft) = family(port, &signed, &owner);
     // Version 2 lands from a sibling draft: the trunk moves past version 1.
@@ -277,10 +257,7 @@ fn a_landing_composed_on_an_older_head_lands_and_tells_the_newer_one() {
 /// noted it.
 #[test]
 fn a_fork_is_admitted_where_its_source_is_the_head_and_refused_by_name_where_it_is_not() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (edition, v1, draft) = family(port, &signed, &owner);
     // The stranger's home, then a PRIVATE fork of version 1.
@@ -333,10 +310,7 @@ fn a_fork_is_admitted_where_its_source_is_the_head_and_refused_by_name_where_it_
 /// `withheld` naming it, nothing written.
 #[test]
 fn a_free_standing_drafts_head_tells_nothing_of_a_draft_its_caller_may_not_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let plain = draft_with(port, &owner, "xy");
@@ -380,10 +354,7 @@ fn a_free_standing_drafts_head_tells_nothing_of_a_draft_its_caller_may_not_read(
 /// at the parse with the count.
 #[test]
 fn a_baseless_draft_is_admitted_with_nothing_moved_and_refuses_a_base_by_name() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
@@ -402,7 +373,7 @@ fn a_baseless_draft_is_admitted_with_nothing_moved_and_refuses_a_base_by_name() 
     assert_eq!(text_of(port, Some(&owner), &plain, 1, 3), "abc");
     let meta = doc_entry(port, Some(&owner), &plain);
     assert!(meta["base"].is_null() && meta["merge"].is_null(), "nothing moved: {meta}");
-    let row = changes_since(port, &owner, head).remove(0);
+    let row = changes_since(port, Some(&owner), head).remove(0);
     assert_eq!(row["op"].as_str(), Some("set_arrangement"));
     assert_eq!(row["at"].as_u64(), Some(acked_at(&ack)));
     assert!(row["base"].is_null(), "no base named: {row}");
@@ -435,7 +406,7 @@ fn a_baseless_draft_is_admitted_with_nothing_moved_and_refuses_a_base_by_name() 
     let v = op(port, Some(&owner), &set_arrangement_frame(&plain, own_count(port, &owner, &plain), &borrowed(&many), None, None, None, None));
     expect_resp(&v, "ack");
     assert_eq!(content_extent(port, Some(&owner), &plain), 4097 * 3, "every ispan placed, by identity");
-    assert_eq!(changes_since(port, &owner, before).len(), 1, "one write, one row");
+    assert_eq!(changes_since(port, Some(&owner), before).len(), 1, "one write, one row");
     let over: Vec<(String, String, u64)> = (0..65_537).map(|_| ispans[0].clone()).collect();
     let before = head_position(port);
     let v = op(port, Some(&owner), &set_arrangement_frame(&plain, own_count(port, &owner, &plain), &borrowed(&over), None, None, None, None));

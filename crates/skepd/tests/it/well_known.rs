@@ -61,27 +61,6 @@ fn creation_frame(account: &str, slot: u32) -> String {
     format!(r#"{{"op":"create_well_known_document","account":"{account}","slot":{slot}}}"#)
 }
 
-/// Returns the feed's rows since `since`, as `token` reads them.
-fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
-    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), token, b"");
-    assert_eq!(st, 200, "changes: {}", String::from_utf8_lossy(&body));
-    json(&body)["changes"].as_array().expect("changes").clone()
-}
-
-/// Returns a draft's recorded base, the count the copy took and its source.
-fn base_of(port: u16, token: &str, doc: &str) -> (Option<String>, Option<String>, Option<String>) {
-    let v = doc_entry(port, Some(token), doc);
-    let meta = &v;
-    let s = |member: &str| meta[member].as_str().map(str::to_string);
-    (s("base"), s("base_copied"), s("source"))
-}
-
-/// Asserts that `doc` names no document to `token`'s reader.
-fn assert_unregistered(port: u16, token: Option<&str>, doc: &str, who: &str) {
-    let v = doc_entry(port, token, doc);
-    assert_eq!(v["code"].as_str(), Some("doc_not_registered"), "{who}: {v}");
-}
-
 /// A keyed account beside the claimant's, with its home minted.
 ///
 /// The account is top-level under node 1, keyed by its genesis in the
@@ -113,9 +92,7 @@ fn an_ordinary_keyed_account(port: u16, registrar: &str, id: u64) -> (String, St
 /// document takes the number it would have taken.
 #[test]
 fn a_signed_creation_at_each_published_slot_lands_published_and_empty_and_a_guest_reads_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let stranger = seat_stranger(port, 921);
@@ -201,9 +178,7 @@ fn a_signed_creation_at_each_published_slot_lands_published_and_empty_and_a_gues
 /// the first acknowledgment whole.
 #[test]
 fn a_slot_is_created_once_and_a_resend_under_the_first_id_answers_from_the_memo() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (bio, policy) = (slot_of(CLAIMANT_ACCOUNT, skep_namespace::BIO_SLOT), slot_of(CLAIMANT_ACCOUNT, POLICY));
@@ -258,9 +233,7 @@ fn a_slot_is_created_once_and_a_resend_under_the_first_id_answers_from_the_memo(
 /// row, and a second answers the same.
 #[test]
 fn the_mailbox_answers_a_bare_sessions_call_standing_private_unsigned_and_once() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mailbox = slot_of(CLAIMANT_ACCOUNT, skep_namespace::MAILBOX_SLOT);
     let before = head_position(port);
@@ -294,10 +267,7 @@ fn the_mailbox_answers_a_bare_sessions_call_standing_private_unsigned_and_once()
 /// answered the same.
 #[test]
 fn a_signed_sessions_mailbox_request_carrying_an_attest_is_admitted_and_the_signature_dropped() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let (account, theirs, _) = an_ordinary_keyed_account(port, &signed, 73);
     let frame = creation_frame(CLAIMANT_ACCOUNT, skep_namespace::MAILBOX_SLOT);
     let attested = attach_attest(port, &signed, &frame);
@@ -334,9 +304,7 @@ fn a_signed_sessions_mailbox_request_carrying_an_attest_is_admitted_and_the_sign
 /// commit left it.
 #[test]
 fn a_request_with_no_slot_or_a_number_no_slot_has_is_refused_before_any_write() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let before = head_position(port);
@@ -377,9 +345,7 @@ fn a_request_with_no_slot_or_a_number_no_slot_has_is_refused_before_any_write() 
 /// document after; the valid frame then lands.
 #[test]
 fn a_published_slots_creation_is_refused_bare_unsigned_and_badly_signed_in_the_published_mints_order() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let before = head_position(port);
@@ -428,9 +394,7 @@ fn a_published_slots_creation_is_refused_bare_unsigned_and_badly_signed_in_the_p
 /// document's slot, at that slot, is admitted.
 #[test]
 fn a_frame_signed_for_one_slot_is_refused_at_another_and_under_another_ops_token() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let before = head_position(port);
@@ -490,9 +454,7 @@ fn a_frame_signed_for_one_slot_is_refused_at_another_and_under_another_ops_token
 /// and no document at its number 5.
 #[test]
 fn the_system_account_is_refused_at_every_slot_and_its_own_documents_stand_untouched() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let system = skep_namespace::system_account().to_string();
@@ -539,9 +501,7 @@ fn the_system_account_is_refused_at_every_slot_and_its_own_documents_stand_untou
 /// `<account>.0.5.2`. Nothing in `stage` or `publish` knows a slot.
 #[test]
 fn a_policy_document_takes_its_first_words_by_an_ordinary_stage_and_publish() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (account, signed, bare) = an_ordinary_keyed_account(port, &registrar, 74);
     assert_ne!(account, CLAIMANT_ACCOUNT, "the premise: no door's account");
@@ -594,9 +554,7 @@ fn a_policy_document_takes_its_first_words_by_an_ordinary_stage_and_publish() {
 /// board no one has claimed every caller `claim_first`. No refusal commits.
 #[test]
 fn every_other_refusal_keeps_its_order_and_token_at_every_slot() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     // An account keyed and holding no document: its home is not yet minted.
     let key = distinct_key(75);

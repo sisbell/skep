@@ -53,9 +53,7 @@ fn prefix_of(port: u16, id: u64) -> Option<String> {
 /// under no registered prefix answers both members null, TOGETHER.
 #[test]
 fn a_seat_answers_itself_and_an_unallocated_first_sub_account_answers_the_seat_above() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     let x_seat = Some((x.to_string(), CLAIMANT_PRINCIPAL));
 
@@ -127,9 +125,7 @@ fn a_seat_answers_itself_and_an_unallocated_first_sub_account_answers_the_seat_a
 /// the answer, is the guest's.)
 #[test]
 fn the_read_answers_a_guest_and_a_bound_principal_byte_identically() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let stranger = seat_stranger(port, 995);
@@ -186,9 +182,7 @@ fn the_read_answers_a_guest_and_a_bound_principal_byte_identically() {
 /// GENESIS the claimant's own account-to-be answers the node's seat.
 #[test]
 fn op_at_answers_the_owner_as_of_the_position_asked() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let child = next_prefix_under(port, Some(&owner), x);
@@ -261,9 +255,7 @@ fn op_at_answers_the_owner_as_of_the_position_asked() {
 /// which was that deposit.
 #[test]
 fn the_setup_act_meets_not_authorized_reads_the_owner_and_resumes_at_op_three() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     // The address is COMPUTED — `inc(X, 1)` — and the board's arithmetic agrees.
     let agent_space = format!("{x}.1");
@@ -406,9 +398,7 @@ fn an_unclaimed_board_serves_the_read_before_and_after_the_ceremonys_delegate() 
 #[test]
 fn delegate_refuses_a_new_id_of_two_to_the_fifty_third_at_the_parse() {
     assert_eq!(MAX_EXACT_ID, 9_007_199_254_740_991);
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let prefix = next_prefix_under(port, Some(&owner), CLAIMANT_ACCOUNT);
     let x_seat = Some((CLAIMANT_ACCOUNT.to_string(), CLAIMANT_PRINCIPAL));

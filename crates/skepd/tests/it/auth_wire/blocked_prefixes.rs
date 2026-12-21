@@ -916,9 +916,7 @@ fn an_unclaimed_board_has_no_comparand_so_every_entry_stands_as_issued() {
 /// presentation (`Skepd-Session: closed`), exactly as it kills `X`'s own.
 #[test]
 fn a_key_of_the_holder_opens_its_unseeded_accounts_and_a_retirement_at_the_holder_kills_them() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let accounts = by_reference_accounts(port);
     let device_fp = fingerprint_hex(&device_key());
 
@@ -971,9 +969,7 @@ fn a_key_of_the_holder_opens_its_unseeded_accounts_and_a_retirement_at_the_holde
 /// own: `key_subject` is re-run per request and now answers `X.2`.
 #[test]
 fn a_genesis_kills_the_sessions_opened_by_reference_at_and_beneath_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let accounts = by_reference_accounts(port);
     let giver = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let as_x1 = open_signed_session(port, accounts.x1, &device_key());

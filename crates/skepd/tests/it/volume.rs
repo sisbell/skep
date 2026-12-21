@@ -37,8 +37,9 @@ use skepd::{AuthOptions, Daemon, DaemonError, Skepd};
 
 use crate::common;
 use common::{
-    acked_addr, acked_at, get, json, op, open_session, spawn, spawn_unclaimed, WalkUnheld,
-    ALLOW_PREVIEW_KEYS_IN_FIXTURES, CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL,
+    acked_addr, acked_at, claimed_board, create_frame, get, json, op, open_session, spawn,
+    spawn_unclaimed, times_said, WalkUnheld, ALLOW_PREVIEW_KEYS_IN_FIXTURES, CLAIMANT_ACCOUNT,
+    CLAIMANT_PRINCIPAL,
 };
 
 /// m1's line at position `at` with the refusal's `detail`, and its class
@@ -64,11 +65,6 @@ fn durability_refused_line(at: u64, detail: &str) -> String {
     )
 }
 
-/// How many times the daemon's record holds `line`.
-fn said(sd: &Skepd, line: &str) -> usize {
-    sd.daemon().lines_said().iter().filter(|l| l.as_str() == line).count()
-}
-
 /// The m1 lines the daemon has said, in order.
 fn full_volume_lines(sd: &Skepd) -> Vec<String> {
     sd.daemon()
@@ -76,12 +72,6 @@ fn full_volume_lines(sd: &Skepd) -> Vec<String> {
         .into_iter()
         .filter(|l| l.contains("refused at a full volume"))
         .collect()
-}
-
-/// A committing write's frame: a fresh private draft under the claimant's
-/// account — one record, so the position it takes is the head plus one.
-fn create_frame() -> String {
-    format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)
 }
 
 /// `/health`'s `writes.halted` and `log_position`.
@@ -103,7 +93,7 @@ fn health(port: u16) -> (bool, u64) {
 fn refuse_at(sd: &Skepd, session: &str, step: Step) -> String {
     let port = sd.port();
     sd.daemon().fail_the_next_checkpoint_step(step, ErrorKind::StorageFull);
-    let v = op(port, Some(session), &create_frame());
+    let v = op(port, Some(session), &create_frame(CLAIMANT_ACCOUNT, None));
     assert_eq!(
         (v["resp"].as_str(), v["code"].as_str(), v["disposition"].as_str()),
         (Some("rejected"), Some("durability"), Some("retry")),
@@ -132,9 +122,7 @@ fn refuse_at(sd: &Skepd, session: &str, step: Step) -> String {
 /// m1 at `step`: the line once, the second refusal silent, the clearing at
 /// a landed commit, the line again — `writes.halted` false throughout.
 fn the_full_volume_is_said_once_and_cleared_by_a_landing(step: Step) {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (halted, head) = health(port);
     assert!(!halted, "a healthy board");
@@ -144,7 +132,7 @@ fn the_full_volume_is_said_once_and_cleared_by_a_landing(step: Step) {
     // have taken, the kernel's account after it.
     let detail = refuse_at(&sd, &owner, step);
     assert_eq!(
-        said(&sd, &full_volume_line(head + 1, &detail)),
+        times_said(&sd, &full_volume_line(head + 1, &detail)),
         1,
         "FINDING (m1): the ruled line, once, at head + 1:\n{}",
         sd.daemon().lines_said().join("\n")
@@ -163,7 +151,7 @@ fn the_full_volume_is_said_once_and_cleared_by_a_landing(step: Step) {
 
     // Room stands: a write LANDS, by itself, clears the condition, and says
     // so once, counting the two refusals it ends and how long they stood.
-    let landed = acked_at(&op(port, Some(&owner), &create_frame()));
+    let landed = acked_at(&op(port, Some(&owner), &create_frame(CLAIMANT_ACCOUNT, None)));
     assert!(landed > head, "the next write succeeds by itself: {landed} > {head}");
     assert_eq!(full_volume_lines(&sd).len(), 1, "a landing says no full volume");
     let first = head + 1;
@@ -190,7 +178,7 @@ fn the_full_volume_is_said_once_and_cleared_by_a_landing(step: Step) {
     // The volume full again: a fresh condition, said again at its position.
     let detail = refuse_at(&sd, &owner, step);
     assert_eq!(
-        said(&sd, &full_volume_line(head + 1, &detail)),
+        times_said(&sd, &full_volume_line(head + 1, &detail)),
         1,
         "FINDING (m1): the clearing at the landed commit did not take — the line is not said \
          again for the new condition:\n{}",
@@ -229,14 +217,12 @@ fn a_barrier_refused_at_a_full_volume_is_said_the_same_way() {
 /// (`runbook_doc.rs` holds the sentence).
 #[test]
 fn a_write_refused_for_a_cause_but_room_is_refused_durability_and_said_by_its_own_line() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (_, head) = health(port);
     let said_before = sd.daemon().lines_said().len();
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalAppend, ErrorKind::QuotaExceeded);
-    let v = op(port, Some(&owner), &create_frame());
+    let v = op(port, Some(&owner), &create_frame(CLAIMANT_ACCOUNT, None));
     assert_eq!(
         (v["resp"].as_str(), v["code"].as_str(), v["disposition"].as_str()),
         (Some("rejected"), Some("durability"), Some("retry")),
@@ -278,7 +264,7 @@ fn a_write_refused_at_a_rotation_hands_its_writer_no_path() {
     sd.daemon().park_the_cadence();
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let doc = acked_addr(&op(port, Some(&owner), &create_frame()));
+    let doc = acked_addr(&op(port, Some(&owner), &create_frame(CLAIMANT_ACCOUNT, None)));
     let bulk = "z".repeat(262_144);
     // A prepend, so the ordinal is in bounds whatever the draft holds.
     let prepend = format!(

@@ -49,21 +49,17 @@ use std::time::Duration;
 
 use common::{
     acked_addr, acked_at, blob_hex, board_term, cell_of, ceremony_before_the_claim, claim_board,
-    claim_frame, claimed, create_frame, device_key, expect_resp, get, head_position, json, op,
-    open_session, open_signed_session, seed_ats, seeded_bytes, spawn_configured, spawn_unclaimed,
-    typed_link_frame, verdict, WalkUnheld, BLOB_UPLOAD, CLAIMANT_ACCOUNT, CLAIMANT_DOC1,
-    CLAIMANT_PRINCIPAL, HEAD_MEMBER_1, SEED_HEAD, T_ENROLL, T_GRANT,
+    claim_frame, claimed, copy_files, create_frame, device_key, exhaustive, expect_resp, get,
+    head_position, json, op, open_session, open_signed_session, retrieve_frame, seed_ats,
+    seeded_bytes, spawn_configured, spawn_unclaimed, typed_link_frame, verdict, WalkUnheld,
+    BLOB_UPLOAD, CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, HEAD_MEMBER_1, SEED_HEAD,
+    T_ENROLL, T_GRANT,
 };
 use serde_json::Value;
 use skep_blobs::Step;
 use skep_engine::{Engine, KernelConfig};
 use skep_kernel::{BurnedSeqPolicy, CheckpointPolicy, Durability, Reclaim, SaltSource};
 use skepd::{Daemon, HttpRequest, Reply, Routed, Seq};
-
-/// `HAZARD_EXHAUSTIVE=1` widens the trial counts.
-fn exhaustive() -> bool {
-    std::env::var_os("HAZARD_EXHAUSTIVE").is_some_and(|v| v == "1")
-}
 
 /// SplitMix64 — deterministic; the trial index is the whole reproduction.
 struct SplitMix64(u64);
@@ -266,15 +262,9 @@ fn route_session(d: &Daemon, principal: u64) -> String {
     json(r.bytes())["session"].as_str().expect("session token").to_string()
 }
 
-fn retrieve_frame(doc: &str, width: u64) -> String {
-    format!(
-        r#"{{"op":"retrieve_v","specs":[{{"doc":"{doc}","span":{{"start":"1.1","width":"0.{width}"}}}}]}}"#
-    )
-}
-
 /// Concatenated delivery text via the router (panics on a rejection).
 fn read_text(d: &Daemon, doc: &str, width: u64) -> String {
-    let v = route_op(d, None, &retrieve_frame(doc, width));
+    let v = route_op(d, None, &retrieve_frame(doc, 1, width));
     expect_resp(&v, "delivery")["items"]
         .as_array()
         .expect("delivery items")
@@ -297,21 +287,11 @@ fn changes_entries(d: &Daemon) -> Vec<(u64, Value)> {
         .collect()
 }
 
-fn copy_dir(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).expect("case dir");
-    for e in fs::read_dir(src).expect("fixture dir lists") {
-        let e = e.expect("dir entry");
-        if e.file_type().expect("file type").is_file() {
-            fs::copy(e.path(), dst.join(e.file_name())).expect("copy fixture file");
-        }
-    }
-}
-
 // ── E. Ack survival (durable-before-visible, end-to-end) ─────────────────
 
 #[test]
 fn e_acked_writes_survive_sigkill() {
-    let trials: u64 = if exhaustive() { 36 } else { 12 };
+    let trials: u64 = if exhaustive("HAZARD_EXHAUSTIVE") { 36 } else { 12 };
     let mut total_acked = 0usize;
     let mut lost_ack_commits = 0usize;
     for trial in 0..trials {
@@ -437,7 +417,7 @@ fn e_trial(trial: u64) -> (usize, usize) {
     // of k chars (no in-flight write survived) or k+1 (the single
     // in-flight write committed before the kill). Either is legal; the
     // bytes must be exactly what the client sent.
-    let probe = route_op(&d, None, &retrieve_frame(&doc, k + 1));
+    let probe = route_op(&d, None, &retrieve_frame(&doc, 1, k + 1));
     assert_eq!(
         probe["resp"].as_str(),
         Some("delivery"),
@@ -464,7 +444,7 @@ fn e_trial(trial: u64) -> (usize, usize) {
     // present prefix. Phantom check = the delivered text may extend at
     // most one char (the single possible in-flight write) past the acks,
     // and that char must be the one the client sent.
-    let beyond = route_op(&d, None, &retrieve_frame(&doc, k + 2));
+    let beyond = route_op(&d, None, &retrieve_frame(&doc, 1, k + 2));
     let btext: String = beyond["items"]
         .as_array()
         .map(|a| a.iter().map(|i| i["content"].as_str().unwrap_or("")).collect())
@@ -528,7 +508,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
             );
             acks.push(v["at"].as_u64().expect("insert at"));
         }
-        let r = route_raw(&d, "POST", "/op", None, None, retrieve_frame(&doc, 5).as_bytes());
+        let r = route_raw(&d, "POST", "/op", None, None, retrieve_frame(&doc, 1, 5).as_bytes());
         assert_eq!(r.status, 200);
         pre_retrieve = r.bytes().to_vec();
     }
@@ -544,7 +524,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
     let judge_world_intact = |dir: &Path, ctx: &str| -> Daemon {
         let d = timed_daemon_open(dir, ctx);
         assert_eq!(d.log_position().0, head, "{ctx}: the head must be untouched");
-        let r = route_raw(&d, "POST", "/op", None, None, retrieve_frame(&doc, 5).as_bytes());
+        let r = route_raw(&d, "POST", "/op", None, None, retrieve_frame(&doc, 1, 5).as_bytes());
         assert_eq!(r.status, 200);
         assert_eq!(
             r.bytes(), pre_retrieve,
@@ -562,7 +542,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
     // Control: an untouched copy keeps full metadata.
     {
         let case = base.path().join("control");
-        copy_dir(&fixture, &case);
+        copy_files(&fixture, &case);
         let d = judge_world_intact(&case, "F control (untouched copy)");
         for (at, e) in changes_entries(&d) {
             assert!(e["op"].is_string(), "control: entry {at} lost its metadata: {e}");
@@ -575,7 +555,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
     // degrades to bare; earlier metadata survives.
     {
         let case = base.path().join("torn-tail");
-        copy_dir(&fixture, &case);
+        copy_files(&fixture, &case);
         let f = fs::OpenOptions::new().write(true).open(sidecar(&case)).expect("open sidecar");
         f.set_len(sidecar_len - 3).expect("tear the sidecar tail");
         let d = judge_world_intact(&case, "F torn sidecar tail");
@@ -601,7 +581,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
     // region bare.
     {
         let case = base.path().join("half");
-        copy_dir(&fixture, &case);
+        copy_files(&fixture, &case);
         let f = fs::OpenOptions::new().write(true).open(sidecar(&case)).expect("open sidecar");
         f.set_len(sidecar_len / 2).expect("halve the sidecar");
         let d = judge_world_intact(&case, "F sidecar halved");
@@ -616,7 +596,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
     // Whole file garbage: everything bare, head_time null.
     {
         let case = base.path().join("garbage");
-        copy_dir(&fixture, &case);
+        copy_files(&fixture, &case);
         fs::write(sidecar(&case), vec![0xFFu8; sidecar_len as usize]).expect("garbage sidecar");
         let d = judge_world_intact(&case, "F sidecar garbage");
         for (at, e) in changes_entries(&d) {
@@ -635,7 +615,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
     // File deleted: same degradation.
     {
         let case = base.path().join("deleted");
-        copy_dir(&fixture, &case);
+        copy_files(&fixture, &case);
         fs::remove_file(sidecar(&case)).expect("delete sidecar");
         let d = judge_world_intact(&case, "F sidecar deleted");
         for (at, e) in changes_entries(&d) {
@@ -650,7 +630,7 @@ fn f_sidecar_mutilation_never_touches_the_world() {
     // intact — the feed must not claim the position the world lost.
     {
         let case = base.path().join("journal-torn");
-        copy_dir(&fixture, &case);
+        copy_files(&fixture, &case);
         let seg = case.join("seg-1.wal");
         let jlen = fs::metadata(&seg).expect("segment").len();
         let f = fs::OpenOptions::new().write(true).open(&seg).expect("open segment");
@@ -1206,7 +1186,7 @@ fn h_a_crash_between_the_claim_and_its_head_reopens_with_h1() {
         "…and says none: {:?}",
         d.lines_said()
     );
-    let v = route_op(&d, None, &retrieve_frame("1.1.0.1.0.2.2", 1));
+    let v = route_op(&d, None, &retrieve_frame("1.1.0.1.0.2.2", 1, 1));
     assert_ne!(v["resp"].as_str(), Some("delivery"), "no H.2 was written: {v}");
 }
 
@@ -1321,7 +1301,7 @@ fn judge_store_whole(d: &Daemon, dir: &Path, token: &str, ctx: &str) {
 /// hold whole.
 #[test]
 fn e_blob_acked_puts_survive_sigkill() {
-    let trials: u64 = if exhaustive() { 24 } else { 8 };
+    let trials: u64 = if exhaustive("HAZARD_EXHAUSTIVE") { 24 } else { 8 };
     let mut total_acked = 0usize;
     let mut unacked_landed = 0usize;
     for trial in 0..trials {

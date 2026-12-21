@@ -27,7 +27,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use serde_json::Value;
 use skepd::fuzz_support::{codec_roundtrip_oracle, hex, mutate, RESP_SHAPES};
 
-use common::{http, open_session, spawn};
+use common::{claimed_board, http, open_session};
 use fuzz_common::{frame_corpus, iters, random_bytes};
 
 /// Extract a human-readable cause from a caught panic payload.
@@ -73,9 +73,7 @@ fn codec_parse_arbitrary_bytes_never_panics_and_roundtrips() {
 #[test]
 fn a_mutated_frame_never_panics_and_answers_one_documented_shape() {
     let corpus = frame_corpus();
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     // A bootstrap session so parsed write mutants reach the write path
     // (namespace ops can commit); reads are principal-free regardless.
     let session = open_session(port, 0);

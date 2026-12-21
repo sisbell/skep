@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use skepd::fuzz_support::{check_http_response, hex, http_raw_exchange, mutate, splitmix64};
 
-use common::spawn;
-use fuzz_common::{exhaustive, iters, random_bytes, request_frames};
+use common::{claimed_board, exhaustive};
+use fuzz_common::{iters, random_bytes, request_frames};
 
 /// `/health` answers 200 `ok:true` — the liveness + no-thread-leak check the
 /// batches lean on.
@@ -183,9 +183,7 @@ fn random_token(rng: &mut u64, maxlen: usize) -> String {
 #[test]
 fn http_hostile_bytes_single_response_daemon_survives() {
     let corpus = request_frames();
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let mut rng = 0x4854_5450_0000_0001; // "HTTP\0\0\0\1"
     let n = iters(2_000);
@@ -263,12 +261,10 @@ fn split_write_exchange(port: u16, raw: &[u8], chunk: usize) -> Vec<u8> {
 /// to the exhaustive sweep.
 #[test]
 fn http_slow_loris_read_timeout_fires() {
-    if !exhaustive() {
+    if !exhaustive("FUZZ_EXHAUSTIVE") {
         return;
     }
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     // A request line but no terminating CRLFCRLF, and we never send more.

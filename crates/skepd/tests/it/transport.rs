@@ -38,9 +38,7 @@ fn post(path: &str, body: &str) -> Vec<u8> {
 /// routing ever happens.
 #[test]
 fn every_response_declares_connection_close() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let cases: Vec<(&str, Vec<u8>, u16)> = vec![
         ("a bodied 200", b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_vec(), 200),
@@ -85,9 +83,7 @@ fn every_response_declares_connection_close() {
 /// documented `400 malformed_http`, never a silent best effort.
 #[test]
 fn the_accepted_http_versions_are_exactly_1_1_and_1_0() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     for version in ["HTTP/1.1", "HTTP/1.0"] {
         let raw = format!("GET /health {version}\r\nHost: 127.0.0.1\r\n\r\n").into_bytes();
@@ -112,9 +108,7 @@ fn the_accepted_http_versions_are_exactly_1_1_and_1_0() {
 /// telling the client its JSON was bad when the framing was unsupported.
 #[test]
 fn a_chunked_request_body_is_refused_rather_than_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let frame = r#"{"op":"next_account_prefix","parent":"1"}"#;
     let raw = format!(
@@ -139,9 +133,7 @@ fn a_chunked_request_body_is_refused_rather_than_read() {
 /// `Daemon::route` ever runs.
 #[test]
 fn requests_outside_the_http_subset_are_refused_malformed_http() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let cut_short =
         format!("POST /op HTTP/1.1\r\nContent-Length: 100\r\n\r\n{}", r#"{"op":"fork"}"#);
@@ -217,9 +209,7 @@ fn requests_outside_the_http_subset_are_refused_malformed_http() {
 /// answer: one `unparseable` rejection on the operation channel, at 200.
 #[test]
 fn an_absent_content_length_is_an_empty_body() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let (status, _, body) =
         raw_exchange(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
@@ -263,9 +253,7 @@ fn read_head(stream: &mut TcpStream, buf: &mut Vec<u8>, what: &str) -> usize {
 /// the client is waiting to be asked for, and this read would time out.
 #[test]
 fn expect_100_continue_is_answered_before_the_body_is_sent() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let frame = br#"{"op":"next_account_prefix","parent":"1"}"#;
     let head = format!(
@@ -316,9 +304,7 @@ const SMALL_BODY_CAP: usize = 16 * 1024;
 /// for; `/health` takes the same constant, so its boundary is the same.
 #[test]
 fn the_small_body_cap_admits_16_kib_and_refuses_one_byte_more() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let padded = |n: usize| -> String {
         let head = r#"{"principal":0"#;
         let mut body = String::from(head);
@@ -363,9 +349,7 @@ fn the_small_body_cap_admits_16_kib_and_refuses_one_byte_more() {
 /// tree that rides on it, for bytes nothing will read.
 #[test]
 fn the_body_cap_is_scoped_to_the_routes_that_carry_frames() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // Declared, never sent: the refusal must arrive on the declared length
     // alone, so nothing here depends on writing a megabyte.
@@ -413,9 +397,7 @@ fn the_body_cap_is_scoped_to_the_routes_that_carry_frames() {
 #[test]
 #[ignore = "timing test - gate-full only"]
 fn a_paced_peer_is_refused_at_the_transfer_deadline() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     // The read timeout doubles as the pacing interval: each attempt either
@@ -518,9 +500,7 @@ const HEAD_CAP: usize = 64 * 1024;
 /// status-only assertion cannot tell the two apart.
 #[test]
 fn a_head_at_the_cap_is_read_and_one_byte_past_it_is_refused() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // Far past any ordinary request and well under the cap: served.
     let mut head = String::from("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n");
@@ -600,9 +580,7 @@ fn a_head_at_the_cap_is_read_and_one_byte_past_it_is_refused() {
 /// is.
 #[test]
 fn bytes_past_content_length_are_dropped_rather_than_read_as_body() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let frame = r#"{"op":"next_account_prefix","parent":"1"}"#;
     for (what, trailing) in [

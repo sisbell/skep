@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use skep_address::{validate, Address, Nat, Span, Tumbler};
 use skep_identity::{
     canonical_record, encode_enroll, entry_body_assert_sup, entry_body_edit_link, entry_body_emit,
-    entry_body_empty, entry_body_insert, entry_body_make_link, entry_body_make_link_replacing,
+    encode_retire, entry_body_empty, entry_body_insert, entry_body_make_link, entry_body_make_link_replacing,
     entry_body_nullify, entry_body_publish, entry_body_record, entry_frame, framed,
     parse_record_value, BoardTerm, ContentFreeOp, DocTerm, Enrollment, EntrySlot, Fingerprint,
     LinkSlots, PublicKey, RecordEntry, RecordRows, ShotBase, ShotSegmentPiece, SigAlgRow,
@@ -40,6 +40,7 @@ use skepd::{
     Origin, Skepd, StartOptions, DEFAULT_WORKERS,
 };
 
+pub mod docs;
 mod ops;
 mod signer;
 mod tls_front;
@@ -284,6 +285,14 @@ pub fn enroll_atom_flagged(keys: &[(&SigningKey, bool)]) -> String {
         .map(|(sk, anchor)| Enrollment::new(public_key_of(sk), *anchor, None).expect("no label"))
         .collect();
     json_atom(&encode_enroll(&entries))
+}
+
+/// One retire record naming the fingerprints `fps` (hex), as its atom JSON
+/// fragment.
+pub fn retire_atom(fps: &[&str]) -> String {
+    let parsed: Vec<Fingerprint> =
+        fps.iter().map(|h| Fingerprint::parse_hex(h).expect("64 hex")).collect();
+    json_atom(&encode_retire(&parsed))
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -1380,6 +1389,30 @@ pub fn spawn(dir: &Path) -> Skepd {
     sd
 }
 
+/// A [`spawn`]ed board in a fresh temp dir: the dir, the daemon over it and
+/// its port. Bound in this order, the dir outlives the daemon.
+pub fn claimed_board() -> (tempfile::TempDir, Skepd, u16) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(dir.path());
+    let port = sd.port();
+    (dir, sd, port)
+}
+
+/// [`claimed_board`] and the claimant's SIGNED session, opened with the
+/// ceremony's device key.
+pub fn claimant_signed() -> (tempfile::TempDir, Skepd, u16, String) {
+    let (dir, sd, port) = claimed_board();
+    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    (dir, sd, port, signed)
+}
+
+/// [`claimant_signed`] and the claimant's BARE session beside it.
+pub fn claimant_sessions() -> (tempfile::TempDir, Skepd, u16, String, String) {
+    let (dir, sd, port, signed) = claimant_signed();
+    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    (dir, sd, port, signed, bare)
+}
+
 /// Spawns a daemon with local trust off and claims its board.
 ///
 /// The board this returns is ENFORCING (wire.md §Identity): claimed, with
@@ -2337,11 +2370,116 @@ pub fn tear_commits_log_to(dir: &Path, low: u64) {
     std::fs::write(&path, kept).expect("tear the file");
 }
 
-/// Copies the board at `src` — every file and directory under it — to `dst`.
+/// The patience a wait on one of the daemon's own threads takes where its
+/// suite sets none of its own: a tick, a landing, a deferred unlink.
+pub const WAIT: Duration = Duration::from_secs(20);
+
+/// Polls until `done` holds, within `patience`, naming what never came.
+pub fn wait_until(what: &str, patience: Duration, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + patience;
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whether `{switch}=1` is set: the suite's switch that widens every budget
+/// and trial count — the deep, out-of-gate sweep.
+pub fn exhaustive(switch: &str) -> bool {
+    std::env::var_os(switch).is_some_and(|v| v == "1")
+}
+
+/// The media fixture `file` under `tests/it/fixtures/media/`, as JSON.
+pub fn media_fixture(file: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media").join(file);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    serde_json::from_str(&text).expect("the fixture is JSON")
+}
+
+/// A test clock's origin: the wall clock now, in unix milliseconds — the head
+/// writer's own domain, whose hour is resumed from the feed's recorded times
+/// (wall-clock) or from open-time (wall-clock) — so readings set through the
+/// seam are relative to now rather than small numbers a resumed origin would
+/// dwarf into "not yet an hour".
+pub fn clock_origin() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_millis() as u64
+}
+
+/// The `standing:` lines the daemon has said, oldest first, as its record
+/// keeps them.
+pub fn standing_lines(sd: &Skepd) -> Vec<String> {
+    sd.daemon().lines_said().into_iter().filter(|l| l.starts_with("standing: ")).collect()
+}
+
+/// How many times the daemon's record holds `line`.
+pub fn times_said(sd: &Skepd, line: &str) -> usize {
+    sd.daemon().lines_said().iter().filter(|l| l.as_str() == line).count()
+}
+
+/// The lines the checkpoint thread's arms have said, as the hook keeps them.
+pub fn checkpoint_lines(sd: &Skepd) -> Vec<String> {
+    sd.daemon().checkpoint_lines()
+}
+
+/// How many reconstruction permits the pool hands out right now.
+pub fn free_permits(sd: &Skepd) -> usize {
+    let held: Vec<_> = std::iter::from_fn(|| sd.daemon().try_hold_reconstruction_permit()).collect();
+    held.len()
+}
+
+/// The board's ACTIVE segment under `dir`: the `seg-<n>.wal` with the
+/// highest `n`, the one file the open's tail cut can shorten.
+pub fn active_segment(dir: &Path) -> std::path::PathBuf {
+    std::fs::read_dir(dir)
+        .expect("the board")
+        .map(|e| e.expect("an entry").path())
+        .filter_map(|p| {
+            let name = p.file_name()?.to_str()?.to_string();
+            let n: u64 = name.strip_prefix("seg-")?.strip_suffix(".wal")?.parse().ok()?;
+            Some((n, p))
+        })
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, p)| p)
+        .expect("a segment")
+}
+
+/// One raw `GET /events` connection, returning the first bytes the daemon
+/// sends. A served stream opens with its `200` head; a refused one is a
+/// clean close with nothing at all, which is the same end a subscriber
+/// meets at shutdown and the one a reconnecting client already handles.
+pub fn raw_events(port: u16) -> (TcpStream, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect /events");
+    s.set_read_timeout(Some(Duration::from_secs(10))).expect("read timeout");
+    s.write_all(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").expect("write request");
+    let mut head = [0u8; 256];
+    // A read error counts as a refusal: a reset means the daemon dropped
+    // the socket, which is the same answer as a clean close with no head.
+    let n: usize = s.read(&mut head).unwrap_or_default();
+    (s, head[..n].to_vec())
+}
+
+/// Read the next announced position from `sse`, draining the opening event
+/// and any lower announces, until `target` is seen or the reads run out.
+pub fn await_announced(sse: &mut Sse, target: u64) {
+    for _ in 0..6 {
+        if sse.expect_commit() == target {
+            return;
+        }
+    }
+    panic!("the commit stream never announced {target}");
+}
+
+/// Copies the board at `src` — every file and directory under it — to `dst`,
+/// which this makes.
 ///
-/// A copy taken with the board stopped (RUNBOOK §7 step 1's second way),
-/// over which a second daemon is opened beside the first's: the retention
-/// suite judges two daemons over one board's files against each other.
+/// One moment's copy of a board, as a backup tool takes it with the board
+/// stopped (RUNBOOK §7 step 1's second way), modes the process umask's:
+/// a second daemon opened beside the first's, or an inventory run over the
+/// copy, so its open reads and cuts the copy and never the board.
 pub fn copy_board(src: &Path, dst: &Path) {
     std::fs::create_dir_all(dst).expect("create the copy");
     for entry in std::fs::read_dir(src).expect("read the board") {
@@ -2351,6 +2489,18 @@ pub fn copy_board(src: &Path, dst: &Path) {
             copy_board(&entry.path(), &to);
         } else {
             std::fs::copy(entry.path(), &to).expect("copy a file");
+        }
+    }
+}
+
+/// Copies the files of the directory `src` into `dst`, which this makes —
+/// its subdirectories left behind, unlike [`copy_board`].
+pub fn copy_files(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).expect("case dir");
+    for e in std::fs::read_dir(src).expect("fixture dir lists") {
+        let e = e.expect("dir entry");
+        if e.file_type().expect("file type").is_file() {
+            std::fs::copy(e.path(), dst.join(e.file_name())).expect("copy fixture file");
         }
     }
 }

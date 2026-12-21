@@ -38,17 +38,18 @@
 //! the claim returns.
 
 use std::io::ErrorKind;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use skep_kernel::Step;
 use skepd::Skepd;
 
 use crate::common;
 use common::{
-    acked_at, blob_deposit_read, board_term, ceremony_before_the_claim, claim_frame, device_key,
-    get, http, json, op, op_as_written, open_session, open_signed_session, release_the_walk, spawn,
-    spawn_unclaimed, spawn_walk_held, spawn_with_workers, typed_link_frame, verdict,
-    CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, T_GRANT,
+    acked_at, blob_deposit_read, board_term, ceremony_before_the_claim, claim_frame, claimed_board,
+    commit, create_frame, device_key, get, head_position, http, json, op, op_as_written,
+    open_session, open_signed_session, release_the_walk, spawn_unclaimed, spawn_walk_held,
+    spawn_with_workers, standing_lines, times_said, typed_link_frame, verdict, wait_until,
+    writes_halted, CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, T_GRANT, WAIT,
 };
 
 /// ROW 41's consequence line for the checkpoint thread, with its class word:
@@ -77,49 +78,9 @@ fn halt_lines(sd: &Skepd, at: u64, cause: &str) -> usize {
         .count()
 }
 
-/// How many times the daemon's record holds `line`.
-fn said(sd: &Skepd, line: &str) -> usize {
-    sd.daemon().lines_said().iter().filter(|l| l.as_str() == line).count()
-}
-
 /// The `failure:` lines the daemon has said.
 fn failures(sd: &Skepd) -> Vec<String> {
     sd.daemon().lines_said().into_iter().filter(|l| l.starts_with("failure: ")).collect()
-}
-
-/// The `standing:` lines the daemon has said.
-fn standing_lines(sd: &Skepd) -> Vec<String> {
-    sd.daemon().lines_said().into_iter().filter(|l| l.starts_with("standing: ")).collect()
-}
-
-/// A committing write's frame: a fresh private draft under the claimant's
-/// account.
-fn create_frame() -> String {
-    format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)
-}
-
-/// `/health`'s `writes.halted`.
-fn writes_halted(port: u16) -> bool {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    json(&body)["writes"]["halted"].as_bool().expect("writes.halted")
-}
-
-/// `/health`'s `log_position`.
-fn head(port: u16) -> u64 {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    json(&body)["log_position"].as_u64().expect("log_position")
-}
-
-/// Poll until `done`, within the suite's deadline, naming what was waited
-/// for where it never comes.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 /// m10 — THE HALT LINE AT THE DOOR (§4 row 29): the next commit's barrier
@@ -131,15 +92,13 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// position the halt line named, so the two join on the stream.
 #[test]
 fn the_kernels_halt_is_said_once_at_the_write_paths_door_and_health_says_halted() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     assert!(!writes_halted(port), "a healthy board");
-    let at = head(port);
+    let at = head_position(port);
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalBarrier, ErrorKind::StorageFull);
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalRepair, ErrorKind::Other);
-    let v = op(port, Some(&owner), &create_frame());
+    let v = op(port, Some(&owner), &create_frame(CLAIMANT_ACCOUNT, None));
     assert_eq!(
         (v["resp"].as_str(), v["code"].as_str(), v["disposition"].as_str()),
         (Some("rejected"), Some("poisoned"), Some("halt")),
@@ -151,7 +110,7 @@ fn the_kernels_halt_is_said_once_at_the_write_paths_door_and_health_says_halted(
         "FINDING (m10): the ruled line, once, at the door, the kernel's cause riding it:\n{}",
         sd.daemon().lines_said().join("\n")
     );
-    let v = op(port, Some(&owner), &create_frame());
+    let v = op(port, Some(&owner), &create_frame(CLAIMANT_ACCOUNT, None));
     assert_eq!(v["code"].as_str(), Some("poisoned"), "every later write is refused: {v}");
     assert_eq!(
         failures(&sd).iter().filter(|l| l.contains("the kernel halted")).count(),
@@ -160,9 +119,9 @@ fn the_kernels_halt_is_said_once_at_the_write_paths_door_and_health_says_halted(
         failures(&sd).join("\n")
     );
     assert!(writes_halted(port), "FINDING (op-D10 (a)): writes.halted is false under the poison");
-    assert_eq!(head(port), at, "no refused write committed");
+    assert_eq!(head_position(port), at, "no refused write committed");
     sd.daemon().set_standing_interval_millis(50);
-    wait_until("the standing line", || !standing_lines(&sd).is_empty());
+    wait_until("the standing line", WAIT, || !standing_lines(&sd).is_empty());
     assert_eq!(
         standing_lines(&sd)[0],
         format!("standing: the kernel is poisoned since position {at}; CLAIMED-PERMISSIVE"),
@@ -203,7 +162,7 @@ fn the_kernels_halt_is_said_when_the_head_writers_own_commit_poisons_it() {
         "the write itself is refused ahead of the store: {v}"
     );
     assert!(writes_halted(port), "the head's own commit poisoned the kernel");
-    assert_eq!(head(port), at, "nothing committed");
+    assert_eq!(head_position(port), at, "nothing committed");
     let cause = "), and the truncation that repairs it failed too (";
     assert_eq!(
         halt_lines(&sd, at, cause),
@@ -231,14 +190,12 @@ fn the_kernels_halt_is_said_when_the_head_writers_own_commit_poisons_it() {
 /// refused `poisoned` adds no second line.
 #[test]
 fn the_kernels_halt_is_said_at_the_handlers_catch_after_a_panic_on_a_write() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let at = head(port);
+    let at = head_position(port);
     sd.daemon().panic_at_the_next_kernel_step(Step::JournalAppend);
     sd.daemon().fail_the_next_checkpoint_step(Step::JournalRepair, ErrorKind::Other);
-    let (st, body) = http(port, "POST", "/op", Some(&owner), create_frame().as_bytes());
+    let (st, body) = http(port, "POST", "/op", Some(&owner), create_frame(CLAIMANT_ACCOUNT, None).as_bytes());
     assert_eq!(st, 500, "{}", String::from_utf8_lossy(&body));
     assert_eq!(
         json(&body)["error"].as_str(),
@@ -254,7 +211,7 @@ fn the_kernels_halt_is_said_at_the_handlers_catch_after_a_panic_on_a_write() {
         sd.daemon().lines_said().join("\n")
     );
     assert!(writes_halted(port), "FINDING (op-D10 (a)): writes.halted is false under the poison");
-    let v = op(port, Some(&owner), &create_frame());
+    let v = op(port, Some(&owner), &create_frame(CLAIMANT_ACCOUNT, None));
     assert_eq!(v["code"].as_str(), Some("poisoned"), "every later write is refused: {v}");
     assert_eq!(
         failures(&sd).iter().filter(|l| l.contains("the kernel halted")).count(),
@@ -262,7 +219,7 @@ fn the_kernels_halt_is_said_at_the_handlers_catch_after_a_panic_on_a_write() {
         "a later refused write adds no second line:\n{}",
         failures(&sd).join("\n")
     );
-    assert_eq!(head(port), at, "nothing committed");
+    assert_eq!(head_position(port), at, "nothing committed");
     sd.shutdown();
 }
 
@@ -276,18 +233,16 @@ fn the_kernels_halt_is_said_at_the_handlers_catch_after_a_panic_on_a_write() {
 /// carrier; the stop still joins (the shutdown returns).
 #[test]
 fn the_checkpoint_threads_death_is_said_once_with_what_is_lost_and_the_backstop_runs_on() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     assert!(!sd.daemon().checkpoint_thread_ended());
     let lines_before = sd.daemon().checkpoint_lines().len();
     sd.daemon().panic_the_checkpoint_thread_next();
     sd.daemon().set_checkpoint_bytes_bound(1);
     commit(port, &owner);
-    wait_until("the checkpoint thread's catch", || sd.daemon().checkpoint_thread_ended());
+    wait_until("the checkpoint thread's catch", WAIT, || sd.daemon().checkpoint_thread_ended());
     assert_eq!(
-        said(&sd, CHECKPOINT_THREAD_ENDED),
+        times_said(&sd, CHECKPOINT_THREAD_ENDED),
         1,
         "FINDING (row 41): the consequence line, once:\n{}",
         sd.daemon().lines_said().join("\n")
@@ -310,7 +265,7 @@ fn the_checkpoint_threads_death_is_said_once_with_what_is_lost_and_the_backstop_
         "no landing line and no backstop line: the thread is gone: {:?}",
         sd.daemon().checkpoint_lines()
     );
-    assert_eq!(said(&sd, CHECKPOINT_THREAD_ENDED), 1, "said once");
+    assert_eq!(times_said(&sd, CHECKPOINT_THREAD_ENDED), 1, "said once");
     // The floor bound and the tick shortened: a live thread would say the
     // floor's clause within a few ticks; the dead one says nothing.
     sd.daemon().set_media_free_space(Some(1));
@@ -336,9 +291,9 @@ fn the_pruners_death_is_said_once_and_the_standing_line_names_it() {
     assert!(!sd.daemon().pruner_thread_ended());
     assert_eq!(sd.daemon().prune_passes_completed(), 0, "no pass under a held walk");
     sd.daemon().panic_the_pruner_next();
-    wait_until("the pruner's catch", || sd.daemon().pruner_thread_ended());
+    wait_until("the pruner's catch", WAIT, || sd.daemon().pruner_thread_ended());
     assert_eq!(
-        said(&sd, PRUNER_THREAD_ENDED),
+        times_said(&sd, PRUNER_THREAD_ENDED),
         1,
         "FINDING (row 41): the consequence line, once:\n{}",
         sd.daemon().lines_said().join("\n")
@@ -347,13 +302,13 @@ fn the_pruners_death_is_said_once_and_the_standing_line_names_it() {
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(sd.daemon().prune_passes_completed(), 0, "no pass runs: the thread is gone");
     sd.daemon().set_standing_interval_millis(50);
-    wait_until("the standing line", || !standing_lines(&sd).is_empty());
+    wait_until("the standing line", WAIT, || !standing_lines(&sd).is_empty());
     assert_eq!(
         standing_lines(&sd)[0],
         "standing: the pruner's thread is gone; CLAIMED-PERMISSIVE",
         "the dead pruner re-said at the tick"
     );
-    assert_eq!(said(&sd, PRUNER_THREAD_ENDED), 1, "said once");
+    assert_eq!(times_said(&sd, PRUNER_THREAD_ENDED), 1, "said once");
     sd.shutdown();
 }
 
@@ -416,7 +371,7 @@ fn a_workers_death_is_said_once_with_the_workers_left_and_the_standing_line_name
         "the reply is written before the fault fires: {}",
         String::from_utf8_lossy(&body)
     );
-    wait_until("the worker's death line", || said(&sd, &death) == 1);
+    wait_until("the worker's death line", WAIT, || times_said(&sd, &death) == 1);
     let (st, body) = get(port, "/health");
     assert_eq!(
         st,
@@ -425,18 +380,12 @@ fn a_workers_death_is_said_once_with_the_workers_left_and_the_standing_line_name
         String::from_utf8_lossy(&body)
     );
     sd.daemon().set_standing_interval_millis(50);
-    wait_until("the standing line", || !standing_lines(&sd).is_empty());
+    wait_until("the standing line", WAIT, || !standing_lines(&sd).is_empty());
     assert_eq!(
         standing_lines(&sd)[0],
         format!("standing: 1 of {n} worker threads are gone"),
         "FINDING (#717): the death stands on the standing line"
     );
-    assert_eq!(said(&sd, &death), 1, "said once");
+    assert_eq!(times_said(&sd, &death), 1, "said once");
     sd.shutdown();
-}
-
-/// One committing write as `session`: a fresh private draft under the
-/// claimant's account. Answers the committed position.
-fn commit(port: u16, session: &str) -> u64 {
-    acked_at(&op(port, Some(session), &create_frame()))
 }

@@ -59,9 +59,7 @@ fn numbers(v: &Value) -> (Value, Value, Value) {
 /// `withheld`, live and in history alike.
 #[test]
 fn the_line_read_numbers_a_draft_live_and_as_it_stood_at_a_past_position() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, "a\\nb");
     let ask = frame(&draft, &[1, 3, 4], &[1, 2, 3, 0]);
@@ -107,9 +105,7 @@ fn the_line_read_numbers_a_draft_live_and_as_it_stood_at_a_past_position() {
 /// nothing; and a list past the wire-list cap is refused at the parse.
 #[test]
 fn the_line_read_refuses_a_position_by_its_index_and_an_over_long_list_at_the_parse() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, "a\\nb");
     let rejected = |frame: &str| {
@@ -170,10 +166,7 @@ fn the_line_read_refuses_a_position_by_its_index_and_an_over_long_list_at_the_pa
 /// the ones before it are not. The bare edition answers as its head does.
 #[test]
 fn a_guest_counts_no_line_break_of_a_run_withheld_from_it_and_each_number_past_it_is_masked() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "x\\ny\\n");
     let draft = draft_with(port, &owner, "s\\nt");

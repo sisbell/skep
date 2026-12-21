@@ -125,12 +125,6 @@ fn read_in_parts(port: u16, token: Option<&str>, at: Option<u64>, doc: &str, ext
     ispans
 }
 
-/// How many reconstruction permits the pool hands out right now.
-fn free_permits(sd: &skepd::Skepd) -> usize {
-    let held: Vec<_> = std::iter::from_fn(|| sd.daemon().try_hold_reconstruction_permit()).collect();
-    held.len()
-}
-
 /// **An image past the ispan budget is answered in pages.** A draft of 5,001 ispans
 /// answers its first 4,096 under the `resp` `image_page`, in the member
 /// `ispans` the whole image carries, with `next` naming the next ordinal,
@@ -141,9 +135,7 @@ fn free_permits(sd: &skepd::Skepd) -> usize {
 /// `ispans` alone, as it did.
 #[test]
 fn an_image_past_the_ispan_budget_is_answered_in_pages_over_the_wire() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (draft, extent, cut_at) = fragmented_draft(port, &owner, 2_500);
     assert_eq!(extent, 5_001);
@@ -188,9 +180,7 @@ fn an_image_past_the_ispan_budget_is_answered_in_pages_over_the_wire() {
 /// and one of a draft its reader may not read is withheld ahead of both.
 #[test]
 fn a_drafts_continuation_is_refused_page_moved_once_the_draft_is_written() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let stranger = seat_stranger(port, 77);
     let (draft, extent, _) = fragmented_draft(port, &owner, 2_500);
@@ -232,9 +222,7 @@ fn a_drafts_continuation_is_refused_page_moved_once_the_draft_is_written() {
 /// landing too.
 #[test]
 fn a_published_documents_continuation_is_answered_from_the_member_its_first_page_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     // A sub-account's draft, which the claimant reads and does not own, so
@@ -286,9 +274,7 @@ fn a_published_documents_continuation_is_answered_from_the_member_its_first_page
 /// pool hands out both its permits.
 #[test]
 fn a_paged_read_at_a_position_is_one_reconstruction() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     for (pieces, pages_expected) in [(2_500u64, 2usize), (6_144, 4)] {
         let (draft, extent, at) = fragmented_draft(port, &owner, pieces);
@@ -330,9 +316,7 @@ fn a_paged_read_at_a_position_is_one_reconstruction() {
 /// and is kept for its own next page.
 #[test]
 fn an_abandoned_paged_read_is_let_go_and_frees_its_permit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (draft, extent, at) = fragmented_draft(port, &owner, PAGE + 1);
     let first_page = image_frame(&draft, 1, extent);
@@ -381,9 +365,7 @@ fn an_abandoned_paged_read_is_let_go_and_frees_its_permit() {
 /// loads no base.
 #[test]
 fn a_page_of_another_position_or_document_is_not_answered_from_a_kept_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (draft, extent, cut_at) = fragmented_draft(port, &owner, 2_500);
     // The position read: both drafts stand cut, neither written since.
@@ -431,9 +413,7 @@ fn a_page_of_another_position_or_document_is_not_answered_from_a_kept_read() {
 /// third is admitted.
 #[test]
 fn a_third_historical_reader_is_refused_while_two_paged_reads_are_kept() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (draft, extent, at) = fragmented_draft(port, &owner, 2_500);
     let (other, _, other_at) = fragmented_draft(port, &owner, 2_500);

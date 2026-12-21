@@ -31,6 +31,8 @@ use std::path::{Path, PathBuf};
 use skep_util::notice::Class;
 use skepd::DEFAULT_PORT;
 
+use crate::common::docs::unled;
+
 fn runbook_md() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
@@ -1446,16 +1448,6 @@ fn cited_after_the_name(text: &str, titles: &[(String, String)]) -> Vec<(usize, 
         }
     }
     found
-}
-
-/// A line with a comment's leader, `//!`, `///`, `//` or `#`, and the space
-/// before and after it, taken off.
-fn unled(line: &str) -> &str {
-    let line = line.trim_start();
-    ["//!", "///", "//", "#"]
-        .iter()
-        .find_map(|leader| line.strip_prefix(leader))
-        .map_or(line, str::trim_start)
 }
 
 /// Each citation the file's own prose makes, with its line: `(Title, step

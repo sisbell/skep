@@ -17,7 +17,6 @@ use crate::common;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use common::*;
-use serde_json::Value;
 use skep_identity::{encode_retire, Fingerprint};
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -274,30 +273,6 @@ fn open_tokens(port: u16) -> Tokens {
     }
 }
 
-fn next_prefix(port: u16, parent: &str) -> String {
-    let v = op(port, None, &format!(r#"{{"op":"next_account_prefix","parent":"{parent}"}}"#));
-    expect_resp(&v, "maybe_addr")["addr"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no delegable prefix under {parent}: {v}"))
-        .to_string()
-}
-
-fn delegate(port: u16, session: &str, parent: &str, id: u64) -> String {
-    let prefix = next_prefix(port, parent);
-    let v = op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"delegate","new_prefix":"{prefix}","new_id":{id}}}"#),
-    );
-    acked_addr(&v)
-}
-
-fn create_doc(port: u16, session: &str, account: &str) -> String {
-    let v =
-        op(port, Some(session), &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#));
-    acked_addr(&v)
-}
-
 fn seed_text(port: u16, session: &str, doc: &str, text: &str) {
     let v = op(
         port,
@@ -420,20 +395,6 @@ fn build_fixture(
 
 // ── the walk ─────────────────────────────────────────────────────────────
 
-fn verdict(v: &Value) -> String {
-    match v["resp"].as_str() {
-        Some("ack") | Some("ack_addr") | Some("ack_edit") => OK.to_string(),
-        // The daemon-originated family carries its refusal token in
-        // `detail`; the cell asserts both (`code:detail`, as `auth_wire`
-        // spells it). Store rejections stand on the code alone.
-        Some("rejected") => match (v["code"].as_str().unwrap_or("?"), v["detail"].as_str()) {
-            ("credential_refused", Some(d)) => format!("credential_refused:{d}"),
-            (code, _) => code.to_string(),
-        },
-        other => format!("resp:{other:?}"),
-    }
-}
-
 /// One cell: build the row's frame for this caller (minting per-cell fresh
 /// resources where the row consumes them), send it, return the verdict.
 fn run_cell(
@@ -479,7 +440,7 @@ fn cell_frame(
             format!(r#"{{"op":"create_new_document","account":"{}"}}"#, fixture.owner_account)
         }
         "delegate" => {
-            let prefix = next_prefix(port, &fixture.owner_account);
+            let prefix = next_prefix_under(port, None, &fixture.owner_account);
             let id = Counters::next(&counters.principal);
             format!(r#"{{"op":"delegate","new_prefix":"{prefix}","new_id":{id}}}"#)
         }
@@ -1193,9 +1154,7 @@ fn a_principal_under_a_listed_prefix_is_closed_at_every_write_and_its_handshake_
 /// design).
 #[test]
 fn an_idempotency_id_is_keyed_by_session_and_op_kind_and_dies_with_the_process() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
 
     let boot = open_session(port, 0);
     let acc_a = delegate(port, &boot, "1", 1);

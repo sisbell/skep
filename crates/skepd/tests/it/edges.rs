@@ -113,15 +113,6 @@ fn assert_no_digit(lines: &[String]) {
     }
 }
 
-/// Poll until `holds`, within a deadline, naming what never came.
-fn wait_until(what: &str, holds: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !holds() {
-        assert!(Instant::now() < deadline, "{what}: not within 20 s");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 // ── P1: the six pools' five pairs ────────────────────────────────────────
 
 /// One pool under the fence: the word its lines name it by (the refusal's
@@ -265,9 +256,7 @@ fn the_pools_pair_is_said_once_per_episode(sd: &Skepd, pool: &Pool) {
 /// `history`.
 #[test]
 fn the_history_pools_pair_is_said_once_per_episode() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let pool = Pool {
         word: "history",
         hold: Daemon::try_hold_reconstruction_permit,
@@ -292,9 +281,7 @@ fn the_history_pools_pair_is_said_once_per_episode() {
 /// the word `scan`.
 #[test]
 fn the_scan_pools_pair_is_said_once_per_episode() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let pool = Pool {
         word: "scan",
         hold: Daemon::try_hold_scan_permit,
@@ -320,9 +307,7 @@ fn the_scan_pools_pair_is_said_once_per_episode() {
 /// daemon's — the word `fetch`.
 #[test]
 fn the_fetch_pools_pair_is_said_once_per_episode_through_the_gates_door() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let bytes = b"a small picture the owner fetches";
     put_whole(port, &owner, bytes);
@@ -354,9 +339,7 @@ fn the_fetch_pools_pair_is_said_once_per_episode_through_the_gates_door() {
 /// taken).
 #[test]
 fn the_upload_pools_pair_is_said_once_per_episode_and_its_landing_counts_the_refusals() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let pool = Pool {
         word: "upload",
@@ -383,9 +366,7 @@ fn the_upload_pools_pair_is_said_once_per_episode_and_its_landing_counts_the_ref
 /// does.
 #[test]
 fn the_write_pools_pair_is_said_once_per_episode() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let frame = create_frame(CLAIMANT_ACCOUNT, None);
     let pool = Pool {
@@ -401,18 +382,6 @@ fn the_write_pools_pair_is_said_once_per_episode() {
 
 // ── P2: the live-stream budget ───────────────────────────────────────────
 
-/// One raw `GET /events` connection, returning the first bytes the daemon
-/// sends — a served stream's `200` head, or nothing for a refused one (the
-/// clean close `events.rs` pins).
-fn raw_events(port: u16) -> (TcpStream, Vec<u8>) {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect /events");
-    s.set_read_timeout(Some(Duration::from_secs(10))).expect("read timeout");
-    s.write_all(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").expect("write request");
-    let mut head = [0u8; 256];
-    let n: usize = s.read(&mut head).unwrap_or_default();
-    (s, head[..n].to_vec())
-}
-
 /// P2 — THE BUDGET's PAIR (m12; §6's row): 64 streams open and the 65th
 /// refused with the clean close → exactly one `failure: the live-stream
 /// budget is saturated`; a 66th → none; one stream closed, its slot reaped
@@ -422,9 +391,7 @@ fn raw_events(port: u16) -> (TcpStream, Vec<u8>) {
 /// count on either line, the budget's size unsaid.
 #[test]
 fn the_budgets_pair_is_said_at_the_65th_stream_and_at_the_first_admission_a_hold_down_later() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let lines = || said(&sd, "live-stream budget");
     let failure = "failure: the live-stream budget is saturated".to_string();
 
@@ -493,9 +460,7 @@ fn the_budgets_pair_is_said_at_the_65th_stream_and_at_the_first_admission_a_hold
 /// nothing throughout: the budget has room.
 #[test]
 fn the_stream_threads_pair_is_said_once_per_episode() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let lines = || said(&sd, "live stream:");
     let text = "Resource temporarily unavailable";
     let failure = format!(
@@ -528,7 +493,7 @@ fn the_stream_threads_pair_is_said_once_per_episode() {
     assert!(head.starts_with(b"HTTP/1.1 200 "), "a stream past the hold-down is served");
     // The landing is said on the worker beside the spawn, and the head on
     // the stream's own thread, so the head may come first.
-    wait_until("the landing", || lines().len() == 2);
+    wait_until("the landing", WAIT, || lines().len() == 2);
     assert_eq!(lines(), [failure.clone(), landing.clone()], "FINDING (m12): the second edge");
     let (_after, head) = raw_events(port);
     assert!(head.starts_with(b"HTTP/1.1 200 "));
@@ -560,9 +525,7 @@ fn the_stream_threads_pair_is_said_once_per_episode() {
 /// the unit suite's.
 #[test]
 fn the_challenge_pair_is_said_at_a_live_eviction_once_and_at_a_clean_mint_a_hold_down_later() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let lines = || said(&sd, "challenge store:");
     let mint = || {
         let (st, body) = get(port, "/challenge?principal=7");
@@ -630,9 +593,7 @@ fn the_challenge_pair_is_said_at_a_live_eviction_once_and_at_a_clean_mint_a_hold
 /// `{n}` every worker's failures counted; `/health` 200 after.
 #[test]
 fn the_accept_pair_is_said_once_across_two_workers_and_recovered_after_the_hold_down() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let lines = || said(&sd, "worker: accept");
     let text = "Too many open files (os error 24)";
     let (st, _) = get(port, "/health");
@@ -650,7 +611,7 @@ fn the_accept_pair_is_said_once_across_two_workers_and_recovered_after_the_hold_
         Daemon::fail_the_next_accepts(2, ErrorKind::Other, text);
         let first = TcpStream::connect(("127.0.0.1", port)).expect("connect");
         let second = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-        wait_until("the seam's two accepts", || Daemon::accept_faults_remaining() == 0);
+        wait_until("the seam's two accepts", WAIT, || Daemon::accept_faults_remaining() == 0);
         drop((first, second));
         let (_, workers) = Daemon::accept_faults_fired();
         if workers >= 2 {
@@ -817,7 +778,7 @@ fn the_worker_pools_pair_is_said_as_the_last_worker_is_taken_and_after_the_hold_
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(lines(), Vec::<String>::new(), "one worker free: nothing said");
     held.push(hold());
-    wait_until("the last worker taken", || !lines().is_empty());
+    wait_until("the last worker taken", WAIT, || !lines().is_empty());
     assert_eq!(lines(), [failure], "FINDING (m12): the saturation, once, its text whole");
 
     // Behind them, in the backlog: answered once a worker frees, unsaid.
@@ -832,7 +793,7 @@ fn the_worker_pools_pair_is_said_as_the_last_worker_is_taken_and_after_the_hold_
 
     // Past the hold-down, the landing — the clock advanced at each try, since
     // a try that takes the last free worker restarts the hold-down.
-    wait_until("the landing", || {
+    wait_until("the landing", WAIT, || {
         sd.daemon().advance_edge_clock_ms(PAST_THE_HOLD_DOWN_MS);
         get(port, "/health").0 == 200 && lines().len() == 2
     });

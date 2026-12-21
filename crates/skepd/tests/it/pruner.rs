@@ -21,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use skep_blobs::{HashFunction, Store};
-use skep_identity::{encode_retire, Fingerprint};
+use skep_identity::Fingerprint;
 
 use crate::common;
 use crate::media::{seed_pre_fence_draft, unknown_schema_value};
@@ -41,13 +41,6 @@ fn usage_of(port: u16, token: &str) -> (u64, u64) {
     assert_eq!(st, 200, "{}", String::from_utf8_lossy(&body));
     let v = json(&body);
     (v["base"].as_u64().expect("base"), v["pending"].as_u64().expect("pending"))
-}
-
-/// A retire record naming `fps`, as its atom JSON fragment.
-fn retire_atom(fps: &[&str]) -> String {
-    let parsed: Vec<Fingerprint> =
-        fps.iter().map(|h| Fingerprint::parse_hex(h).expect("64 hex")).collect();
-    json_atom(&encode_retire(&parsed))
 }
 
 /// ONE CREDENTIAL RETIREMENT from the anchor's session: the device key's
@@ -84,9 +77,7 @@ fn retire_the_device_key(port: u16, anchor: &str) -> serde_json::Value {
 /// unlinks nothing more. The pass is the hook's, the cadence's twin.
 #[test]
 fn a_pass_unlinks_the_lapsed_unreferenced_files_alone() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let referenced = seeded_bytes(3_000, 1);
     let unreferenced = seeded_bytes(4_000, 2);
@@ -126,9 +117,7 @@ fn a_pass_unlinks_the_lapsed_unreferenced_files_alone() {
 /// reference.
 #[test]
 fn a_pass_removes_the_expired_partials_and_keeps_the_standing_ones() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let (st, _, resp) = blob_create(port, Some(&token), 10, b"hello");
     assert_eq!(st, 200);
@@ -163,9 +152,7 @@ fn a_pass_removes_the_expired_partials_and_keeps_the_standing_ones() {
 /// removed, the next pass unlinks.
 #[test]
 fn a_foreign_designation_directory_halts_the_unlink_pass_and_the_partials_still_go() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let lapsing = seeded_bytes(2_000, 7);
     put_whole(port, &token, &lapsing);
@@ -241,9 +228,7 @@ fn a_value_naming_the_kind_under_no_schema_halts_the_unlink_pass() {
 /// gone when the pass ends, the referenced one stands.
 #[test]
 fn a_retirement_commits_while_a_pass_drains() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let anchor = open_signed_session(port, CLAIMANT_PRINCIPAL, &anchor_key());
     let referenced = seeded_bytes(1_000, 100);
@@ -490,9 +475,7 @@ fn without_the_pass_duration(line: &str) -> String {
 fn a_failed_step_never_skips_the_compaction_that_lifts_a_stop() {
     use skep_media::limits::{COMPACTION_MIN_LINES, COMPACTION_TRIGGER};
     use skep_media::pruner::PassStep;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let logs = dir.path().join("blobs");
     let lines = |name: &str| fs::read_to_string(logs.join(name)).unwrap().lines().count();

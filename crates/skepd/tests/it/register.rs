@@ -58,10 +58,7 @@ fn atom_text(items: &Value) -> String {
 /// direction; and the exception set only GROWS across positions (PUB-8.26).
 #[test]
 fn i1_a_publication_is_fixed_at_birth_at_every_position_and_the_exception_set_only_grows() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     // A publish op MUST NOT exist, in either direction (PUB-1.9): the wire
@@ -150,10 +147,7 @@ fn i1_a_publication_is_fixed_at_birth_at_every_position_and_the_exception_set_on
 /// nothing; a member projects to its document (PUB-2.15).
 #[test]
 fn i1_d_a_pinned_member_s_image_at_any_later_position_equals_its_image_at_mint() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     let e = edition_with(port, &signed, "abc");
@@ -205,10 +199,7 @@ fn i1_d_a_pinned_member_s_image_at_any_later_position_equals_its_image_at_mint()
 /// PUB-2.66).
 #[test]
 fn i1_e_a_credential_deposit_appends_to_the_head_alone_and_a_pinned_member_never_grows() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     let m1 = acked_addr(&version_of(port, &signed, CLAIMANT_DOC1, None)); // k−1
     let m2 = acked_addr(&version_of(port, &signed, CLAIMANT_DOC1, None)); // k, the head
@@ -262,10 +253,7 @@ fn i1_e_a_credential_deposit_appends_to_the_head_alone_and_a_pinned_member_never
 /// (PUB-6.24).
 #[test]
 fn i2_a_a_reference_into_a_draft_is_public_and_the_draft_s_existence_and_owner_are_visible() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let d = draft_with(port, &owner, "ab");
     let inside = format!("{d}.0.1.1");
@@ -305,10 +293,7 @@ fn i2_a_a_reference_into_a_draft_is_public_and_the_draft_s_existence_and_owner_a
 /// (PUB-1.57).
 #[test]
 fn i2_b_revoking_the_origin_s_grant_withdraws_delivery_at_once_wherever_the_ispans_sit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let d = draft_with(port, &owner, "abcde");
     let b = seat_stranger(port, 911);
@@ -342,10 +327,7 @@ fn i2_b_revoking_the_origin_s_grant_withdraws_delivery_at_once_wherever_the_ispa
 /// `show_origin` naming D's I-space whole, while the grantee reads the bytes.
 #[test]
 fn i2_d_a_born_published_fork_carries_the_draft_s_addresses_publicly_and_never_its_bytes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let d = draft_with(port, &owner, "abcde");
     let b = seat_stranger(port, 921);
@@ -404,10 +386,7 @@ fn guest_projection(port: u16, public_link: &str) -> (Option<String>, Vec<Value>
 /// birth (I3.b, PUB-6.43), is what a bare delegate-then-mint leaves.
 #[test]
 fn i3_a_a_bare_op_stream_leaves_the_guest_projection_unchanged_but_for_content_empty_home_births() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let pub_l = ghost_link(port, &signed, CLAIMANT_DOC1, 31);
     let s = seat_stranger(port, 931);
@@ -459,10 +438,7 @@ fn i3_a_a_bare_op_stream_leaves_the_guest_projection_unchanged_but_for_content_e
 /// filters), and the guest's dump is unchanged by it (PUB-6.60, PUB-8.26).
 #[test]
 fn i3_a_a_draft_homed_supersession_claim_over_public_links_stays_out_of_the_guest_projection() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let l1 = ghost_link(port, &signed, CLAIMANT_DOC1, 41);
     let l2 = ghost_link(port, &signed, CLAIMANT_DOC1, 42);
@@ -486,10 +462,7 @@ fn i3_a_a_draft_homed_supersession_claim_over_public_links_stays_out_of_the_gues
 /// `nullify` row, PUB-6.34), and the signed session lands it.
 #[test]
 fn i3_c_a_draft_homed_nullify_of_a_public_link_takes_the_gate_on_the_target_s_home() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let j = owner_draft(port, &owner);
     let l = ghost_link(port, &signed, CLAIMANT_DOC1, 41);
@@ -511,10 +484,7 @@ fn i3_c_a_draft_homed_nullify_of_a_public_link_takes_the_gate_on_the_target_s_ho
 /// doc 1 and `d_a` a draft is refused; signed, it lands both deposits.
 #[test]
 fn i3_c_edit_link_takes_the_gate_on_the_successor_s_own_home() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let j = owner_draft(port, &owner);
     let l = ghost_link(port, &signed, CLAIMANT_DOC1, 51);
@@ -538,10 +508,7 @@ fn i3_c_edit_link_takes_the_gate_on_the_successor_s_own_home() {
 /// row on ITS OWN home"; PUB-6.34: nothing public may be written bare).
 #[test]
 fn i3_c_edit_link_takes_the_gate_on_the_claim_s_own_home() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let j = owner_draft(port, &owner);
     let l = ghost_link(port, &signed, CLAIMANT_DOC1, 61);
@@ -568,9 +535,7 @@ fn i3_c_edit_link_takes_the_gate_on_the_claim_s_own_home() {
 /// node.
 #[test]
 fn i3_e_delegate_stands_outside_the_gate_and_register_node_is_the_registrars() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let boot = open_session(port, 0);
     let (acct, sess) = delegate_under(port, &boot, "1", 941);
@@ -603,10 +568,7 @@ fn i3_e_delegate_stands_outside_the_gate_and_register_node_is_the_registrars() {
 /// draft-homed authority record authorizes nothing — and the doc-1 grant does.
 #[test]
 fn i4_a_b_a_grant_admits_only_from_the_issuer_s_own_published_doc_1() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let d = draft_with(port, &owner, "s");
     let b = seat_stranger(port, 951); // the would-be grantee
@@ -648,10 +610,7 @@ fn i4_a_b_a_grant_admits_only_from_the_issuer_s_own_published_doc_1() {
 /// face (PUB-5.21); the `nullify` of a grant is refused (`nullify_class.rs`).
 #[test]
 fn i4_c_d_supersession_from_the_same_home_is_the_only_revocation_and_grants_are_additive() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let d = draft_with(port, &owner, "s");
     let b = seat_stranger(port, 961);
@@ -706,10 +665,7 @@ fn i4_c_d_supersession_from_the_same_home_is_the_only_revocation_and_grants_are_
 /// render.
 #[test]
 fn i6_a_the_shot_composes_from_the_rendered_ispans_never_the_draft_s_arrangement_at_commit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let e = edition_with(port, &signed, "abc");
     // The staging draft: the head by reference, then "xy" — rendered.

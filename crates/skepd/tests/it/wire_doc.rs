@@ -29,44 +29,7 @@ use skep_retrieval::{
 use skep_core::codec::{doc_metadata_reply, EntryReply};
 use skepd::JsonCodec;
 
-fn wire_md() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/wire.md");
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
-}
-
-/// (kind, name, json body) for every marked fenced block.
-fn blocks() -> Vec<(String, String, String)> {
-    let text = wire_md();
-    let mut out = Vec::new();
-    let mut lines = text.lines().peekable();
-    while let Some(line) = lines.next() {
-        let Some(rest) = line.trim().strip_prefix("<!-- wire:") else { continue };
-        let rest = rest.trim().trim_end_matches("-->").trim();
-        let mut parts = rest.split_whitespace();
-        let kind = parts.next().expect("marker kind").to_string();
-        let name = parts.next().expect("marker name").to_string();
-        while let Some(l) = lines.peek() {
-            if l.trim().is_empty() {
-                lines.next();
-            } else {
-                break;
-            }
-        }
-        let fence = lines.next().unwrap_or_else(|| panic!("no fence after marker '{name}'"));
-        assert!(fence.trim().starts_with("```"), "marker '{name}' not followed by a fence");
-        let mut body = String::new();
-        for l in lines.by_ref() {
-            if l.trim().starts_with("```") {
-                break;
-            }
-            body.push_str(l);
-            body.push('\n');
-        }
-        out.push((kind, name, body));
-    }
-    assert!(!out.is_empty(), "wire.md carries no marked examples");
-    out
-}
+use crate::fuzz_common::{blocks, wire_md};
 
 const OP_NAMES: [&str; 54] = [
     "create_new_document",
@@ -1780,13 +1743,11 @@ fn doc_states_an_edit_carries_no_landing_and_the_codec_refuses_one() {
 /// the bound to the millisecond is `history.rs`'s own unit test's.
 #[test]
 fn doc_states_a_paged_past_read_is_one_reconstruction_and_when_it_is_let_go() {
-    use crate::common::{acked_at, draft_with, edit_frame, expect_resp, image_frame, insert_text, op, op_at_ok, open_session, spanset_frame, spawn, CLAIMANT_PRINCIPAL};
+    use crate::common::{acked_at, claimed_board, draft_with, edit_frame, expect_resp, image_frame, insert_text, op, op_at_ok, open_session, spanset_frame, CLAIMANT_PRINCIPAL};
 
     let history = prose("\n## Reading history", &["\n## The commit stream"]);
     let idle_ms = figure_after(&history, "**`KEPT_READ_IDLE` = ") as u64 * 1_000;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = draft_with(port, &owner, &"a".repeat(2_501));
     let cuts: Vec<(u64, u64, &str)> = (2..=2_501).map(|at| (at, 0, "b")).collect();

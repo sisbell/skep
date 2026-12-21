@@ -137,14 +137,9 @@ fn land_record(port: u16, token: &str, home: &str, ty: &str, to: &str, atom: &st
 }
 
 /// One retire record naming `keys`' fingerprints, as its atom JSON fragment.
-fn retire_atom(keys: &[&SigningKey]) -> String {
+fn retire_keys_atom(keys: &[&SigningKey]) -> String {
     let parsed: Vec<Fingerprint> = keys.iter().map(|sk| Fingerprint::of(&public_key_of(sk))).collect();
     json_atom(&encode_retire(&parsed))
-}
-
-/// The hired account's doc 1, minted published from its own session.
-fn mint_doc_one(port: u16, signed: &str, account: &str) -> String {
-    acked_addr(&op(port, Some(signed), &create_frame(account, Some(true))))
 }
 
 /// THE PROBE JOURNAL (the hire, then the holder's own enroll): a hired
@@ -237,11 +232,11 @@ fn the_retired_key_variants_survive_a_reopen() {
         // The rotation: hire k3, enroll k4, retire k3 from the k4 session.
         let (rotated, doc1, _k3_session) = probe(port, 4200, &k3, &k4, false);
         let k4_session = open_signed_session(port, 4200, &k4);
-        land_record(port, &k4_session, &doc1, T_RETIRE, &rotated, &retire_atom(&[&k3]));
+        land_record(port, &k4_session, &doc1, T_RETIRE, &rotated, &retire_keys_atom(&[&k3]));
         // The lost device: hire k5 as the ANCHOR, enroll k6 (a device) from
         // the k5 session, retire k6 from that same anchor session.
         let (lost_device, doc1, k5_session) = probe(port, 4300, &k5, &k6, true);
-        land_record(port, &k5_session, &doc1, T_RETIRE, &lost_device, &retire_atom(&[&k6]));
+        land_record(port, &k5_session, &doc1, T_RETIRE, &lost_device, &retire_keys_atom(&[&k6]));
 
         let accounts = [CLAIMANT_ACCOUNT, rotated.as_str(), lost_device.as_str()];
         let (at, tables) = live_tables(port, &accounts);
@@ -387,14 +382,14 @@ fn op_at_key_set_equals_the_live_table_at_every_position() {
         land_record(port, &r_signed, &r_doc1, T_ENROLL, &accounts[2], &enroll_atom(&[&keys[3]]));
         record(port);
         let k3_session = open_signed_session(port, 4600, &keys[3]);
-        land_record(port, &k3_session, &r_doc1, T_RETIRE, &accounts[2], &retire_atom(&[&keys[2]]));
+        land_record(port, &k3_session, &r_doc1, T_RETIRE, &accounts[2], &retire_keys_atom(&[&keys[2]]));
         record(port);
         // The lost device.
         let l_signed = hire_flagged(port, &console, &accounts[3], 4700, &keys[4], true);
         let l_doc1 = mint_doc_one(port, &l_signed, &accounts[3]);
         land_record(port, &l_signed, &l_doc1, T_ENROLL, &accounts[3], &enroll_atom(&[&keys[5]]));
         record(port);
-        land_record(port, &l_signed, &l_doc1, T_RETIRE, &accounts[3], &retire_atom(&[&keys[5]]));
+        land_record(port, &l_signed, &l_doc1, T_RETIRE, &accounts[3], &retire_keys_atom(&[&keys[5]]));
         record(port);
         // A hire with no holder act after it, and a second key by the console.
         let _idle = hire_flagged(port, &console, &accounts[4], 4800, &keys[6], false);

@@ -78,8 +78,9 @@ use serde_json::Value;
 use skepd::{bind, serve_bound, AuthOptions, Daemon, Origin, Skepd, DEFAULT_WORKERS};
 
 use crate::common::{
-    acked_addr, acked_at, expect_resp, get, http, json, op, open_session, seed_ats, spawn, Sse,
-    CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL, SEED_FIRST_AT, SEED_HEAD,
+    acked_addr, changes, commit, get, http, json, op, open_session, owner_draft, rotate_a_segment,
+    seed_ats, spawn, wait_until, Sse, CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL, SEED_FIRST_AT,
+    SEED_HEAD,
 };
 
 /// The tests here hold the walk one at a time (the module doc).
@@ -109,19 +110,6 @@ impl Drop for Held {
 
 fn hold() -> Held {
     Held(HOLD.lock().unwrap_or_else(PoisonError::into_inner))
-}
-
-/// One committing write as `session`: a fresh private draft under the
-/// claimant's account — one record, so the position advances by one.
-fn commit(port: u16, session: &str) -> u64 {
-    acked_at(&op(port, Some(session), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)))
-}
-
-/// `GET /changes?{query}` as `token` (`None` = the guest): the status and
-/// the body.
-fn changes(port: u16, token: Option<&str>, query: &str) -> (u16, Value) {
-    let (st, body) = http(port, "GET", &format!("/changes?{query}"), token, b"");
-    (st, json(&body))
 }
 
 /// The positions of a page's entries.
@@ -235,20 +223,11 @@ fn spawn_under_the_hold(dir: &Path) -> Skepd {
     panic!("the reopen lost the journal-lock race twelve times running")
 }
 
-/// Poll until `done`, within the suite's patience, naming what never came.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 /// Release the hold and wait for the landing: the region landed, the set
 /// sorted and the four files rewritten.
 fn release_and_land(sd: &Skepd) {
     Daemon::release_the_feed_walk();
-    wait_until("the walk's landing", || !sd.daemon().feed_walk_pending());
+    wait_until("the walk's landing", PATIENCE, || !sd.daemon().feed_walk_pending());
 }
 
 /// The four derived files, in their table's order.
@@ -357,7 +336,7 @@ fn lose_the_index(dir: &Path) {
 
 /// The walk's `open:` line for the set, awaited.
 fn await_the_sort_open_line(sd: &Skepd) -> String {
-    wait_until("the sort's open: line", || {
+    wait_until("the sort's open: line", PATIENCE, || {
         !lines_with(sd, "open: feed-index.log covers").is_empty()
     });
     let open = lines_with(sd, "open: feed-index.log covers");
@@ -421,12 +400,12 @@ fn is_the_walks_landing(line: &str) -> bool {
 /// walk's release where the walk lands, so the pruner's line precedes the
 /// walk's on the record too.
 fn after_the_first_pass(sd: &Skepd) {
-    wait_until("the pruner's first pass's line", || !lines_with(sd, "landing: pruner: ").is_empty());
+    wait_until("the pruner's first pass's line", PATIENCE, || !lines_with(sd, "landing: pruner: ").is_empty());
 }
 
 /// The `open:` line of the walk, awaited.
 fn await_the_open_line(sd: &Skepd) -> String {
-    wait_until("the walk's open: line", || !lines_with(sd, "open: commits.log covers").is_empty());
+    wait_until("the walk's open: line", PATIENCE, || !lines_with(sd, "open: commits.log covers").is_empty());
     let open = lines_with(sd, "open: commits.log covers");
     assert_eq!(open.len(), 1, "the open: line once: {open:?}");
     open[0].clone()
@@ -557,7 +536,7 @@ fn the_walk_runs_behind_the_listener_and_the_landing_restores_the_feed() {
     let mut sse = Sse::connect(port);
     let at = commit(port, &owner);
     assert_eq!(at, head + 1);
-    wait_until("the commit on /events", || sse.expect_commit() >= at);
+    wait_until("the commit on /events", PATIENCE, || sse.expect_commit() >= at);
     let (st, v) = changes(port, Some(&owner), &format!("since={head}"));
     assert_eq!(st, 200);
     assert_eq!(positions(&v), [at], "the write recorded in memory serves above the head: {v}");
@@ -796,7 +775,7 @@ fn the_walks_death_is_said_once_and_the_board_serves_with_the_region_pending() {
          every write since this open is held in memory alone, and the restart's walk re-covers \
          each as a bare entry, its key and its time lost — restart soon"
     );
-    wait_until("the catch's line", || !lines_with(&sd, "failure: the feed walk ended").is_empty());
+    wait_until("the catch's line", PATIENCE, || !lines_with(&sd, "failure: the feed walk ended").is_empty());
     assert_eq!(lines_with(&sd, "failure: the feed walk ended"), std::slice::from_ref(&ended), "FINDING (row 41)");
     assert_eq!(sd.daemon().feed_pending_region(), Some((low, head)), "the region pends for the uptime");
     // The pruner's own landing line is on the record; the walk's never comes.
@@ -818,7 +797,7 @@ fn the_walks_death_is_said_once_and_the_board_serves_with_the_region_pending() {
     let (st, v) = changes(port, Some(&owner), &format!("since={head}"));
     assert_eq!((st, positions(&v)), (200, vec![at]), "a write is admitted and serves above the head: {v}");
     sd.daemon().set_standing_interval_millis(50);
-    wait_until("the standing line", || !lines_with(&sd, "standing: ").is_empty());
+    wait_until("the standing line", PATIENCE, || !lines_with(&sd, "standing: ").is_empty());
     let standing = lines_with(&sd, "standing: ");
     assert_eq!(
         standing[0],
@@ -846,18 +825,31 @@ fn the_walks_death_is_said_once_and_the_board_serves_with_the_region_pending() {
     sd.shutdown();
 }
 
-/// Six bulk prepends into `doc` from `session` — a segment has to rotate
-/// before anything below it can be reclaimed (`changes.rs`'s recipe).
-fn rotate_a_segment(port: u16, session: &str, doc: &str) {
-    let bulk = "z".repeat(262_144);
-    for _ in 0..6 {
-        let v = op(
-            port,
-            Some(session),
-            &format!(r#"{{"op":"insert","doc":"{doc}","at":{{"subspace":"1","ordinal":"1"}},"values":["{bulk}"]}}"#),
-        );
-        expect_resp(&v, "ack_addr");
+/// A board over `dir`, its cadence parked, that took two checkpoints of its
+/// own — A, then B a rotated segment and three commits later — and three
+/// commits above B, then shut down: the retained pair at a reopen is A and
+/// B and nothing else. Answers A's position, B's and the head.
+fn two_checkpoints_and_three_commits_above(dir: &Path) -> (u64, u64, u64) {
+    let sd = spawn(dir);
+    let port = sd.port();
+    sd.daemon().park_the_cadence();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let doc = owner_draft(port, &owner);
+    rotate_a_segment(port, &owner, &doc);
+    let a = commit(port, &owner);
+    sd.daemon().checkpoint_now();
+    for _ in 0..3 {
+        commit(port, &owner);
     }
+    rotate_a_segment(port, &owner, &doc);
+    let b = commit(port, &owner);
+    sd.daemon().checkpoint_now();
+    let mut head = b;
+    for _ in 0..3 {
+        head = commit(port, &owner);
+    }
+    sd.shutdown();
+    (a, b, head)
 }
 
 /// T10 — A CHECKPOINT DURING THE WALK DOES NOT REWRITE THE FILE (§3.3
@@ -875,31 +867,7 @@ fn rotate_a_segment(port: u16, session: &str, doc: &str) {
 fn a_checkpoint_during_the_walk_defers_its_rewrite_to_the_landing() {
     let _held = hold();
     let dir = tempfile::tempdir().expect("tempdir");
-    let (a, b, head) = {
-        let sd = spawn(dir.path());
-        let port = sd.port();
-        // The cadence parked: the two checkpoints are this test's own, so
-        // the retained pair at the reopen is A and B and nothing else.
-        sd.daemon().park_the_cadence();
-        let owner = open_session(port, CLAIMANT_PRINCIPAL);
-        let v = op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#));
-        let doc = acked_addr(&v);
-        rotate_a_segment(port, &owner, &doc);
-        let a = commit(port, &owner);
-        sd.daemon().checkpoint_now();
-        for _ in 0..3 {
-            commit(port, &owner);
-        }
-        rotate_a_segment(port, &owner, &doc);
-        let b = commit(port, &owner);
-        sd.daemon().checkpoint_now();
-        let mut head = b;
-        for _ in 0..3 {
-            head = commit(port, &owner);
-        }
-        sd.shutdown();
-        (a, b, head)
-    };
+    let (a, b, head) = two_checkpoints_and_three_commits_above(dir.path());
     let low = a + 1;
     tear_to(dir.path(), low);
 
@@ -1186,7 +1154,7 @@ fn writes_while_the_set_pends_take_no_index_line_and_land_whole() {
     let mut sse = Sse::connect(port);
     let at = commit(port, &owner);
     assert_eq!(at, head + 1, "admitted at the next position");
-    wait_until("the commit on /events", || sse.expect_commit() >= at);
+    wait_until("the commit on /events", PATIENCE, || sse.expect_commit() >= at);
     let (st, v) = changes(port, Some(&owner), &format!("since={head}"));
     assert_eq!((st, positions(&v)), (200, vec![at]), "served from memory above the set: {v}");
     assert_eq!(v["changes"][0]["op"].as_str(), Some("create_new_document"), "whole: {v}");
@@ -1300,7 +1268,7 @@ fn a_kill_mid_sort_keeps_the_positions_sorted_so_far_and_the_next_open_pends_the
 
     let sd = spawn_holding_the_walk_after_sorting(dir.path(), 3);
     let port = sd.port();
-    wait_until("three positions sorted", || sd.daemon().feed_pending_set() == bare[3..]);
+    wait_until("three positions sorted", PATIENCE, || sd.daemon().feed_pending_set() == bare[3..]);
     assert_eq!(
         coverage_of(dir.path(), "feed-index.log"),
         bare[2],
@@ -1395,7 +1363,7 @@ fn a_supervisor_restarting_before_the_sort_finishes_sees_health_each_time_and_th
         // Two more sorted — the walk parks there — or, where no more than
         // two were left, the landing itself: the set empties ahead of the
         // landing's rewrite, so an empty set is not yet a landing.
-        wait_until("two more positions sorted, or the landing", || {
+        wait_until("two more positions sorted, or the landing", PATIENCE, || {
             (expect_left > 0 && sd.daemon().feed_pending_set().len() <= expect_left)
                 || !sd.daemon().feed_walk_pending()
         });
@@ -1431,33 +1399,7 @@ fn a_supervisor_restarting_before_the_sort_finishes_sees_health_each_time_and_th
 fn a_checkpoint_during_the_sort_defers_its_rewrite_to_the_landing() {
     let _held = hold();
     let dir = tempfile::tempdir().expect("tempdir");
-    let (a, b, head) = {
-        let sd = spawn(dir.path());
-        let port = sd.port();
-        sd.daemon().park_the_cadence();
-        let owner = open_session(port, CLAIMANT_PRINCIPAL);
-        let v = op(
-            port,
-            Some(&owner),
-            &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-        );
-        let doc = acked_addr(&v);
-        rotate_a_segment(port, &owner, &doc);
-        let a = commit(port, &owner);
-        sd.daemon().checkpoint_now();
-        for _ in 0..3 {
-            commit(port, &owner);
-        }
-        rotate_a_segment(port, &owner, &doc);
-        let b = commit(port, &owner);
-        sd.daemon().checkpoint_now();
-        let mut head = b;
-        for _ in 0..3 {
-            head = commit(port, &owner);
-        }
-        sd.shutdown();
-        (a, b, head)
-    };
+    let (a, b, head) = two_checkpoints_and_three_commits_above(dir.path());
     // The tail above A bared by a reopen's walk — the floor stands at A, so
     // no page from 0 is read here — then the index lost.
     tear_to(dir.path(), a + 1);

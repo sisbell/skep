@@ -39,7 +39,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 use skepd::{
@@ -48,12 +48,16 @@ use skepd::{
 };
 
 use crate::common::{
-    acked_addr, acked_at, get, http, json, op, open_session, spawn,
-    spawn_with_checkpoint_settings, CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL, SEED_HEAD,
+    acked_at, changes, checkpoint_lines, commit, get, json, op, op_at, open_session, owner_draft,
+    retrieve_frame, spawn, spawn_with_checkpoint_settings, wait_until, CLAIMANT_PRINCIPAL,
+    SEED_HEAD,
 };
 
 /// The claimed board's head as the claim leaves it (`feed_walk.rs` pins it).
 const CLAIMED_HEAD: u64 = SEED_HEAD + 23;
+
+/// How long a claim waits on a landing: the suite's patience.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// The start under the three settings, every other option the default's.
 fn settings(every: u64, retain: usize, reclaim: JournalReclamation) -> StartOptions {
@@ -62,25 +66,6 @@ fn settings(every: u64, retain: usize, reclaim: JournalReclamation) -> StartOpti
     start.retain_checkpoints = NonZeroUsize::new(retain).expect("a count");
     start.reclaim_journal = reclaim;
     start
-}
-
-/// One committing write as `session`: a fresh private draft under the
-/// claimant's account — one record, so the position advances by one.
-fn commit(port: u16, session: &str) -> u64 {
-    acked_at(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
-}
-
-/// A fresh private draft's address, under the claimant's account.
-fn draft(port: u16, session: &str) -> String {
-    acked_addr(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
 }
 
 /// One bulk insert into `doc`: 256 KiB of one letter, so four fill a
@@ -95,26 +80,6 @@ fn insert_bulk(port: u16, session: &str, doc: &str) -> u64 {
             r#"{{"op":"insert","doc":"{doc}","at":{{"subspace":"1","ordinal":"1"}},"values":["{bulk}"]}}"#
         ),
     ))
-}
-
-/// A read frame: the first `width` characters of `doc`'s text.
-fn retrieve(doc: &str, width: u64) -> String {
-    format!(
-        r#"{{"op":"retrieve_v","specs":[{{"doc":"{doc}","span":{{"start":"1.1","width":"0.{width}"}}}}]}}"#
-    )
-}
-
-/// One `/op-at` exchange as `token`: the status and the body.
-fn op_at(port: u16, token: &str, at: u64, frame: &str) -> (u16, Value) {
-    let body = format!(r#"{{"at":{at},"frame":{frame}}}"#);
-    let (st, body) = http(port, "POST", "/op-at", Some(token), body.as_bytes());
-    (st, json(&body))
-}
-
-/// `GET /changes?{query}` as `token`: the status and the body.
-fn changes(port: u16, token: &str, query: &str) -> (u16, Value) {
-    let (st, body) = http(port, "GET", &format!("/changes?{query}"), Some(token), b"");
-    (st, json(&body))
 }
 
 /// The journal's segment files under `dir`, by name.
@@ -135,11 +100,6 @@ fn checkpoints(dir: &Path) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The lines the checkpoint thread's arms have said, as the hook keeps them.
-fn lines(sd: &Skepd) -> Vec<String> {
-    sd.daemon().checkpoint_lines()
-}
-
 /// The position a landing's line names: `landing: checkpoint at position
 /// {p} landed (`.
 fn landing_position(line: &str) -> u64 {
@@ -150,15 +110,6 @@ fn landing_position(line: &str) -> u64 {
     p.parse().expect("a position")
 }
 
-/// Poll until `done`, within the suite's patience, naming what never came.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 /// Drives the `nth` landing by the cadence alone: one commit of `write`'s
 /// at a time, the checkpoint thread held meanwhile so the crossing's flag
 /// stands until this sees it and no write of this suite's runs on into the
@@ -166,7 +117,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// and its `nth` line awaited and answered. Bounded, so a cadence that never
 /// crosses fails here by name.
 fn land_by_the_cadence(sd: &Skepd, nth: usize, mut write: impl FnMut() -> u64) -> String {
-    assert_eq!(lines(sd).len(), nth - 1, "landing {nth} next: {:?}", lines(sd));
+    assert_eq!(checkpoint_lines(sd).len(), nth - 1, "landing {nth} next: {:?}", checkpoint_lines(sd));
     sd.daemon().hold_the_checkpoint_thread();
     let crossed = (0..64).any(|_| {
         write();
@@ -174,8 +125,8 @@ fn land_by_the_cadence(sd: &Skepd, nth: usize, mut write: impl FnMut() -> u64) -
     });
     assert!(crossed, "sixty-four commits and no crossing for landing {nth}");
     sd.daemon().release_the_checkpoint_thread();
-    wait_until(&format!("landing {nth}"), || lines(sd).len() >= nth);
-    let said = lines(sd);
+    wait_until(&format!("landing {nth}"), PATIENCE, || checkpoint_lines(sd).len() >= nth);
+    let said = checkpoint_lines(sd);
     assert_eq!(said.len(), nth, "one line per landing: {said:?}");
     said[nth - 1].clone()
 }
@@ -223,15 +174,15 @@ fn the_cadence_setting_lands_at_the_eighth_commit_and_eight_kernel_commits_later
     for n in 1..=7u64 {
         last = commit(port, &owner);
         assert!(!sd.daemon().checkpoint_is_due_now(), "commit {n} of 8: inside the window");
-        assert!(lines(&sd).is_empty(), "no landing inside the window: {:?}", lines(&sd));
+        assert!(checkpoint_lines(&sd).is_empty(), "no landing inside the window: {:?}", checkpoint_lines(&sd));
     }
     assert_eq!(last, head_at_open + 7, "one record per commit, nothing else committed");
     let eighth = commit(port, &owner);
     assert_eq!(eighth, head_at_open + 8);
-    wait_until("the first landing", || lines(&sd).len() == 1);
+    wait_until("the first landing", PATIENCE, || checkpoint_lines(&sd).len() == 1);
     let first = sd.daemon().newest_checkpoint().expect("the first landing");
     assert_eq!(first.seq.0, eighth, "the eighth commit after the open's base crossed");
-    assert_eq!(landing_position(&lines(&sd)[0]), eighth);
+    assert_eq!(landing_position(&checkpoint_lines(&sd)[0]), eighth);
 
     // The next window: eight kernel commits from the crossing. The head
     // writer writes `H.2` for the landed base at the next write's turn, two
@@ -243,22 +194,22 @@ fn the_cadence_setting_lands_at_the_eighth_commit_and_eight_kernel_commits_later
     for n in 10..=13u64 {
         positions.push(commit(port, &owner));
         assert!(!sd.daemon().checkpoint_is_due_now(), "write {n}: inside the second window");
-        assert_eq!(lines(&sd).len(), 1, "no second landing yet: {:?}", lines(&sd));
+        assert_eq!(checkpoint_lines(&sd).len(), 1, "no second landing yet: {:?}", checkpoint_lines(&sd));
     }
     assert!(
         positions[1] > positions[0] + 1,
         "the head's two commits for the landed base landed after the ninth write: {positions:?}"
     );
     let fourteenth = commit(port, &owner);
-    wait_until("the second landing", || lines(&sd).len() == 2);
+    wait_until("the second landing", PATIENCE, || checkpoint_lines(&sd).len() == 2);
     let second = sd.daemon().newest_checkpoint().expect("the second landing");
     assert_eq!(
         second.seq.0, fourteenth,
         "eight kernel commits after the first crossing — the head's two among them — the \
          fourteenth write crossed: {:?}",
-        lines(&sd)
+        checkpoint_lines(&sd)
     );
-    assert_eq!(landing_position(&lines(&sd)[1]), fourteenth);
+    assert_eq!(landing_position(&checkpoint_lines(&sd)[1]), fourteenth);
     sd.shutdown();
 }
 
@@ -308,7 +259,7 @@ fn the_retained_count_setting_keeps_three_bases_and_the_fourth_landing_names_the
         )),
         "the removed base by its name and its length, after the reclaimed clause: {line}"
     );
-    for line in lines(&sd) {
+    for line in checkpoint_lines(&sd) {
         assert!(
             line.contains(", the media floor in force 268435456, "),
             "the floor is the newest base's — 256 MiB on a small board whatever the count: {line}"
@@ -338,9 +289,9 @@ fn never_keeps_every_segment_and_serves_below_the_oldest_base_until_a_restart_re
     let twin_dir = tempfile::tempdir().expect("tempdir");
     let twin = spawn(twin_dir.path());
     let twin_owner = open_session(twin.port(), CLAIMANT_PRINCIPAL);
-    let twin_draft = draft(twin.port(), &twin_owner);
+    let twin_draft = owner_draft(twin.port(), &twin_owner);
     let twin_at = insert_bulk(twin.port(), &twin_owner, &twin_draft);
-    let (st, expected) = op_at(twin.port(), &twin_owner, twin_at, &retrieve(&twin_draft, 8));
+    let (st, expected) = op_at(twin.port(), Some(&twin_owner), twin_at, &retrieve_frame(&twin_draft, 1, 8));
     assert_eq!(st, 200, "{expected}");
     assert_eq!(expected["resp"].as_str(), Some("delivery"), "{expected}");
     assert_eq!(expected["items"][0]["content"].as_str(), Some("zzzzzzzz"), "{expected}");
@@ -351,7 +302,7 @@ fn never_keeps_every_segment_and_serves_below_the_oldest_base_until_a_restart_re
     let sd = spawn_with_checkpoint_settings(dir.path(), settings(8, 2, JournalReclamation::Never));
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let doc = draft(port, &owner);
+    let doc = owner_draft(port, &owner);
     let at = insert_bulk(port, &owner, &doc);
     assert_eq!((doc.as_str(), at), (twin_draft.as_str(), twin_at), "the twin's positions");
 
@@ -374,7 +325,7 @@ fn never_keeps_every_segment_and_serves_below_the_oldest_base_until_a_restart_re
     let (st, body) = get(port, "/chain?at=0");
     let chain = json(&body);
     assert_eq!((st, chain["at"].as_u64()), (200, Some(0)), "genesis answers: {chain}");
-    let (st, answer) = op_at(port, &owner, at, &retrieve(&doc, 8));
+    let (st, answer) = op_at(port, Some(&owner), at, &retrieve_frame(&doc, 1, 8));
     assert_eq!(st, 200, "served from the kept journal: {answer}");
     assert_eq!(answer, expected, "the state, member for member, as the twin answers it");
     let oldest_retained = landed[2];
@@ -389,7 +340,7 @@ fn never_keeps_every_segment_and_serves_below_the_oldest_base_until_a_restart_re
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     commit(port, &owner);
     sd.daemon().service_the_checkpoint_now();
-    let said = lines(&sd);
+    let said = checkpoint_lines(&sd);
     assert_eq!(said.len(), 1, "{said:?}");
     let reclaimed = sd.daemon().last_reclaimed_bytes().expect("a landing's figure");
     assert!(reclaimed > 0, "the journal below the oldest retained base reclaimed: {}", said[0]);
@@ -405,7 +356,7 @@ fn never_keeps_every_segment_and_serves_below_the_oldest_base_until_a_restart_re
     assert!(!after.contains("seg-1.wal"), "the segment that began the log is gone: {after:?}");
     assert!(after.len() < before_restart.len(), "{before_restart:?} → {after:?}");
     let floor = landed[3];
-    let (st, answer) = op_at(port, &owner, at, &retrieve(&doc, 8));
+    let (st, answer) = op_at(port, Some(&owner), at, &retrieve_frame(&doc, 1, 8));
     assert_eq!(st, 410, "{answer}");
     assert_eq!(answer["error"].as_str(), Some("history_reclaimed"), "{answer}");
     assert_eq!(answer["floor"].as_u64(), Some(floor), "the oldest retained base: {answer}");
@@ -431,7 +382,7 @@ fn the_walk_behind_the_listener_re_covers_at_most_the_retained_window() {
     let sd = spawn_with_checkpoint_settings(dir.path(), start);
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let doc = draft(port, &owner);
+    let doc = owner_draft(port, &owner);
     let mut landed = Vec::new();
     for n in 1..=5 {
         let line = land_by_the_cadence(&sd, n, || insert_bulk(port, &owner, &doc));
@@ -467,7 +418,7 @@ fn the_walk_behind_the_listener_re_covers_at_most_the_retained_window() {
         "the walk re-covers the retained window at most — the cadence times the count, 16 — \
          never the default's 2,048: {landing:?}"
     );
-    let (st, v) = changes(port, &owner, &format!("since={CLAIMED_HEAD}&limit=4096"));
+    let (st, v) = changes(port, Some(&owner), &format!("since={CLAIMED_HEAD}&limit=4096"));
     assert_eq!((st, v["error"].as_str()), (410, Some("history_reclaimed")), "{v}");
     let floor = v["floor"].as_u64().expect("the first line held");
     assert!(
@@ -476,7 +427,7 @@ fn the_walk_behind_the_listener_re_covers_at_most_the_retained_window() {
          refused the boundaries below it: floor {floor}, the oldest retained base \
          {oldest_retained}, the head {head}"
     );
-    let (st, v) = changes(port, &owner, &format!("since={floor}&limit=4096"));
+    let (st, v) = changes(port, Some(&owner), &format!("since={floor}&limit=4096"));
     assert_eq!(st, 200, "a page from the floor serves: {v}");
     assert_eq!(v["last"].as_u64(), Some(head), "…to the head: {v}");
     sd.shutdown();

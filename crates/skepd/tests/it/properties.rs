@@ -66,12 +66,8 @@ use skep_identity::{
 };
 use skep_signature::HybridSigner;
 
-fn exhaustive() -> bool {
-    std::env::var_os("PROPS_EXHAUSTIVE").is_some_and(|v| v == "1")
-}
-
 fn cases() -> u32 {
-    if exhaustive() {
+    if exhaustive("PROPS_EXHAUSTIVE") {
         96
     } else {
         24
@@ -79,7 +75,7 @@ fn cases() -> u32 {
 }
 
 fn ops_len() -> std::ops::RangeInclusive<usize> {
-    if exhaustive() {
+    if exhaustive("PROPS_EXHAUSTIVE") {
         120..=240
     } else {
         60..=120
@@ -273,27 +269,6 @@ fn unit_w(addr: &str) -> String {
 }
 
 // ── fixture helpers (wire-level, like the other suites) ─────────────────
-
-fn next_prefix(port: u16, parent: &str) -> String {
-    let v = op(port, None, &format!(r#"{{"op":"next_account_prefix","parent":"{parent}"}}"#));
-    expect_resp(&v, "maybe_addr")["addr"].as_str().expect("delegable prefix").to_string()
-}
-
-fn delegate(port: u16, session: &str, parent: &str, id: u64) -> String {
-    let prefix = next_prefix(port, parent);
-    let v = op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"delegate","new_prefix":"{prefix}","new_id":{id}}}"#),
-    );
-    acked_addr(&v)
-}
-
-fn create_doc(port: u16, session: &str, account: &str) -> String {
-    let v =
-        op(port, Some(session), &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#));
-    acked_addr(&v)
-}
 
 fn health_pos(port: u16) -> u64 {
     let (st, b) = get(port, "/health");

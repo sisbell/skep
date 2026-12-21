@@ -59,12 +59,6 @@ fn changes_page(port: u16, token: Option<&str>, since: u64) -> Value {
     json(&body)
 }
 
-/// Asserts that `doc` names no document to `token`'s reader.
-fn assert_unregistered(port: u16, token: Option<&str>, doc: &str, who: &str) {
-    let v = doc_entry(port, token, doc);
-    assert_eq!(v["code"].as_str(), Some("doc_not_registered"), "{who}: {v}");
-}
-
 /// Checks that the claim leaves the claimant's mailbox standing, dated at
 /// its home.
 ///
@@ -77,9 +71,7 @@ fn assert_unregistered(port: u16, token: Option<&str>, doc: &str, who: &str) {
 /// does not move and the feed gains no row.
 #[test]
 fn a_claim_leaves_the_claimants_mailbox_dated_at_its_home() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let stranger = seat_stranger(port, 910);
     let mailbox = mailbox_of(CLAIMANT_ACCOUNT);
@@ -113,9 +105,7 @@ fn a_claim_leaves_the_claimants_mailbox_dated_at_its_home() {
 /// adds no row.
 #[test]
 fn the_mailboxs_one_row_is_its_homes_and_a_call_at_slot_2_adds_none() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (account, owner) = bootstrap_delegate(port, 911);
     let stranger = seat_stranger(port, 921);
     let before = head_position(port);
@@ -164,9 +154,7 @@ fn the_mailboxs_one_row_is_its_homes_and_a_call_at_slot_2_adds_none() {
 /// a stranger nothing its home's own absence does not.
 #[test]
 fn every_account_with_a_home_answers_a_stranger_withheld_at_its_mailbox() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let claimant = open_session(port, CLAIMANT_PRINCIPAL);
     let stranger = seat_stranger(port, 912);
     let sub = seat_sub_account(port, &claimant, 922);
@@ -262,9 +250,7 @@ fn a_frame_naming_the_system_account_is_refused_on_an_unclaimed_board_and_a_clai
 /// design §3).
 #[test]
 fn a_mail_link_made_before_the_home_is_found_before_and_after_it_by_a_search_that_reads_no_mailbox() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let writer = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (reader_account, reader) = bootstrap_delegate(port, 913);
     let mailbox = mailbox_of(&reader_account);
@@ -302,9 +288,7 @@ fn a_mail_link_made_before_the_home_is_found_before_and_after_it_by_a_search_tha
 /// mailbox's metadata dates it at the home's commit.
 #[test]
 fn two_sessions_minting_at_once_create_one_mailbox_beside_the_first_document() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (account, first) = bootstrap_delegate(port, 915);
     let sessions = [first, open_session(port, 915)];
     let frame = create_frame(&account, None);
@@ -362,9 +346,7 @@ fn two_sessions_minting_at_once_create_one_mailbox_beside_the_first_document() {
 /// the draft's row alone.
 #[test]
 fn a_call_at_slot_2_is_answered_the_mailbox_standing_at_the_position_it_was_judged_at() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mailbox = mailbox_of(CLAIMANT_ACCOUNT);
     let before = head_position(port);
@@ -399,9 +381,7 @@ fn a_call_at_slot_2_is_answered_the_mailbox_standing_at_the_position_it_was_judg
 /// account is, its mailbox standing or not. No refusal commits.
 #[test]
 fn an_owner_with_no_home_page_is_refused_mint_home_first_and_an_address_of_no_account_not_an_account() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (account, session) = bootstrap_delegate(port, 914);
     let mailbox = mailbox_of(&account);
     let before = head_position(port);

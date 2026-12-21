@@ -27,7 +27,7 @@ use crate::common;
 use common::*;
 use serde_json::Value;
 use skep_identity::{
-    encode_enroll, encode_retire, Enrollment, Fingerprint, PublicKey, ALG_FNDSA512_PREVIEW_ED25519,
+    encode_enroll, Enrollment, Fingerprint, PublicKey, ALG_FNDSA512_PREVIEW_ED25519,
     ALG_MLDSA65_ED25519, MAX_RECORD_BYTES,
 };
 use skep_signature::{HybridSigner, Seed as SigningKey};
@@ -54,13 +54,6 @@ fn fingerprint_hex(sk: &SigningKey) -> String {
 fn tag3_signer(sk: &SigningKey) -> HybridSigner {
     HybridSigner::from_seed(skep_signature::TAG_FNDSA512_PREVIEW_ED25519, &seed_of(sk))
         .expect("tag 3 is a row")
-}
-
-/// One retire record naming fingerprints, as its atom JSON fragment.
-fn retire_atom(fps: &[&str]) -> String {
-    let parsed: Vec<Fingerprint> =
-        fps.iter().map(|h| Fingerprint::parse_hex(h).expect("64 hex")).collect();
-    json_atom(&encode_retire(&parsed))
 }
 
 /// Land one credential record atom at `ordinal` of the claimant's doc 1 and

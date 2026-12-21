@@ -32,14 +32,6 @@ struct Writer {
     draft: String,
 }
 
-fn create_doc(port: u16, session: &str, account: &str) -> String {
-    acked_addr(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#),
-    ))
-}
-
 fn delegated(port: u16, by: &str, parent: &str, id: u64) -> Writer {
     let v = op(port, Some(by), &format!(r#"{{"op":"next_account_prefix","parent":"{parent}"}}"#));
     let account =
@@ -67,36 +59,6 @@ fn sub_account(port: u16, owner: &str, id: u64) -> Writer {
     delegated(port, owner, CLAIMANT_ACCOUNT, id)
 }
 
-fn insert_text(port: u16, session: &str, doc: &str, ordinal: u64, text: &str) -> Value {
-    op(
-        port,
-        Some(session),
-        &format!(
-            r#"{{"op":"insert","doc":"{doc}","at":{{"subspace":"1","ordinal":"{ordinal}"}},"values":["{text}"]}}"#
-        ),
-    )
-}
-
-/// A private draft of the OWNER's under the claimant's account, holding
-/// `text` from ordinal 1 — the SOURCE every cell below reads.
-fn owner_draft(port: u16, owner: &str, text: &str) -> String {
-    let d = create_doc(port, owner, CLAIMANT_ACCOUNT);
-    expect_resp(&insert_text(port, owner, &d, 1, text), "ack_addr");
-    d
-}
-
-/// An address-form link homed in `home` under a fresh ghost type
-/// `{home}.0.3.6.{ordinal}`, from `session`.
-fn ghost_link(port: u16, session: &str, home: &str, ordinal: u64) -> String {
-    acked_addr(&op(
-        port,
-        Some(session),
-        &format!(
-            r#"{{"op":"make_link","home":"{home}","from":{{"addrs":[]}},"to":{{"addrs":[]}},"ty":{{"addrs":["{home}.0.3.6.{ordinal}"]}}}}"#
-        ),
-    ))
-}
-
 /// `copy` into `doc` at content ordinal `at`, each spec `(source, from,
 /// width)`, typed against the destination state `as_of`.
 fn copy_frame(doc: &str, at: u64, specs: &[(&str, u64, u64)], as_of: u64) -> String {
@@ -110,26 +72,6 @@ fn copy_frame(doc: &str, at: u64, specs: &[(&str, u64, u64)], as_of: u64) -> Str
         r#"{{"op":"copy","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"specs":[{}],"as_of":{as_of}}}"#,
         specs.join(",")
     )
-}
-
-/// `reinstate` into `doc` at content ordinal `at`, each ispan `(origin,
-/// i_start, width)` — the write by identity, whose origins the door
-/// consults as it consults `copy`'s sources.
-fn reinstate_frame(doc: &str, at: u64, ispans: &[(&str, &str, u64)], as_of: u64) -> String {
-    let ispans: Vec<String> = ispans
-        .iter()
-        .map(|(origin, i_start, width)| {
-            format!(r#"{{"origin":"{origin}","i_start":"{i_start}","width":"{width}"}}"#)
-        })
-        .collect();
-    format!(
-        r#"{{"op":"reinstate","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"ispans":[{}],"as_of":{as_of}}}"#,
-        ispans.join(",")
-    )
-}
-
-fn version_frame(d_src: &str) -> String {
-    format!(r#"{{"op":"version","d_src":"{d_src}"}}"#)
 }
 
 /// `make_link` homed in `home` whose `to` RESOLVES content ordinal 1 of
@@ -160,16 +102,6 @@ fn edit_link_frame(original: &str, d: &str, to_source: Option<&str>, ghost: u64)
     )
 }
 
-fn assert_sup_frame(home: &str, old: &str, new: &str) -> String {
-    format!(r#"{{"op":"assert_sup","home":"{home}","old":"{old}","new":"{new}"}}"#)
-}
-
-fn read1_frame(doc: &str) -> String {
-    format!(
-        r#"{{"op":"retrieve_v","specs":[{{"doc":"{doc}","span":{{"start":"1.1","width":"0.1"}}}}]}}"#
-    )
-}
-
 /// A rejection's verdict: the code, or `credential_refused:<token>` for the
 /// daemon-originated family (the `auth_wire` convention).
 fn code(v: &Value) -> String {
@@ -178,15 +110,6 @@ fn code(v: &Value) -> String {
         ("credential_refused", Some(d)) => format!("credential_refused:{d}"),
         (c, _) => c.to_string(),
     }
-}
-
-/// PUB-8.4/8.5: `withheld`, `reorder`, `site.addr` the document, no `detail`.
-fn assert_withheld(v: &Value, doc: &str) {
-    let rej = expect_resp(v, "rejected");
-    assert_eq!(rej["code"].as_str(), Some("withheld"), "{v}");
-    assert_eq!(rej["disposition"].as_str(), Some("reorder"), "{v}");
-    assert_eq!(rej["site"]["addr"].as_str(), Some(doc), "the withheld source: {v}");
-    assert!(rej.get("detail").is_none(), "withheld carries no detail: {v}");
 }
 
 /// PUB-6.36 slot 1: `not_owner`, the destination in `site.addr`.
@@ -224,12 +147,9 @@ fn assert_absent(v: &Value, expected: &str) {
 /// told whether it may read there.
 #[test]
 fn copy_from_a_private_source_is_withheld_to_the_non_entitled_and_lands_for_the_entitled() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "secret");
+    let src = draft_with(port, &owner, "secret");
     let sub = sub_account(port, &owner, 911);
     let b = stranger(port, 912);
     let c = stranger(port, 913);
@@ -280,12 +200,9 @@ fn copy_from_a_private_source_is_withheld_to_the_non_entitled_and_lands_for_the_
 /// `not_owner`, never told whether it may read there.
 #[test]
 fn reinstate_from_a_private_origin_is_withheld_to_the_non_entitled_and_lands_for_the_entitled() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "secret");
+    let src = draft_with(port, &owner, "secret");
     let src_i1 = format!("{src}.0.1.1");
     let secret: (&str, &str, u64) = (src.as_str(), src_i1.as_str(), 2);
     let sub = sub_account(port, &owner, 1911);
@@ -349,11 +266,9 @@ fn reinstate_from_a_private_origin_is_withheld_to_the_non_entitled_and_lands_for
 /// address holds a value lands.
 #[test]
 fn a_reinstate_ispan_is_bad_ispan_then_source_not_registered_then_dangling_source_at_every_address() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "abc");
+    let src = draft_with(port, &owner, "abc");
     let dst = create_doc(port, &owner, CLAIMANT_ACCOUNT);
     let el = |k: u64| format!("{src}.0.1.{k}");
     let (el1, el2, el9) = (el(1), el(2), el(9));
@@ -396,37 +311,34 @@ fn a_reinstate_ispan_is_bad_ispan_then_source_not_registered_then_dangling_sourc
 /// is silent and the consult answers, signed or bare.
 #[test]
 fn version_of_a_private_source_is_withheld_and_the_inherit_arm_takes_the_publish_gate_first() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "v");
+    let src = draft_with(port, &owner, "v");
     let sub = sub_account(port, &owner, 921);
     let b = stranger(port, 922);
     let c = stranger(port, 923);
 
-    expect_resp(&op(port, Some(&sub.session), &version_frame(&src)), "ack_addr");
-    assert_withheld(&op(port, Some(&c.session), &version_frame(&src)), &src);
-    assert_withheld(&op(port, Some(&b.session), &version_frame(&src)), &src);
+    expect_resp(&op(port, Some(&sub.session), &version_frame(&src, None)), "ack_addr");
+    assert_withheld(&op(port, Some(&c.session), &version_frame(&src, None)), &src);
+    assert_withheld(&op(port, Some(&b.session), &version_frame(&src, None)), &src);
     deposit_grant(port, &signed, CLAIMANT_DOC1, &src, Some(&b.account));
-    let fork = acked_addr(&op(port, Some(&b.session), &version_frame(&src)));
+    let fork = acked_addr(&op(port, Some(&b.session), &version_frame(&src, None)));
     assert!(fork.starts_with(&format!("{}.0.", b.account)), "a private copy in the forker's account: {fork}");
-    assert_eq!(code(&op(port, Some(&owner), &version_frame(&src))), "private_source_versionless");
+    assert_eq!(code(&op(port, Some(&owner), &version_frame(&src, None))), "private_source_versionless");
 
     // The INHERIT arm on a PUBLISHED source, bare: slot 4 speaks.
     assert_eq!(
-        code(&op(port, Some(&c.session), &version_frame(CLAIMANT_DOC1))),
+        code(&op(port, Some(&c.session), &version_frame(CLAIMANT_DOC1, None))),
         "credential_refused:signed_session_required"
     );
     // …signed and non-entitled: the fork lands, born published by inheritance,
     // in the stranger's own account.
     let c_signed = hire(port, &signed, CLAIMANT_DOC1, &c.account, 923, &distinct_key(23));
-    let fork = acked_addr(&op(port, Some(&c_signed), &version_frame(CLAIMANT_DOC1)));
+    let fork = acked_addr(&op(port, Some(&c_signed), &version_frame(CLAIMANT_DOC1, None)));
     assert!(fork.starts_with(&format!("{}.0.", c.account)), "{fork}");
     // …and on the PRIVATE source the gate is silent: the consult answers the
     // signed stranger exactly as it answered the bare one.
-    assert_withheld(&op(port, Some(&c_signed), &version_frame(&src)), &src);
+    assert_withheld(&op(port, Some(&c_signed), &version_frame(&src, None)), &src);
 
     sd.shutdown();
 }
@@ -439,12 +351,9 @@ fn version_of_a_private_source_is_withheld_and_the_inherit_arm_takes_the_publish
 /// INTO the owner's draft is `not_owner`.
 #[test]
 fn a_make_link_resolve_slot_into_a_private_source_is_withheld_and_the_address_form_is_ungated() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "ab");
+    let src = draft_with(port, &owner, "ab");
     let sub = sub_account(port, &owner, 931);
     let b = stranger(port, 932);
     let c = stranger(port, 933);
@@ -491,12 +400,9 @@ fn a_make_link_resolve_slot_into_a_private_source_is_withheld_and_the_address_fo
 /// both writes.
 #[test]
 fn edit_link_and_assert_sup_answer_absence_for_links_homed_in_a_private_document() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "ab");
+    let src = draft_with(port, &owner, "ab");
     let l1 = ghost_link(port, &owner, &src, 1);
     let l2 = ghost_link(port, &owner, &src, 2);
     // A PUBLIC link — homed in the published doc 1, readable to every class.
@@ -548,11 +454,9 @@ fn edit_link_and_assert_sup_answer_absence_for_links_homed_in_a_private_document
 /// in the sub-account's draft is `not_owner` (PUB-6.36 slot 1).
 #[test]
 fn a_sub_account_and_its_ancestor_name_each_other_s_links_and_a_sibling_names_neither() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "ab");
+    let src = draft_with(port, &owner, "ab");
     let up1 = ghost_link(port, &owner, &src, 1);
     let up2 = ghost_link(port, &owner, &src, 2);
     let sub = sub_account(port, &owner, 991);
@@ -601,17 +505,14 @@ fn a_sub_account_and_its_ancestor_name_each_other_s_links_and_a_sibling_names_ne
 /// withheld answer is only ever a registered private document.
 #[test]
 fn an_unregistered_source_answers_source_not_registered_never_withheld() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let public_l = ghost_link(port, &signed, CLAIMANT_DOC1, 51);
     let c = stranger(port, 953);
     let never = format!("{CLAIMANT_ACCOUNT}.0.99");
 
     for frame in [
         copy_frame(&c.draft, 1, &[(never.as_str(), 1, 1)], head_position(port)),
-        version_frame(&never),
+        version_frame(&never, None),
         edit_link_frame(&public_l, &c.draft, Some(&never), 1),
     ] {
         let v = op(port, Some(&c.session), &frame);
@@ -634,12 +535,9 @@ fn an_unregistered_source_answers_source_not_registered_never_withheld() {
 /// (PUB-6.6, built in lane 3.3), and the draft itself withheld.
 #[test]
 fn a_public_link_into_a_draft_is_visible_whole_and_the_draft_s_bytes_are_withheld_per_origin() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let draft = owner_draft(port, &owner, "abcde");
+    let draft = draft_with(port, &owner, "abcde");
     let i_start = format!("{draft}.0.1.1");
 
     // The published member WINDOWING the draft's positions 1–2 (the shot).
@@ -723,10 +621,7 @@ fn a_public_link_into_a_draft_is_visible_whole_and_the_draft_s_bytes_are_withhel
 /// reads and the guest still does not (PUB-5.109).
 #[test]
 fn a_hired_principal_s_signed_session_deposits_a_grant_and_a_stranger_reads() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let a = stranger(port, 971);
     expect_resp(&insert_text(port, &a.session, &a.draft, 1, "hi"), "ack_addr");
     let b = stranger(port, 972);
@@ -772,12 +667,9 @@ fn a_hired_principal_s_signed_session_deposits_a_grant_and_a_stranger_reads() {
 /// caller OWNS and so reads.
 #[test]
 fn a_copy_from_an_unreadable_source_into_a_published_destination_answers_published_target_first() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let src = owner_draft(port, &owner, "s");
+    let src = draft_with(port, &owner, "s");
     let a = stranger(port, 981);
     expect_resp(&insert_text(port, &a.session, &a.draft, 1, "x"), "ack_addr");
     let a_signed = hire(port, &signed, CLAIMANT_DOC1, &a.account, 981, &distinct_key(81));

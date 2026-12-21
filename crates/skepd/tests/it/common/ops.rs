@@ -3,8 +3,8 @@
 //! seats, arrangement writes, the publish shot, reads, links, history and
 //! the dump, and the claim ceremony parameterized. A suite that defines a
 //! local item of one of these names shadows the glob import, as Rust's glob
-//! rules allow, so the older suites' own `stranger`/`head` helpers stand
-//! untouched beside these.
+//! rules allow, so a suite's own helper of another body under a kit name
+//! (`properties.rs`'s `commit`) stands beside these.
 
 use std::collections::BTreeSet;
 
@@ -38,6 +38,9 @@ pub const T_REPLACES: &str = "1.1.0.1.0.1.0.3.12";
 /// write may not carry (`correspondence_not_standalone`) — its one writer the
 /// shot's record mint, not yet built.
 pub const T_CORRESPONDENCE: &str = "1.1.0.1.0.1.0.3.102.1";
+/// The citation type, a seeded commons type (`3.13`), named in the address
+/// form.
+pub const T_CITATION: &str = "1.1.0.1.0.1.0.3.13";
 
 /// The daemon's publish-class refusal, in the `auth_wire` `code:detail`
 /// convention — the verdict every bare-session cell of the gate answers.
@@ -45,9 +48,34 @@ pub const GATED: &str = "credential_refused:signed_session_required";
 
 // ── positions, verdicts, shapes ──────────────────────────────────────────
 
-/// The committed head, off `/health`.
+/// The committed head, off `/health`, which answers `200`.
 pub fn head_position(port: u16) -> u64 {
-    json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position")
+    let (st, body) = get(port, "/health");
+    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
+    json(&body)["log_position"].as_u64().expect("log_position")
+}
+
+/// The `/health` pair — `(log_position, chain_head)`.
+pub fn health(port: u16) -> (u64, String) {
+    let (st, body) = get(port, "/health");
+    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
+    let v = json(&body);
+    (
+        v["log_position"].as_u64().expect("log_position"),
+        v["chain_head"].as_str().expect("chain_head").to_string(),
+    )
+}
+
+/// `/health`'s `writes.halted` (wire.md §The other endpoints): whether the
+/// daemon refuses every write until a restart. The `writes` object is read
+/// whole: its one member, `halted`.
+pub fn writes_halted(port: u16) -> bool {
+    let (st, body) = get(port, "/health");
+    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
+    let v = json(&body);
+    let writes = v["writes"].as_object().expect("the writes object");
+    assert_eq!(writes.len(), 1, "one member, halted: {v}");
+    writes["halted"].as_bool().expect("writes.halted is a boolean")
 }
 
 /// The five in-place edits, which carry the typed state `as_of` (wire.md
@@ -105,14 +133,41 @@ pub fn verdict(v: &Value) -> String {
     }
 }
 
-/// PUB-8.4 / PUB-8.5: `withheld`, `reorder`, `site.addr` the document, and
-/// no `detail`, ever.
+/// PUB-8.4 / PUB-8.5: `withheld`, `reorder` (a later grant may fill it), the
+/// document in `site.addr` and nothing else in the site, and no `detail`,
+/// ever.
 pub fn assert_withheld(v: &Value, doc: &str) {
     let rej = expect_resp(v, "rejected");
     assert_eq!(rej["code"].as_str(), Some("withheld"), "{v}");
     assert_eq!(rej["disposition"].as_str(), Some("reorder"), "{v}");
     assert_eq!(rej["site"]["addr"].as_str(), Some(doc), "the withheld document: {v}");
+    let site = rej["site"].as_object().expect("site");
+    assert_eq!(site.len(), 1, "the site is the address alone: {v}");
     assert!(rej.get("detail").is_none(), "withheld carries no detail: {v}");
+}
+
+/// Assert a PERMANENT store refusal carrying neither `detail` nor `site`:
+/// the face keys on the code alone, so nothing rides beside it (PUB-8.3).
+pub fn assert_refused(v: &Value, code: &str) {
+    let rej = expect_resp(v, "rejected");
+    assert_eq!(rej["code"].as_str(), Some(code), "{v}");
+    assert_eq!(rej["disposition"].as_str(), Some("permanent"), "a permanent class: {v}");
+    assert!(rej.get("detail").is_none(), "no detail rides the code: {v}");
+    assert!(rej.get("site").is_none(), "no site rides the code: {v}");
+}
+
+/// Assert the daemon's own publish-class gate answered — slot 4, ahead of
+/// the store's refusal at slot 5.
+pub fn assert_gated(v: &Value) {
+    let rej = expect_resp(v, "rejected");
+    assert_eq!(rej["code"].as_str(), Some("credential_refused"), "{v}");
+    assert_eq!(rej["detail"].as_str(), Some("signed_session_required"), "{v}");
+}
+
+/// Asserts that `doc` names no document to `token`'s reader.
+pub fn assert_unregistered(port: u16, token: Option<&str>, doc: &str, who: &str) {
+    let v = doc_entry(port, token, doc);
+    assert_eq!(v["code"].as_str(), Some("doc_not_registered"), "{who}: {v}");
 }
 
 /// The delivery's withheld arm (PUB-8.10): one item per masked ISPAN.
@@ -207,6 +262,29 @@ pub fn create_frame(account: &str, published: Option<bool>) -> String {
 /// account is empty, a private draft afterwards.
 pub fn create_doc(port: u16, session: &str, account: &str) -> String {
     acked_addr(&op(port, Some(session), &create_frame(account, None)))
+}
+
+/// One committing write as `session`: a fresh private draft under the
+/// claimant's account — one record, so the position advances by one.
+/// Answers the committed position.
+pub fn commit(port: u16, session: &str) -> u64 {
+    acked_at(&op(port, Some(session), &create_frame(CLAIMANT_ACCOUNT, None)))
+}
+
+/// A `delegate` under `parent` from `session`, at the next prefix the
+/// guest reads there, of principal `id`; the ack's address.
+pub fn delegate(port: u16, session: &str, parent: &str, id: u64) -> String {
+    let prefix = next_prefix_under(port, None, parent);
+    acked_addr(&op(
+        port,
+        Some(session),
+        &format!(r#"{{"op":"delegate","new_prefix":"{prefix}","new_id":{id}}}"#),
+    ))
+}
+
+/// `account`'s doc 1, minted published from its own signed session.
+pub fn mint_doc_one(port: u16, signed: &str, account: &str) -> String {
+    acked_addr(&op(port, Some(signed), &create_frame(account, Some(true))))
 }
 
 /// A stranger under node 1 with its home minted: the NON-ENTITLED reader
@@ -625,7 +703,9 @@ pub fn text_of(port: u16, token: Option<&str>, doc: &str, from: u64, width: u64)
 }
 
 /// The content extent `doc` answers — `retrieve_doc_v_span_set`'s content
-/// span width, `0` when the set carries none.
+/// span width, `0` when the set carries none. Read as `token`: `None` is the
+/// guest, whom a published document answers in every class (PUB-6.3); a
+/// DRAFT is withheld from the guest and is read with its owner's token.
 pub fn content_extent(port: u16, token: Option<&str>, doc: &str) -> u64 {
     let v = op(port, token, &spanset_frame(doc));
     expect_resp(&v, "span_set")["set"]
@@ -781,6 +861,61 @@ pub fn universal_grants(port: u16, token: Option<&str>) -> Vec<(String, Vec<Stri
 pub fn read_link(port: u16, token: Option<&str>, a: &str) -> Value {
     let v = op(port, token, &read_link_frame(a));
     sole(expect_resp(&v, "link_value"))["link"].clone()
+}
+
+/// The change-feed entries past `since`, as `token` (`None` = the guest).
+pub fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
+    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), token, b"");
+    assert_eq!(st, 200, "/changes: {}", String::from_utf8_lossy(&body));
+    json(&body)["changes"].as_array().expect("changes").clone()
+}
+
+/// `GET /changes?{query}` as `token` (`None` = the guest): the status and
+/// the body.
+pub fn changes(port: u16, token: Option<&str>, query: &str) -> (u16, Value) {
+    let (st, body) = http(port, "GET", &format!("/changes?{query}"), token, b"");
+    (st, json(&body))
+}
+
+/// The `doc_metadata` answer's `(base, base_copied, source)` for `doc`, as
+/// `token` reads it — each `None` where the board serves `null`.
+pub fn base_of(port: u16, token: &str, doc: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let v = doc_entry(port, Some(token), doc);
+    let s = |member: &str| v[member].as_str().map(str::to_string);
+    (s("base"), s("base_copied"), s("source"))
+}
+
+/// A `doc_metadata` list of the given documents.
+pub fn doc_list(docs: &[&str]) -> String {
+    let docs: Vec<String> = docs.iter().map(|doc| format!(r#""{doc}""#)).collect();
+    format!(r#"{{"op":"doc_metadata","docs":[{}]}}"#, docs.join(","))
+}
+
+/// The raw atom string at content position 1 of `doc` (a bare head
+/// document floats to its latest member; a version member answers itself),
+/// read as the GUEST, or `None` where no member or atom stands there. The
+/// RAW string, so a byte-equality check compares what the board stored,
+/// not a reparse.
+pub fn atom_str(port: u16, doc: &str) -> Option<String> {
+    let v = op(port, None, &read1_frame(doc));
+    let items = v.get("items")?.as_array()?;
+    items.iter().find_map(|it| it.get("atom").and_then(Value::as_str)).map(str::to_string)
+}
+
+/// Six bulk prepends into `doc` from `session` — reclamation is at SEGMENT
+/// granularity, and a segment has to rotate before anything below it can
+/// be reclaimed at all.
+pub fn rotate_a_segment(port: u16, session: &str, doc: &str) {
+    let bulk = "z".repeat(262_144);
+    for _ in 0..6 {
+        // Prepends, so every ordinal is in bounds whatever the doc holds.
+        expect_resp(&op(port, Some(session), &insert_frame(doc, 1, &bulk, false, None)), "ack_addr");
+    }
+}
+
+/// `s`, owned and present: a field a read answers.
+pub fn some(s: &str) -> Option<String> {
+    Some(s.to_string())
 }
 
 /// A document's whole content as a `region`: one content span from its
@@ -970,6 +1105,11 @@ pub fn deletions_frame(d_a: &str, d_b: &str) -> String {
 
 /// `make_link` homed in `home`, each slot already JSON (a V-spec array or an
 /// address form).
+/// A citation link homed in `home` FROM `from` TO `to`, each slot JSON.
+pub fn citation(home: &str, from: &str, to: &str) -> String {
+    link_frame(home, from, to, &addrs_slot(&[T_CITATION]))
+}
+
 pub fn link_frame(home: &str, from: &str, to: &str, ty: &str) -> String {
     format!(r#"{{"op":"make_link","home":"{home}","from":{from},"to":{to},"ty":{ty}}}"#)
 }

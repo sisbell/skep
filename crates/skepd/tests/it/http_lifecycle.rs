@@ -38,15 +38,6 @@ fn delegate_first_principal(port: u16) -> (String, String) {
     (s1, account)
 }
 
-fn create_doc(port: u16, session: &str, account: &str) -> String {
-    let v = op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#),
-    );
-    acked_addr(&v)
-}
-
 fn insert_at(port: u16, session: &str, doc: &str, ordinal: u64, value: &str) -> Value {
     op(
         port,
@@ -78,9 +69,7 @@ fn read_text(port: u16, token: Option<&str>, doc: &str, width: u64) -> String {
 
 #[test]
 fn writes_read_back_and_their_links_are_discoverable() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let (st, body) = get(port, "/health");
     assert_eq!(st, 200);
@@ -197,9 +186,7 @@ fn writes_read_back_and_their_links_are_discoverable() {
 /// empty addrs FROM/TO admitted, empty addrs TY rejected.
 #[test]
 fn addrs_form_endsets_and_ghost_types() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (s1, account1) = delegate_first_principal(port);
 
     let doc = create_doc(port, &s1, &account1);
@@ -376,9 +363,7 @@ fn addrs_form_endsets_and_ghost_types() {
 /// own item, and the delivery is injective about which world this is.
 #[test]
 fn atom_values_round_trip_through_the_store() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (s1, account1) = delegate_first_principal(port);
     let doc = create_doc(port, &s1, &account1);
 
@@ -421,9 +406,7 @@ fn atom_values_round_trip_through_the_store() {
 
 #[test]
 fn idempotent_retry_replays_the_ack() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (s1, account1) = delegate_first_principal(port);
 
     let frame =
@@ -451,9 +434,7 @@ fn idempotent_retry_replays_the_ack() {
 /// `/op`.
 #[test]
 fn an_id_on_a_read_frame_never_memoizes_the_answer() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (s1, account1) = delegate_first_principal(port);
     let doc = create_doc(port, &s1, &account1);
     expect_resp(&insert_at(port, &s1, &doc, 1, r#""alpha""#), "ack_addr");
@@ -504,9 +485,7 @@ fn an_id_on_a_read_frame_never_memoizes_the_answer() {
 /// registrar's: the claimant's signed one.
 #[test]
 fn the_node_depth_cap_is_exactly_32_components_on_the_wire() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let node = |n: usize| vec!["1"; n].join(".");
 
@@ -528,9 +507,7 @@ fn the_node_depth_cap_is_exactly_32_components_on_the_wire() {
 /// reads `session` and drops the rest, so nothing watched it.
 #[test]
 fn session_open_echoes_the_principal_it_bound() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // 0 is the bootstrap principal; 4294967296 is past u32, where a
     // narrowed echo would wrap rather than merely differ.
@@ -557,9 +534,7 @@ fn session_open_echoes_the_principal_it_bound() {
 
 #[test]
 fn guest_requests_read_but_cannot_write() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // Reads are principal-free: served with no session at all.
     let v = op(port, None, r#"{"op":"next_account_prefix","parent":"1"}"#);
@@ -592,9 +567,7 @@ fn guest_requests_read_but_cannot_write() {
 
 #[test]
 fn unparseable_frames_get_the_unparseable_rejection() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     for frame in [
         &b"this is not json"[..],
@@ -620,9 +593,7 @@ fn unparseable_frames_get_the_unparseable_rejection() {
 
 #[test]
 fn transport_errors_are_json() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let (st, body) = get(port, "/nope");
     assert_eq!(st, 404);
@@ -641,9 +612,7 @@ const BODY_CAP: usize = 8 * 1024 * 1024;
 
 #[test]
 fn a_body_at_the_cap_is_served() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // Exactly-at-cap non-JSON: the transport must read all of it and hand
     // it to the codec — 200 with the marshaled unparseable rejection, not
@@ -660,9 +629,7 @@ fn a_body_at_the_cap_is_served() {
 
 #[test]
 fn a_byte_over_the_cap_is_refused_on_the_declared_length_alone() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // Declare one byte past the cap and send NO body. The refusal must
     // arrive on the declared Content-Length alone — before the daemon
@@ -696,9 +663,7 @@ fn a_byte_over_the_cap_is_refused_on_the_declared_length_alone() {
 
 #[test]
 fn concurrent_clients_share_one_world() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (s1, account1) = delegate_first_principal(port);
 
     let doc_a = create_doc(port, &s1, &account1);
@@ -729,9 +694,7 @@ fn concurrent_clients_share_one_world() {
 #[cfg(feature = "observe")]
 #[test]
 fn dump_serves_the_world_dump() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let (st, body) = get(port, "/dump");
     assert_eq!(st, 200);

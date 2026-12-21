@@ -106,14 +106,6 @@ const CEILING_BUSY: &str =
 /// figure.
 const REGION_READ_WAITERS: usize = 2;
 
-/// The unit span at `addr` — `enc([addr])`'s shape: `start` the address,
-/// `width` one at its own depth — as a one-span slot array.
-fn unit_span(addr: &str) -> String {
-    let depth = addr.split('.').count();
-    let width = format!("{}1", "0.".repeat(depth - 1));
-    format!(r#"[{{"start":"{addr}","width":"{width}"}}]"#)
-}
-
 /// `addr` as the daemon's own address type, for the per-document pool's
 /// hook, which is keyed as the pool is.
 fn address(addr: &str) -> Address {
@@ -231,21 +223,6 @@ fn post(port: u16, token: Option<&str>, frame: &str) -> (u16, Value) {
     (st, json(&body))
 }
 
-fn head_of(port: u16) -> u64 {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200);
-    json(&body)["log_position"].as_u64().expect("log_position")
-}
-
-fn addrs_of(v: &Value) -> Vec<String> {
-    expect_resp(v, "addrs")["addrs"]
-        .as_array()
-        .expect("addrs")
-        .iter()
-        .map(|a| a.as_str().expect("an address").to_string())
-        .collect()
-}
-
 /// The documented refusal: `503`, `error: scan_busy`, the `op` named, the
 /// `detail` the sentence of the bound that refused, and a TRANSPORT body —
 /// no `resp`, no `code` — exactly as `history_busy` is a transport refusal.
@@ -286,9 +263,7 @@ enum Pool {
 /// pools free, before and after.
 #[test]
 fn every_class_scan_takes_a_scan_permit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let grant_class = unit_span(T_GRANT);
     let doc1 = unit_span(CLAIMANT_DOC1);
@@ -393,9 +368,7 @@ fn every_class_scan_takes_a_scan_permit() {
 /// refused. A wire call returns its permit: the slot is reusable afterwards.
 #[test]
 fn a_third_class_scan_is_refused_and_the_two_pools_are_disjoint() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let scan = grant_directory();
     let narrowed = find_links_ftt(&unit_span(CLAIMANT_DOC1), ANY, ANY, &unit_span(T_GRANT));
@@ -403,7 +376,7 @@ fn a_third_class_scan_is_refused_and_the_two_pools_are_disjoint() {
     // its class, so the directory drives and the answer is the grant.
     let two_slots = find_links_ftt(ANY, &unit_span(&board.draft), ANY, &unit_span(T_GRANT));
     let account_homed = find_links_ftt(&unit_span(CLAIMANT_ACCOUNT), ANY, ANY, ANY);
-    let head = head_of(port);
+    let head = head_position(port);
     let at_head = format!(r#"{{"at":{head},"frame":{scan}}}"#);
     let expect = vec![board.grant.clone()];
     // The two-link-slot query's answer with the pool free — what the same
@@ -506,9 +479,7 @@ fn a_third_class_scan_is_refused_and_the_two_pools_are_disjoint() {
 /// answer under the hold what they answer free.
 #[test]
 fn a_home_span_reaching_past_one_document_takes_a_class_permit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let owner = Some(board.owner.as_str());
     // A second home under the account: one link homed in the claimant's
@@ -639,9 +610,7 @@ fn a_home_span_reaching_past_one_document_takes_a_class_permit() {
 /// whole, and with every class permit held a region read is admitted.
 #[test]
 fn a_documents_region_reads_contend_only_among_themselves() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let daemon = sd.daemon();
     let doc1 = address(CLAIMANT_DOC1);
@@ -756,9 +725,7 @@ fn a_documents_region_reads_contend_only_among_themselves() {
 /// answer the pool is full again.
 #[test]
 fn a_scan_filtered_to_empty_returns_its_permit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
 
     // A link homed in the private draft whose TYPE is the draft's own
@@ -826,9 +793,7 @@ fn a_scan_filtered_to_empty_returns_its_permit() {
 /// for byte. The directory itself (PUB-6.54) answers exactly the grant.
 #[test]
 fn an_admitted_scan_answers_byte_for_byte_the_unbounded_answer() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let scan = grant_directory();
 
@@ -854,7 +819,7 @@ fn an_admitted_scan_answers_byte_for_byte_the_unbounded_answer() {
 
     // The path that takes no scan permit — `/op-at` at the head — answers
     // the same bytes: the oracle cell, per class.
-    let head = head_of(port);
+    let head = head_position(port);
     let env = format!(r#"{{"at":{head},"frame":{scan}}}"#);
     for token in [None, Some(board.owner.as_str())] {
         let (st, live) = http(port, "POST", "/op", token, scan.as_bytes());
@@ -884,9 +849,7 @@ fn an_admitted_scan_answers_byte_for_byte_the_unbounded_answer() {
 /// any class may take.
 #[test]
 fn the_guest_and_the_claimant_draw_on_one_pool() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = seed(port);
     let scan = grant_directory();
     let expect = vec![board.grant.clone()];

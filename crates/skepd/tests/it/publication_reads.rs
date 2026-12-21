@@ -67,52 +67,6 @@ mod spelled {
     }
 }
 
-/// A stranger account under node 1, delegated from the bootstrap principal,
-/// with its own session. Returns `(account, session)`.
-fn stranger(port: u16, id: u64) -> (String, String) {
-    let boot = open_session(port, 0);
-    let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
-    let account =
-        expect_resp(&v, "maybe_addr")["addr"].as_str().expect("a delegable prefix").to_string();
-    let v = op(
-        port,
-        Some(&boot),
-        &format!(r#"{{"op":"delegate","new_prefix":"{account}","new_id":{id}}}"#),
-    );
-    expect_resp(&v, "ack_addr");
-    (account.clone(), open_session(port, id))
-}
-
-/// A private draft under the claimant's account holding `text` from ordinal 1.
-fn private_draft(port: u16, owner: &str, text: &str) -> String {
-    let d = acked_addr(&op(
-        port,
-        Some(owner),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ));
-    expect_resp(
-        &op(
-            port,
-            Some(owner),
-            &format!(
-                r#"{{"op":"insert","doc":"{d}","at":{{"subspace":"1","ordinal":"1"}},"values":["{text}"]}}"#
-            ),
-        ),
-        "ack_addr",
-    );
-    d
-}
-
-/// A PUBLISHED edition under the claimant's account — an explicit
-/// `published:true` mint from the SIGNED session (the published-mint gate).
-fn published_edition(port: u16, signed: &str) -> String {
-    acked_addr(&op(
-        port,
-        Some(signed),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}","published":true}}"#),
-    ))
-}
-
 /// Deposit an edition claim in `home` denoting `target`: a `make_link` with
 /// address-form slots, from `token` — the SIGNED session for a published
 /// home, a bare owner session for a private-draft home. Returns the claim's
@@ -147,30 +101,15 @@ fn rows(v: &Value) -> Vec<(String, bool)> {
         .collect()
 }
 
-fn assert_withheld(v: &Value, doc: &str) {
-    let rej = expect_resp(v, "rejected");
-    assert_eq!(rej["code"].as_str(), Some("withheld"), "{v}");
-    assert_eq!(rej["disposition"].as_str(), Some("reorder"), "{v}");
-    assert_eq!(rej["site"]["addr"].as_str(), Some(doc), "the withheld document: {v}");
-    assert!(rej.get("detail").is_none(), "withheld carries no detail: {v}");
-}
-
-fn head(port: u16) -> u64 {
-    json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position")
-}
-
 /// §7 item 1 — the doc-metadata read over four reader classes. The published
 /// home is readable by all; a private draft takes the doc-argument consult,
 /// so the guest and a stranger are withheld and the owner and a grantee read
 /// it. The owner account is CARRIED, exact.
 #[test]
 fn doc_metadata_serves_the_publication_state_per_class() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let (b_account, b) = stranger(port, 910);
+    let (b_account, b) = bootstrap_delegate(port, 910);
 
     // The published home: every class reads its state, owner carried exact.
     for token in [Some(owner.as_str()), None, Some(b.as_str())] {
@@ -185,7 +124,7 @@ fn doc_metadata_serves_the_publication_state_per_class() {
     // A private draft: withheld to the guest and the stranger, read by the
     // owner (subtree) and — once granted — by the grantee (PUB-6.13's twin on
     // the read's own argument).
-    let draft = private_draft(port, &owner, "s");
+    let draft = draft_with(port, &owner, "s");
     assert_eq!(
         doc_entry(port, Some(&owner), &draft)["published"].as_bool(),
         Some(false),
@@ -217,10 +156,7 @@ fn doc_metadata_serves_the_publication_state_per_class() {
 /// version with its base extent is what PUB-3.19's edition test images over.
 #[test]
 fn doc_metadata_projects_a_version_member_to_its_document() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     // Before any member: the birth fields are null.
     let v = doc_entry(port, Some(&signed), CLAIMANT_DOC1);
@@ -271,12 +207,9 @@ fn doc_metadata_projects_a_version_member_to_its_document() {
 /// revoked, reads its own fork's source and is withheld the source itself.
 #[test]
 fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let (b_account, b) = stranger(port, 914);
+    let (b_account, b) = bootstrap_delegate(port, 914);
     // The stranger's HOME first: a mint into an account without one — the
     // fork's included — is refused `mint_home_first`.
     let b_home = acked_addr(&op(
@@ -320,7 +253,7 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     let forked = acked_addr(&op(port, Some(&owner), r#"{"op":"fork"}"#));
     let v = doc_entry(port, Some(&owner), &forked);
     assert!(source_of(&v).is_null(), "a `fork`-minted document: {v}");
-    let staged = private_draft(port, &owner, "ab");
+    let staged = draft_with(port, &owner, "ab");
     let edition = published_edition(port, &signed);
     let e1 = acked_addr(&op(
         port,
@@ -337,10 +270,10 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     // A CROSS-OWNER fork of the published home by the stranger — a private
     // document of its own account — is born sharing the chain's head `D.2`,
     // and says so to its reader: `doc` the fork itself, `source` the member.
-    let before = head(port);
+    let before = head_position(port);
     let f = version(&b, CLAIMANT_DOC1, r#","published":false"#);
     assert!(f.starts_with(&format!("{b_account}.0.")), "a fresh document of the forker's: {f}");
-    let born_at = head(port);
+    let born_at = head_position(port);
     let v = doc_entry(port, Some(&b), &f);
     let meta = &v;
     assert_eq!(meta["doc"].as_str(), Some(f.as_str()), "the fork is its own trunk: {v}");
@@ -351,7 +284,7 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     // moving afterwards moves nothing — and before it, no document.
     let d3 = version(&signed, CLAIMANT_DOC1, "");
     assert_eq!(d3, "1.0.1.0.1.3");
-    let after = head(port);
+    let after = head_position(port);
     assert!(after > born_at, "the third version committed");
     let frame = format!(r#"{{"op":"doc_metadata","docs":["{f}"]}}"#);
     for at in [born_at, after] {
@@ -371,7 +304,7 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
     // the stranger, forked by the stranger — a private source has no member,
     // so the source is the bare draft — and the share then REVOKED: the
     // forker is withheld the source and still reads its own fork's source.
-    let secret = private_draft(port, &owner, "s");
+    let secret = draft_with(port, &owner, "s");
     let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &secret, Some(&b_account));
     let f2 = version(&b, &secret, "");
     assert_eq!(source_of(&doc_entry(port, Some(&b), &f2)), json!(secret), "the bare draft");
@@ -391,10 +324,7 @@ fn doc_metadata_serves_the_source_a_fork_was_born_sharing() {
 /// shot member and a `version`'s fork answer `null`.
 #[test]
 fn doc_metadata_serves_the_source_a_staged_draft_was_copied_from() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let read = |token: &str, doc: &str| -> (Value, Value, Value) {
         let v = doc_entry(port, Some(token), doc);
@@ -403,7 +333,7 @@ fn doc_metadata_serves_the_source_a_staged_draft_was_copied_from() {
     };
     // Off the memberless home: the home, its atom counted.
     let of_home = stage_of(port, &owner, CLAIMANT_DOC1);
-    let atoms = content_extent(port, &owner, CLAIMANT_DOC1).to_string();
+    let atoms = content_extent(port, Some(&owner), CLAIMANT_DOC1).to_string();
     assert_eq!(read(&owner, &of_home), (json!(CLAIMANT_DOC1), json!(CLAIMANT_DOC1), json!(atoms)));
     // Off a member: the member.
     let d1 = acked_addr(&op(port, Some(&signed), &format!(r#"{{"op":"version","d_src":"{CLAIMANT_DOC1}"}}"#)));
@@ -426,12 +356,6 @@ fn doc_metadata_serves_the_source_a_staged_draft_was_copied_from() {
     sd.shutdown();
 }
 
-/// The content extent `doc` answers — `retrieve_doc_v_span_set`'s content
-/// span width, `0` when the set carries none.
-fn content_extent(port: u16, token: &str, doc: &str) -> u64 {
-    next_content_ordinal(port, Some(token), doc) - 1
-}
-
 /// The `birth_extent` a `doc_metadata` entry carries, as the wire spells it.
 fn birth_extent(entry: &Value) -> Option<&str> {
     assert!(entry.get("code").is_none(), "refused in its place: {entry}");
@@ -447,10 +371,7 @@ fn birth_extent(entry: &Value) -> Option<&str> {
 /// position before the deposit and one after it — on `/op-at`, the same value.
 #[test]
 fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     // The home holds the ceremony atom, so its birth version is born with 1.
     let member = acked_addr(&op(
@@ -458,9 +379,9 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
         Some(&signed),
         &format!(r#"{{"op":"version","d_src":"{CLAIMANT_DOC1}"}}"#),
     ));
-    let born_at = head(port);
+    let born_at = head_position(port);
     assert_eq!(birth_extent(&doc_entry(port, Some(&signed), &member)), Some("1"));
-    assert_eq!(content_extent(port, &signed, &member), 1);
+    assert_eq!(content_extent(port, Some(&signed), &member), 1);
 
     // Two declared deposits into the bare address while `D.1` is the head:
     // each lands in `D.1` (PUB-2.66) and neither joins the birth content.
@@ -477,7 +398,7 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
             ),
             "ack_addr",
         );
-        assert_eq!(content_extent(port, &signed, &member), grown, "the head's arrangement grew");
+        assert_eq!(content_extent(port, Some(&signed), &member), grown, "the head's arrangement grew");
         for named in [CLAIMANT_DOC1, member.as_str()] {
             let v = doc_entry(port, Some(&signed), named);
             assert_eq!(birth_extent(&v), Some("1"), "the birth content did not, asked of {named}: {v}");
@@ -486,7 +407,7 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
 
     // `/op-at`: as of the mint (before either deposit) and as of the head
     // (after both), the same value — a historical world folds the same memo.
-    let after = head(port);
+    let after = head_position(port);
     assert!(after > born_at, "the deposits committed");
     let frame = format!(r#"{{"op":"doc_metadata","docs":["{CLAIMANT_DOC1}"]}}"#);
     for at in [born_at, after] {
@@ -508,15 +429,12 @@ fn birth_extent_stays_at_the_birth_content_when_the_head_takes_a_deposit() {
 /// compared the live count would have used.
 #[test]
 fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     // The edition E, born by ONE shot over a staging draft's two positions
     // (PUB-3.11): its birth version E.1 holds exactly the confirmed ispans.
-    let staged = private_draft(port, &owner, "ab");
+    let staged = draft_with(port, &owner, "ab");
     let edition = published_edition(port, &signed);
     let birth = acked_addr(&op(
         port,
@@ -595,7 +513,7 @@ fn a_deposited_one_member_edition_still_images_its_birth_content_under_the_claim
         ),
         "ack_addr",
     );
-    assert_eq!(content_extent(port, &signed, &birth), 3, "the head's arrangement grew");
+    assert_eq!(content_extent(port, Some(&signed), &birth), 3, "the head's arrangement grew");
 
     // The claim read, run as a client runs it: the class lookup names the
     // claim and its home, `doc_metadata` of the home names `birth` and
@@ -638,10 +556,7 @@ fn addresses(start: &str, count: &str) -> Vec<String> {
 /// returns one.
 #[test]
 fn edition_claims_lists_admitted_claims_retracted_or_not() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     let e1 = published_edition(port, &signed);
@@ -688,19 +603,16 @@ fn edition_claims_lists_admitted_claims_retracted_or_not() {
 /// the difference is the HOME rule, not the target consult.
 #[test]
 fn edition_claims_filters_rows_by_readable_home() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let (_b_account, b) = stranger(port, 911);
+    let (_b_account, b) = bootstrap_delegate(port, 911);
 
     // A claim from a PUBLISHED edition (readable by all) and one from a DRAFT
     // edition (readable only within the owner's subtree), both denoting the
     // published home.
     let e_pub = published_edition(port, &signed);
     let c_pub = claim(port, &signed, &e_pub, CLAIMANT_DOC1);
-    let e_draft = private_draft(port, &owner, "d"); // a private draft, its own home
+    let e_draft = draft_with(port, &owner, "d"); // a private draft, its own home
     let c_draft = claim(port, &owner, &e_draft, CLAIMANT_DOC1);
 
     // The owner reads both editions, so both claims are returned.
@@ -719,7 +631,7 @@ fn edition_claims_filters_rows_by_readable_home() {
     // An unreadable TARGET is the consult's own withheld (the H1 row), where
     // the home filter above is the H4/result-set row: a private draft target
     // withholds from the guest.
-    let secret_target = private_draft(port, &owner, "t");
+    let secret_target = draft_with(port, &owner, "t");
     assert_withheld(&edition_claims(port, None, &secret_target), &secret_target);
     sd.shutdown();
 }
@@ -729,11 +641,9 @@ fn edition_claims_filters_rows_by_readable_home() {
 /// neither.
 #[test]
 fn the_four_class_varying_routes_carry_the_cache_headers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let at = head(port);
+    let at = head_position(port);
 
     let carries = |headers: &[(String, String)], route: &str| {
         assert_eq!(
@@ -783,11 +693,9 @@ fn the_four_class_varying_routes_carry_the_cache_headers() {
 fn dump_is_per_class_over_the_wire() {
     use skep_namespace::PrincipalId;
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let draft = private_draft(port, &owner, "z");
+    let draft = draft_with(port, &owner, "z");
 
     // The wire body equals the daemon's own per-class dump, byte for byte.
     let (st, body) = http(port, "GET", "/dump", Some(&owner), b"");
@@ -822,17 +730,14 @@ fn dump_is_per_class_over_the_wire() {
 #[cfg(feature = "observe")]
 #[test]
 fn dump_at_filters_the_position_at_the_head_class() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let (b_account, b) = stranger(port, 912);
-    let (_c_account, c) = stranger(port, 913);
+    let (b_account, b) = bootstrap_delegate(port, 912);
+    let (_c_account, c) = bootstrap_delegate(port, 913);
 
     // A draft, then the as-of position N — the draft exists at N.
-    let draft = private_draft(port, &owner, "q");
-    let n = head(port);
+    let draft = draft_with(port, &owner, "q");
+    let n = head_position(port);
     let dotted = format!("{:?}", draft);
 
     // A grant to B lands AFTER N.
@@ -852,7 +757,7 @@ fn dump_at_filters_the_position_at_the_head_class() {
 
     // The guest never does, and `at` = head is byte-equal to plain /dump.
     let guest_at_head =
-        String::from_utf8(http(port, "GET", &format!("/dump?at={}", head(port)), None, b"").1)
+        String::from_utf8(http(port, "GET", &format!("/dump?at={}", head_position(port)), None, b"").1)
             .expect("utf-8");
     assert_eq!(
         guest_at_head,
@@ -880,13 +785,6 @@ fn publish_cost(doc: &str, draft: &str, width: u64, extra: Value) -> String {
     frame.to_string()
 }
 
-/// The feed's entries past `since`, as `token`'s class.
-fn changes_since(port: u16, token: &str, since: u64) -> Vec<Value> {
-    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), Some(token), b"");
-    assert_eq!(st, 200, "/changes: {}", String::from_utf8_lossy(&body));
-    json(&body)["changes"].as_array().expect("changes").clone()
-}
-
 /// THE PRICE READ's ANSWER. A publication of a draft's three bytes with
 /// their kept place answers `publish_cost`: thirteen members and the tag, each
 /// figure a JSON integer — the claimant's one link-holding home, its home
@@ -907,14 +805,10 @@ fn publish_cost_answers_the_seven_figures_and_the_five_budgets_and_writes_nothin
     use skep_links::{
         stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, KEPT_PLACE_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, REWINDOWED_DRAFT_BYTES, SHOT_BYTES,
     };
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let e = published_edition(port, &signed);
-    let d = private_draft(port, &bare, "abc");
-    let before = head(port);
+    let d = draft_with(port, &bare, "abc");
+    let before = head_position(port);
     let v = op(port, Some(&bare), &publish_cost(&e, &d, 3, json!({})));
     let cost = expect_resp(&v, "publish_cost");
     let keys: Vec<&str> = cost.as_object().expect("an object").keys().map(String::as_str).collect();
@@ -954,8 +848,8 @@ fn publish_cost_answers_the_seven_figures_and_the_five_budgets_and_writes_nothin
     );
     assert_eq!((cost["read_budget"].as_u64(), cost["entry_budget"].as_u64()), (Some(708_608), Some(65_536)), "the reads' budget and the entries' hold inside it, as the wire states them");
     assert_eq!((cost["unit_budget"].as_u64(), cost["position_budget"].as_u64()), (Some(1 << 17), Some(1 << 20)), "the two numbers, as the wire states them");
-    assert_eq!(head(port), before, "a read moves no position");
-    assert!(changes_since(port, &bare, before).is_empty(), "and leaves no row in the feed");
+    assert_eq!(head_position(port), before, "a read moves no position");
+    assert!(changes_since(port, Some(&bare), before).is_empty(), "and leaves no row in the feed");
     // An `id` rides as on any frame, and the answer is the same.
     let keyed = op(port, Some(&bare), &publish_cost(&e, &d, 3, json!({"id": "price-1"})));
     assert_eq!(expect_resp(&keyed, "publish_cost"), cost);
@@ -969,7 +863,7 @@ fn publish_cost_answers_the_seven_figures_and_the_five_budgets_and_writes_nothin
     let long = json(&http(port, "POST", "/op", Some(&bare), publish_cost(&e, &d, 3, json!({"places": [null, {"subspace": "1", "ordinal": "1"}]})).as_bytes()).1);
     let as_publish = json(&http(port, "POST", "/op", Some(&bare), publish_cost(&e, &d, 3, json!({"places": [null, {"subspace": "1", "ordinal": "1"}]})).replace("publish_cost", "publish").as_bytes()).1);
     assert_eq!((long["code"].as_str(), long["detail"].as_str()), (Some("malformed"), as_publish["detail"].as_str()), "{long} against {as_publish}");
-    assert_eq!(head(port), before);
+    assert_eq!(head_position(port), before);
     sd.shutdown();
 }
 
@@ -982,18 +876,14 @@ fn publish_cost_answers_the_seven_figures_and_the_five_budgets_and_writes_nothin
 /// and the notes document.
 #[test]
 fn publish_cost_withholds_a_draft_the_caller_may_not_read_and_prices_a_guest_with_no_homes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
-    let (_, other) = stranger(port, 9);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let (_, other) = bootstrap_delegate(port, 9);
     let e = published_edition(port, &signed);
-    let d = private_draft(port, &bare, "abc");
-    let d2 = private_draft(port, &bare, "xy");
+    let d = draft_with(port, &bare, "abc");
+    let d2 = draft_with(port, &bare, "xy");
     // One link in a private notes document: a link-holding home of the
     // claimant's, and an original a rider could name.
-    let notes = private_draft(port, &bare, "n");
+    let notes = draft_with(port, &bare, "n");
     let original = acked_addr(&op(
         port,
         Some(&bare),
@@ -1035,13 +925,9 @@ fn publish_cost_withholds_a_draft_the_caller_may_not_read_and_prices_a_guest_wit
 /// bytes — the figures a `publish` of the same members is refused on.
 #[test]
 fn publish_cost_counts_each_supersede_entry_and_the_claim_it_stages() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let e = published_edition(port, &signed);
-    let d = private_draft(port, &bare, "abc");
+    let d = draft_with(port, &bare, "abc");
     let priced = |extra: Value| -> Value { expect_resp(&op(port, Some(&bare), &publish_cost(&e, &d, 3, extra)), "publish_cost").clone() };
     let plain = priced(json!({}));
     let daughters = priced(json!({"supersede": [format!("{e}.1.1"), format!("{e}.1.2")]}));
@@ -1068,11 +954,7 @@ fn publish_cost_counts_each_supersede_entry_and_the_claim_it_stages() {
 #[test]
 fn publish_cost_answers_the_units_the_publication_then_stages() {
     use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let e = published_edition(port, &signed);
     let d = owner_draft(port, &bare);
     let typed = format!(r#"{{"op":"insert","doc":"{d}","at":{{"subspace":"1","ordinal":"1"}},"values":["abc",{{"atom":"XY"}},"de"]}}"#);
@@ -1125,15 +1007,11 @@ fn publish_cost_answers_the_units_the_publication_then_stages() {
 /// seventeen.
 #[test]
 fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_not_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
-    let (their_account, other) = stranger(port, 9);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let (their_account, other) = bootstrap_delegate(port, 9);
     let unseated = open_session(port, 4242);
     let e = published_edition(port, &signed);
-    let d = private_draft(port, &bare, "abcdefg");
+    let d = draft_with(port, &bare, "abcdefg");
     let word = |ordinal: u64, width: u64| ispan(&d, &format!("{d}.0.1.{ordinal}"), width);
     shot(port, &signed, &e, None, Some(&d), &[word(1, 1), word(3, 1), word(2, 1), word(4, 4)]);
     // A published document of the claimant's, empty, to place the stray in.
@@ -1316,13 +1194,9 @@ fn publish_cost_and_the_refusal_count_no_record_homed_in_a_draft_the_caller_may_
 /// account, is priced none.
 #[test]
 fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let node = open_session(port, 0);
-    let (their_account, other) = stranger(port, 9);
+    let (their_account, other) = bootstrap_delegate(port, 9);
     let e = published_edition(port, &signed);
     let draftless = json!({"op": "publish_cost", "doc": e, "ispans": []}).to_string();
     let homes = |token: Option<&str>| -> u64 {
@@ -1391,10 +1265,8 @@ fn publish_cost_and_the_refusal_count_no_home_the_caller_may_not_read() {
 /// row in the feed.
 #[test]
 fn a_publications_entries_past_their_hold_are_refused_ahead_of_the_lock_and_at_it_are_not() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let (their_account, other) = stranger(port, 9);
+    let (_dir, sd, port) = claimed_board();
+    let (their_account, other) = bootstrap_delegate(port, 9);
     let create = format!(r#"{{"op":"create_new_document","account":"{their_account}"}}"#);
     // The account's first document, born published and holding no link:
     // the document its publications name. Every document after is a
@@ -1426,7 +1298,7 @@ fn a_publications_entries_past_their_hold_are_refused_ahead_of_the_lock_and_at_i
     };
     let published = |members: &str| op_as_written(port, Some(&other), &format!(r#"{{"op":"publish","doc":"{home}","ispans":[],{members}}}"#));
     let over_the_hold = |members: &str, homes: u64, entries: u64| {
-        let before = head(port);
+        let before = head_position(port);
         let v = published(members);
         let rej = expect_resp(&v, "rejected");
         assert_eq!(rej["code"].as_str(), Some("publication_over_budget"), "{homes} homes × {entries} entries: {rej}");
@@ -1435,7 +1307,7 @@ fn a_publications_entries_past_their_hold_are_refused_ahead_of_the_lock_and_at_i
             Some(format!("{homes} link-holding homes × {entries} links, originals, read-with and supersede entries are {} entry reads priced over the budget of {hold}; narrow the request", homes * entries).as_str()),
             "the hold and no other bound"
         );
-        assert_eq!(head(port), before, "{homes} homes × {entries} entries: nothing committed");
+        assert_eq!(head_position(port), before, "{homes} homes × {entries} entries: nothing committed");
     };
     let not_for_its_price = |members: &str, what: &str| {
         let v = published(members);
@@ -1447,7 +1319,7 @@ fn a_publications_entries_past_their_hold_are_refused_ahead_of_the_lock_and_at_i
     let (homes, entries, entry_budget, reads, read_budget) = priced(&four_lists);
     assert_eq!((homes, entries, homes * entries, entry_budget), (4, 16_384, hold, hold), "four homes × 16,384 entries are the hold, which the price answers");
     assert!(reads < read_budget / 10, "and a tenth of the reads' budget: {reads}");
-    let since = head(port);
+    let since = head_position(port);
     not_for_its_price(&four_lists, "four homes × 16,384 entries");
     // A fifth home: the same request is past the hold.
     link_holding_home();
@@ -1464,7 +1336,7 @@ fn a_publications_entries_past_their_hold_are_refused_ahead_of_the_lock_and_at_i
     // A seventeenth home: the full list is past it.
     link_holding_home();
     over_the_hold(&full_list, 17, 4_096);
-    assert!(changes_since(port, &other, since).iter().all(|row| row["op"] != "publish"), "no refused publication left a row in the feed");
+    assert!(changes_since(port, Some(&other), since).iter().all(|row| row["op"] != "publish"), "no refused publication left a row in the feed");
     sd.shutdown();
 }
 
@@ -1502,11 +1374,7 @@ fn journal_bytes(dir: &std::path::Path) -> u64 {
 #[test]
 fn publish_cost_prices_a_change_by_its_ispans_and_a_member_end_counts_the_changes_positions() {
     use skep_links::{stored_tumbler_bytes, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES, STRETCH_BYTES};
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (dir, sd, port, signed, bare) = claimant_sessions();
     let count = 5_000u64;
     let e = edition_with(port, &signed, &"x".repeat(2 * count as usize + 2));
     let base_ispans: Vec<String> = (1..=count).map(|k| ispan(&e, &format!("{e}.0.1.{}", 2 * k), 1)).collect();
@@ -1560,7 +1428,7 @@ fn publish_cost_prices_a_change_by_its_ispans_and_a_member_end_counts_the_change
     let change_price = priced(&by_change);
     let (member, change_journaled) = journaled(&by_change);
     assert_eq!(member, format!("{e}.2"));
-    assert_eq!(content_extent(port, &signed, &member), count + 1, "the member is the whole arrangement");
+    assert_eq!(content_extent(port, Some(&signed), &member), count + 1, "the member is the whole arrangement");
     let (stored, arranged) = copy_from(&member);
     assert_eq!(stored, arranged, "the end's ordinal 1 is the change's first position: the new word, at the member's position 2,500");
     assert_eq!(origin_of(&stored), e, "the word re-minted under the edition");
@@ -1639,11 +1507,7 @@ fn publish_cost_prices_a_change_by_its_ispans_and_a_member_end_counts_the_change
 /// drawn — 247 steps a word — priced past it.
 #[test]
 fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publication_lands() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let longest = 65_536u64;
     let e = edition_with(port, &signed, &"x".repeat(2 * longest as usize));
     let window = |k: u64| ispan(&e, &format!("{e}.0.1.{}", 2 * k), 1);
@@ -1661,11 +1525,11 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
                 r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"0","ispans":[{}]}},{{"at":{{"subspace":"1","ordinal":"2"}},"width":"0","ispans":[{}]}}],"as_of":{}}}"#,
                 placed(1, before),
                 placed(1 + before, windows - before),
-                head(port)
+                head_position(port)
             );
             expect_resp(&op(port, Some(&bare), &frame), "ack");
         }
-        assert_eq!(content_extent(port, &bare, &d), ispans, "the premise: a position an ispan");
+        assert_eq!(content_extent(port, Some(&bare), &d), ispans, "the premise: a position an ispan");
         (d, before + 1)
     };
     // The word's publication off the first member, by its change.
@@ -1698,7 +1562,7 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
     assert_eq!((budget, reads(&cost)), (skep_links::MAX_PUBLICATION_READS as u64, 115 + 1), "inside the reads' budget, at its place: {cost}");
     let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &[b"w"]));
     assert_eq!(member, format!("{e}.2"));
-    assert_eq!(content_extent(port, &signed, &member), longest, "the member: its base and the word");
+    assert_eq!(content_extent(port, Some(&signed), &member), longest, "the member: its base and the word");
     assert_eq!(origin_of(&image_ispans(port, Some(&bare), &d, place, 1)[0].0), e, "the draft's word re-windowed onto the edition's identity");
 
     // MANY TYPED WORDS: a draft of 65,536 ispans holding `own` of them, a
@@ -1723,10 +1587,10 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
         let arranged = format!(
             r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"{own}","ispans":[{}]}}],"as_of":{}}}"#,
             ispans.join(","),
-            head(port)
+            head_position(port)
         );
         expect_resp(&op(port, Some(&bare), &arranged), "ack");
-        assert_eq!(content_extent(port, &bare, &d), longest, "the premise: a position an ispan");
+        assert_eq!(content_extent(port, Some(&bare), &d), longest, "the premise: a position an ispan");
         let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&first, longest - 1)), Some(&d), &ispans)).expect("a frame");
         frame["places"] = Value::Array(places);
         (d, frame, at_words)
@@ -1746,7 +1610,7 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
         }
         let words: Vec<&[u8]> = frame["ispans"].as_array().expect("ispans").iter().map(|ispan| if ispan["origin"] == d.as_str() { &b"w"[..] } else { &b"x"[..] }).collect();
         let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &words));
-        assert_eq!(content_extent(port, &signed, &member), longest, "{own} words: the member is the draft's whole arrangement");
+        assert_eq!(content_extent(port, Some(&signed), &member), longest, "{own} words: the member is the draft's whole arrangement");
         for at in [at_words[0], at_words[own as usize / 2], at_words[own as usize - 1]] {
             assert_eq!(origin_of(&image_ispans(port, Some(&bare), &d, at, 1)[0].0), e, "{own} words: the word at {at} re-windowed onto the edition's identity");
         }
@@ -1767,9 +1631,7 @@ fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publicat
 fn measure_the_requests_many_documents_metadata_costs() {
     let alone = std::env::var_os("SKEP_LIST_READS_MEASURE_ALONE").is_some();
     let sizes: &[usize] = if alone { &[1, 1_000, 100_000] } else { &[1, 1_000] };
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let create = format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#);
     let docs: Vec<String> = (0..sizes[sizes.len() - 1]).map(|_| acked_addr(&op(port, Some(&owner), &create))).collect();
@@ -1786,12 +1648,6 @@ fn measure_the_requests_many_documents_metadata_costs() {
     sd.shutdown();
 }
 
-/// A `doc_metadata` list of the given documents.
-fn doc_list(docs: &[&str]) -> String {
-    let docs: Vec<String> = docs.iter().map(|doc| format!(r#""{doc}""#)).collect();
-    format!(r#"{{"op":"doc_metadata","docs":[{}]}}"#, docs.join(","))
-}
-
 /// MANY DOCUMENTS' METADATA IN ONE READ, over the wire: over one board read
 /// at one position, a list mixing the claimant's published home, a draft
 /// the guest may not read and an address no document holds answers,
@@ -1803,11 +1659,9 @@ fn doc_list(docs: &[&str]) -> String {
 /// refused at the parse, as every over-long wire list is, naming `docs`.
 #[test]
 fn a_metadata_list_over_the_wire_answers_each_document_in_its_place() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let draft = private_draft(port, &owner, "kept");
+    let draft = draft_with(port, &owner, "kept");
     let ghost = nth_document(CLAIMANT_ACCOUNT, 99);
     let list = [CLAIMANT_DOC1, draft.as_str(), ghost.as_str(), CLAIMANT_DOC1];
     let entries = |v: &Value| expect_resp(v, "doc_metadata")["docs"].clone();
@@ -1836,14 +1690,10 @@ fn a_metadata_list_over_the_wire_answers_each_document_in_its_place() {
 /// value a list of that one record answers.
 #[test]
 fn a_drafts_records_values_are_one_list_each_entry_as_its_list_of_one_answers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     for n in [1u64, 100, 1_613] {
         let e = published_edition(port, &signed);
-        let d = private_draft(port, &bare, &"x".repeat(n as usize));
+        let d = draft_with(port, &bare, &"x".repeat(n as usize));
         let words: Vec<String> = (1..=n).rev().map(|k| ispan(&d, &format!("{d}.0.1.{k}"), 1)).collect();
         shot(port, &signed, &e, None, Some(&d), &words);
         let found = op(
@@ -1880,10 +1730,7 @@ fn a_drafts_records_values_are_one_list_each_entry_as_its_list_of_one_answers() 
 /// member at all.
 #[test]
 fn doc_metadata_answers_the_trunks_head_at_the_head_and_as_it_stood() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     assert!(doc_entry(port, Some(&signed), CLAIMANT_DOC1)["head"].is_null(), "no member, no head");
     // A commit ahead of the first member's: a position to read below it.
@@ -1930,9 +1777,7 @@ fn doc_metadata_answers_the_trunks_head_at_the_head_and_as_it_stood() {
 /// never begun again from its home's first link.
 #[test]
 fn a_pass_of_values_reads_one_state_at_a_position_and_a_link_minted_mid_pass_once() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = create_doc(port, &owner, CLAIMANT_ACCOUNT);
     let mint = |n: u64| {

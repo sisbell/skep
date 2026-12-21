@@ -29,32 +29,6 @@
 use crate::common;
 
 use common::*;
-use serde_json::Value;
-
-/// The committed head, off `/health` — unchanged across a refusal.
-fn head(port: u16) -> u64 {
-    json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position")
-}
-
-/// Assert a store refusal of the version-chain class: the code, PERMANENT,
-/// and neither `detail` nor `site` — the face keys on the code alone (and,
-/// for PUB-2.9, on the flag the client itself sent), so nothing rides
-/// beside it (PUB-8.3).
-fn assert_refused(v: &Value, code: &str) {
-    let rej = expect_resp(v, "rejected");
-    assert_eq!(rej["code"].as_str(), Some(code), "{v}");
-    assert_eq!(rej["disposition"].as_str(), Some("permanent"), "a permanent class: {v}");
-    assert!(rej.get("detail").is_none(), "no detail rides the code: {v}");
-    assert!(rej.get("site").is_none(), "no site rides the code: {v}");
-}
-
-/// Assert the daemon's own publish-class gate answered — slot 4, ahead of
-/// the store's refusal at slot 5.
-fn assert_gated(v: &Value) {
-    let rej = expect_resp(v, "rejected");
-    assert_eq!(rej["code"].as_str(), Some("credential_refused"), "{v}");
-    assert_eq!(rej["detail"].as_str(), Some("signed_session_required"), "{v}");
-}
 
 /// A per-byte PROSE insert, undeclared or DECLARED. A declared one names a
 /// MEMBER type, ENROLL's: what these suites deposit is prose — PUB-2.60's
@@ -77,18 +51,6 @@ fn insert_declared(doc: &str, at: u64, text: &str, ty: &str) -> String {
     )
 }
 
-fn delete(doc: &str, at: u64, width: u64) -> String {
-    format!(
-        r#"{{"op":"delete","doc":"{doc}","p":{{"subspace":"1","ordinal":"{at}"}},"width":"{width}"}}"#
-    )
-}
-
-fn copy(doc: &str, at: u64, source: &str, from: u64, width: u64) -> String {
-    format!(
-        r#"{{"op":"copy","doc":"{doc}","at":{{"subspace":"1","ordinal":"{at}"}},"specs":[{{"source":"{source}","span":{{"start":"1.{from}","width":"0.{width}"}}}}]}}"#
-    )
-}
-
 fn rearrange(doc: &str, cuts: [u64; 3]) -> String {
     let [a, b, c] = cuts;
     format!(
@@ -102,24 +64,6 @@ fn version(source: &str, flag: &str) -> String {
     format!(r#"{{"op":"version","d_src":"{source}"{flag}}}"#)
 }
 
-/// A later mint into the claimant's account — flagless, hence PRIVATE
-/// (the home already exists), the draft every edit is staged in.
-fn draft(port: u16, session: &str) -> String {
-    acked_addr(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
-}
-
-/// A draft holding `text` per-byte from ordinal 1 — an undeclared insert,
-/// which a draft admits from its owner's bare session.
-fn draft_with(port: u16, session: &str, text: &str) -> String {
-    let d = draft(port, session);
-    expect_resp(&op(port, Some(session), &insert(&d, 1, text, false)), "ack_addr");
-    d
-}
-
 /// PUB-2.11 — the four in-place edits on the owner's PUBLISHED document
 /// refuse `published_target`, one code for the four, and commit nothing.
 /// From the SIGNED session, so the daemon's publish-class gate (slot 4) is
@@ -128,38 +72,34 @@ fn draft_with(port: u16, session: &str, text: &str) -> String {
 /// four edits on a draft commit as they always did.
 #[test]
 fn in_place_edits_refuse_a_published_target_and_commit_nothing() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let src = draft_with(port, &bare, "xy");
 
-    let before = head(port);
+    let before = head_position(port);
     // An undeclared insert at the head's fresh position IS an in-place edit
     // (PUB-9.13); so is one at an arranged position.
     assert_refused(&op(port, Some(&signed), &insert(CLAIMANT_DOC1, 2, "e", false)), "published_target");
     assert_refused(&op(port, Some(&signed), &insert(CLAIMANT_DOC1, 1, "e", false)), "published_target");
-    assert_refused(&op(port, Some(&signed), &delete(CLAIMANT_DOC1, 1, 1)), "published_target");
+    assert_refused(&op(port, Some(&signed), &delete_frame(CLAIMANT_DOC1, 1, 1, None)), "published_target");
     // `copy` INTO the published document — its sources are never read.
-    assert_refused(&op(port, Some(&signed), &copy(CLAIMANT_DOC1, 2, &src, 1, 2)), "published_target");
+    assert_refused(&op(port, Some(&signed), &copy_frame(CLAIMANT_DOC1, 2, &src, 1, 2, None)), "published_target");
     // Ahead of the op's own shape checks: doc 1 holds ONE content element,
     // so these cuts would answer `out_of_bounds` on a draft — the
     // publication refusal is what answers here (PUB-6.36 slot 5 before the
     // shape checks).
     assert_refused(&op(port, Some(&signed), &rearrange(CLAIMANT_DOC1, [1, 2, 3])), "published_target");
-    assert_eq!(head(port), before, "a refused edit commits nothing");
+    assert_eq!(head_position(port), before, "a refused edit commits nothing");
 
     // The daemon's publish-class gate stands AHEAD (slot 4): a bare session
     // is refused there and never reaches the store's code.
-    assert_gated(&op(port, Some(&bare), &delete(CLAIMANT_DOC1, 1, 1)));
-    assert_eq!(head(port), before);
+    assert_gated(&op(port, Some(&bare), &delete_frame(CLAIMANT_DOC1, 1, 1, None)));
+    assert_eq!(head_position(port), before);
 
     // A draft: the same four edits, as today, from the owner's bare session.
     let d = draft_with(port, &bare, "abc");
-    expect_resp(&op(port, Some(&bare), &delete(&d, 1, 1)), "ack"); // "bc"
+    expect_resp(&op(port, Some(&bare), &delete_frame(&d, 1, 1, None)), "ack"); // "bc"
     expect_resp(&op(port, Some(&bare), &rearrange(&d, [1, 2, 3])), "ack"); // "cb"
-    expect_resp(&op(port, Some(&bare), &copy(&d, 3, &src, 1, 2)), "ack"); // "cbxy"
+    expect_resp(&op(port, Some(&bare), &copy_frame(&d, 3, &src, 1, 2, None)), "ack"); // "cbxy"
     expect_resp(&op(port, Some(&bare), &insert(&d, 5, "z", false)), "ack_addr");
     let v = op(
         port,
@@ -182,26 +122,23 @@ fn in_place_edits_refuse_a_published_target_and_commit_nothing() {
 /// the member projects the same way.
 #[test]
 fn a_version_member_target_is_judged_as_its_document() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     let m = acked_addr(&op(port, Some(&signed), &version(CLAIMANT_DOC1, "")));
     assert_eq!(m, format!("{CLAIMANT_DOC1}.1"), "the owner's version is a member of the chain");
-    let before = head(port);
-    assert_refused(&op(port, Some(&signed), &delete(&m, 1, 1)), "published_target");
+    let before = head_position(port);
+    assert_refused(&op(port, Some(&signed), &delete_frame(&m, 1, 1, None)), "published_target");
     assert_refused(&op(port, Some(&signed), &insert(&m, 2, "e", false)), "published_target");
     assert_refused(&op(port, Some(&signed), &rearrange(&m, [1, 2, 3])), "published_target");
-    assert_refused(&op(port, Some(&signed), &copy(&m, 2, CLAIMANT_DOC1, 1, 1)), "published_target");
-    assert_eq!(head(port), before);
+    assert_refused(&op(port, Some(&signed), &copy_frame(&m, 2, CLAIMANT_DOC1, 1, 1, None)), "published_target");
+    assert_eq!(head_position(port), before);
     // The member's own fresh position: the snapshot holds doc 1's one
     // element, so ordinal 2 is fresh there, and the declared deposit lands.
     expect_resp(&op(port, Some(&signed), &insert(&m, 2, "r", true)), "ack_addr");
 
     let mm = acked_addr(&op(port, Some(&signed), &version(&m, "")));
     assert_eq!(mm, format!("{m}.1"));
-    assert_refused(&op(port, Some(&signed), &delete(&mm, 1, 1)), "published_target");
+    assert_refused(&op(port, Some(&signed), &delete_frame(&mm, 1, 1, None)), "published_target");
     sd.shutdown();
 }
 
@@ -212,21 +149,17 @@ fn a_version_member_target_is_judged_as_its_document() {
 /// same act spelled out. A member is itself such a source.
 #[test]
 fn version_of_the_owners_published_source_admits_no_private_member() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
 
-    let before = head(port);
+    let before = head_position(port);
     let private = r#","published":false"#;
     assert_refused(&op(port, Some(&signed), &version(CLAIMANT_DOC1, private)), "private_version_of_published");
     assert_refused(&op(port, Some(&bare), &version(CLAIMANT_DOC1, private)), "private_version_of_published");
-    assert_eq!(head(port), before, "a refused version mints nothing");
+    assert_eq!(head_position(port), before, "a refused version mints nothing");
     // A bare FLAGLESS version resolves published, and the daemon's gate
     // takes it first (slot 4).
     assert_gated(&op(port, Some(&bare), &version(CLAIMANT_DOC1, "")));
-    assert_eq!(head(port), before);
+    assert_eq!(head_position(port), before);
 
     let m1 = acked_addr(&op(port, Some(&signed), &version(CLAIMANT_DOC1, "")));
     let m2 = acked_addr(&op(port, Some(&signed), &version(CLAIMANT_DOC1, r#","published":true"#)));
@@ -246,15 +179,11 @@ fn version_of_the_owners_published_source_admits_no_private_member() {
 /// first (slot 4 ahead of slot 5).
 #[test]
 fn version_of_the_owners_private_source_refuses_whatever_the_flag() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let d = draft_with(port, &bare, "abc");
     let f = acked_addr(&op(port, Some(&bare), r#"{"op":"fork"}"#));
 
-    let before = head(port);
+    let before = head_position(port);
     for flag in ["", r#","published":false"#, r#","published":true"#] {
         assert_refused(&op(port, Some(&signed), &version(&d, flag)), "private_source_versionless");
         assert_refused(&op(port, Some(&signed), &version(&f, flag)), "private_source_versionless");
@@ -263,7 +192,7 @@ fn version_of_the_owners_private_source_refuses_whatever_the_flag() {
         assert_refused(&op(port, Some(&bare), &version(&d, flag)), "private_source_versionless");
     }
     assert_gated(&op(port, Some(&bare), &version(&d, r#","published":true"#)));
-    assert_eq!(head(port), before, "a refused version mints nothing");
+    assert_eq!(head_position(port), before, "a refused version mints nothing");
 
     // The draft is still the owner's to edit in place.
     expect_resp(&op(port, Some(&bare), &insert(&d, 4, "d", false)), "ack_addr");
@@ -277,9 +206,7 @@ fn version_of_the_owners_private_source_refuses_whatever_the_flag() {
 /// OWNER — yielding the stranger's private copy, editable in place.
 #[test]
 fn the_cross_owner_branch_is_refused_by_neither_rule() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let boot = open_session(port, 0);
     let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
     let account =
@@ -317,11 +244,7 @@ fn the_cross_owner_branch_is_refused_by_neither_rule() {
 /// type (ENROLL's, [`insert`]); the class test is the next suite's.
 #[test]
 fn the_declared_deposit_is_the_one_door_into_a_published_head() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
 
     // Doc 1 holds the ceremony's one atom at ordinal 1; ordinal 2 is fresh.
     assert_refused(&op(port, Some(&signed), &insert(CLAIMANT_DOC1, 2, "u", false)), "published_target");
@@ -382,14 +305,11 @@ fn the_declared_deposit_is_the_one_door_into_a_published_head() {
 /// two shape clauses stand beside the test unmoved.
 #[test]
 fn the_declaration_names_the_class_and_the_write_path_tests_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     // Doc 1 holds the ceremony's one atom at ordinal 1; ordinal 2 is fresh.
     // A declared NON-member there, where a member is admitted:
-    let before = head(port);
+    let before = head_position(port);
     let own_type = format!("{CLAIMANT_DOC1}.0.3.6.1");
     let enroll_subtype = format!("{T_ENROLL}.1");
     for (name, ty) in [
@@ -414,7 +334,7 @@ fn the_declaration_names_the_class_and_the_write_path_tests_it() {
     assert_refused(&op(port, Some(&signed), &insert_declared(CLAIMANT_DOC1, 9, "p", T_GRANT)), "published_target");
     let v = op(port, Some(&signed), &insert_declared(CLAIMANT_DOC1, 9, "p", T_ENROLL));
     assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("out_of_bounds"), "{v}");
-    assert_eq!(head(port), before, "a refused declaration commits nothing");
+    assert_eq!(head_position(port), before, "a refused declaration commits nothing");
 
     // THE RETIRED FORMS ARE MALFORMED, never coerced to either arm: the
     // boolean the field used to carry, an explicit `null` (absent is the one
@@ -429,7 +349,7 @@ fn the_declaration_names_the_class_and_the_write_path_tests_it() {
         assert_eq!(rej["op"].as_str(), Some("unparseable"), "deposit {bad}: {v}");
         assert_eq!(rej["code"].as_str(), Some("malformed"), "deposit {bad}: {v}");
     }
-    assert_eq!(head(port), before, "a malformed declaration commits nothing");
+    assert_eq!(head_position(port), before, "a malformed declaration commits nothing");
 
     // A declared MEMBER at the fresh position is admitted — each of the two:
     // an enrollment record under ENROLL's type, a retire record under
@@ -446,7 +366,7 @@ fn the_declaration_names_the_class_and_the_write_path_tests_it() {
         ),
     );
     assert_eq!(acked_addr(&enroll), format!("{CLAIMANT_DOC1}.0.1.2"));
-    let enrolled_at = head(port);
+    let enrolled_at = head_position(port);
     assert!(enrolled_at > before, "the ENROLL deposit committed");
     let retire_record = skep_identity::encode_retire(&[skep_identity::Fingerprint::of(&public_key_of(&distinct_key(81)))]);
     let retire_record = signed_atom(port, &signed, CLAIMANT_DOC1, T_RETIRE, &[CLAIMANT_ACCOUNT], &json_atom(&retire_record));
@@ -458,7 +378,7 @@ fn the_declaration_names_the_class_and_the_write_path_tests_it() {
         ),
     );
     assert_eq!(acked_addr(&retire), format!("{CLAIMANT_DOC1}.0.1.3"));
-    assert!(head(port) > enrolled_at, "the RETIRE deposit committed");
+    assert!(head_position(port) > enrolled_at, "the RETIRE deposit committed");
 
     // Into a DRAFT the declaration is inert, whatever it names.
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
@@ -491,11 +411,11 @@ fn the_genesis_enrollment_is_admitted_from_a_bare_pre_claim_session_on_its_class
             enroll_atom_flagged(&[(&anchor_key(), true), (&device_key(), false)])
         )
     };
-    let before = head(port);
+    let before = head_position(port);
     assert_refused(&op(port, Some(&bare), &genesis("")), "published_target");
     assert_refused(&op(port, Some(&bare), &genesis(&format!(r#","deposit":"{T_GRANT}""#))), "published_target");
     assert_refused(&op(port, Some(&bare), &genesis(&format!(r#","deposit":"{T_CLAIM}""#))), "published_target");
-    assert_eq!(head(port), before, "the refused genesis attempts commit nothing");
+    assert_eq!(head_position(port), before, "the refused genesis attempts commit nothing");
     let v = op(port, Some(&bare), &genesis(&format!(r#","deposit":"{T_ENROLL}""#)));
     assert_eq!(acked_addr(&v), format!("{doc1}.0.1.1"), "the genesis enrollment lands, bare and pre-claim");
     assert!(!claimed(port), "the board is still unclaimed: the claim is a later step");
@@ -515,22 +435,18 @@ fn the_genesis_enrollment_is_admitted_from_a_bare_pre_claim_session_on_its_class
 /// the projection to the document runs only after registration.
 #[test]
 fn an_unregistered_target_answers_registration_not_publication() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let ghost = format!("{CLAIMANT_ACCOUNT}.0.71");
     let ghost_member = format!("{CLAIMANT_DOC1}.7");
 
-    let before = head(port);
+    let before = head_position(port);
     for session in [&bare, &signed] {
         for doc in [&ghost, &ghost_member] {
             for frame in [
                 insert(doc, 1, "x", false),
                 insert(doc, 1, "x", true),
-                delete(doc, 1, 1),
-                copy(doc, 1, CLAIMANT_DOC1, 1, 1),
+                delete_frame(doc, 1, 1, None),
+                copy_frame(doc, 1, CLAIMANT_DOC1, 1, 1, None),
                 rearrange(doc, [1, 2, 3]),
             ] {
                 let v = op(port, Some(session), &frame);
@@ -542,7 +458,7 @@ fn an_unregistered_target_answers_registration_not_publication() {
             assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("source_not_registered"), "{v}");
         }
     }
-    assert_eq!(head(port), before);
+    assert_eq!(head_position(port), before);
     sd.shutdown();
 }
 
@@ -553,11 +469,7 @@ fn an_unregistered_target_answers_registration_not_publication() {
 /// then judged by its bit like any other.
 #[test]
 fn fork_resolves_its_flag_as_create_does() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
 
     let f_absent = acked_addr(&op(port, Some(&bare), r#"{"op":"fork"}"#));
     let f_false = acked_addr(&op(port, Some(&bare), r#"{"op":"fork","published":false}"#));

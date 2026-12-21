@@ -14,22 +14,20 @@ use std::path::Path;
 
 use skepd::fuzz_support::splitmix64;
 
-/// `FUZZ_EXHAUSTIVE=1` widens every budget — the deep, out-of-gate sweep.
-pub fn exhaustive() -> bool {
-    std::env::var_os("FUZZ_EXHAUSTIVE").is_some_and(|v| v == "1")
-}
+use crate::common::exhaustive;
 
 /// The iteration budget: `default` in-gate (whole tier under ~60 s), ×40
 /// under `FUZZ_EXHAUSTIVE`.
 pub fn iters(default: usize) -> usize {
-    if exhaustive() {
+    if exhaustive("FUZZ_EXHAUSTIVE") {
         default * 40
     } else {
         default
     }
 }
 
-fn wire_md() -> String {
+/// wire.md's text.
+pub fn wire_md() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/wire.md");
     std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
@@ -37,7 +35,7 @@ fn wire_md() -> String {
 
 /// (kind, name, body) for every `<!-- wire: … -->` fenced block — the exact
 /// harvest `wire_doc.rs` uses, so the two corpora cannot diverge.
-fn blocks() -> Vec<(String, String, String)> {
+pub fn blocks() -> Vec<(String, String, String)> {
     let text = wire_md();
     let mut out = Vec::new();
     let mut lines = text.lines().peekable();

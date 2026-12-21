@@ -8,9 +8,7 @@ use super::*;
 /// nonce is the ONE 401; an uppercase nonce is a 400 whose nonce SURVIVES.
 #[test]
 fn the_handshake_lifecycle_and_a_400_that_spends_no_nonce() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let origin = format!("http://127.0.0.1:{port}");
     let p = CLAIMANT_PRINCIPAL;
     let (st, body) = http(port, "GET", &format!("/challenge?principal={p}"), None, b"");
@@ -61,10 +59,7 @@ fn the_handshake_lifecycle_and_a_400_that_spends_no_nonce() {
 /// token-accepting route, beside the exposed header.
 #[test]
 fn close_is_idempotent_and_the_dead_token_signals() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let (st, headers, _) = http_full(port, "POST", "/session/close", Some(&signed), b"");
     assert_eq!(st, 204);
     assert!(
@@ -111,9 +106,7 @@ fn close_is_idempotent_and_the_dead_token_signals() {
 /// alone, REG-2.1).
 #[test]
 fn every_session_open_mints_its_own_m10_session_principal_zero_included() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let first = open_session(port, PRINCIPAL_ZERO);
     let second = open_session(port, PRINCIPAL_ZERO);
     // The next top-level account, delegated under the id given or under none:
@@ -163,9 +156,7 @@ fn every_session_open_mints_its_own_m10_session_principal_zero_included() {
 #[test]
 fn a_sig_of_no_hybrid_width_is_a_400_whose_nonce_survives_and_no_half_opens_alone() {
     const REJECTED: &str = r#"{"error":"session_rejected"}"#;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let p = CLAIMANT_PRINCIPAL;
     let origin = format!("http://127.0.0.1:{port}");
     let body_with = |nonce: &str, sig: &str| {
@@ -278,9 +269,7 @@ fn health_auth_publishes_the_pair_and_no_mode() {
 /// death, no signal.
 #[test]
 fn the_origin_header_fences_the_bare_bind_without_killing_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let dialed = format!("http://127.0.0.1:{port}");
     let sibling = format!("http://localhost:{port}"); // a loopback default
     let bare_body = format!("{{\"principal\":{CLAIMANT_PRINCIPAL}}}");
@@ -343,9 +332,7 @@ fn the_origin_header_fences_the_bare_bind_without_killing_it() {
 /// shares, so the `/op` cell above does not reach it.
 #[test]
 fn a_close_from_a_foreign_origin_retires_nothing_and_answers_as_a_close_does() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let dialed = format!("http://127.0.0.1:{port}");
     let mint = format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#);
 
@@ -558,9 +545,7 @@ fn a_head_the_cadence_wrote_before_the_claim_is_said_so_on_the_flips_line() {
 /// that did not.
 #[test]
 fn the_death_signal_rides_exactly_the_documented_routes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     // A token whose binding this daemon has closed.
     let dead = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (st, _, _) = http_full(port, "POST", "/session/close", Some(&dead), b"");
@@ -634,9 +619,7 @@ fn the_death_signal_rides_exactly_the_documented_routes() {
 /// law whatever the seeds hash to.
 #[test]
 fn every_enrolled_key_signs_including_the_last_in_fingerprint_order() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let v = op(port, None, &format!(r#"{{"op":"key_set","account":"{CLAIMANT_ACCOUNT}"}}"#));
     let fps: Vec<String> = v["enrolled"]
         .as_array()
@@ -685,9 +668,7 @@ fn every_enrolled_key_signs_including_the_last_in_fingerprint_order() {
 /// TTL, and a sleeping test is the wrong trade.
 #[test]
 fn every_handshake_failure_answers_the_same_401_bytes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let p = CLAIMANT_PRINCIPAL;
     let origin = format!("http://127.0.0.1:{port}");
     let nonce_for = |principal: u64| {
@@ -795,9 +776,7 @@ fn every_handshake_failure_answers_the_same_401_bytes() {
 /// seeding runs AS principal 0 and M3 refuses any other caller (AUTH-5.10).
 #[test]
 fn a_signed_principal_0_session_runs_the_top_tier_delegate_and_it_commits() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let as_zero = open_signed_session(port, PRINCIPAL_ZERO, &device_key());
     let as_claimant = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let prefix = next_prefix_under(port, Some(&as_zero), "1");
@@ -840,9 +819,7 @@ fn a_signed_principal_0_session_runs_the_top_tier_delegate_and_it_commits() {
 /// a client that fetched one nonce and fixed its origin cannot retry.
 #[test]
 fn an_origin_refusal_precedes_the_burn_and_spends_no_nonce() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let p = CLAIMANT_PRINCIPAL;
     let origin = format!("http://127.0.0.1:{port}");
     let (st, body) = http(port, "GET", &format!("/challenge?principal={p}"), None, b"");
@@ -889,9 +866,7 @@ fn an_origin_refusal_precedes_the_burn_and_spends_no_nonce() {
 /// signature a client legitimately sent, as `400 malformed_session_request`.
 #[test]
 fn an_uppercase_signature_is_folded_where_an_uppercase_nonce_is_refused() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let p = CLAIMANT_PRINCIPAL;
     let origin = format!("http://127.0.0.1:{port}");
     let (st, body) = http(port, "GET", &format!("/challenge?principal={p}"), None, b"");

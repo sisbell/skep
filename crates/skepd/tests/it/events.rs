@@ -6,7 +6,6 @@
 
 use crate::common;
 
-use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
@@ -38,9 +37,7 @@ fn delegate_first_principal(port: u16) -> (String, String) {
 
 #[test]
 fn commit_stream_pushes_the_head_to_every_subscriber() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // On connect: one event carrying the last ANNOUNCED position, which on
     // a quiescent daemon IS the committed head — that equality is what
@@ -90,9 +87,7 @@ fn commit_stream_pushes_the_head_to_every_subscriber() {
 
 #[test]
 fn open_streams_do_not_starve_the_op_surface() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // More open streams than the daemon has op workers (`spawn` serves with
     // `DEFAULT_WORKERS`): if a stream held a worker, the ops below could
@@ -121,9 +116,7 @@ fn open_streams_do_not_starve_the_op_surface() {
 
 #[test]
 fn shutdown_with_open_streams_is_bounded_and_closes_them() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let mut a = Sse::connect(port);
     let mut b = Sse::connect(port);
@@ -149,9 +142,7 @@ fn shutdown_with_open_streams_is_bounded_and_closes_them() {
 #[test]
 #[ignore = "timing test - gate-full only"]
 fn a_silent_stream_is_kept_alive_by_the_documented_ka_comment() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let mut s = Sse::connect(port);
     let initial = s.expect_commit();
@@ -171,21 +162,6 @@ fn a_silent_stream_is_kept_alive_by_the_documented_ka_comment() {
     s.expect_eof();
 }
 
-/// One raw `GET /events` connection, returning the first bytes the daemon
-/// sends. A served stream opens with its `200` head; a refused one is a
-/// clean close with nothing at all, which is the same end a subscriber
-/// meets at shutdown and the one a reconnecting client already handles.
-fn raw_events(port: u16) -> (TcpStream, Vec<u8>) {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect /events");
-    s.set_read_timeout(Some(Duration::from_secs(10))).expect("read timeout");
-    s.write_all(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").expect("write request");
-    let mut head = [0u8; 256];
-    // A read error counts as a refusal: a reset means the daemon dropped
-    // the socket, which is the same answer as a clean close with no head.
-    let n: usize = s.read(&mut head).unwrap_or_default();
-    (s, head[..n].to_vec())
-}
-
 /// Live streams are budgeted, and the surplus is refused rather than
 /// spawned. The assertion that matters most is the last one: the spawn a
 /// stream needs sits OUTSIDE the handler's `catch_unwind`, so a worker that
@@ -193,9 +169,7 @@ fn raw_events(port: u16) -> (TcpStream, Vec<u8>) {
 /// unable to answer — a failure `/health` is the only witness to.
 #[test]
 fn live_streams_are_budgeted_and_the_surplus_is_refused_cleanly() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let held: Vec<(TcpStream, Vec<u8>)> = (0..SUBSCRIBER_CAP).map(|_| raw_events(port)).collect();
     for (i, (_, head)) in held.iter().enumerate() {

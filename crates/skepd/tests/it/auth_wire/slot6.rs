@@ -30,9 +30,7 @@ const SIGNED_SESSION_REQUIRED: &str = "credential_refused:signed_session_require
 /// claimed board; and an ANCHORLESS giver's handoff stays device-grade.
 #[test]
 fn a_handoff_is_anchor_grade_wherever_the_set_that_opens_the_account_holds_an_anchor() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let device = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let anchor = open_signed_session(port, CLAIMANT_PRINCIPAL, &anchor_key());
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
@@ -108,9 +106,7 @@ fn a_handoff_is_anchor_grade_wherever_the_set_that_opens_the_account_holds_an_an
 ///   graded at the worker's set — an agent further up the chain is not read.
 #[test]
 fn a_hire_and_a_spawn_are_device_grade_and_the_agents_home_itself_is_a_handoff() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     delegate_under(port, &bare, CLAIMANT_ACCOUNT, 951);
     let (y, _) = delegate_under(port, &bare, CLAIMANT_ACCOUNT, 952);
@@ -318,9 +314,7 @@ fn the_seat_carve_admits_into_the_seats_direct_child_and_is_silent_without_the_h
 /// there lives and still reads its draft, and the thief's key opens nothing.
 #[test]
 fn a_stolen_device_key_cannot_seize_a_subdivision_the_walk_ends_at_slot_6() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let accounts = by_reference_accounts(port);
     let topic = &accounts.x2_account;
     // The person's topic: its home, and a draft filed from a session AS it.
@@ -370,9 +364,7 @@ fn a_stolen_device_key_cannot_seize_a_subdivision_the_walk_ends_at_slot_6() {
 #[test]
 fn a_scoped_body_opens_under_the_v2_bytes_and_a_scope_fault_spends_no_nonce() {
     const REJECTED: &str = r#"{"error":"session_rejected"}"#;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let p = CLAIMANT_PRINCIPAL;
     let origin = format!("http://127.0.0.1:{port}");
     let post = |body: &str| http_full(port, "POST", "/session", None, body.as_bytes());
@@ -445,9 +437,7 @@ fn a_scoped_body_opens_under_the_v2_bytes_and_a_scope_fault_spends_no_nonce() {
 /// token. A refusal is request-refused on a LIVE entry: no death signal.
 #[test]
 fn a_content_session_writes_content_and_deposits_no_credential() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let p = CLAIMANT_PRINCIPAL;
     let content = open_content_session(port, p, &device_key());
     let paper_content = open_content_session(port, p, &anchor_key());

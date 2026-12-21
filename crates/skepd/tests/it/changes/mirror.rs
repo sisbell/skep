@@ -82,7 +82,7 @@ fn the_feed_is_the_mirrors_whole_input() {
         // A credential record deposit ABOVE the claim, lane D's signed form:
         // the hire of principal 1 — the record's atom, signed at the record
         // grade, then the enroll link the daemon verifies the `sig` at.
-        let hire_from = head(port);
+        let hire_from = head_position(port);
         let _agent = hire(port, &signed, CLAIMANT_DOC1, &prefix, 1, &distinct_key(1));
         let hire_rows = changes_ok(port, Some(&signed), &format!("since={hire_from}"))["changes"]
             .as_array()
@@ -261,9 +261,7 @@ fn the_feed_is_the_mirrors_whole_input() {
 /// node registry.
 #[test]
 fn pi_from_the_feed_alone_is_effective_owners_answer_for_every_minted_prefix() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let boot = open_session(port, 0);
     let (a, s_a) = delegate_under(port, &boot, "1", 1);
     let (b, _) = delegate_under(port, &boot, "1", 2);
@@ -313,9 +311,7 @@ fn pi_from_the_feed_alone_is_effective_owners_answer_for_every_minted_prefix() {
 /// feed, with no `H.1` to name it.
 #[test]
 fn the_claim_boundary_is_read_off_the_feed_alone() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let claim_at = board_term(port).expect("H.1").log_position;
     assert_eq!(claim_at, CLAIM_POSITION);
 
@@ -552,7 +548,7 @@ fn the_attest_store_keeps_below_the_floor_and_serves_a_lost_slot_at_the_floor_as
         let (early_at, early_attest) = signed_ghost_link(port, &signed, 1);
         rotate_a_segment(port, &s1, &doc);
         let (last_at, last_attest) = signed_ghost_link(port, &signed, 2);
-        assert_eq!(last_at, head(port), "the signed write is the head");
+        assert_eq!(last_at, head_position(port), "the signed write is the head");
         sd.shutdown();
         (early_at, early_attest, last_at, last_attest, doc)
     };
@@ -965,7 +961,7 @@ fn signed_writes_on_each_side_of_a_landed_checkpoint(dir: &Path) -> (u64, u64, V
     // store's last line.
     small_commit(port, &s1, &doc);
     let (last_at, last_attest) = signed_ghost_link(port, &signed, 2);
-    assert_eq!(last_at, head(port), "the signed write is the head");
+    assert_eq!(last_at, head_position(port), "the signed write is the head");
     sd.shutdown();
     (early_at, last_at, last_attest)
 }
@@ -982,7 +978,7 @@ fn an_unattested_board_reclaimed_below_its_head(dir: &Path) -> u64 {
         let port = sd.port();
         let doc = seed_flow(port);
         rotate_a_segment(port, &open_session(port, 1), &doc);
-        let head_at = head(port);
+        let head_at = head_position(port);
         sd.shutdown();
         head_at
     };
@@ -1027,7 +1023,7 @@ fn a_lost_attest_store_is_rebuilt_in_one_scan_loading_one_base_and_none_at_the_h
         let port = sd.port();
         let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
         let ats: Vec<u64> = (1..=ATTESTED).map(|n| signed_ghost_link(port, &signed, n).0).collect();
-        let head_at = head(port);
+        let head_at = head_position(port);
         assert_eq!(
             ats.last(),
             Some(&head_at),
@@ -1045,7 +1041,7 @@ fn a_lost_attest_store_is_rebuilt_in_one_scan_loading_one_base_and_none_at_the_h
     // syncs the store through the head before any write (SO-I5 (d)).
     let reopen = |ctx: &str| -> u64 {
         let sd = spawn(dir.path());
-        assert_eq!(head(sd.port()), head_at, "{ctx}: the reopen commits nothing");
+        assert_eq!(head_position(sd.port()), head_at, "{ctx}: the reopen commits nothing");
         assert_eq!(
             sd.daemon().attest_store_synced_through(),
             head_at,
@@ -1102,7 +1098,7 @@ fn a_reopen_after_unattested_commits_loads_no_base_for_the_store() {
         for _ in 0..UNATTESTED {
             small_commit(port, &s1, &doc);
         }
-        let head_at = head(port);
+        let head_at = head_position(port);
         sd.shutdown();
         head_at
     };
@@ -1114,7 +1110,7 @@ fn a_reopen_after_unattested_commits_loads_no_base_for_the_store() {
     // One reopen, its base-load count and its report of the store read.
     let reopen = |ctx: &str| -> (u64, Vec<String>) {
         let sd = spawn(dir.path());
-        assert_eq!(head(sd.port()), head_at, "{ctx}: the reopen commits nothing");
+        assert_eq!(head_position(sd.port()), head_at, "{ctx}: the reopen commits nothing");
         assert_eq!(
             sd.daemon().attest_store_synced_through(),
             head_at,
@@ -1175,15 +1171,12 @@ fn a_reopen_after_unattested_commits_loads_no_base_for_the_store() {
 /// asserted hand, `key`, with no `attest` — D12's audit diagnostic.
 #[test]
 fn the_atom_row_carries_key_the_link_row_none_a_sig_less_record_is_refused_and_an_orphan_keeps_its_hand() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let device_fp = fingerprint_of(&device_key());
     let boot = open_session(port, 0);
     let (a, _) = delegate_under(port, &boot, "1", 1);
 
-    let from = head(port);
+    let from = head_position(port);
     hire(port, &signed, CLAIMANT_DOC1, &a, 1, &distinct_key(1));
     let rows = changes_ok(port, Some(&signed), &format!("since={from}"))["changes"]
         .as_array()
@@ -1202,7 +1195,7 @@ fn the_atom_row_carries_key_the_link_row_none_a_sig_less_record_is_refused_and_a
     let (b, _) = delegate_under(port, &boot, "1", 2);
     let ordinal = next_content_ordinal(port, Some(&signed), CLAIMANT_DOC1);
     let atom = enroll_atom(&[&distinct_key(2)]);
-    let before = head(port);
+    let before = head_position(port);
     let v = op_as_written(
         port,
         Some(&signed),
@@ -1212,7 +1205,7 @@ fn the_atom_row_carries_key_the_link_row_none_a_sig_less_record_is_refused_and_a
     );
     assert_eq!(verdict(&v), "credential_refused:record_sig_required", "{v}");
     assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
-    assert_eq!(head(port), before, "no orphan: the journal's position is unmoved");
+    assert_eq!(head_position(port), before, "no orphan: the journal's position is unmoved");
 
     // The orphan: a garbage `sig` of the row's width — the atom lands exempt,
     // its link is refused, and its row keeps the daemon's one asserted hand.
@@ -1331,10 +1324,7 @@ fn below_the_claim_a_record_carrying_a_sig_keeps_its_rows_key() {
 /// (`the_atom_row_carries_key_the_link_row_none_a_sig_less_record_is_refused_and_an_orphan_keeps_its_hand`).
 #[test]
 fn above_the_claim_a_record_atom_past_the_cap_takes_the_entry_check() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     // Thirty-one label-free tag-1 entries and a tag-1 `sig` member spell
     // 124,589 + 6,755 = 131,344 bytes, past the 131,072 the cap admits.
     let entries: Vec<Enrollment> = (100u8..131)

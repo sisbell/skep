@@ -44,53 +44,11 @@ use skepd::Skepd;
 
 use crate::common;
 use common::{
-    acked_at, claim_board, device_key, get, json, op, open_session, open_signed_session, spawn,
-    spawn_configured, spawn_unclaimed, spawn_walk_failed, tear_commits_log_to, CLAIMANT_ACCOUNT,
-    CLAIMANT_DOC1, CLAIMANT_PRINCIPAL,
+    acked_at, claim_board, claimed_board, commit, device_key, get, head_position, op, open_session,
+    open_signed_session, spawn, spawn_configured, spawn_unclaimed, spawn_walk_failed,
+    standing_lines, tear_commits_log_to, wait_until, writes_halted, CLAIMANT_DOC1,
+    CLAIMANT_PRINCIPAL, WAIT,
 };
-
-/// The `standing:` lines the daemon has said, oldest first, as its record
-/// keeps them.
-fn standing_lines(sd: &Skepd) -> Vec<String> {
-    sd.daemon().lines_said().into_iter().filter(|l| l.starts_with("standing: ")).collect()
-}
-
-/// `/health`'s `writes` object, read whole: its one member, `halted`.
-fn writes_halted(port: u16) -> bool {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    let v = json(&body);
-    let writes = v["writes"].as_object().expect("the writes object");
-    assert_eq!(writes.len(), 1, "one member, halted: {v}");
-    writes["halted"].as_bool().expect("writes.halted is a boolean")
-}
-
-/// `/health`'s `log_position`.
-fn head(port: u16) -> u64 {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    json(&body)["log_position"].as_u64().expect("log_position")
-}
-
-/// One committing write as `session`: a fresh private draft under the
-/// claimant's account. Answers the committed position.
-fn commit(port: u16, session: &str) -> u64 {
-    acked_at(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
-}
-
-/// Poll until `done`, within the suite's deadline, naming what was waited
-/// for where it never comes.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
 
 /// A QUIET STRETCH: one tick's settling (a tick in flight at the clearing
 /// may still say the cleared state), then no `standing:` line across two
@@ -136,7 +94,7 @@ fn a_healthy_board_says_no_standing_line_and_health_says_writes_are_not_halted()
     // The ticks ran: a state pinned now is said at the next one.
     let floor = sd.daemon().media_floor_in_force();
     sd.daemon().set_media_free_space(Some(1));
-    wait_until("the floor's clause", || !standing_lines(&sd).is_empty());
+    wait_until("the floor's clause", WAIT, || !standing_lines(&sd).is_empty());
     assert_eq!(
         standing_lines(&sd)[0],
         format!(
@@ -164,7 +122,7 @@ fn each_tick_says_one_line_carrying_every_standing_clause_and_none_once_the_stat
     sd.daemon().set_media_free_space(Some(100));
     let started = Instant::now();
     sd.daemon().set_standing_interval_millis(60);
-    wait_until("three ticks", || standing_lines(&sd).len() >= 3);
+    wait_until("three ticks", WAIT, || standing_lines(&sd).len() >= 3);
     let elapsed = started.elapsed();
     let said = standing_lines(&sd);
     let both = format!(
@@ -183,7 +141,7 @@ fn each_tick_says_one_line_carrying_every_standing_clause_and_none_once_the_stat
     // clause alone (the one right at it may still have been in flight).
     sd.daemon().set_media_free_space(Some(floor));
     let n = standing_lines(&sd).len();
-    wait_until("a tick past the clearing", || standing_lines(&sd).len() > n + 1);
+    wait_until("a tick past the clearing", WAIT, || standing_lines(&sd).len() > n + 1);
     assert_eq!(
         standing_lines(&sd).last().expect("a line"),
         "standing: CLAIMED-PERMISSIVE",
@@ -198,7 +156,7 @@ fn each_tick_says_one_line_carrying_every_standing_clause_and_none_once_the_stat
     let floor = sd.daemon().media_floor_in_force();
     sd.daemon().set_media_free_space(Some(7));
     sd.daemon().set_standing_interval_millis(40);
-    wait_until("the enforcing board's line", || !standing_lines(&sd).is_empty());
+    wait_until("the enforcing board's line", WAIT, || !standing_lines(&sd).is_empty());
     assert_eq!(
         standing_lines(&sd)[0],
         format!(
@@ -225,9 +183,7 @@ fn each_tick_says_one_line_carrying_every_standing_clause_and_none_once_the_stat
 /// hide a starved carrier.
 #[test]
 fn ticks_come_at_the_interval_under_a_stream_of_the_cadences_wakes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let interval = Duration::from_secs(1);
     let run = interval * 6;
@@ -302,7 +258,7 @@ fn the_write_paths_halt_is_re_said_with_its_position_and_health_says_halted_unti
             "FINDING (op-D10 (a)): writes.halted is false after the attest halt"
         );
         sd.daemon().set_standing_interval_millis(50);
-        wait_until("the halt's clause", || !standing_lines(&sd).is_empty());
+        wait_until("the halt's clause", WAIT, || !standing_lines(&sd).is_empty());
         assert_eq!(
             standing_lines(&sd)[0],
             format!(
@@ -345,11 +301,11 @@ fn a_stopped_feed_file_is_re_said_with_the_position_its_stop_names() {
     let sd = crate::feed_walk::spawn_holding_the_walk(dir.path());
     sd.daemon().fail_the_feeds_next_rewrite_past_rename();
     skepd::Daemon::release_the_feed_walk();
-    wait_until("the walk's landing", || !sd.daemon().feed_walk_pending());
+    wait_until("the walk's landing", WAIT, || !sd.daemon().feed_walk_pending());
     assert_eq!(sd.daemon().stopped_feed_files().len(), 5, "every file stopped");
-    assert_eq!(head(sd.port()), top, "the landing wrote the region to the head");
+    assert_eq!(head_position(sd.port()), top, "the landing wrote the region to the head");
     sd.daemon().set_standing_interval_millis(50);
-    wait_until("the stopped files' clauses", || !standing_lines(&sd).is_empty());
+    wait_until("the stopped files' clauses", WAIT, || !standing_lines(&sd).is_empty());
     assert_eq!(
         standing_lines(&sd)[0],
         format!(
@@ -377,9 +333,9 @@ fn the_failed_index_is_re_said_at_every_tick_and_the_pruner_says_no_pass_runs_on
     assert!(sd.daemon().index_is_failed() && !sd.daemon().index_is_ready());
     let no_pass = "failure: pruner: no pass runs — the cell index failed to build";
     let said = |line: &str| sd.daemon().lines_said().iter().filter(|l| l.as_str() == line).count();
-    wait_until("the pruner's line", || said(no_pass) >= 1);
+    wait_until("the pruner's line", WAIT, || said(no_pass) >= 1);
     sd.daemon().set_standing_interval_millis(40);
-    wait_until("two ticks", || standing_lines(&sd).len() >= 2);
+    wait_until("two ticks", WAIT, || standing_lines(&sd).len() >= 2);
     // Two readiness polls more: a loop that had not ended would say it again.
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(
@@ -424,7 +380,7 @@ fn a_panic_the_hook_counted_is_said_once_on_the_next_tick_with_its_count() {
         assert_eq!(skepd::admit_panic(Some(at)), None, "counted, unsaid");
     }
     sd.daemon().set_standing_interval_millis(50);
-    wait_until("the count's tick", || !standing_lines(&sd).is_empty());
+    wait_until("the count's tick", WAIT, || !standing_lines(&sd).is_empty());
     assert_eq!(
         standing_lines(&sd),
         [format!("standing: 2 more panics at {site} since its last line")],
@@ -432,7 +388,7 @@ fn a_panic_the_hook_counted_is_said_once_on_the_next_tick_with_its_count() {
     );
     no_line_comes(&sd, "the count said");
     assert_eq!(skepd::admit_panic(Some(at)), None, "one more inside the interval: counted");
-    wait_until("the second count's tick", || standing_lines(&sd).len() == 2);
+    wait_until("the second count's tick", WAIT, || standing_lines(&sd).len() == 2);
     assert_eq!(
         standing_lines(&sd)[1],
         format!("standing: 1 more panics at {site} since its last line"),

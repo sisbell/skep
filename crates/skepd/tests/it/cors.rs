@@ -23,9 +23,7 @@ fn assert_universal(headers: &[(String, String)], what: &str) {
 
 #[test]
 fn preflight_answers_204_with_the_fixed_headers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let mut known = vec!["/session", "/op", "/op-at", "/health", "/events", "/changes"];
     if cfg!(feature = "observe") {
@@ -67,9 +65,7 @@ fn preflight_answers_204_with_the_fixed_headers() {
 
 #[test]
 fn every_response_carries_the_universal_headers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // Normal GET.
     let (st, headers, _) = http_full(port, "GET", "/health", None, b"");

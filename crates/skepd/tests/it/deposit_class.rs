@@ -190,9 +190,7 @@ fn pair(port: u16, session: &str, atom: &str, ty: &str) -> Value {
 
 #[test]
 fn the_daemon_honors_a_pair_declared_and_typed_by_the_sets_own_members() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     // The types come off M5's set and nowhere else: what the door admits is
     // what the fold is then asked to classify.
     let set = spelled();

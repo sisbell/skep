@@ -44,7 +44,7 @@ const T_TAKEDOWN_LIFTED: &str = "1.1.0.1.0.1.0.3.57.2";
 
 /// A rejection's verdict: the code, or `credential_refused:<token>` for the
 /// daemon-originated family (the `auth_wire` convention).
-fn verdict(v: &Value) -> String {
+fn rejection_verdict(v: &Value) -> String {
     let rej = expect_resp(v, "rejected");
     match (rej["code"].as_str().unwrap_or("?"), rej["detail"].as_str()) {
         ("credential_refused", Some(d)) => format!("credential_refused:{d}"),
@@ -54,70 +54,26 @@ fn verdict(v: &Value) -> String {
 
 /// `not_owner` (permanent), `site.addr` naming the address that failed ω.
 fn assert_not_owner(v: &Value, failing: &str) {
-    assert_eq!(verdict(v), "not_owner", "{v}");
+    assert_eq!(rejection_verdict(v), "not_owner", "{v}");
     assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
     assert_eq!(v["site"]["addr"].as_str(), Some(failing), "the address that failed ω: {v}");
-}
-
-fn nullify_frame(home: &str, target: &str) -> String {
-    format!(r#"{{"op":"nullify","home":"{home}","target":"{target}"}}"#)
 }
 
 fn nullify(port: u16, token: Option<&str>, home: &str, target: &str) -> Value {
     op(port, token, &nullify_frame(home, target))
 }
 
-/// An address-form link of type `ty` homed in `home`, from `token`.
-fn typed_link(port: u16, token: &str, home: &str, from: &[&str], to: &[&str], ty: &str) -> Value {
-    let list = |xs: &[&str]| -> String {
-        let quoted: Vec<String> = xs.iter().map(|x| format!("\"{x}\"")).collect();
-        format!(r#"{{"addrs":[{}]}}"#, quoted.join(","))
-    };
-    op(
-        port,
-        Some(token),
-        &format!(
-            r#"{{"op":"make_link","home":"{home}","from":{},"to":{},"ty":{{"addrs":["{ty}"]}}}}"#,
-            list(from),
-            list(to)
-        ),
-    )
-}
-
 fn typed_link_addr(port: u16, token: &str, home: &str, from: &[&str], to: &[&str], ty: &str) -> String {
     acked_addr(&typed_link(port, token, home, from, to, ty))
-}
-
-/// A fresh account under node 1, delegated from the bootstrap principal —
-/// `(account, its BARE session)`.
-fn stranger(port: u16, id: u64) -> (String, String) {
-    let boot = open_session(port, 0);
-    let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
-    let account =
-        expect_resp(&v, "maybe_addr")["addr"].as_str().expect("a delegable prefix").to_string();
-    expect_resp(
-        &op(port, Some(&boot), &format!(r#"{{"op":"delegate","new_prefix":"{account}","new_id":{id}}}"#)),
-        "ack_addr",
-    );
-    (account, open_session(port, id))
 }
 
 /// A SIGNED stranger: a bootstrap-delegated account the claimant keys through
 /// the hire (its genesis registry is the claimant's doc 1, AUTH-2.62) — the
 /// NON-ENTITLED signed caller. `(account, signed session)`.
 fn signed_stranger(port: u16, claimant_signed: &str, id: u64, seed: u8) -> (String, String) {
-    let (account, _bare) = stranger(port, id);
+    let (account, _bare) = bootstrap_delegate(port, id);
     let signed = hire(port, claimant_signed, CLAIMANT_DOC1, &account, id, &distinct_key(seed));
     (account, signed)
-}
-
-/// A private draft of the claimant's (a non-first flagless mint).
-fn owner_draft(port: u16, token: &str) -> String {
-    acked_addr(&op(
-        port,
-        Some(token),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
 }
 
 /// A private draft of `account`'s, from its own session — the second mint,
@@ -161,10 +117,6 @@ fn enroll_link(port: u16, signed: &str, doc1: &str, subject: &str, seed: u8) -> 
     );
     let atom = acked_addr(&v);
     typed_link_addr(port, signed, doc1, &[atom.as_str()], &[subject], T_ENROLL)
-}
-
-fn head(port: u16) -> u64 {
-    json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position")
 }
 
 fn link_resident(port: u16, token: Option<&str>, a: &str) -> bool {
@@ -230,11 +182,11 @@ fn a_grant_typed_nullify_is_refused_to_the_issuer_and_masked_for_everyone_else()
     let grant_frame = format!(
         r#"{{"op":"make_link","home":"{CLAIMANT_DOC1}","from":{{"addrs":["{CLAIMANT_DOC1}"]}},"to":{{"addrs":[]}},"ty":{{"addrs":["{T_GRANT}"]}}}}"#
     );
-    assert_eq!(verdict(&op(port, Some(&signed), &grant_frame)), "credential_refused:claim_first");
+    assert_eq!(rejection_verdict(&op(port, Some(&signed), &grant_frame)), "credential_refused:claim_first");
     let probe = format!("{CLAIMANT_DOC1}.0.2.9"); // an address in doc 1's link subspace
     for token in [&bare, &signed] {
         let v = nullify(port, Some(token), CLAIMANT_DOC1, &probe);
-        assert_eq!(verdict(&v), "credential_refused:claim_first", "pre-claim, slot 4 answers first: {v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:claim_first", "pre-claim, slot 4 answers first: {v}");
         assert_eq!(v["disposition"].as_str(), Some("permanent"));
     }
 
@@ -249,30 +201,30 @@ fn a_grant_typed_nullify_is_refused_to_the_issuer_and_masked_for_everyone_else()
     // The issuer grants a draft of its own to a grantee, from its published
     // doc 1 (the residence the fold admits, PUB-5.17).
     let draft = owner_draft(port, &bare);
-    let (grantee, _) = stranger(port, 941);
+    let (grantee, _) = bootstrap_delegate(port, 941);
     let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &draft, Some(&grantee));
     let (_, stranger_signed) = signed_stranger(port, &signed, 942, 42);
-    let before = head(port);
+    let before = head_position(port);
 
     // OWNER, signed: the grant-typed cell, in the credential family's shape.
     let v = nullify(port, Some(&signed), CLAIMANT_DOC1, &grant);
-    assert_eq!(verdict(&v), "credential_refused:nullify_not_revocation");
+    assert_eq!(rejection_verdict(&v), "credential_refused:nullify_not_revocation");
     assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
     assert_eq!(v["op"].as_str(), Some("nullify"), "{v}");
     // BARE OWNER: the publish-class gate first — the retraction lands in the
     // published doc 1 — never the grant code (slot 4 before slot 5).
     let v = nullify(port, Some(&bare), CLAIMANT_DOC1, &grant);
-    assert_eq!(verdict(&v), "credential_refused:signed_session_required", "{v}");
+    assert_eq!(rejection_verdict(&v), "credential_refused:signed_session_required", "{v}");
     // STRANGER, signed and non-entitled: ω's own answer, naming the home it
     // does not own — indistinguishable from its answer on any link there.
     let v = nullify(port, Some(&stranger_signed), CLAIMANT_DOC1, &grant);
     assert_not_owner(&v, CLAIMANT_DOC1);
     // GUEST: slot 0.
-    assert_eq!(verdict(&nullify(port, None, CLAIMANT_DOC1, &grant)), "unauthenticated");
+    assert_eq!(rejection_verdict(&nullify(port, None, CLAIMANT_DOC1, &grant)), "unauthenticated");
 
     // Nothing committed, nothing retracted: the grant stands, resident and
     // active to its own discovery.
-    assert_eq!(head(port), before, "four refusals commit nothing");
+    assert_eq!(head_position(port), before, "four refusals commit nothing");
     assert!(link_resident(port, None, &grant), "the grant record stands (a doc-1 link is guest-readable)");
     let v = op(
         port,
@@ -298,13 +250,9 @@ fn a_grant_typed_nullify_is_refused_to_the_issuer_and_masked_for_everyone_else()
 /// EMPTY state for it, the replay the link closes.
 #[test]
 fn a_replaces_link_nullify_is_refused_to_the_owner_and_masked_for_strangers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (_, stranger_signed) = signed_stranger(port, &signed, 954, 54);
-    let (_, stranger_bare) = stranger(port, 955);
+    let (_, stranger_bare) = bootstrap_delegate(port, 955);
     let draft = owner_draft(port, &bare);
     let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &draft, None);
     let revocation = deposit_grant(port, &signed, CLAIMANT_DOC1, &grant, None);
@@ -314,20 +262,20 @@ fn a_replaces_link_nullify_is_refused_to_the_owner_and_masked_for_strangers() {
     let row = vec![(draft.clone(), vec![CLAIMANT_ACCOUNT.to_string()])];
     assert_eq!(universal_grants(port, Some(&bare)), row, "the re-share is honored");
 
-    let before = head(port);
+    let before = head_position(port);
     // OWNER, signed: the class code.
     let v = nullify(port, Some(&signed), CLAIMANT_DOC1, &pair);
-    assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{v}");
+    assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{v}");
     assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
     // BARE OWNER: slot 4 first — the pair lands in the published doc 1.
     let v = nullify(port, Some(&bare), CLAIMANT_DOC1, &pair);
-    assert_eq!(verdict(&v), "credential_refused:signed_session_required", "{v}");
+    assert_eq!(rejection_verdict(&v), "credential_refused:signed_session_required", "{v}");
     // STRANGERS, signed or bare: ω's own answer, naming the home.
     assert_not_owner(&nullify(port, Some(&stranger_signed), CLAIMANT_DOC1, &pair), CLAIMANT_DOC1);
     assert_not_owner(&nullify(port, Some(&stranger_bare), CLAIMANT_DOC1, &pair), CLAIMANT_DOC1);
     // GUEST: slot 0.
-    assert_eq!(verdict(&nullify(port, None, CLAIMANT_DOC1, &pair)), "unauthenticated");
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(rejection_verdict(&nullify(port, None, CLAIMANT_DOC1, &pair)), "unauthenticated");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
     assert!(link_resident(port, None, &pair), "nothing was retracted");
     assert_eq!(universal_grants(port, Some(&bare)), row, "and the re-share stands");
     sd.shutdown();
@@ -353,20 +301,16 @@ fn a_replaces_link_nullify_is_refused_to_the_owner_and_masked_for_strangers() {
 fn the_correspondence_record_a_shot_minted_is_refused_retraction_to_its_owner_and_masked_for_strangers() {
     const T_COUNTERPART: &str = "1.1.0.1.0.1.0.3.102";
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (_, stranger_signed) = signed_stranger(port, &signed, 962, 62);
     let draft = owner_draft(port, &bare);
-    let before = head(port);
+    let before = head_position(port);
     for token in [&bare, &signed] {
         let v = typed_link(port, token, &draft, &[], &[draft.as_str()], T_CORRESPONDENCE);
-        assert_eq!(verdict(&v), "credential_refused:correspondence_not_standalone", "{v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:correspondence_not_standalone", "{v}");
         assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
     }
-    assert_eq!(head(port), before, "the request-typed doors commit nothing of the class");
+    assert_eq!(head_position(port), before, "the request-typed doors commit nothing of the class");
 
     // THE ONE WRITER: the owner's draft holding `ab`, published into the
     // owner's doc 1 from the signed session — the shot's one commit mints
@@ -390,11 +334,11 @@ fn the_correspondence_record_a_shot_minted_is_refused_retraction_to_its_owner_an
         Some(T_CORRESPONDENCE),
         "the shot's record, typed the class, is the draft's first link: {link}"
     );
-    let before = head(port);
+    let before = head_position(port);
     // THE OWNER, bare and signed alike: the class cell answers.
     for token in [&bare, &signed] {
         let v = nullify(port, Some(token), &draft, &record);
-        assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{v}");
         assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
     }
     assert!(link_resident(port, Some(&bare), &record), "the record stands");
@@ -405,8 +349,8 @@ fn the_correspondence_record_a_shot_minted_is_refused_retraction_to_its_owner_an
     let (_, on_empty) = http(port, "POST", "/op", Some(&stranger_signed), nullify_frame(&draft, &empty).as_bytes());
     assert_not_owner(&json(&on_empty), &draft);
     assert_eq!(on_record, on_empty, "the record's occupancy is invisible to a stranger");
-    assert_eq!(verdict(&nullify(port, None, &draft, &record)), "unauthenticated");
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(rejection_verdict(&nullify(port, None, &draft, &record)), "unauthenticated");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
 
     // The parent type: an ordinary link, retractable by its owner.
     for token in [&bare, &signed] {
@@ -429,14 +373,10 @@ fn the_correspondence_record_a_shot_minted_is_refused_retraction_to_its_owner_an
 /// link, its owner's retraction ADMITTED (RES-207's keying).
 #[test]
 fn an_audit_view_class_nullify_is_refused_to_the_owner_and_masked_for_strangers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
-    let (sub_account, _) = stranger(port, 951); // a subject for the pair's slots
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let (sub_account, _) = bootstrap_delegate(port, 951); // a subject for the pair's slots
     let (_, stranger_signed) = signed_stranger(port, &signed, 952, 52);
-    let (_, stranger_bare) = stranger(port, 953);
+    let (_, stranger_bare) = bootstrap_delegate(port, 953);
 
     // PUBLISHED-HOME members, deposited from the owner's signed session into
     // its doc 1: the succession pair, the rail, the classification link.
@@ -447,7 +387,7 @@ fn an_audit_view_class_nullify_is_refused_to_the_owner_and_masked_for_strangers(
     let rail = typed_link_addr(port, &signed, CLAIMANT_DOC1, &[sub_account.as_str()], &[CLAIMANT_DOC1], T_RAIL_RECORD);
     let classification =
         typed_link_addr(port, &signed, CLAIMANT_DOC1, &[CLAIMANT_DOC1], &[CLAIMANT_DOC1], T_STEWARD_CLASSIFICATION);
-    let before = head(port);
+    let before = head_position(port);
     for (what, target) in [
         ("successor-of", &successor),
         ("delegator endorsement", &endorsement),
@@ -456,19 +396,19 @@ fn an_audit_view_class_nullify_is_refused_to_the_owner_and_masked_for_strangers(
     ] {
         // OWNER, signed: the class code.
         let v = nullify(port, Some(&signed), CLAIMANT_DOC1, target);
-        assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
         assert_eq!(v["disposition"].as_str(), Some("permanent"), "{what}: {v}");
         // BARE OWNER: slot 4 first — the record lands in the published doc 1.
         let v = nullify(port, Some(&bare), CLAIMANT_DOC1, target);
-        assert_eq!(verdict(&v), "credential_refused:signed_session_required", "{what}: {v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:signed_session_required", "{what}: {v}");
         // STRANGERS, signed or bare: ω's own answer, naming the home.
         assert_not_owner(&nullify(port, Some(&stranger_signed), CLAIMANT_DOC1, target), CLAIMANT_DOC1);
         assert_not_owner(&nullify(port, Some(&stranger_bare), CLAIMANT_DOC1, target), CLAIMANT_DOC1);
         // GUEST: slot 0.
-        assert_eq!(verdict(&nullify(port, None, CLAIMANT_DOC1, target)), "unauthenticated", "{what}");
+        assert_eq!(rejection_verdict(&nullify(port, None, CLAIMANT_DOC1, target)), "unauthenticated", "{what}");
         assert!(link_resident(port, None, target), "{what}: nothing was retracted");
     }
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
 
     // DRAFT-HOME members: the owner's journal is a private draft (PUB-4.1);
     // the marker names an offer link, the designation is the journal's own
@@ -479,13 +419,13 @@ fn an_audit_view_class_nullify_is_refused_to_the_owner_and_masked_for_strangers(
     let marker = typed_link_addr(port, &bare, &journal, &[accepted.as_str()], &[offer.as_str()], T_CONSUMPTION_MARKER);
     let designation =
         typed_link_addr(port, &bare, &journal, &[journal.as_str()], &[journal.as_str()], T_JOURNAL_DESIGNATION);
-    let before = head(port);
+    let before = head_position(port);
     for (what, target) in [("consumption marker", &marker), ("journal designation", &designation)] {
         // The OWNER, bare and signed alike: a draft-homed record against a
         // draft-homed target takes no publish gate, so the class cell answers.
         for token in [&bare, &signed] {
             let v = nullify(port, Some(token), &journal, target);
-            assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
+            assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
         }
         assert!(link_resident(port, Some(&bare), target), "{what}: PUB-4.12 — the record stands");
     }
@@ -499,7 +439,7 @@ fn an_audit_view_class_nullify_is_refused_to_the_owner_and_masked_for_strangers(
     assert_not_owner(&json(&on_empty), &journal);
     assert_eq!(on_marker, on_empty, "the marker's occupancy is invisible to a stranger");
     assert_eq!(on_designation, on_empty, "the designation's occupancy is invisible to a stranger");
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
 
     // The classification link's second key (RES-207): a DRAFT-homed one is
     // OUTSIDE the class — an ordinary link the steward corrects by, its
@@ -523,27 +463,25 @@ fn an_audit_view_class_nullify_is_refused_to_the_owner_and_masked_for_strangers(
 /// stands — the endpoint is no member, its org's own retraction effective.
 #[test]
 fn the_registry_classes_refuse_a_nullify_and_the_endpoints_commits() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let console = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (node_account, _) = bootstrap_delegate(port, 971);
     let node_signed = hire(port, &console, CLAIMANT_DOC1, &node_account, 971, &distinct_key(71));
     let binding = deposit_binding(port, &console, "1.2", Some(&node_account), None);
     let own_reading = typed_link_addr(port, &console, CLAIMANT_DOC1, &[CLAIMANT_DOC1], &[], T_POLICY_LINK_OWN);
     let lifted = typed_link_addr(port, &console, CLAIMANT_DOC1, &[CLAIMANT_DOC1], &[], T_TAKEDOWN_LIFTED);
-    let before = head(port);
+    let before = head_position(port);
     for (what, target) in [
         ("the binding", &binding),
         ("the policy link's own reading", &own_reading),
         ("lifted", &lifted),
     ] {
         let v = nullify(port, Some(&console), CLAIMANT_DOC1, target);
-        assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
         assert_eq!(v["disposition"].as_str(), Some("permanent"), "{what}: {v}");
         assert!(link_resident(port, None, target), "{what}: nothing was retracted");
     }
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
 
     // THE ENDPOINT (REG-1.11): the org's own `nullify` of its latest deposit
     // commits, and the active view answers the deposit before it.
@@ -585,9 +523,7 @@ fn the_registry_classes_refuse_a_nullify_and_the_endpoints_commits() {
 /// row or a parent row, which names no record, is retracted by its owner.
 #[test]
 fn the_registration_rows_refuse_a_nullify_and_the_vouchs_lands() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let console = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (writer_account, _) = bootstrap_delegate(port, 972);
     let writer = hire(port, &console, CLAIMANT_DOC1, &writer_account, 972, &distinct_key(72));
@@ -606,7 +542,7 @@ fn the_registration_rows_refuse_a_nullify_and_the_vouchs_lands() {
     let vouch = record(&writer, &writer_doc1, T_VOUCH, CLAIMANT_ACCOUNT, vouch_body(None));
     let approval = typed_link_addr(port, &console, CLAIMANT_DOC1, &[&approved], &[&fresh], T_APPROVAL);
 
-    let before = head(port);
+    let before = head_position(port);
     for (what, owner, home, target) in [
         ("a fresh request", &writer, writer_doc1.as_str(), &fresh),
         ("a board-carries-on request", &writer, writer_doc1.as_str(), &carries_on),
@@ -616,11 +552,11 @@ fn the_registration_rows_refuse_a_nullify_and_the_vouchs_lands() {
         ("the approval link", &console, CLAIMANT_DOC1, &approval),
     ] {
         let v = nullify(port, Some(owner), home, target);
-        assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
         assert_eq!(v["disposition"].as_str(), Some("permanent"), "{what}: {v}");
         assert!(link_resident(port, None, target), "{what}: nothing was retracted");
     }
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
 
     // The links of one type standing on the ACTIVE view, as a guest finds
     // them.
@@ -676,13 +612,9 @@ fn the_registration_rows_refuse_a_nullify_and_the_vouchs_lands() {
 /// engine-direct claim retractions stand: the refusal is the daemon's.
 #[test]
 fn a_supersession_claims_nullify_is_refused_where_its_new_is_published_and_lands_where_private() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (_, stranger_signed) = signed_stranger(port, &signed, 981, 81);
-    let (_, stranger_bare) = stranger(port, 982);
+    let (_, stranger_bare) = bootstrap_delegate(port, 982);
     let citation = addrs_slot(&["1.1.0.1.0.1.0.3.13"]);
     let none = r#"{"addrs":[]}"#;
 
@@ -694,13 +626,13 @@ fn a_supersession_claims_nullify_is_refused_where_its_new_is_published_and_lands
     let copy = acked_addr(&op(port, Some(&signed), &link_frame(&e, &vspec(&e, 1, 9), &vspec(&n, 1, 6), &citation)));
     let claim = acked_addr(&op(port, Some(&bare), &assert_sup_frame(&n, &original, &copy)));
     assert_eq!(claims_in(port, Some(&bare), &original, "active"), vec![claim.clone()], "the claim stands");
-    let before = head(port);
+    let before = head_position(port);
 
     // THE OWNER, bare and signed: the class cell — the claim's home is a
     // draft (no publish gate), its `new` is homed in the published E.
     for token in [&bare, &signed] {
         let v = nullify(port, Some(token), &n, &claim);
-        assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{v}");
+        assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{v}");
         assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
         assert_eq!(v["op"].as_str(), Some("nullify"), "{v}");
     }
@@ -713,8 +645,8 @@ fn a_supersession_claims_nullify_is_refused_where_its_new_is_published_and_lands
         assert_not_owner(&json(&on_empty), &n);
         assert_eq!(on_claim, on_empty, "the claim's class is invisible to a stranger");
     }
-    assert_eq!(verdict(&nullify(port, None, &n, &claim)), "unauthenticated");
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(rejection_verdict(&nullify(port, None, &n, &claim)), "unauthenticated");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
     assert_eq!(claims_in(port, Some(&bare), &original, "active"), vec![claim.clone()], "the claim stays active");
     assert!(link_resident(port, Some(&bare), &claim), "and resident");
 
@@ -723,8 +655,8 @@ fn a_supersession_claims_nullify_is_refused_where_its_new_is_published_and_lands
     // the signed owner the class.
     let second = acked_addr(&op(port, Some(&signed), &link_frame(&e, &vspec(&e, 1, 9), none, &citation)));
     let claim_in_e = acked_addr(&op(port, Some(&signed), &assert_sup_frame(&e, &copy, &second)));
-    assert_eq!(verdict(&nullify(port, Some(&bare), &e, &claim_in_e)), "credential_refused:signed_session_required");
-    assert_eq!(verdict(&nullify(port, Some(&signed), &e, &claim_in_e)), "credential_refused:nullify_audit_view");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&bare), &e, &claim_in_e)), "credential_refused:signed_session_required");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&signed), &e, &claim_in_e)), "credential_refused:nullify_audit_view");
     assert_eq!(claims_in(port, Some(&signed), &copy, "active"), vec![claim_in_e], "the published-homed claim stands too");
 
     // THE PRIVATE `new`: a notes-internal edit's claim is an ordinary link —
@@ -753,11 +685,7 @@ fn a_supersession_claims_nullify_is_refused_where_its_new_is_published_and_lands
 /// naming its maker, homed in another account's doc 1 (the test below).
 #[test]
 fn a_supersession_claim_over_anothers_link_is_retracted_by_its_maker() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (s_account, s_signed) = signed_stranger(port, &signed, 983, 83);
     let s_home = create_doc(port, &s_signed, &s_account);
     let s_draft = create_doc(port, &s_signed, &s_account);
@@ -804,14 +732,12 @@ fn a_supersession_claim_over_anothers_link_is_retracted_by_its_maker() {
 /// its maker (the test above).
 #[test]
 fn a_first_rotations_trail_over_a_genesis_another_account_wrote_is_refused_retraction() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let claimant = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
 
     // R, bootstrap-delegated: its genesis written by the claimant into the
     // claimant's doc 1, its home minted from its own signed session.
-    let (r, _) = stranger(port, 984);
+    let (r, _) = bootstrap_delegate(port, 984);
     let r_genesis = enroll_link(port, &claimant, CLAIMANT_DOC1, &r, 84);
     let r_signed = open_signed_session(port, 984, &distinct_key(84));
     let r_doc1 = create_doc(port, &r_signed, &r);
@@ -838,7 +764,7 @@ fn a_first_rotations_trail_over_a_genesis_another_account_wrote_is_refused_retra
         );
         let fresh_full = open_signed_session(port, principal, &distinct_key(fresh));
         let fresh_content = open_content_session(port, principal, &distinct_key(fresh));
-        let before = head(port);
+        let before = head_position(port);
         for (session, which) in [
             (old, "the old key's full session"),
             (&fresh_full, "the fresh key's full session"),
@@ -846,13 +772,13 @@ fn a_first_rotations_trail_over_a_genesis_another_account_wrote_is_refused_retra
         ] {
             let v = nullify(port, Some(session), doc1, &trail);
             assert_eq!(
-                verdict(&v),
+                rejection_verdict(&v),
                 "credential_refused:nullify_audit_view",
                 "{account}, {which}: {v}"
             );
             assert_eq!(v["disposition"].as_str(), Some("permanent"), "{account}, {which}: {v}");
         }
-        assert_eq!(head(port), before, "{account}: the refusals commit nothing");
+        assert_eq!(head_position(port), before, "{account}: the refusals commit nothing");
         assert_eq!(
             claims_in(port, Some(old), genesis, "active"),
             vec![trail],
@@ -868,10 +794,7 @@ fn a_first_rotations_trail_over_a_genesis_another_account_wrote_is_refused_retra
 /// ADMITTED — for the class address and for a descriptive subtype alike.
 #[test]
 fn the_edition_claim_s_owner_retraction_is_admitted() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let edition = acked_addr(&op(
         port,
         Some(&signed),
@@ -889,7 +812,7 @@ fn the_edition_claim_s_owner_retraction_is_admitted() {
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let third = typed_link_addr(port, &signed, &edition, &[edition.as_str()], &[CLAIMANT_DOC1], T_EDITION);
     assert_eq!(
-        verdict(&nullify(port, Some(&bare), &edition, &third)),
+        rejection_verdict(&nullify(port, Some(&bare), &edition, &third)),
         "credential_refused:signed_session_required"
     );
     sd.shutdown();
@@ -907,12 +830,8 @@ fn the_edition_claim_s_owner_retraction_is_admitted() {
 /// are ONE body — the same bytes, one assertion over the four.
 #[test]
 fn the_ordering_pins_hold_across_every_target_class() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
-    let (s_account, s_bare) = stranger(port, 961);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let (s_account, s_bare) = bootstrap_delegate(port, 961);
     let s_home = own_draft(port, &s_bare, &s_account);
 
     // (a) An EMPTY address in the OWNER's draft, from the stranger's own home.
@@ -924,20 +843,20 @@ fn the_ordering_pins_hold_across_every_target_class() {
     assert_not_owner(&nullify(port, Some(&s_bare), &s_home, &empty_in_draft), &empty_in_draft);
     // …and the owner itself, naming the same empty address, reaches the
     // store's occupancy test: the order is ω, then occupancy.
-    assert_eq!(verdict(&nullify(port, Some(&bare), &draft, &empty_in_draft)), "bad_target");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&bare), &draft, &empty_in_draft)), "bad_target");
 
     // (b) An EMPTY address in the owner's PUBLISHED doc 1: the bare owner is
     // told to sign, never what occupies the address; the signed owner meets
     // the store's `bad_target`.
     let empty_in_home = format!("{CLAIMANT_DOC1}.0.2.99");
     assert_eq!(
-        verdict(&nullify(port, Some(&bare), CLAIMANT_DOC1, &empty_in_home)),
+        rejection_verdict(&nullify(port, Some(&bare), CLAIMANT_DOC1, &empty_in_home)),
         "credential_refused:signed_session_required"
     );
-    assert_eq!(verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &empty_in_home)), "bad_target");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &empty_in_home)), "bad_target");
 
     // (c) Four targets in the owner's doc 1, one stranger, one body.
-    let (grantee, _) = stranger(port, 962);
+    let (grantee, _) = bootstrap_delegate(port, 962);
     let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &draft, Some(&grantee));
     let rail = typed_link_addr(port, &signed, CLAIMANT_DOC1, &[grantee.as_str()], &[CLAIMANT_DOC1], T_RAIL_RECORD);
     let credential = credential_link(port, &signed, 63);
@@ -963,9 +882,9 @@ fn the_ordering_pins_hold_across_every_target_class() {
     // The same four from the OWNER's signed session: three tokens and one
     // ack — the plain link's retraction lands — which is what the stranger's
     // one body is masking.
-    assert_eq!(verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &grant)), "credential_refused:nullify_not_revocation");
-    assert_eq!(verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &rail)), "credential_refused:nullify_audit_view");
-    assert_eq!(verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &credential)), "credential_refused:nullify_not_retraction");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &grant)), "credential_refused:nullify_not_revocation");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &rail)), "credential_refused:nullify_audit_view");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&signed), CLAIMANT_DOC1, &credential)), "credential_refused:nullify_not_retraction");
     // The credential cell is scoped on the TARGET's owner too (PUB-6.10):
     // a signed stranger filing from a home IT OWNS against the claimant's
     // credential link answers ω's `not_owner` naming the target — never the
@@ -991,13 +910,9 @@ fn the_ordering_pins_hold_across_every_target_class() {
 /// answers it.
 #[test]
 fn a_merged_versions_claim_over_its_daughter_is_refused_retraction() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (_, stranger_signed) = signed_stranger(port, &signed, 983, 83);
-    let (_, stranger_bare) = stranger(port, 984);
+    let (_, stranger_bare) = bootstrap_delegate(port, 984);
     // E's chain: E.1 from D1, the head E.2 from D2, the daughter E.1.1 from
     // D3 shot off E.1 once the head had moved; then the merged version E.3
     // from D4, naming the daughter.
@@ -1017,14 +932,14 @@ fn a_merged_versions_claim_over_its_daughter_is_refused_retraction() {
     assert_eq!(member, format!("{e}.3"));
     let claim = format!("{e}.0.2.1");
     assert_eq!(claims_in(port, None, &e11, "active"), vec![claim.clone()], "the claim stands at the daughter");
-    let before = head(port);
+    let before = head_position(port);
 
     // THE OWNER: the class, signed; the publish-class gate first, bare.
     let v = nullify(port, Some(&signed), &e, &claim);
-    assert_eq!(verdict(&v), "credential_refused:nullify_audit_view", "{v}");
+    assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{v}");
     assert_eq!(v["disposition"].as_str(), Some("permanent"), "{v}");
     assert_eq!(v["op"].as_str(), Some("nullify"), "{v}");
-    assert_eq!(verdict(&nullify(port, Some(&bare), &e, &claim)), "credential_refused:signed_session_required");
+    assert_eq!(rejection_verdict(&nullify(port, Some(&bare), &e, &claim)), "credential_refused:signed_session_required");
     // STRANGERS: ω's own answer naming the home, byte-identical to their
     // answer for an EMPTY address of the same link subspace; the GUEST: slot 0.
     let empty = format!("{e}.0.2.99");
@@ -1034,8 +949,8 @@ fn a_merged_versions_claim_over_its_daughter_is_refused_retraction() {
         assert_not_owner(&json(&on_empty), &e);
         assert_eq!(on_claim, on_empty, "the claim's class is invisible to a stranger");
     }
-    assert_eq!(verdict(&nullify(port, None, &e, &claim)), "unauthenticated");
-    assert_eq!(head(port), before, "the refusals commit nothing");
+    assert_eq!(rejection_verdict(&nullify(port, None, &e, &claim)), "unauthenticated");
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
     assert_eq!(claims_in(port, None, &e11, "active"), vec![claim.clone()], "the claim stays active");
     assert!(link_resident(port, Some(&signed), &claim), "and resident");
     sd.shutdown();

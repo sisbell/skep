@@ -15,26 +15,6 @@ use crate::common;
 use common::*;
 use serde_json::Value;
 
-/// The `doc_metadata` answer's `(base, base_copied, source)` for `doc`, as
-/// `token` reads it — each `None` where the board serves `null`.
-fn base_of(port: u16, token: &str, doc: &str) -> (Option<String>, Option<String>, Option<String>) {
-    let v = doc_entry(port, Some(token), doc);
-    let meta = &v;
-    let s = |member: &str| meta[member].as_str().map(str::to_string);
-    (s("base"), s("base_copied"), s("source"))
-}
-
-fn some(s: &str) -> Option<String> {
-    Some(s.to_string())
-}
-
-/// The feed's entries since `since`, as `token` reads them.
-fn changes_since(port: u16, token: Option<&str>, since: u64) -> Vec<Value> {
-    let (st, body) = http(port, "GET", &format!("/changes?since={since}"), token, b"");
-    assert_eq!(st, 200, "changes: {}", String::from_utf8_lossy(&body));
-    json(&body)["changes"].as_array().expect("changes").clone()
-}
-
 /// Drops the last whole record of `commits.log`, so the position it
 /// recorded is served BARE at the next open and its op is the journal's to
 /// name (PUB-6.45).
@@ -58,10 +38,7 @@ fn drop_the_last_record(dir: &std::path::Path) {
 /// one typed at it lands (skep #442's board half).
 #[test]
 fn a_stage_mints_a_private_draft_of_the_member_and_doc_metadata_serves_its_base() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
@@ -112,10 +89,7 @@ fn a_stage_mints_a_private_draft_of_the_member_and_doc_metadata_serves_its_base(
 /// never a constant.
 #[test]
 fn the_bare_document_is_its_own_base_with_the_count_the_copy_took() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let empty = published_edition(port, &signed);
     let of_empty = stage_of(port, &owner, &empty);
@@ -141,10 +115,7 @@ fn the_bare_document_is_its_own_base_with_the_count_the_copy_took() {
 /// its source noted all the same.
 #[test]
 fn an_alternative_inherits_its_source_drafts_base_and_an_unrecorded_draft_leaves_none() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
@@ -171,10 +142,7 @@ fn an_alternative_inherits_its_source_drafts_base_and_an_unrecorded_draft_leaves
 /// chain alone, never against the record.
 #[test]
 fn the_base_moves_to_the_member_the_draft_renders_at_each_publish() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
@@ -213,10 +181,7 @@ fn the_base_moves_to_the_member_the_draft_renders_at_each_publish() {
 /// committed.
 #[test]
 fn a_shot_keeping_its_drafts_base_leaves_the_base_the_stage_recorded() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
@@ -255,10 +220,7 @@ fn a_shot_keeping_its_drafts_base_leaves_the_base_the_stage_recorded() {
 /// draft inherits none.
 #[test]
 fn an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let edition = edition_with(port, &signed, "abc");
     let v1 = acked_addr(&version_of(port, &signed, &edition, None));
@@ -320,9 +282,7 @@ fn an_alternative_inherits_the_marker_at_the_stages_position_and_the_shot_clears
 /// private, in that account.
 #[test]
 fn a_stage_is_refused_withheld_source_not_registered_and_mint_home_first() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let secret = draft_with(port, &owner, "s");
     let (account, stranger) = bootstrap_delegate(port, 912);

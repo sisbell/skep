@@ -35,22 +35,6 @@ const RETIRED_TY: &str = r#"[{"start":"1.1.0.1.0.1.0.1.3","width":"0.0.0.0.0.0.0
 /// the SAME I0 class and only the caller's class decides what it sees.
 const FROM: &str = "1.0.1.0.1.0.3.9.1";
 
-/// A stranger account under node 1, delegated from the bootstrap principal,
-/// with its own bare session. Returns `(account, session)`.
-fn stranger(port: u16, id: u64) -> (String, String) {
-    let boot = open_session(port, 0);
-    let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
-    let account =
-        expect_resp(&v, "maybe_addr")["addr"].as_str().expect("a delegable prefix").to_string();
-    let v = op(
-        port,
-        Some(&boot),
-        &format!(r#"{{"op":"delegate","new_prefix":"{account}","new_id":{id}}}"#),
-    );
-    expect_resp(&v, "ack_addr");
-    (account.clone(), open_session(port, id))
-}
-
 /// A sub-account delegated by the OWNER beneath the claimant's account — a
 /// SUBTREE reader of every draft of the owner's (PUB-1.4). Returns
 /// `(account, session)`.
@@ -71,25 +55,12 @@ fn sub_account(port: u16, owner: &str, id: u64) -> (String, String) {
     (account.clone(), open_session(port, id))
 }
 
-fn create_doc(port: u16, session: &str, account: &str) -> String {
-    acked_addr(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#),
-    ))
-}
-
 /// A principal's OWN PRIVATE HOME for its link writes: its doc 1 (the
 /// mint-first home, born published) and then a second, private mint — the
 /// one a bare session may write into on a claimed board (PUB-6.43).
 fn own_draft(port: u16, session: &str, account: &str) -> String {
     create_doc(port, session, account);
     create_doc(port, session, account)
-}
-
-/// A private draft of the owner's under the claimant's account.
-fn owner_draft(port: u16, owner: &str) -> String {
-    create_doc(port, owner, CLAIMANT_ACCOUNT)
 }
 
 // Grants are deposited through `common::deposit_grant` (lane 3.3c's shared
@@ -152,11 +123,6 @@ fn in_link_subspace_of(addr: &str, doc: &str) -> bool {
     addr.starts_with(&format!("{doc}.0.2."))
 }
 
-fn read_link(port: u16, token: Option<&str>, a: &str) -> Value {
-    let v = op(port, token, &format!(r#"{{"op":"read_link","links":["{a}"]}}"#));
-    expect_resp(&v, "link_value")["links"][0]["link"].clone()
-}
-
 /// The `emit` cell (PUB-6.25, PUB-6.26): T emitted by the OWNER into a
 /// PRIVATE draft is the incumbent. The same T from a NON-ENTITLED stranger,
 /// into its own home, is a FRESH mint acked in that home — never the draft's
@@ -169,10 +135,7 @@ fn read_link(port: u16, token: Option<&str>, a: &str) -> Value {
 /// `committed` member, and each hit's `"committed": false`.
 #[test]
 fn a_draft_homed_incumbent_dedups_only_for_callers_who_can_read_the_draft() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = owner_draft(port, &owner);
 
@@ -183,7 +146,7 @@ fn a_draft_homed_incumbent_dedups_only_for_callers_who_can_read_the_draft() {
 
     // NON-ENTITLED: a stranger without a grant cannot read the draft, so its
     // emit sees no incumbent — a fresh mint, acked in ITS OWN home.
-    let (b_account, b) = stranger(port, 901);
+    let (b_account, b) = bootstrap_delegate(port, 901);
     let b_home = own_draft(port, &b, &b_account);
     let (b_tuple, committed) = emit_t(port, &b, &b_home);
     assert!(committed, "a fresh mint commits, and its ack carries no member");
@@ -200,7 +163,7 @@ fn a_draft_homed_incumbent_dedups_only_for_callers_who_can_read_the_draft() {
 
     // GRANT-HOLDER: a stranger the owner granted the draft reads it — its
     // emit acks the draft's incumbent too.
-    let (c_account, c) = stranger(port, 902);
+    let (c_account, c) = bootstrap_delegate(port, 902);
     let c_home = own_draft(port, &c, &c_account);
     let (c_tuple, committed) = emit_t(port, &c, &c_home);
     assert!(c_tuple != incumbent && committed, "before the grant: a stranger, fresh");
@@ -228,10 +191,7 @@ fn a_draft_homed_incumbent_dedups_only_for_callers_who_can_read_the_draft() {
 /// grant-holder ack the draft's, each hit `"committed": false`.
 #[test]
 fn a_draft_homed_claim_dedups_only_for_callers_who_can_read_the_draft() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = owner_draft(port, &owner);
     let old = public_link(port, &signed, 1);
@@ -243,7 +203,7 @@ fn a_draft_homed_claim_dedups_only_for_callers_who_can_read_the_draft() {
     assert!(in_link_subspace_of(&incumbent, &draft), "the claim is draft-homed: {incumbent}");
 
     // NON-ENTITLED: a claim of its own, in its own home.
-    let (b_account, b) = stranger(port, 911);
+    let (b_account, b) = bootstrap_delegate(port, 911);
     let b_home = own_draft(port, &b, &b_account);
     let (b_claim, committed) = assert_sup(port, &b, &b_home, &old, &new);
     assert!(committed, "a fresh claim commits");
@@ -255,7 +215,7 @@ fn a_draft_homed_claim_dedups_only_for_callers_who_can_read_the_draft() {
     let (sub_acct, sub) = sub_account(port, &owner, 915);
     let sub_home = own_draft(port, &sub, &sub_acct);
     assert_eq!(assert_sup(port, &sub, &sub_home, &old, &new), (incumbent.clone(), false));
-    let (c_account, c) = stranger(port, 912);
+    let (c_account, c) = bootstrap_delegate(port, 912);
     let c_home = own_draft(port, &c, &c_account);
     deposit_grant(port, &signed, CLAIMANT_DOC1, &draft, Some(&c_account));
     assert_eq!(assert_sup(port, &c, &c_home, &old, &new), (incumbent.clone(), false));
@@ -274,10 +234,7 @@ fn a_draft_homed_claim_dedups_only_for_callers_who_can_read_the_draft() {
 /// keyed on the original alone.
 #[test]
 fn an_edit_link_ack_never_names_an_address_inside_a_draft() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = owner_draft(port, &owner);
     let original = public_link(port, &signed, 1);
@@ -287,7 +244,7 @@ fn an_edit_link_ack_never_names_an_address_inside_a_draft() {
     let (draft_claim, _) = assert_sup(port, &owner, &draft, &original, &other);
     assert!(in_link_subspace_of(&draft_claim, &draft));
 
-    let (b_account, b) = stranger(port, 921);
+    let (b_account, b) = bootstrap_delegate(port, 921);
     let b_home = own_draft(port, &b, &b_account);
     let ghost = format!("{b_home}.0.3.6.1");
     let v = op(
@@ -331,9 +288,7 @@ fn an_edit_link_ack_never_names_an_address_inside_a_draft() {
 /// stands: nothing committed (wire.md §Links (writes), `nullify`).
 #[test]
 fn a_re_retraction_acks_its_incumbent_and_says_it_committed_nothing() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = owner_draft(port, &owner);
     let (target, _) = emit_t(port, &owner, &draft);

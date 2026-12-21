@@ -15,7 +15,7 @@ use crate::fuzz_common;
 use serde_json::Value;
 use skepd::fuzz_support::{envelope_oracle, hex, mutate, splitmix64};
 
-use common::{http, open_session, spawn};
+use common::{claimed_board, http, open_session};
 use fuzz_common::{iters, op_at_envelopes, random_bytes};
 
 /// Advance the log a little so `/op-at` and `/changes` have real positions to
@@ -32,9 +32,7 @@ fn seed_some_history(port: u16) {
 
 #[test]
 fn envelope_parsers_answer_documented_shapes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     seed_some_history(port);
 
     // Corpora for the two JSON-body endpoints and the two query endpoints.

@@ -44,9 +44,9 @@ use skepd::{Daemon, Skepd};
 
 use crate::changes::op_at_floor;
 use crate::common::{
-    acked_addr, acked_at, anchor_key, copy_board, device_key, expect_resp, get, http, json, op,
-    open_session, public_key_of, spawn, tear_commits_log_to, CLAIMANT_ACCOUNT, CLAIMANT_DOC1,
-    CLAIMANT_PRINCIPAL, SEED_FIRST_AT, SEED_PUBLISH_AT,
+    acked_at, anchor_key, changes, copy_board, device_key, expect_resp, head_position, http, json,
+    op, open_session, owner_draft, public_key_of, rotate_a_segment, spawn, tear_commits_log_to,
+    wait_until, CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, SEED_FIRST_AT, SEED_PUBLISH_AT,
 };
 
 /// The window K2 and K3 set for their boards, in positions.
@@ -55,26 +55,10 @@ const SMALL_WINDOW: u64 = 64;
 /// The lines K6 bares at the tail of its three-thousand-position board.
 const BARED: usize = 256;
 
-/// The claimed board's head as the claim leaves it, `feed_walk.rs`'s figure.
-fn head(port: u16) -> u64 {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    json(&body)["log_position"].as_u64().expect("log_position")
-}
-
 /// One committing write as `session`: a fresh private draft under the
 /// claimant's account — one record, so the position advances by one.
 fn mint(port: u16, session: &str) -> u64 {
     acked_at(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
-}
-
-/// A fresh private draft under the claimant's account, its address.
-fn draft(port: u16, session: &str) -> String {
-    acked_addr(&op(
         port,
         Some(session),
         &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
@@ -103,22 +87,6 @@ fn delegate(port: u16, boot: &str, id: u64) -> u64 {
         Some(boot),
         &format!(r#"{{"op":"delegate","new_prefix":"{prefix}","new_id":{id}}}"#),
     ))
-}
-
-/// Six bulk prepends into `doc` from `session` — a segment has to rotate
-/// before anything below it can be reclaimed (`changes.rs`'s recipe).
-fn rotate_a_segment(port: u16, session: &str, doc: &str) {
-    let bulk = "z".repeat(262_144);
-    for _ in 0..6 {
-        insert(port, session, doc, &bulk);
-    }
-}
-
-/// `GET /changes?{query}` as `token` (`None` = the guest): the status and
-/// the body.
-fn changes(port: u16, token: Option<&str>, query: &str) -> (u16, Value) {
-    let (st, body) = http(port, "GET", &format!("/changes?{query}"), token, b"");
-    (st, json(&body))
 }
 
 /// Every row at or below `through`, read from 0 at 256 a page, each row as
@@ -193,15 +161,6 @@ fn landing_feed_figures(sd: &Skepd) -> (u64, u64, u64, u64) {
     )
 }
 
-/// Waits for `done`, within `patience`, naming what never came.
-fn wait_until(what: &str, patience: Duration, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + patience;
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 /// `commits.log`'s lines under `dir`, as text.
 fn log_lines(dir: &Path) -> Vec<String> {
     std::fs::read_to_string(dir.join("commits.log"))
@@ -239,11 +198,11 @@ fn reclaimed_board(dir: &Path) -> Reclaimed {
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let boot = open_session(port, 0);
-    let draft = draft(port, &owner);
+    let draft = owner_draft(port, &owner);
     delegate(port, &boot, 7);
     mint(port, &owner);
     insert(port, &owner, &draft, "two");
-    let head_before = head(port);
+    let head_before = head_position(port);
     let owner_rows = rows_through(port, Some(&owner), head_before);
     let guest_rows = rows_through(port, None, head_before);
     assert!(owner_rows.len() > guest_rows.len(), "the draft's rows are the owner's alone");
@@ -343,7 +302,7 @@ fn two_thousand_positions(dir: &Path) -> (u64, String) {
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let boot = open_session(port, 0);
-    let draft = draft(port, &owner);
+    let draft = owner_draft(port, &owner);
     let mut at = 0u64;
     let mut i = 0u64;
     while at < 2_000 {
@@ -354,7 +313,7 @@ fn two_thousand_positions(dir: &Path) -> (u64, String) {
         };
         i += 1;
     }
-    let head = head(port);
+    let head = head_position(port);
     assert!(head >= 2_000, "two thousand positions: {head}");
     sd.shutdown();
     (head, draft)
@@ -523,7 +482,7 @@ fn k4_a_hole_an_earlier_build_left_is_said_once_and_kept() {
         let port = sd.port();
         let owner = open_session(port, CLAIMANT_PRINCIPAL);
         let positions: Vec<u64> = (0..6).map(|_| mint(port, &owner)).collect();
-        let head = head(port);
+        let head = head_position(port);
         sd.shutdown();
         (head, positions)
     };
@@ -627,7 +586,7 @@ fn k5_a_mirror_begins_from_genesis_after_the_board_reclaimed() {
     board.sd.shutdown();
     let sd = spawn(dir.path());
     let port = sd.port();
-    let head = head(port);
+    let head = head_position(port);
     let mut since = 0u64;
     let mut rows: Vec<Value> = Vec::new();
     let mut pages_read = 0;

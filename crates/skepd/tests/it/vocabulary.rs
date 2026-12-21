@@ -30,10 +30,10 @@ use skep_registry::{definition_at, defines_type, vocabulary, Definition};
 use skepd::Skepd;
 
 use crate::common::{
-    addrs_of, board_term, claim_board, doc_entry, expect_resp, get, head_position, json,
-    nth_document, op, open_session, project_frame, read_link, region, seed_ats, spawn, spawn_unclaimed,
-    system_accounts_first_mint, BLIND_KIND, SEED_HEAD, SEED_LINK_RECORDS, SEED_PUBLISH_AT,
-    SEED_TYPES,
+    addrs_of, board_term, claim_board, claimed_board, doc_entry, expect_resp, get, head_position,
+    json, nth_document, op, open_session, project_frame, read_link, region, seed_ats,
+    spawn_unclaimed, system_accounts_first_mint, BLIND_KIND, SEED_HEAD, SEED_LINK_RECORDS,
+    SEED_PUBLISH_AT, SEED_TYPES,
 };
 
 /// The registry document: doc 1 of the system account.
@@ -508,9 +508,7 @@ fn a_seed_cut_short_by_a_refusal_is_said_once_and_finished_at_the_next_open() {
 /// fills.
 #[test]
 fn the_seed_writes_as_the_system_principal_through_the_one_staging_draft() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (st, body) = get(port, "/changes?since=0&limit=4096");
     assert_eq!(st, 200);
     let rows = json(&body)["changes"].as_array().expect("changes").clone();

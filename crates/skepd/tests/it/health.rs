@@ -19,14 +19,15 @@
 //! `refuse_the_seeds_commit_once`), so the refusal rides each producer's
 //! whole path, as the head suite drives it.
 
-use std::time::{Duration, Instant};
-
 use serde_json::Value;
 use skep_core::commits::refuse_the_seeds_commit_once;
 use skepd::Skepd;
 
 use crate::common;
-use common::{acked_at, get, json, op, open_session, spawn, spawn_unclaimed, CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL};
+use common::{
+    claimed_board, clock_origin, commit, get, json, open_session, spawn_unclaimed, standing_lines,
+    wait_until, writes_halted, CLAIMANT_PRINCIPAL, WAIT,
+};
 
 /// A well past-the-hour clock jump, as the head suite drives trigger (c).
 const WELL_PAST_THE_HOUR_MILLIS: u64 = 10_000_000;
@@ -46,16 +47,6 @@ fn conditions(port: u16) -> Vec<Value> {
     json(&body)["conditions"].as_array().expect("the conditions array").clone()
 }
 
-/// `/health`'s `writes.halted`.
-fn writes_halted(port: u16) -> bool {
-    json(&get(port, "/health").1)["writes"]["halted"].as_bool().expect("writes.halted")
-}
-
-/// The `standing:` lines the daemon has said, oldest first.
-fn standing_lines(sd: &Skepd) -> Vec<String> {
-    sd.daemon().lines_said().into_iter().filter(|l| l.starts_with("standing: ")).collect()
-}
-
 /// One condition as the wire spells it.
 fn condition(producer: &str, act: &str, code: &str, detail: &str, position: u64, attempts: u64) -> Value {
     serde_json::json!({
@@ -66,25 +57,6 @@ fn condition(producer: &str, act: &str, code: &str, detail: &str, position: u64,
         "position": position,
         "producer": producer,
     })
-}
-
-/// One committing write as `session`: a fresh private draft, its position.
-fn commit(port: u16, session: &str) -> u64 {
-    acked_at(&op(port, Some(session), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)))
-}
-
-/// The wall clock now, in unix milliseconds — the head writer's domain.
-fn clock_origin() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after the epoch").as_millis() as u64
-}
-
-/// Poll until `done`, within the suite's deadline.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 /// THE HEAD WRITER's CONDITION: a head due by the hour and refused at its
@@ -98,9 +70,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// line carrying the permissive clause alone.
 #[test]
 fn a_refused_head_is_a_condition_until_a_head_lands_and_the_standing_line_says_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     sd.daemon().set_standing_interval_millis(40);
     assert_eq!(conditions(port), Vec::<Value>::new(), "a healthy board: no condition");
@@ -127,7 +97,7 @@ fn a_refused_head_is_a_condition_until_a_head_lands_and_the_standing_line_says_i
         "the head producer's last shot was refused at its insert (durability: the test seam's \
          refusal) at position {p2}, 2 attempts refused since its last landing"
     );
-    wait_until("the standing line's clause", || standing_lines(&sd).iter().any(|l| l.contains(&clause)));
+    wait_until("the standing line's clause", WAIT, || standing_lines(&sd).iter().any(|l| l.contains(&clause)));
     let said = standing_lines(&sd);
     assert_eq!(
         said.last().map(String::as_str),
@@ -141,7 +111,7 @@ fn a_refused_head_is_a_condition_until_a_head_lands_and_the_standing_line_says_i
         "the clearing line"
     );
     assert_eq!(conditions(port), Vec::<Value>::new(), "cleared at the landing");
-    wait_until("a tick after the clearing", || standing_lines(&sd).last().map(String::as_str) == Some("standing: CLAIMED-PERMISSIVE"));
+    wait_until("a tick after the clearing", WAIT, || standing_lines(&sd).last().map(String::as_str) == Some("standing: CLAIMED-PERMISSIVE"));
     sd.shutdown();
 }
 
@@ -156,9 +126,7 @@ fn a_refused_head_is_a_condition_until_a_head_lands_and_the_standing_line_says_i
 /// lands the record and clears it.
 #[test]
 fn a_refused_time_record_is_a_condition_until_a_record_lands() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     // The first hour: a head and the time writer's first record land.
     let mut clock = clock_origin() + WELL_PAST_THE_HOUR_MILLIS;
@@ -235,7 +203,7 @@ fn a_seed_cut_short_at_the_open_is_a_condition_for_the_uptime_and_the_next_open_
             "the registry producer's last shot was refused at its make_link (durability: the test \
              seam's refusal) at position {position}, 1 attempts refused since its last landing"
         );
-        wait_until("the standing line", || !standing_lines(&sd).is_empty());
+        wait_until("the standing line", WAIT, || !standing_lines(&sd).is_empty());
         assert_eq!(standing_lines(&sd)[0], format!("standing: {clause}"), "the one clause on the unclaimed board");
         sd.shutdown();
     }

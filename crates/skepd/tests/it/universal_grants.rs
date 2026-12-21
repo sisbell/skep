@@ -96,9 +96,7 @@ fn assert_admitted(port: u16, grant: &str, content_prefix: &str, issuer: &str) {
 /// account, ahead of its documents.
 #[test]
 fn the_read_serves_the_live_set_one_row_per_prefix_in_prefix_order() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
@@ -149,11 +147,7 @@ fn the_read_serves_the_live_set_one_row_per_prefix_in_prefix_order() {
 /// requester's. On `/op-at` at the head, the same.
 #[test]
 fn the_guest_is_answered_empty_and_every_bound_principal_the_same_rows() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let stranger = seat_stranger(port, 995);
     let draft = owner_draft(port, &bare);
     deposit_grant(port, &signed, CLAIMANT_DOC1, &draft, None);
@@ -205,9 +199,7 @@ fn the_guest_is_answered_empty_and_every_bound_principal_the_same_rows() {
 /// and X's over X's, are rows.
 #[test]
 fn a_strangers_record_over_a_strangers_document_stands_admitted_and_is_no_row() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     let x_signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let x_bare = open_session(port, CLAIMANT_PRINCIPAL);
@@ -263,9 +255,7 @@ fn a_strangers_record_over_a_strangers_document_stands_admitted_and_is_no_row() 
 /// registry's `effective_owner` of its prefix.
 #[test]
 fn an_agents_share_over_its_hirers_prefix_is_served_at_the_agents_own_account() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     let holder = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
@@ -338,9 +328,7 @@ fn an_agents_share_over_its_hirers_prefix_is_served_at_the_agents_own_account() 
 /// the delegation the row stands, and from the delegation on it is gone.
 #[test]
 fn an_unallocated_sub_prefix_is_served_until_it_is_delegated() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     let holder = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
@@ -393,9 +381,7 @@ fn an_unallocated_sub_prefix_is_served_until_it_is_delegated() {
 /// withdrawn grant again — is of neither kind and moves nothing (PUB-5.15).
 #[test]
 fn a_withdrawn_grants_row_is_gone_at_the_next_read_and_stands_on_op_at_before_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let x = CLAIMANT_ACCOUNT;
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bare = open_session(port, CLAIMANT_PRINCIPAL);

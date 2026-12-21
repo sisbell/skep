@@ -121,11 +121,7 @@ fn with_members(frame: &str, members: Value) -> String {
 /// drains the same rows, the retracted links among them.
 #[test]
 fn the_retracted_links_read_lists_each_link_with_its_earliest_retractions_position() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let floor: Vec<String> = CEREMONY_LINKS.iter().map(|a| a.to_string()).collect();
     let active_is_find_links_v = |token: Option<&str>| {
         assert_eq!(active(&rows(port, token)), find_links_v(port, token, CLAIMANT_DOC1, 1, 1), "the active rows are find_links_v's");
@@ -228,9 +224,7 @@ fn the_retracted_links_read_lists_each_link_with_its_earliest_retractions_positi
 /// answers again.
 #[test]
 fn the_retracted_links_read_is_withheld_and_bounded_by_its_document() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = owner_draft(port, &bare);
 

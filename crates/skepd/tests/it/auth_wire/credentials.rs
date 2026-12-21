@@ -171,10 +171,7 @@ fn a_keyless_top_level_account_cannot_claim_the_board() {
 /// what refuses it is the board's state and nothing about the deposit.
 #[test]
 fn first_claim_wins_permanently() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     let v = claim_deposit(port, &signed, CLAIMANT_DOC1, CLAIMANT_ACCOUNT);
     assert_eq!(rejected_detail(&v), "credential_refused:already_claimed");
@@ -193,10 +190,7 @@ fn first_claim_wins_permanently() {
 /// answers `claimant_not_top_level` and never `already_claimed`.
 #[test]
 fn only_a_bootstrap_delegated_account_can_claim() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     // A sub-account UNDER the claimant: its delegator is an account
     // principal rather than the bootstrap one, so its tier is the law's.
     let (nested, nested_doc1, nested_session) =
@@ -219,10 +213,7 @@ fn only_a_bootstrap_delegated_account_can_claim() {
 /// ceremony's Genesis was exempt. Driven from the signed device session.
 #[test]
 fn the_enrolled_cap_refuses_at_sixteen_and_genesis_is_exempt() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     // The set holds 2 (the ceremony's genesis — exempt from the cap by
     // arm). An enroll of 15 more would land at 17 > 16: refused, whole.
     let extra_keys: Vec<SigningKey> = (0..15).map(distinct_key).collect();
@@ -472,10 +463,7 @@ fn the_undecodable_key_scan_stops_one_key_past_the_cap() {
 /// half of the contract is unobservable from the wire and stays unwatched.
 #[test]
 fn a_credential_retry_replays_the_original_ack_kind_blind_and_per_session() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let record = land_claimant_record(port, &signed, 2, &enroll_atom(&[&distinct_key(5)]), T_ENROLL);
     let frame = deposit_frame(Some("k1"), &record, T_ENROLL);
 
@@ -533,10 +521,7 @@ fn a_credential_retry_replays_the_original_ack_kind_blind_and_per_session() {
 /// the family that tells an operator WHY their record was rejected.
 #[test]
 fn a_malformed_record_names_its_payload_fault_after_the_join() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     // A body that is not the canonical schema dies as `bad_record`.
     let bad_record = land_claimant_record(port, &signed, 2, &json_atom("nonsense"), T_ENROLL);
@@ -566,10 +551,7 @@ fn a_malformed_record_names_its_payload_fault_after_the_join() {
 /// that account.
 #[test]
 fn a_valid_hex_non_point_key_is_refused_at_enrollment() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     let text = encode_enroll(&[Enrollment::new(non_point_hybrid_key(), false, None).expect("no label")]);
     let record = land_claimant_record(port, &signed, 2, &json_atom(&text), T_ENROLL);
@@ -595,10 +577,7 @@ fn a_valid_hex_non_point_key_is_refused_at_enrollment() {
 /// and then opening a session under its own row.
 #[test]
 fn undecodable_key_decodes_every_half_the_keys_row_names() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let tag3 = tag3_signer(&distinct_key(70));
 
     // The FN-DSA half's header byte: undecodable, on the post-quantum half.
@@ -810,9 +789,7 @@ fn a_preview_key_enrolled_before_the_setting_turned_off_still_opens_sessions() {
 /// signed record of that many keys fits the cap at all.)
 #[test]
 fn the_record_cap_is_128_kib_at_the_fold_over_the_wire() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (agent, _bare) = bootstrap_delegate(port, 76);
 
@@ -877,10 +854,7 @@ fn the_record_cap_is_128_kib_at_the_fold_over_the_wire() {
 /// exempt atom: it lands attested, as the unparseable bytes beside it do.
 #[test]
 fn a_draft_homed_credential_refuses_unpublished_and_the_home_pin_needs_a_published_home() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     // An enroll deposit homed in `home`, its record atom landed first at the
     // V-position `ordinal`. The atom's I-address is the insert's own ack —
@@ -952,9 +926,7 @@ fn a_draft_homed_credential_refuses_unpublished_and_the_home_pin_needs_a_publish
 /// historical position on `/op-at` (empty before the genesis).
 #[test]
 fn key_set_reads_head_and_history_identically() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let v = op(port, None, &format!(r#"{{"op":"key_set","account":"{CLAIMANT_ACCOUNT}"}}"#));
     assert_eq!(v["resp"].as_str(), Some("key_set"), "{v}");
     let enrolled = v["enrolled"].as_array().expect("enrolled");
@@ -1041,10 +1013,7 @@ fn restart_recovers_the_identity_fold() {
 /// it, in `op_shape_refusal`'s order and wire.md's.
 #[test]
 fn op_shape_slots_fire_ahead_of_the_lock() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let emit = format!(
         r#"{{"op":"emit","home":"{CLAIMANT_DOC1}","ty":[{{"start":"{T_ENROLL}","width":"0.0.0.0.0.0.0.0.1"}}],"from":"{CLAIMANT_ACCOUNT}","to":[]}}"#
     );
@@ -1072,9 +1041,7 @@ fn op_shape_slots_fire_ahead_of_the_lock() {
 /// credential revocation.
 #[test]
 fn retiring_a_key_needs_an_anchor_session_and_kills_that_keys_sessions() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let device_fp = fingerprint_hex(&device_key());
     let anchor_fp = fingerprint_hex(&anchor_key());
     let device_token = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
@@ -1197,9 +1164,7 @@ fn retiring_a_key_needs_an_anchor_session_and_kills_that_keys_sessions() {
 /// beside the permanence, AUTH-3.21's anchorless arm.
 #[test]
 fn retiring_the_last_anchor_commits_kills_the_retiring_session_and_leaves_the_account_device_grade() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let device_fp = fingerprint_hex(&device_key());
     let anchor_fp = fingerprint_hex(&anchor_key());
     let device = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
@@ -1363,10 +1328,7 @@ fn the_system_account_takes_no_credential_deposit_on_either_board() {
 /// leaves its atom an orphan in doc 1, as a refused link does.
 #[test]
 fn altering_any_one_member_of_a_signed_record_frame_fails_the_record_grade() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let signer = hybrid_signer(&device_key());
     let address = |s: &str| -> Address {
         let comps: Vec<Nat> = s.split('.').map(|c| Nat::from(c.parse::<u64>().expect("a component"))).collect();
@@ -1471,9 +1433,7 @@ fn altering_any_one_member_of_a_signed_record_frame_fails_the_record_grade() {
 ///   account's own set is empty, and the key stands at `X` as `X`'s own.
 #[test]
 fn the_fold_s_three_retirement_refusals_are_answered_over_the_wire_and_move_no_key() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let device_fp = fingerprint_hex(&device_key());
     let anchor_fp = fingerprint_hex(&anchor_key());
     let anchor = open_signed_session(port, CLAIMANT_PRINCIPAL, &anchor_key());

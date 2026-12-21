@@ -187,12 +187,6 @@ fn said(v: &Value) -> String {
     }
 }
 
-/// How many reconstruction permits the pool hands out right now.
-fn free_permits(sd: &skepd::Skepd) -> usize {
-    let held: Vec<_> = std::iter::from_fn(|| sd.daemon().try_hold_reconstruction_permit()).collect();
-    held.len()
-}
-
 /// A draft past the ispan budget with the links the cells ask about, and
 /// another draft's link that reaches it through its link positions alone.
 struct Linked {
@@ -244,9 +238,7 @@ fn linked_draft(port: u16, owner: &str) -> Linked {
 /// `page_moved`, permanent, naming it, with nothing answered.
 #[test]
 fn a_projection_past_one_page_of_ispans_is_answered_in_pages() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let Linked { draft, extent, arranged_at, ends, .. } = linked_draft(port, &owner);
     assert_eq!(extent, PAGE + 1);
@@ -297,9 +289,7 @@ fn a_projection_past_one_page_of_ispans_is_answered_in_pages() {
 /// `page_moved`.
 #[test]
 fn a_discoverability_read_past_one_page_of_ispans_is_answered_in_pages() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let Linked { draft, arranged_at, first, last, apart, by_a_link, .. } = linked_draft(port, &owner);
 
@@ -358,9 +348,7 @@ fn two_drafts(port: u16, owner: &str) -> (String, String, u64) {
 /// that draft, with nothing answered.
 #[test]
 fn a_compare_past_the_operand_budget_is_answered_in_pages() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (first, second, extent) = two_drafts(port, &owner);
     let (rho1, rho2) = (operand(&first, extent), operand(&second, extent + 1));
@@ -407,9 +395,7 @@ fn a_compare_past_the_operand_budget_is_answered_in_pages() {
 /// position still holds.
 #[test]
 fn a_read_within_one_page_answers_as_it_did_and_the_preview_is_held_to_the_placements_number() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let short = draft_with(port, &owner, "hello");
     let word = format!("{short}.0.1.2");
@@ -442,9 +428,7 @@ fn a_read_within_one_page_answers_as_it_did_and_the_preview_is_held_to_the_place
 /// its read ended — is rebuilt, and answers the same page.
 #[test]
 fn a_paged_read_at_a_past_position_is_one_reconstruction_whichever_read_it_is() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let Linked { draft, ends, apart, .. } = linked_draft(port, &owner);
     let (first, second, extent) = two_drafts(port, &owner);
@@ -510,9 +494,7 @@ fn a_paged_read_at_a_past_position_is_one_reconstruction_whichever_read_it_is() 
 #[test]
 #[ignore = "measurement - run by name with --nocapture"]
 fn the_frames_of_the_reads_over_a_draft_past_the_ispan_budget() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let bytes = |pages: &[Value]| pages.iter().map(|page| page.to_string().len()).max().unwrap_or(0);
     for pieces in [2_048u64, 32_768] {

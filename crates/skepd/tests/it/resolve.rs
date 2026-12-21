@@ -123,11 +123,6 @@ struct Org {
     extra_keys: Vec<SigningKey>,
 }
 
-/// Mint the node account's doc 1 published (REG-1.51).
-fn mint_doc_one(port: u16, signed: &str, account: &str) -> String {
-    acked_addr(&op(port, Some(signed), &create_frame(account, Some(true))))
-}
-
 /// A record atom inserted DECLARED under `ty` at `home`'s next position from
 /// `signed`, then its `make_link` to `to` — both asserted.
 fn land_and_link(port: u16, signed: &str, home: &str, ty: &str, to: &[&str], atom: &str) -> String {
@@ -289,21 +284,6 @@ fn recording_dial(
     let tamper = Rc::new(tamper);
     move |o: &Origin| -> Result<Box<dyn Transport>, TransportError> {
         Ok(Box::new(Recording { inner: Http::for_origin(o)?, log: log.clone(), tamper: tamper.clone() }))
-    }
-}
-
-/// Copy a data directory whole — a root move's new address serves the same
-/// journal (REG-3.18).
-fn copy_dir(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).expect("mkdir");
-    for entry in fs::read_dir(src).expect("read_dir") {
-        let entry = entry.expect("entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("type").is_dir() {
-            copy_dir(&entry.path(), &to);
-        } else {
-            fs::copy(entry.path(), &to).expect("copy");
-        }
     }
 }
 
@@ -697,7 +677,7 @@ fn a_root_move_under_the_same_lineage_resumes_and_its_refusals_are_named() {
     register_org(port, &console, 2, "1.2", Some(&["https://org.example"]), 0);
     sd.shutdown();
     let early = tempfile::tempdir().expect("tempdir");
-    copy_dir(dir_a.path(), early.path());
+    copy_board(dir_a.path(), early.path());
     // The lineage goes on at A: a second org.
     let sd = spawn_enforcing(dir_a.path());
     let port = sd.port();
@@ -713,7 +693,7 @@ fn a_root_move_under_the_same_lineage_resumes_and_its_refusals_are_named() {
 
     // THE MOVE: the same journal at a new address.
     let dir_b = tempfile::tempdir().expect("tempdir");
-    copy_dir(dir_a.path(), dir_b.path());
+    copy_board(dir_a.path(), dir_b.path());
     let sd_b = spawn_enforcing(dir_b.path());
     let mut moved = Mirror::open(&hint_for(sd_b.port()), mdir.path(), &skep_resolve::dial_http).expect("resumed");
     assert_eq!(*moved.opened(), Opened::Resumed { checked_rows: rows });
@@ -729,7 +709,7 @@ fn a_root_move_under_the_same_lineage_resumes_and_its_refusals_are_named() {
 
     // SOURCE BEHIND: a root brought up from the early backup.
     let behind_dir = tempfile::tempdir().expect("tempdir");
-    copy_dir(early.path(), behind_dir.path());
+    copy_board(early.path(), behind_dir.path());
     let sd_behind = spawn_enforcing(behind_dir.path());
     // No console opens on this board, so the mode is asserted here.
     assert_enforcing(sd_behind.port());
@@ -739,7 +719,7 @@ fn a_root_move_under_the_same_lineage_resumes_and_its_refusals_are_named() {
 
     // DIVERGED: the early backup, written past the fork with another act.
     let diverged_dir = tempfile::tempdir().expect("tempdir");
-    copy_dir(early.path(), diverged_dir.path());
+    copy_board(early.path(), diverged_dir.path());
     let sd_div = spawn_enforcing(diverged_dir.path());
     let console_d = self::console(sd_div.port());
     register_org(sd_div.port(), &console_d, 93, "1.3", Some(&["https://other.example"]), 0);

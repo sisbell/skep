@@ -209,9 +209,7 @@ fn a_bare_session_and_an_unclaimed_board_refuse_each_row_as_built() {
     assert!(!claimed(port));
     sd.shutdown();
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     assert!(claimed(port));
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let before = head_position(port);

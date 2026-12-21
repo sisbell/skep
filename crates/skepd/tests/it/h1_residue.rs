@@ -37,10 +37,7 @@ fn text_in(v: &Value) -> String {
 /// AFTER every position opens the same positions to its grantee alone.
 #[test]
 fn h1_a_op_at_delivers_the_withheld_arm_at_every_position_to_the_outsider_and_the_guest() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     let d = owner_draft(port, &owner);
@@ -94,10 +91,7 @@ fn h1_a_op_at_delivers_the_withheld_arm_at_every_position_to_the_outsider_and_th
 /// claim KEY is a filter value, never a consulted address (PUB-6.12).
 #[test]
 fn h1_b_every_discovery_result_set_drops_a_draft_homed_member_for_a_reader_outside_the_subtree() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let d = draft_with(port, &owner, "d");
 

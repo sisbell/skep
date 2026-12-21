@@ -93,9 +93,7 @@ fn register_node_is_refused_every_session_but_the_registrars() {
     const NOT_REGISTRAR: &str = "credential_refused:not_registrar";
     const BARE: &str = "credential_refused:signed_session_required";
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     // Another account, keyed by a hire, and a keyless account beneath the
     // claimant's, which the claimant's own key opens.
@@ -164,9 +162,7 @@ fn register_node_is_refused_every_session_but_the_registrars() {
 /// the registrar's alone, and none is shut out.
 #[test]
 fn the_registrar_admits_a_node_under_any_key_of_the_claimants_set() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let node = |addr: &str| format!(r#"{{"op":"register_node","addr":"{addr}"}}"#);
     let admitted = |token: &str, addr: &str, who: &str| {
         let v = op(port, Some(token), &node(addr));
@@ -209,9 +205,7 @@ fn the_registrar_admits_a_node_under_any_key_of_the_claimants_set() {
 /// (CLAIMED-PERMISSIVE's disclosed cost); the signed session passes.
 #[test]
 fn publish_gate_shuts_bare_published_writes_and_admits_signed_ones() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     // Refuse: a bare write homed in the published doc 1 (ordinal 2 — the
     // one legal insert slot after the ceremony's atom, so the gate is what
@@ -271,9 +265,7 @@ fn publish_gate_shuts_bare_published_writes_and_admits_signed_ones() {
 /// `mint_home_first`; the home mint clears it.
 #[test]
 fn mint_home_first_refuses_until_the_home_exists() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let boot = open_session(port, 0);
     let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
     let prefix = expect_resp(&v, "maybe_addr")["addr"].as_str().expect("prefix").to_string();
@@ -317,10 +309,7 @@ fn mint_home_first_refuses_until_the_home_exists() {
 /// unpublished and ADMITTED both. The signed session performs both.
 #[test]
 fn the_publish_gate_projects_a_version_member_to_its_document() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let v = op(port, Some(&signed), &format!(r#"{{"op":"version","d_src":"{CLAIMANT_DOC1}"}}"#));
     let version = acked_addr(&v);
     assert_eq!(version, format!("{CLAIMANT_DOC1}.1"));
@@ -358,9 +347,7 @@ fn the_publish_gate_projects_a_version_member_to_its_document() {
 /// a bare version of one.
 #[test]
 fn the_publish_gate_reads_publication_only_on_registered_addresses() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     // A document slot of the claimant's own chain that no mint has reached.
     let never = format!("{CLAIMANT_ACCOUNT}.0.99");
@@ -393,9 +380,7 @@ fn the_publish_gate_reads_publication_only_on_registered_addresses() {
 /// insert reports the mint's resolved publication state.
 #[test]
 fn the_first_mint_door_refuses_explicit_false_and_a_flagless_first_mint_is_public() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path()); // claimed, CLAIMED-PERMISSIVE (bare binds honored)
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board(); // claimed, CLAIMED-PERMISSIVE (bare binds honored)
     let boot = open_session(port, 0);
 
     let (account, session) = delegate_empty_account(port, &boot, 808);
@@ -481,9 +466,7 @@ fn two_concurrent_first_mints_bear_exactly_one_published_home() {
     const MIN_ROUNDS: usize = 16;
     const MAX_ROUNDS: usize = 256;
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path()); // claimed, CLAIMED-PERMISSIVE (bare binds honored)
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board(); // claimed, CLAIMED-PERMISSIVE (bare binds honored)
     let boot = open_session(port, 0);
 
     // `won[i]`: the rounds in which session `i`'s mint committed FIRST.
@@ -742,9 +725,7 @@ fn a_home_minted_private_below_the_door_is_served_private_and_has_no_clearing_ac
 /// a signed session publishes.
 #[test]
 fn the_publish_gate_refuses_an_explicit_true_mint_from_a_bare_session() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let create = |token: &str, flag: &str| {
         op(port, Some(token), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"{flag}}}"#))
@@ -790,9 +771,7 @@ fn feed_row(port: u16, token: &str, at: u64) -> Value {
 /// from signed sessions.
 #[test]
 fn a_first_mint_from_a_signed_session_is_publish_class_and_a_bare_ones_stays_exempt() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
 
     // A hired stranger: a top-level account keyed by its genesis in the
@@ -881,11 +860,7 @@ fn drafts_section(port: u16, token: &str) -> String {
 /// the version snapshots no content and ordinal 1 is always free.
 #[test]
 fn version_inherits_publication_and_the_write_path_refuses_the_private_arms() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     // A bare insert into `doc` at ordinal 1: `Ok` ⇒ its document is private
     // (it commits), the publish refusal ⇒ its document is published.
     let bare_write_published = |doc: &str| -> bool {
@@ -995,10 +970,7 @@ fn version_inherits_publication_and_the_write_path_refuses_the_private_arms() {
 /// caller can receive are pinned side by side.
 #[test]
 fn a_credential_nullify_refuses_the_home_owner_and_masks_everyone_else() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     // One fresh credential-typed link in the owner's own doc 1 — its record
     // signed for the deposit, as every record above the claim is (2a).

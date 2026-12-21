@@ -305,37 +305,6 @@ fn the_pull_restores_a_file_a_cell_names_and_deposits_nothing() {
     sd.shutdown();
 }
 
-/// The board's ACTIVE segment under `dir`: the `seg-<n>.wal` with the
-/// highest `n`, the one file the open's tail cut can shorten.
-fn active_segment(dir: &Path) -> PathBuf {
-    fs::read_dir(dir)
-        .expect("the board")
-        .map(|e| e.expect("an entry").path())
-        .filter_map(|p| {
-            let name = p.file_name()?.to_str()?.to_string();
-            let n: u64 = name.strip_prefix("seg-")?.strip_suffix(".wal")?.parse().ok()?;
-            Some((n, p))
-        })
-        .max_by_key(|(n, _)| *n)
-        .map(|(_, p)| p)
-        .expect("a segment")
-}
-
-/// `src`'s tree copied into `dst`, which this makes — one moment's copy of
-/// a stopped board, as a backup tool takes it, modes the process umask's.
-fn copy_board(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).expect("the copy's directory");
-    for entry in fs::read_dir(src).expect("read the board") {
-        let entry = entry.expect("an entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("a file type").is_dir() {
-            copy_board(&entry.path(), &to);
-        } else {
-            fs::copy(entry.path(), &to).expect("copy a file");
-        }
-    }
-}
-
 /// A copy made unwritable by a claim, made WRITABLE AGAIN when dropped —
 /// on the claim's return and on its unwind alike, and before the temp
 /// directory holding it is removed — so no red leaves a directory under

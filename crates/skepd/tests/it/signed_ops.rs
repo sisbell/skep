@@ -67,11 +67,6 @@ fn vspecs(doc: &str, from: u64, width: u64) -> String {
     format!(r#"[{{"source":"{doc}","span":{{"start":"1.{from}","width":"0.{width}"}}}}]"#)
 }
 
-/// A ghost type under `home` — the address form, one name.
-fn ghost_ty(home: &str, n: u64) -> String {
-    format!(r#"{{"addrs":["{home}.0.3.6.{n}"]}}"#)
-}
-
 /// A stored span as `read_link` serves one — `{"start", "width"}`.
 fn span_of(v: &Value) -> Span {
     let tum = |s: &str| {
@@ -269,9 +264,7 @@ fn filled_slots(sd: &skepd::Skepd, lo: u64, hi: u64) -> Vec<u64> {
 /// dropped.
 #[test]
 fn above_the_claim_the_check_refuses_admits_and_names_each_cause() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let grant = || typed_link_frame(CLAIMANT_DOC1, &[CLAIMANT_ACCOUNT], &["1.0.2"], T_GRANT);
 
@@ -377,9 +370,7 @@ fn above_the_claim_the_check_refuses_admits_and_names_each_cause() {
 /// `auth_wire`'s width cell.)
 #[test]
 fn an_account_with_no_key_of_the_tag_is_refused_not_enrolled_at_position() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let registrar = open_owner_session(port);
     let key = distinct_key(41);
     let tag3 = HybridSigner::from_seed(skep_signature::TAG_FNDSA512_PREVIEW_ED25519, &seed_of(&key))
@@ -441,9 +432,7 @@ fn an_account_with_no_key_of_the_tag_is_refused_not_enrolled_at_position() {
 /// hash to.
 #[test]
 fn every_enrolled_key_of_the_row_attests_including_the_last_in_fingerprint_order() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let v = op(port, None, &format!(r#"{{"op":"key_set","account":"{CLAIMANT_ACCOUNT}"}}"#));
     let fps: Vec<String> = v["enrolled"]
         .as_array()
@@ -487,9 +476,7 @@ fn every_enrolled_key_of_the_row_attests_including_the_last_in_fingerprint_order
 /// builds, and every attested write it made would be refused `signature`.
 #[test]
 fn an_address_named_with_a_leading_zero_is_attested_over_its_one_spelling() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let spelled = typed_link_frame("1.0.1.0.01", &["1.0.01"], &[], T_GRANT);
     let v = op(port, Some(&signed), &spelled);
@@ -520,9 +507,7 @@ fn an_address_named_with_a_leading_zero_is_attested_over_its_one_spelling() {
 /// lands.
 #[test]
 fn a_tag_3_key_attests_a_write_as_a_tag_1_key_does() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let tag3 =
         HybridSigner::from_seed(skep_signature::TAG_FNDSA512_PREVIEW_ED25519, &seed_of(&distinct_key(61)))
@@ -583,9 +568,7 @@ fn a_tag_3_key_attests_a_write_as_a_tag_1_key_does() {
 /// gates inside it.
 #[test]
 fn the_eleven_ops_commit_attested_where_the_check_demands_it() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     // Unattested, the check's (1); attested, an ack whose own slot holds the
     // tag-1 blob and whose predecessor's stays empty.
@@ -685,9 +668,7 @@ fn the_eleven_ops_commit_attested_where_the_check_demands_it() {
 /// d24-3).
 #[test]
 fn a_mints_frame_composed_from_the_minted_document_is_the_frame_composed_from_the_request() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let edition = published_edition(port, &signed);
     for (frame, op_token) in [
@@ -758,9 +739,7 @@ fn a_mints_frame_composed_from_the_minted_document_is_the_frame_composed_from_th
 /// the class's reserved ghost address, its one unit span.
 #[test]
 fn a_link_writes_frame_composed_from_the_stored_link_is_the_frame_composed_from_the_request() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let draft = draft_with(port, &signed, "abcd");
     let (l1, l2) = (ghost_link(port, &signed, CLAIMANT_DOC1, 21), ghost_link(port, &signed, CLAIMANT_DOC1, 22));
@@ -825,9 +804,7 @@ fn a_link_writes_frame_composed_from_the_stored_link_is_the_frame_composed_from_
 /// The two homes differ, so the pair's order is watched.
 #[test]
 fn an_edit_links_frame_composed_from_its_two_stored_links_is_the_frame_composed_from_the_request() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let edition = published_edition(port, &signed);
     let draft = draft_with(port, &signed, "abcd");
@@ -879,9 +856,7 @@ fn an_edit_links_frame_composed_from_its_two_stored_links_is_the_frame_composed_
 /// and the stored slot is the new extent.
 #[test]
 fn a_make_link_signed_over_a_stale_resolution_is_refused_and_the_re_signed_frame_admitted() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let draft = draft_with(port, &signed, "ab");
     let frame = link_frame(CLAIMANT_DOC1, &vspecs(&draft, 1, 1), r#"{"addrs":[]}"#, &ghost_ty(CLAIMANT_DOC1, 41));
@@ -933,9 +908,7 @@ fn a_make_link_signed_over_a_stale_resolution_is_refused_and_the_re_signed_frame
 /// Nothing commits in any cell.
 #[test]
 fn each_pass_through_of_the_composer_is_paired_with_the_refusal_it_defers_to() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let stranger = seat_stranger(port, 981);
     // The stranger's own private draft, holding two bytes.
@@ -1029,9 +1002,7 @@ fn each_pass_through_of_the_composer_is_paired_with_the_refusal_it_defers_to() {
 /// suite does.
 #[test]
 fn the_record_deposit_exemption_reaches_a_signed_record_in_a_doc_1_alone() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
     let permanent = |v: &Value| v["disposition"].as_str() == Some("permanent");
@@ -1096,9 +1067,7 @@ fn the_record_deposit_exemption_reaches_a_signed_record_in_a_doc_1_alone() {
 /// still mints D.1's daughter.
 #[test]
 fn a_signed_shot_re_submitted_over_another_base_is_refused_signature_and_mints_nothing() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
     let ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
@@ -1150,9 +1119,7 @@ fn a_signed_shot_re_submitted_over_another_base_is_refused_signature_and_mints_n
 /// trunk, so the publish arm's truncation is watched by nothing else.
 #[test]
 fn a_member_addressed_write_is_framed_over_its_trunk() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
     let ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
@@ -1174,6 +1141,28 @@ fn a_member_addressed_write_is_framed_over_its_trunk() {
 /// bytes a client knows it is placing.
 fn per_byte(s: &str) -> Vec<&[u8]> {
     s.as_bytes().chunks(1).collect()
+}
+
+/// A draft its reader may not read: the claimant's draft `D` of `abcde`; a
+/// stranger `B`, hired and granted `D`, versions it into its published `F`;
+/// the grant is revoked, so B's read of D is withheld; and D takes a sixth
+/// value past the five F was born sharing. Answers the claimant's bare
+/// session, `D`, B's signed session and `F`.
+fn withheld_draft(port: u16) -> (String, String, String, String) {
+    let signed = open_owner_session(port);
+    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let d = draft_with(port, &bare, "abcde");
+    let b = seat_stranger(port, 961);
+    let b_signed = hire(port, &signed, CLAIMANT_DOC1, &b.account, 961, &distinct_key(62));
+    let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &d, Some(&b.account));
+    let f = acked_addr(&version_of(port, &b_signed, &d, Some(true)));
+    expect_resp(
+        &typed_link(port, &signed, CLAIMANT_DOC1, &[grant.as_str()], &[b.account.as_str()], T_GRANT),
+        "ack_addr",
+    );
+    assert_withheld(&op(port, Some(&b_signed), &read1_frame(&d)), &d);
+    expect_resp(&insert_text(port, &bare, &d, 6, "f"), "ack_addr");
+    (bare, d, b_signed, f)
 }
 
 /// THE CHECK READS NO VALUE ITS PRINCIPAL MAY NOT READ (PUB-6.9; PUB-8.4:
@@ -1207,22 +1196,8 @@ fn per_byte(s: &str) -> Vec<&[u8]> {
 /// for a wrong guess.
 #[test]
 fn an_ispan_its_principal_may_not_read_is_answered_value_blind_and_a_carried_window_is_re_shot() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_owner_session(port);
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
-    let d = draft_with(port, &bare, "abcde");
-    let b = seat_stranger(port, 961);
-    let b_signed = hire(port, &signed, CLAIMANT_DOC1, &b.account, 961, &distinct_key(62));
-    let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &d, Some(&b.account));
-    let f = acked_addr(&version_of(port, &b_signed, &d, Some(true)));
-    expect_resp(
-        &typed_link(port, &signed, CLAIMANT_DOC1, &[grant.as_str()], &[b.account.as_str()], T_GRANT),
-        "ack_addr",
-    );
-    assert_withheld(&op(port, Some(&b_signed), &read1_frame(&d)), &d);
-    expect_resp(&insert_text(port, &bare, &d, 6, "f"), "ack_addr");
+    let (_dir, sd, port) = claimed_board();
+    let (bare, d, b_signed, f) = withheld_draft(port);
     let d_addr = |k: u64| format!("{d}.0.1.{k}");
     let into_f = |base: &str, ispans: &[String]| publish_frame(&f, Some((base, 5)), None, ispans);
     // One shot, three ways: unattested, then signed over each guess. The
@@ -1297,9 +1272,7 @@ fn an_ispan_its_principal_may_not_read_is_answered_value_blind_and_a_carried_win
 /// same whatever the guess, and reads no byte.
 #[test]
 fn a_carried_ispan_its_principal_never_could_read_is_re_shot_by_address_unread() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let c = seat_stranger(port, 971);
@@ -1354,22 +1327,8 @@ fn a_carried_ispan_its_principal_never_could_read_is_re_shot_by_address_unread()
 /// own, so this cell alone reaches the check's own refusal.
 #[test]
 fn a_staging_draft_its_principal_may_not_read_is_refused_unread_and_never_copied_in() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_owner_session(port);
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
-    let d = draft_with(port, &bare, "abcde");
-    let b = seat_stranger(port, 961);
-    let b_signed = hire(port, &signed, CLAIMANT_DOC1, &b.account, 961, &distinct_key(62));
-    let grant = deposit_grant(port, &signed, CLAIMANT_DOC1, &d, Some(&b.account));
-    let f = acked_addr(&version_of(port, &b_signed, &d, Some(true)));
-    expect_resp(
-        &typed_link(port, &signed, CLAIMANT_DOC1, &[grant.as_str()], &[b.account.as_str()], T_GRANT),
-        "ack_addr",
-    );
-    assert_withheld(&op(port, Some(&b_signed), &read1_frame(&d)), &d);
-    expect_resp(&insert_text(port, &bare, &d, 6, "f"), "ack_addr");
+    let (_dir, _sd, port) = claimed_board();
+    let (_bare, d, b_signed, f) = withheld_draft(port);
     let d_addr = |k: u64| format!("{d}.0.1.{k}");
     let before = head_position(port);
 
@@ -1432,9 +1391,7 @@ fn a_shot_body_is_refused_before_it_is_built_past_its_budget() {
     let last = budget - fixed - 3 * width;
     assert_eq!(8 + 9 + 3 * (4 + width) + (4 + last) + base_group, budget, "four atoms fill the body to the byte");
     let (xs, ys, zs) = ("x".repeat(width), "y".repeat(last + 1), "z".repeat(last));
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let d = owner_draft(port, &signed);
     let insert_atom = |at: u64, text: &str| {
@@ -1491,9 +1448,7 @@ fn a_shot_body_is_refused_before_it_is_built_past_its_budget() {
 /// budget's.
 #[test]
 fn a_term_past_the_frames_eight_bytes_passes_unattested_to_the_stores_refusal() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let d = draft_with(port, &signed, "pq");
     let shot_frame = |extent: &str, ispans: &[String]| {
@@ -1564,9 +1519,7 @@ fn a_shot_past_the_stores_re_insert_budget_passes_unattested_to_its_refusal() {
     let budget = skep_arrangement::MAX_REINSERTED_VALUES as u64;
     let stretch = 1024u64;
     assert_eq!(budget % stretch, 0, "the stretch divides the budget");
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     // The draft holds the budget's worth of values, so a shot at the budget
     // names stored values alone and is walked; one past it names a position
@@ -1650,9 +1603,7 @@ fn a_shot_past_the_stores_re_insert_budget_passes_unattested_to_its_refusal() {
 fn a_shot_past_the_stores_units_budget_passes_unattested_to_its_refusal() {
     let budget = skep_arrangement::MAX_REINSERTED_UNITS as u64;
     assert!(budget + 1 < skep_arrangement::MAX_REINSERTED_VALUES as u64, "premise: inside the positions budget");
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let d = owner_draft(port, &signed);
     // One insert of the budget's atoms and one more: a position an atom.
@@ -1697,9 +1648,7 @@ fn a_shot_past_the_stores_units_budget_passes_unattested_to_its_refusal() {
 /// `a_board_with_no_h1_answers_board_unavailable_except_where_the_check_stands_aside`.
 #[test]
 fn the_head_writers_own_commits_land_unsigned_beside_an_attested_write() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let h1 = board_term(port).expect("H.1");
     assert_eq!(h1.log_position, SEED_HEAD + 13, "H.1 names the claim's own position");
     // The head's two commits: the record's insert and the shot into H —
@@ -1749,9 +1698,7 @@ fn wall_clock_millis() -> u64 {
 /// `H.2`, so every other test passes it.
 #[test]
 fn the_board_term_stays_h1s_pair_after_a_second_head_lands() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let signer = hybrid_signer(&device_key());
     let h1 = board_term(port).expect("H.1 at the claim");
@@ -1801,9 +1748,7 @@ fn the_board_term_stays_h1s_pair_after_a_second_head_lands() {
 /// own writes.
 #[test]
 fn d26_a_credential_deposits_two_positions_take_no_entry_signature() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_owner_session(port);
     let key = distinct_key(51);
     // Top-level strangers: their genesis enters no cone, so the claimant's
@@ -1972,9 +1917,7 @@ impl StoredRecord {
 /// left the table where it stood.
 #[test]
 fn above_the_claim_every_honored_credential_record_carries_a_sig_the_opening_set_verifies() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let device = open_owner_session(port);
     let anchor = open_signed_session(port, CLAIMANT_PRINCIPAL, &anchor_key());
     let fp = |k: &SigningKey| Fingerprint::of(&public_key_of(k)).to_hex();
@@ -2108,9 +2051,7 @@ fn above_the_claim_every_honored_credential_record_carries_a_sig_the_opening_set
 /// here; the home and its account do.
 #[test]
 fn a_record_lifted_into_a_strangers_doc_1_verifies_under_no_key_of_that_home() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let b = seat_stranger(port, 971);
     let b_key = distinct_key(71);
@@ -2151,9 +2092,7 @@ fn a_record_lifted_into_a_strangers_doc_1_verifies_under_no_key_of_that_home() {
 /// `attestation_invalid:signature`, PERMANENT.
 #[test]
 fn a_tag_3_key_signs_a_credential_record_as_a_tag_1_key_does() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let device = open_owner_session(port);
     let tag3 =
         HybridSigner::from_seed(skep_signature::TAG_FNDSA512_PREVIEW_ED25519, &seed_of(&distinct_key(75)))
@@ -2190,9 +2129,7 @@ fn a_tag_3_key_signs_a_credential_record_as_a_tag_1_key_does() {
 /// composed from the request and from the store.
 #[test]
 fn a_record_frame_composed_from_the_stored_atom_and_link_is_the_frame_the_signer_made() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let k = distinct_key(73);
     let entries = [Enrollment::new(public_key_of(&k), false, Some("mirror".into())).unwrap()];
@@ -2256,9 +2193,7 @@ fn a_record_frame_composed_from_the_stored_atom_and_link_is_the_frame_the_signer
 /// row is EMPTY by kind: the frame the `sig` covers has no place for one.
 #[test]
 fn a_replaces_member_on_a_credential_typed_make_link_is_refused_ahead_of_the_lock() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let k = distinct_key(74);
@@ -2306,9 +2241,7 @@ fn a_replaces_member_on_a_credential_typed_make_link_is_refused_ahead_of_the_loc
 /// nothing. The any-principal read agrees at every step.
 #[test]
 fn a_replayed_signed_share_grants_nothing_and_a_re_share_naming_the_standing_revocation_does() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let draft = draft_with(port, &signed, "shared");
     let stranger = seat_stranger(port, 4242);
@@ -2398,9 +2331,7 @@ fn a_replayed_signed_share_grants_nothing_and_a_re_share_naming_the_standing_rev
 /// NOTHING, at EVERY principal".
 #[test]
 fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
     let ispans = shot_ispans(port, Some(&signed), &edition, 1, 3);
@@ -2477,9 +2408,7 @@ fn a_replayed_shot_mints_its_bases_daughter_and_the_current_version_stands() {
 /// over it under the author's enrolled key.
 #[test]
 fn a_publish_frame_composed_from_the_member_is_the_frame_composed_from_the_request() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let other = edition_with(port, &signed, "pq");
     let edition = edition_with(port, &signed, "abc");
@@ -2565,9 +2494,7 @@ fn a_publish_frame_composed_from_the_member_is_the_frame_composed_from_the_reque
 /// there).
 #[test]
 fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_against_its_base() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let other = edition_with(port, &signed, "pq");
     let edition = edition_with(port, &signed, "abcde");
@@ -2695,9 +2622,7 @@ fn a_shot_naming_its_stretches_is_composed_again_from_the_member_and_signed_agai
 /// frame the author never signed.
 #[test]
 fn a_daughter_of_the_memberless_document_composes_its_frame_from_the_recorded_base() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let edition = edition_with(port, &signed, "abc");
     let draft = draft_with(port, &signed, "xy");
@@ -2785,9 +2710,7 @@ fn a_daughter_of_the_memberless_document_composes_its_frame_from_the_recorded_ba
 /// none.
 #[test]
 fn doc_metadata_serves_a_shot_minted_members_terms_and_null_where_none() {
-    let dir = tempdir().unwrap();
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let signed = open_owner_session(port);
     let terms = |doc: &str| -> (Option<String>, Option<String>) {
         let answer = doc_entry(port, None, doc);

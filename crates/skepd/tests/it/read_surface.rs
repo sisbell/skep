@@ -11,42 +11,6 @@ use crate::common;
 use common::*;
 use serde_json::Value;
 
-/// A stranger account under node 1, delegated from the bootstrap principal,
-/// with its own session. Returns `(account, session)`.
-fn stranger(port: u16, id: u64) -> (String, String) {
-    let boot = open_session(port, 0);
-    let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
-    let account =
-        expect_resp(&v, "maybe_addr")["addr"].as_str().expect("a delegable prefix").to_string();
-    let v = op(
-        port,
-        Some(&boot),
-        &format!(r#"{{"op":"delegate","new_prefix":"{account}","new_id":{id}}}"#),
-    );
-    expect_resp(&v, "ack_addr");
-    (account.clone(), open_session(port, id))
-}
-
-/// A private draft under the claimant's account, holding `text` from ordinal 1.
-fn private_draft(port: u16, owner: &str, text: &str) -> String {
-    let d = acked_addr(&op(
-        port,
-        Some(owner),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ));
-    expect_resp(
-        &op(
-            port,
-            Some(owner),
-            &format!(
-                r#"{{"op":"insert","doc":"{d}","at":{{"subspace":"1","ordinal":"1"}},"values":["{text}"]}}"#
-            ),
-        ),
-        "ack_addr",
-    );
-    d
-}
-
 // The grant is deposited through `common::deposit_grant` — the shared helper
 // (lane 3.3c) — into the claimant's published doc 1 from the SIGNED session.
 
@@ -61,16 +25,6 @@ fn read1(port: u16, token: Option<&str>, doc: &str) -> Value {
     )
 }
 
-/// Assert a WITHHELD rejection (PUB-8.4/8.5): code `withheld`, disposition
-/// `reorder`, `site.addr` the document, no `detail`.
-fn assert_withheld(v: &Value, doc: &str) {
-    let rej = expect_resp(v, "rejected");
-    assert_eq!(rej["code"].as_str(), Some("withheld"), "{v}");
-    assert_eq!(rej["disposition"].as_str(), Some("reorder"), "{v}");
-    assert_eq!(rej["site"]["addr"].as_str(), Some(doc), "the withheld document: {v}");
-    assert!(rej.get("detail").is_none(), "withheld carries no detail: {v}");
-}
-
 /// Assert a one-character delivery of `text`.
 fn assert_delivers(v: &Value, text: &str) {
     let items = expect_resp(v, "delivery")["items"].as_array().expect("items");
@@ -83,13 +37,10 @@ fn assert_delivers(v: &Value, text: &str) {
 /// owner reads by the subtree clause, and the grantee reads once granted.
 #[test]
 fn pub_8_43_the_read_surface_serves_the_four_reader_classes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL); // a bare owner session
-    let draft = private_draft(port, &owner, "secret");
-    let (b_account, b) = stranger(port, 901);
+    let draft = draft_with(port, &owner, "secret");
+    let (b_account, b) = bootstrap_delegate(port, 901);
 
     // SUBTREE — the owner reads its own private draft.
     assert_delivers(&read1(port, Some(&owner), &draft), "s");
@@ -104,7 +55,7 @@ fn pub_8_43_the_read_surface_serves_the_four_reader_classes() {
     // The guest is STILL masked — a grant is to a principal, not the guest.
     assert_withheld(&read1(port, None, &draft), &draft);
     // A different stranger is still non-entitled (grantee is PRINCIPAL-EXACT).
-    let (_c_account, c) = stranger(port, 902);
+    let (_c_account, c) = bootstrap_delegate(port, 902);
     assert_withheld(&read1(port, Some(&c), &draft), &draft);
 
     sd.shutdown();
@@ -114,13 +65,10 @@ fn pub_8_43_the_read_surface_serves_the_four_reader_classes() {
 /// reads, the guest still does not.
 #[test]
 fn an_any_principal_grant_opens_a_draft_to_every_principal_but_not_the_guest() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let draft = private_draft(port, &owner, "open");
-    let (_b_account, b) = stranger(port, 903);
+    let draft = draft_with(port, &owner, "open");
+    let (_b_account, b) = bootstrap_delegate(port, 903);
 
     assert_withheld(&read1(port, Some(&b), &draft), &draft); // before
     deposit_grant(port, &signed, CLAIMANT_DOC1, &draft, None); // ANY-PRINCIPAL
@@ -138,13 +86,11 @@ fn an_any_principal_grant_opens_a_draft_to_every_principal_but_not_the_guest() {
 /// CLOSED: PUB-8.46's audit-view lookup was its last owed item.
 #[test]
 fn pub_8_43_serving_bound_is_closed() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
 
     // The subtree clause and the read-surface sweep — served over the wire.
-    let draft = private_draft(port, &owner, "z");
+    let draft = draft_with(port, &owner, "z");
     assert_delivers(&read1(port, Some(&owner), &draft), "z");
     assert_withheld(&read1(port, None, &draft), &draft);
 
@@ -220,15 +166,6 @@ fn region1(doc: &str) -> String {
     format!(r#""d":"{doc}","region":[{{"start":"1.1","width":"0.1"}}]"#)
 }
 
-fn addrs_of(v: &Value) -> Vec<String> {
-    expect_resp(v, "addrs")["addrs"]
-        .as_array()
-        .expect("addrs")
-        .iter()
-        .map(|a| a.as_str().expect("an address").to_string())
-        .collect()
-}
-
 /// H1 — the RESULT-SET row (PUB-6.13), LINK-ADDRESS ABSENCE (PUB-6.6) and the
 /// DUAL ROW (PUB-6.8), on one link: homed in the owner's private draft, its
 /// FROM/TYPE reaching the published doc 1's ceremony atom and its TO reaching
@@ -239,11 +176,9 @@ fn addrs_of(v: &Value) -> Vec<String> {
 /// is consulted first.
 #[test]
 fn a_draft_homed_link_is_dropped_from_the_guest_s_result_sets_and_absent_by_address() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let draft = private_draft(port, &owner, "d");
+    let draft = draft_with(port, &owner, "d");
     let link = link_from_ordinal_1(port, &owner, &draft, CLAIMANT_DOC1);
 
     // RESULT SET (PUB-6.13): dropped for the guest, present for the owner,
@@ -342,11 +277,9 @@ fn a_draft_homed_link_is_dropped_from_the_guest_s_result_sets_and_absent_by_addr
 /// registered private document, so absence is never masked as privacy.
 #[test]
 fn an_unregistered_document_answers_doc_not_registered_to_every_class() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let (_b_account, b) = stranger(port, 904);
+    let (_b_account, b) = bootstrap_delegate(port, 904);
     let ghost = format!("{CLAIMANT_ACCOUNT}.0.77");
     for token in [None, Some(owner.as_str()), Some(b.as_str())] {
         let v = read1(port, token, &ghost);
@@ -362,11 +295,9 @@ fn an_unregistered_document_answers_doc_not_registered_to_every_class() {
 /// guest's `withheld` alike (the predicate is the head's on both surfaces).
 #[test]
 fn a_historical_read_at_the_head_byte_equals_the_live_read_per_class() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let draft = private_draft(port, &owner, "h");
+    let draft = draft_with(port, &owner, "h");
     let frame = format!(
         r#"{{"op":"retrieve_v","specs":[{{"doc":"{draft}","span":{{"start":"1.1","width":"0.1"}}}}]}}"#
     );
@@ -400,12 +331,9 @@ fn a_historical_read_at_the_head_byte_equals_the_live_read_per_class() {
 /// the extents are not shrunk. The owner reads the bytes.
 #[test]
 fn a_windowed_draft_ispan_is_a_withheld_item_at_its_own_position() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let draft = private_draft(port, &owner, "abcde"); // I-positions {draft}.0.1.1 ..= .5
+    let draft = draft_with(port, &owner, "abcde"); // I-positions {draft}.0.1.1 ..= .5
 
     // The birth member of doc 1's chain: two NON-CONTIGUOUS windows of the
     // draft — positions 1–2 and 4–5 — and nothing else. No `draft` field:

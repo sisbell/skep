@@ -43,7 +43,6 @@
 use crate::common;
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
 
 use common::*;
 use serde_json::{Map, Value};
@@ -113,10 +112,6 @@ struct Board {
     d3: String,
     a1_acct: String,
     g_any: String,
-}
-
-fn head(port: u16) -> u64 {
-    json(&get(port, "/health").1)["log_position"].as_u64().expect("log_position")
 }
 
 fn next_prefix(port: u16, token: &str, parent: &str) -> String {
@@ -313,7 +308,7 @@ fn hire_logged(
 
 /// Build the board on an already-spawned, claimed daemon.
 fn build(port: u16) -> Board {
-    let since0 = head(port);
+    let since0 = head_position(port);
     let mut log = Vec::new();
     let mut drafts = BTreeSet::new();
     let boot = open_session(port, 0);
@@ -734,9 +729,7 @@ fn shape(e: &Value) -> (u64, String, Vec<String>) {
 /// revocation, and the `under=` cells.
 #[test]
 fn every_page_of_every_class_is_the_oracle_s_walk() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let mut board = build(port);
 
     // ── 1. THE ORACLE ──
@@ -950,16 +943,6 @@ fn feed_files() -> Vec<&'static str> {
     DERIVED_FILES.iter().copied().chain([ATTEST_STORE]).collect()
 }
 
-fn copy_dir(src: &Path, dst: &Path) {
-    std::fs::create_dir_all(dst).expect("case dir");
-    for e in std::fs::read_dir(src).expect("fixture dir lists") {
-        let e = e.expect("dir entry");
-        if e.file_type().expect("file type").is_file() {
-            std::fs::copy(e.path(), dst.join(e.file_name())).expect("copy fixture file");
-        }
-    }
-}
-
 /// §7 items 6 and 7: the sidecars' recovery — each derived file deleted,
 /// then torn, then all five deleted, then every feed file deleted; every
 /// page of every class byte-equal (or, with the testimony gone, the same
@@ -1032,7 +1015,7 @@ fn the_sidecars_recover_and_two_daemons_agree_per_class() {
     // Two daemons over one journal (PUB-8.26): a copy of the whole data
     // dir, opened beside the original, answers byte-equal pages per class.
     let twin = tempfile::tempdir().expect("tempdir");
-    copy_dir(dir.path(), twin.path());
+    copy_files(dir.path(), twin.path());
     {
         let sd = spawn(twin.path());
         judge(sd.port(), "a second daemon over a copy of the journal");
@@ -1186,15 +1169,13 @@ fn the_draft_streams_replay_ascending_whatever_order_their_file_holds() {
 /// the draft's owner are told the same position for a draft write.
 #[test]
 fn the_event_stream_is_class_invariant_over_masked_commits() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let board = build(port);
 
     let mut guest = Sse::connect(port);
     let (mut owner, _) = Sse::connect_with_token(port, &board.a);
     let (mut stranger, _) = Sse::connect_with_token(port, &board.c);
-    let h = head(port);
+    let h = head_position(port);
     assert_eq!(guest.expect_commit(), h, "the guest's first event is the head");
     assert_eq!(owner.expect_commit(), h);
     assert_eq!(stranger.expect_commit(), h);

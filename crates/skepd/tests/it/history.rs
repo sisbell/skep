@@ -41,15 +41,6 @@ struct Scenario {
     at_nullify: u64,
 }
 
-fn acked_at(v: &Value) -> u64 {
-    let resp = v["resp"].as_str().unwrap_or("");
-    assert!(
-        resp == "ack" || resp == "ack_addr" || resp == "ack_edit",
-        "not a write ack: {v}"
-    );
-    v["at"].as_u64().expect("write acks carry at")
-}
-
 fn seed(port: u16) -> Scenario {
     let boot = open_session(port, 0);
     let v = op(port, Some(&boot), r#"{"op":"next_account_prefix","parent":"1"}"#);
@@ -141,42 +132,14 @@ fn seed(port: u16) -> Scenario {
     }
 }
 
-fn head_of(port: u16) -> u64 {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200);
-    json(&body)["log_position"].as_u64().expect("log_position")
-}
-
 /// One `/op-at` exchange presenting `token` (`None` = the guest).
 fn op_at_raw(port: u16, token: Option<&str>, at: u64, frame: &str) -> (u16, Vec<u8>) {
     let body = format!(r#"{{"at":{at},"frame":{frame}}}"#);
     http(port, "POST", "/op-at", token, body.as_bytes())
 }
 
-fn op_at(port: u16, token: Option<&str>, at: u64, frame: &str) -> (u16, Value) {
-    let (st, body) = op_at_raw(port, token, at, frame);
-    (st, json(&body))
-}
-
-/// A 200 historical answer, shape-checked.
-fn op_at_ok(port: u16, token: Option<&str>, at: u64, frame: &str) -> Value {
-    let (st, v) = op_at(port, token, at, frame);
-    assert_eq!(st, 200, "historical read failed: {v}");
-    v
-}
-
-fn retrieve(doc: &str, width: u64) -> String {
-    format!(
-        r#"{{"op":"retrieve_v","specs":[{{"doc":"{doc}","span":{{"start":"1.1","width":"0.{width}"}}}}]}}"#
-    )
-}
-
 fn spanset(doc: &str) -> String {
     format!(r#"{{"op":"retrieve_doc_v_span_set","doc":"{doc}"}}"#)
-}
-
-fn read_link(a: &str) -> String {
-    format!(r#"{{"op":"read_link","links":["{a}"]}}"#)
 }
 
 fn find_links(doc: &str) -> String {
@@ -202,16 +165,6 @@ fn rows_of(v: &Value) -> Vec<(String, Option<u64>, Option<u64>)> {
         .collect()
 }
 
-/// An `addrs` answer's addresses.
-fn addrs_in(v: &Value) -> Vec<String> {
-    expect_resp(v, "addrs")["addrs"]
-        .as_array()
-        .expect("addrs")
-        .iter()
-        .map(|a| a.as_str().expect("an address").to_string())
-        .collect()
-}
-
 /// THE RETRACTED-LINKS READ AGAINST THE REPLAY (the link-sets design §7,
 /// lane 7: `/op-at` stays the forensic replay, never the switch): on the
 /// scenario's board the LIVE `find_links_v_history` at the head answers the
@@ -226,11 +179,9 @@ fn addrs_in(v: &Value) -> Vec<String> {
 /// one. `/op-at` at the head is byte-identical to `/op`.
 #[test]
 fn the_retracted_links_read_at_the_head_agrees_with_the_replay_at_each_position() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let scenario = seed(port);
-    let head = head_of(port);
+    let head = head_position(port);
     let owner = Some(scenario.token.as_str());
     let (link, retraction) = (scenario.link.clone(), scenario.retraction.clone());
 
@@ -252,11 +203,11 @@ fn the_retracted_links_read_at_the_head_agrees_with_the_replay_at_each_position(
     let retracted_rows: Vec<String> =
         rows_of(&live).into_iter().filter(|(_, _, r)| r.is_some()).map(|(a, _, _)| a).collect();
     // The active rows are the head's `find_links_v`, live and replayed.
-    assert_eq!(active_rows, addrs_in(&op(port, owner, &find_links(&scenario.doc1))));
-    assert_eq!(active_rows, addrs_in(&op_at_ok(port, owner, head, &find_links(&scenario.doc1))));
+    assert_eq!(active_rows, addrs_of(&op(port, owner, &find_links(&scenario.doc1))));
+    assert_eq!(active_rows, addrs_of(&op_at_ok(port, owner, head, &find_links(&scenario.doc1))));
     // The retracted rows are what the replay answered before the retraction
     // and the head does not.
-    let before = addrs_in(&op_at_ok(port, owner, scenario.at_link, &find_links(&scenario.doc1)));
+    let before = addrs_of(&op_at_ok(port, owner, scenario.at_link, &find_links(&scenario.doc1)));
     let gone: Vec<String> = before.into_iter().filter(|a| !active_rows.contains(a)).collect();
     assert_eq!(retracted_rows, gone, "the replay before the retraction found exactly the retracted rows");
 
@@ -279,21 +230,19 @@ fn the_retracted_links_read_at_the_head_agrees_with_the_replay_at_each_position(
 
 #[test]
 fn historical_reads_answer_every_earlier_state() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let scenario = seed(port);
-    let head = head_of(port);
+    let head = head_position(port);
     assert_eq!(head, scenario.at_nullify, "the last write's at is the head");
     let owner = Some(scenario.token.as_str());
 
     // ── content history: the text at each position, as_of = the position ──
-    let v = op_at_ok(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5));
+    let v = op_at_ok(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5));
     assert_eq!(expect_resp(&v, "delivery")["as_of"].as_u64(), Some(scenario.at_i1));
     let expect: Value = serde_json::from_str(r#"[{"content":"alpha"}]"#).expect("json");
     assert_eq!(v["items"], expect, "doc1's text as of its insert");
 
-    let v = op_at_ok(port, owner, scenario.at_del, &retrieve(&scenario.doc1, 3));
+    let v = op_at_ok(port, owner, scenario.at_del, &retrieve_frame(&scenario.doc1, 1, 3));
     assert_eq!(v["as_of"].as_u64(), Some(scenario.at_del));
     let expect: Value = serde_json::from_str(r#"[{"content":"aha"}]"#).expect("json");
     assert_eq!(v["items"], expect, "doc1's text as of the delete");
@@ -321,13 +270,13 @@ fn historical_reads_answer_every_earlier_state() {
     assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("doc_not_registered"));
 
     // ── link history: absent → discoverable → nullified-but-readable ──
-    let v = op_at_ok(port, owner, scenario.at_i2, &read_link(&scenario.link));
+    let v = op_at_ok(port, owner, scenario.at_i2, &read_link_frame(&scenario.link));
     assert_eq!(expect_resp(&v, "link_value")["as_of"].as_u64(), Some(scenario.at_i2));
     assert!(sole(&v)["link"].is_null(), "the link does not exist yet at {}", scenario.at_i2);
     let v = op_at_ok(port, owner, scenario.at_i2, &find_links(&scenario.doc1));
     assert_eq!(expect_resp(&v, "addrs")["addrs"], Value::Array(vec![]));
 
-    let v = op_at_ok(port, owner, scenario.at_link, &read_link(&scenario.link));
+    let v = op_at_ok(port, owner, scenario.at_link, &read_link_frame(&scenario.link));
     assert_eq!(
         sole(&v)["link"]["slots"].as_array().map(Vec::len),
         Some(3),
@@ -337,7 +286,7 @@ fn historical_reads_answer_every_earlier_state() {
     let addrs = expect_resp(&v, "addrs")["addrs"].as_array().expect("addrs").clone();
     assert!(addrs.iter().any(|a| a.as_str() == Some(scenario.link.as_str())));
 
-    let v = op_at_ok(port, owner, scenario.at_nullify, &read_link(&scenario.link));
+    let v = op_at_ok(port, owner, scenario.at_nullify, &read_link_frame(&scenario.link));
     assert!(
         sole(&v)["link"]["slots"].is_array(),
         "a nullified link still reads back (audit permanence): {v}"
@@ -354,12 +303,12 @@ fn historical_reads_answer_every_earlier_state() {
     );
 
     // ── determinism, and history-at-head ≡ the live answer (same session) ──
-    let (st1, b1) = op_at_raw(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5));
-    let (st2, b2) = op_at_raw(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5));
+    let (st1, b1) = op_at_raw(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5));
+    let (st2, b2) = op_at_raw(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5));
     assert_eq!((st1, st2), (200, 200));
     assert_eq!(b1, b2, "equal positions must answer byte-identically");
-    let (st, hist) = op_at_raw(port, owner, head, &retrieve(&scenario.doc1, 3));
-    let (st_live, live) = http(port, "POST", "/op", owner, retrieve(&scenario.doc1, 3).as_bytes());
+    let (st, hist) = op_at_raw(port, owner, head, &retrieve_frame(&scenario.doc1, 1, 3));
+    let (st_live, live) = http(port, "POST", "/op", owner, retrieve_frame(&scenario.doc1, 1, 3).as_bytes());
     assert_eq!((st, st_live), (200, 200));
     assert_eq!(hist, live, "/op-at at the head is byte-identical to /op");
 
@@ -368,7 +317,7 @@ fn historical_reads_answer_every_earlier_state() {
     assert_eq!(st, 400);
     assert_eq!(v, serde_json::json!({"error": "write_at_history"}));
 
-    let (st, v) = op_at(port, owner, head + 7, &retrieve(&scenario.doc1, 3));
+    let (st, v) = op_at(port, owner, head + 7, &retrieve_frame(&scenario.doc1, 1, 3));
     assert_eq!(st, 400);
     assert_eq!(v, serde_json::json!({"error": "beyond_head", "head": head}));
 
@@ -376,7 +325,7 @@ fn historical_reads_answer_every_earlier_state() {
     // position sits ≥ 2 past the previous boundary — the seq between is an
     // interior coordinate, never observable, never a position.
     assert!(scenario.at_i1 >= scenario.at_c1 + 2, "insert must be a multi-record commit");
-    let (st, v) = op_at(port, owner, scenario.at_c1 + 1, &retrieve(&scenario.doc1, 3));
+    let (st, v) = op_at(port, owner, scenario.at_c1 + 1, &retrieve_frame(&scenario.doc1, 1, 3));
     assert_eq!(st, 400);
     assert_eq!(v, serde_json::json!({"error": "not_a_position", "nearest": scenario.at_c1}));
 
@@ -424,21 +373,19 @@ const STAMPED_SHAPES: usize = 20;
 /// one of genesis.
 #[test]
 fn every_read_shape_stamps_the_position_it_is_of() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let scenario = seed(port);
     let owner = Some(scenario.token.as_str());
     // Neither 0 nor the head, so a stamp that answered the throwaway
     // kernel's own seq and one that answered the LIVE head both show.
     let at = scenario.at_link;
-    assert!(at > 0 && at < head_of(port), "the fixture position is interior");
+    assert!(at > 0 && at < head_position(port), "the fixture position is interior");
 
     let (d1, d2, link) = (&scenario.doc1, &scenario.doc2, &scenario.link);
     let region = r#"[{"start":"1.1","width":"0.1"}]"#;
     let span = r#"{"start":"1.1","width":"0.1"}"#;
     let rows: Vec<(&str, String)> = vec![
-        ("delivery", retrieve(d1, 1)),
+        ("delivery", retrieve_frame(d1, 1, 1)),
         ("span_set", spanset(d1)),
         ("addrs", find_links(d1)),
         ("addrs", format!(r#"{{"op":"show_origin","doc":"{d1}","span":{span}}}"#)),
@@ -451,7 +398,7 @@ fn every_read_shape_stamps_the_position_it_is_of() {
         ("endsets", format!(r#"{{"op":"retrieve_endsets","d":"{d1}","region":{region}}}"#)),
         ("ispans", format!(r#"{{"op":"image","d":"{d1}","region":{region}}}"#)),
         ("bool", discoverable_from_frame(link, d1)),
-        ("link_value", read_link(link)),
+        ("link_value", read_link_frame(link)),
         ("follow", format!(r#"{{"op":"follow_link","a":"{link}","slot":1}}"#)),
         ("deletions", format!(r#"{{"op":"show_deletions","d_a":"{d1}","d_b":"{d2}"}}"#)),
         (
@@ -513,9 +460,7 @@ fn every_read_shape_stamps_the_position_it_is_of() {
 /// a different position must answer THAT position, never replay the first.
 #[test]
 fn op_at_accepts_and_ignores_a_frame_id() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let scenario = seed(port);
     let owner = Some(scenario.token.as_str());
 
@@ -523,7 +468,7 @@ fn op_at_accepts_and_ignores_a_frame_id() {
         r#"{{"op":"retrieve_v","id":"stored-key-1","specs":[{{"doc":"{}","span":{{"start":"1.1","width":"0.5"}}}}]}}"#,
         scenario.doc1
     );
-    let (st_plain, plain) = op_at_raw(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5));
+    let (st_plain, plain) = op_at_raw(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5));
     let (st_id, id_body) = op_at_raw(port, owner, scenario.at_i1, &with_id);
     assert_eq!((st_plain, st_id), (200, 200), "{}", String::from_utf8_lossy(&id_body));
     assert_eq!(id_body, plain, "an id in a historical frame changes nothing about the answer");
@@ -556,13 +501,13 @@ fn history_answers_survive_restart() {
         let scenario = seed(port);
         let owner = Some(scenario.token.as_str());
         probes = vec![
-            (scenario.at_i1, retrieve(&scenario.doc1, 5)),
-            (scenario.at_del, retrieve(&scenario.doc1, 3)),
+            (scenario.at_i1, retrieve_frame(&scenario.doc1, 1, 5)),
+            (scenario.at_del, retrieve_frame(&scenario.doc1, 1, 3)),
             (scenario.at_i1, spanset(&scenario.doc1)),
             (scenario.at_i1, spanset(&scenario.doc2)), // a rejection is history too
             (0, spanset(&scenario.doc1)),
-            (scenario.at_i2, read_link(&scenario.link)),
-            (scenario.at_nullify, read_link(&scenario.link)),
+            (scenario.at_i2, read_link_frame(&scenario.link)),
+            (scenario.at_nullify, read_link_frame(&scenario.link)),
             (scenario.at_link, find_links(&scenario.doc1)),
             (scenario.at_nullify, find_links(&scenario.doc1)),
         ];
@@ -628,14 +573,12 @@ fn history_answers_survive_restart() {
 /// back (AUTH-6.20) — so no `read_at` row reaches it.
 #[test]
 fn op_at_reconstruction_is_permit_bounded() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let scenario = seed(port);
     let owner = Some(scenario.token.as_str());
 
     // Sanity: the historical read serves before any permit is pinned.
-    op_at_ok(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5));
+    op_at_ok(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5));
 
     // The accounting, directly: 2 acquires succeed, the 3rd fails, a drop
     // reopens exactly one slot.
@@ -651,7 +594,7 @@ fn op_at_reconstruction_is_permit_bounded() {
     // answered 503 history_busy at once — none queues behind replay.
     let answers: Vec<(u16, Value)> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..3)
-            .map(|_| s.spawn(|| op_at(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5))))
+            .map(|_| s.spawn(|| op_at(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5))))
             .collect();
         handles.into_iter().map(|jh| jh.join().expect("op-at caller thread")).collect()
     });
@@ -668,7 +611,7 @@ fn op_at_reconstruction_is_permit_bounded() {
 
     // Only position-addressed reconstruction is gated: live reads (and the
     // plain head dump) serve while history is saturated.
-    let v = op(port, owner, &retrieve(&scenario.doc1, 3));
+    let v = op(port, owner, &retrieve_frame(&scenario.doc1, 1, 3));
     expect_resp(&v, "delivery");
     #[cfg(feature = "observe")]
     {
@@ -682,13 +625,13 @@ fn op_at_reconstruction_is_permit_bounded() {
     // Releasing one slot restores service through the wire, and the wire
     // call returns its permit: the slot is reusable afterwards.
     drop(p1);
-    let v = op_at_ok(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5));
+    let v = op_at_ok(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5));
     assert_eq!(v["as_of"].as_u64(), Some(scenario.at_i1));
     let p3 = daemon.try_hold_reconstruction_permit().expect("the wire call released its permit");
     assert!(daemon.try_hold_reconstruction_permit().is_none());
     drop(p3);
     drop(p2);
-    op_at_ok(port, owner, scenario.at_i1, &retrieve(&scenario.doc1, 5));
+    op_at_ok(port, owner, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 5));
     let v = op_at_ok(port, None, scenario.at_i1, &key_set_frame);
     assert_eq!(
         expect_resp(&v, "key_set")["as_of"].as_u64(),
@@ -725,7 +668,7 @@ fn each_historical_answer_loads_one_base_and_a_refusal_ahead_of_the_replay_none(
         sd.daemon().bases_loaded() - before
     };
     let read = || {
-        op_at_ok(port, owner, at, &retrieve(&scenario.doc1, 5));
+        op_at_ok(port, owner, at, &retrieve_frame(&scenario.doc1, 1, 5));
     };
     assert_eq!(cost(&read), 1, "an /op-at read");
     let key_set = || {
@@ -747,19 +690,19 @@ fn each_historical_answer_loads_one_base_and_a_refusal_ahead_of_the_replay_none(
     let held: Vec<_> =
         (0..2).map(|_| sd.daemon().try_hold_reconstruction_permit().expect("a permit")).collect();
     let busy = || {
-        let (st, v) = op_at(port, owner, at, &retrieve(&scenario.doc1, 5));
+        let (st, v) = op_at(port, owner, at, &retrieve_frame(&scenario.doc1, 1, 5));
         assert_eq!((st, v["error"].as_str()), (503, Some("history_busy")), "{v}");
     };
     assert_eq!(cost(&busy), 0, "history_busy: the permit before the journal");
     drop(held);
-    let head = head_of(port);
+    let head = head_position(port);
     let beyond = || {
-        let (st, v) = op_at(port, owner, head + 1_000, &retrieve(&scenario.doc1, 5));
+        let (st, v) = op_at(port, owner, head + 1_000, &retrieve_frame(&scenario.doc1, 1, 5));
         assert_eq!((st, v["error"].as_str()), (400, Some("beyond_head")), "{v}");
     };
     assert_eq!(cost(&beyond), 0, "beyond_head: refused ahead of the base");
     let withheld = || {
-        let (st, v) = op_at(port, None, at, &retrieve(&scenario.doc1, 5));
+        let (st, v) = op_at(port, None, at, &retrieve_frame(&scenario.doc1, 1, 5));
         assert_eq!((st, v["code"].as_str()), (200, Some("withheld")), "{v}");
     };
     assert_eq!(cost(&withheld), 0, "the guest's withheld, at the head's check (PUB-6.49)");
@@ -806,7 +749,7 @@ fn each_historical_answer_at_or_above_a_checkpoint_stands_on_its_held_root() {
         (scenario.at_i1, (1, 0), "below it"),
     ] {
         let read = || {
-            op_at_ok(port, owner, at, &retrieve(&scenario.doc1, 3));
+            op_at_ok(port, owner, at, &retrieve_frame(&scenario.doc1, 1, 3));
         };
         assert_eq!(cost(&read), moved, "an /op-at read {which}");
         let key_set = || {
@@ -840,11 +783,9 @@ fn each_historical_answer_at_or_above_a_checkpoint_stands_on_its_held_root() {
 /// write probe is the same seam from the other side.
 #[test]
 fn saturation_precedes_the_journals_verdict_and_not_the_write_refusal() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let scenario = seed(port);
-    let head = head_of(port);
+    let head = head_position(port);
     let owner = Some(scenario.token.as_str());
 
     // With a permit free, the journal's own verdict answers. `at_c1 + 1` is
@@ -854,7 +795,7 @@ fn saturation_precedes_the_journals_verdict_and_not_the_write_refusal() {
         ("between commits", scenario.at_c1 + 1, "not_a_position"),
     ];
     for (what, at, err) in bad {
-        let (st, v) = op_at(port, owner, at, &retrieve(&scenario.doc1, 3));
+        let (st, v) = op_at(port, owner, at, &retrieve_frame(&scenario.doc1, 1, 3));
         assert_eq!(st, 400, "{what}: {v}");
         assert_eq!(v["error"].as_str(), Some(err), "{what}: the journal's verdict");
     }
@@ -869,7 +810,7 @@ fn saturation_precedes_the_journals_verdict_and_not_the_write_refusal() {
     assert!(!held.is_empty(), "the daemon has a reconstruction budget to exhaust");
 
     for (what, at, _) in bad {
-        let (st, v) = op_at(port, owner, at, &retrieve(&scenario.doc1, 3));
+        let (st, v) = op_at(port, owner, at, &retrieve_frame(&scenario.doc1, 1, 3));
         assert_eq!(st, 503, "{what} under saturation: {v}");
         assert_eq!(
             v["error"].as_str(),
@@ -887,7 +828,7 @@ fn saturation_precedes_the_journals_verdict_and_not_the_write_refusal() {
     let (st, v) = op_at(port, owner, head, r#"{"op":"fork"}"#);
     assert_eq!(st, 400, "{v}");
     assert_eq!(v, serde_json::json!({"error": "write_at_history"}));
-    let (st, v) = op_at(port, None, scenario.at_i1, &retrieve(&scenario.doc1, 3));
+    let (st, v) = op_at(port, None, scenario.at_i1, &retrieve_frame(&scenario.doc1, 1, 3));
     assert_eq!(st, 200, "{v}");
     assert_eq!(
         expect_resp(&v, "rejected")["code"].as_str(),
@@ -909,9 +850,7 @@ fn saturation_precedes_the_journals_verdict_and_not_the_write_refusal() {
 /// and its answer equals the owner's byte for byte.
 #[test]
 fn op_at_reads_as_the_presented_session_against_the_head_s_sets() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     // The draft is the CLAIMANT's (its second mint — the home is the ceremony's
     // doc 1), so the grant below can be deposited from the claimant's SIGNED
     // session into its published home.
@@ -952,7 +891,7 @@ fn op_at_reads_as_the_presented_session_against_the_head_s_sets() {
     // told that position's own registration answer instead.
     for token in [None, Some(b.as_str())] {
         for at in [at_written, at_created, before_draft] {
-            let (st, v) = op_at(port, token, at, &retrieve(&draft, 5));
+            let (st, v) = op_at(port, token, at, &retrieve_frame(&draft, 1, 5));
             assert_eq!(st, 200, "{v}");
             let rej = expect_resp(&v, "rejected");
             assert_eq!(rej["code"].as_str(), Some("withheld"), "at {at}: {v}");
@@ -961,13 +900,13 @@ fn op_at_reads_as_the_presented_session_against_the_head_s_sets() {
             assert!(rej.get("detail").is_none(), "withheld carries no detail: {v}");
         }
     }
-    let v = op_at_ok(port, Some(&bare), before_draft, &retrieve(&draft, 5));
+    let v = op_at_ok(port, Some(&bare), before_draft, &retrieve_frame(&draft, 1, 5));
     assert_eq!(
         expect_resp(&v, "rejected")["code"].as_str(),
         Some("doc_not_registered"),
         "the owner meets the N-world's registration check, after the head-set check: {v}"
     );
-    let owner_view = op_at_ok(port, Some(&bare), at_written, &retrieve(&draft, 5));
+    let owner_view = op_at_ok(port, Some(&bare), at_written, &retrieve_frame(&draft, 1, 5));
     let expect: Value = serde_json::from_str(r#"[{"content":"omega"}]"#).expect("json");
     assert_eq!(expect_resp(&owner_view, "delivery")["items"], expect);
 
@@ -985,16 +924,16 @@ fn op_at_reads_as_the_presented_session_against_the_head_s_sets() {
     // The grantee now reads AT `at_written` — a position before the grant —
     // because the predicate is the head's (PUB-6.48), and reads exactly what
     // the owner reads there.
-    let (st, grantee_view) = op_at_raw(port, Some(&b), at_written, &retrieve(&draft, 5));
+    let (st, grantee_view) = op_at_raw(port, Some(&b), at_written, &retrieve_frame(&draft, 1, 5));
     assert_eq!(st, 200);
-    let (st, owner_bytes) = op_at_raw(port, Some(&bare), at_written, &retrieve(&draft, 5));
+    let (st, owner_bytes) = op_at_raw(port, Some(&bare), at_written, &retrieve_frame(&draft, 1, 5));
     assert_eq!(st, 200);
     assert_eq!(
         grantee_view, owner_bytes,
         "the grantee's historical answer is the owner's, byte for byte, once the head holds the grant"
     );
     // The guest is still outside every grant (PUB-5.109).
-    let (_, v) = op_at(port, None, at_written, &retrieve(&draft, 5));
+    let (_, v) = op_at(port, None, at_written, &retrieve_frame(&draft, 1, 5));
     assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("withheld"));
 
     sd.shutdown();
@@ -1003,11 +942,9 @@ fn op_at_reads_as_the_presented_session_against_the_head_s_sets() {
 #[cfg(feature = "observe")]
 #[test]
 fn dump_at_is_deterministic_and_head_matches_live() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let scenario = seed(port);
-    let head = head_of(port);
+    let head = head_position(port);
 
     // Equal positions: byte-equal. Distinct positions: distinct worlds.
     let mut dumps = Vec::new();
@@ -1053,9 +990,7 @@ fn dump_at_is_deterministic_and_head_matches_live() {
 /// standing line re-says the damage at its tick.
 #[test]
 fn journal_damage_a_history_read_meets_is_said_once_and_re_said_while_it_stands() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let scenario = seed(port);
     let lines = |prefix: &str| -> Vec<String> {
         sd.daemon().lines_said().into_iter().filter(|l| l.starts_with(prefix)).collect()
@@ -1071,7 +1006,7 @@ fn journal_damage_a_history_read_meets_is_said_once_and_re_said_while_it_stands(
     bytes[16] ^= 0xFF;
     std::fs::write(&segment, &bytes).expect("rewrite the segment in place");
 
-    let read = retrieve(&scenario.doc1, 5);
+    let read = retrieve_frame(&scenario.doc1, 1, 5);
     let (st, v) = op_at(port, Some(&scenario.token), scenario.at_i1, &read);
     assert_eq!((st, v["error"].as_str()), (500, Some("history_corrupt")), "{v}");
     let said = damage();
@@ -1098,7 +1033,7 @@ fn journal_damage_a_history_read_meets_is_said_once_and_re_said_while_it_stands(
     assert_eq!(damage().len(), 1, "FINDING (the rates): a second read says nothing more");
 
     // The head's reads and the write path serve on.
-    let v = op(port, Some(&scenario.token), &retrieve(&scenario.doc1, 3));
+    let v = op(port, Some(&scenario.token), &retrieve_frame(&scenario.doc1, 1, 3));
     assert_eq!(v["resp"].as_str(), Some("delivery"), "a read at the head serves: {v}");
     let v = op(
         port,
@@ -1123,21 +1058,6 @@ fn journal_damage_a_history_read_meets_is_said_once_and_re_said_while_it_stands(
     sd.shutdown();
 }
 
-/// `src` copied whole under `dst`: the copy RUNBOOK §2 has the inventory run
-/// over, so its open reads the copy's journal and never the board's.
-fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
-    std::fs::create_dir_all(dst).expect("the copy's directory");
-    for entry in std::fs::read_dir(src).expect("the board lists") {
-        let entry = entry.expect("an entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("a file type").is_dir() {
-            copy_dir(&entry.path(), &to);
-        } else {
-            std::fs::copy(entry.path(), &to).expect("copy a file");
-        }
-    }
-}
-
 /// Checks that journal damage a checkpoint lands above is passed over.
 ///
 /// A byte of the active segment's first frame is flipped while the board
@@ -1149,9 +1069,7 @@ fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
 /// over (Start, step 3, item 5), and its head the head it had.
 #[test]
 fn journal_damage_a_checkpoint_lands_above_is_passed_over_by_the_next_open() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let scenario = seed(port);
     assert!(
         !dir.path().join("seg-2.wal").exists(),
@@ -1161,13 +1079,13 @@ fn journal_damage_a_checkpoint_lands_above_is_passed_over_by_the_next_open() {
     let mut bytes = std::fs::read(&segment).expect("the journal's first segment");
     bytes[16] ^= 0xFF;
     std::fs::write(&segment, &bytes).expect("rewrite the segment in place");
-    let read = retrieve(&scenario.doc1, 5);
+    let read = retrieve_frame(&scenario.doc1, 1, 5);
     let (st, v) = op_at(port, Some(&scenario.token), scenario.at_i1, &read);
     assert_eq!((st, v["error"].as_str()), (500, Some("history_corrupt")), "{v}");
 
     let copies = tempfile::tempdir().expect("tempdir");
     let before = copies.path().join("before");
-    copy_dir(dir.path(), &before);
+    copy_board(dir.path(), &before);
     let refused = skepd::tools::inventory(&before, skepd::tools::HoleCheck::LengthOnly)
         .expect_err("an open from genesis folds through the damage and refuses");
     assert!(refused.to_string().contains("durable committed data cannot be read"), "{refused}");
@@ -1175,18 +1093,18 @@ fn journal_damage_a_checkpoint_lands_above_is_passed_over_by_the_next_open() {
     sd.daemon().checkpoint_now();
     let base = sd.daemon().newest_checkpoint().expect("the checkpoint landed").seq;
     let after = copies.path().join("after");
-    copy_dir(dir.path(), &after);
+    copy_board(dir.path(), &after);
     skepd::tools::inventory(&after, skepd::tools::HoleCheck::LengthOnly).unwrap_or_else(|e| {
         panic!("FINDING (RUNBOOK §2): an open from the checkpoint passes the damage over: {e}")
     });
-    let head = head_of(port);
+    let head = head_position(port);
     sd.shutdown();
 
     let sd = spawn(dir.path());
     let recovery = sd.daemon().recovery().expect("a journaled open's account");
     assert_eq!(recovery.start_point, base, "the open starts at the checkpoint above the damage");
     assert!(recovery.runs_passed_over >= 1, "…and passes the damage over: {recovery:?}");
-    assert_eq!(head_of(sd.port()), head, "nothing acknowledged is lost");
+    assert_eq!(head_position(sd.port()), head, "nothing acknowledged is lost");
     sd.shutdown();
 }
 
@@ -1205,9 +1123,7 @@ fn journal_damage_a_checkpoint_lands_above_is_passed_over_by_the_next_open() {
 #[cfg(unix)]
 #[test]
 fn a_history_reads_io_failure_carries_no_path_to_its_client_and_its_account_to_the_operator() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let scenario = seed(port);
     let path = dir.path().display().to_string();
     let expected =
@@ -1228,7 +1144,7 @@ fn a_history_reads_io_failure_carries_no_path_to_its_client_and_its_account_to_t
         (500, expected),
         "FINDING (#422): the guest's answer carries the kernel's account"
     );
-    let read = retrieve(&scenario.doc1, 5);
+    let read = retrieve_frame(&scenario.doc1, 1, 5);
     let (st, body) = op_at_raw(port, Some(&scenario.token), scenario.at_i1, &read);
     assert_eq!((st, text(&body).as_str()), (500, expected), "the owner's /op-at");
     #[cfg(feature = "observe")]
@@ -1255,7 +1171,7 @@ fn a_history_reads_io_failure_carries_no_path_to_its_client_and_its_account_to_t
     assert!(!said[0].contains(&path), "no byte of the path in the operator's line: {said:?}");
 
     // Neither a read at the head nor the write path lists the directory.
-    let v = op(port, Some(&scenario.token), &retrieve(&scenario.doc1, 3));
+    let v = op(port, Some(&scenario.token), &retrieve_frame(&scenario.doc1, 1, 3));
     assert_eq!(v["resp"].as_str(), Some("delivery"), "a read at the head serves: {v}");
     let v = op(
         port,
@@ -1268,12 +1184,6 @@ fn a_history_reads_io_failure_carries_no_path_to_its_client_and_its_account_to_t
     assert!(v["at"].is_u64(), "a write serves: {v}");
     drop(unreadable);
     sd.shutdown();
-}
-
-/// A `doc_metadata` list of the given documents.
-fn doc_list(docs: &[&str]) -> String {
-    let docs: Vec<String> = docs.iter().map(|doc| format!(r#""{doc}""#)).collect();
-    format!(r#"{{"op":"doc_metadata","docs":[{}]}}"#, docs.join(","))
 }
 
 /// A DOC_METADATA LIST AT A PAST POSITION, the head's check first: over a
@@ -1299,7 +1209,7 @@ fn a_metadata_list_at_a_past_position_judges_the_head_first_and_answers_a_busy_p
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)));
-    let at = head_of(port);
+    let at = head_position(port);
     let both = doc_list(&[&draft, CLAIMANT_DOC1]);
     let cost = |answer: &dyn Fn()| {
         let before = sd.daemon().bases_loaded();
@@ -1348,7 +1258,7 @@ fn a_metadata_list_at_a_past_position_judges_the_head_first_and_answers_a_busy_p
     assert_eq!(cost(&withheld_only), 0, "the head's check answers under a busy pool too");
     drop(held);
     // Every other refusal of the position refuses the request whole.
-    let (st, v) = op_at(port, None, head_of(port) + 1_000, &both);
+    let (st, v) = op_at(port, None, head_position(port) + 1_000, &both);
     assert_eq!((st, v["error"].as_str()), (400, Some("beyond_head")), "{v}");
     sd.shutdown();
 }
@@ -1362,12 +1272,10 @@ fn a_metadata_list_at_a_past_position_judges_the_head_first_and_answers_a_busy_p
 /// whole by no transport error but answered in its entry's place too.
 #[test]
 fn a_metadata_list_below_the_reclaim_floor_answers_each_document_in_its_place() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)));
-    let early = head_of(port);
+    let early = head_position(port);
     let bulk = "z".repeat(262_144);
     for _ in 0..3 {
         for _ in 0..6 {

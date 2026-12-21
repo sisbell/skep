@@ -173,10 +173,6 @@ fn seed_flow(port: u16) -> String {
     doc
 }
 
-fn acked_at(v: &Value) -> u64 {
-    v["at"].as_u64().unwrap_or_else(|| panic!("no committed at in {v}"))
-}
-
 /// `GET /changes?{query}` as `token` (`None` = the guest).
 fn changes_raw(port: u16, token: Option<&str>, query: &str) -> (u16, Vec<u8>) {
     http(port, "GET", &format!("/changes?{query}"), token, b"")
@@ -294,7 +290,7 @@ fn change_feed_lists_writes_pages_and_matches_the_doc() {
     assert_eq!(v["changes"][0]["op"].as_str(), Some("publish"), "{v}");
     assert_eq!(v["changes"][0]["key"].as_str(), Some("system"), "{v}");
     assert_eq!(
-        head(port),
+        head_position(port),
         CLAIMED_HEAD,
         "the seed, the claim and its head: twenty-three records above the seed"
     );
@@ -476,9 +472,7 @@ fn change_feed_lists_writes_pages_and_matches_the_doc() {
 /// very page size the document invites a client to ask for.
 #[test]
 fn the_changes_limit_range_is_exactly_one_through_the_maximum() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     seed_flow(port);
     let s1 = open_session(port, 1);
     let total = all_ats().len(); // the ceremony's five commits, H.1's publish, the seeded five
@@ -514,10 +508,7 @@ fn the_changes_limit_range_is_exactly_one_through_the_maximum() {
 #[test]
 fn a_page_past_the_byte_budget_is_refused_whole_and_one_within_it_is_served_whole() {
     const BUDGET: u64 = 256 * 8 * 1024;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let grant = typed_link_frame(CLAIMANT_DOC1, &[CLAIMANT_ACCOUNT], &[], T_GRANT);
     for _ in 0..320 {
         expect_resp(&op(port, Some(&signed), &grant), "ack_addr");
@@ -566,9 +557,7 @@ fn the_changes_query_meets_its_tumbler_caps_and_its_fence_at_both_ends() {
     /// `codec::MAX_NAT_DIGITS`, restated for the same reason.
     const UNDER_DIGIT_CAP: usize = 4096;
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     seed_flow(port);
 
     // An admitted prefix at either cap names no document this board holds —
@@ -606,28 +595,13 @@ fn the_changes_query_meets_its_tumbler_caps_and_its_fence_at_both_ends() {
     sd.shutdown();
 }
 
-/// The committed head, from the daemon's own `/health`.
-fn head(port: u16) -> u64 {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    json(&body)["log_position"].as_u64().expect("log_position")
-}
-
-/// `/health`'s `writes.halted` (wire.md §The other endpoints): whether the
-/// daemon refuses every write until a restart.
-fn writes_halted(port: u16) -> bool {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health: {}", String::from_utf8_lossy(&body));
-    json(&body)["writes"]["halted"].as_bool().expect("writes.halted")
-}
-
 /// One write, its ack, and exactly the one feed entry it produced — the
 /// page is taken from the head as it stood before the write, so nothing
 /// earlier can be mistaken for this write's entry. Read as the WRITER
 /// (`token`), whose own drafts the entry may name. Posted through [`op`],
 /// which attaches the suite's `attest` where the token names a signer.
 fn feed_entry(port: u16, token: &str, what: &str, frame: &str) -> (Value, Value) {
-    let before = head(port);
+    let before = head_position(port);
     let ack = op(port, Some(token), frame);
     assert!(ack["at"].is_u64(), "{what} must commit: {ack}");
     (ack, one_entry_since(port, token, what, before))
@@ -637,7 +611,7 @@ fn feed_entry(port: u16, token: &str, what: &str, frame: &str) -> (Value, Value)
 /// beyond what the caller composed — so a cell can hold the request's own
 /// `attest` bytes beside the row, or present none on purpose.
 fn feed_entry_as_written(port: u16, token: &str, what: &str, frame: &str) -> (Value, Value) {
-    let before = head(port);
+    let before = head_position(port);
     let ack = op_as_written(port, Some(token), frame);
     assert!(ack["at"].is_u64(), "{what} must commit: {ack}");
     (ack, one_entry_since(port, token, what, before))
@@ -706,9 +680,7 @@ fn assert_terms_by_op(entry: &Value, what: &str) {
 /// publishes about that key rather than to a value this test computes.
 #[test]
 fn the_testimony_names_the_key_that_signed_the_session() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // The ceremony enrolls two keys: the anchor, and the device key every
     // signed session here is opened with.
@@ -806,9 +778,7 @@ fn the_testimony_names_the_key_that_signed_the_session() {
 /// frame to sign.
 #[test]
 fn the_affected_docs_convention_holds_for_every_write_kind() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     // One account, so principal 1 owns every document below — which is what
     // `edit_link`'s both-homes gate needs, and what lets `version`/`fork`
@@ -1084,15 +1054,13 @@ fn the_affected_docs_convention_holds_for_every_write_kind() {
 fn the_home_row_names_the_mailbox_to_its_holder_and_keeps_its_attest_for_a_guest() {
     use skep_identity::{entry_body_empty, entry_frame, ContentFreeOp, DocTerm, ALG_MLDSA65_ED25519};
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let registrar = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let stranger = seat_stranger(port, 931);
     let key = distinct_key(77);
     let (account, _) = bootstrap_delegate(port, 77);
     let holder = hire(port, &registrar, CLAIMANT_DOC1, &account, 77, &key);
-    let before = head(port);
+    let before = head_position(port);
     // A flagless first mint from a signed session: publish-class, so the
     // suite's `op` attaches the holder's `attest`.
     let ack = op(port, Some(&holder), &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#));
@@ -1777,30 +1745,12 @@ fn reclaim_below_the_head(dir: &Path, head: u64) {
     drop(engine);
 }
 
-/// Six bulk prepends into `doc` from `session` — reclamation is at SEGMENT
-/// granularity, and a segment has to rotate before anything below it can
-/// be reclaimed at all.
-fn rotate_a_segment(port: u16, session: &str, doc: &str) {
-    let bulk = "z".repeat(262_144);
-    for _ in 0..6 {
-        // Prepends, so every ordinal is in bounds whatever the doc holds.
-        let v = op(
-            port,
-            Some(session),
-            &format!(
-                r#"{{"op":"insert","doc":"{doc}","at":{{"subspace":"1","ordinal":"1"}},"values":["{bulk}"]}}"#
-            ),
-        );
-        expect_resp(&v, "ack_addr");
-    }
-}
-
 /// A marker-signed write: a ghost-typed link into the claimant's published
 /// doc 1 from `signed`, the device session — publish class, the checked set,
 /// its `attest` composed by the suite's signer and admitted. Answers its
 /// position and its row's `attest` as the feed serves it.
 fn signed_ghost_link(port: u16, signed: &str, n: u64) -> (u64, Value) {
-    let before = head(port);
+    let before = head_position(port);
     let v = op(
         port,
         Some(signed),
@@ -2040,16 +1990,14 @@ fn the_checkpoint_threads_landing_leaves_the_five_feed_files_whole_while_serving
         "feed-masked.log",
         "feed-streams.log",
     ];
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let doc = seed_flow(port);
     let s1 = open_session(port, 1);
     let early = entry_ats(&changes_ok(port, Some(&s1), "since=0"));
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (signed_at, signed_attest) = signed_ghost_link(port, &signed, 1);
     rotate_a_segment(port, &s1, &doc);
-    let head = head(port);
+    let head = head_position(port);
     assert!(sd.daemon().newest_checkpoint().is_none(), "no checkpoint yet");
     let before = feed_files_positions(dir.path());
     assert!(before["commits.log"].0.contains(&early[0]), "the oldest position is recorded");
@@ -2143,7 +2091,7 @@ fn a_feed_rewrite_failed_past_its_rename_stops_the_file_and_fails_no_op() {
         for _ in 0..2 {
             small_commit(port, &s1, &doc);
         }
-        let head = head(port);
+        let head = head_position(port);
         sd.shutdown();
         (head, kept, doc)
     };
@@ -2335,21 +2283,6 @@ fn segment_files(dir: &Path) -> Vec<std::path::PathBuf> {
     segs
 }
 
-/// `src`'s tree copied to `dst`, so one killed board serves the boundaries
-/// that share its crash.
-fn copy_tree(src: &Path, dst: &Path) {
-    std::fs::create_dir_all(dst).expect("create the copy");
-    for entry in std::fs::read_dir(src).expect("read the crashed board") {
-        let entry = entry.expect("a directory entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("a file type").is_dir() {
-            copy_tree(&entry.path(), &to);
-        } else {
-            std::fs::copy(entry.path(), &to).expect("copy a file");
-        }
-    }
-}
-
 /// Cut `path`'s lines for position `at` off its end — what a record step
 /// killed before it reached the file had not written. Each must be the
 /// file's last, as a crash leaves it: a truncation, never a hole.
@@ -2383,7 +2316,7 @@ fn reclaim_crash_child(dir: &Path, after: &str) -> ! {
     let doc = seed_flow(port);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let (signed_at, _) = signed_ghost_link(port, &signed, 1);
-    assert_eq!(signed_at, head(port), "the signed write is the head");
+    assert_eq!(signed_at, head_position(port), "the signed write is the head");
     for at in 1..=signed_at {
         if let Ok(Some(slot)) = sd.daemon().attestation_at(Seq(at)) {
             eprintln!("{RECLAIM_CRASH_LINE} attested {at} {} {}", slot.sig_alg(), hex(slot.sig()));
@@ -2553,7 +2486,7 @@ fn a_kill_at_each_boundary_keeps_every_signature_below_the_floor() {
     ] {
         let case = tempfile::tempdir().expect("tempdir");
         let dir = case.path().join("data");
-        copy_tree(&crashed.path().join("data"), &dir);
+        copy_board(&crashed.path().join("data"), &dir);
         let signed_at = crash.signed_at;
         match boundary {
             "store append" => {
@@ -2649,10 +2582,7 @@ fn a_kill_at_each_boundary_keeps_every_signature_below_the_floor() {
 /// lines are synced through the head before any write.
 #[test]
 fn each_attest_store_line_is_synced_before_the_next_commit_begins() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (dir, sd, port, signed) = claimant_signed();
     let mut sigs = BTreeMap::new();
     for n in 1..=3 {
         let (at, attest) = signed_ghost_link(port, &signed, n);
@@ -2669,12 +2599,12 @@ fn each_attest_store_line_is_synced_before_the_next_commit_begins() {
         );
         sigs.insert(at, sig);
     }
-    let head_at = head(port);
+    let head_at = head_position(port);
     sd.shutdown();
 
     std::fs::remove_file(dir.path().join("feed-attest.log")).expect("lose the store");
     let sd = spawn(dir.path());
-    assert_eq!(head(sd.port()), head_at, "the reopen commits nothing");
+    assert_eq!(head_position(sd.port()), head_at, "the reopen commits nothing");
     assert_eq!(
         sd.daemon().attest_store_synced_through(),
         head_at,
@@ -2716,9 +2646,9 @@ fn a_failed_attest_store_line_halts_every_later_write_until_a_restart() {
         assert!(!writes_halted(port), "a healthy board: /health says writes are not halted");
         sd.daemon().set_head_writer_clock_millis(u64::MAX);
         sd.daemon().fail_the_attest_stores_next_write();
-        let before = head(port);
+        let before = head_position(port);
         let failed_at = acked_at(&op(port, Some(&signed), &ghost(2)));
-        assert_eq!(head(port), failed_at, "the failing write is acked, and the due head refused");
+        assert_eq!(head_position(port), failed_at, "the failing write is acked, and the due head refused");
         assert!(
             writes_halted(port),
             "FINDING (op-D10 (a)): /health's writes.halted is false after the attest halt"
@@ -2756,7 +2686,7 @@ fn a_failed_attest_store_line_halts_every_later_write_until_a_restart() {
                 "{what} is refused while the store has failed: {v}"
             );
         }
-        assert_eq!(head(port), failed_at, "no refused write committed");
+        assert_eq!(head_position(port), failed_at, "no refused write committed");
         let row = one_entry_since(port, &signed, "the failed write's row", before);
         assert_eq!(row["at"].as_u64(), Some(failed_at));
         let sig = row["attest"]["sig"].as_str().expect("the uptime serves the slot").to_string();
@@ -2776,17 +2706,6 @@ fn a_failed_attest_store_line_halts_every_later_write_until_a_restart() {
     let (at, _) = signed_ghost_link(port, &signed, 3);
     assert!(at > failed_at, "writes are admitted again");
     sd.shutdown();
-}
-
-/// Read the next announced position from `sse`, draining the opening event
-/// and any lower announces, until `target` is seen or the reads run out.
-fn await_announced(sse: &mut Sse, target: u64) {
-    for _ in 0..6 {
-        if sse.expect_commit() == target {
-            return;
-        }
-    }
-    panic!("the commit stream never announced {target}");
 }
 
 /// P1 — NO FEED HOLE AFTER A PANIC PAST THE COMMIT (`operations.md` §4 row
@@ -2814,9 +2733,7 @@ fn await_announced(sse: &mut Sse, target: u64) {
 /// `200` (M5) each turns an assertion here red.
 #[test]
 fn a_panic_after_the_commit_leaves_no_feed_hole_and_keeps_the_signature() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
 
@@ -2831,7 +2748,7 @@ fn a_panic_after_the_commit_leaves_no_feed_hole_and_keeps_the_signature() {
     // checkpoint, panicked at its first step — past the commit's install.
     sd.daemon().panic_at_the_next_kernel_step(Step::CheckpointCreate);
     let mut sse = Sse::connect(port);
-    let before = head(port);
+    let before = head_position(port);
     assert_eq!(before, p1, "the first commit is the head before the attested write");
 
     let frame =
@@ -2841,7 +2758,7 @@ fn a_panic_after_the_commit_leaves_no_feed_hole_and_keeps_the_signature() {
     assert_eq!(st, 500, "FINDING (M5): the committed write's execute panicked past its install: {}", text(&body));
     assert_eq!(json(&body)["error"].as_str(), Some("internal_panic"), "{}", text(&body));
 
-    let p2 = head(port);
+    let p2 = head_position(port);
     assert!(p2 > before, "the write committed before it panicked");
     assert!(!writes_halted(port), "FINDING: a panic past the commit does not halt the write path");
 
@@ -2928,11 +2845,9 @@ fn a_panic_after_the_commit_leaves_no_feed_hole_and_keeps_the_signature() {
 /// succeeds, so the board serves on.
 #[test]
 fn a_panic_before_the_commit_records_nothing() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let before = head(port);
+    let before = head_position(port);
     assert_eq!(
         entry_ats(&changes_ok(port, Some(&owner), &format!("since={before}"))),
         Vec::<u64>::new(),
@@ -2946,7 +2861,7 @@ fn a_panic_before_the_commit_records_nothing() {
     assert_eq!(json(&body)["error"].as_str(), Some("internal_panic"), "{}", text(&body));
 
     assert_eq!(
-        head(port),
+        head_position(port),
         before,
         "FINDING (the compare's unmoved arm): nothing committed, the kernel's guard repaired the unwind"
     );
@@ -2979,9 +2894,7 @@ fn text(b: &[u8]) -> String {
 /// `malformed` at the door.
 #[test]
 fn a_stale_insert_is_refused_arrangement_moved_with_both_positions_and_leaves_no_row() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, _sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mine = Some(owner.as_str());
     let minted = op(port, mine, &create_frame(CLAIMANT_ACCOUNT, Some(false)));

@@ -33,7 +33,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::common::{get, json, spawn_unclaimed};
+use crate::common::{copy_board, get, json, spawn_unclaimed};
 use crate::open::{after_the_head, delegate_a_home, serving_port, skepd, Spawned, Stderr, PATIENCE};
 
 /// The permission bits of `path` — `mode & 0o7777`.
@@ -68,21 +68,6 @@ fn tree_modes(root: &Path) -> Vec<(PathBuf, bool, u32)> {
     let mut out = vec![(root.to_path_buf(), true, mode_of(root))];
     walk(root, &mut out);
     out
-}
-
-/// `src`'s tree copied into `dst`, which the caller has made — the copy a
-/// backup tool makes at the process umask.
-fn copy_tree(src: &Path, dst: &Path) {
-    for entry in fs::read_dir(src).expect("read the board") {
-        let entry = entry.expect("an entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("a file type").is_dir() {
-            fs::create_dir_all(&to).expect("a copied directory");
-            copy_tree(&entry.path(), &to);
-        } else {
-            fs::copy(entry.path(), &to).expect("copy a file");
-        }
-    }
 }
 
 /// The binary over `dir` on `--port 0` with the floor's workers
@@ -261,7 +246,7 @@ fn the_inventory_and_the_librarys_open_are_not_held_to_the_directorys_mode() {
     let copy = tmp.path().join("copy");
     fs::create_dir_all(&copy).expect("the copy's directory");
     fs::set_permissions(&copy, perms(0o755)).expect("chmod 755");
-    copy_tree(&built, &copy);
+    copy_board(&built, &copy);
     assert_eq!(mode_of(&copy), 0o755);
 
     // THE INVENTORY over the loose copy answers.

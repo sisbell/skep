@@ -14,9 +14,7 @@ use common::*;
 #[cfg(feature = "client")]
 #[test]
 fn root_serves_the_embedded_board() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
 
     let (st, headers, body) = http_full(port, "GET", "/", None, b"");
     assert_eq!(st, 200);
@@ -43,9 +41,7 @@ fn root_serves_the_embedded_board() {
 #[cfg(not(feature = "client"))]
 #[test]
 fn root_is_404_without_the_client_feature() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (st, body) = http(port, "GET", "/", None, b"");
     assert_eq!(st, 404);
     assert_eq!(json(&body)["error"].as_str(), Some("no_such_endpoint"));

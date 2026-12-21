@@ -282,11 +282,7 @@ fn client_rows_since(port: u16, token: &str, since: u64) -> Vec<Value> {
 /// any read of X answers, and (iv), W's own, answers.
 #[test]
 fn an_ispan_end_over_positions_the_writer_cannot_read_answers_as_over_its_own() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (d, cases) = cases(port, &bare);
 
     for (home, token, label) in [(d.as_str(), bare.as_str(), "the draft"), (CLAIMANT_DOC1, signed.as_str(), "the published home")] {
@@ -405,11 +401,7 @@ fn an_ispan_end_over_positions_the_writer_cannot_read_answers_as_over_its_own() 
 /// Nothing commits.
 #[test]
 fn a_malformed_ispan_answers_the_same_bytes_whatever_document_it_names() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
-    let bare = open_session(port, CLAIMANT_PRINCIPAL);
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
     let (d, cases) = cases(port, &bare);
     let before = head_position(port);
 
@@ -505,9 +497,7 @@ fn a_malformed_ispan_answers_the_same_bytes_whatever_document_it_names() {
 #[ignore = "timing test - gate-full only"]
 fn the_latency_of_an_ispan_write_is_reported_across_the_four_documents() {
     const ROUNDS: usize = 24;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let (d, cases) = cases(port, &bare);
     let mut samples: [Vec<Duration>; 4] = Default::default();

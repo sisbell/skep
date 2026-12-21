@@ -39,13 +39,6 @@ use skep_media::limits::{DEFAULT_LIMIT_FLOOR_BYTES, DEFAULT_LIMIT_SHARE};
 use crate::common;
 use common::*;
 
-fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media/uploads.json");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    serde_json::from_str(&text).expect("the fixture is JSON")
-}
-
 /// A step's body: a string's UTF-8, seeded bytes — from an offset `from`
 /// where one is named, the tail a resume re-sends — or none.
 fn body_of(v: &Value) -> Vec<u8> {
@@ -101,7 +94,7 @@ fn media_lines(sd: &skepd::Skepd) -> Vec<String> {
 /// thread as soon as the index is ready, so a claim counting the daemon's
 /// lines from a `before` takes it after the line has landed, not across it.
 fn after_the_first_pass(sd: &skepd::Skepd) {
-    wait_until("the cadence's first pass's line", || {
+    wait_until("the cadence's first pass's line", WAIT, || {
         sd.daemon().lines_said().iter().any(|l| l.starts_with("landing: pruner: "))
     });
 }
@@ -286,7 +279,7 @@ fn stream_open(port: u16, token: &str, id: &str, offset: u64, declare: usize, se
 /// CLOSED where the vector's `board` says so.
 fn run_vector(vector: &Value) {
     let name = vector["name"].as_str().expect("a name");
-    let pool = fixture()["pins"]["upload_pool"].as_u64().expect("upload_pool") as usize;
+    let pool = media_fixture("uploads.json")["pins"]["upload_pool"].as_u64().expect("upload_pool") as usize;
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = match vector["board"].as_str() {
         Some("uploads_closed") => spawn_uploads_closed(dir.path()),
@@ -451,7 +444,7 @@ fn run_vector(vector: &Value) {
 /// readiness refusal and the pool's among them.
 #[test]
 fn the_seven_clauses_as_vectors_over_the_wire() {
-    let fixture = fixture();
+    let fixture = media_fixture("uploads.json");
     let pins = &fixture["pins"];
     assert_eq!(pins["family"].as_str(), Some(BLOB_UPLOAD));
     assert_eq!(pins["designation"].as_str(), Some("blake3"));
@@ -673,17 +666,6 @@ fn blob_store_lines(sd: &skepd::Skepd) -> Vec<String> {
     sd.daemon().lines_said().into_iter().filter(|l| l.contains("blob store:")).collect()
 }
 
-/// Wait for `holds`, polling — the deferred unlink runs on the worker after
-/// the reply is written, so what it says lands on the stream after the
-/// client has its answer.
-fn wait_until(what: &str, holds: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !holds() {
-        assert!(Instant::now() < deadline, "{what}: not within 20 s");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 /// ROW 37 ON THE STREAM (`operations.md` §1.1 row 37; §1 NEVER — a line is
 /// said once per condition, never per request; the ops lanes' D21). A1 —
 /// ONE FAILURE LINE PER STANDING UNLINK FAULT, NAMING THE ASIDE: a second
@@ -702,9 +684,7 @@ fn wait_until(what: &str, holds: impl Fn() -> bool) {
 /// further request and replace write nothing, and no aside stands.
 #[test]
 fn a_failed_aside_unlink_is_said_once_naming_the_aside_and_cleared_once_when_the_queue_drains() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let bytes = b"the picture's bytes, replaced under the seam";
     assert!(blob_store_lines(&sd).is_empty(), "a healthy board: no line of the blob store's");
@@ -715,7 +695,7 @@ fn a_failed_aside_unlink_is_said_once_naming_the_aside_and_cleared_once_when_the
     put_whole(port, &token, bytes);
     sd.daemon().fail_blob_finish_at(Some(Step::UnlinkAside));
     put_whole(port, &token, bytes);
-    wait_until("row 37's line", || !blob_store_lines(&sd).is_empty());
+    wait_until("row 37's line", WAIT, || !blob_store_lines(&sd).is_empty());
     let asides = asides_on_disk(dir.path());
     assert_eq!(asides.len(), 1, "the replaced instance's aside stands: {asides:?}");
     assert_eq!(
@@ -751,14 +731,14 @@ fn a_failed_aside_unlink_is_said_once_naming_the_aside_and_cleared_once_when_the
     sd.daemon().fail_blob_finish_at(None);
     let (st, _, _) = blob_deposit_read(port, Some(&token));
     assert_eq!(st, 200);
-    wait_until("the clearing line", || blob_store_lines(&sd).len() == 2);
+    wait_until("the clearing line", WAIT, || blob_store_lines(&sd).len() == 2);
     assert_eq!(blob_store_lines(&sd)[1], "landing: blob store: the asides unlink again");
     assert!(asides_on_disk(dir.path()).is_empty(), "the queue drained: no aside stands");
     let before = sd.daemon().lines_said().len();
     let (st, _, _) = blob_deposit_read(port, Some(&token));
     assert_eq!(st, 200);
     put_whole(port, &token, bytes);
-    wait_until("the replace's aside unlinked", || asides_on_disk(dir.path()).is_empty());
+    wait_until("the replace's aside unlinked", WAIT, || asides_on_disk(dir.path()).is_empty());
     thread::sleep(Duration::from_millis(300));
     assert_eq!(
         sd.daemon().lines_said().len(),
@@ -775,16 +755,14 @@ fn a_failed_aside_unlink_is_said_once_naming_the_aside_and_cleared_once_when_the
 /// after the reply.
 #[test]
 fn a_replace_with_no_fault_writes_no_line_and_its_aside_goes_after_the_reply() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let bytes = b"the picture's bytes, replaced in the common case";
     after_the_first_pass(&sd);
     let before = sd.daemon().lines_said().len();
     put_whole(port, &token, bytes);
     put_whole(port, &token, bytes);
-    wait_until("the replace's aside unlinked", || asides_on_disk(dir.path()).is_empty());
+    wait_until("the replace's aside unlinked", WAIT, || asides_on_disk(dir.path()).is_empty());
     thread::sleep(Duration::from_millis(300));
     assert_eq!(
         sd.daemon().lines_said().len(),
@@ -907,9 +885,7 @@ fn the_upload_familys_log_names_no_principal_no_token_and_no_upload() {
 /// creation makes none).
 #[test]
 fn the_floors_refusal_is_said_once_per_binding_with_the_figures_and_no_party() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     after_the_first_pass(&sd);
     assert!(media_lines(&sd).is_empty(), "a healthy board: no line of the gate's");
@@ -957,9 +933,7 @@ fn the_floors_refusal_is_said_once_per_binding_with_the_figures_and_no_party() {
 /// cleared by the lift. No party on the lift's line either.
 #[test]
 fn the_lift_is_said_once_at_the_first_finish_above_the_floor_and_never_at_an_admission() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let floor = sd.daemon().media_floor_in_force();
     // THE BINDING, said once; the standing line carries it meanwhile.
@@ -974,7 +948,7 @@ fn the_lift_is_said_once_at_the_first_finish_above_the_floor_and_never_at_an_adm
         "standing: deposits refused at the floor (free space {} below the floor in force {floor})",
         floor - 1
     );
-    wait_until("the standing line's floor clause", || {
+    wait_until("the standing line's floor clause", WAIT, || {
         sd.daemon().lines_said().iter().any(|l| l.starts_with(&standing))
     });
     // ROOM AGAIN: an admission alone says no lift.
@@ -1035,9 +1009,7 @@ fn the_lift_is_said_once_at_the_first_finish_above_the_floor_and_never_at_an_adm
 /// the floor's line.
 #[test]
 fn a_free_space_the_host_does_not_answer_is_said_unread_with_its_cause() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     after_the_first_pass(&sd);
     assert!(media_lines(&sd).is_empty(), "a healthy board: no line of the gate's");
@@ -1080,7 +1052,7 @@ fn a_free_space_the_host_does_not_answer_is_said_unread_with_its_cause() {
     // line; a claimed board's `CLAIMED-PERMISSIVE` clause rides it after.
     sd.daemon().set_standing_interval_millis(40);
     let standing = "standing: deposits refused at the floor (free space unread: blobs/: statvfs: ";
-    wait_until("the standing line's unread floor clause", || {
+    wait_until("the standing line's unread floor clause", WAIT, || {
         sd.daemon().lines_said().iter().any(|l| l.starts_with(standing))
     });
     sd.shutdown();
@@ -1131,9 +1103,7 @@ impl Drop for Unsearchable {
 #[cfg(unix)]
 #[test]
 fn a_deposit_file_the_store_cannot_read_is_said_and_its_end_with_no_request() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     after_the_first_pass(&sd);
     let bytes = b"a picture whose file its store cannot read";
@@ -1177,7 +1147,7 @@ fn a_deposit_file_the_store_cannot_read_is_said_and_its_end_with_no_request() {
     );
     sd.daemon().set_standing_interval_millis(40);
     let clause = format!("a deposit's file is unread (blobs/blake3/{hex}: stat: ");
-    wait_until("the standing line's unread deposit clause", || {
+    wait_until("the standing line's unread deposit clause", WAIT, || {
         sd.daemon().lines_said().iter().any(|l| {
             l.starts_with("standing: ")
                 && l.contains(&clause)
@@ -1190,7 +1160,7 @@ fn a_deposit_file_the_store_cannot_read_is_said_and_its_end_with_no_request() {
     let ended = format!(
         "landing: a deposit's file is read again (blobs/blake3/{hex}), 2 reads failed over "
     );
-    wait_until("the episode's end, said by the tick's own read", || {
+    wait_until("the episode's end, said by the tick's own read", WAIT, || {
         media_lines(&sd).iter().any(|l| l.starts_with(&ended))
     });
     assert_eq!(
@@ -1215,9 +1185,7 @@ fn a_deposit_file_the_store_cannot_read_is_said_and_its_end_with_no_request() {
 /// body never come.
 #[test]
 fn the_identifier_rides_the_interim_answer_before_the_first_body_byte() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let body = b"the picture's bytes";
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -1270,9 +1238,7 @@ fn the_identifier_rides_the_interim_answer_before_the_first_body_byte() {
 /// record's.
 #[test]
 fn a_dropped_connection_keeps_its_upload_and_a_resume_continues_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let (st, _, resp) = blob_create(port, Some(&token), 10, b"");
     assert_eq!(st, 200);
@@ -1350,9 +1316,7 @@ fn every_act_of_the_upload_answers_claim_first_before_the_claim() {
 /// permits released, the creation and the resume are served.
 #[test]
 fn the_upload_pool_bounds_the_family() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     // Two standing uploads before the hold: one to resume, one to end.
     let (st, _, resp) = blob_create(port, Some(&token), 10, b"hello");
@@ -1367,7 +1331,7 @@ fn the_upload_pool_bounds_the_family() {
         .collect();
     assert_eq!(
         held.len(),
-        fixture()["pins"]["upload_pool"].as_u64().expect("upload_pool") as usize,
+        media_fixture("uploads.json")["pins"]["upload_pool"].as_u64().expect("upload_pool") as usize,
         "the pool's whole count held"
     );
     // The creation past the pool: refused before any record, no upload made.
@@ -1460,7 +1424,7 @@ fn read_to_any_end(s: &mut TcpStream) -> Vec<u8> {
 /// fewer.
 #[test]
 fn trickling_uploads_fill_the_pool_and_never_the_daemon() {
-    let pool = fixture()["pins"]["upload_pool"].as_u64().expect("upload_pool") as usize;
+    let pool = media_fixture("uploads.json")["pins"]["upload_pool"].as_u64().expect("upload_pool") as usize;
     let dir = tempfile::tempdir().expect("tempdir");
     let sd = spawn_with_workers(dir.path(), pool + 1);
     let port = sd.port();
@@ -1529,9 +1493,7 @@ fn trickling_uploads_fill_the_pool_and_never_the_daemon() {
 /// listed once; and the file on disk is one file, whole.
 #[test]
 fn a_put_of_a_file_another_account_holds_answers_as_a_put_of_a_fresh_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let a = open_session(port, CLAIMANT_PRINCIPAL);
     let b = seat_stranger(port, 971).session;
     let held = seeded_bytes(200_000, 7);
@@ -1671,9 +1633,7 @@ fn put_answer_latency_does_not_separate_replace_from_create() {
     if all_sizes {
         sizes.push(("the cap (64 MiB)", 64 * 1024 * 1024));
     }
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     let blobs = dir.path().join("blobs").join("blake3");
     // One timed PUT: the time from the last body byte written to the first

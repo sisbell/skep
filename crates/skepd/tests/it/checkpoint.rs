@@ -19,26 +19,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use skep_kernel::Step;
 use skepd::Skepd;
 
 use crate::common;
 use common::{
-    acked_addr, acked_at, op, open_session, spawn, CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL,
-    SEED_FIRST_AT,
+    acked_addr, acked_at, checkpoint_lines, claimed_board, commit, op, open_session, wait_until,
+    CLAIMANT_ACCOUNT, CLAIMANT_PRINCIPAL, SEED_FIRST_AT, WAIT,
 };
-
-/// One committing write as `session`: a fresh private draft under the
-/// claimant's account. Answers the committed position.
-fn commit(port: u16, session: &str) -> u64 {
-    acked_at(&op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#),
-    ))
-}
 
 /// The journal's segment files under `dir`, by name with their lengths.
 fn segments(dir: &Path) -> BTreeMap<String, u64> {
@@ -121,21 +111,6 @@ fn figure_after(line: &str, key: &str) -> u64 {
     digits.parse().unwrap_or_else(|_| panic!("no figure after {key:?} in {line:?}"))
 }
 
-/// Poll until `done`, within the suite's deadline, naming what was waited
-/// for where it never comes.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-/// The lines the checkpoint thread's arms have said, as the hook keeps them.
-fn lines(sd: &Skepd) -> Vec<String> {
-    sd.daemon().checkpoint_lines()
-}
-
 /// Waits for the pruner's first pass to be said.
 ///
 /// Its line takes a reading of the resident set too, and the next pass is
@@ -143,7 +118,7 @@ fn lines(sd: &Skepd) -> Vec<String> {
 /// lands: a suite pinning a landing's resident figures against the daemon's
 /// high-water waits for it first.
 fn wait_for_the_first_pass(sd: &Skepd) {
-    wait_until("the pruner's first pass", || {
+    wait_until("the pruner's first pass", WAIT, || {
         sd.daemon().lines_said().iter().any(|l| l.starts_with("landing: pruner: "))
     });
 }
@@ -206,19 +181,17 @@ fn newest_clause(line: &str) -> (&str, &str) {
 /// first landing's position.
 #[test]
 fn a_landing_line_carries_the_kernels_reclaimed_bytes_the_hosts_free_space_and_the_resident_peak() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     wait_for_the_first_pass(&sd);
     rotate_the_segment(port, &owner, dir.path());
     let before = segments(dir.path());
     assert!(before.len() >= 2, "a closed segment stands below the head: {before:?}");
-    assert!(lines(&sd).is_empty(), "nothing said before the first landing");
+    assert!(checkpoint_lines(&sd).is_empty(), "nothing said before the first landing");
 
     sd.daemon().set_media_free_space(Some(777_000_000));
     sd.daemon().service_the_checkpoint_now();
-    let said = lines(&sd);
+    let said = checkpoint_lines(&sd);
     assert_eq!(said.len(), 1, "one line per landing: {said:?}");
     let line = &said[0];
     assert!(
@@ -290,7 +263,7 @@ fn a_landing_line_carries_the_kernels_reclaimed_bytes_the_hosts_free_space_and_t
     // insert filled past the threshold, and the landing would reclaim it.)
     sd.daemon().set_media_free_space(None);
     sd.daemon().service_the_checkpoint_now();
-    let said = lines(&sd);
+    let said = checkpoint_lines(&sd);
     assert_eq!(said.len(), 2, "{said:?}");
     let line = &said[1];
     assert!(
@@ -337,9 +310,7 @@ fn a_landing_line_carries_the_kernels_reclaimed_bytes_the_hosts_free_space_and_t
 /// landings before it, which removed none, named none.
 #[test]
 fn a_landing_line_names_each_checkpoint_its_retention_removed() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut landed = Vec::new();
     for _ in 0..2 {
@@ -348,7 +319,7 @@ fn a_landing_line_names_each_checkpoint_its_retention_removed() {
         landed.push(sd.daemon().newest_checkpoint().expect("a landing").seq.0);
     }
     assert!(landed[0] < landed[1], "two landings at two heads: {landed:?}");
-    let said = lines(&sd);
+    let said = checkpoint_lines(&sd);
     assert!(
         said.iter().all(|line| !line.contains(" removed (")),
         "two kept, none removed: {said:?}"
@@ -358,7 +329,7 @@ fn a_landing_line_names_each_checkpoint_its_retention_removed() {
     let oldest_len = fs::metadata(&oldest).expect("the oldest base stands").len();
     commit(port, &owner);
     sd.daemon().service_the_checkpoint_now();
-    let said = lines(&sd);
+    let said = checkpoint_lines(&sd);
     let line = said.last().expect("the third landing's line");
     assert!(!oldest.exists(), "retention removed the oldest base");
     assert!(
@@ -388,9 +359,7 @@ fn a_landing_line_names_each_checkpoint_its_retention_removed() {
 #[test]
 fn a_failure_after_the_base_landed_names_the_base_and_its_step_and_re_reads_the_figures() {
     let mib: u64 = 1024 * 1024;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     commit(port, &owner);
 
@@ -400,7 +369,7 @@ fn a_failure_after_the_base_landed_names_the_base_and_its_step_and_re_reads_the_
     sd.daemon().fail_the_next_checkpoint_step(Step::CheckpointDirSync, ErrorKind::StorageFull);
     sd.daemon().service_the_checkpoint_now();
     let landed = sd.daemon().newest_checkpoint().expect("the base landed before the step failed");
-    let said = lines(&sd);
+    let said = checkpoint_lines(&sd);
     assert_eq!(said.len(), 1, "{said:?}");
     let line = ms_read_out(&said[0], " bytes) in ", " ms but ");
     assert!(
@@ -439,7 +408,7 @@ fn a_failure_after_the_base_landed_names_the_base_and_its_step_and_re_reads_the_
     std::thread::sleep(Duration::from_millis(300));
     assert!(!sd.daemon().checkpoint_is_due_now(), "the one-byte bound was re-read to the floor's");
     assert_eq!(sd.daemon().newest_checkpoint().map(|h| h.seq), Some(settled));
-    assert_eq!(lines(&sd).len(), 1, "{:?}", lines(&sd));
+    assert_eq!(checkpoint_lines(&sd).len(), 1, "{:?}", checkpoint_lines(&sd));
 
     // RETENTION: a directory squatting on the oldest name retention must
     // remove, once a third base stands.
@@ -449,7 +418,7 @@ fn a_failure_after_the_base_landed_names_the_base_and_its_step_and_re_reads_the_
     sd.daemon().service_the_checkpoint_now();
     let landed = sd.daemon().newest_checkpoint().expect("the base landed before retention failed");
     assert!(landed.seq > settled);
-    let said = lines(&sd);
+    let said = checkpoint_lines(&sd);
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(
         ms_read_out(&said[1], " bytes) in ", " ms but ").starts_with(&format!(
@@ -477,7 +446,7 @@ fn a_failure_after_the_base_landed_names_the_base_and_its_step_and_re_reads_the_
         sd.daemon().fail_the_next_checkpoint_step(Step::CheckpointSync, ErrorKind::StorageFull);
         let at = sd.daemon().log_position().0;
         sd.daemon().service_the_checkpoint_now();
-        let said = lines(&sd);
+        let said = checkpoint_lines(&sd);
         assert_eq!(said.len(), 2 + attempt, "said per attempt: {said:?}");
         let line = said.last().expect("the attempt's line");
         assert_eq!(
@@ -514,9 +483,7 @@ fn a_failure_after_the_base_landed_names_the_base_and_its_step_and_re_reads_the_
 #[test]
 fn two_crossings_in_one_run_are_said_once_as_the_backstops_and_again_when_the_count_moves() {
     let mib: u64 = 1024 * 1024;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     assert!(sd.daemon().newest_checkpoint().is_none());
     assert_eq!(sd.daemon().inline_checkpoints(), 0);
@@ -537,12 +504,12 @@ fn two_crossings_in_one_run_are_said_once_as_the_backstops_and_again_when_the_co
     assert_eq!(sd.daemon().last_inline_checkpoint_failure(), None, "…and landed");
     let backstop = sd.daemon().newest_checkpoint().expect("the backstop's base");
     assert_eq!(backstop.seq.0, second, "at the committing write's position");
-    assert!(lines(&sd).is_empty(), "the held thread has said nothing");
+    assert!(checkpoint_lines(&sd).is_empty(), "the held thread has said nothing");
     assert_eq!(sd.daemon().media_floor_in_force(), 1, "…and re-read nothing");
 
     sd.daemon().release_the_checkpoint_thread();
-    wait_until("the backstop's line", || lines(&sd).len() == 1);
-    let said = lines(&sd);
+    wait_until("the backstop's line", WAIT, || checkpoint_lines(&sd).len() == 1);
+    let said = checkpoint_lines(&sd);
     let (line, newest) = newest_clause(&said[0]);
     assert_eq!(
         held_ms_read_out(line),
@@ -583,7 +550,7 @@ fn two_crossings_in_one_run_are_said_once_as_the_backstops_and_again_when_the_co
     // writer's own commits for the landed base among them) crosses nothing.
     commit(port, &owner);
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(lines(&sd).len(), 1, "{:?}", lines(&sd));
+    assert_eq!(checkpoint_lines(&sd).len(), 1, "{:?}", checkpoint_lines(&sd));
     assert_eq!(sd.daemon().inline_checkpoints(), 1);
     assert!(!sd.daemon().checkpoint_is_due_now());
 
@@ -597,10 +564,10 @@ fn two_crossings_in_one_run_are_said_once_as_the_backstops_and_again_when_the_co
     let fourth = commit(port, &owner);
     assert_eq!(sd.daemon().inline_checkpoints(), 2, "the fourth crossing ran inline");
     assert_eq!(sd.daemon().newest_checkpoint().map(|h| h.seq.0), Some(fourth));
-    assert_eq!(lines(&sd).len(), 1, "the held thread has said nothing more");
+    assert_eq!(checkpoint_lines(&sd).len(), 1, "the held thread has said nothing more");
     sd.daemon().release_the_checkpoint_thread();
-    wait_until("the second backstop line", || lines(&sd).len() == 2);
-    let said = lines(&sd);
+    wait_until("the second backstop line", WAIT, || checkpoint_lines(&sd).len() == 2);
+    let said = checkpoint_lines(&sd);
     let (line, newest) = newest_clause(&said[1]);
     assert_eq!(
         held_ms_read_out(line),
@@ -637,9 +604,7 @@ fn two_crossings_in_one_run_are_said_once_as_the_backstops_and_again_when_the_co
 #[test]
 fn a_backstop_whose_run_landed_its_base_and_then_failed_says_what_moved_and_no_reclaim() {
     let mib: u64 = 1024 * 1024;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     sd.daemon().hold_the_checkpoint_thread();
     sd.daemon().set_media_floor(1);
@@ -657,8 +622,8 @@ fn a_backstop_whose_run_landed_its_base_and_then_failed_says_what_moved_and_no_r
     let landed = sd.daemon().newest_checkpoint().expect("the inline run's base landed");
     assert_eq!(landed.seq.0, second, "at the committing write's position");
     sd.daemon().release_the_checkpoint_thread();
-    wait_until("the backstop's line", || lines(&sd).len() == 1);
-    let said = lines(&sd);
+    wait_until("the backstop's line", WAIT, || checkpoint_lines(&sd).len() == 1);
+    let said = checkpoint_lines(&sd);
     let (line, newest) = newest_clause(&said[0]);
     assert!(
         line.starts_with("landing: checkpoint: the cadence outran the checkpoint thread; "),

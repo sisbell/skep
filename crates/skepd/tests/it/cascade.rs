@@ -56,10 +56,7 @@ fn depth_chain(port: u16, signed: &str, owner: &str, base_text: &str, levels: us
 /// member (PUB-2.66) and a pinned member never grows (PUB-2.65).
 #[test]
 fn cascade_version_insert_allocation_independence() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
 
     let e = published_edition(port, &signed);
     assert_eq!(deposit_text(port, &signed, &e, 1, "AAA"), format!("{e}.0.1.1"));
@@ -82,10 +79,7 @@ fn cascade_version_insert_allocation_independence() {
 /// whatever members exist (PUB-2.12), the document chain unmoved by them.
 #[test]
 fn cascade_version_link_allocation_independence() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let e = edition_with(port, &signed, "ABCDEF");
     let link = |n: u64| -> String {
         acked_addr(&op(port, Some(&signed), &link_frame(&e, &vspec(&e, 1, 1), r#"{"addrs":[]}"#, &ghost_ty(&e, n))))
@@ -112,10 +106,7 @@ fn cascade_version_link_allocation_independence() {
 /// original: content identity is shared by copy-on-write (PUB-2.51).
 #[test]
 fn cascade_fanout_version_and_copy_routes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let source = edition_with(port, &signed, "MNOPQRST");
     let version = acked_addr(&version_of(port, &signed, &source, None));
@@ -138,10 +129,7 @@ fn cascade_fanout_version_and_copy_routes() {
 /// (PUB-2.40, PUB-2.51).
 #[test]
 fn cascade_insert_vspace_mapping() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let e = edition_with(port, &signed, "ABCDE");
     let at = |doc: &str, k: u64| text_of(port, None, doc, k, 1);
@@ -169,10 +157,7 @@ fn cascade_insert_vspace_mapping() {
 /// each level shares its predecessor whole (PUB-2.29, PUB-2.51).
 #[test]
 fn cascade_depth_version_chain_4() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (e, levels) = depth_chain(port, &signed, &owner, "Base text.", 4, |k| format!(" v{k}."));
     let mut text = String::from("Base text.");
@@ -192,10 +177,7 @@ fn cascade_depth_version_chain_4() {
 /// depth_scale/depth_version_chain_7 — the same, seven deep.
 #[test]
 fn cascade_depth_version_chain_7() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let (e, levels) = depth_chain(port, &signed, &owner, "0123456789", 7, |k| format!(".{k}"));
     let mut text = String::from("0123456789");
@@ -217,10 +199,7 @@ fn cascade_depth_version_chain_7() {
 /// never a chain member (PUB-2.20, PUB-2.21, PUB-2.30).
 #[test]
 fn cascade_conflict_copy() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let text = "Shared document content";
     let e = edition_with(port, &signed, text);
@@ -244,10 +223,7 @@ fn cascade_conflict_copy() {
 /// and the bare address floats to it (PUB-2.49, PUB-2.66).
 #[test]
 fn cascade_version_immediately() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let e = published_edition(port, &signed);
     let member = acked_addr(&version_of(port, &signed, &e, None));
     assert_eq!(member, format!("{e}.1"));
@@ -264,10 +240,7 @@ fn cascade_version_immediately() {
 /// (PUB-2.51: links onto content are version-proof).
 #[test]
 fn cascade_transitive_link_discovery() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let c_doc = edition_with(port, &signed, "Original content in C");
     let b_doc = acked_addr(&version_of(port, &signed, &c_doc, None));
@@ -290,10 +263,7 @@ fn cascade_transitive_link_discovery() {
 /// down the chain, PUB-2.12) and its FROM resolves through the version.
 #[test]
 fn cascade_version_add_link_check_original() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let e = edition_with(port, &signed, "Shared content here");
     let original = acked_addr(&version_of(port, &signed, &e, None));
     let version = acked_addr(&version_of(port, &signed, &e, None));
@@ -316,10 +286,7 @@ fn cascade_version_add_link_check_original() {
 /// found from the source, from the edition and from its advance.
 #[test]
 fn cascade_version_transcluded_linked_content() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let source = edition_with(port, &signed, "Source with linked text here");
     // The link on "linked" (ordinals 13..18).
@@ -354,9 +321,7 @@ fn cascade_version_transcluded_linked_content() {
 /// each daughter shares its base whole (PUB-2.51).
 #[test]
 fn cascade_ms_version_race() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let a = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let b = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
@@ -397,10 +362,7 @@ fn cascade_ms_version_race() {
 /// again (PUB-2.6, PUB-2.17, PUB-2.55).
 #[test]
 fn cascade_version_address_allocation() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let doc1 = published_edition(port, &signed);
     let doc2 = published_edition(port, &signed);
     let version1 = acked_addr(&version_of(port, &signed, &doc1, None));
@@ -417,10 +379,7 @@ fn cascade_version_address_allocation() {
 /// `compare` against the source finds them.
 #[test]
 fn cascade_version_preserves_transclusion() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let source = edition_with(port, &signed, "Shared transcluded content");
     let d = draft_with(port, &owner, "Prefix: ");
@@ -440,10 +399,7 @@ fn cascade_version_preserves_transclusion() {
 /// the source as before (PUB-2.51).
 #[test]
 fn cascade_version_with_links() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let source = edition_with(port, &signed, "Click here for info");
     let target = edition_with(port, &signed, "Information content");
     // The link from "here" (ordinals 7..10) to the target's content.

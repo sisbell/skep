@@ -25,11 +25,12 @@ use crate::common;
 use std::path::Path;
 
 use common::{
-    acked_addr, acked_at, assert_withheld_entry, board_term, ceremony_before_the_claim, claim_frame, claimed,
-    device_key, doc_entry, expect_resp, get, head_position, http, json, nth_document, op,
-    op_as_written, open_session, open_signed_session, read_link, region, spawn, spawn_seeded,
-    spawn_unclaimed, system_accounts_first_mint, typed_link_frame, verdict, Sse, CLAIMANT_ACCOUNT,
-    CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, SEED_HEAD, T_GRANT,
+    acked_addr, acked_at, assert_withheld_entry, atom_str, await_announced, board_term,
+    ceremony_before_the_claim, claim_frame, claimed, claimed_board, clock_origin, commit,
+    copy_board, create_frame, device_key, doc_entry, expect_resp, get, head_position, health, http,
+    json, nth_document, op, op_as_written, open_session, open_signed_session, read_link, region,
+    spawn, spawn_seeded, spawn_unclaimed, system_accounts_first_mint, typed_link_frame, verdict,
+    Sse, CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, SEED_HEAD, T_GRANT,
 };
 use serde_json::Value;
 use skep_kernel::Step;
@@ -62,47 +63,6 @@ fn head_member(k: u64) -> String {
 /// time bound (trigger (c)); the real bound is one hour and this is many.
 const WELL_PAST_THE_HOUR_MILLIS: u64 = 10_000_000;
 
-/// One committing write as `session`: a fresh private draft under `account`
-/// (ω-gated, not published, so a bare claimed-permissive session commits it).
-/// Returns the committed position.
-fn commit(port: u16, session: &str, account: &str) -> u64 {
-    let v = op(
-        port,
-        Some(session),
-        &format!(r#"{{"op":"create_new_document","account":"{account}"}}"#),
-    );
-    acked_at(&v)
-}
-
-/// The `/health` pair — `(log_position, chain_head)`.
-fn health(port: u16) -> (u64, String) {
-    let (st, body) = get(port, "/health");
-    assert_eq!(st, 200, "/health");
-    let v = json(&body);
-    (
-        v["log_position"].as_u64().expect("log_position"),
-        v["chain_head"].as_str().expect("chain_head").to_string(),
-    )
-}
-
-/// The raw head-record ATOM STRING at content position 1 of `doc` (the bare
-/// `H` floats to the latest head; a version member `H·k` answers itself), read
-/// as the GUEST (no token — `H` and its members are published), or `None` when
-/// there is no member/atom there. The RAW string, so a byte-equality check
-/// compares what the board stored, not a reparse.
-fn atom_str(port: u16, doc: &str) -> Option<String> {
-    let v = op(
-        port,
-        None,
-        &format!(r#"{{"op":"retrieve_v","specs":[{{"doc":"{doc}","span":{{"start":"1.1","width":"0.1"}}}}]}}"#),
-    );
-    let items = v.get("items")?.as_array()?;
-    items
-        .iter()
-        .find_map(|it| it.get("atom").and_then(Value::as_str))
-        .map(str::to_string)
-}
-
 /// The parsed head record at `doc`, or `None` when absent.
 fn head_record(port: u16, doc: &str) -> Option<Value> {
     atom_str(port, doc).and_then(|s| serde_json::from_str(&s).ok())
@@ -133,19 +93,7 @@ fn expect_latest_head(port: u16) -> Value {
 fn force_head(sd: &Skepd, session: &str, account: &str, clock: &mut u64) -> u64 {
     *clock += WELL_PAST_THE_HOUR_MILLIS;
     sd.daemon().set_head_writer_clock_millis(*clock);
-    commit(sd.port(), session, account)
-}
-
-/// A test clock's origin: the wall clock now, in unix milliseconds — the
-/// writer's own domain, whose hour is resumed from the feed's recorded times
-/// (wall-clock) or from open-time (wall-clock) — so readings set through the
-/// seam are relative to now rather than small numbers a resumed origin would
-/// dwarf into "not yet an hour".
-fn clock_origin() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_millis() as u64
+    acked_at(&op(sd.port(), Some(session), &create_frame(account, None)))
 }
 
 /// Two hours, in the sidecar's own milliseconds.
@@ -196,19 +144,6 @@ fn age_sidecar(dir: &Path, age: u64, through: u64) {
     std::fs::write(&path, out).expect("rewrite commits.log");
 }
 
-fn copy_dir(src: &Path, dst: &Path) {
-    std::fs::create_dir_all(dst).expect("create dst");
-    for entry in std::fs::read_dir(src).expect("read src") {
-        let entry = entry.expect("dir entry");
-        let to = dst.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
-            copy_dir(&entry.path(), &to);
-        } else {
-            std::fs::copy(entry.path(), &to).expect("copy file");
-        }
-    }
-}
-
 fn wipe_dir(dir: &Path) {
     for entry in std::fs::read_dir(dir).expect("read dir") {
         let entry = entry.expect("dir entry");
@@ -227,9 +162,7 @@ fn wipe_dir(dir: &Path) {
 /// daemon.
 #[test]
 fn the_count_trigger_writes_a_head_at_the_64th_non_head_commit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -244,7 +177,7 @@ fn the_count_trigger_writes_a_head_at_the_64th_non_head_commit() {
     // only the count trigger can write the head, and only on the 64th.
     let mut last_at = 0;
     for i in 1..=64u64 {
-        last_at = commit(port, &owner, CLAIMANT_ACCOUNT);
+        last_at = commit(port, &owner);
         if i < 64 {
             let rec = head_record(port, H).expect("the first head still stands");
             assert_eq!(
@@ -269,9 +202,7 @@ fn the_count_trigger_writes_a_head_at_the_64th_non_head_commit() {
 /// `base`. And a quiet board (no count, no checkpoint, no clock) writes none.
 #[test]
 fn a_checkpoint_moves_the_head_once_and_a_quiet_board_writes_none() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -281,7 +212,7 @@ fn a_checkpoint_moves_the_head_once_and_a_quiet_board_writes_none() {
 
     // QUIET: a handful of commits, no checkpoint, clock frozen — no new head.
     for _ in 0..5 {
-        commit(port, &owner, CLAIMANT_ACCOUNT);
+        commit(port, &owner);
         assert_eq!(
             head_record(port, H).unwrap()["position"].as_u64().unwrap(),
             p1,
@@ -292,7 +223,7 @@ fn a_checkpoint_moves_the_head_once_and_a_quiet_board_writes_none() {
     // A CHECKPOINT: now the next commit's turn (`take_turn`) sees the
     // checkpoint seq moved since the last head and writes one.
     sd.daemon().checkpoint_now();
-    let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let at = commit(port, &owner);
     let rec = expect_latest_head(port);
     assert!(
         rec["position"].as_u64().unwrap() > p1,
@@ -325,7 +256,7 @@ fn a_checkpoint_moves_the_head_once_and_a_quiet_board_writes_none() {
     // every commit after the board's first.
     let naming_head = rec["position"].as_u64().unwrap();
     for i in 1..=5 {
-        commit(port, &owner, CLAIMANT_ACCOUNT);
+        commit(port, &owner);
         assert_eq!(
             head_record(port, H).unwrap()["position"].as_u64().unwrap(),
             naming_head,
@@ -353,9 +284,7 @@ fn a_checkpoint_moves_the_head_once_and_a_quiet_board_writes_none() {
 /// the quiet commits after it write none.
 #[test]
 fn a_crossing_of_the_deferred_cadence_is_serviced_by_the_checkpoint_thread() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
     force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
@@ -365,7 +294,7 @@ fn a_crossing_of_the_deferred_cadence_is_serviced_by_the_checkpoint_thread() {
     // One byte: the next commit crosses, sets the flag, and runs nothing on
     // its own thread — its ack returns before any checkpoint exists.
     sd.daemon().set_checkpoint_bytes_bound(1);
-    let crossing = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let crossing = commit(port, &owner);
 
     // The thread services it: the newest checkpoint lands at or above the
     // crossing commit (the head writer's own commits may follow it, each
@@ -395,7 +324,7 @@ fn a_crossing_of_the_deferred_cadence_is_serviced_by_the_checkpoint_thread() {
     // here, trigger (b); its commits are small too.)
     sd.daemon().set_checkpoint_bytes_bound(1 << 40);
     let settled = sd.daemon().newest_checkpoint().expect("the landed base").seq;
-    let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let at = commit(port, &owner);
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!sd.daemon().checkpoint_is_due_now(), "a small commit under 24 MiB crosses nothing");
     assert_eq!(
@@ -412,7 +341,7 @@ fn a_crossing_of_the_deferred_cadence_is_serviced_by_the_checkpoint_thread() {
     assert!(rec["position"].as_u64().unwrap() <= at);
     let naming = rec["position"].as_u64().unwrap();
     for i in 1..=3 {
-        commit(port, &owner, CLAIMANT_ACCOUNT);
+        commit(port, &owner);
         assert_eq!(
             head_record(port, H).unwrap()["position"].as_u64().unwrap(),
             naming,
@@ -427,9 +356,7 @@ fn a_crossing_of_the_deferred_cadence_is_serviced_by_the_checkpoint_thread() {
 /// second head for it.
 #[test]
 fn the_time_bound_writes_one_and_never_a_duplicate() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -439,7 +366,7 @@ fn the_time_bound_writes_one_and_never_a_duplicate() {
 
     // Another commit, clock UNCHANGED: the hour has not passed since the last
     // head, so no head — never a duplicate for a moved position.
-    commit(port, &owner, CLAIMANT_ACCOUNT);
+    commit(port, &owner);
     assert_eq!(
         head_record(port, H).unwrap()["position"].as_u64().unwrap(),
         p1,
@@ -462,23 +389,21 @@ fn the_time_bound_writes_one_and_never_a_duplicate() {
 /// two hours, or `>` for `>=`, passes all of them.
 #[test]
 fn the_time_bound_is_one_hour_to_the_millisecond() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
     // The head takes `clock` — the seam's reading — as its own time.
     let p = force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
 
     sd.daemon().set_head_writer_clock_millis(clock + HOUR_MILLIS - 1);
-    commit(port, &owner, CLAIMANT_ACCOUNT);
+    commit(port, &owner);
     assert_eq!(
         head_record(port, H).unwrap()["position"].as_u64(),
         Some(p),
         "a millisecond short of the hour: no head"
     );
     sd.daemon().set_head_writer_clock_millis(clock + HOUR_MILLIS);
-    let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let at = commit(port, &owner);
     assert_eq!(
         expect_latest_head(port)["position"].as_u64(),
         Some(at),
@@ -498,15 +423,13 @@ fn the_time_bound_is_one_hour_to_the_millisecond() {
 /// `500 internal_panic`; wrapping instead, it writes a head on the step.
 #[test]
 fn a_clock_that_steps_back_writes_no_head_and_costs_the_write_nothing() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
     let p = force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
 
     sd.daemon().set_head_writer_clock_millis(clock - HOUR_MILLIS);
-    commit(port, &owner, CLAIMANT_ACCOUNT); // `commit` asserts the 200 and the ack
+    commit(port, &owner); // `commit` asserts the 200 and the ack
     assert_eq!(
         head_record(port, H).unwrap()["position"].as_u64(),
         Some(p),
@@ -515,7 +438,7 @@ fn a_clock_that_steps_back_writes_no_head_and_costs_the_write_nothing() {
     // WELL past the hour, so this cell reads what the step left behind and
     // not the bound's exact value, which the test above pins.
     sd.daemon().set_head_writer_clock_millis(clock + WELL_PAST_THE_HOUR_MILLIS);
-    let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let at = commit(port, &owner);
     assert_eq!(
         expect_latest_head(port)["position"].as_u64(),
         Some(at),
@@ -532,9 +455,7 @@ fn a_clock_that_steps_back_writes_no_head_and_costs_the_write_nothing() {
 /// past the reading.
 #[test]
 fn the_head_writer_clock_seam_moves_no_commit_time() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -562,9 +483,7 @@ fn the_head_writer_clock_seam_moves_no_commit_time() {
 /// the count trigger still fires on the 64th commit that DID land.
 #[test]
 fn an_idempotent_replay_lands_nothing_and_counts_nothing_toward_a_head() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
     let p1 = force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
@@ -592,7 +511,7 @@ fn an_idempotent_replay_lands_nothing_and_counts_nothing_toward_a_head() {
     // only the 64th writes the head.
     let mut last_at = at;
     for i in 1..=63u64 {
-        last_at = commit(port, &owner, CLAIMANT_ACCOUNT);
+        last_at = commit(port, &owner);
         if i < 63 {
             assert_eq!(
                 head_record(port, H).unwrap()["position"].as_u64().unwrap(),
@@ -621,9 +540,7 @@ fn an_idempotent_replay_lands_nothing_and_counts_nothing_toward_a_head() {
 /// landed commit stands between its head and its replays.
 #[test]
 fn the_heads_own_commits_never_bring_the_next_head() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
     let p = force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
@@ -693,7 +610,7 @@ fn a_checkpoint_taken_before_a_restart_is_named_by_the_first_head_after_it() {
     let sd = spawn(dir.path());
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let at = commit(port, &owner);
     let rec = expect_latest_head(port);
     assert_eq!(
         rec["position"].as_u64().unwrap(),
@@ -725,7 +642,7 @@ fn a_checkpoint_the_last_head_named_moves_no_head_after_a_restart() {
         let owner = open_session(port, CLAIMANT_PRINCIPAL);
         force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
         sd.daemon().checkpoint_now();
-        let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+        let at = commit(port, &owner);
         let rec = expect_latest_head(port);
         assert_eq!(rec["position"].as_u64(), Some(at), "the checkpoint's own head");
         assert!(rec["base"].is_object(), "which names it as its base: {rec}");
@@ -736,13 +653,33 @@ fn a_checkpoint_the_last_head_named_moves_no_head_after_a_restart() {
     let sd = spawn(dir.path());
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    commit(port, &owner, CLAIMANT_ACCOUNT);
+    commit(port, &owner);
     assert_eq!(
         head_record(port, H).unwrap()["position"].as_u64(),
         Some(naming_head),
         "a checkpoint the last head named moves no head after the restart"
     );
     sd.shutdown();
+}
+
+/// A board over `dir` that wrote one head by the hour and then took 40
+/// commits — fewer than the 64 a count-driven head waits for, so no second
+/// head — shut down again. Answers the head's position.
+fn a_head_then_forty_commits(dir: &Path, clock: &mut u64) -> u64 {
+    let sd = spawn(dir);
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    let p = force_head(&sd, &owner, CLAIMANT_ACCOUNT, clock);
+    for _ in 0..40 {
+        commit(port, &owner);
+    }
+    assert_eq!(
+        head_record(port, H).unwrap()["position"].as_u64().unwrap(),
+        p,
+        "40 commits since the head: no head yet"
+    );
+    sd.shutdown();
+    p
 }
 
 /// RESUME — the COUNT survives a restart (the chain's open items, item 2;
@@ -758,29 +695,14 @@ fn the_commit_count_since_the_last_head_survives_a_restart() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut clock = clock_origin();
 
-    let head_position = {
-        let sd = spawn(dir.path());
-        let port = sd.port();
-        let owner = open_session(port, CLAIMANT_PRINCIPAL);
-        let p = force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
-        for _ in 0..40 {
-            commit(port, &owner, CLAIMANT_ACCOUNT);
-        }
-        assert_eq!(
-            head_record(port, H).unwrap()["position"].as_u64().unwrap(),
-            p,
-            "40 commits since the head: no head yet"
-        );
-        sd.shutdown();
-        p
-    };
+    let head_position = a_head_then_forty_commits(dir.path(), &mut clock);
 
     let sd = spawn(dir.path());
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut last_at = 0;
     for i in 1..=24u64 {
-        last_at = commit(port, &owner, CLAIMANT_ACCOUNT);
+        last_at = commit(port, &owner);
         if i < 24 {
             assert_eq!(
                 head_record(port, H).unwrap()["position"].as_u64().unwrap(),
@@ -829,7 +751,7 @@ fn the_hour_since_the_last_head_survives_a_restart() {
         // — and this one keeps its REAL time below, so an origin read off the
         // feed's last entry rather than the head's OWN "system" entries would
         // find the hour not yet passed.
-        commit(port, &owner, CLAIMANT_ACCOUNT);
+        commit(port, &owner);
         assert_eq!(head_record(port, H).unwrap()["position"].as_u64().unwrap(), p);
         sd.shutdown();
         (p, through)
@@ -839,7 +761,7 @@ fn the_hour_since_the_last_head_survives_a_restart() {
     let sd = spawn(dir.path());
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let at = commit(port, &owner);
     let rec = expect_latest_head(port);
     assert_eq!(
         rec["position"].as_u64().unwrap(),
@@ -849,7 +771,7 @@ fn the_hour_since_the_last_head_survives_a_restart() {
     );
     assert!(rec["prev"]["position"].as_u64() == Some(head_position), "its prev is the head before: {rec}");
     assert!(rec["base"].is_null(), "no checkpoint was taken, and two commits are not 64: {rec}");
-    let again = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let again = commit(port, &owner);
     assert!(again > at);
     assert_eq!(
         head_record(port, H).unwrap()["position"].as_u64().unwrap(),
@@ -882,22 +804,7 @@ fn a_lost_sidecar_counts_the_commits_the_journal_shows_landed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut clock = clock_origin();
 
-    let head_position = {
-        let sd = spawn(dir.path());
-        let port = sd.port();
-        let owner = open_session(port, CLAIMANT_PRINCIPAL);
-        let p = force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
-        for _ in 0..40 {
-            commit(port, &owner, CLAIMANT_ACCOUNT);
-        }
-        assert_eq!(
-            head_record(port, H).unwrap()["position"].as_u64().unwrap(),
-            p,
-            "40 commits since the head: no head yet"
-        );
-        sd.shutdown();
-        p
-    };
+    let head_position = a_head_then_forty_commits(dir.path(), &mut clock);
     // The testimony lost; the journal, and `H` in it, untouched.
     std::fs::remove_file(dir.path().join("commits.log")).expect("lose the testimony");
 
@@ -906,7 +813,7 @@ fn a_lost_sidecar_counts_the_commits_the_journal_shows_landed() {
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut next = None;
     for i in 1..=24u64 {
-        let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+        let at = commit(port, &owner);
         if head_record(port, H).unwrap()["position"].as_u64() != Some(head_position) {
             next = Some((i, at));
             break;
@@ -974,7 +881,7 @@ fn a_pending_region_resumes_the_count_off_the_seq_early_and_never_late() {
     let port = sd.port();
     assert!(sd.daemon().feed_pending_region().is_some(), "every retained position pending");
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
-    let at = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let at = commit(port, &owner);
     assert!(sd.daemon().feed_pending_region().is_some(), "the hold stands: the head came before the landing");
     let rec = expect_latest_head(port);
     assert_eq!(
@@ -994,7 +901,7 @@ fn a_pending_region_resumes_the_count_off_the_seq_early_and_never_late() {
     // EXACT after the landing: 63 commits write none, the 64th writes.
     let mut next = None;
     for i in 1..=64u64 {
-        let p = commit(port, &owner, CLAIMANT_ACCOUNT);
+        let p = commit(port, &owner);
         if head_record(port, H).unwrap()["position"].as_u64() != Some(at) {
             next = Some((i, p));
             break;
@@ -1084,9 +991,7 @@ fn a_restarted_writer_writes_into_the_seeded_staging_draft_and_mints_no_document
 /// and no guest-visible entry would name one.
 #[test]
 fn every_head_in_one_uptime_reuses_the_one_staging_draft() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -1130,9 +1035,7 @@ fn every_head_in_one_uptime_reuses_the_one_staging_draft() {
 #[test]
 fn every_due_head_and_time_record_mints_a_correspondence_record_in_the_staging_draft() {
     const T_CORRESPONDENCE: &str = "1.1.0.1.0.1.0.3.102.1";
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let system = open_session(port, SYSTEM_PRINCIPAL.0);
     let mut clock = clock_origin();
@@ -1182,9 +1085,7 @@ fn every_due_head_and_time_record_mints_a_correspondence_record_in_the_staging_d
 /// is the claim's `H.1` (s1), read as `spawn` left it; the second is forced.
 #[test]
 fn a_head_names_a_coordinate_strictly_below_its_own_commit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -1217,9 +1118,7 @@ fn a_head_names_a_coordinate_strictly_below_its_own_commit() {
 /// byte-equal, and walks `prev` from the latest head down to k.
 #[test]
 fn a_peer_re_reads_a_saved_head_byte_equal_and_walks_prev() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -1267,14 +1166,12 @@ fn a_peer_re_reads_a_saved_head_byte_equal_and_walks_prev() {
 /// the claim's request and not on the cadence's turn.
 #[test]
 fn every_head_names_the_pair_the_boards_recomputation_answers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path()); // H.1: the claim's
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board(); // H.1: the claim's
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
     sd.daemon().checkpoint_now();
-    commit(port, &owner, CLAIMANT_ACCOUNT); // H.2: the checkpoint's, naming a base
+    commit(port, &owner); // H.2: the checkpoint's, naming a base
     force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock); // H.3
     for k in 1..=3u64 {
         let rec = head_record(port, &head_member(k)).unwrap_or_else(|| panic!("H.{k} exists"));
@@ -1317,7 +1214,7 @@ fn a_restored_tail_cut_drops_the_later_head_and_regrows_a_different_one() {
         assert!(head_record(sd.port(), &head_member(2)).is_none(), "and no H.2 yet");
         sd.shutdown();
     }
-    copy_dir(live.path(), backup.path());
+    copy_board(live.path(), backup.path());
 
     // Commit on through head k = H.2, saving its record, then stop.
     let (cut_k2_position, cut_k2_chain) = {
@@ -1332,7 +1229,7 @@ fn a_restored_tail_cut_drops_the_later_head_and_regrows_a_different_one() {
 
     // Restore the k−1 copy over the live dir and reopen: H.2 never happened.
     wipe_dir(live.path());
-    copy_dir(backup.path(), live.path());
+    copy_board(backup.path(), live.path());
     {
         let sd = spawn(live.path());
         let port = sd.port();
@@ -1349,7 +1246,7 @@ fn a_restored_tail_cut_drops_the_later_head_and_regrows_a_different_one() {
         // — an extra commit before the head — so the head at height 2 lands at a
         // different position and chain than the H.2 the cut discarded. A peer
         // holding the cut H.2 sees the board's H.2 differ.
-        commit(port, &owner, CLAIMANT_ACCOUNT);
+        commit(port, &owner);
         force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock); // a new, different H.2
         let regrown = head_record(port, &head_member(2)).expect("a regrown H.2");
         let differs = regrown["position"].as_u64().unwrap() != cut_k2_position
@@ -1432,9 +1329,7 @@ fn the_claim_floor_is_untouched_and_the_system_id_is_not_fresh() {
     // The claim ceremony admits: `spawn` runs it (an unclaimed daemon runs
     // nothing else), so a claimed board here IS the honest claim admitting
     // over the seeded genesis — the floor stayed zero under node 1.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let (st, body) = get(port, "/health");
     assert_eq!(st, 200);
     assert_eq!(
@@ -1520,9 +1415,7 @@ fn the_head_writers_turn_after_the_claim_can_write_a_head_and_the_claim_still_co
 /// test forced.
 #[test]
 fn the_claim_writes_exactly_one_head_at_its_own_position_and_the_cadence_counts_from_it() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
 
     let h1 = head_record(port, &head_member(1)).expect("H.1 at the claim");
     assert_eq!(h1["position"].as_u64(), Some(CLAIM_POSITION), "H.1 names the claim's position: {h1}");
@@ -1540,7 +1433,7 @@ fn the_claim_writes_exactly_one_head_at_its_own_position_and_the_cadence_counts_
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut last_at = 0;
     for i in 1..=64u64 {
-        last_at = commit(port, &owner, CLAIMANT_ACCOUNT);
+        last_at = commit(port, &owner);
         if i < 64 {
             assert!(
                 head_record(port, &head_member(2)).is_none(),
@@ -1741,15 +1634,13 @@ fn a_refused_first_head_lands_on_the_retry_clock_with_no_write_sent() {
 /// claim's owed first head's alone.
 #[test]
 fn a_healthy_board_and_a_refused_cadence_head_arm_no_retry() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     assert!(board_term(port).is_some(), "the claim wrote H.1");
     assert!(!sd.daemon().head_retry_armed(), "a clean claim arms no retry");
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     sd.daemon().set_head_writer_clock_millis(clock_origin() + WELL_PAST_THE_HOUR_MILLIS);
     sd.daemon().refuse_the_next_head_once();
-    let p1 = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let p1 = commit(port, &owner);
     let said: Vec<String> =
         sd.daemon().lines_said().into_iter().filter(|l| l.contains("head writer:")).collect();
     assert_eq!(
@@ -1783,9 +1674,7 @@ fn a_healthy_board_and_a_refused_cadence_head_arm_no_retry() {
 /// the code is the wire's spelling, `durability`.
 #[test]
 fn a_refused_head_is_said_once_per_cause_with_its_position_and_cleared_when_a_head_lands() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
     let head_lines = |sd: &Skepd| -> Vec<String> {
@@ -1805,7 +1694,7 @@ fn a_refused_head_is_said_once_per_cause_with_its_position_and_cleared_when_a_he
     clock += WELL_PAST_THE_HOUR_MILLIS;
     sd.daemon().set_head_writer_clock_millis(clock);
     sd.daemon().refuse_the_next_head_once();
-    let p1 = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let p1 = commit(port, &owner);
     assert_eq!(
         head_position(port),
         p1 + TIME_RECORD_RECORDS,
@@ -1821,7 +1710,7 @@ fn a_refused_head_is_said_once_per_cause_with_its_position_and_cleared_when_a_he
     // The same cause at the next commit — the trigger stays due, the head
     // is tried again — is NOT said again.
     sd.daemon().refuse_the_next_head_once();
-    let p2 = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let p2 = commit(port, &owner);
     assert_eq!(head_position(port), p2, "refused again: nothing landed but the write");
     assert_eq!(
         head_lines(&sd),
@@ -1830,14 +1719,14 @@ fn a_refused_head_is_said_once_per_cause_with_its_position_and_cleared_when_a_he
     );
     // Another cause: one line, with its own position.
     sd.daemon().refuse_the_next_head_once_as("another cause");
-    let p3 = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let p3 = commit(port, &owner);
     let another = refused(p3, "durability: another cause");
     assert_eq!(head_lines(&sd), [refused(p1, seam), another.clone()], "a new cause is news");
 
     // H2 — the next commit's head LANDS: the clearing, naming the landed
     // position, the three attempts refused — the one the memo kept unsaid
     // among them — the first refused position and the span.
-    let p4 = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let p4 = commit(port, &owner);
     assert_eq!(expect_latest_head(port)["position"].as_u64(), Some(p4), "the head landed");
     let said = head_lines(&sd);
     assert_eq!(said.len(), 3, "cleared once: {said:?}");
@@ -1852,14 +1741,14 @@ fn a_refused_head_is_said_once_per_cause_with_its_position_and_cleared_when_a_he
     // A landing with nothing on the memo says no clearing line.
     clock += WELL_PAST_THE_HOUR_MILLIS;
     sd.daemon().set_head_writer_clock_millis(clock);
-    let p5 = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let p5 = commit(port, &owner);
     assert_eq!(expect_latest_head(port)["position"].as_u64(), Some(p5), "another head landed");
     assert_eq!(head_lines(&sd).len(), 3, "a landing with nothing to clear says nothing");
     // The memo cleared: the seam's cause after a landing is said again.
     clock += WELL_PAST_THE_HOUR_MILLIS;
     sd.daemon().set_head_writer_clock_millis(clock);
     sd.daemon().refuse_the_next_head_once();
-    let p6 = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let p6 = commit(port, &owner);
     assert_eq!(
         head_lines(&sd).last(),
         Some(&refused(p6, seam)),
@@ -1921,9 +1810,7 @@ fn the_unclaimed_board_writes_no_head_at_startup() {
 /// `key: "system"`, and the staging draft's inserts are masked at every class.
 #[test]
 fn the_head_is_guest_readable_its_feed_entry_is_system_and_the_draft_is_masked() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = clock_origin();
 
@@ -2043,7 +1930,7 @@ fn board_under(dir: &Path, seed: Option<u64>, origin: u64) -> Board {
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     let mut clock = origin;
     for _ in 0..3 {
-        commit(port, &owner, CLAIMANT_ACCOUNT);
+        commit(port, &owner);
     }
     let trigger = force_head(&sd, &owner, CLAIMANT_ACCOUNT, &mut clock);
     let (live_head, _) = health(port);
@@ -2200,17 +2087,6 @@ fn head_writes_halted(port: u16) -> bool {
     json(&body)["writes"]["halted"].as_bool().expect("writes.halted")
 }
 
-/// Read the next announced position from `sse`, draining the opening event
-/// and any lower announces, until `target` is seen or the reads run out.
-fn await_announced(sse: &mut Sse, target: u64) {
-    for _ in 0..6 {
-        if sse.expect_commit() == target {
-            return;
-        }
-    }
-    panic!("the commit stream never announced {target}");
-}
-
 /// The parsed `commits.log` line for position `at`, read off the data dir as
 /// an operator would — `None` where the file holds no line for it.
 fn commits_log_entry(dir: &Path, at: u64) -> Option<Value> {
@@ -2234,9 +2110,7 @@ fn commits_log_entry(dir: &Path, at: u64) -> Option<Value> {
 /// path bypassing the catch (M6) would hole the feed here.
 #[test]
 fn the_head_writers_commit_that_panics_past_its_install_is_recorded_bare() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);
     assert!(head_record(port, &head_member(2)).is_none(), "the board starts at H.1");
 
@@ -2288,7 +2162,7 @@ fn the_head_writers_commit_that_panics_past_its_install_is_recorded_bare() {
 
     // A later commit lands and is recorded; the clock reset so no head is due.
     sd.daemon().set_head_writer_clock_millis(clock_origin());
-    let next = commit(port, &owner, CLAIMANT_ACCOUNT);
+    let next = commit(port, &owner);
     assert!(next > after, "the next commit lands past the head writer's bare position");
     sd.shutdown();
 

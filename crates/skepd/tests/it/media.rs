@@ -53,13 +53,6 @@ const UNKNOWN_CELL_SCHEMA: &str = "credential_refused:unknown_cell_schema";
 /// the value is no UTF-8 string and reads back as `atom_hex`: no JSON object.
 const DEF_HEX: &str = "0bff0001020304050607";
 
-fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/media/cells.json");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    serde_json::from_str(&text).expect("the fixture is JSON")
-}
-
 /// The canonical cell: the one form.
 fn canonical_cell() -> String {
     format!(r#"{{"type":"{KIND}","hash":"{HASH}","size":5}}"#)
@@ -201,12 +194,10 @@ fn assert_not_owner(v: &Value, op: &str, addr: &str) {
 /// bytes are among them, each by name. A refused vector commits nothing.
 #[test]
 fn the_vector_set_meets_one_verdict_at_the_daemons_parser() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let draft = owner_draft(port, &bare);
-    let fixture = fixture();
+    let fixture = media_fixture("cells.json");
     assert_eq!(fixture["kind"].as_str(), Some(KIND), "the fixture pins the kind this suite names");
     let mut landed = 0u64;
     let (mut cells, mut unknown) = (0, 0);
@@ -256,9 +247,7 @@ fn the_vector_set_meets_one_verdict_at_the_daemons_parser() {
 /// prose beside it lands.
 #[test]
 fn a_cell_inserted_into_a_draft_is_refused_in_p10s_form_and_nothing_commits() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let draft = owner_draft(port, &bare);
@@ -317,9 +306,7 @@ fn a_cell_inserted_into_a_draft_is_refused_in_p10s_form_and_nothing_commits() {
 /// `unbound_cell` as ever, and a stranger's `unbound_cell` too.
 #[test]
 fn a_cell_whose_hash_the_caller_deposited_under_its_own_lease_is_admitted() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let bytes = b"the picture's bytes";
@@ -385,9 +372,7 @@ fn a_cell_whose_hash_the_caller_deposited_under_its_own_lease_is_admitted() {
 /// — is admitted, and its picture's cell entered at the commit.
 #[test]
 fn every_value_naming_the_kind_is_judged_at_the_insert() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let pictures = [41, 42, 43, 44].map(|seed| seeded_bytes(5_000, seed));
     let [own, theirs, never, gone] = &pictures;
@@ -433,9 +418,7 @@ fn every_value_naming_the_kind_is_judged_at_the_insert() {
 /// twin — the ispan narrowed to its first value — is admitted.
 #[test]
 fn every_value_naming_the_kind_is_judged_at_the_shot() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let pictures = [45, 46, 47].map(|seed| seeded_bytes(5_000, seed));
@@ -704,9 +687,7 @@ fn h1_a_strangers_cell_over_another_accounts_named_hash_answers_in_the_same_time
     let cell = cell_of(&bytes, bytes.len() as u64);
     let mut rows = Vec::new();
     for (label, placed) in [("named by another account's cell, its lease lapsed", true), ("named by no cell", false)] {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let sd = spawn(dir.path());
-        let port = sd.port();
+        let (_dir, sd, port) = claimed_board();
         let bare = open_session(port, CLAIMANT_PRINCIPAL);
         if placed {
             put_whole(port, &bare, &bytes);
@@ -753,9 +734,7 @@ fn h1_a_blind_cells_answer_takes_the_same_time_with_and_without_a_deposit_under_
     let blind = blind_cell_of(&commitment);
     let mut rows = Vec::new();
     for (label, deposited) in [("a file deposited under the commitment's hex", true), ("no deposit", false)] {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let sd = spawn(dir.path());
-        let port = sd.port();
+        let (_dir, sd, port) = claimed_board();
         let bare = open_session(port, CLAIMANT_PRINCIPAL);
         if deposited {
             put_whole(port, &bare, &bytes);
@@ -1127,10 +1106,7 @@ fn engine_config(dir: &Path) -> KernelConfig {
 /// the declared deposit tests the type and not the atom (PUB-2.60).
 #[test]
 fn a_declared_deposit_of_a_cell_at_a_published_target_answers_published_target_ahead_of_the_binding() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
-    let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (_dir, sd, port, signed) = claimant_signed();
     let edition = edition_with(port, &signed, "pq");
     let fresh = next_content_ordinal(port, Some(&signed), &edition);
     assert_eq!(fresh, 3);
@@ -1291,9 +1267,7 @@ fn a_readers_shot_naming_a_draft_holding_a_cell_is_refused_not_owner_and_the_own
 /// untouched.
 #[test]
 fn every_order_ahead_of_the_door_stands() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(dir.path());
-    let port = sd.port();
+    let (_dir, sd, port) = claimed_board();
     let bare = open_session(port, CLAIMANT_PRINCIPAL);
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let draft = owner_draft(port, &bare);

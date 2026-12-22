@@ -3,7 +3,9 @@
 //! They are the in-memory engine every in-crate suite but the canon's and the
 //! types' stands up, the delegated account most of them start from, the
 //! address constructors they spell addresses with, and the published home
-//! beside a private draft that three of them deposit across.
+//! beside a private draft that three of them deposit across. Beside them: an
+//! account with its first document, and one mint, one insert and one link
+//! through the real drivers.
 //!
 //! `tests/it/common` is this module's twin for the integration suite, and the
 //! two cannot share: an integration test is a separate crate, which reaches
@@ -11,18 +13,24 @@
 //! file under `tests/`. So each owns its own copy of one small prologue.
 //!
 //! What a fixture mints stays that fixture's own where its flags are what its
-//! tests are about — a draft doc 1, say. The published home beside a later
-//! draft is here because three suites mint exactly that pair, and each would
+//! tests are about. The draft doc 1, and the published home beside a later
+//! draft, are here because three suites mint exactly each, and each would
 //! otherwise assert it afresh.
 
 use skep_address::{validate, Address, Nat, Tumbler};
-use skep_kernel::{CheckpointPolicy, Durability, KernelConfig, SaltSource};
+use skep_arrangement::{AsOf, Base, Deposit, InsertError, Shot, ShotIspan, VPos};
+use skep_content::Val;
+use skep_kernel::{CheckpointPolicy, Durability, KernelConfig, SaltSource, Seq, TxnError};
+use skep_links::{Caller, MakeLinkError, SlotArg};
 use skep_namespace::{HasM3, PrincipalId, BOOTSTRAP_PRINCIPAL};
 
-use crate::Engine;
+use crate::{Engine, World};
 
 /// The principal the fixtures delegate to and write as.
 pub(crate) const USER: PrincipalId = PrincipalId(7);
+
+/// [`USER`] as the stores' caller, the owner of what the fixtures mint.
+pub(crate) const OWNER: Caller = Caller::Principal(USER);
 
 /// Returns an engine over an in-memory kernel, with no journal.
 ///
@@ -66,9 +74,23 @@ pub(crate) fn addr(comps: &[u32]) -> Address {
 /// address is then not T4-valid.
 #[track_caller]
 pub(crate) fn element(doc: &Address, s: u32, n: u32) -> Address {
-    let comps =
-        doc.tumbler().iter().cloned().chain([Nat::from(0u32), Nat::from(s), Nat::from(n)]);
-    validate(Tumbler::new(comps).expect("nonempty")).expect("an element of a document is T4-valid")
+    beneath(doc, &[0, s, n], "an element of a document is T4-valid")
+}
+
+/// Returns the address `tail` beneath `prefix`, which no mint need have made.
+///
+/// # Panics
+///
+/// Panics with `words` where the address is not T4-valid.
+#[track_caller]
+pub(crate) fn beneath(prefix: &Address, tail: &[u32], words: &str) -> Address {
+    let comps = prefix.tumbler().iter().cloned().chain(tail.iter().map(|&c| Nat::from(c)));
+    validate(Tumbler::new(comps).expect("nonempty")).expect(words)
+}
+
+/// Returns a link slot naming `addr` alone.
+pub(crate) fn slot(addr: &Address) -> SlotArg {
+    SlotArg::Addrs(vec![addr.clone()])
 }
 
 /// Returns a fresh account under the genesis node `[1]`, delegated from π₀.
@@ -97,6 +119,113 @@ pub(crate) fn delegated_account(engine: &Engine, principal: PrincipalId) -> Addr
     account
 }
 
+/// Returns a document minted in `account` for `owner`, the principal it seats.
+///
+/// # Panics
+///
+/// Panics with `words` where the mint is refused.
+#[track_caller]
+pub(crate) fn mint(
+    engine: &Engine,
+    owner: PrincipalId,
+    account: &Address,
+    published: Option<bool>,
+    words: &str,
+) -> Address {
+    engine.namespace().create_new_document(owner, account, published).expect(words).0
+}
+
+/// Returns a fresh account of [`USER`]'s and its first document.
+///
+/// The flag decides what that document is: none, the account's published
+/// home (PUB-8.21); `false`, a private doc 1; `true`, a published edition.
+///
+/// # Panics
+///
+/// Panics with `words` where the mint is refused.
+#[track_caller]
+pub(crate) fn an_account_with_a_document(
+    engine: &Engine,
+    published: Option<bool>,
+    words: &str,
+) -> (Address, Address) {
+    let acct = delegated_account(engine, USER);
+    let doc = mint(engine, USER, &acct, published, words);
+    (acct, doc)
+}
+
+/// Returns an engine, [`USER`]'s account in it, and its one draft.
+///
+/// The draft is the account's first mint, by an explicit `false`: a private
+/// doc 1, with no published home beside it.
+///
+/// # Panics
+///
+/// Panics with `words` where the mint is refused.
+#[track_caller]
+pub(crate) fn a_draft_doc_1(words: &str) -> (Engine, Address, Address) {
+    let engine = mem_engine();
+    let (acct, draft) = an_account_with_a_document(&engine, Some(false), words);
+    (engine, acct, draft)
+}
+
+/// Inserts `values` into `doc`'s content at `ordinal`, as of the head.
+///
+/// The answer is the driver's own, so a test says at its own line what a
+/// refusal would mean.
+pub(crate) fn insert(
+    engine: &Engine,
+    caller: Caller,
+    doc: &Address,
+    ordinal: u32,
+    values: Vec<Val>,
+    deposit: Deposit,
+) -> Result<(Address, Seq), TxnError<InsertError>> {
+    let as_of = AsOf::Typed(engine.kernel().current_seq());
+    let at = VPos::content(Nat::from(ordinal));
+    engine.vstream().insert(caller, doc, at, values, deposit, as_of)
+}
+
+/// Deposits a link in `home` at `caller`'s own visibility class.
+///
+/// The answer is the driver's own, as [`insert`]'s is.
+pub(crate) fn make_link(
+    engine: &Engine,
+    caller: Caller,
+    home: &Address,
+    from: SlotArg,
+    to: SlotArg,
+    ty: SlotArg,
+) -> Result<(Address, Seq), TxnError<MakeLinkError>> {
+    engine.linkstore(&World::visible_to(caller)).makelink(caller, home, from, to, ty)
+}
+
+/// Returns a link of [`OWNER`]'s in `home`, both its ends empty.
+///
+/// Its type is `home`'s never-minted [`element`] of subspace 3 at ordinal
+/// `n`, so it stands in a coverage class of its own.
+///
+/// # Panics
+///
+/// Panics with `words` where the link is refused.
+#[track_caller]
+pub(crate) fn bare_link(engine: &Engine, home: &Address, n: u32, words: &str) -> Address {
+    let (from, to) = (SlotArg::Addrs(Vec::new()), SlotArg::Addrs(Vec::new()));
+    make_link(engine, OWNER, home, from, to, slot(&element(home, 3, n))).expect(words).0
+}
+
+/// Returns a shot of `ispans` against `base`, publishing `draft`.
+///
+/// It names no other draft, keeps no base and lists no stretch.
+pub(crate) fn shot_of(
+    base: Option<Base>,
+    draft: Option<&Address>,
+    ispans: Vec<ShotIspan>,
+) -> Shot {
+    let draft = draft.cloned();
+    Shot { base, draft, also: vec![], keep_base: false, ispans, stretches: Vec::new() }
+}
+
 /// Returns an account's published home and private draft, with their engine.
 ///
 /// The account is [`USER`]'s, and the engine is the in-memory one that
@@ -114,13 +243,8 @@ pub(crate) fn delegated_account(engine: &Engine, principal: PrincipalId) -> Addr
 #[track_caller]
 pub(crate) fn a_published_home_and_a_private_draft() -> (Engine, Address, Address) {
     let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (home, _) =
-        engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
-    let (draft, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, None)
-        .expect("a later mint, private");
+    let (acct, home) = an_account_with_a_document(&engine, None, "the home mint");
+    let draft = mint(&engine, USER, &acct, None, "a later mint, private");
     {
         let snap = engine.kernel().snapshot();
         let world = snap.world();

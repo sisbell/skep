@@ -1,10 +1,13 @@
 use skep_address::{validate, Nat, Span};
-use skep_arrangement::AsOf;
-use skep_arrangement::{Caller, Deposit, VPos, VSpec};
+use skep_arrangement::{Deposit, M5State, VSpec};
 use skep_content::Val;
 use skep_links::SlotArg;
 
-use crate::testkit::{a_published_home_and_a_private_draft, delegated_account, mem_engine, USER};
+use crate::canon::TreeDe;
+use crate::testkit::{
+    a_draft_doc_1, a_published_home_and_a_private_draft, beneath, insert, make_link, slot, OWNER,
+    USER,
+};
 use crate::Engine;
 
 use super::*;
@@ -25,6 +28,17 @@ pub(super) fn render_of(tree: &SerdeTree) -> String {
     tree.to_string()
 }
 
+/// The slice `slice`'s ispan-sequence rendering reads back as, which must be
+/// equal to it.
+#[track_caller]
+fn read_back_from_its_ispans(slice: &M5State) -> M5State {
+    let rendered = to_tree(&slice.as_ispan_sequences());
+    let read_back = M5State::from_ispan_sequences(TreeDe(&rendered))
+        .expect("the rendered slice reads back through M5's doors");
+    assert_eq!(read_back, *slice, "the slice read back is the slice rendered");
+    read_back
+}
+
 /// An in-memory engine whose every slice holds something, driven through
 /// the real drivers: an account and a document (M3), two content values
 /// (M4, arranged by M5), and one link (M7) — the account off the crate's
@@ -33,35 +47,13 @@ pub(super) fn render_of(tree: &SerdeTree) -> String {
 /// tests, which need a world holding an entry in every family the
 /// reduction reaches.
 pub(super) fn populated_world() -> (Engine, World) {
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
     // A DRAFT (explicit `false`): the flagless first mint would be the
     // published home, which takes no in-place edit (PUB-2.11).
-    let (doc, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(false))
-        .expect("the delegated owner may create a document");
-    engine
-        .vstream()
-        .insert(
-            Caller::Principal(USER),
-            &doc,
-            VPos { subspace: Nat::from(1u32), ordinal: Nat::from(1u32) },
-            vec![Val::new(vec![b'a']), Val::new(vec![b'b'])],
-            Deposit::Undeclared,
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
-        .expect("insert succeeds");
-    engine
-        .linkstore(&World::visible_to(Caller::Principal(USER)))
-        .makelink(
-            Caller::Principal(USER),
-            &doc,
-            SlotArg::Resolve(vec![vspec(&doc, 1, 1)]),
-            SlotArg::Resolve(vec![vspec(&doc, 2, 1)]),
-            SlotArg::Resolve(vec![vspec(&doc, 1, 2)]),
-        )
-        .expect("makelink succeeds");
+    let (engine, _acct, doc) = a_draft_doc_1("the delegated owner may create a document");
+    let values = vec![Val::new(vec![b'a']), Val::new(vec![b'b'])];
+    insert(&engine, OWNER, &doc, 1, values, Deposit::Undeclared).expect("insert succeeds");
+    let over = |ordinal, width| SlotArg::Resolve(vec![vspec(&doc, ordinal, width)]);
+    make_link(&engine, OWNER, &doc, over(1, 1), over(2, 1), over(1, 2)).expect("makelink succeeds");
 
     let world = engine.kernel().snapshot().world().clone();
     (engine, world)
@@ -118,16 +110,9 @@ fn the_links_slice_renders_each_link_as_the_whole_link_deposited() {
     // an element twice, each a unit span on an axis of another depth.
     let account = skep_address::parent(&home).expect("a document has an account");
     let named = vec![home.clone(), account.clone(), element(2), element(2)];
-    let (second, _) = engine
-        .linkstore(&World::visible_to(Caller::Principal(USER)))
-        .makelink(
-            Caller::Principal(USER),
-            &home,
-            SlotArg::Addrs(named.clone()),
-            SlotArg::Addrs(vec![]),
-            SlotArg::Addrs(vec![element(1)]),
-        )
-        .expect("makelink succeeds");
+    let (from, to) = (SlotArg::Addrs(named.clone()), SlotArg::Addrs(vec![]));
+    let (second, _) =
+        make_link(&engine, OWNER, &home, from, to, slot(&element(1))).expect("makelink succeeds");
     let world = engine.kernel().snapshot().world().clone();
     let first = world.links.match_links(&[], View::Audit).into_iter().next().expect("the fixture's link");
     assert_ne!(first, second);
@@ -172,39 +157,21 @@ fn field<'t>(tree: &'t SerdeTree, name: &str) -> &'t SerdeTree {
 #[test]
 fn a_dump_renders_each_ispan_list_as_its_ispans_whatever_its_shape() {
     use serde::Deserialize;
-    use skep_arrangement::{M5State, Ispan};
+    use skep_arrangement::Ispan;
 
-    use crate::canon::TreeDe;
-
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (doc, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(false))
-        .expect("the delegated owner may create a document");
+    let (engine, _acct, doc) = a_draft_doc_1("the delegated owner may create a document");
     // Forty values, each inserted before everything the draft holds: forty
     // ispans, none I-adjacent to the next, in a list grown a splice at a time.
     for byte in 0..40u8 {
-        engine
-            .vstream()
-            .insert(
-                Caller::Principal(USER),
-                &doc,
-                VPos { subspace: Nat::from(1u32), ordinal: Nat::from(1u32) },
-                vec![Val::new(vec![b'a' + byte % 26])],
-                Deposit::Undeclared,
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
-            .expect("insert succeeds");
+        let value = vec![Val::new(vec![b'a' + byte % 26])];
+        insert(&engine, OWNER, &doc, 1, value, Deposit::Undeclared).expect("insert succeeds");
     }
     let grown = engine.kernel().snapshot().world().clone();
     assert_eq!(grown.arrangement.content_ispan_count(&doc), 40, "the premise: forty ispans");
 
     // The same slice read back from its ispan-sequence rendering: every list
     // built at once from its ispans.
-    let rendered = to_tree(&grown.arrangement.as_ispan_sequences());
-    let read_back = M5State::from_ispan_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
-    assert_eq!(read_back, grown.arrangement, "the slice read back is the slice rendered");
+    let read_back = read_back_from_its_ispans(&grown.arrangement);
     let at_once = World { arrangement: read_back, ..grown.clone() };
     assert_ne!(
         render_of(&to_tree(&at_once.arrangement)),
@@ -255,14 +222,10 @@ fn a_dump_renders_each_ispan_list_as_its_ispans_whatever_its_shape() {
 fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
     use serde::Deserialize;
     use skep_address::Tumbler;
-    use skep_arrangement::{M5Rec, M5State, Ispan};
+    use skep_arrangement::{M5Rec, Ispan};
     use skep_kernel::Seq;
 
-    use crate::canon::TreeDe;
-
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (doc, _) = engine.namespace().create_new_document(USER, &acct, Some(false)).expect("the delegated owner may create a document");
+    let (engine, _acct, doc) = a_draft_doc_1("the delegated owner may create a document");
     let world = engine.kernel().snapshot().world().clone();
     let address = |comps: &[u32]| validate(Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty")).expect("an address");
     // No foreign crate builds an `M5Rec`, so each record is decoded from
@@ -291,9 +254,7 @@ fn a_dump_is_the_same_whatever_numbers_the_slice_gives_its_origins() {
     let numbered_by_the_fold = World { arrangement: folded.clone(), ..world.clone() };
 
     // The same slice read back from its ispan-sequence rendering.
-    let rendered = to_tree(&folded.as_ispan_sequences());
-    let read_back = M5State::from_ispan_sequences(TreeDe(&rendered)).expect("the rendered slice reads back through M5's doors");
-    assert_eq!(read_back, folded, "the slice read back is the slice rendered");
+    let read_back = read_back_from_its_ispans(&folded);
     // The origins lead a slice's checkpoint form, in the order numbered:
     // their count, then each as M1 writes a component sequence. The two
     // slices write the same count and another first origin.
@@ -393,9 +354,7 @@ fn the_hint_check_refuses_a_populated_index_that_drifted_from_its_rebuild() {
         .expect("the fixture's draft")
         .owner_account
         .clone();
-    let comps = owner.tumbler().iter().cloned().chain([Nat::from(0u32), Nat::from(99u32)]);
-    let phantom = validate(Tumbler::new(comps).expect("nonempty"))
-        .expect("a document-tier address under the owner is T4-valid");
+    let phantom = beneath(&owner, &[0, 99], "a document-tier address under the owner is T4-valid");
     let wider = World { drafts: world.drafts.update(phantom, owner), ..world.clone() };
     engine
         .check_hints_of(&wider)
@@ -404,16 +363,8 @@ fn the_hint_check_refuses_a_populated_index_that_drifted_from_its_rebuild() {
     // The grant fold, holding a record of ANOTHER world's: an admitted
     // grant deposited through a second engine, carried over whole.
     let (granting, home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    granting
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &home,
-            SlotArg::Addrs(vec![draft]),
-            SlotArg::Addrs(vec![]),
-            SlotArg::Addrs(vec![crate::types::t_grant().clone()]),
-        )
+    let (to_nobody, class) = (SlotArg::Addrs(vec![]), slot(crate::types::t_grant()));
+    make_link(&granting, OWNER, &home, slot(&draft), to_nobody, class)
         .expect("a grant in the issuer's own doc 1");
     let granted = granting.kernel().snapshot().world().clone();
     assert_eq!(granted.universal_grants().len(), 1, "the premise: the grant is admitted");

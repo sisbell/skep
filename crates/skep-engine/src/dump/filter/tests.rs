@@ -1,6 +1,5 @@
 use skep_address::parent;
-use skep_arrangement::AsOf;
-use skep_arrangement::{trunk_of, Base, Caller, Deposit, Ispan, Shot, ShotIspan, VPos};
+use skep_arrangement::{trunk_of, Base, Deposit, Ispan, ShotIspan};
 use skep_content::Val;
 use skep_kernel::TxnError;
 use skep_links::{
@@ -10,8 +9,12 @@ use skep_namespace::{mailbox_address, PrincipalId};
 
 use crate::dump::tests::{populated_world, render_of, vspec};
 use crate::dump::{dump, dump_tree, dump_visible, BANNER};
-use crate::testkit::{a_published_home_and_a_private_draft, delegated_account, element, USER};
+use crate::testkit::{
+    a_published_home_and_a_private_draft, bare_link, delegated_account, element, insert, make_link,
+    mint, shot_of, slot, OWNER, USER,
+};
 use crate::world::World;
+use crate::Engine;
 
 use super::*;
 
@@ -329,11 +332,7 @@ fn the_guest_filter_drops_a_draft_s_entries_and_keeps_the_namespace_slice_and_gr
     let full = dump_tree(&world);
     let guest = tree_visible_to(&world, None);
 
-    let len_at = |tree: &SerdeTree, path: &[&str]| match at_path(tree, path) {
-        Some(SerdeTree::Map(entries)) => entries.len(),
-        Some(SerdeTree::Seq(items)) => items.len(),
-        other => panic!("{path:?}: expected a map or a sequence, got {other:?}"),
-    };
+    let len_at = |tree: &SerdeTree, path: &[&str]| shape_and_len(tree, path).1;
     for path in [
         &["authoritative", "content", "map"][..],
         &["authoritative", "arrangement", "arrangements"],
@@ -383,54 +382,29 @@ fn the_guest_filter_drops_a_draft_s_entries_and_keeps_the_namespace_slice_and_gr
 #[test]
 fn every_birth_memo_key_is_a_version_member_whose_state_the_guest_reads() {
     let (engine, home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    let (start, _) = engine
-        .vstream()
-        .insert(
-            caller,
-            &draft,
-            VPos { subspace: Nat::from(1u32), ordinal: Nat::from(1u32) },
-            vec![Val::new(vec![b'd'])],
-            Deposit::Undeclared,
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let value = vec![Val::new(vec![b'd'])];
+    let (start, _) = insert(&engine, OWNER, &draft, 1, value, Deposit::Undeclared)
         .expect("the owner writes its draft");
     let (birth_member, _) = engine
         .vstream()
         .version(USER, &home, None)
         .expect("an owned version of the published home");
     let account = parent(&home).expect("a document's parent is its account");
-    let (edition, _) = engine
-        .namespace()
-        .create_new_document(USER, &account, Some(true))
-        .expect("a published edition, memberless");
-    let shot = Shot {
-        base: None,
-        draft: Some(draft.clone()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![ShotIspan {
-            origin: draft.clone(),
-            ispan: Ispan::new(start, Nat::from(1u32)).expect("the draft's one value"),
-        }],
-        stretches: Vec::new(),
+    let edition = mint(&engine, USER, &account, Some(true), "a published edition, memberless");
+    let placed = ShotIspan {
+        origin: draft.clone(),
+        ispan: Ispan::new(start, Nat::from(1u32)).expect("the draft's one value"),
     };
+    let shot = shot_of(None, Some(&draft), vec![placed]);
     let (shot_member, _) = engine
         .vstream()
-        .publish(caller, &edition, &shot, &World::visible_to(caller))
+        .publish(OWNER, &edition, &shot, &World::visible_to(OWNER))
         .expect("the birth shot from the draft into the edition");
     let extent = engine.kernel().snapshot().world().arrangement.content_count(&shot_member);
-    let based = Shot {
-        base: Some(Base { member: shot_member.clone(), extent }),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![],
-        stretches: Vec::new(),
-    };
+    let based = shot_of(Some(Base { member: shot_member.clone(), extent }), None, vec![]);
     let (based_member, _) = engine
         .vstream()
-        .publish(caller, &edition, &based, &World::visible_to(caller))
+        .publish(OWNER, &edition, &based, &World::visible_to(OWNER))
         .expect("a shot off the birth member, its base recorded");
     let world = engine.kernel().snapshot().world().clone();
     let full = dump_tree(&world);
@@ -528,47 +502,33 @@ fn every_birth_memo_key_is_a_version_member_whose_state_the_guest_reads() {
 fn every_reduced_family_in_a_draft() -> World {
     let (engine, world) = populated_world();
     let draft = the_one_draft(&world);
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
     delegated_account(&engine, FORKER);
     engine
         .vstream()
         .version(FORKER, &draft, None)
         .expect("the forker's cross-owner version of the draft, a private fork of its own");
     let account = parent(&draft).expect("a document's parent is its account");
-    let (edition, _) = engine
-        .namespace()
-        .create_new_document(USER, &account, Some(true))
-        .expect("a published edition of the owner's, memberless");
+    let words = "a published edition of the owner's, memberless";
+    let edition = mint(&engine, USER, &account, Some(true), words);
     engine
         .vstream()
         .stage(USER, &edition)
         .expect("the owner's staged draft of its edition, a private document with a recorded base");
-    let writer = engine.linkstore(&visibility);
-    let ordinary_link = |n: u32| {
-        writer
-            .makelink(
-                caller,
-                &draft,
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(vec![element(&draft, 3, n)]),
-            )
-            .expect("a link in the owner's own draft")
-            .0
-    };
+    let ordinary_link = |n| bare_link(&engine, &draft, n, "a link in the owner's own draft");
     // Two endpoints for the supersession claim, and one link to retract.
     let (old, new, retracted) = (ordinary_link(41), ordinary_link(42), ordinary_link(43));
+    let visibility = World::visible_to(OWNER);
+    let writer = engine.linkstore(&visibility);
     writer
-        .assert_sup(caller, &draft, &old, &new)
+        .assert_sup(OWNER, &draft, &old, &new)
         .expect("a supersession claim over two of the draft's links");
-    writer.nullify(caller, &draft, &retracted).expect("the owner retracts its own link");
+    writer.nullify(OWNER, &draft, &retracted).expect("the owner retracts its own link");
     // One managed tuple per remaining shipped class, over members of the
     // draft — which is what puts the predicate projections in the tree.
     for ty in [ShippedType::Retired, ShippedType::PredDef, ShippedType::PredStable] {
         let class = engine.registry().reserved_type(ty).clone();
         writer
-            .emit(caller, &draft, &class, &element(&draft, 1, 9), &[])
+            .emit(OWNER, &draft, &class, &element(&draft, 1, 9), &[])
             .unwrap_or_else(|e| panic!("a {ty:?} tuple in the owner's own draft: {e:?}"));
     }
     engine.kernel().snapshot().world().clone()
@@ -626,23 +586,29 @@ fn every_reduced_path_actually_reduces() {
     // The one entry whose reduction has a SECOND shape level: an edge's
     // value must be a sequence, or the pair test — and with it the claim's
     // home — never runs on it.
-    match at_path(&full, &["hints", "supersession"]) {
-        Some(SerdeTree::Map(entries)) => {
-            assert!(!entries.is_empty(), "the fixture must render an edge");
-            for (old, succs) in entries.iter() {
-                assert!(
-                    matches!(succs, SerdeTree::Seq(_)),
-                    "hints.supersession {old}: an edge's successors are a sequence, and \
-                     a value of any other shape is kept on its KEY alone"
-                );
-            }
-        }
-        other => panic!("hints.supersession is a map, got {other:?}"),
+    let edges = edges_of(&full);
+    assert!(!edges.is_empty(), "the fixture must render an edge");
+    for (old, succs) in edges {
+        assert!(
+            matches!(succs, SerdeTree::Seq(_)),
+            "hints.supersession {old}: an edge's successors are a sequence, and \
+             a value of any other shape is kept on its KEY alone"
+        );
     }
     // …and the reduction is still the identity under the total predicate
     // over this much richer world, which is what the two re-derivations'
     // standing obligations rest on.
     assert_eq!(dump_visible(&world, &|_: &Address| true), dump(&world));
+}
+
+/// A `pred_def`-typed link over `members`, deposited in `draft` through the
+/// OPEN surface.
+#[track_caller]
+fn a_predicate_link(engine: &Engine, draft: &Address, members: SlotArg) -> Address {
+    let (to, class) = (SlotArg::Addrs(Vec::new()), slot(&ReservedAddrs::format().pred_def));
+    make_link(engine, OWNER, draft, members, to, class)
+        .expect("a predicate-classed link deposits through the open surface")
+        .0
 }
 
 /// The PREDICATE classes are open where the supersession class is closed:
@@ -658,21 +624,10 @@ fn every_reduced_path_actually_reduces() {
 fn one_open_surface_deposit_puts_many_members_in_a_projection() {
     let (engine, world) = populated_world();
     let draft = the_one_draft(&world);
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
     let members: Vec<Address> = (10..26u32).map(|n| element(&draft, 1, n)).collect();
     // ONE link, sixteen denoted members, through the OPEN surface — a
     // shape `emit`'s `enc({from})` could never build.
-    engine
-        .linkstore(&visibility)
-        .makelink(
-            caller,
-            &draft,
-            SlotArg::Addrs(members.clone()),
-            SlotArg::Addrs(Vec::new()),
-            SlotArg::Addrs(vec![ReservedAddrs::format().pred_def]),
-        )
-        .expect("a predicate-classed link deposits through the open surface");
+    a_predicate_link(&engine, &draft, SlotArg::Addrs(members.clone()));
 
     let world = engine.kernel().snapshot().world().clone();
     let full = dump_tree(&world);
@@ -704,29 +659,12 @@ fn one_open_surface_deposit_puts_many_members_in_a_projection() {
 #[test]
 fn a_mixed_subject_slot_keys_the_member_it_denotes_as_members_does() {
     let (engine, _home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    engine
-        .vstream()
-        .insert(
-            caller,
-            &draft,
-            VPos { subspace: Nat::from(1u32), ordinal: Nat::from(1u32) },
-            vec![Val::new(vec![b'x']), Val::new(vec![b'y']), Val::new(vec![b'z'])],
-            Deposit::Undeclared,
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let values = vec![Val::new(vec![b'x']), Val::new(vec![b'y']), Val::new(vec![b'z'])];
+    insert(&engine, OWNER, &draft, 1, values, Deposit::Undeclared)
         .expect("the owner writes its draft");
     // One position, then two: a unit-depth span beside one that is not.
-    let (tuple, _) = engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &draft,
-            SlotArg::Resolve(vec![vspec(&draft, 1, 1), vspec(&draft, 2, 2)]),
-            SlotArg::Addrs(Vec::new()),
-            SlotArg::Addrs(vec![ReservedAddrs::format().pred_def]),
-        )
-        .expect("a predicate-classed link deposits through the open surface");
+    let mixed = SlotArg::Resolve(vec![vspec(&draft, 1, 1), vspec(&draft, 2, 2)]);
+    let tuple = a_predicate_link(&engine, &draft, mixed);
     let world = engine.kernel().snapshot().world().clone();
     let from = world.links.readlink(&tuple).expect("the tuple is resident").from_slot();
     assert!(
@@ -764,8 +702,7 @@ fn a_mixed_subject_slot_keys_the_member_it_denotes_as_members_does() {
 fn no_door_admits_a_wide_endpoint_into_the_supersession_class() {
     let (engine, world) = populated_world();
     let draft = the_one_draft(&world);
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
+    let visibility = World::visible_to(OWNER);
     let writer = engine.linkstore(&visibility);
     let sup = engine.registry().reserved_type(ShippedType::Supersedes).clone();
     let sup_addr = ReservedAddrs::format().supersedes;
@@ -775,7 +712,7 @@ fn no_door_admits_a_wide_endpoint_into_the_supersession_class() {
     assert!(
         matches!(
             writer.makelink(
-                caller,
+                OWNER,
                 &draft,
                 SlotArg::Addrs(Vec::new()),
                 SlotArg::Addrs(Vec::new()),
@@ -787,25 +724,14 @@ fn no_door_admits_a_wide_endpoint_into_the_supersession_class() {
     );
     assert!(
         matches!(
-            writer.emit(caller, &draft, &sup, &sup_addr, &[]),
+            writer.emit(OWNER, &draft, &sup, &sup_addr, &[]),
             Err(TxnError::Rejected(EmitError::SupersessionClass))
         ),
         "emit must refuse the supersession class"
     );
 
     // Two ordinary links of the draft, to be the endpoints below.
-    let ordinary_link = |n: u32| {
-        writer
-            .makelink(
-                caller,
-                &draft,
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(vec![element(&draft, 3, n)]),
-            )
-            .expect("a link in the owner's own draft")
-            .0
-    };
+    let ordinary_link = |n| bare_link(&engine, &draft, n, "a link in the owner's own draft");
     let (old, new) = (ordinary_link(41), ordinary_link(42));
 
     // The THIRD door, and the one no open surface guards: `editlink`
@@ -817,7 +743,7 @@ fn no_door_admits_a_wide_endpoint_into_the_supersession_class() {
     let wide = Link::triple(enc([&old, &new]), enc([&new]), enc([&sup_addr]));
     assert!(
         matches!(
-            writer.editlink(caller, &old, wide, &draft, &draft),
+            writer.editlink(OWNER, &old, wide, &draft, &draft),
             Err(TxnError::Rejected(EditLinkError::DcViolation))
         ),
         "editlink must refuse a supersedes-classed successor with a two-address endpoint"
@@ -833,11 +759,11 @@ fn no_door_admits_a_wide_endpoint_into_the_supersession_class() {
     // class already would absorb it.
     let narrow = Link::triple(enc([&new]), enc([&old]), enc([&sup_addr]));
     writer
-        .editlink(caller, &old, narrow, &draft, &draft)
+        .editlink(OWNER, &old, narrow, &draft, &draft)
         .expect("a schema-conforming supersedes-classed successor deposits");
 
     // …and the managed surface's own claim, built rather than accepted.
-    writer.assert_sup(caller, &draft, &old, &new).expect("the managed claim deposits");
+    writer.assert_sup(OWNER, &draft, &old, &new).expect("the managed claim deposits");
 
     // So what IS in the class is what those doors let through — the
     // admitted successor, `editlink`'s own claim over it, and
@@ -861,37 +787,29 @@ fn no_door_admits_a_wide_endpoint_into_the_supersession_class() {
 /// governs.
 fn a_draft_homed_claim_over_public_links() -> World {
     let (engine, home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
     // Two public links in the home under never-minted types in its own
     // subspace 3 (address-form slots, empty endsets).
-    let public_link = |n: u32| {
-        engine
-            .linkstore(&visibility)
-            .makelink(
-                caller,
-                &home,
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(vec![element(&home, 3, n)]),
-            )
-            .expect("a public link in the home")
-            .0
-    };
+    let public_link = |n| bare_link(&engine, &home, n, "a public link in the home");
     let (old, new) = (public_link(41), public_link(42));
     // The claim: homed in the DRAFT, over the two public links.
     engine
-        .linkstore(&visibility)
-        .assert_sup(caller, &draft, &old, &new)
+        .linkstore(&World::visible_to(OWNER))
+        .assert_sup(OWNER, &draft, &old, &new)
         .expect("a draft-homed supersession claim over public links");
     engine.kernel().snapshot().world().clone()
 }
 
-fn edge_count(tree: &SerdeTree) -> usize {
+/// The entries of `hints.supersession`, an edge's old endpoint its key.
+#[track_caller]
+fn edges_of(tree: &SerdeTree) -> &[(SerdeTree, SerdeTree)] {
     match at_path(tree, &["hints", "supersession"]) {
-        Some(SerdeTree::Map(entries)) => entries.len(),
+        Some(SerdeTree::Map(entries)) => entries,
         other => panic!("hints.supersession is a map, got {other:?}"),
     }
+}
+
+fn edge_count(tree: &SerdeTree) -> usize {
+    edges_of(tree).len()
 }
 
 /// The two shapes a PREDICATE PROJECTION can take across the draft
@@ -909,8 +827,7 @@ fn edge_count(tree: &SerdeTree) -> usize {
 /// Returns the world, then the public member and the private one.
 fn predicate_tuples_across_the_draft_boundary() -> (World, Address, Address) {
     let (engine, home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
+    let visibility = World::visible_to(OWNER);
     // A content position of each — never minted, which `emit` does not
     // require of a member and which keeps the two slices empty.
     let (public_member, private_member) = (element(&home, 1, 1), element(&draft, 1, 1));
@@ -918,12 +835,12 @@ fn predicate_tuples_across_the_draft_boundary() -> (World, Address, Address) {
     // The draft-homed registration OF the public member…
     engine
         .linkstore(&visibility)
-        .emit(caller, &draft, &pred_stable, &public_member, &[])
+        .emit(OWNER, &draft, &pred_stable, &public_member, &[])
         .expect("a draft-homed registration over a public member");
     // …and the public registration of the draft's own member.
     engine
         .linkstore(&visibility)
-        .emit(caller, &home, &pred_stable, &private_member, &[])
+        .emit(OWNER, &home, &pred_stable, &private_member, &[])
         .expect("a home-homed registration over a draft's member");
     let world = engine.kernel().snapshot().world().clone();
     (world, public_member, private_member)
@@ -1066,29 +983,17 @@ fn the_filter_over_a_supersession_edge_is_the_identity_under_the_total_predicate
 /// world and the retracted public claim.
 fn a_retracted_public_claim_beside_an_operative_draft_claim() -> (World, Address) {
     let (engine, home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
-    let writer = engine.linkstore(&visibility);
-    let public_link = |n: u32| {
-        writer
-            .makelink(
-                caller,
-                &home,
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(vec![element(&home, 3, n)]),
-            )
-            .expect("a public link in the home")
-            .0
-    };
+    let public_link = |n| bare_link(&engine, &home, n, "a public link in the home");
     let (old, new) = (public_link(41), public_link(42));
+    let visibility = World::visible_to(OWNER);
+    let writer = engine.linkstore(&visibility);
     let public_claim =
-        writer.assert_sup(caller, &home, &old, &new).expect("a claim in the published home").0.into_address();
-    writer.nullify(caller, &home, &public_claim).expect("the owner retracts its own claim");
+        writer.assert_sup(OWNER, &home, &old, &new).expect("a claim in the published home").0.into_address();
+    writer.nullify(OWNER, &home, &public_claim).expect("the owner retracts its own claim");
     // A retracted incumbent is invisible to the managed gate's dedup, so
     // the same edge asserted from the draft is a FRESH claim.
     let draft_claim = writer
-        .assert_sup(caller, &draft, &old, &new)
+        .assert_sup(OWNER, &draft, &old, &new)
         .expect("the same edge, from the draft")
         .0
         .into_address();
@@ -1125,44 +1030,30 @@ fn a_retracted_public_claim_does_not_carry_a_draft_s_edge_to_the_guest() {
 /// and the public link the second edge runs out of.
 fn public_claims_across_a_draft_endpoint() -> (World, Address, Address) {
     let (engine, home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
-    let writer = engine.linkstore(&visibility);
-    let link_in = |doc: &Address, n: u32| {
-        writer
-            .makelink(
-                caller,
-                doc,
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(Vec::new()),
-                SlotArg::Addrs(vec![element(doc, 3, n)]),
-            )
-            .expect("a link in the owner's own document")
-            .0
-    };
+    let link_in =
+        |doc: &Address, n| bare_link(&engine, doc, n, "a link in the owner's own document");
     let draft_link = link_in(&draft, 41);
     let (into, out_of) = (link_in(&home, 42), link_in(&home, 43));
+    let visibility = World::visible_to(OWNER);
+    let writer = engine.linkstore(&visibility);
     writer
-        .assert_sup(caller, &home, &draft_link, &into)
+        .assert_sup(OWNER, &home, &draft_link, &into)
         .expect("a published claim out of the draft's link");
     writer
-        .assert_sup(caller, &home, &out_of, &draft_link)
+        .assert_sup(OWNER, &home, &out_of, &draft_link)
         .expect("a published claim into the draft's link");
     (engine.kernel().snapshot().world().clone(), draft_link, out_of)
 }
 
 /// The dotted addresses `hints.supersession` keys its edges by.
 fn edge_keys(tree: &SerdeTree) -> Vec<String> {
-    match at_path(tree, &["hints", "supersession"]) {
-        Some(SerdeTree::Map(entries)) => entries
-            .iter()
-            .map(|(k, _)| match k {
-                SerdeTree::Str(s) => s.clone(),
-                other => panic!("hints.supersession keys are dotted addresses, got {other:?}"),
-            })
-            .collect(),
-        other => panic!("hints.supersession is a map, got {other:?}"),
-    }
+    edges_of(tree)
+        .iter()
+        .map(|(k, _)| match k {
+            SerdeTree::Str(s) => s.clone(),
+            other => panic!("hints.supersession keys are dotted addresses, got {other:?}"),
+        })
+        .collect()
 }
 
 /// An EDGE's two ENDPOINTS are link addresses, each judged by its own home,
@@ -1199,20 +1090,19 @@ fn an_edge_with_a_draft_endpoint_leaves_the_guest_s_edges_though_its_claim_is_pu
 fn a_member_asserted_by_a_retracted_public_tuple_and_an_operative_draft_tuple(
 ) -> (World, Address) {
     let (engine, home, draft) = a_published_home_and_a_private_draft();
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
+    let visibility = World::visible_to(OWNER);
     let writer = engine.linkstore(&visibility);
     let member = element(&home, 1, 1);
     let pred_stable = engine.registry().reserved_type(ShippedType::PredStable).clone();
     let public_tuple = writer
-        .emit(caller, &home, &pred_stable, &member, &[])
+        .emit(OWNER, &home, &pred_stable, &member, &[])
         .expect("a registration in the published home")
         .0
         .into_address();
-    writer.nullify(caller, &home, &public_tuple).expect("the owner retracts its own tuple");
+    writer.nullify(OWNER, &home, &public_tuple).expect("the owner retracts its own tuple");
     // As above: the retracted incumbent is invisible to `emit`'s dedup.
     let draft_tuple = writer
-        .emit(caller, &draft, &pred_stable, &member, &[])
+        .emit(OWNER, &draft, &pred_stable, &member, &[])
         .expect("the same registration, from the draft")
         .0
         .into_address();

@@ -1,9 +1,8 @@
 use serde::Deserialize;
-use skep_address::{validate, Nat, Tumbler};
 use skep_namespace::{mailbox_address, staging_draft, system_account, HasM3, PrincipalId};
 
 use crate::canon::{to_tree, SerdeTree, TreeDe};
-use crate::testkit::{addr, delegated_account, mem_engine, USER};
+use crate::testkit::{a_draft_doc_1, addr, beneath, delegated_account, mem_engine, mint, USER};
 
 use super::*;
 
@@ -13,12 +12,7 @@ use super::*;
 /// account's mailbox beside it, a second draft holding nothing (M3's
 /// mailbox rule).
 fn account_with_a_draft() -> (M3State, Address, Address) {
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (doc, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(false))
-        .expect("an explicit-false mint is a draft");
+    let (engine, acct, doc) = a_draft_doc_1("an explicit-false mint is a draft");
     let namespace = engine.kernel().snapshot().world().m3().clone();
     (namespace, acct, doc)
 }
@@ -92,6 +86,14 @@ fn with_entry_added(
     })
 }
 
+/// Asserts that `namespace` still registers `doc` and still reads it private,
+/// so a seed over it reaches the owner lookup.
+#[track_caller]
+fn assert_the_mint_untouched(namespace: &M3State, doc: &Address) {
+    assert!(namespace.is_registered_document(doc), "the mint's registration is untouched");
+    assert!(!namespace.published(doc), "the mint's bit is untouched");
+}
+
 /// The seed over a well-formed slice: the draft, memoized against the
 /// ACCOUNT it was minted under. The premise the corruptions below are
 /// read against — without it, a test that panics or reads a document
@@ -121,8 +123,7 @@ fn a_draft_whose_own_account_is_unseated_is_refused_where_omega_answers_the_node
     // The fixture must still reach the owner lookup: the document is
     // registered and its bit is still `false`, so `draft_entry` does not
     // return before it…
-    assert!(corrupt.is_registered_document(&doc), "the mint's registration is untouched");
-    assert!(!corrupt.published(&doc), "the mint's bit is untouched");
+    assert_the_mint_untouched(&corrupt, &doc);
     // …and ω must now answer ABOVE the account tier, or this test would
     // pass for some other reason.
     assert_eq!(
@@ -156,16 +157,12 @@ fn a_draft_under_an_unseated_sub_account_is_refused_rather_than_memoized_to_its_
         .namespace()
         .delegate(USER, sub_prefix.into(), owner)
         .expect("the account holder delegates a sub-account");
-    let (doc, _) = engine
-        .namespace()
-        .create_new_document(owner, &sub, Some(false))
-        .expect("an explicit-false mint is a draft");
+    let doc = mint(&engine, owner, &sub, Some(false), "an explicit-false mint is a draft");
     let namespace = engine.kernel().snapshot().world().m3().clone();
     let corrupt = with_entry_struck(&namespace, "principals", &sub);
     // The fixture must reach the owner lookup with ω answering an ACCOUNT,
     // or this would pass for the node-tier reason the test above pins.
-    assert!(corrupt.is_registered_document(&doc), "the mint's registration is untouched");
-    assert!(!corrupt.published(&doc), "the mint's bit is untouched");
+    assert_the_mint_untouched(&corrupt, &doc);
     assert_eq!(
         corrupt.effective_owner_prefix(&doc),
         Some(&acct),
@@ -190,8 +187,7 @@ fn a_draft_whose_owner_resolves_to_nobody_is_refused_rather_than_skipped() {
     );
     // The fixture must still reach the owner lookup, and reach it with
     // nothing to find: registered, private, and covered by no seat.
-    assert!(seatless.is_registered_document(&doc), "the mint's registration is untouched");
-    assert!(!seatless.published(&doc), "the mint's bit is untouched");
+    assert_the_mint_untouched(&seatless, &doc);
     assert_eq!(seatless.effective_owner_prefix(&doc), None, "no seat covers the draft");
     let _ = seed(&seatless);
 }
@@ -242,9 +238,7 @@ fn a_registered_document_with_no_publication_entry_reads_published_to_the_set() 
 #[test]
 fn the_seed_skips_an_entry_for_an_address_the_registry_never_held() {
     let (namespace, acct, doc) = account_with_a_draft();
-    let comps = acct.tumbler().iter().cloned().chain([Nat::from(0u32), Nat::from(99u32)]);
-    let phantom = validate(Tumbler::new(comps).expect("nonempty"))
-        .expect("a document-tier address under the account is T4-valid");
+    let phantom = beneath(&acct, &[0, 99], "a document-tier address under the account is T4-valid");
     let corrupt = with_entry_added(&namespace, "publication", &phantom, SerdeTree::Bool(false));
     // The premise, where it can fail: M3's walk yields the entry as private…
     assert!(

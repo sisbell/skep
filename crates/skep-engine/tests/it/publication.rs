@@ -14,25 +14,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::*;
-use sha2::{Digest, Sha256};
-use skep_address::{validate, Address, Tumbler};
-use skep_arrangement::AsOf;
+use skep_address::Address;
 use skep_arrangement::{Deposit, VersionError};
 use skep_content::Val;
-use skep_engine::{Draft, Engine, EngineError, OpenError, World};
+use skep_engine::{Engine, EngineError, OpenError, World};
 use skep_kernel::TxnError;
 use skep_namespace::{
     mailbox_address, staging_draft, system_account, HasM3, FIRST_ORDINARY_DOCUMENT,
 };
 use tempfile::tempdir;
-
-/// The set as `(draft, owner account)` pairs in address order — the
-/// hash-keyed map has no order of its own, and its rows sort by document.
-fn drafts_of(world: &World) -> Vec<(Address, Address)> {
-    let mut rows: Vec<Draft<'_>> = world.drafts().collect();
-    rows.sort();
-    rows.into_iter().map(|d| (d.document.clone(), d.owner_account.clone())).collect()
-}
 
 /// Three drafts, the mailbox and two published documents in one account:
 /// the home (the account's first mint, born published — PUB-1.17), the
@@ -63,16 +53,21 @@ impl Docs {
 
 fn mint_docs(engine: &Engine) -> Docs {
     let (acct, home) = setup_home(engine);
-    let ns = engine.namespace();
-    let mint = |flag: Option<bool>| {
-        ns.create_new_document(USER, &acct, flag).expect("the owner mints a document").0
-    };
-    let d1 = mint(None);
-    let d2 = mint(None);
-    let edition = mint(Some(true));
-    let d3 = mint(Some(false));
+    let mint_one =
+        |flag: Option<bool>| mint(engine, USER, &acct, flag, "the owner mints a document");
+    let d1 = mint_one(None);
+    let d2 = mint_one(None);
+    let edition = mint_one(Some(true));
+    let d3 = mint_one(Some(false));
     let mailbox = mailbox_address(&acct).expect("an account's slot");
     Docs { acct, home, mailbox, drafts: [d1, d2, d3], edition }
+}
+
+/// An engine over a fresh journal in `dir`, holding [`mint_docs`]'s documents.
+fn a_journaled_board(dir: &Path) -> (Engine, Docs) {
+    let engine = Engine::open(fsync_cfg(dir)).expect("fsync open");
+    let docs = mint_docs(&engine);
+    (engine, docs)
 }
 
 /// The one checkpoint in `dir` — every test here takes exactly one.
@@ -94,22 +89,6 @@ fn remove_checkpoint(dir: &Path) {
     fs::remove_file(checkpoint_file(dir)).expect("remove the checkpoint");
 }
 
-/// M2's checkpoint layout (`SKC4`), at the offsets the pair below reads and
-/// writes it at: `[magic 4][seq u64 LE][crc32c(body) u32 LE][body_len u64 LE]
-/// [chain_head 32][body_hash 32][body]`. Three fields are carried across a
-/// rewrite unchanged — the magic and the seq, and the chain head, which is
-/// the commit chain's value at the checkpoint's coordinate and no function of
-/// the body — and three are recomputed for the body written: the crc, the
-/// length, and the SHA-256 body hash the header commits to the body by. So
-/// [`CKPT_KEPT_PREFIX`] ends where the crc begins, the chain head is the
-/// second carried span at [`CKPT_CHAIN_HEAD_AT`]..[`CKPT_BODY_HASH_AT`], and
-/// [`CKPT_HEADER_LEN`] is where the body starts. All four are here rather
-/// than at their uses, so the read and the write cannot drift apart.
-const CKPT_KEPT_PREFIX: usize = 12;
-const CKPT_CHAIN_HEAD_AT: usize = 24;
-const CKPT_BODY_HASH_AT: usize = 56;
-const CKPT_HEADER_LEN: usize = 88;
-
 /// The checkpoint's BODY — the bytes past M2's header.
 fn checkpoint_body(dir: &Path) -> Vec<u8> {
     let data = fs::read(checkpoint_file(dir)).expect("read the checkpoint");
@@ -122,7 +101,7 @@ fn checkpoint_body(dir: &Path) -> Vec<u8> {
 /// hash are recomputed for the body written.
 ///
 /// The header this rebuilds is M2's `SKC4`, and nothing in M2 forces the
-/// offsets above to follow it. A rewrite that reconstructed them wrongly, or
+/// kit's offsets to follow it. A rewrite that reconstructed them wrongly, or
 /// hashed the body wrongly, would leave a base M2 discards for its CHECKSUM
 /// or its HASH, which its fallback chain answers exactly as it answers a
 /// failed decode — so both tests below would still pass while testing
@@ -134,15 +113,7 @@ fn checkpoint_body(dir: &Path) -> Vec<u8> {
 fn rewrite_checkpoint_body(dir: &Path, body: &[u8]) {
     let path = checkpoint_file(dir);
     let data = fs::read(&path).expect("read the checkpoint");
-    let body_hash: [u8; 32] = Sha256::digest(body).into();
-    let mut out = data[..CKPT_KEPT_PREFIX].to_vec();
-    out.extend_from_slice(&crc32c::crc32c(body).to_le_bytes());
-    out.extend_from_slice(&(body.len() as u64).to_le_bytes());
-    out.extend_from_slice(&data[CKPT_CHAIN_HEAD_AT..CKPT_BODY_HASH_AT]);
-    out.extend_from_slice(&body_hash);
-    assert_eq!(out.len(), CKPT_HEADER_LEN, "the header rebuilt is the one the body starts after");
-    out.extend_from_slice(body);
-    fs::write(&path, out).expect("rewrite the checkpoint");
+    fs::write(&path, checkpoint_holding(&data, body)).expect("rewrite the checkpoint");
 }
 
 /// A checkpoint body in the PRE-STAMP World layout — the slices of genesis
@@ -167,16 +138,11 @@ fn pre_stamp_body() -> Vec<u8> {
 /// alone.
 #[test]
 fn the_seed_holds_exactly_the_drafts_of_a_checkpoint() {
-    let dir = tempdir().expect("tempdir");
-    let (docs, live) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let docs = mint_docs(&engine);
-        engine.kernel().checkpoint().expect("checkpoint at head");
+    let (_dir, engine, (docs, live)) = reopened_over_its_checkpoint(|engine| {
+        let docs = mint_docs(engine);
         let live = drafts_of(engine.kernel().snapshot().world());
         (docs, live)
-    };
-
-    let engine = Engine::open(fsync_cfg(dir.path())).expect("reopen over the checkpoint");
+    });
     let snap = engine.kernel().snapshot();
     let world = snap.world();
     assert_eq!(
@@ -204,8 +170,7 @@ fn the_seed_holds_exactly_the_drafts_of_a_checkpoint() {
 fn a_draft_joins_the_set_in_the_commit_that_registers_it() {
     let dir = tempdir().expect("tempdir");
     let (draft, live) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let docs = mint_docs(&engine);
+        let (engine, docs) = a_journaled_board(dir.path());
         engine.kernel().checkpoint().expect("checkpoint below the tail");
 
         let before = engine.kernel().snapshot();
@@ -224,10 +189,7 @@ fn a_draft_joins_the_set_in_the_commit_that_registers_it() {
         assert_eq!(drafts_of(after.world()).len(), 6);
 
         // A published mint after the checkpoint registers and joins nothing.
-        let (edition, _) = engine
-            .namespace()
-            .create_new_document(USER, &docs.acct, Some(true))
-            .expect("an edition mints");
+        let edition = mint(&engine, USER, &docs.acct, Some(true), "an edition mints");
         let head = engine.kernel().snapshot();
         assert!(head.world().m3().is_registered_document(&edition));
         assert!(head.world().published(&edition));
@@ -254,11 +216,10 @@ fn a_draft_joins_the_set_in_the_commit_that_registers_it() {
 fn checkpoint_plus_replay_and_full_replay_yield_the_live_set() {
     let dir = tempdir().expect("tempdir");
     let (head, live) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let docs = mint_docs(&engine);
+        let (engine, docs) = a_journaled_board(dir.path());
         engine.kernel().checkpoint().expect("checkpoint mid-history");
-        engine.namespace().create_new_document(USER, &docs.acct, None).expect("a draft");
-        engine.namespace().create_new_document(USER, &docs.acct, Some(true)).expect("an edition");
+        mint(&engine, USER, &docs.acct, None, "a draft");
+        mint(&engine, USER, &docs.acct, Some(true), "an edition");
         assert!(
             matches!(
                 engine.vstream().version(USER, &docs.drafts[0], None),
@@ -315,10 +276,7 @@ fn an_unregistered_address_is_absent_and_reads_published_by_contract() {
     assert!(world.published(&docs.edition));
 
     // A never-minted slot of the account's own document chain.
-    let never_minted: Address = {
-        let comps = docs.acct.tumbler().iter().cloned().chain([nat(0), nat(99)]);
-        validate(Tumbler::new(comps).expect("nonempty")).expect("T4-valid")
-    };
+    let never_minted = beneath(&docs.acct, [nat(0), nat(99)], "T4-valid");
     assert!(!world.m3().is_registered_document(&never_minted));
     assert!(
         world.published(&never_minted),
@@ -341,8 +299,7 @@ fn an_unregistered_address_is_absent_and_reads_published_by_contract() {
 fn an_undecodable_checkpoint_replays_from_genesis_and_never_serves_an_empty_set() {
     let dir = tempdir().expect("tempdir");
     let (head, live) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let docs = mint_docs(&engine);
+        let (engine, docs) = a_journaled_board(dir.path());
         engine.kernel().checkpoint().expect("checkpoint at head");
         let live = drafts_of(engine.kernel().snapshot().world());
         assert_eq!(live, docs.expected_set());
@@ -377,23 +334,14 @@ fn an_undecodable_checkpoint_replays_from_genesis_and_never_serves_an_empty_set(
 fn an_undecodable_checkpoint_with_no_older_start_point_refuses_to_open() {
     let dir = tempdir().expect("tempdir");
     let head = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let docs = mint_docs(&engine);
+        let (engine, docs) = a_journaled_board(dir.path());
         // One content value past M2's segment rotation size (1 MiB), then one
         // more commit, which rotates the writer into a second segment and
         // closes the first.
-        engine
-            .vstream()
-            .insert(
-                OWNER,
-                &docs.drafts[0],
-                vp(1, 1),
-                vec![Val::new(vec![b'x'; (1 << 20) + (1 << 16)])],
-                Deposit::Undeclared,
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
+        let large = vec![Val::new(vec![b'x'; (1 << 20) + (1 << 16)])];
+        insert(&engine, OWNER, &docs.drafts[0], 1, large, Deposit::Undeclared)
             .expect("a large insert commits");
-        engine.namespace().create_new_document(USER, &docs.acct, None).expect("the rotating commit");
+        mint(&engine, USER, &docs.acct, None, "the rotating commit");
         // The checkpoint at head reclaims the closed first segment below it.
         engine.kernel().checkpoint().expect("checkpoint at head");
         engine.kernel().current_seq()
@@ -481,13 +429,7 @@ fn the_publication_section_is_address_ordered_where_its_hint_is_text_ordered() {
     let (acct, _home) = setup_home(&engine);
     let gains_a_digit = 10u32.pow(FIRST_ORDINARY_DOCUMENT.ilog10() + 1);
     let drafts: Vec<Address> = (FIRST_ORDINARY_DOCUMENT..=gains_a_digit)
-        .map(|_| {
-            engine
-                .namespace()
-                .create_new_document(USER, &acct, Some(false))
-                .expect("the owner mints a draft")
-                .0
-        })
+        .map(|_| mint(&engine, USER, &acct, Some(false), "the owner mints a draft"))
         .collect();
 
     // The set holds them all, the account's mailbox its home's commit made

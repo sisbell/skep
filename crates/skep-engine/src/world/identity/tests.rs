@@ -12,9 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use skep_address::{Address, Nat};
-use skep_arrangement::AsOf;
-use skep_arrangement::{Caller, Deposit, VPos};
+use skep_address::Address;
+use skep_arrangement::{Caller, Deposit};
 use skep_content::Val;
 use skep_identity::{
     encode_enroll, Enrollment, Fingerprint, HasIdentity, IdentityState, PublicKey,
@@ -26,7 +25,9 @@ use skep_kernel::{
 };
 use skep_links::SlotArg;
 
-use crate::testkit::{delegated_account, mem_engine, USER};
+use crate::testkit::{
+    an_account_with_a_document, insert, make_link, mem_engine, mint, slot, OWNER, USER,
+};
 use crate::types::{t_claim, t_enroll, t_grant};
 use crate::world::{FormatStamp, World};
 use crate::{Engine, EngineError, Recovery};
@@ -49,41 +50,16 @@ fn deposit_record(
     to: &Address,
     record: String,
 ) {
-    let (atom, _) = engine
-        .vstream()
-        .insert(
-            caller,
-            home,
-            VPos::content(Nat::from(ordinal)),
-            vec![Val::new(record.into_bytes())],
-            Deposit::Declared(ty.clone()),
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let value = vec![Val::new(record.into_bytes())];
+    let (atom, _) = insert(engine, caller, home, ordinal, value, Deposit::Declared(ty.clone()))
         .expect("the record atom lands at the home's next position");
-    engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            home,
-            SlotArg::Addrs(vec![atom]),
-            SlotArg::Addrs(vec![to.clone()]),
-            SlotArg::Addrs(vec![ty.clone()]),
-        )
+    make_link(engine, caller, home, slot(&atom), slot(to), slot(ty))
         .expect("the record's link deposits into the published home");
 }
 
 /// A link of type `ty` from `from` to nothing, in `home`, as [`USER`].
 fn link_to_nothing(engine: &Engine, home: &Address, from: &Address, ty: &Address) {
-    let caller = Caller::Principal(USER);
-    engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            home,
-            SlotArg::Addrs(vec![from.clone()]),
-            SlotArg::Addrs(vec![]),
-            SlotArg::Addrs(vec![ty.clone()]),
-        )
+    make_link(engine, OWNER, home, slot(from), SlotArg::Addrs(vec![]), slot(ty))
         .expect("a link into the owner's own published document");
 }
 
@@ -92,17 +68,21 @@ fn link_to_nothing(engine: &Engine, home: &Address, from: &Address, ty: &Address
 /// mint, published), a genesis enrolling `keys` into it, and the claim.
 /// Answers the account and its doc 1.
 fn claim_ceremony(engine: &Engine, keys: &[(PublicKey, bool)]) -> (Address, Address) {
-    let caller = Caller::Principal(USER);
-    let acct = delegated_account(engine, USER);
-    let (doc1, _) =
-        engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
+    let (acct, doc1) = an_account_with_a_document(engine, None, "the home mint");
     let entries: Vec<Enrollment> = keys
         .iter()
         .map(|(k, anchor)| Enrollment::new(k.clone(), *anchor, None).expect("no label"))
         .collect();
-    deposit_record(engine, caller, &doc1, 1, t_enroll(), &acct, encode_enroll(&entries));
+    deposit_record(engine, OWNER, &doc1, 1, t_enroll(), &acct, encode_enroll(&entries));
     link_to_nothing(engine, &doc1, &acct, t_claim());
     (acct, doc1)
+}
+
+/// Enroll [`key`]`(2)`, no anchor, into `acct` at the second position of its
+/// `doc1`: the holder's record after the genesis one of [`claim_ceremony`].
+fn enroll_a_holder(engine: &Engine, acct: &Address, doc1: &Address) {
+    let record = encode_enroll(&[Enrollment::new(key(2), false, None).expect("no label")]);
+    deposit_record(engine, OWNER, doc1, 2, t_enroll(), acct, record);
 }
 
 /// The slice at the engine's head.
@@ -125,8 +105,7 @@ fn a_credential_deposit_steps_the_slice_at_its_commit() {
     assert_eq!(after_claim.claimant(), Some(&acct), "the claim flipped the board");
 
     // A holder enrollment (AUTH-2.69) at the next position of doc 1.
-    let record = encode_enroll(&[Enrollment::new(k2.clone(), false, None).expect("no label")]);
-    deposit_record(&engine, Caller::Principal(USER), &doc1, 2, t_enroll(), &acct, record);
+    enroll_a_holder(&engine, &acct, &doc1);
     let after_enroll = identity_of(&engine);
     let set = after_enroll.key_set(&acct);
     assert!(set.contains(&Fingerprint::of(&k1)) && set.contains(&Fingerprint::of(&k2)));
@@ -142,33 +121,13 @@ fn a_credential_deposit_steps_the_slice_at_its_commit() {
 #[test]
 fn an_inert_credential_deposit_enters_the_links_and_moves_the_slice_nowhere() {
     let engine = mem_engine();
-    let caller = Caller::Principal(USER);
-    let acct = delegated_account(&engine, USER);
-    let (_home, _) =
-        engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
-    let (draft, _) =
-        engine.namespace().create_new_document(USER, &acct, None).expect("a later mint, private");
+    let (acct, _home) = an_account_with_a_document(&engine, None, "the home mint");
+    let draft = mint(&engine, USER, &acct, None, "a later mint, private");
     let record = encode_enroll(&[Enrollment::new(key(3), true, None).expect("no label")]);
-    let (atom, _) = engine
-        .vstream()
-        .insert(
-            caller,
-            &draft,
-            VPos::content(Nat::from(1u32)),
-            vec![Val::new(record.into_bytes())],
-            Deposit::Undeclared,
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let value = vec![Val::new(record.into_bytes())];
+    let (atom, _) = insert(&engine, OWNER, &draft, 1, value, Deposit::Undeclared)
         .expect("an ordinary insert into the owner's draft");
-    engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &draft,
-            SlotArg::Addrs(vec![atom]),
-            SlotArg::Addrs(vec![acct.clone()]),
-            SlotArg::Addrs(vec![t_enroll().clone()]),
-        )
+    make_link(&engine, OWNER, &draft, slot(&atom), slot(&acct), slot(t_enroll()))
         .expect("a link in the owner's own draft");
     assert_eq!(identity_of(&engine), IdentityState::genesis(), "an unpublished home folds inert");
 }
@@ -266,9 +225,7 @@ fn the_rebuild_carries_the_table_and_answers_no_refusal() {
     // A claim alone, folded inert (a keyless claimant): a credential deposit
     // in the links, and the genesis table carried over it.
     let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (doc1, _) =
-        engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
+    let (acct, doc1) = an_account_with_a_document(&engine, None, "the home mint");
     link_to_nothing(&engine, &doc1, &acct, t_claim());
     let live = engine.kernel().snapshot().world().clone();
     assert_eq!(live.identity, IdentityState::genesis(), "keyless, the claim folded inert");
@@ -297,6 +254,32 @@ fn fsync_cfg(dir: &Path, retain: usize) -> KernelConfig {
 
 fn open_at(dir: &Path, retain: usize) -> Result<Engine, EngineError> {
     Engine::open(fsync_cfg(dir, retain))
+}
+
+/// What an open of a whole journal reports: the base it stood on, nothing
+/// skipped, replayed, cut or passed over, and whether it began the board.
+fn a_clean_recovery(start_point: Seq, began: bool) -> Recovery {
+    Recovery {
+        start_point,
+        skipped: vec![],
+        replayed: 0,
+        tail_cut: 0,
+        tail_cut_intact: 0,
+        tail_cut_from: None,
+        tail_cut_kept: vec![],
+        tail_cut_claimed: None,
+        began,
+        runs_passed_over: 0,
+        first_run_passed_over: None,
+    }
+}
+
+/// Asserts that the first base `recovery` skipped was refused at its
+/// identity slice.
+#[track_caller]
+fn assert_skipped_at_the_slice(recovery: &Recovery, left: InItsPlace) {
+    let why = &recovery.skipped[0].why;
+    assert!(why.contains("its identity slice does not decode"), "{left:?}: {why}");
 }
 
 /// M2's `SKC4` header: `[magic 4][seq u64 LE][crc32c(body) u32 LE]
@@ -366,21 +349,10 @@ const EVERY_SHAPE: [InItsPlace; 4] = [
 /// at `dir`: four values of 300 KiB, then one small write, which is the first
 /// transaction of the second segment.
 fn rotate_the_journal(engine: &Engine, dir: &Path, acct: &Address) {
-    let caller = Caller::Principal(USER);
-    let (draft, _) =
-        engine.namespace().create_new_document(USER, acct, None).expect("a later mint, private");
+    let draft = mint(engine, USER, acct, None, "a later mint, private");
     for ordinal in 1..=5u32 {
         let value = if ordinal == 5 { vec![b'.'] } else { vec![b'z'; 300 * 1024] };
-        engine
-            .vstream()
-            .insert(
-                caller,
-                &draft,
-                VPos::content(Nat::from(ordinal)),
-                vec![Val::new(value)],
-                Deposit::Undeclared,
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
+        insert(engine, OWNER, &draft, ordinal, vec![Val::new(value)], Deposit::Undeclared)
             .expect("a bulk insert into the owner's draft");
     }
     let segments = fs::read_dir(dir)
@@ -408,25 +380,9 @@ fn the_load_steps_back_from_a_checkpoint_whose_identity_slice_does_not_read_and_
     let (acct, live, at) = {
         let engine = open_at(dir.path(), 2).expect("genesis open");
         let (acct, doc1) = claim_ceremony(&engine, &[(key(1), true)]);
-        let record = encode_enroll(&[Enrollment::new(key(2), false, None).expect("no label")]);
-        deposit_record(&engine, Caller::Principal(USER), &doc1, 2, t_enroll(), &acct, record);
+        enroll_a_holder(&engine, &acct, &doc1);
         let at = engine.kernel().checkpoint().expect("checkpoint").0;
-        assert_eq!(
-            engine.recovery(),
-            Some(&Recovery {
-                start_point: Seq(0),
-                skipped: vec![],
-                replayed: 0,
-                tail_cut: 0,
-                tail_cut_intact: 0,
-                tail_cut_from: None,
-                tail_cut_kept: vec![],
-                tail_cut_claimed: None,
-                began: true,
-                runs_passed_over: 0,
-                first_run_passed_over: None,
-            })
-        );
+        assert_eq!(engine.recovery(), Some(&a_clean_recovery(Seq(0), true)));
         (acct, identity_of(&engine), at)
     };
     let as_written = fs::read(checkpoint_in(dir.path(), at)).expect("the carried checkpoint");
@@ -438,11 +394,7 @@ fn the_load_steps_back_from_a_checkpoint_whose_identity_slice_does_not_read_and_
         assert_eq!(recovery.start_point, Seq(0), "{left:?}: genesis stood in");
         assert_eq!(recovery.skipped.len(), 1, "{left:?}: {recovery:?}");
         assert_eq!(recovery.skipped[0].seq, Seq(at), "{left:?}: the checkpoint was skipped");
-        assert!(
-            recovery.skipped[0].why.contains("its identity slice does not decode"),
-            "{left:?}: {}",
-            recovery.skipped[0].why
-        );
+        assert_skipped_at_the_slice(recovery, left);
         assert_eq!(identity_of(&engine), live, "{left:?}: the replayed table is the live fold's");
         let at_the_checkpoint = engine.world_at(Seq(at)).expect("the history read runs the same chain");
         assert_eq!(at_the_checkpoint.identity(), &live);
@@ -465,21 +417,11 @@ fn a_checkpoint_whose_identity_slice_does_not_read_is_passed_over_where_no_crede
     let dir = tempfile::tempdir().expect("tempdir");
     let (at, head) = {
         let engine = open_at(dir.path(), 2).expect("genesis open");
-        let acct = delegated_account(&engine, USER);
-        let (home, _) =
-            engine.namespace().create_new_document(USER, &acct, None).expect("the home mint");
+        let (_, home) = an_account_with_a_document(&engine, None, "the home mint");
         // Prose declared under a member type: an atom of no record, and no
         // link over it — the link slice holds no credential deposit.
-        engine
-            .vstream()
-            .insert(
-                Caller::Principal(USER),
-                &home,
-                VPos::content(Nat::from(1u32)),
-                vec![Val::new(b"x".to_vec())],
-                Deposit::Declared(t_enroll().clone()),
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
+        let prose = vec![Val::new(b"x".to_vec())];
+        insert(&engine, OWNER, &home, 1, prose, Deposit::Declared(t_enroll().clone()))
             .expect("prose declared under a member type lands");
         let at = engine.kernel().checkpoint().expect("checkpoint").0;
         (at, bincode::serialize(engine.kernel().snapshot().world()).expect("a world serializes"))
@@ -496,11 +438,7 @@ fn a_checkpoint_whose_identity_slice_does_not_read_is_passed_over_where_no_crede
             "{left:?}: the base is passed over: {recovery:?}"
         );
         assert_eq!(recovery.skipped[0].seq, Seq(at));
-        assert!(
-            recovery.skipped[0].why.contains("its identity slice does not decode"),
-            "{left:?}: {}",
-            recovery.skipped[0].why
-        );
+        assert_skipped_at_the_slice(recovery, left);
         assert!(recovery.replayed > 0, "{left:?}: the journal was replayed from genesis");
         assert_eq!(identity_of(&engine), IdentityState::genesis());
         assert!(
@@ -513,22 +451,7 @@ fn a_checkpoint_whose_identity_slice_does_not_read_is_passed_over_where_no_crede
     // above was their identity slice.
     fs::write(checkpoint_in(dir.path(), at), &as_written).expect("restore the checkpoint");
     let engine = open_at(dir.path(), 2).expect("the board opens off its checkpoint");
-    assert_eq!(
-        engine.recovery(),
-        Some(&Recovery {
-            start_point: Seq(at),
-            skipped: vec![],
-            replayed: 0,
-            tail_cut: 0,
-            tail_cut_intact: 0,
-            tail_cut_from: None,
-            tail_cut_kept: vec![],
-            tail_cut_claimed: None,
-            began: false,
-            runs_passed_over: 0,
-            first_run_passed_over: None,
-        })
-    );
+    assert_eq!(engine.recovery(), Some(&a_clean_recovery(Seq(at), false)));
 }
 
 /// AUTH-2.88: a HEAD with no start point — its one retained checkpoint
@@ -546,12 +469,7 @@ fn a_head_with_no_start_point_refuses_to_open_naming_the_remedy() {
                 let acct = if claimed {
                     claim_ceremony(&engine, &[(key(1), true)]).0
                 } else {
-                    let acct = delegated_account(&engine, USER);
-                    engine
-                        .namespace()
-                        .create_new_document(USER, &acct, None)
-                        .expect("the home mint");
-                    acct
+                    an_account_with_a_document(&engine, None, "the home mint").0
                 };
                 rotate_the_journal(&engine, dir.path(), &acct);
                 let at = engine.kernel().checkpoint().expect("checkpoint, reclaiming below").0;
@@ -597,8 +515,7 @@ fn a_history_read_below_a_base_that_cannot_stand_in_is_reclaimed_with_its_cause(
         rotate_the_journal(&engine, dir.path(), &acct);
         let older = engine.kernel().checkpoint().expect("the older checkpoint").0;
         assert!(engine.world_at(Seq(0)).is_err(), "genesis reclaimed below the older base");
-        let record = encode_enroll(&[Enrollment::new(key(2), false, None).expect("no label")]);
-        deposit_record(&engine, Caller::Principal(USER), &doc1, 2, t_enroll(), &acct, record);
+        enroll_a_holder(&engine, &acct, &doc1);
         let newer = engine.kernel().checkpoint().expect("the newer checkpoint").0;
         (identity_of(&engine), older, newer)
     };

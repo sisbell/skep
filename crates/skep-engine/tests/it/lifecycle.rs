@@ -10,11 +10,9 @@ use crate::common;
 
 use common::*;
 use skep_address::{Address, Nat};
-use skep_arrangement::AsOf;
 use skep_arrangement::{deposit_class_types, Deposit, VPos};
-use skep_content::Val;
 use skep_discovery::findlinks_v_on;
-use skep_engine::{Engine, World};
+use skep_engine::Engine;
 use skep_links::{HasLinks, SlotArg};
 use skep_retrieval::{Flagged, LineNumbers, Query, Spec};
 use tempfile::tempdir;
@@ -84,17 +82,9 @@ fn a_cross_store_lifecycle_survives_a_journal_reopen() {
         // under ENROLL's type — the first member of M5's set (PUB-2.11,
         // RES-261); the bytes are prose, PUB-2.60's residue, which the door
         // admits on the type alone.
-        let (_start, insert_seq) = engine
-            .vstream()
-            .insert(
-                OWNER,
-                &doc,
-                vp(1, 1),
-                vec![Val::new(vec![b'x']), Val::new(vec![b'\n']), Val::new(vec![b'z'])],
-                Deposit::Declared(deposit_class_types()[0].clone()),
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
-            .expect("insert succeeds");
+        let declared = Deposit::Declared(deposit_class_types()[0].clone());
+        let (_start, insert_seq) =
+            insert(&engine, OWNER, &doc, 1, vals(b"x\nz"), declared).expect("insert succeeds");
 
         // M6 read off one pinned snapshot: the bytes come back verbatim.
         {
@@ -111,16 +101,10 @@ fn a_cross_store_lifecycle_survives_a_journal_reopen() {
         }
 
         // M7+M3+M5 composite: an open content link over the inserted content.
-        let (l, link_seq) = engine
-            .linkstore(&World::visible_to(OWNER))
-            .makelink(
-                OWNER,
-                &doc,
-                SlotArg::Resolve(vec![vspec(&doc, 1, 1)]),
-                SlotArg::Resolve(vec![vspec(&doc, 2, 1)]),
-                SlotArg::Resolve(vec![vspec(&doc, 3, 1)]),
-            )
-            .expect("makelink succeeds");
+        let position = |at: u32| SlotArg::Resolve(vec![vspec(&doc, at, 1)]);
+        let (l, link_seq) =
+            make_link(&engine, OWNER, &doc, position(1), position(2), position(3))
+                .expect("makelink succeeds");
         link = l;
         assert!(link_seq > insert_seq, "commit order is monotone across stores");
 

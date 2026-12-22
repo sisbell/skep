@@ -39,10 +39,11 @@ use common::*;
 use skep_address::{document_of, Address, Nat};
 use skep_coordination::{
     Arg, Atom, Coordinator, Dom, FireAction, FireError, FireOutcome, Lit, Occurrence, Prim, Rule,
-    Sort, StepOutcome, Term, Trigger, TypeKey, TypeRef, Value, VarId,
+    RuleId, Sort, StepOutcome, Term, Trigger, TypeKey, TypeRef, Value, VarId,
 };
-use skep_engine::{Engine, World};
-use skep_links::{Caller, HasLinks, ShippedType, View};
+use skep_engine::{Engine, Seq, World};
+use skep_kernel::TxnError;
+use skep_links::{Caller, Deposited, EmitError, HasLinks, ShippedType, View};
 use skep_namespace::{HasM3, FIRST_ORDINARY_DOCUMENT};
 
 /// An always-true one-Addr-parameter trigger.
@@ -68,6 +69,46 @@ fn marker_rule(engine: &Engine, coord: &Coordinator<World>, home: Address) -> Ru
     }
 }
 
+/// A coordinator over `engine` holding one rule, [`marker_rule`] into `home`;
+/// a rule it refuses panics with `words`.
+#[track_caller]
+fn coordinator_marking(
+    engine: &Engine,
+    home: Address,
+    words: &str,
+) -> (Coordinator<World>, RuleId) {
+    let mut coord = engine.coordinator();
+    let rule = marker_rule(engine, &coord, home);
+    let id = coord.register_rule(rule).expect(words);
+    (coord, id)
+}
+
+/// The tuple of the shipped class `ty` over `member`, emitted into `home` as
+/// `caller` and at the caller's own visibility class. The answer is the
+/// driver's own, so a test says at its own line what a refusal would mean.
+fn emit(
+    engine: &Engine,
+    caller: Caller,
+    home: &Address,
+    ty: ShippedType,
+    member: &Address,
+) -> Result<(Deposited, Seq), TxnError<EmitError>> {
+    let ty = engine.registry().reserved_type(ty);
+    engine.linkstore(&World::visible_to(caller)).emit(caller, home, ty, member, &[])
+}
+
+/// Whether the shipped class `ty` holds an active tuple over `member`, read
+/// off the head at no reader class: M7's own answer, whatever home it lies in.
+fn class_holds(engine: &Engine, ty: ShippedType, member: &Address) -> bool {
+    let ty = engine.registry().reserved_type(ty);
+    engine.kernel().snapshot().world().links().is_k(ty, member.tumbler())
+}
+
+/// Content position `n` of the published home, [`setup_home`]'s doc 1.
+fn home_position(n: u32) -> Address {
+    addr(&[1, 0, 1, 0, 1, 0, 1, n])
+}
+
 /// The private draft's address: the second document of the genesis node's
 /// first account, where its counter resumes past the reserved block.
 fn the_draft() -> Address {
@@ -79,10 +120,7 @@ fn the_draft() -> Address {
 fn a_published_home_and_a_private_draft(engine: &Engine) -> (Address, Address) {
     let (acct, home) = setup_home(engine);
     assert_eq!(home, addr(&[1, 0, 1, 0, 1]), "the first account's home is its doc 1");
-    let (draft, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, None)
-        .expect("the second flagless mint is a private draft");
+    let draft = mint(engine, USER, &acct, None, "the second flagless mint is a private draft");
     assert_eq!(draft, the_draft());
     (home, draft)
 }
@@ -93,12 +131,19 @@ fn a_published_home_and_a_private_draft(engine: &Engine) -> (Address, Address) {
 /// leave out. Returns the home and the draft.
 fn member_registered_in_the_home(engine: &Engine, member: &Address) -> (Address, Address) {
     let (home, draft) = a_published_home_and_a_private_draft(engine);
-    let pred_stable = engine.registry().reserved_type(ShippedType::PredStable).clone();
-    engine
-        .linkstore(&World::visible_to(Caller::System))
-        .emit(Caller::System, &home, &pred_stable, member, &[])
+    emit(engine, Caller::System, &home, ShippedType::PredStable, member)
         .expect("the member relation deposits in the published home");
     (home, draft)
+}
+
+/// The board most fires here run over: an engine in memory, the published
+/// home's first content position, [`member_registered_in_the_home`], the home
+/// and the draft.
+fn a_registered_member() -> (Engine, Address, Address, Address) {
+    let engine = mem_engine();
+    let member = home_position(1);
+    let (home, draft) = member_registered_in_the_home(&engine, &member);
+    (engine, member, home, draft)
 }
 
 /// PUB-6.58's named cell, the SYSTEM caller at guest class (PUB-6.25,
@@ -110,28 +155,22 @@ fn member_registered_in_the_home(engine: &Engine, member: &Address) -> (Address,
 /// then dedups against that guest-visible marker, never the draft's.
 #[test]
 fn a_fire_is_never_absorbed_by_a_draft_homed_incumbent() {
-    let engine = mem_engine();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]);
-    let (home, draft) = member_registered_in_the_home(&engine, &member);
-    let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
+    let (engine, member, home, draft) = a_registered_member();
 
     // The owner's own marker on the member, homed in its draft — the I0 class
     // the fire's value lands in already holds an active tuple.
-    let incumbent = engine
-        .linkstore(&World::visible_to(OWNER))
-        .emit(OWNER, &draft, &retired, &member, &[])
+    let incumbent = emit(&engine, OWNER, &draft, ShippedType::Retired, &member)
         .expect("the owner marks the member in its own draft")
         .0
         .into_address();
     assert_eq!(document_of(&incumbent), Some(draft.clone()));
     assert!(
-        engine.kernel().snapshot().world().links().is_k(&retired, member.tumbler()),
+        class_holds(&engine, ShippedType::Retired, &member),
         "the `retired` class holds the tuple already — in the draft"
     );
 
-    let mut coord = engine.coordinator();
-    let rule = marker_rule(&engine, &coord, home.clone());
-    let id = coord.register_rule(rule).expect("a well-formed rule registers");
+    let (mut coord, id) =
+        coordinator_marking(&engine, home.clone(), "a well-formed rule registers");
     match coord.step(&engine.kernel().snapshot()) {
         StepOutcome::Fired { rule, arg, effect, .. } => {
             assert_eq!(rule, id);
@@ -180,20 +219,14 @@ fn a_principal_s_writer_dedups_against_its_own_draft_homed_incumbent() {
         !engine.kernel().snapshot().world().readable(None, &draft),
         "the home must be a draft, or guest class reads it too and this proves nothing"
     );
-    let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]);
-    let visibility = World::visible_to(OWNER);
+    let member = home_position(1);
 
-    let first = engine
-        .linkstore(&visibility)
-        .emit(OWNER, &draft, &retired, &member, &[])
+    let first = emit(&engine, OWNER, &draft, ShippedType::Retired, &member)
         .expect("the owner marks the member in its own draft")
         .0
         .into_address();
     let head = engine.kernel().current_seq();
-    let again = engine
-        .linkstore(&visibility)
-        .emit(OWNER, &draft, &retired, &member, &[])
+    let again = emit(&engine, OWNER, &draft, ShippedType::Retired, &member)
         .expect("the same tuple, emitted again")
         .0
         .into_address();
@@ -206,12 +239,9 @@ fn a_principal_s_writer_dedups_against_its_own_draft_homed_incumbent() {
 /// naming the draft; nothing deposited.
 #[test]
 fn a_fire_into_a_draft_home_is_refused_before_any_deposit() {
-    let engine = mem_engine();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]); // a position of the published home
-    let (_home, draft) = member_registered_in_the_home(&engine, &member);
-    let mut coord = engine.coordinator();
-    let rule = marker_rule(&engine, &coord, draft.clone());
-    let id = coord.register_rule(rule).expect("a well-formed rule registers");
+    let (engine, member, _home, draft) = a_registered_member();
+    let (mut coord, id) =
+        coordinator_marking(&engine, draft.clone(), "a well-formed rule registers");
     match coord.step(&engine.kernel().snapshot()) {
         StepOutcome::Failed { rule, arg, err: FireError::DraftBoundary(d) } => {
             assert_eq!(rule, id);
@@ -220,11 +250,7 @@ fn a_fire_into_a_draft_home_is_refused_before_any_deposit() {
         }
         other => panic!("expected Failed(DraftBoundary(draft)), got {other:?}"),
     }
-    let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
-    assert!(
-        !engine.kernel().snapshot().world().links().is_k(&retired, member.tumbler()),
-        "no marker was deposited"
-    );
+    assert!(!class_holds(&engine, ShippedType::Retired, &member), "no marker was deposited");
 }
 
 /// A Marker whose bound ARGUMENT lies in the private draft (the home
@@ -234,9 +260,7 @@ fn a_fire_on_a_draft_s_content_is_refused_before_any_deposit() {
     let engine = mem_engine();
     let member = addr(&[1, 0, 1, 0, FIRST_ORDINARY_DOCUMENT, 0, 1, 1]); // a position of the draft
     let (home, draft) = member_registered_in_the_home(&engine, &member);
-    let mut coord = engine.coordinator();
-    let rule = marker_rule(&engine, &coord, home);
-    coord.register_rule(rule).expect("a well-formed rule registers");
+    let (mut coord, _) = coordinator_marking(&engine, home, "a well-formed rule registers");
     match coord.step(&engine.kernel().snapshot()) {
         StepOutcome::Failed { arg, err: FireError::DraftBoundary(d), .. } => {
             assert_eq!(arg, member);
@@ -254,19 +278,14 @@ fn a_fire_on_a_draft_s_content_is_refused_before_any_deposit() {
 /// nothing deposited. `Engine::coordinator` states the discharge this holds.
 #[test]
 fn a_fire_into_a_home_no_mint_produced_is_refused_as_not_registered() {
-    let engine = mem_engine();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]); // a position of the published home
-    let (_home, _draft) = member_registered_in_the_home(&engine, &member);
+    let (engine, member, _home, _draft) = a_registered_member();
     let never_minted = addr(&[1, 0, 1, 0, 99]);
     assert!(
         !engine.kernel().snapshot().world().m3().is_registered_document(&never_minted),
         "the point is a home no mint produced"
     );
-    let mut coord = engine.coordinator();
-    let rule = marker_rule(&engine, &coord, never_minted);
-    let id = coord
-        .register_rule(rule)
-        .expect("registration judges the rule's shape, never its home");
+    let shape = "registration judges the rule's shape, never its home";
+    let (mut coord, id) = coordinator_marking(&engine, never_minted, shape);
     match coord.step(&engine.kernel().snapshot()) {
         StepOutcome::Failed { rule, arg, err: FireError::HomeNotRegistered } => {
             assert_eq!(rule, id);
@@ -274,11 +293,7 @@ fn a_fire_into_a_home_no_mint_produced_is_refused_as_not_registered() {
         }
         other => panic!("expected Failed(HomeNotRegistered), got {other:?}"),
     }
-    let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
-    assert!(
-        !engine.kernel().snapshot().world().links().is_k(&retired, member.tumbler()),
-        "no marker was deposited"
-    );
+    assert!(!class_holds(&engine, ShippedType::Retired, &member), "no marker was deposited");
 }
 
 /// …and the one home no mint produced that the guest class does NOT read
@@ -289,20 +304,15 @@ fn a_fire_into_a_home_no_mint_produced_is_refused_as_not_registered() {
 /// deposited. `Engine::coordinator` states it.
 #[test]
 fn a_fire_into_a_version_member_shaped_home_under_a_draft_is_refused_at_the_draft_boundary() {
-    let engine = mem_engine();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]); // a position of the published home
-    let (_home, draft) = member_registered_in_the_home(&engine, &member);
+    let (engine, member, _home, draft) = a_registered_member();
     let shaped = addr(&[1, 0, 1, 0, FIRST_ORDINARY_DOCUMENT, 1]); // the draft's first version member, by shape
     assert_eq!(draft, the_draft(), "the premise: shaped under the draft");
     assert!(
         !engine.kernel().snapshot().world().m3().is_registered_document(&shaped),
         "a private document is versionless, so no mint produced it"
     );
-    let mut coord = engine.coordinator();
-    let rule = marker_rule(&engine, &coord, shaped.clone());
-    let id = coord
-        .register_rule(rule)
-        .expect("registration judges the rule's shape, never its home");
+    let shape = "registration judges the rule's shape, never its home";
+    let (mut coord, id) = coordinator_marking(&engine, shaped.clone(), shape);
     match coord.step(&engine.kernel().snapshot()) {
         StepOutcome::Failed { rule, arg, err: FireError::DraftBoundary(d) } => {
             assert_eq!(rule, id);
@@ -314,23 +324,15 @@ fn a_fire_into_a_version_member_shaped_home_under_a_draft_is_refused_at_the_draf
         }
         other => panic!("expected Failed(DraftBoundary), got {other:?}"),
     }
-    let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
-    assert!(
-        !engine.kernel().snapshot().world().links().is_k(&retired, member.tumbler()),
-        "no marker was deposited"
-    );
+    assert!(!class_holds(&engine, ShippedType::Retired, &member), "no marker was deposited");
 }
 
 /// Home and argument both published: the same rule fires, and the marker is
 /// a real deposit in the published home.
 #[test]
 fn a_fire_within_the_published_world_lands() {
-    let engine = mem_engine();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]);
-    let (home, _draft) = member_registered_in_the_home(&engine, &member);
-    let mut coord = engine.coordinator();
-    let rule = marker_rule(&engine, &coord, home);
-    let id = coord.register_rule(rule).expect("a well-formed rule registers");
+    let (engine, member, home, _draft) = a_registered_member();
+    let (mut coord, id) = coordinator_marking(&engine, home, "a well-formed rule registers");
     match coord.step(&engine.kernel().snapshot()) {
         StepOutcome::Fired { rule, arg, .. } => {
             assert_eq!(rule, id);
@@ -338,8 +340,7 @@ fn a_fire_within_the_published_world_lands() {
         }
         other => panic!("expected Fired, got {other:?}"),
     }
-    let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
-    assert!(engine.kernel().snapshot().world().links().is_k(&retired, member.tumbler()));
+    assert!(class_holds(&engine, ShippedType::Retired, &member));
     assert_eq!(coord.fire_count(id, &member), 1);
 }
 
@@ -356,27 +357,21 @@ fn a_fire_within_the_published_world_lands() {
 #[test]
 fn a_rule_whose_only_matching_tuple_is_draft_homed_does_not_fire() {
     let engine = mem_engine();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]); // a position of the PUBLISHED home
+    let member = home_position(1);
     let (home, draft) = a_published_home_and_a_private_draft(&engine);
-    let pred_stable = engine.registry().reserved_type(ShippedType::PredStable).clone();
-    let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
 
     // The only pred_stable tuple on the member, homed in the owner's draft.
-    let q = engine
-        .linkstore(&World::visible_to(OWNER))
-        .emit(OWNER, &draft, &pred_stable, &member, &[])
+    let q = emit(&engine, OWNER, &draft, ShippedType::PredStable, &member)
         .expect("the owner deposits the relation in its own draft")
         .0
         .into_address();
     assert_eq!(document_of(&q), Some(draft));
     assert!(
-        engine.kernel().snapshot().world().links().is_k(&pred_stable, member.tumbler()),
+        class_holds(&engine, ShippedType::PredStable, &member),
         "M7's visibility-free read holds the tuple — it is the rule's look that must not"
     );
 
-    let mut coord = engine.coordinator();
-    let rule = marker_rule(&engine, &coord, home);
-    let id = coord.register_rule(rule).expect("a well-formed rule registers");
+    let (mut coord, id) = coordinator_marking(&engine, home, "a well-formed rule registers");
     let snap = engine.kernel().snapshot();
     assert!(coord.next_enabled(&snap).is_none(), "the draft's tuple seeds no domain");
     assert!(coord.quiescent(&snap));
@@ -390,10 +385,7 @@ fn a_rule_whose_only_matching_tuple_is_draft_homed_does_not_fire() {
         FireOutcome::NoOp,
         "out of the visible domain: the removed discharge, never a draft-boundary refusal"
     );
-    assert!(
-        !engine.kernel().snapshot().world().links().is_k(&retired, member.tumbler()),
-        "nothing was deposited"
-    );
+    assert!(!class_holds(&engine, ShippedType::Retired, &member), "nothing was deposited");
     assert_eq!(coord.fire_count(id, &member), 0);
 }
 
@@ -407,8 +399,8 @@ fn a_rule_whose_only_matching_tuple_is_draft_homed_does_not_fire() {
 /// value, in M2's own wire encoding — are byte-identical.
 #[test]
 fn a_fire_commits_byte_identically_to_a_world_with_no_drafts() {
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]);
-    let other = addr(&[1, 0, 1, 0, 1, 0, 1, 2]); // another position of the published home
+    let member = home_position(1);
+    let other = home_position(2);
     let x = VarId::new(1).expect("a test variable below the watershed");
 
     // One world: the member registered in the home, the rule (M_K over
@@ -420,13 +412,9 @@ fn a_fire_commits_byte_identically_to_a_world_with_no_drafts() {
         let pred_stable = engine.registry().reserved_type(ShippedType::PredStable).clone();
         let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
         if with_draft_tuples {
-            let visibility = World::visible_to(OWNER);
-            let writer = engine.linkstore(&visibility);
-            writer
-                .emit(OWNER, &draft, &retired, &member, &[])
+            emit(&engine, OWNER, &draft, ShippedType::Retired, &member)
                 .expect("the draft's own marker on the member");
-            writer
-                .emit(OWNER, &draft, &pred_stable, &other, &[])
+            emit(&engine, OWNER, &draft, ShippedType::PredStable, &other)
                 .expect("the draft's own relation on another member");
         }
         let mut coord = engine.coordinator();
@@ -489,27 +477,19 @@ fn domain_enumeration_excludes_the_draft_tuple_and_keeps_a_retracted_one() {
     let engine = mem_engine();
     let (home, draft) = a_published_home_and_a_private_draft(&engine);
     let pred_stable = engine.registry().reserved_type(ShippedType::PredStable).clone();
-    let member_1 = addr(&[1, 0, 1, 0, 1, 0, 1, 1]);
-    let member_2 = addr(&[1, 0, 1, 0, 1, 0, 1, 2]);
-    let member_3 = addr(&[1, 0, 1, 0, 1, 0, 1, 3]);
-    let visibility = World::visible_to(Caller::System);
-    let system = engine.linkstore(&visibility);
-    let p1 = system
-        .emit(Caller::System, &home, &pred_stable, &member_1, &[])
-        .expect("p1 in the published home")
-        .0
-        .into_address();
-    let p2 = system
-        .emit(Caller::System, &home, &pred_stable, &member_2, &[])
-        .expect("p2 in the published home")
-        .0
-        .into_address();
-    system
+    let in_home = |member: Address, words: &str| {
+        emit(&engine, Caller::System, &home, ShippedType::PredStable, &member)
+            .expect(words)
+            .0
+            .into_address()
+    };
+    let p1 = in_home(home_position(1), "p1 in the published home");
+    let p2 = in_home(home_position(2), "p2 in the published home");
+    engine
+        .linkstore(&World::visible_to(Caller::System))
         .nullify(Caller::System, &home, &p2)
         .expect("p2 retracted — a public home's audit history");
-    let q = engine
-        .linkstore(&World::visible_to(OWNER))
-        .emit(OWNER, &draft, &pred_stable, &member_3, &[])
+    let q = emit(&engine, OWNER, &draft, ShippedType::PredStable, &home_position(3))
         .expect("q in the owner's draft")
         .0
         .into_address();
@@ -604,15 +584,11 @@ fn domain_enumeration_excludes_the_draft_tuple_and_keeps_a_retracted_one() {
 /// published home is seen by both.
 #[test]
 fn a_def_trigger_sees_the_same_filtered_store_as_an_inline_one() {
-    let engine = mem_engine();
-    let member = addr(&[1, 0, 1, 0, 1, 0, 1, 1]);
-    let (home, draft) = member_registered_in_the_home(&engine, &member);
+    let (engine, member, home, draft) = a_registered_member();
     let pred_stable = engine.registry().reserved_type(ShippedType::PredStable).clone();
     let retired = engine.registry().reserved_type(ShippedType::Retired).clone();
     // The ONLY `retired` marker on the member: homed in the draft.
-    engine
-        .linkstore(&World::visible_to(OWNER))
-        .emit(OWNER, &draft, &retired, &member, &[])
+    emit(&engine, OWNER, &draft, ShippedType::Retired, &member)
         .expect("the owner's marker in its own draft");
 
     let mut coord = engine.coordinator();
@@ -665,9 +641,7 @@ fn a_def_trigger_sees_the_same_filtered_store_as_an_inline_one() {
 
     // The same marker in the PUBLISHED home: both triggers see it — the Def
     // rule first, in registration order.
-    engine
-        .linkstore(&World::visible_to(Caller::System))
-        .emit(Caller::System, &home, &retired, &member, &[])
+    emit(&engine, Caller::System, &home, ShippedType::Retired, &member)
         .expect("a public marker on the member");
     let snap = engine.kernel().snapshot();
     assert_eq!(

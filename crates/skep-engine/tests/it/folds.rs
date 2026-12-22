@@ -35,7 +35,7 @@ use skep_arrangement::{
 use skep_content::{stage_write, HasContent, Val};
 use skep_engine::{Engine, Record, Seq, World};
 use skep_identity::HasIdentity;
-use skep_kernel::WorldState;
+use skep_kernel::{Staging, WorldState};
 use skep_links::{HasLinks, Link, LinkRec, SlotArg};
 use skep_namespace::{HasM3, BOOTSTRAP_PRINCIPAL};
 use tempfile::tempdir;
@@ -71,20 +71,9 @@ impl Board {
         let text: Vec<Val> = (0..=255u8).map(|i| Val::new(vec![b'a'.wrapping_add(i)])).collect();
         let documents = (0..documents_for(links))
             .map(|_| {
-                let (document, _) = engine
-                    .namespace()
-                    .create_new_document(USER, &account, Some(false))
-                    .expect("the owner mints a private document");
-                engine
-                    .vstream()
-                    .insert(
-                        OWNER,
-                        &document,
-                        vp(1, 1),
-                        text.clone(),
-                        Deposit::Undeclared,
-                        AsOf::Typed(engine.kernel().current_seq()),
-                    )
+                let words = "the owner mints a private document";
+                let document = mint(&engine, USER, &account, Some(false), words);
+                insert(&engine, OWNER, &document, 1, text.clone(), Deposit::Undeclared)
                     .expect("a document's text is inserted");
                 document
             })
@@ -156,28 +145,17 @@ fn base_record(draft: &Address, base: &Address, sides: &[Address]) -> M5Rec {
 
 /// The journal's segments in `dir`, by name.
 fn segments(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut found: Vec<_> = fs::read_dir(dir)
-        .expect("the board's directory lists")
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|path| {
-            path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("seg-"))
-        })
-        .collect();
+    let mut found = files_named(dir, "seg-");
     found.sort();
     found
 }
 
-/// The one checkpoint file in `dir`, read whole.
-fn checkpoint_bytes(dir: &Path) -> Vec<u8> {
-    let mut found: Vec<_> = fs::read_dir(dir)
-        .expect("the board's directory lists")
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|path| {
-            path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("checkpoint."))
-        })
-        .collect();
-    assert_eq!(found.len(), 1, "exactly one checkpoint expected: {found:?}");
-    fs::read(found.pop().expect("one checkpoint")).expect("the checkpoint reads")
+/// Mints one unpublished document in `account` within the transaction `stg`
+/// stages.
+fn stage_a_mint(stg: &mut Staging<World>, account: &Address) {
+    let (_, record) =
+        stg.working().m3().mint_document(account, false).expect("a document mints");
+    stg.push(record.into());
 }
 
 /// The world a kernel installs after a transaction of more than one record
@@ -211,45 +189,20 @@ fn a_transaction_of_many_records_installs_the_world_a_replay_from_genesis_derive
             bincode::serialize(snapshot.world()).expect("a world encodes"),
         ));
     };
-    let now = || AsOf::Typed(engine.kernel().current_seq());
 
     // The operations' own composites.
     let (account, draft) = setup_draft(&engine);
     wrote("an account, a draft and its mailbox");
-    let text: Vec<Val> = b"some text".iter().map(|&b| Val::new(vec![b])).collect();
-    engine
-        .vstream()
-        .insert(OWNER, &draft, vp(1, 1), text, Deposit::Undeclared, now())
-        .expect("text");
+    insert(&engine, OWNER, &draft, 1, vals(b"some text"), Deposit::Undeclared).expect("text");
     wrote("text");
-    engine
-        .vstream()
-        .insert(
-            OWNER,
-            &draft,
-            vp(1, 10),
-            vec![Val::new(b"an atom".to_vec())],
-            Deposit::Undeclared,
-            now(),
-        )
-        .expect("an atom");
+    let atom = vec![Val::new(b"an atom".to_vec())];
+    insert(&engine, OWNER, &draft, 10, atom, Deposit::Undeclared).expect("an atom");
     wrote("an atom");
-    let visible = World::visible_to(OWNER);
-    engine
-        .linkstore(&visible)
-        .makelink(
-            OWNER,
-            &draft,
-            SlotArg::Resolve(vec![vspec(&draft, 1, 4)]),
-            SlotArg::Addrs(vec![draft.clone()]),
-            SlotArg::Addrs(vec![element(&draft, 3, 1)]),
-        )
+    let from = SlotArg::Resolve(vec![vspec(&draft, 1, 4)]);
+    make_link(&engine, OWNER, &draft, from, slot(&draft), slot(&element(&draft, 3, 1)))
         .expect("a link");
     wrote("a link");
-    let (published, _) = engine
-        .namespace()
-        .create_new_document(USER, &account, Some(true))
-        .expect("a published document");
+    let published = mint(&engine, USER, &account, Some(true), "a published document");
     let (member, _) = engine.vstream().version(USER, &published, None).expect("its first member");
     wrote("a version");
     let (staged, _) = engine.vstream().stage(USER, &member).expect("a staging draft");
@@ -259,13 +212,14 @@ fn a_transaction_of_many_records_installs_the_world_a_replay_from_genesis_derive
         changes: vec![Change {
             at: vp(1, 1),
             width: nat(0),
-            placed: Placed::Values(vec![Val::new(vec![b'm']), Val::new(vec![b'n'])]),
+            placed: Placed::Values(vals(b"mn")),
         }],
         head: Some(pair.clone()),
         base: Some(pair),
         merge: Some(SetMerge { sides: vec![], at: None }),
     };
-    engine.vstream().edit(OWNER, &staged, landing, now()).expect("a landing");
+    let head = AsOf::Typed(engine.kernel().current_seq());
+    engine.vstream().edit(OWNER, &staged, landing, head).expect("a landing");
     wrote("a landing: text, the edit and a base record carrying a marker");
     // A stage of the marked draft inherits its marker: a mint, a snapshot
     // and a base record carrying a merge, in one transaction.
@@ -278,12 +232,7 @@ fn a_transaction_of_many_records_installs_the_world_a_replay_from_genesis_derive
             .kernel()
             .transact::<_, ()>(&[], |stg| {
                 for _ in 0..mints {
-                    let (_, record) = stg
-                        .working()
-                        .m3()
-                        .mint_document(&account, false)
-                        .expect("a document mints");
-                    stg.push(record.into());
+                    stage_a_mint(stg, &account);
                 }
                 Ok(())
             })
@@ -298,9 +247,7 @@ fn a_transaction_of_many_records_installs_the_world_a_replay_from_genesis_derive
         engine
             .kernel()
             .transact::<_, ()>(&[], |stg| {
-                let (_, mint) =
-                    stg.working().m3().mint_document(&account, false).expect("a document mints");
-                stg.push(mint.into());
+                stage_a_mint(stg, &account);
                 stg.push(base_record(&staged, &member, &[]).into());
                 let (atom, allocation) =
                     stg.working().m3().mint_content(&staged).expect("a content address mints");
@@ -323,12 +270,7 @@ fn a_transaction_of_many_records_installs_the_world_a_replay_from_genesis_derive
                     stage_seat_link(stg.working().m5(), &staged, &link).expect("an unseated link");
                 stg.push(seat.into());
                 if mint_last {
-                    let (_, mint) = stg
-                        .working()
-                        .m3()
-                        .mint_document(&account, false)
-                        .expect("a document mints");
-                    stg.push(mint.into());
+                    stage_a_mint(stg, &account);
                 }
                 Ok(())
             })

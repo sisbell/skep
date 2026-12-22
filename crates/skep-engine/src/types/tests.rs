@@ -207,23 +207,19 @@ fn identity_types_recognize_the_three_credential_pins_and_nothing_else() {
     use skep_identity::CredentialKind;
 
     let unit = |a: &Address| [subtree_of(a.tumbler())];
+    let address = |comps: &[u32]| {
+        validate(Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty"))
+            .expect("T4-valid")
+    };
     assert_eq!(IDENTITY_TYPES.kind_of(&unit(t_enroll())), Some(CredentialKind::Enroll));
     assert_eq!(IDENTITY_TYPES.kind_of(&unit(t_retire())), Some(CredentialKind::Retire));
     assert_eq!(IDENTITY_TYPES.kind_of(&unit(t_claim())), Some(CredentialKind::Claim));
     let ghost_one = commons_type(1);
-    let shipped = {
-        let comps = [1u32, 1, 0, 1, 0, 1, 0, 1, 1];
-        validate(Tumbler::new(comps.into_iter().map(Nat::from)).expect("nonempty"))
-            .expect("T4-valid")
-    };
+    let shipped = address(&[1, 1, 0, 1, 0, 1, 0, 1, 1]);
     assert_ne!(shipped, ghost_one, "subspace 1 of the ghost document is not subspace 3");
     assert_eq!(IDENTITY_TYPES.kind_of(&unit(&shipped)), None);
     assert_eq!(IDENTITY_TYPES.kind_of(&unit(t_grant())), None);
-    let content = {
-        let comps = [1u32, 0, 1, 0, 1, 0, 1, 1];
-        validate(Tumbler::new(comps.into_iter().map(Nat::from)).expect("nonempty"))
-            .expect("T4-valid")
-    };
+    let content = address(&[1, 0, 1, 0, 1, 0, 1, 1]);
     assert_eq!(IDENTITY_TYPES.kind_of(&unit(&content)), None);
     assert!(
         std::ptr::eq(&*IDENTITY_TYPES, &*IDENTITY_TYPES),

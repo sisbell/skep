@@ -1,12 +1,16 @@
 use std::sync::Arc;
 
 use skep_address::validate;
-use skep_arrangement::{AsOf, Base, DraftBase, Edit, SetMerge, Shot, ShotTerms};
-use skep_content::Val;
+use skep_arrangement::{AsOf, Base, DraftBase, Edit, SetMerge, ShotTerms};
+use skep_content::{ContentError, Val};
+use skep_kernel::TxnError;
 use skep_links::{Caller, SlotArg};
 
 use crate::canon::{to_tree, SerdeTree};
-use crate::testkit::{addr, delegated_account, element, mem_engine, USER};
+use crate::testkit::{
+    a_draft_doc_1, addr, an_account_with_a_document, bare_link, element, insert, make_link,
+    mem_engine, mint, shot_of, slot, OWNER, USER,
+};
 
 use super::*;
 
@@ -130,6 +134,42 @@ fn each_slice_serializes_the_fields_the_format_count_names() {
     }
 }
 
+/// `world`'s body in its parts, in the order they stand: the stamp, then each
+/// slice's own bytes.
+fn parts_of(world: &World) -> [Vec<u8>; 6] {
+    [
+        bincode::serialize(&FormatStamp).expect("the stamp serializes"),
+        bincode::serialize(&world.namespace).expect("M3 serializes"),
+        bincode::serialize(&world.content).expect("M4 serializes"),
+        bincode::serialize(&world.arrangement).expect("M5 serializes"),
+        bincode::serialize(&world.links).expect("M7 serializes"),
+        bincode::serialize(&world.identity).expect("the identity slice serializes"),
+    ]
+}
+
+/// `world`'s bytes with `arrangement` where M5's slice stands, the rest as
+/// this build writes it.
+fn with_its_arrangement_written(world: &World, arrangement: Vec<u8>) -> Vec<u8> {
+    let mut parts = parts_of(world);
+    parts[3] = arrangement;
+    parts.concat()
+}
+
+/// The world `world`'s own bytes decode to.
+#[track_caller]
+fn through_its_own_bytes(world: &World) -> World {
+    bincode::deserialize(&bincode::serialize(world).expect("a world serializes"))
+        .expect("this build's own bytes decode")
+}
+
+/// Asserts that `older`, `world`'s bytes in an older layout, are refused in
+/// `slice`, where the bytes this build writes of it decode.
+#[track_caller]
+fn assert_refused_beside_its_own_bytes(world: &World, older: &[u8], shape: &str, slice: &str) {
+    through_its_own_bytes(world);
+    assert_eq!(refused_in(older, shape), slice, "{shape}: the slice the decode stopped in");
+}
+
 /// Decodes `bytes` as a World and returns the slice its refusal names.
 ///
 /// The refusal must say the body is in another layout of this build's format
@@ -165,15 +205,8 @@ fn refused_in(bytes: &[u8], what: &str) -> &'static str {
 fn a_body_that_stops_decoding_in_a_slice_is_refused_naming_it() {
     let world = World::genesis();
     let names = field_names(&world);
-    let slices = [
-        bincode::serialize(&world.namespace).expect("M3 serializes"),
-        bincode::serialize(&world.content).expect("M4 serializes"),
-        bincode::serialize(&world.arrangement).expect("M5 serializes"),
-        bincode::serialize(&world.links).expect("M7 serializes"),
-        bincode::serialize(&world.identity).expect("the identity slice serializes"),
-    ];
+    let [mut whole, slices @ ..] = parts_of(&world);
     assert_eq!(names.len(), 1 + slices.len(), "the premise: the stamp, then a field a slice");
-    let mut whole = bincode::serialize(&FormatStamp).expect("the stamp serializes");
     for (field, bytes) in names[1..].iter().zip(&slices) {
         assert_eq!(
             refused_in(&whole, field),
@@ -273,6 +306,29 @@ fn the_central_record_lifts_each_store_to_its_own_variant_index() {
     );
 }
 
+/// Commits a range mint of `count` in `doc` and the stretch `bytes` at its
+/// first address, in one transaction, and returns that address. The fold runs
+/// at each push.
+fn commit_a_range_and_a_stretch(
+    engine: &crate::Engine,
+    doc: &Address,
+    count: u32,
+    bytes: &[u8],
+) -> Result<(Address, Seq), TxnError<ContentError>> {
+    engine.kernel().transact(&[M3State::content_lock_key(doc)], |stg| {
+        let (first, range) = stg
+            .working()
+            .m3()
+            .mint_content_range(doc, &Nat::from(count))
+            .expect("the draft is registered");
+        stg.push(range.into());
+        let stretch =
+            skep_content::stage_stretch(stg.working().content(), first.clone(), Arc::from(bytes))?;
+        stg.push(stretch.into());
+        Ok(first)
+    })
+}
+
 /// ONE NUMBER, TWO RECORDS, the fold-side fence: a range mint of N beside a
 /// stretch of N + 1 — a pair M5's one staging site never produces, so it is
 /// built here by hand through the stores' own public doors, the range off
@@ -285,28 +341,9 @@ fn the_central_record_lifts_each_store_to_its_own_variant_index() {
 #[cfg(debug_assertions)]
 #[should_panic(expected = "a content stretch reaches past its document's content frontier")]
 fn a_stretch_longer_than_its_range_mint_fail_stops_the_fold() {
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (doc, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(false))
-        .expect("an explicit-false mint is a draft");
-    let _ = engine.kernel().transact::<_, skep_content::ContentError>(
-        &[M3State::content_lock_key(&doc)],
-        |stg| {
-            let (first, range) = stg
-                .working()
-                .m3()
-                .mint_content_range(&doc, &Nat::from(3u32))
-                .expect("the draft is registered");
-            stg.push(range.into());
-            let stretch =
-                skep_content::stage_stretch(stg.working().content(), first, Arc::from(&b"abcd"[..]))?;
-            // The fold runs at the push: four bytes over a range of three.
-            stg.push(stretch.into());
-            Ok(())
-        },
-    );
+    let (engine, _acct, doc) = a_draft_doc_1("an explicit-false mint is a draft");
+    // The fold runs at the push: four bytes over a range of three.
+    let _ = commit_a_range_and_a_stretch(&engine, &doc, 3, b"abcd");
 }
 
 /// The pair the staging site produces — a range of N and a stretch of N —
@@ -315,29 +352,8 @@ fn a_stretch_longer_than_its_range_mint_fail_stops_the_fold() {
 /// range's reach, and whose checkpoint bytes carry the one entry.
 #[test]
 fn a_range_mint_and_its_stretch_fold_into_a_world_that_answers_every_byte() {
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (doc, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(false))
-        .expect("an explicit-false mint is a draft");
-    let (first, _) = engine
-        .kernel()
-        .transact::<_, skep_content::ContentError>(&[M3State::content_lock_key(&doc)], |stg| {
-            let (first, range) = stg
-                .working()
-                .m3()
-                .mint_content_range(&doc, &Nat::from(5u32))
-                .expect("the draft is registered");
-            stg.push(range.into());
-            let stretch = skep_content::stage_stretch(
-                stg.working().content(),
-                first.clone(),
-                Arc::from(&b"hello"[..]),
-            )?;
-            stg.push(stretch.into());
-            Ok(first)
-        })
+    let (engine, _acct, doc) = a_draft_doc_1("an explicit-false mint is a draft");
+    let (first, _) = commit_a_range_and_a_stretch(&engine, &doc, 5, b"hello")
         .expect("a range and its stretch commit");
     let snapshot = engine.kernel().snapshot();
     let world = snapshot.world();
@@ -355,10 +371,7 @@ fn a_range_mint_and_its_stretch_fold_into_a_world_that_answers_every_byte() {
         "the frontier stands at the range's reach"
     );
     assert_eq!(world.content().len(), 1, "one entry for the five addresses");
-    let decoded: World =
-        bincode::deserialize(&bincode::serialize(world).expect("a world serializes"))
-            .expect("this build's own bytes decode");
-    assert_eq!(decoded.content().len(), 1);
+    assert_eq!(through_its_own_bytes(world).content().len(), 1);
 }
 
 /// A journaled board's configuration over `dir`, checkpointing only when
@@ -439,16 +452,14 @@ fn a_number_of_any_size_crosses_a_journal_and_a_checkpoint_whole() {
     let dir = tempfile::tempdir().expect("a directory for the board");
     let (draft, first, links, base, head, live) = {
         let engine = crate::Engine::open(journaled(dir.path())).expect("a fresh journaled board");
-        let acct = delegated_account(&engine, USER);
-        let namespace = engine.namespace();
-        let (home, _) = namespace.create_new_document(USER, &acct, None).expect("the account's home, born published");
-        let (draft, _) = namespace.create_new_document(USER, &acct, Some(false)).expect("a draft");
-        let caller = Caller::Principal(USER);
+        let words = "the account's home, born published";
+        let (acct, home) = an_account_with_a_document(&engine, None, words);
+        let draft = mint(&engine, USER, &acct, Some(false), "a draft");
         let (mut firsts, mut links, mut base) = (Vec::new(), Vec::new(), None);
         for (k, number) in numbers.iter().enumerate() {
             let (first, _) = engine
                 .kernel()
-                .transact::<_, skep_content::ContentError>(&[M3State::content_lock_key(&draft)], |stg| {
+                .transact::<_, ContentError>(&[M3State::content_lock_key(&draft)], |stg| {
                     let (first, range) =
                         stg.working().m3().mint_content_range(&draft, number).expect("the draft is registered");
                     stg.push(range.into());
@@ -456,15 +467,9 @@ fn a_number_of_any_size_crosses_a_journal_and_a_checkpoint_whole() {
                 })
                 .expect("a range of any count commits");
             firsts.push(first);
-            let (link, _) = engine
-                .linkstore(&World::visible_to(caller))
-                .makelink(
-                    caller,
-                    &home,
-                    SlotArg::Spans(vec![span_at(&draft, number)]),
-                    SlotArg::Addrs(vec![]),
-                    SlotArg::Addrs(vec![element(&home, 3, 1)]),
-                )
+            let from = SlotArg::Spans(vec![span_at(&draft, number)]);
+            let (to, ty) = (SlotArg::Addrs(vec![]), slot(&element(&home, 3, 1)));
+            let (link, _) = make_link(&engine, OWNER, &home, from, to, ty)
                 .expect("a link of a span at any ordinal");
             links.push(link);
             if k == numbers.len() / 2 {
@@ -614,21 +619,12 @@ fn links_in_a_draft(shapes: &[(bool, bool)]) -> World {
 /// [`links_in_a_draft`] with the draft's address beside the world, for a pin
 /// that hand-builds the slice's bytes from the addresses the fixture minted.
 fn links_in_a_draft_named(shapes: &[(bool, bool)]) -> (World, Address) {
-    let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (draft, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(false))
-        .expect("an explicit-false mint is a draft");
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
-    let writer = engine.linkstore(&visibility);
+    let (engine, _acct, draft) = a_draft_doc_1("an explicit-false mint is a draft");
     let slot = |names: bool, subspace: u32| {
         SlotArg::Addrs(if names { vec![element(&draft, subspace, 1)] } else { Vec::new() })
     };
     for &(with_from, with_to) in shapes {
-        writer
-            .makelink(caller, &draft, slot(with_from, 1), slot(with_to, 1), slot(true, 3))
+        make_link(&engine, OWNER, &draft, slot(with_from, 1), slot(with_to, 1), slot(true, 3))
             .expect("a link in the owner's own draft");
     }
     (engine.kernel().snapshot().world().clone(), draft)
@@ -671,39 +667,21 @@ fn written_before_the_birth_memo(world: &World) -> Vec<u8> {
             "the fixture must leave M5's {trailing} empty, or cutting its length misreads M5"
         );
     }
-    let stamp = bincode::serialize(&FormatStamp).expect("the stamp serializes");
-    let namespace_bytes = bincode::serialize(&world.namespace).expect("M3 serializes");
-    let content_bytes = bincode::serialize(&world.content).expect("M4 serializes");
-    let arrangement_bytes = bincode::serialize(&world.arrangement).expect("M5 serializes");
-    let links_bytes = bincode::serialize(&world.links).expect("M7 serializes");
-    let identity_bytes = bincode::serialize(&world.identity).expect("the identity slice serializes");
+    let mut parts = parts_of(world);
     assert_eq!(
         bincode::serialize(world).expect("a world serializes"),
-        [
-            stamp.as_slice(),
-            namespace_bytes.as_slice(),
-            content_bytes.as_slice(),
-            arrangement_bytes.as_slice(),
-            links_bytes.as_slice(),
-            identity_bytes.as_slice(),
-        ]
-        .concat(),
+        parts.concat(),
         "a World's bytes are the stamp, then each store slice's, then the identity slice"
     );
     assert!(
-        arrangement_bytes.ends_with(&[0u8; 48]),
+        parts[3].ends_with(&[0u8; 48]),
         "the empty memo's, the empty shot terms', the empty fork sources', the empty \
          arranged-at positions', the empty draft bases' and the empty copied counts' zero \
          lengths end M5's bytes"
     );
-    [
-        stamp.as_slice(),
-        namespace_bytes.as_slice(),
-        content_bytes.as_slice(),
-        &arrangement_bytes[..arrangement_bytes.len() - 48],
-        links_bytes.as_slice(),
-    ]
-    .concat()
+    let cut = parts[3].len() - 48;
+    parts[3].truncate(cut);
+    parts[..5].concat()
 }
 
 /// The older layout count 1 has also named — the publication-bit layout,
@@ -754,8 +732,7 @@ fn a_base_written_before_the_birth_memo_fails_to_decode() {
     ];
     for (store, shapes) in stores {
         let world = links_in_a_draft(shapes);
-        bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes"))
-            .expect("this build's own bytes decode");
+        through_its_own_bytes(&world);
         refused_in(
             &written_before_the_birth_memo(&world),
             &format!("{store}: a base written before the birth memo, its links read as the memo"),
@@ -821,8 +798,7 @@ fn written_before_the_position_map(world: &World, addresses: &[Address]) -> Vec<
 #[test]
 fn a_base_written_before_the_position_map_fails_to_decode() {
     let genesis = World::genesis();
-    bincode::deserialize::<World>(&bincode::serialize(&genesis).expect("a world serializes"))
-        .expect("this build's own bytes decode");
+    through_its_own_bytes(&genesis);
     assert_eq!(
         refused_in(
             &written_before_the_position_map(&genesis, &[]),
@@ -844,8 +820,7 @@ fn a_base_written_before_the_position_map_fails_to_decode() {
         let mailbox = skep_namespace::mailbox_address(&account).expect("an account's slot");
         let mut minted = vec![draft.clone(), mailbox];
         minted.extend((1..=shapes.len() as u32).map(|k| element(&draft, 2, k)));
-        bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes"))
-            .expect("this build's own bytes decode");
+        through_its_own_bytes(&world);
         refused_in(
             &written_before_the_position_map(&world, &minted),
             &format!("{store}: a base written before the position map"),
@@ -935,11 +910,8 @@ fn a_base_written_before_the_one_spelling_of_a_number_fails_to_decode() {
 /// landing's commit.
 fn staged_drafts(landed: &[bool], links: u32) -> (World, Vec<Address>) {
     let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (edition, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(true))
-        .expect("a published edition, memberless");
+    let (_, edition) =
+        an_account_with_a_document(&engine, Some(true), "a published edition, memberless");
     let vstream = engine.vstream();
     let (version, _) = vstream.version(USER, &edition, None).expect("the edition's birth version");
     let drafts: Vec<Address> = landed
@@ -957,17 +929,11 @@ fn staged_drafts(landed: &[bool], links: u32) -> (World, Vec<Address>) {
     };
     for (draft, _) in drafts.iter().zip(landed).filter(|(_, land)| **land) {
         vstream
-            .edit(skep_arrangement::Caller::Principal(USER), draft, landing.clone(), AsOf::Unchecked)
+            .edit(OWNER, draft, landing.clone(), AsOf::Unchecked)
             .expect("a merge landed in the owner's staged draft");
     }
-    let caller = Caller::Principal(USER);
-    let visibility = World::visible_to(caller);
-    let writer = engine.linkstore(&visibility);
     for n in 1..=links {
-        let ty = SlotArg::Addrs(vec![element(&drafts[0], 3, n)]);
-        writer
-            .makelink(caller, &drafts[0], SlotArg::Addrs(Vec::new()), SlotArg::Addrs(Vec::new()), ty)
-            .expect("a link in the owner's own draft");
+        bare_link(&engine, &drafts[0], n, "a link in the owner's own draft");
     }
     (engine.kernel().snapshot().world().clone(), drafts)
 }
@@ -1059,13 +1025,8 @@ fn a_base_written_before_the_marker_stamps_fails_to_decode() {
     ];
     for (shape, landed, links, slice) in shapes {
         let (world, drafts) = staged_drafts(landed, links);
-        bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes"))
-            .expect("this build's own bytes decode");
-        assert_eq!(
-            refused_in(&written_before_the_marker_stamps(&world, &drafts), shape),
-            slice,
-            "{shape}: the slice the decode stopped in"
-        );
+        let older = written_before_the_marker_stamps(&world, &drafts);
+        assert_refused_beside_its_own_bytes(&world, &older, shape, slice);
     }
 }
 
@@ -1077,12 +1038,8 @@ fn a_base_written_before_the_marker_stamps_fails_to_decode() {
 /// member as their base. The world has no fork source and no copied count.
 fn shot_members(shots: usize) -> (World, Vec<Address>) {
     let engine = mem_engine();
-    let acct = delegated_account(&engine, USER);
-    let (edition, _) = engine
-        .namespace()
-        .create_new_document(USER, &acct, Some(true))
-        .expect("a published edition, memberless");
-    let caller = Caller::Principal(USER);
+    let (_, edition) =
+        an_account_with_a_document(&engine, Some(true), "a published edition, memberless");
     let vstream = engine.vstream();
     let mut members: Vec<Address> = Vec::new();
     for _ in 0..shots {
@@ -1090,9 +1047,9 @@ fn shot_members(shots: usize) -> (World, Vec<Address>) {
             member: member.clone(),
             extent: engine.kernel().snapshot().world().arrangement.content_count(member),
         });
-        let shot = Shot { base, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
+        let shot = shot_of(base, None, vec![]);
         let (member, _) = vstream
-            .publish(caller, &edition, &shot, &World::visible_to(caller))
+            .publish(OWNER, &edition, &shot, &World::visible_to(OWNER))
             .expect("a shot into the owner's own edition");
         members.push(member);
     }
@@ -1180,13 +1137,8 @@ fn a_base_written_before_the_shot_base_fails_to_decode() {
         [("an entry with another after it", 2), ("the one entry, the fork sources after it", 1)]
     {
         let (world, members) = shot_members(shots);
-        bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes"))
-            .expect("this build's own bytes decode");
-        assert_eq!(
-            refused_in(&written_before_the_shot_base(&world, &members), shape),
-            "arrangement",
-            "{shape}: the slice the decode stopped in"
-        );
+        let older = written_before_the_shot_base(&world, &members);
+        assert_refused_beside_its_own_bytes(&world, &older, shape, "arrangement");
     }
 }
 
@@ -1198,15 +1150,9 @@ fn a_base_written_before_the_shot_base_fails_to_decode() {
 /// fourteenth layout's shape; the rest as this build writes it. Those bytes
 /// are M5's ispan-sequence form, which is that layout field for field.
 fn written_before_the_node_table(world: &World) -> Vec<u8> {
-    [
-        bincode::serialize(&FormatStamp).expect("the stamp serializes"),
-        bincode::serialize(&world.namespace).expect("M3 serializes"),
-        bincode::serialize(&world.content).expect("M4 serializes"),
-        bincode::serialize(&world.arrangement.as_ispan_sequences()).expect("M5's ispan sequences serialize"),
-        bincode::serialize(&world.links).expect("M7 serializes"),
-        bincode::serialize(&world.identity).expect("the identity slice serializes"),
-    ]
-    .concat()
+    let sequences = bincode::serialize(&world.arrangement.as_ispan_sequences())
+        .expect("M5's ispan sequences serialize");
+    with_its_arrangement_written(world, sequences)
 }
 
 /// A base written before M5's node table fails to decode under a header
@@ -1234,14 +1180,9 @@ fn a_base_written_before_the_node_table_fails_to_decode() {
         ("staged drafts, one landed", staged_drafts(&[true, false], 1).0),
     ];
     for (shape, world) in &lists_held {
-        bincode::deserialize::<World>(&bincode::serialize(world).expect("a world serializes"))
-            .expect("this build's own bytes decode");
         assert!(world.arrangement != M5State::genesis(), "{shape}: the premise is a slice that holds a list");
-        assert_eq!(
-            refused_in(&written_before_the_node_table(world), shape),
-            "arrangement",
-            "{shape}: the slice the decode stopped in"
-        );
+        let older = written_before_the_node_table(world);
+        assert_refused_beside_its_own_bytes(world, &older, shape, "arrangement");
     }
     // No document arranged: the slice's eleven counts read off a body that
     // carries nine, the last two off M7's count and the identity table's,
@@ -1289,15 +1230,7 @@ fn written_before_the_origins(world: &World, draft: &Address) -> Vec<u8> {
     .concat();
     assert_eq!(this_build, bincode::serialize(m5).expect("M5 serializes"), "the premise: the parts are this build's slice");
     let before = [bincode::serialize(&vec![(0u32, &links)]).expect("the table serializes"), after_the_table].concat();
-    [
-        bincode::serialize(&FormatStamp).expect("the stamp serializes"),
-        bincode::serialize(&world.namespace).expect("M3 serializes"),
-        bincode::serialize(&world.content).expect("M4 serializes"),
-        before,
-        bincode::serialize(&world.links).expect("M7 serializes"),
-        bincode::serialize(&world.identity).expect("the identity slice serializes"),
-    ]
-    .concat()
+    with_its_arrangement_written(world, before)
 }
 
 /// A base written before M5's origins fails to decode under a header this
@@ -1324,7 +1257,7 @@ fn written_before_the_origins(world: &World, draft: &Address) -> Vec<u8> {
 #[test]
 fn a_base_written_before_the_origins_fails_to_decode() {
     let (world, draft) = links_in_a_draft_named(&[(true, true), (false, false)]);
-    bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes")).expect("this build's own bytes decode");
+    through_its_own_bytes(&world);
     assert!(world.arrangement != M5State::genesis(), "the premise is a slice that holds a list");
     assert_eq!(
         refused_in(&written_before_the_origins(&world, &draft), "a draft holding links"),
@@ -1336,15 +1269,7 @@ fn a_base_written_before_the_origins_fails_to_decode() {
     let bare = World::genesis();
     let slice = bincode::serialize(&bare.arrangement).expect("M5 serializes");
     assert_eq!(slice, [0u8; 88], "the premise: genesis's slice is eleven empty counts, its origins' the first");
-    let before = [
-        bincode::serialize(&FormatStamp).expect("the stamp serializes"),
-        bincode::serialize(&bare.namespace).expect("M3 serializes"),
-        bincode::serialize(&bare.content).expect("M4 serializes"),
-        slice[8..].to_vec(),
-        bincode::serialize(&bare.links).expect("M7 serializes"),
-        bincode::serialize(&bare.identity).expect("the identity slice serializes"),
-    ]
-    .concat();
+    let before = with_its_arrangement_written(&bare, slice[8..].to_vec());
     assert_eq!(
         refused_in(&before, "genesis, no list held"),
         "identity",
@@ -1381,10 +1306,7 @@ fn written_with_the_identity_slices_tag(world: &World) -> Vec<u8> {
 fn a_base_written_before_the_identity_slice_lost_its_tag_fails_to_decode() {
     let claimed = {
         let engine = mem_engine();
-        let account = delegated_account(&engine, USER);
-        let caller = Caller::Principal(USER);
-        let (home, _) =
-            engine.namespace().create_new_document(USER, &account, None).expect("the home mint");
+        let (account, home) = an_account_with_a_document(&engine, None, "the home mint");
         let key = skep_identity::PublicKey::from_halves(
             skep_identity::ALG_MLDSA65_ED25519,
             &[1; skep_identity::MLDSA65_KEY_LEN],
@@ -1395,36 +1317,14 @@ fn a_base_written_before_the_identity_slice_lost_its_tag_fails_to_decode() {
             skep_identity::encode_enroll(&[
                 skep_identity::Enrollment::new(key, true, None).expect("no label")
             ]);
-        let (atom, _) = engine
-            .vstream()
-            .insert(
-                caller,
-                &home,
-                skep_arrangement::VPos::content(Nat::from(1u32)),
-                vec![Val::new(record.into_bytes())],
-                skep_arrangement::Deposit::Declared(crate::types::t_enroll().clone()),
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
-            .expect("the record's atom");
-        let visible = World::visible_to(caller);
-        let links = engine.linkstore(&visible);
-        links
-            .makelink(
-                caller,
-                &home,
-                SlotArg::Addrs(vec![atom]),
-                SlotArg::Addrs(vec![account.clone()]),
-                SlotArg::Addrs(vec![crate::types::t_enroll().clone()]),
-            )
+        let (enroll, claim) = (crate::types::t_enroll(), crate::types::t_claim());
+        let declared = skep_arrangement::Deposit::Declared(enroll.clone());
+        let (atom, _) =
+            insert(&engine, OWNER, &home, 1, vec![Val::new(record.into_bytes())], declared)
+                .expect("the record's atom");
+        make_link(&engine, OWNER, &home, slot(&atom), slot(&account), slot(enroll))
             .expect("the enrollment's link");
-        links
-            .makelink(
-                caller,
-                &home,
-                SlotArg::Addrs(vec![account.clone()]),
-                SlotArg::Addrs(vec![]),
-                SlotArg::Addrs(vec![crate::types::t_claim().clone()]),
-            )
+        make_link(&engine, OWNER, &home, slot(&account), SlotArg::Addrs(vec![]), slot(claim))
             .expect("the claim");
         let world = engine.kernel().snapshot().world().clone();
         assert_eq!(
@@ -1438,13 +1338,8 @@ fn a_base_written_before_the_identity_slice_lost_its_tag_fails_to_decode() {
         ("a table that keys no account", World::genesis()),
         ("a table that keys an account", claimed),
     ] {
-        bincode::deserialize::<World>(&bincode::serialize(&world).expect("a world serializes"))
-            .expect("this build's own bytes decode");
-        assert_eq!(
-            refused_in(&written_with_the_identity_slices_tag(&world), shape),
-            "identity",
-            "{shape}: the slice the decode stopped in"
-        );
+        let older = written_with_the_identity_slices_tag(&world);
+        assert_refused_beside_its_own_bytes(&world, &older, shape, "identity");
     }
 }
 
@@ -1679,14 +1574,7 @@ fn a_transaction_folds_each_of_its_records_once() {
         .content_ispans(&draft)
         .map(|ispan| skep_arrangement::ShotIspan { origin: draft.clone(), ispan: ispan.to_ispan() })
         .collect();
-    let shot = Shot {
-        base: None,
-        draft: Some(draft.clone()),
-        also: vec![],
-        keep_base: false,
-        ispans,
-        stretches: Vec::new(),
-    };
+    let shot = shot_of(None, Some(&draft), ispans);
     let entries = (1..=100u32)
         .map(|k| skep_links::LinkEntry {
             home: skep_links::NamedAddress::Member,

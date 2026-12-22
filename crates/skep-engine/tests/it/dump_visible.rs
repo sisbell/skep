@@ -12,8 +12,7 @@
 use crate::common;
 
 use common::*;
-use skep_address::{validate, Address, Nat, Tumbler};
-use skep_arrangement::AsOf;
+use skep_address::{Address, Nat};
 use skep_arrangement::{Caller, Deposit};
 use skep_content::Val;
 use skep_engine::{Engine, Seq, World};
@@ -52,35 +51,34 @@ struct Board {
 /// one secret content value and one link; B (principal 2), a stranger to A's
 /// subtree until granted.
 fn board(engine: &Engine) -> Board {
-    let ns = engine.namespace();
     let acct_a = delegated_account(engine, &node1(), BOOTSTRAP_PRINCIPAL, A);
-    let (home_a, _) = ns.create_new_document(A, &acct_a, None).expect("A's published home");
+    let home_a = mint(engine, A, &acct_a, None, "A's published home");
     let mailbox_a = mailbox_address(&acct_a).expect("an account's slot");
-    let (draft_a, _) = ns.create_new_document(A, &acct_a, None).expect("A's private draft");
+    let draft_a = mint(engine, A, &acct_a, None, "A's private draft");
     let acct_b = delegated_account(engine, &node1(), BOOTSTRAP_PRINCIPAL, B);
     let owner = Caller::Principal(A);
-    engine
-        .vstream()
-        .insert(
-            owner,
-            &draft_a,
-            vp(1, 1),
-            vec![Val::new(SECRET.to_vec()), Val::new(vec![b'x'])],
-            Deposit::Undeclared,
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let values = vec![Val::new(SECRET.to_vec()), Val::new(vec![b'x'])];
+    insert(engine, owner, &draft_a, 1, values, Deposit::Undeclared)
         .expect("the owner writes its draft");
-    let (link_a, _) = engine
-        .linkstore(&World::visible_to(owner))
-        .makelink(
-            owner,
-            &draft_a,
-            SlotArg::Resolve(vec![vspec(&draft_a, 1, 1)]),
-            SlotArg::Resolve(vec![vspec(&draft_a, 2, 1)]),
-            SlotArg::Resolve(vec![vspec(&draft_a, 1, 2)]),
-        )
+    let over = |at: u32, width: u32| SlotArg::Resolve(vec![vspec(&draft_a, at, width)]);
+    let (link_a, _) = make_link(engine, owner, &draft_a, over(1, 1), over(2, 1), over(1, 2))
         .expect("the owner links within its draft");
     Board { acct_a, home_a, mailbox_a, draft_a, link_a, acct_b }
+}
+
+/// [`board`] in memory, with its engine.
+fn board_in_memory() -> (Engine, Board) {
+    let engine = mem_engine();
+    let board = board(&engine);
+    (engine, board)
+}
+
+/// [`board_in_memory`], A's draft granted to B's account: the engine, the
+/// board and the grant.
+fn granted_board() -> (Engine, Board, Address) {
+    let (engine, board) = board_in_memory();
+    let g = grant(&engine, &board, &board.draft_a, &board.acct_b);
+    (engine, board, g)
 }
 
 /// A grant of `content_prefix` to `grantee`, issued by A from its doc 1.
@@ -91,18 +89,31 @@ fn grant(engine: &Engine, board: &Board, content_prefix: &Address, grantee: &Add
 /// [`grant`] with the `to` slot as DEPOSITED — empty for the ANY-PRINCIPAL
 /// form (PUB-5.8), whose record has no grantee to name.
 fn grant_to(engine: &Engine, board: &Board, content_prefix: &Address, to: Vec<Address>) -> Address {
-    let issuer = Caller::Principal(A);
-    engine
-        .linkstore(&World::visible_to(issuer))
-        .makelink(
-            issuer,
-            &board.home_a,
-            SlotArg::Addrs(vec![content_prefix.clone()]),
-            SlotArg::Addrs(to),
-            SlotArg::Addrs(vec![t_grant()]),
-        )
+    let (from, to) = (slot(content_prefix), SlotArg::Addrs(to));
+    make_link(engine, Caller::Principal(A), &board.home_a, from, to, slot(&t_grant()))
         .map(|(addr, _)| addr)
         .expect("the grant deposits into A's doc 1")
+}
+
+/// The dump's GRANTS section where it holds one record: `record`, A's grant
+/// of its draft from its doc 1, to `grantee` and replacing `replaces`, each
+/// `none` where there is none.
+fn grants_section(
+    board: &Board,
+    record: &Address,
+    grantee: Option<&Address>,
+    replaces: Option<&Address>,
+) -> String {
+    let or_none = |addr: Option<&Address>| addr.map_or("none".to_string(), quoted);
+    format!(
+        "\"grants\": {{{}: {{\"content_prefix\": {}, \"grantee\": {}, \"home\": {}, \"issuer\": {}, \"replaces\": {}}}}}",
+        quoted(record),
+        quoted(&board.draft_a),
+        or_none(grantee),
+        quoted(&board.home_a),
+        quoted(&board.acct_a),
+        or_none(replaces),
+    )
 }
 
 fn secret_line() -> String {
@@ -118,9 +129,7 @@ fn secret_line() -> String {
 /// seed against its fold through that section, still green.
 #[test]
 fn the_v5_format_renders_the_publication_and_grants_sections() {
-    let engine = mem_engine();
-    let board = board(&engine);
-    let g = grant(&engine, &board, &board.draft_a, &board.acct_b);
+    let (engine, board, g) = granted_board();
     let text = engine.world_dump().into_string();
 
     assert!(text.starts_with("skep-world-dump v5\n"), "unexpected banner: {text:.32}");
@@ -129,14 +138,7 @@ fn the_v5_format_renders_the_publication_and_grants_sections() {
         seq_of(&[&board.mailbox_a, &board.draft_a, &staging_draft()])
     );
     assert!(text.contains(&publication), "expected {publication} in:\n{text}");
-    let grants = format!(
-        "\"grants\": {{{}: {{\"content_prefix\": {}, \"grantee\": {}, \"home\": {}, \"issuer\": {}, \"replaces\": none}}}}",
-        quoted(&g),
-        quoted(&board.draft_a),
-        quoted(&board.acct_b),
-        quoted(&board.home_a),
-        quoted(&board.acct_a),
-    );
+    let grants = grants_section(&board, &g, Some(&board.acct_b), None);
     assert!(text.contains(&grants), "expected {grants} in:\n{text}");
     engine.check_hints().expect("the grant fold's seed equals its fold, through the section");
 }
@@ -152,18 +154,11 @@ fn the_v5_format_renders_the_publication_and_grants_sections() {
 /// harness happens to run.
 #[test]
 fn the_grant_section_renders_an_any_principal_grant_with_no_grantee() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let g = grant_to(&engine, &board, &board.draft_a, vec![]); // empty `to` ⟹ ANY-PRINCIPAL
     let text = engine.world_dump().into_string();
 
-    let grants = format!(
-        "\"grants\": {{{}: {{\"content_prefix\": {}, \"grantee\": none, \"home\": {}, \"issuer\": {}, \"replaces\": none}}}}",
-        quoted(&g),
-        quoted(&board.draft_a),
-        quoted(&board.home_a),
-        quoted(&board.acct_a),
-    );
+    let grants = grants_section(&board, &g, None, None);
     assert!(text.contains(&grants), "expected {grants} in:\n{text}");
     engine.check_hints().expect("the fold and its seed agree over a grantee-less record");
 }
@@ -176,9 +171,7 @@ fn the_grant_section_renders_an_any_principal_grant_with_no_grantee() {
 /// the section's faithfulness check speak for the pair.
 #[test]
 fn the_grant_section_renders_a_re_share_with_the_revocation_it_follows() {
-    let engine = mem_engine();
-    let board = board(&engine);
-    let first = grant(&engine, &board, &board.draft_a, &board.acct_b);
+    let (engine, board, first) = granted_board();
     let revocation = grant(&engine, &board, &first, &board.acct_b); // `from` names the grant
     let issuer = Caller::Principal(A);
     let (again, _) = engine
@@ -186,23 +179,15 @@ fn the_grant_section_renders_a_re_share_with_the_revocation_it_follows() {
         .makelink_replacing(
             issuer,
             &board.home_a,
-            SlotArg::Addrs(vec![board.draft_a.clone()]),
-            SlotArg::Addrs(vec![board.acct_b.clone()]),
-            SlotArg::Addrs(vec![t_grant()]),
+            slot(&board.draft_a),
+            slot(&board.acct_b),
+            slot(&t_grant()),
             &revocation,
         )
         .expect("the re-share and its replaces link deposit into A's doc 1");
     let text = engine.world_dump().into_string();
 
-    let grants = format!(
-        "\"grants\": {{{}: {{\"content_prefix\": {}, \"grantee\": {}, \"home\": {}, \"issuer\": {}, \"replaces\": {}}}}}",
-        quoted(&again),
-        quoted(&board.draft_a),
-        quoted(&board.acct_b),
-        quoted(&board.home_a),
-        quoted(&board.acct_a),
-        quoted(&revocation),
-    );
+    let grants = grants_section(&board, &again, Some(&board.acct_b), Some(&revocation));
     assert!(text.contains(&grants), "expected {grants} in:\n{text}");
     engine.check_hints().expect("the fold and its seed pair the re-share alike");
 }
@@ -211,9 +196,7 @@ fn the_grant_section_renders_a_re_share_with_the_revocation_it_follows() {
 /// byte — the two are one tree rendered twice.
 #[test]
 fn the_filter_under_the_total_predicate_is_the_harness_only_walk() {
-    let engine = mem_engine();
-    let board = board(&engine);
-    grant(&engine, &board, &board.draft_a, &board.acct_b);
+    let (engine, _board, _grant) = granted_board();
     let snap = engine.kernel().snapshot();
     let world = snap.world();
     assert_eq!(engine.dump_of_visible(world, &|_: &Address| true), engine.dump_of(world));
@@ -226,9 +209,7 @@ fn the_filter_under_the_total_predicate_is_the_harness_only_walk() {
 /// guest reads.
 #[test]
 fn a_guest_s_dump_holds_no_draft_content_and_an_empty_publication_section() {
-    let engine = mem_engine();
-    let board = board(&engine);
-    let g = grant(&engine, &board, &board.draft_a, &board.acct_b);
+    let (engine, board, g) = granted_board();
 
     let guest = engine.world_dump_visible_to(None).into_string();
     assert!(guest.starts_with("skep-world-dump v5\n"), "one banner for every class");
@@ -260,8 +241,7 @@ fn a_guest_s_dump_holds_no_draft_content_and_an_empty_publication_section() {
 /// read the same set, the mailbox granted too.
 #[test]
 fn an_owner_lists_its_drafts_and_a_grantee_follows_the_grant() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
 
     let before = engine.world_dump_visible_to(Some(B));
     assert_eq!(before, engine.world_dump_visible_to(None), "ungranted, B reads as the guest");
@@ -294,13 +274,7 @@ fn an_owner_lists_its_drafts_and_a_grantee_follows_the_grant() {
 /// text is a function of the world and the class alone.
 #[test]
 fn two_dumps_of_equal_worlds_are_byte_equal_per_class() {
-    let build = || {
-        let engine = mem_engine();
-        let board = board(&engine);
-        grant(&engine, &board, &board.draft_a, &board.acct_b);
-        engine
-    };
-    let (e1, e2) = (build(), build());
+    let ((e1, ..), (e2, ..)) = (granted_board(), granted_board());
     for principal in [None, Some(A), Some(B), Some(STRANGER)] {
         let d1 = e1.world_dump_visible_to(principal);
         assert_eq!(d1, e1.world_dump_visible_to(principal), "{principal:?}: one world, one text");
@@ -326,8 +300,7 @@ fn a_historical_world_dumps_at_the_head_s_class() {
 
     // After N: the grant, and a second draft.
     grant(&engine, &board, &board.draft_a, &board.acct_b);
-    let (draft_two, _) =
-        engine.namespace().create_new_document(A, &board.acct_a, None).expect("A's second draft");
+    let draft_two = mint(&engine, A, &board.acct_a, None, "A's second draft");
 
     let head = engine.kernel().snapshot();
     let world_n = engine.world_at(n).expect("the N-world reconstructs");
@@ -397,16 +370,13 @@ fn a_historical_world_dumps_at_the_head_s_class() {
 /// that the term is unbounded rather than to measure it.
 #[test]
 fn a_grant_names_an_address_the_client_invented() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
 
     // A document-tier address under A's account whose ordinal M3 never
     // allocated and never could reach.
     let huge: Nat = "123456789012345678901234567890".parse().expect("a thirty-digit component");
-    let invented: Address = {
-        let comps = board.acct_a.tumbler().iter().cloned().chain([nat(0), huge]);
-        validate(Tumbler::new(comps).expect("nonempty")).expect("a document tier address is T4-valid")
-    };
+    let invented =
+        beneath(&board.acct_a, [nat(0), huge], "a document tier address is T4-valid");
     assert!(
         !engine.kernel().snapshot().world().m3().is_registered_document(&invented),
         "the point is an address M3 never minted"

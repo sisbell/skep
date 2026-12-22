@@ -17,12 +17,11 @@ use std::cell::Cell;
 
 use common::*;
 use skep_address::{document_of, parent, subtree_of, Address, Span};
-use skep_arrangement::AsOf;
 use skep_arrangement::{deposit_class_types, Caller, Deposit};
-use skep_content::Val;
-use skep_engine::{Engine, World};
+use skep_engine::{Engine, Seq, World};
 use skep_febe::EditionClaim;
-use skep_links::{enc, Endset, HasLinks, Link, SlotArg, View, TO, TYPE};
+use skep_kernel::TxnError;
+use skep_links::{enc, Endset, HasLinks, Link, MakeLinkError, SlotArg, View, TO, TYPE};
 use skep_namespace::{PrincipalId, BOOTSTRAP_PRINCIPAL};
 
 /// The EDITION class type address (commons-seeding.md row `3.14 | edition`,
@@ -158,6 +157,9 @@ fn settled_heap_bytes<T>(f: impl Fn() -> T) -> (T, u64) {
 
 const A: PrincipalId = PrincipalId(1);
 
+/// [`A`] as the stores' ω-gated caller.
+const AS_A: Caller = Caller::Principal(A);
+
 struct Board {
     /// A's published target document.
     target: Address,
@@ -175,15 +177,14 @@ struct Board {
 }
 
 fn board(engine: &Engine) -> Board {
-    let ns = engine.namespace();
     let acct = delegated_account(engine, &node1(), BOOTSTRAP_PRINCIPAL, A);
-    let mint = |flag: Option<bool>| ns.create_new_document(A, &acct, flag).expect("A mints").0;
-    let _home = mint(None); // doc 1, born published
-    let target = mint(Some(true));
-    let e1 = mint(Some(true));
-    let e2 = mint(Some(true));
-    let draft_edition = mint(Some(false));
-    let other_target = mint(Some(true));
+    let mint_one = |flag: Option<bool>| mint(engine, A, &acct, flag, "A mints");
+    let _home = mint_one(None); // doc 1, born published
+    let target = mint_one(Some(true));
+    let e1 = mint_one(Some(true));
+    let e2 = mint_one(Some(true));
+    let draft_edition = mint_one(Some(false));
+    let other_target = mint_one(Some(true));
     let (version_member, _) = engine
         .vstream()
         .version(A, &target, None)
@@ -191,39 +192,47 @@ fn board(engine: &Engine) -> Board {
     Board { target, version_member, e1, e2, draft_edition, other_target }
 }
 
+/// [`board`] in memory, with its engine.
+fn board_in_memory() -> (Engine, Board) {
+    let engine = mem_engine();
+    let board = board(&engine);
+    (engine, board)
+}
+
+/// Deposit a link in `home` as [`A`]: `from` = the home (the edition), and the
+/// `to` and `ty` slots as handed — a claim's shape where [`claim`]'s one
+/// address in each will not do. The answer is the driver's own.
+fn claim_with(
+    engine: &Engine,
+    home: &Address,
+    to: SlotArg,
+    ty: SlotArg,
+) -> Result<(Address, Seq), TxnError<MakeLinkError>> {
+    make_link(engine, AS_A, home, slot(home), to, ty)
+}
+
 /// Deposit a claim in `home`: `from` = the home (the edition), `to` = the
 /// claimed target, `ty` = the type — address-form slots, MAKELINK's open
 /// surface, exactly as a client deposits one.
 fn claim(engine: &Engine, home: &Address, to: &Address, ty: &Address) -> Address {
-    let caller = Caller::Principal(A);
-    engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            home,
-            SlotArg::Addrs(vec![home.clone()]),
-            SlotArg::Addrs(vec![to.clone()]),
-            SlotArg::Addrs(vec![ty.clone()]),
-        )
+    claim_with(engine, home, slot(to), slot(ty))
         .map(|(addr, _)| addr)
         .expect("the claim deposits into A's own edition")
 }
 
 fn nullify(engine: &Engine, home: &Address, claim: &Address) {
-    let caller = Caller::Principal(A);
     engine
-        .linkstore(&World::visible_to(caller))
-        .nullify(caller, home, claim)
+        .linkstore(&World::visible_to(AS_A))
+        .nullify(AS_A, home, claim)
         .expect("the owner retracts its own claim");
 }
 
 /// Supersede `old` by `new` through the managed class, as A, from `home`.
 /// Returns the supersession claim's address.
 fn supersede(engine: &Engine, home: &Address, old: &Address, new: &Address) -> Address {
-    let caller = Caller::Principal(A);
     engine
-        .linkstore(&World::visible_to(caller))
-        .assert_sup(caller, home, old, new)
+        .linkstore(&World::visible_to(AS_A))
+        .assert_sup(AS_A, home, old, new)
         .expect("the owner supersedes its own claim")
         .0
         .into_address()
@@ -245,8 +254,7 @@ fn row_to(claim: &Address, home: &Address, to: Endset, active: bool) -> EditionC
 /// one. The subtype's claim is in the class by prefix.
 #[test]
 fn the_lookup_lists_the_class_s_claims_retracted_or_not_with_their_homes() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let c1 = claim(&engine, &board.e1, &board.target, &t_edition());
     let c2 = claim(&engine, &board.e2, &board.target, &t_edition_expanded());
     nullify(&engine, &board.e2, &c2);
@@ -269,8 +277,7 @@ fn the_lookup_lists_the_class_s_claims_retracted_or_not_with_their_homes() {
 /// on the same target never enters it.
 #[test]
 fn a_superseded_claim_and_a_foreign_type_leave_the_class() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let old = claim(&engine, &board.e1, &board.target, &t_edition());
     let new = claim(&engine, &board.e1, &board.target, &t_edition());
     let foreign = claim(&engine, &board.e1, &board.target, &t_grant());
@@ -291,8 +298,7 @@ fn a_superseded_claim_and_a_foreign_type_leave_the_class() {
 /// passes the test above and keeps this row out for good.
 #[test]
 fn a_claim_whose_supersession_was_retracted_is_back_in_the_class() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let old = claim(&engine, &board.e1, &board.target, &t_edition());
     let new = claim(&engine, &board.e1, &board.target, &t_edition());
     let sup = supersede(&engine, &board.e1, &old, &new);
@@ -321,19 +327,10 @@ fn a_claim_whose_supersession_was_retracted_is_back_in_the_class() {
 /// the quantifier takes a claim of its own.
 #[test]
 fn a_type_slot_denoting_the_class_and_a_foreign_class_is_no_member() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let good = claim(&engine, &board.e1, &board.target, &t_edition());
-    let caller = Caller::Principal(A);
-    let (dual, _) = engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &board.e2,
-            SlotArg::Addrs(vec![board.e2.clone()]),
-            SlotArg::Addrs(vec![board.target.clone()]),
-            SlotArg::Addrs(vec![t_edition(), t_grant()]),
-        )
+    let ty = SlotArg::Addrs(vec![t_edition(), t_grant()]);
+    let (dual, _) = claim_with(&engine, &board.e2, slot(&board.target), ty)
         .expect("a dual-typed link deposits through the open surface");
 
     let w = world(&engine);
@@ -356,18 +353,9 @@ fn a_type_slot_denoting_the_class_and_a_foreign_class_is_no_member() {
 /// row from every reader's answer.
 #[test]
 fn a_type_slot_denoting_several_subtypes_of_the_class_is_a_member() {
-    let engine = mem_engine();
-    let board = board(&engine);
-    let caller = Caller::Principal(A);
-    let (multi, _) = engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &board.e1,
-            SlotArg::Addrs(vec![board.e1.clone()]),
-            SlotArg::Addrs(vec![board.target.clone()]),
-            SlotArg::Addrs(vec![t_edition_abridged(), t_edition_expanded()]),
-        )
+    let (engine, board) = board_in_memory();
+    let ty = SlotArg::Addrs(vec![t_edition_abridged(), t_edition_expanded()]);
+    let (multi, _) = claim_with(&engine, &board.e1, slot(&board.target), ty)
         .expect("a claim typed with two subtypes of the class deposits");
 
     let w = world(&engine);
@@ -391,18 +379,16 @@ fn a_type_slot_denoting_several_subtypes_of_the_class_is_a_member() {
 /// only to be level-uniform.
 #[test]
 fn a_type_slot_spanning_the_class_range_without_denoting_is_no_member() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let good = claim(&engine, &board.e1, &board.target, &t_edition());
     let original = claim(&engine, &board.e2, &board.target, &t_grant());
     let across = Span::new(t_edition().tumbler().clone(), tum(&[0, 0, 0, 0, 0, 0, 0, 0, 2]))
         .expect("a level-uniform span across `3.14` and `3.15`");
     let successor =
         Link::triple(enc([&board.e2]), enc([&board.target]), Endset::from_spans([across]));
-    let caller = Caller::Principal(A);
     let (edit, _) = engine
-        .linkstore(&World::visible_to(caller))
-        .editlink(caller, &original, successor, &board.e2, &board.e2)
+        .linkstore(&World::visible_to(AS_A))
+        .editlink(AS_A, &original, successor, &board.e2, &board.e2)
         .expect("the open gate admits a level-uniform type span");
 
     let w = world(&engine);
@@ -426,8 +412,7 @@ fn a_type_slot_spanning_the_class_range_without_denoting_is_no_member() {
 /// owner (the daemon's suite drives that over the wire).
 #[test]
 fn a_draft_edition_s_claim_is_in_the_class_the_world_answers() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let draft_claim = claim(&engine, &board.draft_edition, &board.target, &t_edition());
     let w = world(&engine);
     assert_eq!(
@@ -448,27 +433,24 @@ fn a_draft_edition_s_claim_is_in_the_class_the_world_answers() {
 /// answers for this one, and answers for its own.
 #[test]
 fn the_to_range_is_the_target_s_subtree() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let on_doc = claim(&engine, &board.e1, &board.target, &t_edition());
     let on_version_member = claim(&engine, &board.e2, &board.version_member, &t_edition());
     let on_other = claim(&engine, &board.e1, &board.other_target, &t_edition());
 
     let w = world(&engine);
+    let both = vec![
+        row(&on_doc, &board.e1, &board.target, true),
+        row(&on_version_member, &board.e2, &board.version_member, true),
+    ];
     assert_eq!(
         w.edition_claims(&board.target),
-        vec![
-            row(&on_doc, &board.e1, &board.target, true),
-            row(&on_version_member, &board.e2, &board.version_member, true),
-        ],
+        both,
         "the document names every claim denoting it or a version of it"
     );
     assert_eq!(
         w.edition_claims(&board.version_member),
-        vec![
-            row(&on_doc, &board.e1, &board.target, true),
-            row(&on_version_member, &board.e2, &board.version_member, true),
-        ],
+        both,
         "a version member names the claims denoting it and those denoting its document"
     );
     assert_eq!(
@@ -492,36 +474,19 @@ fn the_to_range_is_the_target_s_subtree() {
 /// it.
 #[test]
 fn a_to_slot_that_denotes_nothing_under_the_target_is_still_a_row() {
-    let engine = mem_engine();
-    let board = board(&engine);
-    let caller = Caller::Principal(A);
+    let (engine, board) = board_in_memory();
     // Claimed here is `other_target`, the published document with NO version:
     // a declared deposit into a published document lands in its HEAD member's
     // arrangement (PUB-2.66), and this one is its own head, so the content it
     // takes is content the resolve below can name in its own V-space. The
     // declaration names ENROLL's type, the first member of M5's set
     // (PUB-2.11, RES-261) — the bytes are prose, PUB-2.60's residue.
-    engine
-        .vstream()
-        .insert(
-            caller,
-            &board.other_target,
-            vp(1, 1),
-            vec![Val::new(vec![b'a']), Val::new(vec![b'b'])],
-            Deposit::Declared(deposit_class_types()[0].clone()),
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let declared = Deposit::Declared(deposit_class_types()[0].clone());
+    insert(&engine, AS_A, &board.other_target, 1, vals(b"ab"), declared)
         .expect("a declared deposit at fresh positions (PUB-2.59)");
-    let (ranged, _) = engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &board.e1,
-            SlotArg::Addrs(vec![board.e1.clone()]),
-            // TWO positions wide, so the resolved span is not unit-depth.
-            SlotArg::Resolve(vec![vspec(&board.other_target, 1, 2)]),
-            SlotArg::Addrs(vec![t_edition()]),
-        )
+    // TWO positions wide, so the resolved span is not unit-depth.
+    let range = SlotArg::Resolve(vec![vspec(&board.other_target, 1, 2)]);
+    let (ranged, _) = claim_with(&engine, &board.e1, range, slot(&t_edition()))
         .expect("a claim over a RANGE of the target's content deposits");
 
     let w = world(&engine);
@@ -547,8 +512,7 @@ fn a_to_slot_that_denotes_nothing_under_the_target_is_still_a_row() {
 /// request's.
 #[test]
 fn the_lookup_ranges_over_whatever_tier_the_caller_names() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let on_doc = claim(&engine, &board.e1, &board.target, &t_edition());
     let on_version_member = claim(&engine, &board.e2, &board.version_member, &t_edition());
     let on_other = claim(&engine, &board.e1, &board.other_target, &t_edition());
@@ -589,8 +553,7 @@ fn the_lookup_ranges_over_whatever_tier_the_caller_names() {
 /// PUB's to say.
 #[test]
 fn a_claim_naming_an_ancestor_of_the_target_is_a_row_of_its_lookup() {
-    let engine = mem_engine();
-    let board = board(&engine);
+    let (engine, board) = board_in_memory();
     let account =
         document_of(&board.target).and_then(|d| parent(&d)).expect("the target's account");
     let on_account = claim(&engine, &board.e1, &account, &t_edition());
@@ -621,8 +584,7 @@ fn a_claim_naming_an_ancestor_of_the_target_is_a_row_of_its_lookup() {
 #[test]
 fn the_lookup_pays_for_the_class_and_not_for_the_links_the_target_draws() {
     let board_with = |flood: u32| {
-        let engine = mem_engine();
-        let board = board(&engine);
+        let (engine, board) = board_in_memory();
         let c1 = claim(&engine, &board.e1, &board.target, &t_edition());
         let c2 = claim(&engine, &board.e2, &board.target, &t_edition_expanded());
         for _ in 0..flood {
@@ -667,24 +629,15 @@ fn the_lookup_pays_for_the_class_and_not_for_the_links_the_target_draws() {
 /// caller that asked after one. The cost paragraph's last term.
 #[test]
 fn a_row_carries_the_to_slot_as_deposited_however_wide() {
-    let engine = mem_engine();
-    let board = board(&engine);
-    let caller = Caller::Principal(A);
+    let (engine, board) = board_in_memory();
     // A `to` slot naming the target and 63 never-minted addresses in the
     // edition's own subspace 3 — one address of the request, 64 of the
     // answer.
     let mut to: Vec<Address> = vec![board.target.clone()];
     to.extend((1..64u32).map(|n| element(&board.e1, 3, n)));
-    let (wide, _) = engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &board.e1,
-            SlotArg::Addrs(vec![board.e1.clone()]),
-            SlotArg::Addrs(to.clone()),
-            SlotArg::Addrs(vec![t_edition()]),
-        )
-        .expect("a wide-slotted claim deposits through the open surface");
+    let (wide, _) =
+        claim_with(&engine, &board.e1, SlotArg::Addrs(to.clone()), slot(&t_edition()))
+            .expect("a wide-slotted claim deposits through the open surface");
 
     let w = world(&engine);
     let rows = w.edition_claims(&board.target);

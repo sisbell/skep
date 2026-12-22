@@ -10,9 +10,8 @@
 use crate::common;
 
 use common::*;
-use skep_address::{document_of, parent, validate, Address, Level, Tumbler};
-use skep_arrangement::{trunk_of, AsOf, Caller, Deposit, Ispan, Shot, ShotIspan};
-use skep_content::Val;
+use skep_address::{document_of, parent, Address, Level};
+use skep_arrangement::{trunk_of, Caller, Deposit, Ispan, Shot, ShotIspan};
 use skep_engine::{Engine, IssuerGrantIndexRow, UniversalGrantIndexRow, World};
 use skep_links::{HasLinks, ShippedType, SlotArg};
 use skep_namespace::{
@@ -55,18 +54,49 @@ struct Board {
     acct_b: Address,
 }
 
+impl Board {
+    /// A record's `to` slot naming [`B`]'s account alone.
+    fn to_b(&self) -> Vec<Address> {
+        vec![self.acct_b.clone()]
+    }
+}
+
 /// Two accounts under the genesis node: [`A`] with a published home (its
 /// flagless first mint, PUB-8.21) and a private draft (its second), and
 /// [`B`], a stranger to A's subtree.
 fn two_accounts(engine: &Engine) -> Board {
-    let ns = engine.namespace();
     let acct_a = delegated_account(engine, &node1(), BOOTSTRAP_PRINCIPAL, A);
-    let (home_a, _) =
-        ns.create_new_document(A, &acct_a, None).expect("A's published home");
-    let (draft_a, _) =
-        ns.create_new_document(A, &acct_a, None).expect("A's private draft");
+    let home_a = mint(engine, A, &acct_a, None, "A's published home");
+    let draft_a = mint(engine, A, &acct_a, None, "A's private draft");
     let acct_b = delegated_account(engine, &node1(), BOOTSTRAP_PRINCIPAL, B);
     Board { acct_a, home_a, draft_a, acct_b }
+}
+
+/// [`two_accounts`] in memory, with its engine: the board most tests here
+/// start from.
+fn a_board() -> (Engine, Board) {
+    let engine = mem_engine();
+    let board = two_accounts(&engine);
+    (engine, board)
+}
+
+/// [`a_board`] with A's draft granted to [`B`], which now reads it: the
+/// engine, the board and the grant.
+#[track_caller]
+fn a_granted_board() -> (Engine, Board, Address) {
+    let (engine, board) = a_board();
+    let grant = grant_draft_to_b(&engine, &board);
+    assert!(world(&engine).readable(Some(B), &board.draft_a), "granted");
+    (engine, board, grant)
+}
+
+/// [`a_granted_board`], the grant then revoked: the engine, the board, the
+/// grant and the record that revoked it, whose `from` names the grant link.
+#[track_caller]
+fn a_revoked_board() -> (Engine, Board, Address, Address) {
+    let (engine, board, grant) = a_granted_board();
+    let revocation = grant_record(&engine, &board.home_a, &grant, board.to_b());
+    (engine, board, grant, revocation)
 }
 
 /// The principal whose account's doc 1 is a DRAFT ([`draft_home_account`]).
@@ -86,11 +116,9 @@ const C: PrincipalId = PrincipalId(5);
 /// the publication test answers those the same way and only this one
 /// differently.
 fn draft_home_account(engine: &Engine) -> (Address, Address) {
-    let ns = engine.namespace();
     let acct = delegated_account(engine, &node1(), BOOTSTRAP_PRINCIPAL, D);
-    let (home, _) =
-        ns.create_new_document(D, &acct, Some(false)).expect("an explicit-false FIRST mint");
-    let (secret, _) = ns.create_new_document(D, &acct, None).expect("a later mint, private");
+    let home = mint(engine, D, &acct, Some(false), "an explicit-false FIRST mint");
+    let secret = mint(engine, D, &acct, None, "a later mint, private");
     assert_eq!(
         first_document_address(&acct).as_ref(),
         Some(&home),
@@ -112,6 +140,12 @@ fn grant_record(
     to: Vec<Address>,
 ) -> Address {
     grant_record_as(engine, A, home, from, to)
+}
+
+/// The grant most tests here turn on: A's draft to [`B`]'s account, recorded
+/// in A's published doc 1.
+fn grant_draft_to_b(engine: &Engine, board: &Board) -> Address {
+    grant_record(engine, &board.home_a, &board.draft_a, board.to_b())
 }
 
 /// [`grant_record`] by any ISSUER — the principal that deposits, whose account
@@ -153,11 +187,15 @@ fn link_typed(
     ty: Vec<Address>,
 ) -> Address {
     let caller = Caller::Principal(issuer);
-    engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(caller, home, SlotArg::Addrs(from), SlotArg::Addrs(to), SlotArg::Addrs(ty))
+    make_link(engine, caller, home, SlotArg::Addrs(from), SlotArg::Addrs(to), SlotArg::Addrs(ty))
         .expect("the link deposits into the issuer's own document")
         .0
+}
+
+/// [`grant_draft_to_b`]'s link with its TYPE slot as handed: what a grant of
+/// the draft would be, were it typed the grants class alone.
+fn draft_to_b_typed(engine: &Engine, board: &Board, ty: Vec<Address>) -> Address {
+    link_typed(engine, A, &board.home_a, vec![board.draft_a.clone()], board.to_b(), ty)
 }
 
 /// A RE-SHARE (PUB-5.15 (iii), (iv)): a grant record deposited WITH its
@@ -178,9 +216,9 @@ fn re_share(
         .makelink_replacing(
             caller,
             home,
-            SlotArg::Addrs(vec![from.clone()]),
+            slot(from),
             SlotArg::Addrs(to),
-            SlotArg::Addrs(vec![t_grant()]),
+            slot(&t_grant()),
             replaces,
         )
         .expect("the re-share and its replaces link deposit into the issuer's own document")
@@ -212,13 +250,47 @@ fn operative_grants(engine: &Engine) -> Vec<String> {
         .collect()
 }
 
+/// The ANY-PRINCIPAL index's row for `content_prefix`: the accounts that
+/// granted it to every principal.
+fn universal_row<'a>(
+    content_prefix: &'a Address,
+    issuers: &[&'a Address],
+) -> UniversalGrantIndexRow<'a> {
+    UniversalGrantIndexRow { content_prefix, issuers: issuers.to_vec() }
+}
+
+/// A grantee's row for `issuer`: the prefixes that account granted it.
+fn issuer_row<'a>(
+    issuer: &'a Address,
+    content_prefixes: &[&'a Address],
+) -> IssuerGrantIndexRow<'a> {
+    IssuerGrantIndexRow { issuer, content_prefixes: content_prefixes.to_vec() }
+}
+
+/// A principal `w`'s M3 seats nowhere: never delegated, so it holds no
+/// account.
+#[track_caller]
+fn an_unseated_principal(w: &World) -> PrincipalId {
+    const UNSEATED: PrincipalId = PrincipalId(9);
+    assert!(
+        w.m3().principal_prefix(UNSEATED).is_none(),
+        "the fixture must leave this principal unseated, or it proves nothing about the tier"
+    );
+    UNSEATED
+}
+
+/// The version member `draft.1`, by shape alone: a private document is
+/// versionless, so no mint produced it.
+fn version_member_of(draft: &Address) -> Address {
+    beneath(draft, [nat(1)], "a version member of a document is T4-valid")
+}
+
 /// A specific grant makes A's private draft readable to the grantee B and to
 /// nobody else: not the guest, not a stranger — while A itself reads it by the
 /// subtree clause and its published home is readable by all.
 #[test]
 fn a_specific_grant_opens_a_draft_to_its_grantee_alone() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
 
     // Before the grant: only A (subtree) reads the draft.
     let w = world(&engine);
@@ -228,7 +300,7 @@ fn a_specific_grant_opens_a_draft_to_its_grantee_alone() {
     assert!(w.readable(None, &board.home_a), "the published home is readable by all");
 
     // Grant the draft to B's account.
-    grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_draft_to_b(&engine, &board);
     let w = world(&engine);
     assert!(w.readable(Some(B), &board.draft_a), "B now reads the granted draft");
     assert!(
@@ -250,19 +322,14 @@ fn a_specific_grant_opens_a_draft_to_its_grantee_alone() {
 /// and no key to probe in that index, and the universal probe runs anyway.
 #[test]
 fn an_any_principal_grant_opens_a_draft_to_every_principal_but_not_the_guest() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     grant_record(&engine, &board.home_a, &board.draft_a, vec![]); // empty `to` ⟹ ANY-PRINCIPAL
     let w = world(&engine);
     assert!(w.readable(Some(B), &board.draft_a), "B, a principal, reads it");
     // Never delegated, so M3 seats it nowhere — the premise of the next line.
-    const UNSEATED: PrincipalId = PrincipalId(9);
+    let unseated = an_unseated_principal(&w);
     assert!(
-        w.m3().principal_prefix(UNSEATED).is_none(),
-        "the fixture must leave this principal unseated, or it proves nothing about the tier"
-    );
-    assert!(
-        w.readable(Some(UNSEATED), &board.draft_a),
+        w.readable(Some(unseated), &board.draft_a),
         "an unseated principal is still a principal"
     );
     assert!(
@@ -277,13 +344,9 @@ fn an_any_principal_grant_opens_a_draft_to_every_principal_but_not_the_guest() {
 /// alone; the guest and an ungranted principal read neither.
 #[test]
 fn an_account_rung_grant_covers_the_account_s_documents_forward_inclusively() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    grant_record(&engine, &board.home_a, &board.acct_a, vec![board.acct_b.clone()]);
-    let (later, _) = engine
-        .namespace()
-        .create_new_document(A, &board.acct_a, None)
-        .expect("A's later draft");
+    let (engine, board) = a_board();
+    grant_record(&engine, &board.home_a, &board.acct_a, board.to_b());
+    let later = mint(&engine, A, &board.acct_a, None, "A's later draft");
 
     let w = world(&engine);
     assert!(w.readable(Some(B), &board.draft_a), "B reads the draft under the granted account");
@@ -300,13 +363,9 @@ fn an_account_rung_grant_covers_the_account_s_documents_forward_inclusively() {
 /// them and close only this one.
 #[test]
 fn an_any_principal_account_rung_grant_covers_the_account_s_documents() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     grant_record(&engine, &board.home_a, &board.acct_a, vec![]); // empty `to` ⟹ ANY-PRINCIPAL
-    let (later, _) = engine
-        .namespace()
-        .create_new_document(A, &board.acct_a, None)
-        .expect("A's later draft");
+    let later = mint(&engine, A, &board.acct_a, None, "A's later draft");
 
     let w = world(&engine);
     for doc in [&board.draft_a, &later] {
@@ -337,6 +396,19 @@ struct Nested {
     draft_b: Address,
 }
 
+impl Nested {
+    /// Every private draft on the board, one an account.
+    fn drafts(&self) -> [&Address; 5] {
+        [
+            &self.board.draft_a,
+            &self.child_draft,
+            &self.grandchild_draft,
+            &self.second_child_draft,
+            &self.draft_b,
+        ]
+    }
+}
+
 /// A sub-account delegated beneath `parent` by the principal seated there,
 /// seated with `principal`, and its one private draft — an explicit-`false` first
 /// mint, which the engine mints. Returns `(the account, the draft)`.
@@ -348,24 +420,22 @@ fn sub_account_with_a_draft(
 ) -> (Address, Address) {
     let acct = delegated_account(engine, parent, delegator, principal);
     assert!(prefix_contains(parent, &acct), "the fixture must NEST the two accounts");
-    let (draft, _) = engine
-        .namespace()
-        .create_new_document(principal, &acct, Some(false))
-        .expect("the sub-account's own private draft");
+    let draft =
+        mint(engine, principal, &acct, Some(false), "the sub-account's own private draft");
     (acct, draft)
 }
 
-fn nested_accounts(engine: &Engine) -> Nested {
-    let board = two_accounts(engine);
-    let (child, child_draft) = sub_account_with_a_draft(engine, A, &board.acct_a, CHILD);
-    let (_, grandchild_draft) = sub_account_with_a_draft(engine, CHILD, &child, GRANDCHILD);
+/// The [`Nested`] board in memory, with its engine.
+fn nested_accounts() -> (Engine, Nested) {
+    let (engine, board) = a_board();
+    let (child, child_draft) = sub_account_with_a_draft(&engine, A, &board.acct_a, CHILD);
+    let (_, grandchild_draft) = sub_account_with_a_draft(&engine, CHILD, &child, GRANDCHILD);
     let (_, second_child_draft) =
-        sub_account_with_a_draft(engine, A, &board.acct_a, SECOND_CHILD);
+        sub_account_with_a_draft(&engine, A, &board.acct_a, SECOND_CHILD);
     // B's first mint is its published home; its second is the draft.
-    engine.namespace().create_new_document(B, &board.acct_b, None).expect("B's published home");
-    let (draft_b, _) =
-        engine.namespace().create_new_document(B, &board.acct_b, None).expect("B's private draft");
-    Nested { board, child_draft, grandchild_draft, second_child_draft, draft_b }
+    mint(&engine, B, &board.acct_b, None, "B's published home");
+    let draft_b = mint(&engine, B, &board.acct_b, None, "B's private draft");
+    (engine, Nested { board, child_draft, grandchild_draft, second_child_draft, draft_b })
 }
 
 /// The SUBTREE clause runs BOTH WAYS (H1; PUB-1.32 as amended, PUB RES-215):
@@ -376,8 +446,7 @@ fn nested_accounts(engine: &Engine) -> Nested {
 /// it reads there.
 #[test]
 fn the_subtree_clause_runs_both_ways() {
-    let engine = mem_engine();
-    let nested = nested_accounts(&engine);
+    let (engine, nested) = nested_accounts();
     let w = world(&engine);
 
     // The first compare — the principal at or beneath the owner.
@@ -408,8 +477,7 @@ fn the_subtree_clause_runs_both_ways() {
 /// nothing beneath A, and nothing beneath A reads B's.
 #[test]
 fn a_sibling_account_reads_nothing_of_its_sibling_s() {
-    let engine = mem_engine();
-    let nested = nested_accounts(&engine);
+    let (engine, nested) = nested_accounts();
     let w = world(&engine);
 
     assert!(!w.readable(Some(B), &nested.board.draft_a), "a sibling account reads nothing of A's");
@@ -442,18 +510,11 @@ fn a_sibling_account_reads_nothing_of_its_sibling_s() {
 /// board it reads the published homes and no draft at any depth.
 #[test]
 fn the_guest_reads_published_documents_alone_on_a_nested_board() {
-    let engine = mem_engine();
-    let nested = nested_accounts(&engine);
+    let (engine, nested) = nested_accounts();
     let w = world(&engine);
 
     assert!(w.readable(None, &nested.board.home_a), "the published home is readable by all");
-    for draft in [
-        &nested.board.draft_a,
-        &nested.child_draft,
-        &nested.grandchild_draft,
-        &nested.second_child_draft,
-        &nested.draft_b,
-    ] {
+    for draft in nested.drafts() {
         assert!(!w.readable(None, draft), "the guest reads no draft: {draft}");
         assert!(!w.readable_guest(draft), "…and `readable_guest` is that answer: {draft}");
     }
@@ -468,22 +529,14 @@ fn the_guest_reads_published_documents_alone_on_a_nested_board() {
 /// depth by subtree, and one by GRANT alone.
 #[test]
 fn the_node_tier_principal_reads_no_draft_by_subtree() {
-    let engine = mem_engine();
-    let nested = nested_accounts(&engine);
+    let (engine, nested) = nested_accounts();
     let w = world(&engine);
 
     // The premise: principal 0's seat is the node, and the node contains
     // every owner account below — the second compare's bare answer is YES.
     let seat = w.m3().principal_prefix(BOOTSTRAP_PRINCIPAL).expect("genesis seats principal 0");
     assert_eq!(seat.level(), Level::Node, "principal 0 is seated at a node, never an account");
-    let drafts = [
-        &nested.board.draft_a,
-        &nested.child_draft,
-        &nested.grandchild_draft,
-        &nested.second_child_draft,
-        &nested.draft_b,
-    ];
-    for draft in drafts {
+    for draft in nested.drafts() {
         let owner = w.owner_account(draft).expect("a draft has a memoized owner");
         assert!(
             prefix_contains(seat, owner),
@@ -518,10 +571,9 @@ fn the_node_tier_principal_reads_no_draft_by_subtree() {
 /// not run down B's subtree the way ownership does.
 #[test]
 fn a_grant_to_an_account_excludes_its_sub_accounts() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     delegated_account(&engine, &board.acct_b, B, PrincipalId(12));
-    grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_draft_to_b(&engine, &board);
     let w = world(&engine);
     assert!(w.readable(Some(B), &board.draft_a), "the grantee reads");
     assert!(
@@ -539,30 +591,26 @@ fn a_grant_to_an_account_excludes_its_sub_accounts() {
 /// [`a_grant_homed_in_a_draft_doc_1_is_inert`].
 #[test]
 fn a_grant_homed_anywhere_but_the_issuer_s_published_doc_1_is_inert() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
 
     // In A's second document, which is a draft — but it is the position in the
     // chain, not the bit, that refuses this one.
-    grant_record(&engine, &board.draft_a, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.draft_a, &board.draft_a, board.to_b());
     assert!(
         !world(&engine).readable(Some(B), &board.draft_a),
         "A's second document is not its doc 1, so the record is inert"
     );
 
     // In a published edition of A's that is not the account's doc 1.
-    let (edition, _) = engine
-        .namespace()
-        .create_new_document(A, &board.acct_a, Some(true))
-        .expect("A's published edition");
-    grant_record(&engine, &edition, &board.draft_a, vec![board.acct_b.clone()]);
+    let edition = mint(&engine, A, &board.acct_a, Some(true), "A's published edition");
+    grant_record(&engine, &edition, &board.draft_a, board.to_b());
     assert!(
         !world(&engine).readable(Some(B), &board.draft_a),
         "a grant homed outside doc 1 is inert to the fold"
     );
 
     // In doc 1: the one home the class law names.
-    grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_draft_to_b(&engine, &board);
     assert!(world(&engine).readable(Some(B), &board.draft_a), "the doc-1 record admits");
 }
 
@@ -573,11 +621,10 @@ fn a_grant_homed_anywhere_but_the_issuer_s_published_doc_1_is_inert() {
 /// thing standing between this record and an entitlement.
 #[test]
 fn a_grant_homed_in_a_draft_doc_1_is_inert() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     let (draft_home, secret) = draft_home_account(&engine);
 
-    grant_record_as(&engine, D, &draft_home, &secret, vec![board.acct_b.clone()]);
+    grant_record_as(&engine, D, &draft_home, &secret, board.to_b());
 
     let w = world(&engine);
     assert!(!w.readable(Some(B), &secret), "an unpublished home admits no grant");
@@ -596,18 +643,14 @@ fn a_grant_homed_in_a_draft_doc_1_is_inert() {
 /// nothing replays onto it: what answers below is the seed alone.
 #[test]
 fn a_restart_does_not_admit_a_grant_the_live_fold_refused() {
-    let dir = tempdir().expect("tempdir");
-    let (secret, grantee) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let board = two_accounts(&engine);
-        let (draft_home, secret) = draft_home_account(&engine);
-        grant_record_as(&engine, D, &draft_home, &secret, vec![board.acct_b.clone()]);
-        assert!(!world(&engine).readable(Some(B), &secret), "live: the fold refuses it");
-        engine.kernel().checkpoint().expect("checkpoint at head");
+    let (_dir, engine, (secret, grantee)) = reopened_over_its_checkpoint(|engine| {
+        let board = two_accounts(engine);
+        let (draft_home, secret) = draft_home_account(engine);
+        grant_record_as(engine, D, &draft_home, &secret, board.to_b());
+        assert!(!world(engine).readable(Some(B), &secret), "live: the fold refuses it");
         (secret, B)
-    };
+    });
 
-    let engine = Engine::open(fsync_cfg(dir.path())).expect("reopen over the checkpoint");
     assert!(
         !world(&engine).readable(Some(grantee), &secret),
         "the seed admitted what the fold refused: a restart opened a private document"
@@ -627,20 +670,15 @@ fn a_restart_does_not_admit_a_grant_the_live_fold_refused() {
 /// consult runs at the issuer's own class (`World::visible_to`).
 #[test]
 fn the_publish_shot_publishes_a_new_member_and_leaves_its_staging_draft_a_draft() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     let (draft_home, secret) = draft_home_account(&engine);
     let account = parent(&draft_home).expect("a document's parent is its account");
-    grant_record_as(&engine, D, &draft_home, &secret, vec![board.acct_b.clone()]);
+    grant_record_as(&engine, D, &draft_home, &secret, board.to_b());
     let caller = Caller::Principal(D);
-    let (start, _) = engine
-        .vstream()
-        .insert(caller, &draft_home, vp(1, 1), vec![Val::new(vec![b's'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
+    let (start, _) = insert(&engine, caller, &draft_home, 1, vals(b"s"), Deposit::Undeclared)
         .expect("the owner writes its draft doc 1");
-    let (edition, _) = engine
-        .namespace()
-        .create_new_document(D, &account, Some(true))
-        .expect("a published edition to shoot into, memberless");
+    let edition =
+        mint(&engine, D, &account, Some(true), "a published edition to shoot into, memberless");
     let shot = Shot {
         base: None,
         draft: Some(draft_home.clone()),
@@ -675,23 +713,12 @@ fn the_publish_shot_publishes_a_new_member_and_leaves_its_staging_draft_a_draft(
 /// B's own home, opens nothing.
 #[test]
 fn a_grant_from_a_non_owner_opens_nothing() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     // B's own published home.
-    let (home_b, _) = engine
-        .namespace()
-        .create_new_document(B, &board.acct_b, None)
-        .expect("B's published home");
+    let home_b = mint(&engine, B, &board.acct_b, None, "B's published home");
     // B tries to grant A's draft to itself, from B's home.
-    engine
-        .linkstore(&World::visible_to(Caller::Principal(B)))
-        .makelink(
-            Caller::Principal(B),
-            &home_b,
-            SlotArg::Addrs(vec![board.draft_a.clone()]),
-            SlotArg::Addrs(vec![board.acct_b.clone()]),
-            SlotArg::Addrs(vec![t_grant()]),
-        )
+    let (by_b, ty) = (Caller::Principal(B), slot(&t_grant()));
+    make_link(&engine, by_b, &home_b, slot(&board.draft_a), slot(&board.acct_b), ty)
         .expect("the deposit itself succeeds — coverage is a READ-time verdict");
     let w = world(&engine);
     assert!(
@@ -711,12 +738,8 @@ fn a_grant_from_a_non_owner_opens_nothing() {
 /// home alone, so its row is listed, and it entitles nobody.
 #[test]
 fn an_any_principal_grant_from_a_non_owner_opens_nothing() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let (home_b, _) = engine
-        .namespace()
-        .create_new_document(B, &board.acct_b, None)
-        .expect("B's published home");
+    let (engine, board) = a_board();
+    let home_b = mint(&engine, B, &board.acct_b, None, "B's published home");
     grant_record_as(&engine, B, &home_b, &board.draft_a, vec![]); // empty `to` ⟹ ANY-PRINCIPAL
 
     // The record IS admitted, so the probe reaches its issuer clause — without
@@ -725,10 +748,7 @@ fn an_any_principal_grant_from_a_non_owner_opens_nothing() {
     let w = world(&engine);
     assert_eq!(
         w.universal_grants(),
-        vec![UniversalGrantIndexRow {
-            content_prefix: &board.draft_a,
-            issuers: vec![&board.acct_b],
-        }],
+        vec![universal_row(&board.draft_a, &[&board.acct_b])],
         "the deposit must enter the universal index, or this test proves nothing"
     );
     assert!(
@@ -760,10 +780,8 @@ struct SubAccount {
 /// so it is asserted here, where it is built.
 fn a_sub_account_of_a(engine: &Engine, board: &Board) -> SubAccount {
     let acct = delegated_account(engine, &board.acct_a, A, S);
-    let (home, _) =
-        engine.namespace().create_new_document(S, &acct, None).expect("S's published doc 1");
-    let (draft, _) =
-        engine.namespace().create_new_document(S, &acct, None).expect("S's private draft");
+    let home = mint(engine, S, &acct, None, "S's published doc 1");
+    let draft = mint(engine, S, &acct, None, "S's private draft");
     let w = world(engine);
     assert!(prefix_contains(&board.acct_a, &acct), "the fixture must NEST the two accounts");
     assert!(w.readable(None, &home), "S's doc 1 is born published");
@@ -787,10 +805,9 @@ fn a_sub_account_of_a(engine: &Engine, board: &Board) -> SubAccount {
 /// apart. Asked of both indexes.
 #[test]
 fn a_parent_account_s_grant_opens_none_of_its_sub_account_s_drafts() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     let sub_account = a_sub_account_of_a(&engine, &board);
-    grant_record(&engine, &board.home_a, &board.acct_a, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.home_a, &board.acct_a, board.to_b());
     grant_record(&engine, &board.home_a, &board.acct_a, vec![]); // empty `to` ⟹ ANY-PRINCIPAL
 
     let w = world(&engine);
@@ -820,10 +837,9 @@ fn a_parent_account_s_grant_opens_none_of_its_sub_account_s_drafts() {
 /// `World::universal_grants`, a STORED row that entitles nobody.
 #[test]
 fn a_sub_account_s_grant_opens_none_of_its_parent_s_drafts() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     let sub_account = a_sub_account_of_a(&engine, &board);
-    grant_record_as(&engine, S, &sub_account.home, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_record_as(&engine, S, &sub_account.home, &board.draft_a, board.to_b());
     // empty `to` ⟹ ANY-PRINCIPAL
     grant_record_as(&engine, S, &sub_account.home, &board.draft_a, vec![]);
 
@@ -832,18 +848,12 @@ fn a_sub_account_s_grant_opens_none_of_its_parent_s_drafts() {
     // Both records ARE admitted, so each probe reaches its issuer clause.
     assert_eq!(
         w.issuers_for(&board.acct_b),
-        vec![IssuerGrantIndexRow {
-            issuer: &sub_account.acct,
-            content_prefixes: vec![&board.draft_a],
-        }],
+        vec![issuer_row(&sub_account.acct, &[&board.draft_a])],
         "S's named grant must enter the principal-exact index, or this proves nothing"
     );
     assert_eq!(
         w.universal_grants(),
-        vec![UniversalGrantIndexRow {
-            content_prefix: &board.draft_a,
-            issuers: vec![&sub_account.acct],
-        }],
+        vec![universal_row(&board.draft_a, &[&sub_account.acct])],
         "…and its ANY-PRINCIPAL grant the universal one"
     );
     assert!(
@@ -865,16 +875,8 @@ fn a_sub_account_s_grant_opens_none_of_its_parent_s_drafts() {
 /// else as well.
 #[test]
 fn a_link_typed_the_grants_class_and_another_grants_nothing() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let link = link_typed(
-        &engine,
-        A,
-        &board.home_a,
-        vec![board.draft_a.clone()],
-        vec![board.acct_b.clone()],
-        vec![t_grant(), t_edition()],
-    );
+    let (engine, board) = a_board();
+    let link = draft_to_b_typed(&engine, &board, vec![t_grant(), t_edition()]);
 
     let w = world(&engine);
     assert!(
@@ -893,16 +895,8 @@ fn a_link_typed_the_grants_class_and_another_grants_nothing() {
 /// reconciliation of the fold to the door's rule cannot land unnoticed.
 #[test]
 fn a_link_typed_a_grants_subtype_grants_nothing() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let link = link_typed(
-        &engine,
-        A,
-        &board.home_a,
-        vec![board.draft_a.clone()],
-        vec![board.acct_b.clone()],
-        vec![t_grant_subtype()],
-    );
+    let (engine, board) = a_board();
+    let link = draft_to_b_typed(&engine, &board, vec![t_grant_subtype()]);
 
     let w = world(&engine);
     assert!(w.links().readlink(&link).is_some(), "the deposit itself succeeds");
@@ -919,16 +913,12 @@ fn a_link_typed_a_grants_subtype_grants_nothing() {
 /// itself, and the natural shape of a later "several grantees" change.
 #[test]
 fn a_grant_record_with_a_multi_address_slot_grants_nothing() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     // A second grantee ACCOUNT, seated: the grant clause probes the
     // principal-exact index with the principal's own account, so a principal
     // with no account could not answer this question either way.
     let second_grantee = delegated_account(&engine, &node1(), BOOTSTRAP_PRINCIPAL, PrincipalId(3));
-    let (draft_two, _) = engine
-        .namespace()
-        .create_new_document(A, &board.acct_a, None)
-        .expect("A's second draft");
+    let draft_two = mint(&engine, A, &board.acct_a, None, "A's second draft");
 
     // Two grantees in `to`, then two content-prefixes in `from` — each record
     // well-formed in every other respect, homed in A's published doc 1.
@@ -944,7 +934,7 @@ fn a_grant_record_with_a_multi_address_slot_grants_nothing() {
         A,
         &board.home_a,
         vec![board.draft_a.clone(), draft_two.clone()],
-        vec![board.acct_b.clone()],
+        board.to_b(),
     );
 
     // Every entitlement either record would have carried had its slot been
@@ -970,30 +960,14 @@ fn a_grant_record_with_a_multi_address_slot_grants_nothing() {
 /// file is address-form, where the two readings agree.
 #[test]
 fn a_to_slot_that_is_not_empty_but_denotes_nothing_grants_to_nobody() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     let caller = Caller::Principal(A);
-    engine
-        .vstream()
-        .insert(
-            caller,
-            &board.draft_a,
-            vp(1, 1),
-            vec![Val::new(vec![b'a']), Val::new(vec![b'b'])],
-            Deposit::Undeclared,
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    insert(&engine, caller, &board.draft_a, 1, vals(b"ab"), Deposit::Undeclared)
         .expect("the owner writes two values into its draft");
-    let (link, _) = engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            &board.home_a,
-            SlotArg::Addrs(vec![board.draft_a.clone()]),
-            // TWO positions wide, so the resolved span is not unit-depth.
-            SlotArg::Resolve(vec![vspec(&board.draft_a, 1, 2)]),
-            SlotArg::Addrs(vec![t_grant()]),
-        )
+    // TWO positions wide, so the resolved span is not unit-depth.
+    let range = SlotArg::Resolve(vec![vspec(&board.draft_a, 1, 2)]);
+    let (from, ty) = (slot(&board.draft_a), slot(&t_grant()));
+    let (link, _) = make_link(&engine, caller, &board.home_a, from, range, ty)
         .expect("a grant-typed record with a resolved `to` deposits");
 
     let w = world(&engine);
@@ -1050,11 +1024,7 @@ type OffTheLadder = fn(&Engine, &Board) -> Address;
 fn a_grant_record_whose_from_stands_on_neither_rung_is_of_neither_kind() {
     let vectors: [(&str, OffTheLadder); 4] = [
         ("a version member", |_, board| {
-            let member = validate(
-                Tumbler::new(board.draft_a.tumbler().iter().cloned().chain([nat(1)]))
-                    .expect("nonempty"),
-            )
-            .expect("a version member of a document is T4-valid");
+            let member = version_member_of(&board.draft_a);
             // The premise: a document-LEVEL address that is not its own trunk.
             assert_eq!(member.level(), Level::Document);
             assert_eq!(trunk_of(&member), board.draft_a, "the projection names the draft");
@@ -1077,39 +1047,25 @@ fn a_grant_record_whose_from_stands_on_neither_rung_is_of_neither_kind() {
             vacant
         }),
         ("a link address an ordinary link occupies", |engine, board| {
-            let ordinary = link_typed(
-                engine,
-                A,
-                &board.home_a,
-                vec![board.draft_a.clone()],
-                vec![board.acct_b.clone()],
-                vec![t_edition()],
-            );
+            let ordinary = draft_to_b_typed(engine, board, vec![t_edition()]);
             assert!(world(engine).links().readlink(&ordinary).is_some(), "the link is resident");
             ordinary
         }),
     ];
 
     for (what, off_the_ladder) in vectors {
-        let engine = mem_engine();
-        let board = two_accounts(&engine);
-        let (draft_two, _) = engine
-            .namespace()
-            .create_new_document(A, &board.acct_a, None)
-            .expect("A's second draft");
+        let (engine, board) = a_board();
+        let draft_two = mint(&engine, A, &board.acct_a, None, "A's second draft");
         grant_record(&engine, &board.home_a, &draft_two, vec![]); // the standing universal grant
         let from = off_the_ladder(&engine, &board);
 
-        grant_record(&engine, &board.home_a, &from, vec![board.acct_b.clone()]);
+        grant_record(&engine, &board.home_a, &from, board.to_b());
         grant_record(&engine, &board.home_a, &from, vec![]); // empty `to` ⟹ ANY-PRINCIPAL
 
         let w = world(&engine);
         assert_eq!(
             w.universal_grants(),
-            vec![UniversalGrantIndexRow {
-                content_prefix: &draft_two,
-                issuers: vec![&board.acct_a],
-            }],
+            vec![universal_row(&draft_two, &[&board.acct_a])],
             "{what}: the universal set is unchanged — no row names {from}"
         );
         assert!(
@@ -1137,33 +1093,29 @@ fn a_grant_record_whose_from_stands_on_neither_rung_is_of_neither_kind() {
 /// document no mint produced).
 #[test]
 fn a_grant_at_a_document_and_at_an_account_stands_on_the_ladder() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let undelegated = validate(
-        Tumbler::new(board.acct_a.tumbler().iter().cloned().chain([nat(7)])).expect("nonempty"),
-    )
-    .expect("a sub-account prefix is T4-valid");
+    let (engine, board) = a_board();
+    let undelegated = beneath(&board.acct_a, [nat(7)], "a sub-account prefix is T4-valid");
     assert_eq!(undelegated.level(), Level::Account, "an account-LEVEL address");
     assert!(!world(&engine).m3().is_allocated(&undelegated), "…that M3 never delegated");
 
     // The DOCUMENT rung; the ACCOUNT rung, to a named grantee; and the account
     // rung again, by arithmetic alone.
     grant_record(&engine, &board.home_a, &board.draft_a, vec![]);
-    grant_record(&engine, &board.home_a, &board.acct_a, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.home_a, &board.acct_a, board.to_b());
     grant_record(&engine, &board.home_a, &undelegated, vec![]);
 
     let w = world(&engine);
     assert_eq!(
         w.universal_grants(),
         vec![
-            UniversalGrantIndexRow { content_prefix: &board.draft_a, issuers: vec![&board.acct_a] },
-            UniversalGrantIndexRow { content_prefix: &undelegated, issuers: vec![&board.acct_a] },
+            universal_row(&board.draft_a, &[&board.acct_a]),
+            universal_row(&undelegated, &[&board.acct_a]),
         ],
         "the document-rung grant, and the account-rung one over an undelegated prefix"
     );
     assert_eq!(
         w.issuers_for(&board.acct_b),
-        vec![IssuerGrantIndexRow { issuer: &board.acct_a, content_prefixes: vec![&board.acct_a] }],
+        vec![issuer_row(&board.acct_a, &[&board.acct_a])],
         "the account-rung grant, held by the grantee it names"
     );
     assert!(w.readable(Some(PrincipalId(9)), &board.draft_a), "the document rung opens the draft");
@@ -1175,13 +1127,10 @@ fn a_grant_at_a_document_and_at_an_account_stands_on_the_ladder() {
 /// earlier grant's own link address in `from` removes it.
 #[test]
 fn a_later_record_naming_a_grant_revokes_it() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    assert!(world(&engine).readable(Some(B), &board.draft_a), "granted");
+    let (engine, board, grant) = a_granted_board();
 
     // A revoking record: `from` names the grant link itself.
-    grant_record(&engine, &board.home_a, &grant, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.home_a, &grant, board.to_b());
     assert!(
         !world(&engine).readable(Some(B), &board.draft_a),
         "the later record naming the grant revoked it"
@@ -1208,15 +1157,12 @@ fn a_later_record_naming_a_grant_revokes_it() {
 /// the set it keeps, and its turn ahead of the ladder.
 #[test]
 fn a_record_naming_a_withdrawn_grant_is_of_neither_kind() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    grant_record(&engine, &board.home_a, &grant, vec![board.acct_b.clone()]); // the revocation
+    let (engine, board, grant, _revocation) = a_revoked_board();
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "revoked");
 
     // The retry, in both forms: `from` names the grant the first one withdrew,
     // and the second's empty `to` would be ANY-PRINCIPAL, were it a grant.
-    grant_record(&engine, &board.home_a, &grant, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.home_a, &grant, board.to_b());
     grant_record(&engine, &board.home_a, &grant, vec![]);
 
     let w = world(&engine);
@@ -1250,10 +1196,7 @@ fn a_record_naming_a_withdrawn_grant_is_of_neither_kind() {
 /// revoked.
 #[test]
 fn a_revoking_record_revokes_whatever_its_to_slot_holds() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    assert!(world(&engine).readable(Some(B), &board.draft_a), "granted");
+    let (engine, board, grant) = a_granted_board();
 
     // The revoking record: `from` names the grant link, and `to` names two
     // addresses — the shape that makes a fresh grant malformed.
@@ -1289,15 +1232,12 @@ fn a_revoking_record_revokes_whatever_its_to_slot_holds() {
 /// EMPTY state over a key whose population holds the grant and S1.
 #[test]
 fn a_record_naming_a_revocation_is_of_neither_kind_and_lifts_no_withdrawal() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    let s1 = grant_record(&engine, &board.home_a, &grant, vec![board.acct_b.clone()]);
+    let (engine, board, _grant, s1) = a_revoked_board();
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "S1 withdrew the grant");
 
     // S2 names S1 — in both forms, the empty `to` being the one that would
     // have made it universal — and S3 names S2.
-    let s2 = grant_record(&engine, &board.home_a, &s1, vec![board.acct_b.clone()]);
+    let s2 = grant_record(&engine, &board.home_a, &s1, board.to_b());
     grant_record(&engine, &board.home_a, &s1, vec![]);
     grant_record(&engine, &board.home_a, &s2, vec![]);
 
@@ -1317,9 +1257,9 @@ fn a_record_naming_a_revocation_is_of_neither_kind_and_lifts_no_withdrawal() {
     // Sharing again is a FRESH grant naming the revocation it follows — the
     // S2/S3 records above moved no honored state, so S1 is still the key's
     // current state. A bare grant, naming the EMPTY state, is of neither kind.
-    grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_draft_to_b(&engine, &board);
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "a bare re-grant replays nothing");
-    re_share(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()], &s1);
+    re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &s1);
     assert!(world(&engine).readable(Some(B), &board.draft_a), "a re-share naming S1 admits again");
     engine.check_hints().expect("the seed pairs the re-share as the fold did");
 }
@@ -1333,19 +1273,14 @@ fn a_record_naming_a_revocation_is_of_neither_kind_and_lifts_no_withdrawal() {
 /// what the seed alone rebuilt.
 #[test]
 fn a_restart_keeps_the_earlier_records_a_later_record_is_classified_against() {
-    let dir = tempdir().expect("tempdir");
-    let (board, grant, s1) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let board = two_accounts(&engine);
-        let grant =
-            grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-        let s1 = grant_record(&engine, &board.home_a, &grant, vec![board.acct_b.clone()]);
-        assert!(!world(&engine).readable(Some(B), &board.draft_a), "live: S1 withdrew the grant");
-        engine.kernel().checkpoint().expect("checkpoint at head");
+    let (_dir, engine, (board, grant, s1)) = reopened_over_its_checkpoint(|engine| {
+        let board = two_accounts(engine);
+        let grant = grant_draft_to_b(engine, &board);
+        let s1 = grant_record(engine, &board.home_a, &grant, board.to_b());
+        assert!(!world(engine).readable(Some(B), &board.draft_a), "live: S1 withdrew the grant");
         (board, grant, s1)
-    };
+    });
 
-    let engine = Engine::open(fsync_cfg(dir.path())).expect("reopen over the checkpoint");
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "recovered: still withdrawn");
     grant_record(&engine, &board.home_a, &grant, vec![]); // names the withdrawn grant
     grant_record(&engine, &board.home_a, &s1, vec![]); // names the revocation
@@ -1375,17 +1310,11 @@ fn a_restart_keeps_the_earlier_records_a_later_record_is_classified_against() {
 /// dropped it agree with each other, and the faithfulness check stays green.
 #[test]
 fn a_record_homed_elsewhere_revokes_no_grant_it_names() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    assert!(world(&engine).readable(Some(B), &board.draft_a), "granted");
+    let (engine, board, grant) = a_granted_board();
 
     // B's own published doc 1, and a record of B's naming A's grant.
-    let (home_b, _) = engine
-        .namespace()
-        .create_new_document(B, &board.acct_b, None)
-        .expect("B's published home");
-    grant_record_as(&engine, B, &home_b, &grant, vec![board.acct_b.clone()]);
+    let home_b = mint(&engine, B, &board.acct_b, None, "B's published home");
+    grant_record_as(&engine, B, &home_b, &grant, board.to_b());
 
     let w = world(&engine);
     assert!(
@@ -1394,7 +1323,7 @@ fn a_record_homed_elsewhere_revokes_no_grant_it_names() {
     );
     assert_eq!(
         w.issuers_for(&board.acct_b),
-        vec![IssuerGrantIndexRow { issuer: &board.acct_a, content_prefixes: vec![&board.draft_a] }],
+        vec![issuer_row(&board.acct_a, &[&board.draft_a])],
         "A's grant stands, and B's record — a link address in its `from` — is no grant of B's"
     );
     engine.check_hints().expect("both halves agree, which is why only the predicate sees this");
@@ -1409,10 +1338,7 @@ fn a_record_homed_elsewhere_revokes_no_grant_it_names() {
 /// dump's `grants` section.
 #[test]
 fn a_nullified_grant_still_opens_its_draft_and_the_audit_view_seed_agrees() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    assert!(world(&engine).readable(Some(B), &board.draft_a), "granted");
+    let (engine, board, grant) = a_granted_board();
 
     let issuer = Caller::Principal(A);
     engine
@@ -1439,10 +1365,8 @@ fn a_nullified_grant_still_opens_its_draft_and_the_audit_view_seed_agrees() {
 /// restart rather than at the deposit.
 #[test]
 fn a_supersession_claim_over_a_grant_revokes_nothing_and_the_seed_agrees() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let old = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    let new = grant_record(&engine, &board.home_a, &board.acct_a, vec![board.acct_b.clone()]);
+    let (engine, board, old) = a_granted_board();
+    let new = grant_record(&engine, &board.home_a, &board.acct_a, board.to_b());
 
     let issuer = Caller::Principal(A);
     engine
@@ -1459,10 +1383,7 @@ fn a_supersession_claim_over_a_grant_revokes_nothing_and_the_seed_agrees() {
     );
     assert_eq!(
         w.issuers_for(&board.acct_b),
-        vec![IssuerGrantIndexRow {
-            issuer: &board.acct_a,
-            content_prefixes: vec![&board.acct_a, &board.draft_a],
-        }],
+        vec![issuer_row(&board.acct_a, &[&board.acct_a, &board.draft_a])],
         "both grants stand: a [K_sup] claim is not the fold's revocation"
     );
     engine.check_hints().expect("the seed, which never sees the claim, reproduces the fold");
@@ -1473,27 +1394,22 @@ fn a_supersession_claim_over_a_grant_revokes_nothing_and_the_seed_agrees() {
 /// world grants nothing (PUB-7.68).
 #[test]
 fn the_fold_re_seeds_across_a_restart_and_an_empty_map_grants_nothing() {
-    let dir = tempdir().expect("tempdir");
-    let (draft_a, _acct_b) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
+    let (_dir, engine, draft_a) = reopened_over_its_checkpoint(|engine| {
         // Empty-map witness: genesis holds no grants, so no private document is
         // readable by anyone but its owner subtree (there are none yet).
-        let board = two_accounts(&engine);
-        grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-        engine.kernel().checkpoint().expect("checkpoint at head");
-        assert!(world(&engine).readable(Some(B), &board.draft_a), "live: B reads it");
-        (board.draft_a, board.acct_b)
-    };
+        let board = two_accounts(engine);
+        grant_draft_to_b(engine, &board);
+        assert!(world(engine).readable(Some(B), &board.draft_a), "live: B reads it");
+        board.draft_a
+    });
 
     // Reopen: the seed re-derives the fold from the link map.
-    let engine = Engine::open(fsync_cfg(dir.path())).expect("reopen over the checkpoint");
     let w = world(&engine);
     assert!(w.readable(Some(B), &draft_a), "the recovered fold still opens the draft to B");
 
     // Empty-map: a fresh engine's fold is empty — a private draft is readable
     // only by its owner subtree, never by a grant that does not exist.
-    let fresh = mem_engine();
-    let board = two_accounts(&fresh);
+    let (fresh, board) = a_board();
     assert!(
         !world(&fresh).readable(Some(B), &board.draft_a),
         "an empty fold grants nothing (PUB-7.68)"
@@ -1518,7 +1434,7 @@ fn a_reconstruction_over_a_checkpoint_base_answers_its_drafts_and_grants() {
     let (board, later, past) = {
         let engine = Engine::open(fsync_cfg_retaining(dir.path(), 2)).expect("fsync open");
         let board = two_accounts(&engine);
-        grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+        grant_draft_to_b(&engine, &board);
         let base = engine.kernel().checkpoint().expect("the base the reconstruction starts from");
         // A commit above the base, so the reconstruction folds onto it…
         let (later, past) = engine
@@ -1527,7 +1443,7 @@ fn a_reconstruction_over_a_checkpoint_base_answers_its_drafts_and_grants() {
             .expect("A's later draft");
         assert!(past > base, "the boundary sits above the checkpoint");
         // …and one above `past`, so the answer is the past and not the head.
-        grant_record(&engine, &board.home_a, &later, vec![board.acct_b.clone()]);
+        grant_record(&engine, &board.home_a, &later, board.to_b());
         // The newer base the reopen stands on, above `past`.
         engine.kernel().checkpoint().expect("the newer base");
         (board, later, past)
@@ -1542,7 +1458,7 @@ fn a_reconstruction_over_a_checkpoint_base_answers_its_drafts_and_grants() {
     assert!(!w.readable(None, &later), "…and the fold adds the one minted above it");
     assert_eq!(
         w.issuers_for(&board.acct_b),
-        vec![IssuerGrantIndexRow { issuer: &board.acct_a, content_prefixes: vec![&board.draft_a] }],
+        vec![issuer_row(&board.acct_a, &[&board.draft_a])],
         "the grant fold is seeded from the checkpoint, and the grant above `past` is not in it"
     );
     assert!(w.readable(Some(B), &board.draft_a), "so the checkpoint's grant still opens its draft");
@@ -1564,17 +1480,12 @@ fn a_reconstruction_over_a_checkpoint_base_answers_its_drafts_and_grants() {
 /// coincides and no assertion can tell them apart.
 #[test]
 fn the_two_feed_enumerations_read_the_fold_s_live_state() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let (draft_two, _) = engine
-        .namespace()
-        .create_new_document(A, &board.acct_a, None)
-        .expect("A's second draft");
+    let (engine, board) = a_board();
+    let draft_two = mint(&engine, A, &board.acct_a, None, "A's second draft");
     // A SECOND ISSUER, seated after A and B, so its account address sorts
     // last: `acct_c` is the row every deposit below puts FIRST.
     let acct_c = delegated_account(&engine, &node1(), BOOTSTRAP_PRINCIPAL, C);
-    let (home_c, _) =
-        engine.namespace().create_new_document(C, &acct_c, None).expect("C's published home");
+    let home_c = mint(&engine, C, &acct_c, None, "C's published home");
     assert!(board.acct_a < acct_c, "the fixture wants A's account to sort before C's");
     assert!(board.draft_a < draft_two, "…and A's first draft before its second");
 
@@ -1588,12 +1499,12 @@ fn the_two_feed_enumerations_read_the_fold_s_live_state() {
     // C owns neither draft, so none of these opens anything; they are index
     // entries, which is what the enumerations answer with.
     grant_record_as(&engine, C, &home_c, &draft_two, vec![]);
-    grant_record_as(&engine, C, &home_c, &draft_two, vec![board.acct_b.clone()]);
-    grant_record_as(&engine, C, &home_c, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_record_as(&engine, C, &home_c, &draft_two, board.to_b());
+    grant_record_as(&engine, C, &home_c, &board.draft_a, board.to_b());
     // Then A's: two to B — the draft and the whole account — and two
     // ANY-PRINCIPAL, the second draft before the first.
-    grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    grant_record(&engine, &board.home_a, &board.acct_a, vec![board.acct_b.clone()]);
+    grant_draft_to_b(&engine, &board);
+    grant_record(&engine, &board.home_a, &board.acct_a, board.to_b());
     let any_principal_grant = grant_record(&engine, &board.home_a, &draft_two, vec![]);
     grant_record(&engine, &board.home_a, &board.draft_a, vec![]);
 
@@ -1601,14 +1512,8 @@ fn the_two_feed_enumerations_read_the_fold_s_live_state() {
     assert_eq!(
         w.issuers_for(&board.acct_b),
         vec![
-            IssuerGrantIndexRow {
-                issuer: &board.acct_a,
-                content_prefixes: vec![&board.acct_a, &board.draft_a],
-            },
-            IssuerGrantIndexRow {
-                issuer: &acct_c,
-                content_prefixes: vec![&board.draft_a, &draft_two],
-            },
+            issuer_row(&board.acct_a, &[&board.acct_a, &board.draft_a]),
+            issuer_row(&acct_c, &[&board.draft_a, &draft_two]),
         ],
         "B's issuers in address order, each with the UNION of its prefixes in address order"
     );
@@ -1619,11 +1524,8 @@ fn the_two_feed_enumerations_read_the_fold_s_live_state() {
     assert_eq!(
         w.universal_grants(),
         vec![
-            UniversalGrantIndexRow { content_prefix: &board.draft_a, issuers: vec![&board.acct_a] },
-            UniversalGrantIndexRow {
-                content_prefix: &draft_two,
-                issuers: vec![&board.acct_a, &acct_c],
-            },
+            universal_row(&board.draft_a, &[&board.acct_a]),
+            universal_row(&draft_two, &[&board.acct_a, &acct_c]),
         ],
         "the live any-principal set in prefix order, each issuer list in address order"
     );
@@ -1664,8 +1566,8 @@ fn the_two_feed_enumerations_read_the_fold_s_live_state() {
     assert_eq!(
         w.universal_grants(),
         vec![
-            UniversalGrantIndexRow { content_prefix: &board.draft_a, issuers: vec![&board.acct_a] },
-            UniversalGrantIndexRow { content_prefix: &draft_two, issuers: vec![&acct_c] },
+            universal_row(&board.draft_a, &[&board.acct_a]),
+            universal_row(&draft_two, &[&acct_c]),
         ],
         "the revoked entry is gone at once, and only that entry"
     );
@@ -1684,17 +1586,13 @@ fn the_two_feed_enumerations_read_the_fold_s_live_state() {
 /// daemon's feed can: it merges one term per listed prefix, per request.
 #[test]
 fn revoking_an_any_principal_prefix_s_last_issuer_removes_its_row() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     // empty `to` ⟹ ANY-PRINCIPAL
     let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![]);
     let w = world(&engine);
     assert_eq!(
         w.universal_grants(),
-        vec![UniversalGrantIndexRow {
-            content_prefix: &board.draft_a,
-            issuers: vec![&board.acct_a],
-        }],
+        vec![universal_row(&board.draft_a, &[&board.acct_a])],
         "the fixture must enter the universal index"
     );
 
@@ -1726,11 +1624,9 @@ fn revoking_an_any_principal_prefix_s_last_issuer_removes_its_row() {
 /// section, which renders the operative set, now agrees with `readable`.
 #[test]
 fn a_duplicate_of_a_standing_grant_shares_no_index_entry() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
     // Two grants, same issuer, same content-prefix, same grantee.
-    let first = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    let second = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    let (engine, board, first) = a_granted_board();
+    let second = grant_draft_to_b(&engine, &board);
     assert_ne!(first, second, "two deposits, two link addresses");
     assert!(world(&engine).readable(Some(B), &board.draft_a), "granted, by the first");
     assert_eq!(
@@ -1740,7 +1636,7 @@ fn a_duplicate_of_a_standing_grant_shares_no_index_entry() {
     );
 
     // Revoke the FIRST: a later record naming its link address.
-    grant_record(&engine, &board.home_a, &first, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.home_a, &first, board.to_b());
 
     let w = world(&engine);
     assert!(!w.readable(Some(B), &board.draft_a), "the key's one grant was revoked");
@@ -1758,8 +1654,7 @@ fn a_duplicate_of_a_standing_grant_shares_no_index_entry() {
 /// its premise, the survivor, is gone with the shortfall).
 #[test]
 fn a_duplicate_any_principal_grant_shares_no_universal_entry() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
     // Two identical ANY-PRINCIPAL grants (empty `to`): the second a duplicate.
     let first = grant_record(&engine, &board.home_a, &board.draft_a, vec![]);
     let second = grant_record(&engine, &board.home_a, &board.draft_a, vec![]);
@@ -1767,10 +1662,7 @@ fn a_duplicate_any_principal_grant_shares_no_universal_entry() {
     let w = world(&engine);
     assert_eq!(
         w.universal_grants(),
-        vec![UniversalGrantIndexRow {
-            content_prefix: &board.draft_a,
-            issuers: vec![&board.acct_a],
-        }],
+        vec![universal_row(&board.draft_a, &[&board.acct_a])],
         "one row, the first grant's entry"
     );
     assert_eq!(operative_grants(&engine), vec![first.to_string()], "the duplicate stands nowhere");
@@ -1811,22 +1703,13 @@ fn a_duplicate_any_principal_grant_shares_no_universal_entry() {
 /// would come from.
 #[test]
 fn the_read_predicate_projects_an_address_the_client_invented() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
+    let (engine, board) = a_board();
 
     // A DOCUMENT address under A's account whose document field is a long run
     // of version components — T4-valid, registered nowhere, and never
     // reachable by any mint.
-    let deep: Address = {
-        let comps = board
-            .acct_a
-            .tumbler()
-            .iter()
-            .cloned()
-            .chain([nat(0)])
-            .chain((0..64u32).map(|_| nat(1)));
-        validate(Tumbler::new(comps).expect("nonempty")).expect("a document tier address is T4-valid")
-    };
+    let field = [nat(0)].into_iter().chain((0..64u32).map(|_| nat(1)));
+    let deep = beneath(&board.acct_a, field, "a document tier address is T4-valid");
     // The premises, stated where they can fail: this must be a DOCUMENT — the
     // level whose version components the projection cuts off — carrying 63 of
     // them, so the cut is real work and not the identity; and it must be
@@ -1877,12 +1760,8 @@ fn the_read_predicate_projects_an_address_the_client_invented() {
 /// reader class.
 #[test]
 fn a_version_member_shaped_address_under_a_draft_reads_as_the_draft() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let version_member = validate(
-        Tumbler::new(board.draft_a.tumbler().iter().cloned().chain([nat(1)])).expect("nonempty"),
-    )
-    .expect("a version member of a document is T4-valid");
+    let (engine, board) = a_board();
+    let version_member = version_member_of(&board.draft_a);
     assert_eq!(
         version_member.level(),
         Level::Document,
@@ -1907,13 +1786,9 @@ fn a_version_member_shaped_address_under_a_draft_reads_as_the_draft() {
 /// off M3's bit (PUB-7.69) must keep, since M3's own read answers `false`.
 #[test]
 fn an_address_no_mint_produced_reads_readable_at_every_reader_class_and_tier() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let never_minted = validate(
-        Tumbler::new(board.acct_a.tumbler().iter().cloned().chain([nat(0), nat(99)]))
-            .expect("nonempty"),
-    )
-    .expect("a document tier address is T4-valid");
+    let (engine, board) = a_board();
+    let never_minted =
+        beneath(&board.acct_a, [nat(0), nat(99)], "a document tier address is T4-valid");
     let w = world(&engine);
     for unregistered in [
         addr(&[9]),                   // a node no one registered
@@ -1940,18 +1815,9 @@ fn an_address_no_mint_produced_reads_readable_at_every_reader_class_and_tier() {
 /// only on purpose.
 #[test]
 fn an_element_of_a_draft_is_judged_as_itself_not_as_its_document() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let (position, _) = engine
-        .vstream()
-        .insert(
-            Caller::Principal(A),
-            &board.draft_a,
-            vp(1, 1),
-            vec![Val::new(vec![b'x'])],
-            Deposit::Undeclared,
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let (engine, board) = a_board();
+    let owner = Caller::Principal(A);
+    let (position, _) = insert(&engine, owner, &board.draft_a, 1, vals(b"x"), Deposit::Undeclared)
         .expect("the owner writes its draft");
     let w = world(&engine);
     assert_eq!(
@@ -1979,11 +1845,9 @@ fn an_element_of_a_draft_is_judged_as_itself_not_as_its_document() {
 /// reach the ANY-PRINCIPAL tier — an unseated principal is not the guest.
 #[test]
 fn one_reader_class_answers_each_document_by_its_own_owner() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    engine.namespace().create_new_document(B, &board.acct_b, None).expect("B's published home");
-    let (draft_b, _) =
-        engine.namespace().create_new_document(B, &board.acct_b, None).expect("B's private draft");
+    let (engine, board) = a_board();
+    mint(&engine, B, &board.acct_b, None, "B's published home");
+    let draft_b = mint(&engine, B, &board.acct_b, None, "B's private draft");
 
     let w = world(&engine);
     let reader = w.reader_class(Some(B));
@@ -2000,12 +1864,7 @@ fn one_reader_class_answers_each_document_by_its_own_owner() {
 
     grant_record(&engine, &board.home_a, &board.draft_a, vec![]); // empty `to` ⟹ ANY-PRINCIPAL
     let w = world(&engine);
-    const UNSEATED: PrincipalId = PrincipalId(9);
-    assert!(
-        w.m3().principal_prefix(UNSEATED).is_none(),
-        "the fixture must leave this principal unseated, or it proves nothing about the tier"
-    );
-    let reader = w.reader_class(Some(UNSEATED));
+    let reader = w.reader_class(Some(an_unseated_principal(&w)));
     assert!(!reader.readable(&draft_b), "no seat and no grant: B's draft stays closed");
     assert!(
         reader.readable(&board.draft_a),
@@ -2030,16 +1889,14 @@ fn one_reader_class_answers_each_document_by_its_own_owner() {
 /// `grant_exists` stays false, no index lists either, and the seed agrees.
 #[test]
 fn a_replayed_grant_after_a_revocation_is_of_neither_kind() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let named = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    let (engine, board, named) = a_granted_board();
     let universal = grant_record(&engine, &board.home_a, &board.acct_a, vec![]);
-    grant_record(&engine, &board.home_a, &named, vec![board.acct_b.clone()]); // revoked
+    grant_record(&engine, &board.home_a, &named, board.to_b()); // revoked
     grant_record(&engine, &board.home_a, &universal, vec![]); // revoked
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "both withdrawn");
 
     // The replays: the same requests, deposited again.
-    let replayed = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    let replayed = grant_draft_to_b(&engine, &board);
     grant_record(&engine, &board.home_a, &board.acct_a, vec![]);
     assert_ne!(replayed, named, "a replay lands at a fresh address");
 
@@ -2066,19 +1923,15 @@ fn a_replayed_grant_after_a_revocation_is_of_neither_kind() {
 /// leaves the key withdrawn again.
 #[test]
 fn a_re_share_naming_the_standing_revocation_is_honored() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
-    let revocation = grant_record(&engine, &board.home_a, &grant, vec![board.acct_b.clone()]);
+    let (engine, board, _grant, revocation) = a_revoked_board();
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "withdrawn");
 
-    let again =
-        re_share(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()], &revocation);
+    let again = re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &revocation);
     let w = world(&engine);
     assert!(w.readable(Some(B), &board.draft_a), "the re-share naming the revocation stands");
     assert_eq!(
         w.issuers_for(&board.acct_b),
-        vec![IssuerGrantIndexRow { issuer: &board.acct_a, content_prefixes: vec![&board.draft_a] }],
+        vec![issuer_row(&board.acct_a, &[&board.draft_a])],
         "one entry, the re-share's"
     );
     // The pair: the `replaces` link at the re-share's next address, from the
@@ -2096,7 +1949,7 @@ fn a_re_share_naming_the_standing_revocation_is_honored() {
     engine.check_hints().expect("the seed pairs the re-share as the fold did");
 
     // Its own revocation withdraws the key again, and nothing lifts the first.
-    grant_record(&engine, &board.home_a, &again, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.home_a, &again, board.to_b());
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "withdrawn again");
     assert_eq!(operative_grants(&engine), Vec::<String>::new());
 }
@@ -2109,16 +1962,12 @@ fn a_re_share_naming_the_standing_revocation_is_honored() {
 /// naming the current revocation, is honored.
 #[test]
 fn a_re_share_naming_a_stale_revocation_is_inert() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let to_b = || vec![board.acct_b.clone()];
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, to_b());
-    let first = grant_record(&engine, &board.home_a, &grant, to_b());
-    let again = re_share(&engine, &board.home_a, &board.draft_a, to_b(), &first);
-    let second = grant_record(&engine, &board.home_a, &again, to_b());
+    let (engine, board, _grant, first) = a_revoked_board();
+    let again = re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &first);
+    let second = grant_record(&engine, &board.home_a, &again, board.to_b());
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "the re-share withdrawn");
 
-    let stale = re_share(&engine, &board.home_a, &board.draft_a, to_b(), &first);
+    let stale = re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &first);
     assert!(
         !world(&engine).readable(Some(B), &board.draft_a),
         "a re-share naming a revocation the key has passed granted"
@@ -2126,7 +1975,7 @@ fn a_re_share_naming_a_stale_revocation_is_inert() {
     assert_eq!(operative_grants(&engine), Vec::<String>::new(), "{stale} is of neither kind");
     engine.check_hints().expect("the seed refuses the stale re-share as the fold did");
 
-    let current = re_share(&engine, &board.home_a, &board.draft_a, to_b(), &second);
+    let current = re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &second);
     assert!(world(&engine).readable(Some(B), &board.draft_a), "the current revocation's re-share");
     assert_eq!(operative_grants(&engine), vec![current.to_string()]);
 }
@@ -2141,18 +1990,14 @@ fn a_re_share_naming_a_stale_revocation_is_inert() {
 /// still read.
 #[test]
 fn the_second_of_two_re_shares_naming_one_revocation_is_inert() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let to_b = || vec![board.acct_b.clone()];
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, to_b());
-    let revocation = grant_record(&engine, &board.home_a, &grant, to_b());
-    let first = re_share(&engine, &board.home_a, &board.draft_a, to_b(), &revocation);
-    let second = re_share(&engine, &board.home_a, &board.draft_a, to_b(), &revocation);
+    let (engine, board, _grant, revocation) = a_revoked_board();
+    let first = re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &revocation);
+    let second = re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &revocation);
     assert!(first < second, "the first in deposit order is the lower address");
     assert_eq!(operative_grants(&engine), vec![first.to_string()], "the first counts");
     engine.check_hints().expect("the seed honors the first and refuses the second");
 
-    grant_record(&engine, &board.home_a, &first, to_b());
+    grant_record(&engine, &board.home_a, &first, board.to_b());
     assert!(
         !world(&engine).readable(Some(B), &board.draft_a),
         "the second re-share stood beside the first"
@@ -2167,20 +2012,17 @@ fn the_second_of_two_re_shares_naming_one_revocation_is_inert() {
 /// honored as it always was.
 #[test]
 fn a_first_grant_names_the_empty_state_and_a_duplicate_after_a_revocation_does_not() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let first = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    let (engine, board, first) = a_granted_board();
     assert!(world(&engine).readable(Some(B), &board.draft_a), "a first grant over an empty key");
     let next = skep_address::checked_inc(&first, 0).expect("the next link address");
     assert!(world(&engine).links().readlink(&next).is_none(), "…carrying no replaces link");
 
-    grant_record(&engine, &board.home_a, &first, vec![board.acct_b.clone()]); // the revocation
-    let duplicate =
-        grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    grant_record(&engine, &board.home_a, &first, board.to_b()); // the revocation
+    let duplicate = grant_draft_to_b(&engine, &board);
     assert!(!world(&engine).readable(Some(B), &board.draft_a), "{duplicate} names a stale EMPTY");
 
     // Another key — the account rung, to the same grantee — is its own.
-    let other = grant_record(&engine, &board.home_a, &board.acct_a, vec![board.acct_b.clone()]);
+    let other = grant_record(&engine, &board.home_a, &board.acct_a, board.to_b());
     assert!(world(&engine).readable(Some(B), &board.draft_a), "the account-rung grant opens it");
     assert_eq!(operative_grants(&engine), vec![other.to_string()]);
     engine.check_hints().expect("the seed decides both keys as the fold did");
@@ -2199,27 +2041,22 @@ fn a_first_grant_names_the_empty_state_and_a_duplicate_after_a_revocation_does_n
 /// bare re-grant stays of neither kind, and the draft stays closed to B.
 #[test]
 fn a_replaces_link_homed_elsewhere_reaches_no_grant() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let to_b = || vec![board.acct_b.clone()];
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, to_b());
-    let revocation = grant_record(&engine, &board.home_a, &grant, to_b());
-    let bare = grant_record(&engine, &board.home_a, &board.draft_a, to_b());
+    let (engine, board, _grant, revocation) = a_revoked_board();
+    let bare = grant_draft_to_b(&engine, &board);
 
     // Homed in A's draft: the record and its link, both elsewhere.
-    let in_draft = re_share(&engine, &board.draft_a, &board.draft_a, to_b(), &revocation);
+    let in_draft = re_share(&engine, &board.draft_a, &board.draft_a, board.to_b(), &revocation);
     // Homed in B's doc 1: B's own record beside it, naming A's revocation.
-    let (home_b, _) =
-        engine.namespace().create_new_document(B, &board.acct_b, None).expect("B's published home");
+    let home_b = mint(&engine, B, &board.acct_b, None, "B's published home");
     let by_b = Caller::Principal(B);
     let (in_b, _) = engine
         .linkstore(&World::visible_to(by_b))
         .makelink_replacing(
             by_b,
             &home_b,
-            SlotArg::Addrs(vec![board.draft_a.clone()]),
-            SlotArg::Addrs(vec![board.acct_b.clone()]),
-            SlotArg::Addrs(vec![t_grant()]),
+            slot(&board.draft_a),
+            slot(&board.acct_b),
+            slot(&t_grant()),
             &revocation,
         )
         .expect("B's record and its replaces link deposit into B's doc 1");
@@ -2256,9 +2093,7 @@ fn a_replaces_link_homed_elsewhere_reaches_no_grant() {
 /// record, the successor is a fresh grant, as it always was.
 #[test]
 fn an_edit_link_successor_over_a_standing_grant_is_inert() {
-    let engine = mem_engine();
-    let board = two_accounts(&engine);
-    let grant = grant_record(&engine, &board.home_a, &board.draft_a, vec![board.acct_b.clone()]);
+    let (engine, board, grant) = a_granted_board();
     let issuer = Caller::Principal(A);
     let visibility = World::visible_to(issuer);
     let writer = engine.linkstore(&visibility);
@@ -2272,7 +2107,7 @@ fn an_edit_link_successor_over_a_standing_grant_is_inert() {
         .expect("the issuer edits its own grant");
     assert_eq!(operative_grants(&engine), vec![grant.to_string()], "the successor stands nowhere");
 
-    grant_record(&engine, &board.home_a, &grant, vec![board.acct_b.clone()]); // the revocation
+    grant_record(&engine, &board.home_a, &grant, board.to_b()); // the revocation
     assert!(
         !world(&engine).readable(Some(B), &board.draft_a),
         "the edit's successor {} stood beside the grant it edits",
@@ -2304,37 +2139,31 @@ fn an_edit_link_successor_over_a_standing_grant_is_inert() {
 /// that boundary's state.
 #[test]
 fn the_per_key_population_reads_the_audit_view_and_the_seed_agrees() {
-    let dir = tempdir().expect("tempdir");
-    let (board, again, before_again) = {
-        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let board = two_accounts(&engine);
-        let to_b = || vec![board.acct_b.clone()];
-        let grant = grant_record(&engine, &board.home_a, &board.draft_a, to_b());
-        let revocation = grant_record(&engine, &board.home_a, &grant, to_b());
+    let (_dir, engine, (board, again, before_again)) = reopened_over_its_checkpoint(|engine| {
+        let board = two_accounts(engine);
+        let grant = grant_draft_to_b(engine, &board);
+        let revocation = grant_record(engine, &board.home_a, &grant, board.to_b());
         let issuer = Caller::Principal(A);
         let visibility = World::visible_to(issuer);
         let writer = engine.linkstore(&visibility);
         for retracted in [&grant, &revocation] {
             writer.nullify(issuer, &board.home_a, retracted).expect("the issuer retracts its own");
         }
-        assert!(world(&engine).links().is_nullified(&grant), "the fixture retracts the grant");
-        assert!(world(&engine).links().is_nullified(&revocation), "…and its revocation");
+        assert!(world(engine).links().is_nullified(&grant), "the fixture retracts the grant");
+        assert!(world(engine).links().is_nullified(&revocation), "…and its revocation");
 
-        grant_record(&engine, &board.home_a, &board.draft_a, to_b()); // a replay
-        assert!(!world(&engine).readable(Some(B), &board.draft_a), "retracted, they still stood");
+        grant_draft_to_b(engine, &board); // a replay
+        assert!(!world(engine).readable(Some(B), &board.draft_a), "retracted, they still stood");
         let before_again = engine.kernel().current_seq();
-        let again = re_share(&engine, &board.home_a, &board.draft_a, to_b(), &revocation);
+        let again = re_share(engine, &board.home_a, &board.draft_a, board.to_b(), &revocation);
         assert!(
-            world(&engine).readable(Some(B), &board.draft_a),
+            world(engine).readable(Some(B), &board.draft_a),
             "the retracted revocation is current"
         );
         engine.check_hints().expect("the audit-view seed rebuilds the population the fold kept");
-        engine.kernel().checkpoint().expect("checkpoint at head");
         (board, again, before_again)
-    };
+    });
 
-    let engine = Engine::open(fsync_cfg(dir.path())).expect("reopen over the checkpoint");
-    let to_b = || vec![board.acct_b.clone()];
     assert!(world(&engine).readable(Some(B), &board.draft_a), "recovered: the re-share stands");
     assert_eq!(operative_grants(&engine), vec![again.to_string()]);
     let w = engine.world_at(before_again).expect("a boundary between the replay and the re-share");
@@ -2342,10 +2171,10 @@ fn the_per_key_population_reads_the_audit_view_and_the_seed_agrees() {
     engine.check_hints_of(&w).expect("the reconstruction's seed agrees");
 
     // After the restart the seeded population decides new records.
-    grant_record(&engine, &board.home_a, &board.draft_a, to_b()); // a replay, now
+    grant_draft_to_b(&engine, &board); // a replay, now
     assert_eq!(operative_grants(&engine), vec![again.to_string()], "the replay is still refused");
-    let revoked = grant_record(&engine, &board.home_a, &again, to_b());
-    let third = re_share(&engine, &board.home_a, &board.draft_a, to_b(), &revoked);
+    let revoked = grant_record(&engine, &board.home_a, &again, board.to_b());
+    let third = re_share(&engine, &board.home_a, &board.draft_a, board.to_b(), &revoked);
     assert_eq!(
         operative_grants(&engine),
         vec![third.to_string()],

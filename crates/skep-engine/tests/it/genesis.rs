@@ -10,9 +10,8 @@ use crate::common;
 
 use common::*;
 use skep_address::Address;
-use skep_arrangement::AsOf;
 use skep_arrangement::{deposit_class_types, Caller, Deposit, HasM5};
-use skep_content::{HasContent, Val};
+use skep_content::HasContent;
 use skep_engine::types::{
     pins_outside_the_registry, t_approval, t_binding, t_disavowal, t_endpoint,
     t_expulsion_ground, t_policy_link, t_policy_link_own, t_registration, t_reply,
@@ -21,7 +20,7 @@ use skep_engine::types::{
     t_takedown_base, t_takedown_lifted, t_vouch,
 };
 use skep_engine::{Engine, Seq, World};
-use skep_febe::{Disposition, Op, OperationSurface, RejectCode, Request, Response, SessionId};
+use skep_febe::{Disposition, Op, RejectCode, Request, Response, SessionId};
 use skep_links::{
     coverage_class, edition_type, read_with_type, HasLinks, ReservedAddrs, ShippedType, View,
 };
@@ -76,10 +75,8 @@ fn genesis_seeds_each_store_per_its_design() {
     );
 
     // The exception set holds the one draft, owned by the system account.
-    let drafts: Vec<(Address, Address)> =
-        world.drafts().map(|d| (d.document.clone(), d.owner_account.clone())).collect();
     assert_eq!(
-        drafts,
+        drafts_of(world),
         vec![(staging_draft(), system_account())],
         "Σ₀'s exception set is the staging draft alone, under its owner account"
     );
@@ -126,8 +123,7 @@ fn genesis_seeds_each_store_per_its_design() {
 #[test]
 fn the_staging_draft_is_withheld_from_every_class_but_its_owner_in_memory() {
     let engine = mem_engine();
-    let febe: OperationSurface<World> =
-        OperationSurface::new(Box::new(engine.stores()), std::num::NonZeroUsize::MIN);
+    let febe = surface_of(&engine);
     let boot = febe.bootstrap_session();
     let next_prefix = Request::from(Op::NextAccountPrefix { parent: node1() });
     let prefix = match febe.execute(boot, next_prefix) {
@@ -228,10 +224,8 @@ fn a_journalled_board_no_seed_has_written_holds_the_staging_draft_withheld() {
         assert!(world.m3().is_registered_document(&draft), "{open}: the draft is registered");
         assert!(!world.m3().published(&draft), "{open}: its bit is unset (M3's)");
         assert_eq!(world.m3().minted_at(&draft), Some(Seq(0)), "{open}: at the genesis coordinate");
-        let drafts: Vec<(Address, Address)> =
-            world.drafts().map(|d| (d.document.clone(), d.owner_account.clone())).collect();
         assert_eq!(
-            drafts,
+            drafts_of(world),
             vec![(draft.clone(), system_account())],
             "{open}: the rebuilt exception set is the staging draft alone"
         );
@@ -465,16 +459,9 @@ fn no_reserved_address_is_ever_minted_and_the_ceremony_is_not_renumbered() {
     // is — a deposit DECLARED under ENROLL's type, the genesis enrollment's
     // class (PUB-2.11, PUB-2.64), at its fresh positions (PUB-2.59,
     // PUB-2.63) — written as the account's own principal, the system's.
-    let (start, _) = engine
-        .vstream()
-        .insert(
-            Caller::Principal(SYSTEM_PRINCIPAL),
-            &doc1,
-            vp(1, 1),
-            vec![Val::new(vec![b'a']), Val::new(vec![b'b'])],
-            Deposit::Declared(deposit_class_types()[0].clone()),
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let system = Caller::Principal(SYSTEM_PRINCIPAL);
+    let declared = Deposit::Declared(deposit_class_types()[0].clone());
+    let (start, _) = insert(&engine, system, &doc1, 1, vals(b"ab"), declared)
         .expect("insert into the ghost doc succeeds");
     assert_eq!(
         start,

@@ -4,7 +4,8 @@ use skep_links::{EndView, Link, SlotArg};
 use skep_namespace::PrincipalId;
 
 use crate::testkit::{
-    a_published_home_and_a_private_draft, addr, delegated_account, element, mem_engine, USER,
+    a_published_home_and_a_private_draft, addr, delegated_account, element, make_link, mem_engine,
+    mint, slot, OWNER, USER,
 };
 use crate::Engine;
 
@@ -13,16 +14,7 @@ use super::*;
 /// Deposit a record of the class in `home`, as [`USER`], with `from` its
 /// one `from` address and an EMPTY `to`. Returns the record's address.
 fn record(engine: &Engine, home: &Address, from: &Address) -> Address {
-    let caller = Caller::Principal(USER);
-    engine
-        .linkstore(&World::visible_to(caller))
-        .makelink(
-            caller,
-            home,
-            SlotArg::Addrs(vec![from.clone()]),
-            SlotArg::Addrs(vec![]),
-            SlotArg::Addrs(vec![t_grant().clone()]),
-        )
+    make_link(engine, OWNER, home, slot(from), SlotArg::Addrs(vec![]), slot(t_grant()))
         .expect("the record deposits into the issuer's own doc 1")
         .0
 }
@@ -163,15 +155,9 @@ fn a_rebuilt_grant_fold_equals_the_live_one_after_every_deposit_of_a_generated_h
             .into_iter()
             .map(|p| {
                 let account = delegated_account(&engine, p);
-                let mint = |published| {
-                    engine
-                        .namespace()
-                        .create_new_document(p, &account, published)
-                        .expect("the owner mints")
-                        .0
-                };
+                let minted = |flag| mint(&engine, p, &account, flag, "the owner mints");
                 // Doc 1 (the published home), an edition, then a draft.
-                let homes = [mint(None), mint(Some(true)), mint(None)];
+                let homes = [minted(None), minted(Some(true)), minted(None)];
                 (p, account, homes)
             })
             .collect();
@@ -231,15 +217,10 @@ fn a_rebuilt_grant_fold_equals_the_live_one_after_every_deposit_of_a_generated_h
                     // A REVOCATION of one of this issuer's standing grants.
                     let grant = &standing[below(&mut rng, standing.len())];
                     let home = document_of(grant).expect("a record has a home");
-                    let (record, _) = writer
-                        .makelink(
-                            caller,
-                            &home,
-                            SlotArg::Addrs(vec![grant.clone()]),
-                            SlotArg::Addrs(vec![]),
-                            SlotArg::Addrs(vec![t_grant().clone()]),
-                        )
-                        .expect("an issuer revokes its own grant");
+                    let to = SlotArg::Addrs(vec![]);
+                    let (record, _) =
+                        make_link(&engine, caller, &home, slot(grant), to, slot(t_grant()))
+                            .expect("an issuer revokes its own grant");
                     records.push(record);
                 }
                 6..=9 if !own.is_empty() => {
@@ -294,15 +275,10 @@ fn a_rebuilt_grant_fold_equals_the_live_one_after_every_deposit_of_a_generated_h
                         5 => vec![accounts[0].clone(), accounts[2].clone()],
                         _ => vec![accounts[below(&mut rng, accounts.len())].clone()],
                     };
-                    let (record, _) = writer
-                        .makelink(
-                            caller,
-                            home,
-                            SlotArg::Addrs(from),
-                            SlotArg::Addrs(to),
-                            SlotArg::Addrs(vec![t_grant().clone()]),
-                        )
-                        .expect("an issuer deposits into its own document");
+                    let (from, to) = (SlotArg::Addrs(from), SlotArg::Addrs(to));
+                    let (record, _) =
+                        make_link(&engine, caller, home, from, to, slot(t_grant()))
+                            .expect("an issuer deposits into its own document");
                     records.push(record);
                 }
             }
@@ -354,17 +330,10 @@ fn a_rebuilt_grant_fold_equals_the_live_one_after_every_deposit_of_a_generated_h
 /// deposits it, the record and then its `replaces` link naming `replaces`, in
 /// one transaction. Returns the record's address.
 fn re_share(engine: &Engine, home: &Address, from: &Address, replaces: &Address) -> Address {
-    let caller = Caller::Principal(USER);
+    let (to, class) = (SlotArg::Addrs(vec![]), slot(t_grant()));
     engine
-        .linkstore(&World::visible_to(caller))
-        .makelink_replacing(
-            caller,
-            home,
-            SlotArg::Addrs(vec![from.clone()]),
-            SlotArg::Addrs(vec![]),
-            SlotArg::Addrs(vec![t_grant().clone()]),
-            replaces,
-        )
+        .linkstore(&World::visible_to(OWNER))
+        .makelink_replacing(OWNER, home, slot(from), to, class, replaces)
         .expect("the re-share deposits into the issuer's own doc 1")
         .0
 }

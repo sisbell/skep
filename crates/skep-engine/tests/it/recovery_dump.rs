@@ -13,8 +13,7 @@ use crate::common;
 
 use common::*;
 use skep_address::Address;
-use skep_arrangement::{AsOf, Deposit};
-use skep_content::Val;
+use skep_arrangement::Deposit;
 use skep_engine::{Engine, World};
 use skep_kernel::TxnError;
 use skep_links::{enc, HasLinks, NullifyError, ReservedAddrs, ShippedType, SlotArg};
@@ -55,6 +54,27 @@ impl Deposited {
     }
 }
 
+/// An engine in memory, each test's own.
+fn in_memory() -> Engine {
+    Engine::open(mem_cfg()).expect("in-memory open")
+}
+
+/// A draft of [`OWNER`]'s holding two one-byte values, `p` and `q`. Returns
+/// the account, the draft and the first value's address.
+fn a_draft_with_two_values(engine: &Engine) -> (Address, Address, Address) {
+    let (acct, doc) = setup_draft(engine);
+    let (start, _) = insert(engine, OWNER, &doc, 1, vals(b"pq"), Deposit::Undeclared)
+        .expect("insert succeeds");
+    (acct, doc, start)
+}
+
+/// A link in `doc` between two spans of its content, each an ordinal and a
+/// width, typed by its first two positions.
+fn link_over(engine: &Engine, doc: &Address, from: (u32, u32), to: (u32, u32)) -> Address {
+    let over = |(at, width): (u32, u32)| SlotArg::Resolve(vec![vspec(doc, at, width)]);
+    make_link(engine, OWNER, doc, over(from), over(to), over((1, 2))).expect("makelink succeeds").0
+}
+
 /// Deposit one of every hint family the dump can show, through the real write
 /// surfaces: three links over the document's content, a supersession claim
 /// over two of them, a retraction of the third, and one managed emission
@@ -63,22 +83,9 @@ impl Deposited {
 fn deposit_every_hint_family(engine: &Engine, doc: &Address, start: &Address) -> Deposited {
     // Every write below is the OWNER's, at the owner's own visibility class.
     let visibility = World::visible_to(OWNER);
-    let make_link = |from: (u32, u32), to: (u32, u32)| {
-        engine
-            .linkstore(&visibility)
-            .makelink(
-                OWNER,
-                doc,
-                SlotArg::Resolve(vec![vspec(doc, from.0, from.1)]),
-                SlotArg::Resolve(vec![vspec(doc, to.0, to.1)]),
-                SlotArg::Resolve(vec![vspec(doc, 1, 2)]),
-            )
-            .expect("makelink succeeds")
-            .0
-    };
-    let sup_old = make_link((1, 1), (2, 1));
-    let sup_new = make_link((2, 1), (1, 1));
-    let nullified = make_link((1, 2), (1, 1));
+    let sup_old = link_over(engine, doc, (1, 1), (2, 1));
+    let sup_new = link_over(engine, doc, (2, 1), (1, 1));
+    let nullified = link_over(engine, doc, (1, 2), (1, 1));
     let sup_claim = engine
         .linkstore(&visibility)
         .assert_sup(OWNER, doc, &sup_old, &sup_new)
@@ -96,17 +103,20 @@ fn deposit_every_hint_family(engine: &Engine, doc: &Address, start: &Address) ->
     Deposited { sup_old, sup_new, nullified, sup_claim, retraction, emitted }
 }
 
+/// [`a_draft_with_two_values`], holding [`deposit_every_hint_family`]'s links
+/// over them. Returns the account, the draft and the links.
+fn a_populated_draft(engine: &Engine) -> (Address, Address, Deposited) {
+    let (acct, doc, start) = a_draft_with_two_values(engine);
+    let deposited = deposit_every_hint_family(engine, &doc, &start);
+    (acct, doc, deposited)
+}
+
 /// An in-memory world with every dump-observable hint family populated, and
 /// its rendering. Each test builds its own, so none shares state with its
 /// neighbours.
 fn populated_dump() -> (String, Deposited) {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
-    let (_acct, doc) = setup_draft(&engine);
-    let (start, _) = engine
-        .vstream()
-        .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'p']), Val::new(vec![b'q'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-        .expect("insert succeeds");
-    let deposited = deposit_every_hint_family(&engine, &doc, &start);
+    let engine = in_memory();
+    let (_acct, _doc, deposited) = a_populated_draft(&engine);
     (engine.world_dump().into_string(), deposited)
 }
 
@@ -162,26 +172,9 @@ fn the_dump_carries_the_supersession_forward_edges() {
 /// A draft of [`OWNER`]'s with two content values and two links over them —
 /// the endpoints a supersession claim runs between. Returns `(doc, old, new)`.
 fn a_draft_with_two_links(engine: &Engine) -> (Address, Address, Address) {
-    let (_acct, doc) = setup_draft(engine);
-    engine
-        .vstream()
-        .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'p']), Val::new(vec![b'q'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-        .expect("insert succeeds");
-    let visibility = World::visible_to(OWNER);
-    let make_link = |from: u32, to: u32| {
-        engine
-            .linkstore(&visibility)
-            .makelink(
-                OWNER,
-                &doc,
-                SlotArg::Resolve(vec![vspec(&doc, from, 1)]),
-                SlotArg::Resolve(vec![vspec(&doc, to, 1)]),
-                SlotArg::Resolve(vec![vspec(&doc, 1, 2)]),
-            )
-            .expect("makelink succeeds")
-            .0
-    };
-    let (old, new) = (make_link(1, 2), make_link(2, 1));
+    let (_acct, doc, _start) = a_draft_with_two_values(engine);
+    let old = link_over(engine, &doc, (1, 1), (2, 1));
+    let new = link_over(engine, &doc, (2, 1), (1, 1));
     (doc, old, new)
 }
 
@@ -194,7 +187,7 @@ fn a_draft_with_two_links(engine: &Engine) -> (Address, Address, Address) {
 /// the same builder.
 #[test]
 fn the_dump_carries_a_supersession_edge_out_of_a_retracted_link() {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
+    let engine = in_memory();
     let (doc, old, new) = a_draft_with_two_links(&engine);
     let visibility = World::visible_to(OWNER);
     engine.linkstore(&visibility).assert_sup(OWNER, &doc, &old, &new).expect("assert_sup");
@@ -214,7 +207,7 @@ fn the_dump_carries_a_supersession_edge_out_of_a_retracted_link() {
 /// total predicate.
 #[test]
 fn a_retracted_supersession_claim_carries_no_edge() {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
+    let engine = in_memory();
     let (doc, old, new) = a_draft_with_two_links(&engine);
     let visibility = World::visible_to(OWNER);
     let claim = engine.linkstore(&visibility)
@@ -244,11 +237,9 @@ fn a_retracted_supersession_claim_carries_no_edge() {
 /// its widening would first cost the oracle.
 #[test]
 fn the_nullified_family_is_the_whole_tombstone_set_because_only_links_are_retracted() {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
+    let engine = in_memory();
     let (_acct, doc) = setup_draft(&engine);
-    let (position, _) = engine
-        .vstream()
-        .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'p'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
+    let (position, _) = insert(&engine, OWNER, &doc, 1, vals(b"p"), Deposit::Undeclared)
         .expect("insert succeeds");
     let visibility = World::visible_to(OWNER);
     for (what, target) in [("the document", &doc), ("a content position", &position)] {
@@ -318,7 +309,7 @@ fn the_dump_projects_the_predicate_registry() {
 /// the active half is also seen non-empty.
 #[test]
 fn a_shipped_class_s_active_slice_and_active_projection_render_the_active_view() {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
+    let engine = in_memory();
     let (_acct, draft) = setup_draft(&engine);
     let pred_stable = engine.registry().reserved_type(ShippedType::PredStable).clone();
     let visibility = World::visible_to(OWNER);
@@ -364,21 +355,11 @@ fn two_engines_with_the_same_history_dump_byte_equal() {
     /// first: enough distinct hashed keys in the exception set that two
     /// coincidentally equal iteration orders are not the explanation.
     fn scripted() -> Engine {
-        let engine = Engine::open(mem_cfg()).expect("in-memory open");
-        let (acct, doc) = setup_draft(&engine);
-        let (start, _) = engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'p']), Val::new(vec![b'q'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert succeeds");
-        deposit_every_hint_family(&engine, &doc, &start);
+        let engine = in_memory();
+        let (acct, _doc, _deposited) = a_populated_draft(&engine);
         for byte in [b'r', b's', b't'] {
-            let (d, _) = engine
-                .namespace()
-                .create_new_document(USER, &acct, None)
-                .expect("the delegated owner may create a document");
-            engine
-                .vstream()
-                .insert(OWNER, &d, vp(1, 1), vec![Val::new(vec![byte])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
+            let d = mint(&engine, USER, &acct, None, "the delegated owner may create a document");
+            insert(&engine, OWNER, &d, 1, vals(&[byte]), Deposit::Undeclared)
                 .expect("insert succeeds");
         }
         engine
@@ -401,15 +382,10 @@ fn a_world_replayed_onto_a_content_only_checkpoint_dumps_byte_equal_to_the_live_
 
     let dump_live;
     {
-        let engine =
-            Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let (_acct, doc) = setup_draft(&engine);
+        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
 
         // History batch A (below the checkpoint): content.
-        let (start, _) = engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'p']), Val::new(vec![b'q'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert succeeds");
+        let (_acct, doc, start) = a_draft_with_two_values(&engine);
 
         // Checkpoint mid-history, so recovery is checkpoint + replay, not a
         // pure journal fold.
@@ -454,24 +430,15 @@ fn recovery_rebuilds_hints_from_a_checkpoint_that_already_holds_links() {
 
     let dump_live;
     {
-        let engine =
-            Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-        let (_acct, doc) = setup_draft(&engine);
-        let (start, _) = engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'p']), Val::new(vec![b'q'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert succeeds");
-        deposit_every_hint_family(&engine, &doc, &start);
+        let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
+        let (_acct, doc, _deposited) = a_populated_draft(&engine);
 
         // LOAD-BEARING: the checkpoint sits ABOVE every link, so the recovered
         // base is a world whose hints must be rebuilt rather than replayed.
         engine.kernel().checkpoint().expect("checkpoint succeeds");
 
         // A short replay tail above it, so recovery is genuinely base + fold.
-        engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 3), vec![Val::new(vec![b'r'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert succeeds");
+        insert(&engine, OWNER, &doc, 3, vals(b"r"), Deposit::Undeclared).expect("insert succeeds");
 
         dump_live = engine.world_dump();
     }
@@ -494,11 +461,7 @@ fn recovery_rebuilds_hints_from_a_checkpoint_that_already_holds_links() {
 fn a_reconstructed_historical_world_carries_faithful_hints() {
     let dir = tempdir().expect("tempdir");
     let engine = Engine::open(fsync_cfg(dir.path())).expect("fsync open");
-    let (_acct, doc) = setup_draft(&engine);
-    let (start, _) = engine
-        .vstream()
-        .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'p']), Val::new(vec![b'q'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-        .expect("insert succeeds");
+    let (_acct, doc, start) = a_draft_with_two_values(&engine);
 
     let past = engine.kernel().current_seq();
     deposit_every_hint_family(&engine, &doc, &start);
@@ -521,12 +484,9 @@ fn a_reconstructed_historical_world_carries_faithful_hints() {
 /// through reaches either answer.
 #[test]
 fn a_caller_pinned_world_dumps_deterministically() {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
+    let engine = in_memory();
     let (_acct, doc) = setup_draft(&engine);
-    engine
-        .vstream()
-        .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'v'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-        .expect("insert succeeds");
+    insert(&engine, OWNER, &doc, 1, vals(b"v"), Deposit::Undeclared).expect("insert succeeds");
 
     let snap = engine.kernel().snapshot();
     let d1 = engine.dump_of(snap.world());
@@ -550,13 +510,8 @@ fn a_caller_pinned_world_dumps_deterministically() {
 /// the authoritative section, since a rebuild moves derived state alone.
 #[test]
 fn the_hint_check_refuses_a_world_whose_derived_state_was_never_rebuilt() {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
-    let (_acct, draft) = setup_draft(&engine);
-    let (start, _) = engine
-        .vstream()
-        .insert(OWNER, &draft, vp(1, 1), vec![Val::new(vec![b'p']), Val::new(vec![b'q'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-        .expect("insert succeeds");
-    let deposited = deposit_every_hint_family(&engine, &draft, &start);
+    let engine = in_memory();
+    let (_acct, draft, deposited) = a_populated_draft(&engine);
     let live = engine.kernel().snapshot().world().clone();
     let bytes = bincode::serialize(&live).expect("a world serializes");
     let unrebuilt: World = bincode::deserialize(&bytes).expect("this build's own bytes decode");
@@ -597,7 +552,7 @@ fn the_hint_check_refuses_a_world_whose_derived_state_was_never_rebuilt() {
 /// banner names the version those keys belong to.
 #[test]
 fn the_dump_names_each_slice_of_the_authoritative_section_for_its_store() {
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
+    let engine = in_memory();
     let text = engine.world_dump().into_string();
 
     assert!(text.starts_with("skep-world-dump v5\n"), "unexpected banner: {text:.32}");
@@ -622,7 +577,7 @@ fn the_dump_names_each_slice_of_the_authoritative_section_for_its_store() {
 fn a_dump_reads_out_as_its_text_by_every_route() {
     use std::collections::HashSet;
 
-    let engine = Engine::open(mem_cfg()).expect("in-memory open");
+    let engine = in_memory();
     let dump = engine.world_dump();
 
     assert_eq!(format!("{dump}"), dump.as_str());

@@ -19,10 +19,9 @@
 //! crate, and a tumbler's and a natural's in M1's.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::de::DeserializeOwned;
-use sha2::{Digest, Sha256};
 use skep_address::{Nat, Tumbler};
 use skep_engine::{Engine, World};
 use skep_identity::{HasIdentity, IdentityState};
@@ -151,41 +150,21 @@ fn a_slice_claiming_more_entries_than_it_carries_is_refused_in_work_its_bytes_bo
 
 // ───────────────────────── a base that holds such a count ─────────────────────────
 
-/// M2's checkpoint header, at the offsets [`rewrite_checkpoint_body`] keeps
-/// and rebuilds it by: the magic and the position, the body's checksum and
-/// length, the chain head, the body's hash; the body starts where it ends.
-const CKPT_KEPT_PREFIX: usize = 12;
-const CKPT_CHAIN_HEAD_AT: usize = 24;
-const CKPT_BODY_HASH_AT: usize = 56;
-const CKPT_HEADER_LEN: usize = 88;
-
-/// The one checkpoint file in `dir`.
-fn checkpoint_file(dir: &Path) -> PathBuf {
-    let mut found: Vec<PathBuf> = fs::read_dir(dir)
-        .expect("the board's directory lists")
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("checkpoint.")))
-        .collect();
-    assert_eq!(found.len(), 1, "exactly one checkpoint expected: {found:?}");
-    found.pop().expect("one checkpoint")
-}
-
 /// Replaces the checkpoint's body under a header M2 still reads: the magic,
 /// the position and the chain head carried over, the checksum, the length
 /// and the hash made for the body written. So the decode is what meets the
 /// body, and a base passed over says so in its own words.
 fn rewrite_checkpoint_body(dir: &Path, body: &[u8]) {
-    let path = checkpoint_file(dir);
-    let data = fs::read(&path).expect("the checkpoint reads");
-    let body_hash: [u8; 32] = Sha256::digest(body).into();
-    let mut out = data[..CKPT_KEPT_PREFIX].to_vec();
-    out.extend_from_slice(&crc32c::crc32c(body).to_le_bytes());
-    out.extend_from_slice(&(body.len() as u64).to_le_bytes());
-    out.extend_from_slice(&data[CKPT_CHAIN_HEAD_AT..CKPT_BODY_HASH_AT]);
-    out.extend_from_slice(&body_hash);
-    assert_eq!(out.len(), CKPT_HEADER_LEN, "the header rebuilt is the one the body starts after");
-    out.extend_from_slice(body);
-    fs::write(&path, out).expect("the checkpoint rewrites");
+    let rebuilt = checkpoint_holding(&checkpoint_bytes(dir), body);
+    fs::write(checkpoint_file(dir), rebuilt).expect("the checkpoint rewrites");
+}
+
+/// Deposits one link in the owner's published `home`, from the home to
+/// nothing, of a type no registry row names.
+fn link_into_the_home(engine: &Engine, home: &skep_address::Address) {
+    let nothing = SlotArg::Addrs(vec![]);
+    make_link(engine, OWNER, home, slot(home), nothing, slot(&element(home, 3, 1)))
+        .expect("a link into the owner's own published document");
 }
 
 /// A journaled board checkpointed at its head and closed: an account, its
@@ -209,21 +188,12 @@ fn a_board() -> Board {
     let (head, live) = {
         let engine = Engine::open(fsync_cfg(dir.path())).expect("a fresh journaled board");
         let (_, home) = setup_home(&engine);
-        engine
-            .linkstore(&World::visible_to(OWNER))
-            .makelink(
-                OWNER,
-                &home,
-                SlotArg::Addrs(vec![home.clone()]),
-                SlotArg::Addrs(vec![]),
-                SlotArg::Addrs(vec![element(&home, 3, 1)]),
-            )
-            .expect("a link into the owner's own published document");
+        link_into_the_home(&engine, &home);
         engine.kernel().checkpoint().expect("a checkpoint at the head");
         let snapshot = engine.kernel().snapshot();
         (snapshot.seq(), bincode::serialize(snapshot.world()).expect("a world encodes"))
     };
-    let body = fs::read(checkpoint_file(dir.path())).expect("the checkpoint reads")[CKPT_HEADER_LEN..].to_vec();
+    let body = checkpoint_bytes(dir.path())[CKPT_HEADER_LEN..].to_vec();
     assert_eq!(body, live, "the premise: the checkpoint's body is the head's world");
     // The slices' places, from the world's own parts: the body ends with
     // the identity slice, and the links slice ends where that begins.
@@ -509,42 +479,19 @@ fn key(seed: u8) -> skep_identity::PublicKey {
 /// enrolling one key, declared and linked, then the claim — two credential
 /// deposits in the links slice.
 fn claim(engine: &Engine, account: &skep_address::Address, home: &skep_address::Address) {
-    use skep_arrangement::{AsOf, Deposit};
     let record =
         skep_identity::encode_enroll(&[
             skep_identity::Enrollment::new(key(1), true, None).expect("no label")
         ]);
-    let (atom, _) = engine
-        .vstream()
-        .insert(
-            OWNER,
-            home,
-            vp(1, 1),
-            vec![skep_content::Val::new(record.into_bytes())],
-            Deposit::Declared(skep_engine::types::t_enroll().clone()),
-            AsOf::Typed(engine.kernel().current_seq()),
-        )
+    let enroll = skep_engine::types::t_enroll();
+    let declared = skep_arrangement::Deposit::Declared(enroll.clone());
+    let values = vec![skep_content::Val::new(record.into_bytes())];
+    let (atom, _) = insert(engine, OWNER, home, 1, values, declared)
         .expect("the record's atom lands at the home's first position");
-    let visible = World::visible_to(OWNER);
-    let writer = engine.linkstore(&visible);
-    writer
-        .makelink(
-            OWNER,
-            home,
-            SlotArg::Addrs(vec![atom]),
-            SlotArg::Addrs(vec![account.clone()]),
-            SlotArg::Addrs(vec![skep_engine::types::t_enroll().clone()]),
-        )
+    make_link(engine, OWNER, home, slot(&atom), slot(account), slot(enroll))
         .expect("the enrollment's link");
-    writer
-        .makelink(
-            OWNER,
-            home,
-            SlotArg::Addrs(vec![account.clone()]),
-            SlotArg::Addrs(vec![]),
-            SlotArg::Addrs(vec![skep_engine::types::t_claim().clone()]),
-        )
-        .expect("the claim");
+    let ty = slot(skep_engine::types::t_claim());
+    make_link(engine, OWNER, home, slot(account), SlotArg::Addrs(vec![]), ty).expect("the claim");
 }
 
 /// A journaled board checkpointed at its head and closed, as [`a_board`]
@@ -563,7 +510,6 @@ struct OpenBoard {
 }
 
 fn an_open_board(claimed: bool, reclaimed: bool) -> OpenBoard {
-    use skep_arrangement::{AsOf, Deposit};
     let dir = tempdir().expect("a directory for the board");
     let (head, table) = {
         let engine = Engine::open(fsync_cfg(dir.path())).expect("a fresh journaled board");
@@ -571,37 +517,17 @@ fn an_open_board(claimed: bool, reclaimed: bool) -> OpenBoard {
         if claimed {
             claim(&engine, &account, &home);
         } else {
-            let visible = World::visible_to(OWNER);
-            engine
-                .linkstore(&visible)
-                .makelink(
-                    OWNER,
-                    &home,
-                    SlotArg::Addrs(vec![home.clone()]),
-                    SlotArg::Addrs(vec![]),
-                    SlotArg::Addrs(vec![element(&home, 3, 1)]),
-                )
-                .expect("a link into the owner's own published document");
+            link_into_the_home(&engine, &home);
         }
         if reclaimed {
             // Four values of 300 KiB and one small write rotate the journal,
             // so the checkpoint below reclaims the segment under it.
-            let (draft, _) = engine
-                .namespace()
-                .create_new_document(USER, &account, Some(false))
-                .expect("a private document");
+            let draft = mint(&engine, USER, &account, Some(false), "a private document");
             for ordinal in 1..=5u32 {
                 let value = if ordinal == 5 { vec![b'.'] } else { vec![b'z'; 300 * 1024] };
-                engine
-                    .vstream()
-                    .insert(
-                        OWNER,
-                        &draft,
-                        vp(1, ordinal),
-                        vec![skep_content::Val::new(value)],
-                        Deposit::Undeclared,
-                        AsOf::Typed(engine.kernel().current_seq()),
-                    )
+                let values = vec![skep_content::Val::new(value)];
+                let undeclared = skep_arrangement::Deposit::Undeclared;
+                insert(&engine, OWNER, &draft, ordinal, values, undeclared)
                     .expect("a bulk insert");
             }
         }
@@ -618,9 +544,7 @@ fn an_open_board(claimed: bool, reclaimed: bool) -> OpenBoard {
             bincode::serialize(snapshot.world().identity()).expect("the table encodes"),
         )
     };
-    let body = fs::read(checkpoint_file(dir.path())).expect("the checkpoint reads")
-        [CKPT_HEADER_LEN..]
-        .to_vec();
+    let body = checkpoint_bytes(dir.path())[CKPT_HEADER_LEN..].to_vec();
     let (before, lead) = split_at_the_identity_slice(&body, &table);
     OpenBoard { dir, head, before, lead, table }
 }

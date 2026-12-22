@@ -15,8 +15,7 @@ use std::sync::Arc;
 use crate::common;
 
 use common::*;
-use skep_address::{elem_addr, ElemPos};
-use skep_febe::{Attestation, Op, OpKind, Request, Ispan, ShotIspan};
+use skep_febe::{Attestation, Op, OpKind, Request};
 use tempfile::tempdir;
 
 /// THE CHECKED SET, at the seam where it is observable (SO-I4: every
@@ -49,21 +48,11 @@ fn an_attestation_lands_in_the_marker_of_the_eleven_publish_class_kinds_alone() 
     // and re-placed by its own address, the attestation riding the request
     // — and dropped unread, the kind being outside the checked set, so the
     // marker slot of the commit it makes is empty.
-    let draft = create_doc(&fx);
-    insert3(&fx, &draft);
+    let draft = filled_doc(&fx);
     ack(ex(&fx.febe, fx.user, Op::Delete { doc: draft.clone(), p: vp(1, 2), width: nat(1), as_of: head(&fx) }));
-    let second = elem_addr(ElemPos { doc: draft.clone(), subspace: nat(1), ordinal: nat(2) })
-        .unwrap_or_else(|_| panic!("valid element position"));
     let before = fx.febe.log_position();
-    let reinstate = Op::Reinstate {
-        doc: draft.clone(),
-        at: vp(1, 2),
-        ispans: vec![ShotIspan {
-            origin: draft,
-            ispan: Ispan::new(second, nat(1)).expect("a content ispan"),
-        }],
-        as_of: head(&fx),
-    };
+    let ispans = vec![shot_ispan(&draft, &elem(&draft, 1, 2), 1)];
+    let reinstate = Op::Reinstate { doc: draft, at: vp(1, 2), ispans, as_of: head(&fx) };
     let at = ack(
         fx.febe
             .execute(fx.user, Request { attest: Some(attestation.clone()), ..Request::from(reinstate) }),
@@ -117,13 +106,7 @@ fn an_attestation_lands_in_the_marker_of_the_eleven_publish_class_kinds_alone() 
     // is the daemon's door's). The attestation rides every request, and the
     // store signs the creation of a published document and never the private
     // mailbox's.
-    let (prefix, _) = maybe_addr(ex(&fx.febe, fx.boot, Op::NextAccountPrefix { parent: node1() }));
-    let prefix = prefix.expect("the genesis node has a delegable next-form prefix");
-    let (empty, _) = ack_addr(ex(
-        &fx.febe,
-        fx.boot,
-        Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: OTHER },
-    ));
+    let empty = seat_account(&fx.febe, fx.boot, OTHER, "the genesis node has a delegable next-form prefix");
     let other = fx.febe.open_session(OTHER);
     for slot in skep_namespace::WellKnownSlot::ALL {
         let before = fx.febe.log_position();

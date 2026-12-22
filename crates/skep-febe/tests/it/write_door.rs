@@ -23,29 +23,14 @@ use crate::common;
 use common::*;
 use skep_address::{document_of, elem_addr, Address, ElemPos};
 use skep_febe::{
-    Change, Deposit, Disposition, Edit, Endset, Op, OpKind, Placed, PrincipalId, PublishDeposits,
-    PublishTarget, RejectCode, Rejection, Ispan, Seq, SessionId, Shot, ShotIspan, SlotArg,
-    SuccessorSpec, VSpec, Val, MAX_SLOT_SPANS,
+    Change, Disposition, Edit, Endset, Op, OpKind, Placed, PrincipalId, RejectCode, Rejection, Ispan,
+    Seq, SessionId, ShotIspan, SlotArg, SuccessorSpec, VSpec, MAX_SLOT_SPANS,
 };
-
-/// The content I-span of `width` positions from `doc`'s content I-ordinal
-/// `start`, as the wire's `{"spans"}` form carries one.
-fn iextent(doc: &Address, start: u32, width: u32) -> skep_address::Span {
-    let start = elem_addr(ElemPos { doc: doc.clone(), subspace: nat(1), ordinal: nat(start) })
-        .unwrap_or_else(|_| panic!("a content position"));
-    Ispan::new(start, nat(width)).expect("a content ispan").iextent()
-}
 
 /// The stranger's account and session, plus one DRAFT of its own — the
 /// destination every cross-owner write below lands in.
 fn stranger(fx: &Fixture) -> (SessionId, Address) {
-    let (prefix, _) = maybe_addr(ex(&fx.febe, fx.boot, Op::NextAccountPrefix { parent: node1() }));
-    let prefix = prefix.expect("a second delegable prefix");
-    let (account, _) = ack_addr(ex(
-        &fx.febe,
-        fx.boot,
-        Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: OTHER },
-    ));
+    let account = seat_account(&fx.febe, fx.boot, OTHER, "a second delegable prefix");
     let session = fx.febe.open_session(OTHER);
     let (their_draft, _) = ack_addr(ex(
         &fx.febe,
@@ -72,8 +57,18 @@ fn stranger_edition(fx: &Fixture, session: SessionId) -> Address {
 
 /// A ghost name in `doc`'s never-occupied subspace 3 — an address-form type.
 fn ghost_type(doc: &Address, ordinal: u32) -> Address {
-    elem_addr(ElemPos { doc: doc.clone(), subspace: nat(3), ordinal: nat(ordinal) })
-        .unwrap_or_else(|_| panic!("valid element position"))
+    elem(doc, 3, ordinal)
+}
+
+/// A link homed in `home` that reaches `to`, its `from` empty and its type
+/// `home`'s [`ghost_type`] at `ordinal`.
+fn link_to(home: &Address, to: impl Into<SlotArg>, ordinal: u32) -> Op {
+    link_op(home, SlotArg::Addrs(vec![]), to, SlotArg::Addrs(vec![ghost_type(home, ordinal)]))
+}
+
+/// USER's [`link_to`] nothing, homed in `home`.
+fn empty_link(fx: &Fixture, home: &Address, ordinal: u32) -> Address {
+    ack_addr(ex(&fx.febe, fx.user, link_to(home, SlotArg::Addrs(vec![]), ordinal))).0
 }
 
 /// PUB-6.23 / PUB-6.4: a `copy` whose source the caller may not read is
@@ -82,22 +77,9 @@ fn ghost_type(doc: &Address, ordinal: u32) -> Address {
 /// is per principal, exactly as the read side's is.
 #[test]
 fn a_copy_is_withheld_naming_its_first_unreadable_source() {
-    let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let (fx, unreadable_doc) = setup_with_unreadable_doc();
     let (other, their_draft) = stranger(&fx);
-    ack_addr(ex(
-        &fx.febe,
-        other,
-        Op::Insert {
-            doc: their_draft.clone(),
-            at: vp(1, 1),
-            values: vec![skep_content::Val::new(vec![b'x'])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ));
+    ack_addr(ex(&fx.febe, other, insert_op(&their_draft, 1, b"x", head(&fx))));
 
     // One spec, unreadable: withheld, the source named.
     let r = ex(&fx.febe, other, Op::Copy { doc: their_draft.clone(), at: vp(1, 2), specs: vec![vspec(&unreadable_doc, 1, 1)], as_of: head(&fx) });
@@ -152,21 +134,7 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
     let (b_start, _) = insert3(&fx, &readable_b);
     unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
     let (other, their_draft) = stranger(&fx);
-    let (their_start, _) = ack_addr(ex(
-        &fx.febe,
-        other,
-        Op::Insert {
-            doc: their_draft.clone(),
-            at: vp(1, 1),
-            values: vec![skep_content::Val::new(vec![b'x'])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ));
-    let ispan = |origin: &Address, start: &Address, width: u32| ShotIspan {
-        origin: origin.clone(),
-        ispan: Ispan::new(start.clone(), nat(width)).expect("a content ispan"),
-    };
+    let (their_start, _) = ack_addr(ex(&fx.febe, other, insert_op(&their_draft, 1, b"x", head(&fx))));
     let reinstate =
         |doc: &Address, at: u32, ispans: Vec<ShotIspan>| Op::Reinstate { doc: doc.clone(), at: vp(1, at), ispans, as_of: head(&fx) };
     // What the predicate was asked since the last look, on anyone's behalf
@@ -176,7 +144,7 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
 
     // One ispan, its origin unreadable: withheld, the origin named.
     assert_withheld(
-        ex(&fx.febe, other, reinstate(&their_draft, 2, vec![ispan(&unreadable_doc, &unreadable_start, 1)])),
+        ex(&fx.febe, other, reinstate(&their_draft, 2, vec![shot_ispan(&unreadable_doc, &unreadable_start, 1)])),
         OpKind::Reinstate,
         &unreadable_doc,
     );
@@ -191,9 +159,9 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
                 &their_draft,
                 2,
                 vec![
-                    ispan(&readable_a, &a_start, 1),
-                    ispan(&unreadable_doc, &unreadable_start, 1),
-                    ispan(&readable_b, &b_start, 1),
+                    shot_ispan(&readable_a, &a_start, 1),
+                    shot_ispan(&unreadable_doc, &unreadable_start, 1),
+                    shot_ispan(&readable_b, &b_start, 1),
                 ],
             ),
         ),
@@ -207,7 +175,7 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
     );
     // Nothing was placed by either refusal.
     let before = fx.febe.log_position();
-    let r = ex(&fx.febe, other, reinstate(&their_draft, 2, vec![ispan(&unreadable_doc, &unreadable_start, 1)]));
+    let r = ex(&fx.febe, other, reinstate(&their_draft, 2, vec![shot_ispan(&unreadable_doc, &unreadable_start, 1)]));
     assert!(matches!(r, skep_febe::Response::Rejected(_)));
     assert_eq!(fx.febe.log_position(), before, "a withheld reinstate commits nothing");
     asked();
@@ -223,10 +191,10 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
             &their_draft,
             2,
             vec![
-                ispan(&readable_a, &a_start, 2),
-                ispan(&readable_b, &b_start, 1),
-                ispan(&readable_a, &a_start, 1),
-                ispan(&their_draft, &their_start, 1),
+                shot_ispan(&readable_a, &a_start, 2),
+                shot_ispan(&readable_b, &b_start, 1),
+                shot_ispan(&readable_a, &a_start, 1),
+                shot_ispan(&their_draft, &their_start, 1),
             ],
         ),
     ));
@@ -238,10 +206,6 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
     // Position by position (one region over the whole would join `a₁ a₂`,
     // I-adjacent, into one ispan): every position under its ORIGIN's own
     // address, the duplicates kept.
-    let element = |doc: &Address, ordinal: u32| {
-        elem_addr(ElemPos { doc: doc.clone(), subspace: nat(1), ordinal: nat(ordinal) })
-            .unwrap_or_else(|_| panic!("valid element position"))
-    };
     let identities: Vec<Address> = (1..=6)
         .map(|o| {
             let r = ispans(ex(
@@ -258,7 +222,7 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
         vec![
             their_start.clone(),
             a_start.clone(),
-            element(&readable_a, 2),
+            elem(&readable_a, 1, 2),
             b_start.clone(),
             a_start.clone(),
             their_start.clone(),
@@ -271,14 +235,14 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
     // stranger's reinstate INTO the owner's document is the store's
     // `not_owner`, and its unreadable origin is never consulted — a session
     // that may not write here is never told whether it may read there.
-    let rej = rejected(ex(&fx.febe, other, reinstate(&readable_a, 1, vec![ispan(&unreadable_doc, &unreadable_start, 1)])));
+    let rej = rejected(ex(&fx.febe, other, reinstate(&readable_a, 1, vec![shot_ispan(&unreadable_doc, &unreadable_start, 1)])));
     assert_eq!(rej.op, OpKind::Reinstate);
     assert_eq!(rej.code, RejectCode::NotOwner, "slot 1 speaks first: {rej}");
     assert!(asked().is_empty(), "nothing consulted behind a destination the caller may not write");
 
     // The OWNER reads its own document: the same ispan lands in its draft.
     let user_draft = create_doc(&fx);
-    ack(ex(&fx.febe, fx.user, reinstate(&user_draft, 1, vec![ispan(&unreadable_doc, &unreadable_start, 3)])));
+    ack(ex(&fx.febe, fx.user, reinstate(&user_draft, 1, vec![shot_ispan(&unreadable_doc, &unreadable_start, 3)])));
 }
 
 /// PUB-6.36 slot 1 ahead of slot 6 (PUB-6.38 "after the destination's
@@ -290,30 +254,8 @@ fn a_reinstate_is_withheld_naming_its_first_unreadable_origin_and_admits_a_reada
 #[test]
 fn the_destinations_own_gate_stands_ahead_of_the_consult() {
     let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    let (l1, _) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: unreadable_doc.clone(),
-            from: SlotArg::Addrs(vec![]),
-            to: SlotArg::Addrs(vec![]),
-            ty: SlotArg::Addrs(vec![ghost_type(&unreadable_doc, 1)]),
-            replaces: None,
-        },
-    ));
-    let (l2, _) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: unreadable_doc.clone(),
-            from: SlotArg::Addrs(vec![]),
-            to: SlotArg::Addrs(vec![]),
-            ty: SlotArg::Addrs(vec![ghost_type(&unreadable_doc, 2)]),
-            replaces: None,
-        },
-    ));
+    let unreadable_doc = filled_doc(&fx);
+    let (l1, l2) = (empty_link(&fx, &unreadable_doc, 1), empty_link(&fx, &unreadable_doc, 2));
     unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
     let (other, _their_draft) = stranger(&fx);
 
@@ -332,33 +274,20 @@ fn the_destinations_own_gate_stands_ahead_of_the_consult() {
         OpKind::Copy,
     );
     assert_not_owner(
-        ex(
-            &fx.febe,
-            other,
-            Op::MakeLink {
-                home: unreadable_doc.clone(),
-                from: SlotArg::Addrs(vec![]),
-                to: SlotArg::Resolve(vec![vspec(&unreadable_doc, 1, 1)]),
-                ty: SlotArg::Addrs(vec![ghost_type(&unreadable_doc, 3)]),
-                replaces: None,
-            },
-        ),
+        ex(&fx.febe, other, link_to(&unreadable_doc, vec![vspec(&unreadable_doc, 1, 1)], 3)),
         OpKind::MakeLink,
     );
     assert_not_owner(
         ex(
             &fx.febe,
             other,
-            Op::EditLink {
-                original: l1.clone(),
-                successor: SuccessorSpec {
-                    from: vec![].into(),
-                    to: vec![vspec(&unreadable_doc, 1, 1)].into(),
-                    ty: SlotArg::Addrs(vec![ghost_type(&unreadable_doc, 4)]),
-                },
-                d_s: unreadable_doc.clone(),
-                d_a: unreadable_doc.clone(),
-            },
+            edit_op(
+                &l1,
+                &unreadable_doc,
+                vec![],
+                vec![vspec(&unreadable_doc, 1, 1)],
+                SlotArg::Addrs(vec![ghost_type(&unreadable_doc, 4)]),
+            ),
         ),
         OpKind::EditLink,
     );
@@ -384,69 +313,67 @@ fn an_edit_refused_its_destination_answers_alike_whatever_its_unreadable_source_
     let (fx, unreadable) = setup_with_unreadable();
     // USER's: readable to the stranger, and not the stranger's to write.
     let (user_draft, original) = linked_doc(&fx);
-    let fragmented = create_doc(&fx);
-    insert3(&fx, &fragmented);
+    let fragmented = filled_doc(&fx);
     ack(ex(&fx.febe, fx.user, Op::Delete { doc: fragmented.clone(), p: vp(1, 2), width: nat(1), as_of: head(&fx) }));
-    let contiguous = create_doc(&fx);
-    insert3(&fx, &contiguous);
-    let ispans_over = |d: &Address| {
-        ispans(ex(
-            &fx.febe,
-            fx.user,
-            Op::Image { d: d.clone(), region: vec![vspan(1, 1, 2)], own: false, cur: None },
-        ))
-        .len()
-    };
+    let contiguous = filled_doc(&fx);
     assert_eq!(
-        (ispans_over(&fragmented), ispans_over(&contiguous)),
+        (image_of(&fx, &fragmented, 1, 2).len(), image_of(&fx, &contiguous, 1, 2).len()),
         (2, 1),
         "premise: the two sources differ in arrangement alone"
     );
     unreadable.lock().expect("no poisoning").extend([fragmented.clone(), contiguous.clone()]);
     let (other, _their_draft) = stranger(&fx);
     // Enough specs that the fragmented source's spans cross the slot's
-    // budget and the contiguous source's do not; `fault` appends a spec the
-    // request itself gets wrong.
-    let edit = |source: &Address, fault: Option<VSpec>| {
-        let mut from =
-            vec![VSpec { source: source.clone(), span: vspan(1, 1, 2) }; MAX_SLOT_SPANS / 2 + 1];
-        from.extend(fault);
-        Op::EditLink {
-            original: original.clone(),
-            successor: SuccessorSpec {
-                from: from.into(),
-                to: vec![].into(),
-                ty: SlotArg::Addrs(vec![ghost_type(&user_draft, 1)]),
-            },
-            d_s: user_draft.clone(),
-            d_a: user_draft.clone(),
-        }
+    // budget and the contiguous source's do not, each ahead of the later
+    // spec at fault.
+    let specs = |source: &Address| vec![vspec(source, 1, 2); MAX_SLOT_SPANS / 2 + 1];
+    assert_refused_alike(
+        &fx,
+        other,
+        (&user_draft, &original),
+        [specs(&fragmented), specs(&contiguous)],
+        "one answer, whatever an unreadable source holds",
+        "a later spec's fault answers alike, wherever an unread source crossed the budget",
+    );
+}
+
+/// What the two tests of an edit refused its destination claim: a
+/// stranger's edit of `original` into `user_draft`, which it may not write,
+/// is refused the store's `not_owner` whichever of the two unread sources
+/// its specs name — `one_answer` — and with a later spec at fault, that
+/// spec's own fault, alike over both — `one_fault`.
+#[track_caller]
+fn assert_refused_alike(
+    fx: &Fixture,
+    other: SessionId,
+    (user_draft, original): (&Address, &Address),
+    [fragmented, contiguous]: [Vec<VSpec>; 2],
+    one_answer: &str,
+    one_fault: &str,
+) {
+    // `fault` appends a spec the request itself gets wrong.
+    let refused = |source: &[VSpec], fault: Option<VSpec>| {
+        let from: Vec<VSpec> = source.iter().cloned().chain(fault).collect();
+        let ty = SlotArg::Addrs(vec![ghost_type(user_draft, 1)]);
+        rejected(ex(&fx.febe, other, edit_op(original, user_draft, from, vec![], ty)))
     };
 
     let before = fx.febe.log_position();
-    let over_fragmented = rejected(ex(&fx.febe, other, edit(&fragmented, None)));
+    let over_fragmented = refused(&fragmented, None);
     assert_eq!(
         over_fragmented.code,
         RejectCode::NotOwner,
         "PUB-6.36's slot 1 speaks first: {over_fragmented}"
     );
-    assert_eq!(over_fragmented.site.as_ref().and_then(|s| s.addr.as_ref()), Some(&user_draft));
-    assert_eq!(
-        over_fragmented,
-        rejected(ex(&fx.febe, other, edit(&contiguous, None))),
-        "one answer, whatever an unreadable source holds"
-    );
+    assert_eq!(over_fragmented.site.as_ref().and_then(|s| s.addr.as_ref()), Some(user_draft));
+    assert_eq!(over_fragmented, refused(&contiguous, None), "{one_answer}");
 
     // A link-subspace span is the request's own fault, and it sits AFTER
-    // the specs over which the fragmented source crosses the budget.
+    // every spec over the source.
     let ill_formed = || Some(VSpec { source: user_draft.clone(), span: vspan(2, 1, 1) });
-    let at_fault = rejected(ex(&fx.febe, other, edit(&fragmented, ill_formed())));
+    let at_fault = refused(&fragmented, ill_formed());
     assert_eq!(at_fault.code, RejectCode::IllFormedSpec, "the request's own fault: {at_fault}");
-    assert_eq!(
-        at_fault,
-        rejected(ex(&fx.febe, other, edit(&contiguous, ill_formed()))),
-        "a later spec's fault answers alike, wherever an unread source crossed the budget"
-    );
+    assert_eq!(at_fault, refused(&contiguous, ill_formed()), "{one_fault}");
     assert_eq!(fx.febe.log_position(), before, "a refused edit commits nothing");
 }
 
@@ -464,52 +391,21 @@ fn an_edit_refused_its_destination_answers_alike_however_many_ispans_its_unreada
     let (user_draft, original) = linked_doc(&fx);
     let ispan_count = 2048;
     let fragmented = fragmented_doc(&fx, ispan_count);
-    let contiguous = create_doc(&fx);
-    insert3(&fx, &contiguous);
+    let contiguous = filled_doc(&fx);
     unreadable.lock().expect("no poisoning").extend([fragmented.clone(), contiguous.clone()]);
     let (other, _their_draft) = stranger(&fx);
     // More specs than a quarter of a million divided by the fragmented
     // source's ispans; each opens past both arranged ends, so it keeps nothing
-    // either way. `fault` appends a spec the request itself gets wrong.
-    let edit = |source: &Address, fault: Option<VSpec>| {
-        let past_the_end = VSpec { source: source.clone(), span: vspan(1, ispan_count + 1, 1) };
-        let mut from = vec![past_the_end; 129];
-        from.extend(fault);
-        Op::EditLink {
-            original: original.clone(),
-            successor: SuccessorSpec {
-                from: from.into(),
-                to: vec![].into(),
-                ty: SlotArg::Addrs(vec![ghost_type(&user_draft, 1)]),
-            },
-            d_s: user_draft.clone(),
-            d_a: user_draft.clone(),
-        }
-    };
-
-    let before = fx.febe.log_position();
-    let over_fragmented = rejected(ex(&fx.febe, other, edit(&fragmented, None)));
-    assert_eq!(
-        over_fragmented.code,
-        RejectCode::NotOwner,
-        "PUB-6.36's slot 1 speaks first: {over_fragmented}"
+    // either way.
+    let specs = |source: &Address| vec![vspec(source, ispan_count + 1, 1); 129];
+    assert_refused_alike(
+        &fx,
+        other,
+        (&user_draft, &original),
+        [specs(&fragmented), specs(&contiguous)],
+        "one answer, however many ispans an unreadable source holds",
+        "a later spec's fault answers alike, whatever an unread source holds",
     );
-    assert_eq!(over_fragmented.site.as_ref().and_then(|s| s.addr.as_ref()), Some(&user_draft));
-    assert_eq!(
-        over_fragmented,
-        rejected(ex(&fx.febe, other, edit(&contiguous, None))),
-        "one answer, however many ispans an unreadable source holds"
-    );
-
-    let ill_formed = || Some(VSpec { source: user_draft.clone(), span: vspan(2, 1, 1) });
-    let at_fault = rejected(ex(&fx.febe, other, edit(&fragmented, ill_formed())));
-    assert_eq!(at_fault.code, RejectCode::IllFormedSpec, "the request's own fault: {at_fault}");
-    assert_eq!(
-        at_fault,
-        rejected(ex(&fx.febe, other, edit(&contiguous, ill_formed()))),
-        "a later spec's fault answers alike, whatever an unread source holds"
-    );
-    assert_eq!(fx.febe.log_position(), before, "a refused edit commits nothing");
 }
 
 /// PUB-6.36 slot 1 over BOTH of `edit_link`'s homes: the door judges an
@@ -522,9 +418,7 @@ fn an_edit_refused_its_destination_answers_alike_however_many_ispans_its_unreada
 fn an_edit_owning_one_of_its_two_homes_is_refused_not_owner_never_withheld() {
     let (fx, unreadable) = setup_with_unreadable();
     let (user_draft, original) = linked_doc(&fx);
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let unreadable_doc = unreadable_doc(&fx, &unreadable);
     let (other, their_draft) = stranger(&fx);
 
     for (d_s, d_a) in [(&their_draft, &user_draft), (&user_draft, &their_draft)] {
@@ -558,10 +452,8 @@ fn an_edit_owning_one_of_its_two_homes_is_refused_not_owner_never_withheld() {
 #[test]
 fn a_version_of_an_unreadable_source_is_withheld_and_of_a_readable_one_lands() {
     let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    let readable_doc = create_doc(&fx);
-    insert3(&fx, &readable_doc);
+    let unreadable_doc = filled_doc(&fx);
+    let readable_doc = filled_doc(&fx);
     unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
     let (other, _their_draft) = stranger(&fx);
 
@@ -581,35 +473,12 @@ fn a_version_of_an_unreadable_source_is_withheld_and_of_a_readable_one_lands() {
 /// verbatim.
 #[test]
 fn a_resolve_slot_into_an_unreadable_source_is_withheld_and_the_address_form_is_not() {
-    let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let (fx, unreadable_doc) = setup_with_unreadable_doc();
     let (other, their_draft) = stranger(&fx);
-    ack_addr(ex(
-        &fx.febe,
-        other,
-        Op::Insert {
-            doc: their_draft.clone(),
-            at: vp(1, 1),
-            values: vec![skep_content::Val::new(vec![b'x'])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ));
+    ack_addr(ex(&fx.febe, other, insert_op(&their_draft, 1, b"x", head(&fx))));
 
     assert_withheld(
-        ex(
-            &fx.febe,
-            other,
-            Op::MakeLink {
-                home: their_draft.clone(),
-                from: SlotArg::Addrs(vec![]),
-                to: SlotArg::Resolve(vec![vspec(&unreadable_doc, 1, 1)]),
-                ty: SlotArg::Addrs(vec![ghost_type(&their_draft, 1)]),
-                replaces: None,
-            },
-        ),
+        ex(&fx.febe, other, link_to(&their_draft, vec![vspec(&unreadable_doc, 1, 1)], 1)),
         OpKind::MakeLink,
         &unreadable_doc,
     );
@@ -619,32 +488,21 @@ fn a_resolve_slot_into_an_unreadable_source_is_withheld_and_the_address_form_is_
         ex(
             &fx.febe,
             other,
-            Op::MakeLink {
-                home: their_draft.clone(),
-                from: SlotArg::Addrs(vec![]),
-                to: SlotArg::Resolve(vec![vspec(&their_draft, 1, 1)]),
-                ty: SlotArg::Resolve(vec![vspec(&unreadable_doc, 1, 1)]),
-                replaces: None,
-            },
+            link_op(
+                &their_draft,
+                SlotArg::Addrs(vec![]),
+                vec![vspec(&their_draft, 1, 1)],
+                vec![vspec(&unreadable_doc, 1, 1)],
+            ),
         ),
         OpKind::MakeLink,
         &unreadable_doc,
     );
     // The address form names an I-position INSIDE the unreadable document and
     // is admitted (PUB-6.24): the recorded endset is the name, unresolved.
-    let inside = elem_addr(ElemPos { doc: unreadable_doc.clone(), subspace: nat(1), ordinal: nat(1) })
-        .unwrap_or_else(|_| panic!("valid element position"));
-    let (link, _) = ack_addr(ex(
-        &fx.febe,
-        other,
-        Op::MakeLink {
-            home: their_draft.clone(),
-            from: SlotArg::Addrs(vec![]),
-            to: SlotArg::Addrs(vec![inside.clone()]),
-            ty: SlotArg::Addrs(vec![ghost_type(&their_draft, 1)]),
-            replaces: None,
-        },
-    ));
+    let inside = elem(&unreadable_doc, 1, 1);
+    let (link, _) =
+        ack_addr(ex(&fx.febe, other, link_to(&their_draft, SlotArg::Addrs(vec![inside.clone()]), 1)));
     let value =
         link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![link] })).expect("the stranger's own link");
     assert_eq!(value.to_slot().addrs().next(), Some(inside.tumbler()), "the name, verbatim");
@@ -661,70 +519,30 @@ fn a_resolve_slot_into_an_unreadable_source_is_withheld_and_the_address_form_is_
 #[test]
 fn a_link_homed_in_an_unreadable_document_answers_absence_to_a_write() {
     let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    let readable_home = create_doc(&fx);
-    insert3(&fx, &readable_home);
-    let in_unreadable = |ordinal: u32| {
-        ack_addr(ex(
-            &fx.febe,
-            fx.user,
-            Op::MakeLink {
-                home: unreadable_doc.clone(),
-                from: SlotArg::Addrs(vec![]),
-                to: SlotArg::Addrs(vec![]),
-                ty: SlotArg::Addrs(vec![ghost_type(&unreadable_doc, ordinal)]),
-                replaces: None,
-            },
-        ))
-        .0
-    };
-    let (unreadable_l1, unreadable_l2) = (in_unreadable(1), in_unreadable(2));
-    let (readable_l, _) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: readable_home.clone(),
-            from: SlotArg::Addrs(vec![]),
-            to: SlotArg::Addrs(vec![]),
-            ty: SlotArg::Addrs(vec![ghost_type(&readable_home, 1)]),
-            replaces: None,
-        },
-    ));
+    let unreadable_doc = filled_doc(&fx);
+    let readable_home = filled_doc(&fx);
+    let (unreadable_l1, unreadable_l2) = (empty_link(&fx, &unreadable_doc, 1), empty_link(&fx, &unreadable_doc, 2));
+    let readable_l = empty_link(&fx, &readable_home, 1);
     unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
     let (other, their_draft) = stranger(&fx);
-    let successor = |to: Vec<skep_arrangement::VSpec>, ordinal: u32| SuccessorSpec {
-        from: vec![].into(),
-        to: to.into(),
-        ty: SlotArg::Addrs(vec![ghost_type(&their_draft, ordinal)]),
+    let edit = |original: &Address, to: Vec<VSpec>, ordinal: u32| {
+        edit_op(original, &their_draft, vec![], to, SlotArg::Addrs(vec![ghost_type(&their_draft, ordinal)]))
     };
 
     // `original` homed in the unreadable document: the op's own absence answer.
-    let rej = rejected(ex(
-        &fx.febe,
-        other,
-        Op::EditLink { original: unreadable_l1.clone(), successor: successor(vec![], 1), d_s: their_draft.clone(), d_a: their_draft.clone() },
-    ));
+    let rej = rejected(ex(&fx.febe, other, edit(&unreadable_l1, vec![], 1)));
     assert_eq!(rej.op, OpKind::EditLink);
     assert_eq!(rej.code, RejectCode::OriginalNotResident, "absence, never withheld: {rej}");
     assert_eq!(rej.disposition, Disposition::Reorder);
     assert!(rej.site.is_none() && rej.detail.is_none(), "exactly a never-deposited address's answer");
 
     // Both unreadable — the link-address argument is declared first and speaks.
-    let rej = rejected(ex(
-        &fx.febe,
-        other,
-        Op::EditLink { original: unreadable_l1.clone(), successor: successor(vec![vspec(&unreadable_doc, 1, 1)], 2), d_s: their_draft.clone(), d_a: their_draft.clone() },
-    ));
+    let rej = rejected(ex(&fx.febe, other, edit(&unreadable_l1, vec![vspec(&unreadable_doc, 1, 1)], 2)));
     assert_eq!(rej.code, RejectCode::OriginalNotResident, "original ahead of successor: {rej}");
 
     // A readable original, an unreadable successor source: withheld, naming it.
     assert_withheld(
-        ex(
-            &fx.febe,
-            other,
-            Op::EditLink { original: readable_l.clone(), successor: successor(vec![vspec(&unreadable_doc, 1, 1)], 3), d_s: their_draft.clone(), d_a: their_draft.clone() },
-        ),
+        ex(&fx.febe, other, edit(&readable_l, vec![vspec(&unreadable_doc, 1, 1)], 3)),
         OpKind::EditLink,
         &unreadable_doc,
     );
@@ -750,12 +568,13 @@ fn a_link_homed_in_an_unreadable_document_answers_absence_to_a_write() {
     ack_edit(ex(
         &fx.febe,
         fx.user,
-        Op::EditLink {
-            original: unreadable_l1.clone(),
-            successor: SuccessorSpec { from: vec![].into(), to: vec![vspec(&unreadable_doc, 1, 1)].into(), ty: SlotArg::Addrs(vec![ghost_type(&unreadable_doc, 9)]) },
-            d_s: unreadable_doc.clone(),
-            d_a: unreadable_doc.clone(),
-        },
+        edit_op(
+            &unreadable_l1,
+            &unreadable_doc,
+            vec![],
+            vec![vspec(&unreadable_doc, 1, 1)],
+            SlotArg::Addrs(vec![ghost_type(&unreadable_doc, 9)]),
+        ),
     ));
     ack_addr(ex(&fx.febe, fx.user, Op::AssertSup { home: unreadable_doc.clone(), old: unreadable_l1, new: unreadable_l2 }));
 }
@@ -773,36 +592,12 @@ fn a_link_homed_where_the_writer_cannot_read_is_refused_in_the_stores_own_absenc
     let (fx, unreadable) = setup_with_unreadable();
     let unreadable_doc = create_doc(&fx);
     let readable_home = create_doc(&fx);
-    let in_unreadable = |ordinal: u32| {
-        ack_addr(ex(
-            &fx.febe,
-            fx.user,
-            Op::MakeLink {
-                home: unreadable_doc.clone(),
-                from: SlotArg::Addrs(vec![]),
-                to: SlotArg::Addrs(vec![]),
-                ty: SlotArg::Addrs(vec![ghost_type(&unreadable_doc, ordinal)]),
-                replaces: None,
-            },
-        ))
-        .0
-    };
-    let (unreadable_l1, unreadable_l2) = (in_unreadable(1), in_unreadable(2));
-    let unoccupied = |ordinal: u32| {
-        elem_addr(ElemPos { doc: readable_home.clone(), subspace: nat(2), ordinal: nat(ordinal) })
-            .unwrap_or_else(|_| panic!("valid element position"))
-    };
+    let (unreadable_l1, unreadable_l2) = (empty_link(&fx, &unreadable_doc, 1), empty_link(&fx, &unreadable_doc, 2));
+    let unoccupied = |ordinal: u32| elem(&readable_home, 2, ordinal);
     unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
     let (other, their_draft) = stranger(&fx);
-    let edit = |original: &Address| Op::EditLink {
-        original: original.clone(),
-        successor: SuccessorSpec {
-            from: vec![].into(),
-            to: vec![].into(),
-            ty: SlotArg::Addrs(vec![ghost_type(&their_draft, 1)]),
-        },
-        d_s: their_draft.clone(),
-        d_a: their_draft.clone(),
+    let edit = |original: &Address| {
+        edit_op(original, &their_draft, vec![], vec![], SlotArg::Addrs(vec![ghost_type(&their_draft, 1)]))
     };
     let sup = |old: &Address, new: &Address| Op::AssertSup {
         home: their_draft.clone(),
@@ -837,23 +632,10 @@ fn a_link_homed_where_the_writer_cannot_read_is_refused_in_the_stores_own_absenc
 /// about ORDER rather than about either refusal.
 #[test]
 fn an_in_place_edit_of_a_published_destination_outranks_the_source_consult() {
-    let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let (fx, unreadable_doc) = setup_with_unreadable_doc();
     let (other, their_draft) = stranger(&fx);
     let their_edition = stranger_edition(&fx, other);
-    let stores_own = rejected(ex(
-        &fx.febe,
-        other,
-        Op::Insert {
-            doc: their_edition.clone(),
-            at: vp(1, 1),
-            values: vec![skep_content::Val::new(vec![b'x'])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ));
+    let stores_own = rejected(ex(&fx.febe, other, insert_op(&their_edition, 1, b"x", head(&fx))));
     assert_eq!(stores_own.code, RejectCode::PublishedTarget, "premise: M5's own refusal");
 
     let before = fx.febe.log_position();
@@ -887,8 +669,7 @@ fn an_in_place_edit_of_a_published_destination_outranks_the_source_consult() {
     // same refusal: the door pre-evaluates it for every copy it judges,
     // whatever the source, so this is the door's answer again — in the
     // store's bytes.
-    let readable_doc = create_doc(&fx);
-    insert3(&fx, &readable_doc);
+    let readable_doc = filled_doc(&fx);
     let rej = rejected(ex(
         &fx.febe,
         other,
@@ -920,21 +701,12 @@ fn the_destinations_own_gate_stands_ahead_of_the_doors_published_target() {
     let edition = create_edition(&fx);
     let ghost_member = skep_namespace::first_version_address(&edition)
         .expect("a document's chain has an opening address");
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let unreadable_doc = unreadable_doc(&fx, &unreadable);
     let (other, _their_draft) = stranger(&fx);
     let copy = |doc: &Address| Op::Copy {
         doc: doc.clone(),
         at: vp(1, 1),
         specs: vec![vspec(&unreadable_doc, 1, 1)],
-        as_of: head(&fx),
-    };
-    let insert = |doc: &Address| Op::Insert {
-        doc: doc.clone(),
-        at: vp(1, 1),
-        values: vec![skep_content::Val::new(vec![b'x'])],
-        deposit: Deposit::Undeclared,
         as_of: head(&fx),
     };
 
@@ -945,7 +717,7 @@ fn the_destinations_own_gate_stands_ahead_of_the_doors_published_target() {
     ] {
         let rej = rejected(ex(&fx.febe, session, copy(destination)));
         assert_eq!(rej.code, expected, "the destination's own gate speaks first: {rej}");
-        let stores_own = rejected(ex(&fx.febe, session, insert(destination)));
+        let stores_own = rejected(ex(&fx.febe, session, insert_op(destination, 1, b"x", head(&fx))));
         assert_eq!(
             rej,
             Rejection { op: OpKind::Copy, ..stores_own },
@@ -962,10 +734,7 @@ fn the_destinations_own_gate_stands_ahead_of_the_doors_published_target() {
 /// `doc_not_registered`, never a withheld.
 #[test]
 fn an_unregistered_destination_also_stands_ahead_of_the_consult() {
-    let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let (fx, unreadable_doc) = setup_with_unreadable_doc();
     let (other, _their_draft) = stranger(&fx);
     let ghost = ghost_doc(&account_of(&fx, other, OTHER), 77);
 
@@ -996,30 +765,16 @@ fn a_shot_windowing_an_unreadable_origin_is_withheld_naming_it() {
 
     // No base: neither edition has a chain member yet, so the shot appends
     // the trunk's first (PUB-2.39's memberless arm).
-    let shot = || Shot {
-        base: None,
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![ShotIspan {
-            origin: unreadable_edition.clone(),
-            ispan: Ispan::new(edition_start.clone(), nat(3)).expect("a content ispan"),
-        }],
-        stretches: Vec::new(),
-    };
+    let shot = || plain_shot(None, None, vec![shot_ispan(&unreadable_edition, &edition_start, 3)]);
     let before = fx.febe.log_position();
     assert_withheld(
-        ex(&fx.febe, other, Op::Publish { target: PublishTarget::Document(their_edition), shot: shot(), places: vec![], also_places: vec![], deposits: PublishDeposits::default() }),
+        ex(&fx.febe, other, publish_op(&their_edition, shot(), vec![])),
         OpKind::Publish,
         &unreadable_edition,
     );
     assert_eq!(fx.febe.log_position(), before, "a withheld shot commits nothing");
 
-    ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::Publish { target: PublishTarget::Document(unreadable_edition.clone()), shot: shot(), places: vec![], also_places: vec![], deposits: PublishDeposits::default() },
-    ));
+    ack_addr(ex(&fx.febe, fx.user, publish_op(&unreadable_edition, shot(), vec![])));
 }
 
 /// PUB-6.25 / PUB-6.26 on the LINK writes: a `[K_sup]` claim dedups on its
@@ -1033,17 +788,7 @@ fn a_shot_windowing_an_unreadable_origin_is_withheld_naming_it() {
 fn a_link_writes_dedup_never_hands_back_a_claim_homed_where_the_writer_cannot_read() {
     let (fx, unreadable) = setup_with_unreadable();
     let (user_draft, l1) = linked_doc(&fx);
-    let (l2, _) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: user_draft.clone(),
-            from: SlotArg::Resolve(vec![vspec(&user_draft, 1, 1)]),
-            to: SlotArg::Resolve(vec![vspec(&user_draft, 2, 1)]),
-            ty: SlotArg::Resolve(vec![vspec(&user_draft, 3, 1)]),
-            replaces: None,
-        },
-    ));
+    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&user_draft)));
     let unreadable_home = create_doc(&fx);
     unreadable.lock().expect("no poisoning").push(unreadable_home.clone());
     let (other, their_draft) = stranger(&fx);
@@ -1076,28 +821,19 @@ fn a_link_writes_dedup_never_hands_back_a_claim_homed_where_the_writer_cannot_re
 /// admitted the same way.
 #[test]
 fn an_ispan_slot_into_an_unreadable_document_is_not_withheld_and_is_stored_as_given() {
-    let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let (fx, unreadable_doc) = setup_with_unreadable_doc();
     let (other, their_draft) = stranger(&fx);
     let inside = iextent(&unreadable_doc, 1, 3);
-    let make = |home: &Address, ordinal: u32| Op::MakeLink {
-        home: home.clone(),
-        from: SlotArg::Addrs(vec![]),
-        to: SlotArg::Spans(vec![inside.clone()]),
-        ty: SlotArg::Addrs(vec![ghost_type(home, ordinal)]),
-        replaces: None,
-    };
+    let make = |home: &Address| link_to(home, SlotArg::Spans(vec![inside.clone()]), 7);
 
-    let (link, _) = ack_addr(ex(&fx.febe, other, make(&their_draft, 7)));
+    let (link, _) = ack_addr(ex(&fx.febe, other, make(&their_draft)));
     let value =
         link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![link.clone()] })).expect("the stranger's own link");
     assert_eq!(value.to_slot(), &Endset::from_spans([inside.clone()]), "the span, verbatim");
 
     // The owner's identical slot into a draft of its own: one stored shape.
     let own = create_doc(&fx);
-    let (owner_link, _) = ack_addr(ex(&fx.febe, fx.user, make(&own, 7)));
+    let (owner_link, _) = ack_addr(ex(&fx.febe, fx.user, make(&own)));
     let owner_value =
         link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![owner_link] })).expect("the owner's link");
     assert_eq!(owner_value.to_slot(), value.to_slot(), "the same bytes whoever can read the document");
@@ -1106,16 +842,13 @@ fn an_ispan_slot_into_an_unreadable_document_is_not_withheld_and_is_stored_as_gi
     let (succ, _, _) = ack_edit(ex(
         &fx.febe,
         other,
-        Op::EditLink {
-            original: link,
-            successor: SuccessorSpec {
-                from: SlotArg::Spans(vec![inside.clone()]),
-                to: vec![].into(),
-                ty: SlotArg::Addrs(vec![ghost_type(&their_draft, 8)]),
-            },
-            d_s: their_draft.clone(),
-            d_a: their_draft.clone(),
-        },
+        edit_op(
+            &link,
+            &their_draft,
+            SlotArg::Spans(vec![inside.clone()]),
+            vec![],
+            SlotArg::Addrs(vec![ghost_type(&their_draft, 8)]),
+        ),
     ));
     let successor =
         link_value(ex(&fx.febe, other, Op::ReadLink { links: vec![succ] })).expect("the stranger's successor");
@@ -1158,7 +891,7 @@ fn an_edit_typed_against_an_older_arrangement_is_refused_with_both_positions_and
     // The five share the code.
     let typed = inserted_at;
     for op in [
-        Op::Insert { doc: d.clone(), at: vp(1, 1), values: vec![skep_content::Val::new(vec![b'x'])], deposit: Deposit::Undeclared, as_of: typed },
+        insert_op(&d, 1, b"x", typed),
         Op::Copy { doc: d.clone(), at: vp(1, 1), specs: vec![vspec(&d, 1, 1)], as_of: typed },
         Op::Reinstate { doc: d.clone(), at: vp(1, 1), ispans: vec![ShotIspan { origin: d.clone(), ispan: Ispan::new(elem_addr(ElemPos { doc: d.clone(), subspace: nat(1), ordinal: nat(1) }).expect("a content element"), nat(1)).expect("an ispan") }], as_of: typed },
         Op::Rearrange { doc: d.clone(), cuts: vec![vp(1, 1), vp(1, 2), vp(1, 3)], as_of: typed },
@@ -1172,20 +905,10 @@ fn an_edit_typed_against_an_older_arrangement_is_refused_with_both_positions_and
     let (_, linked_at) = ack_addr(ex(
         &fx.febe,
         fx.user,
-        Op::MakeLink {
-            home: d.clone(),
-            from: SlotArg::Resolve(vec![vspec(&d, 1, 1)]),
-            to: SlotArg::Resolve(vec![vspec(&d, 2, 1)]),
-            ty: SlotArg::Resolve(vec![vspec(&d, 2, 1)]),
-            replaces: None,
-        },
+        link_op(&d, vec![vspec(&d, 1, 1)], vec![vspec(&d, 2, 1)], vec![vspec(&d, 2, 1)]),
     ));
     assert!(linked_at > deleted_at);
-    let (_, landed_at) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::Insert { doc: d.clone(), at: vp(1, 3), values: vec![skep_content::Val::new(vec![b'd'])], deposit: Deposit::Undeclared, as_of: deleted_at },
-    ));
+    let (_, landed_at) = ack_addr(ex(&fx.febe, fx.user, insert_op(&d, 3, b"d", deleted_at)));
     assert!(landed_at > linked_at, "an insert typed before the link write lands after it");
     let rej = stale(Op::Delete { doc: d, p: vp(1, 1), width: nat(1), as_of: linked_at });
     assert_eq!(rej.site.and_then(|s| s.current), Some(landed_at), "the draft's position is the insert's, never the link's");
@@ -1202,24 +925,12 @@ fn an_edit_typed_against_an_older_arrangement_is_refused_with_both_positions_and
 #[test]
 fn doc_metadata_serves_the_position_an_edit_is_checked_against_and_a_link_moves_none() {
     let fx = setup();
-    let arranged_at = |doc: &Address| {
-        sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers").arranged_at
-    };
+    let arranged_at = |doc: &Address| metadata(&fx, doc).arranged_at;
     let d = create_doc(&fx);
     assert_eq!(arranged_at(&d), None, "never arranged since its mint");
     let (_, inserted_at) = insert3(&fx, &d);
     assert_eq!(arranged_at(&d), Some(inserted_at), "the insert's position");
-    let (_, linked_at) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: d.clone(),
-            from: SlotArg::Resolve(vec![vspec(&d, 1, 1)]),
-            to: SlotArg::Resolve(vec![vspec(&d, 2, 1)]),
-            ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-            replaces: None,
-        },
-    ));
+    let (_, linked_at) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&d)));
     assert!(linked_at > inserted_at);
     assert_eq!(arranged_at(&d), Some(inserted_at), "a link write homed in the draft moves nothing");
     // The draft's three positions removed: one change over all of them,
@@ -1238,13 +949,7 @@ fn doc_metadata_serves_the_position_an_edit_is_checked_against_and_a_link_moves_
     let served = arranged_at(&d).expect("the emptying write changed the arrangement");
     assert_eq!(served, emptied_at, "the set_arrangement's position");
     // The served position is the one the typed state is checked against.
-    let insert = |as_of: Seq| Op::Insert {
-        doc: d.clone(),
-        at: vp(1, 1),
-        values: vec![Val::new(vec![b'x'])],
-        deposit: Deposit::Undeclared,
-        as_of,
-    };
+    let insert = |as_of: Seq| insert_op(&d, 1, b"x", as_of);
     let rej = rejected(ex(&fx.febe, fx.user, insert(Seq(served.0 - 1))));
     assert_eq!(rej.code, RejectCode::ArrangementMoved, "{rej}");
     assert_eq!(
@@ -1264,10 +969,8 @@ fn doc_metadata_serves_the_position_an_edit_is_checked_against_and_a_link_moves_
 #[test]
 fn a_stage_of_an_unreadable_source_is_withheld_and_of_a_readable_one_lands() {
     let (fx, unreadable) = setup_with_unreadable();
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    let readable_doc = create_doc(&fx);
-    insert3(&fx, &readable_doc);
+    let unreadable_doc = filled_doc(&fx);
+    let readable_doc = filled_doc(&fx);
     unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
     let (other, _their_draft) = stranger(&fx);
     let before = fx.febe.log_position();

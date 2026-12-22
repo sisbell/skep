@@ -3,10 +3,10 @@ use skep_address::{validate, Nat, Span, Tumbler};
 use skep_arrangement::{Base, Change, Placed, Ispan, SetMerge};
 use skep_discovery::SlotSpec;
 
-fn tum(comps: &[u32]) -> Tumbler {
+pub(crate) fn tum(comps: &[u32]) -> Tumbler {
     Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty")
 }
-fn addr(comps: &[u32]) -> Address {
+pub(crate) fn addr(comps: &[u32]) -> Address {
     validate(tum(comps)).unwrap_or_else(|_| panic!("T4-valid test address"))
 }
 fn vspan() -> Span {
@@ -34,6 +34,24 @@ fn ispan_of(origin: &Address, start: &[u32]) -> ShotIspan {
         origin: origin.clone(),
         ispan: Ispan::new(addr(start), Nat::from(1u32)).expect("a content ispan"),
     }
+}
+/// The price read of a shot rendering `draft` and naming the drafts `also`,
+/// `originals` among its deposits and nothing else in any member.
+fn priced(
+    draft: Option<Address>,
+    also: Vec<Address>,
+    originals: Vec<skep_links::OriginalEntry>,
+) -> Op {
+    Op::PublishCost {
+        target: PublishTarget::Document(doc()),
+        shot: Shot { base: None, draft, also, keep_base: false, ispans: vec![], stretches: Vec::new() },
+        places: vec![],
+        also_places: vec![],
+        deposits: PublishDeposits { originals, ..PublishDeposits::default() },
+    }
+}
+fn original(old: &[u32]) -> skep_links::OriginalEntry {
+    skep_links::OriginalEntry { old: addr(old), rest: vec![] }
 }
 
 /// Every variant, paired with its documented partition side (§1's
@@ -208,23 +226,11 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         // The price read: a publication's members, its rendering draft and
         // an `also` draft named, an original among its deposits.
         (
-            Op::PublishCost {
-                target: PublishTarget::Document(doc()),
-                shot: Shot {
-                    base: None,
-                    draft: Some(addr(&[1, 0, 1, 0, 2])),
-                    also: vec![addr(&[1, 0, 1, 0, 3])],
-                    keep_base: false,
-                    ispans: vec![],
-                    stretches: Vec::new(),
-                },
-                places: vec![],
-                also_places: vec![],
-                deposits: PublishDeposits {
-                    originals: vec![skep_links::OriginalEntry { old: addr(&[1, 0, 1, 0, 4, 0, 2, 1]), rest: vec![] }],
-                    ..PublishDeposits::default()
-                },
-            },
+            priced(
+                Some(addr(&[1, 0, 1, 0, 2])),
+                vec![addr(&[1, 0, 1, 0, 3])],
+                vec![original(&[1, 0, 1, 0, 4, 0, 2, 1])],
+            ),
             true,
         ),
     ]
@@ -390,15 +396,8 @@ fn doc_arguments_run_in_declaration_order() {
     assert_eq!(op.doc_arguments(), vec![&d2]);
     // The price read names its drafts: the rendering draft, then each
     // `also` draft, in the request's order — and no draft named, none.
-    let priced = |draft: Option<Address>, also: Vec<Address>| Op::PublishCost {
-        target: PublishTarget::Document(doc()),
-        shot: Shot { base: None, draft, also, keep_base: false, ispans: vec![], stretches: Vec::new() },
-        places: vec![],
-        also_places: vec![],
-        deposits: PublishDeposits::default(),
-    };
-    assert_eq!(priced(Some(d2.clone()), vec![d3.clone(), d1.clone()]).doc_arguments(), vec![&d2, &d3, &d1]);
-    assert!(priced(None, vec![]).doc_arguments().is_empty(), "a shot naming no draft names no document");
+    assert_eq!(priced(Some(d2.clone()), vec![d3.clone(), d1.clone()], vec![]).doc_arguments(), vec![&d2, &d3, &d1]);
+    assert!(priced(None, vec![], vec![]).doc_arguments().is_empty(), "a shot naming no draft names no document");
     for (op, is_read) in all_ops() {
         let names_a_document = !op.doc_arguments().is_empty();
         let expects = is_read
@@ -470,17 +469,8 @@ fn the_read_by_identity_and_the_price_read_derive_documents_and_a_spans_shape_is
     assert_eq!(op.derived_doc_arguments(), Err((0, AskedIspanFault::EmptyWidth)));
     // The price read derives each original's home, an address that is no
     // element's deriving none.
-    let original = |old: &[u32]| skep_links::OriginalEntry { old: addr(old), rest: vec![] };
-    let op = Op::PublishCost {
-        target: PublishTarget::Document(doc()),
-        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
-        places: vec![],
-        also_places: vec![],
-        deposits: PublishDeposits {
-            originals: vec![original(&[1, 0, 1, 0, 64, 0, 2, 7]), original(&[1, 0, 1]), original(&[1, 0, 1, 0, 1, 0, 2, 1])],
-            ..PublishDeposits::default()
-        },
-    };
+    let originals = vec![original(&[1, 0, 1, 0, 64, 0, 2, 7]), original(&[1, 0, 1]), original(&[1, 0, 1, 0, 1, 0, 2, 1])];
+    let op = priced(None, vec![], originals);
     assert_eq!(op.derived_doc_arguments(), Ok(vec![d2.clone(), d1.clone()]), "each original's home, in the list's order");
     for (op, _) in all_ops() {
         let derives = !matches!(op.derived_doc_arguments(), Ok(ref v) if v.is_empty());

@@ -30,9 +30,9 @@ use crate::common;
 
 use common::*;
 use skep_febe::{
-    consult_entries, consult_read, enc, validate, Address, CompareGoOn, CompareRegion, DeliveryItem, Deposit, Disposition,
+    consult_entries, consult_read, enc, validate, Address, CompareGoOn, CompareRegion, DeliveryItem, Disposition,
     DocumentMetadata, EditionClaim, Flagged, FourSet, GoOn, LineNumbers, LinkRead, Op, OpKind, OperandGoOn, RegionSpec, RejectCode,
-    Rejection, Response, SlotArg, SlotSpec, Span, SpanSet, Spec, Tumbler, Val, View, FROM, TO,
+    Rejection, Response, SessionId, SlotArg, SlotSpec, Span, SpanSet, Spec, Tumbler, View, FROM, TO,
 };
 use skep_retrieval::{CompareReport, MAX_DELIVERY_ITEMS};
 
@@ -41,18 +41,29 @@ use skep_retrieval::{CompareReport, MAX_DELIVERY_ITEMS};
 /// coverage decides which region index it stabs and the HOME decides who may
 /// see it.
 fn link_over(fx: &Fixture, home: &Address, covered: &Address) -> Address {
-    ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: home.clone(),
-            from: SlotArg::Resolve(vec![vspec(covered, 1, 1)]), // populated
-            to: SlotArg::Addrs(vec![]),                         // ⟨⟩
-            ty: SlotArg::Resolve(vec![vspec(covered, 3, 1)]),
-            replaces: None,
-        },
-    ))
-    .0
+    link_from(fx, home, covered, 1)
+}
+
+/// [`link_over`], its FROM at `covered`'s position `from`.
+fn link_from(fx: &Fixture, home: &Address, covered: &Address, from: u32) -> Address {
+    make_link(
+        fx,
+        home,
+        vec![vspec(covered, from, 1)], // populated
+        SlotArg::Addrs(vec![]),        // ⟨⟩
+        vec![vspec(covered, 3, 1)],
+    )
+}
+
+/// The link USER's MAKELINK of these three slots mints in `home`.
+fn make_link(
+    fx: &Fixture,
+    home: &Address,
+    from: impl Into<SlotArg>,
+    to: impl Into<SlotArg>,
+    ty: impl Into<SlotArg>,
+) -> Address {
+    ack_addr(ex(&fx.febe, fx.user, link_op(home, from, to, ty))).0
 }
 
 /// The readability fixture's link pair. Four same-typed addresses, NAMED
@@ -100,10 +111,8 @@ fn two_links_over_one_document(fx: &Fixture, unreadable: &Unreadable) -> LinkPai
 #[test]
 fn a_read_is_withheld_naming_its_first_unreadable_document() {
     let (fx, unreadable) = setup_with_unreadable();
-    let d1 = create_doc(&fx);
-    insert3(&fx, &d1);
-    let d2 = create_doc(&fx);
-    insert3(&fx, &d2);
+    let d1 = filled_doc(&fx);
+    let d2 = filled_doc(&fx);
     unreadable.lock().expect("no poisoning").extend([d1.clone(), d2.clone()]);
     let other = fx.febe.open_session(OTHER);
     let first_span = || vspan(1, 1, 1);
@@ -192,11 +201,8 @@ fn a_read_is_withheld_naming_its_first_unreadable_document() {
 #[test]
 fn a_transport_running_the_consult_itself_gets_the_verdict_execute_gives() {
     let (fx, unreadable) = setup_with_unreadable();
-    let readable_doc = create_doc(&fx);
-    insert3(&fx, &readable_doc);
-    let unreadable_doc = create_doc(&fx);
-    insert3(&fx, &unreadable_doc);
-    unreadable.lock().expect("no poisoning").push(unreadable_doc.clone());
+    let readable_doc = filled_doc(&fx);
+    let unreadable_doc = unreadable_doc(&fx, &unreadable);
     let other = fx.febe.open_session(OTHER);
     // The predicate the front door answers the stranger through, spelled for
     // a caller that holds no front door.
@@ -224,10 +230,7 @@ fn a_transport_running_the_consult_itself_gets_the_verdict_execute_gives() {
 /// faulty — and the stranger meets the consult instead.
 #[test]
 fn the_doc_argument_consult_speaks_before_any_other_validation() {
-    let (fx, unreadable) = setup_with_unreadable();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
-    unreadable.lock().expect("no poisoning").push(d.clone());
+    let (fx, d) = setup_with_unreadable_doc();
     let other = fx.febe.open_session(OTHER);
     // Too shallow to be a V-span (#start ≥ 2): M6 faults it.
     let shallow = || {
@@ -269,12 +272,9 @@ fn the_doc_argument_consult_speaks_before_any_other_validation() {
 #[test]
 fn the_dual_row_consults_the_document_and_never_the_link() {
     let (fx, unreadable) = setup_with_unreadable();
-    let home = create_doc(&fx);
-    insert3(&fx, &home);
+    let home = filled_doc(&fx);
     let link = link_over(&fx, &home, &home);
-    let target = create_doc(&fx);
-    insert3(&fx, &target);
-    unreadable.lock().expect("no poisoning").push(target.clone());
+    let target = unreadable_doc(&fx, &unreadable);
     let other = fx.febe.open_session(OTHER);
 
     assert_withheld(
@@ -295,8 +295,7 @@ fn the_dual_row_consults_the_document_and_never_the_link() {
     // The link covers `d`'s OWN content, so a door that stopped threading the
     // predicate would hand this caller the very positions of a document it may
     // read that a link it may not see points at.
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
+    let d = filled_doc(&fx);
     let over_d = link_over(&fx, &home, &d);
     // The owner's answers first, so the stranger's below are the absence rule
     // and not an empty world.
@@ -349,10 +348,8 @@ fn unoccupied_link_address(doc: &Address) -> Address {
 #[test]
 fn discoverable_from_answers_an_unreadable_home_exactly_as_an_unoccupied_address() {
     let (fx, unreadable) = setup_with_unreadable();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
-    let home = create_doc(&fx);
-    insert3(&fx, &home);
+    let d = filled_doc(&fx);
+    let home = filled_doc(&fx);
     // Homed where the stranger may not read, reaching into `d`'s content:
     // discoverable from `d` in truth, which the owner's answer proves.
     let unreadable_l = link_over(&fx, &home, &d);
@@ -395,17 +392,11 @@ fn discoverable_from_answers_an_unreadable_home_exactly_as_an_unoccupied_address
 #[test]
 fn a_read_naming_no_document_is_never_withheld() {
     let (fx, unreadable) = setup_with_unreadable();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
+    let d = filled_doc(&fx);
     let link = link_over(&fx, &d, &d);
     unreadable.lock().expect("no poisoning").push(d.clone());
     let other = fx.febe.open_session(OTHER);
-    let q = || FourSet {
-        home: SlotSpec::Spans(enc([&d])),
-        from: SlotSpec::Any,
-        to: SlotSpec::Any,
-        ty: SlotSpec::Any,
-    };
+    let q = || homed_in(&d);
 
     for op in vec![
         Op::FindLinksFtt { q: q() },
@@ -435,8 +426,7 @@ fn a_read_naming_no_document_is_never_withheld() {
 #[test]
 fn a_link_homed_in_an_unreadable_document_reads_as_absent() {
     let (fx, unreadable) = setup_with_unreadable();
-    let home = create_doc(&fx);
-    insert3(&fx, &home);
+    let home = filled_doc(&fx);
     let link = link_over(&fx, &home, &home);
     let other = fx.febe.open_session(OTHER);
 
@@ -590,31 +580,16 @@ fn link_discovery_drops_links_homed_where_the_caller_cannot_read() {
 fn retrieve_endsets_drops_the_pairs_of_a_link_homed_where_the_caller_cannot_read() {
     let (fx, unreadable) = setup_with_unreadable();
     let unreadable_doc = create_doc(&fx);
-    let readable_doc = create_doc(&fx);
-    insert3(&fx, &readable_doc);
+    let readable_doc = filled_doc(&fx);
     // FROM at position `from`, TYPE shared — so the TYPE pairs collapse into
     // one and the FROM pairs are the witnesses.
-    let link_from = |home: &Address, from: u32| {
-        ack_addr(ex(
-            &fx.febe,
-            fx.user,
-            Op::MakeLink {
-                home: home.clone(),
-                from: SlotArg::Resolve(vec![vspec(&readable_doc, from, 1)]),
-                to: SlotArg::Addrs(vec![]),
-                ty: SlotArg::Resolve(vec![vspec(&readable_doc, 3, 1)]),
-                replaces: None,
-            },
-        ))
-        .0
-    };
     let from_pair = |link: &Address| {
         let value = link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![link.clone()] }))
             .expect("a resident link reads back");
         (FROM, value.from_slot().clone())
     };
-    let unreadable_pair = from_pair(&link_from(&unreadable_doc, 1));
-    let readable_pair = from_pair(&link_from(&readable_doc, 2));
+    let unreadable_pair = from_pair(&link_from(&fx, &unreadable_doc, &readable_doc, 1));
+    let readable_pair = from_pair(&link_from(&fx, &readable_doc, &readable_doc, 2));
     assert_ne!(unreadable_pair, readable_pair, "premise: distinct values, so neither collapses");
     unreadable.lock().expect("no poisoning").push(unreadable_doc);
     let other = fx.febe.open_session(OTHER);
@@ -755,8 +730,7 @@ fn the_orphan_preview_drops_links_homed_where_the_caller_cannot_read() {
 #[test]
 fn find_docs_containing_drops_a_container_the_caller_cannot_read() {
     let (fx, unreadable) = setup_with_unreadable();
-    let readable_doc = create_doc(&fx);
-    insert3(&fx, &readable_doc);
+    let readable_doc = filled_doc(&fx);
     let unreadable_doc = create_doc(&fx);
     ack(ex(
         &fx.febe,
@@ -819,10 +793,8 @@ fn an_edition_claim_homed_where_the_caller_cannot_read_is_dropped() {
 #[test]
 fn a_delivery_masks_an_unreadable_origin_in_place() {
     let (fx, unreadable) = setup_with_unreadable();
-    let readable_doc = create_doc(&fx);
-    insert3(&fx, &readable_doc);
-    let unreadable_origin = create_doc(&fx);
-    insert3(&fx, &unreadable_origin);
+    let readable_doc = filled_doc(&fx);
+    let unreadable_origin = filled_doc(&fx);
     // One of the unreadable origin's positions transcluded into the MIDDLE of
     // the readable document, so "at its own position" is a claim with
     // neighbours on both sides: the readable document's V-order becomes
@@ -888,13 +860,7 @@ fn a_delivery_masks_an_unreadable_origin_in_place() {
 fn a_line_read_counts_no_line_break_of_an_unreadable_origin_and_flags_its_numbers() {
     let (fx, unreadable) = setup_with_unreadable();
     let insert = |doc: &Address, text: &[u8]| {
-        let values = text.iter().map(|&b| Val::new(vec![b])).collect();
-        let (deposit, as_of) = (Deposit::Undeclared, head(&fx));
-        ack_addr(ex(
-            &fx.febe,
-            fx.user,
-            Op::Insert { doc: doc.clone(), at: vp(1, 1), values, deposit, as_of },
-        ));
+        ack_addr(ex(&fx.febe, fx.user, insert_op(doc, 1, text, head(&fx))));
     };
     let readable_doc = create_doc(&fx);
     insert(&readable_doc, b"a\nc");
@@ -952,10 +918,7 @@ fn a_line_read_counts_no_line_break_of_an_unreadable_origin_and_flags_its_number
 /// does not close it.
 #[test]
 fn a_retired_session_reads_as_the_guest_while_its_writes_are_refused() {
-    let (fx, unreadable) = setup_with_unreadable();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
-    unreadable.lock().expect("no poisoning").push(d.clone());
+    let (fx, d) = setup_with_unreadable_doc();
 
     let (set, _) = spanset(ex(&fx.febe, fx.user, Op::RetrieveDocVSpan { doc: d.clone() }));
     assert_ne!(set, SpanSet::empty(), "bound, and the owner: answered");
@@ -986,8 +949,7 @@ fn a_retired_session_reads_as_the_guest_while_its_writes_are_refused() {
 #[test]
 fn the_worlds_own_predicate_masks_when_none_is_supplied() {
     let fx = setup(); // NO supplied predicate
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
+    let d = filled_doc(&fx);
     seed_unreadable_world(vec![d.clone()]);
     let other = fx.febe.open_session(OTHER);
 
@@ -1008,8 +970,7 @@ fn the_worlds_own_predicate_masks_when_none_is_supplied() {
 #[test]
 fn a_supplied_predicate_overrides_the_world_rather_than_narrowing_it() {
     let (fx, unreadable) = setup_with_unreadable(); // the SUPPLIED arm
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
+    let d = filled_doc(&fx);
     // The world refuses this document to the stranger; the supplied predicate
     // admits it — its own list stays empty.
     seed_unreadable_world(vec![d.clone()]);
@@ -1100,8 +1061,7 @@ fn the_pointwise_reads_past_a_page_are_answered_in_pages_through_the_door() {
     // One link over `d`'s first address, which every odd position holds,
     // homed in `d`; and one over another document's words alone.
     let over = link_over(&fx, &d, &d);
-    let elsewhere = create_doc(&fx);
-    insert3(&fx, &elsewhere);
+    let elsewhere = filled_doc(&fx);
     let apart = link_over(&fx, &elsewhere, &elsewhere);
     let rest = |subspace: u32, from: u32| vspan(subspace, from, (1 << 20) - (from - 1));
     let go_on = |at: u32| GoOn { at: nat(at), surface: d.clone(), arranged_at: Some(copied_at) };
@@ -1160,8 +1120,7 @@ fn a_compare_past_the_operand_budget_is_answered_in_pages_through_the_door() {
     // A source of one ispan, and a draft holding every second position of
     // it: 4,100 ispans, no address twice.
     let source = create_doc(&fx);
-    let values = (0..2 * blocks).map(|_| Val::new(vec![b'w'])).collect();
-    ack_addr(ex(&fx.febe, fx.user, Op::Insert { doc: source.clone(), at: vp(1, 1), values, deposit: Deposit::Undeclared, as_of: head(&fx) }));
+    ack_addr(ex(&fx.febe, fx.user, insert_op(&source, 1, &vec![b'w'; 2 * blocks as usize], head(&fx))));
     let scattered = create_doc(&fx);
     let specs = (0..blocks).map(|k| vspec(&source, 2 * k + 1, 1)).collect();
     let placed_at = ack(ex(&fx.febe, fx.user, Op::Copy { doc: scattered.clone(), at: vp(1, 1), specs, as_of: head(&fx) }));
@@ -1208,6 +1167,14 @@ fn link_reads(r: Response) -> Vec<LinkRead> {
     }
 }
 
+/// The one entry a `read_link` list of `a` alone answers `session`.
+#[track_caller]
+fn link_read(fx: &Fixture, session: SessionId, a: &Address) -> LinkRead {
+    let mut one = link_reads(ex(&fx.febe, session, Op::ReadLink { links: vec![a.clone()] }));
+    assert_eq!(one.len(), 1, "a list of one answers one entry");
+    one.pop().expect("the entry")
+}
+
 /// A `doc_metadata` answer's entries, one a document asked.
 fn doc_entries(r: Response) -> Vec<Result<DocumentMetadata, Rejection>> {
     match r {
@@ -1228,8 +1195,7 @@ fn doc_entries(r: Response) -> Vec<Result<DocumentMetadata, Rejection>> {
 #[test]
 fn a_link_list_answers_each_address_in_its_place_as_a_list_of_one_does() {
     let (fx, unreadable) = setup_with_unreadable();
-    let shown = create_doc(&fx);
-    insert3(&fx, &shown);
+    let shown = filled_doc(&fx);
     let hidden_home = create_doc(&fx);
     let seen = link_over(&fx, &shown, &shown);
     let hidden = link_over(&fx, &hidden_home, &shown);
@@ -1238,14 +1204,7 @@ fn a_link_list_answers_each_address_in_its_place_as_a_list_of_one_does() {
     let other = fx.febe.open_session(OTHER);
     let list = vec![seen.clone(), hidden.clone(), never, seen];
     let listed = link_reads(ex(&fx.febe, other, Op::ReadLink { links: list.clone() }));
-    let alone: Vec<LinkRead> = list
-        .iter()
-        .map(|a| {
-            let mut one = link_reads(ex(&fx.febe, other, Op::ReadLink { links: vec![a.clone()] }));
-            assert_eq!(one.len(), 1, "a list of one answers one entry");
-            one.pop().expect("the entry")
-        })
-        .collect();
+    let alone: Vec<LinkRead> = list.iter().map(|a| link_read(&fx, other, a)).collect();
     assert_eq!(listed, alone, "entry for entry, in order, what a list of one answers");
     assert!(listed[0].link.is_some() && listed[0].at.is_some(), "the link it may see, with its age");
     assert_eq!((listed[1].link.is_none(), listed[1].at, listed[1].time), (true, None, None), "a hidden link reads absent, its age with it");
@@ -1278,14 +1237,8 @@ fn a_link_list_answers_each_address_in_its_place_as_a_list_of_one_does() {
 fn a_link_reads_entry_carries_its_earliest_retraction_for_the_links_its_reader_may_read() {
     use skep_links::HasLinks;
     let k = kernel();
-    let unreadable: Unreadable = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let predicate = {
-        let unreadable = std::sync::Arc::clone(&unreadable);
-        move |principal: Option<skep_namespace::PrincipalId>, doc: &Address| principal == Some(USER) || !unreadable.lock().expect("no poisoning").contains(doc)
-    };
-    let fx = fixture_on(surface_over(std::sync::Arc::clone(&k)).with_read_predicate(predicate));
-    let shown = create_doc(&fx);
-    insert3(&fx, &shown);
+    let (fx, unreadable) = setup_with_unreadable_over(std::sync::Arc::clone(&k));
+    let shown = filled_doc(&fx);
     let second_home = create_doc(&fx);
     let hidden_home = create_doc(&fx);
     let active = link_over(&fx, &shown, &shown);
@@ -1304,15 +1257,11 @@ fn a_link_reads_entry_carries_its_earliest_retraction_for_the_links_its_reader_m
     let retraction_type = validate(Tumbler::new([1, 1, 0, 1, 0, 1, 0, 1, 5].map(nat)).expect("nonempty")).expect("the retraction type's address");
     for ancestor in [&[1, 1, 0, 1, 0, 1][..], &[1, 1, 0, 1], &[1, 1]] {
         let ty = validate(Tumbler::new(ancestor.iter().map(|&c| nat(c))).expect("nonempty")).expect("an ancestor's address");
-        ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: shown.clone(), from: SlotArg::Addrs(vec![]), to: SlotArg::Addrs(vec![aimed_at.clone()]), ty: SlotArg::Addrs(vec![ty]), replaces: None }));
+        make_link(&fx, &shown, SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![aimed_at.clone()]), SlotArg::Addrs(vec![ty]));
     }
     unreadable.lock().expect("no poisoning").push(hidden_home);
     let other = fx.febe.open_session(OTHER);
-    let read = |session, a: &Address| {
-        let mut one = link_reads(ex(&fx.febe, session, Op::ReadLink { links: vec![a.clone()] }));
-        assert_eq!(one.len(), 1, "a list of one answers one entry");
-        one.pop().expect("the entry")
-    };
+    let read = |session, a: &Address| link_read(&fx, session, a);
     assert_eq!(read(other, &active).retracted_at, None, "an active link");
     assert_eq!(read(other, &target).retracted_at, Some(first_at), "the earliest of two homes' retractions");
     let search = FourSet { to: SlotSpec::Spans(enc([&aimed_at])), ty: SlotSpec::Spans(enc([&retraction_type])), ..FourSet::any() };
@@ -1351,8 +1300,7 @@ fn a_link_reads_entry_carries_its_earliest_retraction_for_the_links_its_reader_m
 #[test]
 fn a_metadata_list_answers_each_document_in_its_place_as_a_list_of_one_does() {
     let (fx, unreadable) = setup_with_unreadable();
-    let shown = create_doc(&fx);
-    insert3(&fx, &shown);
+    let shown = filled_doc(&fx);
     let kept = create_doc(&fx);
     let ghost = ghost_doc(&fx.account, 91);
     unreadable.lock().expect("no poisoning").push(kept.clone());
@@ -1398,7 +1346,7 @@ fn a_link_list_past_the_delivery_budget_on_the_spans_its_values_carry_is_refused
     // `from` holds `spans − 1` addresses, `ty` one, `to` none.
     let link_of = |home: &Address, spans: u32| {
         let from = (1..spans).map(|k| child(home, &[0, 1, k])).collect();
-        ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: SlotArg::Addrs(from), to: SlotArg::Addrs(vec![]), ty: SlotArg::Addrs(vec![ty.clone()]), replaces: None })).0
+        make_link(&fx, home, SlotArg::Addrs(from), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![ty.clone()]))
     };
     let wide = link_of(&home, 4_096);
     let narrow = link_of(&home, 1);
@@ -1457,7 +1405,7 @@ fn wide_links(fx: &Fixture, fill: usize, count: u32) -> (Address, Vec<Address>) 
     let links = (0..count)
         .map(|j| {
             let from = (1..4_095).map(|k| child(&deep, &[0, 1, 100_000 + k])).chain([child(&deep, &[0, 1, 105_000 + j])]).collect();
-            ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: SlotArg::Addrs(from), to: SlotArg::Addrs(vec![]), ty: SlotArg::Addrs(vec![ty.clone()]), replaces: None })).0
+            make_link(fx, &home, SlotArg::Addrs(from), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![ty.clone()]))
         })
         .collect();
     (home, links)
@@ -1534,7 +1482,7 @@ fn a_link_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh() {
         admitted.push((depth, longest, count));
         // The home's links as pages of values: every page inside the
         // budget, none refused, the pass reading each link once.
-        let q = FourSet { home: SlotSpec::Spans(enc([&home])), ..FourSet::any() };
+        let q = homed_in(&home);
         let (mut cur, mut rows, mut pages) = (None, Vec::new(), Vec::new());
         loop {
             let answer = ex(&fx.febe, fx.user, Op::WindowFtt { q: q.clone(), cur: cur.clone(), n: 64, values: true });
@@ -1564,13 +1512,13 @@ fn a_link_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh() {
     // slots of 4,096 addresses at 256 components, between two small links.
     let home = create_doc(&fx);
     let deep = child(&home, &[1; 248]);
-    let small = |k: u32| ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: SlotArg::Addrs(vec![child(&deep, &[0, 1, k])]), to: SlotArg::Addrs(vec![]), ty: SlotArg::Addrs(vec![child(&deep, &[0, 3, 1])]), replaces: None })).0;
+    let small = |k: u32| make_link(&fx, &home, SlotArg::Addrs(vec![child(&deep, &[0, 1, k])]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![child(&deep, &[0, 3, 1])]));
     let slot = |subspace: u32| SlotArg::Addrs((1..=4_096).map(|k| child(&deep, &[0, subspace, 200_000 + k])).collect());
     let before = small(1);
-    let heavy = ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: home.clone(), from: slot(1), to: slot(1), ty: slot(3), replaces: None })).0;
+    let heavy = make_link(&fx, &home, slot(1), slot(1), slot(3));
     let after = small(2);
     assert_eq!(weigh(std::slice::from_ref(&heavy)), Err(RejectCode::TooManyItems), "a list of the one link is refused: its value alone is past the budget");
-    let q = FourSet { home: SlotSpec::Spans(enc([&home])), ..FourSet::any() };
+    let q = homed_in(&home);
     let values = |cur: Option<Address>| ex(&fx.febe, fx.user, Op::WindowFtt { q: q.clone(), cur, n: 64, values: true });
     let Response::LinkValuePage { links: first, next, exhausted, .. } = values(None) else { panic!("the first page") };
     assert_eq!((first.iter().map(|row| row.a.clone()).collect::<Vec<_>>(), next.clone(), exhausted), (vec![before.clone()], Some(before.clone()), false), "the page ends before the link it cannot carry");
@@ -1598,7 +1546,7 @@ fn a_windows_page_of_values_answers_what_a_list_read_of_its_addresses_answers() 
     insert3(&fx, &home);
     let on_the_words = |at: &Address, k: u32| {
         let from = SlotArg::Resolve(vec![vspec(&home, 1, 2)]);
-        ack_addr(ex(&fx.febe, fx.user, Op::MakeLink { home: at.clone(), from, to: SlotArg::Addrs(vec![child(at, &[0, 1, 900 + k])]), ty: SlotArg::Addrs(vec![child(&home, &[0, 3, 1])]), replaces: None })).0
+        make_link(&fx, at, from, SlotArg::Addrs(vec![child(at, &[0, 1, 900 + k])]), SlotArg::Addrs(vec![child(&home, &[0, 3, 1])]))
     };
     let seen: Vec<Address> = (0..3).map(|k| on_the_words(&home, k)).collect();
     let hidden: Vec<Address> = (0..2).map(|k| on_the_words(&hidden_home, k)).collect();

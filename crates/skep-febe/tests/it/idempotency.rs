@@ -17,7 +17,7 @@ use crate::common;
 
 use common::*;
 use skep_address::SpanSet;
-use skep_febe::{Deposit, Disposition, Op, RejectCode, SlotArg, SuccessorSpec, MAX_REQ_ID_BYTES};
+use skep_febe::{Disposition, Op, RejectCode, MAX_REQ_ID_BYTES};
 
 /// THE RECALL AHEAD OF `execute` (the link-sets design §5.7's ruling 4;
 /// lane S3): `recall` answers the memoized committed-write ack as the
@@ -33,13 +33,7 @@ fn recall_answers_the_memoized_ack_ahead_of_execute_and_misses_as_execute_would(
 
     let fx = setup();
     let d = create_doc(&fx);
-    let insert = Op::Insert {
-        doc: d.clone(),
-        at: vp(1, 1),
-        values: vec![skep_content::Val::new(vec![b'x'])],
-        deposit: Deposit::Undeclared,
-        as_of: head(&fx),
-    };
+    let insert = insert_op(&d, 1, b"x", head(&fx));
     let id = ReqId(b"ins-recall".to_vec());
     assert_eq!(fx.febe.recall(fx.user, &id, OpKind::Insert), None, "nothing committed under the id yet");
     let (addr, at) = ack_addr(ex_id(&fx.febe, fx.user, b"ins-recall", insert));
@@ -64,13 +58,7 @@ fn recall_answers_the_memoized_ack_ahead_of_execute_and_misses_as_execute_would(
 fn a_sequential_retry_replays_its_ack_and_a_fresh_session_re_executes() {
     let fx = setup();
     let d = create_doc(&fx);
-    let insert = || Op::Insert {
-        doc: d.clone(),
-        at: vp(1, 1),
-        values: vec![skep_content::Val::new(vec![b'x'])],
-        deposit: Deposit::Undeclared,
-        as_of: head(&fx),
-    };
+    let insert = || insert_op(&d, 1, b"x", head(&fx));
 
     let (addr1, at1) = ack_addr(ex_id(&fx.febe, fx.user, b"ins-1", insert()));
     let before = fx.febe.log_position();
@@ -124,20 +112,8 @@ fn a_sequential_retry_replays_its_ack_and_a_fresh_session_re_executes() {
 #[test]
 fn a_write_reusing_a_req_id_under_another_kind_executes_rather_than_replaying() {
     let fx = setup();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
-    let (_, at_ins) = ack_addr(ex_id(
-        &fx.febe,
-        fx.user,
-        b"same",
-        Op::Insert {
-            doc: d.clone(),
-            at: vp(1, 1),
-            values: vec![skep_content::Val::new(vec![b'x'])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ));
+    let d = filled_doc(&fx);
+    let (_, at_ins) = ack_addr(ex_id(&fx.febe, fx.user, b"same", insert_op(&d, 1, b"x", head(&fx))));
 
     let del = || Op::Delete { doc: d.clone(), p: vp(1, 1), width: nat(1), as_of: head(&fx) };
     let at_del = ack(ex_id(&fx.febe, fx.user, b"same", del()));
@@ -158,13 +134,7 @@ fn a_write_reusing_a_req_id_under_another_kind_executes_rather_than_replaying() 
 fn an_id_reused_for_a_different_write_of_the_same_kind_answers_the_first_ack_and_runs_nothing() {
     let fx = setup();
     let d = create_doc(&fx);
-    let insert = |byte: u8| Op::Insert {
-        doc: d.clone(),
-        at: vp(1, 1),
-        values: vec![skep_content::Val::new(vec![byte])],
-        deposit: Deposit::Undeclared,
-        as_of: head(&fx),
-    };
+    let insert = |byte: u8| insert_op(&d, 1, &[byte], head(&fx));
     let first = ack_addr(ex_id(&fx.febe, fx.user, b"reused", insert(b'x')));
     let before = fx.febe.log_position();
     let second = ack_addr(ex_id(&fx.febe, fx.user, b"reused", insert(b'y')));
@@ -181,13 +151,7 @@ fn an_id_reused_for_a_different_write_of_the_same_kind_answers_the_first_ack_and
 fn an_oversized_request_id_is_answered_and_its_retry_re_executes() {
     let fx = setup();
     let d = create_doc(&fx);
-    let insert = || Op::Insert {
-        doc: d.clone(),
-        at: vp(1, 1),
-        values: vec![skep_content::Val::new(vec![b'y'])],
-        deposit: Deposit::Undeclared,
-        as_of: head(&fx),
-    };
+    let insert = || insert_op(&d, 1, b"y", head(&fx));
 
     let over = vec![b'k'; MAX_REQ_ID_BYTES + 1];
     let (first, at1) = ack_addr(ex_id(&fx.febe, fx.user, &over, insert()));
@@ -214,16 +178,7 @@ fn an_oversized_request_id_is_answered_and_its_retry_re_executes() {
 fn a_retried_editlink_replays_both_addresses_unswapped() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let edit = || Op::EditLink {
-        original: original.clone(),
-        successor: SuccessorSpec {
-            from: vec![vspec(&d, 1, 1)].into(),
-            to: vec![vspec(&d, 2, 1)].into(),
-            ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-        },
-        d_s: d.clone(),
-        d_a: d.clone(),
-    };
+    let edit = || own_words_edit(&original, &d);
 
     let (succ, claim, at) = ack_edit(ex_id(&fx.febe, fx.user, b"edit-1", edit()));
     assert_ne!(succ, claim, "the successor and its supersession claim are two distinct links");
@@ -242,8 +197,7 @@ fn a_retried_editlink_replays_both_addresses_unswapped() {
 #[test]
 fn a_retried_delete_replays_its_bare_ack() {
     let fx = setup();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
+    let d = filled_doc(&fx);
     let del = || Op::Delete { doc: d.clone(), p: vp(1, 1), width: nat(1), as_of: head(&fx) };
 
     let at = ack(ex_id(&fx.febe, fx.user, b"del-1", del()));
@@ -275,8 +229,7 @@ fn a_retried_delete_replays_its_bare_ack() {
 fn a_retried_edit_replays_its_one_commit_and_a_fresh_id_meets_the_typed_state() {
     use skep_arrangement::{Change, Edit, Placed};
     let fx = setup();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
+    let d = filled_doc(&fx);
     let typed = head(&fx);
     let change = |ordinal: u32, width: u32, byte: u8| Change { at: vp(1, ordinal), width: nat(width), placed: Placed::Values(vec![skep_content::Val::new(vec![byte])]) };
     let edit = || Op::Edit { doc: d.clone(), edit: Edit { changes: vec![change(1, 1, b'x'), change(3, 0, b'y')], head: None, base: None, merge: None }, as_of: typed };
@@ -301,13 +254,7 @@ fn a_retried_edit_replays_its_one_commit_and_a_fresh_id_meets_the_typed_state() 
 fn a_front_door_built_at_two_evicts_the_first_entry_at_the_third() {
     let fx = fixture_on(surface_with_memo(kernel(), NonZeroUsize::new(2).expect("2 is nonzero")));
     let d = create_doc(&fx);
-    let insert = |byte: u8| Op::Insert {
-        doc: d.clone(),
-        at: vp(1, 1),
-        values: vec![skep_content::Val::new(vec![byte])],
-        deposit: Deposit::Undeclared,
-        as_of: head(&fx),
-    };
+    let insert = |byte: u8| insert_op(&d, 1, &[byte], head(&fx));
 
     let first = ack_addr(ex_id(&fx.febe, fx.user, b"one", insert(b'a')));
     let second = ack_addr(ex_id(&fx.febe, fx.user, b"two", insert(b'b')));

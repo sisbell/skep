@@ -11,20 +11,15 @@
 use crate::common;
 
 use common::*;
-use skep_address::{elem_addr, ElemPos, SpanSet};
-use skep_discovery::{FourSet, SlotSpec};
-use skep_febe::{
-    Deposit, Disposition, Op, OpKind, RejectCode, Ispan, SessionId, ShotIspan, SlotArg,
-    SuccessorSpec, FROM,
-};
-use skep_links::{enc, View};
+use skep_address::SpanSet;
+use skep_febe::{Deposit, Disposition, Op, OpKind, RejectCode, SessionId, SlotArg, FROM};
+use skep_links::View;
 use skep_namespace::{PrincipalId, BOOTSTRAP_PRINCIPAL};
 use skep_retrieval::{DeliveryItem, RegionSpec, Spec};
 
 /// A link-subspace element address under `doc` that no MAKELINK ever minted.
 fn ghost_link(doc: &skep_address::Address, ordinal: u32) -> skep_address::Address {
-    elem_addr(ElemPos { doc: doc.clone(), subspace: nat(2), ordinal: nat(ordinal) })
-        .unwrap_or_else(|_| panic!("valid element position"))
+    elem(doc, 2, ordinal)
 }
 
 /// Bootstrap provisioning and the two namespace-structure reads (§2/§6):
@@ -273,13 +268,7 @@ fn the_version_chain_refusals_surface_as_their_own_permanent_codes() {
     let before = fx.febe.log_position();
 
     // PUB-2.11: the five in-place edits on the edition.
-    let undeclared = Op::Insert {
-        doc: edition.clone(),
-        at: vp(1, 4),
-        values: vec![skep_content::Val::new(vec![b'x'])],
-        deposit: Deposit::Undeclared,
-        as_of: head(&fx),
-    };
+    let undeclared = insert_op(&edition, 4, b"x", head(&fx));
     let refusals = vec![
         (OpKind::Insert, ex(&fx.febe, fx.user, undeclared)),
         (
@@ -300,10 +289,7 @@ fn the_version_chain_refusals_surface_as_their_own_permanent_codes() {
                 Op::Reinstate {
                     doc: edition.clone(),
                     at: vp(1, 4),
-                    ispans: vec![ShotIspan {
-                        origin: draft.clone(),
-                        ispan: Ispan::new(draft_start.clone(), nat(1)).expect("a content ispan"),
-                    }],
+                    ispans: vec![shot_ispan(&draft, &draft_start, 1)],
                     as_of: head(&fx),
                 },
             ),
@@ -352,45 +338,16 @@ fn the_version_chain_refusals_surface_as_their_own_permanent_codes() {
     // The declared deposit at the edition's fresh position lands (PUB-2.59);
     // declared but touching an arranged position, it is refused the same way
     // (the declaration is not a bypass).
-    ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::Insert {
-            doc: edition.clone(),
-            at: vp(1, 4),
-            values: vec![skep_content::Val::new(vec![b'r'])],
-            deposit: declared(),
-            as_of: head(&fx),
-        },
-    ));
-    let rej = rejected(ex(
-        &fx.febe,
-        fx.user,
-        Op::Insert {
-            doc: edition.clone(),
-            at: vp(1, 2),
-            values: vec![skep_content::Val::new(vec![b'r'])],
-            deposit: declared(),
-            as_of: head(&fx),
-        },
-    ));
+    ack_addr(ex(&fx.febe, fx.user, insert_as(declared(), &edition, 4, b"r", head(&fx))));
+    let rej = rejected(ex(&fx.febe, fx.user, insert_as(declared(), &edition, 2, b"r", head(&fx))));
     assert_eq!(rej.code, RejectCode::PublishedTarget);
     // The declaration NAMES the class and M5 tests it (PUB-2.11, RES-249):
     // declared under a type the deposit class does not hold — the edition's
     // own address, no class type at all — the fresh position a member is
     // admitted at is refused the same way, and M10 lowers M5's verdict
     // unchanged.
-    let rej = rejected(ex(
-        &fx.febe,
-        fx.user,
-        Op::Insert {
-            doc: edition.clone(),
-            at: vp(1, 5),
-            values: vec![skep_content::Val::new(vec![b'r'])],
-            deposit: Deposit::Declared(edition.clone()),
-            as_of: head(&fx),
-        },
-    ));
+    let elsewhere = Deposit::Declared(edition.clone());
+    let rej = rejected(ex(&fx.febe, fx.user, insert_as(elsewhere, &edition, 5, b"r", head(&fx))));
     assert_eq!(rej.code, RejectCode::PublishedTarget);
     // The inherited version of the edition is admitted (PUB-2.8).
     ack_addr(ex(&fx.febe, fx.user, Op::Version { d_src: edition, published: None }));
@@ -408,15 +365,8 @@ fn the_link_family_answers_end_to_end() {
     let (start, _) = insert3(&fx, &d);
     let region = vec![vspan(1, 1, 3)];
 
-    let make = || Op::MakeLink {
-        home: d.clone(),
-        from: SlotArg::Resolve(vec![vspec(&d, 1, 1)]),
-        to: SlotArg::Resolve(vec![vspec(&d, 2, 1)]),
-        ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-        replaces: None,
-    };
-    let (l1, _) = ack_addr(ex(&fx.febe, fx.user, make()));
-    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, make()));
+    let (l1, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&d)));
+    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&d)));
     assert_ne!(l1, l2); // MAKELINK never dedups — distinct links always
 
     // Raw reads: value-or-None, and FOLLOWLINK's in-band Result — absence is
@@ -468,12 +418,7 @@ fn the_link_family_answers_end_to_end() {
     );
 
     // Descriptor family (address-keyed, home-projected, total).
-    let home_q = || FourSet {
-        home: SlotSpec::Spans(enc([&d])),
-        from: SlotSpec::Any,
-        to: SlotSpec::Any,
-        ty: SlotSpec::Any,
-    };
+    let home_q = || homed_in(&d);
     let ftt = addrs(ex(&fx.febe, fx.user, Op::FindLinksFtt { q: home_q() }));
     assert!(ftt.contains(&l1), "the first link is homed in d");
     assert!(ftt.contains(&l2), "the second link is homed in d");
@@ -493,20 +438,7 @@ fn the_link_family_answers_end_to_end() {
     );
 
     // EDITLINK: content successor assembled by M10 off a prior snapshot (§4).
-    let (succ, claim1, _) = ack_edit(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original: l1.clone(),
-            successor: SuccessorSpec {
-                from: vec![vspec(&d, 1, 1)].into(),
-                to: vec![vspec(&d, 2, 1)].into(),
-                ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
+    let (succ, claim1, _) = ack_edit(ex(&fx.febe, fx.user, own_words_edit(&l1, &d)));
     assert_ne!(succ, l1);
 
     // AssertSup + archival lineage (flipped slot convention: old ⇐ FROM).
@@ -604,17 +536,7 @@ fn refusals_arrive_typed_classified_and_localized() {
     // Write on an unbound (closed) session: Unauthenticated, pre-transaction.
     let retired = fx.febe.open_session(PrincipalId(9));
     fx.febe.close_session(retired);
-    let rej = rejected(ex(
-        &fx.febe,
-        retired,
-        Op::Insert {
-            doc: d.clone(),
-            at: vp(1, 1),
-            values: vec![skep_content::Val::new(vec![1u8])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ));
+    let rej = rejected(ex(&fx.febe, retired, insert_op(&d, 1, &[1], head(&fx))));
     assert_eq!(rej.op, OpKind::Insert);
     assert_eq!(rej.code, RejectCode::Unauthenticated);
     assert_eq!(rej.disposition, Disposition::Permanent);
@@ -655,20 +577,11 @@ fn refusals_arrive_typed_classified_and_localized() {
     // rides ahead of it, so the reported `site.index` is the offender's
     // position and not the only position there was.
     let ill_formed = skep_arrangement::VSpec { source: d.clone(), span: vspan(2, 1, 1) };
-    let rej = rejected(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original: ghost_link(&d, 99),
-            successor: SuccessorSpec {
-                from: vec![vspec(&d, 1, 1), ill_formed].into(),
-                to: vec![].into(),
-                ty: SlotArg::Addrs(vec![d.clone()]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
+    let edit = |fault: skep_arrangement::VSpec| {
+        let from = vec![vspec(&d, 1, 1), fault];
+        edit_op(&ghost_link(&d, 99), &d, from, vec![], SlotArg::Addrs(vec![d.clone()]))
+    };
+    let rej = rejected(ex(&fx.febe, fx.user, edit(ill_formed)));
     assert_eq!(rej.op, OpKind::EditLink);
     assert_eq!(rej.code, RejectCode::IllFormedSpec);
     assert_eq!(rej.disposition, Disposition::Permanent);
@@ -682,22 +595,7 @@ fn refusals_arrive_typed_classified_and_localized() {
     // M3 does not know resolves to ⟨⟩, so it is refused instead of committed
     // as an empty slot — and hinted Reorder, since a client that arrives
     // ahead of its own CREATENEWDOCUMENT may reissue (§4).
-    let unregistered =
-        skep_arrangement::VSpec { source: addr(&[1, 0, 1, 0, 78]), span: vspan(1, 1, 1) };
-    let rej = rejected(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original: ghost_link(&d, 99),
-            successor: SuccessorSpec {
-                from: vec![vspec(&d, 1, 1), unregistered].into(),
-                to: vec![].into(),
-                ty: SlotArg::Addrs(vec![d.clone()]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
+    let rej = rejected(ex(&fx.febe, fx.user, edit(vspec(&addr(&[1, 0, 1, 0, 78]), 1, 1))));
     assert_eq!(rej.op, OpKind::EditLink);
     assert_eq!(rej.code, RejectCode::SourceNotRegistered);
     assert_eq!(rej.disposition, Disposition::Reorder);
@@ -705,15 +603,8 @@ fn refusals_arrive_typed_classified_and_localized() {
 
     // The as-built [K_sup] emit fence lowers to DcViolation (report: drift):
     // supersession claims write only via AssertSup/EditLink.
-    let make = || Op::MakeLink {
-        home: d.clone(),
-        from: SlotArg::Resolve(vec![vspec(&d, 1, 1)]),
-        to: SlotArg::Resolve(vec![vspec(&d, 2, 1)]),
-        ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-        replaces: None,
-    };
-    let (l1, _) = ack_addr(ex(&fx.febe, fx.user, make()));
-    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, make()));
+    let (l1, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&d)));
+    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&d)));
     let rej = rejected(ex(
         &fx.febe,
         fx.user,
@@ -830,13 +721,8 @@ fn a_well_known_creation_lands_once_per_slot_and_the_stores_refusals_arrive_lowe
 
     // Not the owner: a seated stranger, the principal seated above the
     // account, and anyone naming an address that is no account at all.
-    let (prefix, _) = maybe_addr(ex(&fx.febe, fx.boot, Op::NextAccountPrefix { parent: node1() }));
-    let prefix = prefix.expect("the genesis node has a delegable next-form prefix");
-    let (other_account, _) = ack_addr(ex(
-        &fx.febe,
-        fx.boot,
-        Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: PrincipalId(8) },
-    ));
+    let premise = "the genesis node has a delegable next-form prefix";
+    let other_account = seat_account(&fx.febe, fx.boot, PrincipalId(8), premise);
     let stranger = fx.febe.open_session(PrincipalId(8));
     let unregistered = addr(&[1, 0, 77]);
     let standing = fx.febe.log_position();
@@ -895,8 +781,7 @@ fn a_stage_lands_private_where_version_refuses_and_doc_metadata_serves_its_base(
     let fx = setup();
     let edition = create_edition(&fx);
     let (start, _) = deposit3(&fx, &edition);
-    let draft = create_doc(&fx);
-    insert3(&fx, &draft);
+    let draft = filled_doc(&fx);
     let (member, _) =
         ack_addr(ex(&fx.febe, fx.user, Op::Version { d_src: edition.clone(), published: None }));
     let (of_edition, _) = ack_addr(ex(&fx.febe, fx.user, Op::Stage { from: edition.clone() }));
@@ -904,7 +789,7 @@ fn a_stage_lands_private_where_version_refuses_and_doc_metadata_serves_its_base(
     let (of_draft, _) = ack_addr(ex(&fx.febe, fx.user, Op::Stage { from: draft.clone() }));
     let (of_alternative, _) = ack_addr(ex(&fx.febe, fx.user, Op::Stage { from: of_member.clone() }));
     let meta = |doc: &skep_address::Address| {
-        let m = sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers");
+        let m = metadata(&fx, doc);
         (m.doc, m.published, m.source, m.base, m.base_copied)
     };
     let (d, published, source, base, copied) = meta(&of_member);
@@ -939,31 +824,8 @@ fn a_stage_lands_private_where_version_refuses_and_doc_metadata_serves_its_base(
     let (set, _) = spanset(ex(&fx.febe, fx.user, Op::RetrieveDocVSpanSet { doc: of_member.clone() }));
     assert_ne!(set, SpanSet::empty(), "the surface, shared");
     // The base moves at the shot the draft renders.
-    let shot = skep_febe::Shot {
-        base: Some(skep_febe::Base { member: member.clone(), extent: nat(3) }),
-        draft: Some(of_member.clone()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![skep_febe::ShotIspan {
-            origin: edition.clone(),
-            ispan: skep_febe::Ispan::new(start.clone(), nat(3)).expect("a content ispan"),
-        }],
-        stretches: Vec::new(),
-    };
-    let publish = |shot: skep_febe::Shot| {
-        ack_addr(ex(
-            &fx.febe,
-            fx.user,
-            Op::Publish {
-                target: skep_febe::PublishTarget::Document(edition.clone()),
-                shot,
-                places: Vec::new(),
-                also_places: Vec::new(),
-                deposits: skep_febe::PublishDeposits::default(),
-            },
-        ))
-        .0
-    };
+    let shot = plain_shot(base_at(&member, 3), Some(&of_member), vec![shot_ispan(&edition, &start, 3)]);
+    let publish = |shot: skep_febe::Shot| ack_addr(ex(&fx.febe, fx.user, publish_op(&edition, shot, vec![]))).0;
     let next = publish(shot.clone());
     let (_, _, source, base, copied) = meta(&of_member);
     assert_eq!(
@@ -974,7 +836,7 @@ fn a_stage_lands_private_where_version_refuses_and_doc_metadata_serves_its_base(
     // A shot keeping the draft's base (skep #944) reaches the store as sent:
     // the member lands, and the base stands where the last publication of
     // the draft moved it.
-    let kept = skep_febe::Shot { base: Some(skep_febe::Base { member: next.clone(), extent: nat(3) }), keep_base: true, ..shot };
+    let kept = skep_febe::Shot { base: base_at(&next, 3), keep_base: true, ..shot };
     let after = publish(kept);
     assert_ne!(after, next, "a member of its own");
     let (_, _, source, base, copied) = meta(&of_member);

@@ -19,8 +19,7 @@ use crate::common;
 use common::*;
 use skep_address::Address;
 use skep_arrangement::published_target;
-use skep_content::Val;
-use skep_febe::{Deposit, Op, OperationSurface, RejectCode, Response, SessionId};
+use skep_febe::{Op, RejectCode, Response, SessionId};
 use skep_kernel::{Kernel, Seq};
 use skep_namespace::{HasM3, PrincipalId};
 
@@ -49,17 +48,7 @@ fn concurrent_writes_each_get_their_own_linearization_point() {
                 let doc = doc.clone();
                 scope.spawn(move || loop {
                     let typed = head(fx);
-                    match ex(
-                        &fx.febe,
-                        fx.user,
-                        Op::Insert {
-                            doc: doc.clone(),
-                            at: vp(1, 1),
-                            values: vec![Val::new(vec![b'a' + i])],
-                            deposit: Deposit::Undeclared,
-                            as_of: typed,
-                        },
-                    ) {
+                    match ex(&fx.febe, fx.user, insert_op(&doc, 1, &[b'a' + i], typed)) {
                         Response::AckAddr { addr, at, .. } => break (addr, at),
                         Response::Rejected(rej) if rej.code == RejectCode::ArrangementMoved => {
                             assert_eq!(rej.site.as_ref().and_then(|s| s.as_of), Some(typed));
@@ -87,15 +76,6 @@ fn concurrent_writes_each_get_their_own_linearization_point() {
     for (_, at) in &acks {
         assert!(*at <= fx.febe.log_position(), "no write acknowledges past the committed head");
     }
-}
-
-/// One fresh EMPTY account under the genesis node, seated as `setup` seats
-/// USER's — the peeked next-form prefix, delegated under the bootstrap
-/// session — and nothing minted in it.
-fn seat_empty_account(febe: &OperationSurface<World>, boot: SessionId, id: PrincipalId) -> Address {
-    let (prefix, _) = maybe_addr(ex(febe, boot, Op::NextAccountPrefix { parent: node1() }));
-    let prefix = prefix.expect("the genesis node has a delegable next-form prefix");
-    ack_addr(ex(febe, boot, Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: id })).0
 }
 
 /// The engine's read predicate in miniature, for a front door whose world
@@ -167,7 +147,7 @@ fn two_concurrent_first_mints_below_the_daemon_bear_exactly_one_published_home()
     let mut rounds = 0;
     while rounds < MAX_ROUNDS && (rounds < MIN_ROUNDS || won.contains(&0)) {
         let id = PrincipalId(1_000 + rounds as u64);
-        let account = seat_empty_account(&febe, boot, id);
+        let account = seat_account(&febe, boot, id, "the genesis node has a delegable next-form prefix");
         let sessions = [febe.open_session(id), febe.open_session(id)];
         assert_ne!(sessions[0], sessions[1], "two live sessions of the one principal");
         // The account's first two documents — ghosts until this round mints

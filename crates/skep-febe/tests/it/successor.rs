@@ -13,19 +13,15 @@
 use crate::common;
 
 use common::*;
-use skep_address::{elem_addr, subtree_of, Address, ElemPos, Span};
-use skep_febe::{
-    Disposition, Endset, Op, OpKind, RejectCode, Ispan, SlotArg, SuccessorSpec, FROM, TO, TYPE,
-};
-use skep_links::{enc, MAX_SLOT_SPANS};
+use skep_address::{elem_addr, subtree_of, Address, ElemPos};
+use skep_febe::{Disposition, Endset, Op, OpKind, RejectCode, SlotArg, FROM, TO, TYPE};
+use skep_links::{enc, Link, MAX_SLOT_SPANS};
 
-/// The content I-span of `width` positions from `doc`'s content I-ordinal
-/// `start` — the span `Ispan::iextent` yields, which the wire's `{"spans"}`
-/// form carries.
-fn iextent(doc: &Address, start: u32, width: u32) -> Span {
-    let start = elem_addr(ElemPos { doc: doc.clone(), subspace: nat(1), ordinal: nat(start) })
-        .unwrap_or_else(|_| panic!("a content position"));
-    Ispan::new(start, nat(width)).expect("a content ispan").iextent()
+/// The successor link USER's `edit` commits, read back.
+#[track_caller]
+fn successor_of(fx: &Fixture, edit: Op) -> Link {
+    let (succ, _, _) = ack_edit(ex(&fx.febe, fx.user, edit));
+    link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident")
 }
 
 /// §4: `SuccessorSpec.ty`'s other form. `SlotArg::Addrs` builds an
@@ -36,23 +32,8 @@ fn iextent(doc: &Address, start: u32, width: u32) -> Span {
 fn an_address_denoting_successor_type_slot_is_deposited_verbatim() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let (succ, _, _) = ack_edit(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original,
-            successor: SuccessorSpec {
-                from: vec![vspec(&d, 1, 1)].into(),
-                to: vec![vspec(&d, 2, 1)].into(),
-                ty: SlotArg::Addrs(vec![d.clone()]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
-
-    let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
+    let ty = SlotArg::Addrs(vec![d.clone()]);
+    let link = successor_of(&fx, edit_op(&original, &d, vec![vspec(&d, 1, 1)], vec![vspec(&d, 2, 1)], ty));
     assert_eq!(link.type_slot(), &enc([&d]), "the address names ride into TYPE verbatim");
     assert!(!link.from_slot().is_empty(), "the content-resolved FROM is still resolved");
 }
@@ -66,23 +47,8 @@ fn an_address_denoting_successor_type_slot_is_deposited_verbatim() {
 fn a_multi_spec_successor_slot_accumulates_every_spec() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let (succ, _, _) = ack_edit(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original,
-            successor: SuccessorSpec {
-                from: vec![vspec(&d, 1, 1), vspec(&d, 3, 1)].into(),
-                to: vec![vspec(&d, 2, 1)].into(),
-                ty: SlotArg::Addrs(vec![d.clone()]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
-
-    let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
+    let (from, ty) = (vec![vspec(&d, 1, 1), vspec(&d, 3, 1)], SlotArg::Addrs(vec![d.clone()]));
+    let link = successor_of(&fx, edit_op(&original, &d, from, vec![vspec(&d, 2, 1)], ty));
     assert_eq!(link.from_slot().len(), 2, "both specs contributed a span to the slot");
 }
 
@@ -104,29 +70,18 @@ fn a_successor_slot_over_the_span_budget_is_refused_before_any_transaction() {
     // Delete the middle element: the V gap closes, and what is left is two
     // elements at non-adjacent I-addresses — a two-ispan arrangement.
     ack(ex(&fx.febe, fx.user, Op::Delete { doc: d.clone(), p: vp(1, 2), width: nat(1), as_of: head(&fx) }));
-    let region = || vspan(1, 1, 2);
     assert_eq!(
-        ispans(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![region()], own: false, cur: None }))
-            .len(),
+        image_of(&fx, &d, 1, 2).len(),
         2,
         "the fixture is fragmented: one spec over this region resolves to two spans"
     );
-    let two_spans = || skep_arrangement::VSpec { source: d.clone(), span: region() };
+    let two_spans = || vspec(&d, 1, 2);
     // One spec past the halfway mark crosses the budget; `after` is appended
     // behind the crossing.
     let edit = |after: Option<skep_arrangement::VSpec>| {
         let mut from = vec![two_spans(); MAX_SLOT_SPANS / 2 + 1];
         from.extend(after);
-        Op::EditLink {
-            original: original.clone(),
-            successor: SuccessorSpec {
-                from: from.into(),
-                to: vec![].into(),
-                ty: SlotArg::Addrs(vec![d.clone()]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        }
+        edit_op(&original, &d, from, vec![], SlotArg::Addrs(vec![d.clone()]))
     };
 
     let before = fx.febe.log_position();
@@ -160,24 +115,8 @@ fn a_successor_slot_over_the_span_budget_is_refused_before_any_transaction() {
 fn a_successor_slot_at_the_span_budget_is_still_accepted() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let one_span = || skep_arrangement::VSpec { source: d.clone(), span: vspan(1, 1, 1) };
-
-    let (succ, _, _) = ack_edit(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original,
-            successor: SuccessorSpec {
-                from: vec![one_span(); MAX_SLOT_SPANS].into(),
-                to: vec![].into(),
-                ty: SlotArg::Addrs(vec![d.clone()]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
-    let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
+    let (from, ty) = (vec![vspec(&d, 1, 1); MAX_SLOT_SPANS], SlotArg::Addrs(vec![d.clone()]));
+    let link = successor_of(&fx, edit_op(&original, &d, from, vec![], ty));
     assert_eq!(link.from_slot().len(), MAX_SLOT_SPANS, "every span at the budget was deposited");
 }
 
@@ -196,25 +135,10 @@ fn a_successor_slot_of_specs_that_keep_nothing_commits_empty_as_makelinks_does()
     let ispan_count = 2048;
     let source = fragmented_doc(&fx, ispan_count);
     // Opening past the source's arranged end: it keeps nothing.
-    let past_the_end =
-        || skep_arrangement::VSpec { source: source.clone(), span: vspan(1, ispan_count + 1, 1) };
-    let edit = |original: &Address, specs: usize| Op::EditLink {
-        original: original.clone(),
-        successor: SuccessorSpec {
-            from: vec![past_the_end(); specs].into(),
-            to: vec![].into(),
-            ty: SlotArg::Addrs(vec![d.clone()]),
-        },
-        d_s: d.clone(),
-        d_a: d.clone(),
-    };
-    let make = |specs: usize| Op::MakeLink {
-        home: d.clone(),
-        from: SlotArg::Resolve(vec![past_the_end(); specs]),
-        to: SlotArg::Addrs(vec![]),
-        ty: SlotArg::Addrs(vec![d.clone()]),
-        replaces: None,
-    };
+    let past_the_end = || vspec(&source, ispan_count + 1, 1);
+    let ty = || SlotArg::Addrs(vec![d.clone()]);
+    let edit = |original: &Address, specs: usize| edit_op(original, &d, vec![past_the_end(); specs], vec![], ty());
+    let make = |specs: usize| link_op(&d, vec![past_the_end(); specs], SlotArg::Addrs(vec![]), ty());
 
     let mut original = original;
     for specs in [129usize, MAX_SLOT_SPANS] {
@@ -239,24 +163,14 @@ fn a_successor_slot_of_specs_that_keep_nothing_commits_empty_as_makelinks_does()
 fn the_first_offending_successor_slot_is_the_one_that_speaks() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let unregistered =
-        skep_arrangement::VSpec { source: addr(&[1, 0, 1, 0, 78]), span: vspan(1, 1, 1) };
+    let unregistered = vspec(&addr(&[1, 0, 1, 0, 78]), 1, 1);
     let ill_formed = skep_arrangement::VSpec { source: d.clone(), span: vspan(2, 1, 1) };
 
     // FROM offends at index 1; TO and TYPE each offend at index 0.
     let rej = rejected(ex(
         &fx.febe,
         fx.user,
-        Op::EditLink {
-            original,
-            successor: SuccessorSpec {
-                from: vec![vspec(&d, 1, 1), unregistered].into(),
-                to: vec![ill_formed.clone()].into(),
-                ty: SlotArg::Resolve(vec![ill_formed]),
-            },
-            d_s: d.clone(),
-            d_a: d,
-        },
+        edit_op(&original, &d, vec![vspec(&d, 1, 1), unregistered], vec![ill_formed.clone()], vec![ill_formed]),
     ));
     assert_eq!(
         rej.code,
@@ -280,19 +194,7 @@ fn the_first_offending_successor_slot_is_the_one_that_speaks() {
 #[test]
 fn an_unarranged_source_commits_an_empty_successor_slot() {
     let fx = setup();
-    let d = create_doc(&fx);
-    insert3(&fx, &d);
-    let (original, _) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: d.clone(),
-            from: SlotArg::Resolve(vec![vspec(&d, 1, 1)]),
-            to: SlotArg::Resolve(vec![vspec(&d, 2, 1)]),
-            ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-            replaces: None,
-        },
-    ));
+    let (d, original) = linked_doc(&fx);
 
     // Registered by CREATENEWDOCUMENT, arranged by nothing: M5 arranges a
     // document only when something is written into it.
@@ -300,16 +202,7 @@ fn an_unarranged_source_commits_an_empty_successor_slot() {
     let (succ, _, _) = ack_edit(ex(
         &fx.febe,
         fx.user,
-        Op::EditLink {
-            original,
-            successor: SuccessorSpec {
-                from: vec![vspec(&fresh, 1, 1)].into(),
-                to: vec![vspec(&d, 2, 1)].into(),
-                ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
+        edit_op(&original, &d, vec![vspec(&fresh, 1, 1)], vec![vspec(&d, 2, 1)], vec![vspec(&d, 3, 1)]),
     ));
     let link = link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("successor is resident");
     assert!(link.from_slot().is_empty(), "the unarranged source contributed no spans");
@@ -326,43 +219,16 @@ fn an_unarranged_source_commits_an_empty_successor_slot() {
 fn an_ispan_successor_end_is_deposited_verbatim_and_resolves_nothing() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let (succ, _, _) = ack_edit(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original: original.clone(),
-            successor: SuccessorSpec {
-                from: SlotArg::Spans(vec![iextent(&d, 2, 2)]),
-                to: SlotArg::Spans(vec![]),
-                ty: SlotArg::Spans(vec![iextent(&d, 3, 1)]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
-    let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
+    let (from, ty) = (SlotArg::Spans(vec![iextent(&d, 2, 2)]), SlotArg::Spans(vec![iextent(&d, 3, 1)]));
+    let link = successor_of(&fx, edit_op(&original, &d, from, SlotArg::Spans(vec![]), ty));
     assert_eq!(link.from_slot(), &Endset::from_spans([iextent(&d, 2, 2)]), "the spans as given");
     assert!(link.to_slot().is_empty(), "an empty I-span slot is ⟨⟩");
     assert_eq!(link.type_slot(), &Endset::from_spans([iextent(&d, 3, 1)]), "a content extent types the successor");
 
     // Past the frontier — positions no mint issued — the same deposit.
-    let (succ, _, _) = ack_edit(ex(
-        &fx.febe,
-        fx.user,
-        Op::EditLink {
-            original,
-            successor: SuccessorSpec {
-                from: SlotArg::Spans(vec![iextent(&d, 40, 5), iextent(&d, 1, 1)]),
-                to: vec![vspec(&d, 2, 1)].into(),
-                ty: SlotArg::Addrs(vec![d.clone()]),
-            },
-            d_s: d.clone(),
-            d_a: d.clone(),
-        },
-    ));
-    let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
+    let from = SlotArg::Spans(vec![iextent(&d, 40, 5), iextent(&d, 1, 1)]);
+    let ty = SlotArg::Addrs(vec![d.clone()]);
+    let link = successor_of(&fx, edit_op(&original, &d, from, vec![vspec(&d, 2, 1)], ty));
     assert_eq!(
         link.from_slot(),
         &Endset::from_spans([iextent(&d, 40, 5), iextent(&d, 1, 1)]),
@@ -385,12 +251,7 @@ fn an_ispan_successor_end_is_held_to_the_content_clause_by_slot_and_index() {
     let link_pos = elem_addr(ElemPos { doc: d.clone(), subspace: nat(2), ordinal: nat(1) })
         .unwrap_or_else(|_| panic!("a link position"));
     let before = fx.febe.log_position();
-    let edit = |from: SlotArg, to: SlotArg, ty: SlotArg| Op::EditLink {
-        original: original.clone(),
-        successor: SuccessorSpec { from, to, ty },
-        d_s: d.clone(),
-        d_a: d.clone(),
-    };
+    let edit = |from: SlotArg, to: SlotArg, ty: SlotArg| edit_op(&original, &d, from, to, ty);
 
     let rej = rejected(ex(
         &fx.febe,
@@ -441,15 +302,9 @@ fn an_ispan_successor_end_is_held_to_the_content_clause_by_slot_and_index() {
 fn an_ispan_successor_end_is_held_to_the_span_budget() {
     let fx = setup();
     let (d, original) = linked_doc(&fx);
-    let edit = |count: usize| Op::EditLink {
-        original: original.clone(),
-        successor: SuccessorSpec {
-            from: SlotArg::Spans(vec![iextent(&d, 1, 1); count]),
-            to: vec![].into(),
-            ty: SlotArg::Addrs(vec![d.clone()]),
-        },
-        d_s: d.clone(),
-        d_a: d.clone(),
+    let edit = |count: usize| {
+        let from = SlotArg::Spans(vec![iextent(&d, 1, 1); count]);
+        edit_op(&original, &d, from, vec![], SlotArg::Addrs(vec![d.clone()]))
     };
     let before = fx.febe.log_position();
     let rej = rejected(ex(&fx.febe, fx.user, edit(MAX_SLOT_SPANS + 1)));
@@ -460,8 +315,6 @@ fn an_ispan_successor_end_is_held_to_the_span_budget() {
     assert!(site.index.is_none(), "the slot is at fault, not one span in it");
     assert_eq!(fx.febe.log_position(), before, "the refusal opened no transaction");
 
-    let (succ, _, _) = ack_edit(ex(&fx.febe, fx.user, edit(MAX_SLOT_SPANS)));
-    let link =
-        link_value(ex(&fx.febe, fx.user, Op::ReadLink { links: vec![succ] })).expect("the successor is resident");
+    let link = successor_of(&fx, edit(MAX_SLOT_SPANS));
     assert_eq!(link.from_slot().len(), MAX_SLOT_SPANS, "every span at the budget was deposited");
 }

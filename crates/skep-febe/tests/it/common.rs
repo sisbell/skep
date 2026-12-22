@@ -12,10 +12,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use skep_address::{validate, Address, Nat, Span, SpanSet, Tumbler};
+use skep_address::{elem_addr, validate, Address, ElemPos, Nat, Span, SpanSet, Tumbler};
 use skep_arrangement::{deposit_class_types, HasM5, M5Rec, M5State, Ispan, VPos, VSpec};
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
-use skep_discovery::{OrphanReport, SupClaim, Window};
+use skep_discovery::{FourSet, OrphanReport, SlotSpec, SupClaim, Window};
 use skep_febe::{
     Base, BirthVersion, Deposit, Disposition, DocumentMetadata, EditionClaim, Op, OpKind, OperationSurface,
     PublishDeposits, PublishTarget, RejectCode, Rejection, ReqId, Request, Response, SessionId,
@@ -292,6 +292,27 @@ pub fn ghost_doc(account: &Address, ordinal: u32) -> Address {
         .unwrap_or_else(|_| panic!("a document under a T4-valid account is T4-valid"))
 }
 
+/// The element of `doc` at `ordinal` of its subspace `subspace`, occupied or
+/// not.
+pub fn elem(doc: &Address, subspace: u32, ordinal: u32) -> Address {
+    elem_addr(ElemPos { doc: doc.clone(), subspace: nat(subspace), ordinal: nat(ordinal) })
+        .unwrap_or_else(|_| panic!("valid element position"))
+}
+
+/// The content I-span of `width` positions from `doc`'s content I-ordinal
+/// `start` — the span `Ispan::iextent` yields, which the wire's `{"spans"}`
+/// form carries.
+pub fn iextent(doc: &Address, start: u32, width: u32) -> Span {
+    let start = elem_addr(ElemPos { doc: doc.clone(), subspace: nat(1), ordinal: nat(start) })
+        .unwrap_or_else(|_| panic!("a content position"));
+    Ispan::new(start, nat(width)).expect("a content ispan").iextent()
+}
+
+/// Every link homed in `doc`: the descriptor its home alone constrains.
+pub fn homed_in(doc: &Address) -> FourSet {
+    FourSet { home: SlotSpec::Spans(enc([doc])), ..FourSet::any() }
+}
+
 // ─────────────────────────────── world assembly ─────────────────────────────
 
 pub fn genesis_world() -> World {
@@ -393,6 +414,87 @@ pub fn head(fx: &Fixture) -> Seq {
 
 pub fn ex_id(febe: &OperationSurface<World>, session: SessionId, id: &[u8], op: Op) -> Response {
     febe.execute(session, Request { id: Some(ReqId(id.to_vec())), ..Request::from(op) })
+}
+
+/// An undeclared INSERT of `bytes`, one value a byte, at content position
+/// `ordinal` of `doc`, typed against `as_of`: [`head`] read at the call, or
+/// the state a test about the check itself holds by hand.
+pub fn insert_op(doc: &Address, ordinal: u32, bytes: &[u8], as_of: Seq) -> Op {
+    insert_as(Deposit::Undeclared, doc, ordinal, bytes, as_of)
+}
+
+/// [`insert_op`] under the deposit `deposit`.
+pub fn insert_as(deposit: Deposit, doc: &Address, ordinal: u32, bytes: &[u8], as_of: Seq) -> Op {
+    let values = bytes.iter().map(|&b| Val::new(vec![b])).collect();
+    Op::Insert { doc: doc.clone(), at: vp(1, ordinal), values, deposit, as_of }
+}
+
+/// A MAKELINK homed in `home` that replaces no link.
+pub fn link_op(
+    home: &Address,
+    from: impl Into<SlotArg>,
+    to: impl Into<SlotArg>,
+    ty: impl Into<SlotArg>,
+) -> Op {
+    Op::MakeLink { home: home.clone(), from: from.into(), to: to.into(), ty: ty.into(), replaces: None }
+}
+
+/// [`link_op`] over `home`'s own first three positions, one a slot in order.
+pub fn own_words_link(home: &Address) -> Op {
+    link_op(home, vec![vspec(home, 1, 1)], vec![vspec(home, 2, 1)], vec![vspec(home, 3, 1)])
+}
+
+/// An EDITLINK of `original` homing both the successor and its claim in
+/// `home`.
+pub fn edit_op(
+    original: &Address,
+    home: &Address,
+    from: impl Into<SlotArg>,
+    to: impl Into<SlotArg>,
+    ty: impl Into<SlotArg>,
+) -> Op {
+    Op::EditLink {
+        original: original.clone(),
+        successor: SuccessorSpec { from: from.into(), to: to.into(), ty: ty.into() },
+        d_s: home.clone(),
+        d_a: home.clone(),
+    }
+}
+
+/// [`edit_op`] over `home`'s own first three positions, one a slot in order.
+pub fn own_words_edit(original: &Address, home: &Address) -> Op {
+    edit_op(original, home, vec![vspec(home, 1, 1)], vec![vspec(home, 2, 1)], vec![vspec(home, 3, 1)])
+}
+
+/// A shot off `base` rendering `draft`, naming no other draft and no
+/// stretch, and keeping no base.
+pub fn plain_shot(base: Option<Base>, draft: Option<&Address>, ispans: Vec<ShotIspan>) -> Shot {
+    Shot { base, draft: draft.cloned(), also: vec![], keep_base: false, ispans, stretches: Vec::new() }
+}
+
+/// The base a shot off `member` names, `extent` positions long.
+pub fn base_at(member: &Address, extent: u32) -> Option<Base> {
+    Some(Base { member: member.clone(), extent: nat(extent) })
+}
+
+/// A shot's ispan: `width` content positions from `start`, `origin`'s own.
+pub fn shot_ispan(origin: &Address, start: &Address, width: u32) -> ShotIspan {
+    ShotIspan {
+        origin: origin.clone(),
+        ispan: Ispan::new(start.clone(), nat(width)).expect("a content ispan"),
+    }
+}
+
+/// A PUBLISH of `shot` into the document `edition`, each entry of `places`
+/// the place its ispan held, depositing nothing beside the member.
+pub fn publish_op(edition: &Address, shot: Shot, places: Vec<Option<VPos>>) -> Op {
+    Op::Publish {
+        target: PublishTarget::Document(edition.clone()),
+        shot,
+        places,
+        also_places: Vec::new(),
+        deposits: PublishDeposits::default(),
+    }
 }
 
 // ─────────────────────────── response extractors ────────────────────────────
@@ -637,15 +739,29 @@ pub fn setup() -> Fixture {
 /// built with.
 pub fn fixture_on(febe: OperationSurface<World>) -> Fixture {
     let boot = febe.bootstrap_session();
-    let (prefix, _) = maybe_addr(ex(&febe, boot, Op::NextAccountPrefix { parent: node1() }));
-    let prefix = prefix.expect("the genesis node has a delegable next-form prefix");
-    let (account, _) = ack_addr(ex(
-        &febe,
-        boot,
-        Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: USER },
-    ));
+    let account = seat_account(&febe, boot, USER, "the genesis node has a delegable next-form prefix");
     let user = febe.open_session(USER);
     Fixture { febe, boot, user, account }
+}
+
+/// The next account prefix under the genesis node, peeked and not delegated;
+/// `premise` is what its caller says where there is none.
+#[track_caller]
+pub fn next_prefix(febe: &OperationSurface<World>, boot: SessionId, premise: &str) -> Address {
+    maybe_addr(ex(febe, boot, Op::NextAccountPrefix { parent: node1() })).0.expect(premise)
+}
+
+/// A fresh EMPTY account under the genesis node, delegated to `id` under the
+/// bootstrap session: [`next_prefix`], seated.
+#[track_caller]
+pub fn seat_account(
+    febe: &OperationSurface<World>,
+    boot: SessionId,
+    id: PrincipalId,
+    premise: &str,
+) -> Address {
+    let prefix = next_prefix(febe, boot, premise);
+    ack_addr(ex(febe, boot, Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: id })).0
 }
 
 /// A DRAFT in the fixture's account — an explicit `false`, since the
@@ -676,17 +792,14 @@ pub fn create_edition(fx: &Fixture) -> Address {
 /// Insert three one-byte values at the head of `doc`'s content subspace;
 /// returns the placed ispan's start address and the commit `Seq`.
 pub fn insert3(fx: &Fixture, doc: &Address) -> (Address, Seq) {
-    ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::Insert {
-            doc: doc.clone(),
-            at: vp(1, 1),
-            values: vec![Val::new(vec![b'a']), Val::new(vec![b'b']), Val::new(vec![b'c'])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ))
+    ack_addr(ex(&fx.febe, fx.user, insert_op(doc, 1, b"abc", head(fx))))
+}
+
+/// A draft holding [`insert3`]'s three values.
+pub fn filled_doc(fx: &Fixture) -> Address {
+    let d = create_doc(fx);
+    insert3(fx, &d);
+    d
 }
 
 /// The deposit declaration this suite's declared fixtures carry: ENROLL's
@@ -701,35 +814,14 @@ pub fn declared() -> Deposit {
 /// PUBLISHED document on this surface (PUB-2.59, PUB-9.13): three values at
 /// the empty edition's fresh positions.
 pub fn deposit3(fx: &Fixture, doc: &Address) -> (Address, Seq) {
-    ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::Insert {
-            doc: doc.clone(),
-            at: vp(1, 1),
-            values: vec![Val::new(vec![b'a']), Val::new(vec![b'b']), Val::new(vec![b'c'])],
-            deposit: declared(),
-            as_of: head(&fx),
-        },
-    ))
+    ack_addr(ex(&fx.febe, fx.user, insert_as(declared(), doc, 1, b"abc", head(fx))))
 }
 
 /// A three-element document and one link over it — the starting point every
 /// EDITLINK case needs, the successor suite's and the retry memo's alike.
 pub fn linked_doc(fx: &Fixture) -> (Address, Address) {
-    let d = create_doc(fx);
-    insert3(fx, &d);
-    let (l, _) = ack_addr(ex(
-        &fx.febe,
-        fx.user,
-        Op::MakeLink {
-            home: d.clone(),
-            from: SlotArg::Resolve(vec![vspec(&d, 1, 1)]),
-            to: SlotArg::Resolve(vec![vspec(&d, 2, 1)]),
-            ty: SlotArg::Resolve(vec![vspec(&d, 3, 1)]),
-            replaces: None,
-        },
-    ));
+    let d = filled_doc(fx);
+    let (l, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&d)));
     (d, l)
 }
 
@@ -743,8 +835,7 @@ pub fn linked_doc(fx: &Fixture) -> (Address, Address) {
 /// delivery alternates their values.
 pub fn fragmented_doc(fx: &Fixture, ispan_count: u32) -> Address {
     assert!(ispan_count >= 2 && ispan_count.is_power_of_two(), "a power of two from 2: {ispan_count}");
-    let d = create_doc(fx);
-    insert3(fx, &d);
+    let d = filled_doc(fx);
     ack(ex(&fx.febe, fx.user, Op::Delete { doc: d.clone(), p: vp(1, 2), width: nat(1), as_of: head(&fx) }));
     let mut extent = 2;
     while extent < ispan_count {
@@ -755,9 +846,7 @@ pub fn fragmented_doc(fx: &Fixture, ispan_count: u32) -> Address {
         ));
         extent *= 2;
     }
-    let whole = || vspan(1, 1, extent);
-    let image =
-        ispans(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region: vec![whole()], own: false, cur: None }));
+    let image = image_of(fx, &d, 1, extent);
     assert_eq!(image.len(), ispan_count as usize, "every position its own ispan: {image:?}");
     assert!(
         image.iter().all(|r| *r.width() == nat(1))
@@ -765,18 +854,38 @@ pub fn fragmented_doc(fx: &Fixture, ispan_count: u32) -> Address {
             && image.iter().enumerate().all(|(i, r)| r.i_start() == image[i % 2].i_start()),
         "a's and c's one-position ispans, alternating: {image:?}"
     );
-    let retrieve = Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: whole() }] };
-    let (items, _) = delivery(ex(&fx.febe, fx.user, retrieve));
-    let text: Vec<u8> = items
-        .iter()
-        .flat_map(|item| match item {
-            DeliveryItem::Content(v) => v.as_bytes().to_vec(),
-            DeliveryItem::Bytes(run) => run.to_vec(),
-            other => panic!("every position is arranged content: {other:?}"),
-        })
-        .collect();
+    let text = text_of(fx, &d, extent, "every position is arranged content");
     assert_eq!(text, b"ac".repeat(ispan_count as usize / 2), "the delivery alternates a and c");
     d
+}
+
+/// The ispans `width` positions of `d` from `from` image to, as USER reads
+/// them.
+pub fn image_of(fx: &Fixture, d: &Address, from: u32, width: u32) -> Vec<Ispan> {
+    let region = vec![vspan(1, from, width)];
+    ispans(ex(&fx.febe, fx.user, Op::Image { d: d.clone(), region, own: false, cur: None }))
+}
+
+/// The bytes `d`'s first `width` positions deliver to USER, `what` the caller
+/// says of an item that is none.
+#[track_caller]
+pub fn text_of(fx: &Fixture, d: &Address, width: u32, what: &str) -> Vec<u8> {
+    let retrieve = Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: vspan(1, 1, width) }] };
+    let mut text = Vec::new();
+    for item in delivery(ex(&fx.febe, fx.user, retrieve)).0.iter() {
+        match item {
+            DeliveryItem::Content(v) => text.extend_from_slice(v.as_bytes()),
+            DeliveryItem::Bytes(run) => text.extend_from_slice(run),
+            other => panic!("{what}: {other:?}"),
+        }
+    }
+    text
+}
+
+/// `doc`'s metadata, as USER reads it.
+#[track_caller]
+pub fn metadata(fx: &Fixture, doc: &Address) -> DocumentMetadata {
+    sole_doc(ex(&fx.febe, fx.user, Op::DocMetadata { docs: vec![doc.clone()] })).expect("doc_metadata answers")
 }
 
 // ──────────────────────────────── every write ───────────────────────────────
@@ -816,16 +925,7 @@ pub fn commit_every_write(
         fx.user,
         Op::CreateNewDocument { account: fx.account.clone(), published: Some(false) },
     ));
-    ack_addr(write(
-        fx.user,
-        Op::Insert {
-            doc: draft.clone(),
-            at: vp(1, 1),
-            values: vec![Val::new(vec![b'a']), Val::new(vec![b'b']), Val::new(vec![b'c'])],
-            deposit: Deposit::Undeclared,
-            as_of: head(&fx),
-        },
-    ));
+    ack_addr(write(fx.user, insert_op(&draft, 1, b"abc", head(fx))));
     let (fork, _) = ack_addr(write(fx.user, Op::Fork { published: None }));
 
     // A version needs a PUBLISHED owned source (PUB-2.9): the edition.
@@ -839,18 +939,8 @@ pub fn commit_every_write(
 
     // The shot (lane 3.2): the next member off the head just minted, the
     // edition's own three positions supplied by reference.
-    let shot = Shot {
-        base: Some(Base { member, extent: nat(3) }),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![ShotIspan {
-            origin: edition.clone(),
-            ispan: Ispan::new(edition_start, nat(3)).expect("a content ispan"),
-        }],
-        stretches: Vec::new(),
-    };
-    ack_addr(write(fx.user, Op::Publish { target: PublishTarget::Document(edition), shot, places: Vec::new(), also_places: Vec::new(), deposits: PublishDeposits::default() }));
+    let shot = plain_shot(base_at(&member, 3), None, vec![shot_ispan(&edition, &edition_start, 3)]);
+    ack_addr(write(fx.user, publish_op(&edition, shot, vec![])));
 
     ack(write(fx.user, Op::Copy { doc: fork, at: vp(1, 1), specs: vec![vspec(&draft, 1, 1)], as_of: head(&fx) }));
     ack(write(fx.user, Op::Delete { doc: draft.clone(), p: vp(1, 3), width: nat(1), as_of: head(&fx) }));
@@ -859,28 +949,9 @@ pub fn commit_every_write(
     // ── the link family, on a document whose three ordinals are intact ──
     let home = create_doc(fx);
     let (home_start, _) = insert3(fx, &home);
-    let make = || Op::MakeLink {
-        home: home.clone(),
-        from: SlotArg::Resolve(vec![vspec(&home, 1, 1)]),
-        to: SlotArg::Resolve(vec![vspec(&home, 2, 1)]),
-        ty: SlotArg::Resolve(vec![vspec(&home, 3, 1)]),
-        replaces: None,
-    };
-    let (l1, _) = ack_addr(write(fx.user, make()));
-    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, make()));
-    ack_edit(write(
-        fx.user,
-        Op::EditLink {
-            original: l1.clone(),
-            successor: SuccessorSpec {
-                from: vec![vspec(&home, 1, 1)].into(),
-                to: vec![vspec(&home, 2, 1)].into(),
-                ty: SlotArg::Resolve(vec![vspec(&home, 3, 1)]),
-            },
-            d_s: home.clone(),
-            d_a: home.clone(),
-        },
-    ));
+    let (l1, _) = ack_addr(write(fx.user, own_words_link(&home)));
+    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&home)));
+    ack_edit(write(fx.user, own_words_edit(&l1, &home)));
     ack_addr(write(fx.user, Op::AssertSup { home: home.clone(), old: l1, new: l2.clone() }));
     ack_addr(write(
         fx.user,
@@ -889,8 +960,7 @@ pub fn commit_every_write(
     ack_addr(write(fx.user, Op::Nullify { home, target: l2 }));
 
     // ── provisioning, under the bootstrap session ──
-    let (prefix, _) = maybe_addr(ex(&fx.febe, fx.boot, Op::NextAccountPrefix { parent: node1() }));
-    let prefix = prefix.expect("the genesis node is still delegable");
+    let prefix = next_prefix(&fx.febe, fx.boot, "the genesis node is still delegable");
     ack_addr(write(
         fx.boot,
         Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: PrincipalId(11) },
@@ -934,6 +1004,12 @@ pub type Unreadable = Arc<Mutex<Vec<Address>>>;
 /// subtree clause, a stranger does not), and the GUEST's too, since a session
 /// resolving to no principal is not `Some(USER)` either.
 pub fn setup_with_unreadable() -> (Fixture, Unreadable) {
+    setup_with_unreadable_over(kernel())
+}
+
+/// [`setup_with_unreadable`] over `kernel`, for a test that reads its world
+/// beside the surface.
+pub fn setup_with_unreadable_over(kernel: Arc<Kernel<World>>) -> (Fixture, Unreadable) {
     let unreadable: Unreadable = Arc::new(Mutex::new(Vec::new()));
     let predicate = {
         let unreadable = Arc::clone(&unreadable);
@@ -941,7 +1017,22 @@ pub fn setup_with_unreadable() -> (Fixture, Unreadable) {
             principal == Some(USER) || !unreadable.lock().expect("no poisoning").contains(doc)
         }
     };
-    (fixture_on(surface().with_read_predicate(predicate)), unreadable)
+    (fixture_on(surface_over(kernel).with_read_predicate(predicate)), unreadable)
+}
+
+/// [`setup_with_unreadable`] and the first document it lists, a
+/// [`filled_doc`].
+pub fn setup_with_unreadable_doc() -> (Fixture, Address) {
+    let (fx, unreadable) = setup_with_unreadable();
+    let doc = unreadable_doc(&fx, &unreadable);
+    (fx, doc)
+}
+
+/// A [`filled_doc`] listed as unreadable as soon as it is filled.
+pub fn unreadable_doc(fx: &Fixture, unreadable: &Unreadable) -> Address {
+    let doc = filled_doc(fx);
+    unreadable.lock().expect("no poisoning").push(doc.clone());
+    doc
 }
 
 /// PUB-8.4/8.5 at the door: `withheld`, `reorder`, `site.addr` the document,

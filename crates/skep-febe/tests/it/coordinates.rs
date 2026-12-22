@@ -10,9 +10,8 @@
 use crate::common;
 
 use common::*;
-use skep_discovery::{FourSet, SlotSpec};
-use skep_febe::{Op, OpKind, Response, SlotArg, FROM};
-use skep_links::{enc, View};
+use skep_febe::{Op, OpKind, Response, FROM};
+use skep_links::View;
 use skep_retrieval::{RegionSpec, Spec};
 
 /// One write's promise: the `at` it reported IS the committed head it just
@@ -98,22 +97,14 @@ fn a_deduplicated_write_acknowledges_at_the_base_it_found_its_incumbent_in() {
 #[test]
 fn every_read_reports_the_committed_head_as_its_as_of() {
     let fx = setup();
-    let draft = create_doc(&fx);
-    insert3(&fx, &draft);
+    let draft = filled_doc(&fx);
     // The version's source is a PUBLISHED edition with content — the one
     // owned source `version` admits (PUB-2.9) — deposited into (PUB-2.59).
     let edition = create_edition(&fx);
     deposit3(&fx, &edition);
     let (version, _) = ack_addr(ex(&fx.febe, fx.user, Op::Version { d_src: edition, published: None }));
-    let make = || Op::MakeLink {
-        home: draft.clone(),
-        from: SlotArg::Resolve(vec![vspec(&draft, 1, 1)]),
-        to: SlotArg::Resolve(vec![vspec(&draft, 2, 1)]),
-        ty: SlotArg::Resolve(vec![vspec(&draft, 3, 1)]),
-        replaces: None,
-    };
-    let (l1, _) = ack_addr(ex(&fx.febe, fx.user, make()));
-    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, make()));
+    let (l1, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&draft)));
+    let (l2, _) = ack_addr(ex(&fx.febe, fx.user, own_words_link(&draft)));
     ack_addr(ex(
         &fx.febe,
         fx.user,
@@ -121,12 +112,7 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
     ));
 
     let region = || vec![vspan(1, 1, 3)];
-    let q = || FourSet {
-        home: SlotSpec::Spans(enc([&draft])),
-        from: SlotSpec::Any,
-        to: SlotSpec::Any,
-        ty: SlotSpec::Any,
-    };
+    let q = || homed_in(&draft);
     let reads = vec![
         Op::NextAccountPrefix { parent: node1() },
         Op::PrincipalPrefix { id: USER },

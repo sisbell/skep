@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use skep_address::{validate, Address, Nat, Span, Tumbler};
+use skep_address::{Address, Nat, Span};
 use skep_arrangement::{deposit_class_types, Deposit, HasM5, M5Rec, M5State, VPos, VSpec, Vstream};
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_kernel::{
@@ -18,6 +18,7 @@ use skep_namespace::{HasM3, M3Rec, M3State, Namespace, PrincipalId};
 use super::*;
 use crate::publication::birth_version;
 use crate::reject::{Disposition, Rejection};
+use crate::request::tests::{addr, tum};
 use crate::request::{AskedIspan, Op, ReqId, SuccessorSpec};
 use crate::response::{BirthVersion, CommittedAck, IItem, IValue};
 use crate::successor::{successor_link, Judgment};
@@ -134,12 +135,6 @@ impl From<LinkRec> for Record {
     }
 }
 
-fn tum(comps: &[u32]) -> Tumbler {
-    Tumbler::new(comps.iter().map(|&c| Nat::from(c))).expect("nonempty")
-}
-fn addr(comps: &[u32]) -> Address {
-    validate(tum(comps)).unwrap_or_else(|_| panic!("T4-valid test address"))
-}
 fn genesis_world() -> World {
     World {
         m3: M3State::genesis(),
@@ -681,6 +676,73 @@ fn an_attestation_reaches_every_store_driver_a_write_acquires() {
 /// The principal [`fragmented_draft`]'s account is delegated to.
 const DRAFT_OWNER: PrincipalId = PrincipalId(7);
 
+/// What most fixtures say of [`seated_owner`]'s two steps.
+const SEATED: [&str; 2] =
+    ["the genesis node has a delegable next-form prefix", "the bootstrap session delegates the prefix"];
+
+/// A fixture's request, answered: [`DRAFT_OWNER`]'s account, its documents
+/// and what fills them are each driven through `execute`.
+#[track_caller]
+fn issue(febe: &OperationSurface<World>, session: SessionId, op: Op) -> Response {
+    match febe.execute(session, Request::from(op)) {
+        Response::Rejected(rej) => panic!("the fixture's requests are answered: {rej}"),
+        answered => answered,
+    }
+}
+
+/// [`DRAFT_OWNER`]'s session and its account, empty, delegated under the
+/// genesis node; its caller says what each of the two steps answers.
+#[track_caller]
+fn seated_owner(febe: &OperationSurface<World>, [delegable, delegated]: [&str; 2]) -> (SessionId, Address) {
+    let boot = febe.bootstrap_session();
+    let Response::MaybeAddr { addr: Some(prefix), .. } =
+        issue(febe, boot, Op::NextAccountPrefix { parent: addr(&[1]) })
+    else {
+        panic!("{delegable}");
+    };
+    let Response::AckAddr { addr: account, .. } =
+        issue(febe, boot, Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: DRAFT_OWNER })
+    else {
+        panic!("{delegated}");
+    };
+    (febe.open_session(DRAFT_OWNER), account)
+}
+
+/// An INSERT of `values` at content position `ordinal` of `doc`.
+fn insert_at(doc: &Address, ordinal: u32, values: Vec<Val>, deposit: Deposit, as_of: Seq) -> Op {
+    Op::Insert { doc: doc.clone(), at: VPos::content(Nat::from(ordinal)), values, deposit, as_of }
+}
+
+/// The three one-byte values a fixture's document is filled with.
+fn abc() -> Vec<Val> {
+    [b'a', b'b', b'c'].map(|b| Val::new(vec![b])).to_vec()
+}
+
+/// A content V-spec over `doc`.
+fn vspec(doc: &Address, ordinal: u32, width: u32) -> VSpec {
+    let span = Span::new(tum(&[1, ordinal]), tum(&[0, width]))
+        .unwrap_or_else(|_| panic!("well-formed test span"));
+    VSpec { source: doc.clone(), span }
+}
+
+/// The element of `doc` at `ordinal` of `subspace`, `what` its caller calls
+/// it.
+#[track_caller]
+fn elem_at(doc: &Address, subspace: Nat, ordinal: u32, what: &str) -> Address {
+    let position = skep_address::ElemPos { doc: doc.clone(), subspace, ordinal: Nat::from(ordinal) };
+    skep_address::elem_addr(position).expect(what)
+}
+
+/// A successor whose FROM is `specs` of `spec`, its TO empty and its type
+/// `spec`'s source by address.
+fn successor_from(spec: &VSpec, specs: usize) -> SuccessorSpec {
+    SuccessorSpec {
+        from: vec![spec.clone(); specs].into(),
+        to: vec![].into(),
+        ty: SlotArg::Addrs(vec![spec.source.clone()]),
+    }
+}
+
 /// A draft in a delegated account, driven through `execute`: three elements
 /// with the middle one deleted, so one spec over its first two positions
 /// resolves to TWO spans — and then its whole extent copied onto its own tail
@@ -688,57 +750,34 @@ const DRAFT_OWNER: PrincipalId = PrincipalId(7);
 /// and the next joining two I-addresses no ispan coalesces across, so the draft
 /// ends at `2^(doublings + 1)` ispans of one position each.
 fn fragmented_draft(febe: &OperationSurface<World>, doublings: u32) -> Address {
-    let issue = |session: SessionId, op: Op| match febe.execute(session, Request::from(op)) {
-        Response::Rejected(rej) => panic!("the fixture's requests are answered: {rej}"),
-        answered => answered,
-    };
-    let boot = febe.bootstrap_session();
-    let Response::MaybeAddr { addr: Some(prefix), .. } =
-        issue(boot, Op::NextAccountPrefix { parent: addr(&[1]) })
-    else {
-        panic!("the genesis node has a delegable next-form prefix");
-    };
-    let Response::AckAddr { addr: account, .. } =
-        issue(boot, Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: DRAFT_OWNER })
-    else {
-        panic!("the bootstrap session delegates the prefix");
-    };
-    let owner = febe.open_session(DRAFT_OWNER);
+    let (owner, account) = seated_owner(febe, SEATED);
     // Each edit is typed against the owner's own last ack on the draft
     // (skep #442): the mint's, then each write's in turn.
     let Response::AckAddr { addr: doc, at: mut typed, .. } =
-        issue(owner, Op::CreateNewDocument { account, published: Some(false) })
+        issue(febe, owner, Op::CreateNewDocument { account, published: Some(false) })
     else {
         panic!("the owner mints a draft");
     };
-    let insert = Op::Insert {
-        doc: doc.clone(),
-        at: VPos::content(Nat::from(1u32)),
-        values: [b'a', b'b', b'c'].map(|b| Val::new(vec![b])).to_vec(),
-        deposit: Deposit::Undeclared,
-        as_of: typed,
-    };
-    let Response::AckAddr { at, .. } = issue(owner, insert) else {
+    let insert = insert_at(&doc, 1, abc(), Deposit::Undeclared, typed);
+    let Response::AckAddr { at, .. } = issue(febe, owner, insert) else {
         panic!("the owner fills its draft");
     };
     typed = at;
     let p = VPos::content(Nat::from(2u32));
-    let deleted = issue(owner, Op::Delete { doc: doc.clone(), p, width: Nat::from(1u32), as_of: typed });
+    let deleted = issue(febe, owner, Op::Delete { doc: doc.clone(), p, width: Nat::from(1u32), as_of: typed });
     let Response::Ack { at, .. } = deleted else {
         panic!("the owner deletes the middle element");
     };
     typed = at;
     for k in 0..doublings {
         let extent = 2u32 << k;
-        let whole = Span::new(tum(&[1, 1]), tum(&[0, extent]))
-            .unwrap_or_else(|_| panic!("well-formed test span"));
         let copy = Op::Copy {
             doc: doc.clone(),
             at: VPos::content(Nat::from(extent + 1)),
-            specs: vec![VSpec { source: doc.clone(), span: whole }],
+            specs: vec![vspec(&doc, 1, extent)],
             as_of: typed,
         };
-        let Response::Ack { at, .. } = issue(owner, copy) else {
+        let Response::Ack { at, .. } = issue(febe, owner, copy) else {
             panic!("the owner doubles its draft");
         };
         typed = at;
@@ -768,14 +807,7 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
     let doc = fragmented_draft(&febe, 1);
     let owner = febe.open_session(DRAFT_OWNER);
     let head = febe.log_position();
-    let elem = |ordinal: u32| {
-        skep_address::elem_addr(skep_address::ElemPos {
-            doc: doc.clone(),
-            subspace: skep_address::content_subspace(),
-            ordinal: Nat::from(ordinal),
-        })
-        .expect("a content address")
-    };
+    let elem = |ordinal: u32| elem_at(&doc, skep_address::content_subspace(), ordinal, "a content address");
     let span = |start: Address, width: u32| AskedIspan { start, width: Nat::from(width) };
     let read = |spans: Vec<AskedIspan>| febe.execute(owner, Request::from(Op::RetrieveI { spans }));
 
@@ -792,12 +824,7 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
         "every minted value in one stretch, the deleted `b` included; the fourth never minted"
     );
     // Two spans concatenate in span order; a link position is `None`.
-    let link = skep_address::elem_addr(skep_address::ElemPos {
-        doc: doc.clone(),
-        subspace: skep_address::link_subspace(),
-        ordinal: Nat::from(1u32),
-    })
-    .expect("a link address");
+    let link = elem_at(&doc, skep_address::link_subspace(), 1, "a link address");
     let Response::IDelivery { items, .. } = read(vec![span(elem(3), 1), span(link.clone(), 1)])
     else {
         panic!("two spans answer")
@@ -888,21 +915,12 @@ fn an_unjudged_successor_slot_stops_one_span_past_the_budget() {
     let doc = fragmented_draft(&febe, 0);
     let snap = febe.stores.kernel().snapshot();
     let (m3, m5) = (snap.world().m3(), snap.world().m5());
-    let two_spans = || VSpec {
-        source: doc.clone(),
-        span: Span::new(tum(&[1, 1]), tum(&[0, 2]))
-            .unwrap_or_else(|_| panic!("well-formed test span")),
-    };
-    assert_eq!(m5.resolve(&doc, &two_spans().span).len(), 2, "premise: two spans per spec");
-    let successor = |specs: usize| SuccessorSpec {
-        from: vec![two_spans(); specs].into(),
-        to: vec![].into(),
-        ty: SlotArg::Addrs(vec![doc.clone()]),
-    };
+    let two_spans = vspec(&doc, 1, 2);
+    assert_eq!(m5.resolve(&doc, &two_spans.span).len(), 2, "premise: two spans per spec");
 
     // Twice the budget's worth of specs: the slot crosses at the halfway
     // spec, and every spec after it resolves nothing more.
-    let over = successor(MAX_SLOT_SPANS);
+    let over = successor_from(&two_spans, MAX_SLOT_SPANS);
     let unjudged = successor_link(m3, m5, &over, Judgment::Unjudged)
         .expect("an unjudged build leaves the budget to the store");
     assert_eq!(unjudged.from_slot().len(), MAX_SLOT_SPANS + 1, "one span past, and no further");
@@ -912,7 +930,7 @@ fn an_unjudged_successor_slot_stops_one_span_past_the_budget() {
     assert_eq!(refused.site.and_then(|s| s.slot), Some(FROM), "the slot is named");
 
     // Exactly at the budget: an ordinary slot, whoever answers the budget.
-    let at_cap = successor(MAX_SLOT_SPANS / 2);
+    let at_cap = successor_from(&two_spans, MAX_SLOT_SPANS / 2);
     for judgment in [Judgment::Judged, Judgment::Unjudged] {
         let link = successor_link(m3, m5, &at_cap, judgment).expect("a slot at the budget");
         assert_eq!(link.from_slot().len(), MAX_SLOT_SPANS, "{judgment:?}");
@@ -935,21 +953,12 @@ fn a_successor_slot_of_specs_that_keep_nothing_is_built_empty_whatever_its_sourc
     let (m3, m5) = (snap.world().m3(), snap.world().m5());
     let ispan_count = m5.content_ispan_count(&doc);
     assert_eq!(ispan_count, 2048, "premise: the source holds 2048 ispans");
-    let past_the_end = || VSpec {
-        source: doc.clone(),
-        span: Span::new(tum(&[1, 2049]), tum(&[0, 1]))
-            .unwrap_or_else(|_| panic!("well-formed test span")),
-    };
-    assert!(m5.resolve(&doc, &past_the_end().span).is_empty(), "premise: each spec keeps nothing");
-    let successor = |specs: usize| SuccessorSpec {
-        from: vec![past_the_end(); specs].into(),
-        to: vec![].into(),
-        ty: SlotArg::Addrs(vec![doc.clone()]),
-    };
+    let past_the_end = vspec(&doc, 2049, 1);
+    assert!(m5.resolve(&doc, &past_the_end.span).is_empty(), "premise: each spec keeps nothing");
     for specs in [129, MAX_SLOT_SPANS + 1] {
         assert!(specs * ispan_count > 1 << 18, "premise: the specs' count times the source's ispans");
         for judgment in [Judgment::Judged, Judgment::Unjudged] {
-            let link = successor_link(m3, m5, &successor(specs), judgment).expect("a slot of specs that keep nothing");
+            let link = successor_link(m3, m5, &successor_from(&past_the_end, specs), judgment).expect("a slot of specs that keep nothing");
             assert!(link.from_slot().is_empty(), "{specs} specs, {judgment:?}");
         }
     }
@@ -964,25 +973,10 @@ fn a_successor_slot_of_specs_that_keep_nothing_is_built_empty_whatever_its_sourc
 #[test]
 fn a_version_member_answers_its_trunks_birth_version() {
     let febe = surface();
-    let issue = |session: SessionId, op: Op| match febe.execute(session, Request::from(op)) {
-        Response::Rejected(rej) => panic!("the fixture's requests are answered: {rej}"),
-        answered => answered,
-    };
-    let boot = febe.bootstrap_session();
-    let Response::MaybeAddr { addr: Some(prefix), .. } =
-        issue(boot, Op::NextAccountPrefix { parent: addr(&[1]) })
-    else {
-        panic!("the genesis node has a delegable next-form prefix");
-    };
-    let Response::AckAddr { addr: account, .. } =
-        issue(boot, Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: DRAFT_OWNER })
-    else {
-        panic!("the bootstrap session delegates the prefix");
-    };
-    let owner = febe.open_session(DRAFT_OWNER);
+    let (owner, account) = seated_owner(&febe, SEATED);
     let mint = |published: bool| {
         let op = Op::CreateNewDocument { account: account.clone(), published: Some(published) };
-        match issue(owner, op) {
+        match issue(&febe, owner, op) {
             Response::AckAddr { addr, at, .. } => (addr, at),
             other => panic!("the owner mints a document: {other:?}"),
         }
@@ -991,16 +985,11 @@ fn a_version_member_answers_its_trunks_birth_version() {
     let (draft, _) = mint(false);
     // The deposit is typed against the owner's own last ack on the edition:
     // its mint's (skep #442).
-    let deposit = Op::Insert {
-        doc: edition.clone(),
-        at: VPos::content(Nat::from(1u32)),
-        values: [b'a', b'b', b'c'].map(|b| Val::new(vec![b])).to_vec(),
-        deposit: Deposit::Declared(deposit_class_types()[0].clone()),
-        as_of: minted_at,
-    };
-    assert!(matches!(issue(owner, deposit), Response::AckAddr { .. }), "the owner deposits");
+    let declared = Deposit::Declared(deposit_class_types()[0].clone());
+    let deposit = insert_at(&edition, 1, abc(), declared, minted_at);
+    assert!(matches!(issue(&febe, owner, deposit), Response::AckAddr { .. }), "the owner deposits");
     let Response::AckAddr { addr: member, .. } =
-        issue(owner, Op::Version { d_src: edition.clone(), published: None })
+        issue(&febe, owner, Op::Version { d_src: edition.clone(), published: None })
     else {
         panic!("the owner versions its edition");
     };
@@ -1061,21 +1050,14 @@ fn by_position(items: &[IItem]) -> Vec<IItem> {
 #[test]
 fn a_read_by_identity_answers_stretches_whose_positions_are_the_per_position_reads() {
     let febe = surface();
-    let issue = |session: SessionId, op: Op| match febe.execute(session, Request::from(op)) {
-        Response::Rejected(rej) => panic!("the fixture's requests are answered: {rej}"),
-        answered => answered,
-    };
-    let boot = febe.bootstrap_session();
-    let Response::MaybeAddr { addr: Some(prefix), .. } = issue(boot, Op::NextAccountPrefix { parent: addr(&[1]) }) else { panic!("a delegable prefix") };
-    let Response::AckAddr { addr: account, .. } = issue(boot, Op::Delegate { new_prefix: prefix.tumbler().clone(), new_id: DRAFT_OWNER }) else { panic!("delegated") };
-    let owner = febe.open_session(DRAFT_OWNER);
-    let Response::AckAddr { addr: doc, at: typed, .. } = issue(owner, Op::CreateNewDocument { account, published: Some(false) }) else { panic!("a draft") };
+    let (owner, account) = seated_owner(&febe, ["a delegable prefix", "delegated"]);
+    let Response::AckAddr { addr: doc, at: typed, .. } = issue(&febe, owner, Op::CreateNewDocument { account, published: Some(false) }) else { panic!("a draft") };
     let byte = |b: u8| Val::new(vec![b]);
     let first = vec![byte(b'a'), byte(b'b'), Val::new(b"chunk".to_vec()), byte(0xe2), byte(0x28), byte(b'c')];
-    let Response::AckAddr { at: typed, .. } = issue(owner, Op::Insert { doc: doc.clone(), at: VPos::content(Nat::from(1u32)), values: first, deposit: Deposit::Undeclared, as_of: typed }) else { panic!("the first write") };
-    let second = Op::Insert { doc: doc.clone(), at: VPos::content(Nat::from(7u32)), values: vec![byte(b'd'), byte(b'e')], deposit: Deposit::Undeclared, as_of: typed };
-    assert!(matches!(issue(owner, second), Response::AckAddr { .. }), "the second write");
-    let elem = |subspace: Nat, ordinal: u32| skep_address::elem_addr(skep_address::ElemPos { doc: doc.clone(), subspace, ordinal: Nat::from(ordinal) }).expect("an element address");
+    let Response::AckAddr { at: typed, .. } = issue(&febe, owner, insert_at(&doc, 1, first, Deposit::Undeclared, typed)) else { panic!("the first write") };
+    let second = insert_at(&doc, 7, vec![byte(b'd'), byte(b'e')], Deposit::Undeclared, typed);
+    assert!(matches!(issue(&febe, owner, second), Response::AckAddr { .. }), "the second write");
+    let elem = |subspace: Nat, ordinal: u32| elem_at(&doc, subspace, ordinal, "an element address");
     let content = |ordinal: u32| elem(skep_address::content_subspace(), ordinal);
     let span = |start: Address, width: u32| AskedIspan { start, width: Nat::from(width) };
     let read = |spans: Vec<AskedIspan>| match febe.execute(owner, Request::from(Op::RetrieveI { spans })) {

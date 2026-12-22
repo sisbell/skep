@@ -186,6 +186,26 @@ fn resolve(gap: u32, choice: Choice) -> Options {
     }
 }
 
+/// The person's resolutions of gap 1, one for each choice `given` holds,
+/// in order.
+fn at_gap_1(given: [&Option<Choice>; 2]) -> Vec<Resolution> {
+    given.into_iter().flatten().map(|choice| Resolution { gap: GapId(1), choice: choice.clone(), by: ResolvedBy::Person }).collect()
+}
+
+/// A side over a base of `n` words: the base with one fresh word, `fresh`,
+/// right after `D·k`, `0` the document's start.
+fn fresh_after(n: u64, k: u64, fresh: u64) -> Vec<Ispan> {
+    let mut side = Vec::new();
+    if k > 0 {
+        side.push(rd(1, k));
+    }
+    side.push(rd(fresh, 1));
+    if k < n {
+        side.push(rd(k + 1, n - k));
+    }
+    side
+}
+
 // ── the §9 vectors ───────────────────────────────────────────────────────
 
 /// (a) disjoint: "big " at `D·4|D·5` on A, `8–11` removed on B — the two
@@ -1172,9 +1192,7 @@ fn a_choice_beside_a_sides_order_names_the_gap_the_report_numbers() {
         (Placement::Order(vec![SideIx(0)]), Some(ResolvedBy::Person))
     );
     assert_eq!((gap_ispans(&c)[2].clone(), c.gaps[2].settled), (gap_ispans(&report)[2].clone(), false), "gap 3 inside A B");
-    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
-    let again = compose_ispans(&[rd(1, 5)], &d(), &sides, None, &recorded(&c).options(), &unread);
-    assert_eq!((ispans(&again), &again.gaps), (ispans(&c), &c.gaps));
+    composed_again_from_its_record(&[rd(1, 5)], &sides, &c);
 }
 
 /// The dedup's log names the report's number under the side's order.
@@ -1306,9 +1324,7 @@ fn a_holders_choice_and_a_sides_order_in_one_list_name_the_reports_gaps() {
         (gap_ispans(&c)[2].clone(), c.gaps[2].placed.clone()),
         (gap_ispans(&report)[2].clone(), Placement::Order(vec![SideIx(0)]))
     );
-    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
-    let again = compose_ispans(&[rd(1, 5)], &d(), &sides, None, &recorded(&c).options(), &unread);
-    assert_eq!((ispans(&again), &again.gaps), (ispans(&c), &c.gaps));
+    composed_again_from_its_record(&[rd(1, 5)], &sides, &c);
 }
 
 /// Among three sides, every gap keeps its number under a chosen order.
@@ -1343,9 +1359,7 @@ fn among_three_sides_every_gap_keeps_its_number_under_a_chosen_order() {
         c.gaps.iter().map(|g| (g.placed.clone(), g.resolved_by.clone())).collect();
     let by_person = |side| (Placement::Order(vec![SideIx(side)]), Some(ResolvedBy::Person));
     assert_eq!(placed, vec![by_person(2), by_person(1)]);
-    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
-    let again = compose_ispans(&[rd(1, 3)], &d(), &sides, None, &recorded(&c).options(), &unread);
-    assert_eq!((ispans(&again), &again.gaps), (ispans(&c), &c.gaps));
+    composed_again_from_its_record(&[rd(1, 3)], &sides, &c);
 }
 
 /// The gaps only a chosen order makes are numbered after the report's last.
@@ -1370,9 +1384,7 @@ fn the_gaps_a_chosen_order_makes_are_numbered_after_the_reports_last_moves_first
     let numbered: Vec<(u32, GapKind)> = c.gaps.iter().map(|g| (g.id.0, g.kind)).collect();
     assert_eq!(numbered, vec![(1, GapKind::Moves), (2, GapKind::Moves), (3, GapKind::Cut)]);
     assert_eq!(gap_ispans(&c)[0], vec![(2, rd(3, 1)), (0, rd(2, 1))], "gap 1 holds side 0's reorder");
-    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
-    let again = compose_ispans(&[rd(1, 3)], &d(), &sides, None, &recorded(&c).options(), &unread);
-    assert_eq!((ispans(&again), &again.gaps), (ispans(&c), &c.gaps));
+    composed_again_from_its_record(&[rd(1, 3)], &sides, &c);
 }
 
 /// Two collisions no side filled keep their numbers under a chosen order.
@@ -1399,9 +1411,7 @@ fn two_collisions_no_side_filled_keep_their_numbers_under_a_chosen_order() {
     assert_eq!(c.gaps.iter().map(|g| g.id.0).collect::<Vec<_>>(), vec![1, 2, 3]);
     assert_eq!(anchors(&c)[1..], [(Some(5), None), (Some(2), Some(7))], "Q after D at the end, P after B");
     assert_eq!((c.gaps[1].placed.clone(), c.gaps[1].settled, c.gaps[2].settled), (Placement::Omitted, true, false));
-    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
-    let again = compose_ispans(&[rd(1, 7)], &d(), &sides, None, &recorded(&c).options(), &unread);
-    assert_eq!((ispans(&again), &again.gaps), (ispans(&c), &c.gaps));
+    composed_again_from_its_record(&[rd(1, 7)], &sides, &c);
 }
 
 /// A holder's choice numbers every other gap as at its default: sides 0 and
@@ -1461,9 +1471,7 @@ fn a_gap_that_keeps_other_words_beside_the_moved_ones_keeps_its_number() {
     assert_eq!(ispans(&c), vec![rd(1, 4), rd(16, 2), rd(12, 2), rd(5, 4), rd(20, 3), rd(9, 3)]);
     assert_eq!(c.gaps.iter().map(|g| g.id.0).collect::<Vec<_>>(), vec![1, 2]);
     assert_eq!(kinds(&c), vec![(GapKind::Moves, true), (GapKind::Order, true)]);
-    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
-    let again = compose_ispans(&base(), &d(), &sides, None, &recorded(&c).options(), &unread);
-    assert_eq!((ispans(&again), &again.gaps), (ispans(&c), &c.gaps));
+    composed_again_from_its_record(&base(), &sides, &c);
 }
 
 // ── the resolutions ──────────────────────────────────────────────────────
@@ -1984,17 +1992,7 @@ fn the_line_rule_holds_over_generated_lines() {
                 .collect()
         };
         let (i, j) = (rng.below(n + 1), rng.below(n + 1));
-        let at = |k: u64, fresh: u64| {
-            let mut side = Vec::new();
-            if k > 0 {
-                side.push(rd(1, k));
-            }
-            side.push(rd(fresh, 1));
-            if k < n {
-                side.push(rd(k + 1, n - k));
-            }
-            side
-        };
+        let at = |k: u64, fresh: u64| fresh_after(n, k, fresh);
         let sides = two(at(i, 100), at(j, 101));
         let c = compose_ispans(&[rd(1, n)], &d(), &sides, None, &Options::default(), &values);
         let say = format!("case {case}: {:?}, after {i} and {j}", String::from_utf8_lossy(&base));
@@ -2003,18 +2001,32 @@ fn the_line_rule_holds_over_generated_lines() {
             assert_eq!(kinds(&c), vec![(GapKind::Order, false)], "{say}");
             continue;
         }
-        let (lo, hi) = (i.min(j) as usize, i.max(j) as usize);
-        let between = &base[lo..hi];
-        let start = lo == 0 || base[lo - 1] == b'\n';
-        let breaks = between.iter().filter(|b| **b == b'\n').count();
-        let meets =
-            (breaks == 1 && between.last() == Some(&b'\n') && !start) || (breaks == 0 && start);
+        let meets = meets_directly(&base, i, j);
         let expected =
             if meets { vec![(GapKind::Line, false), (GapKind::Line, false)] } else { vec![] };
         assert_eq!(kinds(&c), expected, "{say}");
         asked += usize::from(meets);
     }
     assert!(asked > 100, "the line rule fired in {asked} cases");
+}
+
+/// The values of a base of `bytes` at `D·1…`, each `(position, byte)` of
+/// `fresh` beside them, adding each ispan's width read to `asked`.
+fn counted_bytes<'a, const N: usize>(
+    bytes: &'a [u8],
+    fresh: [(u64, u8); N],
+    asked: &'a std::cell::Cell<u64>,
+) -> impl Fn(SideIx, &Ispan) -> Option<Vec<Item>> + 'a {
+    move |_: SideIx, ispan: &Ispan| {
+        asked.set(asked.get() + ispan.width);
+        (ispan.i_start..ispan.reach())
+            .map(|p| match fresh.iter().find(|(at, _)| *at == p) {
+                Some((_, byte)) => Some(vec![*byte]),
+                None if (1..=bytes.len() as u64).contains(&p) => Some(vec![bytes[p as usize - 1]]),
+                None => None,
+            })
+            .collect()
+    }
 }
 
 /// Composes over a base of `bytes` at `D·1…`, one side adding "x" right
@@ -2025,28 +2037,8 @@ fn compose_over_bytes(bytes: &[u8], i: u64, j: u64) -> (Composed, u64) {
     let n = bytes.len() as u64;
     let (x, y) = (n + 10, n + 20);
     let asked = std::cell::Cell::new(0u64);
-    let values = |_: SideIx, ispan: &Ispan| -> Option<Vec<Item>> {
-        asked.set(asked.get() + ispan.width);
-        (ispan.i_start..ispan.reach())
-            .map(|p| match p {
-                p if p == x => Some(vec![b'x']),
-                p if p == y => Some(vec![b'y']),
-                p if (1..=n).contains(&p) => Some(vec![bytes[p as usize - 1]]),
-                _ => None,
-            })
-            .collect()
-    };
-    let at = |k: u64, fresh: u64| {
-        let mut side = Vec::new();
-        if k > 0 {
-            side.push(rd(1, k));
-        }
-        side.push(rd(fresh, 1));
-        if k < n {
-            side.push(rd(k + 1, n - k));
-        }
-        side
-    };
+    let values = counted_bytes(bytes, [(x, b'x'), (y, b'y')], &asked);
+    let at = |k: u64, fresh: u64| fresh_after(n, k, fresh);
     let sides = two(at(i, x), at(j, y));
     let c = compose_ispans(&[rd(1, n)], &d(), &sides, None, &Options::default(), &values);
     (c, asked.get())
@@ -2335,16 +2327,7 @@ fn many_removals_beside_one_addition_are_read_a_line_or_two_from_it() {
     let bytes: Vec<u8> = b"ab\n".iter().copied().cycle().take(n as usize).collect();
     let x = n + 10;
     let asked = std::cell::Cell::new(0u64);
-    let values = |_: SideIx, ispan: &Ispan| -> Option<Vec<Item>> {
-        asked.set(asked.get() + ispan.width);
-        (ispan.i_start..ispan.reach())
-            .map(|p| match p {
-                p if p == x => Some(vec![b'x']),
-                p if (1..=n).contains(&p) => Some(vec![bytes[p as usize - 1]]),
-                _ => None,
-            })
-            .collect()
-    };
+    let values = counted_bytes(&bytes, [(x, b'x')], &asked);
     let removing: Vec<Ispan> = (0..lines).map(|k| rd(3 * k + 2, 2)).collect();
     let at_end = vec![rd(1, n), rd(x, 1)];
     let inside = vec![rd(1, 2), rd(x, 1), rd(3, n - 2)];
@@ -2386,16 +2369,7 @@ fn many_removals_inside_one_line_beside_one_addition_read_the_line_once() {
     bytes.push(b'\n');
     let x = n + 10;
     let asked = std::cell::Cell::new(0u64);
-    let values = |_: SideIx, ispan: &Ispan| -> Option<Vec<Item>> {
-        asked.set(asked.get() + ispan.width);
-        (ispan.i_start..ispan.reach())
-            .map(|p| match p {
-                p if p == x => Some(vec![b'x']),
-                p if (1..=n).contains(&p) => Some(vec![bytes[p as usize - 1]]),
-                _ => None,
-            })
-            .collect()
-    };
+    let values = counted_bytes(&bytes, [(x, b'x')], &asked);
     let removing: Vec<Ispan> = (0..pairs).map(|k| rd(2 * k + 2, 1)).chain([rd(n, 1)]).collect();
     let sides = two(removing, vec![rd(1, n), rd(x, 1)]);
     let c = compose_ispans(&[rd(1, n)], &d(), &sides, None, &Options::default(), &values);
@@ -2885,6 +2859,26 @@ fn recorded(c: &Composed) -> Record {
     Record::from_value(&record.to_value()).expect("the record reads back")
 }
 
+/// Asserts the composition `c` over `base` and `sides` ignored no
+/// resolution and is made again from the options its record holds.
+fn composed_again_from_its_record(base: &[Ispan], sides: &[(SideIx, Vec<Ispan>)], c: &Composed) {
+    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
+    let again = compose_ispans(base, &d(), sides, None, &recorded(c).options(), &unread);
+    assert_eq!((ispans(&again), &again.gaps), (ispans(c), &c.gaps));
+}
+
+/// Whether the spot between `x` and `y` stands together in `spine`, the
+/// survivors' order over a base of `n` words: `0` the document's start,
+/// `n + 1` its end.
+fn together_in(spine: &[u64], n: u64, (x, y): (u64, u64)) -> bool {
+    match (x, y) {
+        (0, y) if y == n + 1 => spine.is_empty(),
+        (0, y) => spine.first() == Some(&y),
+        (x, y) if y == n + 1 => spine.last() == Some(&x),
+        (x, y) => spine.windows(2).any(|w| w == [x, y]),
+    }
+}
+
 /// A value read as `compose_ispans` takes one.
 type Values<'a> = &'a dyn Fn(SideIx, &Ispan) -> Option<Vec<Item>>;
 
@@ -2972,15 +2966,7 @@ fn a_record_recomposes_every_place_and_choice_its_merger_made() {
         for place in &places {
             for pick in &picks {
                 for given in [[place, pick], [pick, place]] {
-                    let resolutions: Vec<Resolution> = given
-                        .into_iter()
-                        .flatten()
-                        .map(|choice| Resolution {
-                            gap: GapId(1),
-                            choice: choice.clone(),
-                            by: ResolvedBy::Person,
-                        })
-                        .collect();
+                    let resolutions = at_gap_1(given);
                     let options =
                         Options { resolutions: resolutions.clone(), ..Options::default() };
                     let first = compose_ispans(base, &d(), sides, None, &options, values);
@@ -3035,15 +3021,7 @@ fn a_record_restates_a_move_over_an_ispan_placed_twice() {
     for place in &places {
         for pick in &picks {
             for given in [[place, pick], [pick, place]] {
-                let resolutions: Vec<Resolution> = given
-                    .into_iter()
-                    .flatten()
-                    .map(|choice| Resolution {
-                        gap: GapId(1),
-                        choice: choice.clone(),
-                        by: ResolvedBy::Person,
-                    })
-                    .collect();
+                let resolutions = at_gap_1(given);
                 let options = Options { resolutions: resolutions.clone(), ..Options::default() };
                 let first = compose_ispans(&twice, &d(), &sides, None, &options, &unread);
                 let again =
@@ -3523,12 +3501,7 @@ fn the_one_rule_holds_over_generated_inputs() {
         // stand apart in the spine, the mover's order of the survivors.
         let spine: Vec<u64> = a.order.iter().copied().filter(kept).collect();
         let survives = |p: u64| p == 0 || p == n + 1 || kept(&p);
-        let together_in_spine = |(x, y): (u64, u64)| match (x, y) {
-            (0, y) if y == n + 1 => spine.is_empty(),
-            (0, y) => spine.first() == Some(&y),
-            (x, y) if y == n + 1 => spine.last() == Some(&x),
-            (x, y) => spine.windows(2).any(|w| w == [x, y]),
-        };
+        let together_in_spine = |spot: (u64, u64)| together_in(&spine, n, spot);
         let cut = [&own_a, &own_b].iter().any(|side| {
             side.spots(n)
                 .into_iter()
@@ -3721,12 +3694,7 @@ fn a_move_is_no_touch_and_a_cut_defaults_after_its_left_anchor() {
         let c = compose(&[rd(1, n)], &two(mover, editor.ispans(n)));
         let spine: Vec<u64> =
             order.iter().copied().filter(|p| !editor.removed.contains(p)).collect();
-        let together = |(x, y): (u64, u64)| match (x, y) {
-            (0, y) if y == n + 1 => spine.is_empty(),
-            (0, y) => spine.first() == Some(&y),
-            (x, y) if y == n + 1 => spine.last() == Some(&x),
-            (x, y) => spine.windows(2).any(|w| w == [x, y]),
-        };
+        let together = |spot: (u64, u64)| together_in(&spine, n, spot);
         let spots = editor.spots(n);
         let apart = spots.iter().any(|s| !together(*s));
         assert_eq!(c.gaps.iter().any(|g| !g.settled), apart, "{say}; gaps {:?}", c.gaps);
@@ -4195,12 +4163,7 @@ fn three_sides_keep_every_addition_once_and_fold_as_two() {
         // spine, the head's order of the survivors.
         let spine: Vec<u64> = sides[0].order.iter().copied().filter(kept).collect();
         let survives = |p: u64| p == 0 || p == n + 1 || kept(&p);
-        let together_in_spine = |(x, y): (u64, u64)| match (x, y) {
-            (0, y) if y == n + 1 => spine.is_empty(),
-            (0, y) => spine.first() == Some(&y),
-            (x, y) if y == n + 1 => spine.last() == Some(&x),
-            (x, y) => spine.windows(2).any(|w| w == [x, y]),
-        };
+        let together_in_spine = |spot: (u64, u64)| together_in(&spine, n, spot);
         let cut = owns.iter().any(|side| {
             side.spots(n)
                 .into_iter()

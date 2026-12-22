@@ -26,6 +26,11 @@
 
 use super::*;
 
+/// The documents `dialer` served a `doc_metadata` for, in order.
+fn metadata_read(dialer: &Scripted) -> Vec<String> {
+    dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].as_str().unwrap().to_string()).collect()
+}
+
 /// §1.3's reads IN ORDER, every one AT THE HEAD (skep #1144): the
 /// document's metadata, the daughter's for the base the board recorded for
 /// it (skep #1113), the head's OPENING FENCE — its `doc_metadata` — then
@@ -72,11 +77,7 @@ fn compose_reads_in_the_records_order_and_writes_nothing() {
         "the line rule's read, through the head: {through:?}"
     );
     assert!(merged.composed.gaps.is_empty(), "{:?}", merged.composed.gaps);
-    let metadata: Vec<String> = dialer
-        .frames("doc_metadata")
-        .iter()
-        .map(|f| f["docs"][0].as_str().unwrap().to_string())
-        .collect();
+    let metadata = metadata_read(&dialer);
     assert_eq!(
         metadata,
         [D.to_string(), format!("{D}.1.1"), format!("{D}.2"), format!("{D}.2")],
@@ -574,9 +575,7 @@ fn a_documents_own_arrangement_is_read_with_own_where_its_count_is_above_0() {
     );
     let session = sign_in(&board, &signer);
     land(&board, &merged, shot(&session, &signer)).expect("landed");
-    let record = current(&board, Some(&token()), &a(K), &merged.key)
-        .expect("the lookup")
-        .expect("a current record");
+    let record = current_record(&board, &merged.key, "a current record");
     assert_eq!(record.base, a(D));
     dialer.clear();
     assert_eq!(verify(&board, Some(&token()), &record).expect("verified"), Verdict::Equal);
@@ -670,9 +669,7 @@ fn a_named_base_beside_member_sides_is_checked_against_the_recorded_bases() {
     assert_eq!(merged.key.base, a(D));
     let session = sign_in(&board, &signer);
     land(&board, &merged, shot(&session, &signer)).expect("landed");
-    let record = current(&board, Some(&token()), &a(K), &merged.key)
-        .expect("the lookup")
-        .expect("a current record");
+    let record = current_record(&board, &merged.key, "a current record");
     assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
     let over_the_address = Record { base: by_address.clone(), ..record };
     dialer.clear();
@@ -772,11 +769,7 @@ fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves(
             "find_links_ftt"
         ]
     );
-    let metadata: Vec<String> = dialer
-        .frames("doc_metadata")
-        .iter()
-        .map(|f| f["docs"][0].as_str().unwrap().to_string())
-        .collect();
+    let metadata = metadata_read(&dialer);
     let head = format!("{D}.2");
     assert_eq!(
         metadata,
@@ -812,9 +805,7 @@ fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves(
     assert_eq!(member.ispans, vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)]);
     // The record names the fork's base — the served source — and
     // `verify` re-reads it off the board and recomputes M.
-    let record = current(&board, Some(&token()), &a(K), &merged.key)
-        .expect("the lookup")
-        .expect("a current record");
+    let record = current_record(&board, &merged.key, "a current record");
     assert_eq!(record.base, a(&format!("{D}.1")));
     assert_eq!(record.link.as_ref(), Some(link));
     assert_eq!(verify(&board, Some(&token()), &record).expect("verified"), Verdict::Equal);
@@ -896,11 +887,7 @@ fn a_staged_fork_composes_over_the_base_the_board_records_never_its_source() {
     dialer.clear();
     let inputs = Inputs { head: a(&v3), sides: vec![Side::Fork(a(y))], ..race_inputs() };
     let merged = compose(&board, Some(&token()), &inputs).expect("composed");
-    let metadata: Vec<String> = dialer
-        .frames("doc_metadata")
-        .iter()
-        .map(|f| f["docs"][0].as_str().unwrap().to_string())
-        .collect();
+    let metadata = metadata_read(&dialer);
     assert_eq!(
         metadata,
         [D.to_string(), y.to_string(), v3.clone(), y.to_string(), v3.clone()],
@@ -926,9 +913,7 @@ fn a_staged_fork_composes_over_the_base_the_board_records_never_its_source() {
     // recorded base, which nothing has moved since.
     let session = sign_in(&board, &signer);
     land(&board, &merged, draft_landing(&session, &signer, None)).expect("landed");
-    let record = current(&board, Some(&token()), &a(K), &merged.key)
-        .expect("the lookup")
-        .expect("a current record");
+    let record = current_record(&board, &merged.key, "a current record");
     assert_eq!(record.base, a(&v2));
     assert_eq!(verify(&board, Some(&token()), &record).expect("verified"), Verdict::Equal);
 }
@@ -979,11 +964,7 @@ fn a_forks_anchor_is_its_recorded_base_else_its_source_each_in_the_documents_cha
         .expect("the alternative composes");
     assert_eq!(merged.key.base, a(&v1), "the base the alternative inherited");
     assert_eq!(m_ispans(&merged), the_big_cat);
-    let metadata: Vec<String> = dialer
-        .frames("doc_metadata")
-        .iter()
-        .map(|f| f["docs"][0].as_str().unwrap().to_string())
-        .collect();
+    let metadata = metadata_read(&dialer);
     let head = format!("{D}.2");
     assert_eq!(
         metadata,
@@ -1204,8 +1185,7 @@ fn origins_are_bare_documents_so_anchors_resolve() {
 /// its image served, never at the position.
 #[test]
 fn a_draft_at_a_position_retries_history_busy_then_refuses() {
-    let (dialer, board, signer) = open(World::window_and_draft());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(World::window_and_draft());
     let at = dialer.world().position;
     dialer.world().busy = 1;
     dialer.clear();
@@ -1214,7 +1194,7 @@ fn a_draft_at_a_position_retries_history_busy_then_refuses() {
         base: Some(a(&format!("{D}.1"))),
         ..race_inputs()
     };
-    let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
     assert_eq!(m_ispans(&merged), vec![ispan(D, 1, 4), ispan(Z, 1, 5), ispan(D, 5, 7), ispan(S, 1, 3)]);
     assert_eq!(
         merged.families,
@@ -1249,7 +1229,7 @@ fn a_draft_at_a_position_retries_history_busy_then_refuses() {
         "the record's side names the position named, and the draft's state there — its last change the world's last commit"
     );
     dialer.clear();
-    land(&board, &merged, shot(&session, &signer)).expect("landed");
+    land(board, &merged, shot(&session, &signer)).expect("landed");
     assert!(dialer.ops().iter().all(|o| !o.starts_with("at:")), "the shot reads nothing at a position: {:?}", dialer.ops());
     assert_eq!(
         dialer.frames("retrieve_i"),
@@ -1257,7 +1237,7 @@ fn a_draft_at_a_position_retries_history_busy_then_refuses() {
         "the draft's words by the addresses its image served"
     );
     dialer.world().busy = 10;
-    assert_eq!(compose(&board, Some(&token()), &inputs), Err(Refusal::HistoryBusy));
+    assert_eq!(compose(board, Some(&token()), &inputs), Err(Refusal::HistoryBusy));
 }
 
 /// THE RECORD NAMES THE POSITION A DRAFT SIDE WAS READ AT (skep #453): a
@@ -1274,12 +1254,11 @@ fn a_draft_at_a_position_retries_history_busy_then_refuses() {
 /// draft as it stands, and is refused by name against the moved base.
 #[test]
 fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
-    let (dialer, board, signer) = open(World::window_and_draft());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(World::window_and_draft());
     let read_at = dialer.world().position;
     let inputs =
         Inputs { sides: vec![Side::Draft { at: a(S), position: None }], ..race_inputs() };
-    let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
     assert_eq!(
         merged.record.sides[1],
         SideAt::Draft { at: a(S), position: Some(read_at), arranged: SideState::At(read_at) },
@@ -1292,12 +1271,10 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
     assert_eq!((fenced(S), fenced(&format!("{D}.2"))), (2, 2), "the draft and the head each read before their images and after: {ops:?}");
     // The shot renders the draft and keeps its recorded base; the record
     // read back names the position.
-    let landed = land(&board, &merged, shot(&session, &signer)).expect("landed");
+    let landed = land(board, &merged, shot(&session, &signer)).expect("landed");
     let Landed::Member { address, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(address.to_string(), format!("{D}.3"));
-    let record = current(&board, Some(&token()), &a(K), &merged.key)
-        .expect("the lookup")
-        .expect("the record");
+    let record = current_record(board, &merged.key, "the record");
     assert_eq!(
         record.sides[1],
         SideAt::Draft { at: a(S), position: Some(read_at), arranged: SideState::At(read_at) }
@@ -1331,7 +1308,7 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
         "the premise: as of the record's position, the base that stood"
     );
     dialer.clear();
-    assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
+    assert_eq!(verify(board, Some(&token()), &record), Ok(Verdict::Equal));
     for op in ["doc_metadata", "retrieve_doc_v_span_set", "image", "compare"] {
         let positions = dialer.positions(op);
         assert!(
@@ -1353,14 +1330,14 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
         other => panic!("{other:?}"),
     }
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, vec![ispan(D, 1, 11)]);
-    assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
+    assert_eq!(verify(board, Some(&token()), &record), Ok(Verdict::Equal));
     let mut headless = record.clone();
     let SideAt::Draft { position, .. } = &mut headless.sides[1] else {
         panic!("the draft side")
     };
     *position = None;
     assert_eq!(
-        verify(&board, Some(&token()), &headless),
+        verify(board, Some(&token()), &headless),
         Err(Refusal::DraftBaseDisagrees {
             side: Side::Draft { at: a(S), position: None },
             named: a(&format!("{D}.1")),
@@ -1411,11 +1388,7 @@ fn a_draft_sides_base_is_read_off_the_board_and_a_named_one_must_agree() {
         Some(format!("{D}.2").as_str()),
         "the line rule's read, through the head"
     );
-    let metadata: Vec<String> = dialer
-        .frames("doc_metadata")
-        .iter()
-        .map(|f| f["docs"][0].as_str().unwrap().to_string())
-        .collect();
+    let metadata = metadata_read(&dialer);
     let head = format!("{D}.2");
     assert_eq!(
         metadata,
@@ -1802,8 +1775,7 @@ fn lined_world() -> World {
 /// Equal.
 #[test]
 fn a_line_edge_reads_the_base_text_in_one_read_through_the_head() {
-    let (dialer, board, signer) = open(lined_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(lined_world());
     let head = vec![ispan(D, 1, 29), ispan(D, 36, 10), ispan(D, 30, 6)];
     let daughter = vec![ispan(D, 1, 25), ispan(D, 46, 9), ispan(D, 26, 10)];
     let bytes: Vec<u8> = b"one\ntwo reads the model. The\nthree\nh1\nh2 The\nEvery\ns1 ".to_vec();
@@ -1814,7 +1786,7 @@ fn a_line_edge_reads_the_base_text_in_one_read_through_the_head() {
         dialer.clear();
         let options = Options { dedup, ..Options::default() };
         let inputs = Inputs { options: options.clone(), ..race_inputs() };
-        let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+        let merged = compose(board, Some(session.token()), &inputs).expect("composed");
         let reads = dialer.frames("retrieve_v");
         assert_eq!(reads.len(), 1, "dedup {dedup}: one read: {:?}", dialer.ops());
         assert_eq!(
@@ -1837,16 +1809,14 @@ fn a_line_edge_reads_the_base_text_in_one_read_through_the_head() {
             "dedup {dedup}: the composition read an ispan at a time"
         );
     }
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    land(&board, &merged, shot(&session, &signer)).expect("landed at the defaults");
-    let record = current(&board, Some(&token()), &a(K), &merged.key)
-        .expect("the lookup")
-        .expect("the record");
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    land(board, &merged, shot(&session, &signer)).expect("landed at the defaults");
+    let record = current_record(board, &merged.key, "the record");
     assert_eq!(
         record.gaps.iter().map(|g| g.kind).collect::<Vec<_>>(),
         [GapKind::Line, GapKind::Line]
     );
-    assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
+    assert_eq!(verify(board, Some(&token()), &record), Ok(Verdict::Equal));
 }
 
 /// THE LINE RULE READS WHAT DECIDES IT, WHATEVER THE DOCUMENT'S LENGTH
@@ -2175,14 +2145,13 @@ fn file_of(count: u64) -> World {
 #[test]
 fn the_joins_oracle_over_a_file_past_the_operand_budget_reads_its_pages() {
     for count in [4_200u64, 5_000] {
-        let (dialer, board, signer) = open(file_of(count));
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+        let (dialer, board, signer, session) = signed_in(file_of(count));
+        let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
         assert_eq!(merged.composed.counts.m as u64, count + 2);
-        land(&board, &merged, shot(&session, &signer)).expect("landed");
-        let record = current(&board, Some(&token()), &a(K), &merged.key).expect("the lookup").expect("the record");
+        land(board, &merged, shot(&session, &signer)).expect("landed");
+        let record = current_record(board, &merged.key, "the record");
         dialer.clear();
-        assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal), "{count} ispans: the join agrees with the board's");
+        assert_eq!(verify(board, Some(&token()), &record), Ok(Verdict::Equal), "{count} ispans: the join agrees with the board's");
         let frames = dialer.frames("compare");
         println!("M5 check_join over a file of {count} ispans: {} compare frame(s)", frames.len());
         assert_eq!(frames.len(), 6, "{count} ispans: two pages of the base against three of the sides");

@@ -104,8 +104,8 @@ use skep_identity::{
 use skep_signature::HybridSigner;
 
 use crate::common::{
-    bare, board, claim, insert_text, keyed_sub_account, keygen, mint, recording_board, sole, spawn,
-    typed_at, wire_delegate, wire_session,
+    bare, board, claim, claimed_and_signed_in, insert_text, keyed_sub_account, keygen, mint,
+    recording_board, sole, spawn, typed_at, wire_delegate, wire_session,
 };
 
 // The binary's counting allocator, which the heap cells measure a
@@ -330,8 +330,7 @@ pub(crate) fn shot(
 #[test]
 fn a_one_word_merge_lands_into_a_document_of_5_000_ispans_as_one_shot_of_its_change() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let d = published_document(&rig.board, &session, &rig.device);
     // The document's own words: a declared deposit while it holds no member.
     let count = 5_000u64;
@@ -351,7 +350,7 @@ fn a_one_word_merge_lands_into_a_document_of_5_000_ispans_as_one_shot_of_its_cha
     let daughter = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, count)), &side_list);
     assert_eq!((base.to_string(), head.to_string(), daughter.to_string()), (format!("{d}.1"), format!("{d}.2"), format!("{d}.1.1")));
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Member(daughter.clone())], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter.clone())], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     assert_eq!(merged.composed.counts.m, 5_002, "the document, the daughter's word and the head's");
     let journal_bytes = || -> u64 {
@@ -412,27 +411,41 @@ fn rd(d: &Address, s: u64, w: u64) -> Ispan {
     Ispan::new(d.clone(), s, w)
 }
 
+/// A fresh document on `board` with its base version `D.1` "the cat sat"
+/// and its head `D.2` "the big cat sat".
+fn race_on(board: &Board, session: &Session<'_>, device: &HybridSigner, bare: &Token) -> (Address, Address, Address) {
+    let d = published_document(board, session, device);
+    let base = shot(board, session, device, bare, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
+    let head = shot(
+        board,
+        session,
+        device,
+        bare,
+        &d,
+        Some((&base, 11)),
+        &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "big " }, Staged::Own { from: 5, text: "cat sat" }],
+    );
+    assert_eq!((base.to_string(), head.to_string()), (format!("{d}.1"), format!("{d}.2")));
+    (d, base, head)
+}
+
+/// The inputs of a merge of `sides` into `head`, a member of `doc`: the
+/// base derived, the options the defaults, `kind` the record kind.
+fn merge_of(doc: &Address, head: &Address, sides: Vec<Side>, kind: &Address) -> Inputs {
+    Inputs { doc: doc.clone(), head: head.clone(), base: None, sides, options: Default::default(), kind: kind.clone() }
+}
+
 /// ONE WHOLE MERGE: the race shape of the record's §9 — the base "the cat
 /// sat", the head adding "big " at `D·4|D·5`, the daughter removing " sat"
 /// — composed and landed, then every read-back the record names.
 #[test]
 fn one_whole_merge_lands_on_the_trunk_with_its_record() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), true);
-    let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
-    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
-    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
-        .expect("a content session");
-    let token = session.token().clone();
-    let bare_token = bare(&board, PRINCIPAL);
+    let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
 
     // The document, its base version and the two versions off it.
-    let d = published_document(&board, &session, &device);
+    let d = published_document(board, &session, &device);
     let base = shot(
-        &board,
+        board,
         &session,
         &device,
         &bare_token,
@@ -442,12 +455,12 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     );
     assert_eq!(base.to_string(), format!("{d}.1"), "the birth version");
     assert_eq!(
-        image(&board, &token, &base, 11),
+        image(board, &token, &base, 11),
         vec![(format!("{d}.0.1.1"), 11)],
         "one ispan of the document's own chain"
     );
     let head = shot(
-        &board,
+        board,
         &session,
         &device,
         &bare_token,
@@ -461,12 +474,12 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     );
     assert_eq!(head.to_string(), format!("{d}.2"), "the trunk's next member");
     assert_eq!(
-        image(&board, &token, &head, 15),
+        image(board, &token, &head, 15),
         vec![(format!("{d}.0.1.1"), 4), (format!("{d}.0.1.12"), 4), (format!("{d}.0.1.5"), 7)],
         "the fresh text minted at D·12"
     );
     let daughter = shot(
-        &board,
+        board,
         &session,
         &device,
         &bare_token,
@@ -480,25 +493,18 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
         "a base the trunk has moved past yields the base's own DAUGHTER"
     );
     assert_eq!(
-        head_of(&board, Some(&token), &d).expect("the feed walk"),
+        head_of(board, Some(&token), &d).expect("the feed walk"),
         Some(head.clone()),
         "the head member off the feed"
     );
 
     // The kind: a document of the account standing as the record kind's type.
-    let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
+    let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
 
     // COMPOSE: the reads, the walk, nothing written.
     let before = board.health().unwrap().log_position();
-    let inputs = Inputs {
-        doc: d.clone(),
-        head: head.clone(),
-        base: None,
-        sides: vec![Side::Member(daughter.clone())],
-        options: Default::default(),
-        kind: kind.clone(),
-    };
-    let merged = compose(&board, Some(&token), &inputs).expect("composed");
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter.clone())], &kind);
+    let merged = compose(board, Some(&token), &inputs).expect("composed");
     assert_eq!(
         merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>(),
         vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)],
@@ -514,7 +520,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
 
     // LAND as a shot, the merger the session's facts and the device key.
     let merger = Merger { token: session.token(), account: session.account(), signer: &device };
-    let landed = land(&board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
+    let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
         .expect("landed");
     let Landed::Member { address: member, position, claims, record: link, retries, .. } =
         landed.clone()
@@ -533,18 +539,18 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     // positions removed, no ispan placed — so `placed` counts none, the
     // stretch list the board serves says where the change lies, the member
     // stands one deep in its chain of bases, and its arrangement is M.
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[member.to_string()])));
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[member.to_string()])));
     assert_eq!(meta["placed"].as_str(), Some("0"), "{meta}");
     assert_eq!(meta["stretches"], serde_json::json!([{"start": "12", "width": "4", "placed": "0"}]), "{meta}");
     assert_eq!((meta["shot_base"].as_str(), meta["base_extent"].as_str(), meta["chain_depth"].as_u64()), (Some(head.to_string().as_str()), Some("15"), Some(1)), "{meta}");
-    assert_eq!(sole(&read(&board, Some(&token), &frames::doc_metadata(&[head.to_string()])))["chain_depth"].as_u64(), Some(0), "the head a whole arrangement minted");
+    assert_eq!(sole(&read(board, Some(&token), &frames::doc_metadata(&[head.to_string()])))["chain_depth"].as_u64(), Some(0), "the head a whole arrangement minted");
     assert_eq!(
-        image(&board, &token, &member, 11),
+        image(board, &token, &member, 11),
         vec![(format!("{d}.0.1.1"), 4), (format!("{d}.0.1.12"), 4), (format!("{d}.0.1.5"), 3)]
     );
     // The claim the shot deposited: `in_claims` at the daughter answers it,
     // `new` the member, `home` the trunk, active.
-    let claims_at_daughter = read(&board, Some(&token), &frames::in_claims(&daughter.to_string()));
+    let claims_at_daughter = read(board, Some(&token), &frames::in_claims(&daughter.to_string()));
     let rows = claims_at_daughter["claims"].as_array().expect("claims");
     assert_eq!(rows.len(), 1, "{claims_at_daughter}");
     assert_eq!(
@@ -555,7 +561,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     // The record is found FROM the daughter by the link of the kind, and its
     // `type` agrees with the link's type slot (D13).
     let found = read(
-        &board,
+        board,
         Some(&token),
         &frames::find_links_ftt(&kind.to_string(), &daughter.to_string()),
     );
@@ -564,7 +570,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
         Some(vec![link.to_string().as_str()]),
         "{found}"
     );
-    let lv = sole(&read(&board, Some(&token), &frames::read_link(&[link.to_string()])));
+    let lv = sole(&read(board, Some(&token), &frames::read_link(&[link.to_string()])));
     let starts = |slot: usize| {
         lv["link"]["slots"][slot]
             .as_array()
@@ -586,7 +592,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
         Some(journal.to_string()),
         "homed in the journal, beside the record"
     );
-    let journal_meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[journal.to_string()])));
+    let journal_meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[journal.to_string()])));
     assert_eq!(
         journal_meta["published"].as_bool(),
         Some(false),
@@ -594,12 +600,12 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     );
     // No link of the kind homed in the merger's doc 1, and none a guest
     // finds from the daughter: the record and its link are private.
-    let doc_1 = read(&board, Some(&token), &frames::find_links_ftt_home(&kind.to_string(), "1.0.1.0.1"));
+    let doc_1 = read(board, Some(&token), &frames::find_links_ftt_home(&kind.to_string(), "1.0.1.0.1"));
     assert_eq!(doc_1["addrs"], json!([]), "no link of the kind in doc 1: {doc_1}");
-    let guest = read(&board, None, &frames::find_links_ftt(&kind.to_string(), &daughter.to_string()));
+    let guest = read(board, None, &frames::find_links_ftt(&kind.to_string(), &daughter.to_string()));
     assert_eq!(guest["addrs"], json!([]), "a guest finds no record: {guest}");
     // The record, current for the key, read through the journal.
-    let record = current(&board, Some(&token), &kind, &merged.key)
+    let record = current(board, Some(&token), &kind, &merged.key)
         .expect("the lookup")
         .expect("a current record");
     assert_eq!(record.landed, Some(RecordLanding::Member { member: member.clone(), position }));
@@ -616,28 +622,28 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     );
     assert_eq!(record.key(), merged.key);
     // Its testimony recomputed.
-    assert_eq!(verify(&board, Some(&token), &record).expect("verified"), Verdict::Equal);
+    assert_eq!(verify(board, Some(&token), &record).expect("verified"), Verdict::Equal);
     let mut wrong = record.clone();
     wrong.landed = Some(RecordLanding::Member { member: head.clone(), position });
     assert_eq!(
-        verify(&board, Some(&token), &wrong).expect("verified"),
+        verify(board, Some(&token), &wrong).expect("verified"),
         Verdict::Differs { at: 12 },
         "the head holds ' sat' past M's eleven positions"
     );
     // A second compose reports the prior; a second land writes nothing.
-    let again = compose(&board, Some(&token), &inputs).expect("composed again");
+    let again = compose(board, Some(&token), &inputs).expect("composed again");
     assert_eq!(again.prior.as_ref().map(|p| p.landed.clone()), Some(record.landed.clone()));
     assert_eq!(
         again.record.replaces, None,
         "the landing, not the composition, names what its record replaces"
     );
     let position_before = board.health().unwrap().log_position();
-    let second = land(&board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
+    let second = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
         .expect("landed again");
     assert_eq!(second, landed, "the same landing, read back");
     assert_eq!(board.health().unwrap().log_position(), position_before, "nothing written twice");
     assert_eq!(
-        head_of(&board, Some(&token), &d).expect("the feed walk"),
+        head_of(board, Some(&token), &d).expect("the feed walk"),
         Some(member),
         "the trunk's head is the merge"
     );
@@ -661,59 +667,26 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
 /// `verify` recomputes the record against the served source.
 #[test]
 fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), true);
-    let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
-    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
-    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
-        .expect("a content session");
-    let token = session.token().clone();
-    let bare_token = bare(&board, PRINCIPAL);
+    let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
 
     // The document, its base version and the head.
-    let d = published_document(&board, &session, &device);
-    let base = shot(
-        &board,
-        &session,
-        &device,
-        &bare_token,
-        &d,
-        None,
-        &[Staged::Fresh { text: "the cat sat" }],
-    );
-    let head = shot(
-        &board,
-        &session,
-        &device,
-        &bare_token,
-        &d,
-        Some((&base, 11)),
-        &[
-            Staged::Own { from: 1, text: "the " },
-            Staged::Fresh { text: "big " },
-            Staged::Own { from: 5, text: "cat sat" },
-        ],
-    );
-    assert_eq!((base.to_string(), head.to_string()), (format!("{d}.1"), format!("{d}.2")));
+    let (d, base, head) = race_on(board, &session, &device, &bare_token);
 
     // THE FORK: the forker's account delegated from the claimant's
     // full-scope session, then its bare session's private `version` of the
     // base member — a fresh document of its own, born sharing `D.1`.
-    let as_owner = wire_session(&board, PRINCIPAL, &device);
-    wire_delegate(&board, &as_owner, FORKER_ACCOUNT, FORKER).expect("the forker delegated");
+    let as_owner = wire_session(board, PRINCIPAL, &device);
+    wire_delegate(board, &as_owner, FORKER_ACCOUNT, FORKER).expect("the forker delegated");
     board.session_close(&as_owner).expect("closed");
-    let forker = bare(&board, FORKER);
+    let forker = bare(board, FORKER);
     // Its home first: a mint into an account without one is `mint_home_first`.
-    assert_eq!(mint(&board, &forker, FORKER_ACCOUNT, false), format!("{FORKER_ACCOUNT}.0.1"));
+    assert_eq!(mint(board, &forker, FORKER_ACCOUNT, false), format!("{FORKER_ACCOUNT}.0.1"));
     let fork_frame = json!({"op": "version", "d_src": base.to_string(), "published": false});
     let forked = acked(board.op(Some(&forker), &fork_frame));
     let fork = addr(acked_addr(&forked).expect("the fork"));
     let forked_at = forked["at"].as_u64().expect("the fork's position");
     assert!(fork.to_string().starts_with(&format!("{FORKER_ACCOUNT}.0.")), "{fork}");
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[fork.to_string()])));
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[fork.to_string()])));
     assert_eq!(meta["source"].as_str(), Some(base.to_string().as_str()), "the served source: {meta}");
     assert_eq!(meta["published"].as_bool(), Some(false), "{meta}");
     // The forker removes " sat" — positions 8–11 of its own draft, typed
@@ -721,26 +694,19 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
     let deleted = acked(board.op(Some(&forker), &frames::delete(&fork.to_string(), 8, 4, forked_at, None)));
     let deleted_at = deleted["at"].as_u64().expect("the delete's position");
     assert_eq!(
-        image(&board, &token, &fork, 7),
+        image(board, &token, &fork, 7),
         vec![(format!("{d}.0.1.1"), 7)],
         "the fork, read by the claimant as the forker's ancestor"
     );
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[fork.to_string()])));
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[fork.to_string()])));
     assert_eq!(meta["arranged_at"].as_u64(), Some(deleted_at), "the premise — the fork last arranged by the delete: {meta}");
-    let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
+    let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
 
     // COMPOSE from the served source: the base is `D.1`, derived and never
     // named; a base named beside the fork is refused before any read.
     let before = board.health().unwrap().log_position();
-    let inputs = Inputs {
-        doc: d.clone(),
-        head: head.clone(),
-        base: None,
-        sides: vec![Side::Fork(fork.clone())],
-        options: Default::default(),
-        kind: kind.clone(),
-    };
-    let merged = compose(&board, Some(&token), &inputs).expect("composed");
+    let inputs = merge_of(&d, &head, vec![Side::Fork(fork.clone())], &kind);
+    let merged = compose(board, Some(&token), &inputs).expect("composed");
     assert_eq!(
         merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>(),
         vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)],
@@ -760,7 +726,7 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
     assert_eq!(board.health().unwrap().log_position(), before, "compose writes nothing");
     let named = Inputs { base: Some(base.clone()), ..inputs.clone() };
     assert_eq!(
-        compose(&board, Some(&token), &named),
+        compose(board, Some(&token), &named),
         Err(Refusal::ForkBaseNamed { fork: fork.clone(), base: base.clone() })
     );
 
@@ -774,7 +740,7 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
     for journal in [&forker_home, &d] {
         let before = board.health().unwrap().log_position();
         let named = Landing::Shot { merger, draft: None, answers: Answers::default(), journal: Some(journal.clone()) };
-        let err = land(&board, &merged, named).expect_err("the journal refused");
+        let err = land(board, &merged, named).expect_err("the journal refused");
         if journal == &d {
             assert_eq!(err, Refusal::PublishedJournal { journal: d.clone() });
         } else {
@@ -790,23 +756,23 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
 
     // LAND as the shot: the trunk's next member holds M, the record is found
     // FROM the fork by the kind, and verifies against the served source.
-    let landed = land(&board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
+    let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
         .expect("landed");
     let Landed::Member { address: member, record: link, .. } = landed else { panic!("{landed:?}") };
     assert_eq!(member.to_string(), format!("{d}.3"), "the trunk's next member");
     assert_eq!(
-        image(&board, &token, &member, 11),
+        image(board, &token, &member, 11),
         vec![(format!("{d}.0.1.1"), 4), (format!("{d}.0.1.12"), 4), (format!("{d}.0.1.5"), 3)]
     );
     let found =
-        read(&board, Some(&token), &frames::find_links_ftt(&kind.to_string(), &fork.to_string()));
+        read(board, Some(&token), &frames::find_links_ftt(&kind.to_string(), &fork.to_string()));
     assert_eq!(found["addrs"], json!([link.to_string()]), "the record is found FROM the fork");
-    let record = current(&board, Some(&token), &kind, &merged.key)
+    let record = current(board, Some(&token), &kind, &merged.key)
         .expect("the lookup")
         .expect("a current record");
     assert_eq!(record.base, base);
     assert_eq!(record.link, Some(link));
-    assert_eq!(verify(&board, Some(&token), &record).expect("verified"), Verdict::Equal);
+    assert_eq!(verify(board, Some(&token), &record).expect("verified"), Verdict::Equal);
     // A record written before the states were kept — the fork's `arranged`
     // stripped — reads `Unrecorded` and verifies `Equal` while the fork
     // stands as the landing found it.
@@ -814,14 +780,14 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
     body["sides"][1].as_object_mut().expect("the fork side").remove("arranged");
     let stripped = Record::from_value(&body).expect("a record");
     assert_eq!(stripped.sides[1], SideAt::Fork { at: fork.clone(), arranged: SideState::Unrecorded });
-    assert_eq!(verify(&board, Some(&token), &stripped), Ok(Verdict::Equal));
+    assert_eq!(verify(board, Some(&token), &stripped), Ok(Verdict::Equal));
     // The forker edits the fork in place, removing "the ", typed at its last
     // ack: the record answers `SideMoved` naming the fork, never `Differs`,
     // and so does the stripped record, the fork arranged after its landing.
     let edited = acked(board.op(Some(&forker), &frames::delete(&fork.to_string(), 1, 4, deleted_at, None)));
     let edited_at = edited["at"].as_u64().expect("the edit's position");
-    assert_eq!(verify(&board, Some(&token), &record), Ok(Verdict::SideMoved { side: fork.clone(), recorded: SideState::At(deleted_at), now: Some(edited_at) }));
-    assert_eq!(verify(&board, Some(&token), &stripped), Ok(Verdict::SideMoved { side: fork.clone(), recorded: SideState::Unrecorded, now: Some(edited_at) }));
+    assert_eq!(verify(board, Some(&token), &record), Ok(Verdict::SideMoved { side: fork.clone(), recorded: SideState::At(deleted_at), now: Some(edited_at) }));
+    assert_eq!(verify(board, Some(&token), &stripped), Ok(Verdict::SideMoved { side: fork.clone(), recorded: SideState::Unrecorded, now: Some(edited_at) }));
     session.close().expect("close");
 }
 
@@ -839,81 +805,54 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
 /// which verifies `Equal`, and the first record answers `SideMoved`.
 #[test]
 fn a_fork_edited_since_its_draft_landing_lands_again_with_a_record_of_its_own() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), true);
-    let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
-    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
-    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
-        .expect("a content session");
-    let token = session.token().clone();
-    let bare_token = bare(&board, PRINCIPAL);
-    let d = published_document(&board, &session, &device);
-    let base = shot(&board, &session, &device, &bare_token, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
-    let head = shot(
-        &board,
-        &session,
-        &device,
-        &bare_token,
-        &d,
-        Some((&base, 11)),
-        &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "big " }, Staged::Own { from: 5, text: "cat sat" }],
-    );
-    let as_owner = wire_session(&board, PRINCIPAL, &device);
-    wire_delegate(&board, &as_owner, FORKER_ACCOUNT, FORKER).expect("the forker delegated");
+    let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
+    let (d, base, head) = race_on(board, &session, &device, &bare_token);
+    let as_owner = wire_session(board, PRINCIPAL, &device);
+    wire_delegate(board, &as_owner, FORKER_ACCOUNT, FORKER).expect("the forker delegated");
     board.session_close(&as_owner).expect("closed");
-    let forker = bare(&board, FORKER);
-    assert_eq!(mint(&board, &forker, FORKER_ACCOUNT, false), format!("{FORKER_ACCOUNT}.0.1"));
+    let forker = bare(board, FORKER);
+    assert_eq!(mint(board, &forker, FORKER_ACCOUNT, false), format!("{FORKER_ACCOUNT}.0.1"));
     let forked = acked(board.op(Some(&forker), &json!({"op": "version", "d_src": base.to_string(), "published": false})));
     let fork = addr(acked_addr(&forked).expect("the fork"));
     let forked_at = forked["at"].as_u64().expect("the fork's position");
     let deleted = acked(board.op(Some(&forker), &frames::delete(&fork.to_string(), 8, 4, forked_at, None)));
     let deleted_at = deleted["at"].as_u64().expect("the delete's position");
-    let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
-    let inputs = Inputs {
-        doc: d.clone(),
-        head: head.clone(),
-        base: None,
-        sides: vec![Side::Fork(fork.clone())],
-        options: Default::default(),
-        kind: kind.clone(),
-    };
+    let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
+    let inputs = merge_of(&d, &head, vec![Side::Fork(fork.clone())], &kind);
     let merger = Merger { token: session.token(), account: session.account(), signer: &device };
 
     // The first landing, in a fresh draft `L`.
-    let merged = compose(&board, Some(&token), &inputs).expect("composed");
-    let first = land(&board, &merged, Landing::Draft { merger, into: None, journal: None }).expect("landed");
+    let merged = compose(board, Some(&token), &inputs).expect("composed");
+    let first = land(board, &merged, Landing::Draft { merger, into: None, journal: None }).expect("landed");
     let Landed::Draft { into: l, record: first_link, staged: true, .. } = first else { panic!("{first:?}") };
-    assert_eq!(image(&board, &token, &l, 11), as_image(&[rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)]), "L holds the big cat");
-    let first_record = current(&board, Some(&token), &kind, &merged.key).expect("the lookup").expect("the record");
+    assert_eq!(image(board, &token, &l, 11), as_image(&[rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)]), "L holds the big cat");
+    let first_record = current(board, Some(&token), &kind, &merged.key).expect("the lookup").expect("the record");
     assert_eq!(first_record.link, Some(first_link.clone()));
 
     // The forker edits the fork, and the merge is composed again.
     acked(board.op(Some(&forker), &frames::delete(&fork.to_string(), 1, 4, deleted_at, None)));
-    let again = compose(&board, Some(&token), &inputs).expect("composed again");
+    let again = compose(board, Some(&token), &inputs).expect("composed again");
     assert_eq!(again.key.stateless(), merged.key.stateless(), "the same composition");
     assert_ne!(again.key.states, merged.key.states, "its states alone differ");
     assert_eq!(again.prior, None, "no record of the new key stands");
     assert_eq!(m_of(&again), vec![rd(&d, 12, 4), rd(&d, 5, 3)], "big cat");
-    let found = landed_draft(&board, Some(&token), &kind, &again.key, session.account()).expect("the lookup");
+    let found = landed_draft(board, Some(&token), &kind, &again.key, session.account()).expect("the lookup");
     assert_eq!(found.and_then(|r| r.link), Some(first_link.clone()), "the person's own landing, the states ignored");
-    assert_eq!(replaced(&board, Some(&token), &l, &again), Ok(vec![Replaced { ordinal: 1, width: 4, origin: d.clone(), i_start: 1 }]), "\"the \", which the new M does not carry");
+    assert_eq!(replaced(board, Some(&token), &l, &again), Ok(vec![Replaced { ordinal: 1, width: 4, origin: d.clone(), i_start: 1 }]), "\"the \", which the new M does not carry");
 
     // Landed into `L`: a record of its own.
-    let second = land(&board, &again, Landing::Draft { merger, into: Some(l.clone()), journal: None }).expect("landed again");
+    let second = land(board, &again, Landing::Draft { merger, into: Some(l.clone()), journal: None }).expect("landed again");
     let Landed::Draft { into, position, record: second_link, staged: false, .. } = second else { panic!("{second:?}") };
     assert_eq!(into, l);
     assert_ne!(second_link, first_link, "never the same landing");
-    let second_record = current(&board, Some(&token), &kind, &again.key).expect("the lookup").expect("the record");
+    let second_record = current(board, Some(&token), &kind, &again.key).expect("the lookup").expect("the record");
     assert_eq!(second_record.link, Some(second_link));
     assert_eq!(second_record.landed, Some(RecordLanding::Draft { draft: l.clone(), position }), "naming L at the new position");
     assert_eq!(second_record.replaces, None, "a key of its own replaces none");
-    assert_eq!(image(&board, &token, &l, 7), as_image(&[rd(&d, 12, 4), rd(&d, 5, 3)]), "L holds the new M");
-    assert_eq!(verify(&board, Some(&token), &second_record), Ok(Verdict::Equal));
+    assert_eq!(image(board, &token, &l, 7), as_image(&[rd(&d, 12, 4), rd(&d, 5, 3)]), "L holds the new M");
+    assert_eq!(verify(board, Some(&token), &second_record), Ok(Verdict::Equal));
     assert!(
-        matches!(verify(&board, Some(&token), &first_record), Ok(Verdict::SideMoved { ref side, recorded: SideState::At(q), .. }) if *side == fork && q == deleted_at),
+        matches!(verify(board, Some(&token), &first_record), Ok(Verdict::SideMoved { ref side, recorded: SideState::At(q), .. }) if *side == fork && q == deleted_at),
         "the first record's fork moved since"
     );
     session.close().expect("close");
@@ -940,75 +879,35 @@ fn a_fork_edited_since_its_draft_landing_lands_again_with_a_record_of_its_own() 
 /// daemon's head carried.
 #[test]
 fn a_draft_side_merges_from_the_base_the_board_records() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), true);
-    let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
-    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
-    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
-        .expect("a content session");
-    let token = session.token().clone();
-    let bare_token = bare(&board, PRINCIPAL);
+    let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
 
     // The document, its base version and the head.
-    let d = published_document(&board, &session, &device);
-    let base = shot(
-        &board,
-        &session,
-        &device,
-        &bare_token,
-        &d,
-        None,
-        &[Staged::Fresh { text: "the cat sat" }],
-    );
-    let head = shot(
-        &board,
-        &session,
-        &device,
-        &bare_token,
-        &d,
-        Some((&base, 11)),
-        &[
-            Staged::Own { from: 1, text: "the " },
-            Staged::Fresh { text: "big " },
-            Staged::Own { from: 5, text: "cat sat" },
-        ],
-    );
-    assert_eq!((base.to_string(), head.to_string()), (format!("{d}.1"), format!("{d}.2")));
+    let (d, base, head) = race_on(board, &session, &device, &bare_token);
 
     // THE STAGED DRAFT: `stage` off the base from the bare session — the
     // board records the base and what the copy took — and "!!!" typed at
     // its end.
     let staged = acked(board.op(Some(&bare_token), &frames::stage(&base.to_string(), None)));
     let draft = addr(acked_addr(&staged).expect("the staged draft's address"));
-    insert_text(&board, &bare_token, &draft.to_string(), 12, "!!!");
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
+    insert_text(board, &bare_token, &draft.to_string(), 12, "!!!");
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         (meta["base"].as_str(), meta["base_copied"].as_str()),
         (Some(base.to_string().as_str()), Some("11")),
         "the premise — the board records the draft's base: {meta}"
     );
     assert_eq!(
-        image(&board, &token, &draft, 14),
+        image(board, &token, &draft, 14),
         vec![(format!("{d}.0.1.1"), 11), (format!("{draft}.0.1.1"), 3)],
         "the base's text by identity, the draft's own after it"
     );
-    let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
+    let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
 
     // COMPOSE with no base named: the base is read off the draft's metadata.
     let before = board.health().unwrap().log_position();
     let side = Side::Draft { at: draft.clone(), position: None };
-    let inputs = Inputs {
-        doc: d.clone(),
-        head: head.clone(),
-        base: None,
-        sides: vec![side.clone()],
-        options: Default::default(),
-        kind: kind.clone(),
-    };
-    let merged = compose(&board, Some(&token), &inputs).expect("composed");
+    let inputs = merge_of(&d, &head, vec![side.clone()], &kind);
+    let merged = compose(board, Some(&token), &inputs).expect("composed");
     assert_eq!(
         merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>(),
         vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 7), Ispan::new(draft.clone(), 1, 3)],
@@ -1026,28 +925,28 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // refused by name, the base itself taken.
     let named = |b: &Address| Inputs { base: Some(b.clone()), ..inputs.clone() };
     assert_eq!(
-        compose(&board, Some(&token), &named(&head)),
+        compose(board, Some(&token), &named(&head)),
         Err(Refusal::DraftBaseDisagrees {
             side: side.clone(),
             named: head.clone(),
             served: base.clone()
         })
     );
-    assert_eq!(compose(&board, Some(&token), &named(&base)).expect("composed").key.base, base);
+    assert_eq!(compose(board, Some(&token), &named(&base)).expect("composed").key.base, base);
     assert_eq!(board.health().unwrap().log_position(), before, "nothing written");
 
     // LAND as the shot: the draft's text re-minted under the document at its
     // next fresh ordinals, the trunk's next member holding M, the record
     // found FROM the draft by the kind.
     let merger = Merger { token: session.token(), account: session.account(), signer: &device };
-    let landed = land(&board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
+    let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
         .expect("landed");
     let Landed::Member { address: member, record: link, .. } = landed.clone() else {
         panic!("{landed:?}")
     };
     assert_eq!(member.to_string(), format!("{d}.3"), "the trunk's next member");
     assert_eq!(
-        image(&board, &token, &member, 18),
+        image(board, &token, &member, 18),
         vec![
             (format!("{d}.0.1.1"), 4),
             (format!("{d}.0.1.12"), 4),
@@ -1061,7 +960,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // the member's fresh ispan by identity where it held its own — and the
     // draft holds no word it did not hold before.
     assert_eq!(
-        image(&board, &token, &draft, 14),
+        image(board, &token, &draft, 14),
         vec![(format!("{d}.0.1.1"), 11), (format!("{d}.0.1.16"), 3)],
         "the draft re-windowed: the base's text and the published words"
     );
@@ -1071,7 +970,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     let at = board.health().unwrap().log_position();
     assert_eq!(
         land(
-            &board,
+            board,
             &merged,
             Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }
         )
@@ -1081,9 +980,9 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     );
     assert_eq!(board.health().unwrap().log_position(), at, "nothing written twice");
     let found =
-        read(&board, Some(&token), &frames::find_links_ftt(&kind.to_string(), &draft.to_string()));
+        read(board, Some(&token), &frames::find_links_ftt(&kind.to_string(), &draft.to_string()));
     assert_eq!(found["addrs"], json!([link.to_string()]), "the record is found FROM the draft");
-    let record = current(&board, Some(&token), &kind, &merged.key)
+    let record = current(board, Some(&token), &kind, &merged.key)
         .expect("the lookup")
         .expect("a current record");
     assert_eq!((record.base.clone(), record.link.clone()), (base.clone(), Some(link.clone())));
@@ -1091,7 +990,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // merge's shot named the draft for its fresh text and kept its base, so
     // the board still records the version the draft was staged from, the
     // draft standing behind the member the merge published.
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         (meta["base"].as_str(), meta["base_copied"].as_str()),
         (Some(base.to_string().as_str()), Some("11")),
@@ -1102,23 +1001,23 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // member the shot made, nothing written; over the head the merge minted
     // the head's "big " kept, none of its words read as the draft's removal,
     // and the shot lands the trunk's next member holding them.
-    let again = compose(&board, Some(&token), &inputs).expect("composed again");
+    let again = compose(board, Some(&token), &inputs).expect("composed again");
     assert_eq!(again.key.base, base, "the draft's own base");
     assert_ne!(again.key, merged.key, "the shot re-windowed the draft, so the draft's state is another");
     assert_eq!(again.key.stateless(), merged.key.stateless());
     assert_eq!(
         as_image(&m_of(&again)),
-        image(&board, &token, &member, 18),
+        image(board, &token, &member, 18),
         "M by identity: the member's words, the draft's text the published words it was re-windowed onto"
     );
     let at = board.health().unwrap().log_position();
-    let Landed::Member { address: found, record: found_record, .. } = land(&board, &again, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed") else {
+    let Landed::Member { address: found, record: found_record, .. } = land(board, &again, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed") else {
         panic!("a member")
     };
     assert_eq!(found, member, "the member the first run made");
     assert_eq!(found_record, link, "the record the first run wrote, its key the same but for the draft's state");
     assert_eq!(board.health().unwrap().log_position(), at, "nothing written");
-    let over_member = compose(&board, Some(&token), &Inputs { head: member.clone(), ..inputs.clone() }).expect("composed over the merge's member");
+    let over_member = compose(board, Some(&token), &Inputs { head: member.clone(), ..inputs.clone() }).expect("composed over the merge's member");
     assert_eq!(over_member.key.base, base, "the draft's own base, never the member");
     assert_eq!(
         as_image(&m_of(&over_member)),
@@ -1127,7 +1026,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     );
     let at = board.health().unwrap().log_position();
     assert_eq!(
-        land(&board, &over_member, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }),
+        land(board, &over_member, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }),
         Err(Refusal::HeadHolds { head: member.clone() }),
         "the member holds the list already: no version identical to it is minted"
     );
@@ -1135,7 +1034,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // A publication of the draft itself moves its base (wire.md §Namespace,
     // `stage`): the draft's words as it holds them, off the trunk's head.
     let own = shot(
-        &board,
+        board,
         &session,
         &device,
         &bare_token,
@@ -1143,7 +1042,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
         Some((&member, 18)),
         &[Staged::Names { draft: &draft }, Staged::Own { from: 1, text: "the cat sat" }, Staged::Own { from: 16, text: "!!!" }],
     );
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(meta["base"].as_str(), Some(own.to_string().as_str()), "the premise — the draft's base moved with its own publication: {meta}");
     // THE RECORD NAMES THE POSITION the draft was read at (skep #453) — the
     // board's position when `compose` imaged it — and `verify` reads the
@@ -1156,13 +1055,13 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
         panic!("the record's draft side names no position: {:?}", record.sides)
     };
     assert_eq!(*at, before, "the position the draft was imaged at");
-    let meta_at = sole(&read_at(&board, Some(&token), *at, &frames::doc_metadata(&[draft.to_string()])));
+    let meta_at = sole(&read_at(board, Some(&token), *at, &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         meta_at["base"].as_str(),
         Some(base.to_string().as_str()),
         "the premise — as of the record's position, the base that stood: {meta_at}"
     );
-    assert_eq!(verify(&board, Some(&token), &record), Ok(Verdict::Equal));
+    assert_eq!(verify(board, Some(&token), &record), Ok(Verdict::Equal));
     // A GUEST may not read the draft: the verdict is withheld, naming the
     // draft, never refused (the merge record's §4, testimony; D14). The
     // premise: as of the record's position, the board answers a guest's read
@@ -1178,10 +1077,10 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
         Some("withheld"),
         "the premise — the draft is withheld from a guest, in its entry's place: {masked}"
     );
-    assert_eq!(verify(&board, None, &record), Ok(Verdict::Unreadable(draft.clone())));
-    insert_text(&board, &bare_token, &draft.to_string(), 1, "?");
+    assert_eq!(verify(board, None, &record), Ok(Verdict::Unreadable(draft.clone())));
+    insert_text(board, &bare_token, &draft.to_string(), 1, "?");
     assert_eq!(
-        verify(&board, Some(&token), &record),
+        verify(board, Some(&token), &record),
         Ok(Verdict::Equal),
         "the testimony is of the state the merge composed from"
     );
@@ -1190,7 +1089,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     *position = None;
     assert!(
         matches!(
-            verify(&board, Some(&token), &headless),
+            verify(board, Some(&token), &headless),
             Err(Refusal::DraftBaseDisagrees { ref named, .. }) if *named == base
         ),
         "a record naming no position reads the draft as it stands"
@@ -1203,7 +1102,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     let SideAt::Draft { position, .. } = &mut ahead.sides[1] else { panic!("the draft side") };
     *position = Some(now + 1000);
     assert_eq!(
-        verify(&board, Some(&token), &ahead),
+        verify(board, Some(&token), &ahead),
         Err(Refusal::BeyondHead { at: now + 1000, head: Some(now), recorded: Some(draft.clone()) })
     );
     session.close().expect("close");
@@ -1370,8 +1269,7 @@ fn an_ispan_the_draft_holds_at_two_places_lands_and_re_windows_the_draft_at_both
 #[test]
 fn a_draft_whose_words_a_shot_left_standing_merges_them_by_reference() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, _base, head) = rig.race(&session);
     let draft = rig.staged(&head, 16, "!!!");
     let raw = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&head, 15)), &[Staged::Own { from: 1, text: "the " }, Staged::Own { from: 12, text: "big " }, Staged::Own { from: 5, text: "cat sat" }, Staged::Draft { draft: &draft, from: 1, text: "!!!" }]);
@@ -1379,7 +1277,7 @@ fn a_draft_whose_words_a_shot_left_standing_merges_them_by_reference() {
     assert_eq!(image(&rig.board, &token, &draft, 18).last().cloned(), Some((format!("{draft}.0.1.1"), 3)), "the premise: S still shows the published words as its own");
     insert_text(&rig.board, &rig.bare, &draft.to_string(), 19, "?");
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
-    let inputs = Inputs { doc: d.clone(), head: raw.clone(), base: None, sides: vec![Side::Draft { at: draft.clone(), position: None }], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &raw, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     assert_eq!(m_of(&merged).last(), Some(&rd(&draft, 1, 4)), "the premise: M carries them as S's fresh text, the word typed since beside them");
     let published = image(&rig.board, &token, &raw, 18);
@@ -1409,8 +1307,7 @@ fn a_draft_whose_words_a_shot_left_standing_merges_them_by_reference() {
 #[test]
 fn words_published_into_another_edition_land_by_reference_and_are_found_from_a_new_session() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, _base, head) = rig.race(&session);
     let draft = rig.staged(&head, 16, "!!!");
     let e = published_document(&rig.board, &session, &rig.device);
@@ -1428,7 +1325,7 @@ fn words_published_into_another_edition_land_by_reference_and_are_found_from_a_n
     assert_eq!(e1.to_string(), format!("{e}.1"));
     assert_eq!(image(&rig.board, &token, &draft, 18).last().cloned(), Some((format!("{draft}.0.1.1"), 3)), "the premise: S left as it stood");
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Draft { at: draft.clone(), position: None }], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let landed = land(&rig.board, &merged, Landing::Shot { merger: merger(&rig, &session), draft: None, answers: Answers::default(), journal: None }).expect("landed");
     let Landed::Member { address: member, .. } = &landed else { panic!("{landed:?}") };
@@ -1519,106 +1416,78 @@ fn a_shot_over_a_draft_changed_since_its_composition_is_refused_whole_and_lands_
 /// — and the later composition answers that landing found standing.
 #[test]
 fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_a_newer_head() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), true);
-    let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
-    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
-    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
-        .expect("a content session");
-    let token = session.token().clone();
-    let bare_token = bare(&board, PRINCIPAL);
+    let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
     let position = || board.health().unwrap().log_position();
 
-    let d = published_document(&board, &session, &device);
-    let base = shot(&board, &session, &device, &bare_token, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
-    let head = shot(
-        &board,
-        &session,
-        &device,
-        &bare_token,
-        &d,
-        Some((&base, 11)),
-        &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "big " }, Staged::Own { from: 5, text: "cat sat" }],
-    );
-    assert_eq!((base.to_string(), head.to_string()), (format!("{d}.1"), format!("{d}.2")));
+    let (d, base, head) = race_on(board, &session, &device, &bare_token);
     let staged = acked(board.op(Some(&bare_token), &frames::stage(&base.to_string(), None)));
     let draft = addr(acked_addr(&staged).expect("the staged draft's address"));
-    insert_text(&board, &bare_token, &draft.to_string(), 12, "!!!");
-    let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
+    insert_text(board, &bare_token, &draft.to_string(), 12, "!!!");
+    let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
     let merger = Merger { token: session.token(), account: session.account(), signer: &device };
     let into = |draft: &Address| Landing::Draft { merger, into: Some(draft.clone()), journal: None };
 
     // COMPOSE at one position: the head when it began.
     let before = position();
-    let inputs = Inputs {
-        doc: d.clone(),
-        head: head.clone(),
-        base: None,
-        sides: vec![Side::Draft { at: draft.clone(), position: None }],
-        options: Default::default(),
-        kind: kind.clone(),
-    };
-    let arranged = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])))["arranged_at"].as_u64().expect("the draft's last arrangement");
-    let merged = compose(&board, Some(&token), &inputs).expect("composed");
+    let inputs = merge_of(&d, &head, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
+    let arranged = sole(&read(board, Some(&token), &frames::doc_metadata(&[draft.to_string()])))["arranged_at"].as_u64().expect("the draft's last arrangement");
+    let merged = compose(board, Some(&token), &inputs).expect("composed");
     assert_eq!(merged.as_of, before, "the one position the composition stands at: its fences', on a quiet board");
     assert_eq!(merged.record.sides[1], SideAt::Draft { at: draft.clone(), position: Some(before), arranged: SideState::At(arranged) }, "the draft's state as composed");
     assert_eq!(merged.head_extent, 15);
     // ANOTHER HAND's edit after the composition: the landing is refused
     // whole, nothing written, nothing wiped.
-    insert_text(&board, &bare_token, &draft.to_string(), 1, "?");
-    let edited = image(&board, &token, &draft, 15);
+    insert_text(board, &bare_token, &draft.to_string(), 1, "?");
+    let edited = image(board, &token, &draft, 15);
     assert_eq!(edited.len(), 3, "?the cat sat!!!: {edited:?}");
     let untouched = position();
-    let err = land(&board, &merged, into(&draft)).expect_err("the draft changed after the merge was composed");
+    let err = land(board, &merged, into(&draft)).expect_err("the draft changed after the merge was composed");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
     assert_eq!(refused.code, "arrangement_moved", "{refused:?}");
     let detail = refused.detail.as_deref().expect("the person's words");
     assert!(detail.contains(&draft.to_string()) && detail.contains("nothing was merged"), "{detail}");
     assert_eq!(position(), untouched, "nothing written");
-    assert_eq!(image(&board, &token, &draft, 15), edited, "nothing wiped");
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
+    assert_eq!(image(board, &token, &draft, 15), edited, "nothing wiped");
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!((meta["base"].as_str(), meta["merge"].is_null()), (Some(base.to_string().as_str()), true), "the base and no marker, as they stood: {meta}");
 
     // COMPOSED AGAIN and landed: one write.
-    let merged = compose(&board, Some(&token), &inputs).expect("composed again");
+    let merged = compose(board, Some(&token), &inputs).expect("composed again");
     let m = merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>();
     assert_eq!(m.len(), 5, "?the big cat sat!!!: {m:?}");
-    let landed = land(&board, &merged, into(&draft)).expect("landed");
+    let landed = land(board, &merged, into(&draft)).expect("landed");
     let Landed::Draft { into: landed_in, position: at, record: link, head_moved, staged } = landed.clone() else { panic!("{landed:?}") };
     assert_eq!((landed_in, head_moved, staged), (draft.clone(), None, false), "a draft named, never staged");
     let extent: u64 = m.iter().map(|r| r.width).sum();
     assert_eq!(extent, 19, "?the big cat sat!!!");
-    assert_eq!(image(&board, &token, &draft, extent), as_image(&m), "the draft holds M, whole");
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
+    assert_eq!(image(board, &token, &draft, extent), as_image(&m), "the draft holds M, whole");
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[draft.to_string()])));
     assert_eq!(
         (meta["base"].as_str(), meta["base_copied"].as_str()),
         (Some(head.to_string().as_str()), Some("15")),
         "the base re-recorded on the head at the extent read: {meta}"
     );
     assert_eq!(meta["merge"], json!({"at": at, "head": head.to_string(), "head_copied": "15", "sides": []}), "the marker, at the write's position: {meta}");
-    let record = current(&board, Some(&token), &kind, &merged.key).expect("the lookup").expect("a current record");
+    let record = current(board, Some(&token), &kind, &merged.key).expect("the lookup").expect("a current record");
     assert_eq!(record.landed, Some(RecordLanding::Draft { draft: draft.clone(), position: at }), "the write's position");
     assert_eq!(record.link.as_ref(), Some(&link));
-    assert_eq!(verify(&board, Some(&token), &record), Ok(Verdict::Equal));
+    assert_eq!(verify(board, Some(&token), &record), Ok(Verdict::Equal));
     // The same landing again in this session: the board answers the id
     // again, and nothing is written twice.
     let standing = position();
-    assert_eq!(land(&board, &merged, into(&draft)).expect("landed again"), landed);
+    assert_eq!(land(board, &merged, into(&draft)).expect("landed again"), landed);
     assert_eq!(position(), standing, "nothing written twice");
     // And in another session (skep #852), whose memo holds no answer for the
     // id: the write, typed against the composition's position that the
     // landing moved the draft past, is refused, naming that landing, its
     // record and `resume` — which answers the landing, nothing written.
-    let other = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
+    let other = handshake(board, Scope::Content, &device, PRINCIPAL, Site::Session)
         .expect("a second content session");
     let other_merger = Merger { token: other.token(), account: other.account(), signer: &device };
     let into_other =
         || Landing::Draft { merger: other_merger, into: Some(draft.clone()), journal: None };
     let standing = position();
-    let err = land(&board, &merged, into_other()).expect_err("its own landing moved the draft");
+    let err = land(board, &merged, into_other()).expect_err("its own landing moved the draft");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
     assert_eq!(refused.code, "arrangement_moved", "{refused:?}");
     let detail = refused.detail.as_deref().expect("the person's words");
@@ -1631,14 +1500,14 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     );
     assert!(!detail.contains("nothing was merged"), "{detail}");
     assert_eq!(position(), standing, "nothing written");
-    assert_eq!(resume(&board, &merged, into_other()).expect("resumed"), Some(landed.clone()));
+    assert_eq!(resume(board, &merged, into_other()).expect("resumed"), Some(landed.clone()));
     assert_eq!(position(), standing, "a resume writes nothing");
     other.close().expect("close the second session");
 
     // LAND AND TELL: version 3 published since; a draft off version 2 merged
     // with version 2 named lands and is told the newer head.
     let third = shot(
-        &board,
+        board,
         &session,
         &device,
         &bare_token,
@@ -1648,13 +1517,13 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     );
     assert_eq!(third.to_string(), format!("{d}.3"));
     let t = addr(acked_addr(&acked(board.op(Some(&bare_token), &frames::stage(&head.to_string(), None)))).expect("the second draft"));
-    insert_text(&board, &bare_token, &t.to_string(), 16, "...");
+    insert_text(board, &bare_token, &t.to_string(), 16, "...");
     let inputs_t = Inputs { sides: vec![Side::Draft { at: t.clone(), position: None }], ..inputs.clone() };
-    let merged_t = compose(&board, Some(&token), &inputs_t).expect("composed on version 2");
-    let landed_t = land(&board, &merged_t, into(&t)).expect("landed");
+    let merged_t = compose(board, Some(&token), &inputs_t).expect("composed on version 2");
+    let landed_t = land(board, &merged_t, into(&t)).expect("landed");
     let Landed::Draft { position: at_t, head_moved, .. } = landed_t else { panic!("{landed_t:?}") };
     assert_eq!(head_moved, Some(third.clone()), "the trunk's current head, told");
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[t.to_string()])));
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[t.to_string()])));
     assert_eq!(meta["base"].as_str(), Some(head.to_string().as_str()), "recorded on the head used: {meta}");
     assert_eq!(meta["merge"]["head"].as_str(), Some(head.to_string().as_str()));
     assert_eq!(meta["merge"]["at"].as_u64(), Some(at_t));
@@ -1662,22 +1531,22 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     // A FRESH DRAFT: staged from the head, landed in; composed again, the
     // standing record names the landing and nothing is staged.
     let inputs_fresh = Inputs { head: third.clone(), sides: vec![Side::Draft { at: t.clone(), position: None }], ..inputs.clone() };
-    let merged_fresh = compose(&board, Some(&token), &inputs_fresh).expect("composed on version 3");
+    let merged_fresh = compose(board, Some(&token), &inputs_fresh).expect("composed on version 3");
     let fresh_landing = || Landing::Draft { merger, into: None, journal: None };
-    let landed_fresh = land(&board, &merged_fresh, fresh_landing()).expect("landed in a fresh draft");
+    let landed_fresh = land(board, &merged_fresh, fresh_landing()).expect("landed in a fresh draft");
     let Landed::Draft { into: fresh, position: at_fresh, head_moved, staged, .. } = landed_fresh.clone() else { panic!("{landed_fresh:?}") };
     assert!(fresh != t && fresh != draft, "a fresh draft: {fresh}");
     assert_eq!((head_moved, staged), (None, true), "staged by this call");
     let m = merged_fresh.composed.ispans.iter().map(|p| p.ispan.clone()).collect::<Vec<_>>();
     let extent: u64 = m.iter().map(|r| r.width).sum();
-    assert_eq!(image(&board, &token, &fresh, extent), as_image(&m), "the fresh draft holds M");
-    let meta = sole(&read(&board, Some(&token), &frames::doc_metadata(&[fresh.to_string()])));
+    assert_eq!(image(board, &token, &fresh, extent), as_image(&m), "the fresh draft holds M");
+    let meta = sole(&read(board, Some(&token), &frames::doc_metadata(&[fresh.to_string()])));
     assert_eq!((meta["base"].as_str(), meta["base_copied"].as_str(), meta["source"].as_str()), (Some(third.to_string().as_str()), Some("16"), Some(third.to_string().as_str())), "staged from the head, the base re-recorded on it: {meta}");
     assert_eq!(meta["merge"], json!({"at": at_fresh, "head": third.to_string(), "head_copied": "16", "sides": [t.to_string()]}), "{meta}");
     let standing = position();
-    let again = compose(&board, Some(&token), &inputs_fresh).expect("composed again");
+    let again = compose(board, Some(&token), &inputs_fresh).expect("composed again");
     assert!(matches!(again.prior.as_ref().and_then(|p| p.landed.as_ref()), Some(RecordLanding::Draft { draft, .. }) if *draft == fresh), "the standing record names the landing: {:?}", again.prior);
-    assert_eq!(land(&board, &again, fresh_landing()).expect("the standing landing"), as_found(&landed_fresh));
+    assert_eq!(land(board, &again, fresh_landing()).expect("the standing landing"), as_found(&landed_fresh));
     assert_eq!(position(), standing, "nothing staged, nothing written");
 
     // UNDONE, then the composition that landed it landed fresh again in
@@ -1686,20 +1555,20 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     // record — a draft and a write of their own, never the board's memo of
     // the first landing — the record replacing the undo's; `again` then
     // answers that landing, nothing written.
-    let undone = undo(&board, merger, &fresh, &kind, None, None).expect("the fresh landing undone");
+    let undone = undo(board, merger, &fresh, &kind, None, None).expect("the fresh landing undone");
     let replacing = undone.record.clone().expect("the landing's record stood, so one replaces it");
-    assert_eq!(resume(&board, &again, fresh_landing()).expect("resumed"), None, "nothing stands for the key");
-    let relanded = land(&board, &merged_fresh, fresh_landing()).expect("landed fresh again");
+    assert_eq!(resume(board, &again, fresh_landing()).expect("resumed"), None, "nothing stands for the key");
+    let relanded = land(board, &merged_fresh, fresh_landing()).expect("landed fresh again");
     let Landed::Draft { into: fresh_again, position: at_again, record: link_again, head_moved, staged } = relanded.clone() else { panic!("{relanded:?}") };
     assert!(fresh_again != fresh && at_again > undone.position && head_moved.is_none() && staged, "a draft and a write of its own: {relanded:?}");
-    assert_eq!(image(&board, &token, &fresh_again, extent), as_image(&m), "the new draft holds M");
-    let record = current(&board, Some(&token), &kind, &merged_fresh.key).expect("the lookup").expect("a current record");
+    assert_eq!(image(board, &token, &fresh_again, extent), as_image(&m), "the new draft holds M");
+    let record = current(board, Some(&token), &kind, &merged_fresh.key).expect("the lookup").expect("a current record");
     assert_eq!(
         (record.landed, record.replaces, record.link),
         (Some(RecordLanding::Draft { draft: fresh_again.clone(), position: at_again }), Some(replacing), Some(link_again))
     );
     let standing = position();
-    assert_eq!(land(&board, &again, fresh_landing()).expect("the standing landing"), as_found(&relanded));
+    assert_eq!(land(board, &again, fresh_landing()).expect("the standing landing"), as_found(&relanded));
     assert_eq!(position(), standing, "nothing staged, nothing written");
     session.close().expect("close");
 }
@@ -1738,6 +1607,13 @@ impl Rig {
         handshake(&self.board, Scope::Content, &self.device, PRINCIPAL, Site::Session).expect("a content session")
     }
 
+    /// A content session under the device key, and its token.
+    fn signed_in(&self) -> (Session<'_>, Token) {
+        let session = self.session();
+        let token = session.token().clone();
+        (session, token)
+    }
+
     /// The board's committed head.
     pub(crate) fn position(&self) -> u64 {
         self.board.health().unwrap().log_position()
@@ -1750,19 +1626,7 @@ impl Rig {
     /// A fresh document with its base version `D.1` "the cat sat" and its
     /// head `D.2` "the big cat sat".
     pub(crate) fn race(&self, session: &Session<'_>) -> (Address, Address, Address) {
-        let d = published_document(&self.board, session, &self.device);
-        let base = shot(&self.board, session, &self.device, &self.bare, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
-        let head = shot(
-            &self.board,
-            session,
-            &self.device,
-            &self.bare,
-            &d,
-            Some((&base, 11)),
-            &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "big " }, Staged::Own { from: 5, text: "cat sat" }],
-        );
-        assert_eq!((base.to_string(), head.to_string()), (format!("{d}.1"), format!("{d}.2")));
-        (d, base, head)
+        race_on(&self.board, session, &self.device, &self.bare)
     }
 
     /// A draft staged from `from` with `text` typed at ordinal `at`.
@@ -1829,13 +1693,12 @@ pub(crate) fn text_of(rig: &Rig, token: &Token, doc: &Address, width: u64) -> St
 #[test]
 fn a_window_onto_the_mergers_own_draft_is_refused_and_lands_keep_private() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let o = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     insert_text(&rig.board, &rig.bare, &o.to_string(), 1, "quote");
     let daughter = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, 11)), &[Staged::Own { from: 1, text: "the cat" }, Staged::Window { origin: &o, from: 1, width: 5 }]);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Member(daughter.clone())], options: Default::default(), kind: addr(&mint(&rig.board, &rig.bare, ACCOUNT, false)) };
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter.clone())], &addr(&mint(&rig.board, &rig.bare, ACCOUNT, false)));
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     assert_eq!(*m_of(&merged).last().unwrap(), rd(&o, 1, 5), "M ends on the daughter's window");
     let before = rig.position();
@@ -1867,15 +1730,14 @@ fn a_window_onto_the_mergers_own_draft_is_refused_and_lands_keep_private() {
 #[test]
 fn a_window_a_record_names_is_refused_naming_its_pair_and_lands_on_its_counterpart() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let o = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     insert_text(&rig.board, &rig.bare, &o.to_string(), 1, "quote");
     let daughter = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, 11)), &[Staged::Own { from: 1, text: "the cat" }, Staged::Window { origin: &o, from: 1, width: 5 }]);
     let e = published_document(&rig.board, &session, &rig.device);
     let e1 = publish_with_place(&rig, &session, &e, &o, "quote");
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Member(daughter)], options: Default::default(), kind: addr(&mint(&rig.board, &rig.bare, ACCOUNT, false)) };
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter)], &addr(&mint(&rig.board, &rig.bare, ACCOUNT, false)));
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let before = rig.position();
     let err = land(&rig.board, &merged, Landing::Shot { merger: merger(&rig, &session), draft: None, answers: Answers::default(), journal: None }).expect_err("owed");
@@ -1935,15 +1797,14 @@ pub(crate) fn publish_with_place_as(board: &Board, session: &Session<'_>, signer
 #[test]
 fn a_landed_merge_is_undone_in_one_write_restoring_the_text_and_the_base_and_clearing_the_marker() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let draft = rig.staged(&base, 12, "!!!");
     let c = image(&rig.board, &token, &draft, 14);
     assert_eq!(c, vec![(format!("{d}.0.1.1"), 11), (format!("{draft}.0.1.1"), 3)], "C: the base's text and the draft's own");
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Draft { at: draft.clone(), position: None }], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
     let before = rig.position();
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let landed = land(&rig.board, &merged, Landing::Draft { merger, into: Some(draft.clone()), journal: None }).expect("landed");
@@ -2031,13 +1892,12 @@ fn a_landed_merge_is_undone_in_one_write_restoring_the_text_and_the_base_and_cle
 #[test]
 fn a_landed_merge_is_withdrawn_keeping_the_words_and_clearing_the_marker() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let draft = rig.staged(&base, 12, "???");
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Draft { at: draft.clone(), position: None }], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let landed = land(&rig.board, &merged, Landing::Draft { merger, into: Some(draft.clone()), journal: None }).expect("landed");
     let Landed::Draft { position: at, record: link, .. } = landed else { panic!("{landed:?}") };
@@ -2084,13 +1944,12 @@ fn a_landed_merge_is_withdrawn_keeping_the_words_and_clearing_the_marker() {
 #[test]
 fn a_withdrawal_is_taken_back_and_the_undo_after_it_takes_the_landing_back() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let draft = rig.staged(&base, 12, "???");
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Draft { at: draft.clone(), position: None }], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let staged = rig.metadata(&token, &draft);
     let c = image(&rig.board, &token, &draft, 14);
@@ -2137,8 +1996,7 @@ fn a_withdrawal_is_taken_back_and_the_undo_after_it_takes_the_landing_back() {
 #[test]
 fn the_take_backs_write_a_members_own_words_back_as_themselves() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let e = published_document(&rig.board, &session, &rig.device);
     let e1 = shot(&rig.board, &session, &rig.device, &rig.bare, &e, None, &[Staged::Fresh { text: "abc" }]);
     let (e_s, e1_s) = (e.to_string(), e1.to_string());
@@ -2198,15 +2056,14 @@ fn the_take_backs_write_a_members_own_words_back_as_themselves() {
 #[test]
 fn one_merge_landed_twice_is_taken_back_a_landing_at_a_time() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let daughter = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, 11)), &[Staged::Own { from: 1, text: "the cat" }]);
     let t = addr(acked_addr(&acked(rig.board.op(Some(&rig.bare), &frames::stage(&base.to_string(), None)))).expect("T"));
     let staged = (image(&rig.board, &token, &t, 11), rig.metadata(&token, &t));
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Member(daughter.clone())], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter.clone())], &kind);
     let into = || Landing::Draft { merger, into: Some(t.clone()), journal: None };
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let Landed::Draft { position: first_at, record: first, .. } = land(&rig.board, &merged, into()).expect("landed") else { panic!("a draft landing") };
@@ -2256,8 +2113,7 @@ fn one_merge_landed_twice_is_taken_back_a_landing_at_a_time() {
 #[test]
 fn a_resume_finds_no_landing_in_a_draft_staged_from_the_one_it_landed_in() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let daughter = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, 11)), &[Staged::Own { from: 1, text: "the cat" }]);
     assert_eq!(daughter.to_string(), format!("{d}.1.1"), "the premise: the base's daughter");
@@ -2265,7 +2121,7 @@ fn a_resume_finds_no_landing_in_a_draft_staged_from_the_one_it_landed_in() {
     let t = addr(acked_addr(&stage(&base)).expect("T"));
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Member(daughter.clone())], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter.clone())], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let into = |draft: &Address| Landing::Draft { merger, into: Some(draft.clone()), journal: None };
     let landed = land(&rig.board, &merged, into(&t)).expect("landed in T");
@@ -2299,13 +2155,12 @@ fn a_resume_finds_no_landing_in_a_draft_staged_from_the_one_it_landed_in() {
 #[test]
 fn an_undo_after_an_edit_since_the_landing_is_refused_with_the_edit_kept() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let draft = rig.staged(&base, 12, "!!!");
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Draft { at: draft.clone(), position: None }], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let landed = land(&rig.board, &merged, Landing::Draft { merger, into: Some(draft.clone()), journal: None }).expect("landed");
     let Landed::Draft { position: at, .. } = landed else { panic!("{landed:?}") };
@@ -2341,15 +2196,14 @@ fn an_undo_after_an_edit_since_the_landing_is_refused_with_the_edit_kept() {
 #[test]
 fn an_undo_typed_at_the_editors_own_last_ack_lands_once_its_later_edits_are_taken_back_and_refuses_another_hands() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let draft = rig.staged(&base, 12, "!!!");
     let s = draft.to_string();
     let c = image(&rig.board, &token, &draft, 14);
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Draft { at: draft.clone(), position: None }], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Draft { at: draft.clone(), position: None }], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let landed = land(&rig.board, &merged, Landing::Draft { merger, into: Some(draft.clone()), journal: None }).expect("landed");
     let Landed::Draft { position: at, record: link, .. } = landed else { panic!("{landed:?}") };
@@ -2402,8 +2256,7 @@ fn an_undo_typed_at_the_editors_own_last_ack_lands_once_its_later_edits_are_take
 #[test]
 fn an_undo_brings_back_words_published_since_the_landing_as_the_published_words_they_became() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let draft = rig.staged(&base, 12, "!!!");
     let s = draft.to_string();
@@ -2453,8 +2306,7 @@ fn an_undo_brings_back_words_published_since_the_landing_as_the_published_words_
 #[test]
 fn a_landing_into_a_free_standing_draft_is_admitted_with_nothing_recorded_and_undone_by_its_row() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let daughter = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, 11)), &[Staged::Own { from: 1, text: "the cat" }]);
     assert_eq!(daughter.to_string(), format!("{d}.1.1"), "a base the trunk has moved past yields the base's own DAUGHTER");
@@ -2465,7 +2317,7 @@ fn a_landing_into_a_free_standing_draft_is_admitted_with_nothing_recorded_and_un
     assert!(meta["base"].is_null() && meta["source"].is_null() && meta["merge"].is_null(), "the premise: free-standing, no base and no source: {meta}");
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let merger = merger(&rig, &session);
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Member(daughter.clone())], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter.clone())], &kind);
     let before = rig.position();
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let m = m_of(&merged);
@@ -2543,8 +2395,7 @@ fn a_landing_into_a_free_standing_draft_is_admitted_with_nothing_recorded_and_un
 #[test]
 fn a_landing_into_a_fork_whose_source_is_not_the_head_is_refused_with_nothing_committed() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let d = published_document(&rig.board, &session, &rig.device);
     let base = shot(&rig.board, &session, &rig.device, &rig.bare, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
     // The owner's own private version of a published member is refused.
@@ -2579,7 +2430,7 @@ fn a_landing_into_a_fork_whose_source_is_not_the_head_is_refused_with_nothing_co
     let forker = handshake(&rig.board, Scope::Content, &forker_key, FORKER, Site::Session).expect("the forker's content session");
     let merger = Merger { token: forker.token(), account: forker.account(), signer: &forker_key };
     assert_eq!(forker.account(), FORKER_ACCOUNT, "the merger is the fork's owner");
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Fork(fork.clone())], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Fork(fork.clone())], &kind);
     let merged = compose(&rig.board, Some(forker.token()), &inputs).expect("composed");
     assert_eq!(m_of(&merged), vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)], "the big cat");
     assert_eq!(merged.key.base, base, "the fork's served source is the base");
@@ -2607,8 +2458,7 @@ fn a_landing_into_a_fork_whose_source_is_not_the_head_is_refused_with_nothing_co
 #[test]
 fn a_merge_of_many_daughters_lands_on_the_trunk_with_its_record() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let daughters: Vec<Address> = (1..=20)
         .map(|k| {
@@ -2618,14 +2468,7 @@ fn a_merge_of_many_daughters_lands_on_the_trunk_with_its_record() {
         })
         .collect();
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
-    let inputs = Inputs {
-        doc: d.clone(),
-        head: head.clone(),
-        base: None,
-        sides: daughters.iter().cloned().map(Side::Member).collect(),
-        options: Default::default(),
-        kind: kind.clone(),
-    };
+    let inputs = merge_of(&d, &head, daughters.iter().cloned().map(Side::Member).collect(), &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     assert!(merged.key.text().len() > 256, "the premise: the key's text alone passes the cap, {} bytes", merged.key.text().len());
     assert_eq!(m_of(&merged), vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)], "the big cat");
@@ -2669,14 +2512,13 @@ fn a_merge_of_many_daughters_lands_on_the_trunk_with_its_record() {
 #[test]
 fn the_record_call_after_a_publication_through_the_publication_library_writes_it_once() {
     let rig = Rig::new();
-    let session = rig.session();
-    let token = session.token().clone();
+    let (session, token) = rig.signed_in();
     let (d, base, head) = rig.race(&session);
     let daughter = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, 11)), &[Staged::Own { from: 1, text: "the cat" }]);
     let daughter2 = shot(&rig.board, &session, &rig.device, &rig.bare, &d, Some((&base, 11)), &[Staged::Own { from: 1, text: "the cat" }]);
     assert_eq!((daughter.to_string(), daughter2.to_string()), (format!("{d}.1.1"), format!("{d}.1.2")));
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
-    let inputs = Inputs { doc: d.clone(), head: head.clone(), base: None, sides: vec![Side::Member(daughter.clone())], options: Default::default(), kind: kind.clone() };
+    let inputs = merge_of(&d, &head, vec![Side::Member(daughter.clone())], &kind);
     let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
     let m = m_of(&merged);
     assert_eq!(m, vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)], "the big cat");
@@ -2789,18 +2631,6 @@ fn a_frame_refused_for_want_of_its_signature_leaves_its_id_to_the_signed_send() 
     session.close().expect("close");
 }
 
-/// A board claimed for the cells of a version begun before version 1: the
-/// board, its daemon — kept while the cell runs — and the device key.
-fn claimed(dir: &std::path::Path) -> (Board, skepd::Skepd, HybridSigner) {
-    let sd = spawn(&dir.join("board"), true);
-    let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.join("anchors"));
-    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
-    (board, sd, device)
-}
-
 /// A VERSION BEGUN BEFORE VERSION 1, against the daemon (skep #1113): `B`
 /// and `C` are staged from the memberless `X`, each with words of its own;
 /// `B`'s shot births `X.1` ("ab") and `C`'s, its base still the bare
@@ -2813,41 +2643,37 @@ fn claimed(dir: &std::path::Path) -> (Board, skepd::Skepd, HybridSigner) {
 /// Landed as the shot, its record names `X` and verifies `Equal`.
 #[test]
 fn a_version_begun_before_version_1_merges_over_the_documents_own_arrangement() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (board, _sd, device) = claimed(dir.path());
-    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session).expect("a content session");
-    let token = session.token().clone();
-    let bare_token = bare(&board, PRINCIPAL);
-    let x = published_document(&board, &session, &device);
+    let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
+    let x = published_document(board, &session, &device);
     let staged = |text: &str| -> Address {
         let d = addr(acked_addr(&acked(board.op(Some(&bare_token), &frames::stage(&x.to_string(), None)))).expect("the staged draft"));
-        insert_text(&board, &bare_token, &d.to_string(), 1, text);
+        insert_text(board, &bare_token, &d.to_string(), 1, text);
         d
     };
     let (b, c) = (staged("ab"), staged("wxyz"));
-    let x1 = shot(&board, &session, &device, &bare_token, &x, Some((&x, 0)), &[Staged::Draft { draft: &b, from: 1, text: "ab" }]);
-    let x11 = shot(&board, &session, &device, &bare_token, &x, Some((&x, 0)), &[Staged::Draft { draft: &c, from: 1, text: "wxyz" }]);
+    let x1 = shot(board, &session, &device, &bare_token, &x, Some((&x, 0)), &[Staged::Draft { draft: &b, from: 1, text: "ab" }]);
+    let x11 = shot(board, &session, &device, &bare_token, &x, Some((&x, 0)), &[Staged::Draft { draft: &c, from: 1, text: "wxyz" }]);
     assert_eq!((x1.to_string(), x11.to_string()), (format!("{x}.1"), format!("{x}.1.1")), "the birth version, then its daughter");
-    let daughter = sole(&read(&board, Some(&token), &frames::doc_metadata(&[x11.to_string()])));
+    let daughter = sole(&read(board, Some(&token), &frames::doc_metadata(&[x11.to_string()])));
     assert_eq!(daughter["shot_base"].as_str(), Some(x.to_string().as_str()), "the premise — the board recorded the daughter against X: {daughter}");
-    let trunk = sole(&read(&board, Some(&token), &frames::doc_metadata(&[x.to_string()])));
+    let trunk = sole(&read(board, Some(&token), &frames::doc_metadata(&[x.to_string()])));
     assert_eq!(trunk["own_count"].as_str(), Some("0"), "X held nothing before version 1: {trunk}");
-    let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
-    let inputs = |side: Side| Inputs { doc: x.clone(), head: x1.clone(), base: None, sides: vec![side], options: Default::default(), kind: kind.clone() };
-    let merged = compose(&board, Some(&token), &inputs(Side::Member(x11.clone()))).expect("composed");
+    let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
+    let inputs = |side: Side| merge_of(&x, &x1, vec![side], &kind);
+    let merged = compose(board, Some(&token), &inputs(Side::Member(x11.clone()))).expect("composed");
     assert_eq!(merged.key.base, x, "the base the board recorded, never the address's X.1");
     assert_eq!(m_of(&merged), vec![rd(&x, 1, 6)], "ab, then wxyz: both kept, the head's first");
     assert_eq!(merged.composed.gaps.iter().map(|g| (g.kind, g.settled)).collect::<Vec<_>>(), vec![(GapKind::Order, false)]);
-    let drafted = compose(&board, Some(&token), &inputs(Side::Draft { at: c.clone(), position: None })).expect("composed");
+    let drafted = compose(board, Some(&token), &inputs(Side::Draft { at: c.clone(), position: None })).expect("composed");
     assert_eq!(drafted.key.base, x, "C's base moved to X.1.1, which the board recorded against X");
     let merger = Merger { token: session.token(), account: session.account(), signer: &device };
-    let landed = land(&board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
+    let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
     let Landed::Member { address: member, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(member.to_string(), format!("{x}.2"), "the trunk's next member");
-    assert_eq!(read(&board, Some(&token), &frames::retrieve_v(&member.to_string(), 1, 6))["items"][0]["content"], "abwxyz");
-    let record = current(&board, Some(&token), &kind, &merged.key).expect("the lookup").expect("a current record");
+    assert_eq!(read(board, Some(&token), &frames::retrieve_v(&member.to_string(), 1, 6))["items"][0]["content"], "abwxyz");
+    let record = current(board, Some(&token), &kind, &merged.key).expect("the lookup").expect("a current record");
     assert_eq!(record.base, x);
-    assert_eq!(verify(&board, Some(&token), &record).expect("verified"), Verdict::Equal);
+    assert_eq!(verify(board, Some(&token), &record).expect("verified"), Verdict::Equal);
     session.close().expect("close");
 }
 
@@ -2863,37 +2689,33 @@ fn a_version_begun_before_version_1_merges_over_the_documents_own_arrangement() 
 /// join's `compare` reading the base region with `own`.
 #[test]
 fn a_documents_own_arrangement_is_read_with_own_and_merged_over() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (board, _sd, device) = claimed(dir.path());
-    let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session).expect("a content session");
-    let token = session.token().clone();
-    let bare_token = bare(&board, PRINCIPAL);
-    let y = published_document(&board, &session, &device);
+    let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
+    let y = published_document(board, &session, &device);
     let ty = addr(T_ENROLL);
-    let as_of = typed_at(&board, &token, &y.to_string());
+    let as_of = typed_at(board, &token, &y.to_string());
     let mut deposit = json!({"op": "insert", "doc": y.to_string(), "at": {"subspace": "1", "ordinal": "1"}, "values": ["abcz"], "deposit": T_ENROLL, "as_of": as_of});
-    deposit["attest"] = attest(&board, &device, &addr(ACCOUNT), &y, &entry_body_insert(Some(&ty), b"abcz".chunks(1)));
+    deposit["attest"] = attest(board, &device, &addr(ACCOUNT), &y, &entry_body_insert(Some(&ty), b"abcz".chunks(1)));
     acked(session.op(&deposit));
-    let y1 = shot(&board, &session, &device, &bare_token, &y, Some((&y, 4)), &[Staged::Own { from: 1, text: "abc" }]);
-    let y11 = shot(&board, &session, &device, &bare_token, &y, Some((&y, 4)), &[Staged::Own { from: 1, text: "abc" }, Staged::Fresh { text: "w" }, Staged::Own { from: 4, text: "z" }]);
+    let y1 = shot(board, &session, &device, &bare_token, &y, Some((&y, 4)), &[Staged::Own { from: 1, text: "abc" }]);
+    let y11 = shot(board, &session, &device, &bare_token, &y, Some((&y, 4)), &[Staged::Own { from: 1, text: "abc" }, Staged::Fresh { text: "w" }, Staged::Own { from: 4, text: "z" }]);
     assert_eq!((y1.to_string(), y11.to_string()), (format!("{y}.1"), format!("{y}.1.1")), "the birth version, then its daughter");
-    let trunk = sole(&read(&board, Some(&token), &frames::doc_metadata(&[y.to_string()])));
+    let trunk = sole(&read(board, Some(&token), &frames::doc_metadata(&[y.to_string()])));
     assert_eq!(trunk["own_count"].as_str(), Some("4"), "{trunk}");
-    let own = read(&board, Some(&token), &frames::image_own(&y.to_string(), 1, 4));
+    let own = read(board, Some(&token), &frames::image_own(&y.to_string(), 1, 4));
     assert_eq!(own["ispans"], json!([{"i_start": format!("{y}.0.1.1"), "width": "4"}]), "the arrangement before version 1, never floated: {own}");
-    let compared = read(&board, Some(&token), &frames::compare(&[frames::region_own(&y.to_string(), 1, 4)], &[frames::region(&y11.to_string(), 1, 5)]));
+    let compared = read(board, Some(&token), &frames::compare(&[frames::region_own(&y.to_string(), 1, 4)], &[frames::region(&y11.to_string(), 1, 5)]));
     assert_eq!(compared["resp"], "compare", "a region carrying `own` is answered: {compared}");
-    let kind = addr(&mint(&board, &bare_token, ACCOUNT, false));
-    let inputs = Inputs { doc: y.clone(), head: y1.clone(), base: None, sides: vec![Side::Member(y11.clone())], options: Default::default(), kind: kind.clone() };
-    let merged = compose(&board, Some(&token), &inputs).expect("composed");
+    let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
+    let inputs = merge_of(&y, &y1, vec![Side::Member(y11.clone())], &kind);
+    let merged = compose(board, Some(&token), &inputs).expect("composed");
     assert_eq!(merged.key.base, y);
     assert_eq!(merged.composed.gaps.iter().map(|g| (g.kind, g.settled)).collect::<Vec<_>>(), vec![(GapKind::Anchor, true)], "the daughter's `w` beside the surviving `c`");
     let merger = Merger { token: session.token(), account: session.account(), signer: &device };
-    let landed = land(&board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
+    let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
     let Landed::Member { address: member, .. } = &landed else { panic!("{landed:?}") };
-    assert_eq!(read(&board, Some(&token), &frames::retrieve_v(&member.to_string(), 1, 4))["items"][0]["content"], "abcw", "the head's removal of `z` stands");
-    let record = current(&board, Some(&token), &kind, &merged.key).expect("the lookup").expect("a current record");
-    assert_eq!(verify(&board, Some(&token), &record).expect("verified"), Verdict::Equal);
+    assert_eq!(read(board, Some(&token), &frames::retrieve_v(&member.to_string(), 1, 4))["items"][0]["content"], "abcw", "the head's removal of `z` stands");
+    let record = current(board, Some(&token), &kind, &merged.key).expect("the lookup").expect("a current record");
+    assert_eq!(verify(board, Some(&token), &record).expect("verified"), Verdict::Equal);
     session.close().expect("close");
 }
 
@@ -3044,14 +2866,7 @@ fn a_composition_holds_no_byte_its_line_rule_reads() {
     // The bytes a position of `w` a composition of the head and the
     // daughter asks for and holds at once, its two `line` gaps checked.
     let per_position = |d: &Address, head: &Address, daughter: &Address, w: u64| -> (u64, u64) {
-        let inputs = Inputs {
-            doc: d.clone(),
-            head: head.clone(),
-            base: None,
-            sides: vec![Side::Member(daughter.clone())],
-            options: Default::default(),
-            kind: kind.clone(),
-        };
+        let inputs = merge_of(d, head, vec![Side::Member(daughter.clone())], &kind);
         let (merged, heap) =
             heap::measured(|| compose(&rig.board, Some(session.token()), &inputs).expect("composed"));
         let kinds: Vec<(GapKind, bool)> =

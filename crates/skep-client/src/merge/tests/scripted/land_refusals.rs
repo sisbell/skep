@@ -30,9 +30,8 @@ use super::*;
 /// fault, never sent again.
 #[test]
 fn the_shots_refusals_are_mapped() {
-    let (dialer, board, signer) = open(World::race());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
     let refuse = |code: &str, site: Option<&str>| {
         let mut rej = json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": "publish"});
         if let Some(s) = site {
@@ -42,27 +41,27 @@ fn the_shots_refusals_are_mapped() {
     };
     refuse("withheld", Some(Z));
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::WindowWithheld { origin: a(Z), positions: Vec::new() })
     );
     refuse("withheld", Some(D));
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::WindowWithheld { origin: a(D), positions: Vec::new() }),
         "every ispan of the list carried by the head"
     );
     refuse("signed_session_required", None);
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::NeedsSignedSession)
     );
     refuse("doc_not_registered", None);
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::NoSuchDocument(a(D)))
     );
     refuse("base_superseded", None);
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("own fault");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("own fault");
     assert!(
         matches!(&err, Refusal::Halt(h) if h.exit_code() == 3 && h.to_string().contains("base_superseded")),
         "{err}"
@@ -78,7 +77,7 @@ fn the_shots_refusals_are_mapped() {
     };
     refuse_entry("head_moved", json!({"index": 0, "addr": format!("{D}.2")}));
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::SupersedeRefused {
             index: 0,
             cause: SupersedeCause::HeadMoved { head: Some(a(&format!("{D}.2"))) }
@@ -91,13 +90,13 @@ fn the_shots_refusals_are_mapped() {
     ] {
         refuse_entry(detail, json!({"index": 1}));
         assert_eq!(
-            land(&board, &merged, shot(&session, &signer)),
+            land(board, &merged, shot(&session, &signer)),
             Err(Refusal::SupersedeRefused { index: 1, cause }),
             "{detail}"
         );
     }
     refuse_entry("later_cause", json!({"index": 0}));
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("verbatim");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("verbatim");
     assert!(
         matches!(&err, Refusal::Halt(Halt::Refused(r)) if r.code == "supersede_refused"),
         "{err}"
@@ -118,26 +117,26 @@ fn the_shots_refusals_are_mapped() {
         }
     };
     refuse("not_owner", Some(S));
-    assert_eq!(land(&board, &merged, drafted()).unwrap_err(), Refusal::UnownedDraft { draft: a(S) }, "the draft side named");
+    assert_eq!(land(board, &merged, drafted()).unwrap_err(), Refusal::UnownedDraft { draft: a(S) }, "the draft side named");
     refuse("not_owner", Some(D));
-    let err = land(&board, &merged, drafted()).expect_err("own fault");
+    let err = land(board, &merged, drafted()).expect_err("own fault");
     assert!(matches!(&err, Refusal::Halt(Halt::Halt(_))), "{err}");
     assert!(err.to_string().contains("not_owner"), "{err}");
     refuse("already_published", Some(&format!("{D}.3")));
-    let twin = land(&board, &merged, drafted()).unwrap_err();
+    let twin = land(board, &merged, drafted()).unwrap_err();
     assert_eq!(twin, Refusal::AlreadyPublished { draft: a(S), member: a(&format!("{D}.3")) }, "{twin}");
     assert!(twin.to_string().contains("nothing was published") && twin.to_string().contains("run the merge again"), "{twin}");
     dialer.world().memo.insert(
         landing_id(&merged.key.text(), "publish"),
         json!({"resp": "rejected", "code": "publication_over_budget", "detail": "70000 in-lock reads priced over the budget of 65536", "disposition": "permanent", "op": "publish"}),
     );
-    let budget = verbatim(land(&board, &merged, drafted()).unwrap_err(), "publication_over_budget");
+    let budget = verbatim(land(board, &merged, drafted()).unwrap_err(), "publication_over_budget");
     assert_eq!(budget.detail.as_deref(), Some("70000 in-lock reads priced over the budget of 65536"));
     refuse("kept_place_moved", Some(S));
-    let moved = verbatim(land(&board, &merged, drafted()).unwrap_err(), "kept_place_moved");
+    let moved = verbatim(land(board, &merged, drafted()).unwrap_err(), "kept_place_moved");
     assert_eq!(moved.detail, Some(format!("{S} changed after the merge was composed at position {} — nothing was published; run the merge again, which reads the draft as it stands", merged.as_of)), "{moved:?}");
     refuse("stray_place_unrecorded", Some(S));
-    let err = land(&board, &merged, drafted()).expect_err("own fault");
+    let err = land(board, &merged, drafted()).expect_err("own fault");
     assert!(matches!(&err, Refusal::Halt(Halt::Halt(_))) && err.to_string().contains("stray_place_unrecorded"), "{err}");
     // The head the board owes past the landing's read of it: the board's
     // state, a retry its act — never this library's fault.
@@ -145,7 +144,7 @@ fn the_shots_refusals_are_mapped() {
         landing_id(&merged.key.text(), "publish"),
         json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_invalid:board_unavailable", "disposition": "reorder", "op": "publish"}),
     );
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("the head owed");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("the head owed");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
     assert!(
         face.state.contains("H.1")
@@ -168,7 +167,7 @@ fn the_shots_refusals_are_mapped() {
         json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_required", "disposition": "reorder", "op": "publish"}),
     );
     let shots = dialer.frames("publish").len();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("own fault");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("own fault");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
     assert!(
         face.state.contains("the shot's attest") && face.cause.contains("attestation_required"),
@@ -190,25 +189,23 @@ fn the_shots_refusals_are_mapped() {
 /// mutant that names it answers `WindowWithheld` naming `D`).
 #[test]
 fn the_shots_withheld_names_the_words_the_head_does_not_carry() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     assert_eq!(m_ispans(&merged), draft_m(), "the premise: M");
     dialer.world().memo.insert(
         landing_id(&merged.key.text(), "publish"),
         permanent("publish", "withheld", json!({"addr": S})),
     );
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::WindowWithheld { origin: a(S), positions: vec![(16, 3)] })
     );
     let mut w = World::race();
     w.text(D, 20, "!");
     w.member(&format!("{D}.1.2"), vec![ispan(D, 1, 11), ispan(D, 20, 1)], Some(11));
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let inputs = Inputs { sides: vec![Side::Member(a(&format!("{D}.1.2")))], ..race_inputs() };
-    let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
     assert_eq!(
         m_ispans(&merged),
         vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(D, 20, 1)],
@@ -222,12 +219,12 @@ fn the_shots_withheld_names_the_words_the_head_does_not_carry() {
     };
     refuse(json!({"addr": D}));
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::WindowWithheld { origin: a(D), positions: vec![(16, 1)] })
     );
     for site in [Value::Null, json!({"addr": "x"})] {
         refuse(site.clone());
-        let err = land(&board, &merged, shot(&session, &signer)).expect_err("withheld");
+        let err = land(board, &merged, shot(&session, &signer)).expect_err("withheld");
         let Refusal::Halt(Halt::Refused(verbatim)) = &err else {
             panic!("{site}: {err:?}")
         };
@@ -255,13 +252,11 @@ fn a_shot_too_large_for_one_request_is_refused_with_its_size() {
     let mut w = draft_landing_world();
     w.doc(S, false, ACCOUNT, vec![ispan(D, 1, 11), ispan(S, 1, wide)]);
     w.staged(S, &format!("{D}.1"), 11);
-    let (dialer, board, signer) = open(w.whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-    dialer.clear();
+    let (dialer, board, signer, session) = signed_in(w.whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &draft_inputs());
     let least = 8 + 4 * (4 + 4 + 7 + wide);
     assert_eq!(
-        land(&board, &merged, shot(&session, &signer)),
+        land(board, &merged, shot(&session, &signer)),
         Err(Refusal::BodyOverBudget {
             bytes: least,
             budget: SHOT_BODY_BUDGET
@@ -276,11 +271,9 @@ fn a_shot_too_large_for_one_request_is_refused_with_its_size() {
     for k in 1..=3 {
         w.values.insert((S.to_string(), k), Val::Atom("x".repeat(3 << 20)));
     }
-    let (dialer, board, signer) = open(w.whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-    dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("too large");
+    let (dialer, board, signer, session) = signed_in(w.whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &draft_inputs());
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("too large");
     assert!(
         matches!(err, Refusal::BodyOverBudget { bytes, budget } if bytes > 9 << 20 && budget == SHOT_BODY_BUDGET),
         "{err:?}"
@@ -309,9 +302,8 @@ fn tail_of(shot: &Value) -> Value {
 /// writes nothing.
 #[test]
 fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once() {
-    let (dialer, board, signer) = open(draft_landing_world().whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(draft_landing_world().whole_form_due());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     assert_eq!(m_ispans(&merged), draft_m(), "the premise: S's typed words are M's last ispan");
     {
         let mut w = dialer.world();
@@ -319,7 +311,7 @@ fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once()
         plant_record(&mut w, 1, 19, 3);
     }
     dialer.clear();
-    let landed = land(&board, &merged, shot(&session, &signer)).expect("landed");
+    let landed = land(board, &merged, shot(&session, &signer)).expect("landed");
     let Landed::Member { address, answers, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(address.to_string(), format!("{D}.3"));
     assert!(answers.is_empty(), "the caller answered nothing: {answers:?}");
@@ -341,10 +333,10 @@ fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once()
     assert_eq!(skep_signature::verify(Signer::tag(&signer), Signer::public_key(&signer), &expected, &sig), Ok(()), "the attest signs the body the pieces spell");
     assert_eq!(dialer.world().docs.get(&format!("{D}.3")).unwrap().ispans.last(), Some(&ispan(D, 19, 3)), "the member holds the published words");
     assert_eq!(appended_record(&dialer)["answers"], twin_answer(&format!("{D}.0.1.19")), "the record keeps the words as sent");
-    let record = current(&board, Some(&token()), &a(K), &merged.key).expect("the lookup").expect("a record");
-    assert_eq!(verify(&board, Some(&token()), &record), Ok(Verdict::Equal));
+    let record = current_record(board, &merged.key, "a record");
+    assert_eq!(verify(board, Some(&token()), &record), Ok(Verdict::Equal));
     dialer.clear();
-    assert_eq!(land(&board, &merged, shot(&session, &signer)).as_ref(), Ok(&landed), "the same landing");
+    assert_eq!(land(board, &merged, shot(&session, &signer)).as_ref(), Ok(&landed), "the same landing");
     assert!(dialer.frames("publish").is_empty() && dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty(), "{:?}", dialer.ops());
 }
 
@@ -360,18 +352,17 @@ fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once()
 #[test]
 fn a_retry_that_reads_the_shots_own_records_keeps_its_ids_and_writes_no_second_atom() {
     fn retry(world: World, answers: Answers) {
-        let (dialer, board, signer) = open(world);
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+        let (dialer, board, signer, session) = signed_in(world);
+        let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
         let landing = || Landing::Shot { merger: merger(&session, &signer), draft: None, answers: answers.clone(), journal: None };
         dialer.world().lose_before = Some(("make_link", 2));
-        let lost = land(&board, &merged, landing());
+        let lost = land(board, &merged, landing());
         assert!(matches!(lost, Err(Refusal::Halt(Halt::Dial(_)))), "the link's send lost, and its re-ask: {lost:?}");
         let member = format!("{D}.3");
         let minted = dialer.world().docs.get(&member).expect("the premise: the shot landed").ispans.iter().find(|r| r.origin == a(D) && r.width == 3).expect("the premise: the words re-minted under the trunk").clone();
         plant_record(&mut dialer.world(), 1, minted.i_start, 3);
         dialer.clear();
-        let landed = land(&board, &merged, landing()).expect("the retry lands");
+        let landed = land(board, &merged, landing()).expect("the retry lands");
         assert!(matches!(&landed, Landed::Member { address, .. } if address.to_string() == member), "{landed:?}");
         assert!(dialer.frames("publish").is_empty(), "the member found, no second shot: {:?}", dialer.ops());
         let links = dialer.frames("make_link");
@@ -400,9 +391,8 @@ fn a_retry_that_reads_the_shots_own_records_keeps_its_ids_and_writes_no_second_a
 /// record keeps the list as sent.
 #[test]
 fn already_published_at_the_shot_reads_again_and_sends_once_by_reference() {
-    let (dialer, board, signer) = open(draft_landing_world().whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(draft_landing_world().whole_form_due());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     let to = format!("{E}.0.1.3");
     {
         let mut w = dialer.world();
@@ -413,7 +403,7 @@ fn already_published_at_the_shot_reads_again_and_sends_once_by_reference() {
         }));
     }
     dialer.clear();
-    let landed = land(&board, &merged, shot(&session, &signer)).expect("landed");
+    let landed = land(board, &merged, shot(&session, &signer)).expect("landed");
     assert!(matches!(&landed, Landed::Member { address, .. } if address.to_string() == format!("{D}.3")), "{landed:?}");
     let shots = dialer.frames("publish");
     assert_eq!(shots.len(), 2, "one re-send: {:?}", dialer.ops());
@@ -431,13 +421,12 @@ fn already_published_at_the_shot_reads_again_and_sends_once_by_reference() {
 /// nothing of the record written.
 #[test]
 fn already_published_again_is_the_typed_refusal_and_no_third_frame() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     let member = format!("{D}.9");
     dialer.world().memo.insert(landing_id(&merged.key.text(), "publish"), permanent("publish", "already_published", json!({"addr": member})));
     dialer.clear();
-    assert_eq!(land(&board, &merged, shot(&session, &signer)), Err(Refusal::AlreadyPublished { draft: a(S), member: a(&member) }));
+    assert_eq!(land(board, &merged, shot(&session, &signer)), Err(Refusal::AlreadyPublished { draft: a(S), member: a(&member) }));
     assert_eq!(dialer.frames("publish").len(), 2, "one re-send, never a third: {:?}", dialer.ops());
     assert!(dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty(), "{:?}", dialer.ops());
 }
@@ -450,9 +439,8 @@ fn already_published_again_is_the_typed_refusal_and_no_third_frame() {
 /// keeping the list as the member holds it.
 #[test]
 fn a_member_found_after_already_published_is_the_landing_with_no_second_shot() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     let member = format!("{D}.3");
     {
         let mut w = dialer.world();
@@ -466,7 +454,7 @@ fn a_member_found_after_already_published_is_the_landing_with_no_second_shot() {
         }));
     }
     dialer.clear();
-    let landed = land(&board, &merged, shot(&session, &signer)).expect("landed");
+    let landed = land(board, &merged, shot(&session, &signer)).expect("landed");
     assert!(matches!(&landed, Landed::Member { address, .. } if address.to_string() == member), "{landed:?}");
     assert_eq!(dialer.frames("publish").len(), 1, "no second shot: {:?}", dialer.ops());
     assert_eq!(appended_record(&dialer)["answers"], twin_answer(&format!("{D}.0.1.19")), "the record reads the member as it stands");
@@ -495,9 +483,8 @@ fn the_draft_landings_refusals_are_mapped() {
     w.member(&format!("{Z}.1"), vec![ispan(Z, 1, 5)], None);
     w.doc(t, false, ACCOUNT, vec![ispan(Z, 1, 5)]);
     w.staged(t, &format!("{Z}.1"), 5);
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(w);
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     let rows = dialer.world().rows.len();
     let stopped = |cell: &str| {
         let ops = dialer.ops();
@@ -506,7 +493,7 @@ fn the_draft_landings_refusals_are_mapped() {
     };
     dialer.clear();
     assert_eq!(
-        land(&board, &merged, draft_landing(&session, &signer, Some(a(t)))),
+        land(board, &merged, draft_landing(&session, &signer, Some(a(t)))),
         Err(Refusal::BaseNotInChain { into: a(t), head: a(&format!("{D}.2")) })
     );
     assert_eq!(
@@ -527,7 +514,7 @@ fn the_draft_landings_refusals_are_mapped() {
         let site = site.map_or(Value::Null, |s| json!({"addr": s}));
         dialer.world().memo.insert(id.clone(), permanent("set_arrangement", code, site));
         dialer.clear();
-        let err = land(&board, &merged, draft_landing(&session, &signer, Some(a(S))))
+        let err = land(board, &merged, draft_landing(&session, &signer, Some(a(S))))
             .expect_err(code);
         stopped(code);
         err
@@ -599,10 +586,9 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     let mut w = draft_landing_world();
     w.doc(x, false, "1.0.2", vec![ispan(D, 1, 11)]);
     w.withheld.insert(x.to_string());
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let m = merger(&session, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     let rows = dialer.world().rows.len();
     let nothing_sent = |cell: &str| {
         for op in ["publish", "stage", "set_arrangement", "create_new_document", "insert", "make_link"] {
@@ -612,7 +598,7 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     };
     dialer.clear();
     assert_eq!(
-        land(&board, &merged, draft_landing(&session, &signer, Some(a(x)))),
+        land(board, &merged, draft_landing(&session, &signer, Some(a(x)))),
         Err(Refusal::Unreadable(a(x)))
     );
     assert_eq!(
@@ -622,21 +608,20 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     );
     nothing_sent("a landing into X");
     dialer.clear();
-    assert_eq!(undo(&board, m, &a(x), &a(K), None, None), Err(Refusal::Unreadable(a(x))));
+    assert_eq!(undo(board, m, &a(x), &a(K), None, None), Err(Refusal::Unreadable(a(x))));
     assert_eq!(dialer.ops(), ["doc_metadata"]);
     nothing_sent("the undo");
     dialer.clear();
-    assert_eq!(withdraw(&board, m, &a(x), &a(K), None), Err(Refusal::Unreadable(a(x))));
+    assert_eq!(withdraw(board, m, &a(x), &a(K), None), Err(Refusal::Unreadable(a(x))));
     assert_eq!(dialer.ops(), ["doc_metadata"]);
     nothing_sent("the withdrawal");
     // A fresh landing whose standing record names `S`, withheld since.
-    land(&board, &merged, draft_landing(&session, &signer, Some(a(S)))).expect("landed in S");
+    land(board, &merged, draft_landing(&session, &signer, Some(a(S)))).expect("landed in S");
     dialer.world().withheld.insert(S.to_string());
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     let fresh = || draft_landing(&session, &signer, None);
-    assert_eq!(land(&board, &merged, fresh()), Err(Refusal::Unreadable(a(S))));
-    assert_eq!(resume(&board, &merged, fresh()), Err(Refusal::Unreadable(a(S))));
+    assert_eq!(land(board, &merged, fresh()), Err(Refusal::Unreadable(a(S))));
+    assert_eq!(resume(board, &merged, fresh()), Err(Refusal::Unreadable(a(S))));
     let read: Vec<Value> =
         dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].clone()).collect();
     assert_eq!(read, [json!(S), json!(S)], "S read as it stands, each: {:?}", dialer.ops());
@@ -660,15 +645,13 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
 /// reads no window first stages a draft).
 #[test]
 fn a_fresh_landing_over_a_window_withheld_since_is_refused_before_its_stage() {
-    let (dialer, board, signer) = open(World::window_and_draft());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(World::window_and_draft());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     assert!(merged.families.contains(&Family::Window), "the premise: M windows Z");
     dialer.world().withheld.insert(Z.to_string());
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     assert_eq!(
-        land(&board, &merged, draft_landing(&session, &signer, None)),
+        land(board, &merged, draft_landing(&session, &signer, None)),
         Err(Refusal::WindowWithheld { origin: a(Z), positions: vec![(5, 5)] })
     );
     assert!(
@@ -712,18 +695,17 @@ fn an_edit_past_the_drafts_closing_fence_is_past_p_and_the_draft_landing_refuses
         ("after the draft's closing fence, before the head's", first_find - 1),
         ("after every closing fence, before the prior records", first_find),
     ] {
-        let (dialer, board, signer) = open(draft_landing_world());
-        let session = sign_in(&board, &signer);
+        let (dialer, board, signer, session) = signed_in(draft_landing_world());
         let p = dialer.world().position;
         dialer.clear();
         dialer.world().interleave = Some((before, S.to_string(), vec![ispan(D, 1, 11)]));
-        let merged = compose(&board, Some(session.token()), &draft_inputs())
+        let merged = compose(board, Some(session.token()), &draft_inputs())
             .unwrap_or_else(|e| panic!("{cell}: the draft unchanged across its fences: {e:?}"));
         assert!(dialer.world().interleave.is_none(), "{cell}: the edit landed mid-walk");
         assert_eq!(merged.as_of, p, "{cell}: P where the opening fences stood, before the edit");
         assert_eq!(m_ispans(&merged), draft_m(), "{cell}: M as the draft was read, \"!!!\" in it");
         let rows = dialer.world().rows.len();
-        let err = land(&board, &merged, draft_landing(&session, &signer, Some(a(S))))
+        let err = land(board, &merged, draft_landing(&session, &signer, Some(a(S))))
             .expect_err("the draft changed past P");
         let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{cell}: {err:?}") };
         assert_eq!(refused.code, "arrangement_moved", "{cell}");
@@ -750,12 +732,10 @@ fn a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lan
     };
     let mut world = World::race();
     world.head = false;
-    let (dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    let rows = dialer.world().rows.len();
-    dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("the head is owed");
+    let (dialer, board, signer, session) = signed_in(world);
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    let rows = rows_cleared(&dialer);
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("the head is owed");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
     assert!(face.state.contains("H.1") && face.state.contains("cannot land"), "{face}");
     assert!(face.cause.contains(&format!("names {ACCOUNT} its claimant")), "{face}");
@@ -765,7 +745,7 @@ fn a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lan
     }
     assert_eq!(dialer.world().rows.len(), rows, "no commit");
     dialer.clear();
-    assert_eq!(resume(&board, &merged, shot(&session, &signer)), Ok(None), "nothing landed");
+    assert_eq!(resume(board, &merged, shot(&session, &signer)), Ok(None), "nothing landed");
     assert!(
         !head_read(&dialer),
         "a resume with nothing to write reads no head: {:?}",
@@ -774,7 +754,7 @@ fn a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lan
     // The same board, no one its claimant: landed, unsigned.
     dialer.world().claimed = false;
     dialer.clear();
-    land(&board, &merged, shot(&session, &signer)).expect("landed");
+    land(board, &merged, shot(&session, &signer)).expect("landed");
     let links = dialer.frames("make_link");
     assert_eq!(links.len(), 1, "the record's link: {:?}", dialer.ops());
     for frame in dialer.frames("publish").iter().chain(&links) {
@@ -785,9 +765,8 @@ fn a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lan
     for cell in ["a landing into S", "a fresh draft"] {
         let mut world = draft_landing_world();
         world.head = false;
-        let (dialer, board, signer) = open(world);
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+        let (dialer, board, signer, session) = signed_in(world);
+        let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
         let (landing, writes) = match cell {
             "a landing into S" => (
                 draft_landing(&session, &signer, Some(a(S))),
@@ -799,7 +778,7 @@ fn a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lan
             ),
         };
         dialer.clear();
-        let landed = land(&board, &merged, landing).unwrap_or_else(|e| panic!("{cell}: {e}"));
+        let landed = land(board, &merged, landing).unwrap_or_else(|e| panic!("{cell}: {e}"));
         assert!(matches!(landed, Landed::Draft { .. }), "{cell}: {landed:?}");
         assert!(!head_read(&dialer), "{cell}: no head read: {:?}", dialer.ops());
         for op in writes {
@@ -818,12 +797,11 @@ fn a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lan
 /// no head read, the atom and the link unsigned, no second shot.
 #[test]
 fn a_landing_that_stands_writes_its_record_unsigned_while_the_head_is_owed() {
-    let (dialer, board, signer) = open(World::race());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
     too_busy_for_the_find(&mut dialer.world());
     let member = format!("{D}.3");
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("the record unwritten");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("the record unwritten");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
     assert!(
         face.state.contains(&format!("the merge stands at {member}, and its record is not written: the board was too busy to find the account's merge journal")),
@@ -993,8 +971,7 @@ fn a_claim_past_the_head_read_re_sends_the_shot_once_signed() {
     dialer.world().refuse_signed = Some(required("publish"));
     let session = sign_in(&board, &signer);
     let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     let err =
         land(&board, &merged, shot(&session, &signer)).expect_err("the library's own fault");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
@@ -1081,49 +1058,47 @@ fn a_journal_the_act_cannot_write_into_leaves_the_act_standing_with_its_record_u
     };
 
     // The shot, its acknowledgment lost: the member minted, no record.
-    let (dialer, board, signer) = open(world(World::race()));
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(world(World::race()));
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
     let shot_into = |journal: Option<&str>| Landing::Shot { merger: merger(&session, &signer), draft: None, answers: Answers::default(), journal: journal.map(a) };
     dialer.world().drop_acks = 2;
-    let lost = land(&board, &merged, shot_into(None));
+    let lost = land(board, &merged, shot_into(None));
     assert!(matches!(lost, Err(Refusal::Halt(Halt::Dial(_)))), "the ack lost: {lost:?}");
     let member = format!("{D}.3");
     assert!(dialer.world().docs.contains_key(&member), "the premise: the shot landed");
     for (journal, why) in checks {
         dialer.clear();
-        let err = resume(&board, &merged, shot_into(Some(journal))).expect_err("the record unwritten");
+        let err = resume(board, &merged, shot_into(Some(journal))).expect_err("the record unwritten");
         let face = unwritten(&err, journal, why, "the shot");
         assert!(face.state.starts_with(&format!("the merge stands at {member}, and its record is")), "{face}");
         assert!(face.act.starts_with("resume with a journal this account can write"), "{face}");
         no_record(&dialer, "the shot");
     }
     dialer.clear();
-    let resumed = resume(&board, &merged, shot_into(None)).expect("resumed");
+    let resumed = resume(board, &merged, shot_into(None)).expect("resumed");
     assert!(matches!(&resumed, Some(Landed::Member { address, .. }) if address.to_string() == member), "{resumed:?}");
     assert_eq!((dialer.frames("insert").len(), dialer.frames("make_link").len()), (1, 1), "the record, once: {:?}", dialer.ops());
     assert!(dialer.frames("publish").is_empty(), "nothing landed twice");
 
     // A landing into `S`, its acknowledgment lost and its re-ask's: the
     // draft holding M, no record.
-    let (dialer, board, signer) = open(world(draft_landing_world()));
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(world(draft_landing_world()));
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     let into_s = |journal: Option<&str>| Landing::Draft { merger: merger(&session, &signer), into: Some(a(S)), journal: journal.map(a) };
     dialer.world().drop_acks = 2;
-    let lost = land(&board, &merged, into_s(None));
+    let lost = land(board, &merged, into_s(None));
     assert!(matches!(lost, Err(Refusal::Halt(Halt::Dial(_)))), "the ack lost: {lost:?}");
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_m(), "the premise: the draft holds M");
     for (journal, why) in checks {
         dialer.clear();
-        let err = resume(&board, &merged, into_s(Some(journal))).expect_err("the record unwritten");
+        let err = resume(board, &merged, into_s(Some(journal))).expect_err("the record unwritten");
         let face = unwritten(&err, journal, why, "a landing into S");
         assert!(face.state.starts_with(&format!("the merge stands at {S}, and its record is")), "{face}");
         assert!(face.act.starts_with(&format!("resume naming {S} with a journal this account can write")), "{face}");
         no_record(&dialer, "a landing into S");
     }
     dialer.clear();
-    let resumed = resume(&board, &merged, into_s(None)).expect("resumed");
+    let resumed = resume(board, &merged, into_s(None)).expect("resumed");
     assert!(matches!(&resumed, Some(Landed::Draft { into, .. }) if *into == a(S)), "{resumed:?}");
     assert_eq!((dialer.frames("insert").len(), dialer.frames("make_link").len()), (1, 1), "the record, once: {:?}", dialer.ops());
     assert!(dialer.frames("set_arrangement").is_empty(), "nothing landed twice");
@@ -1131,13 +1106,12 @@ fn a_journal_the_act_cannot_write_into_leaves_the_act_standing_with_its_record_u
     // The undo of `S` naming `G`: refused at the check while `G` is
     // withheld; then, `G` passing it and withheld from the next frame
     // on, the draft back to C and the record of the undo unwritten.
-    let (dialer, board, signer) = open(world(draft_landing_world()));
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(world(draft_landing_world()));
     let m = merger(&session, &signer);
-    landed_in_s(&board, &session, &signer);
+    landed_in_s(board, &session, &signer);
     dialer.world().withheld.insert(g.to_string());
     dialer.clear();
-    undo(&board, m, &a(S), &a(K), None, Some(&a(g))).expect_err("withheld at the check");
+    undo(board, m, &a(S), &a(K), None, Some(&a(g))).expect_err("withheld at the check");
     let checked = dialer.requests().len();
     assert_eq!(dialer.ops().last().map(String::as_str), Some("doc_metadata"), "the check, the last read: {:?}", dialer.ops());
     assert_eq!(dialer.frames("doc_metadata").last().map(|f| f["docs"][0].clone()), Some(json!(g)), "the check reads `G`");
@@ -1147,14 +1121,14 @@ fn a_journal_the_act_cannot_write_into_leaves_the_act_standing_with_its_record_u
         w.withhold = Some((checked + 1, g.to_string()));
     }
     dialer.clear();
-    let err = undo(&board, m, &a(S), &a(K), None, Some(&a(g))).expect_err("the record unwritten");
+    let err = undo(board, m, &a(S), &a(K), None, Some(&a(g))).expect_err("the record unwritten");
     let face = unwritten(&err, g, "is not readable to this merger (withheld)", "the undo");
     assert!(face.state.starts_with(&format!("the merge is out of {S}, and the record of the undo is")), "{face}");
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_c(), "the draft back to C");
     assert_eq!(dialer.frames("set_arrangement").len(), 1, "the undo's one write");
     no_record(&dialer, "the undo");
     assert_eq!(
-        undo(&board, m, &a(S), &a(K), None, None),
+        undo(board, m, &a(S), &a(K), None, None),
         Err(Refusal::NothingToUndo { draft: a(S), why: NoUndo::TakenBack }),
         "a re-run finds the merge taken back"
     );
@@ -1200,21 +1174,20 @@ fn a_named_journal_is_checked_before_the_acts_first_write() {
             "the shot" => (World::race(), race_inputs()),
             _ => (draft_landing_world(), draft_inputs()),
         };
-        let (dialer, board, signer) = open(world(w));
-        let session = sign_in(&board, &signer);
+        let (dialer, board, signer, session) = signed_in(world(w));
         let m = merger(&session, &signer);
         let merged = match cell {
-            "the undo" | "the withdrawal" => landed_in_s(&board, &session, &signer).0,
-            _ => compose(&board, Some(session.token()), &inputs).expect("composed"),
+            "the undo" | "the withdrawal" => landed_in_s(board, &session, &signer).0,
+            _ => compose(board, Some(session.token()), &inputs).expect("composed"),
         };
         let act = |journal: &str| -> Result<(), Refusal> {
             let journal = Some(a(journal));
             match cell {
-                "the shot" => land(&board, &merged, Landing::Shot { merger: m, draft: None, answers: Answers::default(), journal }).map(drop),
-                "a landing into S" => land(&board, &merged, Landing::Draft { merger: m, into: Some(a(S)), journal }).map(drop),
-                "a fresh draft" => land(&board, &merged, Landing::Draft { merger: m, into: None, journal }).map(drop),
-                "the undo" => undo(&board, m, &a(S), &a(K), None, journal.as_ref()).map(drop),
-                _ => withdraw(&board, m, &a(S), &a(K), journal.as_ref()).map(drop),
+                "the shot" => land(board, &merged, Landing::Shot { merger: m, draft: None, answers: Answers::default(), journal }).map(drop),
+                "a landing into S" => land(board, &merged, Landing::Draft { merger: m, into: Some(a(S)), journal }).map(drop),
+                "a fresh draft" => land(board, &merged, Landing::Draft { merger: m, into: None, journal }).map(drop),
+                "the undo" => undo(board, m, &a(S), &a(K), None, journal.as_ref()).map(drop),
+                _ => withdraw(board, m, &a(S), &a(K), journal.as_ref()).map(drop),
             }
         };
         let blocked = match cell {
@@ -1266,15 +1239,13 @@ fn the_journal_check_is_the_landings_check_alone() {
     let mut world = World::race();
     world.doc(o, false, "1.0.2", Vec::new());
     world.doc(g, false, ACCOUNT, Vec::new());
-    let (dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(world);
     let m = merger(&session, &signer);
-    let rows = dialer.world().rows.len();
-    dialer.clear();
-    assert_eq!(journal::check(&board, &m, &a(D)), Err(Refusal::PublishedJournal { journal: a(D) }));
-    let Err(Refusal::Halt(Halt::Halt(face))) = journal::check(&board, &m, &a(o)) else { panic!("another account's draft is a halt") };
+    let rows = rows_cleared(&dialer);
+    assert_eq!(journal::check(board, &m, &a(D)), Err(Refusal::PublishedJournal { journal: a(D) }));
+    let Err(Refusal::Halt(Halt::Halt(face))) = journal::check(board, &m, &a(o)) else { panic!("another account's draft is a halt") };
     assert_eq!(face.state, format!("the journal {o} is another account's, so the merge cannot land"));
-    assert_eq!(journal::check(&board, &m, &a(g)), Ok(()));
+    assert_eq!(journal::check(board, &m, &a(g)), Ok(()));
     assert_eq!(dialer.ops(), ["doc_metadata"; 3], "one read of each journal and nothing else");
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
 }
@@ -1297,12 +1268,11 @@ fn a_named_journal_that_refuses_the_atom_leaves_the_member_standing() {
     let (o, p) = ("1.0.2.0.68", "1.0.1.0.70");
     let mut world = World::race();
     world.doc(o, false, "1.0.2", Vec::new());
-    let (dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(world);
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
     let shot_into = |journal: Option<&str>| Landing::Shot { merger: merger(&session, &signer), draft: None, answers: Answers::default(), journal: journal.map(a) };
     dialer.world().drop_acks = 2;
-    let lost = land(&board, &merged, shot_into(None));
+    let lost = land(board, &merged, shot_into(None));
     assert!(matches!(lost, Err(Refusal::Halt(Halt::Dial(_)))), "the ack lost: {lost:?}");
     let member = a(&format!("{D}.3"));
     let at = dialer.world().rows.iter().find(|r| r.docs[0] == member.to_string()).expect("the shot's row").at;
@@ -1311,8 +1281,8 @@ fn a_named_journal_that_refuses_the_atom_leaves_the_member_standing() {
         for call in ["resume", "record_published"] {
             dialer.clear();
             let err = match call {
-                "resume" => resume(&board, &merged, shot_into(Some(journal))).map(drop),
-                _ => record_published(&board, &merged, merger(&session, &signer), &member, at, Some(&a(journal)), &[]).map(drop),
+                "resume" => resume(board, &merged, shot_into(Some(journal))).map(drop),
+                _ => record_published(board, &merged, merger(&session, &signer), &member, at, Some(&a(journal)), &[]).map(drop),
             }
             .expect_err(code);
             let Refusal::Halt(halt) = &err else { panic!("{call}: {journal}: {err:?}") };
@@ -1335,7 +1305,7 @@ fn a_named_journal_that_refuses_the_atom_leaves_the_member_standing() {
         file(&mut w, p, &merged.record, &["1.0.1.0.67"], None);
     }
     dialer.clear();
-    let resumed = resume(&board, &merged, shot_into(None)).expect("resumed, never the library's own fault");
+    let resumed = resume(board, &merged, shot_into(None)).expect("resumed, never the library's own fault");
     assert!(matches!(&resumed, Some(Landed::Member { address, .. }) if *address == member), "{resumed:?}");
     assert_eq!(dialer.frames("doc_metadata").into_iter().filter(|f| f["docs"][0] == p).count(), 1, "the published journal read once and passed over: {:?}", dialer.ops());
     let minted = dialer.frames("create_new_document");
@@ -1380,8 +1350,7 @@ fn a_landing_writes_stem_is_the_digest_of_its_text_at_one_width() {
 fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
     // The premise: the cap, held at parse.
     {
-        let (dialer, board, signer) = open(World::race());
-        let session = sign_in(&board, &signer);
+        let (dialer, board, _, session) = signed_in(World::race());
         let stage = |id: String| {
             let frame = json!({"op": "stage", "from": format!("{D}.2"), "id": id});
             match board.op(Some(session.token()), &frame).expect("answered") {
@@ -1424,9 +1393,8 @@ fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
         assert!(seen >= 3, "{cell}: the landing's writes: {:?}", dialer.ops());
     };
     for cell in ["the shot", "into T", "a fresh draft"] {
-        let (dialer, board, signer) = open(world());
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+        let (dialer, board, signer, session) = signed_in(world());
+        let merged = compose(board, Some(session.token()), &inputs).expect("composed");
         let text = merged.key.text();
         assert!(text.len() > MAX_REQ_ID_BYTES, "the premise: the key's text alone passes the cap, {} bytes", text.len());
         let landing = || match cell {
@@ -1435,7 +1403,7 @@ fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
             _ => draft_landing(&session, &signer, None),
         };
         dialer.clear();
-        let landed = land(&board, &merged, landing()).unwrap_or_else(|e| panic!("{cell}: {e}"));
+        let landed = land(board, &merged, landing()).unwrap_or_else(|e| panic!("{cell}: {e}"));
         match (&landed, cell) {
             (Landed::Member { address, .. }, "the shot") => assert_eq!(address.to_string(), format!("{D}.3")),
             (Landed::Draft { into, staged, .. }, "into T") => assert_eq!((into.to_string(), *staged), (t.to_string(), false)),
@@ -1444,14 +1412,13 @@ fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
         }
         assert_eq!((dialer.frames("insert").len(), dialer.frames("make_link").len()), (1, 1), "{cell}: the record and its link");
         fixed_width(&dialer, cell);
-        let rows = dialer.world().rows.len();
-        dialer.clear();
-        assert_eq!(land(&board, &merged, landing()).expect("landed again"), as_found(&landed), "{cell}");
+        let rows = rows_cleared(&dialer);
+        assert_eq!(land(board, &merged, landing()).expect("landed again"), as_found(&landed), "{cell}");
         assert_eq!(dialer.world().rows.len(), rows, "{cell}: nothing written twice");
         if let (Landed::Draft { into: f, position: first, .. }, "a fresh draft") = (&landed, cell) {
-            let undone = undo(&board, merger(&session, &signer), f, &a(K), None, None).expect("undone").record.expect("the undo's record");
+            let undone = undo(board, merger(&session, &signer), f, &a(K), None, None).expect("undone").record.expect("the undo's record");
             dialer.clear();
-            let relanded = land(&board, &merged, landing()).expect("landed fresh again");
+            let relanded = land(board, &merged, landing()).expect("landed fresh again");
             let Landed::Draft { into: f2, .. } = &relanded else { panic!("{relanded:?}") };
             assert_ne!(f2, f, "a draft of its own");
             assert_eq!(

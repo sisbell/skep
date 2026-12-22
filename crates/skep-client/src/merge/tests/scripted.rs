@@ -6,13 +6,16 @@
 //! pins what the module reads and writes, in what order, and what it makes
 //! of each answer, with no daemon. Beside them stand the names the areas
 //! share: the documents and the account the tests run over, the sign-in,
-//! the race's inputs, the draft landing's world, inputs and landing, the
-//! landing into `S` and the record it appends, a landing into `S` made by
-//! hand, the member whose chain a deposit's words are minted under and a
-//! state of its words and the trunk's by turns, a correspondence record
-//! planted in `S`, another account's draft published with the record its
-//! owner's shot homed in it, and a record filed in a journal. Each area's
-//! own helpers stand in its file.
+//! alone or over a board opened for it, a composition with what it served
+//! cleared, the feed's rows counted before an act, the record current for a
+//! key, the race's inputs, the draft landing's world, inputs and landing,
+//! the landing into `S`, with its position and record, and the record it
+//! appends, a landing into `S` made by hand, the member whose chain a
+//! deposit's words are minted under and a state of its words and the
+//! trunk's by turns, a correspondence record planted in `S`, another
+//! account's draft published with the record its owner's shot homed in it,
+//! and a record filed in a journal. Each area's own helpers stand in its
+//! file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -2093,8 +2096,25 @@ fn sign_in<'b>(board: &'b Board, signer: &HybridSigner) -> Session<'b> {
     handshake(board, Scope::Content, signer, 1, Site::Session).expect("the session opens")
 }
 
+/// A board over `world`, the merger's key enrolled and the merger signed in.
+///
+/// The board is leaked, so that the session can borrow it for the rest of
+/// the test; the test's process frees it as it ends.
+fn signed_in(world: World) -> (Arc<Scripted>, &'static Board, HybridSigner, Session<'static>) {
+    let (dialer, board, signer) = open(world);
+    let board: &'static Board = Box::leak(Box::new(board));
+    let session = sign_in(board, &signer);
+    (dialer, board, signer, session)
+}
+
 fn token() -> crate::board::Token {
     crate::board::Token::parse(TOKEN).unwrap()
+}
+
+/// The merger's record current for `key`, read under the fixed token;
+/// `none` is the message where no record stands.
+fn current_record(board: &Board, key: &RecordKey, none: &str) -> Record {
+    current(board, Some(&token()), &a(K), key).expect("the lookup").expect(none)
 }
 
 /// Makes the board too busy for the merge journal's next find: its first
@@ -2193,10 +2213,32 @@ fn landed_in_s(board: &Board, session: &Session<'_>, signer: &HybridSigner) -> (
     (merged, landed)
 }
 
+/// Composes `inputs` under the session, then clears what its reads served.
+fn composed_then_cleared(dialer: &Scripted, board: &Board, session: &Session<'_>, inputs: &Inputs) -> Merged {
+    let merged = compose(board, Some(session.token()), inputs).expect("composed");
+    dialer.clear();
+    merged
+}
+
+/// Returns the feed's rows as they stand, then clears what was served.
+fn rows_cleared(dialer: &Scripted) -> usize {
+    let rows = dialer.world().rows.len();
+    dialer.clear();
+    rows
+}
+
 /// A draft landing's position and its record's link.
 fn landing_of(landed: &Landed) -> (u64, Address) {
     let Landed::Draft { position, record, .. } = landed else { panic!("{landed:?}") };
     (*position, record.clone())
+}
+
+/// Lands M into `S` as [`landed_in_s`] does, and answers the landing with
+/// its position and its record's link.
+fn landing_in_s(board: &Board, session: &Session<'_>, signer: &HybridSigner) -> (Landed, u64, Address) {
+    let (_, landed) = landed_in_s(board, session, signer);
+    let (at, link) = landing_of(&landed);
+    (landed, at, link)
 }
 
 /// C, the draft landing's `S` before the landing: the base's text by

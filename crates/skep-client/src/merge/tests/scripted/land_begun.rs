@@ -33,6 +33,13 @@ fn minted_head_world() -> World {
     w
 }
 
+/// The writes `dialer` served, in order, but a journal's mint: its stages,
+/// arrangements, appends and links.
+fn writes_but_the_mint(dialer: &Scripted) -> Vec<String> {
+    let writes = ["stage", "set_arrangement", "insert", "make_link"];
+    dialer.ops().into_iter().filter(|o| writes.contains(&o.as_str())).collect()
+}
+
 /// Returns the position the head `D.2`'s `publish` row names.
 fn head_minted(dialer: &Scripted) -> u64 {
     dialer
@@ -59,11 +66,10 @@ fn cut_off_before_the_record(
     into: Option<&str>,
 ) -> (Arc<Scripted>, Board, HybridSigner, Address, u64) {
     let atom = {
-        let (dialer, board, signer) = open(world());
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), inputs).expect("composed");
+        let (dialer, board, signer, session) = signed_in(world());
+        let merged = compose(board, Some(session.token()), inputs).expect("composed");
         dialer.clear();
-        land(&board, &merged, draft_landing(&session, &signer, into.map(a)))
+        land(board, &merged, draft_landing(&session, &signer, into.map(a)))
             .expect("the premise: landed whole");
         1 + dialer
             .requests()
@@ -126,8 +132,7 @@ fn a_landing_cut_off_before_its_record_is_named_never_landed_twice() {
         compose(&board, Some(session.token()), &draft_inputs()).expect("composed again");
     assert!(again.as_of > at, "the premise: composed past the landing");
     let begun = Refusal::LandingBegun { draft: l.clone(), position: at };
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     assert_eq!(resume(&board, &again, fresh()), Err(begun.clone()), "the resume names it");
     assert_eq!(land(&board, &again, fresh()), Err(begun.clone()), "the landing names it");
     let published_journal = Landing::Draft {
@@ -173,11 +178,7 @@ fn a_landing_cut_off_before_its_record_is_named_never_landed_twice() {
         .expect("landed naming L");
     let Landed::Draft { into, position, staged, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!((into, *staged), (&l, false), "{landed:?}");
-    let wrote: Vec<String> = dialer
-        .ops()
-        .into_iter()
-        .filter(|o| ["stage", "set_arrangement", "insert", "make_link"].contains(&o.as_str()))
-        .collect();
+    let wrote = writes_but_the_mint(&dialer);
     assert_eq!(
         wrote,
         ["set_arrangement", "insert", "make_link"],
@@ -290,11 +291,7 @@ fn a_landing_cut_off_before_its_record_is_completed_by_resume_naming_it() {
         panic!("{resumed:?}")
     };
     assert_eq!((into, *position, *staged, head_moved), (&l, at, false, &None), "{resumed:?}");
-    let wrote: Vec<String> = dialer
-        .ops()
-        .into_iter()
-        .filter(|o| ["stage", "set_arrangement", "insert", "make_link"].contains(&o.as_str()))
-        .collect();
+    let wrote = writes_but_the_mint(&dialer);
     assert_eq!(wrote, ["insert", "make_link"], "the record alone");
     assert_eq!(
         appended_record(&dialer)["landed"],
@@ -339,11 +336,7 @@ fn a_landing_cut_off_before_its_record_is_completed_by_resume_after_an_edit() {
     let resumed = resume(&board, &again, into_l()).expect("resumed").expect("the landing");
     let Landed::Draft { into, position, staged, .. } = &resumed else { panic!("{resumed:?}") };
     assert_eq!((into, *position, *staged), (&l, at, false), "{resumed:?}");
-    let wrote: Vec<String> = dialer
-        .ops()
-        .into_iter()
-        .filter(|o| ["stage", "set_arrangement", "insert", "make_link"].contains(&o.as_str()))
-        .collect();
+    let wrote = writes_but_the_mint(&dialer);
     assert_eq!(wrote, ["insert", "make_link"], "the record alone");
     let record = Record::from_value(&appended_record(&dialer)).expect("the record");
     assert_eq!(
@@ -383,8 +376,7 @@ fn a_landing_begun_whose_list_cannot_be_read_back_is_named_never_recorded() {
     let session = sign_in(&board, &signer);
     let again =
         compose(&board, Some(session.token()), &draft_inputs()).expect("composed again");
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     assert_eq!(
         resume(&board, &again, draft_landing(&session, &signer, Some(l.clone()))),
         Ok(None),
@@ -447,11 +439,9 @@ fn a_landing_begun_in_another_accounts_draft_is_not_the_mergers() {
         for _ in 0..n {
             w.commit("insert", vec![THEIRS.to_string()]);
         }
-        let (dialer, board, signer) = open(w);
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-        dialer.clear();
-        let landed = land(&board, &merged, draft_landing(&session, &signer, None)).expect("landed");
+        let (dialer, board, signer, session) = signed_in(w);
+        let merged = composed_then_cleared(&dialer, board, &session, &draft_inputs());
+        let landed = land(board, &merged, draft_landing(&session, &signer, None)).expect("landed");
         let Landed::Draft { into, staged, .. } = &landed else { panic!("{landed:?}") };
         assert!(*staged && into.to_string() != THEIRS, "n = {n}: a draft of its own: {landed:?}");
         let read: Vec<Value> =
@@ -484,14 +474,13 @@ fn a_landing_begun_in_another_accounts_draft_is_not_the_mergers() {
 fn a_landing_recorded_in_another_state_is_no_landing_begun() {
     let mut w = World::race();
     w.fork(F, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 7)]);
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let inputs = Inputs { sides: vec![Side::Fork(a(F))], ..race_inputs() };
-    let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
-    let first = land(&board, &merged, draft_landing(&session, &signer, None)).expect("landed");
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
+    let first = land(board, &merged, draft_landing(&session, &signer, None)).expect("landed");
     let Landed::Draft { into: l, position, .. } = first else { panic!("{first:?}") };
     dialer.world().change(F, vec![ispan(D, 5, 3)]);
-    let again = compose(&board, Some(session.token()), &inputs).expect("composed again");
+    let again = compose(board, Some(session.token()), &inputs).expect("composed again");
     assert_ne!(again.key, merged.key, "the premise: another key");
     assert_eq!(
         dialer.world().standing(&l.to_string()).1.map(|m| m.at),
@@ -499,11 +488,11 @@ fn a_landing_recorded_in_another_state_is_no_landing_begun() {
         "the premise: L carries the merge"
     );
     assert_eq!(
-        resume(&board, &again, draft_landing(&session, &signer, None)),
+        resume(board, &again, draft_landing(&session, &signer, None)),
         Ok(None),
         "nothing of the new key landed"
     );
-    let landed = land(&board, &again, draft_landing(&session, &signer, None)).expect("landed");
+    let landed = land(board, &again, draft_landing(&session, &signer, None)).expect("landed");
     let Landed::Draft { into, staged, .. } = &landed else { panic!("{landed:?}") };
     assert!(*staged && *into != l, "a draft of its own: {landed:?}");
 }
@@ -528,30 +517,29 @@ fn a_landing_begun_before_a_take_back_elsewhere_is_named() {
         w.doc(draft, false, ACCOUNT, vec![ispan(D, 1, 11)]);
         w.staged(draft, &format!("{D}.1"), 11);
     }
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let into = |draft: &str| draft_landing(&session, &signer, Some(a(draft)));
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     too_busy_for_the_find(&mut dialer.world());
-    let err = land(&board, &merged, into(X)).expect_err("X's record unwritten");
+    let err = land(board, &merged, into(X)).expect_err("X's record unwritten");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
     assert!(face.state.contains(&format!("the merge stands at {X}")), "the premise: {face}");
     let x_at = dialer.world().standing(X).1.expect("the premise: X marked").at;
-    land(&board, &merged, into(Y)).expect("landed in Y");
-    let undone = undo(&board, merger(&session, &signer), &a(Y), &a(K), None, None)
+    land(board, &merged, into(Y)).expect("landed in Y");
+    let undone = undo(board, merger(&session, &signer), &a(Y), &a(K), None, None)
         .expect("Y's landing undone");
     assert!(undone.record.is_some(), "the premise: the undo's record replaces Y's");
     let again =
-        compose(&board, Some(session.token()), &draft_inputs()).expect("composed again");
+        compose(board, Some(session.token()), &draft_inputs()).expect("composed again");
     let begun = Refusal::LandingBegun { draft: a(X), position: x_at };
     assert_eq!(
-        resume(&board, &again, draft_landing(&session, &signer, None)),
+        resume(board, &again, draft_landing(&session, &signer, None)),
         Err(begun.clone()),
         "the resume names X"
     );
     dialer.clear();
     assert_eq!(
-        land(&board, &again, draft_landing(&session, &signer, None)),
+        land(board, &again, draft_landing(&session, &signer, None)),
         Err(begun),
         "the landing names X"
     );
@@ -575,26 +563,25 @@ fn a_landing_begun_in_a_draft_its_records_take_back_left_is_named() {
     let mut w = minted_head_world();
     w.doc(X, false, ACCOUNT, vec![ispan(D, 1, 11)]);
     w.staged(X, &format!("{D}.1"), 11);
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let into_x = || draft_landing(&session, &signer, Some(a(X)));
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-    land(&board, &merged, into_x()).expect("landed in X");
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
+    land(board, &merged, into_x()).expect("landed in X");
     let undone =
-        undo(&board, merger(&session, &signer), &a(X), &a(K), None, None).expect("undone");
+        undo(board, merger(&session, &signer), &a(X), &a(K), None, None).expect("undone");
     assert!(undone.record.is_some(), "the premise: the undo's record replaces the landing's");
     let again =
-        compose(&board, Some(session.token()), &draft_inputs()).expect("composed again");
+        compose(board, Some(session.token()), &draft_inputs()).expect("composed again");
     too_busy_for_the_find(&mut dialer.world());
-    let err = land(&board, &again, into_x()).expect_err("the record unwritten");
+    let err = land(board, &again, into_x()).expect_err("the record unwritten");
     let Refusal::Halt(Halt::Halt(face)) = &err else { panic!("{err:?}") };
     assert!(face.state.contains(&format!("the merge stands at {X}")), "the premise: {face}");
     let at = dialer.world().standing(X).1.expect("the premise: X marked").at;
     let third =
-        compose(&board, Some(session.token()), &draft_inputs()).expect("composed a third time");
+        compose(board, Some(session.token()), &draft_inputs()).expect("composed a third time");
     dialer.clear();
     assert_eq!(
-        land(&board, &third, draft_landing(&session, &signer, None)),
+        land(board, &third, draft_landing(&session, &signer, None)),
         Err(Refusal::LandingBegun { draft: a(X), position: at }),
         "the landing since the take-back named"
     );
@@ -614,15 +601,14 @@ fn a_landing_begun_in_a_draft_its_records_take_back_left_is_named() {
 /// drafts read answers `LandingBegun` naming `S`).
 #[test]
 fn a_merge_landed_in_its_own_side_is_no_landing_begun_of_a_later_one() {
-    let (dialer, board, signer) = open(minted_head_world());
-    let session = sign_in(&board, &signer);
-    let (merged, _) = landed_in_s(&board, &session, &signer);
+    let (dialer, board, signer, session) = signed_in(minted_head_world());
+    let (merged, _) = landed_in_s(board, &session, &signer);
     let inputs = Inputs { base: None, ..draft_inputs() };
-    let again = compose(&board, Some(session.token()), &inputs).expect("composed again");
+    let again = compose(board, Some(session.token()), &inputs).expect("composed again");
     assert_ne!(again.key.stateless(), merged.key.stateless(), "the premise: another merge");
     let marker = dialer.world().standing(S).1.expect("the premise: S marked");
     assert!(marker.sides.is_empty() && marker.head == format!("{D}.2"), "{marker:?}");
-    let landed = land(&board, &again, draft_landing(&session, &signer, None)).expect("landed");
+    let landed = land(board, &again, draft_landing(&session, &signer, None)).expect("landed");
     let Landed::Draft { into, staged, .. } = &landed else { panic!("{landed:?}") };
     assert!(*staged && into.to_string() != S, "a draft of its own: {landed:?}");
 }
@@ -656,8 +642,7 @@ fn a_landing_begun_in_a_baseless_draft_re_arranged_since_is_named() {
     let again =
         compose(&board, Some(session.token()), &draft_inputs()).expect("composed again");
     let begun = Refusal::LandingBegun { draft: a(P), position: at };
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     assert_eq!(
         resume(&board, &again, draft_landing(&session, &signer, None)),
         Err(begun.clone()),

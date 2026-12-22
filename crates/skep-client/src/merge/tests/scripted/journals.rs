@@ -19,16 +19,15 @@ use super::*;
 /// PRIVATE draft is minted.
 #[test]
 fn the_journal_is_named_found_or_minted() {
-    let (dialer, board, signer) = open(World::race());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(World::race());
     let merger = merger(&session, &signer);
     dialer.clear();
     assert_eq!(
-        journal::of(&board, &merger, &a(K), Some(a("1.0.1.0.69"))).expect("named"),
+        journal::of(board, &merger, &a(K), Some(a("1.0.1.0.69"))).expect("named"),
         a("1.0.1.0.69")
     );
     assert!(dialer.ops().is_empty());
-    let minted = journal::of(&board, &merger, &a(K), None).expect("minted");
+    let minted = journal::of(board, &merger, &a(K), None).expect("minted");
     assert_eq!(minted, a("1.0.1.0.72"));
     assert_eq!(dialer.frames("create_new_document")[0]["published"], false);
     assert_eq!(dialer.ops(), ["window_ftt", "create_new_document"]);
@@ -46,14 +45,14 @@ fn the_journal_is_named_found_or_minted() {
         (Some(ACCOUNT), Some(K), Some("any"), Some("any"), &Value::Null, Some(1)),
         "the account's own links of the kind, a page of one from the start"
     );
-    let record = compose(&board, Some(&token()), &race_inputs()).expect("composed").record;
+    let record = compose(board, Some(&token()), &race_inputs()).expect("composed").record;
     {
         let mut w = dialer.world();
         w.doc("1.0.1.0.68", false, ACCOUNT, Vec::new());
         file(&mut w, "1.0.1.0.68", &record, &[&format!("{D}.1.1")], Some(30));
     }
     dialer.clear();
-    assert_eq!(journal::of(&board, &merger, &a(K), None).expect("found"), a("1.0.1.0.68"));
+    assert_eq!(journal::of(board, &merger, &a(K), None).expect("found"), a("1.0.1.0.68"));
     assert_eq!(dialer.ops(), ["window_ftt", "window_ftt", "read_link", "doc_metadata"]);
     assert_eq!(
         dialer.frames("window_ftt")[1]["cur"],
@@ -71,7 +70,7 @@ fn the_journal_is_named_found_or_minted() {
     }
     dialer.clear();
     assert_eq!(
-        journal::of(&board, &merger, &a(K), None).expect("found"),
+        journal::of(board, &merger, &a(K), None).expect("found"),
         a("1.0.1.0.74"),
         "the journal the first record went to"
     );
@@ -89,7 +88,7 @@ fn the_journal_is_named_found_or_minted() {
     dialer.world().docs.get_mut("1.0.1.0.74").unwrap().published = true;
     dialer.clear();
     assert_eq!(
-        journal::of(&board, &merger, &a(K), None).expect("found"),
+        journal::of(board, &merger, &a(K), None).expect("found"),
         a("1.0.1.0.68"),
         "the private draft, never the published document"
     );
@@ -124,7 +123,7 @@ fn the_journal_is_named_found_or_minted() {
     }
     dialer.clear();
     assert_eq!(
-        journal::of(&board, &merger, &a(K), None).expect("minted"),
+        journal::of(board, &merger, &a(K), None).expect("minted"),
         a("1.0.1.0.72"),
         "the mint's id answered by the board's memo"
     );
@@ -153,12 +152,11 @@ fn the_journals_find_is_reissued_while_the_board_is_busy() {
             .filter(|f| f["q"]["home"][0]["start"] == ACCOUNT)
             .count()
     };
-    let (dialer, board, signer) = open(World::race());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
     dialer.world().scan_busy = reissues;
     dialer.clear();
-    let landed = land(&board, &merged, shot(&session, &signer)).expect("landed");
+    let landed = land(board, &merged, shot(&session, &signer)).expect("landed");
     assert!(matches!(landed, Landed::Member { .. }), "{landed:?}");
     assert_eq!(account_finds(&dialer), reissues + 1, "the first send and each reissue");
     assert_eq!(
@@ -172,12 +170,11 @@ fn the_journals_find_is_reissued_while_the_board_is_busy() {
         dialer.ops()
     );
     // Busy on every send: the merge standing, nothing of the record sent.
-    let (dialer, board, signer) = open(World::race());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
     too_busy_for_the_find(&mut dialer.world());
     dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("the record unwritten");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("the record unwritten");
     let Refusal::Halt(halt) = &err else { panic!("{err:?}") };
     assert_eq!(halt.exit_code(), 3, "a halt, never the board's refusal: {err:?}");
     let Halt::Halt(face) = halt else { panic!("{err:?}") };
@@ -193,7 +190,7 @@ fn the_journals_find_is_reissued_while_the_board_is_busy() {
     }
     assert!(dialer.world().docs.contains_key(&format!("{D}.3")), "the shot stands");
     too_busy_for_the_find(&mut dialer.world());
-    let err = journal::of(&board, &merger(&session, &signer), &a(K), None).expect_err("busy");
+    let err = journal::of(board, &merger(&session, &signer), &a(K), None).expect_err("busy");
     assert!(
         matches!(&err, Refusal::Halt(Halt::Refused(r)) if r.code == "scan_busy" && r.status == 503),
         "{err:?}"
@@ -213,10 +210,9 @@ fn the_journals_find_is_reissued_while_the_board_is_busy() {
 #[test]
 fn the_journals_find_costs_a_page_a_journal_whatever_the_records() {
     for records in [2u64, 40] {
-        let (dialer, board, signer) = open(World::race());
-        let session = sign_in(&board, &signer);
+        let (dialer, board, signer, session) = signed_in(World::race());
         let merger = merger(&session, &signer);
-        let record = compose(&board, Some(&token()), &race_inputs()).expect("composed").record;
+        let record = compose(board, Some(&token()), &race_inputs()).expect("composed").record;
         {
             let mut w = dialer.world();
             w.doc("1.0.1.0.68", false, ACCOUNT, Vec::new());
@@ -231,7 +227,7 @@ fn the_journals_find_costs_a_page_a_journal_whatever_the_records() {
         }
         dialer.clear();
         assert_eq!(
-            journal::of(&board, &merger, &a(K), None).expect("found"),
+            journal::of(board, &merger, &a(K), None).expect("found"),
             a("1.0.1.0.68"),
             "R = {records}: the journal the account's first record went to"
         );
@@ -270,10 +266,9 @@ fn the_journals_find_costs_a_page_a_journal_whatever_the_records() {
 fn the_journals_earliest_links_are_read_a_list() {
     let mut counted = Vec::new();
     for journals in [1u64, 100, 1_613, 4_097] {
-        let (dialer, board, signer) = open(World::race());
-        let session = sign_in(&board, &signer);
+        let (dialer, board, signer, session) = signed_in(World::race());
         let merger = merger(&session, &signer);
-        let record = compose(&board, Some(&token()), &race_inputs()).expect("composed").record;
+        let record = compose(board, Some(&token()), &race_inputs()).expect("composed").record;
         let home = |j: u64| format!("1.0.1.0.{}", 1_000 + j);
         {
             let mut w = dialer.world();
@@ -284,7 +279,7 @@ fn the_journals_earliest_links_are_read_a_list() {
             }
         }
         dialer.clear();
-        let found = journal::of(&board, &merger, &a(K), None).expect("found");
+        let found = journal::of(board, &merger, &a(K), None).expect("found");
         let lists = dialer.frames("read_link").len() as u64;
         println!("C-MEASURE the merge journal's find, {journals} journals: {lists} read_link of {} requests", dialer.ops().len());
         assert_eq!(found, a(&home(0)), "{journals} journals: the journal the account's first record went to");

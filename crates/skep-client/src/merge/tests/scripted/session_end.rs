@@ -45,12 +45,11 @@ fn deaths_of<S>(
     ends: Ends,
 ) -> Deaths {
     let ispan = |die_at: Option<usize>| {
-        let (dialer, board, signer) = open(world());
-        let session = sign_in(&board, &signer);
-        let made = setup(&dialer, &board, &session, &signer);
+        let (dialer, board, signer, session) = signed_in(world());
+        let made = setup(&dialer, board, &session, &signer);
         dialer.clear();
         dialer.world().die_at = die_at;
-        let answer = act(&board, &session, &signer, &made);
+        let answer = act(board, &session, &signer, &made);
         (answer, dialer.requests())
     };
     let (whole, requests) = ispan(None);

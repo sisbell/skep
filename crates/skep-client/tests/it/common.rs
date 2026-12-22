@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde_json::Value;
 use skep_client::board::{sole_entry, Board};
 use skep_client::ceremony::claim::{self, ClaimOutcome, Claimed, NotebookOptions};
+use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::sheet::Label;
@@ -22,6 +23,7 @@ use skep_client::store::{FileStore, KeyStore};
 use skep_client::Origin;
 use skep_identity::Fingerprint;
 use skepd::{embed, AuthOptions, MediaOptions, Skepd, DEFAULT_WORKERS};
+use tempfile::TempDir;
 
 /// Spawn a daemon over `dir` with ONE configured origin — its own loopback
 /// port — and `local_trust` as given: `false` flips the board into ENFORCING
@@ -418,6 +420,27 @@ pub fn bare(board: &Board, principal: u64) -> Token {
         Opened::Token(t) => t,
         other => panic!("the bare bind answered {other:?}"),
     }
+}
+
+/// A claimed permissive board over a fresh directory, the device key's
+/// content session open on it as `principal`, that session's token and the
+/// claimant's bare token, made in that order.
+///
+/// The board is leaked, so that the session can borrow it for the rest of
+/// the test. Bound in the order answered, the session closes first, then
+/// the daemon stops, and the directory goes last.
+pub fn claimed_and_signed_in(principal: u64) -> (TempDir, Skepd, &'static Board, HybridSigner, Session<'static>, Token, Token) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn(&dir.path().join("board"), true);
+    let board: &'static Board = Box::leak(Box::new(board(sd.port())));
+    let store = FileStore::open(dir.path().join("store"));
+    let fp = keygen(&store, "notebook");
+    claim(board, &store, &dir.path().join("anchors"));
+    let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
+    let session = handshake(board, Scope::Content, &device, principal, Site::Session).expect("a content session");
+    let token = session.token().clone();
+    let bare_token = bare(board, principal);
+    (dir, sd, board, device, session, token, bare_token)
 }
 
 /// `create_new_document` into `account` from `token`'s session — a private

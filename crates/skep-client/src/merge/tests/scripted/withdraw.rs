@@ -33,13 +33,11 @@ use super::*;
 /// names four ispans).
 #[test]
 fn the_withdrawal_clears_the_marker_and_keeps_the_ispans_and_the_base_in_one_frame() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    let (_, landed) = landed_in_s(&board, &session, &signer);
-    let (at, link) = landing_of(&landed);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let (_, at, link) = landing_in_s(board, &session, &signer);
     let read_at = dialer.world().position;
     dialer.clear();
-    let withdrawn = withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
+    let withdrawn = withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
     assert_eq!(withdrawn.draft, a(S));
     assert!(withdrawn.position > at);
     let replacing = withdrawn.record.clone().expect("a record stood, so one replaces it");
@@ -85,17 +83,14 @@ fn the_withdrawal_is_refused_arrangement_moved_after_an_edit_since_its_read() {
     // The place of the one write among a withdrawal's requests, off one
     // that lands.
     let n = {
-        let (dialer, board, signer) = open(draft_landing_world());
-        let session = sign_in(&board, &signer);
-        landed_in_s(&board, &session, &signer);
+        let (dialer, board, signer, session) = signed_in(draft_landing_world());
+        landed_in_s(board, &session, &signer);
         dialer.clear();
-        withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
+        withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
         dialer.served_index("set_arrangement")
     };
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    let (_, landed) = landed_in_s(&board, &session, &signer);
-    let (at, _) = landing_of(&landed);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let (_, at, _) = landing_in_s(board, &session, &signer);
     let edited = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
     let (rows, read_at) = {
         let w = dialer.world();
@@ -103,7 +98,7 @@ fn the_withdrawal_is_refused_arrangement_moved_after_an_edit_since_its_read() {
     };
     dialer.clear();
     dialer.world().interleave = Some((n, S.to_string(), edited.clone()));
-    let err = withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect_err("the draft changed since the read");
+    let err = withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect_err("the draft changed since the read");
     assert!(dialer.world().interleave.is_none(), "the premise: the edit landed before the write was answered");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
     assert_eq!(refused.code, "arrangement_moved");
@@ -135,21 +130,18 @@ fn a_withdrawal_reads_at_the_head_and_falls_back_where_the_draft_changed() {
     // The place of the head image among a withdrawal's requests, off one
     // that lands.
     let n = {
-        let (dialer, board, signer) = open(draft_landing_world());
-        let session = sign_in(&board, &signer);
-        landed_in_s(&board, &session, &signer);
+        let (dialer, board, signer, session) = signed_in(draft_landing_world());
+        landed_in_s(board, &session, &signer);
         dialer.clear();
-        withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
+        withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
         dialer.served_index("image")
     };
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    let (_, landed) = landed_in_s(&board, &session, &signer);
-    let (at, _) = landing_of(&landed);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let (_, at, _) = landing_in_s(board, &session, &signer);
     let read_at = dialer.world().position;
     dialer.clear();
     dialer.world().interleave = Some((n, S.to_string(), alternating()));
-    let err = withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect_err("the draft changed after the read");
+    let err = withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect_err("the draft changed after the read");
     assert!(dialer.world().interleave.is_none(), "the premise: the edit landed before the head image was answered");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
     assert_eq!(refused.code, "arrangement_moved");
@@ -168,11 +160,9 @@ fn a_withdrawal_reads_at_the_head_and_falls_back_where_the_draft_changed() {
 /// take out, with nothing sent — the one read is the draft's metadata.
 #[test]
 fn the_withdrawal_at_no_marker_answers_nothing_to_take_out() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    let rows = dialer.world().rows.len();
-    dialer.clear();
-    let err = withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect_err("no merge");
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let rows = rows_cleared(&dialer);
+    let err = withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect_err("no merge");
     assert_eq!(err, Refusal::NoMerge { draft: a(S) });
     assert_eq!(err.to_string(), format!("{S} carries no merge: nothing to undo, nothing to take out"));
     assert_eq!(dialer.ops(), ["doc_metadata"], "the one read, at the head; nothing sent");
@@ -188,13 +178,12 @@ fn the_withdrawal_at_no_marker_answers_nothing_to_take_out() {
 /// to the draft read first.
 #[test]
 fn each_call_writes_the_replaces_record_where_a_record_stands_and_none_where_none_stands() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    let (merged, landed) = landed_in_s(&board, &session, &signer);
+    let (merged, landed) = landed_in_s(board, &session, &signer);
     let (_, link) = landing_of(&landed);
     dialer.clear();
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
     let atom = appended_record(&dialer);
     let landing_record = merged.record.to_value();
     assert!(atom["landed"].is_null() && landing_record["landed"].is_null(), "{atom}");
@@ -218,8 +207,7 @@ fn each_call_writes_the_replaces_record_where_a_record_stands_and_none_where_non
     // A landing by hand on a board holding no record of the kind: the
     // undo and the withdrawal write none, the links of the kind to the
     // draft read first.
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
     let head = format!("{D}.2");
     for (act, name) in [("undo", "the undo"), ("withdraw", "the withdrawal")] {
@@ -228,11 +216,10 @@ fn each_call_writes_the_replaces_record_where_a_record_stands_and_none_where_non
         let Answer::Document(ack) = board.op(Some(session.token()), &frame).expect("the landing by hand") else { panic!("closed") };
         assert_eq!(ack["resp"], "ack", "{name}: {ack}");
         assert!(dialer.world().standing(S).1.is_some(), "{name}: the premise, the marker stands");
-        let rows = dialer.world().rows.len();
-        dialer.clear();
+        let rows = rows_cleared(&dialer);
         let record = match act {
-            "undo" => undo(&board, m, &a(S), &a(K), None, None).expect("undone").record,
-            _ => withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn").record,
+            "undo" => undo(board, m, &a(S), &a(K), None, None).expect("undone").record,
+            _ => withdraw(board, m, &a(S), &a(K), None).expect("withdrawn").record,
         };
         assert_eq!(record, None, "{name}: no record stood, none written");
         assert!(dialer.frames("set_arrangement").len() == 1, "{name}: the act stands: {:?}", dialer.ops());
@@ -250,14 +237,12 @@ fn each_call_writes_the_replaces_record_where_a_record_stands_and_none_where_non
 /// re-run sends nothing and commits nothing.
 #[test]
 fn a_re_run_of_either_take_back_writes_nothing_twice() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    landed_in_s(&board, &session, &signer);
-    undo(&board, m, &a(S), &a(K), None, None).expect("undone");
-    let rows = dialer.world().rows.len();
-    dialer.clear();
-    let err = undo(&board, m, &a(S), &a(K), None, None).expect_err("already taken back");
+    landed_in_s(board, &session, &signer);
+    undo(board, m, &a(S), &a(K), None, None).expect("undone");
+    let rows = rows_cleared(&dialer);
+    let err = undo(board, m, &a(S), &a(K), None, None).expect_err("already taken back");
     assert_eq!(err, Refusal::NothingToUndo { draft: a(S), why: NoUndo::TakenBack });
     assert_eq!(err.to_string(), format!("nothing to undo: the merge in {S} was already taken back"));
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty(), "nothing sent: {:?}", dialer.ops());
@@ -265,12 +250,11 @@ fn a_re_run_of_either_take_back_writes_nothing_twice() {
     assert_eq!(dialer.world().rows.len(), rows, "nothing written twice");
     // Landed again in this session — a landing of its own — and
     // withdrawn: a second withdrawal finds no merge.
-    landed_in_s(&board, &session, &signer);
-    withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
-    let rows = dialer.world().rows.len();
-    dialer.clear();
-    assert_eq!(withdraw(&board, m, &a(S), &a(K), None), Err(Refusal::NoMerge { draft: a(S) }));
-    assert_eq!(undo(&board, m, &a(S), &a(K), None, None), Err(Refusal::NothingToUndo { draft: a(S), why: NoUndo::TakenBack }), "an undo after a withdrawal: taken back");
+    landed_in_s(board, &session, &signer);
+    withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
+    let rows = rows_cleared(&dialer);
+    assert_eq!(withdraw(board, m, &a(S), &a(K), None), Err(Refusal::NoMerge { draft: a(S) }));
+    assert_eq!(undo(board, m, &a(S), &a(K), None, None), Err(Refusal::NothingToUndo { draft: a(S), why: NoUndo::TakenBack }), "an undo after a withdrawal: taken back");
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty(), "{:?}", dialer.ops());
     assert_eq!(dialer.world().rows.len(), rows, "nothing written twice");
 }
@@ -294,25 +278,24 @@ fn a_re_run_of_either_take_back_writes_nothing_twice() {
 /// before the merge and no marker, the record replacing the landing's.
 #[test]
 fn a_withdrawal_taken_back_puts_the_marker_back_and_the_next_undo_takes_the_landing_back() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
     let staged = dialer.world().standing(S);
-    landed_in_s(&board, &session, &signer);
+    landed_in_s(board, &session, &signer);
     let landed = dialer.world().standing(S);
     let marker = landed.1.clone().expect("the premise: the landing's marker");
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
     assert!(dialer.world().standing(S).1.is_none(), "the premise: the marker cleared");
     dialer.clear();
     assert_eq!(
-        unwithdraw(&board, m, &a(S), &a(K), marker.at, None, None),
+        unwithdraw(board, m, &a(S), &a(K), marker.at, None, None),
         Err(Refusal::NoWithdrawal { draft: a(S), at: marker.at }),
         "the landing's position is no withdrawal"
     );
     assert!(dialer.frames("set_arrangement").is_empty(), "nothing sent: {:?}", dialer.ops());
     dialer.clear();
     let read_at = dialer.world().position;
-    let unwithdrawn = unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
+    let unwithdrawn = unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
     let past = dialer.positions("image");
     assert!(
         past.len() == 2 && !past.contains(&read_at),
@@ -340,13 +323,13 @@ fn a_withdrawal_taken_back_puts_the_marker_back_and_the_next_undo_takes_the_land
     assert_eq!(atom["landed"]["draft"], json!(S), "the record names the draft as landed in: {atom}");
     dialer.clear();
     assert_eq!(
-        unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None),
+        unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None),
         Err(Refusal::NothingToUndo { draft: a(S), why: NoUndo::Remarked }),
         "a second run finds the merge standing"
     );
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty(), "nothing sent: {:?}", dialer.ops());
     dialer.clear();
-    let undone = undo(&board, m, &a(S), &a(K), None, None).expect("the landing taken back");
+    let undone = undo(board, m, &a(S), &a(K), None, None).expect("the landing taken back");
     let ops = dialer.ops();
     assert!(
         ops.iter().any(|o| o.starts_with("GET /changes?")
@@ -398,13 +381,11 @@ fn a_withdrawal_taken_back_puts_the_marker_back_and_the_next_undo_takes_the_land
 /// base and the marker standing, no record written.
 #[test]
 fn an_undo_typed_past_a_put_back_is_refused_where_another_hand_edited_after_it() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    let (_, landed) = landed_in_s(&board, &session, &signer);
-    let (at, _) = landing_of(&landed);
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
-    let back = unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None)
+    let (_, at, _) = landing_in_s(board, &session, &signer);
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
+    let back = unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None)
         .expect("put back")
         .position;
     let edited = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
@@ -414,7 +395,7 @@ fn an_undo_typed_past_a_put_back_is_refused_where_another_hand_edited_after_it()
         (w.rows.len(), w.standing(S))
     };
     dialer.clear();
-    let err = undo(&board, m, &a(S), &a(K), None, None)
+    let err = undo(board, m, &a(S), &a(K), None, None)
         .expect_err("another hand's edit past the put-back");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
     assert_eq!(refused.code, "arrangement_moved");
@@ -457,15 +438,13 @@ fn an_undo_typed_past_a_put_back_is_refused_where_another_hand_edited_after_it()
 /// lands: the editor's rule.
 #[test]
 fn an_undo_after_a_put_back_is_typed_at_the_landing_where_an_earlier_edit_stands() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    let (_, landed) = landed_in_s(&board, &session, &signer);
-    let (at, _) = landing_of(&landed);
+    let (_, at, _) = landing_in_s(board, &session, &signer);
     let edited = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7)];
     dialer.world().change(S, edited.clone());
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
-    let back = unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None)
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
+    let back = unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None)
         .expect("put back")
         .position;
     assert_eq!(
@@ -473,10 +452,9 @@ fn an_undo_after_a_put_back_is_typed_at_the_landing_where_an_earlier_edit_stands
         edited,
         "the premise: the edit kept in the words"
     );
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     let err =
-        undo(&board, m, &a(S), &a(K), None, None).expect_err("the edit stands in the words");
+        undo(board, m, &a(S), &a(K), None, None).expect_err("the edit stands in the words");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
     assert_eq!(refused.code, "arrangement_moved");
     assert_eq!(
@@ -492,7 +470,7 @@ fn an_undo_after_a_put_back_is_typed_at_the_landing_where_an_earlier_edit_stands
     );
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, edited, "the edit stands");
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
-    undo(&board, m, &a(S), &a(K), Some(back), None)
+    undo(board, m, &a(S), &a(K), Some(back), None)
         .expect("typed at the caller's own last ack");
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, draft_c(), "C again");
 }
@@ -507,11 +485,10 @@ fn an_undo_after_a_put_back_is_typed_at_the_landing_where_an_earlier_edit_stands
 /// history no longer answers is `HistoryReclaimed`.
 #[test]
 fn a_withdrawals_undo_finds_nothing_to_undo_past_a_landing_or_a_publication() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    landed_in_s(&board, &session, &signer);
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+    landed_in_s(board, &session, &signer);
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
     // The same merge landed again by hand, a marker of its own.
     let head = format!("{D}.2");
     let typed = dialer.world().position;
@@ -520,18 +497,18 @@ fn a_withdrawals_undo_finds_nothing_to_undo_past_a_landing_or_a_publication() {
     assert_eq!(ack["resp"], "ack", "{ack}");
     dialer.clear();
     assert_eq!(
-        unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None),
+        unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None),
         Err(Refusal::NothingToUndo { draft: a(S), why: NoUndo::Remarked }),
         "landed again since"
     );
     assert!(dialer.frames("set_arrangement").is_empty(), "nothing sent: {:?}", dialer.ops());
-    let again = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn again");
+    let again = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn again");
     let ispans = shot_ispans(&draft_m());
     let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), ispans: &ispans, ..frames::PublishFrame::default() });
     let ack = dialer.world().apply(&frame);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.3").as_str()), "{ack}");
     dialer.clear();
-    let err = unwithdraw(&board, m, &a(S), &a(K), again.position, None, None).expect_err("published since");
+    let err = unwithdraw(board, m, &a(S), &a(K), again.position, None, None).expect_err("published since");
     assert_eq!(err, Refusal::NothingToUndo { draft: a(S), why: NoUndo::Published { version: a(&format!("{D}.3")) } });
     assert_eq!(err.to_string(), format!("nothing to undo: {S} was published as version {D}.3 since, and a version stands — the way back is to publish the older text again"));
     assert!(dialer.frames("set_arrangement").is_empty(), "nothing sent: {:?}", dialer.ops());
@@ -560,21 +537,20 @@ fn a_withdrawals_undo_run_again_after_its_put_back_was_taken_out_sends_nothing()
     let mut w = World::race();
     w.doc(t, false, ACCOUNT, words.clone());
     w.staged(t, &head, 15);
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let m = merger(&session, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    land(&board, &merged, draft_landing(&session, &signer, Some(a(t)))).expect("landed");
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    land(board, &merged, draft_landing(&session, &signer, Some(a(t)))).expect("landed");
     assert_eq!(dialer.world().standing(t).0, Some((head.clone(), 15)), "the premise: the landing re-recorded the pair T was staged with");
-    let withdrawn = withdraw(&board, m, &a(t), &a(K), None).expect("withdrawn");
-    unwithdraw(&board, m, &a(t), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
-    let undone = undo(&board, m, &a(t), &a(K), None, None).expect("the landing taken back");
+    let withdrawn = withdraw(board, m, &a(t), &a(K), None).expect("withdrawn");
+    unwithdraw(board, m, &a(t), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
+    let undone = undo(board, m, &a(t), &a(K), None, None).expect("the landing taken back");
     assert_eq!(dialer.world().docs.get(t).unwrap().ispans, words, "the premise: T holds the head's words again");
     assert_eq!(dialer.world().standing(t), (Some((head.clone(), 15)), None), "the premise: the base pair as at the withdrawal, no marker");
     for own_ack in [Some(undone.position), None] {
         dialer.clear();
         assert_eq!(
-            unwithdraw(&board, m, &a(t), &a(K), withdrawn.position, own_ack, None),
+            unwithdraw(board, m, &a(t), &a(K), withdrawn.position, own_ack, None),
             Err(Refusal::NothingToUndo { draft: a(t), why: NoUndo::Remarked }),
             "own_ack {own_ack:?}: the put-back taken out again since"
         );
@@ -595,10 +571,9 @@ fn a_withdrawals_undo_run_again_after_its_put_back_was_taken_out_sends_nothing()
 /// word in its place).
 #[test]
 fn a_withdrawal_and_its_undo_keep_a_members_own_word_under_the_members_chain() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    landed_in_s(&board, &session, &signer);
+    landed_in_s(board, &session, &signer);
     let held: Vec<Ispan> = draft_m().into_iter().chain([ispan(&member(), 1, 1)]).collect();
     {
         let mut w = dialer.world();
@@ -607,14 +582,14 @@ fn a_withdrawal_and_its_undo_keep_a_members_own_word_under_the_members_chain() {
     }
     let correspondence = frames::unit_span(frames::T_CORRESPONDENCE);
     dialer.clear();
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
     let sent = dialer.frames("set_arrangement");
     assert_eq!(sent.len(), 1, "one write: {:?}", dialer.ops());
     assert_eq!(sent[0]["changes"], json!([]), "no change named: every word stands on the chain that minted it: {}", sent[0]);
     assert!(dialer.frames("find_links_ftt").iter().all(|f| f["q"]["ty"] != correspondence), "no correspondence record is read: {:?}", dialer.ops());
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, held, "the words stay, each its own");
     dialer.clear();
-    unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
+    unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
     let sent = dialer.frames("set_arrangement");
     assert_eq!(sent.len(), 1, "one write: {:?}", dialer.ops());
     assert_eq!(sent[0]["changes"], json!([]), "no word moved by the mapping, none named, the marker put back beside none: {}", sent[0]);
@@ -631,9 +606,8 @@ fn a_withdrawal_and_its_undo_keep_a_members_own_word_under_the_members_chain() {
 /// words in their stead).
 #[test]
 fn the_withdrawal_reads_no_correspondence_record_and_leaves_the_words_as_read() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    landed_in_s(&board, &session, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    landed_in_s(board, &session, &signer);
     let record = {
         let mut w = dialer.world();
         w.text(D, 19, "!!!");
@@ -641,7 +615,7 @@ fn the_withdrawal_reads_no_correspondence_record_and_leaves_the_words_as_read() 
     };
     let correspondence = frames::unit_span(frames::T_CORRESPONDENCE);
     dialer.clear();
-    withdraw(&board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
+    withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect("withdrawn");
     assert!(dialer.frames("find_links_ftt").iter().all(|f| f["q"]["ty"] != correspondence), "no records' read: {:?}", dialer.ops());
     assert!(dialer.frames("read_link").iter().all(|f| f["links"].as_array().is_some_and(|links| links.iter().all(|link| *link != record))), "the record is never read: {:?}", dialer.ops());
     assert_eq!(dialer.frames("set_arrangement")[0]["changes"], json!([]), "no change named, S's own words its own");
@@ -665,16 +639,15 @@ fn the_withdrawal_reads_no_correspondence_record_and_leaves_the_words_as_read() 
 fn a_withdrawals_undo_sends_another_accounts_words_as_their_owner_published_them() {
     let mut w = draft_landing_world();
     let record = their_publication(&mut w);
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let m = merger(&session, &signer);
     let held = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(THEIR_DRAFT, 1, 3)];
-    landed_by_hand(&board, &session, &dialer, &held);
+    landed_by_hand(board, &session, &dialer, &held);
     dialer.clear();
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
     assert_eq!(dialer.frames("set_arrangement")[0]["changes"], json!([]), "the premise: the withdrawal names no change");
     dialer.clear();
-    unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
+    unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
     assert_eq!(dialer.frames("read_link").iter().filter(|f| f["links"][0] == record).count(), 1, "the draft's record read once: {:?}", dialer.ops());
     let mapped = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(THEIR_EDITION, 1, 3)];
     let sent = dialer.frames("set_arrangement");
@@ -695,9 +668,8 @@ fn a_withdrawals_undo_sends_another_accounts_words_as_their_owner_published_them
 /// compares the core's ispans puts the marker back over the other word).
 #[test]
 fn a_write_that_changed_a_members_word_for_the_trunks_names_no_withdrawal() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
-    landed_in_s(&board, &session, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    landed_in_s(board, &session, &signer);
     let held: Vec<Ispan> = draft_m().into_iter().chain([ispan(&member(), 1, 1)]).collect();
     let swapped: Vec<Ispan> = draft_m().into_iter().chain([ispan(D, 1, 1)]).collect();
     {
@@ -710,9 +682,8 @@ fn a_write_that_changed_a_members_word_for_the_trunks_names_no_withdrawal() {
     let frame = frames::set_arrangement(S, &whole_of(&dialer, S, &swapped), typed, None, Some((&head, 15)), None, None);
     let at = dialer.world().apply(&frame)["at"].as_u64().expect("the write's ack");
     assert_eq!(dialer.world().standing(S), (Some((head, 15)), None), "the premise: the base re-sent, the marker cleared");
-    let rows = dialer.world().rows.len();
-    dialer.clear();
-    assert_eq!(unwithdraw(&board, merger(&session, &signer), &a(S), &a(K), at, None, None), Err(Refusal::NoWithdrawal { draft: a(S), at }));
+    let rows = rows_cleared(&dialer);
+    assert_eq!(unwithdraw(board, merger(&session, &signer), &a(S), &a(K), at, None, None), Err(Refusal::NoWithdrawal { draft: a(S), at }));
     assert_eq!(dialer.positions("image"), [at, typed], "the premise: the words read at the write and before it: {:?}", dialer.ops());
     assert!(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty(), "nothing sent: {:?}", dialer.ops());
     assert_eq!(dialer.world().rows.len(), rows, "nothing committed");
@@ -733,20 +704,18 @@ fn a_write_that_changed_a_members_word_for_the_trunks_names_no_withdrawal() {
 /// types it past the put-back, and it lands over the change).
 #[test]
 fn an_undo_after_a_put_back_is_typed_at_the_landing_where_a_members_word_became_the_trunks() {
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
     let landed: Vec<Ispan> = draft_m().into_iter().chain([ispan(&member(), 1, 1)]).collect();
     let swapped: Vec<Ispan> = draft_m().into_iter().chain([ispan(D, 1, 1)]).collect();
     dialer.world().text(&member(), 1, "z");
-    let at = landed_by_hand(&board, &session, &dialer, &landed);
+    let at = landed_by_hand(board, &session, &dialer, &landed);
     dialer.world().change(S, swapped.clone());
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
-    let back = unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("put back").position;
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
+    let back = unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None).expect("put back").position;
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, swapped, "the premise: the change kept in the words");
-    let rows = dialer.world().rows.len();
-    dialer.clear();
-    let err = undo(&board, m, &a(S), &a(K), None, None).expect_err("the change stands in the words");
+    let rows = rows_cleared(&dialer);
+    let err = undo(board, m, &a(S), &a(K), None, None).expect_err("the change stands in the words");
     let Refusal::Halt(Halt::Refused(refused)) = &err else { panic!("{err:?}") };
     assert_eq!(refused.code, "arrangement_moved");
     assert_eq!(dialer.frames("set_arrangement")[0]["as_of"], json!(at), "typed against the landing, never the put-back");
@@ -778,13 +747,12 @@ fn an_undo_after_a_put_back_is_typed_at_the_landing_where_a_members_word_became_
 fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
     let wrote = |dialer: &Scripted| !(dialer.frames("set_arrangement").is_empty() && dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty());
     // (a) The withdrawal of a draft in more ispans than a write may name.
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    landed_in_s(&board, &session, &signer);
+    landed_in_s(board, &session, &signer);
     dialer.world().change(S, alternating());
     dialer.clear();
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("(a): withdrawn");
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("(a): withdrawn");
     let names = dialer.names();
     let write = names.iter().position(|n| n == "set_arrangement").expect("(a): the write");
     assert_eq!(names[..write].iter().filter(|n| *n == "image").count(), (SHOT_ISPAN_CAP + 1).div_ceil(1 << 12), "(a): the premise: the image read in pages past the board's ispan budget, 4,096 ispans a page: {names:?}");
@@ -794,17 +762,16 @@ fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
     assert!(dialer.world().standing(S).1.is_none(), "(a): the marker cleared");
     // (b) Its undo, no record moving a word.
     dialer.clear();
-    unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("(b): the withdrawal taken back");
+    unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None).expect("(b): the withdrawal taken back");
     let sent = dialer.frames("set_arrangement");
     assert_eq!((sent.len(), &sent[0]["changes"]), (1, &json!([])), "(b): one write, naming no change");
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, alternating(), "(b): every word stands");
     assert!(dialer.world().standing(S).1.is_some(), "(b): the marker back");
     // (c) The undo whose mapping moves the first word and the last.
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    landed_in_s(&board, &session, &signer);
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+    landed_in_s(board, &session, &signer);
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
     let between = alternating().into_iter().take(SHOT_ISPAN_CAP - 1);
     let held: Vec<Ispan> = [ispan(S, 1, 1)].into_iter().chain(between).chain([ispan(S, 3, 1)]).collect();
     let (own, records) = {
@@ -812,10 +779,9 @@ fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
         let own = w.change(S, held);
         (own, [plant_record(&mut w, 1, 9_000, 1), plant_record(&mut w, 3, 9_500, 1)])
     };
-    let rows = dialer.world().rows.len();
-    dialer.clear();
+    let rows = rows_cleared(&dialer);
     assert_eq!(
-        unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, Some(own), None).map(drop),
+        unwithdraw(board, m, &a(S), &a(K), withdrawn.position, Some(own), None).map(drop),
         Err(Refusal::OverCap { ispans: SHOT_ISPAN_CAP + 1, cap: SHOT_ISPAN_CAP }),
         "(c): the two words mapped and the ispans between them"
     );
@@ -829,11 +795,10 @@ fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
     // moves places every one of them, past what one wire list holds and
     // inside the cap, so it lands in ONE frame and one row, the marker back
     // (the mutant that holds a write to 4,096 ispans refuses it `OverCap`).
-    let (dialer, board, signer) = open(draft_landing_world());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let m = merger(&session, &signer);
-    landed_in_s(&board, &session, &signer);
-    let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+    landed_in_s(board, &session, &signer);
+    let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
     let between = alternating().into_iter().take(4_998);
     let held: Vec<Ispan> = [ispan(S, 1, 1)].into_iter().chain(between).chain([ispan(S, 3, 1)]).collect();
     let own = {
@@ -848,7 +813,7 @@ fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
     };
     let rows = dialer.world().rows.iter().filter(|r| r.op == "set_arrangement").count();
     dialer.clear();
-    unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, Some(own), None).expect("(d): the withdrawal taken back in one write");
+    unwithdraw(board, m, &a(S), &a(K), withdrawn.position, Some(own), None).expect("(d): the withdrawal taken back in one write");
     let sent = dialer.frames("set_arrangement");
     assert_eq!(sent.len(), 1, "(d): one frame: {:?}", dialer.names());
     let placed: usize = sent[0]["changes"].as_array().expect("changes").iter().map(|change| change["ispans"].as_array().map_or(0, Vec::len)).sum();
@@ -871,12 +836,11 @@ fn a_take_back_is_held_to_the_cap_on_the_ispans_its_write_places() {
 #[test]
 fn a_withdrawals_undo_writes_the_landings_record_again_past_records_naming_the_draft_as_a_side() {
     for (case, journal, landed_in) in [("(a)", "1.0.1.2.0.65", "1.0.1.2.0.66"), ("(b)", "1.0.1.0.90", "1.0.1.0.91")] {
-        let (dialer, board, signer) = open(draft_landing_world());
-        let session = sign_in(&board, &signer);
+        let (dialer, board, signer, session) = signed_in(draft_landing_world());
         let m = merger(&session, &signer);
-        let (merged, landed) = landed_in_s(&board, &session, &signer);
+        let (merged, landed) = landed_in_s(board, &session, &signer);
         let (at, _) = landing_of(&landed);
-        let withdrawn = withdraw(&board, m, &a(S), &a(K), None).expect("withdrawn");
+        let withdrawn = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn");
         let taken = withdrawn.record.clone().expect("the premise: the landing's record replaced");
         {
             let mut w = dialer.world();
@@ -886,7 +850,7 @@ fn a_withdrawals_undo_writes_the_landings_record_again_past_records_naming_the_d
             file(&mut w, journal, &Record { landed: Some(elsewhere), ..merged.record.clone() }, &[landed_in, S], Some(minted));
         }
         dialer.clear();
-        let unwithdrawn = unwithdraw(&board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
+        let unwithdrawn = unwithdraw(board, m, &a(S), &a(K), withdrawn.position, None, None).expect("the withdrawal taken back");
         assert!(unwithdrawn.record.is_some(), "{case}: the landing's record written again");
         let atom = appended_record(&dialer);
         assert_eq!(atom["landed"], json!({"draft": S, "position": at}), "{case}: the landing's: {atom}");
@@ -911,19 +875,17 @@ fn a_withdrawals_undo_writes_the_landings_record_again_past_records_naming_the_d
 fn a_take_backs_lost_answer_is_read_back_whatever_its_changes_named() {
     let mut w = draft_landing_world();
     their_publication(&mut w);
-    let (dialer, board, signer) = open(w);
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(w);
     let m = merger(&session, &signer);
     let c = vec![ispan(D, 1, 11), ispan(THEIR_DRAFT, 1, 3)];
     dialer.world().change(S, c);
     let held = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(THEIR_DRAFT, 1, 3)];
     let mapped = vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(THEIR_EDITION, 1, 3)];
-    landed_by_hand(&board, &session, &dialer, &held);
+    landed_by_hand(board, &session, &dialer, &held);
     // One act with its answer and its re-ask's lost: the frames it sent,
     // and the rows it committed.
     let lost = |act: &dyn Fn() -> u64| {
-        let rows = dialer.world().rows.len();
-        dialer.clear();
+        let rows = rows_cleared(&dialer);
         dialer.world().drop_acks = 2;
         let position = act();
         let frames = dialer.frames("set_arrangement");
@@ -933,16 +895,16 @@ fn a_take_backs_lost_answer_is_read_back_whatever_its_changes_named() {
         (position, frames[0]["changes"].clone())
     };
     // (a) The withdrawal.
-    let (withdrawal, changes) = lost(&|| withdraw(&board, m, &a(S), &a(K), None).expect("(a): the withdrawal read back").position);
+    let (withdrawal, changes) = lost(&|| withdraw(board, m, &a(S), &a(K), None).expect("(a): the withdrawal read back").position);
     assert_eq!(changes, json!([]), "(a): no change named");
     assert_eq!(dialer.world().standing(S).1, None, "(a): the marker cleared");
     // (b) Its undo.
-    let (_, changes) = lost(&|| unwithdraw(&board, m, &a(S), &a(K), withdrawal, None, None).expect("(b): the put-back read back").position);
+    let (_, changes) = lost(&|| unwithdraw(board, m, &a(S), &a(K), withdrawal, None, None).expect("(b): the put-back read back").position);
     assert_eq!(changes, json!([frames::placed(16, 3, &shot_ispans(&[ispan(THEIR_EDITION, 1, 3)]))]), "(b): the one stretch the mapping moved");
     assert_eq!(dialer.world().docs.get(S).unwrap().ispans, mapped, "(b): the draft holds the words mapped");
     assert!(dialer.world().standing(S).1.is_some(), "(b): the marker back");
     // (c) The undo of the landing.
-    let (_, changes) = lost(&|| undo(&board, m, &a(S), &a(K), None, None).expect("(c): the undo read back").position);
+    let (_, changes) = lost(&|| undo(board, m, &a(S), &a(K), None, None).expect("(c): the undo read back").position);
     assert_eq!(changes[0]["at"], frames::place(1), "(c): one change from the first position");
     assert_eq!(changes[0]["width"], json!(width_of(&mapped).to_string()), "(c): over every position the draft held");
     assert_eq!(dialer.world().standing(S).1, None, "(c): the marker cleared");

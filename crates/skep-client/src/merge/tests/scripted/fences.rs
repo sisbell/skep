@@ -30,16 +30,15 @@ fn a_composition_and_a_landing_read_nothing_at_a_position_and_a_busy_history_sto
         for (cell, world, inputs, in_draft) in &cells {
             let mut w = world();
             w.busy = busy;
-            let (dialer, board, signer) = open(w);
-            let session = sign_in(&board, &signer);
-            let merged = compose(&board, Some(session.token()), inputs)
+            let (dialer, board, signer, session) = signed_in(w);
+            let merged = compose(board, Some(session.token()), inputs)
                 .unwrap_or_else(|e| panic!("{cell}, busy {busy}: {e:?}"));
             let landing = if *in_draft {
                 draft_landing(&session, &signer, Some(a(S)))
             } else {
                 shot(&session, &signer)
             };
-            land(&board, &merged, landing).unwrap_or_else(|e| panic!("{cell}, busy {busy}: {e:?}"));
+            land(board, &merged, landing).unwrap_or_else(|e| panic!("{cell}, busy {busy}: {e:?}"));
             let ops = dialer.ops();
             assert!(ops.iter().all(|o| !o.starts_with("at:")), "{cell}: nothing read at a position: {ops:?}");
             assert_eq!(dialer.world().busy, busy, "{cell}: the history pool never asked");
@@ -66,12 +65,11 @@ fn the_one_class_scan_the_module_sends_is_the_journals_find() {
             home.is_some_and(|h| crate::address::document_of(h).as_deref() == Some(h));
         q["to"] == "any" && q["from"] == "any" && !one_document
     };
-    let (dialer, board, signer) = open(World::race());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    land(&board, &merged, shot(&session, &signer)).expect("landed");
-    current(&board, Some(&token()), &a(K), &merged.key).expect("the lookup");
-    let found = journal::of(&board, &merger(&session, &signer), &a(K), None).expect("the journal");
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    land(board, &merged, shot(&session, &signer)).expect("landed");
+    current(board, Some(&token()), &a(K), &merged.key).expect("the lookup");
+    let found = journal::of(board, &merger(&session, &signer), &a(K), None).expect("the journal");
     let journal = dialer.frames("insert")[0]["doc"]
         .as_str()
         .expect("the record's journal")

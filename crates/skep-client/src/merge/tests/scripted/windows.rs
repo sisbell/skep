@@ -43,11 +43,9 @@ fn nothing_sent(dialer: &Scripted) {
 /// admits — the landing composes no answer the caller did not give.
 #[test]
 fn a_part_no_record_names_unanswered_refuses_the_shot_naming_it_and_sends_nothing() {
-    let (dialer, board, signer) = open(World::windowed());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("owed");
+    let (dialer, board, signer, session) = signed_in(World::windowed());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("owed");
     let (parts, misfits, given) = owed(err);
     assert_eq!((misfits, given), (Vec::new(), Vec::new()));
     assert_eq!(parts.len(), 1, "{parts:?}");
@@ -68,11 +66,9 @@ fn a_part_no_record_names_unanswered_refuses_the_shot_naming_it_and_sends_nothin
 fn a_part_a_record_names_unanswered_refuses_naming_its_pair_and_sends_nothing() {
     let mut world = World::windowed();
     let record = world.record_of_o(1, 5, 40);
-    let (dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("owed");
+    let (dialer, board, signer, session) = signed_in(world);
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("owed");
     let (parts, misfits, _) = owed(err);
     assert!(misfits.is_empty(), "{misfits:?}");
     let part = &parts[0];
@@ -92,11 +88,9 @@ fn a_part_a_record_names_unanswered_refuses_naming_its_pair_and_sends_nothing() 
 fn a_window_answer_publishes_the_counterpart_by_reference() {
     let mut world = World::windowed();
     let record = world.record_of_o(1, 5, 40);
-    let (dialer, board, signer) = open(world.whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
-    let landed = land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
+    let (dialer, board, signer, session) = signed_in(world.whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    let landed = land(board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
     let frame = &dialer.frames("publish")[0];
     let ispans: Vec<(String, String, String)> = frame["ispans"].as_array().unwrap().iter().map(|r| (r["origin"].as_str().unwrap().into(), r["i_start"].as_str().unwrap().into(), r["width"].as_str().unwrap().into())).collect();
     assert_eq!(ispans, [(D.into(), format!("{D}.0.1.1"), "4".into()), (E.into(), format!("{E}.0.1.3"), "5".into()), (D.into(), format!("{D}.0.1.5"), "3".into())]);
@@ -117,22 +111,18 @@ fn a_window_answer_publishes_the_counterpart_by_reference() {
 fn a_leave_out_and_a_keep_private_compose_their_parts_and_nothing_else() {
     let mut world = World::windowed();
     world.record_of_o(1, 5, 40);
-    let (dialer, board, signer) = open(world.whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
-    let landed = land(&board, &merged, answered(&session, &signer, Answers { leave_out: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
+    let (dialer, board, signer, session) = signed_in(world.whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    let landed = land(board, &merged, answered(&session, &signer, Answers { leave_out: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
     let ispans = dialer.frames("publish")[0]["ispans"].clone();
     assert_eq!(ispans.as_array().unwrap().len(), 2, "the part left out: {ispans}");
     assert_eq!(dialer.world().docs.get(&format!("{D}.3")).unwrap().ispans, vec![ispan(D, 1, 7)], "the member holds no window");
     let Landed::Member { answers, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(answers[0].answer, Some(OriginAnswer::Drop));
 
-    let (dialer, board, signer) = open(World::windowed().whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
-    land(&board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(O)], ..Answers::default() })).expect("landed");
+    let (dialer, board, signer, session) = signed_in(World::windowed().whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    land(board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(O)], ..Answers::default() })).expect("landed");
     let frame = &dialer.frames("publish")[0];
     assert_eq!(frame["ispans"][1]["i_start"], format!("{O}.0.1.1"), "the window itself: {frame}");
     assert!(frame["places"].is_null(), "a window with no place: {frame}");
@@ -157,12 +147,11 @@ fn a_counterpart_in_the_trunks_own_chain_is_signed_by_value_through_the_windows_
     world.docs.get_mut(S).unwrap().history.insert(at, vec![ispan(D, 1, 11), ispan(S, 1, 3)]);
     world.links.push(LinkRow { addr: format!("{O}.0.2.1"), home: O.to_string(), from: vec![format!("{O}.0.1.1")], to: vec![format!("{D}.0.1.20")], ty: crate::board::frames::T_CORRESPONDENCE.to_string(), width: 5, at: Some(40) });
     world.rows.push(FeedRow { at: 40, op: "publish", docs: vec![format!("{D}.1")], terms: None });
-    let (dialer, board, signer) = open(world.whole_form_due());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(world.whole_form_due());
     let inputs = Inputs { sides: vec![Side::Draft { at: a(S), position: None }], base: Some(a(&format!("{D}.1"))), ..race_inputs() };
-    let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
     dialer.clear();
-    land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{D}.1"))], ..Answers::default() })).expect("landed");
+    land(board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{D}.1"))], ..Answers::default() })).expect("landed");
     let frame = &dialer.frames("publish")[0];
     assert_eq!(frame["ispans"][1], json!({"origin": D, "i_start": format!("{D}.0.1.20"), "width": "5"}), "{frame}");
     // The values were read through the window's own span in the head.
@@ -194,11 +183,9 @@ fn an_answer_that_fits_nothing_or_two_answers_for_one_part_are_refused() {
         if named {
             world.record_of_o(1, 5, 40);
         }
-        let (dialer, board, signer) = open(world);
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-        dialer.clear();
-        let err = land(&board, &merged, answered(&session, &signer, answers)).expect_err("refused");
+        let (dialer, board, signer, session) = signed_in(world);
+        let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+        let err = land(board, &merged, answered(&session, &signer, answers)).expect_err("refused");
         let (_, misfits, _) = owed(err);
         assert_eq!(misfits, expect);
         nothing_sent(&dialer);
@@ -218,12 +205,10 @@ fn an_answer_that_fits_nothing_or_two_answers_for_one_part_are_refused() {
 #[test]
 fn a_part_named_since_its_answer_is_refused_again_at_the_shot_and_a_leave_out_stands() {
     let (link, row) = o_record(1, 5, 40);
-    let (dialer, board, signer) = open(World::windowed());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
+    let (dialer, board, signer, session) = signed_in(World::windowed());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
     dialer.world().link_before = Some((2, link.clone(), row.clone()));
-    let err = land(&board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(O)], ..Answers::default() })).expect_err("named since");
+    let err = land(board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(O)], ..Answers::default() })).expect_err("named since");
     let (parts, _, given) = owed(err);
     assert_eq!(parts.len(), 1, "{parts:?}");
     assert!(parts[0].named_since, "{:?}", parts[0]);
@@ -231,12 +216,10 @@ fn a_part_named_since_its_answer_is_refused_again_at_the_shot_and_a_leave_out_st
     assert_eq!(given.len(), 1, "the answer that stood: {given:?}");
     nothing_sent(&dialer);
 
-    let (dialer, board, signer) = open(World::windowed());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
+    let (dialer, board, signer, session) = signed_in(World::windowed());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
     dialer.world().link_before = Some((2, link, row));
-    land(&board, &merged, answered(&session, &signer, Answers { leave_out: vec![a(O)], ..Answers::default() })).expect("the leave-out carries");
+    land(board, &merged, answered(&session, &signer, Answers { leave_out: vec![a(O)], ..Answers::default() })).expect("the leave-out carries");
     assert_eq!(dialer.frames("publish").len(), 1, "sent");
 }
 
@@ -253,18 +236,17 @@ fn another_accounts_words_are_asked_naming_their_owner_and_withheld_ones_with_no
         w.fork(f2, "1.0.2", &format!("{D}.1"), vec![ispan(D, 1, 4), ispan(f2, 1, 4), ispan(D, 5, 7)]);
         w
     };
-    let (dialer, board, signer) = open(fork_world().whole_form_due());
-    let session = sign_in(&board, &signer);
+    let (dialer, board, signer, session) = signed_in(fork_world().whole_form_due());
     let inputs = Inputs { sides: vec![Side::Fork(a(f2))], ..race_inputs() };
-    let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
     dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("asked");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("asked");
     let (parts, _, _) = owed(err);
     assert_eq!((parts[0].words.as_deref(), parts[0].owner.as_deref(), parts[0].origin.to_string()), (Some("fat"), Some("1.0.2"), f2.to_string()));
     assert_eq!(parts[0].admits, vec![OriginAnswer::Drop, OriginAnswer::KeepPrivate], "not the merger's to publish");
     assert!(parts[0].sides.is_empty(), "no published version shows the fork's words");
     nothing_sent(&dialer);
-    land(&board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(f2)], ..Answers::default() })).expect("the placeholder, knowingly");
+    land(board, &merged, answered(&session, &signer, Answers { keep_private: vec![a(f2)], ..Answers::default() })).expect("the placeholder, knowingly");
     assert_eq!(dialer.frames("publish")[0]["ispans"][2]["origin"], f2, "the fork's words as a window");
 
     // A document this merger may not read: asked with no words and no
@@ -281,11 +263,9 @@ fn another_accounts_words_are_asked_naming_their_owner_and_withheld_ones_with_no
     world.member(&format!("{D}.1.1"), vec![ispan(D, 1, 7)], Some(11));
     world.trunk_head.insert(D.to_string(), format!("{D}.2"));
     world.withheld.insert(private.to_string());
-    let (dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("asked");
+    let (dialer, board, signer, session) = signed_in(world);
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("asked");
     let (parts, _, _) = owed(err);
     let part = parts.iter().find(|p| p.origin.to_string() == private).expect("the withheld origin is asked");
     assert_eq!((part.words.as_deref(), part.owner.as_deref(), part.record.clone()), (None, Some("1.0.2"), None));
@@ -301,16 +281,14 @@ fn a_landing_lost_past_its_ack_is_found_by_the_answered_list_and_lands_no_second
     let mut world = World::windowed();
     world.record_of_o(1, 5, 40);
     world.drop_acks = 2;
-    let (dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
+    let (dialer, board, signer, session) = signed_in(world);
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
     let answers = || Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() };
-    let err = land(&board, &merged, answered(&session, &signer, answers())).expect_err("the ack was lost");
+    let err = land(board, &merged, answered(&session, &signer, answers())).expect_err("the ack was lost");
     assert!(matches!(err, Refusal::Halt(Halt::Dial(_))), "{err}");
     assert!(dialer.world().docs.contains_key(&format!("{D}.3")), "the write applied");
     dialer.clear();
-    let landed = land(&board, &merged, answered(&session, &signer, answers())).expect("found");
+    let landed = land(board, &merged, answered(&session, &signer, answers())).expect("found");
     assert!(matches!(&landed, Landed::Member { address, .. } if address.to_string() == format!("{D}.3")), "{landed:?}");
     assert!(dialer.frames("publish").is_empty(), "no second shot: {:?}", dialer.ops());
 }
@@ -320,10 +298,9 @@ fn a_landing_lost_past_its_ack_is_found_by_the_answered_list_and_lands_no_second
 /// answers make.
 #[test]
 fn a_resume_with_parts_owed_refuses_rather_than_answering_none() {
-    let (_dialer, board, signer) = open(World::windowed());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    let err = resume(&board, &merged, shot(&session, &signer)).expect_err("owed");
+    let (_dialer, board, signer, session) = signed_in(World::windowed());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    let err = resume(board, &merged, shot(&session, &signer)).expect_err("owed");
     assert!(matches!(err, Refusal::WindowPartsOwed { .. }), "{err}");
 }
 
@@ -333,16 +310,15 @@ fn a_resume_with_parts_owed_refuses_rather_than_answering_none() {
 fn an_answered_shot_verifies_equal_and_differs_without_its_answers() {
     let mut world = World::windowed();
     world.record_of_o(1, 5, 40);
-    let (_dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
-    let record = current(&board, Some(session.token()), &merged.inputs.kind, &merged.key).expect("the lookup").expect("a record");
+    let (_dialer, board, signer, session) = signed_in(world);
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    land(board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
+    let record = current(board, Some(session.token()), &merged.inputs.kind, &merged.key).expect("the lookup").expect("a record");
     assert_eq!(record.answers.len(), 1, "the answer kept: {record:?}");
-    assert_eq!(verify(&board, Some(session.token()), &record), Ok(Verdict::Equal));
+    assert_eq!(verify(board, Some(session.token()), &record), Ok(Verdict::Equal));
     let mut bare = record.clone();
     bare.answers.clear();
-    assert!(matches!(verify(&board, Some(session.token()), &bare), Ok(Verdict::Differs { .. })), "the answer is what makes it Equal");
+    assert!(matches!(verify(board, Some(session.token()), &bare), Ok(Verdict::Differs { .. })), "the answer is what makes it Equal");
 }
 
 /// The answered list past the ispan cap is refused with the count before
@@ -351,12 +327,11 @@ fn an_answered_shot_verifies_equal_and_differs_without_its_answers() {
 fn an_answered_list_past_the_cap_is_refused_with_its_count() {
     let mut world = World::windowed();
     world.record_of_o(1, 2, 40);
-    let (dialer, board, signer) = open(world.whole_form_due());
-    let session = sign_in(&board, &signer);
-    let mut merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(world.whole_form_due());
+    let mut merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
     merged.cap = merged.composed.counts.m;
     dialer.clear();
-    let err = land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], keep_private: vec![a(O)], ..Answers::default() })).expect_err("over");
+    let err = land(board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], keep_private: vec![a(O)], ..Answers::default() })).expect_err("over");
     assert_eq!(err, Refusal::OverCap { ispans: 4, cap: 3 });
     nothing_sent(&dialer);
 }
@@ -368,11 +343,9 @@ fn an_answered_list_past_the_cap_is_refused_with_its_count() {
 fn the_shots_id_names_its_answers_where_any_was_given() {
     let mut world = World::windowed();
     world.record_of_o(1, 5, 40);
-    let (dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    dialer.clear();
-    land(&board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
+    let (dialer, board, signer, session) = signed_in(world);
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    land(board, &merged, answered(&session, &signer, Answers { window: vec![a(&format!("{E}.2"))], ..Answers::default() })).expect("landed");
     let id = dialer.frames("publish")[0]["id"].as_str().unwrap().to_string();
     assert_ne!(id, landing_id(&merged.key.text(), "publish"), "the key's text alone is every other shot's");
 }
@@ -406,16 +379,15 @@ fn cut_by_the_draft_world() -> World {
 /// ispan would refuse a merge the draft has done nothing to.
 #[test]
 fn an_ispan_of_m_the_draft_holds_at_two_places_is_sent_as_two_at_their_places() {
-    let (dialer, board, signer) = open(cut_by_the_draft_world().whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(cut_by_the_draft_world().whole_form_due());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     assert_eq!(
         m_ispans(&merged),
         vec![ispan(S, 1, 2), ispan(D, 4, 3)],
         "the premise: M coalesced the two typed words"
     );
     dialer.clear();
-    land(&board, &merged, shot(&session, &signer)).expect("landed");
+    land(board, &merged, shot(&session, &signer)).expect("landed");
     let frame = &dialer.frames("publish")[0];
     assert_eq!(
         frame["ispans"],
@@ -438,12 +410,11 @@ fn an_ispan_of_m_the_draft_holds_at_two_places_is_sent_as_two_at_their_places() 
 /// refused with its count before the head is read or anything sent.
 #[test]
 fn a_list_the_kept_places_cut_past_the_cap_is_refused_before_anything_is_sent() {
-    let (dialer, board, signer) = open(cut_by_the_draft_world().whole_form_due());
-    let session = sign_in(&board, &signer);
-    let mut merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
+    let (dialer, board, signer, session) = signed_in(cut_by_the_draft_world().whole_form_due());
+    let mut merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
     merged.cap = merged.composed.counts.m;
     dialer.clear();
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("over");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("over");
     assert_eq!(err, Refusal::OverCap { ispans: 3, cap: 2 });
     nothing_sent(&dialer);
     assert!(
@@ -485,12 +456,10 @@ fn window_in_the_draft_world() -> World {
 fn a_part_answered_by_its_counterpart_takes_the_drafts_place_and_a_kept_private_one_none() {
     let mut world = window_in_the_draft_world();
     world.record_of_o(1, 5, 40);
-    let (dialer, board, signer) = open(world.whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-    dialer.clear();
+    let (dialer, board, signer, session) = signed_in(world.whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &draft_inputs());
     land(
-        &board,
+        board,
         &merged,
         answered(
             &session,
@@ -511,12 +480,10 @@ fn a_part_answered_by_its_counterpart_takes_the_drafts_place_and_a_kept_private_
         "the window's own place in the draft, and the draft's own words': {frame}"
     );
 
-    let (dialer, board, signer) = open(window_in_the_draft_world().whole_form_due());
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &draft_inputs()).expect("composed");
-    dialer.clear();
+    let (dialer, board, signer, session) = signed_in(window_in_the_draft_world().whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &draft_inputs());
     land(
-        &board,
+        board,
         &merged,
         answered(&session, &signer, Answers { keep_private: vec![a(O)], ..Answers::default() }),
     )
@@ -537,10 +504,9 @@ fn a_part_answered_by_its_counterpart_takes_the_drafts_place_and_a_kept_private_
 fn a_passages_words_are_returned_as_text_for_the_embedder_to_render() {
     let mut world = World::windowed();
     world.text(O, 1, "he\nl\x1b");
-    let (_dialer, board, signer) = open(world);
-    let session = sign_in(&board, &signer);
-    let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
-    let err = land(&board, &merged, shot(&session, &signer)).expect_err("owed");
+    let (_dialer, board, signer, session) = signed_in(world);
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    let err = land(board, &merged, shot(&session, &signer)).expect_err("owed");
     let (parts, ..) = owed(err);
     assert_eq!(parts[0].words.as_deref(), Some("he l\u{1b}"), "the whitespace collapsed and the bytes as text: {parts:?}");
 }
@@ -587,13 +553,12 @@ fn a_window_origins_records_are_read_once_and_its_parts_words_together() {
         };
         // Answered: the step and the re-read, one find each; the words, one
         // read.
-        let (dialer, board, signer) = open(fork_world().whole_form_due());
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+        let (dialer, board, signer, session) = signed_in(fork_world().whole_form_due());
+        let merged = compose(board, Some(session.token()), &inputs).expect("composed");
         assert_eq!(merged.families.iter().filter(|f| **f == Family::Window).count() as u64, p, "the premise: p windows");
         dialer.clear();
         let landed = land(
-            &board,
+            board,
             &merged,
             answered(
                 &session,
@@ -623,11 +588,10 @@ fn a_window_origins_records_are_read_once_and_its_parts_words_together() {
             "p = {p}: M as composed, each window kept private"
         );
         // Unanswered: each part's word and the merged text before it.
-        let (dialer, board, signer) = open(fork_world().whole_form_due());
-        let session = sign_in(&board, &signer);
-        let merged = compose(&board, Some(session.token()), &inputs).expect("composed");
+        let (dialer, board, signer, session) = signed_in(fork_world().whole_form_due());
+        let merged = compose(board, Some(session.token()), &inputs).expect("composed");
         dialer.clear();
-        let (parts, _, _) = owed(land(&board, &merged, shot(&session, &signer)).expect_err("asked"));
+        let (parts, _, _) = owed(land(board, &merged, shot(&session, &signer)).expect_err("asked"));
         let text: String = (1..=p).map(|k| format!("{}{}", k - 1, words[k as usize - 1])).collect();
         assert_eq!(
             parts.iter().map(|part| (part.words.clone(), part.after.clone())).collect::<Vec<_>>(),

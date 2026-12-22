@@ -1403,6 +1403,20 @@ fn publisher<'a>(board: &'a Board, token: &'a Token, signer: &'a HybridSigner) -
     Publisher { board, token, account: ACCOUNT, signer }
 }
 
+/// A board over `world`, the person's key enrolled, and the publisher over
+/// it under the fixed token.
+///
+/// The board, the token and the key are leaked, so that the publisher can
+/// borrow them for the rest of the test; the test's process frees them as
+/// it ends.
+fn publisher_over(world: World) -> (Arc<Scripted>, &'static Board, &'static Token, &'static HybridSigner, Publisher<'static>) {
+    let (dialer, board, signer) = open(world);
+    let board: &'static Board = Box::leak(Box::new(board));
+    let tok: &'static Token = Box::leak(Box::new(token()));
+    let signer: &'static HybridSigner = Box::leak(Box::new(signer));
+    (dialer, board, tok, signer, publisher(board, tok, signer))
+}
+
 /// The key of the `part`-th part of the window over the selection's `ispan`.
 fn part(ispan: usize, part: usize) -> PartKey {
     PartKey { ispan, part }
@@ -1456,6 +1470,13 @@ fn switched(dest: Option<&str>) -> Confirmed {
     Confirmed { switches, answers, left_out: BTreeSet::new() }
 }
 
+/// The enumeration under `p` over `inputs`, and the panel drawn over it.
+fn enumeration_and_panel(p: &Publisher<'_>, inputs: &Inputs) -> (Enumeration, Panel) {
+    let e = enumerate(p, inputs).unwrap();
+    let panel = panel(p, inputs, &e).unwrap();
+    (e, panel)
+}
+
 /// The whole composition to a built request over the base fixture.
 fn built(dialer: &Scripted, board: &Board, tok: &Token, signer: &HybridSigner, confirmed: &Confirmed) -> (Enumeration, Panel, Request) {
     let p = publisher(board, tok, signer);
@@ -1486,9 +1507,7 @@ fn built(dialer: &Scripted, board: &Board, tok: &Token, signer: &HybridSigner, c
 #[test]
 fn the_enumeration_reads_in_order_and_keeps_the_owned_homes_links_on_the_words() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).expect("enumerated");
     let steps: Vec<&str> = e.frames.iter().map(|(s, _)| *s).collect();
     assert_eq!(steps, ["image", "merge_records", "windows", "twins", "find_links_v", "links", "records", "read_through", "claims", "base"], "no named part and no stray words: the counterparts step sends nothing");
@@ -1661,9 +1680,7 @@ fn an_issues_records_are_no_candidates_and_its_authored_links_are_offered() {
     world.doc(I, false, ACCOUNT, vec![ispan(I, 1, 8)]);
     let typed: Vec<(&str, String)> =
         [T_FIXES, T_CONCERNS, T_TESTS, T_EXPLAINS, T_GUIDES, T_FOUND_WHILE].into_iter().map(|ty| (ty, world.typed(I, vec![iextent(I, 1, 8)], vec![iextent(D, 2, 3)], ty))).collect();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).expect("enumerated");
     let read: Vec<String> = dialer.frames("read_link").iter().flat_map(|frame| frame["links"].as_array().cloned().unwrap_or_default()).filter_map(|link| link.as_str().map(str::to_string)).collect();
     assert!(typed.iter().all(|(_, link)| read.contains(link)), "premise: the region read answered all six, and each was read: {read:?}");
@@ -1700,9 +1717,7 @@ fn the_filter_drops_only_on_both_keys_of_the_persons_own_claim() {
     world.retract(N, &private_copy);
     let claim = world.links.iter().position(|l| l.addr == named.claim_acc).unwrap();
     world.links[claim].to = vec![unit(&private_copy)];
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, tok, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     let acc = candidate_at(&e, &named.l_acc);
     assert_eq!((keys_of(acc), acc.offered()), ((false, true, false), true));
@@ -1714,7 +1729,7 @@ fn the_filter_drops_only_on_both_keys_of_the_persons_own_claim() {
     let copy = world.links.iter().position(|l| l.addr == named.copy).unwrap();
     world.links[copy].from = vec![iextent(E, 1, 2)];
     let (_, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let e = enumerate(&p, &inputs()).unwrap();
     let acc = candidate_at(&e, &named.l_acc);
     assert_eq!((keys_of(acc), acc.offered()), ((true, true, false), false), "its words base-held: offered no more");
@@ -1729,7 +1744,7 @@ fn the_filter_drops_only_on_both_keys_of_the_persons_own_claim() {
     let cut = world.typed(&format!("{E}.1"), vec![iextent(F_ORIGIN, 1, 2)], vec![iextent(N, 1, 5)], T_CITATION);
     world.claim(N, &original, &cut);
     let (_, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let quoted = Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5), ispan(F_ORIGIN, 1, 5)], ..inputs() };
     let e = enumerate(&p, &quoted).unwrap();
     let c = candidate_at(&e, &original);
@@ -1742,7 +1757,7 @@ fn the_filter_drops_only_on_both_keys_of_the_persons_own_claim() {
     world.links.remove(claim);
     world.link(SUB, row.from, row.to, row.ty);
     let (_, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let e = enumerate(&p, &inputs()).unwrap();
     let acc = e.candidates.iter().find(|c| c.link.to_string() == named.l_acc).unwrap();
     assert!(acc.successors.is_empty() && acc.offered(), "another's claim is never read as the person's");
@@ -1799,9 +1814,7 @@ fn a_retyped_link_is_offered_in_its_originals_place_until_the_retype_is_retracte
     let (mut world, named) = World::base();
     let retyped = world.typed(N, vec![iextent(E, 5, 5)], vec![iextent(N, 1, 5)], T_MARK);
     world.claim(N, &named.l1_n, &retyped);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     assert_eq!(keys_of(candidate_at(&e, &named.l1_n)), (false, true, true), "private, covering, a candidate");
     let offered = links_of(&e, &e.offered());
@@ -1824,9 +1837,7 @@ fn a_link_moved_into_another_set_leaves_its_old_row_for_its_new_one() {
     let (mut world, named) = World::base();
     let moved = world.typed(Z, vec![iextent(E, 5, 5)], vec![iextent(N, 1, 5)], T_CITATION);
     world.claim(N, &named.l1_n, &moved);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     assert_eq!(keys_of(candidate_at(&e, &named.l1_n)), (false, true, true));
     let pn = panel(&p, &inputs(), &e).unwrap();
@@ -1877,9 +1888,7 @@ fn a_selection_reaching_only_the_originals_words_offers_the_original() {
     let (mut world, named) = World::base();
     let moved = world.typed(N, vec![iextent(E, 15, 3)], vec![iextent(N, 1, 5)], T_CITATION);
     world.claim(N, &named.l1_n, &moved);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &Inputs { selection: vec![ispan(E, 5, 5)], ..inputs() }).unwrap();
     assert!(!e.candidates.iter().any(|c| c.link.to_string() == moved), "the successor touches nothing selected");
     let l1_n = candidate_at(&e, &named.l1_n);
@@ -1898,9 +1907,7 @@ fn an_original_drops_where_its_successor_is_a_candidate_dropped_in_turn() {
     world.claim(N, &named.l1_n, &retyped);
     let copy = world.typed(&format!("{E}.1"), vec![iextent(E, 5, 5)], vec![iextent(N, 1, 5)], T_MARK);
     world.claim(N, &retyped, &copy);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     let successor = candidate_at(&e, &retyped);
     assert_eq!((keys_of(successor), successor.offered()), ((true, true, false), false), "the retype dropped by its covering copy");
@@ -1928,9 +1935,7 @@ fn a_cut_copy_in_a_public_set_is_a_candidate_and_leaves_its_original_offered() {
     let original = world.typed(N, vec![iextent(D, 20, 8)], vec![iextent(N, 1, 2)], T_CITATION);
     let cut = world.typed(S, vec![iextent(E, 16, 4)], vec![iextent(N, 1, 2)], T_CITATION);
     world.claim(N, &original, &cut);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let rest = Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5), ispan(D, 24, 4)], ..inputs() };
     let e = enumerate(&p, &rest).unwrap();
     let in_s: Vec<String> = e.homes.iter().filter(|(h, _)| h.to_string() == S).flat_map(|(_, indices)| links_of(&e, indices)).collect();
@@ -1981,9 +1986,7 @@ fn an_accepted_link_the_read_through_reaches_is_dropped_by_its_copy_over_the_pub
     let (mut world, named) = World::base();
     let copy = world.typed(&format!("{E}.1"), vec![iextent(E, 16, 4)], vec![iextent(N, 1, 2)], T_CITATION);
     world.claim(N, &named.l_rt, &copy);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     let l_rt = candidate_at(&e, &named.l_rt);
     assert_eq!(l_rt.via, Via::ReadThrough(vec![a(&named.record)]), "reached through its record");
@@ -2009,14 +2012,12 @@ fn an_end_on_words_the_base_already_holds_is_offered_no_more_and_its_re_offer_is
     let note = world.typed(N, vec![iextent(E, 5, 5)], vec![iextent(D, 21, 2)], T_CITATION);
     let copy = world.typed(&format!("{E}.1"), vec![iextent(E, 5, 5)], vec![iextent(D, 21, 2)], T_CITATION);
     world.claim(N, &note, &copy);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
     let first = enumerate(&p, &inputs()).unwrap();
     let c = candidate_at(&first, &note);
     assert_eq!(c.via, Via::Region);
     assert_eq!((keys_of(c), c.offered()), ((true, true, false), false), "its copy covers E's 5..9, and the base holds the 17..18 its `to` reads as");
-    let (e, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (e, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     assert!(request.entries.iter().all(|en| en.old != Some(a(&note))), "no entry for it: {:?}", request.entries);
     let candidate = e.candidates.iter().position(|c| c.link.to_string() == note).expect("a candidate");
     let on_e = |first: u64, width: u64| End::Spans(vec![StoredIspan { chain: format!("{E}.0.1"), first, width }]);
@@ -2041,13 +2042,11 @@ fn a_far_end_original_is_offered_at_the_publication_that_publishes_its_words() {
     let note = world.typed(N, vec![iextent(E, 5, 5)], vec![iextent(D, 3, 2)], T_CITATION);
     let copy = world.typed(&format!("{E}.1"), vec![iextent(E, 5, 5)], vec![iextent(D, 3, 2)], T_CITATION);
     world.claim(N, &note, &copy);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
     let first = enumerate(&p, &inputs()).unwrap();
     let c = candidate_at(&first, &note);
     assert_eq!((keys_of(c), c.offered()), ((true, false, false), true), "its copy holds the draft's 3..4, which this shot publishes as new");
-    let (e, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (e, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let entry = request.entries.iter().find(|en| e.candidates[en.candidate].link.to_string() == note).expect("the note's entry");
     let on_e = End::Spans(vec![StoredIspan { chain: format!("{E}.0.1"), first: 5, width: 5 }]);
     assert_eq!((entry.from.clone(), entry.to.clone()), (on_e, End::Member(vec![(22, 2)])), "the far end on the new words, after the kept words' nineteen");
@@ -2096,9 +2095,7 @@ fn the_formatting_line_takes_a_retyped_mark_in_place_of_its_original() {
 #[test]
 fn a_busy_region_read_is_reissued_and_halts_past_the_bound() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     dialer.world().busy = 2;
     let e = enumerate(&p, &inputs()).expect("reissued");
     assert_eq!(e.frames[4], ("find_links_v", 3), "two refusals and the answer");
@@ -2125,9 +2122,7 @@ fn a_busy_region_read_is_reissued_and_halts_past_the_bound() {
 fn a_selection_ispan_not_arranged_whole_is_refused_at_the_first_enumeration() {
     let (mut world, _) = World::base();
     world.docs.get_mut(D).unwrap().ispans = vec![ispan(E, 1, 19), ispan(D, 1, 4), ispan(O, 1, 5), ispan(D, 5, 6)];
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     assert_eq!(enumerate(&p, &inputs()).unwrap_err(), Fault::SelectionNotArranged { index: 1 });
 }
 
@@ -2145,12 +2140,9 @@ fn a_selection_ispan_not_arranged_whole_is_refused_at_the_first_enumeration() {
 #[test]
 fn the_panel_orders_the_rows_and_counts_each_line() {
     let (world, named) = World::base();
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let kinds: Vec<(String, RowKind)> = panel.rows.iter().map(|r| (r.home.to_string(), r.kind.clone())).collect();
     assert_eq!(kinds, [(D.to_string(), RowKind::Own), (N.to_string(), RowKind::Notes), (S.to_string(), RowKind::Public { read_with: true }), (S2.to_string(), RowKind::Public { read_with: false })]);
     let own = &panel.rows[0];
@@ -2243,9 +2235,7 @@ fn the_formatting_line_reads_its_marks_through_the_records() {
     let (mut world, named) = World::base();
     let bold = world.typed(D, vec![], vec![iextent(D, 20, 6)], T_STRONG);
     let heading = world.typed(D, vec![], vec![iextent(D, 20, 4)], T_HEADING);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     let pn = panel(&p, &inputs(), &e).unwrap();
     assert_eq!(links_of(&e, &pn.formatting.marks), [named.mark_d.clone(), named.heading_d.clone(), named.mark_d2.clone(), bold, heading.clone()], "both on the line");
@@ -2263,12 +2253,9 @@ fn the_formatting_line_reads_its_marks_through_the_records() {
 #[test]
 fn the_count_follows_the_switches_and_the_destinations() {
     let (world, _) = World::base();
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (_, panel) = enumeration_and_panel(&p, &inputs);
     let off = count(&panel, &Switches::default(), &inputs);
     assert_eq!(off, Count { l: 0, n: 2, r: 1, e: 1, claim: false, read_with: Vec::new(), supersede: Vec::new() });
     let on = count(&panel, &switched(None).switches, &inputs);
@@ -2295,12 +2282,9 @@ fn the_count_follows_the_switches_and_the_destinations() {
 #[test]
 fn the_document_form_sends_the_claim_homed_in_the_trunk_and_maps_its_refusal() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, tok, _, p) = publisher_over(world);
     let asked = Inputs { claim: true, ..inputs() };
-    let e = enumerate(&p, &asked).unwrap();
-    let panel = panel(&p, &asked, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &asked);
     let Built::Request(mut request) = build(&p, &asked, &e, &panel, &switched(None)).unwrap() else { panic!() };
     let frame = request.frame(None);
     assert_eq!((frame["doc"].as_str(), frame["claim"].as_bool(), frame.get("mint"), frame.get("account")), (Some(E), Some(true), None, None));
@@ -2331,7 +2315,7 @@ fn the_document_form_sends_the_claim_homed_in_the_trunk_and_maps_its_refusal() {
     world.trunk_head.remove(E);
     world.docs.remove(&format!("{E}.1"));
     let (dialer2, board2, signer2) = open(world);
-    let p2 = publisher(&board2, &tok, &signer2);
+    let p2 = publisher(&board2, tok, &signer2);
     let birth = Inputs { claim: true, base: None, ..inputs() };
     let e2 = enumerate(&p2, &birth).unwrap();
     let panel2 = super::panel::panel(&p2, &birth, &e2).unwrap();
@@ -2375,12 +2359,9 @@ fn the_daughters_ride_the_frame_and_sign_as_the_board_composes_them() {
         let (mut world, _) = World::base();
         let (e11, e12) = with_daughters(&mut world);
         let daughters: Vec<Address> = [a(&e11), a(&e12)][..n].to_vec();
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let p = publisher(&board, &tok, &signer);
+        let (dialer, _, _, _, p) = publisher_over(world);
         let asked = Inputs { supersede: daughters.clone(), ..inputs() };
-        let e = enumerate(&p, &asked).unwrap();
-        let panel = panel(&p, &asked, &e).unwrap();
+        let (e, panel) = enumeration_and_panel(&p, &asked);
         let Built::Request(mut request) = build(&p, &asked, &e, &panel, &switched(None)).unwrap() else { panic!("{n}") };
         let named: Vec<String> = daughters.iter().map(ToString::to_string).collect();
         assert_eq!(request.frame(None)["supersede"], json!(named), "{n}: the frame's list as named");
@@ -2438,12 +2419,9 @@ fn an_own_claim_already_naming_a_daughter_drops_its_group_and_its_entry_together
     world.claim(OTHER, &e12, &format!("{E}.2"));
     let retracted = world.claim(S, &e13, &format!("{E}.2"));
     world.retract(S, &retracted);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, tok, _, p) = publisher_over(world);
     let asked = Inputs { supersede: vec![a(&e11), a(&e12), a(&e13)], ..inputs() };
-    let e = enumerate(&p, &asked).unwrap();
-    let panel = panel(&p, &asked, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &asked);
     dialer.clear();
     let Built::Request(mut request) = build(&p, &asked, &e, &panel, &switched(None)).unwrap() else { panic!() };
     let reads: Vec<String> = dialer.frames("in_claims").iter().filter_map(|f| f["y"].as_str().map(str::to_string)).filter(|y| [&e11, &e12, &e13].contains(&y)).collect();
@@ -2462,7 +2440,7 @@ fn an_own_claim_already_naming_a_daughter_drops_its_group_and_its_entry_together
     let (mut world, _) = World::base();
     let (e11, e12) = with_daughters(&mut world);
     let (dialer, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let asked = Inputs { supersede: vec![a(&e11), a(&e12)], ..inputs() };
     let e = enumerate(&p, &asked).unwrap();
     let panel = super::panel::panel(&p, &asked, &e).unwrap();
@@ -2489,12 +2467,9 @@ fn an_own_claim_already_naming_a_daughter_drops_its_group_and_its_entry_together
 fn each_supersede_refusal_is_typed_and_head_moved_carries_the_head() {
     let (mut world, _) = World::base();
     let (e11, _) = with_daughters(&mut world);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let asked = Inputs { supersede: vec![a(&e11)], ..inputs() };
-    let e = enumerate(&p, &asked).unwrap();
-    let panel = panel(&p, &asked, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &asked);
     let Built::Request(mut request) = build(&p, &asked, &e, &panel, &switched(None)).unwrap() else { panic!() };
     let refuse = |detail: &str, site: Value| {
         dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": "supersede_refused", "detail": detail, "disposition": "permanent", "op": "publish", "site": site}));
@@ -2554,9 +2529,8 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
     // Figures no sum of this library's could reach, and budgets that are
     // no constant of it.
     world.cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 2_000, "entry_budget": 21, "byte_budget": 5_000, "unit_budget": 100, "position_budget": 10}));
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, request) = built(&dialer, board, tok, signer, &switched(None));
     let asked = dialer.frames("publish_cost");
     assert_eq!(asked.len(), 1, "one price read a build: {:?}", dialer.ops());
     let mut sent = request.frame(None);
@@ -2574,7 +2548,6 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
     // Past the budgets the board answers, by the answer's own numbers: the
     // same request, the same figures, five other budgets.
     dialer.world().cost = Some(json!({"homes": 7, "entries": 3, "rewindow": 1_234, "fence": 5, "by_reference": 6, "staged_bytes": 4_242, "units": 77, "read_budget": 1_000, "entry_budget": 16, "byte_budget": 4_000, "unit_budget": 70, "position_budget": 9}));
-    let p = publisher(&board, &tok, &signer);
     let over = price(&p, &request).unwrap();
     assert_eq!(over.over, vec![(Term::Values, 1), (Term::Units, 7), (Term::Reads, 266), (Term::Entries, 5), (Term::Bytes, 242)], "{over:?}");
     assert_eq!(over.budgets.map(|budgets| budgets.entries), Some(16), "and the budget it was judged against beside it");
@@ -2600,16 +2573,14 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
 fn the_reinsert_is_held_to_the_budgets_the_board_answers_and_to_no_number_of_this_librarys() {
     let positions = (1u64 << 17) + 1;
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, request) = built(&dialer, board, tok, signer, &switched(None));
     let mut wide = request.clone();
     wide.ispans = vec![ispan(D, 1, positions)];
     wide.pieces = vec![Piece::Values(vec![vec![b'x']])];
     assert_eq!(wide.shape().values, positions, "premise: the request's distinct draft positions");
     assert!(wide.shape().over().is_empty(), "no term of the shape's own");
     assert!(price::Shape { values: u64::MAX, ..wide.shape() }.over().is_empty(), "whatever the positions");
-    let p = publisher(&board, &tok, &signer);
     let asked = |cost: Value| {
         dialer.world().cost = Some(cost);
         dialer.clear();
@@ -2641,12 +2612,9 @@ fn a_request_naming_daughters_is_priced_by_the_board_with_its_supersede_list() {
     let e11 = format!("{E}.1.1");
     world.doc(&e11, true, ACCOUNT, vec![ispan(E, 1, 19)]);
     world.cost = Some(json!({"homes": 4, "entries": 1, "rewindow": 0, "fence": 1, "by_reference": 1, "staged_bytes": 3_000, "units": 1, "read_budget": 708_608, "entry_budget": 65_536, "byte_budget": 67_108_864, "unit_budget": 131_072, "position_budget": 1_048_576}));
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let asked = Inputs { supersede: vec![a(&e11)], ..inputs() };
-    let e = enumerate(&p, &asked).unwrap();
-    let panel = panel(&p, &asked, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &asked);
     dialer.clear();
     let Built::Request(request) = build(&p, &asked, &e, &panel, &switched(None)).unwrap() else { panic!("inert") };
     assert_eq!(request.supersede, vec![a(&e11)]);
@@ -2680,14 +2648,12 @@ fn a_shape_past_its_own_cap_is_refused_before_any_frame() {
     // Through the door: a request whose ispans pass their cap sends no price
     // read.
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, request) = built(&dialer, board, tok, signer, &switched(None));
     let mut many = request.clone();
     many.ispans = (0..MAX_WIRE_ISPANS as u64 + 1).map(|k| ispan(E, 1 + k, 1)).collect();
     many.pieces = many.ispans.iter().map(|_| Piece::Values(vec![vec![b'x']])).collect();
     dialer.clear();
-    let p = publisher(&board, &tok, &signer);
     let priced = price(&p, &many).unwrap();
     assert!(priced.over.contains(&(Term::Ispans, 1)) && !priced.admits(), "{priced:?}");
     assert!(dialer.ops().is_empty(), "no frame: {:?}", dialer.ops());
@@ -2699,11 +2665,9 @@ fn a_shape_past_its_own_cap_is_refused_before_any_frame() {
 #[test]
 fn a_board_that_cannot_be_asked_leaves_no_price_and_no_request() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (e, panel, request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (e, panel, request) = built(&dialer, board, tok, signer, &switched(None));
     dialer.world().cost_unanswered = true;
-    let p = publisher(&board, &tok, &signer);
     assert_eq!(build(&p, &inputs(), &e, &panel, &switched(None)).unwrap_err(), Fault::Busy, "the build halts at the price's read");
     assert_eq!(price(&p, &request).unwrap_err(), Fault::Busy);
     // An answer that is no price is faced, never read as one.
@@ -2729,12 +2693,9 @@ fn a_board_that_cannot_be_asked_leaves_no_price_and_no_request() {
 #[test]
 fn the_reread_states_each_difference_over_what_is_left() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let first = panel(&p, &inputs, &e).unwrap();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
     assert_eq!(reread(&p, &inputs, &e, &first).unwrap().restatement, None);
     {
         let mut w = dialer.world();
@@ -2781,9 +2742,7 @@ fn a_word_deleted_since_the_panel_counts_nowhere_at_the_reread() {
     world.claim(N, &note, &copy);
     let far = world.typed(N, vec![iextent(E, 1, 3)], vec![iextent(D, 3, 2)], T_CITATION);
     let whole_d = world.typed(N, vec![unit(D)], vec![iextent(D, 3, 2)], T_CITATION);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
     // Composed under the answers the confirm carries, as the caller does
     // before its re-read: the window kept private.
@@ -2825,12 +2784,9 @@ fn a_word_deleted_since_the_panel_counts_nowhere_at_the_reread() {
 #[test]
 fn a_record_of_deleted_words_reaches_no_link_at_the_reread() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let first = panel(&p, &inputs, &e).unwrap();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
     assert!(candidate_at(&e, &named.l_rt).offered(), "the premise: reached through the record");
     dialer.world().docs.get_mut(D).unwrap().ispans = vec![ispan(E, 1, 15), ispan(D, 1, 10), ispan(O, 1, 5)];
     let again = reread(&p, &inputs, &e, &first).unwrap();
@@ -2859,12 +2815,9 @@ fn a_record_of_deleted_words_reaches_no_link_at_the_reread() {
 #[test]
 fn a_window_deleted_since_the_panel_owes_no_answer() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let first = panel(&p, &inputs, &e).unwrap();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
     dialer.world().docs.get_mut(D).unwrap().ispans = vec![ispan(E, 1, 19), ispan(D, 1, 10)];
     let again = reread(&p, &inputs, &e, &first).unwrap();
     assert_eq!(again.restatement.expect("a difference").selection, vec![(2, Placement::Absent)]);
@@ -2894,9 +2847,8 @@ fn a_window_deleted_since_the_panel_owes_no_answer() {
 #[test]
 fn the_request_spells_every_member_and_the_canonical_member_end() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (e, _, request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (e, _, request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
     assert_eq!(request.ispans, vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5)]);
     assert_eq!(request.places, vec![None, Some(20), None]);
     assert_eq!(request.retract, vec![a(&named.mpub), a(&named.mpub3)]);
@@ -2937,7 +2889,6 @@ fn the_request_spells_every_member_and_the_canonical_member_end() {
     let mut twice = inputs();
     twice.selection = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(D, 1, 10), ispan(O, 1, 5)];
     dialer.world().docs.get_mut(D).unwrap().ispans = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(D, 1, 10), ispan(O, 1, 5)];
-    let p = publisher(&board, &tok, &signer);
     let e2 = enumerate(&p, &twice).unwrap();
     let panel2 = panel(&p, &twice, &e2).unwrap();
     let mut twice_confirmed = switched(None);
@@ -3034,9 +2985,7 @@ fn the_cores_diff_reports_a_part_named_since_and_carries_only_what_stands() {
 fn a_merge_landing_asks_at_another_accounts_origin_and_a_plain_publication_does_not() {
     let (mut world, _) = World::base();
     world.docs.get_mut(D).unwrap().ispans.push(ispan(OTHER, 1, 5));
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let selection = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5), ispan(OTHER, 1, 5)];
     let plain = Inputs { selection: selection.clone(), ..inputs() };
     let e = enumerate(&p, &plain).unwrap();
@@ -3063,12 +3012,9 @@ fn a_merge_landing_asks_at_another_accounts_origin_and_a_plain_publication_does_
 #[test]
 fn the_answers_at_each_part_and_the_counterpart() {
     let (world, _) = World::base();
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, tok, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     // THE WINDOWS are the enumeration's: the one ispan onto `O`, the person's
     // own unpublished origin, its owner and where in `O` it was written, one
     // part no record names (`O` homes no record of its words).
@@ -3101,7 +3047,7 @@ fn the_answers_at_each_part_and_the_counterpart() {
     let (mut world, _) = World::base();
     let record = world.typed(O, vec![iextent(O, 1, 4)], vec![iextent(E, 16, 4)], T_CORRESPONDENCE);
     let (dialer, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let mut with_o = inputs.clone();
     with_o.readable_drafts.push(a(O));
     let e = enumerate(&p, &with_o).unwrap();
@@ -3143,9 +3089,7 @@ fn an_ispan_two_records_name_has_two_named_parts() {
     let (mut world, _) = World::base();
     let first = world.typed(O, vec![iextent(O, 1, 2)], vec![iextent(E, 5, 2)], T_CORRESPONDENCE);
     let second = world.typed(O, vec![iextent(O, 3, 2)], vec![iextent(E, 10, 2)], T_CORRESPONDENCE);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = Inputs { readable_drafts: vec![a(D), a(N), a(O)], ..inputs() };
     let e = enumerate(&p, &inputs).unwrap();
     let naming: Vec<(u64, u64, Option<String>)> = e.windows[0].parts.iter().map(|p| (p.span.first, p.span.width, p.record.as_ref().map(|r| r.link.to_string()))).collect();
@@ -3183,9 +3127,7 @@ fn the_counterpart_arm_sends_the_covered_pieces_place_in_this_document_or_anothe
         }
         // O's `quot` published before as `to_doc`'s words: the record in O.
         let record = world.typed(O, vec![iextent(O, 1, 4)], vec![iextent(to_doc, to_first, 4)], T_CORRESPONDENCE);
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let p = publisher(&board, &tok, &signer);
+        let (dialer, _, _, _, p) = publisher_over(world);
         let mut inputs = inputs();
         inputs.readable_drafts.push(a(O));
         let e = enumerate(&p, &inputs).unwrap();
@@ -3253,9 +3195,7 @@ fn counterpart_world() -> (World, Named, String, String, String) {
 #[test]
 fn the_counterpart_offers_again_a_mark_whose_first_copy_lies_on_the_placeholder() {
     let (world, _, mark_o, note_o, _) = counterpart_world();
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = Inputs { readable_drafts: vec![a(D), a(N), a(O)], ..inputs() };
     let e = enumerate(&p, &inputs).unwrap();
     assert!(!candidate_at(&e, &mark_o).offered() && !candidate_at(&e, &note_o).offered(), "awaiting the answer, the window's words count toward nothing");
@@ -3286,12 +3226,9 @@ fn leave_out_takes_the_parts_links_and_marks_with_it() {
     let bold_o = world.typed(D, vec![], vec![iextent(O, 1, 5)], T_STRONG);
     let crossing = world.link(D, vec![], vec![iextent(D, 9, 2), iextent(O, 1, 1)], vec![unit(T_STRONG)]);
     let whole_o = world.typed(N, vec![unit(D)], vec![iextent(O, 1, 3)], T_CITATION);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let mut confirmed = switched(None);
     confirmed.answers = BTreeMap::from([(part(2, 0), OriginAnswer::Drop)]);
     let composed = confirmed.compose(&inputs, &e);
@@ -3320,12 +3257,9 @@ fn no_mark_is_composed_onto_a_placeholder() {
     let bold_o = world.typed(D, vec![], vec![iextent(O, 1, 5)], T_STRONG);
     let crossing = world.link(D, vec![], vec![iextent(D, 9, 2), iextent(O, 1, 1)], vec![unit(T_STRONG)]);
     let highlight = world.typed(D, vec![], vec![iextent(O, 1, 3)], T_MARK);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let confirmed = switched(None);
     let composed = confirmed.compose(&inputs, &e);
     let kept = panel.composed(&inputs, &composed);
@@ -3352,12 +3286,9 @@ fn no_mark_is_composed_onto_a_placeholder() {
 #[test]
 fn each_answer_re_keys_the_panel_with_no_board_read() {
     let (world, _, mark_o, note_o, _) = counterpart_world();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = Inputs { readable_drafts: vec![a(D), a(N), a(O)], ..inputs() };
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     dialer.clear();
     let view = |answers: BTreeMap<PartKey, OriginAnswer>| -> (Vec<String>, Vec<String>, Count) {
         let composed = e.composed(&inputs, &answers, &BTreeSet::new());
@@ -3390,12 +3321,9 @@ fn keep_private_offers_no_original_its_first_copy_covers_and_lands() {
     let note = world.typed(N, vec![iextent(O, 1, 2)], vec![iextent(N, 1, 2)], T_CITATION);
     let copy = world.typed(&format!("{E}.1"), vec![iextent(O, 1, 2)], vec![iextent(N, 1, 2)], T_CITATION);
     world.claim(N, &note, &copy);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let confirmed = switched(None);
     let composed = confirmed.compose(&inputs, &e);
     let c = candidate_at(&composed, &note);
@@ -3417,9 +3345,7 @@ fn keep_private_offers_no_original_its_first_copy_covers_and_lands() {
 #[test]
 fn a_part_named_since_the_panel_is_restated_and_asks_its_answer_again() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = Inputs { readable_drafts: vec![a(D), a(N), a(O)], ..inputs() };
     let e = enumerate(&p, &inputs).unwrap();
     let kept_private = BTreeMap::from([(part(2, 0), OriginAnswer::KeepPrivate)]);
@@ -3490,9 +3416,7 @@ fn a_windows_records_are_read_whether_or_not_the_caller_lists_its_origin() {
 fn the_twin_precheck_recomposes_the_recorded_words_by_reference() {
     let (mut world, _) = World::base();
     world.typed(D, vec![iextent(D, 4, 3)], vec![iextent(E, 20, 3)], T_CORRESPONDENCE);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
     let re = twin_precheck(&p, &inputs, &[ispan(D, 1, 10)], &[Some(20)], &[Some(20)], &[]).unwrap();
     assert_eq!(re.ispans, vec![ispan(D, 1, 3), ispan(E, 20, 3), ispan(D, 7, 4)]);
@@ -3511,13 +3435,10 @@ fn an_unchanged_request_is_inert() {
     for l in world.links.iter_mut().filter(|l| l.home == D) {
         l.retracted = true;
     }
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let mut inputs = inputs();
     inputs.selection = vec![ispan(E, 1, 19)];
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     assert_eq!(build(&p, &inputs, &e, &panel, &Confirmed::default()).unwrap(), Built::Inert(Inert::Unchanged));
 }
 
@@ -3542,9 +3463,7 @@ fn an_end_reached_through_another_drafts_record_is_spelled_on_the_words_it_publi
     let note = world.typed(N, vec![iextent(O, 1, 4)], vec![iextent(N, 6, 2)], T_CITATION);
     let copy = world.typed(&format!("{E}.1"), vec![iextent(O, 1, 4)], vec![iextent(N, 6, 2)], T_CITATION);
     world.claim(N, &note, &copy);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, tok, _, p) = publisher_over(world);
     let quoting = Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(F_ORIGIN, 16, 4)], ..inputs() };
     let e = enumerate(&p, &quoting).unwrap();
     let c = candidate_at(&e, &note);
@@ -3564,7 +3483,7 @@ fn an_end_reached_through_another_drafts_record_is_spelled_on_the_words_it_publi
     let copy = world.typed(&format!("{E}.1"), vec![iextent(O, 1, 4)], vec![iextent(N, 6, 2)], T_CITATION);
     world.claim(N, &note, &copy);
     let (_, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let e = enumerate(&p, &Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10)], ..inputs() }).unwrap();
     let c = candidate_at(&e, &note);
     assert_eq!((keys_of(c), c.offered()), ((true, true, false), false), "E's 5..8 are the base's words");
@@ -3594,9 +3513,7 @@ fn a_record_homed_in_another_accounts_draft_is_read_in_its_owners_name() {
     world.docs.get_mut(D).unwrap().ispans = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(SUB_EDITION, 1, 3)];
     let record = world.typed(SUB, vec![iextent(SUB, 1, 3)], vec![iextent(SUB_EDITION, 1, 3)], T_CORRESPONDENCE);
     let note = world.typed(N, vec![iextent(SUB, 1, 3)], vec![iextent(N, 6, 2)], T_CITATION);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let quoting = Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(SUB_EDITION, 1, 3)], ..inputs() };
     let e = enumerate(&p, &quoting).unwrap();
     let c = candidate_at(&e, &note);
@@ -3626,9 +3543,7 @@ fn a_record_of_a_draft_the_person_may_not_read_reaches_nothing() {
     world.docs.get_mut(D).unwrap().ispans = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(OTHER_EDITION, 1, 5)];
     let record = world.typed(OTHER, vec![iextent(OTHER, 1, 5)], vec![iextent(OTHER_EDITION, 1, 5)], T_CORRESPONDENCE);
     let note = world.typed(N, vec![iextent(OTHER, 1, 5)], vec![iextent(N, 6, 2)], T_CITATION);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(OTHER_EDITION, 1, 5)], ..inputs() }).expect("enumerated");
     assert!(dialer.frames("read_link").iter().all(|f| f["links"][0] != record), "the record is never read");
     assert!(e.candidates.iter().all(|c| c.link.to_string() != note), "the note is no candidate");
@@ -3643,10 +3558,8 @@ fn a_record_of_a_draft_the_person_may_not_read_reaches_nothing() {
 #[test]
 fn the_send_is_acknowledged_and_the_commit_holds_every_deposit() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
     dialer.clear();
     let sent = send(&p, &inputs(), &mut request).expect("sent");
     let Sent::Acknowledged(ack) = &sent else { panic!("{sent:?}") };
@@ -3689,10 +3602,8 @@ fn the_board_refuses_an_entry_re_offering_an_original_its_copy_covers() {
     let (mut world, named) = World::base();
     let copy = world.typed(&format!("{E}.1"), vec![iextent(E, 16, 4)], vec![iextent(N, 1, 2)], T_CITATION);
     world.claim(N, &named.l_rt, &copy);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (e, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (e, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let candidate = e.candidates.iter().position(|c| c.link.to_string() == named.l_rt).expect("a candidate");
     let span = |doc: &str, first: u64, width: u64| End::Spans(vec![StoredIspan { chain: format!("{doc}.0.1"), first, width }]);
     request.entries.push(Entry { home: EntryHome::Member, from: span(E, 16, 4), to: span(N, 1, 2), ty: End::Addrs(vec![T_CITATION.into()]), old: Some(a(&named.l_rt)), candidate });
@@ -3712,10 +3623,8 @@ fn the_board_refuses_an_entry_re_offering_an_original_its_copy_covers() {
 #[test]
 fn a_lineage_refusal_names_the_change_that_raced_the_request() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let index = request.entries.iter().position(|en| en.old == Some(a(&named.l1_n))).expect("the note's entry");
     let refusal = |detail: &str| json!({"resp": "rejected", "code": "old_refused", "detail": detail, "disposition": "permanent", "op": "publish", "site": {"index": index}});
     let (claim_at, retraction_at) = {
@@ -3746,12 +3655,9 @@ fn a_lineage_refusal_names_the_change_that_raced_the_request() {
 #[test]
 fn an_original_left_out_by_its_lineage_is_offered_nowhere_and_the_next_request_lands() {
     let (world, named) = World::base();
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let mut confirmed = switched(None);
     let before = count(&panel.composed(&inputs, &confirmed.compose(&inputs, &e)), &confirmed.switches, &inputs);
     confirmed.left_out.insert(a(&named.l1_n));
@@ -3819,10 +3725,8 @@ fn the_board_exempts_only_a_member_position_end_on_new_words_and_only_the_claim_
 #[test]
 fn a_second_publication_offers_nothing_the_first_accepted_and_lands() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (_, _, mut first) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut first) = built(&dialer, board, tok, signer, &switched(None));
     let Sent::Acknowledged(ack) = send(&p, &inputs(), &mut first).unwrap() else { panic!("refused") };
     let e2 = format!("{E}.2");
     assert_eq!(ack.member.to_string(), e2);
@@ -3887,10 +3791,8 @@ fn published_then_undone<T>(dialer: &Scripted, board: &Board, tok: &Token, signe
 #[test]
 fn a_draft_showing_published_words_as_its_own_offers_nothing_their_publication_accepted_and_lands() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (e2, record, ()) = published_then_undone(&dialer, &board, &tok, &signer, |_, _| ());
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (e2, record, ()) = published_then_undone(&dialer, board, tok, signer, |_, _| ());
     let fresh = dialer.world().typed(D, vec![], vec![iextent(D, 6, 2)], T_STRONG);
     let stray = Inputs { base: Some((a(&e2), 34)), ..inputs() };
     let e = enumerate(&p, &stray).unwrap();
@@ -3934,10 +3836,8 @@ fn a_draft_showing_published_words_as_its_own_offers_nothing_their_publication_a
 #[test]
 fn the_links_on_the_stray_words_are_read_and_a_held_removal_there_keeps_its_re_make() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (e2, _, (copy, remake, note)) = published_then_undone(&dialer, &board, &tok, &signer, |w, member| {
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (e2, _, (copy, remake, note)) = published_then_undone(&dialer, board, tok, signer, |w, member| {
         let copy = w.own_claims(|c| c.from[0].0 == named.mark_d).map(|c| c.to[0].0.clone()).next().expect("the bold's copy");
         assert_eq!(home_of_link(&copy), Some(member), "the premise: the copy in the member");
         w.typed(D, vec![], vec![unit(&copy)], T_HELD_REMOVAL);
@@ -3975,14 +3875,12 @@ fn the_links_on_the_stray_words_are_read_and_a_held_removal_there_keeps_its_re_m
 /// takes the frame without an `attest`.
 #[test]
 fn a_claimed_board_serving_no_head_record_sends_nothing() {
-    let (dialer, board, signer) = open({
+    let (dialer, board, tok, signer, p) = publisher_over({
         let (mut w, _) = World::base();
         w.head = false;
         w
     });
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     dialer.clear();
     assert_eq!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::HeadUnreadable));
     assert!(dialer.frames("publish").is_empty(), "no frame: {:?}", dialer.ops());
@@ -4163,10 +4061,8 @@ fn a_damaged_head_record_sends_nothing_claimed_or_not() {
 #[test]
 fn every_refusal_arm_carries_its_face_data() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let refuse = |code: &str, extra: Value| {
         let mut rej = json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": "publish"});
         for (k, v) in extra.as_object().unwrap() {
@@ -4237,10 +4133,8 @@ fn every_refusal_arm_carries_its_face_data() {
 #[test]
 fn a_skipped_deposit_is_dropped_and_re_signed_once_under_a_fresh_id() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let first_id = request.id.clone();
     dialer.world().retract(&format!("{E}.1"), &named.mpub3);
     dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_invalid:signature", "disposition": "permanent", "op": "publish"}));
@@ -4256,8 +4150,8 @@ fn a_skipped_deposit_is_dropped_and_re_signed_once_under_a_fresh_id() {
     // Nothing to drop: the library's own fault, once, no second send.
     let (world, _) = World::base();
     let (dialer, board, signer) = open(world);
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, mut request) = built(&dialer, &board, tok, &signer, &switched(None));
+    let p = publisher(&board, tok, &signer);
     dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_invalid:signature", "disposition": "permanent", "op": "publish"}));
     dialer.clear();
     assert_eq!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::OwnFault(OwnFault::Attest { detail: Some("attestation_invalid:signature".into()) })));
@@ -4272,10 +4166,8 @@ fn a_skipped_deposit_is_dropped_and_re_signed_once_under_a_fresh_id() {
 #[test]
 fn a_lost_acknowledgment_is_read_back_from_the_records_and_never_re_sent() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
     dialer.world().drop_acks = 2;
     dialer.clear();
     let sent = send(&p, &inputs(), &mut request).unwrap();
@@ -4293,8 +4185,8 @@ fn a_lost_acknowledgment_is_read_back_from_the_records_and_never_re_sent() {
     // the caller re-sends.
     let (world, _) = World::base();
     let (dialer, board, signer) = open(world);
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, mut request) = built(&dialer, &board, tok, &signer, &switched(None));
+    let p = publisher(&board, tok, &signer);
     request.places[1] = Some(21);
     dialer.world().drop_acks = 2;
     dialer.clear();
@@ -4309,10 +4201,8 @@ fn a_lost_acknowledgment_is_read_back_from_the_records_and_never_re_sent() {
 #[test]
 fn the_landed_test_passes_or_names_what_the_member_lacks() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let Sent::Acknowledged(ack) = send(&p, &inputs(), &mut request).unwrap() else { panic!() };
     let member = ack.member.clone();
     assert_eq!(landed(&p, &inputs(), &request, Base::Member(member.clone())).unwrap(), Verdict::Passed(Ack { member: member.clone(), at: ack.at, edition: None, via: AckVia::Twin, claim: false, supersede: vec![] }));
@@ -4334,8 +4224,8 @@ fn the_landed_test_passes_or_names_what_the_member_lacks() {
     // A mark standing: the copies restored, the retraction undone.
     let (world, _) = World::base();
     let (dialer, board, signer) = open(world);
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, mut request) = built(&dialer, &board, tok, &signer, &switched(None));
+    let p = publisher(&board, tok, &signer);
     let Sent::Acknowledged(ack) = send(&p, &inputs(), &mut request).unwrap() else { panic!() };
     {
         let mut w = dialer.world();
@@ -4392,10 +4282,8 @@ fn a_look_alike_of_a_retraction_spends_no_mark_and_drops_no_entry() {
     look_alike(&mut world, &named.mpub);
     look_alike(&mut world, &orig);
     assert_eq!((retraction_search(&mut world, &named.mpub).len(), retraction_search(&mut world, &orig).len()), (1, 1), "the premise: the search answers each look-alike");
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (_, panel, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, panel, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let removal = panel.formatting.removals.iter().find(|r| r.mark.to_string() == named.mpub).expect("the mark's removal");
     assert!(!removal.spent, "an active mark is not spent, whatever is aimed at it");
     assert_eq!(removal.original.as_ref().map(|o| o.link.to_string()), Some(orig.clone()), "its original is not already retracted");
@@ -4470,10 +4358,8 @@ fn a_mark_whose_retraction_was_itself_retracted_is_spent_and_its_entry_is_skippe
 #[test]
 fn a_look_alike_is_no_race_behind_a_lineage_refusal() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let index = request.entries.iter().position(|en| en.old == Some(a(&named.l1_n))).expect("the note's entry");
     let refusal = || json!({"resp": "rejected", "code": "old_refused", "detail": "retracted", "disposition": "permanent", "op": "publish", "site": {"index": index}});
     // The look-alike alone, after the request's reads.
@@ -4506,10 +4392,8 @@ fn a_look_alike_is_no_race_behind_a_lineage_refusal() {
 #[test]
 fn the_landed_test_reads_a_marks_state_again_after_the_re_sign_read_it() {
     let (world, named) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     dialer.world().retract(&format!("{E}.1"), &named.mpub3);
     dialer.world().refuse_next = Some(signature_refused());
     dialer.world().drop_acks = 2;
@@ -4610,12 +4494,9 @@ fn the_retraction_test_of_many_marks_is_counted() {
 fn the_mint_form_mints_the_edition_and_its_lost_answer_is_read_through_the_claim() {
     let (mut world, _) = World::base();
     world.docs.get_mut(D).unwrap().ispans = vec![ispan(D, 1, 10)];
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = Inputs { doc: None, mint: Some(a(ACCOUNT)), claim: true, base: None, selection: vec![ispan(D, 1, 10)], published: vec![a(S), a(S2)], ..inputs() };
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let Built::Request(mut request) = build(&p, &inputs, &e, &panel, &Confirmed::default()).unwrap() else { panic!() };
     let frame = request.frame(None);
     assert_eq!((frame["account"].as_str(), frame["mint"].as_bool(), frame["claim"].as_bool(), frame.get("doc")), (Some(ACCOUNT), Some(true), Some(true), None));
@@ -4692,12 +4573,9 @@ fn family_confirmed() -> Confirmed {
 #[test]
 fn a_family_publication_re_mints_the_also_drafts_words_counts_its_passages_and_homes_its_record_in_it() {
     let (world, _) = family_world();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = family_inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     assert_eq!(e.windows.iter().map(|w| w.ispan).collect::<Vec<_>>(), vec![3], "O alone is a window: A's ispan is re-minted, not windowed");
     assert_eq!(panel.inherited, vec![Inherited { draft: a(A), passages: 1 }]);
     let scattered = Inputs { selection: vec![ispan(A, 1, 2), ispan(A, 3, 3), ispan(D, 1, 10), ispan(A, 1, 5)], ..inputs.clone() };
@@ -4745,12 +4623,9 @@ fn a_family_publication_re_mints_the_also_drafts_words_counts_its_passages_and_h
 #[test]
 fn a_passage_deleted_since_the_panel_is_counted_in_no_statement() {
     let (world, _) = family_world();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = family_inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let first = panel(&p, &inputs, &e).unwrap();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
     assert_eq!(first.inherited, vec![Inherited { draft: a(A), passages: 1 }], "the premise");
     dialer.world().docs.get_mut(D).unwrap().ispans = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5)];
     let again = reread(&p, &inputs, &e, &first).unwrap();
@@ -4769,9 +4644,7 @@ fn a_passage_deleted_since_the_panel_is_counted_in_no_statement() {
 fn the_twin_precheck_re_composes_an_also_drafts_recorded_words_by_reference() {
     let (mut world, _) = family_world();
     world.typed(A, vec![iextent(A, 2, 2)], vec![iextent(E, 40, 2)], T_CORRESPONDENCE);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let a_list = [AlsoPlaces { draft: a(A), places: vec![None, Some(1)] }];
     let re = twin_precheck(&p, &family_inputs(), &[ispan(D, 1, 10), ispan(A, 1, 5)], &[Some(20), Some(30)], &[Some(20), Some(30)], &a_list).unwrap();
     assert_eq!(re.ispans, vec![ispan(D, 1, 10), ispan(A, 1, 1), ispan(E, 40, 2), ispan(A, 4, 2)]);
@@ -4791,12 +4664,9 @@ fn the_twin_precheck_re_composes_an_also_drafts_recorded_words_by_reference() {
 #[test]
 fn a_lost_family_acknowledgment_is_read_back_through_the_rendering_drafts_records_then_the_also_drafts() {
     let (world, _) = family_world();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, tok, _, p) = publisher_over(world);
     let inputs = family_inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let Built::Request(mut request) = build(&p, &inputs, &e, &panel, &family_confirmed()).unwrap() else { panic!("inert") };
     dialer.world().drop_acks = 2;
     dialer.clear();
@@ -4808,7 +4678,7 @@ fn a_lost_family_acknowledgment_is_read_back_through_the_rendering_drafts_record
     // are not read and `A`'s name the member.
     let (world, _) = family_world();
     let (dialer, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let only_a = Inputs { selection: vec![ispan(E, 1, 19), ispan(A, 1, 5)], ..family_inputs() };
     let e = enumerate(&p, &only_a).unwrap();
     let pn = self::panel(&p, &only_a, &e).unwrap();
@@ -4832,12 +4702,9 @@ fn a_lost_family_acknowledgment_is_read_back_through_the_rendering_drafts_record
 fn an_unowned_also_draft_is_the_unowned_draft_arm() {
     let (mut world, _) = family_world();
     world.docs.get_mut(A).unwrap().owner = "1.0.1.2".to_string();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, tok, _, p) = publisher_over(world);
     let inputs = family_inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let Built::Request(mut request) = build(&p, &inputs, &e, &panel, &family_confirmed()).unwrap() else { panic!("inert") };
     let before = dialer.world().position;
     assert_eq!(send(&p, &inputs, &mut request).unwrap(), Sent::Refused(Refusal::UnownedDraft { draft: a(A) }));
@@ -4845,7 +4712,7 @@ fn an_unowned_also_draft_is_the_unowned_draft_arm() {
     let (mut world, _) = family_world();
     world.docs.get_mut(A).unwrap().owner = "1.0.2".to_string();
     let (dialer, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     assert_eq!(enumerate(&p, &inputs).unwrap_err(), Fault::Unreadable(a(A)), "an also draft withheld from the reader: the image read's fault");
     assert!(dialer.frames("publish").is_empty(), "no frame");
 }
@@ -4863,9 +4730,7 @@ fn an_unowned_also_draft_is_the_unowned_draft_arm() {
 #[test]
 fn an_also_draft_that_moved_its_ispan_since_the_panel_takes_no_place_and_is_left_as_it_stands() {
     let (world, _) = family_world();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = family_inputs();
     let e = enumerate(&p, &inputs).unwrap();
     assert_eq!(e.also.len(), 1);
@@ -4906,9 +4771,7 @@ fn an_also_draft_that_moved_its_ispan_since_the_panel_takes_no_place_and_is_left
 fn an_also_drafts_published_words_shown_as_its_own_again_offer_nothing_their_publication_accepted() {
     let (mut world, _) = family_world();
     let bold = world.typed(D, vec![], vec![iextent(A, 2, 2)], T_STRONG);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = family_inputs();
     let e = enumerate(&p, &inputs).unwrap();
     let pn = panel(&p, &inputs, &e).unwrap();
@@ -4948,12 +4811,9 @@ fn an_also_drafts_published_words_shown_as_its_own_again_offer_nothing_their_pub
 #[test]
 fn a_kept_place_moved_in_an_also_draft_names_it_and_reads_the_race_under_it() {
     let (world, _) = family_world();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = family_inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let panel = panel(&p, &inputs, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
     let Built::Request(mut request) = build(&p, &inputs, &e, &panel, &family_confirmed()).unwrap() else { panic!("inert") };
     let refuse = |code: &str, site: Value| {
         dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": "publish", "site": site}));
@@ -5041,9 +4901,7 @@ fn a_kept_places_list_holds_no_two_overlapping_places() {
 #[test]
 fn a_place_inside_another_of_its_list_is_refused_kept_place_moved() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let held = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(D, 5, 6)];
     let inputs = Inputs { selection: held.clone(), ..inputs() };
     dialer.world().docs.get_mut(D).unwrap().ispans = held;
@@ -5066,9 +4924,7 @@ fn a_place_inside_another_of_its_list_is_refused_kept_place_moved() {
 #[test]
 fn a_copy_held_more_often_than_the_draft_arranges_it_names_no_second_place() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let held = vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(D, 1, 10)];
     let inputs = Inputs { selection: held.clone(), ..inputs() };
     dialer.world().docs.get_mut(D).unwrap().ispans = held;
@@ -5104,9 +4960,7 @@ fn doubled() -> Vec<Ispan> {
 #[test]
 fn a_held_ispan_arranged_at_a_second_place_is_restated_and_carried() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
     let e = switched(None).compose(&inputs, &enumerate(&p, &inputs).unwrap());
     let first = panel(&p, &inputs, &e).unwrap();
@@ -5136,9 +4990,7 @@ fn a_held_ispan_arranged_at_a_second_place_is_restated_and_carried() {
 #[test]
 fn a_second_place_moved_or_gone_is_restated_again() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
     let e = switched(None).compose(&inputs, &enumerate(&p, &inputs).unwrap());
     let first = panel(&p, &inputs, &e).unwrap();
@@ -5165,9 +5017,7 @@ fn a_second_place_moved_or_gone_is_restated_again() {
 fn a_place_standing_when_the_panel_opened_stays_out() {
     let (mut world, _) = World::base();
     world.docs.get_mut(D).unwrap().ispans = doubled();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
     let e = switched(None).compose(&inputs, &enumerate(&p, &inputs).unwrap());
     assert_eq!(e.placed[1], Placement::Whole { ordinal: 20 }, "one place at the panel's reads, the first");
@@ -5203,12 +5053,9 @@ fn a_held_ispan_joins_every_whole_place_since_the_panel_none_overlapping_a_held_
     for (what, selection, before, after, want) in cells {
         let (mut world, _) = World::base();
         world.docs.get_mut(D).unwrap().ispans = before;
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let p = publisher(&board, &tok, &signer);
+        let (dialer, _, _, _, p) = publisher_over(world);
         let inputs = Inputs { selection, ..inputs() };
-        let e = enumerate(&p, &inputs).unwrap();
-        let first = panel(&p, &inputs, &e).unwrap();
+        let (e, first) = enumeration_and_panel(&p, &inputs);
         dialer.world().docs.get_mut(D).unwrap().ispans = after;
         assert_eq!(reread(&p, &inputs, &e, &first).unwrap().enumeration.placed, want, "{what}");
     }
@@ -5224,9 +5071,7 @@ fn a_held_ispan_joins_every_whole_place_since_the_panel_none_overlapping_a_held_
 #[test]
 fn a_window_at_a_second_place_takes_the_first_places_answer_at_both() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
     let e = switched(None).compose(&inputs, &enumerate(&p, &inputs).unwrap());
     let first = panel(&p, &inputs, &e).unwrap();
@@ -5252,9 +5097,7 @@ fn a_window_at_a_second_place_takes_the_first_places_answer_at_both() {
 #[test]
 fn a_held_panels_re_open_keeps_the_places_shown_and_takes_no_new_one() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
     let e = switched(None).compose(&inputs, &enumerate(&p, &inputs).unwrap());
     let first = panel(&p, &inputs, &e).unwrap();
@@ -5281,9 +5124,7 @@ fn an_also_drafts_kept_places_ride_a_second_place_by_occurrence() {
     for (a_ispans, a_places) in [(vec![ispan(A, 1, 5), ispan(A, 1, 5)], vec![None, None, Some(1), None, Some(6)]), (vec![ispan(A, 1, 5)], vec![None, None, Some(1), None, None])] {
         let (mut world, _) = family_world();
         world.docs.get_mut(A).unwrap().ispans = a_ispans;
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let p = publisher(&board, &tok, &signer);
+        let (dialer, _, _, _, p) = publisher_over(world);
         let inputs = family_inputs();
         let e = family_confirmed().compose(&inputs, &enumerate(&p, &inputs).unwrap());
         let first = panel(&p, &inputs, &e).unwrap();
@@ -5301,12 +5142,9 @@ fn an_also_drafts_kept_places_ride_a_second_place_by_occurrence() {
 /// is cut around them at each.
 #[test]
 fn an_ispan_carried_at_two_places_counts_its_merge_records_once() {
-    let (dialer, board, signer) = open(journal_world());
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(journal_world());
     let inputs = journal_inputs(vec![ispan(J, 1, 7)]);
-    let e = enumerate(&p, &inputs).unwrap();
-    let first = panel(&p, &inputs, &e).unwrap();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
     dialer.world().docs.get_mut(J).unwrap().ispans = vec![ispan(J, 1, 7), ispan(J, 1, 7)];
     let again = reread(&p, &inputs, &e, &first).unwrap();
     assert_eq!(again.enumeration.placed[0], Placement::Places(vec![1, 8]), "the premise: two whole places");
@@ -5336,9 +5174,7 @@ fn a_window_part_taken_by_its_counterpart_names_no_place_inside_another_held_win
         let (mut world, _) = World::base();
         world.docs.get_mut(D).unwrap().ispans = arranged;
         world.typed(O, vec![iextent(O, 1, 4)], vec![iextent(E, 5, 4)], T_CORRESPONDENCE);
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let p = publisher(&board, &tok, &signer);
+        let (dialer, _, _, _, p) = publisher_over(world);
         let inputs = Inputs { selection: held.clone(), readable_drafts: vec![a(D), a(N), a(O)], ..inputs() };
         let e = enumerate(&p, &inputs).unwrap();
         let pn = panel(&p, &inputs, &e).unwrap();
@@ -5362,9 +5198,7 @@ fn a_window_part_taken_by_its_counterpart_names_no_place_inside_another_held_win
 fn a_recorded_piece_of_an_ispan_no_list_places_counts_no_record() {
     let (mut world, _) = family_world();
     world.typed(A, vec![iextent(A, 2, 2)], vec![iextent(E, 40, 2)], T_CORRESPONDENCE);
-    let (_dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_dialer, _, _, _, p) = publisher_over(world);
     let unplaced = [AlsoPlaces { draft: a(A), places: vec![None] }];
     let re = twin_precheck(&p, &family_inputs(), &[ispan(A, 1, 5)], &[None], &[Some(30)], &unplaced).unwrap();
     assert_eq!(re.ispans, vec![ispan(A, 1, 1), ispan(E, 40, 2), ispan(A, 4, 2)]);
@@ -5421,9 +5255,7 @@ fn journal_inputs(selection: Vec<Ispan>) -> Inputs {
 /// re-windowed there, and still homes both links.
 #[test]
 fn a_merge_record_is_never_published_and_its_journal_keeps_it_arranged() {
-    let (dialer, board, signer) = open(journal_world());
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(journal_world());
     let inputs = journal_inputs(vec![ispan(J, 1, 7)]);
     let record_links: Vec<String> = dialer.world().links.iter().filter(|l| l.home == J).map(|l| l.addr.clone()).collect();
     assert_eq!(record_links, [format!("{J}.0.2.1"), format!("{J}.0.2.2")], "the premise: the records' links");
@@ -5460,9 +5292,7 @@ fn a_merge_record_is_never_published_and_its_journal_keeps_it_arranged() {
 fn a_selection_of_merge_records_alone_is_refused_before_any_link_is_read() {
     let mut world = journal_world();
     world.docs.get_mut(J).unwrap().ispans = vec![ispan(J, 3, 1), ispan(J, 6, 1)];
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = journal_inputs(vec![ispan(J, 3, 1), ispan(J, 6, 1)]);
     assert_eq!(enumerate(&p, &inputs).unwrap_err(), Fault::OnlyMergeRecords { draft: a(J) });
     assert!(dialer.frames("find_links_v").is_empty() && dialer.frames("publish").is_empty(), "nothing read past the atoms, nothing sent: {:?}", dialer.ops());
@@ -5478,12 +5308,9 @@ fn a_selection_of_merge_records_alone_is_refused_before_any_link_is_read() {
 /// merge record's decision 7).
 #[test]
 fn a_reread_over_merge_records_alone_is_refused() {
-    let (dialer, board, signer) = open(journal_world());
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(journal_world());
     let inputs = journal_inputs(vec![ispan(J, 1, 7)]);
-    let e = enumerate(&p, &inputs).unwrap();
-    let first = panel(&p, &inputs, &e).unwrap();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
     dialer.world().docs.get_mut(J).unwrap().ispans = vec![ispan(J, 3, 1), ispan(J, 6, 1)];
     dialer.clear();
     assert_eq!(reread(&p, &inputs, &e, &first).unwrap_err(), Fault::OnlyMergeRecords { draft: a(J) });
@@ -5499,12 +5326,9 @@ fn a_reread_over_merge_records_alone_is_refused() {
 #[test]
 fn a_selection_the_draft_has_wholly_left_builds_no_empty_member() {
     let (world, _) = World::base();
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = inputs();
-    let e = enumerate(&p, &inputs).unwrap();
-    let first = panel(&p, &inputs, &e).unwrap();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
     // Every held ispan leaves the draft, which now holds other words alone.
     dialer.world().docs.get_mut(D).unwrap().ispans = vec![ispan(S, 1, 2)];
     let again = reread(&p, &inputs, &e, &first).unwrap();
@@ -5534,9 +5358,7 @@ fn a_selection_the_draft_has_wholly_left_builds_no_empty_member() {
 fn a_merge_record_of_an_also_draft_is_left_out_of_both_lists() {
     let mut world = journal_world();
     world.docs.get_mut(D).unwrap().ispans = vec![ispan(D, 1, 10), ispan(J, 1, 7)];
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let inputs = Inputs { also: vec![a(J)], selection: vec![ispan(D, 1, 10), ispan(J, 1, 7)], readable_drafts: vec![a(D), a(N), a(J)], ..inputs() };
     let e = enumerate(&p, &inputs).unwrap();
     assert_eq!(e.merge_atoms, vec![vec![], vec![3, 6]]);
@@ -5569,9 +5391,7 @@ fn unrecorded(why: Unrecorded) -> BaseRead {
 
 /// `draft_base` over `world`, `doc` and `draft`.
 fn base_of(world: World, doc: &str, draft: &str) -> (Arc<Scripted>, BaseRead) {
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let base = draft_base(&p, &a(doc), &a(draft));
     (dialer, base)
 }
@@ -5663,12 +5483,10 @@ fn a_drafts_base_moves_to_the_member_each_publication_makes() {
     let (mut world, _) = World::base();
     let e1 = format!("{E}.1");
     world.stage(D, &e1);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
     let (base, copied) = inputs().base.expect("the fixture's base");
     assert_eq!(draft_base(&p, &a(E), &a(D)), Ok(DraftBase::Recorded { base, copied }), "the stage's record is the request's base");
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
     let Sent::Acknowledged(ack) = send(&p, &inputs(), &mut request).unwrap() else { panic!("acknowledged") };
     let e2 = format!("{E}.2");
     assert_eq!(ack.member.to_string(), e2);
@@ -5679,10 +5497,9 @@ fn a_drafts_base_moves_to_the_member_each_publication_makes() {
     let (mut world, _) = World::base();
     world.docs.get_mut(D).unwrap().ispans = vec![ispan(D, 1, 10)];
     let (_, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let minting = Inputs { doc: None, mint: Some(a(ACCOUNT)), base: None, selection: vec![ispan(D, 1, 10)], published: vec![a(S), a(S2)], ..inputs() };
-    let e = enumerate(&p, &minting).unwrap();
-    let panel = panel(&p, &minting, &e).unwrap();
+    let (e, panel) = enumeration_and_panel(&p, &minting);
     let Built::Request(mut request) = build(&p, &minting, &e, &panel, &Confirmed::default()).unwrap() else { panic!("inert") };
     let Sent::Acknowledged(ack) = send(&p, &minting, &mut request).unwrap() else { panic!("acknowledged") };
     let edition = ack.edition.clone().expect("the edition minted");
@@ -5706,13 +5523,11 @@ fn each_standing_is_typed_off_the_trunks_head_or_the_first_member() {
     let (e1, e2) = (format!("{E}.1"), format!("{E}.2"));
     let (mut world, _) = World::base();
     world.stage(D, &e1);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
     let asked = |dialer: &Arc<Scripted>| -> Vec<Value> { dialer.frames("doc_metadata").iter().map(|f| f["docs"].clone()).collect() };
     assert_eq!(standing(&p, &a(E), &a(&e1)), Ok(Standing::AtHead), "the trunk's head is E.1");
     assert_eq!((dialer.ops(), asked(&dialer)), (vec!["doc_metadata".to_string()], vec![json!([E])]), "ONE read, of the document, and no feed read");
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
     let Sent::Acknowledged(ack) = send(&p, &inputs(), &mut request).unwrap() else { panic!("acknowledged") };
     assert_eq!(ack.member.to_string(), e2, "a later publication lands E.2");
     dialer.clear();
@@ -5723,7 +5538,7 @@ fn each_standing_is_typed_off_the_trunks_head_or_the_first_member() {
     let (mut world, _) = World::base();
     world.doc(X, true, ACCOUNT, Vec::new());
     let (dialer, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     let x1 = format!("{X}.1");
     assert_eq!(standing(&p, &a(X), &a(X)), Ok(Standing::First), "X's chain is empty");
     assert_eq!(asked(&dialer), [json!([x1])], "the bare document's read is its first member");
@@ -5749,9 +5564,7 @@ fn the_head_a_behind_base_names_is_read_in_one_request_however_far_behind() {
         for k in 2..=members {
             world.doc(&format!("{E}.{k}"), true, ACCOUNT, Vec::new());
         }
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let p = publisher(&board, &tok, &signer);
+        let (dialer, _, _, _, p) = publisher_over(world);
         let stands = standing(&p, &a(E), &a(&format!("{E}.1"))).expect("the standing");
         let want = if members == 1 { Standing::AtHead } else { Standing::Behind { head: a(&format!("{E}.{members}")) } };
         println!("G-MEASURE the head past the first of {members} trunk members: {} requests", dialer.ops().len());
@@ -5771,9 +5584,7 @@ fn a_trunk_base_stands_behind_exactly_where_the_heads_version_is_past_its_own() 
     for k in 2..=5 {
         world.doc(&format!("{E}.{k}"), true, ACCOUNT, Vec::new());
     }
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let head = a(&format!("{E}.5"));
     for k in 1..=4u64 {
         assert_eq!(standing(&p, &a(E), &a(&format!("{E}.{k}"))), Ok(Standing::Behind { head: head.clone() }), "E.{k} is behind E.5");
@@ -5806,9 +5617,7 @@ fn the_landed_walk_from_a_bare_base_finds_the_first_member_then_its_daughters_an
     for d in [first_draft, second_draft] {
         world.stage(d, X);
     }
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let bare = |draft: &str, selection: Vec<Ispan>| Inputs { doc: Some(a(X)), base: Some((a(X), 3)), draft: a(draft), also: Vec::new(), selection, notes: Vec::new(), readable_drafts: vec![a(draft)], published: vec![a(X)], ..inputs() };
     let request_of = |inputs: &Inputs| -> Request {
         let e = enumerate(&p, inputs).expect("enumerated");
@@ -5870,9 +5679,7 @@ fn a_base_under_a_trunk_member_stands_behind_off_its_address_and_its_shot_lands_
     for d in [first_draft, second_draft] {
         world.stage(d, X);
     }
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     // One shot of the whole draft off `base`: its inputs, its request and
     // the acknowledgment.
     let shot = |draft: &str, base: (Address, u64)| -> (Inputs, Request, Ack) {
@@ -5936,9 +5743,7 @@ fn the_family_left_behind_is_also_then_the_drafts_on_this_base_where_the_publica
     world.stage(q, &e1);
     world.doc(r, false, ACCOUNT, vec![ispan(S, 1, 7)]);
     world.stage(r, S);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, tok, _, p) = publisher_over(world);
     let own = [a(D), a(N), a(q), a(A), a(r), a(g)];
     let of_e1 = |standing: &Standing, own: &[Address]| left_behind(&p, &a(E), &a(&e1), &a(D), &[a(A)], standing, own);
     assert_eq!(of_e1(&Standing::AtHead, &own), Ok(vec![a(A), a(q)]), "`also` first, then the drafts on E.1 in the list's order");
@@ -5958,7 +5763,7 @@ fn the_family_left_behind_is_also_then_the_drafts_on_this_base_where_the_publica
         world.stage(d, X);
     }
     let (_, board, signer) = open(world);
-    let p = publisher(&board, &tok, &signer);
+    let p = publisher(&board, tok, &signer);
     assert_eq!(left_behind(&p, &a(X), &a(X), &a(first), &[], &Standing::First, &[a(first), a(second)]), Ok(vec![a(second)]), "the first version leaves the bare document's other drafts behind");
 }
 
@@ -5979,9 +5784,7 @@ fn the_other_drafts_bases_are_read_a_list() {
             world.doc(other, false, ACCOUNT, vec![ispan(E, 1, 19)]);
             world.stage(other, &e1);
         }
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let p = publisher(&board, &tok, &signer);
+        let (dialer, _, _, _, p) = publisher_over(world);
         let own: Vec<Address> = std::iter::once(a(D)).chain(others.iter().map(|o| a(o))).collect();
         let left = left_behind(&p, &a(E), &a(&e1), &a(D), &[], &Standing::AtHead, &own).expect("the family");
         let lists = dialer.frames("doc_metadata").len() as u64;
@@ -6018,9 +5821,8 @@ fn a_held_removals_original_rides_the_rider_and_ends_with_its_copy() {
     world.typed(D, vec![], vec![unit(&cpub)], T_HELD_REMOVAL);
     let orig_c = world.typed(N, vec![iextent(E, 1, 3)], vec![iextent(N, 1, 2)], T_CITATION);
     world.claim(N, &orig_c, &cpub);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, panel, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, panel, mut request) = built(&dialer, board, tok, signer, &switched(None));
     let removal = |mark: &str| panel.formatting.removals.iter().find(|r| r.mark.to_string() == mark).unwrap_or_else(|| panic!("{mark}'s removal"));
     assert_eq!(removal(&named.mpub).original.as_ref().map(|o| (o.link.to_string(), o.rest.clone())), Some((orig.clone(), vec![])), "the strong mark's original, every word covered");
     assert_eq!(removal(&cpub).original, None, "a citation's held removal composes no original");
@@ -6031,7 +5833,6 @@ fn a_held_removals_original_rides_the_rider_and_ends_with_its_copy() {
     let frame = request.frame(None);
     assert_eq!(frame["originals"], json!([{"old": orig}]), "the rider, no rest spelled");
     assert_eq!(request.price.lists[5], 1, "the rider's list counted");
-    let p = publisher(&board, &tok, &signer);
     let sent = send(&p, &inputs(), &mut request).unwrap();
     assert!(matches!(sent, Sent::Acknowledged(_)), "{sent:?}");
     let w = dialer.world();
@@ -6066,9 +5867,7 @@ fn a_cut_copys_rest_is_composed_by_identity_through_the_records_and_kept_by_a_fr
     let epub = world.typed(&e1, vec![], vec![iextent(E, 16, 2)], T_EMPHASIS);
     world.typed(D, vec![], vec![unit(&epub)], T_HELD_REMOVAL);
     world.claim(N, &emph, &epub);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     // The selection publishes E's words 1–12 and 16–17 and the draft's own:
     // the copies' words, the rests left out.
     let mut inputs = inputs();
@@ -6114,11 +5913,9 @@ fn a_skipped_copys_original_is_dropped_with_it_at_the_one_re_sign() {
     let (mut world, named) = World::base();
     let orig3 = world.typed(D, vec![], vec![iextent(E, 15, 5)], T_HEADING);
     world.claim(D, &orig3, &named.mpub3);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
     assert_eq!(request.originals.iter().map(|o| (o.old.to_string(), o.marks.clone())).collect::<Vec<_>>(), vec![(orig3.clone(), vec![a(&named.mpub3)])]);
-    let p = publisher(&board, &tok, &signer);
     dialer.world().retract(&format!("{E}.1"), &named.mpub3);
     dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": "credential_refused", "detail": "attestation_invalid:signature", "disposition": "permanent", "op": "publish"}));
     dialer.clear();
@@ -6173,9 +5970,7 @@ fn a_link_made_before_the_base_on_words_it_holds_is_unchanged_and_one_made_since
     let (mut world, named) = World::base();
     base_minted_after_the_links(&mut world);
     let since = world.typed(N, vec![iextent(E, 5, 2)], vec![iextent(N, 6, 2)], T_CITATION);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     let unchanged = |link: &str| candidate_at(&e, link).unchanged;
     assert!(unchanged(&named.l1_n), "made before the base, on E's 5..9, which it holds");
@@ -6234,9 +6029,7 @@ fn a_mixed_row_folds_its_changed_links_apart_from_its_unchanged_ones() {
     base_minted_after_the_links(&mut world);
     world.typed(N, vec![iextent(E, 5, 2)], vec![iextent(N, 6, 2)], T_CITATION);
     world.typed(N, vec![iextent(E, 7, 2)], vec![iextent(Z, 1, 3)], T_MARK);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     let pn = panel(&p, &inputs(), &e).unwrap();
     let notes = pn.rows.iter().find(|r| r.home == a(N)).expect("the notes' row");
@@ -6262,9 +6055,7 @@ fn a_window_answer_moves_a_links_type_between_the_rows_two_folds_and_reads_nothi
     let (mut world, _) = World::base();
     let across = world.typed(N, vec![iextent(O, 1, 2)], vec![iextent(E, 5, 2)], T_MARK);
     base_minted_after_the_links(&mut world);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let selected = Inputs { readable_drafts: vec![a(D), a(N), a(O)], ..inputs() };
     let e = enumerate(&p, &selected).unwrap();
     let pn = panel(&p, &selected, &e).unwrap();
@@ -6300,9 +6091,7 @@ fn a_folds_far_documents_stand_in_address_order() {
     world.text(A, 1, A_TEXT);
     world.doc(A, false, ACCOUNT, vec![ispan(A, 1, 5)]);
     world.typed(N, vec![iextent(E, 1, 2)], vec![iextent(F_ORIGIN, 1, 2), iextent(A, 1, 2)], T_CITATION);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).unwrap();
     let pn = panel(&p, &inputs(), &e).unwrap();
     let notes = pn.rows.iter().find(|r| r.home == a(N)).expect("the notes' row");
@@ -6326,9 +6115,7 @@ fn a_note_on_a_passage_first_quoted_at_this_version_is_not_unchanged_and_is_at_t
     let note = world.typed(N, vec![iextent(F_ORIGIN, 1, 5)], vec![iextent(N, 1, 2)], T_CITATION);
     base_minted_after_the_links(&mut world);
     world.docs.get_mut(D).unwrap().ispans.push(ispan(F_ORIGIN, 1, 5));
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let quoted = Inputs { selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5), ispan(F_ORIGIN, 1, 5)], ..inputs() };
     let e = enumerate(&p, &quoted).unwrap();
     assert!(!candidate_at(&e, &note).unchanged, "`E.1` never held `F`'s words");
@@ -6367,9 +6154,7 @@ fn a_cut_copys_original_is_offered_at_the_version_that_first_windows_its_rest_an
     let note = world.typed(N, vec![iextent(F_ORIGIN, 1, 5)], vec![iextent(N, 1, 2)], T_CITATION);
     let cut = world.typed(&e1, vec![iextent(F_ORIGIN, 1, 2)], vec![iextent(N, 1, 2)], T_CITATION);
     world.claim(N, &note, &cut);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let quoted = Inputs { base: Some((a(&e1), 21)), selection: vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5), ispan(F_ORIGIN, 1, 5)], ..inputs() };
     let e = enumerate(&p, &quoted).unwrap();
     let c = candidate_at(&e, &note);
@@ -6424,9 +6209,7 @@ fn a_placeholders_passage_folds_while_the_hole_stands_and_not_at_the_fill() {
     world.docs.get_mut(&e1).unwrap().ispans.push(ispan(O, 1, 5));
     let note = world.typed(N, vec![iextent(O, 1, 2)], vec![iextent(N, 1, 2)], T_CITATION);
     base_minted_after_the_links(&mut world);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let held = Inputs { base: Some((a(&e1), 24)), readable_drafts: vec![a(D), a(N), a(O)], ..inputs() };
     let e = enumerate(&p, &held).unwrap();
     let kept = e.composed(&held, &BTreeMap::from([(part(2, 0), OriginAnswer::KeepPrivate)]), &BTreeSet::new());
@@ -6452,9 +6235,7 @@ fn the_base_image_is_read_once_per_open_and_kept_for_the_reread_and_the_inert_ch
     for l in world.links.iter_mut().filter(|l| l.home == D) {
         l.retracted = true;
     }
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e1 = format!("{E}.1");
     let images_of = |doc: &str| dialer.frames("image").iter().filter(|f| f["d"].as_str() == Some(doc)).count();
     let unchanged = Inputs { selection: vec![ispan(E, 1, 19)], ..inputs() };
@@ -6498,9 +6279,7 @@ fn a_documents_own_link_on_re_inserted_words_alone_stands_p3() {
     let (mut world, _) = World::base();
     let selected = typed_word(&mut world);
     base_minted_after_the_links(&mut world);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &selected).unwrap();
     let pn = panel(&p, &selected, &e).unwrap();
     assert_eq!((pn.edition_links, pn.p3_stands), (0, false), "no link of E's on the word, and nothing else to decide");
@@ -6529,9 +6308,7 @@ fn an_edition_claim_or_whole_work_link_is_not_counted() {
     let answered =
         [world.typed(E, vec![unit(E)], vec![unit(D)], T_EDITION), world.typed(&e1, vec![unit(D)], vec![iextent(E, 1, 3)], T_CITATION), world.typed(&e1, vec![], vec![iextent(D, 30, 1)], T_EDITION)];
     base_minted_after_the_links(&mut world);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &selected).unwrap();
     dialer.clear();
     let pn = panel(&p, &selected, &e).unwrap();
@@ -6556,9 +6333,7 @@ fn a_draft_homed_link_or_a_link_on_kept_or_twin_words_is_not_counted() {
     world.typed(D, vec![iextent(D, 30, 1)], vec![], T_CITATION);
     world.typed(&e1, vec![iextent(E, 1, 3)], vec![], T_CITATION);
     world.typed(&e1, vec![iextent(D, 20, 4)], vec![], T_CITATION);
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &selected).unwrap();
     assert!(e.twins.iter().any(|r| r.from.first == 20), "the premise: the record names the draft's 20..23");
     let pn = panel(&p, &selected, &e).unwrap();
@@ -6578,9 +6353,7 @@ fn the_stretch_past_a_twin_is_read_at_its_own_place() {
     world.docs.get_mut(D).unwrap().ispans.push(ispan(D, 20, 8));
     world.typed(&format!("{E}.1"), vec![iextent(D, 26, 1)], vec![], T_CITATION);
     let selected = Inputs { selection: vec![ispan(E, 1, 3), ispan(D, 20, 8)], ..inputs() };
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &selected).unwrap();
     dialer.clear();
     let pn = panel(&p, &selected, &e).unwrap();
@@ -6603,9 +6376,7 @@ fn a_link_two_region_frames_answer_counts_once() {
     world.typed(&format!("{E}.1"), vec![iextent(D, 1000, 1), iextent(D, 1000 + 2 * (words - 1), 1)], vec![], T_CITATION);
     let selection: Vec<Ispan> = (0..words).map(|k| ispan(D, 1000 + 2 * k, 1)).collect();
     let selected = Inputs { selection, ..inputs() };
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &selected).unwrap();
     dialer.clear();
     let pn = panel(&p, &selected, &e).unwrap();
@@ -6625,9 +6396,7 @@ fn a_window_answer_leaves_the_count_and_reads_nothing() {
     let selected = Inputs { selection: vec![ispan(E, 1, 3), ispan(O, 1, 5), ispan(D, 30, 1)], ..typed_word(&mut world) };
     world.typed(&format!("{E}.1"), vec![iextent(D, 30, 1)], vec![], T_CITATION);
     base_minted_after_the_links(&mut world);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &selected).unwrap();
     let pn = panel(&p, &selected, &e).unwrap();
     assert_eq!(pn.edition_links, 1, "awaiting the answer");
@@ -6650,9 +6419,7 @@ fn no_frame_at_the_mint_form_or_with_no_re_inserted_words() {
     let (mut world, _) = World::base();
     world.text(D, 20, "abcd");
     world.docs.get_mut(D).unwrap().ispans.push(ispan(D, 20, 4));
-    let (_, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (_, _, _, _, p) = publisher_over(world);
     let minting = Inputs { doc: None, mint: Some(a(ACCOUNT)), claim: true, base: None, selection: vec![ispan(D, 1, 10)], published: vec![a(S), a(S2)], ..inputs() };
     let kept = Inputs { selection: vec![ispan(E, 1, 3)], ..inputs() };
     let twin_named = Inputs { selection: vec![ispan(D, 20, 4)], ..inputs() };
@@ -6811,9 +6578,7 @@ fn a_region_read_in_parts_answers_what_one_read_answers() {
         world.typed(S, vec![word(k)], vec![], T_CITATION);
     }
     let unread = world.typed(OTHER, vec![word(5)], vec![], T_CITATION);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let door = Door::new(p.board, p.token);
     let image = door.image(D, 1, first_ordinal + ispans - 1).unwrap();
     let region = vec![(first_ordinal, ispans)];
@@ -6865,9 +6630,7 @@ fn a_draft_past_the_ispan_budget_is_enumerated_and_its_panel_read_in_parts() {
     world.typed(&format!("{E}.1"), vec![word(2)], vec![word(ispans - 2)], T_CITATION);
     let selection: Vec<Ispan> = (0..ispans).map(|k| ispan(D, 5_000 + 2 * k, 1)).collect();
     let selected = Inputs { selection, ..inputs() };
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &selected).unwrap();
     assert_eq!(e.region, [(1, ispans)], "the premise: one span holding every ispan");
     let find: Vec<usize> = dialer.frames("find_links_v").iter().map(|f| f["region"].as_array().unwrap().len()).collect();
@@ -6956,9 +6719,8 @@ fn plain_inputs(base: (&str, u64), selection: Vec<Ispan>) -> Inputs {
 fn a_publication_names_its_change_against_its_base_and_sends_the_whole_once_in_every_bound() {
     for depth in [0, 1, WHOLE_FORM_EVERY - 2, WHOLE_FORM_EVERY - 1] {
         let (world, named) = base_at_depth(depth);
-        let (dialer, board, signer) = open(world);
-        let tok = token();
-        let (e, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(None));
+        let (dialer, board, tok, signer, p) = publisher_over(world);
+        let (e, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
         let bold = request.entries.iter().find(|entry| e.candidates[entry.candidate].link.to_string() == named.mark_d).expect("the bold's entry").to.clone();
         let frame = request.frame(None);
         if depth == WHOLE_FORM_EVERY - 1 {
@@ -6973,7 +6735,6 @@ fn a_publication_names_its_change_against_its_base_and_sends_the_whole_once_in_e
             assert_eq!((request.places.clone(), request.stray_records.clone(), request.pieces.len()), (vec![Some(20), None], vec![0, 0], 2), "depth {depth}: each list cut to the ispans sent");
             assert_eq!(bold, End::Member(vec![(2, 3)]), "depth {depth}: counted over the request's own ispans, the new words the first of them");
         }
-        let p = publisher(&board, &tok, &signer);
         let Sent::Acknowledged(ack) = send(&p, &inputs(), &mut request).unwrap() else { panic!("refused") };
         let member = dialer.world().docs[&ack.member.to_string()].clone();
         assert_eq!(member.ispans, vec![ispan(E, 1, 29), ispan(O, 1, 5)], "depth {depth}: one member under either form");
@@ -6998,9 +6759,7 @@ fn a_chain_of_publications_climbs_to_one_short_of_the_bound_and_starts_again() {
     let (mut world, _) = base_at_depth(0);
     world.doc(P9, false, ACCOUNT, vec![ispan(E, 1, 19)]);
     world.stage(P9, E);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, board, tok, _, p) = publisher_over(world);
     let mut base = (format!("{E}.1"), 19u64);
     for landing in 1..=WHOLE_FORM_EVERY + 1 {
         // A word typed at the draft's end.
@@ -7026,7 +6785,7 @@ fn a_chain_of_publications_climbs_to_one_short_of_the_bound_and_starts_again() {
         let Sent::Acknowledged(ack) = send(&p, &inputs, &mut request).unwrap() else { panic!("refused at landing {landing}") };
         let member = ack.member.to_string();
         assert_eq!(member, format!("{E}.{}", landing + 1), "landing {landing}: the trunk's next member");
-        let served = Door::new(&board, &tok).metadata(&member).expect("the member's metadata").chain_depth;
+        let served = Door::new(board, tok).metadata(&member).expect("the member's metadata").chain_depth;
         let expected = if landing < WHOLE_FORM_EVERY { landing } else { landing - WHOLE_FORM_EVERY };
         assert_eq!(served, Some(expected), "landing {landing}: the depth the board serves");
         assert_eq!(dialer.world().docs[&member].ispans, vec![ispan(E, 1, 19 + landing)], "landing {landing}: the member holds every word");
@@ -7050,11 +6809,9 @@ fn a_chain_of_publications_climbs_to_one_short_of_the_bound_and_starts_again() {
 #[test]
 fn a_change_whose_answer_was_lost_is_found_by_its_members_arrangement() {
     let (world, _) = base_at_depth(0);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let (_, _, mut request) = built(&dialer, &board, &tok, &signer, &switched(Some(S2)));
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
     assert_eq!(request.stretches, vec![Stretch { start: 20, width: 0, count: 2 }], "the premise: the request names its change");
-    let p = publisher(&board, &tok, &signer);
     dialer.world().drop_acks = 2;
     dialer.clear();
     let sent = send(&p, &inputs(), &mut request).unwrap();
@@ -7119,9 +6876,7 @@ fn a_one_word_publication_of_a_draft_of_5_000_ispans_sends_one_ispan_and_one_str
     world.doc(P9, false, ACCOUNT, arranged.clone());
     world.stage(P9, E);
     let mark = world.typed(P9, vec![], vec![iextent(P9, 1, 1)], T_STRONG);
-    let (dialer, board, signer) = open(world);
-    let tok = token();
-    let p = publisher(&board, &tok, &signer);
+    let (dialer, _, _, _, p) = publisher_over(world);
     let inputs = plain_inputs((&first, count), arranged.clone());
     let e = enumerate(&p, &inputs).expect("enumerated");
     let pn = panel(&p, &inputs, &e).expect("the panel");

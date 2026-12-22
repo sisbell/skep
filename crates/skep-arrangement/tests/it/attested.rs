@@ -1,7 +1,7 @@
 //! The attested handle (signed ops): its `insert`, `publish` and `version`
 //! fill their own transaction's signature slot and no other.
 
-use skep_arrangement::{Deposit, Shot, VSpec, Vstream};
+use skep_arrangement::{Deposit, Shot, Vstream};
 use skep_kernel::Kernel;
 use skep_namespace::PrincipalId;
 use tempfile::tempdir;
@@ -31,24 +31,21 @@ fn an_attested_handle_fills_the_slot_of_its_own_transaction_alone() {
     // A plain handle's writes: the slot empty.
     let plain = Vstream::new(&k);
     let (_, s_plain) = plain
-        .insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], Deposit::Undeclared, now(&k))
+        .insert(P1, &doc1(), vp(1, 1), letters(b"abc"), Deposit::Undeclared, now(&k))
         .expect("insert commits");
     // An attested handle's `insert`: the slot filled for that transaction.
     let attested = Vstream::attested(&k, Some(&tag1));
     let (_, s_att) = attested
-        .insert(P1, &pdoc(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], declared(), now(&k))
+        .insert(P1, &pdoc(), vp(1, 1), letters(b"abc"), declared(), now(&k))
         .expect("the declared deposit commits");
     // The same attested handle's `delete`: outside the checked set, the plain arm.
     let s_del = attested.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).expect("delete commits");
     // …and its `copy` and `rearrange`: the plain arm as well; its `version`
     // — a publish-class kind — the attested arm.
-    let from_doc1 = [VSpec {
-        source: doc1(),
-        span: vspan(1, 1, 2),
-    }];
-    let pivot = [vp(1, 1), vp(1, 2), vp(1, 3)];
+    let doc1s_two = [vspec(&doc1(), 1, 2)];
+    let pivot = cuts([1, 2, 3]);
     let s_copy = attested
-        .copy(P1, &doc2(), vp(1, 1), &from_doc1, now(&k))
+        .copy(P1, &doc2(), vp(1, 1), &doc1s_two, now(&k))
         .expect("copy commits");
     let s_rearrange = attested
         .rearrange(P1, &doc1(), &pivot, now(&k))
@@ -57,14 +54,7 @@ fn an_attested_handle_fills_the_slot_of_its_own_transaction_alone() {
         .version(PrincipalId(2), &doc1(), None)
         .expect("a cross-owner fork");
     // A shot under tag 3: the slot filled with tag 3's blob.
-    let shot = Shot {
-        base: None,
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&doc1(), &ca(1), 1), shot_ispan(&doc1(), &ca(3), 1)],
-        stretches: Vec::new(),
-    };
+    let shot = Shot { draft: Some(doc1()), ..birth_shot(vec![from_doc1(1, 1), from_doc1(3, 1)]) };
     let readable = readable_by(PrincipalId(1));
     let (member, s_pub) = Vstream::attested(&k, Some(&tag3))
         .publish(P1, &pdoc(), &shot, &readable)
@@ -106,22 +96,13 @@ fn an_attested_handle_fills_the_slot_of_its_own_transaction_alone() {
     let twin_dir = tempdir().expect("tempdir");
     let twin = Kernel::<World>::open(cfg_fsync(twin_dir.path()), genesis()).expect("open");
     let vs = Vstream::new(&twin);
-    vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], Deposit::Undeclared, now(&k))
-        .unwrap();
-    vs.insert(P1, &pdoc(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], declared(), now(&k)).unwrap();
+    vs.insert(P1, &doc1(), vp(1, 1), letters(b"abc"), Deposit::Undeclared, now(&k)).unwrap();
+    vs.insert(P1, &pdoc(), vp(1, 1), letters(b"abc"), declared(), now(&k)).unwrap();
     vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).unwrap();
-    vs.copy(P1, &doc2(), vp(1, 1), &from_doc1, now(&k)).unwrap();
+    vs.copy(P1, &doc2(), vp(1, 1), &doc1s_two, now(&k)).unwrap();
     vs.rearrange(P1, &doc1(), &pivot, now(&k)).unwrap();
     vs.version(PrincipalId(2), &doc1(), None).unwrap();
-    let shot = Shot {
-        base: None,
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&doc1(), &ca(1), 1), shot_ispan(&doc1(), &ca(3), 1)],
-        stretches: Vec::new(),
-    };
-    vs.publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1))).unwrap();
+    vs.publish(P1, &pdoc(), &shot, &readable).unwrap();
     vs.insert(P1, &pdoc(), vp(1, 3), vec![val(b"d")], declared(), now(&k)).unwrap();
     vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"e")], declared(), now(&k)).unwrap();
     assert_eq!(twin.chain_at(s_plain).unwrap(), k.chain_at(s_plain).unwrap(), "unsigned alike");

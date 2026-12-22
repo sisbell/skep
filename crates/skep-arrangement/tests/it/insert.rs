@@ -60,8 +60,7 @@ fn insert_mints_writes_places_and_returns_the_ispan_start() {
     // identity) + the commit Seq; reads compose off one snapshot.
     let k = mem_kernel();
     let vs = Vstream::new(&k);
-    let (start, seq) = vs
-        .insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], Deposit::Undeclared, now(&k))
+    let (start, seq) = vs.insert(P1, &doc1(), vp(1, 1), letters(b"abc"), Deposit::Undeclared, now(&k))
         .expect("insert commits");
     assert_eq!(start, ca(1));
     assert_eq!(k.current_seq(), seq);
@@ -126,28 +125,27 @@ fn insert_rejects_in_documented_order_and_commits_nothing() {
     // `ownership_stands_ahead_of_the_published_target_refusal`,
     // `in_place_edits_refuse_a_published_target_and_commit_nothing`).
     let k = mem_kernel();
-    let vs = Vstream::new(&k);
     let before = k.current_seq();
     let unregistered_doc = a(&[1, 0, 1, 0, 71]); // never registered
     assert!(matches!(
-        rejected(vs.insert(P1, &unregistered_doc, vp(2, 0), vec![], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P1, &unregistered_doc, vp(2, 0), vec![], Deposit::Undeclared),
         InsertError::DocNotRegistered
     ));
     assert!(matches!(
-        rejected(vs.insert(P1, &doc1(), vp(2, 0), vec![], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P1, &doc1(), vp(2, 0), vec![], Deposit::Undeclared),
         InsertError::EmptyContent
     ));
     assert!(matches!(
-        rejected(vs.insert(P1, &doc1(), vp(2, 99), vec![val(b"x")], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P1, &doc1(), vp(2, 99), vec![val(b"x")], Deposit::Undeclared),
         InsertError::NotContentSubspace
     ));
     assert!(matches!(
-        rejected(vs.insert(P1, &doc1(), vp(1, 0), vec![val(b"x")], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P1, &doc1(), vp(1, 0), vec![val(b"x")], Deposit::Undeclared),
         InsertError::OutOfBounds
     ));
     // n_C = 0: the only valid insertion ordinal is 1 (FirstInsertionPosition).
     assert!(matches!(
-        rejected(vs.insert(P1, &doc1(), vp(1, 2), vec![val(b"x")], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P1, &doc1(), vp(1, 2), vec![val(b"x")], Deposit::Undeclared),
         InsertError::OutOfBounds
     ));
     assert_eq!(k.current_seq(), before);

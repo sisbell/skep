@@ -20,7 +20,7 @@ use crate::common::*;
 fn a_copy_typed_against_an_older_destination_is_refused_ahead_of_the_shape_checks() {
     let k = mem_kernel();
     let vs = insert_abc(&k);
-    let spec = VSpec { source: doc1(), span: vspan(1, 1, 1) };
+    let spec = vspec(&doc1(), 1, 1);
     assert_eq!(k.snapshot().world().m5().arranged_at(&doc2()), None);
     let at = vs
         .copy(P1, &doc2(), vp(1, 1), &[spec.clone()], AsOf::Typed(Seq(0)))
@@ -31,7 +31,7 @@ fn a_copy_typed_against_an_older_destination_is_refused_ahead_of_the_shape_check
         rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec.clone()], AsOf::Typed(Seq(0)))),
         CopyError::ArrangementMoved { as_of: Seq(0), current: at }
     );
-    let unregistered = VSpec { source: a(&[1, 0, 1, 0, 71]), span: vspan(1, 1, 1) };
+    let unregistered = vspec(&a(&[1, 0, 1, 0, 71]), 1, 1);
     assert!(matches!(
         rejected(vs.copy(P1, &doc2(), vp(1, 99), &[spec.clone()], AsOf::Typed(Seq(0)))),
         CopyError::ArrangementMoved { .. }
@@ -55,18 +55,7 @@ fn copy_transcludes_by_reference_and_records_provenance() {
     let k = mem_kernel();
     let vs = insert_abc(&k);
     let stored_before = k.snapshot().world().content().len();
-    let seq = vs
-        .copy(
-            P1,
-            &doc2(),
-            vp(1, 1),
-            &[VSpec {
-                source: doc1(),
-                span: vspan(1, 1, 2),
-            }],
-            now(&k),
-        )
-        .expect("copy commits");
+    let seq = vs.copy(P1, &doc2(), vp(1, 1), &[vspec(&doc1(), 1, 2)], now(&k)).expect("copy commits");
     let s = k.snapshot();
     assert_eq!(s.seq(), seq);
     assert_eq!(s.world().content().len(), stored_before); // nothing minted/written
@@ -88,17 +77,7 @@ fn self_copy_resolves_against_the_pre_edit_arrangement_preserving_multiplicity()
     // multiplicity, no cross-placement coalesce of the same origin twice).
     let k = mem_kernel();
     let vs = insert_abc(&k);
-    vs.copy(
-        P1,
-        &doc1(),
-        vp(1, 1),
-        &[VSpec {
-            source: doc1(),
-            span: vspan(1, 1, 3),
-        }],
-        now(&k),
-    )
-    .expect("self-copy commits");
+    vs.copy(P1, &doc1(), vp(1, 1), &[vspec(&doc1(), 1, 3)], now(&k)).expect("self-copy commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(m5.content_count(&doc1()), n(6));
@@ -110,57 +89,42 @@ fn self_copy_resolves_against_the_pre_edit_arrangement_preserving_multiplicity()
 #[test]
 fn copy_rejects_each_documented_guard() {
     let k = mem_kernel();
-    let vs = insert_abc(&k);
+    insert_abc(&k);
     let unregistered_doc = a(&[1, 0, 1, 0, 71]);
     // Destination checks first (as INSERT, minus EmptyContent).
-    assert!(matches!(
-        rejected(vs.copy(P1, &unregistered_doc, vp(1, 1), &[], now(&k))),
-        CopyError::DocNotRegistered
-    ));
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(2, 1), &[], now(&k))),
-        CopyError::NotContentSubspace
-    ));
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 2), &[], now(&k))),
-        CopyError::OutOfBounds
-    ));
+    assert!(matches!(copy_refused(&k, P1, &unregistered_doc, vp(1, 1), &[]), CopyError::DocNotRegistered));
+    assert!(matches!(copy_refused(&k, P1, &doc2(), vp(2, 1), &[]), CopyError::NotContentSubspace));
+    assert!(matches!(copy_refused(&k, P1, &doc2(), vp(1, 2), &[]), CopyError::OutOfBounds));
     // Subspace before bounds: the destination position is BOTH in the link
     // subspace and past doc2's only admissible boundary (n_C + 1 = 1).
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(2, 99), &[], now(&k))),
-        CopyError::NotContentSubspace
-    ));
+    assert!(matches!(copy_refused(&k, P1, &doc2(), vp(2, 99), &[]), CopyError::NotContentSubspace));
     let spec = |source: Address, span: Span| VSpec { source, span };
     // Below the first boundary as well as past the last: ordinal 0 is no
     // placement position, whatever the spec. Admitted, the splice would
     // clamp it to 1 and place at the front.
+    assert!(matches!(copy_refused(&k, P1, &doc2(), vp(1, 0), &[vspec(&doc1(), 1, 1)]), CopyError::OutOfBounds));
     assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 0), &[spec(doc1(), vspan(1, 1, 1))], now(&k))),
-        CopyError::OutOfBounds
-    ));
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec(unregistered_doc.clone(), vspan(1, 1, 1))], now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(1, 1), &[vspec(&unregistered_doc, 1, 1)]),
         CopyError::SourceNotRegistered
     ));
     // Destination before spec: a link-subspace destination beside a spec
     // whose source is unregistered. "Destination first, then per spec" is
     // the documented order; the other reading gives SourceNotRegistered.
     assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(2, 1), &[spec(unregistered_doc.clone(), vspan(1, 1, 1))], now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(2, 1), &[vspec(&unregistered_doc, 1, 1)]),
         CopyError::NotContentSubspace
     ));
     // …the destination's bounds included: a position past doc2's only
     // admissible boundary beside the same unregistered source.
     assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 2), &[spec(unregistered_doc.clone(), vspan(1, 1, 1))], now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(1, 2), &[vspec(&unregistered_doc, 1, 1)]),
         CopyError::OutOfBounds
     ));
     // NotOrdinalVSpan: a T12-legal [m, n] width with m > 0 is action-point-1 —
     // not an ordinal-level depth-2 V-span (Conflicts #7's precise verdict).
-    let action_point_1 = Span::new(t(&[1, 1]), t(&[1, 0])).expect("T12-legal");
+    let action_point_1 = || Span::new(t(&[1, 1]), t(&[1, 0])).expect("T12-legal");
     assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec(doc1(), action_point_1)], now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(1, 1), &[spec(doc1(), action_point_1())]),
         CopyError::NotOrdinalVSpan
     ));
     // NotOrdinalVSpan also on a T12-legal span whose WIDTH is deeper than two: its
@@ -168,46 +132,38 @@ fn copy_rejects_each_documented_guard() {
     // the width-length clause is the only thing refusing it — and admitting
     // it would resolve five ordinals for a span reaching [1, 6, 0].
     let deep_width = Span::new(t(&[1, 1]), t(&[0, 5, 0])).expect("T12-legal");
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec(doc1(), deep_width)], now(&k))),
-        CopyError::NotOrdinalVSpan
-    ));
+    assert!(matches!(copy_refused(&k, P1, &doc2(), vp(1, 1), &[spec(doc1(), deep_width)]), CopyError::NotOrdinalVSpan));
     // Content-residence guard (§5).
     assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec(doc1(), vspan(2, 1, 1))], now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(1, 1), &[spec(doc1(), vspan(2, 1, 1))]),
         CopyError::SourceNotContentSubspace
     ));
     // Registered-but-content-empty source is a typed verdict, not a skip.
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc1(), vp(1, 1), &[spec(doc2(), vspan(1, 1, 1))], now(&k))),
-        CopyError::EmptySource
-    ));
+    assert!(matches!(copy_refused(&k, P1, &doc1(), vp(1, 1), &[vspec(&doc2(), 1, 1)]), CopyError::EmptySource));
     // Which of the per-spec verdicts wins, in each documented pair.
     // Registration before shape: the source names no document AND the span
     // is mis-shaped. Shape first would answer NotOrdinalVSpan.
-    let action_point_1 = Span::new(t(&[1, 1]), t(&[1, 0])).expect("T12-legal");
     assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec(unregistered_doc.clone(), action_point_1)], now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(1, 1), &[spec(unregistered_doc.clone(), action_point_1())]),
         CopyError::SourceNotRegistered
     ));
     // Shape before residence: this span is BOTH mis-shaped (action-point-1)
     // and in the link subspace, and the shape check runs first.
     let action_point_1_in_link = Span::new(t(&[2, 1]), t(&[1, 0])).expect("T12-legal");
     assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec(doc1(), action_point_1_in_link)], now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(1, 1), &[spec(doc1(), action_point_1_in_link)]),
         CopyError::NotOrdinalVSpan
     ));
     // Residence before emptiness: doc2 is content-empty AND asked for in the
     // link subspace, and the residence check runs first.
     assert!(matches!(
-        rejected(vs.copy(P1, &doc1(), vp(1, 1), &[spec(doc2(), vspan(2, 1, 1))], now(&k))),
+        copy_refused(&k, P1, &doc1(), vp(1, 1), &[spec(doc2(), vspan(2, 1, 1))]),
         CopyError::SourceNotContentSubspace
     ));
     // Shape before emptiness: doc2 is BOTH content-empty and asked for with
     // a mis-shaped span.
-    let action_point_1 = Span::new(t(&[1, 1]), t(&[1, 0])).expect("T12-legal");
     assert!(matches!(
-        rejected(vs.copy(P1, &doc1(), vp(1, 1), &[spec(doc2(), action_point_1)], now(&k))),
+        copy_refused(&k, P1, &doc1(), vp(1, 1), &[spec(doc2(), action_point_1())]),
         CopyError::NotOrdinalVSpan
     ));
     // WHICH SPEC speaks when two are defective: the list is walked, and the
@@ -216,27 +172,15 @@ fn copy_rejects_each_documented_guard() {
     // the first spec's verdict. Read the other way — guards outermost, specs
     // within — `SourceNotRegistered` would win, since it precedes
     // `NotOrdinalVSpan` in the per-spec order.
-    let action_point_1 = Span::new(t(&[1, 1]), t(&[1, 0])).expect("T12-legal");
     assert!(matches!(
-        rejected(vs.copy(
-            P1,
-            &doc2(),
-            vp(1, 1),
-            &[spec(doc1(), action_point_1), spec(unregistered_doc.clone(), vspan(1, 1, 1))]
-        , now(&k))),
+        copy_refused(&k, P1, &doc2(), vp(1, 1), &[spec(doc1(), action_point_1()), vspec(&unregistered_doc, 1, 1)]),
         CopyError::NotOrdinalVSpan
     ));
     // Span-level out-of-range stays accept-and-intersect: clipping to
     // nothing is EmptyResult…
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[spec(doc1(), vspan(1, 5, 2))], now(&k))),
-        CopyError::EmptyResult
-    ));
+    assert!(matches!(copy_refused(&k, P1, &doc2(), vp(1, 1), &[vspec(&doc1(), 5, 2)]), CopyError::EmptyResult));
     // …as is an empty spec list.
-    assert!(matches!(
-        rejected(vs.copy(P1, &doc2(), vp(1, 1), &[], now(&k))),
-        CopyError::EmptyResult
-    ));
+    assert!(matches!(copy_refused(&k, P1, &doc2(), vp(1, 1), &[]), CopyError::EmptyResult));
     // Two of COPY's guards are not exercised from here, both in
     // `ops::copy::tests` instead. `DanglingSource` needs a world whose
     // arrangement and content store are seeded APART, which no engine

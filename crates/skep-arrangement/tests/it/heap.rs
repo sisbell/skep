@@ -13,7 +13,7 @@ use std::cell::Cell;
 
 use skep_address::written::Natural;
 use skep_address::{Address, Nat, Tumbler};
-use skep_arrangement::{Caller, Change, Edit, HasM5, M5Rec, M5State, Placed, Ispan, Shot, Vstream};
+use skep_arrangement::{Caller, Change, Edit, HasM5, M5Rec, M5State, Placed, Ispan, Vstream};
 use skep_kernel::Seq;
 use skep_kernel::Kernel;
 use skep_namespace::PrincipalId;
@@ -210,14 +210,7 @@ fn a_version_keeps_what_its_change_made_and_not_a_list_of_its_own() {
     // one: `ISPANS` ispans, no two I-adjacent, and no span of R beside them.
     let values = (0..2 * ISPANS + 8).map(|_| val(b"x")).collect();
     vs.insert(P1, &pdoc(), vp(1, 1), values, declared(), now(&k)).expect("the edition's values");
-    let birth = Shot {
-        base: None,
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: (1..=ISPANS).map(|i| shot_ispan(&pdoc(), &pca(2 * i), 1)).collect(),
-        stretches: Vec::new(),
-    };
+    let birth = birth_shot((1..=ISPANS).map(|i| from_pdoc(2 * i, 1)).collect());
     let ((member, _), member_bytes) =
         kept(|| vs.publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot"));
     assert_eq!(k.snapshot().world().m5().content_ispan_count(&member), ISPANS as usize);
@@ -304,15 +297,8 @@ fn a_walk_of_a_lists_ispans_from_either_end_allocates_nothing() {
     let vs = Vstream::new(&k);
     let values = (0..2 * ISPANS + 8).map(|_| val(b"x")).collect();
     vs.insert(P1, &pdoc(), vp(1, 1), values, declared(), now(&k)).expect("the edition's values");
-    let birth = Shot {
-        base: None,
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: (1..=ISPANS).map(|i| shot_ispan(&pdoc(), &pca(2 * i), 1)).collect(),
-        stretches: Vec::new(),
-    };
-    let (member, _) = vs.publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot");
+    let birth = birth_shot((1..=ISPANS).map(|i| from_pdoc(2 * i, 1)).collect());
+    let (member, _) = shoot(&k, &birth).expect("the birth shot");
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(m5.content_ispan_count(&member), ISPANS as usize);

@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use super::*;
 use skep_address::{validate, Tumbler};
 
-use crate::testutil::{a, ca, n, ispan, vca};
+use crate::testutil::{a, at_doc, ca, n, ispan, vca};
 
 /// What one kept stretch and the seam before it may open of a tree of
 /// `height`, in steps: `c` of [`IspanList::spliced`]'s card.
@@ -15,6 +15,19 @@ fn cut_bound(height: usize) -> u64 {
 /// level, and a leaf's ispans.
 fn descent_bound(height: usize) -> u64 {
     height as u64 + 1 + 16
+}
+
+/// `changes`, each beside its own of the ispans `placed` in their order.
+pub(super) fn shared_out<'c>(changes: &'c [Splice], placed: &'c [Held]) -> Vec<PlacedSplice<'c>> {
+    let mut rest = placed;
+    changes
+        .iter()
+        .map(|change| {
+            let (mine, later) = rest.split_at(change.ispans.len());
+            rest = later;
+            PlacedSplice { at: &change.at, width: &change.width, placed: mine }
+        })
+        .collect()
 }
 
 /// Returns `f`'s answer beside how many nodes its read walks entered: the
@@ -158,16 +171,7 @@ impl IspanList {
     fn spliced(&self, changes: &[Splice], steps: &mut impl FnMut(u64)) -> IspanList {
         let ispans: Vec<Ispan> = changes.iter().flat_map(|change| change.ispans.iter().cloned()).collect();
         self.placing(ispans, |tree, origins, placed| {
-            let mut rest = placed.as_slice();
-            let changes: Vec<PlacedSplice<'_>> = changes
-                .iter()
-                .map(|change| {
-                    let (mine, later) = rest.split_at(change.ispans.len());
-                    rest = later;
-                    PlacedSplice { at: &change.at, width: &change.width, placed: mine }
-                })
-                .collect();
-            tree.spliced(origins, &changes, steps)
+            tree.spliced(origins, &shared_out(changes, &placed), steps)
         })
     }
 
@@ -754,6 +758,12 @@ fn iter_resolve_range_clips_to_the_arranged_range() {
     assert!(resolved(&wide, 10, 99).is_empty());
 }
 
+/// Six positions over four ispans, doc1's and its version's in turn, none
+/// joining the next.
+fn six_over_four_ispans() -> IspanList {
+    list(vec![ispan(&ca(1), 2), ispan(&vca(1), 1), ispan(&ca(5), 2), ispan(&vca(5), 1)])
+}
+
 #[test]
 fn the_lazy_resolution_yields_a_prefix_when_a_consumer_stops() {
     // §1: a consumer with a budget of its own — COPY's placement cap —
@@ -762,12 +772,7 @@ fn the_lazy_resolution_yields_a_prefix_when_a_consumer_stops() {
     // for that to be safe is that stopping yields exactly the prefix of
     // the full answer and never a different ispan: a truncated walk must
     // not silently clip an ispan differently for having been asked for less.
-    let frag = list(vec![
-        ispan(&ca(1), 2),
-        ispan(&vca(1), 1),
-        ispan(&ca(5), 2),
-        ispan(&vca(5), 1),
-    ]);
+    let frag = six_over_four_ispans();
     for (ord, count) in [(1u32, 99u32), (2, 4), (3, 1), (0, 3), (7, 99)] {
         let whole = resolved(&frag, ord, count);
         for take in 0..=whole.len() {
@@ -795,12 +800,7 @@ fn the_suffix_walk_yields_what_the_range_walk_yields_past_the_end() {
     // exactly the prefix of the whole answer. Asked from before the list,
     // at 1, inside an ispan, at a seam, at the last position, at the end and
     // past it.
-    let frag = list(vec![
-        ispan(&ca(1), 2),
-        ispan(&vca(1), 1),
-        ispan(&ca(5), 2),
-        ispan(&vca(5), 1),
-    ]);
+    let frag = six_over_four_ispans();
     let past_the_end = frag.total_width() + Nat::one();
     for ord in [0u32, 1, 2, 3, 5, 6, 7, 99] {
         let whole: Vec<Ispan> = frag.iter_resolve_from(&n(ord)).collect();
@@ -829,11 +829,6 @@ fn the_suffix_walk_yields_what_the_range_walk_yields_past_the_end() {
     assert_eq!(frag.iter_resolve_from(&n(6)).collect::<Vec<_>>(), vec![ispan(&vca(5), 1)]);
     assert!(frag.iter_resolve_from(&n(7)).next().is_none());
     assert!(IspanList::default().iter_resolve_from(&n(1)).next().is_none());
-}
-
-/// A content address of the account's document `doc` at `ordinal`.
-fn at_doc(doc: u32, ordinal: u32) -> Address {
-    a(&[1, 0, 1, 0, doc, 0, 1, ordinal])
 }
 
 /// One change, built as the fold's record holds one.

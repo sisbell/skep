@@ -7,8 +7,8 @@
 //! inherited by an alternative at the stage's own position and cleared by
 //! the shot that moves the base.
 
-use skep_arrangement::{reading_surface, AsOf, Deposit, DraftBase, EditError, HasM5, InsertError, Marker, SetMerge, Shot, StageError, Vstream};
-use skep_address::SpanSet;
+use skep_arrangement::{reading_surface, AsOf, Deposit, DraftBase, EditError, HasM5, InsertError, Marker, SetMerge, Shot, ShotIspan, StageError, Vstream};
+use skep_address::Address;
 use skep_kernel::{Attestation, Kernel};
 use skep_namespace::{HasM3, PrincipalId};
 use tempfile::tempdir;
@@ -20,9 +20,35 @@ use crate::edit::{set_whole, Whole};
 /// what a stage mints there, the first three being the seeded fixtures, so
 /// the fourth is the first the account's counter hands out and the fifth
 /// the one after it.
-fn minted(k: u32) -> skep_address::Address {
+fn minted(k: u32) -> Address {
     assert!(k >= 4, "the first three are the seeded fixtures, at their own addresses");
     a(&[1, 0, 1, 0, nth_doc(k)])
+}
+
+/// What the board records for a draft carrying no merge.
+fn unmerged(base: &Address, extent: u32, source: &Address) -> DraftBase {
+    DraftBase { base: base.clone(), extent: n(extent), source: source.clone(), merge: None, stamped: vec![] }
+}
+
+/// The edition's version 1 and a draft staged from it, the edition holding
+/// `a`, `b`, `c`: the board, the member and the draft.
+fn version_one_and_a_draft() -> (Kernel<World>, Address, Address) {
+    let k = mem_kernel();
+    let vs = deposit_abc(&k);
+    let (e1, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("version 1");
+    let (d, _) = vs.stage(PrincipalId(1), &e1).expect("the staging draft");
+    (k, e1, d)
+}
+
+/// A merge landed on a draft of version 1, `e1`: the draft holding `ispans`,
+/// version 1's `a` the one side merged.
+fn landing(e1: &Address, ispans: Vec<ShotIspan>) -> Whole {
+    Whole {
+        ispans,
+        head: Some(base(e1, 3)),
+        base: Some(base(e1, 3)),
+        merge: Some(SetMerge { sides: vec![vca(1)], at: None }),
+    }
 }
 
 /// THE STAGING ACT IS ONE BOARD OPERATION (B3-S10; A-350): a stage off a
@@ -59,7 +85,7 @@ fn a_stage_mints_a_private_draft_sharing_the_sources_whole_surface_and_records_i
         assert_eq!(m5.link_count(&draft), n(0), "the link subspace is not shared");
         assert_eq!(
             m5.draft_base(&draft),
-            Some(&DraftBase { base: member.clone(), extent: n(3), source: member.clone(), merge: None, stamped: vec![] }),
+            Some(&unmerged(&member, 3, &member)),
             "the base, the count the copy took, the source"
         );
         assert_eq!(m5.fork_source(&draft), Some(&member), "the snapshot's source, as a version's");
@@ -89,7 +115,7 @@ fn a_stage_mints_a_private_draft_sharing_the_sources_whole_surface_and_records_i
     let s = k.snapshot();
     assert_eq!(
         s.world().m5().draft_base(&off_bare),
-        Some(&DraftBase { base: member.clone(), extent: n(3), source: member.clone(), merge: None, stamped: vec![] }),
+        Some(&unmerged(&member, 3, &member)),
         "the head, not the document's own pre-chain arrangement"
     );
     assert_eq!(s.world().m5().fork_source(&off_bare), Some(&member));
@@ -120,7 +146,7 @@ fn a_stage_of_the_memberless_document_records_it_as_the_base_with_the_count_the_
         assert_eq!(m5.content_count(&empty), n(0), "nothing to share");
         assert_eq!(
             m5.draft_base(&empty),
-            Some(&DraftBase { base: pdoc(), extent: n(0), source: pdoc(), merge: None, stamped: vec![] }),
+            Some(&unmerged(&pdoc(), 0, &pdoc())),
             "the bare document, at zero"
         );
         assert_eq!(m5.fork_source(&empty), Some(&pdoc()), "noted, an empty surface included");
@@ -137,10 +163,10 @@ fn a_stage_of_the_memberless_document_records_it_as_the_base_with_the_count_the_
     assert_eq!(bytes_of(&s, &full), [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
     assert_eq!(
         m5.draft_base(&full),
-        Some(&DraftBase { base: pdoc(), extent: n(3), source: pdoc(), merge: None, stamped: vec![] }),
+        Some(&unmerged(&pdoc(), 3, &pdoc())),
         "the count the copy took"
     );
-    assert_eq!(m5.draft_base(&empty), Some(&DraftBase { base: pdoc(), extent: n(0), source: pdoc(), merge: None, stamped: vec![] }), "the earlier record stands");
+    assert_eq!(m5.draft_base(&empty), Some(&unmerged(&pdoc(), 0, &pdoc())), "the earlier record stands");
     assert_eq!(
         (m5.fork_source_copied(&full), m5.fork_source_copied(&empty)),
         (Some(&n(3)), Some(&n(0))),
@@ -160,13 +186,11 @@ fn a_stage_of_the_memberless_document_records_it_as_the_base_with_the_count_the_
 /// count of the DRAFT it copied, the two apart once the draft has grown.
 #[test]
 fn an_alternative_inherits_its_source_drafts_base_and_an_unrecorded_source_leaves_it_free_standing() {
-    let k = mem_kernel();
-    let vs = deposit_abc(&k);
-    insert_abc(&k);
+    let k = edition_and_draft();
+    let vs = Vstream::new(&k);
     let (member, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("the first version");
     let (staged, _) = vs.stage(PrincipalId(1), &member).expect("the staging draft");
-    vs.insert(P1, &staged, vp(1, 4), vec![val(b"z")], Deposit::Undeclared, now(&k))
-        .expect("the staging draft grows");
+    type_into(&k, &staged, 4, b"z").expect("the staging draft grows");
     let (alternative, _) = vs.stage(PrincipalId(1), &staged).expect("an alternative of the staging draft");
     assert_eq!(alternative, minted(5));
     {
@@ -174,7 +198,7 @@ fn an_alternative_inherits_its_source_drafts_base_and_an_unrecorded_source_leave
         let m5 = s.world().m5();
         assert_eq!(
             m5.draft_base(&alternative),
-            Some(&DraftBase { base: member.clone(), extent: n(3), source: staged.clone(), merge: None, stamped: vec![] }),
+            Some(&unmerged(&member, 3, &staged)),
             "the staging draft's base and extent, inherited; the draft its source"
         );
         assert_eq!(
@@ -198,7 +222,7 @@ fn an_alternative_inherits_its_source_drafts_base_and_an_unrecorded_source_leave
     let (nested, _) = vs.stage(PrincipalId(1), &alternative).expect("an alternative of the alternative");
     assert_eq!(
         k.snapshot().world().m5().draft_base(&nested),
-        Some(&DraftBase { base: member.clone(), extent: n(3), source: alternative.clone(), merge: None, stamped: vec![] }),
+        Some(&unmerged(&member, 3, &alternative)),
         "the same base, its own source"
     );
     // A plain draft never staged: doc1 holds a b c and no record.
@@ -240,30 +264,17 @@ fn an_alternative_inherits_its_source_drafts_base_and_an_unrecorded_source_leave
 /// count staying where its stage left it.
 #[test]
 fn the_base_moves_to_the_member_the_draft_renders_and_the_next_shot_lands_after_it() {
-    let k = mem_kernel();
-    let vs = deposit_abc(&k);
-    let (e1, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("version 1");
-    let (d, _) = vs.stage(PrincipalId(1), &e1).expect("the staging draft");
-    let (z, _) = vs
-        .insert(P1, &d, vp(1, 4), vec![val(b"z")], Deposit::Undeclared, now(&k))
-        .expect("the draft's own word");
-    let readable = readable_by(PrincipalId(1));
-    let shot = Shot {
-        base: Some(base(&e1, 3)),
-        draft: Some(d.clone()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&d, &z, 1)],
-        stretches: Vec::new(),
-    };
-    let (e2, _) = vs.publish(P1, &pdoc(), &shot, &readable).expect("version 2");
+    let (k, e1, d) = version_one_and_a_draft();
+    let (z, _) = type_into(&k, &d, 4, b"z").expect("the draft's own word");
+    let shot = shot_from(&d, &e1, 3, vec![from_pdoc(1, 3), shot_ispan(&d, &z, 1)]);
+    let (e2, _) = shoot(&k, &shot).expect("version 2");
     assert_eq!(e2, a(&[1, 0, 1, 0, nth_doc(3), 2]), "the trunk's next member");
     {
         let s = k.snapshot();
         let m5 = s.world().m5();
         assert_eq!(
             m5.draft_base(&d),
-            Some(&DraftBase { base: e2.clone(), extent: n(4), source: e1.clone(), merge: None, stamped: vec![] }),
+            Some(&unmerged(&e2, 4, &e1)),
             "the base moved to the member, the extent its whole count, the source kept"
         );
         assert_eq!(m5.content_count(&e2), n(4));
@@ -276,19 +287,12 @@ fn the_base_moves_to_the_member_the_draft_renders_and_the_next_shot_lands_after_
     }
     // The next shot from the draft, off the base the board now records,
     // lands as version 3 — not as a daughter of version 1.
-    let next = Shot {
-        base: Some(base(&e2, 4)),
-        draft: Some(d.clone()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 4)],
-        stretches: Vec::new(),
-    };
-    let (e3, _) = vs.publish(P1, &pdoc(), &next, &readable).expect("version 3");
+    let next = shot_from(&d, &e2, 4, vec![from_pdoc(1, 4)]);
+    let (e3, _) = shoot(&k, &next).expect("version 3");
     assert_eq!(e3, a(&[1, 0, 1, 0, nth_doc(3), 3]));
     assert_eq!(
         k.snapshot().world().m5().draft_base(&d),
-        Some(&DraftBase { base: e3.clone(), extent: n(4), source: e1.clone(), merge: None, stamped: vec![] })
+        Some(&unmerged(&e3, 4, &e1))
     );
     assert_eq!(
         k.snapshot().world().m5().shot_terms(&e3).and_then(|t| t.base.clone()),
@@ -296,19 +300,19 @@ fn the_base_moves_to_the_member_the_draft_renders_and_the_next_shot_lands_after_
         "version 3 records version 2"
     );
     // A shot naming no draft moves nothing.
-    let unnamed = Shot { base: Some(base(&e3, 4)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 4)], stretches: Vec::new() };
-    vs.publish(P1, &pdoc(), &unnamed, &readable).expect("version 4, no draft named");
+    let unnamed = shot_off(&e3, 4, vec![from_pdoc(1, 4)]);
+    shoot(&k, &unnamed).expect("version 4, no draft named");
     assert_eq!(
         k.snapshot().world().m5().draft_base(&d),
-        Some(&DraftBase { base: e3.clone(), extent: n(4), source: e1.clone(), merge: None, stamped: vec![] }),
+        Some(&unmerged(&e3, 4, &e1)),
         "no draft named: the draft's base stands where it stood"
     );
     // The request's base is the client's statement, checked against the
     // chain and never against the record: a shot naming version 1 as its
     // base while the record says version 3 lands as version 1's daughter,
     // as PUB-2.39 has it, and moves the base there.
-    let daughter = Shot { base: Some(base(&e1, 3)), draft: Some(d.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() };
-    let (e1_1, _) = vs.publish(P1, &pdoc(), &daughter, &readable).expect("a daughter under version 1");
+    let daughter = shot_from(&d, &e1, 3, vec![from_pdoc(1, 3)]);
+    let (e1_1, _) = shoot(&k, &daughter).expect("a daughter under version 1");
     assert_eq!(e1_1, a(&[1, 0, 1, 0, nth_doc(3), 1, 1]));
     assert_eq!(
         k.snapshot().world().m5().shot_terms(&e1_1).and_then(|t| t.base.clone()),
@@ -317,7 +321,7 @@ fn the_base_moves_to_the_member_the_draft_renders_and_the_next_shot_lands_after_
     );
     assert_eq!(
         k.snapshot().world().m5().draft_base(&d),
-        Some(&DraftBase { base: e1_1, extent: n(3), source: e1, merge: None, stamped: vec![] })
+        Some(&unmerged(&e1_1, 3, &e1))
     );
     assert_eq!(
         k.snapshot().world().m5().fork_source_copied(&d),
@@ -350,20 +354,18 @@ fn a_draft_begun_before_version_one_lands_as_its_daughter_carrying_the_bare_docu
     for draft in [&d, &d2] {
         assert_eq!(
             k.snapshot().world().m5().draft_base(draft),
-            Some(&DraftBase { base: pdoc(), extent: n(3), source: pdoc(), merge: None, stamped: vec![] }),
+            Some(&unmerged(&pdoc(), 3, &pdoc())),
             "the bare document, at the count the copy took"
         );
     }
     // A deposit into the bare document after the copies: its own
     // arrangement grows to four while the chain is still empty.
-    vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"z")], declared(), now(&k))
-        .expect("a declared deposit at the memberless edition's fresh position");
+    deposit_into(&k, &pdoc(), 4, b"z").expect("a declared deposit at the memberless edition's fresh position");
     // A sibling staged after the deposit publishes version 1 off the bare
     // document at four: nothing carried, and the head holds a b c z.
     let (s, _) = vs.stage(PrincipalId(1), &pdoc()).expect("the sibling");
-    let readable = readable_by(PrincipalId(1));
-    let first = Shot { base: Some(base(&pdoc(), 4)), draft: Some(s.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() };
-    let (e1, _) = vs.publish(P1, &pdoc(), &first, &readable).expect("version 1");
+    let first = shot_from(&s, &pdoc(), 4, vec![from_pdoc(1, 3)]);
+    let (e1, _) = shoot(&k, &first).expect("version 1");
     assert_eq!(e1, vdoc());
     assert_eq!(bytes_of(&k.snapshot(), &e1), [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()], "version 1 holds the three alone");
     assert_eq!(
@@ -373,11 +375,9 @@ fn a_draft_begun_before_version_one_lands_as_its_daughter_carrying_the_bare_docu
     );
     // The first draft's own word, then its shot off the base the board
     // records for it — the bare document at three.
-    let (w, _) = vs
-        .insert(P1, &d, vp(1, 4), vec![val(b"w")], Deposit::Undeclared, now(&k))
-        .expect("the draft's own word");
-    let shot = Shot { base: Some(base(&pdoc(), 3)), draft: Some(d.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&d, &w, 1)], stretches: Vec::new() };
-    let (daughter, _) = vs.publish(P1, &pdoc(), &shot, &readable).expect("the draft begun before version 1 lands beside it");
+    let (w, _) = type_into(&k, &d, 4, b"w").expect("the draft's own word");
+    let shot = shot_from(&d, &pdoc(), 3, vec![from_pdoc(1, 3), shot_ispan(&d, &w, 1)]);
+    let (daughter, _) = shoot(&k, &shot).expect("the draft begun before version 1 lands beside it");
     assert_eq!(daughter, a(&[1, 0, 1, 0, nth_doc(3), 1, 1]), "version 1's daughter");
     {
         let s = k.snapshot();
@@ -390,7 +390,7 @@ fn a_draft_begun_before_version_one_lands_as_its_daughter_carrying_the_bare_docu
         assert_eq!(reading_surface(s.world().m3(), &pdoc()), e1, "a daughter moves no head");
         assert_eq!(
             s.world().m5().draft_base(&d),
-            Some(&DraftBase { base: daughter.clone(), extent: n(5), source: pdoc(), merge: None, stamped: vec![] }),
+            Some(&unmerged(&daughter, 5, &pdoc())),
             "the base moved to the daughter, at its whole count, the source kept"
         );
         // The daughter's base is the bare document its request named and
@@ -407,8 +407,8 @@ fn a_draft_begun_before_version_one_lands_as_its_daughter_carrying_the_bare_docu
     }
     // The second draft begun before version 1: the next daughter of version
     // 1, never a trunk member.
-    let second = Shot { base: Some(base(&pdoc(), 3)), draft: Some(d2.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() };
-    let (daughter2, _) = vs.publish(P1, &pdoc(), &second, &readable).expect("the second such draft lands beside version 1 too");
+    let second = shot_from(&d2, &pdoc(), 3, vec![from_pdoc(1, 3)]);
+    let (daughter2, _) = shoot(&k, &second).expect("the second such draft lands beside version 1 too");
     assert_eq!(daughter2, a(&[1, 0, 1, 0, nth_doc(3), 1, 2]));
     assert_eq!(bytes_of(&k.snapshot(), &daughter2), [b"a".to_vec(), b"b".to_vec(), b"c".to_vec(), b"z".to_vec()]);
     assert_eq!(
@@ -418,8 +418,8 @@ fn a_draft_begun_before_version_one_lands_as_its_daughter_carrying_the_bare_docu
     );
     assert!(!k.snapshot().world().m3().is_registered_document(&a(&[1, 0, 1, 0, 65, 2])), "no trunk member was minted");
     // The birth shape — no base at all — is still refused once a member stands.
-    let birth = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() };
-    assert!(matches!(rejected(vs.publish(P1, &pdoc(), &birth, &readable)), skep_arrangement::PublishError::BaseSuperseded));
+    let birth = birth_shot(vec![from_pdoc(1, 3)]);
+    assert!(matches!(rejected(shoot(&k, &birth)), skep_arrangement::PublishError::BaseSuperseded));
 }
 
 /// A draft the board held no base for — a plain mint, never staged — gains
@@ -429,23 +429,22 @@ fn a_draft_begun_before_version_one_lands_as_its_daughter_carrying_the_bare_docu
 #[test]
 fn a_draft_the_board_held_no_base_for_gains_one_at_its_own_shot() {
     let k = mem_kernel();
-    let vs = insert_abc(&k);
+    insert_abc(&k);
     assert_eq!(k.snapshot().world().m5().draft_base(&doc1()), None, "a plain draft");
-    let readable = readable_by(PrincipalId(1));
-    let birth = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(1), 3)], stretches: Vec::new() };
-    let (e1, _) = vs.publish(P1, &pdoc(), &birth, &readable).expect("the birth version, from the draft");
+    let birth = Shot { draft: Some(doc1()), ..birth_shot(vec![from_doc1(1, 3)]) };
+    let (e1, _) = shoot(&k, &birth).expect("the birth version, from the draft");
     assert_eq!(e1, vdoc());
     assert_eq!(
         k.snapshot().world().m5().draft_base(&doc1()),
-        Some(&DraftBase { base: e1.clone(), extent: n(3), source: e1.clone(), merge: None, stamped: vec![] }),
+        Some(&unmerged(&e1, 3, &e1)),
         "the member rendered, its base and its source"
     );
-    let next = Shot { base: Some(base(&e1, 3)), draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() };
-    let (e2, _) = vs.publish(P1, &pdoc(), &next, &readable).expect("the second version");
+    let next = shot_from(&doc1(), &e1, 3, vec![from_pdoc(1, 3)]);
+    let (e2, _) = shoot(&k, &next).expect("the second version");
     assert_eq!(e2, a(&[1, 0, 1, 0, nth_doc(3), 2]));
     assert_eq!(
         k.snapshot().world().m5().draft_base(&doc1()),
-        Some(&DraftBase { base: e2, extent: n(3), source: e1, merge: None, stamped: vec![] }),
+        Some(&unmerged(&e2, 3, &e1)),
         "moved again, the source kept"
     );
 }
@@ -459,16 +458,9 @@ fn a_draft_the_board_held_no_base_for_gains_one_at_its_own_shot() {
 /// since cleared inherits none.
 #[test]
 fn an_alternative_inherits_the_marker_at_its_own_mint_and_the_shot_clears_it() {
-    let k = mem_kernel();
-    let vs = deposit_abc(&k);
-    let (e1, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("version 1");
-    let (d, _) = vs.stage(PrincipalId(1), &e1).expect("the staging draft");
-    let landing = Whole {
-        ispans: vec![shot_ispan(&pdoc(), &pca(2), 2)],
-        head: Some(base(&e1, 3)),
-        base: Some(base(&e1, 3)),
-        merge: Some(SetMerge { sides: vec![vca(1)], at: None }),
-    };
+    let (k, e1, d) = version_one_and_a_draft();
+    let vs = Vstream::new(&k);
+    let landing = landing(&e1, vec![from_pdoc(2, 2)]);
     let (landed_at, head_moved) = set_whole(&k, P1, &d, &landing, now(&k)).expect("the landing");
     assert_eq!(head_moved, None);
     let marker = Marker { sides: vec![vca(1)], head: e1.clone(), head_copied: n(3), at: landed_at };
@@ -500,13 +492,12 @@ fn an_alternative_inherits_the_marker_at_its_own_mint_and_the_shot_clears_it() {
     assert_eq!(bytes_of(&k.snapshot(), &alternative), [b"b".to_vec(), b"c".to_vec()], "the landed words");
     // The shot from the marked draft: the base to the member, the marker
     // cleared — the merge is the member's now.
-    let readable = readable_by(PrincipalId(1));
-    let shot = Shot { base: Some(base(&e1, 3)), draft: Some(d.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(2), 2)], stretches: Vec::new() };
-    let (e2, _) = vs.publish(P1, &pdoc(), &shot, &readable).expect("version 2");
+    let shot = shot_from(&d, &e1, 3, vec![from_pdoc(2, 2)]);
+    let (e2, _) = shoot(&k, &shot).expect("version 2");
     assert_eq!(e2, a(&[1, 0, 1, 0, nth_doc(3), 2]));
     assert_eq!(
         k.snapshot().world().m5().draft_base(&d),
-        Some(&DraftBase { base: e2.clone(), extent: n(2), source: e1.clone(), merge: None, stamped: vec![] }),
+        Some(&unmerged(&e2, 2, &e1)),
         "the base moved, the marker cleared"
     );
     assert_eq!(
@@ -518,7 +509,7 @@ fn an_alternative_inherits_the_marker_at_its_own_mint_and_the_shot_clears_it() {
     let (later, _) = vs.stage(PrincipalId(1), &d).expect("an alternative of the cleared draft");
     assert_eq!(
         k.snapshot().world().m5().draft_base(&later),
-        Some(&DraftBase { base: e2, extent: n(2), source: d, merge: None, stamped: vec![] })
+        Some(&unmerged(&e2, 2, &d))
     );
 }
 
@@ -535,7 +526,7 @@ fn a_publication_of_the_draft_ends_its_stamps_and_a_shot_keeping_its_base_keeps_
     let k = mem_kernel();
     let vs = deposit_abc(&k);
     let (e1, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("version 1");
-    let ispans = vec![shot_ispan(&pdoc(), &pca(2), 2)];
+    let ispans = vec![from_pdoc(2, 2)];
     let set = |merge: Option<SetMerge>| Whole {
         ispans: ispans.clone(),
         head: merge.as_ref().map(|_| base(&e1, 3)),
@@ -552,17 +543,13 @@ fn a_publication_of_the_draft_ends_its_stamps_and_a_shot_keeping_its_base_keeps_
         landed.push((d, at));
     }
     let [(kept, kept_at), (moved, moved_at)] = <[_; 2]>::try_from(landed).expect("two drafts");
-    let readable = readable_by(PrincipalId(1));
-    let shot = |draft: &skep_address::Address, head: &skep_address::Address, extent: u32, keep_base: bool| Shot {
-        base: Some(base(head, extent)),
+    let shot = |draft: &Address, head: &Address, extent: u32, keep_base: bool| Shot {
         draft: Some(draft.clone()),
-        also: vec![],
         keep_base,
-        ispans: ispans.clone(),
-        stretches: Vec::new(),
+        ..shot_off(head, extent, ispans.clone())
     };
-    let (e2, _) = vs.publish(P1, &pdoc(), &shot(&kept, &e1, 3, true), &readable).expect("a shot keeping the base");
-    vs.publish(P1, &pdoc(), &shot(&moved, &e2, 2, false), &readable).expect("the draft's own publication");
+    let (e2, _) = shoot(&k, &shot(&kept, &e1, 3, true)).expect("a shot keeping the base");
+    shoot(&k, &shot(&moved, &e2, 2, false)).expect("the draft's own publication");
     let marker = |at| Marker { sides: vec![vca(1)], head: e1.clone(), head_copied: n(3), at };
     assert_eq!(
         k.snapshot().world().m5().draft_base(&kept).map(|b| b.stamped.clone()),
@@ -599,34 +586,21 @@ fn a_publication_of_the_draft_ends_its_stamps_and_a_shot_keeping_its_base_keeps_
 /// base.
 #[test]
 fn a_shot_keeping_its_drafts_base_re_inserts_its_words_and_moves_no_record() {
-    let k = mem_kernel();
-    let vs = deposit_abc(&k);
-    let (e1, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("version 1");
-    let (d, _) = vs.stage(PrincipalId(1), &e1).expect("the staging draft");
-    let landing = Whole {
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)],
-        head: Some(base(&e1, 3)),
-        base: Some(base(&e1, 3)),
-        merge: Some(SetMerge { sides: vec![vca(1)], at: None }),
-    };
+    let (k, e1, d) = version_one_and_a_draft();
+    let vs = Vstream::new(&k);
+    let landing = landing(&e1, vec![from_pdoc(1, 3)]);
     set_whole(&k, P1, &d, &landing, now(&k)).expect("the landing marks the draft");
-    let (z, _) = vs
-        .insert(P1, &d, vp(1, 4), vec![val(b"z")], Deposit::Undeclared, now(&k))
-        .expect("the draft's own word");
+    let (z, _) = type_into(&k, &d, 4, b"z").expect("the draft's own word");
     let recorded = k.snapshot().world().m5().draft_base(&d).cloned().expect("the staged draft's record");
     assert!(recorded.merge.is_some(), "the premise: the draft carries a marker");
     let (e2, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("the head moves on to version 2");
-    let readable = readable_by(PrincipalId(1));
-    let shot = |head: &skep_address::Address, extent: u32, keep_base: bool| Shot {
-        base: Some(base(head, extent)),
+    let shot = |head: &Address, extent: u32, keep_base: bool| Shot {
         draft: Some(d.clone()),
-        also: vec![],
         keep_base,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&d, &z, 1)],
-        stretches: Vec::new(),
+        ..shot_off(head, extent, vec![from_pdoc(1, 3), shot_ispan(&d, &z, 1)])
     };
     assert_eq!(shot(&e2, 3, true).moves_base_of(), None, "the request names no draft whose base moves");
-    let (e3, _) = vs.publish(P1, &pdoc(), &shot(&e2, 3, true), &readable).expect("the shot keeping the base");
+    let (e3, _) = shoot(&k, &shot(&e2, 3, true)).expect("the shot keeping the base");
     assert_eq!(e3, a(&[1, 0, 1, 0, nth_doc(3), 3]), "the trunk's next member, off the head");
     {
         let s = k.snapshot();
@@ -637,25 +611,20 @@ fn a_shot_keeping_its_drafts_base_re_inserts_its_words_and_moves_no_record() {
     }
     // The same shot without the flag: the base moves and the marker clears.
     assert_eq!(shot(&e3, 4, false).moves_base_of(), Some(d.clone()));
-    let (e4, _) = vs.publish(P1, &pdoc(), &shot(&e3, 4, false), &readable).expect("the draft's own publication");
+    let (e4, _) = shoot(&k, &shot(&e3, 4, false)).expect("the draft's own publication");
     assert_eq!(
         k.snapshot().world().m5().draft_base(&d),
-        Some(&DraftBase { base: e4.clone(), extent: n(4), source: e1, merge: None, stamped: vec![] }),
+        Some(&unmerged(&e4, 4, &e1)),
         "a publication of the draft itself moves the base and clears the marker"
     );
     // A free-standing draft gains no record from a shot keeping its base.
-    let (w, _) = vs
-        .insert(P1, &doc1(), vp(1, 1), vec![val(b"w")], Deposit::Undeclared, now(&k))
-        .expect("a plain draft's word");
+    let (w, _) = type_into(&k, &doc1(), 1, b"w").expect("a plain draft's word");
     let free = Shot {
-        base: Some(base(&e4, 4)),
         draft: Some(doc1()),
-        also: vec![],
         keep_base: true,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc1(), &w, 1)],
-        stretches: Vec::new(),
+        ..shot_off(&e4, 4, vec![from_pdoc(1, 3), shot_ispan(&doc1(), &w, 1)])
     };
-    vs.publish(P1, &pdoc(), &free, &readable).expect("a plain draft's words, its base kept");
+    shoot(&k, &free).expect("a plain draft's words, its base kept");
     assert_eq!(k.snapshot().world().m5().draft_base(&doc1()), None, "no record made");
 }
 
@@ -717,7 +686,7 @@ fn a_stage_is_one_commit_and_takes_the_plain_arm_whatever_handle_it_is_called_on
         assert_eq!(bytes_of(&s, &draft), [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()], "the copy");
         assert_eq!(
             s.world().m5().draft_base(&draft),
-            Some(&DraftBase { base: pdoc(), extent: n(3), source: pdoc(), merge: None, stamped: vec![] }),
+            Some(&unmerged(&pdoc(), 3, &pdoc())),
             "the record"
         );
     }
@@ -739,15 +708,8 @@ fn a_stage_and_a_version_name_their_sources_list_and_append_no_span() {
     let six: Vec<skep_content::Val> = (0..6).map(|_| val(b"x")).collect();
     vs.insert(P1, &pdoc(), vp(1, 1), six, declared(), now(&k)).expect("the edition's values");
     // A first member of three ispans, none adjacent to the next.
-    let birth = Shot {
-        base: None,
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&pdoc(), &pca(3), 1), shot_ispan(&pdoc(), &pca(5), 1)],
-        stretches: Vec::new(),
-    };
-    let (member, _) = vs.publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot");
+    let birth = birth_shot(vec![from_pdoc(1, 1), from_pdoc(3, 1), from_pdoc(5, 1)]);
+    let (member, _) = shoot(&k, &birth).expect("the birth shot");
     let (draft, _) = vs.stage(PrincipalId(1), &member).expect("the stage commits");
     let (fork, _) = vs.version(PrincipalId(2), &member, None).expect("another account's version of it");
     {
@@ -758,7 +720,7 @@ fn a_stage_and_a_version_name_their_sources_list_and_append_no_span() {
             assert_eq!(m5.recorded_span_count(minted), 3, "the named list's three ispans, and no span beside them");
             assert!(m5.deletions(minted).is_empty());
         }
-        let first = SpanSet::singleton(skep_arrangement::Ispan::new(pca(1), n(1)).expect("an ispan").iextent());
+        let first = coverage_of(&ispan(&pca(1), 1));
         assert_eq!(
             m5.docs_ever_containing(&first),
             vec![pdoc(), member.clone(), draft.clone(), fork.clone()],
@@ -766,9 +728,7 @@ fn a_stage_and_a_version_name_their_sources_list_and_append_no_span() {
         );
     }
     // What the draft places afterwards is recorded, one span an ispan placed.
-    let (placed, _) = vs
-        .insert(P1, &draft, vp(1, 1), vec![val(b"q")], Deposit::Undeclared, now(&k))
-        .expect("the draft takes a value");
+    let (placed, _) = type_into(&k, &draft, 1, b"q").expect("the draft takes a value");
     assert_eq!(k.snapshot().world().m5().recorded_span_count(&draft), 4);
     // And R↾draft outlives its arrangement: every position removed, the
     // three named words and the one placed are what it deleted.

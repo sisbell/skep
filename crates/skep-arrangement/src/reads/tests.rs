@@ -1,23 +1,38 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::state::M5Rec;
-use crate::testutil::{a, ca, doc1, doc2, la, n, ispan, t, vca, vp, vspan};
+use crate::testutil::{
+    a, arranging, ca, doc1, doc2, ispan, la, n, place, remove_rec, seat_rec, t, vca, vp, vspan,
+};
 use skep_address::subtree_of;
 use skep_kernel::Seq;
-
-fn place(s: &M5State, doc: &Address, at: u32, ispans: Vec<Ispan>) -> M5State {
-    s.apply_m5(Seq(1), &M5Rec::ContentPlace {
-        doc: doc.clone(),
-        at: n(at),
-        ispans,
-    })
-}
 
 fn arranged() -> M5State {
     // doc1 content: ca(1..3) then a transcluded length-9 ispan vca(1..2).
     let s = place(&M5State::genesis(), &doc1(), 1, vec![ispan(&ca(1), 3)]);
     place(&s, &doc1(), 4, vec![ispan(&vca(1), 2)])
+}
+
+/// `s` with links 1 and 2 seated in doc1, I-adjacent and in order.
+fn with_two_links(s: &M5State) -> M5State {
+    let s = s.apply_m5(Seq(1), &seat_rec(&doc1(), &la(1)));
+    s.apply_m5(Seq(1), &seat_rec(&doc1(), &la(2)))
+}
+
+/// Holds a footprint to one span of `width` content positions from
+/// `ordinal`.
+#[track_caller]
+fn assert_one_span(got: &SpanSet, ordinal: u32, width: u32) {
+    let spans: Vec<Span> = got.iter().cloned().collect();
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].start(), &t(&[1, ordinal]));
+    assert_eq!(spans[0].width(), &t(&[0, width]));
+}
+
+/// Every span between two of the addresses `at` gives for `1..=last`.
+fn spans_over(at: fn(u32) -> Address, last: u32) -> Vec<Span> {
+    let between = |lo: u32, hi: u32| Span::from_endpoints(at(lo).tumbler().clone(), at(hi).tumbler()).expect("lo < hi");
+    (1..last).flat_map(|lo| (lo + 1..=last).map(move |hi| between(lo, hi))).collect()
 }
 
 #[test]
@@ -54,8 +69,7 @@ fn resolve_serves_the_link_subspace_off_its_own_ispan_list() {
     // `SourceNotContentSubspace` a needed guard rather than a formality,
     // and what M7 relies on when it builds a slot endset.
     let s = arranged();
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(2) });
+    let s = with_two_links(&s);
     assert_eq!(s.resolve(&doc1(), &vspan(2, 1, 2)), vec![ispan(&la(1), 2)]);
     // Clipped to n_L, exactly as the content side is.
     assert!(s.resolve(&doc1(), &vspan(2, 3, 1)).is_empty());
@@ -102,8 +116,7 @@ fn the_arrangement_states_which_positions_it_admits() {
     assert!(!s.contains_content_range(&doc1(), &n(2), &n(5)));
     // Seating is I-extent membership, so an interior position of a
     // coalesced link ispan counts.
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(2) });
+    let s = with_two_links(&s);
     assert_eq!(s.link_ispans(&doc1()).len(), 1);
     assert!(s.seats_link(&doc1(), &la(1)));
     assert!(s.seats_link(&doc1(), &la(2)));
@@ -120,8 +133,7 @@ fn the_counts_a_caller_prices_with_are_the_lengths_of_what_they_count() {
     // which a delete leaves standing (P2) and a link seat never adds to
     // (J-LV).
     let s = arranged(); // ca(1..3) then vca(1..2): two ispans, two placements
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(2) }); // coalesces
+    let s = with_two_links(&s); // coalesces
     assert_eq!(s.content_ispan_count(&doc1()), s.content_ispans(&doc1()).len());
     assert_eq!(s.content_ispan_count(&doc1()), 2, "two ispans over five positions");
     assert_eq!(s.link_ispan_count(&doc1()), s.link_ispans(&doc1()).len());
@@ -134,11 +146,7 @@ fn the_counts_a_caller_prices_with_are_the_lengths_of_what_they_count() {
     // Emptiness is the count's zero, asked of the list rather than summed:
     // a document arranging content is not empty, whatever its links.
     assert!(!s.content_is_empty(&doc1()));
-    let s = s.apply_m5(Seq(1), &M5Rec::ContentRemove {
-        doc: doc1(),
-        from: n(1),
-        width: n(5),
-    });
+    let s = s.apply_m5(Seq(1), &remove_rec(&doc1(), 1, 5));
     assert_eq!(s.content_ispan_count(&doc1()), 0);
     assert!(s.content_is_empty(&doc1()), "every position removed, the links kept");
     assert_eq!(s.link_ispan_count(&doc1()), 1, "a text delete never touches the links");
@@ -177,7 +185,7 @@ fn the_ispans_are_lent_in_v_order_with_their_length_and_reverse_walk() {
         vec![&second, &first]
     );
     // The link subspace lends its own list, by the same walk.
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
+    let s = s.apply_m5(Seq(1), &seat_rec(&doc1(), &la(1)));
     assert_eq!(s.link_ispans(&doc1()).collect::<Vec<_>>(), vec![&ispan(&la(1), 1)]);
     assert_eq!(s.link_ispans(&doc1()).len(), s.link_ispan_count(&doc1()));
     // An absent document lends nothing, in either subspace.
@@ -198,13 +206,9 @@ fn each_subspace_arranges_the_dense_prefix_its_count_names() {
     // fragmented, mixed-length arrangement, after the one fold arm that
     // would open a hole in the middle if the representation admitted one.
     let s = arranged(); // ca(1..3) then vca(1..2): two ispans, two lengths
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(3) }); // not I-adjacent
-    let s = s.apply_m5(Seq(1), &M5Rec::ContentRemove {
-        doc: doc1(),
-        from: n(2),
-        width: n(2),
-    });
+    let s = s.apply_m5(Seq(1), &seat_rec(&doc1(), &la(1)));
+    let s = s.apply_m5(Seq(1), &seat_rec(&doc1(), &la(3))); // not I-adjacent
+    let s = s.apply_m5(Seq(1), &remove_rec(&doc1(), 2, 2));
     let at = |subspace: u32, ordinal: &Nat| VPos {
         subspace: n(subspace),
         ordinal: ordinal.clone(),
@@ -267,7 +271,7 @@ fn point_answers_m_of_d_and_folds_bad_positions_to_none() {
     assert_eq!(s.point(&doc1(), &vp(1, 0)), None); // ordinal 0
     assert_eq!(s.point(&doc2(), &vp(1, 1)), None); // absent doc
     // Link subspace answers off the link ispan-list.
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
+    let s = s.apply_m5(Seq(1), &seat_rec(&doc1(), &la(1)));
     assert_eq!(s.point(&doc1(), &vp(2, 1)), Some(la(1)));
 }
 
@@ -295,19 +299,11 @@ fn project_maps_i_coverage_back_to_v_spans_in_both_branches() {
     let s = arranged();
     // Level-uniform, same-length branch: one element's I-extent.
     let one = SpanSet::singleton(ispan(&ca(2), 1).iextent());
-    let got = s.project(&doc1(), &one);
-    let spans: Vec<Span> = got.iter().cloned().collect();
-    assert_eq!(spans.len(), 1);
-    assert_eq!(spans[0].start(), &t(&[1, 2]));
-    assert_eq!(spans[0].width(), &t(&[0, 1]));
+    assert_one_span(&s.project(&doc1(), &one), 2, 1);
     // Cross-length fallback: doc1's content-base subtree (length 7) picks
     // out exactly the length-8 positions 1..3, not the transcluded tail.
     let base = subtree_of(&t(&[1, 0, 1, 0, 1, 0, 1]));
-    let got = s.project(&doc1(), &SpanSet::singleton(base));
-    let spans: Vec<Span> = got.iter().cloned().collect();
-    assert_eq!(spans.len(), 1);
-    assert_eq!(spans[0].start(), &t(&[1, 1]));
-    assert_eq!(spans[0].width(), &t(&[0, 3]));
+    assert_one_span(&s.project(&doc1(), &SpanSet::singleton(base)), 1, 3);
     // Same-length but NOT level-uniform — M1's length-gated `intersect`
     // faults on it, so it takes the fallback too, and `project`'s
     // fault-free claim covers it. `[ca(3), [2])` opens inside the
@@ -316,11 +312,7 @@ fn project_maps_i_coverage_back_to_v_spans_in_both_branches() {
     // ordinals 3, 4, 5, coalesced into one span.
     let skew = Span::new(ca(3).tumbler().clone(), t(&[1])).expect("T12: action point 1 ≤ 8");
     assert!(!skew.is_level_uniform());
-    let got = s.project(&doc1(), &SpanSet::singleton(skew));
-    let spans: Vec<Span> = got.iter().cloned().collect();
-    assert_eq!(spans.len(), 1);
-    assert_eq!(spans[0].start(), &t(&[1, 3]));
-    assert_eq!(spans[0].width(), &t(&[0, 3]));
+    assert_one_span(&s.project(&doc1(), &SpanSet::singleton(skew)), 3, 3);
     // Absent doc ⇒ ⟨⟩; empty coverage ⇒ ⟨⟩.
     assert!(s.project(&doc2(), &one).is_empty());
     assert!(s.project(&doc1(), &SpanSet::empty()).is_empty());
@@ -335,17 +327,12 @@ fn project_reports_content_positions_only() {
     // addresses share the content addresses' length class, so this is
     // decided by the ispan-lists consulted, not by a length mismatch.
     let s = arranged();
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(1) });
-    let s = s.apply_m5(Seq(1), &M5Rec::LinkSeat { doc: doc1(), link: la(2) });
+    let s = with_two_links(&s);
     let links = ispan(&la(1), 2).iextent();
     assert_eq!(links.start().len(), ca(1).tumbler().len());
     assert!(s.project(&doc1(), &SpanSet::singleton(links.clone())).is_empty());
     let mixed: SpanSet = vec![ispan(&ca(2), 1).iextent(), links].into_iter().collect();
-    let got = s.project(&doc1(), &mixed);
-    let spans: Vec<Span> = got.iter().cloned().collect();
-    assert_eq!(spans.len(), 1);
-    assert_eq!(spans[0].start(), &t(&[1, 2]));
-    assert_eq!(spans[0].width(), &t(&[0, 1]));
+    assert_one_span(&s.project(&doc1(), &mixed), 2, 1);
 }
 
 #[test]
@@ -394,21 +381,8 @@ fn project_answers_exactly_the_positions_whose_address_the_coverage_contains() {
     // twice, and the family's spans open and close on every block seam and
     // inside every block, through both of the ispan's branches.
     let s = place(&arranged(), &doc1(), 6, vec![ispan(&ca(2), 2)]); // ca1 ca2 ca3 vca1 vca2 ca2 ca3
-    let mut family: Vec<Span> = Vec::new();
-    for lo in 1..=4u32 {
-        for hi in lo + 1..=5 {
-            family.push(
-                Span::from_endpoints(ca(lo).tumbler().clone(), ca(hi).tumbler()).expect("lo < hi"),
-            );
-        }
-    }
-    for lo in 1..=2u32 {
-        for hi in lo + 1..=3 {
-            family.push(
-                Span::from_endpoints(vca(lo).tumbler().clone(), vca(hi).tumbler()).expect("lo < hi"),
-            );
-        }
-    }
+    let mut family = spans_over(ca, 5);
+    family.extend(spans_over(vca, 3));
     for k in 1..=4u32 {
         family.push(Span::new(ca(k).tumbler().clone(), t(&[1])).expect("T12: action point 1 ≤ 8"));
     }
@@ -436,14 +410,7 @@ fn arranges_any_is_the_footprints_non_emptiness_without_building_it() {
     // subtree reaches only the length-9 ispans, which a length filter over
     // the covers would skip) and misses three ways.
     let s = place(&arranged(), &doc1(), 6, vec![ispan(&ca(2), 2)]); // ca1 ca2 ca3 vca1 vca2 ca2 ca3
-    let mut family: Vec<Span> = Vec::new();
-    for lo in 1..=4u32 {
-        for hi in lo + 1..=5 {
-            family.push(
-                Span::from_endpoints(ca(lo).tumbler().clone(), ca(hi).tumbler()).expect("lo < hi"),
-            );
-        }
-    }
+    let mut family = spans_over(ca, 5);
     family.push(subtree_of(&t(&[1, 0, 1, 0, 1, 1])));
     family.push(Span::new(ca(3).tumbler().clone(), t(&[1])).expect("T12: action point 1 ≤ 8"));
     family.push(ispan(&ca(9), 1).iextent());
@@ -487,23 +454,11 @@ fn an_address_the_document_still_arranges_elsewhere_is_not_deleted() {
     // #3) — would report `b` after the first removal.
     let s = place(&M5State::genesis(), &doc1(), 1, vec![ispan(&ca(1), 3)]);
     let s = place(&s, &doc1(), 4, vec![ispan(&ca(1), 3)]); // a b c a b c
-    let one_b = s.apply_m5(Seq(1), &M5Rec::ContentRemove {
-        doc: doc1(),
-        from: n(2),
-        width: n(1),
-    });
+    let one_b = s.apply_m5(Seq(1), &remove_rec(&doc1(), 2, 1));
     assert!(one_b.deletions(&doc1()).is_empty(), "the other b is still arranged");
-    let one_copy = s.apply_m5(Seq(1), &M5Rec::ContentRemove {
-        doc: doc1(),
-        from: n(4),
-        width: n(3),
-    });
+    let one_copy = s.apply_m5(Seq(1), &remove_rec(&doc1(), 4, 3));
     assert!(one_copy.deletions(&doc1()).is_empty(), "a, b and c are each still arranged");
-    let last_b = one_copy.apply_m5(Seq(1), &M5Rec::ContentRemove {
-        doc: doc1(),
-        from: n(2),
-        width: n(1),
-    });
+    let last_b = one_copy.apply_m5(Seq(1), &remove_rec(&doc1(), 2, 1));
     let spans: Vec<Span> = last_b.deletions(&doc1()).iter().cloned().collect();
     assert_eq!(spans.len(), 1, "b's last occurrence is gone, and now b is deleted");
     assert_eq!(spans[0].start(), ca(2).tumbler());
@@ -549,11 +504,7 @@ fn deletions_is_ever_contained_minus_the_image_over_every_two_placement_history(
                 check(&placed, &ever, &label);
                 for from in 1..=n_c {
                     for width in 1..=n_c + 1 - from {
-                        let removed = placed.apply_m5(Seq(1), &M5Rec::ContentRemove {
-                            doc: doc1(),
-                            from: n(from),
-                            width: n(width),
-                        });
+                        let removed = placed.apply_m5(Seq(1), &remove_rec(&doc1(), from, width));
                         check(&removed, &ever, &format!("{label}, remove [{from}, {})", from + width));
                         checked += 1;
                     }
@@ -573,11 +524,7 @@ fn deletions_subtracts_within_each_level_class() {
     let s = arranged(); // ever: len-8 [ca1,ca4) + len-9 [vca1,vca3); image same
     assert!(s.deletions(&doc1()).is_empty());
     // Drop everything: both classes surface.
-    let s = s.apply_m5(Seq(1), &M5Rec::ContentRemove {
-        doc: doc1(),
-        from: n(1),
-        width: n(5),
-    });
+    let s = s.apply_m5(Seq(1), &remove_rec(&doc1(), 1, 5));
     assert_eq!(s.content_count(&doc1()), n(0));
     let d = s.deletions(&doc1());
     let spans: Vec<Span> = d.iter().cloned().collect();
@@ -617,11 +564,7 @@ fn ever_containing_keeps_a_ghost_whose_footprint_is_now_empty() {
     // the gap between the two answers IS `ghosts`.
     let s = place(&M5State::genesis(), &doc1(), 1, vec![ispan(&ca(1), 2)]);
     let s = place(&s, &doc2(), 1, vec![ispan(&ca(1), 2)]);
-    let s = s.apply_m5(Seq(1), &M5Rec::ContentRemove {
-        doc: doc1(),
-        from: n(1),
-        width: n(2),
-    });
+    let s = s.apply_m5(Seq(1), &remove_rec(&doc1(), 1, 2));
     let cov = SpanSet::singleton(ispan(&ca(1), 2).iextent());
     assert_eq!(s.docs_ever_containing(&cov), vec![doc1(), doc2()]);
     assert!(s.project(&doc1(), &cov).is_empty()); // the ghost
@@ -636,7 +579,7 @@ fn fragmented(count: usize) -> (M5State, [Ispan; 16]) {
     let spaced: [Ispan; 16] = std::array::from_fn(|k| ispan(&a(&[1, 0, 1, 0, 40, 0, 1, 1 + 4 * k as u32]), 3));
     // The ispans' origin placed once by a fold, into a document the cells
     // ask nothing of, so the long list's ispans are places, as a fold's are.
-    let seeded = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace { doc: a(&[1, 0, 1, 1, 0, 1]), at: n(1), ispans: vec![spaced[0].clone()] });
+    let seeded = arranging(&a(&[1, 0, 1, 1, 0, 1]), vec![spaced[0].clone()]);
     let s = seeded.holding(&doc2(), IspanList::sharing(count, &spaced, &seeded.origins), IspanList::default());
     assert_eq!((s.content_ispan_count(&doc2()), s.content_list(&doc2()).held_whole()), (count, 0), "every ispan a place");
     (s, spaced)

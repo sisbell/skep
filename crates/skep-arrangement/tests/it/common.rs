@@ -8,8 +8,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use skep_address::{validate, Address, Nat, Span, SpanSet, Tumbler};
 use skep_arrangement::{
-    as_ordinal_vspan, deposit_class_types, ordinal_vspan, AsOf, Base, Caller, Deposit, HasM5,
-    M5State, Ispan, ShotIspan, VPos, Vstream,
+    as_ordinal_vspan, deposit_class_types, ordinal_vspan, AsOf, Base, Caller, CopyError, DeleteError,
+    Deposit, HasM5, InsertError, Ispan, M5State, PublishError, RearrangeError, SegmentIspan, Shot,
+    ShotIspan, VPos, VSpec, Vstream,
 };
 use skep_content::{ContentStore, ContentStretch, ContentWrite, HasContent, Val};
 use skep_kernel::{
@@ -153,6 +154,17 @@ pub fn pca(ordinal: u32) -> Address {
     a(&[1, 0, 1, 0, nth_doc(3), 0, 1, ordinal])
 }
 
+/// doc2's content element at `ordinal` (length 8).
+pub fn ca2(ordinal: u32) -> Address {
+    a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal])
+}
+
+/// The sub-account's document — principal 3's draft (private, empty at
+/// genesis), which principal 1 neither owns nor may read.
+pub fn subdoc() -> Address {
+    a(&[1, 0, 1, 1, 0, 1])
+}
+
 /// The version member of pdoc on M3's `(d_src, 1)` chain — the owned fork of
 /// the published edition — and its length-9 elements.
 pub fn vdoc() -> Address {
@@ -169,12 +181,28 @@ pub fn vp(subspace: u32, ordinal: u32) -> VPos {
     }
 }
 
+/// Content positions at `ordinals`: a rearrangement's cuts.
+pub fn cuts<const N: usize>(ordinals: [u32; N]) -> [VPos; N] {
+    ordinals.map(|ordinal| vp(1, ordinal))
+}
+
 pub fn vspan(subspace: u32, ordinal: u32, count: u32) -> Span {
     ordinal_vspan(vp(subspace, ordinal), n(count)).expect("test spans name ≥ 1 position")
 }
 
+/// The content span of `count` positions from ordinal `at` of `source`, as
+/// COPY names one.
+pub fn vspec(source: &Address, at: u32, count: u32) -> VSpec {
+    VSpec { source: source.clone(), span: vspan(1, at, count) }
+}
+
 pub fn val(b: &[u8]) -> Val {
     Val::new(b)
+}
+
+/// One value a byte of `bytes`, in order.
+pub fn letters(bytes: &[u8]) -> Vec<Val> {
+    bytes.iter().map(|b| val(&[*b])).collect()
 }
 
 /// Two of the door's four held types (PUB-2.11, RES-261), as M5 spells them:
@@ -200,6 +228,13 @@ pub fn declared() -> Deposit {
 /// under, so the ω gate is exercised on every path, not skipped.
 pub const P1: Caller = Caller::Principal(PrincipalId(1));
 
+/// The sibling account's principal: a stranger to every document seeded here.
+pub const P2: Caller = Caller::Principal(PrincipalId(2));
+
+/// The sub-account's principal — account [1,0,1,1], under [1,0,1] — the owner
+/// of [`subdoc`] alone.
+pub const P3: Caller = Caller::Principal(PrincipalId(3));
+
 /// Genesis with M3 pre-seeded by folding exactly the records its own
 /// delegate/create_new_document ops would stage: account [1,0,1] → principal
 /// 1 (owns doc1, doc2, pdoc), sibling account [1,0,2] → principal 2,
@@ -224,7 +259,7 @@ pub fn genesis() -> World {
         .apply_m3(Seq(0), &M3Rec::allocate(a(&[1, 0, 1, 0, 1]), false))
         .apply_m3(Seq(0), &M3Rec::allocate(a(&[1, 0, 1, 0, nth_doc(2)]), false))
         .apply_m3(Seq(0), &M3Rec::allocate(a(&[1, 0, 1, 0, nth_doc(3)]), true))
-        .apply_m3(Seq(0), &M3Rec::allocate(a(&[1, 0, 1, 1, 0, 1]), false));
+        .apply_m3(Seq(0), &M3Rec::allocate(subdoc(), false));
     World {
         m3,
         content: ContentStore::default(),
@@ -253,26 +288,21 @@ pub fn mem_kernel() -> Kernel<World> {
 }
 
 pub fn mem_kernel_of(world: World) -> Kernel<World> {
-    let cfg = KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(0),
-    };
-    Kernel::open(cfg, world).expect("in-memory open")
+    Kernel::open(cfg_of(Durability::InMemory), world).expect("in-memory open")
 }
 
 pub fn cfg_fsync(dir: &Path) -> KernelConfig {
-    KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.to_path_buf(),
-            retain_checkpoints: 1,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(0),
-    }
+    cfg_of(Durability::Fsync {
+        journal_path: dir.to_path_buf(),
+        retain_checkpoints: 1,
+        reclaim: Reclaim::BelowOldestRetained,
+        burned_seq: BurnedSeqPolicy::Rollback,
+        cut_damaged_tail: false,
+    })
+}
+
+fn cfg_of(durability: Durability) -> KernelConfig {
+    KernelConfig { durability, checkpoint: CheckpointPolicy::Manual, salt: SaltSource::Seeded(0) }
 }
 
 /// Unwrap an op's typed rejection (`TxnError::Rejected(E)` — surfaced
@@ -342,37 +372,71 @@ pub fn now(k: &Kernel<World>) -> AsOf {
     AsOf::Typed(k.current_seq())
 }
 
+/// `caller` types `bytes`, one value a byte, at content ordinal `at` of
+/// `doc`: an undeclared insert, against the state committed now.
+pub fn type_as(
+    k: &Kernel<World>,
+    caller: Caller,
+    doc: &Address,
+    at: u32,
+    bytes: &[u8],
+) -> Result<(Address, Seq), TxnError<InsertError>> {
+    Vstream::new(k).insert(caller, doc, vp(1, at), letters(bytes), Deposit::Undeclared, now(k))
+}
+
+/// [`type_as`] by principal 1: how a draft of its own comes to hold `bytes`.
+pub fn type_into(k: &Kernel<World>, doc: &Address, at: u32, bytes: &[u8]) -> Result<(Address, Seq), TxnError<InsertError>> {
+    type_as(k, P1, doc, at, bytes)
+}
+
+/// Principal 1 deposits `bytes`, one value a byte, at content ordinal `at` of
+/// `doc`: a DECLARED insert, against the state committed now.
+pub fn deposit_into(k: &Kernel<World>, doc: &Address, at: u32, bytes: &[u8]) -> Result<(Address, Seq), TxnError<InsertError>> {
+    Vstream::new(k).insert(P1, doc, vp(1, at), letters(bytes), declared(), now(k))
+}
+
 /// Leave doc1 (the draft) holding `a`, `b`, `c` at content ordinals 1..3,
 /// and hand back the `Vstream` the caller goes on to drive.
 pub fn insert_abc(kernel: &Kernel<World>) -> Vstream<'_, World> {
-    let vs = Vstream::new(kernel);
-    vs.insert(
-        P1,
-        &doc1(),
-        vp(1, 1),
-        vec![val(b"a"), val(b"b"), val(b"c")],
-        Deposit::Undeclared,
-        now(kernel),
-    )
-    .expect("insert commits");
-    vs
+    type_into(kernel, &doc1(), 1, b"abc").expect("insert commits");
+    Vstream::new(kernel)
 }
 
 /// Leave pdoc (the published edition) holding `a`, `b`, `c` — the ONE way
 /// content enters a published document through these ops: a DECLARED deposit
 /// at its fresh positions (PUB-2.59, PUB-9.13).
 pub fn deposit_abc(kernel: &Kernel<World>) -> Vstream<'_, World> {
-    let vs = Vstream::new(kernel);
-    vs.insert(
-        P1,
-        &pdoc(),
-        vp(1, 1),
-        vec![val(b"a"), val(b"b"), val(b"c")],
-        declared(),
-        now(kernel),
-    )
-    .expect("a declared deposit at the edition's fresh positions commits");
-    vs
+    deposit_into(kernel, &pdoc(), 1, b"abc").expect("a declared deposit at the edition's fresh positions commits");
+    Vstream::new(kernel)
+}
+
+/// A board whose edition holds `a`, `b`, `c` at pca(1..3), no member minted
+/// yet, and whose draft doc1 holds an `a`, `b`, `c` of its own at ca(1..3).
+pub fn edition_and_draft() -> Kernel<World> {
+    let k = mem_kernel();
+    deposit_abc(&k);
+    insert_abc(&k);
+    k
+}
+
+/// What an insert typed against the state committed now is refused with.
+pub fn insert_refused(k: &Kernel<World>, caller: Caller, doc: &Address, at: VPos, values: Vec<Val>, deposit: Deposit) -> InsertError {
+    rejected(Vstream::new(k).insert(caller, doc, at, values, deposit, now(k)))
+}
+
+/// What a copy typed against the state committed now is refused with.
+pub fn copy_refused(k: &Kernel<World>, caller: Caller, doc: &Address, at: VPos, specs: &[VSpec]) -> CopyError {
+    rejected(Vstream::new(k).copy(caller, doc, at, specs, now(k)))
+}
+
+/// What a delete typed against the state committed now is refused with.
+pub fn delete_refused(k: &Kernel<World>, caller: Caller, doc: &Address, at: VPos, width: Nat) -> DeleteError {
+    rejected(Vstream::new(k).delete(caller, doc, at, width, now(k)))
+}
+
+/// What a rearrangement typed against the state committed now is refused with.
+pub fn rearrange_refused(k: &Kernel<World>, caller: Caller, doc: &Address, cuts: &[VPos]) -> RearrangeError {
+    rejected(Vstream::new(k).rearrange(caller, doc, cuts, now(k)))
 }
 
 /// Stores `b` at `addr` through M4's stage door alone.
@@ -391,6 +455,11 @@ pub fn store_unminted(kernel: &Kernel<World>, addr: &Address, b: &[u8]) {
         .expect("nothing covers the address");
 }
 
+/// An ispan of `width` positions from `start`.
+pub fn ispan(start: &Address, width: u32) -> Ispan {
+    Ispan::new(start.clone(), n(width)).expect("an ispan")
+}
+
 /// One ispan of a shot: `width` positions from `start`, windowing `origin`.
 pub fn shot_ispan(origin: &Address, start: &Address, width: u32) -> ShotIspan {
     ShotIspan {
@@ -399,12 +468,87 @@ pub fn shot_ispan(origin: &Address, start: &Address, width: u32) -> ShotIspan {
     }
 }
 
+/// One ispan of a shot over pdoc's own content: `width` positions from
+/// `pca(ordinal)`.
+pub fn from_pdoc(ordinal: u32, width: u32) -> ShotIspan {
+    shot_ispan(&pdoc(), &pca(ordinal), width)
+}
+
+/// The same over doc1's, from `ca(ordinal)`.
+pub fn from_doc1(ordinal: u32, width: u32) -> ShotIspan {
+    shot_ispan(&doc1(), &ca(ordinal), width)
+}
+
+/// The same over doc2's, from `ca2(ordinal)`.
+pub fn from_doc2(ordinal: u32, width: u32) -> ShotIspan {
+    shot_ispan(&doc2(), &ca2(ordinal), width)
+}
+
 /// The base a draft was staged from, and how much of it the copy took.
 pub fn base(member: &Address, extent: u32) -> Base {
     Base {
         member: member.clone(),
         extent: n(extent),
     }
+}
+
+/// A shot of `ispans` in the birth shape: no base, no draft, its whole
+/// arrangement placed.
+pub fn birth_shot(ispans: Vec<ShotIspan>) -> Shot {
+    Shot { base: None, draft: None, also: vec![], keep_base: false, ispans, stretches: Vec::new() }
+}
+
+/// [`birth_shot`] made against `member` at `extent` of its positions.
+pub fn shot_off(member: &Address, extent: u32, ispans: Vec<ShotIspan>) -> Shot {
+    Shot { base: Some(base(member, extent)), ..birth_shot(ispans) }
+}
+
+/// [`shot_off`] naming `draft` as its rendering draft, whose own ispans it
+/// re-inserts.
+pub fn shot_from(draft: &Address, member: &Address, extent: u32, ispans: Vec<ShotIspan>) -> Shot {
+    Shot { draft: Some(draft.clone()), ..shot_off(member, extent, ispans) }
+}
+
+/// Principal 1 publishes `shot` to its edition, reading each origin as
+/// `readable` answers.
+pub fn shoot_under(
+    k: &Kernel<World>,
+    shot: &Shot,
+    readable: &dyn Fn(&World, &Address) -> bool,
+) -> Result<(Address, Seq), TxnError<PublishError>> {
+    Vstream::new(k).publish(P1, &pdoc(), shot, readable)
+}
+
+/// [`shoot_under`] the class principal 1 reads by.
+pub fn shoot(k: &Kernel<World>, shot: &Shot) -> Result<(Address, Seq), TxnError<PublishError>> {
+    shoot_under(k, shot, &readable_by(PrincipalId(1)))
+}
+
+/// One item of a shot's signed body as it spells the address form: a
+/// position of a VALUE ispan by its value, and a WINDOW by its ispan — so the
+/// ispans a value stretch was named by, and the addresses they name, are
+/// spelled by nothing, and consecutive value ispans read as the ONE stretch
+/// the body's segments make of them.
+#[derive(Debug, PartialEq)]
+pub enum Spelled {
+    Value(Vec<u8>),
+    Window(Ispan),
+}
+
+/// `form` as the signed body spells it, each value ispan's values read off
+/// `content`.
+pub fn spelled(form: &[SegmentIspan], content: &ContentStore) -> Vec<Spelled> {
+    let mut out = Vec::new();
+    for segment_ispan in form {
+        match segment_ispan {
+            SegmentIspan::Value(ispan) => out.extend(ispan.addrs().map(|a| {
+                let value = content.value_at(a.tumbler()).expect("a value ispan's position holds a value");
+                Spelled::Value(value.as_bytes().to_vec())
+            })),
+            SegmentIspan::Window(ispan) => out.push(Spelled::Window(ispan.clone())),
+        }
+    }
+    out
 }
 
 /// A consult over the world it is handed: a published origin is readable to

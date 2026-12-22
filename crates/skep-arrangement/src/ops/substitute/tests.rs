@@ -23,7 +23,9 @@ use crate::error::{DeleteError, ReinstateError, SubstituteError as E};
 use crate::ops::{stage_delete_at, stage_reinstate_at, AsOf};
 use crate::shot::ShotIspan;
 use crate::state::M5State;
-use crate::testutil::{a, ca, doc1, doc2, la, mem_kernel_of, n, nth_doc, pca, pdoc, ispan, seeded_m3, vp};
+use crate::testutil::{
+    a, arranging, ca, doc1, doc2, ispan, ispans_of, la, mem_kernel_of, n, nth_doc, pca, pdoc, place_rec, seeded_m3, vp,
+};
 use crate::vspace::ordinal_vspan;
 
 /// Returns doc2's content element at `ordinal`.
@@ -37,9 +39,9 @@ fn ca2(ordinal: u32) -> Address {
 fn world(drafts: &[(Address, Vec<Ispan>)], stored: u32) -> Kernel<LandWorld> {
     let stretch = stage_stretch(&ContentStore::default(), pca(1), Arc::from(vec![b'p'; stored as usize])).expect("stored once");
     let content = ContentStore::default().apply_stretch(&stretch);
-    let mut m5 = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace { doc: pdoc(), at: n(1), ispans: vec![ispan(&pca(1), stored)] });
+    let mut m5 = arranging(&pdoc(), vec![ispan(&pca(1), stored)]);
     for (doc, ispans) in drafts {
-        m5 = m5.apply_m5(Seq(0), &M5Rec::ContentPlace { doc: doc.clone(), at: n(1), ispans: ispans.clone() });
+        m5 = m5.apply_m5(Seq(0), &place_rec(doc, 1, ispans.clone()));
     }
     mem_kernel_of(LandWorld { m3: seeded_m3(), content, m5 })
 }
@@ -133,11 +135,6 @@ struct Left {
     list: Vec<Ispan>,
     spans: Vec<Span>,
     moved_at_the_commit: bool,
-}
-
-/// `doc`'s content ispans, V-ordered and owned, off one snapshot.
-fn ispans_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Ispan> {
-    k.snapshot().world().m5().content_ispans(doc).map(|ispan| ispan.to_ispan()).collect()
 }
 
 fn spans_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Span> {
@@ -863,7 +860,7 @@ fn a_piece_whose_two_ispans_differ_in_width_moves_the_positions_after_it() {
     let k = world(&[(doc1(), vec![ispan(&ca(1), 6)])], 8);
     let entries = vec![entry(0, 1, vec![piece(ispan(&ca(1), 2), ispan(&pca(1), 3))]), entry(1, 5, vec![piece(ispan(&ca(5), 2), ispan(&pca(6), 1))])];
     k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &entries, &mut |_| {})).expect("the places land");
-    let left: Vec<Ispan> = k.snapshot().world().m5().content_ispans(&doc1()).map(|ispan| ispan.to_ispan()).collect();
+    let left = ispans_of(&k, &doc1());
     assert_eq!(left, vec![ispan(&pca(1), 3), ispan(&ca(3), 2), ispan(&pca(6), 1)]);
 }
 

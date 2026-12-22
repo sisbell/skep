@@ -3,7 +3,7 @@
 //! the lazy resolution.
 
 use skep_address::{subtree_of, Address, Span, SpanSet};
-use skep_arrangement::{seat_link, Deposit, HasM5, Ispan, Shot, ShotStretch, VSpec};
+use skep_arrangement::{seat_link, HasM5, Ispan, Shot, ShotStretch};
 use skep_namespace::PrincipalId;
 
 use crate::common::*;
@@ -16,17 +16,7 @@ fn find_docs_containing_composes_candidates_with_the_present_tense_filter() {
     // snapshot.
     let k = mem_kernel();
     let vs = insert_abc(&k);
-    vs.copy(
-        P1,
-        &doc2(),
-        vp(1, 1),
-        &[VSpec {
-            source: doc1(),
-            span: vspan(1, 1, 3),
-        }],
-        now(&k),
-    )
-    .expect("copy commits");
+    vs.copy(P1, &doc2(), vp(1, 1), &[vspec(&doc1(), 1, 3)], now(&k)).expect("copy commits");
     // doc1 deletes the region; doc2 still holds it.
     vs.delete(P1, &doc1(), vp(1, 1), n(3), now(&k)).expect("delete commits");
     let s = k.snapshot();
@@ -59,25 +49,8 @@ fn mixed_length_transclusion_flows_through_the_level_class_discipline() {
     let k = mem_kernel();
     let vs = deposit_abc(&k);
     let (fork, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("fork commits");
-    vs.insert(P1, &fork, vp(1, 4), vec![val(b"y"), val(b"z")], declared(), now(&k))
-        .expect("a deposit at the fork's fresh positions commits"); // mints vca(1..2), length 9
-    vs.copy(
-        P1,
-        &doc2(),
-        vp(1, 1),
-        &[
-            VSpec {
-                source: pdoc(),
-                span: vspan(1, 1, 2),
-            },
-            VSpec {
-                source: fork.clone(),
-                span: vspan(1, 4, 2),
-            },
-        ],
-        now(&k),
-    )
-    .expect("mixed copy commits");
+    deposit_into(&k, &fork, 4, b"yz").expect("a deposit at the fork's fresh positions commits"); // mints vca(1..2), length 9
+    vs.copy(P1, &doc2(), vp(1, 1), &[vspec(&pdoc(), 1, 2), vspec(&fork, 4, 2)], now(&k)).expect("mixed copy commits");
     {
         let s = k.snapshot();
         let m5 = s.world().m5();
@@ -160,17 +133,7 @@ fn the_lazy_resolution_yields_what_resolve_collects_and_a_prefix_when_stopped() 
     // self-transclusion and the empty resolution past the arranged end.
     let k = mem_kernel();
     let vs = insert_abc(&k);
-    vs.copy(
-        P1,
-        &doc1(),
-        vp(1, 1),
-        &[VSpec {
-            source: doc1(),
-            span: vspan(1, 1, 3),
-        }],
-        now(&k),
-    )
-    .expect("self-copy commits"); // [ca1..3][ca1..3]: two ispans
+    vs.copy(P1, &doc1(), vp(1, 1), &[vspec(&doc1(), 1, 3)], now(&k)).expect("self-copy commits"); // [ca1..3][ca1..3]: two ispans
     seat_link(&k, &doc1(), &a(&[1, 0, 1, 0, 1, 0, 2, 1])).expect("seat commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
@@ -210,38 +173,24 @@ fn a_shots_member_stores_no_span_and_the_provenance_reads_answer_off_its_arrange
     // recorded made it one; it answers nothing deleted; and the count of
     // what the reads walk for it is its own ispan count.
     let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"w"), val(b"x")], Deposit::Undeclared, now(&k))
-        .expect("doc2 holds w x");
-    let doc2_ca = |ordinal: u32| a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal]);
-    let readable = readable_by(PrincipalId(1));
+    deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
+    type_into(&k, &doc2(), 1, b"wx").expect("doc2 holds w x");
     // The birth: the edition's own a, c — two ispans, b left out.
-    let birth = Shot {
-        base: None,
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&pdoc(), &pca(3), 1)],
-        stretches: Vec::new(),
-    };
-    let (first, _) = vs.publish(P1, &pdoc(), &birth, &readable).expect("the birth shot");
+    let birth = birth_shot(vec![from_pdoc(1, 1), from_pdoc(3, 1)]);
+    let (first, _) = shoot(&k, &birth).expect("the birth shot");
     // A stretch shot off it: a window onto doc2's w placed before c.
     let second_shot = Shot {
-        base: Some(base(&first, 2)),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&doc2(), &doc2_ca(1), 1)],
         stretches: vec![ShotStretch { start: n(2), width: n(0), count: 1 }],
+        ..shot_off(&first, 2, vec![from_doc2(1, 1)])
     };
-    let (second, _) = vs.publish(P1, &pdoc(), &second_shot, &readable).expect("the stretch shot");
+    let (second, _) = shoot(&k, &second_shot).expect("the stretch shot");
     // The head takes a deposit: one more position, past its extent.
-    vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"z")], declared(), now(&k)).expect("a deposit into the head");
+    deposit_into(&k, &pdoc(), 4, b"z").expect("a deposit into the head");
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert_eq!(content_ispans_of(&s, &second), vec![
         Ispan::new(pca(1), n(1)).expect("an ispan"),
-        Ispan::new(doc2_ca(1), n(1)).expect("an ispan"),
+        Ispan::new(ca2(1), n(1)).expect("an ispan"),
         Ispan::new(pca(3), n(2)).expect("an ispan"),
     ]);
     let covering = |addr: &Address| SpanSet::singleton(Ispan::new(addr.clone(), n(1)).expect("an ispan").iextent());
@@ -249,7 +198,7 @@ fn a_shots_member_stores_no_span_and_the_provenance_reads_answer_off_its_arrange
     assert_eq!(m5.docs_ever_containing(&covering(&pca(1))), vec![pdoc(), first.clone(), second.clone()]);
     // The window the stretch shot placed: doc2, whose own it is, and the
     // member that windows it — never the base.
-    assert_eq!(m5.docs_ever_containing(&covering(&doc2_ca(1))), vec![doc2(), second.clone()]);
+    assert_eq!(m5.docs_ever_containing(&covering(&ca2(1))), vec![doc2(), second.clone()]);
     // The deposit the head took, held by the head alone — and the edition's
     // b, which no member ever arranged: adjacent to an ispan each holds, so
     // each is a candidate of the coarse test, and none arranges it.

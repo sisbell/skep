@@ -12,19 +12,20 @@ use std::cell::Cell;
 use serde::{Deserialize, Serialize};
 use skep_content::{stage_stretch, stage_write, ContentStore, ContentStretch, Piece, Val};
 use skep_kernel::{Kernel, Seq};
-use skep_namespace::PrincipalId;
 
 use super::*;
 use crate::deposit::Deposit;
-use crate::ops::AsOf;
 use crate::shot::{Base, ShotIspan};
 use crate::state::M5State;
-use crate::testutil::{a, ca, doc1, doc2, mem_kernel_of, n, nth_doc, pca, pdoc, rejected, ispan, seeded_m3, vp};
+use crate::testutil::{
+    a, anyone, arranging, ca, content_of, doc1, doc2, ispan, ispans_of, mem_kernel_of, n, now,
+    nth_doc, of_edition, pca, pdoc, rejected, seeded_m3, shot_of, shot_off, vp, written, P1,
+};
 
 /// A world carrying all three slices the SHOT touches — M3 (its member's
 /// mint), M4 (the existence check and the re-insert's writes) and M5 (the
 /// base's tail and the member's placement) — seeded APART, as COPY's
-/// `GateWorld` seeds its two (`ops/copy/tests.rs`). The shot is the one op
+/// `GateWorld` seeds its two (`testutil.rs`). The shot is the one op
 /// whose records span all three.
 #[derive(Clone, Serialize, Deserialize)]
 struct ShotWorld {
@@ -148,6 +149,11 @@ impl HasM5 for ShotWorld {
     }
 }
 
+/// `width` positions of doc1's I-space from `ca(start)`, stated under doc1.
+fn of_doc1(start: u32, width: u32) -> ShotIspan {
+    ShotIspan { origin: doc1(), ispan: ispan(&ca(start), width) }
+}
+
 /// pdoc's first member, the head of its chain in `shot_kernel`'s world.
 fn pdoc_member() -> Address {
     a(&[1, 0, 1, 0, nth_doc(3), 1])
@@ -159,38 +165,19 @@ fn pdoc_member() -> Address {
 /// ordinals in `present`.
 fn shot_kernel(member_ispans: Vec<Ispan>, present: &[u32]) -> Kernel<ShotWorld> {
     let m3 = seeded_m3().apply_m3(Seq(0), &M3Rec::allocate(pdoc_member(), true));
-    let m5 = if member_ispans.is_empty() {
-        M5State::genesis()
-    } else {
-        M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace {
-            doc: pdoc_member(),
-            at: n(1),
-            ispans: member_ispans,
-        })
-    };
-    let mut content = ContentStore::default();
-    for &k in present {
-        let cw = stage_write(&content, pca(k), Val::new(&b"x"[..]))
-            .expect("each seeded address is written once");
-        content = content.apply_write(&cw);
-    }
-    mem_kernel_of(ShotWorld { m3, content, m5 })
+    let m5 = if member_ispans.is_empty() { M5State::genesis() } else { arranging(&pdoc_member(), member_ispans) };
+    mem_kernel_of(ShotWorld { m3, content: written(pca, present), m5 })
 }
 
 /// A shot staged off `pdoc_member()`, its copy having taken `extent` of
 /// the head, supplying `ispans` and naming no draft.
 fn shot_off_the_head(extent: u32, ispans: Vec<ShotIspan>) -> Shot {
-    Shot {
-        base: Some(Base {
-            member: pdoc_member(),
-            extent: n(extent),
-        }),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans,
-        stretches: Vec::new(),
-    }
+    shot_off(&pdoc_member(), extent, ispans)
+}
+
+/// Publishes `shot` into pdoc as its owner, every document readable.
+fn shoot(k: &Kernel<ShotWorld>, shot: &Shot) -> Result<(Address, Seq), TxnError<PublishError>> {
+    Vstream::new(k).publish(P1, &pdoc(), shot, &anyone)
 }
 
 #[test]
@@ -201,33 +188,19 @@ fn the_shot_refuses_a_client_arrangement_past_the_ispan_budget_and_places_one_at
     // (`shift(pca(2k), 1) = pca(2k + 1)`), so each pushes. Own I-space
     // takes no consult — and this consult admits everything — so the
     // source gate plays no part.
-    let p1 = Caller::Principal(PrincipalId(1));
     let ordinals: Vec<u32> = (1..=MAX_PLACED_ISPANS as u32 + 1).map(|o| 2 * o).collect();
     let k = shot_kernel(vec![], &ordinals);
     let ispans = |count: usize| -> Vec<ShotIspan> {
-        ordinals[..count]
-            .iter()
-            .map(|&o| ShotIspan {
-                origin: pdoc(),
-                ispan: ispan(&pca(o), 1),
-            })
-            .collect()
+        ordinals[..count].iter().map(|&o| of_edition(o, 1)).collect()
     };
-    let anyone = |_: &ShotWorld, _: &Address| true;
     let before = k.current_seq();
     assert!(matches!(
-        rejected(Vstream::new(&k).publish(
-            p1,
-            &pdoc(),
-            &shot_off_the_head(0, ispans(MAX_PLACED_ISPANS + 1)),
-            &anyone
-        )),
+        rejected(shoot(&k, &shot_off_the_head(0, ispans(MAX_PLACED_ISPANS + 1)))),
         PublishError::TooManyIspans
     ));
     assert_eq!(k.current_seq(), before, "the refusal commits nothing");
     // The equal case: a member of exactly the budget is placed, whole.
-    let (member, _) = Vstream::new(&k)
-        .publish(p1, &pdoc(), &shot_off_the_head(0, ispans(MAX_PLACED_ISPANS)), &anyone)
+    let (member, _) = shoot(&k, &shot_off_the_head(0, ispans(MAX_PLACED_ISPANS)))
         .expect("a placement at the budget commits");
     assert_eq!(
         k.snapshot().world().m5().content_ispans(&member).len(),
@@ -243,23 +216,18 @@ fn the_carried_tail_is_the_folds_and_meets_no_ispan_budget() {
     // MAX_PLACED_ISPANS + 1 non-adjacent ispans is shot from extent 0 by a
     // client supplying nothing, and the member holds every one of them; from
     // extent 1 it holds all but the first.
-    let p1 = Caller::Principal(PrincipalId(1));
     let ordinals: Vec<u32> = (1..=MAX_PLACED_ISPANS as u32 + 1).map(|o| 2 * o).collect();
     let head_ispans: Vec<Ispan> = ordinals.iter().map(|&o| ispan(&pca(o), 1)).collect();
     let k = shot_kernel(head_ispans.clone(), &ordinals);
-    let anyone = |_: &ShotWorld, _: &Address| true;
-    let (whole, _) = Vstream::new(&k)
-        .publish(p1, &pdoc(), &shot_off_the_head(0, vec![]), &anyone)
+    let (whole, _) = shoot(&k, &shot_off_the_head(0, vec![]))
         .expect("a tail past the placement budget is carried: the shot placed nothing");
     assert_eq!(
-        k.snapshot().world().m5().content_ispans(&whole).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(),
+        ispans_of(&k, &whole),
         head_ispans
     );
-    let (member, _) = Vstream::new(&k)
-        .publish(p1, &pdoc(), &shot_off_the_head(1, vec![]), &anyone)
-        .expect("and from extent 1, the tail past it");
+    let (member, _) = shoot(&k, &shot_off_the_head(1, vec![])).expect("and from extent 1, the tail past it");
     assert_eq!(
-        k.snapshot().world().m5().content_ispans(&member).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(),
+        ispans_of(&k, &member),
         head_ispans[1..].to_vec()
     );
 }
@@ -278,75 +246,42 @@ fn the_shot_refuses_a_reinsert_past_its_budget_before_probing_an_address() {
     // half, are refused together; a by-reference ispan is placed as one ispan
     // and never re-inserted, so its width is not counted; and the source
     // gate still speaks first.
-    let p1 = Caller::Principal(PrincipalId(1));
     let k = shot_kernel(vec![], &[]);
     let vs = Vstream::new(&k);
-    let anyone = |_: &ShotWorld, _: &Address| true;
     let no_one = |_: &ShotWorld, _: &Address| false;
-    let shot_from = |ispans: Vec<ShotIspan>| Shot {
-        base: Some(Base {
-            member: pdoc_member(),
-            extent: n(0),
-        }),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans,
-        stretches: Vec::new(),
-    };
+    let shot_from = |ispans: Vec<ShotIspan>| Shot { draft: Some(doc1()), ..shot_off_the_head(0, ispans) };
     // Ispans of the draft, each `(first ordinal, width)`.
     let from_the_draft = |ispans: &[(u32, usize)]| {
-        shot_from(
-            ispans.iter()
-                .map(|&(first, w)| ShotIspan {
-                    origin: doc1(),
-                    ispan: ispan(&ca(first), w as u32),
-                })
-                .collect(),
-        )
+        shot_from(ispans.iter().map(|&(first, w)| of_doc1(first, w as u32)).collect())
     };
     let before = k.current_seq();
     assert!(matches!(
-        rejected(vs.publish(p1, &pdoc(), &from_the_draft(&[(1, MAX_REINSERTED_VALUES + 1)]), &anyone)),
+        rejected(shoot(&k, &from_the_draft(&[(1, MAX_REINSERTED_VALUES + 1)]))),
         PublishError::TooManyValues
     ));
     let past_half = MAX_REINSERTED_VALUES / 2 + 1;
     assert!(matches!(
-        rejected(vs.publish(
-            p1,
-            &pdoc(),
-            &from_the_draft(&[(1, past_half), (past_half as u32 + 1, past_half)]),
-            &anyone
-        )),
+        rejected(shoot(&k, &from_the_draft(&[(1, past_half), (past_half as u32 + 1, past_half)]))),
         PublishError::TooManyValues
     ));
-    assert!(
-        matches!(
-            rejected(vs.publish(p1, &pdoc(), &from_the_draft(&[(1, past_half), (1, past_half)]), &anyone)),
-            PublishError::DanglingSource
-        ),
-        "one I-extent named twice is counted once: inside the budget, so the walk is reached"
-    );
+    assert!(matches!(
+        rejected(shoot(&k, &from_the_draft(&[(1, past_half), (1, past_half)]))),
+        PublishError::DanglingSource
+    ), "one I-extent named twice is counted once: inside the budget, so the walk is reached");
     // Exactly the budget passes the count, and its first probe finds the
     // draft's first address holding nothing.
     assert!(matches!(
-        rejected(vs.publish(p1, &pdoc(), &from_the_draft(&[(1, MAX_REINSERTED_VALUES)]), &anyone)),
+        rejected(shoot(&k, &from_the_draft(&[(1, MAX_REINSERTED_VALUES)]))),
         PublishError::DanglingSource
     ));
     // An ispan of the edition's own I-space past the budget, beside the same
     // draft: not a re-insert, so it is refused for what it names.
-    let own = ShotIspan {
-        origin: pdoc(),
-        ispan: ispan(&pca(1), MAX_REINSERTED_VALUES as u32 + 1),
-    };
-    assert!(matches!(
-        rejected(vs.publish(p1, &pdoc(), &shot_from(vec![own]), &anyone)),
-        PublishError::DanglingSource
-    ));
+    let own = of_edition(1, MAX_REINSERTED_VALUES as u32 + 1);
+    assert!(matches!(rejected(shoot(&k, &shot_from(vec![own]))), PublishError::DanglingSource));
     // A draft its shooter may not read is withheld, however much of it
     // the shot names.
     assert!(matches!(
-        rejected(vs.publish(p1, &pdoc(), &from_the_draft(&[(1, MAX_REINSERTED_VALUES + 1)]), &no_one)),
+        rejected(vs.publish(P1, &pdoc(), &from_the_draft(&[(1, MAX_REINSERTED_VALUES + 1)]), &no_one)),
         PublishError::Withheld(d) if d == doc1()
     ));
     assert_eq!(k.current_seq(), before, "every refusal commits nothing");
@@ -362,31 +297,16 @@ fn a_shot_reinserts_a_drafts_one_byte_values_as_one_stretch() {
     // ispan — one entry, the bytes in order at the trunk's three fresh
     // addresses, each answering as a byte of a stretch — where re-minting
     // each as a one-byte value would carry the old form into every edition.
-    let p1 = Caller::Principal(PrincipalId(1));
     let mut content = ContentStore::default();
     for (k, byte) in (1..=3u32).zip(b"abc") {
         let cw = stage_write(&content, ca(k), Val::new([*byte])).expect("fresh");
         content = content.apply_write(&cw);
     }
-    let m5 = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace {
-        doc: doc1(),
-        at: n(1),
-        ispans: vec![ispan(&ca(1), 3)],
-    });
+    let m5 = arranging(&doc1(), vec![ispan(&ca(1), 3)]);
     let k = mem_kernel_of(ShotWorld { m3: seeded_m3(), content, m5 });
     let stored = k.snapshot().world().content().len();
-    let anyone = |_: &ShotWorld, _: &Address| true;
-    let shot = Shot {
-        base: None,
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![ShotIspan { origin: doc1(), ispan: ispan(&ca(1), 3) }],
-        stretches: Vec::new(),
-    };
-    let (member, _) = Vstream::new(&k)
-        .publish(p1, &pdoc(), &shot, &anyone)
-        .expect("the birth shot commits");
+    let shot = birth_shot(vec![], &[(doc1(), ca(1), 3)]);
+    let (member, _) = shoot(&k, &shot).expect("the birth shot commits");
     let s = k.snapshot();
     let (m5, content) = (s.world().m5(), s.world().content());
     assert_eq!(m5.content_count(&member), n(3), "three positions re-inserted");
@@ -409,14 +329,10 @@ fn an_empty_shot_mints_its_member_places_nothing_and_journals_its_terms() {
     // arrangement, as an empty fork's does — while the member's terms are
     // noted (nothing placed, the base and its extent as the shot named
     // them) and, the member being the chain's second, no birth extent.
-    let p1 = Caller::Principal(PrincipalId(1));
     let k = shot_kernel(vec![], &[]);
     let before = k.snapshot().world().m5().clone();
-    let anyone = |_: &ShotWorld, _: &Address| true;
     let shot = shot_off_the_head(0, vec![]);
-    let (member, _) = Vstream::new(&k)
-        .publish(p1, &pdoc(), &shot, &anyone)
-        .expect("an empty shot commits");
+    let (member, _) = shoot(&k, &shot).expect("an empty shot commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
     assert!(s.world().m3().is_registered_document(&member), "the member is minted");
@@ -449,41 +365,21 @@ fn a_shot_refused_after_its_reinsert_is_staged_leaves_no_mint_no_write_and_no_me
     // One own ispan shorter, the same shot commits, its re-insert landing
     // where the refused one staged its mint. The own ispans open at pca(4):
     // the fresh identity lands at pca(1), which an ispan at pca(2) would join.
-    let p1 = Caller::Principal(PrincipalId(1));
     let ordinals: Vec<u32> = (1..=MAX_PLACED_ISPANS as u32 + 1).map(|o| 2 * o).collect();
     let k = shot_kernel(vec![], &ordinals);
     let vs = Vstream::new(&k);
     let values = vec![Val::new(&b"d"[..])];
-    vs.insert(p1, &doc1(), vp(1, 1), values, Deposit::Undeclared, AsOf::Typed(k.current_seq()))
+    vs.insert(P1, &doc1(), vp(1, 1), values, Deposit::Undeclared, now(&k))
         .expect("the draft holds one value, at ca(1)");
-    let anyone = |_: &ShotWorld, _: &Address| true;
     // The shot whose own ispans fall `short` of the budget.
-    let carrying_past = |short: u32| Shot {
-        base: Some(Base {
-            member: pdoc_member(),
-            extent: n(0),
-        }),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: std::iter::once(ShotIspan {
-            origin: doc1(),
-            ispan: ispan(&ca(1), 1),
-        })
-        .chain(ordinals[1..=MAX_PLACED_ISPANS + 1 - short as usize].iter().map(|&o| ShotIspan {
-            origin: pdoc(),
-            ispan: ispan(&pca(o), 1),
-        }))
-        .collect(),
-        stretches: Vec::new(),
+    let carrying_past = |short: u32| {
+        let own = ordinals[1..=MAX_PLACED_ISPANS + 1 - short as usize].iter().map(|&o| of_edition(o, 1));
+        Shot { draft: Some(doc1()), ..shot_off_the_head(0, std::iter::once(of_doc1(1, 1)).chain(own).collect()) }
     };
     let before = k.current_seq();
     let stored = k.snapshot().world().content().len();
     let frontier = k.snapshot().world().m3().next_content_address(&pdoc());
-    assert!(matches!(
-        rejected(vs.publish(p1, &pdoc(), &carrying_past(1), &anyone)),
-        PublishError::TooManyIspans
-    ));
+    assert!(matches!(rejected(shoot(&k, &carrying_past(1))), PublishError::TooManyIspans));
     let s = k.snapshot();
     let (m3, content) = (s.world().m3(), s.world().content());
     assert_eq!(k.current_seq(), before, "no Seq drawn");
@@ -497,8 +393,7 @@ fn a_shot_refused_after_its_reinsert_is_staged_leaves_no_mint_no_write_and_no_me
         !m3.is_registered_document(&a(&[1, 0, 1, 0, 65, 2])),
         "no member"
     );
-    let (member, _) = vs
-        .publish(p1, &pdoc(), &carrying_past(2), &anyone)
+    let (member, _) = shoot(&k, &carrying_past(2))
         .expect("the re-insert and one own ispan fewer place exactly the budget");
     let s = k.snapshot();
     assert_eq!(s.world().m5().content_ispan_count(&member), MAX_PLACED_ISPANS);
@@ -536,14 +431,8 @@ fn kernel_holding(content: ContentStore) -> Kernel<ShotWorld> {
 /// The birth shot of pdoc from `ispans`, each `(origin, start, width)`, the
 /// rendering draft doc1 and `also` beside it.
 fn birth_shot(also: Vec<Address>, ispans: &[(Address, Address, u32)]) -> Shot {
-    Shot {
-        base: None,
-        draft: Some(doc1()),
-        also,
-        keep_base: false,
-        ispans: ispans.iter().map(|(origin, start, width)| ShotIspan { origin: origin.clone(), ispan: ispan(start, *width) }).collect(),
-        stretches: Vec::new(),
-    }
+    let ispans = ispans.iter().map(|(origin, start, width)| ShotIspan { origin: origin.clone(), ispan: ispan(start, *width) }).collect();
+    Shot { draft: Some(doc1()), also, ..shot_of(ispans) }
 }
 
 /// Stages `shot` into pdoc in one transaction, its walk of the drafts'
@@ -557,11 +446,9 @@ fn staged_counting(k: &Kernel<ShotWorld>, shot: &Shot) -> (Result<(Address, Pair
 /// the staging's answer, the stored pieces of the drafts' ispans it walked,
 /// and the lookups its existence walk made of the by-reference ispans.
 fn staged_probing(k: &Kernel<ShotWorld>, shot: &Shot) -> (Result<(Address, Pairing), PublishError>, u64, u64) {
-    let p1 = Caller::Principal(PrincipalId(1));
-    let anyone = |_: &ShotWorld, _: &Address| true;
     let keys = [head_lock_key(&pdoc()), M3State::content_lock_key(&pdoc())];
     let (mut walked, mut probed) = (0u64, 0u64);
-    let staged = k.transact(&keys, |stg| stage_publish_stepped(stg, p1, &pdoc(), shot, &anyone, &mut |pieces| walked += pieces, &mut |lookups| probed += lookups));
+    let staged = k.transact(&keys, |stg| stage_publish_stepped(stg, P1, &pdoc(), shot, &anyone, &mut |pieces| walked += pieces, &mut |lookups| probed += lookups));
     let staged = match staged {
         Ok((answer, _)) => Ok(answer),
         Err(TxnError::Rejected(refused)) => Err(refused),
@@ -806,14 +693,8 @@ fn a_shot_past_the_positions_is_refused_with_no_piece_walked_and_one_past_the_un
 /// A shot off `pdoc_member()` at `extent` that replaces one position of it,
 /// the one at `start`, by `placed`.
 fn one_stretch_off_the_head(extent: u32, start: u32, placed: ShotIspan) -> Shot {
-    Shot {
-        base: Some(Base { member: pdoc_member(), extent: n(extent) }),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![placed],
-        stretches: vec![crate::ShotStretch { start: n(start), width: n(1), count: 1 }],
-    }
+    let stretches = vec![crate::ShotStretch { start: n(start), width: n(1), count: 1 }];
+    Shot { stretches, ..shot_off_the_head(extent, vec![placed]) }
 }
 
 #[test]
@@ -823,23 +704,20 @@ fn the_admission_of_a_stretch_shot_settles_its_own_ispans_and_reads_no_ispan_of_
     // and, its origin readable, builds no union of the base: the admission's
     // two walks read nothing of the 5,000. The head here windows doc2 at
     // every second address, so every ispan of it is another document's.
-    let p1 = Caller::Principal(PrincipalId(1));
-    let doc2_ca = |ordinal: u32| a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal]);
     let count = 5_000u32;
-    let head_ispans: Vec<Ispan> = (1..=count).map(|i| ispan(&doc2_ca(2 * i), 1)).collect();
+    let head_ispans: Vec<Ispan> = (1..=count).map(|i| ispan(&d2(2 * i), 1)).collect();
     let k = shot_kernel(head_ispans, &[]);
     let s = k.snapshot();
     let world = s.world();
     let steps_of = |shot: &Shot, readable: &dyn Fn(&ShotWorld, &Address) -> bool| {
         let mut steps = 0u64;
-        let verdict = admit_stepped(world, p1, &pdoc(), shot, readable, &mut |n| steps += n).map(|_| ());
+        let verdict = admit_stepped(world, P1, &pdoc(), shot, readable, &mut |n| steps += n).map(|_| ());
         (verdict, steps)
     };
-    let anyone = |_: &ShotWorld, _: &Address| true;
     let no_one = |_: &ShotWorld, _: &Address| false;
     // A window the head does not arrange, its origin readable: one ispan
     // settled, no ispan of the base read.
-    let fresh_window = one_stretch_off_the_head(count, 2_500, ShotIspan { origin: doc2(), ispan: ispan(&doc2_ca(1), 1) });
+    let fresh_window = one_stretch_off_the_head(count, 2_500, ShotIspan { origin: doc2(), ispan: ispan(&d2(1), 1) });
     assert_eq!(steps_of(&fresh_window, &anyone), (Ok(()), 1), "the change's one ispan, and nothing of the base");
     // The carried test is asked only of an ispan whose origin the reader may
     // not read — and only then is the base's union built, once: the ispan
@@ -847,7 +725,7 @@ fn the_admission_of_a_stretch_shot_settles_its_own_ispans_and_reads_no_ispan_of_
     let (verdict, steps) = steps_of(&fresh_window, &no_one);
     assert_eq!(verdict, Err(PublishError::Withheld(doc2())), "withheld, and the head does not arrange it");
     assert_eq!(steps, 1 + u64::from(count));
-    let carried = one_stretch_off_the_head(count, 2_500, ShotIspan { origin: doc2(), ispan: ispan(&doc2_ca(2), 1) });
+    let carried = one_stretch_off_the_head(count, 2_500, ShotIspan { origin: doc2(), ispan: ispan(&d2(2), 1) });
     assert_eq!(
         steps_of(&carried, &no_one),
         (Ok(()), 1 + u64::from(count)),
@@ -855,7 +733,7 @@ fn the_admission_of_a_stretch_shot_settles_its_own_ispans_and_reads_no_ispan_of_
     );
     // The whole form is the same admission: its ispans settled, one an ispan, and
     // no union where every origin is readable.
-    let whole = shot_off_the_head(count, (1..=count).map(|i| ShotIspan { origin: doc2(), ispan: ispan(&doc2_ca(2 * i), 1) }).collect());
+    let whole = shot_off_the_head(count, (1..=count).map(|i| ShotIspan { origin: doc2(), ispan: ispan(&d2(2 * i), 1) }).collect());
     assert_eq!(steps_of(&whole, &anyone), (Ok(()), u64::from(count)));
 }
 
@@ -865,35 +743,30 @@ fn a_shot_stages_its_change_and_never_its_base_and_its_stretches_are_judged_befo
     // one-ispan change into a 5,000-ispan head, and the head's ispans in none of
     // it. A stretch list the request's arithmetic refuses is refused before
     // any registration is asked and stages nothing.
-    let p1 = Caller::Principal(PrincipalId(1));
     let count = 5_000u32;
     let ordinals: Vec<u32> = (1..=count + 1).map(|o| 2 * o).collect();
     let head_ispans: Vec<Ispan> = ordinals[..count as usize].iter().map(|&o| ispan(&pca(o), 1)).collect();
     let k = shot_kernel(head_ispans.clone(), &ordinals);
-    let anyone = |_: &ShotWorld, _: &Address| true;
-    let own = |ordinal: u32| ShotIspan { origin: pdoc(), ispan: ispan(&pca(ordinal), 1) };
+    let own = |ordinal: u32| of_edition(ordinal, 1);
     let shot = one_stretch_off_the_head(count, 2_500, own(ordinals[count as usize]));
     Staged::take();
     let before = k.current_seq();
-    let (member, _) = Vstream::new(&k).publish(p1, &pdoc(), &shot, &anyone).expect("the stretch shot commits");
+    let (member, _) = shoot(&k, &shot).expect("the stretch shot commits");
     assert_eq!(Staged::take(), Staged { mints: 1, writes: 0, stretches: 0, placements: 1 });
     let s = k.snapshot();
     let mut expected = head_ispans.clone();
     expected[2_499] = ispan(&pca(ordinals[count as usize]), 1);
-    assert_eq!(s.world().m5().content_ispans(&member).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), expected);
+    assert_eq!(content_of(s.world().m5(), &member), expected);
     assert!(k.current_seq() > before, "the shot committed");
     // Each fault of the list's arithmetic, at the store: refused, nothing
     // staged, no position taken.
     let with = |stretches: Vec<(u32, u32, usize)>, ispans: Vec<ShotIspan>, base: bool| Shot {
         base: base.then(|| Base { member: pdoc_member(), extent: n(count) }),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans,
         stretches: stretches
             .into_iter()
             .map(|(start, width, count)| crate::ShotStretch { start: n(start), width: n(width), count })
             .collect(),
+        ..shot_of(ispans)
     };
     let faulty = [
         ("no base", with(vec![(1, 0, 1)], vec![own(2)], false)),
@@ -909,12 +782,9 @@ fn a_shot_stages_its_change_and_never_its_base_and_its_stretches_are_judged_befo
     for (label, shot) in faulty {
         assert!(shot.stretch_fault().is_some(), "{label}");
         Staged::take();
-        assert!(
-            matches!(rejected(Vstream::new(&k).publish(p1, &pdoc(), &shot, &anyone)), PublishError::BadStretches),
-            "{label}"
-        );
+        assert!(matches!(rejected(shoot(&k, &shot)), PublishError::BadStretches), "{label}");
         assert_eq!(Staged::take(), Staged::default(), "{label}: nothing staged");
-        assert!(matches!(shot_admission(k.snapshot().world(), p1, &pdoc(), &shot, &anyone), Err(PublishError::BadStretches)), "{label}");
+        assert!(matches!(shot_admission(k.snapshot().world(), P1, &pdoc(), &shot, &anyone), Err(PublishError::BadStretches)), "{label}");
     }
     assert_eq!(k.current_seq(), at, "no refusal took a position");
 }

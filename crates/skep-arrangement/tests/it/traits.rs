@@ -29,20 +29,14 @@ fn the_public_values_key_a_hash_set_by_the_equality_they_compare_on() {
     one_and_another(ispan(&ca(1), 2), ispan(&ca(1), 3));
     one_and_another(IspanError::ZeroWidth, IspanError::NotAnElementPosition);
     one_and_another(vp(1, 2), vp(2, 1));
-    one_and_another(
-        VSpec { source: doc1(), span: vspan(1, 1, 2) },
-        VSpec { source: doc2(), span: vspan(1, 1, 2) },
-    );
+    one_and_another(vspec(&doc1(), 1, 2), vspec(&doc2(), 1, 2));
     one_and_another(P1, Caller::System);
     one_and_another(declared(), Deposit::Undeclared);
     // A declaration is the type it names: two classes are two declarations.
     one_and_another(Deposit::Declared(enroll_ty()), Deposit::Declared(retire_ty()));
-    one_and_another(shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&pdoc(), &pca(1), 2));
+    one_and_another(from_pdoc(1, 1), from_pdoc(1, 2));
     one_and_another(base(&pdoc(), 1), base(&pdoc(), 2));
-    one_and_another(
-        Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
-        Shot { base: Some(base(&pdoc(), 0)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
-    );
+    one_and_another(birth_shot(vec![]), shot_off(&pdoc(), 0, vec![]));
     // The birth bit is part of the terms: a base extent of zero and no base
     // at all are two terms, and they key two entries.
     one_and_another(
@@ -147,7 +141,7 @@ fn a_view_of_an_ispan_copies_compares_and_keys_a_set_as_the_ispan_it_stands_for(
     let k = mem_kernel();
     insert_abc(&k);
     let vs = Vstream::new(&k);
-    let specs: Vec<VSpec> = [3u32, 1, 2, 1].into_iter().map(|at| VSpec { source: doc1(), span: vspan(1, at, 1) }).collect();
+    let specs: Vec<VSpec> = [3u32, 1, 2, 1].into_iter().map(|at| vspec(&doc1(), at, 1)).collect();
     vs.copy(P1, &doc2(), vp(1, 1), &specs, now(&k)).expect("the copy commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
@@ -177,7 +171,7 @@ fn the_op_handle_copies_as_the_reference_it_is() {
     let k = mem_kernel();
     let vs = Vstream::new(&k);
     copies(vs);
-    vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a")], Deposit::Undeclared, now(&k))
+    vs.insert(P1, &doc1(), vp(1, 1), letters(b"a"), Deposit::Undeclared, now(&k))
         .expect("the handle is still usable after being copied out");
 }
 

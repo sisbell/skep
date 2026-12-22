@@ -3,8 +3,8 @@
 
 use skep_address::{Address, Nat, Span};
 use skep_arrangement::{
-    reading_surface, seat_link, Caller, Change, Deposit, DraftBase, Edit, HasM5, M5Rec, Marker,
-    Placed, Ispan, SetMerge, Shot, VSpec, Vstream,
+    reading_surface, seat_link, Change, DraftBase, Edit, HasM5, M5Rec, Marker, Placed, Ispan,
+    SetMerge, VSpec, Vstream,
 };
 use skep_kernel::Kernel;
 use skep_namespace::{HasM3, PrincipalId};
@@ -39,16 +39,14 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
     {
         let k = Kernel::<World>::open(cfg_fsync(dir.path()), genesis()).expect("open");
         let vs = Vstream::new(&k);
-        vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], Deposit::Undeclared, now(&k))
-            .expect("insert commits");
-        vs.insert(P1, &pdoc(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], declared(), now(&k))
-            .expect("deposit commits");
+        type_into(&k, &doc1(), 1, b"abc").expect("insert commits");
+        deposit_into(&k, &pdoc(), 1, b"abc").expect("deposit commits");
         // The staging draft of the memberless edition, and a merge landed in
         // it: the draft set to the edition's last two positions, its base the
         // edition at three, the marker stamped at the landing's own commit.
         (staged, _) = vs.stage(PrincipalId(1), &pdoc()).expect("the staging draft");
         let merged = |at| Whole {
-            ispans: vec![shot_ispan(&pdoc(), &pca(2), 2)],
+            ispans: vec![from_pdoc(2, 2)],
             head: Some(base(&pdoc(), 3)),
             base: Some(base(&pdoc(), 3)),
             merge: Some(SetMerge { sides: vec![doc2()], at }),
@@ -59,7 +57,7 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
         // cleared and its stamp kept — and put back at the landing's
         // position: a base record and a restore record, both replayed.
         let taken_out = Whole {
-            ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)],
+            ispans: vec![from_pdoc(1, 3)],
             head: None,
             base: Some(base(&pdoc(), 3)),
             merge: None,
@@ -67,9 +65,8 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
         set_whole(&k, P1, &staged, &taken_out, now(&k)).expect("the merge taken out");
         set_whole(&k, P1, &staged, &merged(Some(landed_at)), now(&k)).expect("the merge put back");
         vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).expect("delete commits");
-        vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"x"), val(b"y"), val(b"z")], Deposit::Undeclared, now(&k))
-            .expect("the second draft takes three values");
-        vs.rearrange(P1, &doc2(), &[vp(1, 1), vp(1, 2), vp(1, 4)], now(&k))
+        type_into(&k, &doc2(), 1, b"xyz").expect("the second draft takes three values");
+        vs.rearrange(P1, &doc2(), &cuts([1, 2, 4]), now(&k))
             .expect("rearrange commits"); // pivot: x | y z → y z x
         seat_link(&k, &pdoc(), &link1).expect("seat commits");
         let (minted, _) = vs.version(PrincipalId(2), &pdoc(), None).expect("fork commits");
@@ -77,25 +74,10 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
         // A source deposit AFTER the fork: on replay the VersionSnapshot must
         // fold at its own journal slot and read pdoc as it was there, not as
         // the source ends up.
-        vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"d")], declared(), now(&k))
-            .expect("post-fork source deposit commits");
+        deposit_into(&k, &pdoc(), 4, b"d").expect("post-fork source deposit commits");
         // The shot: the edition's four positions by reference and doc1's
         // surviving `c` re-inserted as fresh identity — the member holds five.
-        let readable = readable_by(PrincipalId(1));
-        let (member, _) = vs
-            .publish(
-                P1,
-                &pdoc(),
-                &Shot {
-                    base: Some(base(&pdoc(), 4)),
-                    draft: Some(doc1()),
-                    also: vec![],
-                    keep_base: false,
-                    ispans: vec![shot_ispan(&pdoc(), &pca(1), 4), shot_ispan(&doc1(), &ca(3), 1)],
-                    stretches: Vec::new(),
-                },
-                &readable,
-            )
+        let (member, _) = shoot(&k, &shot_from(&doc1(), &pdoc(), 4, vec![from_pdoc(1, 4), from_doc1(3, 1)]))
             .expect("the shot commits");
         assert_eq!(member, vdoc());
         let s = k.snapshot();
@@ -178,9 +160,7 @@ fn the_arrangement_survives_durable_recovery_by_checkpoint_and_replay() {
     let terms = m5.shot_terms(&vdoc()).expect("the replayed shot carries its terms");
     assert_eq!((terms.base.as_ref(), terms.base_extent.as_ref()), (Some(&pdoc()), Some(&n(4))));
     // The recovered arrangement still drives edits.
-    let vs = Vstream::new(&k);
-    vs.insert(P1, &doc1(), vp(1, 3), vec![val(b"e")], Deposit::Undeclared, now(&k))
-        .expect("post-recovery insert commits");
+    type_into(&k, &doc1(), 3, b"e").expect("post-recovery insert commits");
 }
 
 /// How many documents' content [`place_far_and_wide`] places ispans of.
@@ -224,16 +204,16 @@ fn origins_held(k: &Kernel<World>) -> u64 {
 /// the later fork.
 fn fragment_and_fork(k: &Kernel<World>) -> Address {
     let vs = Vstream::new(k);
-    vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"c")], Deposit::Undeclared, now(k)).expect("insert commits");
+    type_into(k, &doc1(), 1, b"abc").expect("insert commits");
     // Every third spec names doc1's `a`, `b` or `c` in turn, so no two
     // neighbours are I-adjacent: 2,000 ispans, a tree of several levels.
-    let specs: Vec<VSpec> = (0..2_000u32).map(|i| VSpec { source: doc1(), span: vspan(1, 3 - i % 3, 1) }).collect();
+    let specs: Vec<VSpec> = (0..2_000u32).map(|i| vspec(&doc1(), 3 - i % 3, 1)).collect();
     vs.copy(P1, &doc2(), vp(1, 1), &specs, now(k)).expect("the copy commits");
     place_far_and_wide(k);
     vs.version(PrincipalId(2), &doc2(), Some(false)).expect("the first fork");
     vs.delete(P1, &doc2(), vp(1, 700), n(9), now(k)).expect("delete commits");
     let (fork, _) = vs.version(PrincipalId(2), &doc2(), Some(false)).expect("the second fork");
-    vs.rearrange(P1, &doc2(), &[vp(1, 100), vp(1, 300), vp(1, 1_200)], now(k)).expect("rearrange commits");
+    vs.rearrange(P1, &doc2(), &cuts([100, 300, 1_200]), now(k)).expect("rearrange commits");
     fork
 }
 
@@ -243,11 +223,10 @@ fn edit_on(k: &Kernel<World>, fork: &Address) {
     let vs = Vstream::new(k);
     let changes = [40u32, 900, 1_500]
         .into_iter()
-        .map(|at| Change { at: vp(1, at), width: n(2), placed: Placed::Values(vec![val(b"x"), val(b"y")]) })
+        .map(|at| Change { at: vp(1, at), width: n(2), placed: Placed::Values(letters(b"xy")) })
         .collect();
     vs.edit(P1, &doc2(), Edit { changes, head: None, base: None, merge: None }, now(k)).expect("the edit lands");
-    vs.insert(Caller::Principal(PrincipalId(2)), fork, vp(1, 1_000), vec![val(b"z")], Deposit::Undeclared, now(k))
-        .expect("the fork's own insert commits");
+    type_as(k, P2, fork, 1_000, b"z").expect("the fork's own insert commits");
     vs.version(PrincipalId(3), &doc2(), Some(false)).expect("the third fork");
 }
 

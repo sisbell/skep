@@ -10,9 +10,9 @@ use skep_address::{Address, SpanSet};
 use skep_arrangement::{
     head_lock_key, reading_surface, seat_link, stage_publish, trunk_head, Base, Deposit, DraftBase,
     HasM5, M5State, MintedIspan, PublishError, Ispan, SegmentIspan, Shot, ShotIspan, ShotStretch,
-    ShotTerms, VSpec, Vstream,
+    ShotTerms, Vstream,
 };
-use skep_content::{ContentStore, HasContent};
+use skep_content::HasContent;
 use skep_namespace::{HasM3, M3State, PrincipalId};
 
 use crate::common::*;
@@ -21,35 +21,6 @@ use crate::common::*;
 /// address of the draft" is asserted over.
 fn ispan_starts(m5: &M5State, doc: &Address) -> Vec<Address> {
     m5.content_ispans(doc).map(|r| r.i_start().clone()).collect()
-}
-
-/// One item of a shot's signed body as it spells the address form: a
-/// position of a VALUE ispan by its value, and a WINDOW by its ispan — so the
-/// ispans a value stretch was named by, and the addresses they name, are
-/// spelled by nothing, and consecutive value ispans read as the ONE stretch
-/// the body's segments make of them.
-#[derive(Debug, PartialEq)]
-enum Spelled {
-    Value(Vec<u8>),
-    Window(Ispan),
-}
-
-/// `form` as the signed body spells it, each value ispan's values read off
-/// `content`.
-fn spelled(form: &[SegmentIspan], content: &ContentStore) -> Vec<Spelled> {
-    let mut out = Vec::new();
-    for segment_ispan in form {
-        match segment_ispan {
-            SegmentIspan::Value(ispan) => out.extend(ispan.addrs().map(|a| {
-                let value = content
-                    .value_at(a.tumbler())
-                    .expect("a value ispan's position holds a value");
-                Spelled::Value(value.as_bytes().to_vec())
-            })),
-            SegmentIspan::Window(ispan) => out.push(Spelled::Window(ispan.clone())),
-        }
-    }
-    out
 }
 
 #[test]
@@ -62,26 +33,16 @@ fn a_shot_appends_the_next_trunk_member_from_the_clients_ispans() {
     // under the edition's own I-space — no address of the draft survives.
     let k = mem_kernel();
     let vs = deposit_abc(&k);
-    vs.copy(P1, &doc1(), vp(1, 1), &[VSpec { source: pdoc(), span: vspan(1, 1, 3) }], now(&k))
-        .expect("the staging copy shares identity");
-    vs.insert(P1, &doc1(), vp(1, 4), vec![val(b"d"), val(b"e")], Deposit::Undeclared, now(&k))
-        .expect("the stager types");
+    vs.copy(P1, &doc1(), vp(1, 1), &[vspec(&pdoc(), 1, 3)], now(&k)).expect("the staging copy shares identity");
+    type_into(&k, &doc1(), 4, b"de").expect("the stager types");
     // A home link seated in the base: the shot places content alone, so it
     // stays the base's (CL-OWN, PUB-2.12) and the member is born with an
     // empty link subspace.
     seat_link(&k, &pdoc(), &a(&[1, 0, 1, 0, nth_doc(3), 0, 2, 1]))
         .expect("a home link seats into the edition");
-    let readable = readable_by(PrincipalId(1));
-    let shot = Shot {
-        base: Some(base(&pdoc(), 3)),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc1(), &ca(1), 2)],
-        stretches: Vec::new(),
-    };
+    let shot = shot_from(&doc1(), &pdoc(), 3, vec![from_pdoc(1, 3), from_doc1(1, 2)]);
     let before = k.current_seq();
-    let (member, seq) = vs.publish(P1, &pdoc(), &shot, &readable).expect("the shot commits");
+    let (member, seq) = shoot(&k, &shot).expect("the shot commits");
     assert_eq!(member, vdoc(), "the chain's first member");
     assert_eq!(seq, k.current_seq(), "one commit");
     assert!(seq > before);
@@ -94,8 +55,8 @@ fn a_shot_appends_the_next_trunk_member_from_the_clients_ispans() {
     // The re-inserted text continues the edition's own content chain, so it
     // coalesces with the by-reference ispan: ONE ispan under pdoc.
     assert_eq!(
-        m5.content_ispans(&member).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(),
-        vec![Ispan::new(pca(1), n(5)).expect("an ispan")]
+        content_ispans_of(&s, &member),
+        vec![ispan(&pca(1), 5)]
     );
     assert_eq!(read_v(&s, &member, 4), b"d".to_vec());
     assert_eq!(read_v(&s, &member, 5), b"e".to_vec());
@@ -113,7 +74,7 @@ fn a_shot_appends_the_next_trunk_member_from_the_clients_ispans() {
     // candidate rather than the only one, and the present-containment
     // narrowing `project` picks it out alone: neither the edition's pre-chain
     // arrangement nor the draft arranges a fresh address.
-    let fresh = SpanSet::singleton(Ispan::new(pca(4), n(2)).expect("an ispan").iextent());
+    let fresh = SpanSet::singleton(ispan(&pca(4), 2).iextent());
     let candidates = m5.docs_ever_containing(&fresh);
     assert!(candidates.contains(&member), "the member placed the fresh ispan: {candidates:?}");
     assert!(!m5.project(&member, &fresh).is_empty(), "the member arranges the fresh ispan");
@@ -138,25 +99,11 @@ fn a_shot_places_the_ispans_the_client_rendered_not_what_the_draft_holds_at_comm
     // from the bytes the permascroll keeps (P0). Judged against what the
     // draft arranges at commit — for existence or for the re-insert — the
     // shot would be refused `DanglingSource`, or born `a c`.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c, memberless
-    insert_abc(&k); // the draft doc1: a b c at ca(1..3)
+    let k = edition_and_draft();
+    let vs = Vstream::new(&k);
     vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k))
         .expect("the stager un-arranges b after the render");
-    let (member, _) = vs
-        .publish(
-            P1,
-            &pdoc(),
-            &Shot {
-                base: Some(base(&pdoc(), 3)),
-                draft: Some(doc1()),
-                also: vec![],
-                keep_base: false,
-                ispans: vec![shot_ispan(&doc1(), &ca(1), 3)],
-                stretches: Vec::new(),
-            },
-            &readable_by(PrincipalId(1)),
-        )
+    let (member, _) = shoot(&k, &shot_from(&doc1(), &pdoc(), 3, vec![from_doc1(1, 3)]))
         .expect("the shot places what the client rendered");
     let s = k.snapshot();
     let got: Vec<Vec<u8>> = (1..=3).map(|i| read_v(&s, &member, i)).collect();
@@ -179,32 +126,18 @@ fn a_window_stays_a_window_and_a_daughter_lands_under_its_base() {
     let k = mem_kernel();
     let vs = deposit_abc(&k);
     let readable = readable_by(PrincipalId(1));
-    let (member1, _) = vs
-        .publish(
-            P1,
-            &pdoc(),
-            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() },
-            &readable,
-        )
-        .expect("the first member");
+    let (member1, _) = shoot(&k, &shot_off(&pdoc(), 3, vec![from_pdoc(1, 3)])).expect("the first member");
     assert_eq!(member1, vdoc());
     // The window's origin: doc2, P1's own private draft (readable to P1).
-    vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"w")], Deposit::Undeclared, now(&k)).expect("doc2 holds a byte");
-    let w = a(&[1, 0, 1, 0, nth_doc(2), 0, 1, 1]);
-    let staged = |member: &Address| Shot {
-        base: Some(base(member, 3)),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc2(), &w, 1)],
-        stretches: Vec::new(),
-    };
+    type_into(&k, &doc2(), 1, b"w").expect("doc2 holds a byte");
+    let w = ca2(1);
+    let staged = |member: &Address| shot_off(member, 3, vec![from_pdoc(1, 3), from_doc2(1, 1)]);
     // Shot A off the head member1 → the trunk's next member.
-    let (member2, _) = vs.publish(P1, &pdoc(), &staged(&member1), &readable).expect("A commits");
+    let (member2, _) = shoot(&k, &staged(&member1)).expect("A commits");
     assert_eq!(member2, a(&[1, 0, 1, 0, nth_doc(3), 2]));
     // Shot B, ALSO staged off member1, after A landed → member1's daughter,
     // and no refusal (PUB-2.38: the gesture never fails for want of a base).
-    let (daughter, _) = vs.publish(P1, &pdoc(), &staged(&member1), &readable).expect("B commits");
+    let (daughter, _) = shoot(&k, &staged(&member1)).expect("B commits");
     assert_eq!(daughter, a(&[1, 0, 1, 0, nth_doc(3), 1, 1]), "the nested form (PUB-2.55)");
     let s = k.snapshot();
     let m5 = s.world().m5();
@@ -220,9 +153,7 @@ fn a_window_stays_a_window_and_a_daughter_lands_under_its_base() {
     assert_eq!(reading_surface(s.world().m3(), &daughter), daughter);
     assert_eq!(reading_surface(s.world().m3(), &member1), member1);
     // And a member is itself a base: a shot off the daughter nests again.
-    let (granddaughter, _) = vs
-        .publish(P1, &pdoc(), &staged(&daughter), &readable)
-        .expect("nests again");
+    let (granddaughter, _) = shoot(&k, &staged(&daughter)).expect("nests again");
     assert_eq!(granddaughter, a(&[1, 0, 1, 0, nth_doc(3), 1, 1, 1]));
     // A shot may name a member as `doc`: it is the document's shot.
     let (member3, _) = vs
@@ -240,41 +171,17 @@ fn a_declared_deposit_in_the_staging_interval_is_carried_by_the_shot() {
     // nothing lost.
     let k = mem_kernel();
     let vs = deposit_abc(&k);
-    let readable = readable_by(PrincipalId(1));
-    let (member1, _) = vs
-        .publish(
-            P1,
-            &pdoc(),
-            &Shot { base: Some(base(&pdoc(), 3)), draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() },
-            &readable,
-        )
-        .expect("the head");
+    let (member1, _) = shoot(&k, &shot_off(&pdoc(), 3, vec![from_pdoc(1, 3)])).expect("the head");
     // The stager copies the head's three positions and drops the middle one.
-    vs.copy(P1, &doc1(), vp(1, 1), &[VSpec { source: member1.clone(), span: vspan(1, 1, 3) }], now(&k))
-        .expect("staged");
+    vs.copy(P1, &doc1(), vp(1, 1), &[vspec(&member1, 1, 3)], now(&k)).expect("staged");
     vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).expect("the stager un-arranges b");
     // The interval's deposit: into the BARE address, landing in the head.
-    let (start, _) = vs
-        .insert(P1, &pdoc(), vp(1, 4), vec![val(b"z")], declared(), now(&k))
-        .expect("a deposit at the head's fresh position");
+    let (start, _) = deposit_into(&k, &pdoc(), 4, b"z").expect("a deposit at the head's fresh position");
     assert_eq!(start, pca(4), "minted under the document's own content chain");
     assert_eq!(k.snapshot().world().m5().content_count(&member1), n(4), "it landed in the HEAD (PUB-2.66)");
     assert_eq!(k.snapshot().world().m5().content_count(&pdoc()), n(3), "not in the pre-chain arrangement");
     // The shot: the client's rendering (a, c) with the extent its copy took.
-    let (member2, _) = vs
-        .publish(
-            P1,
-            &pdoc(),
-            &Shot {
-                base: Some(base(&member1, 3)),
-                draft: None,
-                also: vec![],
-                keep_base: false,
-                ispans: vec![shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&pdoc(), &pca(3), 1)],
-                stretches: Vec::new(),
-            },
-            &readable,
-        )
+    let (member2, _) = shoot(&k, &shot_off(&member1, 3, vec![from_pdoc(1, 1), from_pdoc(3, 1)]))
         .expect("the shot commits");
     let s = k.snapshot();
     let got: Vec<Vec<u8>> = (1..=3).map(|i| read_v(&s, &member2, i)).collect();
@@ -282,26 +189,11 @@ fn a_declared_deposit_in_the_staging_interval_is_carried_by_the_shot() {
     assert_eq!(s.world().m5().content_count(&member2), n(3));
     // A pinned base never grows, so a daughter shot with the full extent
     // carries nothing extra; an extent one past the base's count is refused.
-    let daughter_shot = Shot {
-        base: Some(base(&member1, 4)),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 4)],
-        stretches: Vec::new(),
-    };
-    let (daughter, _) = vs.publish(P1, &pdoc(), &daughter_shot, &readable).expect("a daughter");
+    let daughter_shot = shot_off(&member1, 4, vec![from_pdoc(1, 4)]);
+    let (daughter, _) = shoot(&k, &daughter_shot).expect("a daughter");
     assert_eq!(daughter, a(&[1, 0, 1, 0, nth_doc(3), 1, 1]));
     assert_eq!(k.snapshot().world().m5().content_count(&daughter), n(4));
-    assert!(matches!(
-        rejected(vs.publish(
-            P1,
-            &pdoc(),
-            &Shot { base: Some(base(&member1, 5)), draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
-            &readable
-        )),
-        PublishError::BaseExtentTooLarge
-    ));
+    assert!(matches!(rejected(shoot(&k, &shot_off(&member1, 5, vec![]))), PublishError::BaseExtentTooLarge));
 }
 
 #[test]
@@ -316,16 +208,9 @@ fn the_birth_shape_carries_no_tail_and_a_memberless_base_carries_its_deposits() 
     // sees it.
     let birth = |base_named: Option<Base>| {
         let k = mem_kernel();
-        let vs = deposit_abc(&k); // pdoc: a b c, memberless
-        vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"z")], declared(), now(&k))
-            .expect("a deposit into the memberless edition, after the render");
-        let (member, _) = vs
-            .publish(
-                P1,
-                &pdoc(),
-                &Shot { base: base_named, draft: None, also: vec![], keep_base: false, ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)], stretches: Vec::new() },
-                &readable_by(PrincipalId(1)),
-            )
+        deposit_abc(&k); // pdoc: a b c, memberless
+        deposit_into(&k, &pdoc(), 4, b"z").expect("a deposit into the memberless edition, after the render");
+        let (member, _) = shoot(&k, &Shot { base: base_named, ..birth_shot(vec![from_pdoc(1, 3)]) })
             .expect("the birth shot commits");
         assert_eq!(member, vdoc(), "the chain's first member, either way");
         let s = k.snapshot();
@@ -351,25 +236,9 @@ fn the_birth_extent_of_a_shot_born_version_counts_its_whole_placement_and_no_lat
     // it. A shot that staged any family as a placement of its own would note
     // as the birth only what its minting record carries, while every content
     // read and R answered as they do now; this read alone sees it.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // the staging draft doc1: a b c at ca(1..3)
-    vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"z")], declared(), now(&k))
-        .expect("a deposit into the memberless edition, after the render took three");
-    let (member, _) = vs
-        .publish(
-            P1,
-            &pdoc(),
-            &Shot {
-                base: Some(base(&pdoc(), 3)),
-                draft: Some(doc1()),
-                also: vec![],
-                keep_base: false,
-                ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc1(), &ca(1), 1)],
-                stretches: Vec::new(),
-            },
-            &readable_by(PrincipalId(1)),
-        )
+    let k = edition_and_draft();
+    deposit_into(&k, &pdoc(), 4, b"z").expect("a deposit into the memberless edition, after the render took three");
+    let (member, _) = shoot(&k, &shot_from(&doc1(), &pdoc(), 3, vec![from_pdoc(1, 3), from_doc1(1, 1)]))
         .expect("the birth version");
     assert_eq!(member, vdoc(), "the chain's first member");
     {
@@ -399,8 +268,7 @@ fn the_birth_extent_of_a_shot_born_version_counts_its_whole_placement_and_no_lat
         );
     }
     // A deposit into the head grows the member and not its birth.
-    vs.insert(P1, &pdoc(), vp(1, 6), vec![val(b"y")], declared(), now(&k))
-        .expect("a deposit landing in the head D.1");
+    deposit_into(&k, &pdoc(), 6, b"y").expect("a deposit landing in the head D.1");
     let s = k.snapshot();
     assert_eq!(s.world().m5().content_count(&member), n(6));
     assert_eq!(
@@ -420,15 +288,7 @@ fn a_birth_version_the_shot_minted_empty_is_noted_at_zero_and_carries_its_terms(
     // alone. The terms are read off the member: the count zero, and no base
     // and no base extent — the birth bit.
     let k = mem_kernel();
-    let vs = Vstream::new(&k);
-    let (member, _) = vs
-        .publish(
-            P1,
-            &pdoc(),
-            &Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
-            &readable_by(PrincipalId(1)),
-        )
-        .expect("an empty birth version, in the birth shape");
+    let (member, _) = shoot(&k, &birth_shot(vec![])).expect("an empty birth version, in the birth shape");
     assert_eq!(member, vdoc(), "the chain's first member");
     {
         let s = k.snapshot();
@@ -439,8 +299,7 @@ fn a_birth_version_the_shot_minted_empty_is_noted_at_zero_and_carries_its_terms(
             "the terms: nothing placed, no base — the birth bit"
         );
     }
-    vs.insert(P1, &pdoc(), vp(1, 1), vec![val(b"z")], declared(), now(&k))
-        .expect("a deposit landing in the head the shot minted");
+    deposit_into(&k, &pdoc(), 1, b"z").expect("a deposit landing in the head the shot minted");
     let s = k.snapshot();
     assert_eq!(s.world().m5().content_count(&member), n(1), "the head took the deposit");
     assert_eq!(
@@ -464,37 +323,19 @@ fn the_address_form_of_a_request_is_the_address_form_read_at_the_member() {
     // the member side CLIPS back at `placed`. And the terms the member carries
     // are the request's: `placed` the ispans' Σ width, `base` and `base_extent`
     // the base's.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // the staging draft doc1: a b c at ca(1..3)
-    vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"d"), val(b"e")], Deposit::Undeclared, now(&k))
-        .expect("doc2, the window's source: d e at its first two addresses");
-    let doc2_ca = |ordinal: u32| a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal]);
+    let k = edition_and_draft();
+    type_into(&k, &doc2(), 1, b"de").expect("doc2, the window's source: d e at its first two addresses");
     // Two windows onto doc2, adjacent; the draft's `a` re-inserted; the
     // edition's own `a b` by reference — with the base taken at two, so `c`
     // is the carried tail, I-adjacent to that last ispan.
-    let shot = Shot {
-        base: Some(base(&pdoc(), 2)),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![
-            shot_ispan(&doc2(), &doc2_ca(1), 1),
-            shot_ispan(&doc2(), &doc2_ca(2), 1),
-            shot_ispan(&doc1(), &ca(1), 1),
-            shot_ispan(&pdoc(), &pca(1), 2),
-        ],
-        stretches: Vec::new(),
-    };
+    let shot = shot_from(&doc1(), &pdoc(), 2, vec![from_doc2(1, 1), from_doc2(2, 1), from_doc1(1, 1), from_pdoc(1, 2)]);
     let requested = shot.address_form(&pdoc());
     assert_eq!(
         shot.address_form(&vdoc()),
         requested,
         "named by a member of the chain, the form is the document's (PUB-2.15)"
     );
-    let (member, _) = vs
-        .publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1)))
-        .expect("the shot commits");
+    let (member, _) = shoot(&k, &shot).expect("the shot commits");
     assert_eq!(member, vdoc());
     let s = k.snapshot();
     let (m5, content) = (s.world().m5(), s.world().content());
@@ -527,7 +368,7 @@ fn the_address_form_of_a_request_is_the_address_form_read_at_the_member() {
         }
     }
     assert!(
-        matches!(&at_member[0], SegmentIspan::Window(w) if *w.i_start() == doc2_ca(1) && *w.width() == n(2)),
+        matches!(&at_member[0], SegmentIspan::Window(w) if *w.i_start() == ca2(1) && *w.width() == n(2)),
         "the merged window: {at_member:?}"
     );
     assert!(
@@ -549,29 +390,12 @@ fn the_address_forms_agree_as_the_body_spells_them_where_their_ispans_do_not() {
     // addresses under the edition's own I-space. Spelled — a value ispan by
     // its values, a window by its ispan — the two read alike, the window in the
     // same V-place between them.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // the staging draft doc1: a b c at ca(1..3)
-    vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"w")], Deposit::Undeclared, now(&k))
-        .expect("doc2, the window's source, holds w");
-    let w = a(&[1, 0, 1, 0, nth_doc(2), 0, 1, 1]);
-    let shot = Shot {
-        base: Some(base(&pdoc(), 3)),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![
-            shot_ispan(&pdoc(), &pca(1), 1),
-            shot_ispan(&pdoc(), &pca(2), 1),
-            shot_ispan(&doc2(), &w, 1),
-            shot_ispan(&doc1(), &ca(1), 2),
-        ],
-        stretches: Vec::new(),
-    };
+    let k = edition_and_draft();
+    type_into(&k, &doc2(), 1, b"w").expect("doc2, the window's source, holds w");
+    let w = ca2(1);
+    let shot = shot_from(&doc1(), &pdoc(), 3, vec![from_pdoc(1, 1), from_pdoc(2, 1), from_doc2(1, 1), from_doc1(1, 2)]);
     let requested = shot.address_form(&pdoc());
-    let (member, _) = vs
-        .publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1)))
-        .expect("the shot commits");
+    let (member, _) = shoot(&k, &shot).expect("the shot commits");
     let s = k.snapshot();
     let (m5, content) = (s.world().m5(), s.world().content());
     assert!(m5.shot_terms(&member).is_some(), "the shot's member carries its terms");
@@ -592,7 +416,7 @@ fn the_address_forms_agree_as_the_body_spells_them_where_their_ispans_do_not() {
         vec![
             Spelled::Value(b"a".to_vec()),
             Spelled::Value(b"b".to_vec()),
-            Spelled::Window(Ispan::new(w, n(1)).expect("an ispan")),
+            Spelled::Window(ispan(&w, 1)),
             Spelled::Value(b"a".to_vec()),
             Spelled::Value(b"b".to_vec()),
         ]
@@ -614,31 +438,13 @@ fn the_values_a_shot_says_it_reinserts_are_the_values_its_commit_writes() {
     // trunk's content chain, nothing else minted there — which is how
     // skep-media's cell index, told only the member by the ack, finds the
     // reference cells among the values a shot re-inserts.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // the staging draft doc1: a b c at ca(1..3)
-    vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"w")], Deposit::Undeclared, now(&k))
-        .expect("doc2, a window's source, holds w");
-    let w = a(&[1, 0, 1, 0, nth_doc(2), 0, 1, 1]);
-    let shot = Shot {
-        base: Some(base(&pdoc(), 3)),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![
-            shot_ispan(&pdoc(), &pca(1), 3),
-            shot_ispan(&doc1(), &ca(2), 2),
-            shot_ispan(&doc2(), &w, 1),
-            shot_ispan(&doc1(), &ca(2), 1),
-        ],
-        stretches: Vec::new(),
-    };
+    let k = edition_and_draft();
+    type_into(&k, &doc2(), 1, b"w").expect("doc2, a window's source, holds w");
+    let w = ca2(1);
+    let shot = shot_from(&doc1(), &pdoc(), 3, vec![from_pdoc(1, 3), from_doc1(2, 2), from_doc2(1, 1), from_doc1(2, 1)]);
     assert_eq!(
         shot.reinserted_ispans().cloned().collect::<Vec<_>>(),
-        vec![
-            Ispan::new(ca(2), n(2)).expect("an ispan"),
-            Ispan::new(ca(2), n(1)).expect("an ispan"),
-        ],
+        vec![ispan(&ca(2), 2), ispan(&ca(2), 1)],
         "the draft's two ispans, in the order given"
     );
     assert_eq!(
@@ -673,9 +479,7 @@ fn the_values_a_shot_says_it_reinserts_are_the_values_its_commit_writes() {
     assert_eq!(no_draft.moves_base_of(), None);
     assert_eq!(Shot { keep_base: true, ..shot.clone() }.moves_base_of(), None, "the base kept, no base moves");
     let stored = k.snapshot().world().content().len();
-    let (member, _) = vs
-        .publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1)))
-        .expect("the shot commits");
+    let (member, _) = shoot(&k, &shot).expect("the shot commits");
     let s = k.snapshot();
     let content = s.world().content();
     // One minted piece of single-byte values, one stretch: the two distinct
@@ -708,12 +512,8 @@ fn the_values_a_shot_says_it_reinserts_are_the_values_its_commit_writes() {
     // with the edition's own three it is I-adjacent to, and once by
     // reference for the ispan's second occurrence — a window between them.
     assert_eq!(
-        s.world().m5().content_ispans(&member).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(),
-        vec![
-            Ispan::new(pca(1), n(5)).expect("an ispan"),
-            Ispan::new(w.clone(), n(1)).expect("an ispan"),
-            Ispan::new(pca(4), n(1)).expect("an ispan"),
-        ],
+        content_ispans_of(&s, &member),
+        vec![ispan(&pca(1), 5), ispan(&w, 1), ispan(&pca(4), 1)],
         "the placement names the fresh ispan twice, the second time by reference"
     );
     assert_eq!(
@@ -740,21 +540,8 @@ fn an_ispan_overlapping_an_earlier_one_in_part_is_split_into_a_referenced_piece_
     // record names; and the member reads every occurrence the client placed.
     // Staged through the public staging function under a transaction of the
     // test's own, the one way to read the pairing.
-    let k = mem_kernel();
-    deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // the staging draft doc1: a b c at ca(1..3)
-    let shot = Shot {
-        base: Some(base(&pdoc(), 3)),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![
-            shot_ispan(&pdoc(), &pca(1), 3),
-            shot_ispan(&doc1(), &ca(2), 2),
-            shot_ispan(&doc1(), &ca(1), 3),
-        ],
-        stretches: Vec::new(),
-    };
+    let k = edition_and_draft();
+    let shot = shot_from(&doc1(), &pdoc(), 3, vec![from_pdoc(1, 3), from_doc1(2, 2), from_doc1(1, 3)]);
     assert_eq!(shot.reinserted_values(), n(3), "three distinct positions over the two ispans");
     let readable = readable_by(PrincipalId(1));
     let stored = k.snapshot().world().content().len();
@@ -762,7 +549,6 @@ fn an_ispan_overlapping_an_earlier_one_in_part_is_split_into_a_referenced_piece_
     let ((member, pairing), _) = k
         .transact(&keys, |stg| stage_publish(stg, P1, &pdoc(), &shot, &readable))
         .expect("the shot commits");
-    let ispan = |start: &Address, width: u32| Ispan::new(start.clone(), n(width)).expect("an ispan");
     assert_eq!(
         pairing,
         vec![
@@ -781,7 +567,7 @@ fn an_ispan_overlapping_an_earlier_one_in_part_is_split_into_a_referenced_piece_
     );
     assert_eq!(s.world().m3().next_content_address(&pdoc()), Some(pca(7)));
     assert_eq!(
-        s.world().m5().content_ispans(&member).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(),
+        content_ispans_of(&s, &member),
         vec![ispan(&pca(1), 6), ispan(&pca(4), 2)],
         "the edition's three, the fresh b c and the fresh a as one ispan; then b c by reference"
     );
@@ -805,18 +591,9 @@ fn a_shot_reinserts_a_draft_ispan_whose_extent_holds_a_key_off_its_chain() {
     vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"XY"), val(b"UV")], Deposit::Undeclared, now(&k))
         .expect("the staging draft doc1: two atoms at ca(1..2)");
     store_unminted(&k, &a(&[1, 0, 1, 0, 1, 0, 1, 1, 7]), b"i");
-    let shot = Shot {
-        base: Some(base(&pdoc(), 3)),
-        draft: Some(doc1()),
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc1(), &ca(1), 2)],
-        stretches: Vec::new(),
-    };
+    let shot = shot_from(&doc1(), &pdoc(), 3, vec![from_pdoc(1, 3), from_doc1(1, 2)]);
     let stored = k.snapshot().world().content().len();
-    let (member, _) = vs
-        .publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1)))
-        .expect("every address of every ispan holds a value");
+    let (member, _) = shoot(&k, &shot).expect("every address of every ispan holds a value");
     let s = k.snapshot();
     assert_eq!(s.world().m5().content_count(&member), n(5));
     assert_eq!(read_v(&s, &member, 4), b"XY".to_vec());
@@ -842,27 +619,14 @@ fn a_shot_judges_every_address_it_names_as_the_document_it_projects_to() {
     // head's, and the ispan minted under the member's content chain is the
     // document's own on BOTH sides of the address form, spelled by value as
     // the client's body is.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // the staging draft doc1: a b c at ca(1..3)
-    vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"w")], Deposit::Undeclared, now(&k))
-        .expect("doc2, the window's source, holds w");
-    let w = a(&[1, 0, 1, 0, nth_doc(2), 0, 1, 1]);
+    let k = edition_and_draft();
+    let vs = Vstream::new(&k);
+    type_into(&k, &doc2(), 1, b"w").expect("doc2, the window's source, holds w");
+    let w = ca2(1);
     let readable = readable_by(PrincipalId(1));
-    let head_shot = Shot {
-        base: Some(base(&pdoc(), 3)),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![shot_ispan(&pdoc(), &pca(1), 3)],
-        stretches: Vec::new(),
-    };
-    let (head, _) = vs
-        .publish(P1, &pdoc(), &head_shot, &readable)
-        .expect("the head");
-    let (z, _) = vs
-        .insert(P1, &head, vp(1, 4), vec![val(b"z")], declared(), now(&k))
-        .expect("a deposit named by the head");
+    let head_shot = shot_off(&pdoc(), 3, vec![from_pdoc(1, 3)]);
+    let (head, _) = shoot(&k, &head_shot).expect("the head");
+    let (z, _) = deposit_into(&k, &head, 4, b"z").expect("a deposit named by the head");
     assert_eq!(
         z,
         vca(1),
@@ -874,10 +638,10 @@ fn a_shot_judges_every_address_it_names_as_the_document_it_projects_to() {
         also: vec![],
         keep_base: false,
         ispans: vec![
-            shot_ispan(&pdoc(), &pca(1), 2),
+            from_pdoc(1, 2),
             shot_ispan(&head, &z, 1),
-            shot_ispan(&doc2(), &w, 1),
-            shot_ispan(&doc1(), &ca(3), 1),
+            from_doc2(1, 1),
+            from_doc1(3, 1),
         ],
         stretches: Vec::new(),
     };
@@ -926,7 +690,7 @@ fn a_shot_judges_every_address_it_names_as_the_document_it_projects_to() {
             Spelled::Value(b"a".to_vec()),
             Spelled::Value(b"b".to_vec()),
             Spelled::Value(b"z".to_vec()),
-            Spelled::Window(Ispan::new(w, n(1)).expect("an ispan")),
+            Spelled::Window(ispan(&w, 1)),
             Spelled::Value(b"c".to_vec()),
         ],
         "the member's own ispans, of either content chain, by value; the window by address"
@@ -959,43 +723,12 @@ fn the_address_forms_agree_as_the_body_spells_them_over_every_short_shot() {
     // the request's address form spells the member's body. 186 of the shots
     // end on a window, which the request side still holds when its ispans run
     // out.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // the staging draft doc1: a b c at ca(1..3)
-    vs.insert(
-        P1,
-        &doc2(),
-        vp(1, 1),
-        vec![val(b"w"), val(b"x")],
-        Deposit::Undeclared,
-        now(&k),
-    )
-    .expect("doc2, the windows' source, holds w x");
-    let doc2_ca = |ordinal: u32| a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal]);
-    let readable = readable_by(PrincipalId(1));
+    let k = edition_and_draft();
+    type_into(&k, &doc2(), 1, b"wx").expect("doc2, the windows' source, holds w x");
     // The base, five positions: a b c by reference, a window onto doc2's x,
     // and a deposit z it took while the head, under its own content chain.
-    let (base_member, _) = vs
-        .publish(
-            P1,
-            &pdoc(),
-            &Shot {
-                base: Some(base(&pdoc(), 3)),
-                draft: None,
-                also: vec![],
-                keep_base: false,
-                ispans: vec![
-                    shot_ispan(&pdoc(), &pca(1), 3),
-                    shot_ispan(&doc2(), &doc2_ca(2), 1),
-                ],
-                stretches: Vec::new(),
-            },
-            &readable,
-        )
-        .expect("the base");
-    let (z, _) = vs
-        .insert(P1, &base_member, vp(1, 5), vec![val(b"z")], declared(), now(&k))
-        .expect("a deposit the base took while the head");
+    let (base_member, _) = shoot(&k, &shot_off(&pdoc(), 3, vec![from_pdoc(1, 3), from_doc2(2, 1)])).expect("the base");
+    let (z, _) = deposit_into(&k, &base_member, 5, b"z").expect("a deposit the base took while the head");
     assert_eq!(
         z,
         vca(1),
@@ -1003,17 +736,17 @@ fn the_address_forms_agree_as_the_body_spells_them_over_every_short_shot() {
     );
     // Each ispan, its name, and the positions it places.
     let menu = [
-        ("a b (own)", shot_ispan(&pdoc(), &pca(1), 2), 2u32),
+        ("a b (own)", from_pdoc(1, 2), 2u32),
         (
             "z (own, the member's content chain)",
             shot_ispan(&base_member, &z, 1),
             1,
         ),
-        ("b c (the draft's)", shot_ispan(&doc1(), &ca(2), 2), 2),
-        ("w (window)", shot_ispan(&doc2(), &doc2_ca(1), 1), 1),
+        ("b c (the draft's)", from_doc1(2, 2), 2),
+        ("w (window)", from_doc2(1, 1), 1),
         (
             "x (window, I-adjacent to w)",
-            shot_ispan(&doc2(), &doc2_ca(2), 1),
+            from_doc2(2, 1),
             1,
         ),
     ];
@@ -1044,19 +777,10 @@ fn the_address_forms_agree_as_the_body_spells_them_over_every_short_shot() {
         for sequence in &sequences {
             let names: Vec<&str> = sequence.iter().map(|&i| menu[i].0).collect();
             let label = format!("[{}] off the base at {extent}", names.join(", "));
-            let shot = Shot {
-                base: Some(base(&base_member, extent)),
-                draft: Some(doc1()),
-                also: vec![],
-                keep_base: false,
-                ispans: sequence.iter().map(|&i| menu[i].1.clone()).collect(),
-                stretches: Vec::new(),
-            };
+            let shot = shot_from(&doc1(), &base_member, extent, sequence.iter().map(|&i| menu[i].1.clone()).collect());
             let placed: u32 = sequence.iter().map(|&i| menu[i].2).sum();
             let requested = shot.address_form(&pdoc());
-            let (member, _) = vs
-                .publish(P1, &pdoc(), &shot, &readable)
-                .unwrap_or_else(|refusal| panic!("{label}: {refusal:?}"));
+            let (member, _) = shoot(&k, &shot).unwrap_or_else(|refusal| panic!("{label}: {refusal:?}"));
             let s = k.snapshot();
             let (m5, content) = (s.world().m5(), s.world().content());
             assert_eq!(
@@ -1142,40 +866,28 @@ fn with_hunks(base: &[Address], hunks: &[Hunk]) -> Vec<Address> {
 
 /// A shot off `base` at `extent` that names `hunks` as its stretch list.
 fn places_shot(base_member: &Address, extent: u32, hunks: &[Hunk]) -> Shot {
-    Shot {
-        base: Some(base(base_member, extent)),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: hunks.iter().flat_map(|(_, _, placed)| placed.iter().cloned()).collect(),
-        stretches: hunks
-            .iter()
-            .map(|(start, width, placed)| ShotStretch { start: n(*start), width: n(*width), count: placed.len() })
-            .collect(),
-    }
+    let ispans = hunks.iter().flat_map(|(_, _, placed)| placed.iter().cloned()).collect();
+    let stretches = hunks
+        .iter()
+        .map(|(start, width, placed)| ShotStretch { start: n(*start), width: n(*width), count: placed.len() })
+        .collect();
+    Shot { stretches, ..shot_off(base_member, extent, ispans) }
 }
 
 /// pdoc with a first member of `count` ispans, none I-adjacent to the next —
 /// the edition's own values at every second ordinal, placed by a birth shot
 /// — and doc2, a private draft of the same owner, holding eight values a
-/// window can name. Returns the stream and the member.
-fn fragmented_edition(k: &skep_kernel::Kernel<World>, count: u32) -> (Vstream<'_, World>, Address) {
+/// window can name. Returns the member.
+fn fragmented_edition(k: &skep_kernel::Kernel<World>, count: u32) -> Address {
     let vs = Vstream::new(k);
     let values = |many: u32| -> Vec<skep_content::Val> { (0..many).map(|_| val(b"x")).collect() };
     vs.insert(P1, &pdoc(), vp(1, 1), values(2 * count + 8), declared(), now(k))
         .expect("the edition's own values, deposited while it holds no member");
     vs.insert(P1, &doc2(), vp(1, 1), values(8), Deposit::Undeclared, now(k)).expect("doc2's values");
-    let birth = Shot {
-        base: None,
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: (1..=count).map(|i| shot_ispan(&pdoc(), &pca(2 * i), 1)).collect(),
-        stretches: Vec::new(),
-    };
-    let (member, _) = vs.publish(P1, &pdoc(), &birth, &readable_by(PrincipalId(1))).expect("the birth shot");
+    let birth = birth_shot((1..=count).map(|i| from_pdoc(2 * i, 1)).collect());
+    let (member, _) = shoot(k, &birth).expect("the birth shot");
     assert_eq!(k.snapshot().world().m5().content_ispan_count(&member), count as usize);
-    (vs, member)
+    member
 }
 
 #[test]
@@ -1193,30 +905,27 @@ fn a_member_born_by_stretches_is_ispan_for_ispan_the_member_the_whole_form_mints
     // members where the base holds it.
     let k = mem_kernel();
     let count = 5_000u32;
-    let (vs, first) = fragmented_edition(&k, count);
-    let readable = readable_by(PrincipalId(1));
-    let doc2_ca = |ordinal: u32| a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal]);
+    let first = fragmented_edition(&k, count);
     // The deposit the render post-dates: the head takes one position past
     // the extent every shot below names.
-    vs.insert(P1, &pdoc(), vp(1, count + 1), vec![val(b"z")], declared(), now(&k))
-        .expect("a declared deposit lands in the head");
+    deposit_into(&k, &pdoc(), count + 1, b"z").expect("a declared deposit lands in the head");
     let base_positions = positions_of(&content_ispans_of(&k.snapshot(), &first));
     assert_eq!(base_positions.len(), count as usize + 1, "the head holds its ispans and the deposit");
     let cases: Vec<(&str, Vec<Hunk>)> = vec![
-        ("one stretch", vec![(10, 2, vec![shot_ispan(&doc2(), &doc2_ca(1), 1)])]),
+        ("one stretch", vec![(10, 2, vec![from_doc2(1, 1)])]),
         (
             "several stretches",
             vec![
-                (5, 0, vec![shot_ispan(&pdoc(), &pca(1), 1)]),
-                (100, 3, vec![shot_ispan(&doc2(), &doc2_ca(3), 2), shot_ispan(&pdoc(), &pca(3), 1)]),
+                (5, 0, vec![from_pdoc(1, 1)]),
+                (100, 3, vec![from_doc2(3, 2), from_pdoc(3, 1)]),
                 (2_000, 10, vec![]),
             ],
         ),
         (
             "a stretch at the base's end, and a placement past it",
             vec![
-                (count - 1, 2, vec![shot_ispan(&doc2(), &doc2_ca(5), 1)]),
-                (count + 1, 0, vec![shot_ispan(&doc2(), &doc2_ca(7), 2)]),
+                (count - 1, 2, vec![from_doc2(5, 1)]),
+                (count + 1, 0, vec![from_doc2(7, 2)]),
             ],
         ),
     ];
@@ -1224,16 +933,9 @@ fn a_member_born_by_stretches_is_ispan_for_ispan_the_member_the_whole_form_mints
         let by_places = places_shot(&first, count, &hunks);
         assert_eq!(by_places.stretch_fault(), None, "{label}");
         let expected = with_hunks(&base_positions[..count as usize], &hunks);
-        let whole = Shot {
-            base: Some(base(&first, count)),
-            draft: None,
-            also: vec![],
-            keep_base: false,
-            ispans: shot_ispans_over(&expected),
-            stretches: Vec::new(),
-        };
-        let (placed_member, _) = vs.publish(P1, &pdoc(), &by_places, &readable).expect("the stretch form commits");
-        let (whole_member, _) = vs.publish(P1, &pdoc(), &whole, &readable).expect("the whole form commits");
+        let whole = shot_off(&first, count, shot_ispans_over(&expected));
+        let (placed_member, _) = shoot(&k, &by_places).expect("the stretch form commits");
+        let (whole_member, _) = shoot(&k, &whole).expect("the whole form commits");
         let s = k.snapshot();
         let m5 = s.world().m5();
         let (by_stretches, by_whole) = (content_ispans_of(&s, &placed_member), content_ispans_of(&s, &whole_member));
@@ -1273,37 +975,28 @@ fn two_i_adjacent_windows_of_two_stretches_stay_two_ispans_in_the_record_and_lan
     // address form still answers two, one a stretch, on both sides.
     let k = mem_kernel();
     let count = 5_000u32;
-    let (vs, first) = fragmented_edition(&k, count);
-    let readable = readable_by(PrincipalId(1));
-    let doc2_ca = |ordinal: u32| a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal]);
+    let first = fragmented_edition(&k, count);
     let base_positions = positions_of(&content_ispans_of(&k.snapshot(), &first));
     let hunks: Vec<Hunk> = vec![
-        (20, 1, vec![shot_ispan(&doc2(), &doc2_ca(1), 1)]),
-        (400, 1, vec![shot_ispan(&doc2(), &doc2_ca(2), 1)]),
+        (20, 1, vec![from_doc2(1, 1)]),
+        (400, 1, vec![from_doc2(2, 1)]),
         // Two stretches that touch: a placement before position 600, then
         // position 600 replaced.
-        (600, 0, vec![shot_ispan(&doc2(), &doc2_ca(5), 1)]),
-        (600, 1, vec![shot_ispan(&doc2(), &doc2_ca(6), 1)]),
+        (600, 0, vec![from_doc2(5, 1)]),
+        (600, 1, vec![from_doc2(6, 1)]),
     ];
     let by_places = places_shot(&first, count, &hunks);
     let expected = with_hunks(&base_positions, &hunks);
-    let whole = Shot {
-        base: Some(base(&first, count)),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: shot_ispans_over(&expected),
-        stretches: Vec::new(),
-    };
-    let (placed_member, _) = vs.publish(P1, &pdoc(), &by_places, &readable).expect("the stretch form commits");
-    let (whole_member, _) = vs.publish(P1, &pdoc(), &whole, &readable).expect("the whole form commits");
+    let whole = shot_off(&first, count, shot_ispans_over(&expected));
+    let (placed_member, _) = shoot(&k, &by_places).expect("the stretch form commits");
+    let (whole_member, _) = shoot(&k, &whole).expect("the whole form commits");
     let s = k.snapshot();
     let m5 = s.world().m5();
     let by_stretches = content_ispans_of(&s, &placed_member);
     assert_eq!(positions_of(&by_stretches), expected, "each window at the stretch that placed it");
     assert_eq!(by_stretches, content_ispans_of(&s, &whole_member), "and the whole form's member, ispan for ispan");
     assert!(
-        by_stretches.contains(&Ispan::new(doc2_ca(5), n(2)).expect("an ispan")),
+        by_stretches.contains(&ispan(&ca2(5), 2)),
         "the touching stretches' two windows are one ispan of the member"
     );
     // The address form answers a window a stretch — four, never three or
@@ -1325,31 +1018,23 @@ fn the_depth_of_a_chain_of_bases_counts_the_stretch_shots_back_to_a_whole_arrang
     // base's at each such shot, and zero again at a shot that sends its
     // whole arrangement, whatever it was made against.
     let k = mem_kernel();
-    let (vs, first) = fragmented_edition(&k, 8);
-    let readable = readable_by(PrincipalId(1));
+    let first = fragmented_edition(&k, 8);
     let depth = |member: &Address| k.snapshot().world().m5().shot_terms(member).expect("terms").chain_depth;
     assert_eq!(depth(&first), 0, "a birth names no list");
     let one_word = |base_member: &Address, extent: u32| {
-        places_shot(base_member, extent, &[(1, 0, vec![shot_ispan(&pdoc(), &pca(1), 1)])])
+        places_shot(base_member, extent, &[(1, 0, vec![from_pdoc(1, 1)])])
     };
     let mut head = first;
     for expected in 1..=3u64 {
         let extent = 8 + expected as u32 - 1;
-        let (next, _) = vs.publish(P1, &pdoc(), &one_word(&head, extent), &readable).expect("a stretch shot");
+        let (next, _) = shoot(&k, &one_word(&head, extent)).expect("a stretch shot");
         assert_eq!(depth(&next), expected);
         head = next;
     }
-    let whole = Shot {
-        base: Some(base(&head, 11)),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: shot_ispans_over(&positions_of(&content_ispans_of(&k.snapshot(), &head))),
-        stretches: Vec::new(),
-    };
-    let (anchored, _) = vs.publish(P1, &pdoc(), &whole, &readable).expect("the whole form, with its base");
+    let whole = shot_off(&head, 11, shot_ispans_over(&positions_of(&content_ispans_of(&k.snapshot(), &head))));
+    let (anchored, _) = shoot(&k, &whole).expect("the whole form, with its base");
     assert_eq!(depth(&anchored), 0, "a whole arrangement ends the chain");
     assert_eq!(content_ispans_of(&k.snapshot(), &anchored), content_ispans_of(&k.snapshot(), &head));
-    let (after, _) = vs.publish(P1, &pdoc(), &one_word(&anchored, 11), &readable).expect("a stretch shot");
+    let (after, _) = shoot(&k, &one_word(&anchored, 11)).expect("a stretch shot");
     assert_eq!(depth(&after), 1, "and the count starts again from it");
 }

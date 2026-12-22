@@ -4,7 +4,7 @@
 use skep_address::{validate, Address, Nat, Tumbler};
 use skep_arrangement::{
     deposit_class_types, AsOf, Caller, Change, CopyError, DeleteError, Deposit, Edit, EditError,
-    HasM5, InsertError, Placed, RearrangeError, ReinstateError, VPos, VSpec, VersionError, Vstream,
+    HasM5, InsertError, Placed, RearrangeError, ReinstateError, VPos, VersionError, Vstream,
 };
 use skep_kernel::{Seq, TxnError};
 use skep_namespace::{HasM3, Namespace, PrincipalId, FIRST_ORDINARY_DOCUMENT};
@@ -24,65 +24,27 @@ fn in_place_edits_refuse_a_published_target_and_commit_nothing() {
     let before = k.current_seq();
     // An undeclared append at the edition's fresh position IS an in-place
     // edit (RES-209 item 5's cost, closed by the DECLARED horn).
-    assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 4), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::PublishedTarget
-    ));
+    assert!(matches!(rejected(type_into(&k, &pdoc(), 4, b"x")), InsertError::PublishedTarget));
     // Ahead of the shape checks: empty values in the link subspace.
     assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(2, 0), vec![], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P1, &pdoc(), vp(2, 0), vec![], Deposit::Undeclared),
         InsertError::PublishedTarget
     ));
-    assert!(matches!(
-        rejected(vs.copy(
-            P1,
-            &pdoc(),
-            vp(1, 4),
-            &[VSpec {
-                source: doc1(),
-                span: vspan(1, 1, 1),
-            }]
-        , now(&k))),
-        CopyError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.copy(P1, &pdoc(), vp(2, 99), &[], now(&k))),
-        CopyError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.delete(P1, &pdoc(), vp(1, 1), n(1), now(&k))),
-        DeleteError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.delete(P1, &pdoc(), vp(2, 9), n(0), now(&k))),
-        DeleteError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &pdoc(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &pdoc(), &[], now(&k))),
-        RearrangeError::PublishedTarget
-    ));
+    assert!(matches!(copy_refused(&k, P1, &pdoc(), vp(1, 4), &[vspec(&doc1(), 1, 1)]), CopyError::PublishedTarget));
+    assert!(matches!(copy_refused(&k, P1, &pdoc(), vp(2, 99), &[]), CopyError::PublishedTarget));
+    assert!(matches!(delete_refused(&k, P1, &pdoc(), vp(1, 1), n(1)), DeleteError::PublishedTarget));
+    assert!(matches!(delete_refused(&k, P1, &pdoc(), vp(2, 9), n(0)), DeleteError::PublishedTarget));
+    assert!(matches!(rearrange_refused(&k, P1, &pdoc(), &cuts([1, 2, 3])), RearrangeError::PublishedTarget));
+    assert!(matches!(rearrange_refused(&k, P1, &pdoc(), &[]), RearrangeError::PublishedTarget));
     // `Caller::System` is not exempt (PUB-6.28): a fire never advances a
     // published arrangement in place, by any of the four. Each frame below
     // would otherwise be admitted or answer for its own shape — the copy's
     // empty spec list with EmptyResult, the rest by committing.
+    assert!(matches!(rejected(type_as(&k, Caller::System, &pdoc(), 4, b"s")), InsertError::PublishedTarget));
+    assert!(matches!(copy_refused(&k, Caller::System, &pdoc(), vp(1, 4), &[]), CopyError::PublishedTarget));
+    assert!(matches!(delete_refused(&k, Caller::System, &pdoc(), vp(1, 1), n(1)), DeleteError::PublishedTarget));
     assert!(matches!(
-        rejected(vs.insert(Caller::System, &pdoc(), vp(1, 4), vec![val(b"s")], Deposit::Undeclared, now(&k))),
-        InsertError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.copy(Caller::System, &pdoc(), vp(1, 4), &[], now(&k))),
-        CopyError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.delete(Caller::System, &pdoc(), vp(1, 1), n(1), now(&k))),
-        DeleteError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(Caller::System, &pdoc(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
+        rearrange_refused(&k, Caller::System, &pdoc(), &cuts([1, 2, 3])),
         RearrangeError::PublishedTarget
     ));
     assert_eq!(k.current_seq(), before, "every refusal is a clean no-op");
@@ -91,19 +53,9 @@ fn in_place_edits_refuse_a_published_target_and_commit_nothing() {
     assert_eq!(read_v(&s, &pdoc(), 1), b"a".to_vec());
     // The draft beside it takes the same four edits.
     insert_abc(&k);
-    vs.copy(
-        P1,
-        &doc1(),
-        vp(1, 4),
-        &[VSpec {
-            source: pdoc(),
-            span: vspan(1, 1, 1),
-        }],
-        now(&k),
-    )
-    .expect("copy-into a draft commits");
+    vs.copy(P1, &doc1(), vp(1, 4), &[vspec(&pdoc(), 1, 1)], now(&k)).expect("copy-into a draft commits");
     vs.delete(P1, &doc1(), vp(1, 4), n(1), now(&k)).expect("delete in a draft commits");
-    vs.rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))
+    vs.rearrange(P1, &doc1(), &cuts([1, 2, 3]), now(&k))
         .expect("rearrange in a draft commits");
 }
 
@@ -115,49 +67,27 @@ fn ownership_stands_ahead_of_the_published_target_refusal() {
     // publication code, even for the caller who would own it.
     let k = mem_kernel();
     let vs = deposit_abc(&k);
-    let p2 = Caller::Principal(PrincipalId(2));
     // Each of the four edits, a stranger's, on the published edition: both
     // refusals apply to every one of them, and ω is the one that speaks.
-    assert!(matches!(
-        rejected(vs.insert(p2, &pdoc(), vp(1, 4), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::NotOwner(d) if d == pdoc()
-    ));
-    assert!(matches!(
-        rejected(vs.copy(p2, &pdoc(), vp(1, 4), &[], now(&k))),
-        CopyError::NotOwner(d) if d == pdoc()
-    ));
-    assert!(matches!(
-        rejected(vs.delete(p2, &pdoc(), vp(1, 1), n(1), now(&k))),
-        DeleteError::NotOwner(d) if d == pdoc()
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(p2, &pdoc(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::NotOwner(d) if d == pdoc()
-    ));
+    assert!(matches!(rejected(type_as(&k, P2, &pdoc(), 4, b"x")), InsertError::NotOwner(d) if d == pdoc()));
+    assert!(matches!(copy_refused(&k, P2, &pdoc(), vp(1, 4), &[]), CopyError::NotOwner(d) if d == pdoc()));
+    assert!(matches!(delete_refused(&k, P2, &pdoc(), vp(1, 1), n(1)), DeleteError::NotOwner(d) if d == pdoc()));
+    assert!(matches!(rearrange_refused(&k, P2, &pdoc(), &cuts([1, 2, 3])), RearrangeError::NotOwner(d) if d == pdoc()));
     // A declaration clears the publication refusal and nothing else: the
     // stranger's DECLARED deposit at the edition's fresh position — the one
     // insert publication admits — still meets ω.
     assert!(matches!(
-        rejected(vs.insert(p2, &pdoc(), vp(1, 4), vec![val(b"x")], declared(), now(&k))),
+        insert_refused(&k, P2, &pdoc(), vp(1, 4), vec![val(b"x")], declared()),
         InsertError::NotOwner(d) if d == pdoc()
     ));
     let never_minted_member = a(&[1, 0, 1, 0, 65, 7]);
+    assert!(matches!(rejected(type_into(&k, &never_minted_member, 1, b"x")), InsertError::DocNotRegistered));
+    assert!(matches!(delete_refused(&k, P1, &never_minted_member, vp(1, 1), n(1)), DeleteError::DocNotRegistered));
     assert!(matches!(
-        rejected(vs.insert(P1, &never_minted_member, vp(1, 1), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::DocNotRegistered
-    ));
-    assert!(matches!(
-        rejected(vs.delete(P1, &never_minted_member, vp(1, 1), n(1), now(&k))),
-        DeleteError::DocNotRegistered
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &never_minted_member, &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
+        rearrange_refused(&k, P1, &never_minted_member, &cuts([1, 2, 3])),
         RearrangeError::DocNotRegistered
     ));
-    assert!(matches!(
-        rejected(vs.copy(P1, &never_minted_member, vp(1, 1), &[], now(&k))),
-        CopyError::DocNotRegistered
-    ));
+    assert!(matches!(copy_refused(&k, P1, &never_minted_member, vp(1, 1), &[]), CopyError::DocNotRegistered));
     assert!(matches!(
         rejected(vs.version(PrincipalId(1), &never_minted_member, None)),
         VersionError::SourceNotRegistered
@@ -177,44 +107,30 @@ fn a_declared_deposit_at_a_fresh_position_clears_the_refusal() {
         .insert(P1, &pdoc(), vp(1, 1), vec![val(b"atom")], declared(), now(&k))
         .expect("the first deposit lands at the empty edition's fresh position 1");
     assert_eq!(start, pca(1));
-    vs.insert(P1, &pdoc(), vp(1, 2), vec![val(b"x"), val(b"y")], declared(), now(&k))
-        .expect("a later deposit appends past the arranged extent");
+    deposit_into(&k, &pdoc(), 2, b"xy").expect("a later deposit appends past the arranged extent");
     assert_eq!(k.snapshot().world().m5().content_count(&pdoc()), n(3));
     // Declared, but touching an ARRANGED position: refused with PUB-2.11's
     // code — never a bypass.
     let before = k.current_seq();
-    assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 2), vec![val(b"z")], declared(), now(&k))),
-        InsertError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 3), vec![val(b"z")], declared(), now(&k))),
-        InsertError::PublishedTarget
-    ));
+    assert!(matches!(rejected(deposit_into(&k, &pdoc(), 2, b"z")), InsertError::PublishedTarget));
+    assert!(matches!(rejected(deposit_into(&k, &pdoc(), 3, b"z")), InsertError::PublishedTarget));
     // Declared in the LINK subspace: not a deposit shape at all.
     assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(2, 4), vec![val(b"z")], declared(), now(&k))),
+        insert_refused(&k, P1, &pdoc(), vp(2, 4), vec![val(b"z")], declared()),
         InsertError::PublishedTarget
     ));
     // Declared past the append boundary: fresh, so the refusal is cleared
     // and the op's own shape check answers.
-    assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 9), vec![val(b"z")], declared(), now(&k))),
-        InsertError::OutOfBounds
-    ));
+    assert!(matches!(rejected(deposit_into(&k, &pdoc(), 9, b"z")), InsertError::OutOfBounds));
     // Declared with nothing to deposit: the shape check after the refusal.
-    assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 4), vec![], declared(), now(&k))),
-        InsertError::EmptyContent
-    ));
+    assert!(matches!(insert_refused(&k, P1, &pdoc(), vp(1, 4), vec![], declared()), InsertError::EmptyContent));
     assert_eq!(k.current_seq(), before);
     // Into a PRIVATE document the declaration is inert: declared or not,
     // fresh or interior, whatever type it names, the insert is an ordinary
     // draft edit.
     insert_abc(&k);
-    vs.insert(P1, &doc1(), vp(1, 4), vec![val(b"d")], declared(), now(&k))
-        .expect("a declared append into a draft commits");
-    vs.insert(P1, &doc1(), vp(1, 2), vec![val(b"i")], declared(), now(&k))
+    deposit_into(&k, &doc1(), 4, b"d").expect("a declared append into a draft commits");
+    deposit_into(&k, &doc1(), 2, b"i")
         .expect("a declared interior insert into a draft commits — the declaration is inert there");
     vs.insert(P1, &doc1(), vp(1, 6), vec![val(b"g")], Deposit::Declared(pdoc()), now(&k))
         .expect("a declaration naming no class type is as inert in a draft as one naming a held type");
@@ -272,7 +188,7 @@ fn the_declaration_names_the_class_and_the_door_admits_a_held_type_alone() {
     for (name, ty) in non_members {
         assert!(
             matches!(
-                rejected(vs.insert(P1, &pdoc(), vp(1, 3), vec![val(b"prose")], Deposit::Declared(ty), now(&k))),
+                insert_refused(&k, P1, &pdoc(), vp(1, 3), vec![val(b"prose")], Deposit::Declared(ty)),
                 InsertError::PublishedTarget
             ),
             "{name}"
@@ -281,30 +197,27 @@ fn the_declaration_names_the_class_and_the_door_admits_a_held_type_alone() {
     // The class test is the store's and is caller-blind: no ω check stands
     // on the System path, and the type test still does.
     assert!(matches!(
-        rejected(vs.insert(Caller::System, &pdoc(), vp(1, 3), vec![val(b"s")], Deposit::Declared(commons(90)), now(&k))),
+        insert_refused(&k, Caller::System, &pdoc(), vp(1, 3), vec![val(b"s")], Deposit::Declared(commons(90))),
         InsertError::PublishedTarget
     ));
     // The two shape clauses stand beside it, unmoved: a declared MEMBER at
     // an arranged position, and an UNDECLARED append at the fresh one.
     assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 2), vec![val(b"z")], Deposit::Declared(retire_ty()), now(&k))),
+        insert_refused(&k, P1, &pdoc(), vp(1, 2), vec![val(b"z")], Deposit::Declared(retire_ty())),
         InsertError::PublishedTarget
     ));
-    assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 3), vec![val(b"z")], Deposit::Undeclared, now(&k))),
-        InsertError::PublishedTarget
-    ));
+    assert!(matches!(rejected(type_into(&k, &pdoc(), 3, b"z")), InsertError::PublishedTarget));
     assert_eq!(k.current_seq(), before, "a refused declaration commits nothing");
     assert_eq!(k.snapshot().world().m5().content_count(&pdoc()), n(2));
     // A non-member's refusal is the TARGET's, ahead of the op's own shape
     // checks — where a member past the append boundary is told its position
     // is bad, a non-member there is told its target is published.
     assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 9), vec![val(b"z")], Deposit::Declared(commons(90)), now(&k))),
+        insert_refused(&k, P1, &pdoc(), vp(1, 9), vec![val(b"z")], Deposit::Declared(commons(90))),
         InsertError::PublishedTarget
     ));
     assert!(matches!(
-        rejected(vs.insert(P1, &pdoc(), vp(1, 9), vec![val(b"z")], Deposit::Declared(enroll_ty()), now(&k))),
+        insert_refused(&k, P1, &pdoc(), vp(1, 9), vec![val(b"z")], Deposit::Declared(enroll_ty())),
         InsertError::OutOfBounds
     ));
 }
@@ -377,30 +290,16 @@ fn a_version_member_target_is_judged_as_its_document() {
     let vs = Vstream::new(&k);
     let member_of_edition = a(&[1, 0, 1, 0, nth_doc(3), 1]);
     let member_of_draft = a(&[1, 0, 1, 0, 1, 1]);
-    assert!(matches!(
-        rejected(vs.insert(P1, &member_of_edition, vp(1, 1), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.delete(P1, &member_of_edition, vp(1, 1), n(1), now(&k))),
-        DeleteError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &member_of_edition, &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::PublishedTarget
-    ));
-    assert!(matches!(
-        rejected(vs.copy(P1, &member_of_edition, vp(1, 1), &[], now(&k))),
-        CopyError::PublishedTarget
-    ));
+    assert!(matches!(rejected(type_into(&k, &member_of_edition, 1, b"x")), InsertError::PublishedTarget));
+    assert!(matches!(delete_refused(&k, P1, &member_of_edition, vp(1, 1), n(1)), DeleteError::PublishedTarget));
+    assert!(matches!(rearrange_refused(&k, P1, &member_of_edition, &cuts([1, 2, 3])), RearrangeError::PublishedTarget));
+    assert!(matches!(copy_refused(&k, P1, &member_of_edition, vp(1, 1), &[]), CopyError::PublishedTarget));
     // A declared deposit into the member of the edition is admitted (it is
     // the head's exempt act) — the member's own bit decides nothing either way.
     vs.insert(P1, &member_of_edition, vp(1, 1), vec![val(b"atom")], declared(), now(&k))
         .expect("a declared deposit into a published document's member commits");
     // The private document's member takes every edit.
-    let (start, _) = vs
-        .insert(P1, &member_of_draft, vp(1, 1), vec![val(b"a"), val(b"b")], Deposit::Undeclared, now(&k))
-        .expect("a private document's member is edited in place");
+    let (start, _) = type_into(&k, &member_of_draft, 1, b"ab").expect("a private document's member is edited in place");
     assert_eq!(start, a(&[1, 0, 1, 0, 1, 1, 0, 1, 1]));
     vs.delete(P1, &member_of_draft, vp(1, 1), n(1), now(&k))
         .expect("delete in a private document's member commits");
@@ -420,7 +319,6 @@ fn an_accounts_home_is_a_published_target_from_its_flagless_first_mint() {
     let k = mem_kernel();
     let ns = Namespace::new(&k);
     let vs = Vstream::new(&k);
-    let p2 = Caller::Principal(PrincipalId(2));
     // Principal 2's account holds no documents at genesis.
     let p2_account = a(&[1, 0, 2]);
     let (home, _) = ns
@@ -433,12 +331,12 @@ fn an_accounts_home_is_a_published_target_from_its_flagless_first_mint() {
     );
     let before = k.current_seq();
     assert!(matches!(
-        rejected(vs.insert(p2, &home, vp(1, 1), vec![val(b"hi")], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P2, &home, vp(1, 1), vec![val(b"hi")], Deposit::Undeclared),
         InsertError::PublishedTarget
     ));
     assert_eq!(k.current_seq(), before, "the refusal commits nothing");
     let (start, _) = vs
-        .insert(p2, &home, vp(1, 1), vec![val(b"hi")], declared(), now(&k))
+        .insert(P2, &home, vp(1, 1), vec![val(b"hi")], declared(), now(&k))
         .expect("a declared deposit at the home's fresh position commits");
     assert_eq!(start, a(&[1, 0, 2, 0, 1, 0, 1, 1]));
     assert_eq!(k.snapshot().world().m5().content_count(&home), n(1));
@@ -453,7 +351,7 @@ fn an_accounts_home_is_a_published_target_from_its_flagless_first_mint() {
         !k.snapshot().world().m3().published(&draft),
         "a later flagless mint is private by default (PUB-1.1)"
     );
-    vs.insert(p2, &draft, vp(1, 1), vec![val(b"hi")], Deposit::Undeclared, now(&k))
+    vs.insert(P2, &draft, vp(1, 1), vec![val(b"hi")], Deposit::Undeclared, now(&k))
         .expect("an undeclared insert into the account's draft commits");
 }
 
@@ -474,16 +372,16 @@ fn the_published_target_refusal_speaks_before_the_stale_edit_refusal() {
         InsertError::PublishedTarget
     ));
     assert!(matches!(
-        rejected(vs.copy(P1, &pdoc(), vp(1, 1), &[VSpec { source: doc1(), span: vspan(1, 1, 1) }], stale)),
+        rejected(vs.copy(P1, &pdoc(), vp(1, 1), &[vspec(&doc1(), 1, 1)], stale)),
         CopyError::PublishedTarget
     ));
     assert!(matches!(
-        rejected(vs.reinstate(P1, &pdoc(), vp(1, 1), &[shot_ispan(&pdoc(), &pca(1), 1)], stale)),
+        rejected(vs.reinstate(P1, &pdoc(), vp(1, 1), &[from_pdoc(1, 1)], stale)),
         ReinstateError::PublishedTarget
     ));
     assert!(matches!(rejected(vs.delete(P1, &pdoc(), vp(1, 1), n(1), stale)), DeleteError::PublishedTarget));
     assert!(matches!(
-        rejected(vs.rearrange(P1, &pdoc(), &[vp(1, 1), vp(1, 2), vp(1, 3)], stale)),
+        rejected(vs.rearrange(P1, &pdoc(), &cuts([1, 2, 3]), stale)),
         RearrangeError::PublishedTarget
     ));
     // The edit, under either of its surfaces — values minted, ispans placed
@@ -491,7 +389,7 @@ fn the_published_target_refusal_speaks_before_the_stale_edit_refusal() {
     // ahead of the typed state and of every shape. It has no deposit form.
     let before = k.current_seq();
     let minting = Placed::Values(vec![val(b"x")]);
-    let placing = Placed::Ispans(vec![shot_ispan(&pdoc(), &pca(1), 1)]);
+    let placing = Placed::Ispans(vec![from_pdoc(1, 1)]);
     for placed in [minting, placing] {
         let request = Edit { changes: vec![Change { at: vp(1, 99), width: n(9), placed }], head: None, base: None, merge: None };
         assert_eq!(rejected(vs.edit(P1, &pdoc(), request, stale)), EditError::PublishedTarget);

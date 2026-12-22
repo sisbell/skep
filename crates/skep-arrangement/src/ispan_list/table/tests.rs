@@ -9,10 +9,11 @@ use std::collections::HashSet;
 use bincode::Options;
 use skep_address::Address;
 
+use super::super::tests::shared_out;
 use super::super::tree::tests::{made_anew, nodes_of};
-use super::super::{PlacedSplice, Splice, MAX_LIST_ISPANS};
+use super::super::{Splice, MAX_LIST_ISPANS};
 use super::*;
-use crate::testutil::{a, n, ispan};
+use crate::testutil::{at_doc, n, ispan};
 
 thread_local! {
     /// The origins of the lists a cell holds: one table a cell, as a slice
@@ -53,16 +54,7 @@ fn of(ispans: Vec<Ispan>) -> IspanList {
 fn spliced(list: &IspanList, changes: &[Splice]) -> IspanList {
     let ispans: Vec<Ispan> = changes.iter().flat_map(|change| change.ispans.iter().cloned()).collect();
     let (origins, placed) = placed(&ispans);
-    let mut rest = placed.as_slice();
-    let shares: Vec<PlacedSplice<'_>> = changes
-        .iter()
-        .map(|change| {
-            let (mine, later) = rest.split_at(change.ispans.len());
-            rest = later;
-            PlacedSplice { at: &change.at, width: &change.width, placed: mine }
-        })
-        .collect();
-    list.spliced(&origins, &shares, &mut |_| {})
+    list.spliced(&origins, &shared_out(changes, &placed), &mut |_| {})
 }
 
 /// Whether two lists of the cell are one ispan sequence.
@@ -79,11 +71,6 @@ fn all_same(one: &[IspanList], other: &[IspanList]) -> bool {
 /// Holds `list`'s tree to its invariants, beside the cell's table.
 fn check(list: &IspanList) -> Result<(), String> {
     list.check(&origins())
-}
-
-/// A content address of document `doc` at `ordinal`.
-fn at_doc(doc: u32, ordinal: u32) -> Address {
-    a(&[1, 0, 1, 0, doc, 0, 1, ordinal])
 }
 
 /// Ispan `k` of the lists these cells build: width 2, apart from ispan `k + 1`.

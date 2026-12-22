@@ -11,7 +11,7 @@
 
 use skep_address::Address;
 use skep_arrangement::{
-    AsOf, Base, Change, Deposit, Edit, EditError, HasM5, Placed, SetMerge, ShotIspan, Vstream,
+    AsOf, Base, Change, Edit, EditError, HasM5, Placed, SetMerge, ShotIspan, Vstream,
 };
 use skep_kernel::{Kernel, Seq, TxnError};
 use skep_namespace::PrincipalId;
@@ -50,7 +50,7 @@ pub fn set_whole(
 }
 
 fn text(s: &str) -> Placed {
-    Placed::Values(s.bytes().map(|b| val(&[b])).collect())
+    Placed::Values(letters(s.as_bytes()))
 }
 
 fn change(at: u32, width: u32, placed: Placed) -> Change {
@@ -86,13 +86,7 @@ fn a_call_of_several_changes_lands_whole_or_not_at_all() {
     assert_eq!(edited.minted, Some(ca(4)), "the first address minted, past the three the draft held");
     assert_eq!(
         content_ispans_of(&snap, &doc1()),
-        vec![
-            skep_arrangement::Ispan::new(ca(4), n(1)).unwrap(),
-            skep_arrangement::Ispan::new(ca(1), n(1)).unwrap(),
-            skep_arrangement::Ispan::new(ca(5), n(1)).unwrap(),
-            skep_arrangement::Ispan::new(ca(3), n(1)).unwrap(),
-            skep_arrangement::Ispan::new(ca(6), n(1)).unwrap(),
-        ],
+        [4, 1, 5, 3, 6].map(|at| skep_arrangement::Ispan::new(ca(at), n(1)).unwrap()).to_vec(),
         "X, Y and Z minted in the request's order"
     );
     // The removed `b` reads as deleted, and the draft still holds it in R.
@@ -115,7 +109,7 @@ fn a_change_naming_what_differs_leaves_the_state_one_change_over_the_whole_leave
     let world = || {
         let k = mem_kernel();
         let vs = deposit_abc(&k);
-        vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"x"), val(b"y")], Deposit::Undeclared, now(&k)).expect("the side's words");
+        type_into(&k, &doc1(), 1, b"xy").expect("the side's words");
         let (member, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("the first member");
         let (draft, _) = vs.stage(PrincipalId(1), &member).expect("the staging draft");
         (k, member, draft)
@@ -127,12 +121,12 @@ fn a_change_naming_what_differs_leaves_the_state_one_change_over_the_whole_leave
     // The merged text: a x y c — the draft's `b` replaced by the side's two.
     let (whole, member, draft) = world();
     let (head, base_, merge) = terms(&member);
-    let merged = vec![shot_ispan(&pdoc(), &pca(1), 1), shot_ispan(&doc1(), &ca(1), 2), shot_ispan(&pdoc(), &pca(3), 1)];
+    let merged = vec![from_pdoc(1, 1), from_doc1(1, 2), from_pdoc(3, 1)];
     let (whole_at, _) = set_whole(&whole, P1, &draft, &Whole { ispans: merged, head, base: base_, merge }, now(&whole)).expect("the whole list");
     let (net, member, draft_net) = world();
     assert_eq!(draft_net, draft, "the two worlds are built alike");
     let (head, base_, merge) = terms(&member);
-    let one = Edit { changes: vec![change(2, 1, Placed::Ispans(vec![shot_ispan(&doc1(), &ca(1), 2)]))], head, base: base_, merge };
+    let one = Edit { changes: vec![change(2, 1, Placed::Ispans(vec![from_doc1(1, 2)]))], head, base: base_, merge };
     let edited = Vstream::new(&net).edit(P1, &draft, one, now(&net)).expect("the stretch that differs");
     assert_eq!(edited.at, whole_at, "the same position in each world");
     let (a, b) = (whole.snapshot(), net.snapshot());
@@ -162,7 +156,7 @@ fn the_edits_record_survives_a_journal_replay() {
         let vs = deposit_abc(&k);
         let (member, _) = vs.version(PrincipalId(1), &pdoc(), None).expect("the first member");
         let (draft, _) = vs.stage(PrincipalId(1), &member).expect("the staging draft");
-        vs.edit(P1, &draft, plain(vec![change(1, 0, text("pq")), change(2, 1, text("r")), change(4, 0, Placed::Ispans(vec![shot_ispan(&pdoc(), &pca(1), 1)]))]), now(&k))
+        vs.edit(P1, &draft, plain(vec![change(1, 0, text("pq")), change(2, 1, text("r")), change(4, 0, Placed::Ispans(vec![from_pdoc(1, 1)]))]), now(&k))
             .expect("values and ispans");
         let head = base(&member, 3);
         let landing = Edit { changes: vec![], head: Some(head.clone()), base: Some(head), merge: Some(SetMerge { sides: vec![], at: None }) };

@@ -154,7 +154,7 @@ fn rewindow(
 /// A shot of `D`'s one ispan `[start, start + width)` into the edition, the
 /// birth shape, from the draft `D`.
 fn shot_of(draft: &Address, start: &Address, width: u32) -> Shot {
-    Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![shot_ispan(draft, start, width)], stretches: Vec::new() }
+    Shot { draft: Some(draft.clone()), ..birth_shot(vec![shot_ispan(draft, start, width)]) }
 }
 
 /// SAME COMMIT, CHECKED BY IDENTITY. The invariant, §5.7's: the member minted
@@ -210,7 +210,7 @@ fn a_shots_fresh_ispan_replaces_the_drafts_ispan_at_its_kept_place_in_the_same_c
     // piece replaced by the same piece of the fresh ispan, the rest of the ispan
     // untouched at its own addresses.
     let fresh = Ispan::new(pca(1), n(1)).expect("the fresh ispan, the edition's first content address");
-    assert_eq!(m5.content_ispans(&member).map(|ispan| ispan.to_ispan()).collect::<Vec<_>>(), vec![fresh.clone()]);
+    assert_eq!(content_ispans_of(&s, &member), vec![fresh.clone()]);
     assert_eq!(
         content_ispans_of(&s, &doc1()),
         vec![Ispan::new(ca(1), n(1)).expect("a"), fresh.clone(), Ispan::new(ca(3), n(1)).expect("c")],
@@ -250,6 +250,29 @@ fn a_shots_fresh_ispan_replaces_the_drafts_ispan_at_its_kept_place_in_the_same_c
         .expect("an edit typed at the shot's position lands on the re-windowed draft");
 }
 
+/// Leaves doc1 holding a, b, c with b an ispan of its own: a at `ca(1)`, c at
+/// `ca(2)`, and b, at `ca(3)`, put between them.
+fn insert_b_between(k: &Kernel<World>) {
+    type_into(k, &doc1(), 1, b"a").expect("a at ca(1)");
+    type_into(k, &doc1(), 2, b"c").expect("c at ca(2)");
+    type_into(k, &doc1(), 2, b"b").expect("b at ca(3), between");
+}
+
+/// A rearrangement of doc1's a, b, c that puts b first.
+fn move_b(k: &Kernel<World>) {
+    Vstream::new(k).rearrange(P1, &doc1(), &cuts([1, 2, 3]), now(k)).expect("a | b → b a: b first");
+}
+
+/// An insert that splits doc1's b c.
+fn split_bc(k: &Kernel<World>) {
+    type_into(k, &doc1(), 3, b"x").expect("a b x c: x inside the named b c");
+}
+
+/// The removal of doc1's b.
+fn delete_b(k: &Kernel<World>) {
+    Vstream::new(k).delete(P1, &doc1(), vp(1, 2), n(1), now(k)).expect("a c: b gone");
+}
+
 /// What `D` did to the named ispan between the kept place's reading and the
 /// commit — "`D` moved the ispan, split it, deleted it or arranged it
 /// elsewhere since P4" — and the footprint the check finds instead.
@@ -259,7 +282,7 @@ struct Since {
     start: u32,
     width: u32,
     /// The edit `D` takes after the place is read.
-    disturb: fn(&Kernel<World>, &Vstream<'_, World>),
+    disturb: fn(&Kernel<World>),
     /// Where `D` arranges the named span afterwards.
     now: fn() -> SpanSet,
 }
@@ -283,39 +306,31 @@ fn an_ispan_moved_split_or_deleted_since_the_place_was_read_refuses_and_nothing_
             what: "moved",
             start: 2,
             width: 1,
-            disturb: |k, vs| {
-                vs.rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))
-                    .expect("a | b → b a: b first");
-            },
+            disturb: move_b,
             now: || SpanSet::singleton(vspan(1, 1, 1)),
         },
         Since {
             what: "split",
             start: 2,
             width: 2,
-            disturb: |k, vs| {
-                vs.insert(P1, &doc1(), vp(1, 3), vec![val(b"x")], Deposit::Undeclared, now(&k))
-                    .expect("a b x c: x inside the named b c");
-            },
+            disturb: split_bc,
             now: || [vspan(1, 2, 1), vspan(1, 4, 1)].into_iter().collect(),
         },
         Since {
             what: "deleted",
             start: 2,
             width: 1,
-            disturb: |k, vs| {
-                vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).expect("a c: b gone");
-            },
+            disturb: delete_b,
             now: SpanSet::empty,
         },
     ];
     for cell in cells {
         let k = mem_kernel();
-        let vs = insert_abc(&k);
+        insert_abc(&k);
         let named = Ispan::new(ca(cell.start), n(cell.width)).expect("the named ispan");
         let kept = k.snapshot().world().m5().project(&doc1(), &coverage_of(&named));
         assert_eq!(kept, SpanSet::singleton(vspan(1, cell.start, cell.width)), "{}", cell.what);
-        (cell.disturb)(&k, &vs);
+        (cell.disturb)(&k);
         let disturbed = k.snapshot();
         let ispans_before = content_ispans_of(&disturbed, &doc1());
         let bytes_before = bytes_of(&disturbed, &doc1());
@@ -367,19 +382,12 @@ fn an_ispan_moved_split_or_deleted_since_the_place_was_read_refuses_and_nothing_
 /// the draft's own a and c.
 #[test]
 fn the_named_span_is_re_windowed_whether_a_whole_ispan_of_the_draft_or_a_piece_of_one() {
-    let whole = |k: &Kernel<World>| {
-        let vs = Vstream::new(k);
-        vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a")], Deposit::Undeclared, now(&k)).expect("a at ca(1)");
-        vs.insert(P1, &doc1(), vp(1, 2), vec![val(b"c")], Deposit::Undeclared, now(&k)).expect("c at ca(2)");
-        vs.insert(P1, &doc1(), vp(1, 2), vec![val(b"b")], Deposit::Undeclared, now(&k))
-            .expect("b at ca(3), between");
-    };
     let piece = |k: &Kernel<World>| {
         insert_abc(k);
     };
     let ispan = |start: u32, width: u32| Ispan::new(ca(start), n(width)).expect("an ispan");
     let cells: [(&str, &dyn Fn(&Kernel<World>), u32, Vec<Ispan>, Vec<Ispan>); 2] = [
-        ("whole", &whole, 3, vec![ispan(1, 1), ispan(3, 1), ispan(2, 1)], vec![ispan(1, 1), ispan(2, 1)]),
+        ("whole", &insert_b_between, 3, vec![ispan(1, 1), ispan(3, 1), ispan(2, 1)], vec![ispan(1, 1), ispan(2, 1)]),
         ("piece", &piece, 2, vec![ispan(1, 3)], vec![ispan(1, 1), ispan(3, 1)]),
     ];
     for (what, build, b_at, ispans_before, kept_ispans) in cells {
@@ -509,29 +517,14 @@ fn the_one_pass_re_window_leaves_what_the_placement_and_the_removal_leave_and_re
     let abc: Step = |k| {
         insert_abc(k);
     };
-    let apart: Step = |k| {
-        let vs = Vstream::new(k);
-        vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a")], Deposit::Undeclared, now(k)).expect("a at ca(1)");
-        vs.insert(P1, &doc1(), vp(1, 2), vec![val(b"c")], Deposit::Undeclared, now(k)).expect("c at ca(2)");
-        vs.insert(P1, &doc1(), vp(1, 2), vec![val(b"b")], Deposit::Undeclared, now(k)).expect("b at ca(3), between");
-    };
-    let moved: Step = |k| {
-        Vstream::new(k).rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(k)).expect("a | b → b a: b first");
-    };
-    let split: Step = |k| {
-        Vstream::new(k).insert(P1, &doc1(), vp(1, 3), vec![val(b"x")], Deposit::Undeclared, now(k)).expect("a b x c: x inside the named b c");
-    };
-    let deleted: Step = |k| {
-        Vstream::new(k).delete(P1, &doc1(), vp(1, 2), n(1), now(k)).expect("a c: b gone");
-    };
     // The shape, how the draft is built, the named ispan's start and width,
     // and what the draft takes after the place is read.
     let cells: [(&str, Step, u32, u32, Option<Step>); 5] = [
         ("a piece of an ispan", abc, 2, 1, None),
-        ("a whole ispan", apart, 3, 1, None),
-        ("moved", abc, 2, 1, Some(moved)),
-        ("split", abc, 2, 2, Some(split)),
-        ("deleted", abc, 2, 1, Some(deleted)),
+        ("a whole ispan", insert_b_between, 3, 1, None),
+        ("moved", abc, 2, 1, Some(move_b)),
+        ("split", abc, 2, 2, Some(split_bc)),
+        ("deleted", abc, 2, 1, Some(delete_b)),
     ];
     for (what, build, start, width, disturb) in cells {
         let (pair, one) = (mem_kernel(), mem_kernel());

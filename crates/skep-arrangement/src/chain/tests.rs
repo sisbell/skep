@@ -3,6 +3,19 @@ use crate::testutil::{a, doc1, nth_doc, pca, pdoc, seeded_m3};
 use skep_kernel::Seq;
 use skep_namespace::M3Rec;
 
+/// `m3` with pdoc's chain grown by two trunk members, then a daughter of the
+/// `parent`-th, each published: the slice, the members and the daughter.
+fn with_two_members_and_a_daughter_of(m3: M3State, parent: u32) -> (M3State, Address, Address, Address) {
+    let member1 = a(&[1, 0, 1, 0, nth_doc(3), 1]);
+    let member2 = a(&[1, 0, 1, 0, nth_doc(3), 2]);
+    let daughter = a(&[1, 0, 1, 0, nth_doc(3), parent, 1]);
+    let m3 = m3
+        .apply_m3(Seq(0), &M3Rec::allocate(member1.clone(), true))
+        .apply_m3(Seq(0), &M3Rec::allocate(member2.clone(), true))
+        .apply_m3(Seq(0), &M3Rec::allocate(daughter.clone(), true));
+    (m3, member1, member2, daughter)
+}
+
 /// PUB-2.49/2.50/2.53/2.66 — the float, over every case it decides: a
 /// private document answers itself whether or not a member exists under
 /// it; a published document answers itself while memberless, its trunk
@@ -15,13 +28,7 @@ fn a_bare_published_address_floats_to_its_trunk_head_and_nothing_else_moves() {
     assert_eq!(trunk_head(&m3, &pdoc()), None);
     assert_eq!(reading_surface(&m3, &pdoc()), pdoc());
     // The chain grows two trunk members and a daughter of the first.
-    let member1 = a(&[1, 0, 1, 0, nth_doc(3), 1]);
-    let member2 = a(&[1, 0, 1, 0, nth_doc(3), 2]);
-    let daughter = a(&[1, 0, 1, 0, nth_doc(3), 1, 1]);
-    let m3 = m3
-        .apply_m3(Seq(0), &M3Rec::allocate(member1.clone(), true))
-        .apply_m3(Seq(0), &M3Rec::allocate(member2.clone(), true))
-        .apply_m3(Seq(0), &M3Rec::allocate(daughter.clone(), true));
+    let (m3, member1, member2, daughter) = with_two_members_and_a_daughter_of(m3, 1);
     assert_eq!(trunk_head(&m3, &pdoc()), Some(member2.clone()));
     assert_eq!(reading_surface(&m3, &pdoc()), member2, "the bare address floats to the head");
     // Every version address answers itself, the head included — and
@@ -50,13 +57,7 @@ fn a_declared_deposit_lands_on_the_head_whichever_chain_address_it_names() {
     let m3 = seeded_m3();
     let edition = pdoc();
     assert_eq!(deposit_surface(&m3, &edition), edition, "memberless: its own arrangement");
-    let member1 = a(&[1, 0, 1, 0, nth_doc(3), 1]);
-    let member2 = a(&[1, 0, 1, 0, nth_doc(3), 2]);
-    let daughter = a(&[1, 0, 1, 0, nth_doc(3), 1, 1]);
-    let m3 = m3
-        .apply_m3(Seq(0), &M3Rec::allocate(member1.clone(), true))
-        .apply_m3(Seq(0), &M3Rec::allocate(member2.clone(), true))
-        .apply_m3(Seq(0), &M3Rec::allocate(daughter.clone(), true));
+    let (m3, member1, member2, daughter) = with_two_members_and_a_daughter_of(m3, 1);
     assert_eq!(m3.latest_version(&member1), Some(daughter.clone()), "member1's daughter chain");
     for named in [&edition, &member1, &member2, &daughter] {
         assert_eq!(
@@ -88,13 +89,7 @@ fn the_birth_version_is_the_trunks_first_member_whoever_asks() {
     let m3 = seeded_m3();
     let trunk = pdoc();
     assert_eq!(birth_version(&m3, &trunk), None, "memberless");
-    let member1 = a(&[1, 0, 1, 0, nth_doc(3), 1]);
-    let member2 = a(&[1, 0, 1, 0, nth_doc(3), 2]);
-    let daughter = a(&[1, 0, 1, 0, nth_doc(3), 2, 1]);
-    let m3 = m3
-        .apply_m3(Seq(0), &M3Rec::allocate(member1.clone(), true))
-        .apply_m3(Seq(0), &M3Rec::allocate(member2.clone(), true))
-        .apply_m3(Seq(0), &M3Rec::allocate(daughter.clone(), true));
+    let (m3, member1, member2, daughter) = with_two_members_and_a_daughter_of(m3, 2);
     for named in [&trunk, &member1, &member2, &daughter] {
         assert_eq!(birth_version(&m3, named), Some(member1.clone()), "{named:?}");
         assert_eq!(is_birth_version(named), *named == member1, "{named:?}");

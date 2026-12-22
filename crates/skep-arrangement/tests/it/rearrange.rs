@@ -1,7 +1,7 @@
 //! REARRANGE (§B; ASN-0119): the pivot and the swap, the cut counts it admits,
 //! and its refusals in order.
 
-use skep_arrangement::{AsOf, Deposit, HasM5, RearrangeError, VPos, Vstream};
+use skep_arrangement::{AsOf, HasM5, RearrangeError, VPos, Vstream};
 use skep_kernel::TxnError;
 
 use crate::common::*;
@@ -19,12 +19,12 @@ fn a_rearrange_typed_against_an_older_arrangement_is_refused_ahead_of_the_shape_
     let vs = insert_abc(&k);
     let typed = k.snapshot().world().m5().arranged_at(&doc1()).expect("the insert arranged doc1");
     let at = vs
-        .rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 4)], AsOf::Typed(typed))
+        .rearrange(P1, &doc1(), &cuts([1, 2, 4]), AsOf::Typed(typed))
         .expect("cuts typed at the current state land");
     assert_eq!(k.snapshot().world().m5().arranged_at(&doc1()), Some(at), "the ack is the new position");
     let before = k.current_seq();
     assert_eq!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 4)], AsOf::Typed(typed))),
+        rejected(vs.rearrange(P1, &doc1(), &cuts([1, 2, 4]), AsOf::Typed(typed))),
         RearrangeError::ArrangementMoved { as_of: typed, current: at }
     );
     for cuts in [vec![vp(1, 1), vp(1, 2)], vec![vp(1, 2), vp(1, 2), vp(1, 3)], vec![vp(1, 1), vp(1, 2), vp(1, 9)]] {
@@ -37,7 +37,7 @@ fn a_rearrange_typed_against_an_older_arrangement_is_refused_ahead_of_the_shape_
         );
     }
     assert_eq!(k.current_seq(), before, "a refusal commits nothing");
-    vs.rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 4)], AsOf::Unchecked)
+    vs.rearrange(P1, &doc1(), &cuts([1, 2, 4]), AsOf::Unchecked)
         .expect("the unchecked arm lands");
     let s = k.snapshot();
     let got: Vec<Vec<u8>> = (1..=3).map(|i| read_v(&s, &doc1(), i)).collect();
@@ -54,16 +54,8 @@ fn rearrange_pivot_exchanges_the_two_adjacent_regions() {
     // a, d, e, b, c. Content, links, R untouched (pure permutation).
     let k = mem_kernel();
     let vs = Vstream::new(&k);
-    vs.insert(
-        P1,
-        &doc1(),
-        vp(1, 1),
-        vec![val(b"a"), val(b"b"), val(b"c"), val(b"d"), val(b"e")],
-        Deposit::Undeclared,
-        now(&k),
-    )
-    .expect("insert commits");
-    vs.rearrange(P1, &doc1(), &[vp(1, 2), vp(1, 4), vp(1, 6)], now(&k))
+    type_into(&k, &doc1(), 1, b"abcde").expect("insert commits");
+    vs.rearrange(P1, &doc1(), &cuts([2, 4, 6]), now(&k))
         .expect("pivot commits");
     let s = k.snapshot();
     let got: Vec<Vec<u8>> = (1..=5).map(|i| read_v(&s, &doc1(), i)).collect();
@@ -78,16 +70,8 @@ fn rearrange_swap_exchanges_the_outer_regions_around_the_middle() {
     // c, b, a, d, e.
     let k = mem_kernel();
     let vs = Vstream::new(&k);
-    vs.insert(
-        P1,
-        &doc1(),
-        vp(1, 1),
-        vec![val(b"a"), val(b"b"), val(b"c"), val(b"d"), val(b"e")],
-        Deposit::Undeclared,
-        now(&k),
-    )
-    .expect("insert commits");
-    vs.rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 3), vp(1, 4)], now(&k))
+    type_into(&k, &doc1(), 1, b"abcde").expect("insert commits");
+    vs.rearrange(P1, &doc1(), &cuts([1, 2, 3, 4]), now(&k))
         .expect("swap commits");
     let s = k.snapshot();
     let got: Vec<Vec<u8>> = (1..=5).map(|i| read_v(&s, &doc1(), i)).collect();
@@ -97,52 +81,34 @@ fn rearrange_swap_exchanges_the_outer_regions_around_the_middle() {
 #[test]
 fn rearrange_rejects_in_documented_order() {
     let k = mem_kernel();
-    let vs = insert_abc(&k);
+    insert_abc(&k);
     let unregistered_doc = a(&[1, 0, 1, 0, 71]);
+    assert!(matches!(rearrange_refused(&k, P1, &unregistered_doc, &cuts([1, 2, 3])), RearrangeError::DocNotRegistered));
+    assert!(matches!(rearrange_refused(&k, P1, &doc1(), &[vp(1, 1), vp(1, 2)]), RearrangeError::BadCutCount));
+    assert!(matches!(rearrange_refused(&k, P1, &doc1(), &cuts([2, 2, 3])), RearrangeError::NotAscending));
     assert!(matches!(
-        rejected(vs.rearrange(P1, &unregistered_doc, &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::DocNotRegistered
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2)], now(&k))),
-        RearrangeError::BadCutCount
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(1, 2), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::NotAscending
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(2, 1), vp(1, 2), vp(1, 3)], now(&k))),
+        rearrange_refused(&k, P1, &doc1(), &[vp(2, 1), vp(1, 2), vp(1, 3)]),
         RearrangeError::NotContentSubspace
     ));
     // n_C = 3 ⇒ upper bound is 4.
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 5)], now(&k))),
-        RearrangeError::OutOfBounds
-    ));
+    assert!(matches!(rearrange_refused(&k, P1, &doc1(), &cuts([1, 2, 5])), RearrangeError::OutOfBounds));
     // …and the lower bound, which the upper bound's check cannot stand in
     // for: a first cut at ordinal 0, the rest ascending and in bounds.
     // Admitted, the fold's clamp would read it as 1 and exchange a with b c.
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(1, 0), vp(1, 2), vp(1, 4)], now(&k))),
-        RearrangeError::OutOfBounds
-    ));
+    assert!(matches!(rearrange_refused(&k, P1, &doc1(), &cuts([0, 2, 4])), RearrangeError::OutOfBounds));
     // Which wins, in each documented pair. Count before ascent: two cuts,
     // descending.
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(1, 2), vp(1, 1)], now(&k))),
-        RearrangeError::BadCutCount
-    ));
+    assert!(matches!(rearrange_refused(&k, P1, &doc1(), &[vp(1, 2), vp(1, 1)]), RearrangeError::BadCutCount));
     // Ascent before subspace: three cuts, out of order, with the middle one
     // in the link subspace.
     assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(1, 2), vp(2, 1), vp(1, 3)], now(&k))),
+        rearrange_refused(&k, P1, &doc1(), &[vp(1, 2), vp(2, 1), vp(1, 3)]),
         RearrangeError::NotAscending
     ));
     // Subspace before bounds: ascending cuts, the first in the link
     // subspace, the last past doc1's upper bound of n_C + 1 = 4.
     assert!(matches!(
-        rejected(vs.rearrange(P1, &doc1(), &[vp(2, 1), vp(1, 2), vp(1, 9)], now(&k))),
+        rearrange_refused(&k, P1, &doc1(), &[vp(2, 1), vp(1, 2), vp(1, 9)]),
         RearrangeError::NotContentSubspace
     ));
     // Bounds before emptiness, which is what makes `EmptyContentSubspace`
@@ -151,10 +117,7 @@ fn rearrange_rejects_in_documented_order() {
     // the third cut trips OutOfBounds first. Transposing the two checks
     // would make an unreachable verdict reachable, and M10 would then have
     // to handle it.
-    assert!(matches!(
-        rejected(vs.rearrange(P1, &doc2(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::OutOfBounds
-    ));
+    assert!(matches!(rearrange_refused(&k, P1, &doc2(), &cuts([1, 2, 3])), RearrangeError::OutOfBounds));
 }
 
 #[test]
@@ -168,15 +131,7 @@ fn rearrange_admits_three_or_four_cuts_and_refuses_every_other_count() {
     // define.
     let k = mem_kernel();
     let vs = Vstream::new(&k);
-    vs.insert(
-        P1,
-        &doc1(),
-        vp(1, 1),
-        vec![val(b"a"), val(b"b"), val(b"c"), val(b"d"), val(b"e")],
-        Deposit::Undeclared,
-        now(&k),
-    )
-    .expect("insert commits"); // n_C = 5: boundaries 1..=6 are admissible
+    type_into(&k, &doc1(), 1, b"abcde").expect("insert commits"); // n_C = 5: boundaries 1..=6 are admissible
     let cuts: Vec<VPos> = (1..=6).map(|o| vp(1, o)).collect();
     let before = k.current_seq();
     for count in [0usize, 1, 2, 5, 6] {

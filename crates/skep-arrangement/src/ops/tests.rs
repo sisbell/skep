@@ -20,7 +20,10 @@ use crate::state::{M5Rec, M5State};
 use crate::deposit::Deposit;
 use crate::ispan_list::IspanList;
 use crate::seat::stage_seat_link;
-use crate::testutil::{a, ca, doc1, doc2, mem_kernel_of, n, nth_doc, pca, pdoc, rejected, ispan, seeded_m3, vp};
+use crate::testutil::{
+    a, anyone, arranging, ca, doc1, doc2, ispan, la, mem_kernel_of, n, now, nth_doc, of_edition, pca, pdoc, place_rec, rejected,
+    seat_rec, seeded_m3, shot_of, shot_off, vp, P1,
+};
 use crate::vspace::VSpec;
 use crate::HasM5;
 
@@ -51,15 +54,7 @@ impl HasM5 for MiniWorld {
 }
 
 fn mini_kernel() -> Kernel<MiniWorld> {
-    let m5 = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace {
-        doc: doc1(),
-        at: n(1),
-        ispans: vec![ispan(&ca(1), 5)],
-    });
-    mem_kernel_of(MiniWorld {
-        m3: seeded_m3(),
-        m5,
-    })
+    mem_kernel_of(MiniWorld { m3: seeded_m3(), m5: arranging(&doc1(), vec![ispan(&ca(1), 5)]) })
 }
 
 #[test]
@@ -143,6 +138,11 @@ impl HasContent for AllocWorld {
     }
 }
 
+/// The seeded registry over an empty store.
+fn alloc_kernel() -> Kernel<AllocWorld> {
+    mem_kernel_of(AllocWorld { m3: seeded_m3(), content: ContentStore::default() })
+}
+
 #[test]
 fn the_allocation_step_mints_writes_and_accumulates_through_the_merge_condition() {
     // J0's one enforcement site, which INSERT and the shot's re-insert
@@ -152,10 +152,7 @@ fn the_allocation_step_mints_writes_and_accumulates_through_the_merge_condition(
     // coalesce into one ispan, and a mint under another home, whose address
     // is not I-adjacent, opens an ispan of its own rather than widening the
     // first over addresses nobody allocated.
-    let k = mem_kernel_of(AllocWorld {
-        m3: seeded_m3(),
-        content: ContentStore::default(),
-    });
+    let k = alloc_kernel();
     let keys = [M3State::content_lock_key(&doc1()), M3State::content_lock_key(&doc2())];
     let (ispans, _) = k
         .transact(&keys, |stg| {
@@ -215,8 +212,7 @@ fn the_placement_budget_stays_inside_the_transaction_budget() {
                     ispan(&a(&comps), 1)
                 })
                 .collect();
-            let rec = M5Rec::ContentPlace { doc: doc1(), at: n(1), ispans };
-            bincode::serialize(&rec).expect("the record encodes").len() as u64
+            bincode::serialize(&place_rec(&doc1(), 1, ispans)).expect("the record encodes").len() as u64
         };
         let each = (placement(SAMPLE) - placement(0)) / u64::from(SAMPLE);
         assert_eq!(placement(SAMPLE) - placement(0), each * u64::from(SAMPLE), "every ispan of the sample is as long as the next");
@@ -260,10 +256,7 @@ fn the_reinsert_budget_is_a_transaction_m2_accepts() {
     // transaction, commits: the cap refuses no shot M2 could have accepted
     // at that depth, which is what keeps it a bound on the staging rather
     // than a second, tighter journal budget.
-    let k = mem_kernel_of(AllocWorld {
-        m3: seeded_m3(),
-        content: ContentStore::default(),
-    });
+    let k = alloc_kernel();
     let (ispans, _) = k
         .transact(&[M3State::content_lock_key(&doc1())], |stg| {
             let mut ispans: Vec<Ispan> = Vec::new();
@@ -317,10 +310,9 @@ fn delete_and_rearrange_drive_a_minimal_world() {
     let k = mini_kernel();
     let vs = Vstream::new(&k);
     // The seeded owner of doc1 — the ω gate is exercised, not skipped.
-    let p1 = Caller::Principal(PrincipalId(1));
-    vs.delete(p1, &doc1(), vp(1, 2), n(1), AsOf::Typed(k.current_seq())).expect("delete commits");
+    vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).expect("delete commits");
     let seq = vs
-        .rearrange(p1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 3)], AsOf::Typed(k.current_seq()))
+        .rearrange(P1, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))
         .expect("rearrange commits");
     let s = k.snapshot();
     assert_eq!(s.seq(), seq);
@@ -342,19 +334,18 @@ fn a_staged_delete_keeps_deletes_bound_and_reads_what_the_staging_before_it_left
     // a second staging in the same transaction judges the positions the
     // first moved, and the two commit as one.
     let k = mini_kernel();
-    let p1 = Caller::Principal(PrincipalId(1));
     let ((), seq) = k
         .transact(&[M3State::content_lock_key(&doc1())], |stg| {
             // [ca1, ca2, ca3, ca4, ca5] → [ca1, ca4, ca5].
-            stage_delete_at(stg, p1, &doc1(), vp(1, 2), n(2), AsOf::Unchecked)?;
+            stage_delete_at(stg, P1, &doc1(), vp(1, 2), n(2), AsOf::Unchecked)?;
             // Ordinal 4 is arranged no more: the staging before it left
             // three positions.
             assert_eq!(
-                stage_delete_at(stg, p1, &doc1(), vp(1, 4), n(1), AsOf::Unchecked),
+                stage_delete_at(stg, P1, &doc1(), vp(1, 4), n(1), AsOf::Unchecked),
                 Err(DeleteError::NotArranged)
             );
             // [ca1, ca4, ca5] → [ca1, ca4].
-            stage_delete_at(stg, p1, &doc1(), vp(1, 3), n(1), AsOf::Unchecked)
+            stage_delete_at(stg, P1, &doc1(), vp(1, 3), n(1), AsOf::Unchecked)
         })
         .expect("the two deletes commit as one");
     let s = k.snapshot();
@@ -374,28 +365,27 @@ fn the_in_place_refusal_needs_only_the_registry_and_the_arrangement() {
     // `Caller::System` as for the owner (PUB-6.28).
     let k = mini_kernel();
     let vs = Vstream::new(&k);
-    let p1 = Caller::Principal(PrincipalId(1));
     let before = k.current_seq();
     assert!(matches!(
-        rejected(vs.delete(p1, &pdoc(), vp(1, 1), n(1), AsOf::Typed(k.current_seq()))),
+        rejected(vs.delete(P1, &pdoc(), vp(1, 1), n(1), now(&k))),
         DeleteError::PublishedTarget
     ));
     assert!(matches!(
-        rejected(vs.rearrange(p1, &pdoc(), &[vp(1, 1), vp(1, 2), vp(1, 3)], AsOf::Typed(k.current_seq()))),
+        rejected(vs.rearrange(P1, &pdoc(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
         RearrangeError::PublishedTarget
     ));
     assert!(matches!(
-        rejected(vs.delete(Caller::System, &pdoc(), vp(1, 1), n(1), AsOf::Typed(k.current_seq()))),
+        rejected(vs.delete(Caller::System, &pdoc(), vp(1, 1), n(1), now(&k))),
         DeleteError::PublishedTarget
     ));
     // ω stands ahead of it: a stranger learns nothing about publication.
     assert!(matches!(
-        rejected(vs.delete(Caller::Principal(PrincipalId(2)), &pdoc(), vp(1, 1), n(1), AsOf::Typed(k.current_seq()))),
+        rejected(vs.delete(Caller::Principal(PrincipalId(2)), &pdoc(), vp(1, 1), n(1), now(&k))),
         DeleteError::NotOwner(d) if d == pdoc()
     ));
     assert_eq!(k.current_seq(), before, "a refusal commits nothing");
     // And the draft beside it is edited as before.
-    vs.delete(p1, &doc1(), vp(1, 1), n(1), AsOf::Typed(k.current_seq())).expect("a draft's delete commits");
+    vs.delete(P1, &doc1(), vp(1, 1), n(1), now(&k)).expect("a draft's delete commits");
 }
 
 #[test]
@@ -406,32 +396,22 @@ fn the_shots_admission_needs_only_the_registry_and_the_arrangement() {
     // included, each in the slot `publish` gives it.
     let k = mini_kernel();
     let s = k.snapshot();
-    let p1 = Caller::Principal(PrincipalId(1));
-    let anyone = |_: &MiniWorld, _: &Address| true;
     let no_one = |_: &MiniWorld, _: &Address| false;
-    let plain = |ispans: Vec<ShotIspan>| Shot {
-        base: None,
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans,
-        stretches: Vec::new(),
-    };
     let window = ShotIspan {
         origin: doc1(),
         ispan: ispan(&ca(1), 1),
     };
     assert_eq!(
-        shot_admission(s.world(), p1, &doc1(), &plain(vec![]), &anyone),
+        shot_admission(s.world(), P1, &doc1(), &shot_of(vec![]), &anyone),
         Err(PublishError::PrivateSourceVersionless)
     );
-    let withheld = plain(vec![window.clone()]);
+    let withheld = shot_of(vec![window.clone()]);
     assert_eq!(
-        shot_admission(s.world(), p1, &pdoc(), &withheld, &no_one),
+        shot_admission(s.world(), P1, &pdoc(), &withheld, &no_one),
         Err(PublishError::Withheld(doc1()))
     );
     assert_eq!(
-        shot_admission(s.world(), p1, &pdoc(), &plain(vec![window]), &anyone),
+        shot_admission(s.world(), P1, &pdoc(), &shot_of(vec![window]), &anyone),
         Ok(())
     );
 }
@@ -444,10 +424,7 @@ fn the_shots_admission_needs_only_the_registry_and_the_arrangement() {
 #[test]
 fn the_stale_edit_check_refuses_exactly_a_typed_state_below_the_recorded_position() {
     let never = M5State::genesis();
-    let arranged = never.apply_m5(
-        Seq(7),
-        &M5Rec::ContentPlace { doc: doc1(), at: n(1), ispans: vec![ispan(&ca(1), 1)] },
-    );
+    let arranged = never.apply_m5(Seq(7), &place_rec(&doc1(), 1, vec![ispan(&ca(1), 1)]));
     assert_eq!(arranged.arranged_at(&doc1()), Some(Seq(7)));
     assert_eq!(arrangement_moved(&arranged, &doc1(), AsOf::Typed(Seq(6))), Some((Seq(6), Seq(7))));
     assert_eq!(arrangement_moved(&arranged, &doc1(), AsOf::Typed(Seq(0))), Some((Seq(0), Seq(7))));
@@ -478,10 +455,7 @@ fn capped_world(doc1_ispans: usize, doc2_ispans: usize, member_ispans: usize) ->
     // doc1, doc2 or the member — an arranged-at position among them — is
     // written by it.
     let (doc2_ispans_of, placed_in) = (std::array::from_fn(|k| ispan(&pca(1 + 4 * k as u32), 3)), a(&[1, 0, 1, 1, 0, 1]));
-    let seeded = M5State::genesis().apply_m5(
-        Seq(0),
-        &M5Rec::ContentPlace { doc: placed_in, at: n(1), ispans: vec![spaced_ispans(40)[0].clone(), doc2_ispans_of[0].clone(), spaced_ispans(42)[0].clone()] },
-    );
+    let seeded = arranging(&placed_in, vec![spaced_ispans(40)[0].clone(), doc2_ispans_of[0].clone(), spaced_ispans(42)[0].clone()]);
     let shared = |count: usize, ispans: &[Ispan; 16]| IspanList::sharing(count, ispans, &seeded.origins);
     let m5 = seeded
         .holding(&doc1(), shared(doc1_ispans, &spaced_ispans(40)), IspanList::default())
@@ -522,8 +496,7 @@ fn a_write_that_would_leave_a_list_past_the_cap_is_refused_and_one_at_the_cap_la
     use super::set_arrangement::tests::LandWorld;
     use crate::error::{CopyError, EditError, ReinstateError, SubstituteError};
     use crate::ispan_list::MAX_LIST_ISPANS as N;
-    let p1 = Caller::Principal(PrincipalId(1));
-    let published = |k: u32| ShotIspan { origin: pdoc(), ispan: ispan(&pca(k), 1) };
+    let published = |k: u32| of_edition(k, 1);
     // A write over doc1 holding `before` ispans, and what it left: the
     // refusal with nothing written, or the count it landed at.
     fn judged<E: std::fmt::Debug>(before: usize, write: impl FnOnce(&Kernel<LandWorld>) -> Result<(), TxnError<E>>) -> Result<usize, E> {
@@ -543,7 +516,7 @@ fn a_write_that_would_leave_a_list_past_the_cap_is_refused_and_one_at_the_cap_la
     let end = |ispans: usize| 3 * ispans as u32 + 1;
 
     // INSERT at the end: one ispan more.
-    let insert = |before: usize, at: u32| judged(before, |k| Vstream::new(k).insert(p1, &doc1(), vp(1, at), vec![Val::new(*b"x")], Deposit::Undeclared, AsOf::Unchecked).map(|_| ()));
+    let insert = |before: usize, at: u32| judged(before, |k| Vstream::new(k).insert(P1, &doc1(), vp(1, at), vec![Val::new(*b"x")], Deposit::Undeclared, AsOf::Unchecked).map(|_| ()));
     assert_eq!(insert(N, end(N)), Err(InsertError::ListTooLong { doc: doc1(), ispans: N + 1 }));
     assert_eq!(insert(N - 1, end(N - 1)), Ok(N), "the cap itself is a list a write may leave");
     // …and inside an ispan, which it cuts in two: two ispans more.
@@ -551,20 +524,20 @@ fn a_write_that_would_leave_a_list_past_the_cap_is_refused_and_one_at_the_cap_la
     assert_eq!(insert(N - 2, 2), Ok(N));
 
     // COPY of one ispan of doc2's, and REINSTATE of one published word.
-    let copy = |before: usize| judged(before, |k| Vstream::new(k).copy(p1, &doc1(), vp(1, end(before)), &[VSpec { source: doc2(), span: crate::vspace::ordinal_vspan(vp(1, 1), n(3)).expect("a span") }], AsOf::Unchecked).map(|_| ()));
+    let copy = |before: usize| judged(before, |k| Vstream::new(k).copy(P1, &doc1(), vp(1, end(before)), &[VSpec { source: doc2(), span: crate::vspace::ordinal_vspan(vp(1, 1), n(3)).expect("a span") }], AsOf::Unchecked).map(|_| ()));
     assert_eq!(copy(N), Err(CopyError::ListTooLong { doc: doc1(), ispans: N + 1 }));
     assert_eq!(copy(N - 1), Ok(N));
-    let reinstate = |before: usize| judged(before, |k| Vstream::new(k).reinstate(p1, &doc1(), vp(1, end(before)), &[published(1)], AsOf::Unchecked).map(|_| ()));
+    let reinstate = |before: usize| judged(before, |k| Vstream::new(k).reinstate(P1, &doc1(), vp(1, end(before)), &[published(1)], AsOf::Unchecked).map(|_| ()));
     assert_eq!(reinstate(N), Err(ReinstateError::ListTooLong { doc: doc1(), ispans: N + 1 }));
     assert_eq!(reinstate(N - 1), Ok(N));
 
     // DELETE of the middle position of an ispan: the ispan is two.
-    let delete = |before: usize| judged(before, |k| Vstream::new(k).delete(p1, &doc1(), vp(1, 2), n(1), AsOf::Unchecked).map(|_| ()));
+    let delete = |before: usize| judged(before, |k| Vstream::new(k).delete(P1, &doc1(), vp(1, 2), n(1), AsOf::Unchecked).map(|_| ()));
     assert_eq!(delete(N), Err(DeleteError::ListTooLong { doc: doc1(), ispans: N + 1 }));
     assert_eq!(delete(N - 1), Ok(N));
 
     // REARRANGE about three cuts, each inside an ispan: three ispans more.
-    let rearrange = |before: usize| judged(before, |k| Vstream::new(k).rearrange(p1, &doc1(), &[vp(1, 2), vp(1, 5), vp(1, 8)], AsOf::Unchecked).map(|_| ()));
+    let rearrange = |before: usize| judged(before, |k| Vstream::new(k).rearrange(P1, &doc1(), &[vp(1, 2), vp(1, 5), vp(1, 8)], AsOf::Unchecked).map(|_| ()));
     assert_eq!(rearrange(N - 2), Err(RearrangeError::ListTooLong { doc: doc1(), ispans: N + 1 }));
     assert_eq!(rearrange(N - 3), Ok(N));
 
@@ -572,7 +545,7 @@ fn a_write_that_would_leave_a_list_past_the_cap_is_refused_and_one_at_the_cap_la
     let edit = |before: usize| {
         judged(before, |k| {
             let change = Change { at: vp(1, end(before)), width: n(0), placed: Placed::Ispans(vec![published(2)]) };
-            Vstream::new(k).edit(p1, &doc1(), Edit { changes: vec![change], head: None, base: None, merge: None }, AsOf::Unchecked).map(|_| ())
+            Vstream::new(k).edit(P1, &doc1(), Edit { changes: vec![change], head: None, base: None, merge: None }, AsOf::Unchecked).map(|_| ())
         })
     };
     assert_eq!(edit(N), Err(EditError::ListTooLong { doc: doc1(), ispans: N + 1 }));
@@ -583,7 +556,7 @@ fn a_write_that_would_leave_a_list_past_the_cap_is_refused_and_one_at_the_cap_la
         judged(before, |k| {
             let from = ispan(&a(&[1, 0, 1, 0, 40, 0, 1, 2]), 1);
             let entry = Substitution { index: 7, at: vp(1, 2), pieces: Some(vec![Replacement { from, to: ispan(&pca(3), 1) }]) };
-            k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, p1, &doc1(), &[entry], &mut |_| {})).map(|_| ())
+            k.transact(&[M3State::content_lock_key(&doc1())], |stg| stage_substitute(stg, P1, &doc1(), &[entry], &mut |_| {})).map(|_| ())
         })
     };
     assert_eq!(substitute(N - 1), Err(SubstituteError::ListTooLong { doc: doc1(), ispans: N + 1 }));
@@ -602,34 +575,26 @@ fn a_write_that_would_leave_a_list_past_the_cap_is_refused_and_one_at_the_cap_la
 fn a_shot_and_a_seat_that_would_leave_a_list_past_the_cap_are_refused() {
     use crate::error::SeatError;
     use crate::ispan_list::MAX_LIST_ISPANS as N;
-    use crate::shot::{Base, Shot};
-    let p1 = Caller::Principal(PrincipalId(1));
-    let anyone = |_: &super::set_arrangement::tests::LandWorld, _: &Address| true;
     // A shot off the member, one published word placed before its second
     // ispan: an ispan more than the base holds.
     let shot = |extent: usize| Shot {
-        base: Some(Base { member: capped_member(), extent: n(3 * extent as u32) }),
-        draft: None,
-        also: vec![],
-        keep_base: false,
-        ispans: vec![ShotIspan { origin: pdoc(), ispan: ispan(&pca(5), 1) }],
         stretches: vec![crate::ShotStretch { start: n(4), width: n(0), count: 1 }],
+        ..shot_off(&capped_member(), 3 * extent as u32, vec![of_edition(5, 1)])
     };
     let k = capped_world(16, 16, N);
     let seq = k.current_seq();
-    assert_eq!(rejected(Vstream::new(&k).publish(p1, &pdoc(), &shot(N), &anyone)), PublishError::ListTooLong { doc: pdoc(), ispans: N + 1 });
+    assert_eq!(rejected(Vstream::new(&k).publish(P1, &pdoc(), &shot(N), &anyone)), PublishError::ListTooLong { doc: pdoc(), ispans: N + 1 });
     assert_eq!(k.current_seq(), seq, "nothing committed");
     assert!(!k.snapshot().world().m3().is_registered_document(&a(&[1, 0, 1, 0, nth_doc(3), 2])), "no member minted");
     let k = capped_world(16, 16, N - 1);
-    let (member, _) = Vstream::new(&k).publish(p1, &pdoc(), &shot(N - 1), &anyone).expect("a member born at the cap");
+    let (member, _) = Vstream::new(&k).publish(P1, &pdoc(), &shot(N - 1), &anyone).expect("a member born at the cap");
     assert_eq!(k.snapshot().world().m5().content_ispan_count(&member), N);
 
     // THE SEAT. doc1's link list at the cap, its links a gap apart.
-    let la = |ordinal: u32| a(&[1, 0, 1, 0, 1, 0, 2, ordinal]);
     let links: [Ispan; 16] = std::array::from_fn(|k| ispan(&la(1 + 3 * k as u32), 1));
     // The links' origin placed once by a fold — a seat in a document no
     // cell judges — so the list is stood beside a table that holds it.
-    let seeded = M5State::genesis().apply_m5(Seq(0), &M5Rec::LinkSeat { doc: a(&[1, 0, 1, 1, 0, 1]), link: la(1) });
+    let seeded = M5State::genesis().apply_m5(Seq(0), &seat_rec(&a(&[1, 0, 1, 1, 0, 1]), &la(1)));
     let seated = |ispans: usize| seeded.holding(&doc1(), IspanList::default(), IspanList::sharing(ispans, &links, &seeded.origins));
     let full = seated(N);
     let last = full.link_ispans(&doc1()).next_back().expect("a last ispan").to_ispan();

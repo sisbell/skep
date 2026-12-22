@@ -17,14 +17,16 @@ use super::*;
 use crate::error::EditError as E;
 use crate::ops::{SetMerge, MAX_PLACED_ISPANS};
 use crate::ispan_list::Splice;
-use crate::state::M5State;
-use crate::testutil::{a, doc1, doc2, mem_kernel_of, n, nth_doc, pca, pdoc, rejected, ispan, seeded_m3, vca, vp};
+use crate::testutil::{
+    a, arranging, doc1, doc2, ispan, ispans_of, mem_kernel_of, n, now, nth_doc, of_edition, pca,
+    pdoc, rejected, seeded_m3, vca, vp,
+};
 
 /// A world whose draft `doc1` holds `ispans` ispans of width 3 of the edition's
 /// I-space, no two I-adjacent, built by one fold.
 fn fragmented(ispans: u32) -> Kernel<LandWorld> {
     let list: Vec<Ispan> = (0..ispans).map(|j| ispan(&pca(1 + 4 * j), 3)).collect();
-    let m5 = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace { doc: doc1(), at: n(1), ispans: list });
+    let m5 = arranging(&doc1(), list);
     assert_eq!(m5.content_ispan_count(&doc1()), ispans as usize);
     mem_kernel_of(LandWorld { m3: seeded_m3(), content: ContentStore::default(), m5 })
 }
@@ -38,12 +40,8 @@ fn small() -> Kernel<LandWorld> {
         let write = stage_write(&content, pca(k), Val::new(&b"a"[..])).expect("written once");
         content = content.apply_write(&write);
     }
-    let m5 = M5State::genesis().apply_m5(Seq(0), &M5Rec::ContentPlace { doc: doc1(), at: n(1), ispans: vec![ispan(&vca(1), 5)] });
+    let m5 = arranging(&doc1(), vec![ispan(&vca(1), 5)]);
     mem_kernel_of(LandWorld { m3: seeded_m3(), content, m5 })
-}
-
-fn now(k: &Kernel<LandWorld>) -> AsOf {
-    AsOf::Typed(k.current_seq())
 }
 
 /// One byte of text a value.
@@ -57,10 +55,6 @@ fn change(at: u32, width: u32, placed: Placed) -> Change {
 
 fn plain(changes: Vec<Change>) -> Edit {
     Edit { changes, head: None, base: None, merge: None }
-}
-
-fn ispans_of(k: &Kernel<LandWorld>, doc: &Address) -> Vec<Ispan> {
-    k.snapshot().world().m5().content_ispans(doc).map(|ispan| ispan.to_ispan()).collect()
 }
 
 /// `k` changes spread over a draft of `ispans` ispans of width 3: change `j`
@@ -220,10 +214,10 @@ fn every_address_a_call_places_enters_the_drafts_provenance() {
         let coverage: SpanSet = [placed.iextent()].into_iter().collect();
         k.snapshot().world().m5().docs_ever_containing(&coverage).contains(&doc2())
     };
-    let edition = ShotIspan { origin: pdoc(), ispan: ispan(&pca(1), 3) };
+    let edition = of_edition(1, 3);
     assert!(!holds(&k, &edition.ispan));
     // Ispans placed by identity, in two changes, the second at the end.
-    let two = plain(vec![change(1, 0, Placed::Ispans(vec![ShotIspan { origin: pdoc(), ispan: ispan(&pca(1), 1) }])), change(1, 0, Placed::Ispans(vec![ShotIspan { origin: pdoc(), ispan: ispan(&pca(2), 2) }]))]);
+    let two = plain(vec![change(1, 0, Placed::Ispans(vec![of_edition(1, 1)])), change(1, 0, Placed::Ispans(vec![of_edition(2, 2)]))]);
     Vstream::new(&k).edit(P1, &doc2(), two, now(&k)).expect("placed by identity");
     assert_eq!(ispans_of(&k, &doc2()), vec![ispan(&pca(1), 3)]);
     assert!(holds(&k, &edition.ispan), "each placed ispan is recorded");
@@ -284,7 +278,7 @@ fn the_refusals_come_in_the_stated_order_each_naming_its_change() {
     assert_eq!(shape(vec![change(2, 0, Placed::Ispans(vec![]))]), E::EmptyResult { change: Some(0) });
     // Changes that touch are apart: the second begins where the first ends.
     let foreign = |start: u32| vec![ShotIspan { origin: doc1(), ispan: ispan(&pca(start), 1) }];
-    let dangling = || vec![ShotIspan { origin: pdoc(), ispan: ispan(&pca(40), 1) }];
+    let dangling = || vec![of_edition(40, 1)];
     let unminted = || vec![ShotIspan { origin: a(&[1, 0, 1, 0, 71]), ispan: ispan(&a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1) }];
     assert_eq!(shape(vec![change(1, 1, text(b"q")), change(2, 9, Placed::Ispans(foreign(1)))]), E::OutOfBounds { change: 1 }, "every shape ahead of every ispan");
     assert_eq!(shape(vec![change(1, 1, Placed::Ispans(foreign(1))), change(2, 1, Placed::Ispans(dangling()))]), E::BadIspan { change: 0 });

@@ -12,13 +12,7 @@ use bincode::Options;
 use skep_address::Tumbler;
 
 use super::*;
-use crate::testutil::{a, n, ispan};
-
-/// A content position of document `doc`: ordinal `ordinal` of its content
-/// subspace.
-fn at_doc(doc: u32, ordinal: u32) -> Address {
-    a(&[1, 0, 1, 0, doc, 0, 1, ordinal])
-}
+use crate::testutil::{a, at_doc, n, ispan};
 
 /// The origin of `doc`'s content subspace, as its components.
 fn origin_of(doc: u32) -> Vec<Nat> {

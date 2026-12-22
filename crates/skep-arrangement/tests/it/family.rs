@@ -7,59 +7,23 @@
 //! the re-insert count over both drafts' distinct positions.
 
 use skep_address::{document_of, Address};
-use skep_arrangement::{trunk_of, Caller, Deposit, HasM5, Ispan, SegmentIspan, Shot, ShotIspan, Vstream};
-use skep_content::{ContentStore, HasContent};
+use skep_arrangement::{trunk_of, HasM5, SegmentIspan, Shot, ShotIspan, Vstream};
+use skep_content::HasContent;
 use skep_kernel::Kernel;
-use skep_namespace::{HasM3, PrincipalId};
+use skep_namespace::HasM3;
 
 use crate::common::*;
 
-/// doc2's content element at `ordinal` (length 8) — the family's other
-/// draft's own identity.
-fn ca2(ordinal: u32) -> Address {
-    a(&[1, 0, 1, 0, nth_doc(2), 0, 1, ordinal])
-}
-
 /// Leave doc2 — P1's second private draft, the family's other draft —
 /// holding `x`, `y` at ca2(1..2).
-fn insert_xy(k: &Kernel<World>, vs: &Vstream<'_, World>) {
-    vs.insert(P1, &doc2(), vp(1, 1), vec![val(b"x"), val(b"y")], Deposit::Undeclared, now(k))
-        .expect("doc2 holds x y");
-}
-
-/// An ispan of `width` positions from `start`.
-fn ispan(start: &Address, width: u32) -> Ispan {
-    Ispan::new(start.clone(), n(width)).expect("an ispan")
+fn insert_xy(k: &Kernel<World>) {
+    type_into(k, &doc2(), 1, b"xy").expect("doc2 holds x y");
 }
 
 /// A family shot off the edition's three: the rendering draft doc1, `also`
 /// as given, the ispans as given.
 fn family(also: Vec<Address>, ispans: Vec<ShotIspan>) -> Shot {
-    Shot { base: Some(base(&pdoc(), 3)), draft: Some(doc1()), also, keep_base: false, ispans, stretches: Vec::new() }
-}
-
-/// One item of a shot's signed body as it spells the address form: a
-/// position of a VALUE ispan by its value, a WINDOW by its ispan.
-#[derive(Debug, PartialEq)]
-enum Spelled {
-    Value(Vec<u8>),
-    Window(Ispan),
-}
-
-/// `form` as the signed body spells it, each value ispan's values read off
-/// `content`.
-fn spelled(form: &[SegmentIspan], content: &ContentStore) -> Vec<Spelled> {
-    let mut out = Vec::new();
-    for segment_ispan in form {
-        match segment_ispan {
-            SegmentIspan::Value(ispan) => out.extend(ispan.addrs().map(|a| {
-                let value = content.value_at(a.tumbler()).expect("a value ispan's position holds a value");
-                Spelled::Value(value.as_bytes().to_vec())
-            })),
-            SegmentIspan::Window(ispan) => out.push(Spelled::Window(ispan.clone())),
-        }
-    }
-    out
+    Shot { draft: Some(doc1()), also, ..shot_off(&pdoc(), 3, ispans) }
 }
 
 #[test]
@@ -71,13 +35,11 @@ fn a_shot_naming_also_re_inserts_the_other_drafts_ispans_as_fresh_identity() {
     // re-inserts doc1's: fresh identity under the edition's own I-space, one
     // stretch apiece, so no address of either draft survives in the member
     // and the member reads every placed byte.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k); // pdoc: a b c at pca(1..3), memberless
-    insert_abc(&k); // doc1, the rendering draft: a b c at ca(1..3)
-    insert_xy(&k, &vs); // doc2, the family's other draft: x y at ca2(1..2)
+    let k = edition_and_draft();
+    insert_xy(&k); // doc2, the family's other draft: x y at ca2(1..2)
     let shot = family(
         vec![doc2()],
-        vec![shot_ispan(&pdoc(), &pca(1), 3), shot_ispan(&doc1(), &ca(1), 3), shot_ispan(&doc2(), &ca2(1), 2)],
+        vec![from_pdoc(1, 3), from_doc1(1, 3), from_doc2(1, 2)],
     );
     assert_eq!(shot.named_drafts().collect::<Vec<_>>(), vec![doc1(), doc2()], "the rendering draft first, then `also`");
     assert!(shot.is_draft_native(&doc1()) && shot.is_draft_native(&doc2()));
@@ -92,9 +54,7 @@ fn a_shot_naming_also_re_inserts_the_other_drafts_ispans_as_fresh_identity() {
     assert_eq!(shot.reinserted_ispans_of(&pdoc()).count(), 0, "a document that is no named draft has no re-inserted ispan");
     assert_eq!(shot.reinserted_values(), n(5), "both drafts' distinct positions");
     let stored = k.snapshot().world().content().len();
-    let (member, _) = vs
-        .publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1)))
-        .expect("the family shot commits");
+    let (member, _) = shoot(&k, &shot).expect("the family shot commits");
     let s = k.snapshot();
     assert_eq!(s.world().content().len() - stored, 2, "two stretches: doc1's a b c and doc2's x y, each minted once");
     assert_eq!(
@@ -137,10 +97,10 @@ fn the_reinserted_ispans_group_by_named_draft_in_one_pass() {
     let shot = family(
         vec![doc2(), doc1_member],
         vec![
-            shot_ispan(&doc2(), &ca2(1), 2),
-            shot_ispan(&pdoc(), &pca(1), 3),
-            shot_ispan(&doc1(), &ca(1), 3),
-            shot_ispan(&doc2(), &ca2(2), 1),
+            from_doc2(1, 2),
+            from_pdoc(1, 3),
+            from_doc1(1, 3),
+            from_doc2(2, 1),
         ],
     );
     let groups = shot.reinserted_ispans_by_draft();
@@ -165,7 +125,7 @@ fn the_reinserted_ispans_group_by_named_draft_in_one_pass() {
     let also: Vec<Address> = (0..4096u32).map(|k| a(&[1, 0, 2, 0, 1 + k])).collect();
     let last = also.last().cloned().expect("the drafts");
     let ispans: Vec<ShotIspan> = (0..4096u32).map(|k| shot_ispan(&last, &a(&[1, 0, 2, 0, 4096, 0, 1, 1 + k]), 1)).collect();
-    let wide = Shot { base: None, draft: Some(doc1()), also, keep_base: false, ispans, stretches: Vec::new() };
+    let wide = Shot { draft: Some(doc1()), also, ..birth_shot(ispans) };
     let started = std::time::Instant::now();
     let groups = wide.reinserted_ispans_by_draft();
     let elapsed = started.elapsed();
@@ -187,27 +147,23 @@ fn an_identity_two_named_drafts_share_is_minted_once_and_placed_by_reference_aft
     // doc1's identity twice: EACH DRAFT IDENTITY ONCE PER SHOT holds across
     // the family — minted at the first ispan, placed by reference at the
     // second — and doc2's own `x` is minted once beside it.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k);
-    insert_abc(&k); // doc1: a b c at ca(1..3)
-    vs.reinstate(P1, &doc2(), vp(1, 1), &[shot_ispan(&doc1(), &ca(2), 2)], now(&k))
+    let k = edition_and_draft();
+    let vs = Vstream::new(&k);
+    vs.reinstate(P1, &doc2(), vp(1, 1), &[from_doc1(2, 2)], now(&k))
         .expect("doc2 holds doc1's b c by identity");
-    vs.insert(P1, &doc2(), vp(1, 3), vec![val(b"x")], Deposit::Undeclared, now(&k))
-        .expect("doc2 holds x of its own at ca2(1)");
+    type_into(&k, &doc2(), 3, b"x").expect("doc2 holds x of its own at ca2(1)");
     let shot = family(
         vec![doc2()],
         vec![
-            shot_ispan(&pdoc(), &pca(1), 3),
-            shot_ispan(&doc1(), &ca(1), 3),
-            shot_ispan(&doc1(), &ca(2), 2), // the alternative's copy: the same identity
-            shot_ispan(&doc2(), &ca2(1), 1),
+            from_pdoc(1, 3),
+            from_doc1(1, 3),
+            from_doc1(2, 2), // the alternative's copy: the same identity
+            from_doc2(1, 1),
         ],
     );
     assert_eq!(shot.reinserted_values(), n(4), "a b c once, and x: the shared identity counted once");
     let stored = k.snapshot().world().content().len();
-    let (member, _) = vs
-        .publish(P1, &pdoc(), &shot, &readable_by(PrincipalId(1)))
-        .expect("the family shot commits");
+    let (member, _) = shoot(&k, &shot).expect("the family shot commits");
     let s = k.snapshot();
     assert_eq!(s.world().content().len() - stored, 2, "two stretches: a b c, and x — the shared b c written once");
     assert_eq!(s.world().m3().next_content_address(&pdoc()), Some(pca(8)));
@@ -229,26 +185,21 @@ fn the_address_forms_agree_as_the_body_spells_them_over_two_homes() {
     // member holds the two drafts' text at fresh addresses under the
     // edition's own I-space. Spelled — a value ispan by its values, a window
     // by its ispan — the two sides read alike, the window in the same V-place.
-    let k = mem_kernel();
-    let vs = deposit_abc(&k);
-    insert_abc(&k);
-    insert_xy(&k, &vs);
-    let subdoc = a(&[1, 0, 1, 1, 0, 1]);
-    let (w, _) = vs
-        .insert(Caller::Principal(PrincipalId(3)), &subdoc, vp(1, 1), vec![val(b"w")], Deposit::Undeclared, now(&k))
-        .expect("the sub-account's draft holds w");
+    let k = edition_and_draft();
+    insert_xy(&k);
+    let (w, _) = type_as(&k, P3, &subdoc(), 1, b"w").expect("the sub-account's draft holds w");
     let shot = family(
         vec![doc2()],
         vec![
-            shot_ispan(&pdoc(), &pca(1), 1),
-            shot_ispan(&doc2(), &ca2(1), 2),
-            shot_ispan(&subdoc, &w, 1),
-            shot_ispan(&doc1(), &ca(1), 2),
+            from_pdoc(1, 1),
+            from_doc2(1, 2),
+            shot_ispan(&subdoc(), &w, 1),
+            from_doc1(1, 2),
         ],
     );
     let requested = shot.address_form(&pdoc());
     let anyone = |_: &World, _: &Address| true;
-    let (member, _) = vs.publish(P1, &pdoc(), &shot, &anyone).expect("the shot commits");
+    let (member, _) = shoot_under(&k, &shot, &anyone).expect("the shot commits");
     let s = k.snapshot();
     let (m5, content) = (s.world().m5(), s.world().content());
     assert!(m5.shot_terms(&member).is_some(), "the member carries its terms");
@@ -284,10 +235,10 @@ fn also_lies_outside_the_preimage_the_body_differing_only_where_ispans_became_va
     let with = family(
         vec![doc2()],
         vec![
-            shot_ispan(&pdoc(), &pca(1), 1),
-            shot_ispan(&doc1(), &ca(1), 2),
-            shot_ispan(&doc2(), &ca2(1), 2),
-            shot_ispan(&doc1(), &ca(3), 1),
+            from_pdoc(1, 1),
+            from_doc1(1, 2),
+            from_doc2(1, 2),
+            from_doc1(3, 1),
         ],
     );
     let without = Shot { also: vec![], ..with.clone() };
@@ -317,15 +268,15 @@ fn the_reinsert_count_is_the_distinct_positions_over_every_named_draft() {
     let shot = family(
         vec![doc2()],
         vec![
-            shot_ispan(&doc1(), &ca(1), 3),
-            shot_ispan(&doc1(), &ca(2), 2),
-            shot_ispan(&doc2(), &ca2(1), 2),
-            shot_ispan(&doc2(), &ca2(2), 2),
-            shot_ispan(&doc2(), &ca2(1), 1),
+            from_doc1(1, 3),
+            from_doc1(2, 2),
+            from_doc2(1, 2),
+            from_doc2(2, 2),
+            from_doc2(1, 1),
         ],
     );
     assert_eq!(shot.reinserted_values(), n(6), "doc1's three and doc2's three, overlaps counted once");
-    let same_ordinals = family(vec![doc2()], vec![shot_ispan(&doc1(), &ca(1), 2), shot_ispan(&doc2(), &ca2(1), 2)]);
+    let same_ordinals = family(vec![doc2()], vec![from_doc1(1, 2), from_doc2(1, 2)]);
     assert_eq!(same_ordinals.reinserted_values(), n(4), "the same ordinals on two chains are distinct addresses");
     let one_draft = Shot { also: vec![], ..shot.clone() };
     assert_eq!(one_draft.reinserted_values(), n(3), "without `also`, doc2's ispans are windows and count nothing");

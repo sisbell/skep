@@ -7,9 +7,9 @@
 //! real state can reach, in its documented order.
 
 use skep_address::{Address, SpanSet};
-use skep_arrangement::{AsOf, Caller, Deposit, HasM5, ReinstateError, Ispan, ShotIspan, Vstream};
+use skep_arrangement::{AsOf, Caller, Deposit, HasM5, ReinstateError, Ispan, ShotIspan, VPos, Vstream};
 use skep_content::HasContent;
-use skep_namespace::PrincipalId;
+use skep_kernel::Kernel;
 
 use crate::common::*;
 
@@ -25,7 +25,7 @@ fn a_reinstate_typed_against_an_older_destination_is_refused_ahead_of_the_shape_
     let k = mem_kernel();
     let vs = insert_abc(&k);
     let typed = vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).expect("b removed");
-    let b = shot_ispan(&doc1(), &ca(2), 1);
+    let b = from_doc1(2, 1);
     let at = vs
         .reinstate(P1, &doc1(), vp(1, 2), &[b.clone()], AsOf::Typed(typed))
         .expect("the undo typed at the delete's ack lands");
@@ -59,7 +59,7 @@ fn a_delete_then_a_reinstate_of_the_same_ispan_restores_the_arrangement_byte_for
     let k = mem_kernel();
     let vs = insert_abc(&k);
     let before = k.snapshot();
-    let ispans_before: Vec<Ispan> = before.world().m5().content_ispans(&doc1()).map(|ispan| ispan.to_ispan()).collect();
+    let ispans_before = content_ispans_of(&before, &doc1());
     let addrs_before: Vec<Address> = (1..=3)
         .map(|o| before.world().m5().point(&doc1(), &vp(1, o)).expect("arranged"))
         .collect();
@@ -74,7 +74,7 @@ fn a_delete_then_a_reinstate_of_the_same_ispan_restores_the_arrangement_byte_for
     // THE ACT: the removed ispan, by its permanent address, back at its
     // position — `copy` cannot name it, no arrangement holding it now.
     let seq = vs
-        .reinstate(P1, &doc1(), vp(1, 2), &[shot_ispan(&doc1(), &ca(2), 1)], now(&k))
+        .reinstate(P1, &doc1(), vp(1, 2), &[from_doc1(2, 1)], now(&k))
         .expect("reinstate commits");
     let s = k.snapshot();
     assert_eq!(s.seq(), seq);
@@ -106,7 +106,7 @@ fn a_removed_ispan_is_placed_into_another_document_by_identity_and_a_duplicate_i
     let k = mem_kernel();
     let vs = insert_abc(&k);
     vs.delete(P1, &doc1(), vp(1, 2), n(1), now(&k)).expect("delete commits");
-    vs.reinstate(P1, &doc2(), vp(1, 1), &[shot_ispan(&doc1(), &ca(2), 1)], now(&k))
+    vs.reinstate(P1, &doc2(), vp(1, 1), &[from_doc1(2, 1)], now(&k))
         .expect("an ispan of another document's I-space is placed by identity");
     let s = k.snapshot();
     assert_eq!(s.world().m5().point(&doc2(), &vp(1, 1)), Some(ca(2)));
@@ -114,7 +114,7 @@ fn a_removed_ispan_is_placed_into_another_document_by_identity_and_a_duplicate_i
 
     // Edge 1: `ca(1)` is arranged at doc1's ordinal 1 and placed again at
     // its end — the arrangement keeps the multiplicity.
-    vs.reinstate(P1, &doc1(), vp(1, 3), &[shot_ispan(&doc1(), &ca(1), 1)], now(&k))
+    vs.reinstate(P1, &doc1(), vp(1, 3), &[from_doc1(1, 1)], now(&k))
         .expect("an ispan already arranged is placed again");
     let s = k.snapshot();
     let m5 = s.world().m5();
@@ -140,7 +140,7 @@ fn reinstate_places_an_ispan_whose_extent_holds_a_key_off_its_chain() {
     vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"XY"), val(b"UV")], Deposit::Undeclared, now(&k))
         .expect("two atoms commit");
     store_unminted(&k, &a(&[1, 0, 1, 0, 1, 0, 1, 1, 7]), b"i");
-    vs.reinstate(P1, &doc2(), vp(1, 1), &[shot_ispan(&doc1(), &ca(1), 2)], now(&k))
+    vs.reinstate(P1, &doc2(), vp(1, 1), &[from_doc1(1, 2)], now(&k))
         .expect("every address of the ispan holds a value");
     let s = k.snapshot();
     let m5 = s.world().m5();
@@ -148,6 +148,11 @@ fn reinstate_places_an_ispan_whose_extent_holds_a_key_off_its_chain() {
     assert_eq!(m5.point(&doc2(), &vp(1, 2)), Some(ca(2)));
     assert_eq!(read_v(&s, &doc2(), 1), b"XY".to_vec());
     assert_eq!(read_v(&s, &doc2(), 2), b"UV".to_vec());
+}
+
+/// What a placement typed against the state committed now is refused with.
+fn reinstate_refused(k: &Kernel<World>, caller: Caller, doc: &Address, at: VPos, ispans: &[ShotIspan]) -> ReinstateError {
+    rejected(Vstream::new(k).reinstate(caller, doc, at, ispans, now(k)))
 }
 
 /// Each guard the real state reaches, in the order `Vstream::reinstate`
@@ -160,10 +165,10 @@ fn reinstate_places_an_ispan_whose_extent_holds_a_key_off_its_chain() {
 #[test]
 fn reinstate_rejects_each_documented_guard() {
     let k = mem_kernel();
-    let vs = insert_abc(&k);
+    insert_abc(&k);
     let before = k.current_seq();
     let unregistered_doc = a(&[1, 0, 1, 0, 71]);
-    let sound = shot_ispan(&doc1(), &ca(1), 1);
+    let sound = from_doc1(1, 1);
     // An ispan defective in its SHAPE: a link element is no content ispan.
     let link_start = ShotIspan {
         origin: doc1(),
@@ -172,90 +177,66 @@ fn reinstate_rejects_each_documented_guard() {
     // …and one whose stated origin does not project to its start's document.
     let mis_stated = shot_ispan(&doc2(), &ca(1), 1);
     // …and one naming an address doc1 never minted.
-    let never_minted = shot_ispan(&doc1(), &ca(9), 1);
+    let never_minted = from_doc1(9, 1);
     // …and one under a document M3 never registered.
     let ghost = shot_ispan(&unregistered_doc, &a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1);
 
     // Destination first, as COPY.
     assert!(matches!(
-        rejected(vs.reinstate(P1, &unregistered_doc, vp(1, 1), &[sound.clone()], now(&k))),
+        reinstate_refused(&k, P1, &unregistered_doc, vp(1, 1), &[sound.clone()]),
         ReinstateError::DocNotRegistered
     ));
-    let not_owner = rejected(vs.reinstate(
-        Caller::Principal(PrincipalId(2)),
-        &doc1(),
-        vp(1, 1),
-        &[sound.clone()],
-        now(&k),
-    ));
+    let not_owner = reinstate_refused(&k, P2, &doc1(), vp(1, 1), &[sound.clone()]);
     assert_eq!(not_owner, ReinstateError::NotOwner(doc1()), "the destination rides the verdict");
     assert!(matches!(
-        rejected(vs.reinstate(P1, &pdoc(), vp(1, 1), &[link_start.clone()], now(&k))),
+        reinstate_refused(&k, P1, &pdoc(), vp(1, 1), &[link_start.clone()]),
         ReinstateError::PublishedTarget
     ));
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(2, 1), &[link_start.clone()], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(2, 1), &[link_start.clone()]),
         ReinstateError::NotContentSubspace
     ));
-    assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 2), &[link_start.clone()], now(&k))),
-        ReinstateError::OutOfBounds
-    ));
-    assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 0), &[sound.clone()], now(&k))),
-        ReinstateError::OutOfBounds
-    ));
+    assert!(matches!(reinstate_refused(&k, P1, &doc2(), vp(1, 2), &[link_start.clone()]), ReinstateError::OutOfBounds));
+    assert!(matches!(reinstate_refused(&k, P1, &doc2(), vp(1, 0), &[sound.clone()]), ReinstateError::OutOfBounds));
     // Subspace before bounds: both wrong at once.
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(2, 99), &[sound.clone()], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(2, 99), &[sound.clone()]),
         ReinstateError::NotContentSubspace
     ));
     // Per ispan: the shape.
-    assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[link_start.clone()], now(&k))),
-        ReinstateError::BadIspan
-    ));
-    assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[mis_stated.clone()], now(&k))),
-        ReinstateError::BadIspan
-    ));
+    assert!(matches!(reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[link_start.clone()]), ReinstateError::BadIspan));
+    assert!(matches!(reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[mis_stated.clone()]), ReinstateError::BadIspan));
     // The origin's registration.
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[ghost.clone()], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[ghost.clone()]),
         ReinstateError::SourceNotRegistered
     ));
     // The bytes — at every address: ca(2) and ca(3) are present, ca(4) is
     // not, and the ispan's start alone would have admitted it.
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[never_minted.clone()], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[never_minted.clone()]),
         ReinstateError::DanglingSource
     ));
-    assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[shot_ispan(&doc1(), &ca(2), 3)], now(&k))),
-        ReinstateError::DanglingSource
-    ));
+    assert!(matches!(reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[from_doc1(2, 3)]), ReinstateError::DanglingSource));
     // WHICH ISPAN SPEAKS: the first defective one, in order.
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[sound.clone(), mis_stated.clone()], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[sound.clone(), mis_stated.clone()]),
         ReinstateError::BadIspan
     ));
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[mis_stated.clone(), ghost.clone()], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[mis_stated.clone(), ghost.clone()]),
         ReinstateError::BadIspan
     ));
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[ghost, mis_stated.clone()], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[ghost, mis_stated.clone()]),
         ReinstateError::SourceNotRegistered
     ));
     assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[never_minted, mis_stated], now(&k))),
+        reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[never_minted, mis_stated]),
         ReinstateError::DanglingSource
     ));
     // The empty list.
-    assert!(matches!(
-        rejected(vs.reinstate(P1, &doc2(), vp(1, 1), &[], now(&k))),
-        ReinstateError::EmptyResult
-    ));
+    assert!(matches!(reinstate_refused(&k, P1, &doc2(), vp(1, 1), &[]), ReinstateError::EmptyResult));
     assert_eq!(k.current_seq(), before, "every refusal commits nothing");
     assert_eq!(k.snapshot().world().m5().content_count(&doc2()), n(0));
 }

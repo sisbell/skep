@@ -6,75 +6,32 @@
 //! that COPY's start-alone gate does not make, the ispan budget measured as
 //! each ispan lands, and the empty list.
 
-use serde::{Deserialize, Serialize};
-use skep_content::{stage_write, ContentStore, Val};
-use skep_kernel::{Kernel, Seq};
-use skep_namespace::PrincipalId;
+use skep_kernel::Kernel;
 
 use super::*;
 use crate::state::M5State;
 use crate::testutil::{
-    a, ca, doc1, doc2, la, mem_kernel_of, n, pdoc, rejected, ispan, seeded_m3, vp,
+    a, ca, doc1, doc2, ispan, la, mem_kernel_of, n, now, pdoc, rejected, seeded_m3, vp, written, GateWorld, P1,
 };
-
-/// A world carrying a content store beside the arrangement, as COPY's own
-/// tests build one: the two halves of S3★ set apart, so a test can say which
-/// addresses the op probes.
-#[derive(Clone, Serialize, Deserialize)]
-struct GateWorld {
-    m3: M3State,
-    content: ContentStore,
-    m5: M5State,
-}
-
-impl WorldState for GateWorld {
-    type Record = M5Rec;
-    fn apply(&self, at: Seq, r: &M5Rec) -> GateWorld {
-        GateWorld {
-            m3: self.m3.clone(),
-            content: self.content.clone(),
-            m5: self.m5.apply_m5(at, r),
-        }
-    }
-}
-impl HasM3 for GateWorld {
-    fn m3(&self) -> &M3State {
-        &self.m3
-    }
-}
-impl HasContent for GateWorld {
-    fn content(&self) -> &ContentStore {
-        &self.content
-    }
-}
-impl HasM5 for GateWorld {
-    fn m5(&self) -> &M5State {
-        &self.m5
-    }
-}
 
 /// A world arranging NOTHING — no document holds any position — with the
 /// content store holding the bytes of exactly doc1's addresses `present`.
 /// What a reinstate places here, no arrangement vouches for: the probe
 /// alone decides.
 fn gate_kernel(present: &[u32]) -> Kernel<GateWorld> {
-    let mut content = ContentStore::default();
-    for &k in present {
-        let cw = stage_write(&content, ca(k), Val::new(&b"x"[..]))
-            .expect("each seeded address is written once");
-        content = content.apply_write(&cw);
-    }
-    mem_kernel_of(GateWorld {
-        m3: seeded_m3(),
-        content,
-        m5: M5State::genesis(),
-    })
+    mem_kernel_of(GateWorld { m3: seeded_m3(), content: written(ca, present), m5: M5State::genesis() })
 }
 
 /// An ispan of doc1's I-space, `width` positions from `ca(start)`, stated
 /// under doc1 — the client's statement as the wire carries it.
 fn of_doc1(start: u32, width: u32) -> ShotIspan {
     ShotIspan { origin: doc1(), ispan: ispan(&ca(start), width) }
+}
+
+/// Re-places `ispans` at `doc`'s position `at` as its owner, typed against
+/// the state as it stands.
+fn reinstate(k: &Kernel<GateWorld>, doc: &Address, at: VPos, ispans: &[ShotIspan]) -> Result<Seq, TxnError<ReinstateError>> {
+    Vstream::new(k).reinstate(P1, doc, at, ispans, now(k))
 }
 
 fn content_count(k: &Kernel<GateWorld>, doc: &Address) -> skep_address::Nat {
@@ -87,29 +44,18 @@ fn content_count(k: &Kernel<GateWorld>, doc: &Address) -> skep_address::Nat {
 /// is judged, and refused for what it is.
 #[test]
 fn reinstate_into_a_published_destination_refuses_before_any_ispan_is_judged() {
-    let p1 = Caller::Principal(PrincipalId(1));
     let k = gate_kernel(&[]);
-    let vs = Vstream::new(&k);
     // A link-element start: no content ispan of any origin, over a store
     // holding nothing at all.
     let defective = [ShotIspan { origin: doc1(), ispan: ispan(&la(1), 1) }];
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &pdoc(), vp(1, 1), &defective, AsOf::Typed(k.current_seq()))),
-        ReinstateError::PublishedTarget
-    ));
+    assert!(matches!(rejected(reinstate(&k, &pdoc(), vp(1, 1), &defective)), ReinstateError::PublishedTarget));
     // Ahead of the destination's own shape checks as well: a link-subspace
     // position past every boundary, with nothing to place.
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &pdoc(), vp(2, 99), &[], AsOf::Typed(k.current_seq()))),
-        ReinstateError::PublishedTarget
-    ));
+    assert!(matches!(rejected(reinstate(&k, &pdoc(), vp(2, 99), &[])), ReinstateError::PublishedTarget));
     assert_eq!(content_count(&k, &pdoc()), n(0));
     // The control: into the draft, the ispan is read — and refused for its
     // own defect.
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 1), &defective, AsOf::Typed(k.current_seq()))),
-        ReinstateError::BadIspan
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc2(), vp(1, 1), &defective)), ReinstateError::BadIspan));
     assert_eq!(content_count(&k, &doc2()), n(0), "a refusal places nothing");
 }
 
@@ -123,79 +69,62 @@ fn reinstate_into_a_published_destination_refuses_before_any_ispan_is_judged() {
 #[test]
 fn an_ispan_is_judged_by_its_shape_then_its_origin_then_its_bytes_and_the_first_defective_ispan_decides(
 ) {
-    let p1 = Caller::Principal(PrincipalId(1));
     let k = gate_kernel(&[1, 2]);
-    let vs = Vstream::new(&k);
     // Shape before bytes: an address the store does not hold, stated under
     // the wrong document — `BadIspan`, never `DanglingSource`…
     let mis_stated = ShotIspan { origin: doc2(), ispan: ispan(&ca(9), 1) };
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 1), &[mis_stated.clone()], AsOf::Typed(k.current_seq()))),
-        ReinstateError::BadIspan
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc2(), vp(1, 1), &[mis_stated.clone()])), ReinstateError::BadIspan));
     // …and rightly stated, the same address is probed and refused for its
     // absence.
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 1), &[of_doc1(9, 1)], AsOf::Typed(k.current_seq()))),
-        ReinstateError::DanglingSource
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc2(), vp(1, 1), &[of_doc1(9, 1)])), ReinstateError::DanglingSource));
     // Registration before bytes: an unregistered document's own address,
     // rightly stated, is refused for the document — the address is never
     // probed.
     let ghost = a(&[1, 0, 1, 0, 71]);
     let ghost_ispan = ShotIspan { origin: ghost.clone(), ispan: ispan(&a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1) };
     assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 1), &[ghost_ispan.clone()], AsOf::Typed(k.current_seq()))),
+        rejected(reinstate(&k, &doc2(), vp(1, 1), &[ghost_ispan.clone()])),
         ReinstateError::SourceNotRegistered
     ));
     // Shape before registration: that same address stated under doc1 is
     // `BadIspan` — its start does not settle doc1.
     assert!(matches!(
-        rejected(vs.reinstate(
-            p1,
+        rejected(reinstate(
+            &k,
             &doc2(),
             vp(1, 1),
-            &[ShotIspan { origin: doc1(), ispan: ispan(&a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1) }]
-        , AsOf::Typed(k.current_seq()))),
+            &[ShotIspan { origin: doc1(), ispan: ispan(&a(&[1, 0, 1, 0, 71, 0, 1, 1]), 1) }],
+        )),
         ReinstateError::BadIspan
     ));
     // The destination's own checks stand ahead of every ispan.
     assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(2, 1), &[mis_stated.clone()], AsOf::Typed(k.current_seq()))),
+        rejected(reinstate(&k, &doc2(), vp(2, 1), &[mis_stated.clone()])),
         ReinstateError::NotContentSubspace
     ));
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 2), &[mis_stated.clone()], AsOf::Typed(k.current_seq()))),
-        ReinstateError::OutOfBounds
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc2(), vp(1, 2), &[mis_stated.clone()])), ReinstateError::OutOfBounds));
     assert_eq!(content_count(&k, &doc2()), n(0), "every refusal places nothing");
     // A stated origin that is a MEMBER of the minting document's chain
     // projects to it (PUB-2.15) and is admitted: doc1's first version
     // address names doc1's I-space.
-    vs.reinstate(
-        p1,
-        &doc2(),
-        vp(1, 1),
-        &[ShotIspan { origin: a(&[1, 0, 1, 0, 1, 1]), ispan: ispan(&ca(1), 1) }],
-        AsOf::Typed(k.current_seq()),
-    )
-    .expect("a member names its document's own I-space");
+    reinstate(&k, &doc2(), vp(1, 1), &[ShotIspan { origin: a(&[1, 0, 1, 0, 1, 1]), ispan: ispan(&ca(1), 1) }])
+        .expect("a member names its document's own I-space");
     assert_eq!(content_count(&k, &doc2()), n(1));
     // WHICH ISPAN SPEAKS: the list is walked and the first defective ispan
     // decides. A sound ispan, then a mis-stated one: the second's verdict.
     assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 2), &[of_doc1(2, 1), mis_stated.clone()], AsOf::Typed(k.current_seq()))),
+        rejected(reinstate(&k, &doc2(), vp(1, 2), &[of_doc1(2, 1), mis_stated.clone()])),
         ReinstateError::BadIspan
     ));
     // A dangling ispan, then a mis-stated one: the FIRST's verdict — read the
     // other way (guards outermost, ispans within) `BadIspan` would win.
     assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 2), &[of_doc1(9, 1), mis_stated.clone()], AsOf::Typed(k.current_seq()))),
+        rejected(reinstate(&k, &doc2(), vp(1, 2), &[of_doc1(9, 1), mis_stated.clone()])),
         ReinstateError::DanglingSource
     ));
     // An unregistered origin, then a mis-stated ispan: the first's again.
     assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 2), &[ghost_ispan, mis_stated], AsOf::Typed(k.current_seq()))),
+        rejected(reinstate(&k, &doc2(), vp(1, 2), &[ghost_ispan, mis_stated])),
         ReinstateError::SourceNotRegistered
     ));
     assert_eq!(content_count(&k, &doc2()), n(1), "the one admitted ispan alone was placed");
@@ -210,21 +139,12 @@ fn an_ispan_is_judged_by_its_shape_then_its_origin_then_its_bytes_and_the_first_
 /// AT the start is refused as any other.
 #[test]
 fn every_address_of_an_ispan_is_probed_not_its_start_alone() {
-    let p1 = Caller::Principal(PrincipalId(1));
     let k = gate_kernel(&[1, 2]);
-    let vs = Vstream::new(&k);
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 1), &[of_doc1(1, 3)], AsOf::Typed(k.current_seq()))),
-        ReinstateError::DanglingSource
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc2(), vp(1, 1), &[of_doc1(1, 3)])), ReinstateError::DanglingSource));
     assert_eq!(content_count(&k, &doc2()), n(0), "a refusal places nothing");
-    vs.reinstate(p1, &doc2(), vp(1, 1), &[of_doc1(1, 2)], AsOf::Typed(k.current_seq()))
-        .expect("an ispan whose every address holds a value is admitted");
+    reinstate(&k, &doc2(), vp(1, 1), &[of_doc1(1, 2)]).expect("an ispan whose every address holds a value is admitted");
     assert_eq!(content_count(&k, &doc2()), n(2));
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 3), &[of_doc1(3, 1)], AsOf::Typed(k.current_seq()))),
-        ReinstateError::DanglingSource
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc2(), vp(1, 3), &[of_doc1(3, 1)])), ReinstateError::DanglingSource));
     assert_eq!(content_count(&k, &doc2()), n(2));
 }
 
@@ -236,7 +156,6 @@ fn every_address_of_an_ispan_is_probed_not_its_start_alone() {
 /// one, the arrangement what their order made.
 #[test]
 fn a_staged_reinstate_reads_the_working_world_and_a_refusal_discards_the_whole_transaction() {
-    let p1 = Caller::Principal(PrincipalId(1));
     let k = gate_kernel(&[1, 2, 3]);
     let key = [M3State::content_lock_key(&doc2())];
     let before = k.current_seq();
@@ -244,8 +163,8 @@ fn a_staged_reinstate_reads_the_working_world_and_a_refusal_discards_the_whole_t
     // position arranged, so 2 is the append boundary): refused, and the
     // first placement goes with it.
     let refused = rejected(k.transact(&key, |stg| {
-        stage_reinstate_at(stg, p1, &doc2(), vp(1, 1), &[of_doc1(1, 1)], AsOf::Unchecked)?;
-        stage_reinstate_at(stg, p1, &doc2(), vp(1, 3), &[of_doc1(2, 1)], AsOf::Unchecked)
+        stage_reinstate_at(stg, P1, &doc2(), vp(1, 1), &[of_doc1(1, 1)], AsOf::Unchecked)?;
+        stage_reinstate_at(stg, P1, &doc2(), vp(1, 3), &[of_doc1(2, 1)], AsOf::Unchecked)
     }));
     assert_eq!(refused, ReinstateError::OutOfBounds);
     assert_eq!(k.current_seq(), before, "the refusal commits nothing of the transaction");
@@ -253,9 +172,9 @@ fn a_staged_reinstate_reads_the_working_world_and_a_refusal_discards_the_whole_t
     // In order: ca(1) at 1; ca(3) at the boundary the first left; ca(2)
     // between them — one ispan, the ispan-list's own merge.
     k.transact(&key, |stg| {
-        stage_reinstate_at(stg, p1, &doc2(), vp(1, 1), &[of_doc1(1, 1)], AsOf::Unchecked)?;
-        stage_reinstate_at(stg, p1, &doc2(), vp(1, 2), &[of_doc1(3, 1)], AsOf::Unchecked)?;
-        stage_reinstate_at(stg, p1, &doc2(), vp(1, 2), &[of_doc1(2, 1)], AsOf::Unchecked)
+        stage_reinstate_at(stg, P1, &doc2(), vp(1, 1), &[of_doc1(1, 1)], AsOf::Unchecked)?;
+        stage_reinstate_at(stg, P1, &doc2(), vp(1, 2), &[of_doc1(3, 1)], AsOf::Unchecked)?;
+        stage_reinstate_at(stg, P1, &doc2(), vp(1, 2), &[of_doc1(2, 1)], AsOf::Unchecked)
     })
     .expect("three placements commit as one");
     let s = k.snapshot();
@@ -277,42 +196,27 @@ fn a_staged_reinstate_reads_the_working_world_and_a_refusal_discards_the_whole_t
 #[test]
 fn the_budget_is_measured_as_each_ispan_lands_duplicates_are_admitted_and_an_empty_list_is_refused(
 ) {
-    let p1 = Caller::Principal(PrincipalId(1));
     let k = gate_kernel(&[1, 2, 3]);
-    let vs = Vstream::new(&k);
     // `ca(1)` named MAX_PLACED_ISPANS + 1 times: `shift(ca(1), 1) = ca(2) ≠
     // ca(1)`, so no two coalesce and every one pushes.
     let same: Vec<ShotIspan> =
         std::iter::repeat_with(|| of_doc1(1, 1)).take(MAX_PLACED_ISPANS + 1).collect();
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc2(), vp(1, 1), &same, AsOf::Typed(k.current_seq()))),
-        ReinstateError::TooManyIspans
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc2(), vp(1, 1), &same)), ReinstateError::TooManyIspans));
     assert_eq!(content_count(&k, &doc2()), n(0), "refused inside the closure: nothing staged");
     // Exactly the budget: placed whole, one address MAX_PLACED_ISPANS times.
-    vs.reinstate(p1, &doc2(), vp(1, 1), &same[..MAX_PLACED_ISPANS], AsOf::Typed(k.current_seq()))
+    reinstate(&k, &doc2(), vp(1, 1), &same[..MAX_PLACED_ISPANS])
         .expect("a placement of exactly the budget commits, duplicates and all");
     let s = k.snapshot();
     assert_eq!(s.world().m5().content_ispan_count(&doc2()), MAX_PLACED_ISPANS);
     assert_eq!(s.world().m5().content_count(&doc2()), n(MAX_PLACED_ISPANS as u32));
     assert_eq!(s.world().m5().point(&doc2(), &vp(1, 2)), Some(ca(1)), "the same address again");
     // I-adjacent ispans of one origin are one ispan of the accumulator.
-    vs.reinstate(p1, &doc1(), vp(1, 1), &[of_doc1(1, 1), of_doc1(2, 2)], AsOf::Typed(k.current_seq()))
-        .expect("adjacent ispans commit");
+    reinstate(&k, &doc1(), vp(1, 1), &[of_doc1(1, 1), of_doc1(2, 2)]).expect("adjacent ispans commit");
     assert_eq!(k.snapshot().world().m5().content_ispan_count(&doc1()), 1);
     assert_eq!(k.snapshot().world().m5().content_count(&doc1()), n(3));
     // The empty list — and the destination's checks ahead of it.
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc1(), vp(1, 4), &[], AsOf::Typed(k.current_seq()))),
-        ReinstateError::EmptyResult
-    ));
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc1(), vp(2, 1), &[], AsOf::Typed(k.current_seq()))),
-        ReinstateError::NotContentSubspace
-    ));
-    assert!(matches!(
-        rejected(vs.reinstate(p1, &doc1(), vp(1, 0), &[], AsOf::Typed(k.current_seq()))),
-        ReinstateError::OutOfBounds
-    ));
+    assert!(matches!(rejected(reinstate(&k, &doc1(), vp(1, 4), &[])), ReinstateError::EmptyResult));
+    assert!(matches!(rejected(reinstate(&k, &doc1(), vp(2, 1), &[])), ReinstateError::NotContentSubspace));
+    assert!(matches!(rejected(reinstate(&k, &doc1(), vp(1, 0), &[])), ReinstateError::OutOfBounds));
     assert_eq!(k.snapshot().world().m5().content_count(&doc1()), n(3));
 }

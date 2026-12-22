@@ -3,8 +3,7 @@
 //! transclusion's foreign sources.
 
 use skep_arrangement::{
-    Caller, CopyError, DeleteError, Deposit, HasM5, InsertError, PublishError, RearrangeError, Shot,
-    VSpec, Vstream,
+    Caller, CopyError, DeleteError, Deposit, HasM5, InsertError, PublishError, RearrangeError,
 };
 use skep_namespace::{HasM3, PrincipalId};
 
@@ -18,36 +17,18 @@ fn edit_ops_reject_a_sibling_principal_and_commit_nothing() {
     // identical op still commits.
     let k = mem_kernel();
     let vs = insert_abc(&k);
-    let p2 = Caller::Principal(PrincipalId(2));
     let before = k.current_seq();
+    assert!(matches!(rejected(type_as(&k, P2, &doc1(), 4, b"x")), InsertError::NotOwner(d) if d == doc1()));
+    assert!(matches!(delete_refused(&k, P2, &doc1(), vp(1, 1), n(1)), DeleteError::NotOwner(d) if d == doc1()));
+    assert!(matches!(rearrange_refused(&k, P2, &doc1(), &cuts([1, 2, 3])), RearrangeError::NotOwner(d) if d == doc1()));
     assert!(matches!(
-        rejected(vs.insert(p2, &doc1(), vp(1, 4), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::NotOwner(d) if d == doc1()
-    ));
-    assert!(matches!(
-        rejected(vs.delete(p2, &doc1(), vp(1, 1), n(1), now(&k))),
-        DeleteError::NotOwner(d) if d == doc1()
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(p2, &doc1(), &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::NotOwner(d) if d == doc1()
-    ));
-    assert!(matches!(
-        rejected(vs.copy(
-            p2,
-            &doc1(),
-            vp(1, 4),
-            &[VSpec {
-                source: doc1(),
-                span: vspan(1, 1, 1),
-            }]
-        , now(&k))),
+        copy_refused(&k, P2, &doc1(), vp(1, 4), &[vspec(&doc1(), 1, 1)]),
         CopyError::NotOwner(d) if d == doc1()
     ));
     // The ω gate precedes every shape check INSERT makes: an empty value
     // list from a non-owner is refused as NotOwner, not as EmptyContent.
     assert!(matches!(
-        rejected(vs.insert(p2, &doc1(), vp(1, 1), vec![], Deposit::Undeclared, now(&k))),
+        insert_refused(&k, P2, &doc1(), vp(1, 1), vec![], Deposit::Undeclared),
         InsertError::NotOwner(d) if d == doc1()
     ));
     assert_eq!(k.current_seq(), before, "ownership rejections leave no state change");
@@ -66,40 +47,17 @@ fn an_unregistered_document_never_yields_an_ownership_verdict() {
     let k = mem_kernel();
     let vs = insert_abc(&k);
     let unregistered_doc = a(&[1, 0, 1, 0, 71]);
-    let p2 = Caller::Principal(PrincipalId(2));
+    assert!(matches!(rejected(type_as(&k, P2, &unregistered_doc, 1, b"x")), InsertError::DocNotRegistered));
+    assert!(matches!(delete_refused(&k, P2, &unregistered_doc, vp(1, 1), n(1)), DeleteError::DocNotRegistered));
+    assert!(matches!(rearrange_refused(&k, P2, &unregistered_doc, &cuts([1, 2, 3])), RearrangeError::DocNotRegistered));
     assert!(matches!(
-        rejected(vs.insert(p2, &unregistered_doc, vp(1, 1), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::DocNotRegistered
-    ));
-    assert!(matches!(
-        rejected(vs.delete(p2, &unregistered_doc, vp(1, 1), n(1), now(&k))),
-        DeleteError::DocNotRegistered
-    ));
-    assert!(matches!(
-        rejected(vs.rearrange(p2, &unregistered_doc, &[vp(1, 1), vp(1, 2), vp(1, 3)], now(&k))),
-        RearrangeError::DocNotRegistered
-    ));
-    assert!(matches!(
-        rejected(vs.copy(
-            p2,
-            &unregistered_doc,
-            vp(1, 1),
-            &[VSpec {
-                source: doc1(),
-                span: vspan(1, 1, 1),
-            }]
-        , now(&k))),
+        copy_refused(&k, P2, &unregistered_doc, vp(1, 1), &[vspec(&doc1(), 1, 1)]),
         CopyError::DocNotRegistered
     ));
     // The shot opens at the same door: its slot 1 answers registration
     // before ω, and the other order would answer `NotOwner(unregistered_doc)`.
     assert!(matches!(
-        rejected(vs.publish(
-            p2,
-            &unregistered_doc,
-            &Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
-            &readable_by(PrincipalId(2))
-        )),
+        rejected(vs.publish(P2, &unregistered_doc, &birth_shot(vec![]), &readable_by(PrincipalId(2)))),
         PublishError::DocNotRegistered
     ));
     // The ownership gate's question as one answer, for a door ahead of the
@@ -113,7 +71,7 @@ fn an_unregistered_document_never_yields_an_ownership_verdict() {
     );
     assert!(!P1.passes_ownership_gate(m3, &unregistered_doc));
     assert!(P1.passes_ownership_gate(m3, &doc1()));
-    assert!(!p2.passes_ownership_gate(m3, &doc1()));
+    assert!(!P2.passes_ownership_gate(m3, &doc1()));
     assert!(Caller::System.passes_ownership_gate(m3, &doc1()));
     assert!(!Caller::System.passes_ownership_gate(m3, &unregistered_doc));
 }
@@ -126,9 +84,7 @@ fn the_system_caller_bypasses_the_owner_check_but_not_registration() {
     // exemption is exactly one check wide: registration still gates, and so
     // does publication (`in_place_edits_refuse_a_published_target_and_commit_nothing`).
     let k = mem_kernel();
-    let vs = Vstream::new(&k);
-    let (start, _) = vs
-        .insert(Caller::System, &doc1(), vp(1, 1), vec![val(b"s")], Deposit::Undeclared, now(&k))
+    let (start, _) = type_as(&k, Caller::System, &doc1(), 1, b"s")
         .expect("the automation path writes without a principal");
     assert_eq!(start, ca(1));
     assert_eq!(
@@ -137,12 +93,10 @@ fn the_system_caller_bypasses_the_owner_check_but_not_registration() {
     );
     // And into a document owned by a different principal — the exemption is
     // not "System happens to own this one".
-    let subdoc = a(&[1, 0, 1, 1, 0, 1]);
-    vs.insert(Caller::System, &subdoc, vp(1, 1), vec![val(b"s")], Deposit::Undeclared, now(&k))
-        .expect("no document's ω restricts the automation path");
+    type_as(&k, Caller::System, &subdoc(), 1, b"s").expect("no document's ω restricts the automation path");
     // Registration is not waived.
     assert!(matches!(
-        rejected(vs.insert(Caller::System, &a(&[1, 0, 1, 0, 71]), vp(1, 1), vec![val(b"x")], Deposit::Undeclared, now(&k))),
+        rejected(type_as(&k, Caller::System, &a(&[1, 0, 1, 0, 71]), 1, b"x")),
         InsertError::DocNotRegistered
     ));
 }
@@ -154,22 +108,13 @@ fn ownership_is_exact_in_both_directions() {
     // the sub-delegated account's document, and the sub-account's principal
     // does not own the parent's.
     let k = mem_kernel();
-    let vs = insert_abc(&k);
-    let sub = Caller::Principal(PrincipalId(3)); // account [1,0,1,1], under [1,0,1]
-    let subdoc = a(&[1, 0, 1, 1, 0, 1]);
+    insert_abc(&k);
     // Sub-delegated child vs the parent's doc.
-    assert!(matches!(
-        rejected(vs.insert(sub, &doc1(), vp(1, 4), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::NotOwner(_)
-    ));
+    assert!(matches!(rejected(type_as(&k, P3, &doc1(), 4, b"x")), InsertError::NotOwner(_)));
     // Parent vs the child's doc.
-    assert!(matches!(
-        rejected(vs.insert(P1, &subdoc, vp(1, 1), vec![val(b"x")], Deposit::Undeclared, now(&k))),
-        InsertError::NotOwner(_)
-    ));
+    assert!(matches!(rejected(type_into(&k, &subdoc(), 1, b"x")), InsertError::NotOwner(_)));
     // The sub-account's own principal edits its own doc.
-    vs.insert(sub, &subdoc, vp(1, 1), vec![val(b"s")], Deposit::Undeclared, now(&k))
-        .expect("sub-owner insert commits");
+    type_as(&k, P3, &subdoc(), 1, b"s").expect("sub-owner insert commits");
 }
 
 #[test]
@@ -183,36 +128,16 @@ fn copy_reads_foreign_sources_into_an_owned_destination() {
     // refuse both as `withheld`.
     let k = mem_kernel();
     let vs = insert_abc(&k);
-    let p2 = Caller::Principal(PrincipalId(2));
     let (fork, _) = vs
         .version(PrincipalId(2), &doc2(), None)
         .expect("cross-owner fork commits");
-    vs.copy(
-        p2,
-        &fork,
-        vp(1, 1),
-        &[VSpec {
-            source: doc1(),
-            span: vspan(1, 1, 2),
-        }],
-        now(&k),
-    )
-    .expect("foreign-SOURCE copy into an owned destination commits");
+    vs.copy(P2, &fork, vp(1, 1), &[vspec(&doc1(), 1, 2)], now(&k))
+        .expect("foreign-SOURCE copy into an owned destination commits");
     let s = k.snapshot();
     assert_eq!(s.world().m5().content_count(&fork), n(2));
     // A PUBLISHED source is transcluded as freely (PUB-2.28's copy is what
     // stages a published head into a draft).
     deposit_abc(&k);
-    vs.copy(
-        p2,
-        &fork,
-        vp(1, 3),
-        &[VSpec {
-            source: pdoc(),
-            span: vspan(1, 1, 3),
-        }],
-        now(&k),
-    )
-    .expect("a published source is copied into a draft");
+    vs.copy(P2, &fork, vp(1, 3), &[vspec(&pdoc(), 1, 3)], now(&k)).expect("a published source is copied into a draft");
     assert_eq!(k.snapshot().world().m5().content_count(&fork), n(5));
 }

@@ -2,7 +2,7 @@ use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::*;
-use crate::journal::tests::{chain_of_marker_at, fresh_writer, frame_starts, rec};
+use crate::journal::tests::{chain_of_marker_at, frame_starts, fresh_writer, full_segment, rec};
 use crate::journal::{txn_encoded_len, RECORD_PAYLOAD_OVERHEAD};
 use tempfile::tempdir;
 
@@ -290,8 +290,7 @@ fn a_rotation_refused_its_directory_sync_names_the_journal_directory_and_never_i
     use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().unwrap();
     let mut writer = fresh_writer(dir.path());
-    let fill = vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]];
-    writer.commit_txn(1, fill, None, |_| {}).expect("the fill commits");
+    writer.commit_txn(1, full_segment(), None, |_| {}).expect("the fill commits");
     let seg1 = segment_path(dir.path(), 1);
     let seg2 = segment_path(dir.path(), 2);
     let mark = fs::metadata(&seg1).unwrap().len();

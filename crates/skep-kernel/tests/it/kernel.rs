@@ -17,14 +17,15 @@ mod unwinds;
 mod writes;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::mutilate::FRAME_MAGIC;
+use crate::mutilate::{flip_byte, seg_file, FRAME_MAGIC};
 use serde::{Deserialize, Serialize};
 use skep_kernel::{
     Attestation, BurnedSeqPolicy, CheckpointPolicy, Durability, Kernel, KernelConfig, Reclaim,
     SaltSource, Seq, Step, TxnError, WorldState,
 };
+use tempfile::{tempdir, TempDir};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct TestWorld {
@@ -203,6 +204,20 @@ fn cfg_retain(dir: &Path, retain: usize) -> KernelConfig {
     }
 }
 
+/// [`cfg_retain`] with the trigger `checkpoint` in place of the caller's hand.
+fn cfg_under(dir: &Path, retain: usize, checkpoint: CheckpointPolicy) -> KernelConfig {
+    KernelConfig { checkpoint, ..cfg_retain(dir, retain) }
+}
+
+/// [`cfg_fsync`] under `TolerateGap`: a burned position is never given back.
+fn cfg_tolerating_gaps(dir: &Path) -> KernelConfig {
+    let mut cfg = cfg_fsync(dir);
+    if let Durability::Fsync { burned_seq, .. } = &mut cfg.durability {
+        *burned_seq = BurnedSeqPolicy::TolerateGap;
+    }
+    cfg
+}
+
 fn cfg_in_memory() -> KernelConfig {
     KernelConfig {
         durability: Durability::InMemory,
@@ -211,16 +226,122 @@ fn cfg_in_memory() -> KernelConfig {
     }
 }
 
+// ---- the boards the claims start from ----
+
+/// The board in `dir` under [`cfg_fsync`]: begun where no journal stands
+/// there, recovered where one does.
+#[track_caller]
+fn open(dir: &Path) -> Kernel<TestWorld> {
+    Kernel::open(cfg_fsync(dir), genesis()).unwrap()
+}
+
+/// [`open`]s `dir` again once `k`, the kernel that holds it, is closed.
+#[track_caller]
+fn reopen(k: Kernel<TestWorld>, dir: &Path) -> Kernel<TestWorld> {
+    drop(k);
+    open(dir)
+}
+
+/// A board [`open`]ed in a directory of its own, `xs` committed to it one
+/// transaction each.
+#[track_caller]
+fn board(xs: &[u64]) -> (TempDir, Kernel<TestWorld>) {
+    let dir = tempdir().unwrap();
+    let k = open(dir.path());
+    commit_each(&k, xs.iter().copied());
+    (dir, k)
+}
+
+/// An empty board in a directory of its own, keeping `retain` bases under
+/// the trigger `checkpoint`.
+#[track_caller]
+fn board_under(retain: usize, checkpoint: CheckpointPolicy) -> (TempDir, Kernel<TestWorld>) {
+    let dir = tempdir().unwrap();
+    let k = Kernel::open(cfg_under(dir.path(), retain, checkpoint), genesis()).unwrap();
+    (dir, k)
+}
+
+/// [`board`], closed: its directory, its one segment and that segment's
+/// frames, a record and a marker for each of `xs`.
+#[track_caller]
+fn closed_board(xs: &[u64]) -> (TempDir, PathBuf, Vec<(u64, u64)>) {
+    let (dir, k) = board(xs);
+    drop(k);
+    let (seg, spans) = first_segment(dir.path());
+    (dir, seg, spans)
+}
+
+/// A board of eight fat commits whose one landing, at 8 with one base kept,
+/// reclaimed `seg-1.wal`: genesis is out of reach, and 8 is the floor.
+#[track_caller]
+fn reclaimed_board() -> (TempDir, Kernel<TestWorld>) {
+    let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+    commit_blobs(&k, 8);
+    assert_eq!(k.checkpoint().unwrap(), Seq(8));
+    assert!(!seg_file(dir.path(), 1).exists(), "genesis must be unreachable");
+    (dir, k)
+}
+
+/// An empty board that keeps no journal.
+#[track_caller]
+fn memory_board() -> Kernel<TestWorld> {
+    Kernel::open(cfg_in_memory(), genesis()).unwrap()
+}
+
+/// One transaction staging `record` alone, its answer handed back whole:
+/// the write a claim expects refused, or makes on a world of its own.
+fn try_commit<W: WorldState>(
+    k: &Kernel<W>,
+    record: W::Record,
+) -> Result<((), Seq), TxnError<()>> {
+    try_commit_all(k, [record])
+}
+
+/// [`try_commit`] staging every one of `records`, in order.
+fn try_commit_all<W: WorldState>(
+    k: &Kernel<W>,
+    records: impl IntoIterator<Item = W::Record>,
+) -> Result<((), Seq), TxnError<()>> {
+    k.transact(&[], |stg| {
+        for record in records {
+            stg.push(record);
+        }
+        Ok(())
+    })
+}
+
+/// Offers `k` one more record: its answer, and whether the closure ran.
+fn offer(k: &Kernel<TestWorld>, x: u64) -> (Result<((), Seq), TxnError<()>>, bool) {
+    let mut ran = false;
+    let out = k.transact(&[], |stg| {
+        ran = true;
+        stg.push(TestRec::Append(x));
+        Ok(())
+    });
+    (out, ran)
+}
+
 /// One whole committed transaction staging one record, answering its
 /// boundary `Seq` — distinct from `Staging::push`, which stages one record
 /// inside a closure and commits nothing.
+#[track_caller]
 fn commit(k: &Kernel<TestWorld>, x: u64) -> Seq {
-    k.transact(&[], |stg| {
-        stg.push(TestRec::Append(x));
-        Ok::<(), ()>(())
-    })
-    .unwrap()
-    .1
+    try_commit(k, TestRec::Append(x)).unwrap().1
+}
+
+/// [`commit`] for each of `xs`, a transaction apiece.
+#[track_caller]
+fn commit_each(k: &Kernel<TestWorld>, xs: impl IntoIterator<Item = u64>) {
+    for x in xs {
+        commit(k, x);
+    }
+}
+
+/// [`commit_each`], then the caller's checkpoint, which lands at `at`.
+#[track_caller]
+fn commit_and_land(k: &Kernel<TestWorld>, xs: impl IntoIterator<Item = u64>, at: u64) {
+    commit_each(k, xs);
+    assert_eq!(k.checkpoint().unwrap(), Seq(at));
 }
 
 /// [`commit`] with `attestation` in the marker's slot (signed ops): one
@@ -238,15 +359,9 @@ fn commit_attested(k: &Kernel<TestWorld>, x: u64, attestation: &Attestation) -> 
 /// One committed transaction staging every record of `xs` — a composite,
 /// whose boundary is its LAST record's `Seq` and whose interior seqs are no
 /// boundary at all (§3).
+#[track_caller]
 fn commit_all(k: &Kernel<TestWorld>, xs: &[u64]) -> Seq {
-    k.transact(&[], |stg| {
-        for &x in xs {
-            stg.push(TestRec::Append(x));
-        }
-        Ok::<(), ()>(())
-    })
-    .unwrap()
-    .1
+    try_commit_all(k, xs.iter().map(|&x| TestRec::Append(x))).unwrap().1
 }
 
 fn world_items(w: &TestWorld) -> Vec<u64> {
@@ -288,13 +403,17 @@ const BLOB: usize = 300 * 1024;
 
 /// [`commit`] staging one [`BLOB`]-sized record instead — the fat commit the
 /// rotation, reclamation and byte-trigger fixtures are built from.
+#[track_caller]
 fn commit_blob(k: &Kernel<TestWorld>) -> Seq {
-    k.transact(&[], |stg| {
-        stg.push(TestRec::Blob(vec![7u8; BLOB]));
-        Ok::<(), ()>(())
-    })
-    .unwrap()
-    .1
+    try_commit(k, TestRec::Blob(vec![7u8; BLOB])).unwrap().1
+}
+
+/// [`commit_blob`], `n` times.
+#[track_caller]
+fn commit_blobs(k: &Kernel<TestWorld>, n: usize) {
+    for _ in 0..n {
+        commit_blob(k);
+    }
 }
 
 // ---- physical-layer helpers (the on-disk format the design fixes: §1/§6) ----
@@ -328,6 +447,20 @@ fn frame_spans(path: &Path) -> Vec<(u64, u64)> {
         pos += header + len;
     }
     spans
+}
+
+/// The segment a journal in `dir` begins with, and its [`frame_spans`].
+#[track_caller]
+fn first_segment(dir: &Path) -> (PathBuf, Vec<(u64, u64)>) {
+    let seg = seg_file(dir, 1);
+    let spans = frame_spans(&seg);
+    (seg, spans)
+}
+
+/// Rots the frame at `span` of `seg`: the second byte of its payload flipped,
+/// its header whole.
+fn rot_frame(seg: &Path, span: (u64, u64)) {
+    flip_byte(seg, span.0 + FRAME_HEADER_LEN + 1);
 }
 
 fn segment_count(dir: &Path) -> usize {
@@ -371,29 +504,12 @@ impl WorldState for PositionedWorld {
 /// for entry.
 #[test]
 fn the_position_folded_is_the_journals_own_commit_position_live_and_derived() {
-    let dir = tempfile::tempdir().unwrap();
-    let cfg = KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.path().to_path_buf(),
-            retain_checkpoints: 2,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::TolerateGap,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
+    let dir = tempdir().unwrap();
+    let cfg = cfg_tolerating_gaps(dir.path());
     let genesis = PositionedWorld { log: im::Vector::new() };
     let k = Kernel::open(cfg.clone(), genesis.clone()).unwrap();
     let push = |k: &Kernel<PositionedWorld>, xs: &[u64]| {
-        k.transact(&[], |stg| {
-            for &x in xs {
-                stg.push(x);
-            }
-            Ok::<(), ()>(())
-        })
-        .unwrap()
-        .1
+        try_commit_all(k, xs.iter().copied()).unwrap().1
     };
     // One record at 1; a composite committing at 4, every record of it
     // folded at 4; a rejected closure draws no position; a burned range
@@ -406,10 +522,7 @@ fn the_position_folded_is_the_journals_own_commit_position_live_and_derived() {
     });
     assert!(matches!(rejected, Err(TxnError::Rejected(_))));
     k.fail_the_next(Step::JournalAppend, std::io::ErrorKind::StorageFull);
-    let burned: Result<((), Seq), TxnError<()>> = k.transact(&[], |stg| {
-        stg.push(98);
-        Ok(())
-    });
+    let burned = try_commit(&k, 98);
     assert!(matches!(burned, Err(TxnError::Durability(_))), "got {burned:?}");
     assert_eq!(push(&k, &[50, 60]), Seq(7), "position 5 was burned and is not reused");
     let live = k.snapshot().world().clone();
@@ -499,7 +612,7 @@ impl WorldState for SealingWorld {
 }
 
 /// The segments of the journal in `dir`, by name.
-fn segment_files(dir: &Path) -> Vec<std::path::PathBuf> {
+fn segment_files(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<_> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -527,27 +640,9 @@ fn a_history_is_sealed<W>(
 ) where
     W: WorldState<Record = u64> + PartialEq + std::fmt::Debug,
 {
-    let dir = tempfile::tempdir().unwrap();
-    let cfg = |dir: &Path| KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.to_path_buf(),
-            retain_checkpoints: 2,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::TolerateGap,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
-    let k = Kernel::open(cfg(dir.path()), genesis.clone()).unwrap();
-    let push = |xs: &[u64]| {
-        k.transact(&[], |stg| {
-            for &x in xs {
-                stg.push(x);
-            }
-            Ok::<(), ()>(())
-        })
-    };
+    let dir = tempdir().unwrap();
+    let k = Kernel::open(cfg_tolerating_gaps(dir.path()), genesis.clone()).unwrap();
+    let push = |xs: &[u64]| try_commit_all(&k, xs.iter().copied());
     let _ = folds_taken();
     let mut installed: Vec<(Seq, W)> = Vec::new();
     let mut next = 0u64;
@@ -631,11 +726,11 @@ fn a_history_is_sealed<W>(
 
     // A second directory holding the journal alone: a kernel opened there
     // folds every record from genesis, each at its marker's position.
-    let replay = tempfile::tempdir().unwrap();
+    let replay = tempdir().unwrap();
     for segment in segment_files(dir.path()) {
         fs::copy(&segment, replay.path().join(segment.file_name().unwrap())).unwrap();
     }
-    let replayed = Kernel::open(cfg(replay.path()), genesis).unwrap();
+    let replayed = Kernel::open(cfg_tolerating_gaps(replay.path()), genesis).unwrap();
     assert_eq!(
         replayed.recovery().map(|found| found.start_point),
         Some(Seq(0)),

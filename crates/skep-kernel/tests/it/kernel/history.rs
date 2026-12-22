@@ -9,9 +9,47 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::mutilate::{append_bytes, ckpt_file, flip_byte, seg_file, FRAME_MAGIC};
+use crate::mutilate::{append_bytes, ckpt_file, flip_byte, flip_last_byte, seg_file, FRAME_MAGIC};
 use skep_kernel::{CheckpointError, HistoryError};
 use tempfile::tempdir;
+
+/// Runs `read` with `dir`'s first segment unreadable, then puts the segment
+/// back.
+///
+/// A directory stands under the segment's name meanwhile, and the segment is
+/// stashed rather than destroyed, so a retry is checkable: `seg-1.stashed`
+/// fails the segment name parse and is invisible to recovery.
+fn with_seg_1_unreadable(dir: &Path, read: impl FnOnce()) {
+    let seg1 = seg_file(dir, 1);
+    let stash = dir.join("seg-1.stashed");
+    fs::rename(&seg1, &stash).unwrap();
+    fs::create_dir(&seg1).unwrap();
+    read();
+    fs::remove_dir(&seg1).unwrap();
+    fs::rename(&stash, &seg1).unwrap();
+}
+
+/// Runs `read` over and over, twenty times at least, for as long as another
+/// thread is committing twenty fat records to `k`, the board in `dir`.
+fn beside_a_live_appender(k: &Kernel<TestWorld>, dir: &Path, mut read: impl FnMut()) {
+    let writing = AtomicBool::new(true);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // Fat records, so the appends straddle rotations.
+            commit_blobs(k, 20);
+            writing.store(false, Ordering::Release);
+        });
+        let mut reads = 0u32;
+        while writing.load(Ordering::Acquire) || reads < 20 {
+            read();
+            reads += 1;
+        }
+    });
+    assert!(
+        segment_count(dir) > 1,
+        "the fixture must rotate, so the reads reach back past a rotation"
+    );
+}
 
 #[test]
 fn world_at_falls_back_down_the_same_base_chain_recovery_uses() {
@@ -20,14 +58,7 @@ fn world_at_falls_back_down_the_same_base_chain_recovery_uses() {
     // the next-older RETAINED one, then for genesis while reachable, and the
     // answer is the same world whichever base carries it (§6/§7).
     let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
-    commit(&k, 10);
-    commit(&k, 20);
-    assert_eq!(k.checkpoint().unwrap(), Seq(2));
-    commit(&k, 30);
-    commit(&k, 40);
-    assert_eq!(k.checkpoint().unwrap(), Seq(4));
-    commit(&k, 50);
+    let k = two_landings(dir.path());
     let whole = vec![10, 20, 30, 40, 50];
     assert_eq!(world_items(&k.world_at(Seq(5)).unwrap()), whole);
     // The roots the two landings wrote are held, and a read standing on one
@@ -36,16 +67,12 @@ fn world_at_falls_back_down_the_same_base_chain_recovery_uses() {
     k.release_held_bases();
 
     // Newest base unusable → the older retained one carries the answer.
-    let cp4 = ckpt_file(dir.path(), 4);
-    let len = fs::metadata(&cp4).unwrap().len();
-    flip_byte(&cp4, len - 1);
+    flip_last_byte(&ckpt_file(dir.path(), 4));
     assert_eq!(world_items(&k.world_at(Seq(4)).unwrap()), vec![10, 20, 30, 40]);
     assert_eq!(world_items(&k.world_at(Seq(5)).unwrap()), whole);
 
     // Both bases unusable → genesis carries it, replaying everything.
-    let cp2 = ckpt_file(dir.path(), 2);
-    let len = fs::metadata(&cp2).unwrap().len();
-    flip_byte(&cp2, len - 1);
+    flip_last_byte(&ckpt_file(dir.path(), 2));
     assert_eq!(world_items(&k.world_at(Seq(2)).unwrap()), vec![10, 20]);
     assert_eq!(world_items(&k.world_at(Seq(5)).unwrap()), whole);
     // The hint arrives seeded whichever base was chosen (§7 seam contract 2).
@@ -57,21 +84,16 @@ fn world_at_answers_the_base_boundary_without_consulting_the_journal() {
     // Bit-rot above the base: every boundary that must fold over the damaged
     // region halts, and the base's own boundary — answered wholly from the
     // checkpoint that embodies it — does not.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
-    commit(&k, 20);
-    commit(&k, 30);
-    assert_eq!(k.checkpoint().unwrap(), Seq(3));
+    let (dir, k) = board(&[]);
+    commit_and_land(&k, [10, 20, 30], 3);
     commit(&k, 40);
-    let seg = seg_file(dir.path(), 1);
-    let spans = frame_spans(&seg);
+    let (seg, spans) = first_segment(dir.path());
     assert_eq!(spans.len(), 8);
     // Rot in T4's record while the kernel lives — `world_at` reads the
     // journal under the appender, which is where at-rest damage meets it.
     // The resync lands on T4's marker: a run whose inferred max (4) is above
     // the base, so a fold that must cross it could answer from a hole (§7).
-    flip_byte(&seg, spans[6].0 + FRAME_HEADER_LEN + 1);
+    rot_frame(&seg, spans[6]);
     match k.world_at(Seq(4)) {
         Err(HistoryError::Corruption { at, .. }) => assert_eq!(at, Seq(5)),
         other => panic!("expected Corruption, got {other:?}"),
@@ -86,17 +108,15 @@ fn world_at_halts_on_at_rest_damage_before_judging_the_boundary() {
     // before `NotABoundary`. Here Seq(2) IS a boundary `transact` returned and
     // the damage merely hides it; judging membership first would tell a caller
     // that their own committed coordinate was never a boundary at all.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let (dir, k) = board(&[]);
     assert_eq!(commit(&k, 10), Seq(1));
     assert_eq!(commit(&k, 20), Seq(2)); // a real boundary, about to be hidden
     assert_eq!(commit(&k, 30), Seq(3));
-    let seg = seg_file(dir.path(), 1);
-    let spans = frame_spans(&seg);
+    let (seg, spans) = first_segment(dir.path());
     assert_eq!(spans.len(), 6);
     // Rot T2's MARKER: its txn stops being committed, so Seq(2) drops out of
     // the boundary set, and the resync lands on T3's record (inferred max 2).
-    flip_byte(&seg, spans[3].0 + FRAME_HEADER_LEN + 1);
+    rot_frame(&seg, spans[3]);
     match k.world_at(Seq(2)) {
         Err(HistoryError::Corruption { at, .. }) => assert_eq!(at, Seq(3)),
         other => panic!("expected Corruption before the boundary judgment, got {other:?}"),
@@ -110,8 +130,7 @@ fn world_at_halts_when_the_frame_stream_cannot_be_enumerated() {
     // scan gives up rather than spending work quadratic in a size the record's
     // author chose. Nothing is derived, so there is no boundary set and no
     // committed head to answer from — a halt at the base's own coordinate (§7).
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let (dir, k) = board(&[]);
     let mut evil = Vec::new();
     while evil.len() < 256 * 1024 {
         evil.extend_from_slice(FRAME_MAGIC);
@@ -119,11 +138,7 @@ fn world_at_halts_when_the_frame_stream_cannot_be_enumerated() {
         evil.extend_from_slice(&0u32.to_le_bytes()); // a crc that will not
         evil.extend_from_slice(&[0u8; 4]);
     }
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(TestRec::Blob(evil));
-        Ok(())
-    })
-    .unwrap();
+    try_commit(&k, TestRec::Blob(evil)).unwrap();
     assert_eq!(commit(&k, 20), Seq(2));
     let seg = seg_file(dir.path(), 1);
     flip_byte(&seg, FRAME_HEADER_LEN + 1); // T1's record: sync is lost here
@@ -149,46 +164,28 @@ fn world_at_reports_an_unreadable_segment_rather_than_reading_around_it() {
     // a boundary `transact` really returned as one that never existed. `Io` is
     // what the doc promises, and it promises it as TRANSIENT: a retry
     // re-derives from the file as it then stands.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
     assert_eq!(commit(&k, 20), Seq(2)); // a boundary in the segment that breaks
-    for _ in 0..5 {
-        commit_blob(&k); // four fill seg-1 past the threshold; the fifth rotates
-    }
+    commit_blobs(&k, 5); // four fill seg-1 past the threshold; the fifth rotates
     assert_eq!(segment_count(dir.path()), 2, "the fixture must rotate");
 
-    // seg-1 is closed, so the live appender is elsewhere; stash it rather than
-    // destroy it, so the retry half is checkable. `seg-1.stashed` fails the
-    // segment name parse and is invisible to recovery.
-    let seg1 = seg_file(dir.path(), 1);
-    let stash = dir.path().join("seg-1.stashed");
-    fs::rename(&seg1, &stash).unwrap();
-    fs::create_dir(&seg1).unwrap();
-    match k.world_at(Seq(2)) {
+    // seg-1 is closed, so the live appender is elsewhere.
+    with_seg_1_unreadable(dir.path(), || match k.world_at(Seq(2)) {
         Err(HistoryError::Io(_)) => {}
         other => panic!("expected a transient Io, got {other:?}"),
-    }
+    });
 
     // …and the retry re-derives from the file as it now stands.
-    fs::remove_dir(&seg1).unwrap();
-    fs::rename(&stash, &seg1).unwrap();
     assert_eq!(world_items(&k.world_at(Seq(2)).unwrap()), vec![10, 20]);
 }
 
 #[test]
 fn world_at_refuses_a_boundary_below_the_reclamation_floor() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_retain(dir.path(), 1), genesis()).unwrap();
-    for _ in 0..8 {
-        commit_blob(&k);
-    }
-    assert_eq!(k.checkpoint().unwrap(), Seq(8));
+    let (_dir, k) = reclaimed_board();
     // Reclamation dropped seg-1: genesis is no longer reachable, and every
     // retained checkpoint sits above these boundaries, so no base at or below
     // them remains derivable (§6/§7). Refusing is the only honest answer —
     // folding a partial journal onto genesis would serve a wrong world.
-    assert!(!seg_file(dir.path(), 1).exists());
     for at in [Seq(4), Seq(5)] {
         match k.world_at(at) {
             // The retained base is healthy and merely sits ABOVE the boundary
@@ -211,17 +208,9 @@ fn world_at_says_why_the_floor_it_names_refuses_when_that_base_is_damaged() {
     // `Reclaimed.floor` is the oldest CANDIDATE, not a guarantee, and `cause`
     // is what tells a caller which it is. The sibling above pins the absent
     // half, where the floor answers; this is the half that ends the retry.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_retain(dir.path(), 1), genesis()).unwrap();
-    for _ in 0..8 {
-        commit_blob(&k);
-    }
-    assert_eq!(k.checkpoint().unwrap(), Seq(8));
-    assert!(!seg_file(dir.path(), 1).exists(), "genesis must be unreachable");
+    let (dir, k) = reclaimed_board();
     // Rot in the sole retained base: its header checksum refuses it.
-    let cp = ckpt_file(dir.path(), 8);
-    let len = fs::metadata(&cp).unwrap().len();
-    flip_byte(&cp, len - 1);
+    flip_last_byte(&ckpt_file(dir.path(), 8));
     // The root the landing wrote is held, and the file still answers the
     // header it was held against, so a read at the floor stands on the root
     // and answers the committed world: the rot beneath the header is unseen
@@ -270,35 +259,14 @@ fn world_at_answers_the_same_world_under_a_live_appender() {
     // rotation for a boundary in an older segment. Nothing reclaims here
     // (Manual), so no transient is licensed: a refusal is as much a finding
     // as a wrong answer.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
-    commit(&k, 20); // boundary Seq(2), below everything the writer adds
-    let writing = AtomicBool::new(true);
-    std::thread::scope(|s| {
-        let k = &k;
-        let writing = &writing;
-        s.spawn(move || {
-            // Fat records, so the appends straddle rotations.
-            for _ in 0..20 {
-                commit_blob(k);
-            }
-            writing.store(false, Ordering::Release);
-        });
-        let mut reads = 0u32;
-        while writing.load(Ordering::Acquire) || reads < 20 {
-            assert_eq!(
-                world_items(&k.world_at(Seq(2)).expect("a live appender never refuses a read")),
-                vec![10, 20],
-                "history diverged under a concurrent appender"
-            );
-            reads += 1;
-        }
+    let (dir, k) = board(&[10, 20]); // boundary Seq(2), below everything the writer adds
+    beside_a_live_appender(&k, dir.path(), || {
+        assert_eq!(
+            world_items(&k.world_at(Seq(2)).expect("a live appender never refuses a read")),
+            vec![10, 20],
+            "history diverged under a concurrent appender"
+        );
     });
-    assert!(
-        segment_count(dir.path()) > 1,
-        "the fixture must rotate, so the reads reach back past a rotation"
-    );
     assert_eq!(world_items(&k.world_at(Seq(2)).unwrap()), vec![10, 20]);
 }
 
@@ -310,12 +278,8 @@ fn world_at_ignores_the_suffix_a_racing_append_can_leave() {
     // classifies as an EOF run — the un-acked/torn tail, which the last
     // committed marker precedes — so a history read ignores it rather than
     // halting on it (§7), and answers the boundary it was asked for.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
-    commit(&k, 20);
-    let seg = seg_file(dir.path(), 1);
-    let spans = frame_spans(&seg);
+    let (dir, k) = board(&[10, 20]);
+    let (seg, spans) = first_segment(dir.path());
     assert_eq!(spans.len(), 4); // T1 rec/marker, T2 rec/marker
     let full_len = fs::metadata(&seg).unwrap().len();
 
@@ -350,8 +314,7 @@ fn world_at_ignores_the_suffix_a_racing_append_can_leave() {
 /// answers.
 #[test]
 fn boundaries_above_equals_attestation_at_boundary_by_boundary() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
+    let (_dir, k) = board(&[]); // retain 2
     let tag_a = Attestation::new(1, vec![0xA1; 64]).unwrap();
     let tag_b = Attestation::new(2, vec![0xB2; 3_373]).unwrap();
     let tag_c = Attestation::new(1, vec![0xC3]).unwrap();
@@ -402,12 +365,10 @@ fn boundaries_above_equals_attestation_at_boundary_by_boundary() {
 /// `Unjournaled` at every position, ahead of everything.
 #[test]
 fn boundaries_above_answers_empty_at_the_head_and_refuses_beyond_it() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let (dir, k) = board(&[]);
     assert_eq!(k.boundaries_above(Seq(0)).unwrap(), vec![], "a fresh journal's head is genesis");
     assert!(matches!(k.boundaries_above(Seq(1)), Err(HistoryError::BeyondHead { head: Seq(0) })));
-    commit(&k, 10);
-    commit(&k, 20);
+    commit_each(&k, [10, 20]);
     assert_eq!(k.boundaries_above(Seq(2)).unwrap(), vec![]);
     assert_eq!(k.boundaries_above(Seq(1)).unwrap(), vec![(Seq(2), None)]);
     for beyond in [3, u64::MAX] {
@@ -422,20 +383,16 @@ fn boundaries_above_answers_empty_at_the_head_and_refuses_beyond_it() {
 
     // The empty range is settled by the head alone: nothing is listed, no
     // base is loaded, no segment is read.
-    let seg1 = seg_file(dir.path(), 1);
-    let stash = dir.path().join("seg-1.stashed");
-    fs::rename(&seg1, &stash).unwrap();
-    fs::create_dir(&seg1).unwrap();
-    assert_eq!(k.boundaries_above(Seq(2)).unwrap(), vec![], "the head's own position");
-    match k.boundaries_above(Seq(1)) {
-        Err(HistoryError::Io(_)) => {}
-        other => panic!("expected the segment's transient Io below the head, got {other:?}"),
-    }
-    fs::remove_dir(&seg1).unwrap();
-    fs::rename(&stash, &seg1).unwrap();
+    with_seg_1_unreadable(dir.path(), || {
+        assert_eq!(k.boundaries_above(Seq(2)).unwrap(), vec![], "the head's own position");
+        match k.boundaries_above(Seq(1)) {
+            Err(HistoryError::Io(_)) => {}
+            other => panic!("expected the segment's transient Io below the head, got {other:?}"),
+        }
+    });
     assert_eq!(k.boundaries_above(Seq(1)).unwrap(), vec![(Seq(2), None)]);
 
-    let in_memory = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let in_memory = memory_board();
     commit(&in_memory, 10);
     for p in [0, 1, 9] {
         assert!(
@@ -454,13 +411,7 @@ fn boundaries_above_answers_empty_at_the_head_and_refuses_beyond_it() {
 /// having to sit lower still.
 #[test]
 fn boundaries_above_refuses_below_the_reclamation_floor_and_answers_at_it() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_retain(dir.path(), 1), genesis()).unwrap();
-    for _ in 0..8 {
-        commit_blob(&k);
-    }
-    assert_eq!(k.checkpoint().unwrap(), Seq(8));
-    assert!(!seg_file(dir.path(), 1).exists(), "genesis must be unreachable");
+    let (_dir, k) = reclaimed_board();
     let tag = Attestation::new(1, vec![0x5A; 16]).unwrap();
     assert_eq!(commit_attested(&k, 90, &tag), Seq(9));
     assert_eq!(commit(&k, 100), Seq(10));
@@ -498,21 +449,15 @@ fn boundaries_above_refuses_below_the_reclamation_floor_and_answers_at_it() {
 /// that is a checkpoint's seq taking that checkpoint.
 #[test]
 fn boundaries_above_halts_on_at_rest_damage_and_writes_nothing() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
-    commit(&k, 20);
-    commit(&k, 30);
-    assert_eq!(k.checkpoint().unwrap(), Seq(3));
-    commit(&k, 40);
-    commit(&k, 50);
-    let seg = seg_file(dir.path(), 1);
-    let spans = frame_spans(&seg);
+    let (dir, k) = board(&[]);
+    commit_and_land(&k, [10, 20, 30], 3);
+    commit_each(&k, [40, 50]);
+    let (seg, spans) = first_segment(dir.path());
     // T1..T5, a record and a marker each.
     assert_eq!(spans.len(), 10);
     // Rot in T2's record: the run lands on T2's marker, inferred max 2 —
     // above genesis, embodied by the checkpoint at 3.
-    flip_byte(&seg, spans[2].0 + FRAME_HEADER_LEN + 1);
+    rot_frame(&seg, spans[2]);
     for p in [0u64, 1, 2] {
         match k.boundaries_above(Seq(p)) {
             Err(HistoryError::Corruption { at, cause: Some(cause) }) => {
@@ -534,7 +479,7 @@ fn boundaries_above_halts_on_at_rest_damage_and_writes_nothing() {
 
     // Rot above the base too, in T5's record: the run lands on T5's marker,
     // inferred max 5, fatal from every base below it.
-    flip_byte(&seg, spans[8].0 + FRAME_HEADER_LEN + 1);
+    rot_frame(&seg, spans[8]);
     let damaged = fs::read(&seg).unwrap();
     for p in [3u64, 4] {
         match k.boundaries_above(Seq(p)) {
@@ -566,41 +511,21 @@ fn boundaries_above_halts_on_at_rest_damage_and_writes_nothing() {
 /// licensed: a refusal is as much a finding as a wrong list.
 #[test]
 fn boundaries_above_answers_a_prefix_bounded_at_the_head_under_a_live_appender() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
-    commit(&k, 20); // the position asked from: Seq(2), below everything the writer adds
-    let writing = AtomicBool::new(true);
-    std::thread::scope(|s| {
-        let k = &k;
-        let writing = &writing;
-        s.spawn(move || {
-            // Fat records, so the appends straddle rotations.
-            for _ in 0..20 {
-                commit_blob(k);
-            }
-            writing.store(false, Ordering::Release);
-        });
-        let mut reads = 0u32;
-        while writing.load(Ordering::Acquire) || reads < 20 {
-            let before = k.current_seq();
-            let list = k.boundaries_above(Seq(2)).expect("a live appender never refuses a read");
-            let after = k.current_seq();
-            // The head the call began with lies between the two readings,
-            // and the list is every boundary in (2, that head].
-            let bound = list.last().map_or(2, |(seq, _)| seq.0);
-            assert!(
-                before.0 <= bound && bound <= after.0,
-                "bounded at a head the call could have read: {before} ≤ {bound} ≤ {after}"
-            );
-            assert_eq!(list, (3..=bound).map(|seq| (Seq(seq), None)).collect::<Vec<_>>());
-            reads += 1;
-        }
+    // The position asked from: Seq(2), below everything the writer adds.
+    let (dir, k) = board(&[10, 20]);
+    beside_a_live_appender(&k, dir.path(), || {
+        let before = k.current_seq();
+        let list = k.boundaries_above(Seq(2)).expect("a live appender never refuses a read");
+        let after = k.current_seq();
+        // The head the call began with lies between the two readings,
+        // and the list is every boundary in (2, that head].
+        let bound = list.last().map_or(2, |(seq, _)| seq.0);
+        assert!(
+            before.0 <= bound && bound <= after.0,
+            "bounded at a head the call could have read: {before} ≤ {bound} ≤ {after}"
+        );
+        assert_eq!(list, (3..=bound).map(|seq| (Seq(seq), None)).collect::<Vec<_>>());
     });
-    assert!(
-        segment_count(dir.path()) > 1,
-        "the fixture must rotate, so the reads reach back past a rotation"
-    );
     assert_eq!(k.boundaries_above(Seq(2)).unwrap().len(), 20);
 }
 
@@ -632,13 +557,9 @@ fn checkpoints_on_disk(dir: &Path) -> Vec<Seq> {
 
 /// Returns a board of five commits and landings at 2 and 4, two bases kept.
 fn two_landings(dir: &Path) -> Kernel<TestWorld> {
-    let k = Kernel::open(cfg_fsync(dir), genesis()).unwrap();
-    commit(&k, 10);
-    commit(&k, 20);
-    assert_eq!(k.checkpoint().unwrap(), Seq(2));
-    commit(&k, 30);
-    commit(&k, 40);
-    assert_eq!(k.checkpoint().unwrap(), Seq(4));
+    let k = open(dir); // retain 2
+    commit_and_land(&k, [10, 20], 2);
+    commit_and_land(&k, [30, 40], 4);
     commit(&k, 50);
     k
 }
@@ -715,9 +636,7 @@ fn a_read_at_or_above_a_held_base_reads_no_checkpoint() {
 fn a_body_rotted_beneath_its_header_is_unseen_by_a_read_on_its_held_base() {
     let dir = tempdir().unwrap();
     let k = two_landings(dir.path());
-    let cp4 = ckpt_file(dir.path(), 4);
-    let len = fs::metadata(&cp4).unwrap().len();
-    flip_byte(&cp4, len - 1);
+    flip_last_byte(&ckpt_file(dir.path(), 4));
     let whole = (vec![10, 20, 30, 40, 50], 150);
 
     let (w, moved) = bases_moved(&k, |k| k.world_at(Seq(5)).unwrap());
@@ -768,8 +687,7 @@ fn a_changed_header_sends_the_read_to_the_directory() {
 /// nothing published and nothing held.
 #[test]
 fn a_landing_holds_its_root_once_the_rename_has_published_its_base() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let (_dir, k) = board(&[]);
     let at = commit(&k, 10);
     k.fail_the_next(Step::CheckpointSync, std::io::ErrorKind::StorageFull);
     assert!(matches!(k.checkpoint(), Err(CheckpointError::Io(_))));
@@ -792,14 +710,10 @@ fn a_landing_holds_its_root_once_the_rename_has_published_its_base() {
 /// after each.
 #[test]
 fn a_landing_retires_the_held_bases_its_retention_did_not_keep() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_retain(dir.path(), 1), genesis()).unwrap();
-    commit_blob(&k);
-    commit_blob(&k);
+    let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+    commit_blobs(&k, 2);
     assert_eq!(k.checkpoint().unwrap(), Seq(2));
-    for _ in 0..6 {
-        commit_blob(&k);
-    }
+    commit_blobs(&k, 6);
     assert_eq!(k.checkpoint().unwrap(), Seq(8));
     assert_eq!(k.held_bases(), vec![Seq(8)]);
     assert!(!seg_file(dir.path(), 1).exists(), "the segment below 8 reclaimed");
@@ -810,8 +724,7 @@ fn a_landing_retires_the_held_bases_its_retention_did_not_keep() {
         }
     }
 
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
+    let (dir, k) = board(&[]); // retain 2
     for landing in 1..=6 {
         commit_blob(&k);
         k.checkpoint().unwrap();
@@ -827,8 +740,7 @@ fn a_landing_retires_the_held_bases_its_retention_did_not_keep() {
 /// the new base alone held, one of the two on disk.
 #[test]
 fn a_landing_retires_a_held_base_its_retention_removed_though_the_cap_keeps_it() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
+    let (dir, k) = board(&[]); // retain 2
     let a = commit(&k, 10);
     k.checkpoint().unwrap();
     let b = commit(&k, 20);
@@ -857,11 +769,11 @@ fn a_landing_retires_a_held_base_its_retention_removed_though_the_cap_keeps_it()
 fn the_open_holds_its_start_base_and_no_other() {
     let dir = tempdir().unwrap();
     {
-        let fresh = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+        let fresh = open(dir.path());
         assert_eq!(fresh.held_bases(), vec![], "a fresh directory: genesis, which is not held");
     }
     drop(two_landings(dir.path()));
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = open(dir.path());
     assert_eq!(k.held_bases(), vec![Seq(4)]);
     for (at, items) in [(2, vec![10, 20]), (3, vec![10, 20, 30])] {
         let (w, moved) = bases_moved(&k, |k| k.world_at(Seq(at)).unwrap());
@@ -875,15 +787,13 @@ fn the_open_holds_its_start_base_and_no_other() {
     assert_eq!(k.held_bases(), vec![Seq(4), s]);
     drop(k);
 
-    let in_memory = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let in_memory = memory_board();
     commit(&in_memory, 10);
     assert_eq!(in_memory.checkpoint().unwrap(), Seq(1));
     assert_eq!(in_memory.held_bases(), vec![], "in memory, nothing is held");
 
-    let cp = ckpt_file(dir.path(), s.0);
-    let len = fs::metadata(&cp).unwrap().len();
-    flip_byte(&cp, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    flip_last_byte(&ckpt_file(dir.path(), s.0));
+    let k = open(dir.path());
     let recovery = k.recovery().expect("journaled");
     assert_eq!((recovery.start_point, recovery.skipped[0].seq), (Seq(4), s));
     assert_eq!(k.held_bases(), vec![Seq(4)], "the base it loaded");
@@ -902,19 +812,17 @@ fn the_open_holds_its_start_base_and_no_other() {
 fn the_open_holds_no_base_where_genesis_stood_in_beside_a_checkpoint_at_zero() {
     let dir = tempdir().unwrap();
     {
-        let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+        let k = open(dir.path());
         assert_eq!(k.checkpoint().unwrap(), Seq(0));
         assert_eq!(k.held_bases(), vec![Seq(0)], "a landing at genesis holds its root");
     }
     {
-        let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+        let k = open(dir.path());
         assert!(k.recovery().expect("journaled").skipped.is_empty());
         assert_eq!(k.held_bases(), vec![Seq(0)], "the checkpoint at 0 loaded, and is held");
     }
-    let cp0 = ckpt_file(dir.path(), 0);
-    let len = fs::metadata(&cp0).unwrap().len();
-    flip_byte(&cp0, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    flip_last_byte(&ckpt_file(dir.path(), 0));
+    let k = open(dir.path());
     let recovery = k.recovery().expect("journaled");
     assert_eq!((recovery.start_point, recovery.skipped.len()), (Seq(0), 1), "genesis stood in");
     assert!(k.checkpoint_header(Seq(0)).is_some(), "the rotted file still answers its header");
@@ -931,10 +839,8 @@ fn the_open_holds_no_base_where_genesis_stood_in_beside_a_checkpoint_at_zero() {
 /// `Corruption`.
 #[test]
 fn a_read_racing_landings_meets_no_damage_that_is_not_in_the_journal() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_retain(dir.path(), 1), genesis()).unwrap();
-    commit_blob(&k);
-    commit_blob(&k);
+    let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+    commit_blobs(&k, 2);
     let landing = AtomicBool::new(true);
     std::thread::scope(|s| {
         let k = &k;

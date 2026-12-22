@@ -7,7 +7,6 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::*;
 use skep_kernel::{CheckpointError, TxnError};
-use tempfile::tempdir;
 
 #[test]
 fn panic_inside_the_commit_region_rolls_back_and_leaves_the_kernel_usable() {
@@ -15,17 +14,12 @@ fn panic_inside_the_commit_region_rolls_back_and_leaves_the_kernel_usable() {
     // with nothing durably appended is repaired to a TRUE no-op — staging
     // discarded, the high-water rolled back per BurnedSeqPolicy, NO poison —
     // and the coordinates the failed txn drew are reused by the next commit.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
 
     let unwound = catch_unwind(AssertUnwindSafe(|| {
-        let _ = k.transact::<(), ()>(&[], |stg| {
-            // Staged fine; it panics in the commit region, where the closure
-            // phase's own guard no longer covers it.
-            stg.push(TestRec::PanicOnSerialize(PanicsOnSerialize));
-            Ok(())
-        });
+        // Staged fine; it panics in the commit region, where the closure
+        // phase's own guard no longer covers it.
+        try_commit(&k, TestRec::PanicOnSerialize(PanicsOnSerialize))
     }));
     assert!(unwound.is_err(), "the panic must propagate to the caller");
     assert_eq!(k.current_seq(), Seq(1));
@@ -33,9 +27,8 @@ fn panic_inside_the_commit_region_rolls_back_and_leaves_the_kernel_usable() {
     // Not poisoned: the write path still works, gap-free.
     assert_eq!(commit(&k, 20), Seq(2));
     assert_eq!(items(&k), vec![10, 20]);
-    drop(k);
     // Nothing of the panicking txn is on disk to recover.
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(items(&k), vec![10, 20]);
     assert_eq!(k.current_seq(), Seq(2));
 }
@@ -49,16 +42,9 @@ fn panic_inside_the_commit_region_rolls_back_and_leaves_the_kernel_usable() {
 /// through the seam.
 #[test]
 fn a_panic_armed_at_the_append_is_repaired_to_a_true_no_op() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
     k.panic_at_the_next(Step::JournalAppend);
-    let unwound = catch_unwind(AssertUnwindSafe(|| {
-        let _ = k.transact::<(), ()>(&[], |stg| {
-            stg.push(TestRec::Append(20));
-            Ok(())
-        });
-    }));
+    let unwound = catch_unwind(AssertUnwindSafe(|| try_commit(&k, TestRec::Append(20))));
     let payload = unwound.expect_err("the panic propagates to the caller");
     assert_eq!(panic_message(&*payload), "injected panic at JournalAppend");
     assert!(!k.is_poisoned(), "the repair was sound");
@@ -66,8 +52,7 @@ fn a_panic_armed_at_the_append_is_repaired_to_a_true_no_op() {
     assert_eq!(k.current_seq(), Seq(1));
     assert_eq!(commit(&k, 20), Seq(2), "the coordinate the unwound txn drew is reused");
     assert_eq!(items(&k), vec![10, 20]);
-    drop(k);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(items(&k), vec![10, 20]);
     assert_eq!(k.current_seq(), Seq(2));
 }
@@ -81,17 +66,10 @@ fn a_panic_armed_at_the_append_is_repaired_to_a_true_no_op() {
 /// not persist across it.
 #[test]
 fn an_unwind_whose_repair_fails_poisons_the_kernel() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
     k.panic_at_the_next(Step::JournalAppend);
     k.fail_the_next(Step::JournalRepair, io::ErrorKind::StorageFull);
-    let unwound = catch_unwind(AssertUnwindSafe(|| {
-        let _ = k.transact::<(), ()>(&[], |stg| {
-            stg.push(TestRec::Append(20));
-            Ok(())
-        });
-    }));
+    let unwound = catch_unwind(AssertUnwindSafe(|| try_commit(&k, TestRec::Append(20))));
     let payload = unwound.expect_err("the panic propagates, poison or not");
     assert_eq!(panic_message(&*payload), "injected panic at JournalAppend");
     assert!(k.is_poisoned(), "the repair's failure halts the kernel");
@@ -111,20 +89,14 @@ fn an_unwind_whose_repair_fails_poisons_the_kernel() {
         )
     );
 
-    let ran = std::cell::Cell::new(false);
-    let out = k.transact::<(), ()>(&[], |stg| {
-        ran.set(true);
-        stg.push(TestRec::Append(30));
-        Ok(())
-    });
+    let (out, ran) = offer(&k, 30);
     assert!(matches!(out, Err(TxnError::Poisoned)), "got {out:?}");
-    assert!(!ran.get(), "the refusal precedes the closure");
+    assert!(!ran, "the refusal precedes the closure");
     assert!(matches!(k.checkpoint(), Err(CheckpointError::Poisoned)));
     assert_eq!(items(&k), vec![10], "reads serve the last consistent root");
     assert_eq!(k.current_seq(), Seq(1));
 
-    drop(k);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert!(!k.is_poisoned(), "poison does not persist");
     assert_eq!(items(&k), vec![10]);
     assert_eq!(commit(&k, 20), Seq(2));
@@ -132,7 +104,7 @@ fn an_unwind_whose_repair_fails_poisons_the_kernel() {
 
 #[test]
 fn panic_in_closure_leaves_kernel_usable_and_gap_free() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     // A panic in f unwinds before any Seq is drawn: staging is discarded, the
     // panic propagates, the kernel is NOT poisoned, and the order stays
     // gap-free (§3).
@@ -196,21 +168,11 @@ fn a_superseded_root_is_released_after_the_commit_region_never_inside_it() {
         _probe: Some(std::sync::Arc::new(PanicsOnDrop)),
     };
     let k = Kernel::open(cfg_in_memory(), genesis).unwrap();
-    let unwound = catch_unwind(AssertUnwindSafe(|| {
-        let _ = k.transact::<(), ()>(&[], |stg| {
-            stg.push(10);
-            Ok(())
-        });
-    }));
+    let unwound = catch_unwind(AssertUnwindSafe(|| try_commit(&k, 10)));
     assert!(unwound.is_err(), "the superseded root's destructor unwound out of transact");
     assert!(!k.is_poisoned());
     assert_eq!(k.current_seq(), Seq(1), "the transaction committed and installed");
-    let (_, seq) = k
-        .transact::<(), ()>(&[], |stg| {
-            stg.push(20);
-            Ok(())
-        })
-        .unwrap();
+    let (_, seq) = try_commit(&k, 20).unwrap();
     assert_eq!(seq, Seq(2), "the order was rolled back below an installed root");
     assert_eq!(k.snapshot().world().items, vec![10, 20]);
 }

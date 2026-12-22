@@ -2,6 +2,8 @@ use super::*;
 use crate::error::HistoryError;
 use crate::journal::JournalWriter;
 use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
 
 // A minimal world for kernel-internal tests. WorldState is a local trait,
 // so the impl on a foreign type is fine inside the crate's test cfg.
@@ -17,25 +19,149 @@ impl WorldState for Vec<u64> {
 /// The seeded salt source these fixtures write under, named once.
 const TEST_SEED: u64 = 0x2B;
 
-fn cfg(dir: &std::path::Path, burned_seq: BurnedSeqPolicy) -> KernelConfig {
+/// `durability` with checkpoints taken by hand and salts from the seeded
+/// stream.
+fn cfg_under(durability: Durability) -> KernelConfig {
     KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.to_path_buf(),
-            retain_checkpoints: 1,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq,
-            cut_damaged_tail: false,
-        },
+        durability,
         checkpoint: CheckpointPolicy::Manual,
         salt: SaltSource::Seeded(TEST_SEED),
     }
 }
 
+/// A journal in `dir` that keeps `retain_checkpoints`.
+fn cfg_retaining(
+    dir: &Path,
+    retain_checkpoints: usize,
+    burned_seq: BurnedSeqPolicy,
+) -> KernelConfig {
+    cfg_under(Durability::Fsync {
+        journal_path: dir.to_path_buf(),
+        retain_checkpoints,
+        reclaim: Reclaim::BelowOldestRetained,
+        burned_seq,
+        cut_damaged_tail: false,
+    })
+}
+
+/// A journal in `dir` that keeps one checkpoint and gives a failed commit's
+/// positions back.
+fn cfg(dir: &Path) -> KernelConfig {
+    cfg_retaining(dir, 1, BurnedSeqPolicy::Rollback)
+}
+
+/// Opens the journal in `dir` under [`cfg`], over an empty world.
+fn try_open(dir: &Path) -> Result<Kernel<Vec<u64>>, OpenError> {
+    Kernel::open(cfg(dir), Vec::new())
+}
+
+/// A fresh board under [`cfg`], in a directory of its own.
+fn fresh_board() -> (TempDir, Kernel<Vec<u64>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let k = try_open(dir.path()).unwrap();
+    (dir, k)
+}
+
+/// A board of two commits, 10 and 20, closed: its directory, and the one
+/// segment it wrote.
+fn closed_board_of_two() -> (TempDir, PathBuf) {
+    let (dir, k) = fresh_board();
+    commit_each(&k, &[10, 20]);
+    let seg = journal::segment_path(dir.path(), 1);
+    (dir, seg)
+}
+
+/// A board that journals nothing.
+fn open_in_memory() -> Kernel<Vec<u64>> {
+    Kernel::open(cfg_under(Durability::InMemory), Vec::new()).unwrap()
+}
+
+/// Commits `records` as one transaction, its answer handed back whole.
+fn try_commit_all<W: WorldState>(
+    k: &Kernel<W>,
+    records: impl IntoIterator<Item = W::Record>,
+) -> Result<Seq, TxnError<()>> {
+    k.transact(&[], |stg| {
+        for record in records {
+            stg.push(record);
+        }
+        Ok(())
+    })
+    .map(|((), seq)| seq)
+}
+
+/// [`try_commit_all`] of one record.
+fn try_commit<W: WorldState>(k: &Kernel<W>, record: W::Record) -> Result<Seq, TxnError<()>> {
+    try_commit_all(k, [record])
+}
+
+/// Commits one record, and answers the position it took.
+#[track_caller]
+fn commit<W: WorldState>(k: &Kernel<W>, record: W::Record) -> Seq {
+    try_commit(k, record).unwrap()
+}
+
+/// Commits each of `xs` in a transaction of its own.
+#[track_caller]
+fn commit_each(k: &Kernel<Vec<u64>>, xs: &[u64]) {
+    for &x in xs {
+        commit(k, x);
+    }
+}
+
 /// A fresh appender at genesis, for the journals these tests build
 /// without a kernel.
-fn fresh_writer(dir: &std::path::Path) -> JournalWriter {
+fn fresh_writer(dir: &Path) -> JournalWriter {
     JournalWriter::open_active(dir, 1, journal::CHAIN_GENESIS, SaltSource::Seeded(TEST_SEED))
         .unwrap()
+}
+
+/// A journal built without a kernel, so no root to install into: `txns`,
+/// each its first `Seq` and its records' bytes, in that order.
+fn journal_of(txns: impl IntoIterator<Item = (u64, Vec<Vec<u8>>)>) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = fresh_writer(dir.path());
+    for (first, records) in txns {
+        writer.commit_txn(first, records, None, |_| {}).expect("fixture commit");
+    }
+    dir
+}
+
+/// Rewrites the file at `path` through `edit`, and answers its bytes as they
+/// then stand.
+fn rewrite(path: &Path, edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut data = fs::read(path).unwrap();
+    edit(&mut data);
+    fs::write(path, &data).unwrap();
+    data
+}
+
+/// Tears the tail of the first segment past the last committed marker, so
+/// there IS something a truncation would take: without it the cut lands at
+/// end-of-file, and a halt could not be told from a truncation. Answers the
+/// segment, and its bytes as they then stand.
+fn tear_the_tail(dir: &Path) -> (PathBuf, Vec<u8>) {
+    let seg = journal::segment_path(dir, 1);
+    let torn = rewrite(&seg, |data| data.extend_from_slice(&[0xAB, 0xCD, 0xEF]));
+    (seg, torn)
+}
+
+/// The payload of the frame that begins at `start`, by the length its header
+/// claims.
+fn payload_at(data: &[u8], start: usize) -> std::ops::Range<usize> {
+    let len = u32::from_le_bytes(data[start + 4..start + 8].try_into().unwrap()) as usize;
+    start + journal::FRAME_HEADER_LEN..start + journal::FRAME_HEADER_LEN + len
+}
+
+/// Where each frame of `data` begins, walked by the lengths they claim.
+fn frame_starts(data: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut pos = 0usize;
+    while pos + journal::FRAME_HEADER_LEN <= data.len() {
+        starts.push(pos);
+        pos = payload_at(data, pos).end;
+    }
+    starts
 }
 
 /// THE SLOT IS FILLED FOR THAT TRANSACTION AND NO OTHER (signed ops):
@@ -48,9 +174,7 @@ fn fresh_writer(dir: &std::path::Path) -> JournalWriter {
 /// up to the first filled slot and part there.
 #[test]
 fn transact_attested_fills_the_slot_of_that_transaction_alone_and_reads_it_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let kernel =
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new()).unwrap();
+    let (_dir, kernel) = fresh_board();
     let push = |n: u64| move |stg: &mut Staging<Vec<u64>>| -> Result<(), ()> {
         stg.push(n);
         Ok(())
@@ -87,9 +211,7 @@ fn transact_attested_fills_the_slot_of_that_transaction_alone_and_reads_it_back(
 
     // The chain the plain arm writes is this one's up to the first filled
     // slot, and another from there: the slot's digest is a chain input.
-    let twin = tempfile::tempdir().unwrap();
-    let plain =
-        Kernel::<Vec<u64>>::open(cfg(twin.path(), BurnedSeqPolicy::Rollback), Vec::new()).unwrap();
+    let (_twin, plain) = fresh_board();
     for n in 1..=4u64 {
         plain.transact(&[], push(n)).unwrap();
     }
@@ -104,12 +226,7 @@ fn transact_attested_fills_the_slot_of_that_transaction_alone_and_reads_it_back(
 /// `Unjournaled` — the same answer `chain_at` gives there.
 #[test]
 fn transact_attested_in_memory_drops_the_value_and_the_read_back_is_unjournaled() {
-    let cfg = KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
-    let kernel = Kernel::<Vec<u64>>::open(cfg, Vec::new()).unwrap();
+    let kernel = open_in_memory();
     let attestation = Attestation::new(1, vec![1, 2, 3]).unwrap();
     let (_, s) = kernel
         .transact_attested::<_, ()>(&[], Some(&attestation), |stg| {
@@ -128,22 +245,10 @@ fn transact_attested_in_memory_drops_the_value_and_the_read_back_is_unjournaled(
 /// over damage at rest anywhere in the scanned region.
 #[test]
 fn attestation_at_refuses_as_chain_at_does() {
-    let dir = tempfile::tempdir().unwrap();
-    let kernel =
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new()).unwrap();
-    kernel
-        .transact::<_, ()>(&[], |stg| {
-            stg.push(10);
-            stg.push(20); // a composite: seqs 1..=2, boundary 2
-            Ok(())
-        })
-        .unwrap();
-    let (_, head) = kernel
-        .transact::<_, ()>(&[], |stg| {
-            stg.push(30);
-            Ok(())
-        })
-        .unwrap();
+    let (dir, kernel) = fresh_board();
+    // A composite: seqs 1..=2, boundary 2.
+    try_commit_all(&kernel, [10, 20]).unwrap();
+    let head = commit(&kernel, 30);
     assert_eq!(head, Seq(3));
     // The two reads' answers at one boundary, side by side.
     let both = |at: Seq| {
@@ -170,9 +275,7 @@ fn attestation_at_refuses_as_chain_at_does() {
     // second record, which both reads halt on — at the head as well, since
     // the scan's verdicts are at any height.
     let seg = journal::segment_path(dir.path(), 1);
-    let mut data = fs::read(&seg).unwrap();
-    data[journal::FRAME_HEADER_LEN + 1] ^= 0xFF;
-    fs::write(&seg, &data).unwrap();
+    rewrite(&seg, |data| data[journal::FRAME_HEADER_LEN + 1] ^= 0xFF);
     match both(head) {
         (
             Err(HistoryError::Corruption { at: chain, .. }),
@@ -195,18 +298,12 @@ fn attestation_at_refuses_as_chain_at_does() {
 #[test]
 fn a_checkpoints_own_seq_with_the_segment_below_reclaimed_answers_the_chain_and_not_the_slot() {
     let dir = tempfile::tempdir().unwrap();
-    let kernel =
-        Kernel::<Vec<Vec<u8>>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-            .unwrap(); // retain 1: the checkpoint's floor is its own seq
+    // Retain 1: the checkpoint's floor is its own seq.
+    let kernel = Kernel::<Vec<Vec<u8>>>::open(cfg(dir.path()), Vec::new()).unwrap();
     for _ in 0..5 {
         // ~300 KiB each: four fill seg-1 past the rotation threshold, and
         // the fifth rotates into seg-5.
-        kernel
-            .transact::<_, ()>(&[], |stg| {
-                stg.push(vec![7u8; 300 * 1024]);
-                Ok(())
-            })
-            .unwrap();
+        commit(&kernel, vec![7u8; 300 * 1024]);
     }
     assert_eq!(kernel.checkpoint().unwrap(), Seq(5));
     assert!(
@@ -228,13 +325,7 @@ fn a_checkpoints_own_seq_with_the_segment_below_reclaimed_answers_the_chain_and_
 
     // A composite at 6..=7, into seg-5, which holds one ~300 KiB transaction
     // and stays the active segment.
-    let (_, s7) = kernel
-        .transact::<_, ()>(&[], |stg| {
-            stg.push(vec![1u8]);
-            stg.push(vec![2u8]);
-            Ok(())
-        })
-        .unwrap();
+    let s7 = try_commit_all(&kernel, [vec![1u8], vec![2u8]]).unwrap();
     assert_eq!(s7, Seq(7));
     assert_eq!(
         kernel.attestation_at(s7).unwrap(),
@@ -276,17 +367,10 @@ fn a_checkpoints_own_seq_with_the_segment_below_reclaimed_answers_the_chain_and_
 /// stamp names no base.
 #[test]
 fn newest_checkpoint_is_none_then_what_its_header_claims() {
-    let dir = tempfile::tempdir().unwrap();
-    let kernel =
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new()).unwrap();
+    let (dir, kernel) = fresh_board();
     assert_eq!(kernel.newest_checkpoint(), None, "no checkpoint has been taken yet");
 
-    kernel
-        .transact::<_, ()>(&[], |stg| {
-            stg.push(7u64);
-            Ok(())
-        })
-        .unwrap();
+    commit(&kernel, 7u64);
     let s = kernel.checkpoint().expect("one checkpoint");
 
     let newest = kernel.newest_checkpoint().expect("a checkpoint now exists");
@@ -337,25 +421,10 @@ fn newest_checkpoint_is_none_then_what_its_header_claims() {
 #[test]
 fn newest_checkpoint_is_the_newest_retained_and_never_an_older_stand_in() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.path().to_path_buf(),
-            retain_checkpoints: 2,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
+    let cfg = cfg_retaining(dir.path(), 2, BurnedSeqPolicy::Rollback);
     let kernel = Kernel::<Vec<u64>>::open(cfg, Vec::new()).unwrap();
     for x in [7u64, 8] {
-        kernel
-            .transact::<_, ()>(&[], |stg| {
-                stg.push(x);
-                Ok(())
-            })
-            .unwrap();
+        commit(&kernel, x);
         kernel.checkpoint().expect("a checkpoint");
     }
     assert_eq!(checkpoint::list(dir.path()).unwrap().len(), 2, "both bases retained");
@@ -365,10 +434,7 @@ fn newest_checkpoint_is_the_newest_retained_and_never_an_older_stand_in() {
 
     // The newest under another format's stamp names no base — not the older,
     // valid one still retained beside it.
-    let path = dir.path().join("checkpoint.2");
-    let mut data = fs::read(&path).unwrap();
-    data[..4].copy_from_slice(b"SKC3");
-    fs::write(&path, &data).unwrap();
+    rewrite(&dir.path().join("checkpoint.2"), |data| data[..4].copy_from_slice(b"SKC3"));
     assert_eq!(kernel.newest_checkpoint(), None, "an older base stood in for the newest");
 }
 
@@ -383,30 +449,15 @@ fn a_journal_under_another_format_is_refused_by_name_and_left_untouched() {
     // this build's own journal with every sync word rewritten to `SKJ2`:
     // the frame CRC does not cover the sync word, so this is byte for
     // byte what an old-format file looks like to the parser.
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let k = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-            .unwrap();
-        for x in [10u64, 20] {
-            k.transact::<_, ()>(&[], |stg| {
-                stg.push(x);
-                Ok(())
-            })
-            .unwrap();
+    let (dir, seg) = closed_board_of_two();
+    let data = rewrite(&seg, |data| {
+        for pos in frame_starts(data) {
+            assert_eq!(&data[pos..pos + 4], b"SKJ4", "a clean frame stream");
+            data[pos..pos + 4].copy_from_slice(b"SKJ2");
         }
-    }
-    let seg = journal::segment_path(dir.path(), 1);
-    let mut data = fs::read(&seg).unwrap();
-    let mut pos = 0usize;
-    while pos + journal::FRAME_HEADER_LEN <= data.len() {
-        assert_eq!(&data[pos..pos + 4], b"SKJ4", "a clean frame stream");
-        data[pos..pos + 4].copy_from_slice(b"SKJ2");
-        let len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        pos += journal::FRAME_HEADER_LEN + len;
-    }
-    fs::write(&seg, &data).unwrap();
+    });
 
-    let err = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
+    let err = try_open(dir.path())
         .expect_err("another format's journal is not this build's to open");
     assert!(
         matches!(
@@ -431,10 +482,7 @@ fn a_journal_under_another_format_is_refused_by_name_and_left_untouched() {
     assert!(std::error::Error::source(&err).is_none());
     assert_eq!(fs::read(&seg).unwrap(), data, "the refused journal was touched");
     // …and it keeps refusing: a halt writes nothing, so nothing repairs it.
-    assert!(matches!(
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new()),
-        Err(OpenError::ForeignFormat { .. })
-    ));
+    assert!(matches!(try_open(dir.path()), Err(OpenError::ForeignFormat { .. })));
     assert_eq!(fs::read(&seg).unwrap(), data);
 
     // Damage at offset 0 is NOT a format event: it stays the scan's. The junk
@@ -445,16 +493,11 @@ fn a_journal_under_another_format_is_refused_by_name_and_left_untouched() {
     let mut junk = data.clone();
     junk[..4].copy_from_slice(&[0xAB, 0xCD, 0xEF, 0x01]);
     // Every frame back to this build's stamp but the first, which is junk.
-    let mut pos = 0usize;
-    while pos + journal::FRAME_HEADER_LEN <= junk.len() {
-        if pos > 0 {
-            junk[pos..pos + 4].copy_from_slice(b"SKJ4");
-        }
-        let len = u32::from_le_bytes(junk[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        pos += journal::FRAME_HEADER_LEN + len;
+    for &pos in &frame_starts(&junk)[1..] {
+        junk[pos..pos + 4].copy_from_slice(b"SKJ4");
     }
     fs::write(&seg, &junk).unwrap();
-    let out = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new());
+    let out = try_open(dir.path());
     match out {
         Err(OpenError::Corruption { at: Seq(2), cause: Some(cause) }) => assert!(
             cause.to_string().starts_with("corrupt run in seg-1.wal from byte 0 to byte "),
@@ -476,25 +519,10 @@ fn one_damaged_sync_word_is_refused_as_damage_not_as_another_format() {
     // which no other format's journal does: the open refuses it as the
     // damage it is, before the scan and before any write, with a remedy
     // that keeps the journal.
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let k = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-            .unwrap();
-        for x in [10u64, 20] {
-            k.transact::<_, ()>(&[], |stg| {
-                stg.push(x);
-                Ok(())
-            })
-            .unwrap();
-        }
-    }
-    let seg = journal::segment_path(dir.path(), 1);
-    let mut data = fs::read(&seg).unwrap();
-    data[3] ^= 0x01; // `SKJ4` → `SKJ5`
-    fs::write(&seg, &data).unwrap();
+    let (dir, seg) = closed_board_of_two();
+    let data = rewrite(&seg, |data| data[3] ^= 0x01); // `SKJ4` → `SKJ5`
 
-    let err = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .expect_err("a damaged sync word is not a journal to open");
+    let err = try_open(dir.path()).expect_err("a damaged sync word is not a journal to open");
     assert!(
         matches!(err, OpenError::Corruption { at: Seq(0), cause: Some(_) }),
         "got {err:?}"
@@ -511,10 +539,7 @@ fn one_damaged_sync_word_is_refused_as_damage_not_as_another_format() {
     assert!(std::error::Error::source(&err).is_some(), "the account travels");
     assert_eq!(fs::read(&seg).unwrap(), data, "a halted open touched the segment");
     // …and it keeps refusing: a halt writes nothing, so nothing repairs it.
-    assert!(matches!(
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new()),
-        Err(OpenError::Corruption { at: Seq(0), .. })
-    ));
+    assert!(matches!(try_open(dir.path()), Err(OpenError::Corruption { at: Seq(0), .. })));
     assert_eq!(fs::read(&seg).unwrap(), data);
 }
 
@@ -525,37 +550,18 @@ fn a_chain_break_halts_the_open_and_the_history_read_and_cuts_nothing() {
     // nothing but the chain can see it — and the open halts on it, at
     // the coordinate the rewritten transaction closes, with an account,
     // truncating nothing; the history read halts the same way.
-    let dir = tempfile::tempdir().unwrap();
+    let (dir, k) = fresh_board();
+    commit_each(&k, &[10, 20, 30]);
     // The chain at 3 as the writer left it, for the base below: a
     // checkpoint at the head carries the marker's own chain, and the
     // open judges that link.
-    let chain_at_3 = {
-        let k = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-            .unwrap();
-        for x in [10u64, 20, 30] {
-            k.transact::<_, ()>(&[], |stg| {
-                stg.push(x);
-                Ok(())
-            })
-            .unwrap();
-        }
-        k.chain_head()
-    };
+    let chain_at_3 = k.chain_head();
+    drop(k);
     let seg = journal::segment_path(dir.path(), 1);
     let mut data = fs::read(&seg).unwrap();
     // Frames: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker, …
-    let mut starts = Vec::new();
-    let mut pos = 0usize;
-    while pos + journal::FRAME_HEADER_LEN <= data.len() {
-        starts.push(pos);
-        let len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        pos += journal::FRAME_HEADER_LEN + len;
-    }
-    let marker_start = starts[3];
-    let len = u32::from_le_bytes(data[marker_start + 4..marker_start + 8].try_into().unwrap())
-        as usize;
-    let payload = marker_start + journal::FRAME_HEADER_LEN
-        ..marker_start + journal::FRAME_HEADER_LEN + len;
+    let marker_start = frame_starts(&data)[3];
+    let payload = payload_at(&data, marker_start);
     // The salt's first byte — a chain input since `SKJ4`, so the link
     // breaks as it would for an edited chain field.
     data[payload.start + 24] ^= 0xFF;
@@ -569,8 +575,7 @@ fn a_chain_break_halts_the_open_and_the_history_read_and_cuts_nothing() {
     data.extend_from_slice(&[0xAB, 0xCD, 0xEF]);
     fs::write(&seg, &data).unwrap();
 
-    let err = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .expect_err("a broken chain is not something to fold");
+    let err = try_open(dir.path()).expect_err("a broken chain is not something to fold");
     assert!(
         matches!(err, OpenError::Corruption { at: Seq(2), .. }),
         "got {err:?}"
@@ -585,8 +590,7 @@ fn a_chain_break_halts_the_open_and_the_history_read_and_cuts_nothing() {
     fs::write(&seg, &data[..data.len() - 3]).unwrap();
     checkpoint::write(dir.path(), 3, &vec![10u64, 20, 30], &chain_at_3, &Seam::default())
         .expect("fixture base");
-    let k = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .expect("the base embodies the rewritten transaction");
+    let k = try_open(dir.path()).expect("the base embodies the rewritten transaction");
     assert_eq!(k.current_seq(), Seq(3));
     let err = k
         .world_at(Seq(1))
@@ -614,16 +618,8 @@ impl WorldState for Vec<Vec<u8>> {
 /// mode alone — is what these tests pin (F3).
 fn in_each_mode(f: impl Fn(Kernel<Vec<Vec<u8>>>, &str)) {
     let dir = tempfile::tempdir().unwrap();
-    f(
-        Kernel::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new()).unwrap(),
-        "Fsync",
-    );
-    let in_memory = KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
-    f(Kernel::open(in_memory, Vec::new()).unwrap(), "InMemory");
+    f(Kernel::open(cfg(dir.path()), Vec::new()).unwrap(), "Fsync");
+    f(Kernel::open(cfg_under(Durability::InMemory), Vec::new()).unwrap(), "InMemory");
 }
 
 #[test]
@@ -644,19 +640,10 @@ fn a_txn_at_the_budget_commits_and_one_past_is_refused_in_both_modes() {
     let body = journal::MAX_TXN_BYTES - overhead;
     let (len1, len2) = ((body / 2) as usize, (body - body / 2) as usize);
     in_each_mode(|k, mode| {
-        let (_, seq) = k
-            .transact::<_, ()>(&[], |stg| {
-                stg.push(vec![7u8; len1]);
-                stg.push(vec![7u8; len2]);
-                Ok(())
-            })
+        let seq = try_commit_all(&k, [vec![7u8; len1], vec![7u8; len2]])
             .unwrap_or_else(|e| panic!("{mode}: at-budget txn must commit: {e:?}"));
         assert_eq!(seq, Seq(2), "{mode}");
-        let out = k.transact::<_, ()>(&[], |stg| {
-            stg.push(vec![7u8; len1]);
-            stg.push(vec![7u8; len2 + 1]);
-            Ok(())
-        });
+        let out = try_commit_all(&k, [vec![7u8; len1], vec![7u8; len2 + 1]]);
         match out {
             Err(TxnError::OverBudget { bytes }) => {
                 assert_eq!(bytes, journal::MAX_TXN_BYTES + 1, "{mode}")
@@ -682,10 +669,7 @@ fn a_record_past_the_frame_cap_is_unencodable_in_both_modes() {
         - prefix
         + 1;
     in_each_mode(|k, mode| {
-        let out = k.transact::<_, ()>(&[], |stg| {
-            stg.push(vec![7u8; over]);
-            Ok(())
-        });
+        let out = try_commit(&k, vec![7u8; over]);
         assert!(
             matches!(out, Err(TxnError::Unencodable(_))),
             "{mode}: expected Unencodable, got {out:?}"
@@ -705,16 +689,9 @@ fn a_size_refusal_is_a_true_no_op_in_both_modes() {
     );
     let over = (journal::MAX_TXN_BYTES - overhead) as usize + 1;
     in_each_mode(|k, mode| {
-        k.transact::<_, ()>(&[], |stg| {
-            stg.push(vec![1u8]);
-            Ok(())
-        })
-        .unwrap();
+        commit(&k, vec![1u8]);
         let before = k.snapshot();
-        let out = k.transact::<_, ()>(&[], |stg| {
-            stg.push(vec![7u8; over]);
-            Ok(())
-        });
+        let out = try_commit(&k, vec![7u8; over]);
         assert!(
             matches!(out, Err(TxnError::OverBudget { .. })),
             "{mode}: got {out:?}"
@@ -726,11 +703,7 @@ fn a_size_refusal_is_a_true_no_op_in_both_modes() {
         // The caller re-invokes split, and commits at the next Seqs: the
         // refused transaction burned nothing.
         for i in 0..2u64 {
-            let (_, seq) = k
-                .transact::<_, ()>(&[], |stg| {
-                    stg.push(vec![7u8; over / 2]);
-                    Ok(())
-                })
+            let seq = try_commit(&k, vec![7u8; over / 2])
                 .unwrap_or_else(|e| panic!("{mode}: split half must commit: {e:?}"));
             assert_eq!(seq, Seq(2 + i), "{mode}");
         }
@@ -743,13 +716,7 @@ fn the_budget_does_not_bite_a_txn_of_many_small_records() {
     // thousand small records is the honest shape §3 recommends and stays
     // far under it, in both modes.
     in_each_mode(|k, mode| {
-        let (_, seq) = k
-            .transact::<_, ()>(&[], |stg| {
-                for i in 0..1000u32 {
-                    stg.push(i.to_le_bytes().to_vec());
-                }
-                Ok(())
-            })
+        let seq = try_commit_all(&k, (0..1000u32).map(|i| i.to_le_bytes().to_vec()))
             .unwrap_or_else(|e| panic!("{mode}: {e:?}"));
         assert_eq!(seq, Seq(1000), "{mode}");
     });
@@ -760,24 +727,10 @@ fn gapped_journal_replays_without_contiguity_check() {
     // §7: under TolerateGap the replayed range may contain burned-Seq
     // gaps; each present record folds exactly once, in order — a missing
     // Seq is never corruption.
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let mut writer = fresh_writer(dir.path());
-        let rec = |x: u64| journal::encode_record(&x).unwrap();
-        // A journal built without a kernel: no root to install into.
-        writer
-            .commit_txn(1, vec![rec(10)], None, |_| {})
-            .expect("fixture commit");
-        // burned 2..=4
-        writer
-            .commit_txn(5, vec![rec(50), rec(60)], None, |_| {})
-            .expect("fixture commit");
-    }
-    let k = Kernel::<Vec<u64>>::open(
-        cfg(dir.path(), BurnedSeqPolicy::TolerateGap),
-        Vec::new(),
-    )
-    .unwrap();
+    let rec = |x: u64| journal::encode_record(&x).unwrap();
+    let dir = journal_of([(1, vec![rec(10)]), (5, vec![rec(50), rec(60)])]); // burned 2..=4
+    let tolerant = cfg_retaining(dir.path(), 1, BurnedSeqPolicy::TolerateGap);
+    let k = Kernel::<Vec<u64>>::open(tolerant, Vec::new()).unwrap();
     assert_eq!(k.current_seq(), Seq(6));
     assert_eq!(k.snapshot().world().as_slice(), &[10, 50, 60]);
 }
@@ -788,30 +741,11 @@ fn two_committed_txns_at_one_seq_halt_rather_than_fold_twice() {
     // sequencer mints a coordinate once, so this is a journal no kernel
     // wrote — and `apply` is not idempotent, so folding both is the one
     // outcome recovery may not have. Halt (§7).
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let mut writer = fresh_writer(dir.path());
-        let rec = |x: u64| journal::encode_record(&x).unwrap();
-        writer
-            .commit_txn(1, vec![rec(10)], None, |_| {})
-            .expect("fixture commit");
-        writer
-            .commit_txn(1, vec![rec(20)], None, |_| {})
-            .expect("fixture commit");
-    }
-    // A torn tail past the last committed marker, so there IS something a
-    // truncation would take — without it the cut lands at end-of-file and
-    // the assertion below could not tell a halt from a truncation.
-    let seg = journal::segment_path(dir.path(), 1);
-    {
-        use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new().append(true).open(&seg).unwrap();
-        f.write_all(&[0xAB, 0xCD, 0xEF]).unwrap();
-    }
-    let before = fs::read(&seg).unwrap();
+    let rec = |x: u64| journal::encode_record(&x).unwrap();
+    let dir = journal_of([(1, vec![rec(10)]), (1, vec![rec(20)])]);
+    let (seg, before) = tear_the_tail(dir.path());
 
-    let err = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .expect_err("a repeated Seq is not something to fold twice");
+    let err = try_open(dir.path()).expect_err("a repeated Seq is not something to fold twice");
     assert!(
         matches!(err, OpenError::Corruption { at: Seq(1), .. }),
         "got {err:?}"
@@ -856,19 +790,11 @@ fn an_undecodable_record_carries_the_serializers_own_account() {
     // format. The coordinate cannot tell those apart and the serializer's
     // account can, so it travels — this is the one of the fold's two
     // refusals that has an account at all (§7).
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let mut writer = fresh_writer(dir.path());
-        // Variant index 5, written where `Narrow` has four.
-        writer
-            .commit_txn(1, vec![journal::encode_record(&5u32).unwrap()], None, |_| {})
-            .expect("fixture commit");
-    }
-    let err = Kernel::<NarrowWorld>::open(
-        cfg(dir.path(), BurnedSeqPolicy::Rollback),
-        NarrowWorld(Vec::new()),
-    )
-    .expect_err("an undecodable committed record is not something to fold");
+    //
+    // Variant index 5, written where `Narrow` has four.
+    let dir = journal_of([(1, vec![journal::encode_record(&5u32).unwrap()])]);
+    let err = Kernel::open(cfg(dir.path()), NarrowWorld(Vec::new()))
+        .expect_err("an undecodable committed record is not something to fold");
     assert!(
         matches!(err, OpenError::Corruption { at: Seq(1), .. }),
         "got {err:?}"
@@ -900,16 +826,10 @@ fn a_committed_record_carrying_bytes_past_its_value_does_not_fold() {
     // The codec rejects trailing bytes at every door it guards, and a
     // record's is the one only a fold reaches: a tolerant decoder would fold
     // the value the first bytes spell and drop the rest in silence.
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let mut writer = fresh_writer(dir.path());
-        let mut padded = journal::encode_record(&10u64).unwrap();
-        padded.push(0);
-        writer
-            .commit_txn(1, vec![padded], None, |_| {})
-            .expect("fixture commit");
-    }
-    let err = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
+    let mut padded = journal::encode_record(&10u64).unwrap();
+    padded.push(0);
+    let dir = journal_of([(1, vec![padded])]);
+    let err = try_open(dir.path())
         .expect_err("a record with bytes past its value is not something to fold");
     assert!(
         matches!(err, OpenError::Corruption { at: Seq(1), .. }),
@@ -951,11 +871,8 @@ fn world_at_carries_the_serializers_account_of_a_record_only_history_reaches() {
     checkpoint::write(dir.path(), 2, &NarrowWorld(Vec::new()), &chain_at_2, &Seam::default())
         .expect("fixture base");
 
-    let k = Kernel::<NarrowWorld>::open(
-        cfg(dir.path(), BurnedSeqPolicy::Rollback),
-        NarrowWorld(Vec::new()),
-    )
-    .expect("the newest base embodies the record this build cannot read");
+    let k = Kernel::open(cfg(dir.path()), NarrowWorld(Vec::new()))
+        .expect("the newest base embodies the record this build cannot read");
     assert_eq!(k.current_seq(), Seq(2));
     assert!(
         k.world_at(Seq(2)).is_ok(),
@@ -989,32 +906,21 @@ fn a_journal_whose_frame_stream_cannot_be_enumerated_refuses_to_open() {
     // is nothing partial for recovery to fold from and no coordinate that
     // localizes the damage, so the halt is reported at the base's own
     // coordinate — genesis here (§7).
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let mut writer = fresh_writer(dir.path());
-        let mut evil = Vec::new();
-        while evil.len() < 256 * 1024 {
-            evil.extend_from_slice(&journal::MAGIC);
-            evil.extend_from_slice(&(64 * 1024u32).to_le_bytes()); // a len that fits
-            evil.extend_from_slice(&0u32.to_le_bytes()); // a crc that will not
-            evil.extend_from_slice(&[0u8; 4]);
-        }
-        writer
-            .commit_txn(1, vec![evil], None, |_| {})
-            .expect("fixture commit");
-        writer
-            .commit_txn(2, vec![journal::encode_record(&20u64).unwrap()], None, |_| {})
-            .expect("fixture commit");
+    let mut evil = Vec::new();
+    while evil.len() < 256 * 1024 {
+        evil.extend_from_slice(&journal::MAGIC);
+        evil.extend_from_slice(&(64 * 1024u32).to_le_bytes()); // a len that fits
+        evil.extend_from_slice(&0u32.to_le_bytes()); // a crc that will not
+        evil.extend_from_slice(&[0u8; 4]);
     }
+    let dir = journal_of([(1, vec![evil]), (2, vec![journal::encode_record(&20u64).unwrap()])]);
     // Break the frame carrying those bytes, so the scan resynchronizes
     // into them: every planted header is then a candidate whose CRC must
     // be computed.
     let seg = journal::segment_path(dir.path(), 1);
-    let mut data = fs::read(&seg).unwrap();
-    data[journal::FRAME_HEADER_LEN + 1] ^= 0xFF;
-    fs::write(&seg, &data).unwrap();
+    let data = rewrite(&seg, |data| data[journal::FRAME_HEADER_LEN + 1] ^= 0xFF);
 
-    let err = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
+    let err = try_open(dir.path())
         .expect_err("a stream that cannot be enumerated is not one to recover from");
     assert!(
         matches!(err, OpenError::Corruption { at: Seq(0), .. }),
@@ -1041,15 +947,11 @@ fn an_exhausted_fallback_chain_says_why_its_newest_base_refused() {
     // `checkpoint::write` mints the unusable base, and the reclamation
     // that makes genesis unreachable needs the kernel that performs it.
     let dir = tempfile::tempdir().unwrap();
-    let cfg = cfg(dir.path(), BurnedSeqPolicy::Rollback); // retain 1: no fallback
+    let cfg = cfg(dir.path()); // retain 1: no fallback
     {
         let k = Kernel::<Vec<Vec<u8>>>::open(cfg.clone(), Vec::new()).unwrap();
         for _ in 0..8 {
-            k.transact::<_, ()>(&[], |stg| {
-                stg.push(vec![7u8; 300 * 1024]);
-                Ok(())
-            })
-            .unwrap();
+            commit(&k, vec![7u8; 300 * 1024]);
         }
         assert_eq!(k.checkpoint().unwrap(), Seq(8));
     }
@@ -1095,26 +997,10 @@ fn a_head_at_the_seq_ceiling_refuses_to_open() {
     // above. A journal whose head leaves none cannot be committed onto
     // without renumbering over it, so opening it is refused rather than
     // wrapped (§2/§7).
-    let dir = tempfile::tempdir().unwrap();
-    {
-        let mut writer = fresh_writer(dir.path());
-        let record = journal::encode_record(&10u64).unwrap();
-        writer
-            .commit_txn(u64::MAX, vec![record], None, |_| {})
-            .expect("fixture commit");
-    }
-    // A torn tail past the last committed marker, so there IS something a
-    // truncation would take — without it the cut lands at end-of-file and
-    // the assertion below could not tell a halt from a truncation.
-    let seg = journal::segment_path(dir.path(), 1);
-    {
-        use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new().append(true).open(&seg).unwrap();
-        f.write_all(&[0xAB, 0xCD, 0xEF]).unwrap();
-    }
-    let before = fs::read(&seg).unwrap();
+    let dir = journal_of([(u64::MAX, vec![journal::encode_record(&10u64).unwrap()])]);
+    let (seg, before) = tear_the_tail(dir.path());
 
-    let err = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
+    let err = try_open(dir.path())
         .expect_err("a head with no successor coordinate is unaccountable");
     assert!(
         matches!(err, OpenError::Corruption { at: Seq(u64::MAX), .. }),
@@ -1136,17 +1022,9 @@ fn a_sequencer_with_no_room_left_halts_instead_of_wrapping() {
     // high-water at the ceiling there is no coordinate to commit at, and
     // the order cannot be renumbered over a committed predecessor —
     // so the kernel halts, and its reads keep serving (§1/§2/§3).
-    let cfg = KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
-    let k = Kernel::<Vec<u64>>::open(cfg, Vec::new()).unwrap();
+    let k = open_in_memory();
     k.applier.acquire().sequencer.high_water = u64::MAX;
-    let out = k.transact::<_, ()>(&[], |stg| {
-        stg.push(10);
-        Ok(())
-    });
+    let out = try_commit(&k, 10);
     assert!(matches!(out, Err(TxnError::Poisoned)), "got {out:?}");
     assert!(k.is_poisoned());
     // …and says why, naming the head it could not commit above.
@@ -1163,23 +1041,13 @@ fn the_sequencer_never_commits_a_head_recovery_would_refuse() {
     // The top coordinate leaves no successor, so recovery refuses it as a
     // committed head — and the one mint site refuses to make it one, so a
     // kernel never commits a journal it cannot reopen (§2/§7).
-    let dir = tempfile::tempdir().unwrap();
-    let k = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .unwrap();
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(10);
-        Ok(())
-    })
-    .unwrap();
+    let (dir, k) = fresh_board();
+    commit(&k, 10);
     k.applier.acquire().sequencer.high_water = u64::MAX - 1;
-    let out = k.transact::<_, ()>(&[], |stg| {
-        stg.push(20);
-        Ok(())
-    });
+    let out = try_commit(&k, 20);
     assert!(matches!(out, Err(TxnError::Poisoned)), "got {out:?}");
     drop(k);
-    let k = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .expect("a kernel reopens every journal it commits");
+    let k = try_open(dir.path()).expect("a kernel reopens every journal it commits");
     assert_eq!(k.current_seq(), Seq(1));
     assert_eq!(k.snapshot().world().as_slice(), &[10]);
 }
@@ -1266,17 +1134,7 @@ fn either_of_crosses_on_either_half_and_resets_both_and_deferred_crosses_as_its_
 #[test]
 fn retain_checkpoints_zero_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let bad_cfg = KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.path().to_path_buf(),
-            retain_checkpoints: 0,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
+    let bad_cfg = cfg_retaining(dir.path(), 0, BurnedSeqPolicy::Rollback);
     let err = Kernel::<Vec<u64>>::open(bad_cfg.clone(), Vec::new())
         .err()
         .unwrap();
@@ -1292,8 +1150,7 @@ fn retain_checkpoints_zero_is_refused() {
     // journal, a validation done later would answer `Io` — the acquisition
     // failure — and a caller backing off on `Io` would retry a config bug
     // forever, looking for a second process that is the wrong culprit.
-    let live = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .expect("the first open holds the journal lock");
+    let live = try_open(dir.path()).expect("the first open holds the journal lock");
     let err = Kernel::<Vec<u64>>::open(bad_cfg, Vec::new()).err().unwrap();
     assert!(matches!(err, OpenError::InvalidConfig(_)), "got {err:?}");
     drop(live);
@@ -1311,8 +1168,7 @@ fn a_relative_journal_path_is_resolved_once_at_open() {
     let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
     let relative = up.join(dir.path().strip_prefix("/").unwrap());
     assert!(relative.is_relative(), "the fixture names the directory relatively");
-    let k = Kernel::<Vec<u64>>::open(cfg(&relative, BurnedSeqPolicy::Rollback), Vec::new())
-        .expect("a relative path opens");
+    let k = try_open(&relative).expect("a relative path opens");
     let held = &k.journaled.as_ref().expect("a journaled kernel").dir;
     assert!(held.is_absolute(), "the kernel holds the directory resolved: {}", held.display());
     assert_eq!(fs::canonicalize(held).unwrap(), fs::canonicalize(dir.path()).unwrap());
@@ -1325,14 +1181,8 @@ fn a_poisoned_kernel_halts_writes_and_keeps_serving_reads() {
     // failing fs, while what poison MEANS is four documented promises
     // (§5/Invariants). Fsync mode, so no precedence between `Poisoned`
     // and the in-memory no-ops is pinned by accident.
-    let dir = tempfile::tempdir().unwrap();
-    let k = Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-        .unwrap();
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(10);
-        Ok(())
-    })
-    .unwrap();
+    let (_dir, k) = fresh_board();
+    commit(&k, 10);
     // A healthy kernel says so, which is what makes the answer below a
     // report of the flag the three refusals are built from rather than a
     // constant.
@@ -1368,17 +1218,8 @@ fn a_poisoned_in_memory_kernel_refuses_a_checkpoint_rather_than_answering_the_no
     // §6: `Poisoned` outranks every other answer, "the in-memory no-op
     // included". Its sibling pins what poison MEANS and stays under
     // `Fsync` on purpose, so this precedence rides on no other test.
-    let cfg = KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
-    let k = Kernel::<Vec<u64>>::open(cfg, Vec::new()).unwrap();
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(10);
-        Ok(())
-    })
-    .unwrap();
+    let k = open_in_memory();
+    commit(&k, 10);
     // A healthy in-memory kernel DOES answer the no-op, which is what
     // makes the refusal below a precedence rather than a constant.
     assert_eq!(k.checkpoint().unwrap(), Seq(1));
@@ -1398,14 +1239,9 @@ fn a_poisoned_in_memory_kernel_refuses_a_checkpoint_rather_than_answering_the_no
 /// one drew.
 #[test]
 fn a_storage_full_append_answers_durability_with_the_kind() {
-    let dir = tempfile::tempdir().unwrap();
-    let k =
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new()).unwrap();
+    let (_dir, k) = fresh_board();
     k.fail_the_next(Step::JournalAppend, io::ErrorKind::StorageFull);
-    let out = k.transact::<(), ()>(&[], |stg| {
-        stg.push(10);
-        Ok(())
-    });
+    let out = try_commit(&k, 10);
     let e = match out {
         Err(TxnError::Durability(e)) => e,
         other => panic!("expected the append's failure as Durability, got {other:?}"),
@@ -1414,12 +1250,7 @@ fn a_storage_full_append_answers_durability_with_the_kind() {
     assert_eq!(e.to_string(), "seg-1.wal: append: injected StorageFull at JournalAppend");
     assert!(!k.is_poisoned());
     assert_eq!(k.current_seq(), Seq(0));
-    let (_, seq) = k
-        .transact::<(), ()>(&[], |stg| {
-            stg.push(10);
-            Ok(())
-        })
-        .expect("the arm fired once; the append runs for real");
+    let seq = try_commit(&k, 10).expect("the arm fired once; the append runs for real");
     assert_eq!(seq, Seq(1));
 }
 
@@ -1435,17 +1266,8 @@ fn concurrent_checkpoints_each_leave_the_base_their_name_claims() {
     // exactly `0..s`, and a coordinate read apart from the root it names
     // publishes a later world under an earlier boundary.
     let dir = tempfile::tempdir().unwrap();
-    let cfg = KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.path().to_path_buf(),
-            retain_checkpoints: 64, // keep every base a racing call wrote
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
+    // 64: keep every base a racing call wrote.
+    let cfg = cfg_retaining(dir.path(), 64, BurnedSeqPolicy::Rollback);
     let k = Kernel::<Vec<u64>>::open(cfg, Vec::new()).unwrap();
     std::thread::scope(|s| {
         for _ in 0..4 {
@@ -1459,11 +1281,7 @@ fn concurrent_checkpoints_each_leave_the_base_their_name_claims() {
         let k = &k;
         s.spawn(move || {
             for x in 0..32u64 {
-                k.transact::<_, ()>(&[], |stg| {
-                    stg.push(x);
-                    Ok(())
-                })
-                .unwrap();
+                commit(k, x);
             }
         });
     });
@@ -1506,11 +1324,8 @@ fn chain_of_marker_closing(dir: &std::path::Path, seq: u64) -> [u8; 32] {
         return journal::CHAIN_GENESIS;
     }
     let buf = fs::read(journal::segment_path(dir, 1)).unwrap();
-    let mut pos = 0usize;
-    while pos + journal::FRAME_HEADER_LEN <= buf.len() {
-        let len = u32::from_le_bytes(buf[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        let payload =
-            &buf[pos + journal::FRAME_HEADER_LEN..pos + journal::FRAME_HEADER_LEN + len];
+    for pos in frame_starts(&buf) {
+        let payload = &buf[payload_at(&buf, pos)];
         // A marker payload (`SKJ4`): tag 1 (4), txn (8), last_seq (8),
         // checksum (4), the salt (32), then the chain (32).
         if payload[..4] == 1u32.to_le_bytes()
@@ -1518,33 +1333,17 @@ fn chain_of_marker_closing(dir: &std::path::Path, seq: u64) -> [u8; 32] {
         {
             return payload[56..88].try_into().unwrap();
         }
-        pos += journal::FRAME_HEADER_LEN + len;
     }
     panic!("no committed marker closes {seq}")
 }
 
 #[test]
 fn world_at_answers_every_boundary_and_refuses_the_rest() {
-    let dir = tempfile::tempdir().unwrap();
-    let k =
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-            .unwrap();
-    let (_, s1) = k.transact::<_, ()>(&[], |stg| {
-        stg.push(10);
-        Ok(())
-    })
-    .unwrap();
-    let (_, s2) = k.transact::<_, ()>(&[], |stg| {
-        stg.push(20);
-        stg.push(30); // a composite: seqs 2..=3, boundary 3
-        Ok(())
-    })
-    .unwrap();
-    let (_, s3) = k.transact::<_, ()>(&[], |stg| {
-        stg.push(40);
-        Ok(())
-    })
-    .unwrap();
+    let (_dir, k) = fresh_board();
+    let s1 = commit(&k, 10);
+    // A composite: seqs 2..=3, boundary 3.
+    let s2 = try_commit_all(&k, [20, 30]).unwrap();
+    let s3 = commit(&k, 40);
     assert_eq!((s1, s2, s3), (Seq(1), Seq(3), Seq(4)));
 
     // Every boundary answers its exact prefix; 0 is genesis.
@@ -1576,23 +1375,10 @@ fn world_at_selects_the_base_below_the_boundary() {
     // A checkpoint above `at` must be skipped (boundaries before it still
     // fold from genesis); a checkpoint at/below `at` is a valid base and
     // yields the same value the genesis fold would (§6 consistency).
-    let dir = tempfile::tempdir().unwrap();
-    let k =
-        Kernel::<Vec<u64>>::open(cfg(dir.path(), BurnedSeqPolicy::Rollback), Vec::new())
-            .unwrap();
-    for x in [10u64, 20, 30] {
-        k.transact::<_, ()>(&[], |stg| {
-            stg.push(x);
-            Ok(())
-        })
-        .unwrap();
-    }
+    let (_dir, k) = fresh_board();
+    commit_each(&k, &[10, 20, 30]);
     assert_eq!(k.checkpoint().unwrap(), Seq(3));
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(40);
-        Ok(())
-    })
-    .unwrap();
+    commit(&k, 40);
     assert_eq!(k.world_at(Seq(1)).unwrap(), vec![10]);
     assert_eq!(k.world_at(Seq(3)).unwrap(), vec![10, 20, 30]);
     assert_eq!(k.world_at(Seq(4)).unwrap(), vec![10, 20, 30, 40]);
@@ -1608,19 +1394,8 @@ fn every_history_read_is_unjournaled_in_memory_at_every_boundary() {
     // is the edge that needs saying: `attestation_at` answers `Seq(0)`
     // without a scan, through a branch of its own that must still refuse
     // here.
-    let cfg = KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
-    let k = Kernel::<Vec<u64>>::open(cfg, Vec::new()).unwrap();
-    for x in [10u64, 20] {
-        k.transact::<_, ()>(&[], |stg| {
-            stg.push(x);
-            Ok(())
-        })
-        .unwrap();
-    }
+    let k = open_in_memory();
+    commit_each(&k, &[10, 20]);
     for at in [Seq(0), Seq(1), Seq(2), Seq(3), Seq(99)] {
         for (read, out) in [
             ("world_at", k.world_at(at).map(|_| ())),
@@ -1665,34 +1440,17 @@ impl WorldState for Picky {
     }
 }
 
-fn picky_cfg(dir: &std::path::Path, retain: usize) -> KernelConfig {
-    KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.to_path_buf(),
-            retain_checkpoints: retain,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    }
-}
-
-fn picky_commit(k: &Kernel<Picky>, item: &[u8]) -> Seq {
-    k.transact(&[], |stg| {
-        stg.push(item.to_vec());
-        Ok::<(), ()>(())
-    })
-    .unwrap()
-    .1
+/// Opens the journal in `dir` over an empty [`Picky`], keeping `retain`
+/// checkpoints.
+fn open_picky(dir: &Path, retain: usize) -> Result<Kernel<Picky>, OpenError> {
+    Kernel::open(cfg_retaining(dir, retain, BurnedSeqPolicy::Rollback), Picky(vec![]))
 }
 
 /// Four blobs that fill the first segment past its rotation threshold, so the
 /// next transaction opens the second.
 fn picky_fill_a_segment(k: &Kernel<Picky>) {
     for _ in 0..4 {
-        picky_commit(k, &vec![0xAB; 300 * 1024]);
+        commit(k, vec![0xAB; 300 * 1024]);
     }
 }
 
@@ -1705,14 +1463,14 @@ fn picky_fill_a_segment(k: &Kernel<Picky>) {
 #[test]
 fn a_base_whose_seed_refuses_is_passed_over_for_the_next_older_and_reported() {
     let dir = tempfile::tempdir().unwrap();
-    let k = Kernel::<Picky>::open(picky_cfg(dir.path(), 2), Picky(vec![])).unwrap();
-    picky_commit(&k, b"a");
-    picky_commit(&k, b"b");
+    let k = open_picky(dir.path(), 2).unwrap();
+    commit(&k, b"a".to_vec());
+    commit(&k, b"b".to_vec());
     let older = k.checkpoint().unwrap();
-    let poisoned_at = picky_commit(&k, POISON);
+    let poisoned_at = commit(&k, POISON.to_vec());
     let newer = k.checkpoint().unwrap();
     assert_eq!(newer, poisoned_at, "the newer base's last item is the poison");
-    picky_commit(&k, b"c");
+    commit(&k, b"c".to_vec());
     assert_eq!(
         k.recovery(),
         Some(&Recovery {
@@ -1733,7 +1491,7 @@ fn a_base_whose_seed_refuses_is_passed_over_for_the_next_older_and_reported() {
     );
     drop(k);
 
-    let k = Kernel::<Picky>::open(picky_cfg(dir.path(), 2), Picky(vec![])).unwrap();
+    let k = open_picky(dir.path(), 2).unwrap();
     assert_eq!(
         k.snapshot().world().0,
         vec![b"a".to_vec(), b"b".to_vec(), POISON.to_vec(), b"c".to_vec()],
@@ -1761,15 +1519,7 @@ fn a_base_whose_seed_refuses_is_passed_over_for_the_next_older_and_reported() {
     );
     drop(k);
 
-    let mem = Kernel::<Picky>::open(
-        KernelConfig {
-            durability: Durability::InMemory,
-            checkpoint: CheckpointPolicy::Manual,
-            salt: SaltSource::Seeded(TEST_SEED),
-        },
-        Picky(vec![]),
-    )
-    .unwrap();
+    let mem = Kernel::open(cfg_under(Durability::InMemory), Picky(vec![])).unwrap();
     assert!(mem.recovery().is_none(), "nothing was loaded, so nothing is reported");
 }
 
@@ -1782,31 +1532,15 @@ fn a_base_whose_seed_refuses_is_passed_over_for_the_next_older_and_reported() {
 #[test]
 fn a_skipped_base_under_another_stamp_is_named_without_the_exhausted_chains_remedy() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.path().to_path_buf(),
-            retain_checkpoints: 2,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
+    let cfg = cfg_retaining(dir.path(), 2, BurnedSeqPolicy::Rollback);
     let k = Kernel::<Vec<u64>>::open(cfg.clone(), Vec::new()).unwrap();
     for x in [10u64, 20] {
-        k.transact::<_, ()>(&[], |stg| {
-            stg.push(x);
-            Ok(())
-        })
-        .unwrap();
+        commit(&k, x);
         k.checkpoint().expect("a checkpoint");
     }
     drop(k);
-    let path = dir.path().join("checkpoint.2");
-    let mut data = fs::read(&path).unwrap();
-    data[3] ^= 0x01; // bit 0 of the numeral: `SKC4` → `SKC5`
-    fs::write(&path, &data).unwrap();
+    // Bit 0 of the numeral: `SKC4` → `SKC5`.
+    rewrite(&dir.path().join("checkpoint.2"), |data| data[3] ^= 0x01);
 
     let k = Kernel::<Vec<u64>>::open(cfg, Vec::new()).expect("the older base stands in");
     assert_eq!(k.snapshot().world().as_slice(), &[10, 20], "the journal opened whole");
@@ -1825,14 +1559,14 @@ fn a_skipped_base_under_another_stamp_is_named_without_the_exhausted_chains_reme
 #[test]
 fn an_exhausted_chain_names_the_slice_its_newest_base_could_not_seed() {
     let dir = tempfile::tempdir().unwrap();
-    let k = Kernel::<Picky>::open(picky_cfg(dir.path(), 1), Picky(vec![])).unwrap();
+    let k = open_picky(dir.path(), 1).unwrap();
     picky_fill_a_segment(&k);
-    picky_commit(&k, POISON); // the first transaction of the second segment
+    commit(&k, POISON.to_vec()); // the first transaction of the second segment
     k.checkpoint().unwrap(); // reclaims the first segment: genesis unreachable
     assert!(k.world_at(Seq(0)).is_err(), "the fixture must have reclaimed genesis");
     drop(k);
 
-    let refused = Kernel::<Picky>::open(picky_cfg(dir.path(), 1), Picky(vec![]))
+    let refused = open_picky(dir.path(), 1)
         .expect_err("no base seeds and genesis is unreachable");
     let OpenError::BadCheckpoint { cause: Some(cause) } = refused else {
         panic!("expected BadCheckpoint carrying the seed's refusal, got {refused:?}");
@@ -1850,17 +1584,17 @@ fn an_exhausted_chain_names_the_slice_its_newest_base_could_not_seed() {
 #[test]
 fn a_history_read_below_a_base_that_cannot_seed_is_reclaimed_with_its_cause() {
     let dir = tempfile::tempdir().unwrap();
-    let k = Kernel::<Picky>::open(picky_cfg(dir.path(), 2), Picky(vec![])).unwrap();
+    let k = open_picky(dir.path(), 2).unwrap();
     picky_fill_a_segment(&k);
-    let poisoned_at = picky_commit(&k, POISON);
+    let poisoned_at = commit(&k, POISON.to_vec());
     let older = k.checkpoint().unwrap(); // the oldest retained: reclaims the first segment
     assert_eq!(older, poisoned_at);
     assert!(k.world_at(Seq(0)).is_err(), "genesis reclaimed below the older base");
-    picky_commit(&k, b"d");
+    commit(&k, b"d".to_vec());
     let newer = k.checkpoint().unwrap();
     drop(k);
 
-    let k = Kernel::<Picky>::open(picky_cfg(dir.path(), 2), Picky(vec![])).unwrap();
+    let k = open_picky(dir.path(), 2).unwrap();
     assert_eq!(k.recovery().expect("journaled").skipped, vec![], "the newer base stood in");
     assert_eq!(k.world_at(newer).unwrap(), *k.snapshot().world());
     match k.world_at(older) {

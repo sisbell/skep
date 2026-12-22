@@ -15,7 +15,7 @@ use tempfile::tempdir;
 
 #[test]
 fn transact_commits_and_returns_last_seq() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     // A multi-record composite returns its terminal last_seq — the one
     // observable coordinate (§2); interior seqs are M2-internal.
     let (_, seq) = k
@@ -47,7 +47,7 @@ fn a_composites_intermediates_are_invisible_to_external_readers() {
     // lock-free read from inside the closure is exactly what an external
     // reader would take mid-composite — `snapshot`/`current_seq` take no
     // applier lock, which `transact`'s precondition states as a permission.
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     commit(&k, 1);
     let pinned = k.snapshot();
     k.transact(&[], |stg| {
@@ -74,7 +74,7 @@ fn a_nested_transact_is_answered_as_the_callers_bug_it_is() {
     // than as the permanent wedge a non-reentrant lock would otherwise give,
     // which no operator can act on and no supervisor can distinguish from a
     // slow fsync.
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     commit(&k, 1);
     let unwound = catch_unwind(AssertUnwindSafe(|| {
         let _ = k.transact::<(), ()>(&[], |stg| {
@@ -103,8 +103,8 @@ fn the_reentrancy_refusal_is_scoped_to_the_one_kernel_holding_the_lock() {
     // One thread transacting on two DISTINCT kernels is honest input: the
     // second kernel's applier is free, so its write proceeds. Refusing here
     // would panic on a program that has nothing wrong with it.
-    let a = Kernel::open(cfg_in_memory(), genesis()).unwrap();
-    let b = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let a = memory_board();
+    let b = memory_board();
     let (_, seq) = a
         .transact(&[], |stg| {
             stg.push(TestRec::Append(1));
@@ -125,9 +125,7 @@ fn the_closure_may_read_and_checkpoint_the_kernel_it_is_committing_to() {
     // The reads take no applier lock, and `checkpoint()` takes only its own
     // mutex — so each answers from Σ, the installed root, and none of them
     // observes the transaction in flight.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
     k.transact(&[], |stg| {
         stg.push(TestRec::Append(20));
         assert_eq!(k.current_seq(), Seq(1));
@@ -144,15 +142,14 @@ fn the_closure_may_read_and_checkpoint_the_kernel_it_is_committing_to() {
     assert_eq!(items(&k), vec![10, 20]);
     // That mid-composite checkpoint is a real base: reopening onto it and
     // replaying the tail lands on the whole world, the composite included.
-    drop(k);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(items(&k), vec![10, 20]);
     assert_eq!(k.current_seq(), Seq(2));
 }
 
 #[test]
 fn zero_step_returns_base_seq_and_commits_nothing() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     // A1 zero-step: Ok with zero staged records → no commit; the returned Seq
     // is the base Committed's seq — the committed index the op evaluated
     // against (A2/V1).
@@ -166,7 +163,7 @@ fn zero_step_returns_base_seq_and_commits_nothing() {
 
 #[test]
 fn rejected_leaves_state_untouched() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     // f → Err is a clean typed rejection: nothing committed, no dangling
     // state — even when records were pushed before the Err (§3).
     let out: Result<((), Seq), TxnError<&str>> = k.transact(&[], |stg| {
@@ -194,7 +191,7 @@ fn a_rejection_travels_as_the_cause_it_is() {
     }
     impl std::error::Error for Refused {}
 
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     let err = k
         .transact::<(), _>(&[], |_| Err(Refused))
         .expect_err("the closure refused");
@@ -211,13 +208,10 @@ fn splitting_beneath_the_published_budget_commits() {
     // `MAX_TXN_BYTES` is the figure M2 publishes for it. Everything that pins
     // the two together reaches the constant by its crate-private path; from
     // out here the export could vanish and the suite would not notice.
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     let piece = (MAX_TXN_BYTES / 2) as usize;
-    let out = k.transact::<(), ()>(&[], |stg| {
-        stg.push(TestRec::Blob(vec![0u8; piece]));
-        stg.push(TestRec::Blob(vec![0u8; piece]));
-        Ok(())
-    });
+    let half = || TestRec::Blob(vec![0u8; piece]);
+    let out = try_commit_all(&k, [half(), half()]);
     let bytes = match out {
         Err(TxnError::OverBudget { bytes }) => bytes,
         other => panic!("expected OverBudget, got {other:?}"),
@@ -226,11 +220,7 @@ fn splitting_beneath_the_published_budget_commits() {
     // The remedy, followed literally: each split's records fall beneath the
     // published figure, and each commits.
     for i in 0..2u64 {
-        let (_, seq) = k
-            .transact::<(), ()>(&[], |stg| {
-                stg.push(TestRec::Blob(vec![0u8; piece]));
-                Ok(())
-            })
+        let (_, seq) = try_commit(&k, TestRec::Blob(vec![0u8; piece]))
             .expect("a split beneath the published budget commits");
         assert_eq!(seq, Seq(i + 1));
     }
@@ -238,7 +228,7 @@ fn splitting_beneath_the_published_budget_commits() {
 
 #[test]
 fn staging_working_folds_pushes_and_base_stays() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     commit(&k, 5);
     k.transact(&[], |stg| {
         assert_eq!(stg.base().items.len(), 1);
@@ -263,7 +253,7 @@ fn staging_working_folds_pushes_and_base_stays() {
 
 #[test]
 fn snapshot_pins_one_committed_state() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     commit(&k, 10);
     let s = k.snapshot();
     assert_eq!(s.seq(), Seq(1));
@@ -282,7 +272,7 @@ fn a_cloned_snapshot_is_the_same_pinned_state() {
     // A clone is a refcount bump on ONE root, so a multi-read verdict split
     // across places still reads one committed state (MIC-4/6; V2) — which
     // taking a second `snapshot()` would not give.
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     commit(&k, 10);
     let s = k.snapshot();
     let also = s.clone();
@@ -321,7 +311,7 @@ fn the_kernel_and_its_handles_carry_the_traits_callers_build_on() {
 
     // The rendering names the coordinate, never the world (`TestWorld` is
     // large and is not required to be `Debug` at all).
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     commit(&k, 10);
     let rendered = format!("{:?}", k.snapshot());
     assert!(rendered.contains("Seq(1)"), "got {rendered}");
@@ -405,7 +395,7 @@ fn transact_accepts_the_seam_keys_and_returns_a_copyable_seq() {
     assert_eq!(by_value, Seq(7));
 
     // Keys pass through transact (the v1 seam — subsumed by the global lock).
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     let (_, seq) = k
         .transact(&[LockKey::new(Space::Namespace, b"home")], |stg| {
             stg.push(TestRec::Append(1));
@@ -422,15 +412,8 @@ fn an_unencodable_record_is_a_no_op_that_re_invoking_cannot_fix() {
     // BurnedSeqPolicy, no poison, and nothing on disk to recover — while
     // saying the one thing the barrier arm must not, namely that the records
     // themselves are the refusal, so the same call fails the same way.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
-    let attempt = || -> Result<((), Seq), TxnError<()>> {
-        k.transact(&[], |stg| {
-            stg.push(TestRec::FailsToSerialize(RefusesSerialization));
-            Ok(())
-        })
-    };
+    let (dir, k) = board(&[10]);
+    let attempt = || try_commit(&k, TestRec::FailsToSerialize(RefusesSerialization));
     let out = attempt();
     assert!(
         matches!(out, Err(TxnError::Unencodable(_))),
@@ -445,9 +428,8 @@ fn an_unencodable_record_is_a_no_op_that_re_invoking_cannot_fix() {
     assert_eq!(k.current_seq(), Seq(1));
     // Not poisoned, and the burned coordinate is REUSED — gap-free (§1/§3).
     assert_eq!(commit(&k, 20), Seq(2));
-    drop(k);
     // Nothing of the failed txn is on disk to recover.
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(items(&k), vec![10, 20]);
     assert_eq!(k.current_seq(), Seq(2));
 }
@@ -461,20 +443,12 @@ fn a_durability_failure_is_a_true_no_op_the_caller_may_re_invoke() {
     // Injected at the one point in that path a test can reach deterministically
     // and without root-dependent permissions: rotation opens the next segment
     // BY NAME, so a directory squatting on that name fails the open (EISDIR).
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    for _ in 0..4 {
-        commit_blob(&k); // past the 1 MiB threshold: txn 5 is the one that rotates
-    }
+    let (dir, k) = board(&[]);
+    commit_blobs(&k, 4); // past the 1 MiB threshold: txn 5 is the one that rotates
     assert_eq!(k.current_seq(), Seq(4));
     fs::create_dir(seg_file(dir.path(), 5)).unwrap();
 
-    let attempt = || -> Result<((), Seq), TxnError<()>> {
-        k.transact(&[], |stg| {
-            stg.push(TestRec::Blob(vec![7u8; BLOB]));
-            Ok(())
-        })
-    };
+    let attempt = || try_commit(&k, TestRec::Blob(vec![7u8; BLOB]));
     let out = attempt();
     assert!(
         matches!(out, Err(TxnError::Durability(_))),
@@ -494,9 +468,8 @@ fn a_durability_failure_is_a_true_no_op_the_caller_may_re_invoke() {
     // …and the retry re-entered rotation, as the writer's own contract says.
     assert!(seg_file(dir.path(), 5).is_file());
     assert_eq!(items(&k).len(), 5);
-    drop(k);
     // Nothing of the failed attempt is on disk to recover.
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(items(&k).len(), 5);
     assert_eq!(k.current_seq(), Seq(5));
 }
@@ -510,19 +483,12 @@ fn a_durability_failure_is_a_true_no_op_the_caller_may_re_invoke() {
 /// the failed attempt — `a_durability_failure_is_a_true_no_op…`'s shape,
 /// reached on cue instead of through a squatting directory.
 fn a_storage_full_at_is_a_true_no_op(step: Step) {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
     let seg = seg_file(dir.path(), 1);
     let mark = fs::metadata(&seg).unwrap().len();
     k.fail_the_next(step, io::ErrorKind::StorageFull);
 
-    let attempt = || -> Result<((), Seq), TxnError<()>> {
-        k.transact(&[], |stg| {
-            stg.push(TestRec::Append(20));
-            Ok(())
-        })
-    };
+    let attempt = || try_commit(&k, TestRec::Append(20));
     let e = match attempt() {
         Err(TxnError::Durability(e)) => e,
         other => panic!("{step:?}: expected the step's failure as Durability, got {other:?}"),
@@ -541,9 +507,8 @@ fn a_storage_full_at_is_a_true_no_op(step: Step) {
     let (_, seq) = attempt().expect("a true no-op is safe to re-invoke");
     assert_eq!(seq, Seq(2));
     assert_eq!(items(&k), vec![10, 20]);
-    drop(k);
     // Nothing of the failed attempt is on disk to recover.
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(items(&k), vec![10, 20]);
     assert_eq!(k.current_seq(), Seq(2));
 }
@@ -582,16 +547,11 @@ fn a_storage_full_barrier_is_the_same_no_op() {
 #[test]
 fn a_repair_that_fails_poisons_the_kernel() {
     for (failing, act) in [(Step::JournalAppend, "append"), (Step::JournalBarrier, "fsync")] {
-        let dir = tempdir().unwrap();
-        let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-        commit(&k, 10);
+        let (dir, k) = board(&[10]);
         assert_eq!(k.poison_cause(), None, "{failing:?}: a healthy kernel has no cause");
         k.fail_the_next(failing, io::ErrorKind::StorageFull);
         k.fail_the_next(Step::JournalRepair, io::ErrorKind::ReadOnlyFilesystem);
-        let out = k.transact::<(), ()>(&[], |stg| {
-            stg.push(TestRec::Append(20));
-            Ok(())
-        });
+        let out = try_commit(&k, TestRec::Append(20));
         assert!(matches!(out, Err(TxnError::Poisoned)), "{failing:?}: got {out:?}");
         assert!(k.is_poisoned(), "{failing:?}: the repair's failure halts the kernel");
         assert!(k.armed_steps().is_empty(), "{failing:?}: both arms fired");
@@ -610,22 +570,16 @@ fn a_repair_that_fails_poisons_the_kernel() {
             "{failing:?}: the cause names the transaction, both failures and their files"
         );
 
-        let ran = std::cell::Cell::new(false);
-        let out = k.transact::<(), ()>(&[], |stg| {
-            ran.set(true);
-            stg.push(TestRec::Append(30));
-            Ok(())
-        });
+        let (out, ran) = offer(&k, 30);
         assert!(matches!(out, Err(TxnError::Poisoned)), "{failing:?}: got {out:?}");
-        assert!(!ran.get(), "{failing:?}: the refusal precedes the closure");
+        assert!(!ran, "{failing:?}: the refusal precedes the closure");
         let err = k.checkpoint().expect_err("a poisoned kernel takes no checkpoint");
         assert!(matches!(err, CheckpointError::Poisoned), "{failing:?}: got {err:?}");
         assert_eq!(checkpoint_count(dir.path()), 0);
         assert_eq!(items(&k), vec![10], "{failing:?}: reads serve the last consistent root");
         assert_eq!(k.current_seq(), Seq(1));
 
-        drop(k);
-        let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+        let k = reopen(k, dir.path());
         assert!(!k.is_poisoned(), "{failing:?}: poison does not persist");
         assert_eq!(k.poison_cause(), None, "{failing:?}: nor does its cause");
         let replayed = match failing {
@@ -645,7 +599,7 @@ fn a_repair_that_fails_poisons_the_kernel() {
 /// checkpoints as if none were armed.
 #[test]
 fn an_in_memory_kernel_reaches_no_step_so_its_arms_never_fire() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     for step in EVERY_STEP {
         k.fail_the_next(step, io::ErrorKind::StorageFull);
     }
@@ -678,25 +632,16 @@ fn a_records_own_refusal_precedes_the_environments() {
     // `Durability` says "a TRUE no-op the caller may safely re-invoke" and a
     // client honouring that retries a record that can never succeed, forever,
     // each turn cloning `W` under the applier lock.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    for _ in 0..4 {
-        commit_blob(&k); // past the threshold: txn 5 is the one that rotates
-    }
+    let (dir, k) = board(&[]);
+    commit_blobs(&k, 4); // past the threshold: txn 5 is the one that rotates
     fs::create_dir(seg_file(dir.path(), 5)).unwrap();
 
     // The environment is genuinely broken: an encodable txn fails on it.
-    let out = k.transact::<(), ()>(&[], |stg| {
-        stg.push(TestRec::Blob(vec![7u8; BLOB]));
-        Ok(())
-    });
+    let out = try_commit(&k, TestRec::Blob(vec![7u8; BLOB]));
     assert!(matches!(out, Err(TxnError::Durability(_))), "got {out:?}");
     // …and on that same broken environment, a record that cannot be journaled
     // is reported as the records' refusal, which re-invoking cannot fix.
-    let out = k.transact::<(), ()>(&[], |stg| {
-        stg.push(TestRec::FailsToSerialize(RefusesSerialization));
-        Ok(())
-    });
+    let out = try_commit(&k, TestRec::FailsToSerialize(RefusesSerialization));
     assert!(matches!(out, Err(TxnError::Unencodable(_))), "got {out:?}");
     assert_eq!(k.current_seq(), Seq(4), "neither refusal installed anything");
 }
@@ -707,23 +652,10 @@ fn under_tolerate_gap_a_failed_txn_leaves_the_high_water_advanced() {
     // relaxes to monotone-only, and recovery folds the gap harmlessly — no
     // contiguity is required over the replayed range (§1/§7).
     let dir = tempdir().unwrap();
-    let cfg = KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: dir.path().to_path_buf(),
-            retain_checkpoints: 2,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::TolerateGap,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(TEST_SEED),
-    };
+    let cfg = cfg_tolerating_gaps(dir.path());
     let k = Kernel::open(cfg.clone(), genesis()).unwrap();
     commit(&k, 10);
-    let out: Result<((), Seq), TxnError<()>> = k.transact(&[], |stg| {
-        stg.push(TestRec::FailsToSerialize(RefusesSerialization));
-        Ok(())
-    });
+    let out = try_commit(&k, TestRec::FailsToSerialize(RefusesSerialization));
     assert!(
         matches!(out, Err(TxnError::Unencodable(_))),
         "expected a failed txn, got {out:?}"
@@ -737,7 +669,7 @@ fn under_tolerate_gap_a_failed_txn_leaves_the_high_water_advanced() {
 
 #[test]
 fn concurrent_writers_serialize_into_one_gap_free_order() {
-    let k = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let k = memory_board();
     let mut all: Vec<u64> = Vec::new();
     std::thread::scope(|s| {
         let mut handles = Vec::new();
@@ -746,13 +678,7 @@ fn concurrent_writers_serialize_into_one_gap_free_order() {
             handles.push(s.spawn(move || {
                 let mut seqs = Vec::new();
                 for i in 0..25u64 {
-                    let (_, seq) = k
-                        .transact(&[], |stg| {
-                            stg.push(TestRec::Append(t * 1000 + i));
-                            Ok::<(), ()>(())
-                        })
-                        .unwrap();
-                    seqs.push(seq.0);
+                    seqs.push(commit(k, t * 1000 + i).0);
                 }
                 seqs
             }));

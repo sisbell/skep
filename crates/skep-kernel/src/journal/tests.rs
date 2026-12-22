@@ -24,6 +24,12 @@ pub(super) fn fresh_writer(dir: &Path) -> JournalWriter {
     JournalWriter::open_active(dir, 1, CHAIN_GENESIS, SaltSource::Seeded(TEST_SEED)).unwrap()
 }
 
+/// One record's bytes as long as a segment may stand before the next commit
+/// rotates out of it.
+pub(super) fn full_segment() -> Vec<Vec<u8>> {
+    vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]
+}
+
 /// An unattested marker whose chain is NOT under test — the fixtures that
 /// hand-build a marker build one that never commits, or one with no
 /// group, so the chain it carries is never read — and whose salt is

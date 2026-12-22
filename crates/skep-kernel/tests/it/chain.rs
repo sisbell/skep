@@ -65,8 +65,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::fixture::{
-    cfg_manual, node1, t, timed_open, timed_open_result, vp, Fixture, GOLDEN_OPS,
-    GOLDEN_SALT_SEED, OWNER, USER,
+    cfg_manual, draft_in_a_first_account, insert_one, t, timed_open, timed_open_result, Fixture,
+    GOLDEN_OPS, GOLDEN_SALT_SEED,
 };
 use crate::mutilate::{
     ckpt_file, copy_dir, delete_txn, flip_byte, records_checksum, replace_frame_payload,
@@ -76,13 +76,9 @@ use crate::mutilate::{
     RECORD_BYTES_AT,
 };
 use sha2::{Digest, Sha256};
-use skep_arrangement::AsOf;
-use skep_arrangement::Deposit;
-use skep_content::Val;
 use skep_engine::dump::WorldDump;
 use skep_engine::{Engine, EngineError, OpenError};
 use skep_kernel::{CheckpointPolicy, Durability, HistoryError, KernelConfig, SaltSource, Seq};
-use skep_namespace::{HasM3, BOOTSTRAP_PRINCIPAL};
 use tempfile::{tempdir, TempDir};
 
 /// The op after which the golden checkpoints — the golden suite's own
@@ -199,6 +195,12 @@ impl Golden {
         let dir = self.case(name);
         fs::remove_file(ckpt_file(&dir, self.checkpoint_seq())).expect("remove the checkpoint");
         dir
+    }
+
+    /// Flip the byte at `at` of the payload of op `op`'s marker, in `case`'s
+    /// segment, and re-fix the frame's CRC.
+    fn flip_marker_byte(&self, case: &Path, op: usize, at: usize) {
+        rewrite_frame(&seg_file(case, 1), self.txn(op).marker.start, |payload| payload[at] ^= 0xFF);
     }
 }
 
@@ -398,21 +400,50 @@ fn chain_over(prev: &[u8; 32], data: &[u8], txn: &Txn) -> [u8; 32] {
 /// writer would have written had the edited bytes been its own. Answers the
 /// re-chained links by boundary. The checkpoint is left as it is.
 fn rechain_from(golden: &Golden, case: &Path, from: usize) -> Vec<(u64, [u8; 32])> {
+    rechain_edited(golden, case, from, |_, _| {})
+}
+
+/// [`rechain_from`], each transaction handed to `edit` before its link is
+/// closed, so the links are over what `edit` left.
+fn rechain_edited(
+    golden: &Golden,
+    case: &Path,
+    from: usize,
+    edit: impl Fn(&mut [u8], &Txn),
+) -> Vec<(u64, [u8; 32])> {
     let seg = seg_file(case, 1);
     let mut data = fs::read(&seg).expect("segment");
     let txns = transactions(&data);
-    let mut prev = if from == 1 { CHAIN_GENESIS } else { golden.txn(from - 1).chain };
-    let mut chains = Vec::new();
-    for txn in &txns[from - 1..] {
-        let chain = chain_over(&prev, &data, txn);
-        let at = txn.marker.payload.start + MARKER_CHAIN_AT;
-        data[at..at + 32].copy_from_slice(&chain);
-        reseal_frame(&mut data, &txn.marker);
-        chains.push((txn.last_seq, chain));
-        prev = chain;
-    }
+    let prev = if from == 1 { CHAIN_GENESIS } else { golden.txn(from - 1).chain };
+    let chains = close_links(&mut data, &txns[from - 1..], prev, edit);
     fs::write(&seg, data).expect("write the re-chained segment");
     chains
+}
+
+/// Close the link of each of `txns` over `data`, the first from `prev`, each
+/// transaction handed to `edit` ahead of its own, and write it into its
+/// marker, re-sealed. Answers the links by boundary.
+fn close_links(
+    data: &mut [u8],
+    txns: &[Txn],
+    mut prev: [u8; 32],
+    edit: impl Fn(&mut [u8], &Txn),
+) -> Vec<(u64, [u8; 32])> {
+    let mut chains = Vec::new();
+    for txn in txns {
+        edit(data, txn);
+        prev = chain_over(&prev, data, txn);
+        set_marker_chain(data, txn, &prev);
+        chains.push((txn.last_seq, prev));
+    }
+    chains
+}
+
+/// Write `chain` into `txn`'s marker in place, its frame's CRC re-sealed.
+fn set_marker_chain(data: &mut [u8], txn: &Txn, chain: &[u8; 32]) {
+    let at = txn.marker.payload.start + MARKER_CHAIN_AT;
+    data[at..at + 32].copy_from_slice(chain);
+    reseal_frame(data, &txn.marker);
 }
 
 /// The seeded salt source's formula, restated: `SHA-256(seed LE64 ‖ txn
@@ -514,8 +545,7 @@ fn forge_and_rechain(
     checkpoint: CheckpointAfterForgery,
 ) -> Vec<(u64, [u8; 32])> {
     assert_eq!(needle.len(), replacement.len(), "a rewrite in place");
-    let seg = seg_file(case, 1);
-    rewrite_txn(&seg, op - 1, |data, txn| {
+    rewrite_txn(&seg_file(case, 1), op - 1, |data, txn| {
         let hits: Vec<usize> = txn
             .records
             .iter()
@@ -536,20 +566,9 @@ fn forge_and_rechain(
     // value as the golden wrote it — the chain's genesis value for the
     // first — each marker re-salted with the forger's own value first, so
     // the links are over salts the writer never drew.
-    let mut prev = if op == 1 { CHAIN_GENESIS } else { golden.txn(op - 1).chain };
-    let mut data = fs::read(&seg).expect("segment");
-    let txns = transactions(&data);
-    let mut chains = Vec::new();
-    for txn in &txns[op - 1..] {
-        set_marker_salt(&mut data, txn, &forger_salt(txn.last_seq));
-        let chain = chain_over(&prev, &data, txn);
-        let at = txn.marker.payload.start + MARKER_CHAIN_AT;
-        data[at..at + 32].copy_from_slice(&chain);
-        reseal_frame(&mut data, &txn.marker);
-        chains.push((txn.last_seq, chain));
-        prev = chain;
-    }
-    fs::write(&seg, data).expect("write the re-chained segment");
+    let chains = rechain_edited(golden, case, op, |data, txn| {
+        set_marker_salt(data, txn, &forger_salt(txn.last_seq))
+    });
     let ckpt = ckpt_file(case, golden.checkpoint_seq());
     match checkpoint {
         CheckpointAfterForgery::Kept => {}
@@ -637,9 +656,7 @@ fn c02_a_markers_txn_checksum_or_last_seq_edited_is_caught_at_that_transaction_u
     ];
     for (field, at) in fields {
         let case = golden.case_from_genesis(&format!("c02-{field}"));
-        rewrite_frame(&seg_file(&case, 1), golden.txn(OP).marker.start, |payload| {
-            payload[at] ^= 0xFF
-        });
+        golden.flip_marker_byte(&case, OP, at);
         open_halts_naming(
             &case,
             golden.seq(OP),
@@ -654,9 +671,7 @@ fn c02_a_markers_txn_checksum_or_last_seq_edited_is_caught_at_that_transaction_u
     for (field, at) in fields {
         let case = golden.case(&format!("c02-last-{field}"));
         let seg = seg_file(&case, 1);
-        rewrite_frame(&seg, golden.txn(GOLDEN_OPS).marker.start, |payload| {
-            payload[at] ^= 0xFF
-        });
+        golden.flip_marker_byte(&case, GOLDEN_OPS, at);
         open_halts_naming(
             &case,
             golden.seq(GOLDEN_OPS),
@@ -675,9 +690,7 @@ fn c02_a_markers_txn_checksum_or_last_seq_edited_is_caught_at_that_transaction_u
     }
 
     let case = golden.case("c02-below-base");
-    rewrite_frame(&seg_file(&case, 1), golden.txn(OP).marker.start, |payload| {
-        payload[MARKER_CHECKSUM_AT] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, OP, MARKER_CHECKSUM_AT);
     open_halts_naming(
         &case,
         golden.seq(OP),
@@ -701,16 +714,12 @@ fn c03_a_markers_chain_field_edited_breaks_at_that_transaction_and_the_next_does
     const OP: usize = 9;
 
     let case = golden.case_from_genesis("c03");
-    rewrite_frame(&seg_file(&case, 1), golden.txn(OP).marker.start, |payload| {
-        payload[MARKER_CHAIN_AT + 5] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, OP, MARKER_CHAIN_AT + 5);
     open_halts_with_chain_break(&case, golden.seq(OP), "case 3: the marker's chain edited");
 
     let case = golden.case("c03-above-base");
     let op = CHECKPOINT_AFTER_OP + 1;
-    rewrite_frame(&seg_file(&case, 1), golden.txn(op).marker.start, |payload| {
-        payload[MARKER_CHAIN_AT] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, op, MARKER_CHAIN_AT);
     open_halts_with_chain_break(
         &case,
         golden.seq(op),
@@ -718,9 +727,7 @@ fn c03_a_markers_chain_field_edited_breaks_at_that_transaction_and_the_next_does
     );
 
     let case = golden.case("c03-last");
-    rewrite_frame(&seg_file(&case, 1), golden.txn(GOLDEN_OPS).marker.start, |payload| {
-        payload[MARKER_CHAIN_AT + 31] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, GOLDEN_OPS, MARKER_CHAIN_AT + 31);
     open_halts_with_chain_break(
         &case,
         golden.seq(GOLDEN_OPS),
@@ -940,45 +947,16 @@ fn c07_a_closed_segment_rolled_back_to_an_older_copy_breaks_at_the_next_segments
     let seg1 = seg_file(&dir, 1);
     let (older, break_at, head, dump) = {
         let engine = Engine::open(cfg_manual(&dir)).expect("open the fixture");
-        let prefix = {
-            let snap = engine.kernel().snapshot();
-            snap.world().m3().next_account_prefix(&node1()).expect("a delegable prefix")
-        };
-        let (acct, _) = engine
-            .namespace()
-            .delegate(BOOTSTRAP_PRINCIPAL, prefix.tumbler().clone(), USER)
-            .expect("delegate");
-        let (doc, _) = engine
-            .namespace()
-            .create_new_document(USER, &acct, Some(false))
-            .expect("create a draft");
-        engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 1), vec![Val::new(vec![b'a'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert a");
+        let doc = draft_in_a_first_account(&engine, "a delegable prefix", "create a draft");
+        insert_one(&engine, &doc, 1, vec![b'a']).expect("insert a");
         // The OLDER copy: three transactions, ending on a committed marker.
         let older = fs::read(&seg1).expect("seg-1 before the fill");
-        engine
-            .vstream()
-            .insert(
-                OWNER,
-                &doc,
-                vp(1, 2),
-                vec![Val::new(vec![0x5A; SEGMENT_FILL])],
-                Deposit::Undeclared,
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
+        insert_one(&engine, &doc, 2, vec![0x5A; SEGMENT_FILL])
             .expect("the ~1 MiB insert");
         assert_eq!(segment_count(&dir), 1, "the fill lands in seg-1");
-        let (_, rotated) = engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 3), vec![Val::new(vec![b'b'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert b");
+        let (_, rotated) = insert_one(&engine, &doc, 3, vec![b'b']).expect("insert b");
         assert_eq!(segment_count(&dir), 2, "the commit after the fill rotates");
-        let (_, last) = engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 4), vec![Val::new(vec![b'c'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert c");
+        let (_, last) = insert_one(&engine, &doc, 4, vec![b'c']).expect("insert c");
         (older, rotated.0, last.0, engine.world_dump())
     };
     {
@@ -1410,17 +1388,14 @@ fn c13_two_damages_name_the_first_of_one_kind_and_the_kind_listed_first_of_two()
     open_halts_with_chain_break(&case, golden.seq(5), "case 13: consistent rewrites at ops 5 and 12");
 
     let case = golden.case_from_genesis("c13-chain-fields");
-    let seg = seg_file(&case, 1);
-    rewrite_frame(&seg, golden.txn(5).marker.start, |payload| payload[MARKER_CHAIN_AT] ^= 0xFF);
-    rewrite_frame(&seg, golden.txn(12).marker.start, |payload| payload[MARKER_CHAIN_AT] ^= 0xFF);
+    golden.flip_marker_byte(&case, 5, MARKER_CHAIN_AT);
+    golden.flip_marker_byte(&case, 12, MARKER_CHAIN_AT);
     open_halts_with_chain_break(&case, golden.seq(5), "case 13: chain fields edited at ops 5 and 12");
 
     let case = golden.case_from_genesis("c13-two-kinds");
     let seg = seg_file(&case, 1);
     rewrite_txn(&seg, 5 - 1, |data, txn| flip_record_byte(data, txn, 0));
-    rewrite_frame(&seg, golden.txn(12).marker.start, |payload| {
-        payload[MARKER_CHECKSUM_AT] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, 12, MARKER_CHECKSUM_AT);
     open_halts_naming(
         &case,
         golden.seq(12),
@@ -1430,9 +1405,7 @@ fn c13_two_damages_name_the_first_of_one_kind_and_the_kind_listed_first_of_two()
     );
     // The marker at op 12 restored, its CRC re-sealed: the open names the
     // break at op 5, which the halt above left on disk as it found it.
-    rewrite_frame(&seg, golden.txn(12).marker.start, |payload| {
-        payload[MARKER_CHECKSUM_AT] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, 12, MARKER_CHECKSUM_AT);
     open_halts_with_chain_break(
         &case,
         golden.seq(5),
@@ -1448,19 +1421,9 @@ fn set_marker_chain_and_rechain_above(seg: &Path, op: usize, value: &[u8; 32]) -
     let mut data = fs::read(seg).expect("segment");
     let txns = transactions(&data);
     let edited = &txns[op - 1];
-    let at = edited.marker.payload.start + MARKER_CHAIN_AT;
-    data[at..at + 32].copy_from_slice(value);
-    reseal_frame(&mut data, &edited.marker);
+    set_marker_chain(&mut data, edited, value);
     let mut chains = vec![(edited.last_seq, *value)];
-    let mut prev = *value;
-    for txn in &txns[op..] {
-        let chain = chain_over(&prev, &data, txn);
-        let at = txn.marker.payload.start + MARKER_CHAIN_AT;
-        data[at..at + 32].copy_from_slice(&chain);
-        reseal_frame(&mut data, &txn.marker);
-        chains.push((txn.last_seq, chain));
-        prev = chain;
-    }
+    chains.extend(close_links(&mut data, &txns[op..], *value, |_, _| {}));
     fs::write(seg, data).expect("write the re-chained segment");
     chains
 }
@@ -1538,16 +1501,12 @@ fn c16_a_markers_salt_edited_breaks_at_that_transaction() {
     const OP: usize = 9;
 
     let case = golden.case_from_genesis("c16");
-    rewrite_frame(&seg_file(&case, 1), golden.txn(OP).marker.start, |payload| {
-        payload[MARKER_SALT_AT + 7] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, OP, MARKER_SALT_AT + 7);
     open_halts_with_chain_break(&case, golden.seq(OP), "case 16: the marker's salt edited");
 
     let case = golden.case("c16-above-base");
     let op = CHECKPOINT_AFTER_OP + 1;
-    rewrite_frame(&seg_file(&case, 1), golden.txn(op).marker.start, |payload| {
-        payload[MARKER_SALT_AT] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, op, MARKER_SALT_AT);
     open_halts_with_chain_break(
         &case,
         golden.seq(op),
@@ -1555,9 +1514,7 @@ fn c16_a_markers_salt_edited_breaks_at_that_transaction() {
     );
 
     let case = golden.case("c16-last");
-    rewrite_frame(&seg_file(&case, 1), golden.txn(GOLDEN_OPS).marker.start, |payload| {
-        payload[MARKER_SALT_AT + 31] ^= 0xFF
-    });
+    golden.flip_marker_byte(&case, GOLDEN_OPS, MARKER_SALT_AT + 31);
     open_halts_with_chain_break(
         &case,
         golden.seq(GOLDEN_OPS),
@@ -1570,23 +1527,11 @@ fn c16_a_markers_salt_edited_breaks_at_that_transaction() {
     // world is the golden's everywhere (no record moved), the chain is the
     // forger's from op 9 on.
     let case = golden.case_from_genesis("c16-rechained");
-    let seg = seg_file(&case, 1);
-    let mut data = fs::read(&seg).expect("segment");
-    let txns = transactions(&data);
-    let mut prev = golden.txn(OP - 1).chain;
-    let mut rechained = Vec::new();
-    for txn in &txns[OP - 1..] {
+    let rechained = rechain_edited(&golden, &case, OP, |data, txn| {
         if txn.last_seq == golden.seq(OP) {
-            set_marker_salt(&mut data, txn, &forger_salt(txn.last_seq));
+            set_marker_salt(data, txn, &forger_salt(txn.last_seq));
         }
-        let chain = chain_over(&prev, &data, txn);
-        let at = txn.marker.payload.start + MARKER_CHAIN_AT;
-        data[at..at + 32].copy_from_slice(&chain);
-        reseal_frame(&mut data, &txn.marker);
-        rechained.push((txn.last_seq, chain));
-        prev = chain;
-    }
-    fs::write(&seg, data).expect("write the re-chained segment");
+    });
     let engine = open_recovers(
         &case,
         &golden,
@@ -1661,6 +1606,7 @@ fn segment_paths(dir: &Path) -> Vec<PathBuf> {
 /// `seg-2`, which the one after extends. Its own history, built through
 /// the engine as case 7's is.
 struct TwoSegments {
+    tmp: TempDir,
     dir: PathBuf,
     /// The fill's boundary: the checkpoint's seq, and seg-1's inferred last.
     base: u64,
@@ -1673,61 +1619,38 @@ struct TwoSegments {
 }
 
 impl TwoSegments {
-    fn build(dir: &Path) -> TwoSegments {
+    fn build() -> TwoSegments {
         const SEGMENT_FILL: usize = 1024 * 1024;
-        let engine = Engine::open(cfg_manual(dir)).expect("open the fixture");
-        let prefix = {
-            let snap = engine.kernel().snapshot();
-            snap.world().m3().next_account_prefix(&node1()).expect("a delegable prefix")
-        };
-        let (acct, _) = engine
-            .namespace()
-            .delegate(BOOTSTRAP_PRINCIPAL, prefix.tumbler().clone(), USER)
-            .expect("delegate");
-        let (doc, _) = engine
-            .namespace()
-            .create_new_document(USER, &acct, Some(false))
-            .expect("create a draft");
-        let (_, filled) = engine
-            .vstream()
-            .insert(
-                OWNER,
-                &doc,
-                vp(1, 1),
-                vec![Val::new(vec![0x5A; SEGMENT_FILL])],
-                Deposit::Undeclared,
-                AsOf::Typed(engine.kernel().current_seq()),
-            )
+        let tmp = tempdir().expect("tempdir");
+        let dir = tmp.path().join("two-segments");
+        let engine = Engine::open(cfg_manual(&dir)).expect("open the fixture");
+        let doc = draft_in_a_first_account(&engine, "a delegable prefix", "create a draft");
+        let (_, filled) = insert_one(&engine, &doc, 1, vec![0x5A; SEGMENT_FILL])
             .expect("the ~1 MiB insert");
         let base = filled.0;
-        assert_eq!(segment_count(dir), 1, "the fill lands in seg-1");
+        assert_eq!(segment_count(&dir), 1, "the fill lands in seg-1");
         let mut chains = BTreeMap::new();
         chains.insert(base, engine.kernel().chain_head());
         let dump_at_base = engine.world_dump();
         let taken = engine.kernel().checkpoint().expect("the checkpoint at the fill's boundary");
         assert_eq!(taken, Seq(base));
-        assert_eq!(segment_count(dir), 1, "a checkpoint rotates nothing");
-        let (_, b) = engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 2), vec![Val::new(vec![b'b'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert b");
-        assert_eq!(segment_count(dir), 2, "the commit after the fill rotates");
+        assert_eq!(segment_count(&dir), 1, "a checkpoint rotates nothing");
+        let (_, b) = insert_one(&engine, &doc, 2, vec![b'b']).expect("insert b");
+        assert_eq!(segment_count(&dir), 2, "the commit after the fill rotates");
         chains.insert(b.0, engine.kernel().chain_head());
-        let (_, c) = engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, 3), vec![Val::new(vec![b'c'])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-            .expect("insert c");
+        let (_, c) = insert_one(&engine, &doc, 3, vec![b'c']).expect("insert c");
         chains.insert(c.0, engine.kernel().chain_head());
         let dump_at_head = engine.world_dump();
         drop(engine);
-        let seg1 = fs::read(seg_file(dir, 1)).expect("seg-1");
+        let seg1 = fs::read(seg_file(&dir, 1)).expect("seg-1");
         assert_eq!(
             transactions(&seg1).last().expect("a marker").last_seq,
             base,
             "seg-1's last frame is the marker closing the base's seq: what the skip rule turns on"
         );
         TwoSegments {
-            dir: dir.to_path_buf(),
+            tmp,
+            dir,
             base,
             above: [b.0, c.0],
             chains,
@@ -1736,8 +1659,8 @@ impl TwoSegments {
         }
     }
 
-    fn case(&self, tmp: &Path, name: &str) -> PathBuf {
-        let dir = tmp.join(name);
+    fn case(&self, name: &str) -> PathBuf {
+        let dir = self.tmp.path().join(name);
         copy_dir(&self.dir, &dir);
         dir
     }
@@ -1758,8 +1681,7 @@ impl TwoSegments {
 /// change, and named out of this fence.
 #[test]
 fn c15_the_boundary_coincidence_skips_the_bases_marker_and_the_check_is_vacuous() {
-    let tmp = tempdir().expect("tempdir");
-    let two = TwoSegments::build(&tmp.path().join("two-segments"));
+    let two = TwoSegments::build();
     {
         let engine = timed_open(&two.dir, "case 15: the two-segment history before any damage");
         assert_eq!(engine.kernel().current_seq(), Seq(two.above[1]));
@@ -1770,7 +1692,7 @@ fn c15_the_boundary_coincidence_skips_the_bases_marker_and_the_check_is_vacuous(
     }
     let edited = [0xB1u8; 32];
 
-    let case = two.case(tmp.path(), "c15-above");
+    let case = two.case("c15-above");
     set_checkpoint_chain_head(&ckpt_file(&case, two.base), &edited);
     open_halts_naming(
         &case,
@@ -1780,7 +1702,7 @@ fn c15_the_boundary_coincidence_skips_the_bases_marker_and_the_check_is_vacuous(
          against it, and no base mismatch is judged",
     );
 
-    let case = two.case(tmp.path(), "c15-nothing-above");
+    let case = two.case("c15-nothing-above");
     set_checkpoint_chain_head(&ckpt_file(&case, two.base), &edited);
     truncate_file(&segment_paths(&case)[1], 0);
     let engine = timed_open(&case, "case 15: the header edited, nothing above the base");
@@ -1803,9 +1725,8 @@ fn c15_the_boundary_coincidence_skips_the_bases_marker_and_the_check_is_vacuous(
 /// the floor the base's own chain answers, and above it the markers'.
 #[test]
 fn chain_at_is_reclaimed_below_the_floor_and_answers_from_the_floor_up() {
-    let tmp = tempdir().expect("tempdir");
-    let two = TwoSegments::build(&tmp.path().join("two-segments"));
-    let case = two.case(tmp.path(), "reclaimed");
+    let two = TwoSegments::build();
+    let case = two.case("reclaimed");
     let engine = timed_open(&case, "the two-segment history");
     engine.kernel().checkpoint().expect("a checkpoint at the head");
     assert_eq!(segment_count(&case), 1, "seg-1, wholly below the oldest retained checkpoint, is reclaimed");
@@ -1829,6 +1750,17 @@ fn chain_at_is_reclaimed_below_the_floor_and_answers_from_the_floor_up() {
         engine.kernel().chain_head(),
         "at the head — now the newest base's own seq — chain_at is chain_head"
     );
+}
+
+/// An engine that journals nothing, under the golden's salts.
+#[track_caller]
+fn in_memory_engine() -> Engine {
+    Engine::open(KernelConfig {
+        durability: Durability::InMemory,
+        checkpoint: CheckpointPolicy::Manual,
+        salt: SaltSource::Seeded(GOLDEN_SALT_SEED),
+    })
+    .expect("an in-memory engine")
 }
 
 /// `Kernel::chain_at(N)` — the chain AS OF a boundary, off the same scan as
@@ -1903,12 +1835,7 @@ fn chain_at_answers_every_boundarys_marker_chain_and_refuses_as_world_at_does() 
     chain_at_is(&engine, head, &golden.txn(GOLDEN_OPS).chain, "the old head still answers its own");
     drop(engine);
 
-    let in_memory = Engine::open(KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(GOLDEN_SALT_SEED),
-    })
-    .expect("an in-memory engine");
+    let in_memory = in_memory_engine();
     assert!(
         matches!(in_memory.kernel().chain_at(Seq(0)), Err(HistoryError::Unjournaled)),
         "no journal, no history: the same refusal as world_at's"
@@ -1957,12 +1884,7 @@ fn chain_head_is_the_committed_heads_marker_chain() {
     assert_eq!(engine.kernel().chain_head(), new.chain);
     drop(engine);
 
-    let in_memory = Engine::open(KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Seeded(GOLDEN_SALT_SEED),
-    })
-    .expect("an in-memory engine");
+    let in_memory = in_memory_engine();
     assert_eq!(in_memory.kernel().chain_head(), CHAIN_GENESIS);
     in_memory.namespace().register_node(t(&[1, 77])).expect("one in-memory commit");
     assert_eq!(in_memory.kernel().chain_head(), CHAIN_GENESIS, "no frames to hash");

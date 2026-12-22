@@ -25,13 +25,9 @@ use std::time::{Duration, Instant};
 use crate::fixture::*;
 use crate::mutilate::*;
 use skep_address::{Address, Tumbler};
-use skep_arrangement::AsOf;
-use skep_arrangement::Deposit;
-use skep_content::Val;
 use skep_engine::{Engine, EngineError, OpenError};
 use skep_kernel::{CheckpointPolicy, Seq};
-use skep_namespace::{HasM3, BOOTSTRAP_PRINCIPAL};
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
 
 // ── the sweep switch, and an address across a process boundary ──
 
@@ -53,6 +49,14 @@ fn parse_addr(s: &str) -> Address {
         .map(|c| c.parse().unwrap_or_else(|_| panic!("dotted-decimal component in {s:?}")))
         .collect();
     a(&comps)
+}
+
+/// The mixed-op fixture with no checkpoint taken, in a directory its cases
+/// stand beside.
+fn journal_fixture() -> (TempDir, Fixture) {
+    let tmp = tempdir().expect("tempdir");
+    let fixture = Fixture::build(&tmp.path().join("fixture"), &[]);
+    (tmp, fixture)
 }
 
 // ── in-place overwrite, the one mutilation only this suite performs ──
@@ -205,8 +209,7 @@ fn judge_full_recovery(fixture: &Fixture, case_dir: &Path, ctx: &str) {
 /// sweeps every length from full−1 to 0.
 #[test]
 fn a_torn_journal_tail_recovers_to_the_exact_boundary() {
-    let tmp = tempdir().expect("tempdir");
-    let fixture = Fixture::build(&tmp.path().join("fixture"), &[]);
+    let (tmp, fixture) = journal_fixture();
     let full_len = fixture.full_len;
     let n = fixture.boundaries.len();
     let dense_lo = fixture.boundaries[n - 3].journal_len;
@@ -253,8 +256,7 @@ fn a_torn_journal_tail_recovers_to_the_exact_boundary() {
 /// at every length.
 #[test]
 fn a_torn_tails_cut_is_reported_as_the_bytes_above_the_last_committed_marker() {
-    let tmp = tempdir().expect("tempdir");
-    let fixture = Fixture::build(&tmp.path().join("fixture"), &[]);
+    let (tmp, fixture) = journal_fixture();
     let full_len = fixture.full_len;
     let mut prefix_lens: Vec<u64> = vec![full_len, 0];
     for (i, boundary) in fixture.boundaries.iter().enumerate() {
@@ -333,8 +335,7 @@ fn intact_prefix_len(fixture: &Fixture, case_dir: &Path) -> u64 {
 /// appended and in place), and the test asserts it did.
 #[test]
 fn b_garbage_tail_classifies_as_eof_not_as_records() {
-    let tmp = tempdir().expect("tempdir");
-    let fixture = Fixture::build(&tmp.path().join("fixture"), &[]);
+    let (tmp, fixture) = journal_fixture();
     let full_len = fixture.full_len;
     let n = fixture.boundaries.len();
 
@@ -560,23 +561,11 @@ fn c_checkpoint_chain_exhausted_with_genesis_unreachable_refuses_loudly() {
     {
         let engine = Engine::open(cfg(&dir, CheckpointPolicy::Manual, 1))
             .expect("blob fixture open");
-        let prefix = {
-            let snap = engine.kernel().snapshot();
-            snap.world().m3().next_account_prefix(&node1()).expect("delegable prefix")
-        };
-        let (acct, _) = engine
-            .namespace()
-            .delegate(BOOTSTRAP_PRINCIPAL, prefix.tumbler().clone(), USER)
-            .expect("delegate");
-        let (doc, _) =
-            engine.namespace().create_new_document(USER, &acct, Some(false)).expect("create document");
+        let doc = draft_in_a_first_account(&engine, "delegable prefix", "create document");
         // One fat Val is ONE position (a composite atom), so appends land at
         // ordinal i+1; each still journals ~300 KiB, forcing rotation.
         for i in 0..8u32 {
-            engine
-                .vstream()
-                .insert(OWNER, &doc, vp(1, i + 1), vec![Val::new(vec![b'a' + i as u8; BLOB])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
-                .expect("blob insert");
+            insert_one(&engine, &doc, i + 1, vec![b'a' + i as u8; BLOB]).expect("blob insert");
         }
         engine.kernel().checkpoint().expect("blob checkpoint");
     }
@@ -646,9 +635,7 @@ fn hazard_d_child_process_entry() {
     loop {
         // One fat Val occupies ONE position: append at ordinal i+1.
         let ord = (i + 1) as u32;
-        engine
-            .vstream()
-            .insert(OWNER, &doc, vp(1, ord), vec![Val::new(vec![b'a' + (i % 26) as u8; BLOB])], Deposit::Undeclared, AsOf::Typed(engine.kernel().current_seq()))
+        insert_one(&engine, &doc, ord, vec![b'a' + (i % 26) as u8; BLOB])
             .expect("hazard child: insert");
         let seq = engine.kernel().current_seq().0;
         let mut out = stdout.lock();
@@ -689,16 +676,7 @@ fn d_trial(trial: u64) -> (usize, u64) {
     // the child will write into; then release the journal lock.
     let doc_str = {
         let engine = Engine::open(cfg_manual(&dir)).expect("D prologue open");
-        let prefix = {
-            let snap = engine.kernel().snapshot();
-            snap.world().m3().next_account_prefix(&node1()).expect("delegable prefix")
-        };
-        let (acct, _) = engine
-            .namespace()
-            .delegate(BOOTSTRAP_PRINCIPAL, prefix.tumbler().clone(), USER)
-            .expect("delegate");
-        let (doc, _) =
-            engine.namespace().create_new_document(USER, &acct, Some(false)).expect("create document");
+        let doc = draft_in_a_first_account(&engine, "delegable prefix", "create document");
         tum_str(doc.tumbler())
     };
 
@@ -811,8 +789,7 @@ fn d_trial(trial: u64) -> (usize, u64) {
 /// reachable and the input can be stated exactly.
 #[test]
 fn e_seeded_random_mutation_lands_on_the_boundary_or_refuses_repeatably() {
-    let tmp = tempdir().expect("tempdir");
-    let fixture = Fixture::build(&tmp.path().join("fixture"), &[]);
+    let (tmp, fixture) = journal_fixture();
     let trials: u64 = if exhaustive() { 400 } else { 40 };
     let cases = tmp.path().join("cases");
     let last_txn_lo = fixture.boundaries[fixture.boundaries.len() - 2].journal_len;
@@ -950,13 +927,6 @@ fn timed_open_accepting_the_cut(dir: &Path, ctx: &str) -> Engine {
     if let skep_kernel::Durability::Fsync { cut_damaged_tail, .. } = &mut cfg.durability {
         *cut_damaged_tail = true;
     }
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(Engine::open(cfg));
-    });
-    match rx.recv_timeout(OPEN_TIMEOUT) {
-        Ok(Ok(engine)) => engine,
-        Ok(Err(e)) => panic!("FINDING: the accepted cut refused — {ctx}: {e}"),
-        Err(_) => panic!("FINDING (wedge): Engine::open hung past {OPEN_TIMEOUT:?} — {ctx}"),
-    }
+    timed_open_under(cfg, ctx)
+        .unwrap_or_else(|e| panic!("FINDING: the accepted cut refused — {ctx}: {e}"))
 }

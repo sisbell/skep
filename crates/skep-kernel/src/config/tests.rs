@@ -1,13 +1,43 @@
 use super::*;
 
-fn fsync_mode(burned_seq: BurnedSeqPolicy) -> Durability {
+/// The directory these configurations name, which no test opens.
+const DIR: &str = "/tmp/skep-kernel-config-test";
+
+/// A journal at `journal_path` that keeps `retain_checkpoints`.
+fn journaled(
+    journal_path: &str,
+    retain_checkpoints: usize,
+    burned_seq: BurnedSeqPolicy,
+) -> Durability {
     Durability::Fsync {
-        journal_path: PathBuf::from("/tmp/skep-kernel-config-test"),
-        retain_checkpoints: 1,
+        journal_path: PathBuf::from(journal_path),
+        retain_checkpoints,
         reclaim: Reclaim::BelowOldestRetained,
         burned_seq,
         cut_damaged_tail: false,
     }
+}
+
+fn fsync_mode(burned_seq: BurnedSeqPolicy) -> Durability {
+    journaled(DIR, 1, burned_seq)
+}
+
+/// A configuration whose salts are the OS's.
+fn cfg(durability: Durability, checkpoint: CheckpointPolicy) -> KernelConfig {
+    KernelConfig { durability, checkpoint, salt: SaltSource::Os }
+}
+
+fn either(a: CheckpointPolicy, b: CheckpointPolicy) -> CheckpointPolicy {
+    CheckpointPolicy::EitherOf(Box::new(a), Box::new(b))
+}
+
+fn deferred(inner: CheckpointPolicy) -> CheckpointPolicy {
+    CheckpointPolicy::Deferred(Box::new(inner))
+}
+
+/// The daemon's shape: deferred, crossing at `n` commits or `bytes` journaled.
+fn deferred_composite(n: u64, bytes: u64) -> CheckpointPolicy {
+    deferred(either(CheckpointPolicy::EveryN(n), CheckpointPolicy::JournalBytes(bytes)))
 }
 
 #[test]
@@ -32,26 +62,12 @@ fn the_burned_seq_policy_is_a_property_of_the_durability_mode() {
 fn the_retention_rule_binds_the_journal_and_nothing_else() {
     // `N ≥ 1` is a rule about a journal's fallback chain, so it is
     // checked where a journal is configured and is vacuous where none is.
-    let bad = KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: PathBuf::from("/tmp/skep-kernel-config-test"),
-            retain_checkpoints: 0,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Os,
-    };
+    let bad = cfg(journaled(DIR, 0, BurnedSeqPolicy::Rollback), CheckpointPolicy::Manual);
     assert_eq!(
         bad.validate().unwrap_err(),
         "retain_checkpoints must be >= 1"
     );
-    let in_memory = KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Os,
-    };
+    let in_memory = cfg(Durability::InMemory, CheckpointPolicy::Manual);
     assert!(in_memory.validate().is_ok());
 }
 
@@ -63,21 +79,14 @@ fn the_retention_rule_binds_the_journal_and_nothing_else() {
 /// relative one among them, which `open` resolves once.
 #[test]
 fn an_empty_journal_path_is_refused_ahead_of_every_other_rule() {
-    let with = |journal_path: &str, retain_checkpoints| KernelConfig {
-        durability: Durability::Fsync {
-            journal_path: PathBuf::from(journal_path),
-            retain_checkpoints,
-            reclaim: Reclaim::BelowOldestRetained,
-            burned_seq: BurnedSeqPolicy::Rollback,
-            cut_damaged_tail: false,
-        },
-        checkpoint: CheckpointPolicy::Manual,
-        salt: SaltSource::Os,
+    let with = |journal_path: &str, retain_checkpoints| {
+        let durability = journaled(journal_path, retain_checkpoints, BurnedSeqPolicy::Rollback);
+        cfg(durability, CheckpointPolicy::Manual)
     };
     let empty = "journal_path must name a directory; an empty path names none";
     assert_eq!(with("", 1).validate().unwrap_err(), empty);
     assert_eq!(with("", 0).validate().unwrap_err(), empty, "the path's rule speaks first");
-    for named in [".", "board", "/tmp/skep-kernel-config-test"] {
+    for named in [".", "board", DIR] {
         assert!(with(named, 1).validate().is_ok(), "{named:?} names a directory");
     }
 }
@@ -89,11 +98,7 @@ fn both_salt_sources_are_modes_this_kernel_offers() {
     // cannot check it. Both validate, in either durability mode.
     for salt in [SaltSource::Os, SaltSource::Seeded(0), SaltSource::Seeded(u64::MAX)] {
         for durability in [Durability::InMemory, fsync_mode(BurnedSeqPolicy::Rollback)] {
-            let cfg = KernelConfig {
-                durability,
-                checkpoint: CheckpointPolicy::Manual,
-                salt,
-            };
+            let cfg = KernelConfig { salt, ..cfg(durability, CheckpointPolicy::Manual) };
             assert!(cfg.validate().is_ok(), "{salt:?} is a mode this offers");
         }
     }
@@ -143,11 +148,7 @@ fn a_zero_auto_trigger_threshold_is_refused_in_either_durability_mode() {
     // never reaches `transact`'s caller and is kept only as a record.
     // `Manual` is what asks for no auto-trigger, so the mistake has an
     // answer and gets named rather than performed.
-    let with = |checkpoint| KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint,
-        salt: SaltSource::Os,
-    };
+    let with = |checkpoint| cfg(Durability::InMemory, checkpoint);
     assert_eq!(
         with(CheckpointPolicy::EveryN(0)).validate().unwrap_err(),
         "CheckpointPolicy::EveryN requires n >= 1; Manual disables the auto-trigger"
@@ -160,11 +161,7 @@ fn a_zero_auto_trigger_threshold_is_refused_in_either_durability_mode() {
     );
     // The trigger has no journal to ride on, so the rule binds both modes
     // — and it is the trigger's rule that speaks, not the retention one.
-    let journaled = KernelConfig {
-        durability: fsync_mode(BurnedSeqPolicy::Rollback),
-        checkpoint: CheckpointPolicy::EveryN(0),
-        salt: SaltSource::Os,
-    };
+    let journaled = cfg(fsync_mode(BurnedSeqPolicy::Rollback), CheckpointPolicy::EveryN(0));
     assert_eq!(
         journaled.validate().unwrap_err(),
         "CheckpointPolicy::EveryN requires n >= 1; Manual disables the auto-trigger"
@@ -195,17 +192,9 @@ fn a_zero_auto_trigger_threshold_is_refused_in_either_durability_mode() {
 /// commit count and a byte bound, and each half alone under `Deferred`.
 #[test]
 fn the_composite_and_the_deferred_arm_hold_their_halves_to_the_rules() {
-    let either = |a: CheckpointPolicy, b: CheckpointPolicy| {
-        CheckpointPolicy::EitherOf(Box::new(a), Box::new(b))
-    };
-    let deferred = |inner: CheckpointPolicy| CheckpointPolicy::Deferred(Box::new(inner));
-    let with = |checkpoint| KernelConfig {
-        durability: Durability::InMemory,
-        checkpoint,
-        salt: SaltSource::Os,
-    };
+    let with = |checkpoint| cfg(Durability::InMemory, checkpoint);
     for policy in [
-        deferred(either(CheckpointPolicy::EveryN(1024), CheckpointPolicy::JournalBytes(1))),
+        deferred_composite(1024, 1),
         either(CheckpointPolicy::EveryN(1), CheckpointPolicy::JournalBytes(1)),
         deferred(CheckpointPolicy::EveryN(1)),
         deferred(CheckpointPolicy::JournalBytes(1)),
@@ -262,25 +251,16 @@ fn the_byte_bound_moves_in_place_and_the_deferral_is_the_outermost_arms() {
     assert_eq!(bare, CheckpointPolicy::JournalBytes(7));
     assert!(!bare.deferred());
 
-    let mut composite = CheckpointPolicy::Deferred(Box::new(CheckpointPolicy::EitherOf(
-        Box::new(CheckpointPolicy::EveryN(1024)),
-        Box::new(CheckpointPolicy::JournalBytes(1)),
-    )));
+    let mut composite = deferred_composite(1024, 1);
     assert!(composite.deferred());
     assert!(composite.set_bytes(bound));
-    assert_eq!(
-        composite,
-        CheckpointPolicy::Deferred(Box::new(CheckpointPolicy::EitherOf(
-            Box::new(CheckpointPolicy::EveryN(1024)),
-            Box::new(CheckpointPolicy::JournalBytes(7)),
-        )))
-    );
+    assert_eq!(composite, deferred_composite(1024, 7));
 
     for mut unmoved in [
         CheckpointPolicy::EveryN(3),
         CheckpointPolicy::Interval(Duration::ZERO),
         CheckpointPolicy::Manual,
-        CheckpointPolicy::Deferred(Box::new(CheckpointPolicy::EveryN(3))),
+        deferred(CheckpointPolicy::EveryN(3)),
     ] {
         let before = unmoved.clone();
         assert!(!unmoved.set_bytes(bound), "{before:?} holds no byte bound");
@@ -299,24 +279,15 @@ fn the_commit_bound_moves_in_place_as_the_byte_bound_does() {
     assert!(bare.set_commits(count));
     assert_eq!(bare, CheckpointPolicy::EveryN(9));
 
-    let mut composite = CheckpointPolicy::Deferred(Box::new(CheckpointPolicy::EitherOf(
-        Box::new(CheckpointPolicy::EveryN(1024)),
-        Box::new(CheckpointPolicy::JournalBytes(1)),
-    )));
+    let mut composite = deferred_composite(1024, 1);
     assert!(composite.set_commits(count));
-    assert_eq!(
-        composite,
-        CheckpointPolicy::Deferred(Box::new(CheckpointPolicy::EitherOf(
-            Box::new(CheckpointPolicy::EveryN(9)),
-            Box::new(CheckpointPolicy::JournalBytes(1)),
-        )))
-    );
+    assert_eq!(composite, deferred_composite(9, 1));
 
     for mut unmoved in [
         CheckpointPolicy::JournalBytes(3),
         CheckpointPolicy::Interval(Duration::ZERO),
         CheckpointPolicy::Manual,
-        CheckpointPolicy::Deferred(Box::new(CheckpointPolicy::JournalBytes(3))),
+        deferred(CheckpointPolicy::JournalBytes(3)),
     ] {
         let before = unmoved.clone();
         assert!(!unmoved.set_commits(count), "{before:?} holds no commit bound");

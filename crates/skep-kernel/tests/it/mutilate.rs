@@ -51,6 +51,15 @@ pub fn flip_byte(path: &Path, offset: u64) {
     fs::write(path, data).expect("write flipped");
 }
 
+/// Invert every bit of the last byte of `path`, answering the file's length,
+/// which the flip leaves as it was: rot in a checkpoint's body, beneath a
+/// header that still reads.
+pub fn flip_last_byte(path: &Path) -> u64 {
+    let len = fs::metadata(path).unwrap().len();
+    flip_byte(path, len - 1);
+    len
+}
+
 /// Cut `path` to `len` bytes — a crash that lost everything after it.
 pub fn truncate_file(path: &Path, len: u64) {
     let f = OpenOptions::new()

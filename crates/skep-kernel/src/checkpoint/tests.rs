@@ -1,7 +1,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::*;
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
 
 /// A stand-in world: the format is generic over `W`, so what a fixture
 /// needs is something that serializes, not something that resembles one.
@@ -26,6 +26,22 @@ fn write<W: Serialize>(
     super::write(dir, seq, world, chain_head, &Seam::default())
 }
 
+/// A directory holding [`world`]'s checkpoint at `seq` alone, and that file.
+#[track_caller]
+fn one_checkpoint(seq: u64) -> (TempDir, PathBuf) {
+    let dir = tempdir().unwrap();
+    write(dir.path(), seq, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
+    let path = checkpoint_path(dir.path(), seq);
+    (dir, path)
+}
+
+/// Rewrites the file at `path` through `edit`.
+fn rewrite(path: &Path, edit: impl FnOnce(&mut Vec<u8>)) {
+    let mut data = fs::read(path).unwrap();
+    edit(&mut data);
+    fs::write(path, &data).unwrap();
+}
+
 #[test]
 fn checkpoint_header_layout_is_magic_seq_crc_body_len_chain_head_and_body_hash() {
     // A checkpoint file written by one build is read by the next, so the
@@ -34,9 +50,8 @@ fn checkpoint_header_layout_is_magic_seq_crc_body_len_chain_head_and_body_hash()
     // added to one without the other makes `body_len` disagree with the
     // body, which makes EVERY retained base unloadable — and recovery
     // then falls silently to genesis, or refuses with `BadCheckpoint`.
-    let dir = tempdir().unwrap();
-    write(dir.path(), 7, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    let data = fs::read(checkpoint_path(dir.path(), 7)).unwrap();
+    let (dir, path) = one_checkpoint(7);
+    let data = fs::read(path).unwrap();
     let body = codec().serialize(&world()).unwrap();
 
     let mut expected = Vec::new();
@@ -106,9 +121,9 @@ fn a_checkpoint_written_in_one_pass_is_the_two_pass_serializes_bytes_whatever_th
     the_file_holds(3, &small);
 
     let path = checkpoint_path(dir.path(), 3);
-    let mut overclaimed = fs::read(&path).unwrap();
-    overclaimed[BODY_LEN_AT..BODY_LEN_AT + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-    fs::write(&path, &overclaimed).unwrap();
+    rewrite(&path, |data| {
+        data[BODY_LEN_AT..BODY_LEN_AT + 8].copy_from_slice(&u64::MAX.to_le_bytes())
+    });
     assert_eq!(newest_header(dir.path()).map(|h| h.len), Some(u64::MAX), "the claim saturates");
     write(dir.path(), 4, &small, &CHAIN_HEAD).expect("a hint the process cannot grant is dropped");
     the_file_holds(4, &small);
@@ -179,13 +194,8 @@ fn a_flipped_body_byte_refuses_the_base() {
     // wrong base would defeat the whole `BadCheckpoint` fallback chain —
     // so the account must say the CHECKSUM caught it, which is what tells
     // an operator to restore media rather than to roll a binary.
-    let dir = tempdir().unwrap();
-    write(dir.path(), 3, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    let path = checkpoint_path(dir.path(), 3);
-    let mut data = fs::read(&path).unwrap();
-    let last = data.len() - 1;
-    data[last] ^= 0xFF;
-    fs::write(&path, &data).unwrap();
+    let (dir, path) = one_checkpoint(3);
+    rewrite(&path, |data| *data.last_mut().unwrap() ^= 0xFF);
     let refused = list(dir.path()).unwrap()[0]
         .load::<Vec<u64>>()
         .expect_err("a flipped body byte is not a base");
@@ -198,12 +208,8 @@ fn a_body_hash_that_disagrees_with_the_body_refuses_the_base() {
     // head names a checkpoint by — and `load` holds the file to it after
     // the checksum: a header whose hash names another body is not a base,
     // whatever its checksum says.
-    let dir = tempdir().unwrap();
-    write(dir.path(), 3, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    let path = checkpoint_path(dir.path(), 3);
-    let mut data = fs::read(&path).unwrap();
-    data[BODY_HASH_AT] ^= 0xFF;
-    fs::write(&path, &data).unwrap();
+    let (dir, path) = one_checkpoint(3);
+    rewrite(&path, |data| data[BODY_HASH_AT] ^= 0xFF);
     let refused = list(dir.path()).unwrap()[0]
         .load::<Vec<u64>>()
         .expect_err("a header hashing another body is not a base");
@@ -246,9 +252,7 @@ fn a_file_and_its_header_disagreeing_on_its_length_are_refused_before_the_body_i
     // refusal, every time a history read selects it; a header claiming every
     // byte a `u64` counts would otherwise overflow the sum the agreement is
     // checked by.
-    let dir = tempdir().unwrap();
-    write(dir.path(), 3, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    let path = checkpoint_path(dir.path(), 3);
+    let (dir, path) = one_checkpoint(3);
     let honest = fs::read(&path).unwrap();
     let load_refusal = || {
         list(dir.path()).unwrap()[0]
@@ -287,12 +291,8 @@ fn a_foreign_stamp_is_refused_by_name_with_the_remedy() {
     // daemon prints through `BadCheckpoint` when the fallback chain is
     // exhausted. It is the FIRST check after the length, so an old-format
     // header's other fields are never read as this format's.
-    let dir = tempdir().unwrap();
-    write(dir.path(), 3, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    let path = checkpoint_path(dir.path(), 3);
-    let mut data = fs::read(&path).unwrap();
-    data[..4].copy_from_slice(b"SKC2");
-    fs::write(&path, &data).unwrap();
+    let (dir, path) = one_checkpoint(3);
+    rewrite(&path, |data| data[..4].copy_from_slice(b"SKC2"));
     let refused = list(dir.path()).unwrap()[0]
         .load::<Vec<u64>>()
         .expect_err("another format's checkpoint is not a base")
@@ -317,9 +317,7 @@ fn a_header_reads_without_its_body_under_the_checks_a_header_holds() {
     // verifies the body, refuses — and it holds those bytes to every check
     // that needs no body: this build's stamp, and a seq the name agrees
     // with.
-    let dir = tempdir().unwrap();
-    write(dir.path(), 7, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    let path = checkpoint_path(dir.path(), 7);
+    let (dir, path) = one_checkpoint(7);
     let data = fs::read(&path).unwrap();
     let written_hash = <[u8; 32]>::from(Sha256::digest(&data[HEADER_LEN..]));
     let header_of = |dir: &Path| list(dir).unwrap()[0].header();
@@ -446,12 +444,8 @@ fn an_old_form_base_driven_to_the_exhausted_chain_appends_the_ruled_remedy() {
     );
 
     // Damage: a body byte flipped, the checksum refusing — no remedy appended.
-    let damaged = tempdir().unwrap();
-    write(damaged.path(), 3, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    let path = checkpoint_path(damaged.path(), 3);
-    let mut data = fs::read(&path).unwrap();
-    data[HEADER_LEN] ^= 0xff;
-    fs::write(&path, &data).unwrap();
+    let (damaged, path) = one_checkpoint(3);
+    rewrite(&path, |data| data[HEADER_LEN] ^= 0xff);
     fs::write(damaged.path().join("seg-5.wal"), b"").unwrap();
     let segs = crate::journal::list_segments(damaged.path()).unwrap();
     let checkpoints = list(damaged.path()).unwrap();
@@ -511,8 +505,7 @@ fn a_base_that_cannot_be_read_says_so_rather_than_looking_damaged() {
 /// named once.
 #[test]
 fn a_refusal_named_on_its_base_opens_on_the_file_and_keeps_its_account_beneath() {
-    let dir = tempdir().unwrap();
-    write(dir.path(), 3, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
+    let (dir, _) = one_checkpoint(3);
     fs::create_dir(checkpoint_path(dir.path(), 5)).unwrap();
     let listed = list(dir.path()).unwrap();
     assert_eq!((listed[0].seq, listed[1].seq), (3, 5));
@@ -539,10 +532,9 @@ fn only_the_name_the_writer_emits_is_a_checkpoint() {
     // the round trip it is a second entry at one coordinate — and
     // `retain` counts entries, so a configured `N = 2` fallback chain
     // would silently hold one real base and one alias of it.
-    let dir = tempdir().unwrap();
-    write(dir.path(), 7, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
-    fs::copy(checkpoint_path(dir.path(), 7), dir.path().join("checkpoint.07")).unwrap();
-    fs::copy(checkpoint_path(dir.path(), 7), dir.path().join("checkpoint.+7")).unwrap();
+    let (dir, path) = one_checkpoint(7);
+    fs::copy(&path, dir.path().join("checkpoint.07")).unwrap();
+    fs::copy(&path, dir.path().join("checkpoint.+7")).unwrap();
     let listed = list(dir.path()).unwrap();
     assert_eq!(listed.len(), 1, "only one spelling names a checkpoint");
     assert_eq!(listed[0].seq, 7);
@@ -621,13 +613,12 @@ fn retain_passes_over_the_skipped_names_and_keeps_the_newest_bases_that_load() {
 /// newest read is, and never a listing.
 #[test]
 fn header_at_answers_one_base_by_its_seq_and_none_where_no_header_stands() {
-    let dir = tempdir().unwrap();
-    write(dir.path(), 7, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
+    let (dir, path) = one_checkpoint(7);
     write(dir.path(), 12, &world(), &CHAIN_HEAD).expect("fixture checkpoint");
     let seven = header_at(dir.path(), 7).expect("the base at 7 answers its header");
     assert_eq!(seven.seq, Seq(7));
     assert_eq!(seven.chain_head, CHAIN_HEAD);
-    assert_eq!(seven.len, fs::metadata(checkpoint_path(dir.path(), 7)).unwrap().len());
+    assert_eq!(seven.len, fs::metadata(path).unwrap().len());
     assert_eq!(header_at(dir.path(), 12).map(|h| h.seq), Some(Seq(12)), "not only the newest");
     assert_eq!(header_at(dir.path(), 8), None, "no file of that name");
     assert_eq!(header_at(dir.path(), 0), None, "genesis is no checkpoint");

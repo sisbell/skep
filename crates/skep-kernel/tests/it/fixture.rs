@@ -30,13 +30,15 @@ use crate::mutilate::seg_file;
 use skep_address::{validate, Address, Nat, Span, Tumbler};
 use skep_arrangement::AsOf;
 use skep_arrangement::{
-    Base, Caller, Change, Deposit, Edit, Placed, Ispan, Shot, ShotIspan, ShotStretch, VPos, VSpec,
+    Base, Caller, Change, Deposit, Edit, InsertError, Ispan, Placed, Shot, ShotIspan, ShotStretch,
+    VPos, VSpec,
 };
 use skep_content::Val;
 use skep_engine::dump::WorldDump;
 use skep_engine::{Engine, EngineError, World};
 use skep_kernel::{
     BurnedSeqPolicy, CheckpointPolicy, Durability, KernelConfig, Reclaim, SaltSource, Seq,
+    TxnError,
 };
 use skep_links::SlotArg;
 use skep_namespace::{HasM3, PrincipalId, BOOTSTRAP_PRINCIPAL};
@@ -124,10 +126,14 @@ pub const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 /// `Engine::open` under a generous deadline; a hang panics as a wedge
 /// finding rather than hanging the suite.
 pub fn timed_open_result(dir: &Path, ctx: &str) -> Result<Engine, EngineError> {
-    let dir = dir.to_path_buf();
+    timed_open_under(cfg_manual(dir), ctx)
+}
+
+/// [`timed_open_result`] under a configuration of the caller's own.
+pub fn timed_open_under(cfg: KernelConfig, ctx: &str) -> Result<Engine, EngineError> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let _ = tx.send(Engine::open(cfg_manual(&dir)));
+        let _ = tx.send(Engine::open(cfg));
     });
     match rx.recv_timeout(OPEN_TIMEOUT) {
         Ok(r) => r,
@@ -140,6 +146,42 @@ pub fn timed_open_result(dir: &Path, ctx: &str) -> Result<Engine, EngineError> {
 pub fn timed_open(dir: &Path, ctx: &str) -> Engine {
     timed_open_result(dir, ctx)
         .unwrap_or_else(|e| panic!("FINDING: open refused where recovery was required — {ctx}: {e}"))
+}
+
+// ── a history of a suite's own ──
+
+/// A draft of [`USER`]'s in the first account the genesis node delegates, on
+/// an engine that holds neither: a prefix that cannot be had and a draft that
+/// is not made each panic in the caller's words.
+#[track_caller]
+pub fn draft_in_a_first_account(engine: &Engine, no_prefix: &str, no_draft: &str) -> Address {
+    let prefix = {
+        let snap = engine.kernel().snapshot();
+        snap.world().m3().next_account_prefix(&node1()).expect(no_prefix)
+    };
+    let (acct, _) = engine
+        .namespace()
+        .delegate(BOOTSTRAP_PRINCIPAL, prefix.tumbler().clone(), USER)
+        .expect("delegate");
+    engine.namespace().create_new_document(USER, &acct, Some(false)).expect(no_draft).0
+}
+
+/// [`OWNER`] inserts one value, `bytes`, at `ordinal` of `doc`'s content, as
+/// of the head as the call finds it.
+pub fn insert_one(
+    engine: &Engine,
+    doc: &Address,
+    ordinal: u32,
+    bytes: Vec<u8>,
+) -> Result<(Address, Seq), TxnError<InsertError>> {
+    engine.vstream().insert(
+        OWNER,
+        doc,
+        vp(1, ordinal),
+        vec![Val::new(bytes)],
+        Deposit::Undeclared,
+        AsOf::Typed(engine.kernel().current_seq()),
+    )
 }
 
 // ── the mixed-op fixture and its oracle ──

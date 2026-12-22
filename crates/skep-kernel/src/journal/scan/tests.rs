@@ -1,13 +1,14 @@
 use super::*;
 use crate::config::SaltSource;
 use crate::journal::tests::{
-    chain_of_marker_at, frame_starts, fresh_writer, marker, marker_at, rec, FIXED_SALT, TEST_SEED,
+    chain_of_marker_at, frame_starts, fresh_writer, full_segment, marker, marker_at, rec,
+    FIXED_SALT, TEST_SEED,
 };
 use crate::journal::{
     encode_txn, list_segments, push_frame, segment_path, txn_encoded_len, JournalWriter,
     UnwindRepair, CHAIN_GENESIS, MAX_SIG_BYTES, RECORD_PAYLOAD_OVERHEAD, SEGMENT_ROTATE_BYTES,
 };
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
 
 /// A fixture commit. These journals stand alone — there is no root to
 /// install into — so the install step is empty.
@@ -15,6 +16,80 @@ fn write_txn(writer: &mut JournalWriter, first: u64, record_bytes: Vec<Vec<u8>>)
     writer
         .commit_txn(first, record_bytes, None, |_| {})
         .expect("fixture commit");
+}
+
+/// A journal of `txns`, each its first `Seq` and its records' bytes, in that
+/// order: its directory, its appender still open, and its segments.
+fn open_journal(
+    txns: impl IntoIterator<Item = (u64, Vec<Vec<u8>>)>,
+) -> (TempDir, JournalWriter, Vec<SegmentMeta>) {
+    let dir = tempdir().unwrap();
+    let mut writer = fresh_writer(dir.path());
+    for (first, record_bytes) in txns {
+        write_txn(&mut writer, first, record_bytes);
+    }
+    let segs = list_segments(dir.path()).unwrap();
+    (dir, writer, segs)
+}
+
+/// [`open_journal`] with its appender dropped.
+fn closed_journal(
+    txns: impl IntoIterator<Item = (u64, Vec<Vec<u8>>)>,
+) -> (TempDir, Vec<SegmentMeta>) {
+    let (dir, writer, segs) = open_journal(txns);
+    drop(writer);
+    (dir, segs)
+}
+
+/// Three transactions of one record each, at 1, 2 and 3.
+fn three_singles() -> [(u64, Vec<Vec<u8>>); 3] {
+    [(1, vec![rec(10)]), (2, vec![rec(20)]), (3, vec![rec(30)])]
+}
+
+/// Three transactions, the second a composite of seqs 2 and 3: boundaries 1,
+/// 3 and 4.
+fn a_composite_between_two() -> [(u64, Vec<Vec<u8>>); 3] {
+    [(1, vec![rec(10)]), (2, vec![rec(20), rec(21)]), (4, vec![rec(40)])]
+}
+
+/// A closed journal over two segments: T1 fills seg-1, and T2 rotates into
+/// seg-2, which T3 follows it into.
+#[track_caller]
+fn rotated_journal() -> (TempDir, Vec<SegmentMeta>) {
+    let (dir, segs) =
+        closed_journal([(1, full_segment()), (2, vec![rec(20)]), (3, vec![rec(30)])]);
+    assert_eq!(segs.len(), 2, "the fixture rotates");
+    (dir, segs)
+}
+
+/// A journal of one transaction no writer here emits: `records` framed as
+/// they stand under `txn`, then a marker closing them at `last_seq`, its
+/// checksum honest.
+fn journal_built_by_hand(
+    txn: u64,
+    records: impl IntoIterator<Item = (u64, Vec<u8>)>,
+    last_seq: u64,
+) -> (TempDir, Vec<SegmentMeta>) {
+    let mut buf = Vec::new();
+    let mut checksum = 0u32;
+    for (seq, bytes) in records {
+        let record = LogRecord { seq, txn: Txn(txn), bytes };
+        let payload = codec().serialize(&FramePayload::Record(record)).unwrap();
+        checksum = crc32c::crc32c_append(checksum, &payload);
+        push_frame(&mut buf, &payload).unwrap();
+    }
+    let closing = FramePayload::Marker(marker(Txn(txn), last_seq, checksum));
+    push_frame(&mut buf, &codec().serialize(&closing).unwrap()).unwrap();
+    let dir = tempdir().unwrap();
+    fs::write(segment_path(dir.path(), txn), &buf).unwrap();
+    let segs = list_segments(dir.path()).unwrap();
+    (dir, segs)
+}
+
+/// The scan of the whole journal, from genesis, collecting every record.
+#[track_caller]
+fn scan_from_genesis(segs: &[SegmentMeta]) -> ScanOutcome {
+    scan(segs, 0, None, CHAIN_GENESIS).unwrap()
 }
 
 /// Every marker of a CLEAN journal file, in file order.
@@ -48,10 +123,19 @@ fn rewrite_payload(path: &Path, pos: usize, edit: impl FnOnce(&mut [u8])) {
     fs::write(path, data).unwrap();
 }
 
-fn flip_byte(path: &Path, offset: usize) {
+/// Damages the frame that begins at `start`: its payload's second byte
+/// flipped, so its CRC fails.
+fn rot_frame(path: &Path, start: usize) {
     let mut data = fs::read(path).unwrap();
-    data[offset] ^= 0xFF;
+    data[start + FRAME_HEADER_LEN + 1] ^= 0xFF;
     fs::write(path, data).unwrap();
+}
+
+/// Appends `bytes` to the file at `path`, as no appender would.
+fn append_to(path: &Path, bytes: &[u8]) {
+    use std::io::Write as _;
+    let mut f = OpenOptions::new().append(true).open(path).unwrap();
+    f.write_all(bytes).unwrap();
 }
 
 /// How each corrupt run ended, in scan order — the classification the halts
@@ -165,16 +249,16 @@ fn records_to_orders_the_fold_and_ranges_it() {
     // settled where the set is: a coordinate applied out of order is a fold
     // over a state that never existed. The third — each coordinate once,
     // since `apply` need not be idempotent — is the next test's.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
+    //
     // File order is NOT `Seq` order here. In-order append plus the prior
     // recovery's tail truncation normally makes the two agree, and the
     // ordering is what holds a fold together where they do not.
-    write_txn(&mut writer, 5, vec![rec(50)]);
-    write_txn(&mut writer, 1, vec![rec(10), rec(20)]); // seqs 1, 2
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([
+        (5, vec![rec(50)]),
+        (1, vec![rec(10), rec(20)]), // seqs 1, 2
+    ]);
 
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!(folded_seqs(&out, 5), Ok(vec![1, 2, 5]));
     // The range is INCLUSIVE at the bound — a fold to 2 applies 2.
     assert_eq!(folded_seqs(&out, 2), Ok(vec![1, 2]));
@@ -188,13 +272,9 @@ fn a_seq_the_committed_set_presents_twice_is_refused_in_range_and_ignored_below_
     // here wrote, since each `Seq` is minted once. Refused rather than
     // folded twice (§7) — and the range is applied FIRST, so a repeat the
     // base already embodies is harmless rather than a halt.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 1, vec![rec(20)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![rec(10)]), (1, vec![rec(20)])]);
 
-    assert_eq!(folded_seqs(&scan(&segs, 0, None, CHAIN_GENESIS).unwrap(), 1), Err(1));
+    assert_eq!(folded_seqs(&scan_from_genesis(&segs), 1), Err(1));
     assert_eq!(folded_seqs(&scan(&segs, 1, None, CHAIN_GENESIS).unwrap(), 1), Ok(vec![]));
 }
 
@@ -205,11 +285,7 @@ fn a_fold_past_what_the_scan_collected_is_refused_as_the_callers_bug() {
     // past it reads a set that is missing exactly the range between —
     // which no filter here can restore, and which would otherwise be
     // answered `Ok` with a short world.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![rec(10)]), (2, vec![rec(20)])]);
     let _ = scan(&segs, 0, Some(1), CHAIN_GENESIS).unwrap().records_to(2);
 }
 
@@ -219,27 +295,7 @@ fn a_txn_repeating_a_seq_never_commits() {
     // both: a transaction this writer cannot emit, and the shape that
     // would have a non-idempotent fold apply one coordinate twice. The
     // scan refuses it outright, so nothing downstream has to notice.
-    let mut buf = Vec::new();
-    let mut checksum = 0u32;
-    for bytes in [vec![1u8], vec![2u8]] {
-        let payload = codec()
-            .serialize(&FramePayload::Record(LogRecord {
-                seq: 2,
-                txn: Txn(2),
-                bytes,
-            }))
-            .unwrap();
-        checksum = crc32c::crc32c_append(checksum, &payload);
-        push_frame(&mut buf, &payload).unwrap();
-    }
-    let payload = codec()
-        .serialize(&FramePayload::Marker(marker(Txn(2), 2, checksum)))
-        .unwrap();
-    push_frame(&mut buf, &payload).unwrap();
-
-    let dir = tempdir().unwrap();
-    fs::write(segment_path(dir.path(), 2), &buf).unwrap();
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = journal_built_by_hand(2, [(2, vec![1u8]), (2, vec![2u8])], 2);
     let out = scan(&segs, 1, None, CHAIN_GENESIS).unwrap();
     assert_eq!(out.committed_head, 1, "the repeat must not commit");
     assert!(out.committed_records.is_empty());
@@ -258,28 +314,8 @@ fn a_marker_whose_last_seq_falls_short_of_its_group_never_commits() {
     // 6 and 7 as out of range, and the sequencer restarts over
     // coordinates that are still on disk. A transaction this writer
     // cannot emit, refused outright.
-    let mut buf = Vec::new();
-    let mut checksum = 0u32;
-    for seq in 5..=7u64 {
-        let payload = codec()
-            .serialize(&FramePayload::Record(LogRecord {
-                seq,
-                txn: Txn(5),
-                bytes: rec(seq * 10),
-            }))
-            .unwrap();
-        checksum = crc32c::crc32c_append(checksum, &payload);
-        push_frame(&mut buf, &payload).unwrap();
-    }
     // `last_seq` 5: the group reaches 7.
-    let payload = codec()
-        .serialize(&FramePayload::Marker(marker(Txn(5), 5, checksum)))
-        .unwrap();
-    push_frame(&mut buf, &payload).unwrap();
-
-    let dir = tempdir().unwrap();
-    fs::write(segment_path(dir.path(), 5), &buf).unwrap();
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = journal_built_by_hand(5, (5..=7).map(|seq| (seq, rec(seq * 10))), 5);
     let out = scan(&segs, 4, None, CHAIN_GENESIS).unwrap();
     assert_eq!(out.committed_head, 4, "a short marker must not commit");
     assert!(out.committed_records.is_empty());
@@ -296,17 +332,15 @@ fn a_marker_naming_another_transaction_is_the_edited_one() {
     // closed it. Left open instead, it is dropped at the scan's end, and
     // on the last transaction cut as the torn tail: an acknowledged commit
     // removed on a one-field rewrite.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]); // seqs 2, 3: the last transaction
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal([
+        (1, vec![rec(10)]),
+        (2, vec![rec(20), rec(21)]), // seqs 2, 3: the last transaction
+    ]);
     let starts = frame_starts(&segs[0].path);
     // Frames: 0=T1 rec, 1=T1 marker, 2..=3=T2 recs, 4=T2 marker; the
     // marker's `txn` is payload bytes 4..12, after the FramePayload tag.
     rewrite_payload(&segs[0].path, starts[4], |payload| payload[4] ^= 0xFF);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert!(out.runs.is_empty(), "no frame was damaged");
     assert_eq!(out.committed_head, 1, "the rewritten marker commits nothing");
     assert_eq!(out.uncommitted_intact(), Some(3), "named at the group's own last seq");
@@ -402,7 +436,7 @@ fn a_marker_at_the_seq_ceiling_classifies_without_wrapping() {
     let dir = tempdir().unwrap();
     fs::write(segment_path(dir.path(), 1), &buf).unwrap();
     let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!(
         ends(&out),
         vec![&RunEnd::Landed {
@@ -421,15 +455,10 @@ fn each_commit_chains_from_its_predecessor_and_a_consistent_rewrite_breaks_the_c
     // writer does, and what neither the CRC nor `records_checksum` can
     // see — is caught as a CHAIN BREAK at the first transaction whose
     // marker no longer follows from its predecessor.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]);
-    write_txn(&mut writer, 4, vec![rec(40)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal(a_composite_between_two());
     let starts = frame_starts(&segs[0].path);
     // Frames: 0=T1 rec, 1=T1 marker, 2..=3=T2 recs, 4=T2 marker, 5=T3 rec, 6=T3 marker.
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.chain_break(), None);
     assert_eq!(out.chain_head, chain_of_marker_at(&segs[0].path, starts[6]));
     assert_ne!(out.chain_head, CHAIN_GENESIS);
@@ -451,7 +480,7 @@ fn each_commit_chains_from_its_predecessor_and_a_consistent_rewrite_breaks_the_c
     let t2_chain = chain_of_marker_at(&segs[0].path, starts[4]);
     rewrite_payload(&segs[0].path, starts[4], |payload| payload[56] ^= 0xFF);
     assert_ne!(chain_of_marker_at(&segs[0].path, starts[4]), t2_chain, "the rewrite took");
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert!(out.runs.is_empty(), "no frame was damaged");
     assert_eq!(out.committed_head, 4, "the groups still commit — the halt is the caller's");
     assert_eq!(out.chain_break(), Some(3), "T2 closes at 3");
@@ -486,11 +515,7 @@ fn a_foreign_stamp_is_told_from_damage() {
     // journal, the un-acked tail, a corrupt run), never a format event —
     // and ONE foreign-shaped word before a frame of this build's is
     // damage, which every one-bit flip of the numeral is.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal([(1, vec![rec(10)])]);
     let seg = segs[0].path.clone();
     let clean = fs::read(&seg).unwrap();
     // Frames: 0 = the record, 1 = its marker.
@@ -552,12 +577,10 @@ fn a_foreign_stamp_is_told_from_damage() {
     // The probe looks where the scan looks: a closed segment the base
     // embodies is skipped, so a foreign stamp there is not read — and
     // the first segment the scan WOULD read is.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]); // fills seg-1
-    write_txn(&mut writer, 2, vec![rec(20)]); // rotates into seg-2
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal([
+        (1, full_segment()), // fills seg-1
+        (2, vec![rec(20)]), // rotates into seg-2
+    ]);
     assert_eq!(segs.len(), 2, "the fixture rotates");
     restamp_every_frame(&segs[0].path, b"SKJ2");
     assert_eq!(probe(&segs, 0), foreign(b"SKJ2", "seg-1.wal"), "seg-1 is read from genesis");
@@ -571,15 +594,8 @@ fn the_chain_and_the_salt_source_ride_across_a_segment_rotation() {
     // The chain is over the journal, not the segment: the first
     // transaction of a new segment links from the last of the old one,
     // and a scan across the boundary verifies every link.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]); // fills seg-1
-    write_txn(&mut writer, 2, vec![rec(20)]); // rotates into seg-2
-    write_txn(&mut writer, 3, vec![rec(30)]);
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
-    assert_eq!(segs.len(), 2, "the fixture rotates");
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let (dir, segs) = rotated_journal();
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.chain_break(), None);
     assert_eq!(out.committed_head, 3);
     let seg2_starts = frame_starts(&segs[1].path);
@@ -607,7 +623,7 @@ fn the_chain_and_the_salt_source_ride_across_a_segment_rotation() {
     write_txn(&mut writer, 4, vec![rec(40)]);
     drop(writer);
     let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!((out.chain_break(), out.committed_head), (None, 4));
 }
 
@@ -620,13 +636,7 @@ fn the_marker_carries_the_sources_salt_and_an_edited_salt_breaks_the_chain() {
     // re-sealed, is a link that no longer verifies: a CHAIN BREAK at that
     // transaction, whatever the records say. The salt is hashed, not
     // merely stored.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]);
-    write_txn(&mut writer, 4, vec![rec(40)]);
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal(a_composite_between_two());
     let starts = frame_starts(&segs[0].path);
     // Frames: 0=T1 rec, 1=T1 marker, 2..=3=T2 recs, 4=T2 marker, 5=T3 rec, 6=T3 marker.
     for (marker_frame, txn) in [(1, 1u64), (4, 2), (6, 4)] {
@@ -642,14 +652,14 @@ fn the_marker_carries_the_sources_salt_and_an_edited_salt_breaks_the_chain() {
     let salts: Vec<[u8; 32]> =
         [1, 4, 6].iter().map(|&f| marker_at(&segs[0].path, starts[f]).salt).collect();
     assert!(salts[0] != salts[1] && salts[1] != salts[2], "one salt per transaction");
-    assert_eq!(scan(&segs, 0, None, CHAIN_GENESIS).unwrap().chain_break(), None);
+    assert_eq!(scan_from_genesis(&segs).chain_break(), None);
 
     // Edit one byte of T2's salt — payload offset 24 + 5, inside the
     // salt's thirty-two — and re-seal the frame: intact, still committed,
     // and the link fails at T2 (last seq 3); T3 is chained from T2's
     // stored value and does not mask it.
     rewrite_payload(&segs[0].path, starts[4], |payload| payload[24 + 5] ^= 0xFF);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert!(out.runs.is_empty(), "no frame was damaged");
     assert_eq!(out.committed_head, 4, "the groups still commit — the halt is the caller's");
     assert_eq!(out.chain_break(), Some(3), "the salt is a chain input: T2 closes at 3");
@@ -661,14 +671,10 @@ fn a_journal_written_under_one_salt_source_replays_under_any() {
     // reopen under a different source — or the same seed, or the OS —
     // verifies every link written before it, and the commits it adds
     // chain from the recovered head under its own source.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20)]);
-    drop(writer);
+    let (dir, _) = closed_journal([(1, vec![rec(10)]), (2, vec![rec(20)])]);
     for source in [SaltSource::Os, SaltSource::Seeded(TEST_SEED + 1), SaltSource::Seeded(TEST_SEED)] {
         let segs = list_segments(dir.path()).unwrap();
-        let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+        let out = scan_from_genesis(&segs);
         assert_eq!(out.chain_break(), None, "reopened under {source:?}");
         let next = out.committed_head + 1;
         let mut writer = JournalWriter::open_active(dir.path(), next, out.chain_head, source).unwrap();
@@ -676,7 +682,7 @@ fn a_journal_written_under_one_salt_source_replays_under_any() {
         drop(writer);
     }
     let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!((out.chain_break(), out.committed_head), (None, 5));
     // The OS-drawn salt at 3 is neither seeded stream's value; the seeded
     // ones at 4 and 5 are exactly their streams'.
@@ -708,17 +714,16 @@ fn an_unwind_through_the_install_is_beyond_repair() {
     let repair = writer.repair_after_unwind();
     assert!(matches!(repair, UnwindRepair::AfterBarrier), "got {repair:?}");
     let segs = list_segments(dir.path()).unwrap();
-    assert_eq!(scan(&segs, 0, None, CHAIN_GENESIS).unwrap().committed_head, 1);
+    assert_eq!(scan_from_genesis(&segs).committed_head, 1);
 }
 
 #[test]
 fn scan_groups_by_txn_and_derives_the_committed_head() {
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]); // seqs 2, 3
-    let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let (_dir, _writer, segs) = open_journal([
+        (1, vec![rec(10)]),
+        (2, vec![rec(20), rec(21)]), // seqs 2, 3
+    ]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.committed_head, 3);
     assert!(out.runs.is_empty());
     assert_eq!(committed_seqs(&out), vec![1, 2, 3]);
@@ -732,12 +737,11 @@ fn scan_groups_by_txn_and_derives_the_committed_head() {
 fn scan_tolerates_burned_seq_gaps() {
     // §7: the replayed range needs NO Seq-contiguity — a TolerateGap burn
     // folds harmlessly; a missing Seq is never corruption.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 5, vec![rec(50), rec(60)]); // burned 2..=4
-    let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let (_dir, _writer, segs) = open_journal([
+        (1, vec![rec(10)]),
+        (5, vec![rec(50), rec(60)]), // burned 2..=4
+    ]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.committed_head, 6);
     assert!(out.runs.is_empty());
     assert_eq!(committed_seqs(&out), vec![1, 5, 6]);
@@ -748,16 +752,11 @@ fn corrupt_record_classifies_by_marker_landing() {
     // T1 = seq 1, T2 = seq 2, T3 = seq 3; corrupt T2's record frame. The
     // resync lands on T2's marker — a marker landing: at = last_seq + 1,
     // inferred max = last_seq (markers carry no Seq of their own; §7).
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20)]);
-    write_txn(&mut writer, 3, vec![rec(30)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
     // Frames: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker, 4=T3 rec, 5=T3 marker.
-    flip_byte(&segs[0].path, starts[2] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[2]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(
         ends(&out),
         vec![&RunEnd::Landed {
@@ -789,25 +788,16 @@ fn a_halt_names_the_run_before_the_chain_and_only_a_history_read_halts_above_the
     // differ only in where a run is fatal: a recovery discards a run above
     // the committed head as the torn tail, while a history read truncates
     // nothing and halts on it.
-    let journal_of_three = || {
-        let dir = tempdir().unwrap();
-        let mut writer = fresh_writer(dir.path());
-        write_txn(&mut writer, 1, vec![rec(10)]);
-        write_txn(&mut writer, 2, vec![rec(20)]);
-        write_txn(&mut writer, 3, vec![rec(30)]);
-        dir
-    };
     // Frames: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker, 4=T3 rec, 5=T3 marker.
 
     // T2's record rotted: the run lands on T2's marker, and T3 — chained
     // from the T2 this scan never saw — breaks the chain at 3. Both
     // verdicts stand; the run speaks, naming where its bytes lie and that
     // they lie in the active segment, which no one file restores.
-    let dir = journal_of_three();
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[2] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[2]);
+    let out = scan_from_genesis(&segs);
     assert!(out.chain_verdict().is_some(), "the chain's verdict stands beside the run");
     let run_account = format!("corrupt run in seg-1.wal from byte {} to byte {}", starts[2], starts[3]);
     for (door, halt) in [("to head", out.halt_to_head()), ("anywhere", out.halt_anywhere())] {
@@ -824,22 +814,20 @@ fn a_halt_names_the_run_before_the_chain_and_only_a_history_read_halts_above_the
     // T3's record rotted: the run lands on T3's marker ABOVE the committed
     // head (2). Recovery's door calls it the torn tail; a history read's
     // halts on it.
-    let dir = journal_of_three();
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[4] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[4]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.committed_head, 2);
     assert!(out.halt_to_head().is_none(), "a recovery discards it as the tail");
     assert!(matches!(out.halt_anywhere(), Some((4, Some(_)))), "a history read halts");
 
     // No run, one rewritten chain field: the chain's verdict speaks, with
     // its account, at either door.
-    let dir = journal_of_three();
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
     rewrite_payload(&segs[0].path, starts[3], |payload| payload[56] ^= 0xFF);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert!(out.runs.is_empty(), "no frame was damaged");
     for (door, halt) in [("to head", out.halt_to_head()), ("anywhere", out.halt_anywhere())] {
         match halt {
@@ -855,16 +843,11 @@ fn a_halt_names_the_run_before_the_chain_and_only_a_history_read_halts_above_the
 fn corrupt_marker_lands_on_next_record() {
     // T2 = seqs 2..=3; corrupt T2's MARKER. The resync lands on T3's first
     // record (seq 4) — a record landing: at = seq, inferred max = seq − 1.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]);
-    write_txn(&mut writer, 4, vec![rec(40)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal(a_composite_between_two());
     let starts = frame_starts(&segs[0].path);
     // Frames: 0=T1 rec, 1=T1 marker, 2..=3=T2 recs, 4=T2 marker, 5=T3 rec, 6=T3 marker.
-    flip_byte(&segs[0].path, starts[4] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[4]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(
         ends(&out),
         vec![&RunEnd::Landed {
@@ -884,17 +867,15 @@ fn a_record_a_run_lands_on_cannot_vouch_for_its_group() {
     // to close it is the run's to explain — here, above the committed head,
     // §7's torn tail — and never the edited-transaction verdict, which would
     // halt an open on a group the run may have eaten from.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]); // seqs 2, 3: the last transaction
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal([
+        (1, vec![rec(10)]),
+        (2, vec![rec(20), rec(21)]), // seqs 2, 3: the last transaction
+    ]);
     let starts = frame_starts(&segs[0].path);
     // Frames: 0=T1 rec, 1=T1 marker, 2..=3=T2 recs, 4=T2 marker. Rot T2's
     // FIRST record: the resync lands on its second, which opens the group.
-    flip_byte(&segs[0].path, starts[2] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[2]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(
         ends(&out),
         vec![&RunEnd::Landed {
@@ -912,18 +893,14 @@ fn resync_rejects_coincidental_magic_inside_payload() {
     // A record whose bytes contain the magic word; corrupt its frame. The
     // resync must reject the embedded magic (its crc check fails) and land
     // on the real next frame — T1's marker (§1/§7).
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
     let mut embedded_magic = Vec::new();
     embedded_magic.extend_from_slice(b"xx");
     embedded_magic.extend_from_slice(&MAGIC);
     embedded_magic.extend_from_slice(b"yyyyyyyy");
-    write_txn(&mut writer, 1, vec![embedded_magic]);
-    write_txn(&mut writer, 2, vec![rec(20)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![embedded_magic]), (2, vec![rec(20)])]);
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[0] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[0]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(
         ends(&out),
         vec![&RunEnd::Landed {
@@ -944,8 +921,6 @@ fn resynchronization_over_planted_frame_headers_is_bounded() {
     // whose CRC must be computed: without a budget the scan does
     // (payload / 16) × (claimed len) bytes of work — quadratic in a record
     // whose size the caller chooses, and an `open()` that never returns.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
     let mut evil = Vec::new();
     while evil.len() < 256 * 1024 {
         evil.extend_from_slice(&MAGIC);
@@ -953,11 +928,9 @@ fn resynchronization_over_planted_frame_headers_is_bounded() {
         evil.extend_from_slice(&0u32.to_le_bytes()); // a crc that will not
         evil.extend_from_slice(&[0u8; 4]);
     }
-    write_txn(&mut writer, 1, vec![evil]);
-    write_txn(&mut writer, 2, vec![rec(20)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![evil]), (2, vec![rec(20)])]);
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[0] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segs[0].path, starts[0]);
 
     // The scan refuses, at the base's own coordinate. That refusal is the
     // whole of what there is to check here: what such a scan derived is a
@@ -1003,13 +976,9 @@ fn resynchronization_charges_every_rejection_even_between_intact_frames() {
     while evil.len() < 256 * 1024 {
         evil.extend_from_slice(&unit);
     }
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![evil]);
-    write_txn(&mut writer, 2, vec![rec(20)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![evil]), (2, vec![rec(20)])]);
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[0] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segs[0].path, starts[0]);
 
     let fail = scan(&segs, 0, None, CHAIN_GENESIS).err();
     assert!(
@@ -1026,11 +995,7 @@ fn a_segment_longer_than_any_writer_produces_is_refused_before_it_is_read() {
     // writer here produces a segment past `MAX_SEGMENT_LEN`, so one past it
     // is refused on its length alone — the scan's refusal, fatal at any
     // height, with nothing derived from a prefix.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal([(1, vec![rec(10)])]);
     // Sparse: the length costs no disk.
     OpenOptions::new()
         .write(true)
@@ -1062,21 +1027,10 @@ fn a_segment_longer_than_any_writer_produces_is_refused_before_it_is_read() {
 
 #[test]
 fn torn_tail_reaches_eof() {
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20)]);
+    let (_dir, _writer, segs) = open_journal([(1, vec![rec(10)]), (2, vec![rec(20)])]);
     // Crash mid-append: a partial header at the tail.
-    {
-        use std::io::Write as _;
-        let mut f = OpenOptions::new()
-            .append(true)
-            .open(segment_path(dir.path(), 1))
-            .unwrap();
-        f.write_all(&[0xAB, 0xCD, 0xEF]).unwrap();
-    }
-    let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    append_to(&segs[0].path, &[0xAB, 0xCD, 0xEF]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(ends(&out), vec![&RunEnd::Eof]);
     assert_eq!(out.committed_head, 2);
     assert_eq!(committed_seqs(&out), vec![1, 2]);
@@ -1098,19 +1052,8 @@ fn torn_tail_reaches_eof() {
 /// cleared by a whole directory's copy.
 #[test]
 fn a_corrupt_runs_account_names_its_files_and_whether_they_alone_restore_the_journal() {
-    let fixture = || {
-        let dir = tempdir().unwrap();
-        let mut writer = fresh_writer(dir.path());
-        write_txn(&mut writer, 1, vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]); // fills seg-1
-        write_txn(&mut writer, 2, vec![rec(20)]); // rotates into seg-2
-        write_txn(&mut writer, 3, vec![rec(30)]);
-        drop(writer);
-        let segs = list_segments(dir.path()).unwrap();
-        assert_eq!(segs.len(), 2, "the fixture rotates");
-        (dir, segs)
-    };
     let halted = |segs: &[SegmentMeta]| -> (u64, String) {
-        let out = scan(segs, 0, None, CHAIN_GENESIS).unwrap();
+        let out = scan_from_genesis(segs);
         match out.halt_to_head() {
             Some((at, Some(cause))) => (at, cause.to_string()),
             other => panic!("expected a run inside the committed region, got {other:?}"),
@@ -1120,9 +1063,9 @@ fn a_corrupt_runs_account_names_its_files_and_whether_they_alone_restore_the_jou
 
     // T1's record rotted: the run lies in the closed seg-1, from T1's record
     // to the marker it lands on — seg-1 alone restores it.
-    let (_dir, segs) = fixture();
+    let (_dir, segs) = rotated_journal();
     let seg1 = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, seg1[0] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segs[0].path, seg1[0]);
     let (at, cause) = halted(&segs);
     assert_eq!(at, 2);
     for named in [
@@ -1136,9 +1079,9 @@ fn a_corrupt_runs_account_names_its_files_and_whether_they_alone_restore_the_jou
 
     // T1's marker rotted: the run reaches seg-1's end and lands on the first
     // frame of seg-2 — whose bytes hold none of it — so seg-1 alone again.
-    let (_dir, segs) = fixture();
+    let (_dir, segs) = rotated_journal();
     let seg1 = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, seg1[1] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segs[0].path, seg1[1]);
     let (at, cause) = halted(&segs);
     assert_eq!(at, 2);
     let reaching = format!("corrupt run in seg-1.wal from byte {} to its end", seg1[1]);
@@ -1147,11 +1090,11 @@ fn a_corrupt_runs_account_names_its_files_and_whether_they_alone_restore_the_jou
 
     // T1's marker and T2's record rotted: the run spans both segments and
     // reaches into the active one, which no copy of one file restores.
-    let (_dir, segs) = fixture();
+    let (_dir, segs) = rotated_journal();
     let seg1 = frame_starts(&segs[0].path);
     let seg2 = frame_starts(&segs[1].path);
-    flip_byte(&segs[0].path, seg1[1] + FRAME_HEADER_LEN + 1);
-    flip_byte(&segs[1].path, seg2[0] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segs[0].path, seg1[1]);
+    rot_frame(&segs[1].path, seg2[0]);
     let (at, cause) = halted(&segs);
     assert_eq!(at, 3);
     let spanning =
@@ -1178,24 +1121,15 @@ fn a_corrupt_runs_account_names_its_files_and_whether_they_alone_restore_the_jou
 /// all.
 #[test]
 fn an_intact_frame_no_torn_write_leaves_is_counted_where_the_tail_holds_it() {
-    let journal_of_three = || {
-        let dir = tempdir().unwrap();
-        let mut writer = fresh_writer(dir.path());
-        write_txn(&mut writer, 1, vec![rec(10)]);
-        write_txn(&mut writer, 2, vec![rec(20)]);
-        write_txn(&mut writer, 3, vec![rec(30)]);
-        dir
-    };
     // Frames: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker, 4=T3 rec, 5=T3 marker.
 
     // The LAST transaction's record rotted: its marker stands intact, closes
     // nothing, and lies in the tail.
-    let dir = journal_of_three();
-    let segs = list_segments(dir.path()).unwrap();
+    let (dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[4] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segs[0].path, starts[4]);
     let found = fs::read(&segs[0].path).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.committed_head, 2, "the rotted transaction is cut as the tail");
     assert_eq!(out.tail_intact, 1, "its intact marker is counted");
     assert_eq!(out.tail_claimed, Some(3), "…with the position T3's acknowledgement named");
@@ -1213,11 +1147,10 @@ fn an_intact_frame_no_torn_write_leaves_is_counted_where_the_tail_holds_it() {
 
     // T2's record rotted: T2's marker is as intact, and T3 commits after it,
     // so it lies in no tail.
-    let dir = journal_of_three();
-    let segs = list_segments(dir.path()).unwrap();
+    let (dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[2] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[2]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.committed_head, 3);
     assert_eq!(out.tail_intact, 0, "a commit after it resets the count");
     assert_eq!(out.tail_claimed, None, "…and the claim beside it");
@@ -1232,17 +1165,12 @@ fn an_intact_frame_no_torn_write_leaves_is_counted_where_the_tail_holds_it() {
 /// and closing nothing, so the tail holds an intact frame no torn write
 /// leaves and the cut keeps it. Beside the directory come the segment's
 /// path, its bytes as found and the byte the cut begins at, T3's record's.
-fn the_last_transaction_rotted() -> (tempfile::TempDir, PathBuf, Vec<u8>, usize) {
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    for seq in 1..=3 {
-        write_txn(&mut writer, seq, vec![rec(seq * 10)]);
-    }
-    drop(writer);
-    let segment = segment_path(dir.path(), 1);
+fn the_last_transaction_rotted() -> (TempDir, PathBuf, Vec<u8>, usize) {
+    let (dir, segs) = closed_journal(three_singles());
+    let segment = segs[0].path.clone();
     let starts = frame_starts(&segment);
     // Frames: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker, 4=T3 rec, 5=T3 marker.
-    flip_byte(&segment, starts[4] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segment, starts[4]);
     let found = fs::read(&segment).unwrap();
     (dir, segment, found, starts[4])
 }
@@ -1258,7 +1186,7 @@ fn the_last_transaction_rotted() -> (tempfile::TempDir, PathBuf, Vec<u8>, usize)
 fn a_keep_that_fails_cuts_nothing_and_leaves_no_copy() {
     let (dir, segment, found, from) = the_last_transaction_rotted();
     let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.tail_intact, 1, "the fixture's tail holds an intact frame");
     let kept = format!("seg-1.wal.cut-{from}");
 
@@ -1295,7 +1223,7 @@ fn an_unfinished_keep_is_completed_in_place_and_an_earlier_cuts_bytes_are_never_
     let kept = format!("seg-1.wal.cut-{from}");
     fs::write(dir.path().join(&kept), &tail[..tail.len() / 2]).unwrap();
     let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     let cut = truncate_tail(dir.path(), &out, true, &Seam::default()).unwrap();
     assert_eq!(cut.kept, vec![kept.clone()], "the copy a crash cut short, completed in place");
     assert_eq!(fs::read(dir.path().join(&kept)).unwrap(), tail);
@@ -1306,7 +1234,7 @@ fn an_unfinished_keep_is_completed_in_place_and_an_earlier_cuts_bytes_are_never_
     let earlier = b"an earlier cut's bytes, kept under the name this cut's would take";
     fs::write(dir.path().join(&kept), earlier).unwrap();
     let segs = list_segments(dir.path()).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     let cut = truncate_tail(dir.path(), &out, true, &Seam::default()).unwrap();
     assert_eq!(cut.kept, vec![format!("{kept}.1")], "the copy takes the next name");
     assert_eq!(fs::read(dir.path().join(&kept)).unwrap(), earlier, "the earlier cut's, whole");
@@ -1322,18 +1250,16 @@ fn an_unfinished_keep_is_completed_in_place_and_an_earlier_cuts_bytes_are_never_
 /// own end, and the cut begins at seg-2's first byte.
 #[test]
 fn a_tail_of_whole_segments_is_moved_aside_and_a_failed_keep_moves_them_back() {
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]); // fills seg-1
-    write_txn(&mut writer, 2, vec![vec![8u8; SEGMENT_ROTATE_BYTES as usize]]); // seg-2, filled
-    write_txn(&mut writer, 3, vec![rec(30)]); // rotates into seg-3
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (dir, segs) = closed_journal([
+        (1, full_segment()), // fills seg-1
+        (2, vec![vec![8u8; SEGMENT_ROTATE_BYTES as usize]]), // seg-2, filled
+        (3, vec![rec(30)]), // rotates into seg-3
+    ]);
     assert_eq!(segs.len(), 3, "the fixture rotates twice");
-    flip_byte(&segs[1].path, frame_starts(&segs[1].path)[0] + FRAME_HEADER_LEN + 1); // T2's record
-    flip_byte(&segs[2].path, frame_starts(&segs[2].path)[1] + FRAME_HEADER_LEN + 1); // T3's marker
+    rot_frame(&segs[1].path, frame_starts(&segs[1].path)[0]); // T2's record
+    rot_frame(&segs[2].path, frame_starts(&segs[2].path)[1]); // T3's marker
     let found: Vec<Vec<u8>> = segs.iter().map(|seg| fs::read(&seg.path).unwrap()).collect();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert_eq!((out.committed_head, out.tail_intact), (1, 1), "T2's intact marker closes nothing");
 
     fs::remove_file(&segs[2].path).unwrap();
@@ -1367,17 +1293,15 @@ fn a_tail_of_whole_segments_is_moved_aside_and_a_failed_keep_moves_them_back() {
 fn a_corrupt_run_below_the_base_is_passed_over_counted_and_accounted() {
     // A closed segment straddling the base: seg-1 holds T1 and T2, seg-3
     // holds T3. seg-1: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]); // fills seg-1
-    write_txn(&mut writer, 3, vec![rec(30)]); // rotates into seg-3
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal([
+        (1, vec![rec(10)]),
+        (2, full_segment()), // fills seg-1
+        (3, vec![rec(30)]), // rotates into seg-3
+    ]);
     assert_eq!(segs.len(), 2, "the fixture rotates");
     let seg1 = frame_starts(&segs[0].path);
     let t1_chain = chain_of_marker_at(&segs[0].path, seg1[1]);
-    flip_byte(&segs[0].path, seg1[0] + FRAME_HEADER_LEN + 1); // T1's record
+    rot_frame(&segs[0].path, seg1[0]); // T1's record
     let above = scan(&segs, 1, None, t1_chain).unwrap();
     assert!(above.halt_to_head().is_none(), "the base embodies every position the run can hold");
     let (count, first) = above.runs_passed_over();
@@ -1396,23 +1320,17 @@ fn a_corrupt_run_below_the_base_is_passed_over_counted_and_accounted() {
     }
     // From genesis — a base below the run — the same run halts, at the
     // coordinate after the marker it landed on, and is passed over by nothing.
-    let genesis = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let genesis = scan_from_genesis(&segs);
     assert!(matches!(genesis.halt_anywhere(), Some((2, Some(_)))), "the run below meets genesis");
     assert_eq!(genesis.runs_passed_over(), (0, None));
 
     // In the ACTIVE segment: T2's record rotted under a base at 2. The run
     // stays until its segment closes and a landing reclaims below it.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    for seq in 1..=3 {
-        write_txn(&mut writer, seq, vec![rec(seq * 10)]);
-    }
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
     // Frames: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker, 4=T3 rec, 5=T3 marker.
     let t2_chain = chain_of_marker_at(&segs[0].path, starts[3]);
-    flip_byte(&segs[0].path, starts[2] + FRAME_HEADER_LEN + 1);
+    rot_frame(&segs[0].path, starts[2]);
     let out = scan(&segs, 2, None, t2_chain).unwrap();
     assert!(out.halt_to_head().is_none());
     let (count, first) = out.runs_passed_over();
@@ -1432,15 +1350,11 @@ fn a_corrupt_run_below_the_base_is_passed_over_counted_and_accounted() {
 
     // Junk AHEAD of the journal's first frame: the run lands on T1's record,
     // inferred to hold no position, which no base lies below.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    drop(writer);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal([(1, vec![rec(10)])]);
     let mut prefixed = vec![0xABu8; 8];
     prefixed.extend(fs::read(&segs[0].path).unwrap());
     fs::write(&segs[0].path, prefixed).unwrap();
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let out = scan_from_genesis(&segs);
     assert!(
         out.runs.iter().any(|run| run.end == RunEnd::Landed { inferred_max: 0, at: 1 }),
         "the junk is a run"
@@ -1453,16 +1367,15 @@ fn the_cut_names_the_segment_holding_the_last_committed_marker() {
     // A rotation, then a crash leaving the NEW segment's transaction
     // torn: the cut aims at the older segment's marker end, and the whole
     // younger segment is tail to discard (§7).
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]); // fills seg-1
-    write_txn(&mut writer, 2, vec![rec(20)]); // rotates into seg-2
-    let segs = list_segments(dir.path()).unwrap();
+    let (dir, writer, segs) = open_journal([
+        (1, full_segment()), // fills seg-1
+        (2, vec![rec(20)]), // rotates into seg-2
+    ]);
     assert_eq!(segs.len(), 2, "the fixture rotates");
     // Tear seg-2's marker: its txn is no longer committed.
     let starts = frame_starts(&segs[1].path);
-    flip_byte(&segs[1].path, starts[1] + FRAME_HEADER_LEN + 1);
-    let out = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[1].path, starts[1]);
+    let out = scan_from_genesis(&segs);
     assert_eq!(out.committed_head, 1);
     let tail = out.tail.as_ref().expect("a scanned region has a cut");
     assert_eq!(tail.segment, segs[0].path);
@@ -1483,12 +1396,11 @@ fn the_cut_names_the_segment_holding_the_last_committed_marker() {
 
 #[test]
 fn a_boundary_is_what_a_committed_marker_closes_and_its_nearest_never_lies_below_the_base() {
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21), rec(22)]); // seqs 2..=4: boundary 4
-    write_txn(&mut writer, 5, vec![rec(50)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([
+        (1, vec![rec(10)]),
+        (2, vec![rec(20), rec(21), rec(22)]), // seqs 2..=4: boundary 4
+        (5, vec![rec(50)]),
+    ]);
     let closed = |s_load: u64, at: u64| {
         scan(&segs, s_load, Some(at), CHAIN_GENESIS)
             .unwrap()
@@ -1517,12 +1429,7 @@ fn a_bound_keeps_what_a_fold_to_it_reads_and_drops_the_rest() {
     // is the records at or below `bound`, and the judgment of `bound` itself
     // — so the edge is inclusive at both, and a bound that dropped its own
     // coordinate would answer a short world.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]); // a composite: boundary 3
-    write_txn(&mut writer, 4, vec![rec(40)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal(a_composite_between_two());
 
     let out = scan(&segs, 0, Some(3), CHAIN_GENESIS).unwrap();
     assert_eq!(committed_seqs(&out), vec![1, 2, 3], "the bound is inclusive");
@@ -1547,12 +1454,7 @@ fn the_chain_at_a_boundary_is_its_capture_and_its_absence_the_nearest_below() {
     // to a boundary holds the chain the marker closing it carries, and a
     // scan collected to an interior coordinate holds none — answered with
     // the nearest boundary below.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    write_txn(&mut writer, 2, vec![rec(20), rec(21)]); // a composite: boundary 3
-    write_txn(&mut writer, 4, vec![rec(40)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal(a_composite_between_two());
     let starts = frame_starts(&segs[0].path);
     let chain_closing =
         |out: &ScanOutcome, at: u64| out.closing_marker(at).map(|closing| closing.chain);
@@ -1598,10 +1500,7 @@ fn a_slot_past_the_cap_at_rest_closes_no_boundary_and_panics_nothing() {
     // same rule: a marker whose blob `Attestation::new` refuses must be an
     // undecodable frame here, never a commit whose conversion panics under
     // `GET /chain?at=N`.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    drop(writer);
+    let (_dir, segs) = closed_journal([(1, vec![rec(10)])]);
     // T2 by hand: its record, then a marker whose slot is one byte past the
     // cap — checksum and CRCs honest, so only the slot refuses.
     let record = codec()
@@ -1619,15 +1518,7 @@ fn a_slot_past_the_cap_at_rest_closes_no_boundary_and_panics_nothing() {
     let mut buf = Vec::new();
     push_frame(&mut buf, &record).unwrap();
     push_frame(&mut buf, &codec().serialize(&FramePayload::Marker(wide)).unwrap()).unwrap();
-    {
-        use std::io::Write as _;
-        let mut f = OpenOptions::new()
-            .append(true)
-            .open(segment_path(dir.path(), 1))
-            .unwrap();
-        f.write_all(&buf).unwrap();
-    }
-    let segs = list_segments(dir.path()).unwrap();
+    append_to(&segs[0].path, &buf);
     let out = scan(&segs, 0, Some(2), CHAIN_GENESIS).unwrap();
     assert_eq!(
         ends(&out),
@@ -1649,11 +1540,8 @@ fn a_boundary_asked_of_a_scan_not_collected_to_it_is_refused_as_the_callers_bug(
     // The capture is keyed on the collection bound and on nothing else, so
     // a scan collected to anything but the boundary asked would answer a
     // boundary `transact` returned as no boundary at all.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    let segs = list_segments(dir.path()).unwrap();
-    let _ = scan(&segs, 0, None, CHAIN_GENESIS).unwrap().closing_marker(1);
+    let (_dir, _writer, segs) = open_journal([(1, vec![rec(10)])]);
+    let _ = scan_from_genesis(&segs).closing_marker(1);
 }
 
 #[test]
@@ -1668,7 +1556,7 @@ fn a_boundary_scan_captures_every_committed_marker_above_the_base_and_collects_n
     let dir = tempdir().unwrap();
     let mut writer = fresh_writer(dir.path());
     let attestation = Attestation::new(1, vec![0xA5; 5]).unwrap();
-    write_txn(&mut writer, 1, vec![vec![7u8; SEGMENT_ROTATE_BYTES as usize]]); // fills seg-1
+    write_txn(&mut writer, 1, full_segment()); // fills seg-1
     writer
         .commit_txn(2, vec![rec(20)], Some(&attestation), |_| {}) // rotates into seg-2
         .expect("fixture commit");
@@ -1695,7 +1583,7 @@ fn a_boundary_scan_captures_every_committed_marker_above_the_base_and_collects_n
     assert_eq!(tail.segment, segs[1].path);
     assert_eq!(tail.offset, fs::metadata(&segs[1].path).unwrap().len());
     assert_eq!(
-        committed_seqs(&scan(&segs, 0, None, CHAIN_GENESIS).unwrap()),
+        committed_seqs(&scan_from_genesis(&segs)),
         vec![1, 2, 3, 4, 5],
         "the record scan over the same region keeps every record"
     );
@@ -1727,25 +1615,16 @@ fn a_boundary_scan_judges_the_at_rest_verdicts_as_a_record_scan_does() {
     let halt_of = |out: &ScanOutcome| {
         out.halt_anywhere().map(|(at, cause)| (at, cause.map(|c| c.to_string())))
     };
-    let journal_of_three = || {
-        let dir = tempdir().unwrap();
-        let mut writer = fresh_writer(dir.path());
-        write_txn(&mut writer, 1, vec![rec(10)]);
-        write_txn(&mut writer, 2, vec![rec(20)]);
-        write_txn(&mut writer, 3, vec![rec(30)]);
-        dir
-    };
     // Frames: 0=T1 rec, 1=T1 marker, 2=T2 rec, 3=T2 marker, 4=T3 rec, 5=T3 marker.
 
     // T2's record rotted: the run lands on T2's marker and T3's link breaks;
     // the run speaks, with the account of where its bytes lie, from either
     // mode — and the list the boundary scan holds is missing exactly the
     // commit the run ate, which is why a caller halts before reading it.
-    let dir = journal_of_three();
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
-    flip_byte(&segs[0].path, starts[2] + FRAME_HEADER_LEN + 1);
-    let records = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    rot_frame(&segs[0].path, starts[2]);
+    let records = scan_from_genesis(&segs);
     let boundaries = scan_boundaries(&segs, 0, CHAIN_GENESIS).unwrap();
     match halt_of(&records) {
         Some((3, Some(cause))) => assert!(cause.starts_with("corrupt run in seg-1.wal"), "{cause}"),
@@ -1758,11 +1637,10 @@ fn a_boundary_scan_judges_the_at_rest_verdicts_as_a_record_scan_does() {
 
     // No run, T2's chain field rewritten consistently: the chain's verdict,
     // with its account, from either mode.
-    let dir = journal_of_three();
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, segs) = closed_journal(three_singles());
     let starts = frame_starts(&segs[0].path);
     rewrite_payload(&segs[0].path, starts[3], |payload| payload[56] ^= 0xFF);
-    let records = scan(&segs, 0, None, CHAIN_GENESIS).unwrap();
+    let records = scan_from_genesis(&segs);
     let boundaries = scan_boundaries(&segs, 0, CHAIN_GENESIS).unwrap();
     match halt_of(&records) {
         Some((2, Some(cause))) => assert!(cause.contains("chain break"), "{cause}"),
@@ -1777,10 +1655,7 @@ fn a_fold_asked_of_a_boundary_scan_is_refused_as_the_callers_bug() {
     // The boundary mode kept no record, so a fold over its outcome would
     // answer `Ok` with a world missing every record above the base: a
     // caller's bug, refused as a fold past the collection bound is.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![rec(10)])]);
     let _ = scan_boundaries(&segs, 0, CHAIN_GENESIS).unwrap().records_to(1);
 }
 
@@ -1790,10 +1665,7 @@ fn a_boundary_asked_of_a_boundary_scan_is_refused_as_the_callers_bug() {
     // A boundary scan captures no closing marker — it lists every boundary
     // instead — so a boundary judgment asked of it would answer a boundary
     // `transact` returned as no boundary at all.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![rec(10)])]);
     let _ = scan_boundaries(&segs, 0, CHAIN_GENESIS).unwrap().closing_marker(1);
 }
 
@@ -1802,10 +1674,7 @@ fn a_boundary_asked_of_a_boundary_scan_is_refused_as_the_callers_bug() {
 fn the_boundaries_asked_of_a_record_scan_are_refused_as_the_callers_bug() {
     // A record scan captures the one marker closing its bound and lists
     // none, so asking it for the list would answer every boundary as absent.
-    let dir = tempdir().unwrap();
-    let mut writer = fresh_writer(dir.path());
-    write_txn(&mut writer, 1, vec![rec(10)]);
-    let segs = list_segments(dir.path()).unwrap();
+    let (_dir, _writer, segs) = open_journal([(1, vec![rec(10)])]);
     let _ = scan(&segs, 0, Some(1), CHAIN_GENESIS).unwrap().into_boundaries();
 }
 

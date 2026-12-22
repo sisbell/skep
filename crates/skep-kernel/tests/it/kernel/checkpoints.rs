@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::*;
-use crate::mutilate::{ckpt_file, flip_byte, seg_file};
+use crate::mutilate::{ckpt_file, flip_last_byte, seg_file};
 use skep_kernel::{CheckpointError, HistoryError, LandedStep, Reclaim};
 use tempfile::tempdir;
 
@@ -33,10 +33,7 @@ fn deferred_every(n: u64) -> CheckpointPolicy {
 /// call does and clears nothing it needs to.
 #[test]
 fn a_deferred_crossing_sets_the_due_flag_and_the_callers_checkpoint_services_it() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 4);
-    cfg.checkpoint = deferred_every(2);
-    let k = Kernel::open(cfg, genesis()).unwrap();
+    let (dir, k) = board_under(4, deferred_every(2));
     assert!(!k.checkpoint_due(), "nothing has crossed");
     commit(&k, 1);
     assert!(!k.checkpoint_due(), "1 of 2");
@@ -70,15 +67,10 @@ fn a_deferred_crossing_sets_the_due_flag_and_the_callers_checkpoint_services_it(
 /// after, and a caller's own `checkpoint()` moves neither.
 #[test]
 fn a_second_crossing_with_the_flag_set_runs_inline_as_the_backstop() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 8);
-    cfg.checkpoint = deferred_every(2);
-    let k = Kernel::open(cfg, genesis()).unwrap();
+    let (dir, k) = board_under(8, deferred_every(2));
     assert_eq!(k.inline_checkpoints(), 0, "nothing has run inline");
     assert_eq!(k.last_inline_checkpoint_failure(), None);
-    for x in 1..=8u64 {
-        commit(&k, x);
-    }
+    commit_each(&k, 1..=8);
     // Crossings at 2, 4, 6, 8: the first and third deferred (nobody
     // services them), the second and fourth the backstop's, inline.
     assert!(!ckpt_file(dir.path(), 2).exists(), "the first crossing was deferred");
@@ -92,8 +84,7 @@ fn a_second_crossing_with_the_flag_set_runs_inline_as_the_backstop() {
     let last = k.last_inline_checkpoint().expect("an inline run happened");
     assert_eq!((last.after, last.outcome), (Seq(8), Ok(Seq(8))), "run by the commit at 8");
     assert!(!k.checkpoint_due(), "an inline run clears the flag it was the backstop for");
-    commit(&k, 9);
-    commit(&k, 10);
+    commit_each(&k, [9, 10]);
     assert!(k.checkpoint_due(), "…and the next crossing is deferred");
     assert_eq!(checkpoint_count(dir.path()), 2);
     assert_eq!(k.inline_checkpoints(), 2, "a deferred crossing runs nothing inline");
@@ -121,11 +112,9 @@ fn a_second_crossing_with_the_flag_set_runs_inline_as_the_backstop() {
     assert_eq!(k.last_inline_checkpoint_failure(), Some(text), "…and clears no text");
     // The next backstop run lands, and the text says so: the answer is the
     // last run's, not the last failure's.
-    commit(&k, 13);
-    commit(&k, 14);
+    commit_each(&k, [13, 14]);
     assert!(k.checkpoint_due(), "deferred again");
-    commit(&k, 15);
-    commit(&k, 16);
+    commit_each(&k, [15, 16]);
     assert!(ckpt_file(dir.path(), 16).exists(), "the backstop ran inline");
     assert_eq!(k.inline_checkpoints(), 4);
     assert_eq!(k.last_inline_checkpoint_failure(), None, "the last inline run landed");
@@ -140,21 +129,11 @@ fn a_second_crossing_with_the_flag_set_runs_inline_as_the_backstop() {
 /// the figure recorded is at least the hold, and the run is the commit at 1's.
 #[test]
 fn an_inline_runs_record_holds_the_time_it_kept_its_commit_waiting() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 4);
-    cfg.checkpoint = CheckpointPolicy::EveryN(1); // every commit crosses, inline
-    let gate = Gate::new();
-    let k = Arc::new(Kernel::open(cfg, GatedWorld { items: vec![], gate: Some(gate.clone()) }).unwrap());
+    // Every commit crosses, inline.
+    let (_dir, gate, k) = gated_board(CheckpointPolicy::EveryN(1));
     let writer = {
         let k = Arc::clone(&k);
-        thread::spawn(move || {
-            k.transact(&[], |stg| {
-                stg.push(1);
-                Ok::<(), ()>(())
-            })
-            .unwrap()
-            .1
-        })
+        thread::spawn(move || try_commit(&k, 1).unwrap().1)
     };
     gate.entered.wait(); // the commit installed, its inline checkpoint parked in the serialize
     assert_eq!(k.current_seq(), Seq(1), "the commit landed before its checkpoint ran");
@@ -174,13 +153,8 @@ fn an_inline_runs_record_holds_the_time_it_kept_its_commit_waiting() {
 /// them.
 #[test]
 fn an_inline_arms_crossings_are_counted_as_the_backstops_are() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 8);
-    cfg.checkpoint = CheckpointPolicy::EveryN(2);
-    let k = Kernel::open(cfg, genesis()).unwrap();
-    for x in 1..=6u64 {
-        commit(&k, x);
-    }
+    let (dir, k) = board_under(8, CheckpointPolicy::EveryN(2));
+    commit_each(&k, 1..=6);
     assert_eq!(checkpoint_count(dir.path()), 3, "crossings at 2, 4 and 6");
     assert_eq!(k.inline_checkpoints(), 3, "each ran inline, and each counted");
     assert_eq!(k.last_inline_checkpoint_failure(), None);
@@ -242,6 +216,16 @@ impl WorldState for GatedWorld {
     }
 }
 
+/// An empty board of a [`GatedWorld`] under the trigger `checkpoint`: its
+/// directory, the gate, and the kernel, shared.
+fn gated_board(checkpoint: CheckpointPolicy) -> (TempDir, Arc<Gate>, Arc<Kernel<GatedWorld>>) {
+    let dir = tempdir().unwrap();
+    let gate = Gate::new();
+    let world = GatedWorld { items: vec![], gate: Some(gate.clone()) };
+    let k = Arc::new(Kernel::open(cfg_under(dir.path(), 4, checkpoint), world).unwrap());
+    (dir, gate, k)
+}
+
 /// THE FLAG IS CLEARED BEFORE THE RUN, not after it: a checkpoint started
 /// with the flag set clears it at its start, so a crossing DURING the run
 /// finds it clear, sets it again and runs nothing inline — the thread
@@ -252,19 +236,8 @@ impl WorldState for GatedWorld {
 /// loaded, at or below the head the crossing moved.
 #[test]
 fn the_flag_is_cleared_before_the_run_so_a_crossing_during_it_leaves_it_set_after() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 4);
-    cfg.checkpoint = deferred_every(2);
-    let gate = Gate::new();
-    let k = Arc::new(Kernel::open(cfg, GatedWorld { items: vec![], gate: Some(gate.clone()) }).unwrap());
-    let commit = |x: u64| {
-        k.transact(&[], |stg| {
-            stg.push(x);
-            Ok::<(), ()>(())
-        })
-        .unwrap()
-        .1
-    };
+    let (dir, gate, k) = gated_board(deferred_every(2));
+    let commit = |x: u64| try_commit(&k, x).unwrap().1;
     commit(1);
     commit(2);
     assert!(k.checkpoint_due(), "the first crossing");
@@ -302,24 +275,17 @@ fn the_flag_is_cleared_before_the_run_so_a_crossing_during_it_leaves_it_set_afte
 /// the files are the witness.
 #[test]
 fn either_of_crosses_on_the_count_or_the_bytes_whichever_first_and_resets_both() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 8);
-    cfg.checkpoint = CheckpointPolicy::EitherOf(
+    let (dir, k) = board_under(8, CheckpointPolicy::EitherOf(
         Box::new(CheckpointPolicy::EveryN(3)),
         Box::new(CheckpointPolicy::JournalBytes(4096)),
-    );
-    let k = Kernel::open(cfg, genesis()).unwrap();
+    ));
     assert_eq!(commit_blob(&k), Seq(1)); // one commit, far past the byte bound
     assert!(ckpt_file(dir.path(), 1).exists(), "the BYTES crossed first");
-    for x in 2..=3u64 {
-        commit(&k, x); // 1 and 2 of 3: the count's window restarted at 1
-    }
+    commit_each(&k, 2..=3); // 1 and 2 of 3: the count's window restarted at 1
     assert_eq!(checkpoint_count(dir.path()), 1, "a byte crossing reset the count's window too");
     commit(&k, 4);
     assert!(ckpt_file(dir.path(), 4).exists(), "the COUNT crossed: 3 of 3 since 1");
-    for x in 5..=6u64 {
-        commit(&k, x); // 1 and 2 of 3, a few dozen bytes each
-    }
+    commit_each(&k, 5..=6); // 1 and 2 of 3, a few dozen bytes each
     assert_eq!(checkpoint_count(dir.path()), 2);
     assert_eq!(commit_blob(&k), Seq(7));
     assert!(ckpt_file(dir.path(), 7).exists(), "the bytes crossed again, at 3 of 3 as well");
@@ -333,13 +299,8 @@ fn either_of_crosses_on_the_count_or_the_bytes_whichever_first_and_resets_both()
 /// lands. A policy holding no byte bound answers that nothing moved.
 #[test]
 fn set_cadence_bytes_moves_the_byte_bound_of_a_running_kernel() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 4);
-    cfg.checkpoint = deferred_every(1024);
-    let k = Kernel::open(cfg, genesis()).unwrap();
-    for x in 1..=3u64 {
-        commit(&k, x);
-    }
+    let (dir, k) = board_under(4, deferred_every(1024));
+    commit_each(&k, 1..=3);
     assert!(!k.checkpoint_due(), "3 of 1024, a few dozen bytes of u64::MAX");
     assert!(k.set_cadence_bytes(NonZeroU64::new(1).unwrap()), "the policy held a bound");
     commit(&k, 4);
@@ -354,9 +315,7 @@ fn set_cadence_bytes_moves_the_byte_bound_of_a_running_kernel() {
     );
     // Sized by it, as the daemon does — a bound no small commit reaches.
     assert!(k.set_cadence_bytes(NonZeroU64::new(newest.len * 1024).unwrap()));
-    for x in 5..=8u64 {
-        commit(&k, x);
-    }
+    commit_each(&k, 5..=8);
     assert!(!k.checkpoint_due(), "the bound re-read: nothing crosses");
 
     let bare = Kernel::open(cfg_retain(&dir.path().join("manual"), 2), genesis()).unwrap();
@@ -370,9 +329,7 @@ fn set_cadence_bytes_moves_the_byte_bound_of_a_running_kernel() {
 /// temp file (M-I5 (f): a failed checkpoint keeps no room on the volume).
 #[test]
 fn a_checkpoint_that_fails_past_its_temp_files_creation_leaves_no_tmp() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
     fs::create_dir(ckpt_file(dir.path(), 1)).unwrap();
     let err = k.checkpoint().expect_err("the rename onto a directory is refused");
     assert!(matches!(err, CheckpointError::Io(_)), "got {err:?}");
@@ -389,11 +346,7 @@ fn a_checkpoint_that_fails_past_its_temp_files_creation_leaves_no_tmp() {
 fn checkpoint_surfaces_the_serializers_account_of_an_unencodable_world() {
     let dir = tempdir().unwrap();
     let k = Kernel::open(cfg_fsync(dir.path()), FragileWorld::default()).unwrap();
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(Fragility::Break);
-        Ok(())
-    })
-    .unwrap();
+    try_commit(&k, Fragility::Break).unwrap();
     let err = k
         .checkpoint()
         .expect_err("an unencodable world cannot be checkpointed");
@@ -405,11 +358,7 @@ fn checkpoint_surfaces_the_serializers_account_of_an_unencodable_world() {
     assert_eq!(checkpoint_count(dir.path()), 0);
     assert!(!dir.path().join("checkpoint.tmp").exists());
     // A failed checkpoint is not a poison: the write path still works.
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(Fragility::Sound);
-        Ok(())
-    })
-    .unwrap();
+    try_commit(&k, Fragility::Sound).unwrap();
     assert_eq!(k.current_seq(), Seq(2));
 }
 
@@ -419,9 +368,7 @@ fn a_checkpoint_io_failure_is_retryable_and_never_poisons() {
     // unreclaimed journal, so it is safe to retry — the opposite disposition
     // from `Serialize`, which repeats until `W` itself encodes. The two share
     // one two-arm match, and only one arm was exercised.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 10);
+    let (dir, k) = board(&[10]);
     // The write builds through the FIXED `checkpoint.tmp`, so a directory on
     // that name fails `File::create` (EISDIR).
     fs::create_dir(dir.path().join("checkpoint.tmp")).unwrap();
@@ -442,8 +389,7 @@ fn a_checkpoint_io_failure_is_retryable_and_never_poisons() {
     fs::remove_dir(dir.path().join("checkpoint.tmp")).unwrap();
     assert_eq!(k.checkpoint().unwrap(), Seq(2));
     assert!(ckpt_file(dir.path(), 2).exists());
-    drop(k);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(items(&k), vec![10, 20]);
     assert_eq!(k.current_seq(), Seq(2));
 }
@@ -458,11 +404,8 @@ fn a_checkpoint_io_failure_is_retryable_and_never_poisons() {
 #[test]
 fn a_checkpoint_that_fails_before_its_rename_lands_no_base_and_keeps_no_tmp() {
     for step in [Step::CheckpointCreate, Step::CheckpointSync] {
-        let dir = tempdir().unwrap();
+        let (dir, k) = board_under(4, deferred_every(1));
         let tmp = dir.path().join("checkpoint.tmp");
-        let mut cfg = cfg_retain(dir.path(), 4);
-        cfg.checkpoint = deferred_every(1);
-        let k = Kernel::open(cfg, genesis()).unwrap();
         commit(&k, 10);
         assert!(k.checkpoint_due(), "{step:?}: the crossing set the flag");
         k.fail_the_next(step, io::ErrorKind::StorageFull);
@@ -495,11 +438,9 @@ fn a_checkpoint_that_fails_before_its_rename_lands_no_base_and_keeps_no_tmp() {
 /// not.
 #[test]
 fn a_checkpoint_that_fails_past_its_rename_leaves_the_base_on_disk() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
-    for x in 1..=2u64 {
-        commit(&k, x);
-        assert_eq!(k.checkpoint().unwrap(), Seq(x));
+    let (dir, k) = board(&[]); // retain 2
+    for x in 1..=2 {
+        commit_and_land(&k, [x], x);
     }
     commit(&k, 3);
     k.fail_the_next(Step::CheckpointDirSync, io::ErrorKind::StorageFull);
@@ -520,16 +461,14 @@ fn a_checkpoint_that_fails_past_its_rename_leaves_the_base_on_disk() {
     assert!(k.armed_steps().is_empty(), "the arm fired once");
 
     // The next open loads that base.
-    drop(k);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     let recovery = k.recovery().expect("journaled");
     assert_eq!(recovery.start_point, Seq(3), "the landed base is the start point");
     assert!(recovery.skipped.is_empty());
     assert_eq!(items(&k), vec![1, 2, 3]);
     // …and the next call lands and applies the retention the failed one
     // did not.
-    commit(&k, 4);
-    assert_eq!(k.checkpoint().unwrap(), Seq(4));
+    commit_and_land(&k, [4], 4);
     assert_eq!(checkpoint_count(dir.path()), 2);
     assert!(ckpt_file(dir.path(), 3).exists() && ckpt_file(dir.path(), 4).exists());
 }
@@ -552,8 +491,7 @@ fn a_panic_in_the_checkpoint_write_unwinds_out_of_transact_after_the_commit_land
     for (step, leaves_the_tmp) in [(Step::CheckpointCreate, false), (Step::CheckpointSync, true)] {
         let dir = tempdir().unwrap();
         let tmp = dir.path().join("checkpoint.tmp");
-        let mut cfg = cfg_retain(dir.path(), 4);
-        cfg.checkpoint = deferred_every(1);
+        let cfg = cfg_under(dir.path(), 4, deferred_every(1));
         let k = Kernel::open(cfg.clone(), genesis()).unwrap();
         commit(&k, 1);
         assert!(k.checkpoint_due(), "{step:?}: the first crossing, deferred");
@@ -607,20 +545,11 @@ fn an_auto_triggered_checkpoint_failure_never_fails_the_committed_txn() {
     // path for the checkpoint's error through TxnError — surfacing it would
     // un-acknowledge a real effect. It is logged and dropped.
     let dir = tempdir().unwrap();
-    let mut cfg = cfg_fsync(dir.path());
-    cfg.checkpoint = CheckpointPolicy::EveryN(1);
+    let cfg = cfg_under(dir.path(), 2, CheckpointPolicy::EveryN(1));
     let k = Kernel::open(cfg, FragileWorld::default()).unwrap();
-    k.transact::<_, ()>(&[], |stg| {
-        stg.push(Fragility::Sound);
-        Ok(())
-    })
-    .unwrap();
+    try_commit(&k, Fragility::Sound).unwrap();
     assert!(ckpt_file(dir.path(), 1).exists(), "the auto-trigger is live");
-    let (_, seq) = k
-        .transact::<_, ()>(&[], |stg| {
-            stg.push(Fragility::Break);
-            Ok(())
-        })
+    let (_, seq) = try_commit(&k, Fragility::Break)
         .expect("the commit is durable and installed; its checkpoint's failure is not its own");
     assert_eq!(seq, Seq(2));
     assert!(!ckpt_file(dir.path(), 2).exists()); // the checkpoint did fail
@@ -633,21 +562,16 @@ fn an_auto_triggered_checkpoint_failure_never_fails_the_committed_txn() {
 /// lengths, read before their removal, for one that did.
 #[test]
 fn reclamation_floor_is_the_oldest_retained_checkpoint() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
+    let (dir, k) = board(&[]); // retain 2
     assert_eq!(k.last_reclaimed_bytes(), None, "no landing yet");
-    for _ in 0..4 {
-        commit_blob(&k);
-    }
+    commit_blobs(&k, 4);
     assert_eq!(k.checkpoint().unwrap(), Seq(4));
     assert_eq!(
         k.last_reclaimed_bytes(),
         Some(0),
         "seg-1 is active and never range-reclaimed: a landing that reclaimed nothing says so"
     );
-    for _ in 0..4 {
-        commit_blob(&k); // txn 5 rotates into seg-5 (§1 name-by-firstSeq)
-    }
+    commit_blobs(&k, 4); // txn 5 rotates into seg-5 (§1 name-by-firstSeq)
     assert_eq!(commit_blob(&k), Seq(9)); // …and txn 9 into seg-9, CLOSING seg-5
     assert!(
         seg_file(dir.path(), 9).exists(),
@@ -674,10 +598,8 @@ fn reclamation_floor_is_the_oldest_retained_checkpoint() {
     // That floor is what makes the fallback real: corrupt the newest
     // checkpoint and recovery replays from the older RETAINED base — genesis
     // is gone, so no other base can carry the answer.
-    let cp = ckpt_file(dir.path(), 9);
-    let len = fs::metadata(&cp).unwrap().len();
-    flip_byte(&cp, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    flip_last_byte(&ckpt_file(dir.path(), 9));
+    let k = open(dir.path());
     assert_eq!(items(&k).len(), 9);
     assert_eq!(k.snapshot().world().sum, 9 * BLOB as u64);
     assert_eq!(k.current_seq(), Seq(9));
@@ -702,23 +624,17 @@ fn never_keeps_every_segment_while_the_usual_bases_stand_and_folds_from_genesis_
     let Durability::Fsync { reclaim, .. } = &mut cfg.durability else { unreachable!("journaled") };
     *reclaim = Reclaim::Never;
     let k = Kernel::open(cfg, genesis()).unwrap();
-    for _ in 0..4 {
-        commit_blob(&k); // Seqs 1..=4 fill seg-1 past the threshold
-    }
+    commit_blobs(&k, 4); // Seqs 1..=4 fill seg-1 past the threshold
     assert_eq!(k.checkpoint().unwrap(), Seq(4)); // A
     assert_eq!(k.last_reclaimed_bytes(), Some(0));
-    for _ in 0..4 {
-        commit_blob(&k); // 5 rotates into seg-5; 6..=8 fill it
-    }
+    commit_blobs(&k, 4); // 5 rotates into seg-5; 6..=8 fill it
     assert_eq!(commit_blob(&k), Seq(9)); // 9 rotates into seg-9, CLOSING seg-5
     let a_len = fs::metadata(ckpt_file(dir.path(), 4)).unwrap().len();
     assert_eq!(k.checkpoint().unwrap(), Seq(9)); // B: keeps {A, B}
     // The reclaiming arm drops seg-1 here, wholly below A; this one keeps it.
     assert!(seg_file(dir.path(), 1).exists(), "nothing reclaimed below the oldest base");
     assert_eq!(k.last_reclaimed_bytes(), Some(0), "a landing that reclaimed nothing says so");
-    for _ in 0..3 {
-        commit_blob(&k); // 10..=12 fill seg-9 past the threshold
-    }
+    commit_blobs(&k, 3); // 10..=12 fill seg-9 past the threshold
     assert_eq!(commit_blob(&k), Seq(13)); // 13 rotates into seg-13, CLOSING seg-9
     assert_eq!(k.checkpoint().unwrap(), Seq(13)); // C: keeps {B, C}, removes A
     // Retention as under the other arm: the newest two, the oldest named.
@@ -739,11 +655,10 @@ fn never_keeps_every_segment_while_the_usual_bases_stand_and_folds_from_genesis_
     assert_eq!(world_items(&k.world_at(Seq(2)).unwrap()).len(), 2);
     assert!(k.chain_at(Seq(0)).is_ok(), "genesis itself answers, the journal reaching it");
     assert!(k.attestation_at(Seq(1)).is_ok(), "…and the slot of the first transaction");
-    drop(k);
 
     // The same journal under the reclaiming arm: one more landing, and the
     // segments the other arm kept below the oldest base are gone.
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     assert_eq!(k.recovery().unwrap().start_point, Seq(13), "C loaded");
     assert_eq!(commit(&k, 14), Seq(14));
     assert_eq!(k.checkpoint().unwrap(), Seq(14)); // D: keeps {C, D}, reclaims below C
@@ -772,8 +687,7 @@ fn never_keeps_every_segment_while_the_usual_bases_stand_and_folds_from_genesis_
 /// nothing names nothing.
 #[test]
 fn retention_keeps_the_newest_n_checkpoints() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
+    let (dir, k) = board(&[]); // retain 2
     assert!(k.last_removed_checkpoints().is_empty(), "no landing yet");
     let mut first_len = 0;
     for x in 1..=3u64 {
@@ -795,10 +709,8 @@ fn retention_keeps_the_newest_n_checkpoints() {
     drop(k);
     // What retention keeps is a REAL fallback base: destroy the newest and
     // recovery lands on the whole world from the one below it.
-    let cp = ckpt_file(dir.path(), 3);
-    let len = fs::metadata(&cp).unwrap().len();
-    flip_byte(&cp, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let len = flip_last_byte(&ckpt_file(dir.path(), 3));
+    let k = open(dir.path());
     assert_eq!(items(&k), vec![1, 2, 3]);
     assert_eq!(k.snapshot().world().sum, 6);
     assert_eq!(k.current_seq(), Seq(3));
@@ -809,8 +721,7 @@ fn retention_keeps_the_newest_n_checkpoints() {
     let skipped: Vec<Seq> = recovery.skipped.iter().map(|b| b.seq).collect();
     assert_eq!(skipped, vec![Seq(3)], "B skipped");
     // The first landing after the skip, C = 4, keeps A and C and removes B.
-    commit(&k, 4);
-    assert_eq!(k.checkpoint().unwrap(), Seq(4));
+    commit_and_land(&k, [4], 4);
     assert_eq!(checkpoint_count(dir.path()), 2);
     assert!(ckpt_file(dir.path(), 2).exists(), "A, the base the open loaded from, stands");
     assert!(!ckpt_file(dir.path(), 3).exists(), "B, the skipped base, is removed as excess");
@@ -821,17 +732,15 @@ fn retention_keeps_the_newest_n_checkpoints() {
         "B named as it goes, its damaged file's length beside it"
     );
     let a_len = fs::metadata(ckpt_file(dir.path(), 2)).unwrap().len();
-    drop(k);
     // A second open — A and C sound — skips nothing; with B gone, the damage
     // that refused it can refuse nothing.
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     let recovery = k.recovery().expect("journaled");
     assert_eq!(recovery.start_point, Seq(4));
     assert!(recovery.skipped.is_empty(), "nothing skipped: {recovery:?}");
     assert_eq!(items(&k), vec![1, 2, 3, 4]);
     // …and the landing after that counts as it always did: the newest two.
-    commit(&k, 5);
-    assert_eq!(k.checkpoint().unwrap(), Seq(5));
+    commit_and_land(&k, [5], 5);
     assert!(!ckpt_file(dir.path(), 2).exists(), "A, now the oldest of three, goes");
     assert!(ckpt_file(dir.path(), 4).exists() && ckpt_file(dir.path(), 5).exists());
     assert_eq!(k.last_removed_checkpoints(), vec![(Seq(2), a_len)]);
@@ -846,32 +755,23 @@ fn retention_keeps_the_newest_n_checkpoints() {
 /// genesis gone: one more damage, and the open refuses.
 #[test]
 fn the_first_landing_after_a_skip_reclaims_below_the_loaded_base_not_the_skipped_one() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
-    for _ in 0..4 {
-        commit_blob(&k); // Seqs 1..=4 fill seg-1 past the threshold
-    }
+    let (dir, k) = board(&[]); // retain 2
+    commit_blobs(&k, 4); // Seqs 1..=4 fill seg-1 past the threshold
     assert_eq!(k.checkpoint().unwrap(), Seq(4)); // A
-    for _ in 0..4 {
-        commit_blob(&k); // 5 rotates into seg-5; 6..=8 fill it
-    }
+    commit_blobs(&k, 4); // 5 rotates into seg-5; 6..=8 fill it
     assert_eq!(commit_blob(&k), Seq(9)); // 9 rotates into seg-9, CLOSING seg-5 (5..=8)
     assert_eq!(k.checkpoint().unwrap(), Seq(9)); // B: keeps {A, B}, reclaims seg-1 below A
     assert!(!seg_file(dir.path(), 1).exists(), "the fixture must reclaim genesis");
     assert!(seg_file(dir.path(), 5).exists(), "…and keep the segment above A");
     drop(k);
     // B damaged: the open loads A and replays 5..=9 through seg-5 and seg-9.
-    let b = ckpt_file(dir.path(), 9);
-    let len = fs::metadata(&b).unwrap().len();
-    flip_byte(&b, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    flip_last_byte(&ckpt_file(dir.path(), 9));
+    let k = open(dir.path());
     let recovery = k.recovery().expect("journaled");
     assert_eq!((recovery.start_point, recovery.replayed), (Seq(4), 5), "A loaded, five replayed");
     let skipped: Vec<Seq> = recovery.skipped.iter().map(|s| s.seq).collect();
     assert_eq!(skipped, vec![Seq(9)], "B skipped");
-    for _ in 0..3 {
-        commit_blob(&k); // 10..=12 fill seg-9 past the threshold
-    }
+    commit_blobs(&k, 3); // 10..=12 fill seg-9 past the threshold
     assert_eq!(commit_blob(&k), Seq(13)); // 13 rotates into seg-13, CLOSING seg-9 (9..=12)
     assert_eq!(k.checkpoint().unwrap(), Seq(13)); // C
 
@@ -889,10 +789,8 @@ fn the_first_landing_after_a_skip_reclaims_below_the_loaded_base_not_the_skipped
     drop(k);
     // What the floor is for: damage C, and the open still lands on the whole
     // world from A — through the segment the old rule would have reclaimed.
-    let c = ckpt_file(dir.path(), 13);
-    let len = fs::metadata(&c).unwrap().len();
-    flip_byte(&c, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    flip_last_byte(&ckpt_file(dir.path(), 13));
+    let k = open(dir.path());
     assert_eq!(k.recovery().unwrap().start_point, Seq(4), "A carries the world again");
     assert_eq!(items(&k).len(), 13);
     assert_eq!(k.current_seq(), Seq(13));
@@ -906,17 +804,12 @@ fn the_first_landing_after_a_skip_reclaims_below_the_loaded_base_not_the_skipped
 /// them; a reopen loads it and skips nothing.
 #[test]
 fn a_checkpoint_written_over_a_skipped_name_is_a_base_again() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
-    commit(&k, 1);
-    assert_eq!(k.checkpoint().unwrap(), Seq(1)); // A
-    commit(&k, 2);
-    assert_eq!(k.checkpoint().unwrap(), Seq(2)); // B, at the head
+    let (dir, k) = board(&[]); // retain 2
+    commit_and_land(&k, [1], 1); // A
+    commit_and_land(&k, [2], 2); // B, at the head
     drop(k);
-    let b = ckpt_file(dir.path(), 2);
-    let len = fs::metadata(&b).unwrap().len();
-    flip_byte(&b, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    flip_last_byte(&ckpt_file(dir.path(), 2));
+    let k = open(dir.path());
     assert_eq!(k.recovery().unwrap().start_point, Seq(1), "A loaded, B skipped");
     assert_eq!(k.current_seq(), Seq(2), "the head is B's seq");
     // The write at the head lands on B's name, sound, and is counted: kept
@@ -928,13 +821,11 @@ fn a_checkpoint_written_over_a_skipped_name_is_a_base_again() {
     assert_eq!(k.checkpoint_header(Seq(2)).map(|h| h.chain_head), Some(k.chain_head()));
     // The landing after it, in the same kernel: the newest two, the
     // rewritten base among them — its name is passed over no longer.
-    commit(&k, 3);
-    assert_eq!(k.checkpoint().unwrap(), Seq(3));
+    commit_and_land(&k, [3], 3);
     assert!(!ckpt_file(dir.path(), 1).exists(), "A, the oldest of three, goes");
     assert!(ckpt_file(dir.path(), 2).exists(), "the rewritten base stands");
     assert!(ckpt_file(dir.path(), 3).exists());
-    drop(k);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    let k = reopen(k, dir.path());
     let recovery = k.recovery().unwrap();
     assert_eq!((recovery.start_point, recovery.skipped.len()), (Seq(3), 0));
     assert_eq!(items(&k), vec![1, 2, 3]);
@@ -949,9 +840,7 @@ fn a_checkpoint_written_over_a_skipped_name_is_a_base_again() {
 #[test]
 fn a_failure_after_the_base_landed_names_its_step() {
     // The directory's fsync, through the seam.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
-    commit(&k, 1);
+    let (dir, k) = board(&[1]); // retain 2
     k.fail_the_next(Step::CheckpointDirSync, io::ErrorKind::StorageFull);
     let e = k.checkpoint().expect_err("the directory sync fails");
     assert!(
@@ -966,8 +855,7 @@ fn a_failure_after_the_base_landed_names_its_step() {
 
     // Retention: a directory squatting on a name retention must remove — a
     // base by name, the oldest, which `remove_file` refuses.
-    commit(&k, 2);
-    assert_eq!(k.checkpoint().unwrap(), Seq(2));
+    commit_and_land(&k, [2], 2);
     fs::create_dir(ckpt_file(dir.path(), 0)).unwrap();
     commit(&k, 3);
     let e = k.checkpoint().expect_err("retention cannot remove a directory");
@@ -982,11 +870,8 @@ fn a_failure_after_the_base_landed_names_its_step() {
 
     // The journal's reclamation: a directory squatting on the closed
     // segment's name below the floor.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_retain(dir.path(), 1), genesis()).unwrap();
-    for _ in 0..5 {
-        commit_blob(&k); // four fill seg-1 past the threshold; the fifth rotates
-    }
+    let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+    commit_blobs(&k, 5); // four fill seg-1 past the threshold; the fifth rotates
     assert_eq!(segment_count(dir.path()), 2, "the fixture must rotate");
     let seg1 = seg_file(dir.path(), 1);
     fs::remove_file(&seg1).unwrap();
@@ -1005,9 +890,7 @@ fn a_failure_after_the_base_landed_names_its_step() {
     assert_eq!(k.last_reclaimed_bytes(), Some(0), "…and finds nothing left to reclaim");
 
     // Before the rename: no step, and no base.
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
-    commit(&k, 1);
+    let (dir, k) = board(&[1]);
     k.fail_the_next(Step::CheckpointSync, io::ErrorKind::StorageFull);
     let e = k.checkpoint().expect_err("the sync fails");
     assert!(matches!(e, CheckpointError::Io(_)), "no step before the rename: {e:?}");
@@ -1024,12 +907,10 @@ fn a_failure_after_the_base_landed_names_its_step() {
 /// header, as the newest read does.
 #[test]
 fn checkpoint_header_answers_the_start_points_header_by_its_seq() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // retain 2
+    let (dir, k) = board(&[]); // retain 2
     assert_eq!(k.checkpoint_header(Seq(1)), None, "no checkpoint yet");
-    for x in 1..=2u64 {
-        commit(&k, x);
-        assert_eq!(k.checkpoint().unwrap(), Seq(x));
+    for x in 1..=2 {
+        commit_and_land(&k, [x], x);
     }
     let one = k.checkpoint_header(Seq(1)).expect("the base at 1 answers its header");
     assert_eq!(one.seq, Seq(1));
@@ -1042,10 +923,8 @@ fn checkpoint_header_answers_the_start_points_header_by_its_seq() {
     // start point's header is the one to size by — the newest file's answers
     // too, its header being intact, and that claim is the one a caller must
     // not size by.
-    let two = ckpt_file(dir.path(), 2);
-    let len = fs::metadata(&two).unwrap().len();
-    flip_byte(&two, len - 1);
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap();
+    flip_last_byte(&ckpt_file(dir.path(), 2));
+    let k = open(dir.path());
     let start = k.recovery().unwrap().start_point;
     assert_eq!(start, Seq(1));
     let header = k.checkpoint_header(start).expect("the start point's header");
@@ -1054,26 +933,20 @@ fn checkpoint_header_answers_the_start_points_header_by_its_seq() {
     assert!(k.checkpoint_header(Seq(2)).is_some(), "…by its seq too: the body is not verified");
     // The first landing removes the skipped base and keeps the start point:
     // the removed one answers `None`, the kept one as before.
-    commit(&k, 3);
-    assert_eq!(k.checkpoint().unwrap(), Seq(3));
+    commit_and_land(&k, [3], 3);
     assert_eq!(k.checkpoint_header(Seq(2)), None, "removed by retention");
     assert_eq!(k.checkpoint_header(Seq(1)), Some(header));
     // The landing after that removes the start point as any base.
-    commit(&k, 4);
-    assert_eq!(k.checkpoint().unwrap(), Seq(4));
+    commit_and_land(&k, [4], 4);
     assert_eq!(k.checkpoint_header(Seq(1)), None);
-    let in_memory = Kernel::open(cfg_in_memory(), genesis()).unwrap();
+    let in_memory = memory_board();
     assert_eq!(in_memory.checkpoint_header(Seq(0)), None, "no directory, no header");
 }
 
 #[test]
 fn every_n_trigger_fires_on_commit_and_manual_calls_do_not_reset_it() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 3);
-    cfg.checkpoint = CheckpointPolicy::EveryN(3);
-    let k = Kernel::open(cfg, genesis()).unwrap();
-    commit(&k, 1);
-    commit(&k, 2);
+    let (dir, k) = board_under(3, CheckpointPolicy::EveryN(3));
+    commit_each(&k, [1, 2]);
     assert_eq!(checkpoint_count(dir.path()), 0); // threshold not crossed
     assert_eq!(k.checkpoint().unwrap(), Seq(2)); // caller-invoked
     assert!(ckpt_file(dir.path(), 2).exists());
@@ -1088,13 +961,8 @@ fn every_n_restarts_its_window_at_the_crossing() {
     // §6: a crossing resets the counters, so the next window starts at that
     // commit — which is what makes `EveryN(n)` "every n" rather than "every
     // commit from the nth on", a degeneration nothing else would report.
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 4);
-    cfg.checkpoint = CheckpointPolicy::EveryN(3);
-    let k = Kernel::open(cfg, genesis()).unwrap();
-    for x in 1..=6u64 {
-        commit(&k, x);
-    }
+    let (dir, k) = board_under(4, CheckpointPolicy::EveryN(3));
+    commit_each(&k, 1..=6);
     assert!(
         ckpt_file(dir.path(), 3).exists(),
         "the first window did not fire"
@@ -1113,8 +981,7 @@ fn every_n_restarts_its_window_at_the_crossing() {
 
 #[test]
 fn manual_policy_never_auto_checkpoints() {
-    let dir = tempdir().unwrap();
-    let k = Kernel::open(cfg_fsync(dir.path()), genesis()).unwrap(); // Manual
+    let (dir, k) = board(&[]); // Manual
     for x in 0..5 {
         commit(&k, x);
     }
@@ -1125,13 +992,8 @@ fn manual_policy_never_auto_checkpoints() {
 fn journal_bytes_trigger_counts_bytes_not_commits() {
     // The threshold is one no count of commits can reach, so the trigger
     // fires only on the commit that actually appends that many bytes (§6).
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_fsync(dir.path());
-    cfg.checkpoint = CheckpointPolicy::JournalBytes(4096);
-    let k = Kernel::open(cfg, genesis()).unwrap();
-    for x in 1..=5u64 {
-        commit(&k, x); // a few dozen journal bytes each
-    }
+    let (dir, k) = board_under(2, CheckpointPolicy::JournalBytes(4096));
+    commit_each(&k, 1..=5); // a few dozen journal bytes each
     assert_eq!(checkpoint_count(dir.path()), 0);
     commit_blob(&k); // one commit, far past the threshold
     assert!(ckpt_file(dir.path(), 6).exists(), "the byte trigger did not fire");
@@ -1143,15 +1005,11 @@ fn journal_bytes_restarts_its_window_at_the_crossing() {
     // bytes" rather than "every commit once n bytes have first gone by".
     // `every_n_restarts_its_window_at_the_crossing` observes the commit
     // counter; this observes the byte counter beside it.
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 8); // keep every base a stuck window would write
-    cfg.checkpoint = CheckpointPolicy::JournalBytes(4096);
-    let k = Kernel::open(cfg, genesis()).unwrap();
+    // 8: keep every base a stuck window would write.
+    let (dir, k) = board_under(8, CheckpointPolicy::JournalBytes(4096));
     assert_eq!(commit_blob(&k), Seq(1)); // one commit, far past the threshold
     assert!(ckpt_file(dir.path(), 1).exists(), "the first window did not fire");
-    for x in 2..=6u64 {
-        commit(&k, x); // 88 journal bytes each: nowhere near a fresh window
-    }
+    commit_each(&k, 2..=6); // 88 journal bytes each: nowhere near a fresh window
     assert_eq!(
         checkpoint_count(dir.path()),
         1,
@@ -1166,10 +1024,7 @@ fn a_zero_step_op_neither_journals_nor_advances_the_cadence() {
     // §6: a zero-step op installs nothing, so it never advances a counter or
     // trips the trigger — which is also what keeps `Interval` measuring from
     // real work rather than from read traffic.
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_retain(dir.path(), 3);
-    cfg.checkpoint = CheckpointPolicy::EveryN(2);
-    let k = Kernel::open(cfg, genesis()).unwrap();
+    let (dir, k) = board_under(3, CheckpointPolicy::EveryN(2));
     let seg = seg_file(dir.path(), 1);
     for _ in 0..3 {
         assert_eq!(k.transact(&[], |_| Ok::<_, ()>(())).unwrap().1, Seq(0));
@@ -1199,10 +1054,7 @@ fn interval_is_evaluated_on_commit_never_on_a_clock() {
     // Duration::ZERO: the window is always elapsed, so the first COMMIT
     // crosses — while a quiescent kernel fires nothing at all, which is what
     // lets §6 do without a timer thread and its shutdown coordination.
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_fsync(dir.path());
-    cfg.checkpoint = CheckpointPolicy::Interval(Duration::ZERO);
-    let k = Kernel::open(cfg, genesis()).unwrap();
+    let (dir, k) = board_under(2, CheckpointPolicy::Interval(Duration::ZERO));
     k.transact(&[], |_| Ok::<_, ()>(())).unwrap(); // a read: nothing new to persist
     assert_eq!(
         checkpoint_count(dir.path()),
@@ -1218,12 +1070,7 @@ fn interval_is_evaluated_on_commit_never_on_a_clock() {
 
 #[test]
 fn interval_does_not_fire_before_its_window_elapses() {
-    let dir = tempdir().unwrap();
-    let mut cfg = cfg_fsync(dir.path());
-    cfg.checkpoint = CheckpointPolicy::Interval(Duration::from_secs(3600));
-    let k = Kernel::open(cfg, genesis()).unwrap();
-    for x in 1..=5 {
-        commit(&k, x);
-    }
+    let (dir, k) = board_under(2, CheckpointPolicy::Interval(Duration::from_secs(3600)));
+    commit_each(&k, 1..=5);
     assert_eq!(checkpoint_count(dir.path()), 0);
 }

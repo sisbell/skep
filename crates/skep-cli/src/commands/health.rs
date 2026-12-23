@@ -37,7 +37,13 @@ pub fn health(c: &CommandLine) -> Result<(), Stop> {
             board.dialed()
         ));
     }
-    talk(format!("bare arm (origins): [{}]", health.origins().join(", ")));
-    talk(format!("signed arm (signed_origins): [{}]", health.signed_origins().join(", ")));
+    talk(format!("bare arm (origins): {}", listed(health.origins())));
+    talk(format!("signed arm (signed_origins): {}", listed(health.signed_origins())));
     Ok(())
+}
+
+/// Returns a set of origins as the command prints it, one the answer does not
+/// say told from an empty one.
+fn listed(origins: Option<Vec<&str>>) -> String {
+    origins.map_or_else(|| "not read: the answer carries no list of origins there".to_string(), |origins| format!("[{}]", origins.join(", ")))
 }

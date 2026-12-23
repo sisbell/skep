@@ -1824,6 +1824,21 @@ fn the_merge_references_state_the_shells_shapes() {
     ] {
         assert!(merging.contains(said), "MERGING says {said:?}: {merging}");
     }
+    // Every arm of `merge_refused`, with its members, as the shell declares
+    // them: the one list an agent that meets one is sent to.
+    let refusal = declarations.split_once("export interface MergeRefusal {").expect("the shell declares the refusal");
+    let of_the_arms = refusal.0.lines().next_back().expect("the declaration's doc");
+    let arms = refusal.1.lines().find_map(|line| line.trim().strip_prefix("arm: ")).expect("the refusal's arm").trim_end_matches(';').split(" | ").map(|arm| arm.trim_matches('\''));
+    let list = merging.split_once("merge_refused {arm, …} is every other refusal of a merge").expect("the list of the arms").1;
+    let mut named = 0;
+    for arm in arms {
+        let members = of_the_arms.split_once(&format!("`{arm} {{")).and_then(|(_, rest)| rest.split_once('}')).map(|(members, _)| members);
+        let said = members.map_or_else(|| format!("{arm} — "), |members| format!("{arm} {{{members}}}"));
+        assert!(list.contains(&said), "MERGING names the arm as {said:?}: {list}");
+        named += 1;
+    }
+    assert_eq!(named, 21, "every arm the shell declares");
+    assert!(reference(&catalog, "merge_compose").contains("MERGING names every arm"), "the compose reference sends its reader to the list");
     let publishing = topic(&catalog, "PUBLISHING");
     assert!(
         publishing.contains("composes them as count.supersede") && publishing.contains("(MERGING)") && !publishing.contains("to come"),

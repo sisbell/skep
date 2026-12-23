@@ -113,7 +113,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use skep_address::Address;
 
 use crate::address::{document_of, parse_address};
-use crate::board::answers::{self, LinkValue};
+use crate::board::answers::LinkValue;
 use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_HELD_REMOVAL, T_READ_WITH};
 
 use super::enumerate::{is_formatting, is_formatting_type, is_record_class, merged, selected_ranges, touches, Candidate, EndPiece, Enumeration, Record, RecordWalk, RegionBound, Via};
@@ -522,7 +522,7 @@ pub struct Count {
 /// The reads' faults.
 fn original_of(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, mark: &str, records: &[Record]) -> Result<Option<Original>, Fault> {
     let private = |home: &str| owned_by(home, p.account) && !inputs.is_published_home(home);
-    let claims = answers::claims(&door.answered(mark, &frames::out_claims(mark))?);
+    let claims = door.claims(mark, &frames::out_claims(mark))?;
     let Some(claim) = claims.iter().find(|c| c.active && c.new == mark && private(&c.home)) else { return Ok(None) };
     let Some(value) = door.link(&claim.old)? else { return Ok(None) };
     if value.retracted_at.is_some() {
@@ -530,7 +530,7 @@ fn original_of(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, mark: &str, 
     }
     let Some(link) = parse_address(&claim.old) else { return Ok(None) };
     let mut covered: Vec<StoredIspan> = Vec::new();
-    let copies = answers::claims(&door.answered(&claim.old, &frames::in_claims(&claim.old))?);
+    let copies = door.claims(&claim.old, &frames::in_claims(&claim.old))?;
     door.prefetch_links(copies.iter().filter(|copy| copy.active && copy.old == claim.old).map(|copy| &copy.new))?;
     for copy in copies {
         if !copy.active || copy.old != claim.old {

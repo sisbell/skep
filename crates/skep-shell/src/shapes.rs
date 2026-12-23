@@ -181,9 +181,43 @@ const SHAPES: &[Shape] = &[
         fields: &[req("kind", "'shell'"), req("name", "'other_panel'"), req("draft", "string"), opt("doc", "string"), opt("mint", "string")],
     },
     Shape {
+        name: "MergeRefusal",
+        open: false,
+        doc: "a refusal: the shell's own `merge_refused` — a refusal of the merge family's four (`merge.compose`, `merge.land`, `merge.undo`, `merge.withdraw`), or of `history.past` and `history.restore`, that has no name of its own: `arm` says which, and the arm's members stand beside it, each declared here and present on its arms alone. `history_busy` — the board's reads of past states stayed busy past the retries. `history_reclaimed {at, floor}` — the board keeps the state at `at` no longer, `floor` the oldest position it still answers, `null` where it named none. `beyond_head {at, head}` — `at` is past the board's head, `head` where it said, a number, else `null`. `not_a_position {at, nearest}` — `at` lies inside one commit, `nearest` the position below it, `null` where the board named none. `not_past {draft, at, current}` — a past state's `at` is at or past `current`, the draft's position. `side_moved {side, at, before, after}` — a side the merge read, or the draft it landed over, changed while it was read or after `at`, the position the composition stands at: `before` and `after` its `arranged_at` at the two reads, numbers or `null`, equal where its recorded base moved and its text did not; nothing merged, and the way on is to call again. As the merged report's `unrecorded` it carries `side` alone: the side was arranged since the version that merged it, and no record is written. `fork_base_moved {fork, source, head}` — the landing is into a fork the board records no base for, its `source` not the `head` the merge was composed on. `fork_base_named {fork, base}` — a base was named for a fork, whose base is read off the board's records; no row here names one. `base_not_in_chain {into, head}` — `into` is a draft of another document, its recorded base in a chain `head` is no member of. `window_withheld {origin, positions}` — the list the write sends shows words of `origin`, a document the person may not read, the first such in its order; `positions` the stretches of those words in that list. `line_text_withheld {doc, after, before}` — the text the merge reads to tell whether two sides' changes meet at a line's edge shows words of `doc`, a document the person may not read; `after` and `before` the addresses either side of it, `null` at an edge of the text. `needs_signed_session` — the board takes the write from a signed session alone. `supersede_refused {index, detail, head}`, `already_published {draft, member}`, `head_holds {head}` and `body_over_budget {bytes, budget}` are of a merge the library publishes by a shot of its own, carried for its raw callers: `merge.land` publishes through the publication family and answers its `PublicationRefused` — the board refused a daughter the shot names, `index` its entry, `detail` why and `head` the newest version where the head moved, else `null`; the draft's words were published as `member` while the shot was sent; the head holds the merged list whole already, so a version of it would add nothing; the shot's signed body would pass `budget`, `bytes` what it takes at least. `published_journal {journal}` — a published document was named to keep the merge records, which only a private one keeps; no row here names one. `landing_begun {draft, position}` — `merge.compose` with no `into` found the merge landed in a draft of the person's that no record of theirs names: compose again naming `draft`. The shell's own three: `gap_edited {gap}` — `merge.land` found the draft holding a `moves` gap with spots' words elsewhere than the composition placed them: compose again, which reads them; `claim_names_no_member {member}` — `merge.compose` at a daughter a claim of the person's own already names, whose `new` is `doc`'s first version or no member of its chain, which no merge mints; `member_differs {member, at}`, only as the merged report's `unrecorded` — the version that merged the daughter holds otherwise than the record would say, first at the V-ordinal `at`. Nothing is written at any of them",
+        fields: &[
+            req("kind", "'shell'"),
+            req("name", "'merge_refused'"),
+            req("arm", "'history_busy' | 'history_reclaimed' | 'beyond_head' | 'not_a_position' | 'not_past' | 'side_moved' | 'fork_base_moved' | 'fork_base_named' | 'base_not_in_chain' | 'window_withheld' | 'line_text_withheld' | 'needs_signed_session' | 'supersede_refused' | 'published_journal' | 'already_published' | 'head_holds' | 'body_over_budget' | 'landing_begun' | 'gap_edited' | 'claim_names_no_member' | 'member_differs'"),
+            opt("at", "number"),
+            opt("floor", "number | null"),
+            opt("head", "string | number | null"),
+            opt("nearest", "number | null"),
+            opt("draft", "string"),
+            opt("current", "number"),
+            opt("side", "string"),
+            opt("before", "string | number | null"),
+            opt("after", "string | number | null"),
+            opt("fork", "string"),
+            opt("source", "string"),
+            opt("base", "string"),
+            opt("into", "string"),
+            opt("origin", "string"),
+            opt("positions", "{ ordinal: number; width: number }[]"),
+            opt("doc", "string"),
+            opt("index", "number"),
+            opt("detail", "string"),
+            opt("member", "string"),
+            opt("bytes", "number"),
+            opt("budget", "number"),
+            opt("journal", "string"),
+            opt("position", "number"),
+            opt("gap", "number"),
+        ],
+    },
+    Shape {
         name: "ShellRefusal",
         open: true,
-        doc: "a refusal: the shell's own, its detail beside the name (`held_lines`'s declared whole as `HeldLinesRefusal`, `window_parts_owed`'s as `WindowPartsOwedRefusal`, `landing_unread`'s as `LandingUnreadRefusal`, `no_own_node`'s as `NoOwnNodeRefusal`, `other_panel`'s as `OtherPanelRefusal`)",
+        doc: "a refusal: the shell's own, its detail beside the name (`held_lines`'s declared whole as `HeldLinesRefusal`, `window_parts_owed`'s as `WindowPartsOwedRefusal`, `landing_unread`'s as `LandingUnreadRefusal`, `no_own_node`'s as `NoOwnNodeRefusal`, `other_panel`'s as `OtherPanelRefusal`, `merge_refused`'s as `MergeRefusal`)",
         fields: &[req("kind", "'shell'"), req("name", "string")],
     },
     Shape { name: "ModeEvent", open: false, doc: "`mode(board, …)` — the pair moved", fields: &[req("board", "string"), req("mode", "Mode"), req("claimant", "string | null"), req("local_trust", "boolean")] },
@@ -919,7 +953,7 @@ pub fn declarations() -> String {
         out.push_str(alias);
         out.push('\n');
     }
-    out.push_str("export type Refusal = RefusedByBoard | HaltFace | BlockedFace | Unreachable | HeldLinesRefusal | WindowPartsOwedRefusal | LandingUnreadRefusal | NoOwnNodeRefusal | OtherPanelRefusal | ShellRefusal;\n");
+    out.push_str("export type Refusal = RefusedByBoard | HaltFace | BlockedFace | Unreachable | HeldLinesRefusal | WindowPartsOwedRefusal | LandingUnreadRefusal | NoOwnNodeRefusal | OtherPanelRefusal | MergeRefusal | ShellRefusal;\n");
     out.push_str("export type Outcome<T> = { result: T } | { refused: Refusal };\n");
     let event_names: Vec<String> = EventName::ALL.iter().map(|name| format!("'{name}'")).collect();
     let _ = writeln!(out, "export type EventName = {};\n", event_names.join(" | "));

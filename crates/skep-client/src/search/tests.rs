@@ -64,6 +64,17 @@ enum Past {
     TooLong,
 }
 
+/// How a discovery read fails to answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Find {
+    /// The board refuses it.
+    Refused,
+    /// Its answer runs past the client's cap.
+    TooLong,
+    /// Its list has an entry that does not read.
+    Unread,
+}
+
 /// A grant-typed link naming a grantee.
 #[derive(Debug, Clone)]
 struct GrantRow {
@@ -97,6 +108,11 @@ struct World {
     transport_fail: BTreeSet<String>,
     grants: Vec<GrantRow>,
     universal: Vec<(String, Vec<String>)>,
+    /// How the discovery read of this op fails, where one does.
+    discovery: Option<(&'static str, Find)>,
+    /// What a row's `docs` hold in place of what the world says, by the row's
+    /// position: a list that does not read.
+    odd_docs: BTreeMap<u64, Value>,
     /// `span_set` answers this extent for a document, whatever its text.
     extents: BTreeMap<String, u64>,
     /// `retrieve_v` answers a document's whole text, whatever width it asks.
@@ -254,7 +270,7 @@ impl World {
             .map(|r| {
                 let mut row = json!({"at": r.at, "time": null});
                 row["op"] = r.op.map(Value::from).unwrap_or(Value::Null);
-                row["docs"] = r.docs.clone().map(Value::from).unwrap_or(Value::Null);
+                row["docs"] = self.odd_docs.get(&r.at).cloned().unwrap_or_else(|| r.docs.clone().map(Value::from).unwrap_or(Value::Null));
                 row["key"] = r.key.map(Value::from).unwrap_or(Value::Null);
                 row
             })
@@ -284,6 +300,13 @@ impl World {
     fn op(&mut self, frame: &Value) -> Result<Response, DialError> {
         let op = frame["op"].as_str().unwrap_or("?");
         let rejected = |code: &str| reply(200, json!({"resp": "rejected", "code": code, "disposition": "reorder", "op": op}));
+        match self.discovery.filter(|(of, _)| *of == op).map(|(_, find)| find) {
+            Some(Find::Refused) => return Ok(rejected("too_many_items")),
+            Some(Find::TooLong) => return Err(DialError::TooLarge { cap: 1 }),
+            Some(Find::Unread) if op == "find_links_ftt" => return Ok(reply(200, json!({"resp": "addrs", "as_of": self.position, "addrs": [self.grants[0].link, 7]}))),
+            Some(Find::Unread) => return Ok(reply(200, json!({"resp": "universal_grants", "as_of": self.position, "rows": [{"prefix": "1.0.9", "issuers": ["1.0.9"]}, {"prefix": "1.0.3"}]}))),
+            None => {}
+        }
         match op {
             "retrieve_v" => {
                 if self.older && frame.get("longest_value").is_some() {
@@ -1494,6 +1517,144 @@ fn a_discovered_grant_widens_a_range_and_its_revocation_leaves_the_hit_held_with
     assert_eq!(granted.grant, Some(Grant { kind: GrantKind::Named, issuer: addr("1.0.2") }), "the cell's keys written beside the range when the widening added it");
 }
 
+/// A DISCOVERY READ THAT FAILS TAKES NO GRANT AWAY, AND THE NEXT SESSION IS
+/// POLLED (SP-14). Two sessions are mounted, the first holding a draft shared
+/// with it by name and an account shared with everyone. The board refuses the
+/// find of the named grants, answers it past what the client reads, or lists
+/// an address that does not read; then the read of the grants to everyone
+/// fails in each of the three ways. At each, both hits stand as the last
+/// answer left them, the half that did answer is taken as it answered, and
+/// the second session's new draft is indexed by the same poll. A read that
+/// answers none is taken at its word: the hit is held. A first read that fails
+/// has no set to keep.
+#[test]
+fn a_discovery_that_fails_keeps_the_grants_the_last_one_answered() {
+    let mut w = World::claimed();
+    w.grants.push(GrantRow { link: "1.0.2.0.1.0.2.1".to_string(), from: "1.0.2.0.67".to_string(), to: SUB_ACCOUNT.to_string() });
+    w.draft("1.0.2.0.67", b"granted words");
+    w.universal.push(("1.0.3".to_string(), vec!["1.0.3".to_string()]));
+    w.draft("1.0.3.0.1", b"universal words");
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    let tok = token();
+    let second = SessionRef { token: &tok, principal: 9, account: "1.0.1.5" };
+    consumer.widen(session(&tok)).unwrap();
+    consumer.widen(second).unwrap();
+    let who = Who::Session(session(&tok));
+    let standing = |query: &str| consumer.search(who, query, &SearchOpts::default()).unwrap().hits.iter().map(|hit| hit.standing.clone()).collect::<Vec<_>>();
+    assert_eq!((standing("granted"), standing("universal")), (vec![Standing::YoursToRead], vec![Standing::YoursToRead]), "the premise");
+
+    let mut k = 0;
+    for (op, find) in ["find_links_ftt", "universal_grants"].into_iter().flat_map(|op| [Find::Refused, Find::TooLong, Find::Unread].map(|find| (op, find))) {
+        k += 1;
+        let (doc, word) = (format!("1.0.1.5.0.{k}"), format!("second{k}"));
+        {
+            let mut w = world.lock().unwrap();
+            w.discovery = Some((op, find));
+            w.changes_asked = 0;
+            w.draft(&doc, word.as_bytes());
+        }
+        dialer.clear();
+        consumer.poll().unwrap_or_else(|halt| panic!("{op} {find:?}: the poll goes on: {halt}"));
+        assert_eq!((standing("granted"), standing("universal")), (vec![Standing::YoursToRead], vec![Standing::YoursToRead]), "{op} {find:?}");
+        assert_eq!(hits(&consumer, Who::Session(second), &word), [doc], "{op} {find:?}: the next session's draft");
+        assert_eq!((dialer.reads_of("find_links_ftt"), dialer.reads_of("universal_grants")), (2, 2), "{op} {find:?}: both reads asked for each session");
+    }
+
+    // One half fails and the other answers: each is taken for itself.
+    let held = |kind, rung, issuer: &str| vec![Standing::Held { kind, rung, issuer: addr(issuer) }];
+    {
+        let mut w = world.lock().unwrap();
+        w.discovery = Some(("find_links_ftt", Find::Refused));
+        w.changes_asked = 0;
+        w.universal.clear();
+        w.position += 1;
+    }
+    consumer.poll().unwrap();
+    assert_eq!((standing("granted"), standing("universal")), (vec![Standing::YoursToRead], held(GrantKind::AnyPrincipal, Rung::Account, "1.0.3")), "the half that answered none");
+    {
+        let mut w = world.lock().unwrap();
+        w.discovery = None;
+        w.grants.clear();
+        w.position += 1;
+    }
+    consumer.poll().unwrap();
+    assert_eq!(standing("granted"), held(GrantKind::Named, Rung::Document, "1.0.2"), "a find that answers none is taken at its word");
+
+    // Nothing was answered yet: nothing is kept, and the find that answers
+    // widens to the grant.
+    let mut w = World::claimed();
+    w.grants.push(GrantRow { link: "1.0.2.0.1.0.2.1".to_string(), from: "1.0.2.0.67".to_string(), to: SUB_ACCOUNT.to_string() });
+    w.draft("1.0.2.0.67", b"granted words");
+    w.discovery = Some(("find_links_ftt", Find::TooLong));
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.widen(session(&tok)).expect("the widening goes on");
+    assert!(hits(&consumer, who, "granted").is_empty(), "no set to keep");
+    world.lock().unwrap().discovery = None;
+    consumer.poll().unwrap();
+    assert_eq!(hits(&consumer, who, "granted"), ["1.0.2.0.67"]);
+}
+
+/// A grant to everyone over a prefix longer than this client holds is passed
+/// over, and the rest of the set is honored.
+///
+/// Any account may write one, nothing stands under it, and nobody can take it
+/// away, so it neither fails the read nor leaves the last set standing.
+#[test]
+fn a_universal_grant_over_an_address_too_long_to_hold_leaves_the_rest_honored() {
+    let long = "9".repeat(40);
+    let mut w = World::claimed();
+    w.universal.push((format!("1.0.{long}.0.64"), vec![format!("1.0.{long}")]));
+    w.universal.push(("1.0.3".to_string(), vec![format!("1.0.{long}"), "1.0.3".to_string()]));
+    w.draft("1.0.3.0.1", b"universal words");
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    let tok = token();
+    consumer.widen(session(&tok)).unwrap();
+    let who = Who::Session(session(&tok));
+    assert_eq!(consumer.search(who, "universal", &SearchOpts::default()).unwrap().hits[0].standing, Standing::YoursToRead);
+    world.lock().unwrap().universal.truncate(1);
+    consumer.poll().unwrap();
+    assert!(matches!(consumer.search(who, "universal", &SearchOpts::default()).unwrap().hits[0].standing, Standing::Held { .. }), "the answer was read, and no longer names the account");
+}
+
+/// A ROW WHOSE DOCUMENTS DO NOT ALL READ IS A CHANGE NOT PLACED (SP-14): the
+/// document of it that reads is indexed all the same, the row is counted a
+/// change the feed could not place, whatever its op and whichever entry it is,
+/// a list that is none among them, and the state says so until a refresh
+/// clears the count, as it clears any such row's. The range goes on past it.
+#[test]
+fn a_row_whose_documents_do_not_all_read_is_a_change_not_placed() {
+    let mut w = World::claimed();
+    let at = w.publish("1.0.2.0.1", "stone");
+    w.odd_docs.insert(at, json!(["1.0.2.0.1", 7]));
+    let at = w.publish("1.0.2.0.64", "pebble");
+    w.odd_docs.insert(at, json!(["1.0.x", "1.0.2.0.64"]));
+    let at = w.publish("1.0.2.0.65", "gravel");
+    w.odd_docs.insert(at, json!("1.0.2.0.65"));
+    w.publish("1.0.2.0.66", "sand");
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().expect("the range goes on");
+    let found = |word: &str| hits(&consumer, Who::Guest, word);
+    assert_eq!((found("stone"), found("pebble"), found("sand")), (vec!["1.0.2.0.1".to_string()], vec!["1.0.2.0.64".to_string()], vec!["1.0.2.0.66".to_string()]));
+    assert!(found("gravel").is_empty(), "the row named it by nothing that reads");
+    assert_eq!(consumer.state(Who::Guest), State::Unplaced { range: Range::Board, count: 3 });
+    world.lock().unwrap().odd_docs.clear();
+    consumer.reindex(Who::Guest).unwrap();
+    assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }), "{:?}", consumer.state(Who::Guest));
+}
+
 /// The discovery reads the links it has not read a list: `n` grant-typed
 /// links naming the session's account — each from the node, so none is a
 /// grant this client honors — are read by one list a wire list's worth,
@@ -2665,4 +2826,45 @@ fn an_older_board_is_said_and_the_index_goes_on_once_the_board_knows_the_read() 
     consumer.reindex(who).unwrap();
     assert!(matches!(consumer.state(who), State::Complete { .. }), "{:?}", consumer.state(who));
     assert_eq!(hits(&consumer, who, "withheld"), ["1.0.3.0.1"]);
+}
+
+/// A BOARD SEEN TO START AGAIN IS NO LONGER SAID TO BE OLDER (CLIENT-2867). A
+/// refresh over a finished index meets the older board at a refusal it reads
+/// again, and no range stands behind: no poll reads content, so only the
+/// board's new start clears what the state says, and no content is read to
+/// clear it. A board still older with a range behind is said older again by the
+/// poll that follows the start.
+#[test]
+fn an_older_board_that_started_again_is_no_longer_said_to_be_older() {
+    let mut w = World::claimed();
+    w.publish("1.0.2.0.1", "stone");
+    w.publish("1.0.3.0.1", "a withheld one");
+    w.docs.get_mut("1.0.3.0.1").unwrap().refuse = Some("withheld");
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }), "the premise: {:?}", consumer.state(Who::Guest));
+    {
+        let mut w = world.lock().unwrap();
+        w.docs.get_mut("1.0.3.0.1").unwrap().refuse = None;
+        w.older = true;
+    }
+    consumer.reindex(Who::Guest).unwrap();
+    assert_eq!(consumer.state(Who::Guest), State::OlderBoard, "the refresh met it");
+    world.lock().unwrap().older = false;
+    dialer.clear();
+    consumer.poll().unwrap();
+    assert_eq!(consumer.state(Who::Guest), State::OlderBoard, "the premise: nothing behind, so the poll reads no content and clears nothing");
+    consumer.board_started_again();
+    consumer.poll().unwrap();
+    assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }), "{:?}", consumer.state(Who::Guest));
+    assert!(content_reads(&dialer).is_empty(), "no content read: {:?}", dialer.lines());
+
+    world.lock().unwrap().older = true;
+    world.lock().unwrap().publish("1.0.4.0.1", "slate");
+    consumer.board_started_again();
+    consumer.poll().unwrap();
+    assert_eq!(consumer.state(Who::Guest), State::OlderBoard, "still older, with a range behind");
 }

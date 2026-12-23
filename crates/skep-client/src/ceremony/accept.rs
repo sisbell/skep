@@ -138,6 +138,8 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     if mode == Mode::Unclaimed {
         return Err(Halt::face("this board is unclaimed", "no account of a giver's exists here", "ask the giver which board the account is on"));
     }
+    // Its venue with them, ahead of any key this beat makes.
+    let notebook = A4Cell::venue(board, &health)? == A4Cell::LoopbackNotebook;
     let principal = principal_of(board, &account)?;
     let Some(principal) = principal else {
         let above = board.effective_owner(&account)?.map(|o| format!("{} (principal {})", o.prefix, o.principal)).unwrap_or_else(|| "nothing".into());
@@ -242,7 +244,6 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         say(person, "AUTH-5.87", "creating your account will also create a space for your agents beneath it, and its home — reserved by your own hand at `skep bind`");
     }
     // AUTH-5.85's statement, scoped by the board's venue.
-    let notebook = A4Cell::venue(board, &health) == A4Cell::LoopbackNotebook;
     if notebook {
         say(person, "AUTH-5.85", format!("every edit to this page, including what you later remove, is kept — this notebook's history is permanent, and it is local: no mirror holds it and this board can never be made public; the records this page holds (your keys, the grants you issue) stand as records of their own, so removing the text one names does not remove it: the record stays in force, and the version you removed it from remains readable{}", if health.local_trust() { "; and local means the machine this board runs on: while local trust is on, anything running on it can bare-bind as you here — writing as you, and reading every draft you have already written, with no mint at all" } else { "" }));
     } else {

@@ -221,6 +221,8 @@ pub struct Restored {
 ///   fault, faced (SP-19);
 /// - [`Refusal::OverCap`] where the written ispans are more than one write
 ///   may name;
+/// - a merge marker of the draft whose sides do not all read, faced: the
+///   restore clears it, and what it cleared would be said wrong;
 /// - the death signal under the token at any read,
 ///   [`Refusal::SessionEnded`], its face saying to run this again; the
 ///   dialer's halts.
@@ -251,7 +253,8 @@ pub fn past(board: &Board, token: &Token, draft: &Address, at: u64) -> Result<Pa
         return Err(Refusal::OverCap { ispans: written.ispans().len(), cap: SHOT_ISPAN_CAP });
     }
     let sent = ispans_of(written.ispans())?;
-    Ok(Past { draft: draft.clone(), at, as_of, state, sent, written, records, marker: meta.merge, held: meta.own_count })
+    let marker = Reader::marker(&meta, draft)?.cloned();
+    Ok(Past { draft: draft.clone(), at, as_of, state, sent, written, records, marker, held: meta.own_count })
 }
 
 /// Makes `past`'s state current: the one write under `token`.

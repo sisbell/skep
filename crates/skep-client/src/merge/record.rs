@@ -1336,7 +1336,8 @@ pub fn landing_record(
 /// - the draft's `doc_metadata` refused `withheld`, as
 ///   [`Refusal::Unreadable`], or `doc_not_registered`, as
 ///   [`Refusal::NoSuchDocument`], naming it, and an answer of a shape this
-///   client does not know, faced;
+///   client does not know, faced, a marker whose sides do not all read among
+///   them;
 /// - on a draft with no recorded base, [`baseless_landing`]'s but
 ///   [`Refusal::HistoryReclaimed`]: the feed walk's, a transport fault as
 ///   [`Refusal::Halt`], and where a plain row follows a landing the reads of
@@ -1361,7 +1362,7 @@ pub fn standing_landing(
         return Ok(None);
     }
     let marker = match meta.base {
-        Some(_) => meta.merge,
+        Some(_) => Reader::marker(&meta, draft)?.cloned(),
         None => landings::standing_mark(&reader, draft)?,
     };
     match marker {
@@ -1398,7 +1399,8 @@ pub fn standing_landing(
 /// # Errors
 ///
 /// The link read's refusal at the draft, `withheld` and `doc_not_registered`
-/// naming it; then [`minted`]'s.
+/// naming it, and an answer of it that does not read whole, faced; then
+/// [`minted`]'s.
 pub(super) fn linked_to<'r, 'a>(
     reader: &'r Reader<'a>,
     kind: &Address,
@@ -1406,15 +1408,13 @@ pub(super) fn linked_to<'r, 'a>(
     account: &str,
     head: &str,
 ) -> Result<NewestFirst<'r, 'a>, Refusal> {
-    let v = reader.answered(
-        draft,
-        &frames::find_links_ftt(&kind.to_string(), &draft.to_string()),
-        None,
-    )?;
-    let own: Vec<Address> = answers::addrs(&v)
-        .into_iter()
+    let links = reader.addrs(draft, &frames::find_links_ftt(&kind.to_string(), &draft.to_string()))?;
+    // Every link found is an address, so one that does not parse is longer
+    // than this client holds, where none of the account's stands.
+    let own: Vec<Address> = links
+        .iter()
         .filter(|link| owned_by(link, account))
-        .filter_map(parse_address)
+        .filter_map(|link| parse_address(link))
         .collect();
     let floor = match parse_address(head) {
         Some(head) if !own.is_empty() => minted(reader, &head)?,
@@ -1570,11 +1570,14 @@ pub(super) fn newest(found: impl IntoIterator<Item = Found>) -> Option<Found> {
 ///
 /// It is one `find_links_ftt` over `ty` and `to` the side, never a class
 /// scan, for each side: the links a reader finds records through (§4, "How
-/// a reader finds it").
+/// a reader finds it"). A link whose address is longer than this client
+/// holds, where nothing stands, is passed over.
 ///
 /// # Errors
 ///
-/// The finds' refusals as [`Reader::read`] answers them.
+/// The finds' refusals as [`Reader::answered`] answers them, each side its
+/// find's; an answer that does not read whole, faced, since the record it
+/// leaves out may be the newest.
 pub(super) fn record_links<'a>(
     reader: &Reader<'_>,
     kind: &Address,
@@ -1583,10 +1586,10 @@ pub(super) fn record_links<'a>(
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for side in to {
-        let v = reader.read(&frames::find_links_ftt(&kind.to_string(), &side.to_string()), None)?;
-        for link in answers::addrs(&v) {
-            if seen.insert(link.to_string()) {
-                out.extend(parse_address(link));
+        for link in reader.addrs(side, &frames::find_links_ftt(&kind.to_string(), &side.to_string()))? {
+            let address = parse_address(&link);
+            if seen.insert(link) {
+                out.extend(address);
             }
         }
     }

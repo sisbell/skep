@@ -70,6 +70,19 @@
 //! is the board's read, not the act. Every surface that shows a grant states
 //! the custody note (PUB-5.4); [`agent_space_of`] is how a caller tells a
 //! grantee in an agent space.
+//!
+//! **A record that does not read ends the read of them** (SP-14). A slot that
+//! is no list, a span of it with no start and a start that is no address
+//! leave nothing to say of who the record names: read as a shorter slot, a
+//! grant to one account would be a grant to every account. So each list, each
+//! key's state and each write that goes by one halts naming the record, and
+//! no write is made after it: passed over, the record could be its key's
+//! latest, and a second grant would be written beside it. An address longer
+//! than this client holds (`answers::is_address`) is no failed read. In the
+//! caller's own doc 1, where only the caller's hand writes, it halts the read
+//! alike; in what another account wrote — a record [`held`] finds, a prefix
+//! [`privashed`] lists — nothing stands at it, and the record or the row is
+//! passed over, since any account may write one and nobody can take it away.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -79,6 +92,7 @@ use skep_address::{document_of, Address, Level};
 use skep_identity::{entry_body_make_link, entry_body_make_link_replacing, entry_frame, unit_span, DocTerm, EntryBody, EntrySlot, LinkSlots};
 
 use crate::address::{doc_1_of, first_child, parent_account, parse_address};
+use crate::board::answers::SlotStarts;
 use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFault, Rejection, Token};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, Signer};
@@ -569,8 +583,10 @@ pub fn agent_space_of(account: &Address) -> Option<Address> {
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; the death signal under `token` as a halt; this
-/// library's own fault, faced, where `account` is no address.
+/// `doc_not_registered`; a discovery that does not read, faced, and a record
+/// that does not, faced naming it (the module's doc); the death signal under
+/// `token` as a halt; this library's own fault, faced, where `account` is no
+/// address.
 ///
 /// # Panics
 ///
@@ -579,15 +595,35 @@ fn ledger(board: &Board, token: Option<&Token>, account: &str) -> Result<Ledger,
     let issuer = address_of(account)?;
     let home = doc_1_of(account);
     let granted = links(board, token, &frames::find_links_ftt_home(T_GRANT, &home))?;
-    let records: Vec<LinkRecord> = read_records(board, token, &granted)?.into_iter().flatten().collect();
+    let records = own_records(board, token, &granted)?;
     let mut replaces = Vec::new();
     let replaced = links(board, token, &frames::find_links_ftt_home(T_REPLACES, &home))?;
-    for record in read_records(board, token, &replaced)?.into_iter().flatten() {
+    for record in own_records(board, token, &replaced)? {
         if let ([grant], [state]) = (record.from.as_slice(), record.to.as_slice()) {
             replaces.push((grant.clone(), state.clone()));
         }
     }
     Ok(Ledger::fold(&issuer, &records, &replaces))
+}
+
+/// Returns the records at `links`, the links of one doc 1, in order, those no
+/// link stands at left out.
+///
+/// # Errors
+///
+/// [`read_records`]'s; a record naming an address longer than this client
+/// holds, faced naming it: its key cannot be told, and it could be the
+/// latest of any (the module's doc).
+fn own_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<LinkRecord>, Halt> {
+    let mut records = Vec::with_capacity(links.len());
+    for (link, read) in links.iter().zip(read_records(board, token, links)?) {
+        match read {
+            ReadBack::Record(record) => records.push(record),
+            ReadBack::NoRecord => {}
+            ReadBack::TooLong { .. } => return Err(unread_record(link, "it names an address longer than this client holds")),
+        }
+    }
+    Ok(records)
 }
 
 /// Returns the key's current state off the issuer's own doc 1.
@@ -600,8 +636,10 @@ fn ledger(board: &Board, token: Option<&Token>, account: &str) -> Result<Ledger,
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; the death signal under `token` as a halt; this
-/// library's own fault, faced, where `issuer_account` is no address.
+/// `doc_not_registered`; a discovery or a record of the doc 1 that does not
+/// read, faced, never an empty state (the module's doc); the death signal
+/// under `token` as a halt; this library's own fault, faced, where
+/// `issuer_account` is no address.
 ///
 /// # Panics
 ///
@@ -618,7 +656,8 @@ pub fn key_state(board: &Board, token: Option<&Token>, issuer_account: &str, pre
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; the death signal under `token` as a halt.
+/// `doc_not_registered`; a discovery or a record of that doc 1 that does not
+/// read, faced (the module's doc); the death signal under `token` as a halt.
 pub fn grant_at(board: &Board, token: Option<&Token>, at: &Address) -> Result<Option<(Grant, GrantState)>, Halt> {
     let Some(issuer) = issuer_of_record(at) else { return Ok(None) };
     Ok(ledger(board, token, &issuer.to_string())?.grant(at).cloned())
@@ -633,8 +672,10 @@ pub fn grant_at(board: &Board, token: Option<&Token>, at: &Address) -> Result<Op
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; the death signal under `token` as a halt; this
-/// library's own fault, faced, where `account` is no address.
+/// `doc_not_registered`; a discovery or a record of the doc 1 that does not
+/// read, faced, the record named, and no part of the list answered (the
+/// module's doc); the death signal under `token` as a halt; this library's
+/// own fault, faced, where `account` is no address.
 ///
 /// # Panics
 ///
@@ -654,19 +695,27 @@ pub fn issued(board: &Board, token: Option<&Token>, account: &str) -> Result<Vec
 /// the grant and whose `to` names the account, an address under it or an
 /// address above it.
 ///
+/// A record that names an address longer than this client holds, or stands at
+/// one, is passed over: nothing it could open stands there, and any account
+/// may write one naming this one (the module's doc). A record of the issuer's
+/// doc 1 whose `from` is the grant withdraws it all the same, whatever its
+/// `to` names (PUB-5.13).
+///
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`, and of `effective_owner`; the death signal under
-/// `token` as a halt; this library's own fault, faced, where `account` is
-/// no address.
+/// `doc_not_registered`, and of `effective_owner`; a discovery or a record
+/// that does not read, faced, the record named, and no part of the list
+/// answered (the module's doc); the death signal under `token` as a halt;
+/// this library's own fault, faced, where `account` is no address.
 pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, Halt> {
     let me = address_of(account)?;
     let mut grants = Vec::new();
     let mut revoked: Vec<Address> = Vec::new();
     let named = links(board, Some(token), &frames::find_links_ftt(T_GRANT, account))?;
     for record in read_records(board, Some(token), &named)? {
-        let Some(record) = record else { continue };
+        // No link there, or an address in it past what this client holds.
+        let ReadBack::Record(record) = record else { continue };
         let Some(issuer) = issuer_of_record(&record.at) else { continue };
         let [from] = record.from.as_slice() else { continue };
         match from.level() {
@@ -701,7 +750,7 @@ pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, H
         // list's worth.
         let homed = |frame: &Value| -> Result<Vec<String>, Halt> { Ok(links(board, Some(token), frame)?.into_iter().filter(|hit| crate::address::document_of(hit).as_deref() == Some(home.as_str())).collect()) };
         let hits = homed(&frames::find_links_ftt_from(T_GRANT, &grant.at.to_string()))?;
-        let withdrawn = read_records(board, Some(token), &hits)?.into_iter().flatten().any(|r| r.from.as_slice() == [grant.at.clone()]);
+        let withdrawn = read_records(board, Some(token), &hits)?.iter().any(|r| r.from() == Some(std::slice::from_ref(&grant.at)));
         if withdrawn {
             continue;
         }
@@ -709,7 +758,8 @@ pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, H
         // link beside it — read the same way, exactly.
         let mut grant = grant;
         let hits = homed(&frames::find_links_ftt_from(T_REPLACES, &grant.at.to_string()))?;
-        for r in read_records(board, Some(token), &hits)?.into_iter().flatten() {
+        for r in read_records(board, Some(token), &hits)? {
+            let ReadBack::Record(r) = r else { continue };
             if let ([from], [to]) = (r.from.as_slice(), r.to.as_slice()) {
                 if *from == grant.at {
                     grant.replaces = Some(to.clone());
@@ -728,21 +778,23 @@ pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, H
 /// It is every prefix an unrevoked grant with an empty `to` opens to every
 /// account, with its issuers — `universal_grants`, the board's own read
 /// under the wire's name (PUB-8.47) — empty for a guest, who is never a
-/// reader by privash (PUB-5.109).
+/// reader by privash (PUB-5.109). A prefix longer than this client holds,
+/// where nothing stands, is left out, as is such an issuer beside a prefix:
+/// any account may grant one over its own space (the module's doc).
 ///
 /// # Errors
 ///
-/// The read's halt; the board's refusal; the death signal under `token` as
-/// a halt.
+/// The read's halt; the board's refusal; an answer that does not read whole,
+/// faced; the death signal under `token` as a halt.
 pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Vec<Privashed>, Halt> {
     let v = answered(board, token, &frames::universal_grants(), "reading the privashed set")?;
     if let Some(r) = Rejection::of(&v) {
         return Err(r.refused(&v));
     }
-    Ok(answers::universal_rows(&v)
-        .into_iter()
-        .filter_map(|(prefix, issuers)| Some(Privashed { prefix: parse_address(prefix)?, issuers: issuers.into_iter().filter_map(parse_address).collect() }))
-        .collect())
+    let rows = answers::universal_rows(&v).ok_or_else(|| shape_face("universal_grants", &v))?;
+    // Every address of the rows is one, so what does not parse is one longer
+    // than this client holds.
+    Ok(rows.into_iter().filter_map(|(prefix, issuers)| Some(Privashed { prefix: parse_address(prefix)?, issuers: issuers.into_iter().filter_map(parse_address).collect() })).collect())
 }
 
 // ── the writes ───────────────────────────────────────────────────────────
@@ -1013,8 +1065,8 @@ fn metadata(board: &Board, token: &Token, doc: &Address) -> Result<answers::Meta
 ///
 /// # Errors
 ///
-/// The board's refusal other than `doc_not_registered`; the read's halts;
-/// the death signal as a halt.
+/// The board's refusal other than `doc_not_registered`; an answer that does
+/// not read whole, faced; the read's halts; the death signal as a halt.
 fn links(board: &Board, token: Option<&Token>, frame: &Value) -> Result<Vec<String>, Halt> {
     let v = answered(board, token, frame, "reading the grants")?;
     if let Some(r) = Rejection::of(&v) {
@@ -1023,33 +1075,72 @@ fn links(board: &Board, token: Option<&Token>, frame: &Value) -> Result<Vec<Stri
         }
         return Err(r.refused(&v));
     }
-    Ok(answers::addrs(&v).into_iter().map(str::to_string).collect())
+    Ok(answers::addrs(&v).ok_or_else(|| shape_face("find_links_ftt", &v))?.into_iter().map(str::to_string).collect())
 }
 
-/// Returns the link at `link` as a [`LinkRecord`].
-///
-/// The answer is `None` where no link is there, or an address of it does
-/// not parse.
+/// What the read of one link of the class comes to, where it reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReadBack {
+    /// The record, every address of it.
+    Record(LinkRecord),
+    /// No link is there for this reader, or the board refused the read of it.
+    NoRecord,
+    /// A record that names an address longer than this client holds, or
+    /// stands at one (`answers::is_address`): its `from` where that slot
+    /// names none, which is what a revocation is told by.
+    TooLong { from: Option<Vec<Address>> },
+}
+
+impl ReadBack {
+    /// Returns the `from` slot's addresses, where the record has one read.
+    fn from(&self) -> Option<&[Address]> {
+        match self {
+            ReadBack::Record(record) => Some(&record.from),
+            ReadBack::TooLong { from } => from.as_deref(),
+            ReadBack::NoRecord => None,
+        }
+    }
+}
+
+/// Returns what the read of the link at `link` comes to.
 ///
 /// # Errors
 ///
-/// The read's halts; the death signal as a halt.
-fn read_record(board: &Board, token: Option<&Token>, link: &str) -> Result<Option<LinkRecord>, Halt> {
+/// [`record_of`]'s, an answer that is neither a list of one nor a refusal
+/// faced the same; the read's halts; the death signal as a halt.
+fn read_record(board: &Board, token: Option<&Token>, link: &str) -> Result<ReadBack, Halt> {
     let v = answered(board, token, &frames::read_link(&[link]), "reading a grant")?;
-    Ok(answers::sole_entry(&v).and_then(|entry| record_of(link, entry)))
+    match answers::sole_entry(&v) {
+        Some(entry) => record_of(link, entry),
+        None if Rejection::of(&v).is_some() => Ok(ReadBack::NoRecord),
+        None => Err(unread_record(link, crate::halt::clipped(&v.to_string(), 200))),
+    }
 }
 
-/// Returns the `read_link` entry of `link` as a [`LinkRecord`]: `None`
-/// where the entry is no link's, or an address of it does not parse.
-fn record_of(link: &str, entry: &Value) -> Option<LinkRecord> {
-    let (from, to) = (answers::link_slot_starts(entry, 0)?, answers::link_slot_starts(entry, 1)?);
+/// Returns what the `read_link` entry of `link` says of it.
+///
+/// # Errors
+///
+/// An entry whose link does not read, a slot of it never cut short, faced
+/// naming the record (the module's doc).
+fn record_of(link: &str, entry: &Value) -> Result<ReadBack, Halt> {
+    let (from, to) = match (answers::link_slot_starts(entry, 0), answers::link_slot_starts(entry, 1)) {
+        (SlotStarts::NoLink, _) | (_, SlotStarts::NoLink) => return Ok(ReadBack::NoRecord),
+        (SlotStarts::Starts(from), SlotStarts::Starts(to)) => (from, to),
+        (SlotStarts::Unread, _) | (_, SlotStarts::Unread) => return Err(unread_record(link, crate::halt::clipped(&entry.to_string(), 200))),
+    };
+    // Each start is an address, so what does not parse is one longer than
+    // this client holds.
     let parsed = |starts: Vec<&str>| starts.into_iter().map(parse_address).collect::<Option<Vec<_>>>();
-    Some(LinkRecord { at: parse_address(link)?, from: parsed(from)?, to: parsed(to)? })
+    Ok(match (parse_address(link), parsed(from), parsed(to)) {
+        (Some(at), Some(from), Some(to)) => ReadBack::Record(LinkRecord { at, from, to }),
+        (_, from, _) => ReadBack::TooLong { from },
+    })
 }
 
-/// Returns the links at `links` as [`LinkRecord`]s, in order: each what
-/// [`read_record`] answers of it, read in as few `read_link` lists as carry
-/// them ([`answers::read_list`]).
+/// Returns what the reads of the links at `links` come to, in order: each
+/// what [`read_record`] answers of it, read in as few `read_link` lists as
+/// carry them ([`answers::read_list`]).
 ///
 /// Where the board refuses a link's own read, or answers no list, each link
 /// is read alone ([`read_record`]) and judged by its own answer, so a
@@ -1057,15 +1148,16 @@ fn record_of(link: &str, entry: &Value) -> Option<LinkRecord> {
 ///
 /// # Errors
 ///
-/// The reads' halts; the death signal as a halt.
-fn read_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<Option<LinkRecord>>, Halt> {
+/// The first record of `links` that does not read, faced naming it; the
+/// reads' halts; the death signal as a halt.
+fn read_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<ReadBack>, Halt> {
     let mut records = Vec::with_capacity(links.len());
     let listed = answers::read_list(links, |list| frames::read_link(list), |frame| board.op_list(token, frame)?.ok_or_else(|| closed("reading a grant")), answers::answer_too_large, |index, entry, _| {
         records.push(record_of(&links[index], entry));
         true
     });
     match listed {
-        Ok(()) => Ok(records),
+        Ok(()) => records.into_iter().collect(),
         Err(ListFault::Read(halt)) => Err(halt),
         Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => links.iter().map(|link| read_record(board, token, link)).collect(),
     }
@@ -1168,5 +1260,17 @@ fn nothing_landed(dial: Halt, what: &str) -> Refusal {
 
 /// Faces an answer without the shape the wire promises.
 fn shape_face(op: &str, v: &Value) -> Halt {
-    Halt::face(format!("`{op}` answered a document this client cannot read"), crate::halt::clipped(&v.to_string(), 200).to_string(), "this board is not speaking the wire this client expects")
+    unreadable(op, crate::halt::clipped(&v.to_string(), 200).to_string())
+}
+
+/// Faces the record at `link`, which does not read: `what` says why, or is
+/// what the board served of it.
+fn unread_record(link: &str, what: &str) -> Halt {
+    unreadable("read_link", format!("the record at {link} does not read, so nothing says who shares what by it: {what}"))
+}
+
+/// Faces an answer to `op` this client cannot read, `cause` what it is or
+/// what of it does not read.
+fn unreadable(op: &str, cause: String) -> Halt {
+    Halt::face(format!("`{op}` answered a document this client cannot read"), cause, "this board is not speaking the wire this client expects")
 }

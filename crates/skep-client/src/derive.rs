@@ -14,7 +14,7 @@ use std::fmt;
 use skep_identity::Fingerprint;
 
 use crate::address::{first_child, parent_account, within_principal_depth, MAX_PRINCIPAL_COMPONENTS};
-use crate::board::{Board, Health, KeySet, KeySetAnswer};
+use crate::board::{off_the_wire, Board, Health, KeySet, KeySetAnswer};
 use crate::halt::{clipped, Halt};
 use crate::origin::Origin;
 
@@ -205,12 +205,14 @@ impl fmt::Display for KeyDiagnosis {
 /// # Errors
 ///
 /// Where it does not, the origin state (AUTH-5.36 arm (1)'s content) with
-/// its clearing acts by cell — never "sign in", never a retry.
+/// its clearing acts by cell — never "sign in", never a retry. A list that
+/// does not read is [`Halt::Dial`]: it names no origin state, and is never
+/// said to be empty (SP-14).
 pub fn origin_arm(signed: &Origin, health: &Health) -> Result<(), Halt> {
-    if health.signed_origins().iter().any(|o| *o == signed.as_str()) {
+    let listed = health.signed_origins().ok_or_else(|| off_the_wire("`/health`", "its `auth.signed_origins` is no list of origins"))?;
+    if listed.contains(&signed.as_str()) {
         return Ok(());
     }
-    let listed = health.signed_origins();
     let listed = if listed.is_empty() { "the signed list is EMPTY".to_string() } else { format!("the signed list is [{}]", listed.join(", ")) };
     Err(Halt::face(
         format!("this board does not accept signed sessions at this origin: {signed}"),
@@ -333,7 +335,8 @@ pub enum ClosedArm {
     ReHandshake,
     /// The key is not enrolled at the set: halt, the key burned.
     KeyBurned,
-    /// The signed origin is not answered for: halt, the origin state.
+    /// The signed origin is not answered for: halt, the origin state, or the
+    /// signed list that does not read — [`origin_arm`]'s own error says which.
     OriginState,
 }
 
@@ -388,6 +391,32 @@ mod tests {
         assert_eq!(stands(KeyDiagnosis::Neither), "this key stands in neither list");
         assert_eq!(stands(KeyDiagnosis::Retired { anchor: true }), "this key stands retired");
         assert_eq!(stands(KeyDiagnosis::Enrolled { anchor: false }), "this key stands enrolled as a device key");
+    }
+
+    /// A signed list that does not read names no origin state.
+    ///
+    /// The member absent, no list, and a list with one entry that is no text,
+    /// whichever it is, halt as an answer the wire does not give — though the
+    /// origin this client signs for stands among the entries that read — and
+    /// never as a list said to be empty, or shorter. A list of none is the
+    /// origin's state still, said to be empty.
+    #[test]
+    fn a_signed_list_that_does_not_read_is_never_said_to_be_empty() {
+        let signed = Origin::parse("http://127.0.0.1:8642").unwrap();
+        let of = |listed: serde_json::Value| {
+            let body = json!({"auth": {"claimant": "1.0.1", "local_trust": false, "origins": [], "signed_origins": listed}, "log_position": 3});
+            Health { raw: body.to_string().into_bytes(), body }
+        };
+        for listed in [json!([7]), json!([null, "http://127.0.0.1:8642"]), json!(["http://127.0.0.1:8642", {}]), json!("http://127.0.0.1:8642"), json!(null)] {
+            let halt = origin_arm(&signed, &of(listed.clone())).expect_err("an unread list");
+            assert_eq!(halt.exit_code(), 4, "{listed}: {halt}");
+            assert!(halt.to_string().contains("signed_origins") && !halt.to_string().contains("EMPTY"), "{listed}: {halt}");
+        }
+        let halt = origin_arm(&signed, &of(json!([]))).expect_err("a list of none");
+        assert_eq!(halt.exit_code(), 3, "{halt}");
+        assert!(halt.to_string().contains("the signed list is EMPTY"), "{halt}");
+        let halt = origin_arm(&signed, &of(json!(["https://board.example"]))).expect_err("another origin's");
+        assert!(halt.to_string().contains("the signed list is [https://board.example]"), "{halt}");
     }
 
     /// AUTH-5.66's predicate over its whole input.

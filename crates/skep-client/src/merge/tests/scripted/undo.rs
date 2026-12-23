@@ -100,6 +100,51 @@ fn undo_after_a_landing_restores_c_and_the_old_base_and_clears_the_marker_in_one
     assert_eq!(dialer.frames("make_link")[0]["to"]["addrs"], json!([S]));
 }
 
+/// A marker whose sides do not all read ends every act that goes by it.
+///
+/// Read as a marker of fewer sides it would be another merge's, whose record
+/// the undo would look for and not find. The undo, the withdrawal and the read
+/// of a past state of the draft each halt naming the draft, whichever side it
+/// is, and send nothing. Where the draft records no base the merge stands in
+/// its feed row alone, and a row whose sides or whose documents do not all
+/// read ends the walk of them: passed over, no merge would be said to stand.
+#[test]
+fn a_marker_whose_sides_do_not_all_read_is_refused_with_nothing_sent() {
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let (_, at, _) = landing_in_s(board, &session, &signer);
+    let shaped = |refused: Refusal, op: &str| {
+        let Refusal::Halt(Halt::Halt(face)) = &refused else { panic!("{refused:?}") };
+        assert_eq!(face.state, format!("`{op}` answered a document this client cannot read"));
+        face.cause.clone()
+    };
+    let nothing_sent = |dialer: &Scripted| assert!(["set_arrangement", "insert", "make_link"].iter().all(|op| dialer.frames(op).is_empty()), "nothing sent: {:?}", dialer.ops());
+    for sides in [json!([7]), json!([S, null]), json!(["1.0.0.1", S])] {
+        dialer.world().damaged = vec![("doc_metadata", "/docs/0/merge/sides", sides)];
+        dialer.clear();
+        assert!(shaped(undo(board, merger(&session, &signer), &a(S), &a(K), None, None).expect_err("undo"), "doc_metadata").contains(S), "the draft named");
+        shaped(withdraw(board, merger(&session, &signer), &a(S), &a(K), None).expect_err("withdraw"), "doc_metadata");
+        shaped(crate::history::past(board, session.token(), &a(S), at - 2).expect_err("a past state"), "doc_metadata");
+        nothing_sent(&dialer);
+    }
+    dialer.world().damaged = Vec::new();
+    undo(board, merger(&session, &signer), &a(S), &a(K), None, None).expect("the same marker, whole");
+
+    let plain = "1.0.1.0.67";
+    let mut w = draft_landing_world();
+    w.doc(plain, false, ACCOUNT, vec![ispan(D, 1, 11)]);
+    let (dialer, board, signer, session) = signed_in(w);
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
+    land(board, &merged, draft_landing(&session, &signer, Some(a(plain)))).expect("landed");
+    for (place, with) in [("/changes/0/merge/sides", json!([7])), ("/changes/0/docs", json!([plain, 7])), ("/changes/0/docs", json!(plain))] {
+        dialer.world().damaged = vec![("/changes", place, with)];
+        dialer.clear();
+        shaped(undo(board, merger(&session, &signer), &a(plain), &a(K), None, None).expect_err("undo"), "/changes");
+        nothing_sent(&dialer);
+    }
+    dialer.world().damaged = Vec::new();
+    undo(board, merger(&session, &signer), &a(plain), &a(K), None, None).expect("the same row, whole");
+}
+
 /// An undo past another hand's edit since the landing is refused whole.
 ///
 /// Typed against the landing's position, `own_ack` none, the undo is

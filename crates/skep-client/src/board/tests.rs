@@ -848,6 +848,51 @@ fn a_page_or_a_fits_that_moves_its_reader_nowhere_is_refused() {
     assert_eq!(fits(255, None).unwrap(), ChangesAnswer::TooLarge { fits: 255 });
 }
 
+/// A page with no list of rows is no page, and no page of no change.
+///
+/// The member absent, `null`, no list, and a list one entry of which names no
+/// position, whichever it is, are the transport's fault: read as a page of
+/// none, a reader would go on as if nothing had changed. The one point query
+/// takes them the same, and a body that is not JSON: it says nothing of
+/// whether the row is there. A list of none is a page, and holds no such row.
+#[test]
+fn a_page_with_no_list_of_changes_is_no_page() {
+    let answering = |body: Value| fake::board(&fake::Fake::new(move |_| fake::json(200, body.clone())));
+    let page = |body: Value| answering(body).changes(None, &ChangesQuery { since: 5, ..ChangesQuery::default() });
+    for changes in [None, Some(Value::Null), Some(json!("6")), Some(json!({"at": 6})), Some(json!([{"op": "insert"}, {"at": 7}])), Some(json!([{"at": 6}, "7"])), Some(json!([{"at": "6"}]))] {
+        let mut body = json!({"last": 7, "more": false, "head": 9});
+        if let Some(changes) = changes {
+            body["changes"] = changes;
+        }
+        for halt in [page(body.clone()).expect_err("no page"), answering(body.clone()).changes_key(6).expect_err("no answer for the row")] {
+            assert_eq!(halt.exit_code(), 4, "{body}: {halt}");
+            assert!(halt.to_string().contains("`/changes`"), "{body}: {halt}");
+        }
+    }
+    let no_json = fake::Fake::new(|_| crate::dial::Response { status: 200, headers: crate::dial::Headers::default(), body: b"<html>".to_vec() });
+    assert_eq!(fake::board(&no_json).changes_key(6).expect_err("no JSON").exit_code(), 4);
+    assert_eq!(page(json!({"changes": [], "last": 5, "more": false})).unwrap(), ChangesAnswer::Page(ChangesPage { changes: Vec::new(), last: 5, more: false }));
+    assert_eq!(answering(json!({"changes": []})).changes_key(6).unwrap(), ChangeKey::NoEntry);
+}
+
+/// The two origin lists of `/health` are read whole or not at all.
+#[test]
+fn the_origins_health_lists_are_read_whole_or_not_at_all() {
+    let of = |origins: Value| {
+        let body = json!({"auth": {"origins": origins, "signed_origins": origins}});
+        let health = Health { raw: Vec::new(), body };
+        let read = |list: Option<Vec<&str>>| list.map(|list| list.into_iter().map(str::to_string).collect::<Vec<_>>());
+        assert_eq!(read(health.origins()), read(health.signed_origins()), "one reader for the two");
+        read(health.origins())
+    };
+    assert_eq!(of(json!(["http://a", "http://b"])), Some(vec!["http://a".to_string(), "http://b".to_string()]));
+    assert_eq!(of(json!([])), Some(Vec::new()), "a list of none");
+    for unread in [json!([1, "http://b"]), json!(["http://a", null]), json!("http://a"), Value::Null] {
+        assert_eq!(of(unread.clone()), None, "{unread}");
+    }
+    assert_eq!((Health { raw: Vec::new(), body: json!({}) }).origins(), None, "no such member");
+}
+
 /// A signer that keeps every payload it is handed, beside the key it signs
 /// with: what a composer signed, byte for byte.
 #[cfg(feature = "acting")]

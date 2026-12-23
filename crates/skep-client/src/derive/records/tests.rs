@@ -201,6 +201,38 @@ fn a_nearest_past_the_head_asked_asserts_no_position() {
     assert_eq!(fake.log(), ["POST /op-at find_links_ftt", "POST /op-at find_links_ftt"], "the lowest position's probe and the head's");
 }
 
+/// A probe whose discovery does not read says nothing of where the link is.
+///
+/// At one position of the range the list holds an entry that is no address,
+/// is no list, or the board refuses the discovery: read as a list without the
+/// link, the bisection would go on past it and answer a later position than
+/// the record's, so it halts there (SP-14). The same range, each list whole,
+/// is bisected to the link.
+#[test]
+fn a_probe_over_a_list_that_does_not_read_is_never_the_links_absence() {
+    let found = |unread: Option<(u64, Value)>| {
+        let fake = Fake::new(move |req| {
+            let at = serde_json::from_slice::<Value>(&req.body).unwrap()["at"].as_u64().unwrap();
+            match &unread {
+                Some((k, answer)) if *k == at => fake::json(200, answer.clone()),
+                _ => fake::json(200, json!({"addrs": if at >= 5 { vec![LINK] } else { Vec::new() }, "as_of": at, "resp": "addrs"})),
+            }
+        });
+        position_of(&fake::board(&fake), &frames::find_links_ftt(T_ENROLL, "1.0.1"), LINK, 16)
+    };
+    assert_eq!(found(None), Ok((Some(5), None)), "the premise: every position's list reads");
+    // The bisection of 1 to 16 asks 0, 16, 8, 4, 6 and 5.
+    for at in [0, 16, 8, 6] {
+        for (answer, code) in [
+            (json!({"addrs": [LINK, 7], "as_of": at, "resp": "addrs"}), 4),
+            (json!({"addrs": null, "as_of": at, "resp": "addrs"}), 4),
+            (json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": "find_links_ftt"}), 1),
+        ] {
+            assert_eq!(found(Some((at, answer.clone()))).expect_err("no position").exit_code(), code, "at {at}: {answer}");
+        }
+    }
+}
+
 /// A retention floor at the top of the range — past the head the board
 /// answered for — leaves no position to bisect: the read answers none below
 /// the floor and overflows nothing.

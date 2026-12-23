@@ -39,7 +39,7 @@ use skep_identity::{parse_record_value, signer_of, BoardTerm, CredentialRecord, 
 
 use crate::address::{document_of, parent_account, parse_address, within_principal_depth};
 use crate::board::answers::ImageIspan;
-use crate::board::{answers, frames, guest_closed, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, ListFault, T_CLAIM, T_ENROLL, T_RETIRE};
+use crate::board::{answers, frames, guest_closed, off_the_wire, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, ListFault, Rejection, T_CLAIM, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 
 #[cfg(test)]
@@ -349,11 +349,21 @@ enum Probe {
     NotAPosition { nearest: Option<u64> },
 }
 
+/// Makes the discovery `frame` as of `at`, answering whether it finds `link`.
+///
+/// # Errors
+///
+/// [`Board::op_at`]'s; the board's refusal of the discovery and an answer of
+/// it that does not read whole, neither ever the link's absence (SP-14);
+/// history reads that stay busy.
 fn probe(board: &Board, at: u64, frame: &Value, link: &str) -> Result<Probe, Halt> {
     for attempt in 0..8 {
         match board.op_at(None, at, frame)? {
             AtAnswer::Document(v) => {
-                let present = answers::addrs(&v).contains(&link);
+                if let Some(r) = Rejection::of(&v) {
+                    return Err(r.refused(&v));
+                }
+                let present = answers::addrs(&v).ok_or_else(|| off_the_wire("find_links_ftt", crate::halt::clipped(&v.to_string(), 200)))?.contains(&link);
                 return Ok(if present { Probe::Present } else { Probe::Absent });
             }
             AtAnswer::HistoryReclaimed { floor } => return Ok(Probe::Reclaimed { floor }),
@@ -383,8 +393,8 @@ fn probe(board: &Board, at: u64, frame: &Value, link: &str) -> Result<Probe, Hal
 ///
 /// # Errors
 ///
-/// The probes' halts — the reads' errors, the death signal, and history
-/// reads that stay busy.
+/// The probes' halts ([`probe`]) — the reads' errors, the death signal, an
+/// answer that does not read, and history reads that stay busy.
 fn position_of(board: &Board, frame: &Value, link: &str, head: u64) -> Result<(Option<u64>, Option<u64>), Halt> {
     // The lowest readable position first: a 410 names the floor.
     let mut floor: Option<u64> = None;
@@ -507,7 +517,7 @@ fn inversion(board: &Board, home: &str) -> Result<Vec<ImageIspan>, Halt> {
         Answer::Document(image) => image,
         Answer::Closed => return Err(guest_closed()),
     };
-    Ok(answers::image_ispans(&image, extent).unwrap_or_default())
+    answers::image_ispans(&image, extent).ok_or_else(|| off_the_wire("image", crate::halt::clipped(&image.to_string(), 200)))
 }
 
 /// Returns the record atom's bytes at `atom` in `home`, through the inversion.
@@ -522,18 +532,19 @@ fn atom_bytes(board: &Board, home: &str, ispans: &[ImageIspan], atom: &str) -> R
 
 /// Returns the deposits' links of `ty` whose `to` overlaps `account`'s span.
 ///
-/// They come as addresses, in address order. The four-set query matches by
-/// span overlap, so a link naming an account above `account` or beneath it
-/// answers too, and the caller keeps the ones whose own `to` names it.
+/// They come as addresses, each with the document it lies in, in address
+/// order. The four-set query matches by span overlap, so a link naming an
+/// account above `account` or beneath it answers too, and the caller keeps
+/// the ones whose own `to` names it.
 ///
 /// # Errors
 ///
-/// [`Board::guest`]'s errors.
-fn links_of(board: &Board, ty: &str, account: &str) -> Result<Vec<String>, Halt> {
-    let v = board.guest(&frames::find_links_ftt(ty, account))?;
-    let mut links: Vec<String> = answers::addrs(&v).into_iter().map(str::to_string).collect();
+/// [`Board::guest_addrs`]'s errors, an answer that does not read whole among
+/// them; an address of it that lies in no document, which is no link's.
+fn links_of(board: &Board, ty: &str, account: &str) -> Result<Vec<(String, String)>, Halt> {
+    let mut links = board.guest_addrs(&frames::find_links_ftt(ty, account))?;
     links.sort_by_cached_key(|l| components(l));
-    Ok(links)
+    links.into_iter().map(|link| document_of(&link).map(|home| (link.clone(), home)).ok_or_else(|| off_the_wire("find_links_ftt", format!("it names {link}, which lies in no document")))).collect()
 }
 
 /// Returns a dotted-decimal spelling's components.
@@ -594,8 +605,7 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
     if claimed {
         if let Some(claimant) = health.claimant() {
             let frame = frames::find_links_ftt_from(T_CLAIM, claimant);
-            let v = board.guest(&frame)?;
-            if let Some(link) = answers::addrs(&v).first().copied() {
+            if let Some(link) = board.guest_addrs(&frame)?.first() {
                 let (pos, f) = position_of(board, &frame, link, head)?;
                 claim_entry = pos;
                 floor = floor.or(f);
@@ -610,7 +620,7 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
         let ty = kind.type_address();
         // The kind's links with their homes, and each link's two ends read
         // in as few lists as carry them.
-        let links: Vec<(String, String)> = links_of(board, ty, account)?.into_iter().filter_map(|link| document_of(&link).map(|home| (link, home))).collect();
+        let links = links_of(board, ty, account)?;
         let ends = link_ends(board, &links)?;
         for ((link, home), (to, from)) in links.into_iter().zip(ends) {
             // The four-set query matches by span overlap, so a link naming an

@@ -948,6 +948,52 @@ fn the_shot_names_the_member_sides_as_supersede_and_never_a_draft_side() {
     assert!(dialer.frames("publish")[0].get("supersede").is_none());
 }
 
+/// THE CLAIMS AT A DAUGHTER THAT DO NOT READ END THE LANDING, NOTHING SENT
+/// (SP-14): the merger's own claim already names the daughter, and with one
+/// member of it unread — or another claim beside it, or no list — the shot is
+/// never sent naming a daughter already claimed, a claim that is permanent.
+/// The same reads whole drop the daughter from the list. The links of the kind
+/// the record is looked up by, one of them no address, are read past the shot:
+/// the landing stands with its record unwritten, since the link left out may
+/// be the merge's record, the face says nothing of what was written, and
+/// `resume` writes the record once they read.
+#[test]
+fn claims_at_a_daughter_that_do_not_read_end_the_landing_with_nothing_sent() {
+    let (dialer, board, signer, session) = signed_in(World::race().whole_form_due());
+    let own = json!({"active": true, "claim": format!("{DOC1}.0.2.7"), "home": DOC1, "old": format!("{D}.1.1"), "new": format!("{D}.1.1.1")});
+    let mut homeless = own.clone();
+    homeless.as_object_mut().unwrap().remove("home");
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    let damages = [
+        ("in_claims", "/claims", json!([homeless])),
+        ("in_claims", "/claims", json!([own, {"claim": 7}])),
+        ("in_claims", "/claims", Value::Null),
+    ];
+    for (op, at, with) in damages {
+        dialer.world().damaged = vec![(op, at, with.clone())];
+        dialer.clear();
+        let refused = land(board, &merged, shot(&session, &signer)).expect_err("a list that does not read");
+        let Refusal::Halt(Halt::Halt(face)) = &refused else { panic!("{op} {with}: {refused:?}") };
+        assert_eq!(face.state, format!("`{op}` answered a document this client cannot read"), "{with}");
+        assert!(dialer.frames("publish").is_empty() && dialer.frames("insert").is_empty(), "{op} {with}: nothing sent: {:?}", dialer.ops());
+    }
+    dialer.world().damaged = vec![("in_claims", "/claims", json!([own]))];
+    land(board, &merged, shot(&session, &signer)).expect("landed");
+    assert!(dialer.frames("publish")[0].get("supersede").is_none(), "the claimed daughter dropped");
+
+    let (dialer, board, signer, session) = signed_in(World::race().whole_form_due());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    dialer.world().damaged = vec![("find_links_ftt", "/addrs", json!([format!("{DOC1}.0.2.7"), "1.0.x"]))];
+    let refused = land(board, &merged, shot(&session, &signer)).expect_err("the records' links unread");
+    let Refusal::Halt(Halt::Halt(face)) = &refused else { panic!("{refused:?}") };
+    assert!(face.state.contains("`find_links_ftt`") && !face.act.contains("nothing was written"), "{face}");
+    assert_eq!((dialer.frames("publish").len(), dialer.frames("insert").len()), (1, 0), "the shot landed, and no record: {:?}", dialer.ops());
+    dialer.world().damaged = Vec::new();
+    let landed = resume(board, &merged, shot(&session, &signer)).expect("resumed").expect("the landing");
+    assert!(matches!(&landed, Landed::Member { address, .. } if address.to_string() == format!("{D}.3")), "{landed:?}");
+    assert_eq!((dialer.frames("publish").len(), dialer.frames("insert").len()), (1, 1), "the record written, and no second shot");
+}
+
 /// THE RECORD AFTER THE MERGER's OWN PUBLICATION (the merge bridge
 /// lane): the person publishes the merged draft themselves — here the
 /// world's `D.3` holding M with an edit, "!" typed before the shot, and

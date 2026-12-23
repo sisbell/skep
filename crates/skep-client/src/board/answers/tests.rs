@@ -14,8 +14,8 @@ use super::*;
 /// the `line_numbers` example with its masked twin.
 #[test]
 fn the_reads_decode_the_wires_own_examples() {
-    assert_eq!(addrs(&json!({"addrs":["1.0.1.0.1.0.2.1"],"as_of":9,"resp":"addrs"})), ["1.0.1.0.1.0.2.1"]);
-    assert!(addrs(&json!({"as_of":9,"n":2,"resp":"count"})).is_empty());
+    assert_eq!(addrs(&json!({"addrs":["1.0.1.0.1.0.2.1"],"as_of":9,"resp":"addrs"})), Some(vec!["1.0.1.0.1.0.2.1"]));
+    assert_eq!(addrs(&json!({"as_of":9,"n":2,"resp":"count"})), None, "no discovery's answer");
     let link = json!({"as_of":9,"links":[{"at":null,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":null,"time_from":null}],"resp":"link_value"});
     let entry = sole_entry(&link).expect("a list of one");
     assert_eq!((link_from(entry), link_to(entry)), (Some("1.0.1.0.1.0.1.1"), Some("1.0.1.0.64.0.1.1")));
@@ -65,7 +65,7 @@ fn the_reads_decode_the_wires_own_examples() {
     assert_eq!(paged(json!({"batch":["1.0.1.0.1.0.2.1"],"exhausted":false,"next":null})).map(|p| p.next), Some(None), "`next` is the answer's own member");
     assert_eq!((paged(json!({"batch":[],"next":null})), link_page(&json!({"as_of":9,"n":2,"resp":"count"}))), (None, None), "no `exhausted`; no page answer");
     // `<!-- wire: response edition_claims -->`.
-    let claims = edition_claims(&json!({"as_of":9,"claims":[{"active":true,"claim":"1.0.1.0.67.0.2.1","home":"1.0.1.0.67","to":[{"start":"1.0.1.0.1","width":"0.0.0.0.1"}]}],"resp":"edition_claims"}));
+    let claims = edition_claims(&json!({"as_of":9,"claims":[{"active":true,"claim":"1.0.1.0.67.0.2.1","home":"1.0.1.0.67","to":[{"start":"1.0.1.0.1","width":"0.0.0.0.1"}]}],"resp":"edition_claims"})).expect("an edition_claims answer");
     assert_eq!(claims, vec![EditionClaim { claim: "1.0.1.0.67.0.2.1".into(), home: "1.0.1.0.67".into(), to: vec![LinkSpan { start: "1.0.1.0.1".into(), width: "0.0.0.0.1".into() }], active: true }]);
     assert!(claims[0].to[0].is_unit(), "a unit span at the document");
     // `<!-- wire: response doc_metadata -->`: the member's own mint at 7,
@@ -164,6 +164,125 @@ fn a_shots_stretches_are_read_whole_or_said_unread() {
     assert_eq!(testimony(&entry(Value::Null)), Some(Testimony { time: 1786838400052, from: TimeFrom::Anchor }));
     assert_eq!(testimony(&json!({"at":7,"time":1786838400047u64,"time_from":"feed"})), Some(Testimony { time: 1786838400047, from: TimeFrom::Feed }));
     assert_eq!((testimony(&json!({"at":7,"time":null,"time_from":null})), testimony(&json!({"at":7,"time":5,"time_from":"a clock"}))), (None, None), "no reading, and a source this client does not know");
+}
+
+/// An address longer than this client holds is an address the wire writes.
+///
+/// It is told from a text that is none by the grammar alone, whatever the
+/// size of its numbers, up to the digits the wire lets one carry.
+#[test]
+fn an_address_is_told_by_its_grammar_whatever_the_size_of_its_numbers() {
+    let long = "9".repeat(40);
+    let most = "7".repeat(COMPONENT_DIGITS);
+    for text in ["1", "1.0.1", "1.0.1.0.1.0.2.1", "1.0.18446744073709551615", &format!("1.0.{long}"), &format!("1.{long}.0.3.0.64"), &format!("1.0.{most}")] {
+        assert!(is_address(text), "{}", &text[..text.len().min(60)]);
+    }
+    assert!(parse_address("1.0.18446744073709551615").is_some() && parse_address(&format!("1.0.{long}")).is_none(), "the premise: this client holds 64 bits of a number");
+    for text in ["", "x", "1.0", "0.1", "1.0.0.1", "1.0.01", "1.0.+1", "1.0.1 ", "1..1", &format!("1.0.0{long}"), &format!("1.0.0.{long}"), &format!("{long}.0"), &format!("1.0.{most}7")] {
+        assert!(!is_address(text), "{:?}", &text[..text.len().min(60)]);
+    }
+}
+
+/// Each list an answer holds is answered whole, or said unread.
+///
+/// One entry that does not read, whichever it is, leaves no shorter list; no
+/// list, and an answer of another kind, are no list of none; and a list of
+/// none is one. The entries that read around a damaged one are not answered:
+/// a claim read short is written a second time, a grant's `to` read short is
+/// another account's, and a marker of fewer sides is another merge's. A
+/// claim's `active` may be absent, and is then true, and is no claim's where
+/// it is no boolean.
+#[test]
+fn every_list_of_an_answer_is_read_whole_or_said_unread() {
+    // The list `at` of `answer`, of two entries, whole and then damaged: the
+    // first entry, a later one, no list, no member, none.
+    fn held<T: PartialEq + std::fmt::Debug>(what: &str, answer: &Value, at: &str, damaged: &[Value], read: impl Fn(&Value) -> Option<Vec<T>>) {
+        let list = answer.pointer(at).and_then(Value::as_array).expect("the list").clone();
+        assert_eq!(read(answer).map(|entries| entries.len()), Some(2), "{what}: whole");
+        let with = |list: Value| {
+            let mut answer = answer.clone();
+            *answer.pointer_mut(at).expect("the list") = list;
+            read(&answer)
+        };
+        for bad in damaged {
+            for k in 0..2 {
+                let mut list = list.clone();
+                list[k] = bad.clone();
+                assert_eq!(with(json!(list)), None, "{what}: entry {k} is {bad}");
+            }
+        }
+        assert_eq!((with(json!("1.0.1")), with(Value::Null)), (None, None), "{what}: no list");
+        assert_eq!(with(json!([])), Some(Vec::new()), "{what}: a list of none");
+        assert_eq!(read(&json!({"as_of": 9, "code": "too_many_items", "resp": "rejected"})), None, "{what}: a refusal");
+    }
+    let no_address = [json!(7), json!("1.0.0.1"), Value::Null];
+    let with = |row: &Value, member: &str, value: Option<Value>| {
+        let mut row = row.clone();
+        match value {
+            Some(value) => row[member] = value,
+            None => drop(row.as_object_mut().expect("a row").remove(member)),
+        }
+        row
+    };
+
+    let found = json!({"as_of": 9, "resp": "addrs", "addrs": ["1.0.1.0.1.0.2.1", "1.0.1.0.1.0.2.2"]});
+    held("addrs", &found, "/addrs", &no_address, |v| addrs(v).map(|found| found.into_iter().map(str::to_string).collect()));
+
+    let claim = json!({"claim": "1.0.1.0.1.0.2.4", "old": "1.0.1.0.64.0.2.1", "new": "1.0.1.0.65.0.2.1", "home": "1.0.1.0.1", "active": false});
+    let answer = json!({"as_of": 9, "resp": "claims", "claims": [claim, with(&claim, "active", None)]});
+    let mut damaged: Vec<Value> = ["claim", "old", "new", "home"].iter().flat_map(|member| [with(&claim, member, None), with(&claim, member, Some(json!("1.0.0.1")))]).collect();
+    damaged.extend([with(&claim, "active", Some(json!("yes"))), Value::Null]);
+    held("claims", &answer, "/claims", &damaged, claims);
+    assert_eq!(claims(&answer).expect("claims").iter().map(|claim| claim.active).collect::<Vec<_>>(), [false, true], "an absent `active` is true");
+
+    let row = json!({"claim": "1.0.1.0.67.0.2.1", "home": "1.0.1.0.67", "to": [{"start": "1.0.1.0.1", "width": "0.0.0.0.1"}], "active": false});
+    let answer = json!({"as_of": 9, "resp": "edition_claims", "claims": [row, with(&row, "active", None)]});
+    let damaged = [with(&row, "claim", None), with(&row, "home", Some(json!(1))), with(&row, "to", None), with(&row, "to", Some(json!([{"start": "1.0.1.0.1"}]))), with(&row, "active", Some(json!(1)))];
+    held("edition_claims", &answer, "/claims", &damaged, edition_claims);
+    assert_eq!(edition_claims(&answer).expect("claims").iter().map(|claim| claim.active).collect::<Vec<_>>(), [false, true], "an absent `active` is true");
+
+    let row = json!({"prefix": "1.0.1.0.64", "issuers": ["1.0.1", "1.0.2"]});
+    let answer = json!({"as_of": 9, "resp": "universal_grants", "rows": [row, {"prefix": "1.0.2", "issuers": ["1.0.2"]}]});
+    let damaged = [with(&row, "prefix", None), with(&row, "issuers", None), with(&row, "issuers", Some(json!(["1.0.1", 2]))), with(&row, "issuers", Some(json!([null, "1.0.2"]))), json!("1.0.1")];
+    held("universal_grants", &answer, "/rows", &damaged, |v| universal_rows(v).map(|rows| rows.into_iter().map(|(prefix, issuers)| (prefix.to_string(), issuers.len())).collect()));
+
+    let feed = json!({"at": 7, "op": "insert", "docs": ["1.0.1.0.64", "1.0.1.0.65"]});
+    for (what, docs, read) in [("null", Value::Null, Some(0)), ("whole", feed["docs"].clone(), Some(2)), ("a list of none", json!([]), Some(0)), ("no list", json!("1.0.1.0.64"), None), ("a first that does not read", json!([7, "1.0.1.0.65"]), None), ("a later", json!(["1.0.1.0.64", "x"]), None)] {
+        assert_eq!(row_docs(&with(&feed, "docs", Some(docs))).map(|docs| docs.len()), read, "a row's documents: {what}");
+    }
+
+    // A marker's sides. What names no head, or no sides, is no marker.
+    let entry = json!({"doc": "1.0.1.0.64", "published": false, "owner": "1.0.1", "merge": {"head": "1.0.1.0.1.3", "sides": ["1.0.1.0.1.2.1", "1.0.2.0.64"], "at": 12}});
+    let marked = |sides: Option<Value>| {
+        let mut entry = entry.clone();
+        entry["merge"] = with(&entry["merge"], "sides", sides);
+        entry
+    };
+    let whole = marker_of(&entry).expect("a marker that reads").expect("a marker");
+    assert_eq!((whole.sides.len(), whole.head.as_str(), whole.at), (2, "1.0.1.0.1.3", Some(12)));
+    for sides in [json!([7, "1.0.2.0.64"]), json!(["1.0.1.0.1.2.1", null]), json!(["1.0.1.0.1.2.1", "1.0.0.64"])] {
+        let damaged = marked(Some(sides));
+        assert_eq!((marker_of(&damaged), merge_marker(&damaged)), (Err(Unread), None), "{damaged}");
+        let around = metadata(&damaged).expect("the entry around it reads");
+        assert_eq!((around.merge, around.owner.as_str()), (Err(Unread), "1.0.1"), "the one term that does not");
+    }
+    assert_eq!(marker_of(&marked(Some(json!([])))).map(|marker| marker.map(|marker| marker.sides)), Ok(Some(Vec::new())), "a list of none is a marker of no side");
+    for none in [marked(None), marked(Some(json!("1.0.2.0.64"))), with(&entry, "merge", Some(Value::Null)), with(&entry, "merge", None)] {
+        assert_eq!((marker_of(&none), merge_marker(&none)), (Ok(None), Some(None)), "no marker: {none}");
+    }
+
+    // A link's slot: no link, every span's start, or unread.
+    let link = json!({"at": 7, "link": {"slots": [[{"start": "1.0.1.0.64", "width": "0.0.0.0.1"}], [{"start": "1.0.7", "width": "0.0.1"}, {"start": "1.0.8", "width": "0.0.1"}], []]}});
+    assert_eq!((link_slot_starts(&link, 0), link_slot_starts(&link, 1), link_slot_starts(&link, 2)), (SlotStarts::Starts(vec!["1.0.1.0.64"]), SlotStarts::Starts(vec!["1.0.7", "1.0.8"]), SlotStarts::Starts(vec![])));
+    assert_eq!(link_slot_starts(&json!({"at": null, "link": null}), 1), SlotStarts::NoLink);
+    for (what, slot) in [("no start", json!([{"width": "0.0.1"}])), ("a later without its start", json!([{"start": "1.0.7", "width": "0.0.1"}, {"width": "0.0.1"}])), ("a start that is no address", json!([{"start": "1.0.x", "width": "0.0.1"}])), ("no list", json!("1.0.7"))] {
+        let mut damaged = link.clone();
+        damaged["link"]["slots"][1] = slot;
+        assert_eq!((link_slot_starts(&damaged, 1), link_slot_starts(&damaged, 0)), (SlotStarts::Unread, SlotStarts::Starts(vec!["1.0.1.0.64"])), "{what}");
+    }
+    for none in [json!({"at": 7}), json!({"link": {}}), json!({"link": {"slots": []}})] {
+        assert_eq!(link_slot_starts(&none, 1), SlotStarts::Unread, "{none}");
+    }
 }
 
 /// A record's value is a delivery's composite item, `atom` or `atom_hex`.

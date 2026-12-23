@@ -284,6 +284,9 @@ its end.
   - `skep_client::board`. A head record that stands and cannot be read halts, and is never answered as no record. Every signed write of the crate makes one read of the head (`board_head`). That read answers none at a board that names a claimant as its owed head, never as an unclaimed board.
   - `skep_client::publication::send`. A damaged head record sends nothing, claimed or not. The board's refusal (`board_unavailable`) is faced as the head, never as its own fault.
   - `skep_client::share` and `skep_client::merge::land`. A grant, a revocation and a merge's landing send nothing where the head is owed. They face the board's refusal (`board_unavailable`) as that head, never as their own fault.
+  - `skep_client::board` (its `answers` and the change feed's page). A list of an answer that holds an entry that does not read is said unread. It is never answered as a shorter list. No list is never answered as an empty one. Every caller faces an unread list in its own words, and nothing is written over it. A signed list that does not read is never said to be empty.
+  - `skep_client::share`. A sharing record that does not read is named, and ends the read. It is never read as naming fewer accounts, which would be a grant to every account. It is never read as no record. No grant and no revocation is written after it.
+  - `skep_client::search::consumer`. A discovery read of the grants a session holds may be refused, run past what the client reads, or not read. It leaves standing the grants its last answer named. A feed row whose documents do not all read is counted as a change not placed.
   - `skep_client::merge::record`. A record lookup counts a record no candidate in two cases alone. Its journal is withheld, unregistered or past the image read's budget (`image`), or its atom is unarranged. The lookups are the current record's (`current`), the composition's prior records, and the read-first of the landing and of the take-backs. Every other refusal of a read is answered as itself, the session's end among them, never as no record standing.
 
   **Checked by:**
@@ -295,9 +298,15 @@ its end.
   - `crates/skep-shell/src/sessions/tests.rs` (`a_retirement_read_names_its_position_whatever_its_hand`, `a_board_term_is_read_only_where_the_boards_head_record_reads`)
   - `crates/skep-shell/src/hold/tests/labels.rs` (`a_failed_read_leaves_what_an_earlier_read_named_and_labels_are_inert`)
   - `crates/skep-shell/src/hold/tests/write.rs` (`a_signed_burst_over_an_unreadable_head_record_is_held_and_sent_once_it_reads`)
-  - `crates/skep-client/src/board/tests.rs` (`a_head_record_present_but_unreadable_halts_and_only_an_absent_one_is_none`, `the_board_head_tells_an_owed_head_from_a_board_no_one_has_claimed`)
-  - `crates/skep-client/src/publication/tests.rs` (`a_damaged_head_record_sends_nothing_claimed_or_not`, `the_boards_own_board_unavailable_is_head_unreadable_signed_or_not`)
-  - `crates/skep-client/src/share/tests.rs` (`a_claimed_board_serving_no_head_record_sends_no_grant_and_an_unclaimed_one_sends_it_unsigned`)
+  - `crates/skep-client/src/board/tests.rs` (`a_head_record_present_but_unreadable_halts_and_only_an_absent_one_is_none`, `the_board_head_tells_an_owed_head_from_a_board_no_one_has_claimed`, `a_page_with_no_list_of_changes_is_no_page`)
+  - `crates/skep-client/src/publication/tests.rs` (`a_damaged_head_record_sends_nothing_claimed_or_not`, `the_boards_own_board_unavailable_is_head_unreadable_signed_or_not`, `a_list_of_an_answer_that_does_not_read_is_a_fault_and_nothing_is_sent_past_it`)
+  - `crates/skep-client/src/merge/tests/scripted/land.rs` (`claims_at_a_daughter_that_do_not_read_end_the_landing_with_nothing_sent`)
+  - `crates/skep-client/src/merge/tests/scripted/undo.rs` (`a_marker_whose_sides_do_not_all_read_is_refused_with_nothing_sent`)
+  - `crates/skep-client/src/share/tests.rs` (`a_claimed_board_serving_no_head_record_sends_no_grant_and_an_unclaimed_one_sends_it_unsigned`, `a_record_whose_reader_does_not_read_is_said_unread_and_nothing_is_written_over_it`)
+  - `crates/skep-client/src/board/answers/tests.rs` (`every_list_of_an_answer_is_read_whole_or_said_unread`)
+  - `crates/skep-client/src/ceremony/trail.rs` (`a_trail_that_does_not_read_is_never_said_to_be_absent`)
+  - `crates/skep-client/src/derive.rs` (`a_signed_list_that_does_not_read_is_never_said_to_be_empty`)
+  - `crates/skep-client/src/search/tests.rs` (`a_discovery_that_fails_keeps_the_grants_the_last_one_answered`, `a_row_whose_documents_do_not_all_read_is_a_change_not_placed`)
   - `crates/skep-client/src/merge/tests/scripted/land_refusals.rs` (`a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lands_unsigned`, `a_landing_that_stands_writes_its_record_unsigned_while_the_head_is_owed`)
   - `crates/skep-client/src/merge/tests/scripted/session_end.rs` (`a_death_at_any_request_under_the_token_is_the_typed_session_end`)
 

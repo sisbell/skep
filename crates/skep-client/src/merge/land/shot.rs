@@ -14,7 +14,7 @@ use skep_address::Address;
 use skep_identity::{BoardTerm, EntryBody};
 
 use crate::address::parse_address;
-use crate::board::{acked_addr, acked_at, answers, frames, Rejection};
+use crate::board::{acked_addr, acked_at, answers, Rejection};
 use crate::halt::{Halt, Refused};
 use crate::merge::compose::Ispan;
 use crate::merge::reads::{
@@ -451,7 +451,10 @@ impl Writer<'_> {
     ///
     /// # Errors
     ///
-    /// The `in_claims` read's refusal at a daughter.
+    /// The `in_claims` read's refusal at a daughter ([`Reader::in_claims`]),
+    /// claims that do not read whole among them, nothing sent.
+    ///
+    /// [`Reader::in_claims`]: crate::merge::reads::Reader::in_claims
     fn daughters(&self, merged: &Merged) -> Result<Vec<Address>, Refusal> {
         let (doc, head) = (&merged.inputs.doc, &merged.inputs.head);
         let account = self.merger.account;
@@ -466,9 +469,7 @@ impl Writer<'_> {
         let mut out = Vec::new();
         for side in &merged.inputs.sides {
             let Side::Member(daughter) = side else { continue };
-            let v =
-                self.reader.answered(daughter, &frames::in_claims(&daughter.to_string()), None)?;
-            let claims = answers::claims(&v);
+            let claims = self.reader.in_claims(daughter)?;
             if !own_claim_names(&claims, account) || claims.iter().any(past_the_head) {
                 out.push(daughter.clone());
             }
@@ -481,23 +482,20 @@ impl Writer<'_> {
     /// (the `land` module's doc), each homed in the trunk, and any another
     /// writer filed naming the member.
     ///
+    /// A claim at an address longer than this client holds, where none stands,
+    /// is passed over.
+    ///
     /// # Errors
     ///
-    /// The `in_claims` read's refusal at a daughter.
+    /// The `in_claims` read's refusal at a daughter, claims that do not read
+    /// whole among them.
     pub(super) fn claims_standing(&self, merged: &Merged, member: &Address) -> Result<Vec<Address>, Refusal> {
         let mut out = Vec::new();
         let member = member.to_string();
         for side in &merged.inputs.sides {
             let Side::Member(daughter) = side else { continue };
-            let v =
-                self.reader.answered(daughter, &frames::in_claims(&daughter.to_string()), None)?;
-            for claim in answers::claims(&v) {
-                if claim.active && claim.new == member {
-                    if let Some(a) = parse_address(&claim.claim) {
-                        out.push(a);
-                    }
-                }
-            }
+            let naming = self.reader.in_claims(daughter)?.into_iter().filter(|claim| claim.active && claim.new == member);
+            out.extend(naming.filter_map(|claim| parse_address(&claim.claim)));
         }
         Ok(out)
     }

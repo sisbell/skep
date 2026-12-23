@@ -672,12 +672,27 @@ impl<'a> Door<'a> {
     }
 
     /// Reads a discovery's `addrs` — a `find_links_v` or a four-set.
+    ///
+    /// # Errors
+    ///
+    /// [`Door::answered`]'s; [`Fault::Shape`] for an answer that does not read
+    /// whole, never a shorter list (SP-14).
     pub(crate) fn addrs(&self, about: &str, frame: &Value) -> Result<Vec<String>, Fault> {
         let v = self.answered(about, frame)?;
-        if v["resp"].as_str() != Some("addrs") {
-            return Err(shape(frame, &v));
-        }
-        Ok(answers::addrs(&v).into_iter().map(str::to_string).collect())
+        let addrs = answers::addrs(&v).filter(|_| v["resp"].as_str() == Some("addrs")).ok_or_else(|| shape(frame, &v))?;
+        Ok(addrs.into_iter().map(str::to_string).collect())
+    }
+
+    /// Reads the claims an `in_claims` or an `out_claims` answers.
+    ///
+    /// # Errors
+    ///
+    /// [`Door::answered`]'s; [`Fault::Shape`] for an answer that does not read
+    /// whole: read shorter, a word already claimed would be claimed again, for
+    /// good (SP-14).
+    pub(crate) fn claims(&self, about: &str, frame: &Value) -> Result<Vec<answers::Claim>, Fault> {
+        let v = self.answered(about, frame)?;
+        answers::claims(&v).ok_or_else(|| shape(frame, &v))
     }
 
     /// Reads the links whose ends touch `region` of `d`, in parts.

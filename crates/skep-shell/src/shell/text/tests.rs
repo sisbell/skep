@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use skep_client::dial::DialError;
+use skep_client::dial::{DialError, MAX_ANSWER_BYTES};
 use skep_client::halt::Refused;
 
 use super::*;
@@ -172,7 +172,8 @@ fn an_atom_takes_one_position_and_no_text_matches_across_it() {
 /// Every value that is no text takes the positions it says, and is a gap.
 ///
 /// A withheld ispan and a kind this adapter does not know each take their
-/// `width`, and a link position one; a kind that carries no width it reads,
+/// `width`, and a link position one, and an atom given by its length is the
+/// atom it is, one position; a kind that carries no width it reads,
 /// an item of two members and a text item whose value is no text are not
 /// counted, and the edit is not made.
 #[test]
@@ -184,6 +185,8 @@ fn every_value_that_is_no_text_takes_the_positions_it_says() {
     assert_eq!((text.find(b"cd"), text.find(b"ef")), (Found::Once(8), Found::Once(14)));
     assert_eq!(text.find(b"bc"), Found::Across { ordinal: 3, kind: "withheld".into() });
     assert_eq!(text.find(b"de"), Found::Across { ordinal: 10, kind: "future".into() });
+    let long = text_of(json!([{"content": "ab"}, {"long_value": {"bytes": 4_000_000, "width": "1"}}, {"content": "cd"}]));
+    assert_eq!((long.positions(), long.find(b"cd"), long.find(b"bc")), (5, Found::Once(4), Found::Across { ordinal: 3, kind: "atom".into() }));
     for (item, kind) in [
         (json!({"future": {"origin": "1.0.1.0.9"}}), "future"),
         (json!({"future": "5"}), "future"),
@@ -425,7 +428,20 @@ pub(super) fn reads_of(text: &str) -> Vec<Result<Value, Refusal>> {
 
 /// The frames of [`reads_of`]'s three reads.
 pub(super) fn read_frames(text: &str) -> Vec<Value> {
-    vec![frames::doc_metadata(&[DOC]), frames::span_set(DOC), frames::retrieve_v(DOC, 1, text.len() as u64)]
+    vec![frames::doc_metadata(&[DOC]), frames::span_set(DOC), text_read(1, text.len() as u64)]
+}
+
+/// The frame one part of the draft's text is read by: `width` positions from
+/// `from`, no atom's bytes asked.
+pub(super) fn text_read(from: u64, width: u64) -> Value {
+    frames::with_longest_value(frames::retrieve_v(DOC, from, width), 0)
+}
+
+/// The board's refusal of a content read `op` of more than its budget in
+/// bytes, `fits` of the positions asked within it.
+pub(super) fn past_the_budget(op: &str, fits: u64) -> Refusal {
+    let body = json!({"resp": "rejected", "op": op, "code": "too_many_items", "disposition": "permanent", "site": {"budget": MAX_ANSWER_BYTES, "fits": fits}});
+    Refusal::Board(Refused { status: 200, code: "too_many_items".into(), detail: None, op: Some(op.into()), body })
 }
 
 /// Returns the edit `text.replace` makes of `args` through `calls`: its
@@ -765,7 +781,7 @@ fn a_draft_past_one_delivery_is_read_in_parts_typed_against_the_first_read() {
     assert_eq!(answer.value, json!({"outcome": "replaced", "doc": DOC, "ordinal": word.to_string(), "removed": "4", "inserted": "4", "addr": MINTED, "at": 60}));
     let rest = text.len() as u64 - READ_POSITIONS;
     let sent = script.sent_past(2);
-    assert_eq!(sent[..2], [frames::retrieve_v(DOC, 1, READ_POSITIONS), frames::retrieve_v(DOC, READ_POSITIONS + 1, rest)]);
+    assert_eq!(sent[..2], [text_read(1, READ_POSITIONS), text_read(READ_POSITIONS + 1, rest)]);
     assert_eq!(sent[2..].iter().map(less_id).collect::<Vec<_>>(), [edit_frame(&[frames::minted(word, 4, "name")])]);
     let script = Script::of([vec![draft(), extent(text.len() as u64 + 1)], parts()].concat());
     let answer = replace_text(&script, &json!({"doc": DOC, "old": "let word", "new": "let name"})).expect("an answer");
@@ -785,6 +801,77 @@ fn a_draft_past_one_delivery_is_read_in_parts_typed_against_the_first_read() {
     );
     assert_eq!(script.sent_past(0).len(), 2, "no part of the text is read");
     assert_eq!(MAX_DRAFT_POSITIONS, 64 * MAX_DELIVERY_ITEMS, "the cap is sixty-four reads of the delivery budget");
+}
+
+/// A part of a draft too large for one answer is asked again as fewer.
+///
+/// The first part refused with what fits is asked as that many positions and
+/// then the rest; the rest, answered past what the client reads, is asked as
+/// its halves. Each asks no atom's bytes, every position is read once and in
+/// order — a word across two of the parts stands at its own ordinal — and
+/// the edit is typed against the extent's position. A refusal of a part for
+/// anything else is the call's, whole, and so is one position refused for
+/// its size: nothing asked past either, and nothing written.
+#[test]
+fn a_part_refused_for_its_size_is_asked_again_by_what_fits_and_one_too_long_in_halves() {
+    let text = "alpha beta gamma delta epsilon";
+    let extent = || Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{}", text.len())}]}));
+    let draft = || Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]}));
+    let part = |from: usize, width: usize| Ok(json!({"resp": "delivery", "as_of": READ_AT + 1, "items": [{"content": text[from - 1..from - 1 + width]}]}));
+    let too_long = || Err(Refusal::Unreachable(DialError::TooLarge { cap: MAX_ANSWER_BYTES }));
+    let args = json!({"doc": DOC, "old": "gamma", "new": "omega"});
+    let script = Script::of(vec![
+        draft(),
+        extent(),
+        Err(past_the_budget("retrieve_v", 8)),
+        part(1, 8),
+        too_long(),
+        part(9, 11),
+        part(20, 11),
+        Ok(json!({"resp": "ack_addr", "addr": MINTED, "at": 60, "committed": true})),
+    ]);
+    let answer = replace_text(&script, &args).unwrap_or_else(|refusal| panic!("an answer: {refusal}"));
+    assert_eq!((answer.value["outcome"].as_str(), answer.value["ordinal"].as_str()), (Some("replaced"), Some("12")), "{}", answer.value);
+    let sent = script.sent_past(2);
+    assert_eq!(sent[..5], [text_read(1, 30), text_read(1, 8), text_read(9, 22), text_read(9, 11), text_read(20, 11)], "by what fits, then in halves, no atom's bytes asked");
+    assert!(sent[..5].iter().all(|frame| frame["longest_value"] == 0), "{sent:?}");
+    assert_eq!(sent[5..].iter().map(|frame| frame["as_of"].clone()).collect::<Vec<_>>(), [json!(READ_AT)], "typed against the extent's position");
+    // Another refusal of a part is the call's, as the row gave it.
+    let withheld = || {
+        let body = json!({"resp": "rejected", "op": "retrieve_v", "code": "withheld", "disposition": "reorder", "site": {"addr": DOC}});
+        Refusal::Board(Refused { status: 200, code: "withheld".into(), detail: None, op: Some("retrieve_v".into()), body })
+    };
+    let script = Script::of(vec![draft(), extent(), Err(past_the_budget("retrieve_v", 8)), part(1, 8), Err(withheld())]);
+    assert_eq!(replace_text(&script, &args).expect_err("the part's refusal").to_value(), withheld().to_value());
+    assert_eq!(script.sent_past(0).len(), 5, "nothing asked past it");
+    // One position refused for its size ends the read as the board's refusal.
+    let one = || Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": "0.1"}]}));
+    let script = Script::of(vec![draft(), one(), Err(past_the_budget("retrieve_v", 0))]);
+    assert_eq!(replace_text(&script, &args).expect_err("the position's refusal").to_value(), past_the_budget("retrieve_v", 0).to_value());
+    let script = Script::of(vec![draft(), one(), too_long()]);
+    assert_eq!(replace_text(&script, &args).expect_err("the position's refusal").name(), "unreachable");
+}
+
+/// An atom given by its length is an atom to the edit.
+///
+/// The draft's read asks no atom's bytes, so each comes by its length: it
+/// takes the one position it held, and a text that reads across it is refused
+/// `crosses_atom` with the kind an atom has always been told by.
+#[test]
+fn an_atom_given_by_its_length_is_told_as_an_atom_one_position_wide() {
+    let items = json!([{"content": "alpha "}, {"long_value": {"bytes": 3_000_000, "width": "1"}}, {"content": " beta"}]);
+    let reads = || {
+        vec![
+            Ok(json!({"resp": "doc_metadata", "docs": [{"doc": DOC, "published": false}]})),
+            Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": "0.12"}]})),
+            Ok(json!({"resp": "delivery", "as_of": READ_AT, "items": items})),
+        ]
+    };
+    let across = replace_text(&Script::of(reads()), &json!({"doc": DOC, "old": "alpha  beta", "new": "x"})).expect("an answer");
+    assert_eq!((across.value["cause"].as_str(), across.value["kind"].as_str(), across.value["ordinal"].as_str()), (Some("crosses_atom"), Some("atom"), Some("7")), "{}", across.value);
+    let script = Script::of([reads(), vec![Ok(json!({"resp": "ack_addr", "addr": MINTED, "at": 60, "committed": true}))]].concat());
+    let landed = replace_text(&script, &json!({"doc": DOC, "old": "beta", "new": "zeta"})).expect("an answer");
+    assert_eq!((landed.value["outcome"].as_str(), landed.value["ordinal"].as_str()), (Some("replaced"), Some("9")), "one position, whatever its length: {}", landed.value);
 }
 
 // ── the edit through the shell's rows ──────────────────────────────────

@@ -75,8 +75,11 @@ pub fn hosted(board: &Board, payload: &[u8], principal: u64) -> Result<HostedOut
     // as the daemon's own, which the warning says.
     let port = board.dialed().port();
     let is_default = |o: &&str| crate::origin::Origin::parse(o).is_some_and(|x| !x.is_https() && x.port() == port && ["127.0.0.1", "[::1]", "localhost"].contains(&x.host()));
-    let configured: Vec<&str> = health.origins().into_iter().filter(|o| !is_default(o)).collect();
-    if configured.is_empty() {
+    let configured = health.origins().map(|origins| origins.iter().any(|o| !is_default(o)));
+    if configured.is_none() {
+        log.push("warning: this board's `/health` lists its origins in a form this client does not read, so nothing here says whether one is configured — where none is, once claimed every signed session will be refused until the daemon is relaunched with `--origin`; the daemon's `auth:` line at start names its configured origins exactly (wire.md §The claim ceremony and credentials)".into());
+    }
+    if configured == Some(false) {
         log.push("warning: this board answers no origin beyond its three loopback defaults — if none of those was configured on purpose, once claimed its signed set is EMPTY and every signed session will be refused until the daemon is relaunched with `--origin`; this check cannot tell a default configured on purpose from the daemon's own, and the daemon's `auth:` line at start names its configured origins exactly (wire.md §The claim ceremony and credentials)".into());
     }
     // H1

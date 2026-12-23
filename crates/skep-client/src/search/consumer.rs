@@ -307,6 +307,11 @@ pub(super) struct Supplement {
     token: Token,
     account: Address,
     /// The prefixes the discovery reads currently honor, with their grants.
+    ///
+    /// Each of the two kinds is the last set its own read answered: a read
+    /// that fails leaves it ([`Consumer::discover`]). The set lives with the
+    /// mount alone, so where the first read after a start fails there is none
+    /// to keep, and none is honored until one answers.
     pub(super) honored: Vec<Honored>,
     /// Every grant-typed link naming the principal, by address.
     ///
@@ -330,6 +335,16 @@ impl Supplement {
 pub(super) struct Honored {
     pub(super) prefix: Address,
     pub(super) grant: Grant,
+}
+
+/// What one of the two discovery reads came to.
+enum Discovery {
+    /// The board answered.
+    Answered(Value),
+    /// The board refused it, or its answer is longer than the client reads.
+    Failed,
+    /// The session met the death signal.
+    Closed,
 }
 
 /// What a grant-typed link naming the principal is.
@@ -1167,8 +1182,10 @@ impl<'b> Consumer<'b> {
     /// Plans one page under the read side.
     ///
     /// The plan holds the distinct documents its rows name with the member
-    /// each is read at, the bare rows, the head rows, the pending joins it
-    /// settles.
+    /// each is read at, the bare rows — a row whose documents do not all read
+    /// among them: read as naming fewer, a changed document would never be
+    /// indexed and nothing would say so (SP-14) — the head rows, the pending
+    /// joins it settles.
     ///
     /// # Panics
     ///
@@ -1190,17 +1207,20 @@ impl<'b> Consumer<'b> {
         for row in &page.changes {
             let op = row["op"].as_str();
             let at = row["at"].as_u64().unwrap_or(0);
-            let docs = match row["docs"].as_array() {
-                Some(docs) => docs,
-                None => {
-                    if matches!(op, None | Some("publish")) {
-                        plan.bare += 1;
-                    }
-                    continue;
+            if row["docs"].is_null() {
+                if matches!(op, None | Some("publish")) {
+                    plan.bare += 1;
                 }
-            };
-            let named: Vec<Address> =
-                docs.iter().filter_map(Value::as_str).filter_map(parse_address).collect();
+                continue;
+            }
+            // The documents that read are read all the same; one that does
+            // not is a change the feed could not place, and the row counts
+            // as a bare one, whatever its op.
+            let docs: Vec<Option<Address>> = row["docs"].as_array().map_or_else(|| vec![None], |docs| docs.iter().map(|doc| doc.as_str().and_then(parse_address)).collect());
+            if docs.contains(&None) {
+                plan.bare += 1;
+            }
+            let named: Vec<Address> = docs.into_iter().flatten().collect();
             for addr in named.iter().cloned() {
                 let Some(doc) = bare_document(&addr) else { continue };
                 // An account's first mint creates its mailbox in the same
@@ -1367,8 +1387,29 @@ impl<'b> Consumer<'b> {
         Ok(Fetched::Unit { prepared: Index::prepare(unit), member, kind: read.kind, first: first.unwrap_or(last), last, parts })
     }
 
+    /// Notes that the board started again (CLIENT-2867).
+    ///
+    /// What was said of an older board was said of the one that ran before,
+    /// so the state no longer says it. The embedder calls it where the commit
+    /// stream opened again ([`Events::reopened`]), ahead of the poll that
+    /// follows: a board that is still older, with a range behind, is said so
+    /// again by that poll's own content read. Where nothing stands behind, no
+    /// content is read and the state stands cleared until the next content
+    /// read, whether or not the board was rebuilt: `/health` names no start
+    /// and no build, and nothing else says it.
+    ///
+    /// # Panics
+    ///
+    /// Panics where the engines' lock is poisoned.
+    pub fn board_started_again(&self) {
+        self.note_older_board(false);
+    }
+
     /// Notes whether the board refused the last content read as a frame it
     /// does not know (CLIENT-2867).
+    ///
+    /// The next content read the board takes clears it, and so does the
+    /// board's start ([`Consumer::board_started_again`]).
     fn note_older_board(&self, older: bool) {
         let stands = matches!(&*self.read(), Mount::Live(live) if live.older_board != older);
         if stands {
@@ -1476,26 +1517,42 @@ impl<'b> Consumer<'b> {
     /// `universal_grants`, beside each other; it answers the honored set
     /// they yield, or `None` where the session met the death signal.
     ///
+    /// **A read that fails keeps what the last one answered** (SP-14). Where
+    /// the board refuses one of the two, its answer is longer than the client
+    /// reads, or does not read, that is no word that nothing is shared: the
+    /// grants of its kind stand as the last answer left them, the other
+    /// read's beside them, and the poll goes on. A grant withdrawn meanwhile
+    /// so stands in the set until the read answers again; the board still
+    /// decides what a session reads. A read that answers replaces its kind
+    /// whole. A row of `universal_grants` whose prefix, or an issuer in it
+    /// whose address, is longer than this client holds is passed over, since
+    /// nothing stands there and any account may grant one.
+    ///
     /// # Errors
     ///
-    /// A read's halt — the grant query, a link's read or `universal_grants`.
+    /// A read's other halt — the grant query, a link's read or
+    /// `universal_grants`.
     fn discover(&self, principal: u64) -> Result<Option<Vec<Honored>>, Halt> {
-        let (token, account, known) = {
+        let (token, account, known, last) = {
             let guard = self.read();
             let Mount::Live(live) = &*guard else { return Ok(Some(Vec::new())) };
             let Some(s) = live.supplements.get(&principal) else { return Ok(Some(Vec::new())) };
-            (s.token.clone(), s.account.clone(), s.links.clone())
+            (s.token.clone(), s.account.clone(), s.links.clone(), s.honored.clone())
         };
+        let kept = |kind: GrantKind| last.iter().filter(move |honored| honored.grant.kind == kind).cloned();
         let mut links = known;
-        let v = match self.board.op(Some(&token), &frames::find_links_ftt(T_GRANT, &account.to_string()))? {
-            Answer::Closed => return Ok(None),
-            Answer::Document(v) => v,
-        };
-        let mut named: Vec<Honored> = Vec::new();
-        if Rejection::of(&v).is_none() {
+        let found = match self.discovery(&token, &frames::find_links_ftt(T_GRANT, &account.to_string()))? {
+            Discovery::Closed => return Ok(None),
+            Discovery::Failed => None,
             // The discovery's answer as a set: every link the supplement ever
             // read is tested against it once, in log time.
-            let addrs: BTreeSet<String> = answers::addrs(&v).into_iter().map(str::to_string).collect();
+            Discovery::Answered(v) => answers::addrs(&v).map(|addrs| addrs.into_iter().map(str::to_string).collect::<BTreeSet<String>>()),
+        };
+        let mut named: Vec<Honored> = Vec::new();
+        if found.is_none() {
+            named.extend(kept(GrantKind::Named));
+        }
+        if let Some(addrs) = found {
             // What a link's entry says of it: a grant to this account, the
             // revocation of one, or neither. No entry — an absent link, or a
             // read the board refused — is neither.
@@ -1561,13 +1618,19 @@ impl<'b> Consumer<'b> {
                 }
             }
         }
-        let v = match self.board.op(Some(&token), &frames::universal_grants())? {
-            Answer::Closed => return Ok(None),
-            Answer::Document(v) => v,
+        let answered = match self.discovery(&token, &frames::universal_grants())? {
+            Discovery::Closed => return Ok(None),
+            Discovery::Failed => None,
+            Discovery::Answered(v) => Some(v),
         };
-        for (prefix, issuers) in answers::universal_rows(&v) {
-            let (Some(prefix), Some(issuer)) = (parse_address(prefix), issuers.first().and_then(|i| parse_address(i))) else { continue };
-            named.push(Honored { prefix, grant: Grant { kind: GrantKind::AnyPrincipal, issuer } });
+        match answered.as_ref().and_then(answers::universal_rows) {
+            Some(rows) => named.extend(rows.into_iter().filter_map(|(prefix, issuers)| {
+                // Each is an address, so what does not parse is one longer
+                // than this client holds.
+                let (prefix, issuer) = (parse_address(prefix)?, issuers.into_iter().find_map(parse_address)?);
+                Some(Honored { prefix, grant: Grant { kind: GrantKind::AnyPrincipal, issuer } })
+            })),
+            None => named.extend(kept(GrantKind::AnyPrincipal)),
         }
         if let Mount::Live(live) = &mut *self.write() {
             if let Some(s) = live.supplements.get_mut(&principal) {
@@ -1575,6 +1638,21 @@ impl<'b> Consumer<'b> {
             }
         }
         Ok(Some(named))
+    }
+
+    /// Makes one of the two discovery reads under `token`.
+    ///
+    /// # Errors
+    ///
+    /// The read's halt, but for an answer longer than the client reads.
+    fn discovery(&self, token: &Token, frame: &Value) -> Result<Discovery, Halt> {
+        match self.board.op(Some(token), frame) {
+            Ok(Answer::Closed) => Ok(Discovery::Closed),
+            Ok(Answer::Document(v)) if Rejection::of(&v).is_some() => Ok(Discovery::Failed),
+            Ok(Answer::Document(v)) => Ok(Discovery::Answered(v)),
+            Err(halt) if answer_too_large(&halt) => Ok(Discovery::Failed),
+            Err(halt) => Err(halt),
+        }
     }
 
     /// Adopts the honored set.
@@ -2343,9 +2421,11 @@ impl Stop {
 /// `EVENT_LINE_BOUND`; every attempt after the first waits
 /// `RECONNECT_WAIT`, so a board that refuses the stream is dialed four times
 /// a second at most. The initial event after a reconnect is "potentially
-/// having skipped history" and so a poll like any other. The consumer is
-/// the shell's: this iterator carries the transport alone and the thread it
-/// runs on is the embedder's.
+/// having skipped history" and so a poll like any other. The wire's stream
+/// never ends on its own, so one that opens after an attempt before it may be
+/// a board that started again, and [`Events::reopened`] says so. The consumer
+/// is the shell's: this iterator carries the transport alone and the thread
+/// it runs on is the embedder's.
 pub struct Events<'b> {
     board: &'b Board,
     body: Option<Box<dyn BufRead + Send>>,
@@ -2359,6 +2439,8 @@ pub struct Events<'b> {
     heard: Instant,
     /// A connect was attempted: every later one waits [`RECONNECT_WAIT`].
     attempted: bool,
+    /// A stream opened past the first attempt, not yet asked about.
+    reopened: bool,
 }
 
 /// Returns the stream over `board`'s `/events`.
@@ -2371,6 +2453,7 @@ pub fn events(board: &Board) -> Events<'_> {
         line: Vec::new(),
         heard: Instant::now(),
         attempted: false,
+        reopened: false,
     }
 }
 
@@ -2378,6 +2461,17 @@ impl Events<'_> {
     /// Returns a handle to stop this iterator.
     pub fn stopper(&self) -> Stop {
         Stop(self.stop.clone())
+    }
+
+    /// Returns whether the stream has opened again since this was last asked.
+    ///
+    /// It has where an attempt before the one that opened it failed, or
+    /// opened a stream that ended: the board may have started again between
+    /// the two. It is no proof of a start — a broken connection and a stream
+    /// silent past its bound are dialed again too — and the board gives none.
+    /// Ask it as a commit is yielded, ahead of the poll that commit is for.
+    pub fn reopened(&mut self) -> bool {
+        std::mem::take(&mut self.reopened)
     }
 
     fn connect(&mut self) -> Result<(), Halt> {
@@ -2412,13 +2506,14 @@ impl Iterator for Events<'_> {
                 return None;
             }
             if self.body.is_none() {
-                if self.attempted {
+                let again = std::mem::replace(&mut self.attempted, true);
+                if again {
                     thread::sleep(RECONNECT_WAIT);
                 }
-                self.attempted = true;
                 if let Err(halt) = self.connect() {
                     return Some(Err(halt));
                 }
+                self.reopened |= again;
             }
             let body = self.body.as_mut().expect("connected above");
             let room = EVENT_LINE_BOUND.saturating_sub(self.line.len() as u64);

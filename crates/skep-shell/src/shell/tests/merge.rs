@@ -143,6 +143,7 @@
 //! that panel is cancelled, and refused `base_unrecorded` once the draft
 //! was published as a document of its own.
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
 use skep_client::address::{account_of, document_of, parse_address};
@@ -441,6 +442,103 @@ fn only_the_librarys_typed_session_end_ends_the_session() {
     let v = died.to_value();
     assert_eq!((died.name(), v["session"].as_str()), ("session_died", Some(ending.as_str())), "{v}");
     assert_eq!(shell.call("merge.land", &json!({"session": ending})).unwrap_err().name(), "session_died", "a later call on the reference is answered the end");
+}
+
+/// Returns the merge library's refusal after `refusal`, in its own order.
+///
+/// Each carries every member it can. The first answers `None`, and `None`
+/// answers the last, the session's end, which ends the session it crosses
+/// under. The match has no `_`, so a refusal the library adds stops the build
+/// here until it has its place, and with that its arm in the declaration.
+fn next_refusal(refusal: Option<&Library>) -> Option<Library> {
+    use skep_client::merge::{NoUndo, Side, SupersedeCause};
+    use Library as R;
+    let address = |text: &str| skep_client::address::parse_address(text).expect("an address");
+    let (draft, fork, head) = (address("1.0.1.0.67"), address("1.0.2.0.69"), address("1.0.1.0.64.2"));
+    let side = || Side::Member(address("1.0.1.0.64.1.1"));
+    let face = || Halt::face("a state", "a cause", "an act");
+    Some(match refusal {
+        None => R::BaseUnknown(side()),
+        Some(R::BaseUnknown(_)) => R::ForkOfOwner { fork },
+        Some(R::ForkOfOwner { .. }) => R::BareSource { side: side(), source: address("1.0.1.0.64"), hop: Some(head) },
+        Some(R::BareSource { .. }) => R::HopUnrecorded { side: side(), hop: head },
+        Some(R::HopUnrecorded { .. }) => R::ForkBaseNamed { fork, base: head },
+        Some(R::ForkBaseNamed { .. }) => R::DraftBaseDisagrees { side: side(), named: head, served: draft },
+        Some(R::DraftBaseDisagrees { .. }) => R::NamedBaseDisagrees { named: head, served: draft },
+        Some(R::NamedBaseDisagrees { .. }) => R::TwoDrafts,
+        Some(R::TwoDrafts) => R::Unreadable(draft),
+        Some(R::Unreadable(_)) => R::LineTextWithheld { doc: fork, after: Some(draft), before: None },
+        Some(R::LineTextWithheld { .. }) => R::NoSuchDocument(draft),
+        Some(R::NoSuchDocument(_)) => R::HistoryBusy,
+        Some(R::HistoryBusy) => R::HistoryReclaimed { at: 9, floor: Some(12) },
+        Some(R::HistoryReclaimed { .. }) => R::BeyondHead { at: 99, head: Some(12), recorded: Some(draft) },
+        Some(R::BeyondHead { .. }) => R::NotAPosition { at: 9, nearest: Some(8), recorded: Some(draft) },
+        Some(R::NotAPosition { .. }) => R::SideMoved { side: draft, at: 13, before: Some(13), after: None },
+        Some(R::SideMoved { .. }) => R::ForkBaseMoved { fork, source: draft, head },
+        Some(R::ForkBaseMoved { .. }) => R::BaseNotInChain { into: draft, head },
+        Some(R::BaseNotInChain { .. }) => R::WindowWithheld { origin: fork, positions: vec![(1, 5)] },
+        Some(R::WindowWithheld { .. }) => R::OverCap { ispans: 70_000, cap: 65_536 },
+        Some(R::OverCap { .. }) => R::BodyOverBudget { bytes: 9, budget: 8 },
+        Some(R::BodyOverBudget { .. }) => R::NeedsSignedSession,
+        Some(R::NeedsSignedSession) => R::UnownedDraft { draft },
+        Some(R::UnownedDraft { .. }) => R::NotOwner { draft },
+        Some(R::NotOwner { .. }) => R::Published { doc: draft },
+        Some(R::Published { .. }) => R::PublishedJournal { journal: draft },
+        Some(R::PublishedJournal { .. }) => R::NothingToUndo { draft, why: NoUndo::TakenBack },
+        Some(R::NothingToUndo { .. }) => R::NoMerge { draft },
+        Some(R::NoMerge { .. }) => R::NoWithdrawal { draft, at: 9 },
+        Some(R::NoWithdrawal { .. }) => R::NotPast { draft, at: 14, current: 13 },
+        Some(R::NotPast { .. }) => R::SupersedeRefused { index: 0, cause: SupersedeCause::HeadMoved { head: Some(head) } },
+        Some(R::SupersedeRefused { .. }) => R::AlreadyPublished { draft, member: head },
+        Some(R::AlreadyPublished { .. }) => R::HeadHolds { head },
+        Some(R::HeadHolds { .. }) => R::LandingBegun { draft, position: 13 },
+        Some(R::LandingBegun { .. }) => R::WindowPartsOwed { parts: Vec::new(), misfits: Vec::new(), given: Vec::new() },
+        Some(R::WindowPartsOwed { .. }) => R::Halt(face()),
+        Some(R::Halt(_)) => R::SessionEnded(face()),
+        Some(R::SessionEnded(_)) => return None,
+    })
+}
+
+/// Checks that the declaration of a merge's refusal names every arm.
+///
+/// Each arm stands there with the members it carries, spelled as the
+/// declaration spells one: its name, then its members in braces. The library's
+/// are read off what the shell composes of each refusal it can answer, so an
+/// arm the declaration leaves out, or a member of one, is told here; the
+/// shell's own three stand beside them as its rows compose them. No arm is
+/// declared that none of them answers.
+#[test]
+fn the_declaration_of_a_merges_refusal_names_every_arm_and_its_members() {
+    let (_dir, shell, standing) = over_nowhere();
+    let session = shell.sessions.get(&standing).expect("the session");
+    let mut refused: Vec<Value> = Vec::new();
+    let mut last = None;
+    while let Some(refusal) = next_refusal(last.as_ref()) {
+        let crossed = shell.merge_refusal(&session, refusal.clone());
+        if crossed.name() == "merge_refused" {
+            refused.push(crossed.to_value());
+        }
+        last = Some(refusal);
+    }
+    assert_eq!(refused.len(), 18, "the library's refusals with no name of their own: {refused:?}");
+    for own in [json!({"arm": "claim_names_no_member", "member": "1.0.1.0.64.1"}), json!({"arm": "member_differs", "member": "1.0.1.0.64.2", "at": 5}), json!({"arm": "gap_edited", "gap": 1})] {
+        refused.push(Refusal::shell(Name::MERGE_REFUSED, own).to_value());
+    }
+    let shape = crate::shapes::shape("MergeRefusal").expect("the declared shape");
+    let declared: BTreeSet<&str> = shape.fields.iter().find(|field| field.name == "arm").expect("an arm").ty.split(" | ").map(|arm| arm.trim_matches('\'')).collect();
+    let mut arms = BTreeSet::new();
+    for value in &refused {
+        crate::shapes::assert_declared("MergeRefusal", value);
+        let arm = value["arm"].as_str().expect("an arm");
+        assert!(arms.insert(arm), "`{arm}` is one refusal's arm");
+        let carried: BTreeSet<&str> = value.as_object().expect("a refusal").keys().map(String::as_str).filter(|member| !["kind", "name", "arm"].contains(member)).collect();
+        let spelled: Option<BTreeSet<&str>> = shape.doc.split_once(&format!("`{arm} {{")).and_then(|(_, rest)| rest.split_once('}')).map(|(members, _)| members.split(", ").collect());
+        match spelled {
+            Some(members) => assert_eq!(members, carried, "the members the declaration gives `{arm}`"),
+            None => assert!(carried.is_empty() && shape.doc.contains(&format!("`{arm}`")), "the declaration names the arm `{arm}` with its members {carried:?}"),
+        }
+    }
+    assert_eq!(declared, arms, "the arms the declaration lists");
 }
 
 /// Checks that a published journal crosses as typed data naming it.

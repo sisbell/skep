@@ -86,7 +86,6 @@ use skep_address::Address;
 use skep_identity::{entry_frame, BoardTerm, DocTerm};
 
 use crate::address::parse_address;
-use crate::board::answers;
 use crate::board::frames;
 use crate::board::{acked_addr, acked_at, Answer, BoardHead, ChangesAnswer, ChangesQuery, Rejection, Site, T_RETRACTION};
 use crate::halt::Halt;
@@ -445,11 +444,44 @@ pub enum Sent {
 /// `base_superseded` aside, its own arm ([`Refusal::BaseSuperseded`]);
 /// `too_many_values` for either of its causes, the positions or the units,
 /// which no race can raise ([`OwnFault::Shot`]).
-const SHOT_CODES: [&str; 8] = ["base_not_in_chain", "base_extent_too_large", "bad_ispan", "dangling_source", "source_not_registered", "too_many_ispans", "too_many_values", "private_source_versionless"];
+///
+/// This list and the next are kept by hand, and this module's suite holds each
+/// code of the wire's own table to the arm it comes out as, so a code the wire
+/// gains is a red test and never a silent [`Refusal::Other`].
+pub(super) const SHOT_CODES: [&str; 8] = ["base_not_in_chain", "base_extent_too_large", "bad_ispan", "dangling_source", "source_not_registered", "too_many_ispans", "too_many_values", "private_source_versionless"];
 
 /// The seven deposit tokens: the six lists' and the rider's — `old_refused`
 /// among them where its cause is no lineage's ([`LineageCause`]).
-const DEPOSIT_CODES: [&str; 7] = ["link_home_refused", "old_refused", "duplicate_original", "read_with_in_links", "retract_refused", "original_refused", "read_with_refused"];
+pub(super) const DEPOSIT_CODES: [&str; 7] = ["link_home_refused", "old_refused", "duplicate_original", "read_with_in_links", "retract_refused", "original_refused", "read_with_refused"];
+
+/// Returns the codes of the wire's table of the shot's refusals, each once, in
+/// its order (wire.md §The publish shot and head-float, "The shot's
+/// refusals").
+///
+/// They are read off `docs/wire.md` as it stands at test time — the first cell
+/// of each row, a cell of several codes naming each — for the two suites that
+/// hold a client's own list of codes to it, this one's and the merge's.
+///
+/// # Panics
+///
+/// Panics where the document holds no such table.
+#[cfg(test)]
+pub(crate) fn wire_shot_codes() -> Vec<String> {
+    let wire = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/wire.md")).expect("the wire document");
+    let (_, after) = wire.split_once("\nThe shot's refusals. Each commits nothing.\n").expect("the table's heading");
+    let rows = after.lines().skip_while(|line| !line.starts_with('|')).take_while(|line| line.starts_with('|')).skip(2);
+    let mut codes: Vec<String> = Vec::new();
+    for row in rows {
+        let cell = row.split('|').nth(1).expect("a first cell");
+        for code in cell.split('`').skip(1).step_by(2) {
+            if !codes.iter().any(|known| known == code) {
+                codes.push(code.to_string());
+            }
+        }
+    }
+    assert!(!codes.is_empty(), "the table names no code");
+    codes
+}
 
 /// Sends the request, once, with its arms.
 ///
@@ -735,7 +767,7 @@ fn lineage_race(door: &Door<'_>, p: &Publisher<'_>, original: &Address, cause: L
     door.step("lineage");
     let old = original.to_string();
     let changes: Vec<String> = match cause {
-        LineageCause::Superseded => answers::claims(&door.answered(&old, &frames::in_claims(&old))?).into_iter().filter(|c| c.active && owned_by(&c.home, p.account)).map(|c| c.claim).collect(),
+        LineageCause::Superseded => door.claims(&old, &frames::in_claims(&old))?.into_iter().filter(|c| c.active && owned_by(&c.home, p.account)).map(|c| c.claim).collect(),
         LineageCause::Retracted => door.addrs(&old, &frames::find_links_ftt(T_RETRACTION, &old))?,
     };
     door.prefetch_links(&changes)?;

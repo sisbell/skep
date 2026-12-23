@@ -578,7 +578,11 @@ pub fn undo(
         }
     }
     // THE DISPATCH (P4): the base record first, then the marker.
-    let taking = match (meta.base.as_deref(), meta.merge.as_ref()) {
+    let marker = match meta.base {
+        Some(_) => Reader::marker(&meta, draft)?,
+        None => None,
+    };
+    let taking = match (meta.base.as_deref(), marker) {
         (Some(_), Some(marker)) => by_marker(reader, draft, marker, meta.at)?,
         (Some(_), None) => {
             // Nothing to undo, never the feed (N4): the words alone are the
@@ -796,7 +800,7 @@ fn by_marker(
             ))
         }
     };
-    let earlier = then.merge.map(|m| Restorable::of(draft, m, "before the landing")).transpose()?;
+    let earlier = Reader::marker(&then, draft)?.cloned().map(|m| Restorable::of(draft, m, "before the landing")).transpose()?;
     // The record is judged by the marker put back only where it marks a
     // landing: never the one a stage copied (P2).
     let landed_before = earlier.as_ref().map(|e| e.at).filter(|at| minted != Some(*at));
@@ -948,7 +952,7 @@ pub fn withdraw(
     if meta.published {
         return Err(Refusal::Published { doc: draft.clone() });
     }
-    let Some(marker) = meta.merge.as_ref() else {
+    let Some(marker) = Reader::marker(&meta, draft)? else {
         return Err(Refusal::NoMerge { draft: draft.clone() });
     };
     let as_of = as_of.ok_or_else(|| unpositioned(draft))?;
@@ -1080,7 +1084,7 @@ pub fn unwithdraw(
         return Err(none());
     };
     let pair = |m: &Metadata| m.base.as_deref().and_then(parse_address).zip(m.base_copied);
-    let (Some(cleared), Some(base)) = (then.merge.clone(), pair(&after)) else { return Err(none()) };
+    let (Some(cleared), Some(base)) = (Reader::marker(&then, draft)?.cloned(), pair(&after)) else { return Err(none()) };
     if pair(&then).as_ref() != Some(&base) || mapped_image(&stood, &[])? != mapped_image(&left, &[])? {
         return Err(none());
     }
@@ -1090,7 +1094,7 @@ pub fn unwithdraw(
     }
     // NOTHING TO UNDO: the marker first, then a put-back of the cleared
     // marker since, then the base.
-    if meta.merge.is_some() || rows.put_back {
+    if Reader::marker(&meta, draft)?.is_some() || rows.put_back {
         return Err(Refusal::NothingToUndo { draft: draft.clone(), why: NoUndo::Remarked });
     }
     if pair(&meta).as_ref() != Some(&base) {

@@ -71,15 +71,20 @@
 //! the edit.
 //!
 //! **The text** ([`Text`]). The draft's content subspace is read whole, in
-//! parts of the delivery budget ([`READ_POSITIONS`]), and mapped: each
-//! maximal run of per-byte values is a *stretch* of text, its bytes as the
-//! board holds them (a run that is not UTF-8 arrives as hex and is text all
-//! the same, so a part boundary that cut a character costs nothing), and
-//! every other value — an atom, a withheld ispan, a kind this shell does not
-//! know, each with its width — is a *gap*: it takes positions and is no
-//! text. A text byte's content ordinal is its stretch's first ordinal plus
-//! its offset in the stretch, so a gap before it moves it by the gap's
-//! positions, never by its bytes.
+//! parts by the library's one reader of them (`board::parts::read_parts`):
+//! each asks the delivery budget's positions ([`READ_POSITIONS`]), and one
+//! the board refuses for its size, or answers past what the client reads, is
+//! asked again as fewer. An atom is no text, so no part asks an atom's bytes
+//! ([`content`]): the board gives each by its length, a mark that weighs the
+//! same however long the atom is. What is read is mapped: each maximal run of
+//! per-byte values is a *stretch* of text, its bytes as the board holds them
+//! (a run that is not UTF-8 arrives as hex and is text all the same, so a
+//! part boundary that cut a character costs nothing), and every other value —
+//! an atom, a withheld ispan, a kind this shell does not know, each with its
+//! width — is a *gap*: it takes positions and is no text. A text byte's
+//! content ordinal is its stretch's first ordinal plus its offset in the
+//! stretch, so a gap before it moves it by the gap's positions, never by its
+//! bytes.
 //!
 //! **The find.** The old text is sought in the stretches alone, overlapping
 //! matches counted: it must stand exactly once (`not_found`, `not_unique`
@@ -136,7 +141,9 @@ use std::cell::RefCell;
 
 use serde_json::{json, Map, Value};
 use skep_client::address::is_address_text;
-use skep_client::board::{frames, sole_entry, Image, Rejection};
+use skep_client::board::parts::{self, cut, positions, read_parts};
+use skep_client::board::{frames, sole_entry, Image, ListFault, Rejection};
+use skep_client::dial::DialError;
 use skep_client::history;
 use skep_client::search::MAX_DELIVERY_ITEMS;
 use skep_client::text::shared;
@@ -158,15 +165,16 @@ pub use rows::{ROWS_CONTEXT_LINES, ROWS_MAX_BYTES, ROWS_MAX_LINE_CHARS, ROWS_MAX
 
 /// The most content positions one read of a draft's text asks.
 ///
-/// It is the board's delivery budget (`MAX_DELIVERY_ITEMS`, wire.md §Content
-/// & provenance reads): a draft past it is read in consecutive parts.
+/// It is the board's delivery budget in positions (`MAX_DELIVERY_ITEMS`,
+/// wire.md §Content & provenance reads): a draft past it is read in
+/// consecutive parts, and a part past the budget in bytes in smaller ones.
 const READ_POSITIONS: u64 = MAX_DELIVERY_ITEMS;
 
 /// The most content positions of a draft an edit reads.
 ///
 /// An edit reads the draft's whole text before it writes and holds it for
 /// the call: a draft past the cap is refused `too_large` before any of its
-/// text is read (SP-17). It is sixty-four reads of the delivery budget, and
+/// text is read (SP-17). It is sixty-four times the delivery budget, and
 /// it bounds one call's text: a transport holds one such text for each call
 /// it serves at once — one serving a call at a time holds one, one serving
 /// a call per connection one per connection.
@@ -502,10 +510,12 @@ impl Text {
     /// Reads one delivery item into the text, at the next position.
     ///
     /// A `content` or `hex` item is per-byte text and joins the stretch
-    /// before it where no gap lies between; an `atom`, an `atom_hex` and a
-    /// `ref` are one position, a `withheld` ispan and a kind this shell does
-    /// not know the `width` they carry (wire.md §Value encodings: a client
-    /// counts positions past a kind it does not render).
+    /// before it where no gap lies between; an `atom`, an `atom_hex`, a
+    /// `long_value` — an atom given by its length — and a `ref` are one
+    /// position, a `withheld` ispan and a kind this shell does not know the
+    /// `width` they carry (wire.md §Value encodings: a client counts
+    /// positions past a kind it does not render). An atom is `atom` in
+    /// whichever of its three forms it came.
     ///
     /// # Errors
     ///
@@ -519,7 +529,7 @@ impl Text {
         match kind.as_str() {
             "content" => self.text(value.as_str().ok_or_else(|| uncounted(kind))?.as_bytes()),
             "hex" => self.text(&value.as_str().and_then(decode_hex).ok_or_else(|| uncounted(kind))?),
-            "atom" | "atom_hex" => self.gap(1, "atom"),
+            "atom" | "atom_hex" | "long_value" => self.gap(1, "atom"),
             "ref" => self.gap(1, kind),
             _ => self.gap(natural(&value["width"]).filter(|width| *width > 0).ok_or_else(|| uncounted(kind))?, kind),
         }
@@ -925,7 +935,71 @@ struct Read {
     as_of: u64,
 }
 
-/// Reads a draft's content as text, in parts of the delivery budget.
+/// Why a text read in parts came to none.
+enum Unfinished {
+    /// The answer to a part is no delivery of the positions asked.
+    Unread,
+    /// An item of it is one whose positions cannot be counted.
+    Uncounted(Uncounted),
+    /// The board's or the shell's refusal of a part.
+    Refused(Refusal),
+}
+
+impl Unfinished {
+    /// Returns the answer of the call on `doc` whose reads were `op`s.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a part, which is the call's.
+    fn answer(self, doc: &str, op: &str) -> Result<Answer, Refusal> {
+        match self {
+            Unfinished::Unread => Ok(unread(doc, op)),
+            Unfinished::Uncounted(Uncounted { kind }) => Ok(refused(doc, "unknown_item", json!({"kind": kind}))),
+            Unfinished::Refused(refusal) => Err(refusal),
+        }
+    }
+}
+
+impl From<Uncounted> for Unfinished {
+    fn from(uncounted: Uncounted) -> Unfinished {
+        Unfinished::Uncounted(uncounted)
+    }
+}
+
+impl From<ListFault<Refusal>> for Unfinished {
+    fn from(fault: ListFault<Refusal>) -> Unfinished {
+        match fault {
+            ListFault::Read(refusal) => Unfinished::Refused(refusal),
+            ListFault::Refused { rejection, answer, .. } => Unfinished::Refused(rejection.refused(&answer).into()),
+            ListFault::Shape { .. } => Unfinished::Unread,
+        }
+    }
+}
+
+/// Sends one part of a content read, a `retrieve_v` or a `retrieve_i`,
+/// asking the bytes of no atom.
+///
+/// A text is per-byte values alone, so an atom's bytes would be read to be
+/// dropped; asked for none, the board gives each by its length and weighs it
+/// so. The board's refusal of the part for its size is handed back as the
+/// document it is, which the reader in parts goes on from.
+///
+/// # Errors
+///
+/// The `op` row's refusal, every other verdict of the board's among them.
+fn content(calls: &impl Calls, frame: &Value) -> Result<Value, Refusal> {
+    match calls.op(frames::with_longest_value(frame.clone(), 0)) {
+        Err(Refusal::Board(refused)) if refused.status == 200 && refused.code == "too_many_items" => Ok(refused.body),
+        answered => answered,
+    }
+}
+
+/// Returns whether `refusal` is an answer longer than the client reads.
+fn answer_too_long(refusal: &Refusal) -> bool {
+    matches!(refusal, Refusal::Unreachable(DialError::TooLarge { .. }))
+}
+
+/// Reads a draft's content as text, in parts (the module doc's *The text*).
 ///
 /// The extent is read first, and its `as_of` is the position every write is
 /// typed against: a change to the draft's arrangement after it — between
@@ -938,7 +1012,8 @@ struct Read {
 /// item whose positions cannot be counted, `arrangement_moved` where the
 /// parts hold other than the positions the extent named — the draft changed
 /// between the reads — and `unread` for an answer that is no extent and no
-/// delivery. The outer one is the board's or the shell's refusal of a read.
+/// delivery. The outer one is the board's or the shell's refusal of a read,
+/// a part's for its size only where the part is one position.
 fn read(calls: &impl Calls, doc: &str) -> Result<Result<Read, Answer>, Refusal> {
     let set = calls.op(frames::span_set(doc))?;
     let (Some(as_of), Some(extent)) = (set["as_of"].as_u64(), content_extent(&set)) else {
@@ -948,19 +1023,24 @@ fn read(calls: &impl Calls, doc: &str) -> Result<Result<Read, Answer>, Refusal> 
         return Ok(Err(refused(doc, "too_large", json!({"what": "draft", "positions": extent.to_string(), "cap": MAX_DRAFT_POSITIONS.to_string()}))));
     }
     let mut text = Text::default();
-    let mut from = 1;
-    while from <= extent {
-        let width = READ_POSITIONS.min(extent - from + 1);
-        let delivery = calls.op(frames::retrieve_v(doc, from, width))?;
-        let Some(items) = delivery["items"].as_array() else {
-            return Ok(Err(unread(doc, "retrieve_v")));
-        };
-        for item in items {
-            if let Err(Uncounted { kind }) = text.push(item) {
-                return Ok(Err(refused(doc, "unknown_item", json!({"kind": kind}))));
+    // The one span asked is cut into parts of one stretch each.
+    let first = |part: &[parts::Stretch]| part.first().map_or(0, |stretch| stretch.into);
+    let read = read_parts(
+        cut(&[extent], |_| 0),
+        |part| frames::retrieve_v(doc, first(part) + 1, positions(part)),
+        |_| doc.to_string(),
+        |frame| content(calls, frame),
+        answer_too_long,
+        |_, delivery| {
+            let Some(items) = delivery["items"].as_array() else { return Ok(false) };
+            for item in items {
+                text.push(item)?;
             }
-        }
-        from += width;
+            Ok::<bool, Unfinished>(true)
+        },
+    );
+    if let Err(unfinished) = read {
+        return unfinished.answer(doc, "retrieve_v").map(Err);
     }
     if text.positions() != extent {
         return Ok(Err(refused(doc, "arrangement_moved", json!({"as_of": as_of}))));

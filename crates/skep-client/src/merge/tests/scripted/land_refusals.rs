@@ -1430,3 +1430,42 @@ fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
         }
     }
 }
+
+/// EVERY CODE OF THE WIRE'S TABLE OF THE SHOT'S REFUSALS HAS ITS ARM IN THE
+/// MERGE. The table is read off the wire document, each code answered to a
+/// merge's shot and held to what this test says of it: an arm of its own, the
+/// board's verdict in its own words, or this library's own fault, the frame it
+/// composed being wrong. Three name what a merge's shot never carries, so they
+/// go up as the board said them: `claim_refused`, since it claims no edition;
+/// `head_moved`, since it never asks for the head; and `original_refused`,
+/// since it sends no originals. A code the wire gains has no place here until
+/// it is given one.
+#[test]
+fn every_code_of_the_wires_table_has_its_arm_in_the_merge() {
+    let (dialer, board, signer, session) = signed_in(draft_landing_world().whole_form_due());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
+    let drafted = || Landing::Shot { merger: merger(&session, &signer), draft: Some(a(S)), answers: Answers::default(), journal: None };
+    for code in crate::publication::send::wire_shot_codes() {
+        dialer.world().memo.insert(
+            landing_id(&merged.key.text(), "publish"),
+            json!({"resp": "rejected", "code": code, "detail": "base", "disposition": "permanent", "op": "publish", "site": {"index": 0, "addr": if code == "already_published" { format!("{D}.3") } else { S.to_string() }}}),
+        );
+        let refused = land(board, &merged, drafted()).expect_err(&code);
+        let own_fault = matches!(&refused, Refusal::Halt(Halt::Halt(face)) if face.act.contains("fault in this library") && face.cause.contains(code.as_str()));
+        let verdict = matches!(&refused, Refusal::Halt(Halt::Refused(r)) if r.code == code);
+        let as_named = match code.as_str() {
+            "withheld" => matches!(refused, Refusal::WindowWithheld { .. }),
+            "doc_not_registered" => matches!(refused, Refusal::NoSuchDocument(_)),
+            "not_owner" => matches!(refused, Refusal::UnownedDraft { .. }),
+            "supersede_refused" => matches!(refused, Refusal::SupersedeRefused { .. }),
+            "already_published" => matches!(refused, Refusal::AlreadyPublished { .. }),
+            "publication_over_budget" | "kept_place_moved" => verdict,
+            "claim_refused" | "head_moved" | "original_refused" => verdict,
+            "base_superseded" | "base_not_in_chain" | "base_extent_too_large" | "bad_ispan" | "dangling_source" | "source_not_registered" | "too_many_ispans" | "too_many_values" | "private_source_versionless"
+            | "stray_place_unrecorded" | "link_home_refused" | "old_refused" | "duplicate_original" | "read_with_in_links" | "retract_refused" | "read_with_refused" => own_fault,
+            new => panic!("the wire's table names `{new}`, which has no arm in the merge: give it one, and its place in this test"),
+        };
+        assert!(as_named, "`{code}` comes out as {refused:?}");
+    }
+    assert!(dialer.frames("insert").is_empty(), "nothing after a refused shot");
+}

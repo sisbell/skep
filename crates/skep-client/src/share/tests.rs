@@ -341,3 +341,191 @@ fn a_claim_past_the_head_read_sends_the_link_once_more_signed() {
     assert!(face.act.contains("nothing was written") && !face.act.contains("fault in this library"), "{face}");
     assert_eq!(links(&unclaimed).len(), 1, "nothing sent after the second read: {:?}", unclaimed.log());
 }
+
+/// The board of [`records_board`]: its links of the grants class and of
+/// `replaces`, each with what `read_link` answers of it, and how it answers.
+#[derive(Clone, Default)]
+struct Records {
+    grants: Vec<(String, Value)>,
+    replaces: Vec<(String, Value)>,
+    /// The rows of `universal_grants`.
+    universal: Vec<Value>,
+    /// Whether a list of more than one link is refused, so each is read alone.
+    alone: bool,
+}
+
+/// A link's value: its `from` and its `to` as served, each a list of spans.
+fn slots(from: Value, to: Value) -> Value {
+    json!({"slots": [from, to, [{"start": T_GRANT, "width": "0.1"}]]})
+}
+
+/// The spans of a slot naming `addresses`.
+fn naming(addresses: &[&str]) -> Value {
+    json!(addresses.iter().map(|address| json!({"start": address, "width": "0.1"})).collect::<Vec<_>>())
+}
+
+/// Returns a board no one has claimed whose records are `records`.
+///
+/// Every discovery of a class answers all of that class, in order; the
+/// issuer owns its documents, each a draft, and a `make_link` is acknowledged.
+fn records_board(records: Records) -> Arc<Fake> {
+    Fake::new(move |req| {
+        if req.path == "/health" {
+            return fake::json(200, json!({"auth": {"claimant": null, "local_trust": false, "origins": [], "signed_origins": []}, "log_position": 9}));
+        }
+        let frame = fake::frame(req);
+        let answer = match frame["op"].as_str().unwrap_or("?") {
+            "retrieve_v" => json!({"resp": "delivery", "as_of": 9, "items": []}),
+            "doc_metadata" => json!({"resp": "doc_metadata", "as_of": 9, "docs": [{"doc": frame["docs"][0], "published": false, "owner": ISSUER}]}),
+            "effective_owner" => {
+                let addr = frame["addr"].as_str().expect("an address");
+                json!({"resp": "owner", "as_of": 9, "prefix": if addr.starts_with(ISSUER) { ISSUER } else { addr }, "principal": 4})
+            }
+            "find_links_ftt" => {
+                let of = if frame["q"]["ty"][0]["start"] == T_GRANT { &records.grants } else { &records.replaces };
+                json!({"resp": "addrs", "as_of": 9, "addrs": of.iter().map(|(at, _)| at).collect::<Vec<_>>()})
+            }
+            "read_link" => {
+                let asked = frame["links"].as_array().expect("links");
+                if records.alone && asked.len() > 1 {
+                    return fake::json(200, json!({"resp": "rejected", "code": "withheld", "disposition": "reorder", "op": "read_link"}));
+                }
+                let entry = |link: &Value| records.grants.iter().chain(&records.replaces).find(|(at, _)| link == at).map(|(_, value)| json!({"at": 3, "link": value})).expect("a link of the board's");
+                json!({"resp": "link_value", "as_of": 9, "links": asked.iter().map(entry).collect::<Vec<_>>()})
+            }
+            "universal_grants" => json!({"resp": "universal_grants", "as_of": 9, "rows": records.universal}),
+            "make_link" => json!({"resp": "ack_addr", "addr": at(40).to_string(), "at": 10}),
+            op => panic!("the module sent an op this board does not answer: {op}"),
+        };
+        fake::json(200, answer)
+    })
+}
+
+/// Every read and write of the module that goes by the records of the
+/// issuer's doc 1, with [`held`] by the grantee's side: each one's name, and
+/// the halt it ended in where it did.
+fn every_reader(fake: &Arc<Fake>) -> Vec<(&'static str, Option<Halt>)> {
+    let token = Token::parse(TOKEN).expect("a token");
+    let signer = crate::sign::signer_from_seed(&[42; 32]);
+    let issuer = Issuer { token: &token, account: ISSUER, signer: &signer };
+    let board = fake::board(fake);
+    let refused = |refusal: Refusal| match refusal {
+        Refusal::Halt(halt) => Some(halt),
+        _ => None,
+    };
+    vec![
+        ("held", held(&board, &token, GRANTEE).err()),
+        ("issued", issued(&board, Some(&token), ISSUER).err()),
+        ("key_state", key_state(&board, Some(&token), ISSUER, &a(OTHER_DOC), &grantee()).err()),
+        ("grant_at", grant_at(&board, Some(&token), &at(1)).err()),
+        ("share", share(&board, &issuer, &a(OTHER_DOC), &a(GRANTEE)).err().and_then(refused)),
+        ("privash", privash(&board, &issuer, &a(OTHER_DOC)).err().and_then(refused)),
+        ("revoke", revoke(&board, &issuer, &at(1)).err().and_then(refused)),
+    ]
+}
+
+/// A RECORD THAT DOES NOT READ IS SAID UNREAD BY EVERY READ, AND NOTHING IS
+/// WRITTEN OVER IT (SP-14). Beside a grant that reads stands a record whose
+/// `to` is one span with no start — read as what is left of it, an empty `to`,
+/// the grant to every account — or two with the second damaged, or names no
+/// address, or is no list, or whose `from` does not read. Each reader of the
+/// records halts naming that record, whether the links are read in one list
+/// or each alone, and no link is written: it could be its key's latest. A
+/// `replaces` link that does not read, and a discovery that does not, end
+/// them the same.
+#[test]
+fn a_record_whose_reader_does_not_read_is_said_unread_and_nothing_is_written_over_it() {
+    let good = (at(1).to_string(), slots(naming(&[DOC]), naming(&[GRANTEE])));
+    let damaged = [
+        ("one span with no start", slots(naming(&[OTHER_DOC]), json!([{"width": "0.1"}]))),
+        ("two, the second with none", slots(naming(&[OTHER_DOC]), json!([{"start": GRANTEE, "width": "0.1"}, {"width": "0.1"}]))),
+        ("a start that is no address", slots(naming(&[OTHER_DOC]), naming(&["1.0.x"]))),
+        ("no list", slots(naming(&[OTHER_DOC]), json!(GRANTEE))),
+        ("a `from` with no start", slots(json!([{}]), naming(&[GRANTEE]))),
+        ("no slots", json!({})),
+    ];
+    for alone in [false, true] {
+        for (what, value) in &damaged {
+            let fake = records_board(Records { grants: vec![good.clone(), (at(2).to_string(), value.clone())], alone, ..Records::default() });
+            for (read, halt) in every_reader(&fake) {
+                let Some(Halt::Halt(face)) = &halt else { panic!("{what}, alone {alone}: {read} answered {halt:?}") };
+                assert!(face.state.contains("`read_link` answered a document this client cannot read") && face.cause.contains(&at(2).to_string()), "{what}: {read}: {face}");
+            }
+            assert!(links(&fake).is_empty(), "{what}: nothing written: {:?}", fake.log());
+        }
+    }
+    let replaced = Records { grants: vec![good.clone()], replaces: vec![(at(5).to_string(), slots(naming(&[&at(1).to_string()]), json!([{"width": "0.1"}])))], ..Records::default() };
+    let fake = records_board(replaced);
+    for (read, halt) in every_reader(&fake) {
+        assert!(halt.as_ref().is_some_and(|halt| halt.to_string().contains(&at(5).to_string())), "a `replaces` link: {read}: {halt:?}");
+    }
+    let fake = records_board(Records { grants: vec![good, ("1.0.1.0.0.1".into(), Value::Null)], ..Records::default() });
+    for (read, halt) in every_reader(&fake) {
+        assert!(halt.as_ref().is_some_and(|halt| halt.to_string().contains("`find_links_ftt` answered a document this client cannot read")), "a discovery: {read}: {halt:?}");
+    }
+    assert!(links(&fake).is_empty(), "nothing written: {:?}", fake.log());
+}
+
+/// A record that reads is read as it was, and an absent link is no record.
+///
+/// An empty `to` is the grant to every account, listed as one and refused a
+/// second; a `null` link beside it is passed over.
+#[test]
+fn an_empty_to_that_reads_is_the_grant_to_every_account_and_a_null_link_is_none() {
+    let token = Token::parse(TOKEN).expect("a token");
+    let signer = crate::sign::signer_from_seed(&[42; 32]);
+    let issuer = Issuer { token: &token, account: ISSUER, signer: &signer };
+    for alone in [false, true] {
+        let grants = vec![(at(1).to_string(), slots(naming(&[DOC]), naming(&[GRANTEE]))), (at(2).to_string(), Value::Null), (at(3).to_string(), slots(naming(&[OTHER_DOC]), json!([])))];
+        let fake = records_board(Records { grants, alone, ..Records::default() });
+        let board = fake::board(&fake);
+        let listed = issued(&board, Some(&token), ISSUER).expect("a list");
+        assert_eq!(listed.iter().map(|(g, s)| (g.at.clone(), g.grantee.clone(), s.clone())).collect::<Vec<_>>(), [(at(1), grantee(), GrantState::Live), (at(3), Grantee::Privashed, GrantState::Live)]);
+        assert_eq!(held(&board, &token, GRANTEE).expect("a list").iter().map(|g| g.at.clone()).collect::<Vec<_>>(), [at(1)]);
+        assert!(matches!(privash(&board, &issuer, &a(OTHER_DOC)), Err(Refusal::AlreadyShared(g)) if g.at == at(3)));
+        assert_eq!(share(&board, &issuer, &a(OTHER_DOC), &a(GRANTEE)).map(|g| g.at), Ok(at(40)), "another key, empty");
+        assert_eq!(links(&fake).len(), 1);
+    }
+}
+
+/// AN ADDRESS LONGER THAN THIS CLIENT HOLDS, WRITTEN BY ANOTHER, STOPS NO
+/// LIST. Any account may write a record that names this one beside such an
+/// address, or grant one over its own space to everyone, and nobody can take
+/// it away: [`held`] passes over a record that names one, in either slot, or
+/// stands at one, and [`privashed`] over a row whose prefix is one, the rest
+/// answered. A record of the issuer's doc 1 that withdraws the grant
+/// withdraws it whatever its `to` holds. In the ledger, where the issuer's
+/// own hand alone writes, such a record is not told from one that does not
+/// read: it halts, naming it.
+#[test]
+fn an_address_longer_than_this_client_holds_ends_no_read_of_what_another_wrote() {
+    let long = format!("1.0.{}", "9".repeat(40));
+    let token = Token::parse(TOKEN).expect("a token");
+    let good = (at(1).to_string(), slots(naming(&[DOC]), naming(&[GRANTEE])));
+    let theirs = |k: u64| format!("1.0.2.0.1.0.2.{k}");
+    let passed = vec![
+        good.clone(),
+        (theirs(1), slots(naming(&["1.0.2.0.64"]), naming(&[GRANTEE, &long]))),
+        (theirs(2), slots(naming(&[&format!("{long}.0.64")]), naming(&[GRANTEE]))),
+        (format!("{long}.0.1.0.2.1"), slots(naming(&[&format!("{long}.0.64")]), naming(&[GRANTEE]))),
+    ];
+    let board = fake::board(&records_board(Records { grants: passed, ..Records::default() }));
+    assert_eq!(held(&board, &token, GRANTEE).expect("a list").iter().map(|g| g.at.clone()).collect::<Vec<_>>(), [at(1)]);
+    let withdrawn = |to: Value| vec![good.clone(), (at(2).to_string(), slots(naming(&[&at(1).to_string()]), to))];
+    for to in [naming(&[&long]), naming(&[GRANTEE, &long]), naming(&["1.0.9"]), json!([])] {
+        let board = fake::board(&records_board(Records { grants: withdrawn(to.clone()), ..Records::default() }));
+        assert_eq!(held(&board, &token, GRANTEE).expect("a list"), Vec::new(), "withdrawn, whatever its `to`: {to}");
+    }
+    let board = fake::board(&records_board(Records { grants: withdrawn(naming(&[&long])), ..Records::default() }));
+    let halt = issued(&board, Some(&token), ISSUER).expect_err("the issuer's own record");
+    assert!(halt.to_string().contains(&at(2).to_string()) && halt.to_string().contains("longer than this client holds"), "{halt}");
+
+    let row = |prefix: &str, issuers: &[&str]| json!({"prefix": prefix, "issuers": issuers});
+    let universal = |rows: Vec<Value>| privashed(&fake::board(&records_board(Records { universal: rows, ..Records::default() })), Some(&token));
+    let listed = universal(vec![row(&format!("{long}.0.64"), &[&long]), row(DOC, &[ISSUER]), row(OTHER_DOC, &[&long, ISSUER])]).expect("a list");
+    assert_eq!(listed, [Privashed { prefix: a(DOC), issuers: vec![a(ISSUER)] }, Privashed { prefix: a(OTHER_DOC), issuers: vec![a(ISSUER)] }]);
+    for damaged in [json!({"prefix": 7, "issuers": [ISSUER]}), json!({"prefix": DOC}), row("1.0.0.7", &[ISSUER]), row(DOC, &["x"])] {
+        let halt = universal(vec![row(DOC, &[ISSUER]), damaged.clone()]).expect_err("a row that does not read");
+        assert!(halt.to_string().contains("`universal_grants` answered a document this client cannot read"), "{damaged}: {halt}");
+    }
+}

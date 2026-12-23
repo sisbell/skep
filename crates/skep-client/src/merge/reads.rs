@@ -166,7 +166,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::{Board, ChangesAnswer, ChangesQuery, Token};
+use crate::board::{answers, Board, ChangesAnswer, ChangesQuery, Token};
 
 use super::record::{self, Record, SideAt};
 
@@ -191,6 +191,7 @@ pub(crate) use correspondence::{owners_records, records_of};
 pub use inputs::{Family, Inputs, Merged, Role, Side};
 pub(super) use join::{check_join, first_difference, first_word_difference};
 pub(crate) use reader::{session_ended, LostTakeBack, OnEnd, Reader};
+use reader::unread_row;
 pub(super) use readings::{check_shape, fence, read_shape, values_for, values_of, Reading};
 pub(super) use refusal::stretches;
 pub use refusal::{NoUndo, Refusal};
@@ -461,7 +462,9 @@ const DRAFTS_PAGE: u64 = 1 << 12;
 /// The feed's halts, [`Refusal::Halt`]: a transport fault, and the death
 /// signal on a walk that presents no token, the board's fault; the death
 /// signal under the token, [`Refusal::SessionEnded`], faced for `reader`'s
-/// act.
+/// act; and a row whose `docs` or whose `merge`'s sides do not all read,
+/// faced, `each` never handed it: passed over, it could be the head, a
+/// publication or a landing the walk looks for (SP-14).
 pub(super) fn feed_rows(
     reader: &Reader<'_>,
     under: &str,
@@ -475,6 +478,12 @@ pub(super) fn feed_rows(
         match reader.board.changes(reader.token, &query)? {
             ChangesAnswer::Page(page) => {
                 for row in &page.changes {
+                    if answers::row_docs(row).is_none() {
+                        return Err(unread_row(row, "a row names a document by no address").into());
+                    }
+                    if answers::marker_of(row).is_err() {
+                        return Err(unread_row(row, "a row's merge names a side by no address").into());
+                    }
                     each(row);
                 }
                 if !page.more {

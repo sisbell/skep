@@ -19,7 +19,7 @@ use skep_identity::{Fingerprint, PublicKey};
 
 use super::say;
 use crate::address::{doc_1_of, parent_account};
-use crate::board::{Board, Health};
+use crate::board::{off_the_wire, Board, Health};
 use crate::ceremony::first_session::document_present;
 use crate::derive::records::{credential_records, Records};
 use crate::derive::{origin_arm, principal_of, walk_to_set, Mode, Walk};
@@ -50,7 +50,8 @@ impl A4Cell {
     ///
     /// # Errors
     ///
-    /// A fault of the giver's read halts, never a guessed giver.
+    /// A fault of the giver's read halts, never a guessed giver; and
+    /// [`A4Cell::venue`]'s.
     pub fn of(board: &Board, health: &Health, account: &str, walk: &Walk) -> Result<A4Cell, Halt> {
         if let Some(parent) = parent_account(account) {
             if !walk.set.is_empty() && walk.set_account == account {
@@ -58,7 +59,7 @@ impl A4Cell {
                 return Ok(A4Cell::HandoffRecipient { giver });
             }
         }
-        Ok(A4Cell::venue(board, health))
+        A4Cell::venue(board, health)
     }
 
     /// Returns the board's venue off `/health`'s origins and the origin dialed.
@@ -67,12 +68,18 @@ impl A4Cell {
     /// only loopback origins configured is the loopback-bound notebook; a
     /// loopback dial with a configured non-loopback origin is the
     /// bind-override notebook; any other dial is a served board.
-    pub fn venue(board: &Board, health: &Health) -> A4Cell {
+    ///
+    /// # Errors
+    ///
+    /// A loopback dial whose `auth.origins` do not read: they are never read
+    /// as naming no override (SP-14).
+    pub fn venue(board: &Board, health: &Health) -> Result<A4Cell, Halt> {
         if board.dialed().names_loopback_host() {
-            let overridden = health.origins().iter().any(|o| crate::origin::Origin::parse(o).is_some_and(|x| !x.names_loopback_host()));
-            return if overridden { A4Cell::BindOverrideNotebook } else { A4Cell::LoopbackNotebook };
+            let origins = health.origins().ok_or_else(|| off_the_wire("`/health`", "its `auth.origins` is no list of origins"))?;
+            let overridden = origins.iter().any(|o| crate::origin::Origin::parse(o).is_some_and(|x| !x.names_loopback_host()));
+            return Ok(if overridden { A4Cell::BindOverrideNotebook } else { A4Cell::LoopbackNotebook });
         }
-        A4Cell::Served
+        Ok(A4Cell::Served)
     }
 
     /// Returns whether the board is the person's own.
@@ -218,7 +225,7 @@ mod tests {
     /// recipient's never.
     #[test]
     fn the_venue_is_a_notebook_only_where_the_board_is_dialed_on_loopback() {
-        let venue = |dialed: &str, origins: &[&str]| A4Cell::venue(&Board::new(Origin::parse(dialed).unwrap(), Fake::unread()), &health(origins));
+        let venue = |dialed: &str, origins: &[&str]| A4Cell::venue(&Board::new(Origin::parse(dialed).unwrap(), Fake::unread()), &health(origins)).expect("origins that read");
         let loopback = ["http://127.0.0.1:8642", "http://localhost:8642", "http://[::1]:8642"];
         let overridden = [&loopback[..], &["https://board.example"]].concat();
         for dialed in ["http://127.0.0.1:8642", "http://[::1]:8642"] {
@@ -232,5 +239,21 @@ mod tests {
         }
         let cells = [A4Cell::LoopbackNotebook, A4Cell::BindOverrideNotebook, A4Cell::Served, A4Cell::HandoffRecipient { giver: "1.0.1".into() }];
         assert_eq!(cells.iter().map(A4Cell::own_board).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+
+    /// Origins that do not read name no venue at a loopback dial: they are
+    /// never read as naming no override, which would say that a board others
+    /// reach is the person's alone. Any other dial is a served board, its
+    /// origins not asked.
+    #[test]
+    fn origins_that_do_not_read_name_no_notebook() {
+        let venue = |dialed: &str, origins: serde_json::Value| {
+            let body = json!({"auth": {"claimant": "1.0.1", "origins": origins}});
+            A4Cell::venue(&Board::new(Origin::parse(dialed).unwrap(), Fake::unread()), &Health { raw: Vec::new(), body })
+        };
+        for origins in [json!(["http://127.0.0.1:8642", 7]), json!("https://board.example"), json!(null)] {
+            assert_eq!(venue("http://127.0.0.1:8642", origins.clone()).expect_err("no venue").exit_code(), 4, "{origins}");
+            assert_eq!(venue("https://board.example", origins), Ok(A4Cell::Served));
+        }
     }
 }

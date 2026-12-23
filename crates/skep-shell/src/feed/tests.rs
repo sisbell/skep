@@ -13,7 +13,9 @@
 //! returned to; and the commit stream
 //! coalesced — the waiting tick's mark, and a board committing far faster
 //! than the feed thread reads costing it a read per turn, never a read per
-//! commit, with a search queued behind them answered after one read at most.
+//! commit, with a search queued behind them answered after one read at most;
+//! and a stream that ended and opened again telling the index that its board
+//! started again, the `index` event no longer an older board's.
 //! It checks one read to the head meeting every answer as its paging rule
 //! says, a death answered with the position its finished pages reached; a
 //! drafts cursor the retention floor passed resumed at the floor, its rows
@@ -34,6 +36,7 @@
 
 use std::io::{self, Read};
 use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -239,14 +242,16 @@ fn an_updates_class_is_published_or_a_sessions_drafts() {
 
 /// THE WAITING TICK's MARK: the first commit owes a tick and the ones after
 /// it none while it waits; taking it clears the mark and reads the latest
-/// position, so the next commit owes one tick more.
+/// position, so the next commit owes one tick more. A stream that opened
+/// again is told by the tick that waits for its first commit, and once.
 #[test]
 fn the_ticks_owe_one_read_while_one_waits() {
     let ticks = Ticks::default();
-    assert!(ticks.note(3), "the first commit owes a tick");
-    assert!(!ticks.note(5) && !ticks.note(4), "none more while it waits");
-    assert_eq!(ticks.take(), 5, "the read taken reaches the latest");
-    assert!(ticks.note(6), "a commit after the take owes one more");
+    assert!(ticks.note(3, false), "the first commit owes a tick");
+    assert!(!ticks.note(5, true) && !ticks.note(4, false), "none more while it waits");
+    assert_eq!(ticks.take(), (5, true), "the read taken reaches the latest, and is told the stream opened again");
+    assert!(ticks.note(6, false), "a commit after the take owes one more");
+    assert_eq!(ticks.take(), (6, false), "the stream's opening is told once");
 }
 
 /// A board whose `/events` stream yields commits, served once.
@@ -454,14 +459,14 @@ fn an_outage_is_said_once_and_announced_where_no_stop_stands() {
     feeder.unreachable("refused");
     assert_eq!((daemon(), said()), (vec!["unreachable".to_string()], 1), "announced once, said once");
     fake.answers_health(true);
-    feeder.tick(10);
+    feeder.tick(10, false);
     assert_eq!(daemon(), ["running"], "the announced silence owes the next tick's `running`");
     fake.answers_health(false);
     holds.set_node_stopped("b-1", true);
     feeder.unreachable("refused");
     feeder.unreachable("refused");
     assert_eq!((daemon(), said()), (Vec::<String>::new(), 2), "under the stop, said once and announced never");
-    feeder.tick(10);
+    feeder.tick(10, false);
     assert!(daemon().is_empty(), "a silence never announced owes no `running`");
     feeder.unreachable("refused");
     holds.set_node_stopped("b-1", false);
@@ -517,7 +522,7 @@ fn the_daemon_event_follows_the_boards_verdict_and_never_one_requests_failure() 
     feeder.read_health();
     holds.set_node_stopped("b-1", false);
     fake.answers_health(true);
-    feeder.tick(10);
+    feeder.tick(10, false);
     assert!(daemon().is_empty(), "the start's `running` is the shell's: the feed says none");
 }
 
@@ -635,10 +640,10 @@ fn a_tick_ending_a_told_silence_names_the_state_it_returned_to() {
     assert_eq!(daemon_said(&rx), vec![("unreachable".to_string(), None)]);
     fake.answers_health(true);
     fake.halted.store(true, Ordering::SeqCst);
-    assert!(feeder.tick(10), "the tick ended a told silence");
+    assert!(feeder.tick(10, false), "the tick ended a told silence");
     assert_eq!(daemon_said(&rx), vec![("halted".to_string(), None)]);
     assert!(lines.lock().unwrap().iter().any(|l| l.contains("answers again: board halted")), "{:?}", lines.lock().unwrap());
-    assert!(!feeder.tick(10), "no silence to end");
+    assert!(!feeder.tick(10, false), "no silence to end");
 }
 
 /// A board whose index cannot open: every `/op` dial — the consumer's read
@@ -1461,4 +1466,121 @@ fn a_write_that_never_answers_ends_the_wait_at_its_bound() {
     assert!(waited >= bound && waited < bound * 3, "the read waited {waited:?}, its bound {bound:?}");
     assert_eq!(drafts_fed(&rx), [(50, None, None)], "the row names no writer past the bound");
     assert_eq!(holds.written(&session, 50), Some(Written { by: Some(session.reference.clone()), burst: Some("stuck".into()) }), "the answer, once come, recorded");
+}
+
+/// A stream's body whose lines the test hands it, ended when it is told.
+///
+/// A read with none waiting times out, as a live stream's with no commit does.
+struct Told(Receiver<Vec<u8>>);
+
+impl Read for Told {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.0.recv_timeout(Duration::from_millis(10)) {
+            Ok(line) => {
+                buf[..line.len()].copy_from_slice(&line);
+                Ok(line.len())
+            }
+            Err(RecvTimeoutError::Timeout) => Err(io::Error::from(io::ErrorKind::TimedOut)),
+            Err(RecvTimeoutError::Disconnected) => Ok(0),
+        }
+    }
+}
+
+/// A claimed board of two published documents, one of them withheld until it
+/// is not, that a rebuild moves from a build that does not know the index's
+/// content read to one that does. Its streams are served in turn.
+struct Rebuilt {
+    older: AtomicBool,
+    withholding: AtomicBool,
+    streams: Mutex<Vec<Receiver<Vec<u8>>>>,
+    health_reads: AtomicUsize,
+}
+
+impl Dialer for Rebuilt {
+    fn exchange(&self, _: &Origin, req: &Request) -> Result<Response, DialError> {
+        let chain = format!("{:064x}", 30);
+        if req.path.starts_with("/health") {
+            self.health_reads.fetch_add(1, Ordering::SeqCst);
+            return Ok(ok(json!({"ok": true, "log_position": 30, "chain_head": chain, "auth": {"claimant": "1.0.1", "local_trust": true, "origins": [], "signed_origins": []}})));
+        }
+        if req.path.starts_with("/changes") {
+            let since = since_of(&req.path);
+            let rows: Vec<Value> = [(21, "1.0.2.0.1"), (22, "1.0.3.0.1")].iter().filter(|(at, _)| *at > since).map(|(at, doc)| json!({"at": at, "op": "insert", "docs": [doc], "key": "bare"})).collect();
+            return Ok(ok(json!({"changes": rows, "last": rows.last().map_or(since, |row| row["at"].as_u64().unwrap()), "more": false})));
+        }
+        let frame: Value = serde_json::from_slice(&req.body).expect("a frame");
+        let refused = |code: &str, op: &str| ok(json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": op}));
+        let doc = |spec: &Value| spec.as_str().expect("a document").to_string();
+        Ok(match frame["op"].as_str().expect("an op") {
+            "doc_metadata" => ok(json!({"resp": "doc_metadata", "as_of": 30, "docs": [{"code": "doc_not_registered", "disposition": "permanent"}]})),
+            "retrieve_doc_v_span_set" if self.withholding.load(Ordering::SeqCst) && doc(&frame["doc"]) == "1.0.3.0.1" => refused("withheld", "retrieve_doc_v_span_set"),
+            "retrieve_doc_v_span_set" => ok(json!({"resp": "span_set", "as_of": 30, "set": [{"start": "1.1", "width": "0.5"}]})),
+            "retrieve_v" if doc(&frame["specs"][0]["doc"]) == skep_client::board::HEAD_MEMBER_1 => {
+                ok(json!({"resp": "delivery", "as_of": 30, "items": [{"atom": json!({"type": "skep-head", "position": 20, "chain": chain}).to_string()}]}))
+            }
+            "retrieve_v" if self.older.load(Ordering::SeqCst) && frame.get("longest_value").is_some() => refused("malformed", "unparseable"),
+            "retrieve_v" => ok(json!({"resp": "delivery", "as_of": 30, "items": [{"content": "stone"}]})),
+            op => panic!("the feed thread sends no {op}"),
+        })
+    }
+
+    fn stream(&self, _: &Origin, _: &RequestHead, _: &mut dyn Read, _: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+        match self.streams.lock().unwrap().pop() {
+            Some(lines) => Ok(StreamedResponse { status: 200, headers: Headers::default(), body: Box::new(Told(lines)) }),
+            None => Err(DialError::Connect("no stream is left".into())),
+        }
+    }
+}
+
+/// THE `index` EVENT FOLLOWS A BOARD'S NEW START (CLIENT-2867). A refresh of a
+/// finished index meets an older board, and nothing stands behind: a commit on
+/// the same stream ticks and leaves the state as it was, since no content is
+/// read. The board is rebuilt, its stream ends, and another opens inside the
+/// wait, with no failed connect to tell: the tick of its first commit clears
+/// the state, and the event goes out by it (the mutant whose reader passes the
+/// new start on to nobody leaves the page an older board for good).
+#[test]
+fn the_index_event_leaves_the_older_board_once_its_stream_opened_again() {
+    let commit = || b"event: commit\ndata: {\"log_position\": 30}\n\n".to_vec();
+    let ((first, first_lines), (second, second_lines)) = (channel(), channel());
+    let fake = Arc::new(Rebuilt { older: AtomicBool::new(false), withholding: AtomicBool::new(true), streams: Mutex::new(vec![second_lines, first_lines]), health_reads: AtomicUsize::new(0) });
+    let entry = entry_over(Arc::clone(&fake));
+    let store = TempDir::new().unwrap();
+    let bus = Arc::new(EventBus::new());
+    let rx = bus.subscribe();
+    let threads = FeedThreads::spawn(Arc::clone(&entry), shared_over(&entry, &Arc::new(Sessions::new(None, Arc::new(|_: &str| {}))), &bus, &store));
+    // Reads the events up to the `index` event of `arm`: the arms before it.
+    let up_to = |arm: &str| {
+        let (deadline, mut before) = (Instant::now() + Duration::from_secs(20), Vec::new());
+        loop {
+            let event = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| panic!("no `index` event of {arm}, past {before:?}"));
+            match event.data["state"]["arm"].as_str().filter(|_| event.name == EventName::Index) {
+                Some(said) if said == arm => return before,
+                Some(said) => before.push(said.to_string()),
+                None => {}
+            }
+        }
+    };
+    first.send(commit()).unwrap();
+    up_to("complete");
+    fake.withholding.store(false, Ordering::SeqCst);
+    fake.older.store(true, Ordering::SeqCst);
+    threads.feed().search(Searcher::Guest, "stone", BridgeSearchOpts { reindex: true, ..BridgeSearchOpts::default() }).expect("a refresh at an older board is a state");
+    up_to("older_board");
+
+    fake.older.store(false, Ordering::SeqCst);
+    let ticks = fake.health_reads.load(Ordering::SeqCst);
+    first.send(commit()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while fake.health_reads.load(Ordering::SeqCst) < ticks + 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // A search is served behind the tick, so its poll has run.
+    threads.feed().search(Searcher::Guest, "stone", BridgeSearchOpts::default()).expect("a search");
+    assert!(!rx.try_iter().any(|event| event.name == EventName::Index), "the premise: a commit on the same stream tells no start");
+
+    drop(first);
+    second.send(commit()).unwrap();
+    assert_eq!(up_to("complete"), Vec::<String>::new(), "the new start's own tick");
+    threads.stop();
 }

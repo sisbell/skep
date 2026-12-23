@@ -404,8 +404,9 @@ pub(crate) fn landed_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, r
             Ok(Verdict::NotFound)
         }
         Base::EditionClaims => {
-            let v = door.answered(&draft, &frames::edition_claims(&draft))?;
-            let rows = crate::board::answers::edition_claims(&v);
+            let frame = frames::edition_claims(&draft);
+            let v = door.answered(&draft, &frame)?;
+            let rows = crate::board::answers::edition_claims(&v).ok_or_else(|| super::shape(&frame, &v))?;
             door.prefetch_links(rows.iter().filter(|row| owned_by(&row.home, p.account)).map(|row| &row.claim))?;
             for row in rows {
                 if !owned_by(&row.home, p.account) {

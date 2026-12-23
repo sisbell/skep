@@ -752,7 +752,7 @@ pub fn hire(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &Hi
              custody sheets, and a new agent needs another account of yours",
         ));
     }
-    let cell = A4Cell::venue(board, &pre.health);
+    let cell = A4Cell::venue(board, &pre.health)?;
     let replaced = match &opts.replaces {
         Some(address) => Some(predecessor(board, person, &space, address.trim(), &own)?),
         None => None,

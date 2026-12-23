@@ -12,9 +12,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use skep_client::board::frames::MAX_WIRE_LIST;
+use skep_client::dial::MAX_ANSWER_BYTES;
 use skep_client::halt::Refused;
 
-use super::super::tests::DOC;
+use super::super::tests::{past_the_budget, DOC};
+use super::super::READ_POSITIONS;
 use super::*;
 
 /// The document every modelled diff compares the draft with.
@@ -90,6 +93,9 @@ struct Board {
     refusing: Option<&'static str>,
     /// The addresses the board holds no value at.
     unminted: Vec<(&'static str, u64)>,
+    /// The most positions one read by identity is answered, past which it is
+    /// refused for its size.
+    budget: u64,
     /// The frames sent, in order.
     sent: RefCell<Vec<Value>>,
 }
@@ -97,7 +103,7 @@ struct Board {
 impl Board {
     /// Returns a board holding `since` and a draft that stands as `draft`.
     fn of(since: &Doc, draft: &Doc) -> Board {
-        Board { since: since.clone(), drafts: vec![draft.clone()], now: Cell::new(0), withheld: Vec::new(), refusing: None, unminted: Vec::new(), sent: RefCell::new(Vec::new()) }
+        Board { since: since.clone(), drafts: vec![draft.clone()], now: Cell::new(0), withheld: Vec::new(), refusing: None, unminted: Vec::new(), budget: u64::MAX, sent: RefCell::new(Vec::new()) }
     }
 
     /// Returns the ops of the frames sent, in order.
@@ -148,6 +154,11 @@ fn withheld(document: &str) -> Refusal {
     })
 }
 
+/// The frame the values at `spans` are read by, no atom's bytes asked.
+fn by_identity(spans: &[(&str, u64)]) -> Value {
+    frames::with_longest_value(frames::retrieve_i(spans), 0)
+}
+
 /// Returns a natural spelled as the last component of a width or a start.
 fn last(text: &Value) -> u64 {
     text.as_str().and_then(|text| text.rsplit('.').next()).and_then(|last| last.parse().ok()).expect("a natural")
@@ -178,6 +189,10 @@ impl Calls for Board {
                 if let Some(document) = self.refusing {
                     assert!(self.ops().iter().filter(|op| *op == "retrieve_i").count() <= 2, "a read refused over one document twice is made no third time");
                     return Err(withheld(document));
+                }
+                let asked: u64 = frame["spans"].as_array().expect("spans").iter().map(|span| last(&span["width"])).sum();
+                if asked > self.budget {
+                    return Err(past_the_budget("retrieve_i", self.budget));
                 }
                 // Every byte the board holds: `since`'s, and the drafts'.
                 let held: HashMap<(&str, u64), u8> = self.since.0.iter().chain(self.drafts.iter().flat_map(|draft| &draft.0)).map(|(origin, ordinal, byte)| ((*origin, *ordinal), *byte)).collect();
@@ -264,7 +279,7 @@ fn a_diff_reads_two_images_the_drafts_text_between_two_more_and_the_gone_spans_b
     let sent = board.sent.borrow();
     assert_eq!(sent[0], frames::image(SINCE, 1, u64::MAX), "the whole content of `since`");
     let delta = ("alpha one\nbravo two\ncharlie three\n".len()) as u64 + 1000;
-    assert_eq!(sent[5], frames::retrieve_i(&[(&format!("{SINCE}.0.1.{delta}"), 11)]), "the gone line, by its own addresses");
+    assert_eq!(sent[5], by_identity(&[(&format!("{SINCE}.0.1.{delta}"), 11)]), "the gone line, by its own addresses");
     crate::shapes::assert_declared("TextDiffed", &answer);
     let shared = EIGHT.len() - 11;
     assert_eq!(
@@ -418,7 +433,7 @@ fn a_gone_span_of_an_origin_the_session_may_not_read_is_told_withheld() {
     let answer = board.diffed(json!({}));
     assert_eq!(board.ops()[5..], ["retrieve_i", "retrieve_i"], "refused once, and made again without the origin's spans");
     let sent = board.sent.borrow();
-    assert_eq!(sent[6], frames::retrieve_i(&[(&format!("{SINCE}.0.1.5"), 4), (&format!("{SINCE}.0.1.100"), 6)]), "the spans of the origin the session reads");
+    assert_eq!(sent[6], by_identity(&[(&format!("{SINCE}.0.1.5"), 4), (&format!("{SINCE}.0.1.100"), 6)]), "the spans of the origin the session reads");
     assert_eq!(answer["rows"], said(&["@@ -1,4 +1,2 @@", " 1\tone", "-2\ttwo", "-3\t{…}three", " 2\tfour"]), "the withheld value holds no line break");
     assert_eq!((&answer["masked"], &answer["bytes"]), (&json!(true), &json!({"new": "0", "gone": "23", "moved": "0"})));
     drop(sent);
@@ -436,12 +451,45 @@ fn a_gone_span_of_an_origin_the_session_may_not_read_is_told_withheld() {
     again.refusing = Some(OTHER);
     let refused = again.diff(json!({})).unwrap_err();
     assert_eq!((refused.name(), reads(&again)), ("withheld", 2), "named a second time: the call's refusal, the read made again once");
-    assert_eq!(again.sent.borrow().last(), Some(&frames::retrieve_i(&[(&format!("{SINCE}.0.1.5"), 4), (&format!("{SINCE}.0.1.100"), 6)])), "the second read asked nothing of the origin");
+    assert_eq!(again.sent.borrow().last(), Some(&by_identity(&[(&format!("{SINCE}.0.1.5"), 4), (&format!("{SINCE}.0.1.100"), 6)])), "the second read asked nothing of the origin");
     // A refusal naming a document none of the gone spans lies in.
     let mut stranger = Board::of(&since, &draft);
     stranger.refusing = Some("1.0.1.0.99");
     let refused = stranger.diff(json!({})).unwrap_err();
     assert_eq!((refused.name(), reads(&stranger)), ("withheld", 1), "no span of its content: the call's refusal at once");
+}
+
+/// A part of the gone spans too large for one answer is asked again as fewer.
+///
+/// The board answers nine positions at most: the one part is refused with
+/// what fits, asked as that many and then the rest, and a span of a document
+/// the session may not read, met in the second, is told withheld all the
+/// same, the spans read before it not asked again. The rows are the ones a
+/// board that answers it whole gives.
+#[test]
+fn a_gone_part_refused_for_its_size_is_asked_again_and_a_withheld_origin_after_it_is_told() {
+    let since = Doc::typed(SINCE, 1, "one\ntwo\n").then(&Doc::typed(SINCE, 100, "three\n")).then(&Doc::typed(OTHER, 1, "quoted\nwords\n")).then(&Doc::typed(SINCE, 200, "four\n"));
+    let draft = since.pick(&[1]);
+    let of = |budget: u64| Board { withheld: vec![OTHER], budget, ..Board::of(&since, &draft) };
+    let (board, whole) = (of(9), of(u64::MAX));
+    let answer = board.diffed(json!({}));
+    let spans = |frame: &Value| frame["spans"].as_array().expect("spans").iter().map(|span| (span["start"].as_str().unwrap().to_string(), last(&span["width"]))).collect::<Vec<_>>();
+    let at = |doc: &str, first: u64, width: u64| (format!("{doc}.0.1.{first}"), width);
+    let sent: Vec<Value> = board.sent.borrow()[5..].to_vec();
+    assert_eq!(
+        sent.iter().map(spans).collect::<Vec<_>>(),
+        [
+            vec![at(SINCE, 5, 4), at(SINCE, 100, 6), at(OTHER, 1, 13), at(SINCE, 200, 5)],
+            vec![at(SINCE, 5, 4), at(SINCE, 100, 5)],
+            vec![at(SINCE, 105, 1), at(OTHER, 1, 13), at(SINCE, 200, 5)],
+            vec![at(SINCE, 105, 1), at(OTHER, 1, 8)],
+            vec![at(SINCE, 105, 1), at(SINCE, 200, 5)],
+        ],
+        "each position read once, and none of the withheld document's again"
+    );
+    assert!(sent.iter().all(|frame| frame["longest_value"] == 0), "no atom's bytes asked: {sent:?}");
+    assert_eq!(answer, whole.diffed(json!({})), "the answer a read in one part gives");
+    assert_eq!((&answer["masked"], &answer["bytes"]["gone"]), (&json!(true), &json!("28")), "{answer}");
 }
 
 /// A position the board holds no value at is `unread`, never text.
@@ -481,7 +529,7 @@ fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
         asked.iter().map(|part| (part.len(), part[0].into, part[0].width)).collect::<Vec<_>>(),
         [(1, 0, fits), (1, fits, fits), (1, 2 * fits, fits), (1, 3 * fits, 3 * READ_POSITIONS + 5 - 3 * fits)]
     );
-    assert_eq!(parts(&long, &[READ_POSITIONS + 7], &[false])[0][0], Asking { span: 0, into: READ_POSITIONS + 7, width: fits }, "from where the last read left it");
+    assert_eq!(parts(&long, &[READ_POSITIONS + 7], &[false])[0][0], Stretch { span: 0, into: READ_POSITIONS + 7, width: fits }, "from where the last read left it");
     // Under a long address the answer cap bounds a part first.
     let deep = format!("1.0.1{}.0.1", ".1".repeat(60));
     let fits = budget / room(&span(&deep, READ_POSITIONS));
@@ -494,11 +542,11 @@ fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
     assert_eq!(asked.iter().map(Vec::len).collect::<Vec<_>>(), [MAX_WIRE_LIST, MAX_WIRE_LIST, 3]);
     let mixed = [span(short, 100_000), span(&deep, 50_000), span(short, 90_000)];
     for part in parts(&mixed, &[0, 0, 0], &[false, false, false]) {
-        let positions: u64 = part.iter().map(|asking| asking.width).sum();
-        let bytes: u64 = part.iter().map(|asking| asking.width * room(&mixed[asking.span])).sum();
+        let positions: u64 = part.iter().map(|asked| asked.width).sum();
+        let bytes: u64 = part.iter().map(|asked| asked.width * room(&mixed[asked.span])).sum();
         assert!(positions <= READ_POSITIONS && bytes <= budget && part.len() <= MAX_WIRE_LIST, "{part:?}");
     }
-    assert_eq!(parts(&mixed, &[100_000, 0, 90_000], &[false, true, false]), Vec::<Vec<Asking>>::new(), "read to its end, or withheld: in no part");
+    assert_eq!(parts(&mixed, &[100_000, 0, 90_000], &[false, true, false]), Vec::<Vec<Stretch>>::new(), "read to its end, or withheld: in no part");
 }
 
 /// A gone stretch wider than one part is read in two, and drawn whole.
@@ -723,7 +771,7 @@ fn the_now_side_given_as_ispans_is_diffed_as_the_draft_arranging_them() {
             match (stat, spans.is_empty()) {
                 (true, _) => assert_eq!(ops, ["image"], "the counts alone read no text"),
                 (false, true) => assert!(ops.len() <= 2 && sent.iter().skip(1).all(|frame| frame["spans"][0]["start"].as_str().is_some_and(|start| start.starts_with(SINCE))), "nothing of an empty side read: {ops:?}"),
-                (false, false) => assert_eq!(sent[1], frames::retrieve_i(&spans.iter().map(|(start, width)| (start.as_str(), *width)).collect::<Vec<_>>()), "the spans' text, each ispan a span of the one read"),
+                (false, false) => assert_eq!(sent[1], by_identity(&spans.iter().map(|(start, width)| (start.as_str(), *width)).collect::<Vec<_>>()), "the spans' text, each ispan a span of the one read"),
             }
         }
     }
@@ -746,7 +794,7 @@ fn the_now_sides_spans_are_read_as_a_drafts_text_is_withheld_unminted_and_past_t
     board.withheld = vec![OTHER];
     let answer = board.diff_of_ispans(json!({})).expect("an answer").into_value();
     assert_eq!(board.ops(), ["image", "retrieve_i", "retrieve_i"], "refused once, and made again without the origin's span");
-    assert_eq!(board.sent.borrow()[2], frames::retrieve_i(&[(&format!("{SINCE}.0.1.1"), 4), (&format!("{SINCE}.0.1.5"), 4), (&format!("{DOC}.0.1.1"), 6)]), "the spans of the origins the session reads");
+    assert_eq!(board.sent.borrow()[2], by_identity(&[(&format!("{SINCE}.0.1.1"), 4), (&format!("{SINCE}.0.1.5"), 4), (&format!("{DOC}.0.1.1"), 6)]), "the spans of the origins the session reads");
     assert_eq!(
         (&answer["rows"], &answer["masked"]),
         (&said(&["@@ -1,2 +1,3 @@", " 1\tone", "-2\ttwo", "+2\t{…}two", "+3\tthree"]), &json!(true)),

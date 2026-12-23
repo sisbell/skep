@@ -32,7 +32,19 @@
 //! through a dial its caller hands in ([`paged_image`], with
 //! [`whole_image_read`] over a [`Board`]'s own two; [`paged_compare`]): the
 //! pages followed, begun again where the board refuses a moved draft's, and
-//! past [`PAGE_RESTARTS`] read at one position. The ack and refusal readers
+//! past [`PAGE_RESTARTS`] read at one position.
+//!
+//! **A list is answered whole, or said unread** (SP-14). An answer that is
+//! not of its reader's kind, whose list is absent or no list, or one entry of
+//! whose list does not read, is no answer: its reader says so, `None` where
+//! it says nothing more, and never answers the entries that did read as a
+//! shorter list, nor none of them as an empty one. An empty list is a list of
+//! none. An address reads where it is one the wire writes ([`is_address`]),
+//! however long its numbers, so where a caller of a list read here parses an
+//! address and [`parse_address`] refuses it, the one thing it can be is an
+//! address past what this client holds.
+//!
+//! The ack and refusal readers
 //! (`acked_at`, `acked_addr`, [`Rejection`](super::Rejection)) and the
 //! registry reads' decoding stay at `board`'s root, where `Board` itself
 //! and the suites read them, and a caller reads an envelope member such as
@@ -48,16 +60,52 @@ use serde_json::{json, Value};
 use skep_address::{subtree_of, Nat, Span, Tumbler};
 
 use super::{frames, Answer, AtAnswer, Board, Rejection, Token};
-use crate::address::parse_address;
+use crate::address::{is_address_text, parse_address};
 use crate::dial::DialError;
 use crate::halt::{Halt, Refused};
 
+/// The most digits one component of an address carries (wire.md §Value
+/// encodings, "a natural carries at most 4,096 digits, a tumbler's component
+/// among them").
+const COMPONENT_DIGITS: usize = 4096;
+
+/// Returns whether `text` is an address the wire writes: its one spelling, in
+/// the address grammar, whatever the size of its numbers.
+///
+/// [`parse_address`] takes 64 bits of a component, so an address of a longer
+/// one is an address here and none there. The board hands out the numbers of
+/// accounts, documents and links in turn, so nothing stands at such an
+/// address unless a registrar chose a node's number that long; but any
+/// account may write one into a link. It is no failed read: what another
+/// account wrote in it is passed over by whoever reads for this one.
+pub(crate) fn is_address(text: &str) -> bool {
+    // Every number of 19 digits or fewer is within 64 bits.
+    const HELD: usize = 19;
+    if !is_address_text(text) || text.split('.').any(|number| number.len() > COMPONENT_DIGITS) {
+        return false;
+    }
+    if text.split('.').all(|number| number.len() <= HELD) {
+        return parse_address(text).is_some();
+    }
+    // The grammar tells a component by whether it is zero alone, and a number
+    // with no leading zero that is longer than one digit is not.
+    let shape: Vec<&str> = text.split('.').map(|number| if number.len() > HELD { "1" } else { number }).collect();
+    parse_address(&shape.join(".")).is_some()
+}
+
 /// Returns a discovery's addresses — the `addrs` answer — in the order served.
 ///
-/// A discovery is `find_links_*`, `find_docs_containing` or `show_origin`;
-/// the answer is none where the document is no such answer.
-pub(crate) fn addrs(v: &Value) -> Vec<&str> {
-    v["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+/// A discovery is `find_links_*`, `find_docs_containing` or `show_origin`.
+/// `None` where the document is no such answer, a rejection among them, or an
+/// entry of its list is no address (the module's doc).
+pub(crate) fn addrs(v: &Value) -> Option<Vec<&str>> {
+    v["addrs"].as_array()?.iter().map(address).collect()
+}
+
+/// Returns the address a member spells, `None` where it spells none
+/// ([`is_address`]).
+fn address(member: &Value) -> Option<&str> {
+    member.as_str().filter(|text| is_address(text))
 }
 
 /// Returns a list answer's entries, in the request's order (wire.md §The
@@ -556,18 +604,37 @@ fn slot_start(v: &Value, index: usize) -> Option<&str> {
     v["link"]["slots"].get(index)?.get(0)?["start"].as_str()
 }
 
+/// What a `read_link` entry says of one slot of its link.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SlotStarts<'a> {
+    /// The entry holds no link: `link: null`, the answer of an address no
+    /// link stands at and of a link the reader may not read (wire.md §Links
+    /// (raw reads)).
+    NoLink,
+    /// The start of every span of the slot, in the order served; none for an
+    /// empty slot, the any-principal grant's `to` (PUB-5.8).
+    Starts(Vec<&'a str>),
+    /// The entry carries no `link`, or its link no such slot, the slot is no
+    /// list, or a span of it names no start that is an address.
+    Unread,
+}
+
 /// Returns the start of every span of a `read_link` entry's slot at `index`.
 ///
 /// The entry is one of a `link_value` answer's ([`list_entries`]). The
-/// read-back order is 0 from, 1 to, 2 type; the starts come in the order
-/// served — empty for an empty slot, the any-principal grant's `to`
-/// (PUB-5.8) — and `None` where the entry holds no link: `link: null`, the
-/// absent address's answer (wire.md §The read predicate), or no link at
-/// all. A grant reader needs the whole slot, where `link_to` answers one
-/// address: a `to` naming two is a record of neither kind (PUB-5.15).
-pub(crate) fn link_slot_starts(v: &Value, index: usize) -> Option<Vec<&str>> {
-    let slots = v["link"]["slots"].as_array()?;
-    Some(slots.get(index)?.as_array()?.iter().filter_map(|s| s["start"].as_str()).collect())
+/// read-back order is 0 from, 1 to, 2 type. A grant reader needs the whole
+/// slot, where `link_to` answers one address: a `to` naming two is a record
+/// of neither kind (PUB-5.15). So a slot is never cut at a span that does not
+/// read ([`SlotStarts::Unread`]): of a `to` of one such span nothing would be
+/// left, and an empty `to` is the grant to every account.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+pub(crate) fn link_slot_starts(v: &Value, index: usize) -> SlotStarts<'_> {
+    if v.get("link").is_some_and(Value::is_null) {
+        return SlotStarts::NoLink;
+    }
+    let spans = v["link"]["slots"].get(index).and_then(Value::as_array);
+    spans.and_then(|spans| spans.iter().map(|span| address(&span["start"])).collect()).map_or(SlotStarts::Unread, SlotStarts::Starts)
 }
 
 /// One span of a `read_link` answer's slot, as stored (wire.md §Value
@@ -1104,21 +1171,24 @@ pub struct EditionClaim {
 
 /// Decodes an `edition_claims` answer's rows in the order served.
 ///
-/// Empty for a document that is no such answer; a row missing a member is
-/// dropped, save `active`, which an absent member leaves true.
-pub fn edition_claims(v: &Value) -> Vec<EditionClaim> {
+/// `None` for a document that is no such answer, and where a row of it does
+/// not read: one without its claim, its home or a span of its `to`, or whose
+/// `active` is present and no boolean. An absent `active` is true.
+pub fn edition_claims(v: &Value) -> Option<Vec<EditionClaim>> {
     if v["resp"].as_str() != Some("edition_claims") {
-        return Vec::new();
+        return None;
     }
-    v["claims"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let to = row["to"].as_array()?.iter().map(|s| Some(LinkSpan { start: s["start"].as_str()?.to_string(), width: s["width"].as_str()?.to_string() })).collect::<Option<Vec<_>>>()?;
-            Some(EditionClaim { claim: row["claim"].as_str()?.to_string(), home: row["home"].as_str()?.to_string(), to, active: row["active"].as_bool().unwrap_or(true) })
-        })
-        .collect()
+    let row = |row: &Value| {
+        let to = row["to"].as_array()?.iter().map(|s| Some(LinkSpan { start: s["start"].as_str()?.to_string(), width: s["width"].as_str()?.to_string() })).collect::<Option<Vec<_>>>()?;
+        Some(EditionClaim { claim: address(&row["claim"])?.to_string(), home: address(&row["home"])?.to_string(), to, active: active(row)? })
+    };
+    v["claims"].as_array()?.iter().map(row).collect()
+}
+
+/// Returns whether a claim's row says it is active: an absent member says it
+/// is, and one that is no boolean says nothing, `None`.
+fn active(row: &Value) -> Option<bool> {
+    row.get("active").map_or(Some(true), Value::as_bool)
 }
 
 /// Returns a `delivery`'s first item as the one composite value a record is.
@@ -1263,19 +1333,12 @@ pub(crate) fn published(v: &Value) -> Option<bool> {
 /// Returns a `universal_grants` answer's rows (wire.md §Grants).
 ///
 /// Each covered prefix comes with the issuers who granted it, in the order
-/// served; empty for a guest and for a document that is no such answer.
-#[cfg_attr(not(feature = "search"), allow(dead_code))]
-pub(crate) fn universal_rows(v: &Value) -> Vec<(&str, Vec<&str>)> {
-    v["rows"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let prefix = row["prefix"].as_str()?;
-            let issuers = row["issuers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            Some((prefix, issuers))
-        })
-        .collect()
+/// served; a guest is served none. `None` for a document that is no such
+/// answer, and where a row does not read: one whose prefix or one of whose
+/// issuers is no address.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+pub(crate) fn universal_rows(v: &Value) -> Option<Vec<(&str, Vec<&str>)>> {
+    v["rows"].as_array()?.iter().map(|row| Some((address(&row["prefix"])?, row["issuers"].as_array()?.iter().map(address).collect::<Option<_>>()?))).collect()
 }
 
 /// Returns the `(position, chain)` pair a `skep-head` record names.
@@ -1559,8 +1622,10 @@ pub(crate) struct Metadata {
     /// `set_arrangement` that names a base and a merge — stamped at its
     /// commit, or put back as it stood where the merge names its position —
     /// cleared by one naming a base and no merge and by the `publish` that
-    /// moves the base; `None` where the draft carries none.
-    pub(crate) merge: Option<MergeMarker>,
+    /// moves the base; `None` where the draft carries none, and [`Unread`]
+    /// where its sides do not all read, which whoever asks for the marker
+    /// faces.
+    pub(crate) merge: Result<Option<MergeMarker>, Unread>,
     /// The content count of the address named's own arrangement, never
     /// floated (wire.md §The response envelope, `doc_metadata`'s
     /// `own_count`): for a bare published document whose chain has a
@@ -1659,30 +1724,62 @@ pub struct MergeMarker {
 /// Returns the merge marker a `doc_metadata` entry carries.
 ///
 /// The entry is one of a `doc_metadata` answer's ([`list_entries`]). It is
-/// `None` for an entry that is no document's metadata — one without its
-/// `published` bit, a refused document's among them; `Some(None)` where the
+/// `None` for an entry that does not read: one that is no document's
+/// metadata — without its `published` bit, a refused document's among them —
+/// or whose marker names a side that is no address; `Some(None)` where the
 /// draft carries no marker, `merge` null or absent, or an object naming no
-/// head; else `Some(Some(marker))`. The public read of the marker (the
-/// merge bridge lane): the dial is the caller's, under its token or as a
-/// guest, as every reader of this module leaves it.
+/// head or no sides; else `Some(Some(marker))`. The public read of the
+/// marker (the merge bridge lane): the dial is the caller's, under its token
+/// or as a guest, as every reader of this module leaves it.
 pub fn merge_marker(v: &Value) -> Option<Option<MergeMarker>> {
     v["published"].as_bool()?;
-    Some(marker_of(v))
+    marker_of(v).ok()
 }
+
+/// A list an entry carries, one entry of which does not read.
+///
+/// The list is no list at all: what of it did read is not answered.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Unread;
 
 /// Returns the marker a `doc_metadata` answer's `merge` member spells.
 ///
 /// A feed row's `merge` reads alike, with no `head_copied` and an `at` only
 /// where its write put a marker back (wire.md §The change feed). `None`
-/// where the member is no object naming its head.
-pub(crate) fn marker_of(v: &Value) -> Option<MergeMarker> {
-    let m = v["merge"].as_object()?;
-    Some(MergeMarker {
-        sides: m.get("sides")?.as_array()?.iter().filter_map(|s| s.as_str().map(str::to_string)).collect(),
-        head: m.get("head")?.as_str()?.to_string(),
-        head_copied: m.get("head_copied").and_then(Value::as_str).and_then(natural),
-        at: m.get("at").and_then(Value::as_u64),
-    })
+/// where the member is no object naming its head and its sides.
+///
+/// # Errors
+///
+/// [`Unread`] where a side it names is no address: a marker of fewer sides
+/// would be another merge's.
+pub(crate) fn marker_of(v: &Value) -> Result<Option<MergeMarker>, Unread> {
+    let merge = &v["merge"];
+    let (Some(head), Some(sides)) = (merge["head"].as_str(), merge["sides"].as_array()) else { return Ok(None) };
+    let sides = sides.iter().map(|side| address(side).map(str::to_string)).collect::<Option<Vec<_>>>().ok_or(Unread)?;
+    Ok(Some(MergeMarker { sides, head: head.to_string(), head_copied: merge["head_copied"].as_str().and_then(natural), at: merge["at"].as_u64() }))
+}
+
+/// Returns the documents a `/changes` row names, in the order served (wire.md
+/// §The change feed).
+///
+/// They are none where the row names none: its `docs` absent, or `null` as a
+/// bare row's is. `None` where the member is no list, or an entry of it is no
+/// address.
+#[cfg_attr(not(feature = "merge"), allow(dead_code))]
+pub(crate) fn row_docs(row: &Value) -> Option<Vec<&str>> {
+    match &row["docs"] {
+        Value::Null => Some(Vec::new()),
+        docs => docs.as_array()?.iter().map(address).collect(),
+    }
+}
+
+/// Returns what is said of `address` where its marker's sides do not read.
+///
+/// It is the cause the fault of such an answer names, whichever caller's.
+#[cfg_attr(not(feature = "merge"), allow(dead_code))]
+pub(crate) fn unread_marker(address: &str) -> String {
+    format!("the `merge` of {address} names a side that is no address")
 }
 
 /// Decodes one entry of a `doc_metadata` answer ([`list_entries`]).
@@ -1690,8 +1787,8 @@ pub(crate) fn marker_of(v: &Value) -> Option<MergeMarker> {
 /// `None` for an entry without its owner or its `published` bit — a refused
 /// document's among them. A `source`, a `shot_base` or a `base` that is
 /// neither a string nor absent reads as absent: the merge checks the address
-/// it names itself. A `merge` that is no object naming its head reads as
-/// absent too ([`merge_marker`]).
+/// it names itself. A `merge` that is no object naming its head and its sides
+/// reads as absent too ([`marker_of`]).
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
 pub(crate) fn metadata(v: &Value) -> Option<Metadata> {
     let count = |member: &str| v[member].as_str().and_then(natural);
@@ -1813,27 +1910,19 @@ pub(crate) struct Claim {
 
 /// Returns a `claims` answer's rows in the order served.
 ///
-/// Empty for a document that is no such answer, a row missing a member
-/// dropped — save `active`, which an absent member leaves true.
+/// `None` for a document that is no such answer, and where a row of it does
+/// not read: one of whose four addresses is none, or whose `active` is
+/// present and no boolean. An absent `active` is true.
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
-pub(crate) fn claims(v: &Value) -> Vec<Claim> {
+pub(crate) fn claims(v: &Value) -> Option<Vec<Claim>> {
     if v["resp"].as_str() != Some("claims") {
-        return Vec::new();
+        return None;
     }
-    v["claims"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            Some(Claim {
-                claim: row["claim"].as_str()?.to_string(),
-                old: row["old"].as_str()?.to_string(),
-                new: row["new"].as_str()?.to_string(),
-                home: row["home"].as_str()?.to_string(),
-                active: row["active"].as_bool().unwrap_or(true),
-            })
-        })
-        .collect()
+    let row = |row: &Value| {
+        let named = |member: &str| address(&row[member]).map(str::to_string);
+        Some(Claim { claim: named("claim")?, old: named("old")?, new: named("new")?, home: named("home")?, active: active(row)? })
+    };
+    v["claims"].as_array()?.iter().map(row).collect()
 }
 
 /// Returns an answer's `as_of` (wire.md §The response envelope).

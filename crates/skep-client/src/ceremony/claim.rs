@@ -23,6 +23,10 @@ use crate::sheet::Facts;
 use crate::sign::Signer;
 use crate::store::{arm4_face, Binding, FileStore, KeyFacts, KeySelector, KeyStore, Purpose, StoreError};
 
+/// What a claim that has landed says where the board's signed set does not
+/// read: the claim stands, and nothing says whether a session will open.
+const UNREAD_SIGNED_ORIGINS: &str = "warning: this board's `/health` lists its signed_origins in a form this client does not read, so nothing here says whether a signed session will be accepted — where the list is empty every one is refused until the daemon is relaunched with `--origin`";
+
 mod hosted;
 
 pub use hosted::{hosted, HostedOutcome, HostedReply};
@@ -340,8 +344,10 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
     if after.claimant() != Some(account.as_str()) {
         return Err(Halt::face("the claim did not flip the board", format!("/health.auth.claimant is {:?}", after.claimant()), "re-run `skep claim`"));
     }
-    if after.signed_origins().is_empty() {
-        warnings.push("warning: this board is claimed with no configured origin — signed_origins is empty and every signed session will be refused until the daemon is relaunched with `--origin` (wire.md §The claim ceremony and credentials)".into());
+    match after.signed_origins() {
+        Some(listed) if !listed.is_empty() => {}
+        Some(_) => warnings.push("warning: this board is claimed with no configured origin — signed_origins is empty and every signed session will be refused until the daemon is relaunched with `--origin` (wire.md §The claim ceremony and credentials)".into()),
+        None => warnings.push(UNREAD_SIGNED_ORIGINS.into()),
     }
     if after.local_trust() {
         warnings.push("the board is CLAIMED-PERMISSIVE (--local-trust on): any loopback party may still write drafts as any principal, with `key: \"bare\"` as the tell; the publish class is shut to bare sessions".into());
@@ -475,8 +481,10 @@ fn tail_or_stranger(board: &Board, store: &FileStore, person: &mut dyn Person, o
     let done = first_session(board, &reads, &session, &*device, Some(store))?;
     let mut warnings = done.warnings.clone();
     let after = board.health()?;
-    if after.signed_origins().is_empty() {
-        warnings.push("warning: signed_origins is empty — every signed session will be refused until the daemon is relaunched with `--origin`".into());
+    match after.signed_origins() {
+        Some(listed) if !listed.is_empty() => {}
+        Some(_) => warnings.push("warning: signed_origins is empty — every signed session will be refused until the daemon is relaunched with `--origin`".into()),
+        None => warnings.push(UNREAD_SIGNED_ORIGINS.into()),
     }
     if local_trust {
         warnings.push("the board is CLAIMED-PERMISSIVE: any loopback party may still write drafts as any principal".into());

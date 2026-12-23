@@ -13,8 +13,11 @@
 //! arm); R2 the anchor session through `handshake` (the seed held per
 //! §4a.3); R3 — R1's class answer first: on "an agent's" the enrollment is
 //! refused and the anchored arm's containment act offered from the session
-//! R2 holds (AUTH-5.64: retire the non-anchor set — eight keys at most —
-//! and enroll nothing; `first_session`'s first state alone), then on "my
+//! R2 holds (AUTH-5.64: retire the non-anchor set — one key at a time, up to
+//! the most an account may hold (`MAX_ENROLLED_KEYS`) — and enroll
+//! nothing, then look at the set once more: contained is said only where
+//! that look finds no device key, and one still enrolled is named;
+//! `first_session`'s first state alone), then on "my
 //! own" the enrollment preview with a typed confirmation, then
 //! `DepositKind::Enroll` of the store's device key under the imported
 //! anchor's hand (the anchor grade);
@@ -58,6 +61,16 @@ mod loss;
 
 use loss::loss_arm;
 
+/// The most keys an account's set may hold enrolled (wire.md §Credential
+/// refusals, `too_many_enrolled`).
+///
+/// It is skepd's `MAX_ENROLLED_KEYS`, reproduced: the board refuses an
+/// enrollment past it and a genesis of more, and this crate does not link the
+/// daemon, whose constant this module's suite holds it equal to. The
+/// containment act retires as many keys at most: every device key a set can
+/// hold, though not one that a hand still enrolling adds as each is retired.
+const MAX_ENROLLED_KEYS: usize = 16;
+
 /// The command's inputs.
 #[derive(Debug, Clone)]
 pub struct RecoverOptions {
@@ -100,6 +113,9 @@ pub struct Recovered {
     /// answers a warning carrying the line.
     pub binding_line: Option<String>,
     /// The containment act ran (an agent's account): nothing enrolled.
+    ///
+    /// It says that the act ran, not that it left no device key: one still
+    /// enrolled at its last look is a warning, naming it.
     pub containment: bool,
     /// The recovery read's lines (AUTH-5.89; §4a.2 R6), the stolen arm's.
     ///
@@ -452,6 +468,14 @@ fn recovery_read(board: &Board, person: &mut dyn Person, reads: &Reads, stolen: 
 
 /// Runs the walk.
 ///
+/// At an agent's account it is the containment act: the device keys enrolled
+/// as the act begins and after each retirement are retired one at a time, up
+/// to the most an account may hold, and the set is looked at once more. Where
+/// that look finds none the walk says contained; where it finds one, a hand
+/// is enrolling as the walk retires, so the walk names each key that stands,
+/// says that the account is not contained, and carries the same in
+/// [`Recovered::warnings`]: it ends well, since what it retired is retired.
+///
 /// # Errors
 ///
 /// On `--anchor-lost`, the loss arm's halts. Otherwise, in the walk's
@@ -534,17 +558,32 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
             if mint_home(board, &fs_reads, &session, &anchor.signer)? {
                 say(person, "AUTH-5.90 (iii)", format!("the home {} was minted (the first state alone; the setup state never runs at an agent's account)", fs_reads.home));
             }
-            let mut set = reads.walk.set.clone();
+            // The set as it stands past the walk's questions, then after each
+            // retirement: what is read last is the look the act ends by.
+            let mut set = reread(board, &reads.walk.set_account)?;
             let mut records = reads.records.clone();
-            for _ in 0..8 {
+            for _ in 0..MAX_ENROLLED_KEYS {
                 let Some(fp) = set.enrolled.iter().find(|e| !e.anchor && !retired.contains(&e.fingerprint)).map(|e| e.fingerprint) else { break };
                 retire_one(board, person, &session, &anchor.signer, &reads, &set, &records, &fp, &held, PreviewSite::RecoverDevice)?;
                 retired.push(fp);
                 set = reread(board, &reads.walk.set_account)?;
                 records = credential_records(board, &reads.walk.set_account, &own)?;
             }
-            say(person, "AUTH-5.64", format!("contained: {} non-anchor key(s) retired, nothing enrolled; `inc(A, 1)` was not delegated", retired.len()));
-            return Ok(Recovered { facts: Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() }, enrolled: Vec::new(), retired: retired.clone(), binding_line: None, containment: true, recovery_read: Vec::new(), warnings: Vec::new() });
+            let standing: Vec<String> = set.enrolled.iter().filter(|e| !e.anchor).map(|e| row_text(&e.fingerprint, &records)).collect();
+            if standing.is_empty() {
+                say(person, "AUTH-5.64", format!("contained: {} non-anchor key(s) retired, nothing enrolled; `inc(A, 1)` was not delegated", retired.len()));
+            } else {
+                let residual = format!(
+                    "NOT CONTAINED: {} non-anchor key(s) retired, the most an account holds, and a hand still enrolling — {} still enrolled at {}: {}; run `skep recover` again, which goes on from the set as it stands",
+                    retired.len(),
+                    standing.len(),
+                    reads.walk.set_account,
+                    standing.join(", ")
+                );
+                say(person, "AUTH-5.64 (residual)", residual.clone());
+                warnings.push(residual);
+            }
+            return Ok(Recovered { facts: Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() }, enrolled: Vec::new(), retired: retired.clone(), binding_line: None, containment: true, recovery_read: Vec::new(), warnings: warnings.clone() });
         }
         // The R4 rounds (a closure over the shared state).
         let mut set = reads.walk.set.clone();
@@ -687,6 +726,17 @@ mod tests {
             s.enrolled.push(EnrolledKey { fingerprint: Fingerprint::of(&key), key, anchor: *anchor });
         }
         s
+    }
+
+    /// The most keys an account holds is the daemon's own figure.
+    ///
+    /// It is read back at test time from the constant its credential check
+    /// refuses an enrollment by, so an edit there is a red test here until the
+    /// copy follows it.
+    #[test]
+    fn the_most_keys_an_account_holds_is_the_daemons_own_bound() {
+        let policy = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skep-core/src/auth/policy/credential.rs")).expect("the daemon's credential policy");
+        assert!(policy.contains(&format!("const MAX_ENROLLED_KEYS: usize = {MAX_ENROLLED_KEYS};")), "the daemon's bound is another than {MAX_ENROLLED_KEYS}");
     }
 
     /// Returns a device key's public facts as the store's lookup answers them.

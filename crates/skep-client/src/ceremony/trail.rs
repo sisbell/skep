@@ -24,7 +24,7 @@ use skep_identity::{entry_body_assert_sup, unit_span, DocTerm, EntrySlot, LinkSl
 
 use super::attest_member;
 use crate::address::parse_address;
-use crate::board::{acked_addr, answers, frames, Answer, Board, Rejection, T_SUPERSEDES};
+use crate::board::{acked_addr, frames, Answer, Board, Rejection, T_SUPERSEDES};
 use crate::ceremony::enumerate::link_subject;
 use crate::ceremony::handshake::Session;
 use crate::halt::Halt;
@@ -52,16 +52,19 @@ impl Trail<'_> {
     ///
     /// It is the resume read — `find_links_ftt` over the supersedes type and
     /// `old`'s unit span, each claim's `to` read off `read_link` — answering
-    /// the claim's address, else `None`.
+    /// the claim's address, else `None`. A claim is permanent, so `None` is
+    /// said only over a whole list, each claim of it read: a list or a claim
+    /// that does not read halts, and the walk writes no second trail over one
+    /// it could not read (SP-14).
     ///
     /// # Errors
     ///
-    /// [`Board::guest`]'s errors, the discovery's and each `read_link`'s.
+    /// The discovery's and each `read_link`'s: the reads' errors, the board's
+    /// refusal, and an answer that does not read whole.
     pub fn present(&self, board: &Board) -> Result<Option<String>, Halt> {
-        let v = board.guest(&frames::find_links_ftt_from(T_SUPERSEDES, self.old))?;
-        for claim in answers::addrs(&v) {
-            if link_subject(board, claim)?.as_deref() == Some(self.new) {
-                return Ok(Some(claim.to_string()));
+        for claim in board.guest_addrs(&frames::find_links_ftt_from(T_SUPERSEDES, self.old))? {
+            if link_subject(board, &claim)?.as_deref() == Some(self.new) {
+                return Ok(Some(claim));
             }
         }
         Ok(None)
@@ -131,5 +134,53 @@ impl Trail<'_> {
             ),
             _ => r.refused(&v),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::board::fake::{self, Fake};
+
+    /// A trail that stands is found, and none is said over a claim unread.
+    ///
+    /// The claim from the old enroll link to the new one is found among the
+    /// claims from the old. A discovery that does not read whole — the claim
+    /// itself no address, a later entry none, no list — the board's refusal of
+    /// it, and a claim whose `to` does not read each halt: `None` is what a
+    /// walk writes the trail on, and a second one is permanent. A list of no
+    /// claim, a claim to another link and an absent link are none.
+    #[test]
+    fn a_trail_that_does_not_read_is_never_said_to_be_absent() {
+        const NEW: &str = "1.0.1.0.1.0.2.9";
+        const CLAIM: &str = "1.0.1.0.1.0.2.12";
+        let trail = Trail { home: "1.0.1.0.1", old: "1.0.1.0.1.0.2.3", new: NEW };
+        let present = |found: Value, to: Value| {
+            let fake = Fake::new(move |req| match fake::frame(req)["op"].as_str() {
+                Some("find_links_ftt") => fake::json(200, found.clone()),
+                Some("read_link") => fake::json(200, json!({"resp": "link_value", "as_of": 9, "links": [{"at": 8, "link": to}]})),
+                other => panic!("the resume read sends no {other:?}: a trail is written by the walk alone"),
+            });
+            (trail.present(&fake::board(&fake)), fake.log())
+        };
+        let addrs = |list: Value| json!({"resp": "addrs", "as_of": 9, "addrs": list});
+        let to = |slot: Value| json!({"slots": [[{"start": trail.old, "width": "0.0.0.0.0.0.0.1"}], slot, []]});
+        let new = || to(json!([{"start": NEW, "width": "0.0.0.0.0.0.0.1"}]));
+        assert_eq!(present(addrs(json!([CLAIM])), new()).0, Ok(Some(CLAIM.to_string())));
+        for list in [json!([7]), json!([CLAIM, null]), json!([null, CLAIM]), json!(CLAIM), Value::Null] {
+            let (answer, log) = present(addrs(list.clone()), new());
+            assert_eq!(answer.expect_err("a list unread").exit_code(), 4, "{list}");
+            assert_eq!(log, ["POST /op find_links_ftt"], "{list}: nothing past it");
+        }
+        let refused = json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": "find_links_ftt"});
+        assert_eq!(present(refused, new()).0.expect_err("the board's refusal").exit_code(), 1);
+        for unread in [to(json!([{"width": "0.0.0.0.0.0.0.1"}])), to(json!("1.0.1")), json!({})] {
+            assert_eq!(present(addrs(json!([CLAIM])), unread.clone()).0.expect_err("a claim unread").exit_code(), 4, "{unread}");
+        }
+        for (list, link) in [(json!([]), new()), (json!([CLAIM]), to(json!([{"start": "1.0.1.0.1.0.2.8", "width": "0.0.0.0.0.0.0.1"}]))), (json!([CLAIM]), Value::Null)] {
+            assert_eq!(present(addrs(list.clone()), link.clone()).0, Ok(None), "{list} {link}");
+        }
     }
 }

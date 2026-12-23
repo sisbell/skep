@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use skep_client::board::{KeySetAnswer, Scope};
+use skep_client::board::{Board, KeySetAnswer, Scope};
 use skep_client::ceremony::accept::{accept, AcceptOptions};
 use skep_client::ceremony::claim::{hosted, HostedOutcome};
 use skep_client::ceremony::first_session::document_present;
@@ -16,11 +16,13 @@ use skep_client::ceremony::handoff::{handoff, HandoffOptions, HandoffOutcome};
 use skep_client::ceremony::handshake::{handshake, Site};
 use skep_client::ceremony::recover::{recover, RecoverOptions};
 use skep_client::derive::principal_of;
+use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::person::KeptOrPlaced;
 use skep_client::sheet::{Facts, KeyFile, Label, Seed};
 use skep_client::sign::signer_from_seed;
 use skep_client::store::FileStore;
+use skep_client::Origin;
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
@@ -256,6 +258,102 @@ fn an_agents_account_takes_the_containment_act_and_enrolls_nothing() {
     std::fs::write(&sheet_b, b.to_json()).unwrap();
     let err = recover(&board, &store, &mut person, &options(Some(sheet_b), Some(false))).expect_err("declined");
     assert!(err.to_string().contains("containment act was declined"), "{err}");
+}
+
+/// The daemon, asked for no past state: every read of one is answered as a
+/// board answers it that keeps none, its history reclaimed to its head.
+///
+/// The walk reads the account's records again after each retirement, and the
+/// position of each by bisecting the board's past; where a walk of sixteen
+/// retirements goes by the keys' labels alone, that is most of its time.
+struct NoPast(PlainHttp);
+
+impl Dialer for NoPast {
+    fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
+        if req.path == "/op-at" {
+            return Ok(Response { status: 410, headers: Headers::default(), body: br#"{"error":"history_reclaimed","floor":1000000}"#.to_vec() });
+        }
+        self.0.exchange(origin, req)
+    }
+
+    fn stream(&self, origin: &Origin, head: &RequestHead, body: &mut dyn std::io::Read, on_interim: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+        self.0.stream(origin, head, body, on_interim)
+    }
+}
+
+/// A hosted agent's account: its custody sheet, both custody anchors and the
+/// keys `working`, and the owner's store with a device key of its own.
+fn hired(working: &[HybridSigner]) -> (tempfile::TempDir, skepd::Skepd, Board, FileStore, std::path::PathBuf, [KeyFile; 2]) {
+    let dir = tempfile::tempdir().unwrap();
+    let sd = spawn(&dir.path().join("board"), false);
+    let board = board(sd.port());
+    let anchors = ["custody a", "custody b"].map(|label| KeyFile::new(Seed::fresh(), true, Some(Label::new(label).unwrap()), None));
+    let mut entries: Vec<Enrollment> = anchors.iter().map(|anchor| Enrollment::new(anchor.public.clone(), true, anchor.label.as_ref().map(|label| label.as_str().to_string())).unwrap()).collect();
+    entries.extend(working.iter().enumerate().map(|(k, key)| Enrollment::new(HybridSigner::public_key(key).clone(), false, Some(format!("agent host {k}"))).unwrap()));
+    let HostedOutcome::Claimed(_) = hosted(&board, encode_enroll(&entries).as_bytes(), 1).unwrap() else { panic!() };
+    let sheet = dir.path().join("custody-a.skep-key");
+    std::fs::write(&sheet, anchors[0].to_json()).unwrap();
+    let board = Board::new(board.dialed().clone(), NoPast(PlainHttp::new()));
+    let store = FileStore::open(dir.path().join("owner"));
+    keygen(&store, "owner laptop");
+    (dir, sd, board, store, sheet, anchors)
+}
+
+/// The script of the containment act with `confirmations` retirements.
+fn containing(confirmations: usize) -> Vec<Script> {
+    let mut script = vec![Script::YesNo(false), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true), Script::YesNo(true)];
+    script.extend((0..confirmations).map(|_| Script::Confirm(true)));
+    script
+}
+
+/// THE CONTAINMENT RETIRES EVERY DEVICE KEY AN ACCOUNT MAY HOLD: fourteen
+/// beside the two custody anchors, sixteen in all, the most one set takes. All
+/// fourteen are retired, each at its own preview, the anchors left, and the
+/// walk says contained, with no warning.
+#[test]
+fn an_agents_account_at_the_boards_bound_of_keys_is_contained_whole() {
+    let working: Vec<HybridSigner> = (0..14).map(|k| signer_from_seed(&[60 + k; 32])).collect();
+    let (_dir, _sd, board, store, sheet, _) = hired(&working);
+    let mut person = Scripted::new(containing(14));
+    let done = recover(&board, &store, &mut person, &options(Some(sheet), Some(false))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
+    let t = person.transcript.join("\n");
+    let (mut retired, mut held) = (done.retired.clone(), working.iter().map(fp_of).collect::<Vec<_>>());
+    retired.sort_by_key(Fingerprint::to_hex);
+    held.sort_by_key(Fingerprint::to_hex);
+    assert_eq!(retired, held, "{t}");
+    let KeySetAnswer::Set(set) = board.key_set("1.0.1").unwrap() else { panic!() };
+    assert_eq!((set.enrolled.len(), set.enrolled.iter().filter(|e| e.anchor).count(), set.retired.len()), (2, 2, 14), "two anchors left");
+    assert!(person.said("contained: 14 non-anchor key(s) retired") && !person.said("NOT CONTAINED"), "{t}");
+    assert!(done.containment && done.warnings.is_empty(), "{:?}", done.warnings);
+}
+
+/// CONTAINED IS SAID ONLY WHERE THE LAST LOOK SHOWS IT: a hand holding the
+/// other custody anchor enrolls a device key at each confirmation, so after as
+/// many retirements as an account holds keys one stands. The walk names it,
+/// with its label, says that the account is not contained, never that it is,
+/// and carries the same as a warning; what it retired is answered.
+#[test]
+fn a_hand_that_goes_on_enrolling_is_named_and_the_account_never_said_contained() {
+    let (_dir, sd, board_of_it, store, sheet, anchors) = hired(&[signer_from_seed(&[31; 32])]);
+    let other = board(sd.port());
+    let hand = anchors[1].signer();
+    let planted = |k: usize| signer_from_seed(&[100 + k as u8; 32]);
+    let mut person = Hooked::new(containing(16));
+    person.on_confirm = Box::new(move |k, _| {
+        let token = wire_session(&other, 1, &hand);
+        let entry = Enrollment::new(HybridSigner::public_key(&planted(k)).clone(), false, Some(format!("planted {k}"))).unwrap();
+        wire_enroll(&other, &token, &hand, "1.0.1.0.1", "1.0.1", &[entry]).expect("the plant");
+    });
+    let done = recover(&board_of_it, &store, &mut person, &options(Some(sheet), Some(false))).unwrap_or_else(|h| panic!("{h}\n{}", person.inner.transcript.join("\n")));
+    let t = person.inner.transcript.join("\n");
+    let last = signer_from_seed(&[115; 32]);
+    assert_eq!((person.confirms, done.retired.len()), (16, 16), "as many as an account holds: {t}");
+    let KeySetAnswer::Set(set) = board_of_it.key_set("1.0.1").unwrap() else { panic!() };
+    assert_eq!(set.enrolled.iter().filter(|e| !e.anchor).map(|e| e.fingerprint).collect::<Vec<_>>(), [fp_of(&last)], "the premise: the last plant stands");
+    assert!(person.inner.said("NOT CONTAINED") && !person.inner.said("] contained:") && !t.contains("contained: 16"), "{t}");
+    let [warning] = done.warnings.as_slice() else { panic!("{:?}", done.warnings) };
+    assert!(warning.contains("NOT CONTAINED") && warning.contains(&fp_of(&last).to_string()) && warning.contains("planted 15"), "{warning}");
+    assert!(done.containment && done.enrolled.is_empty(), "the act ran");
 }
 
 /// THE STOLEN ARM: R4 runs ahead of R3; between R4's rounds the thief

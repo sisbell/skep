@@ -2000,7 +2000,9 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     let held: BTreeSet<Address> = candidates.iter().map(|c| c.link.clone()).collect();
     for c in &mut candidates {
         let link = c.link.to_string();
-        let ins = answers::claims(&door.answered(&link, &frames::in_claims(&link))?);
+        // Each address of a claim is one, so what does not parse below is one
+        // longer than this client holds, where no link stands.
+        let ins = door.claims(&link, &frames::in_claims(&link))?;
         door.prefetch_links(ins.iter().filter(|r| r.active && owned_by(&r.home, p.account) && parse_address(&r.claim).is_some() && parse_address(&r.new).is_some()).map(|r| &r.new))?;
         for row in ins.iter().filter(|r| r.active && owned_by(&r.home, p.account)) {
             let (Some(claim), Some(new)) = (parse_address(&row.claim), parse_address(&row.new)) else { continue };
@@ -2012,9 +2014,9 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
             let candidate = held.contains(&new);
             c.successors.push(Successor { claim, new, published_home, ends, covers: false, candidate });
         }
-        let outs = answers::claims(&door.answered(&link, &frames::out_claims(&link))?);
+        let outs = door.claims(&link, &frames::out_claims(&link))?;
         for row in outs.iter().filter(|r| r.active && owned_by(&r.home, p.account)) {
-            let originals = answers::claims(&door.answered(&row.old, &frames::in_claims(&row.old))?);
+            let originals = door.claims(&row.old, &frames::in_claims(&row.old))?;
             if originals.iter().any(|o| o.active && owned_by(&o.home, p.account) && home_of_link(&o.new).is_some_and(|h| inputs.is_published_home(h))) {
                 c.revised = true;
             }

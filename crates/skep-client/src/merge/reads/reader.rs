@@ -19,7 +19,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::answers::{self, ImageIspan, Metadata};
+use crate::board::answers::{self, ImageIspan, MergeMarker, Metadata};
 use crate::board::{frames, guest_closed, Answer, AtAnswer, Board, Image, Rejection, Token};
 use crate::dial::{DialError, MAX_ANSWER_BYTES};
 use crate::halt::Halt;
@@ -270,6 +270,43 @@ impl<'a> Reader<'a> {
     /// would.
     pub(in crate::merge) fn unread_stretches(member: &Address) -> Halt {
         unreadable("doc_metadata", answers::unread_stretches(&member.to_string()))
+    }
+
+    /// Returns the merge marker `meta`, the metadata of `draft`, carries.
+    ///
+    /// It is asked where an act goes by the marker, as the stretches are.
+    ///
+    /// # Errors
+    ///
+    /// A marker whose sides do not all read, faced: of fewer sides it would be
+    /// another merge's (SP-14).
+    pub(crate) fn marker<'m>(meta: &'m Metadata, draft: &Address) -> Result<Option<&'m MergeMarker>, Halt> {
+        meta.merge.as_ref().map(Option::as_ref).map_err(|_| unread("doc_metadata", answers::unread_marker(&draft.to_string())))
+    }
+
+    /// Reads a discovery about `doc`, answering its addresses in the order
+    /// served.
+    ///
+    /// # Errors
+    ///
+    /// [`Reader::answered`]'s errors; an answer that does not read whole,
+    /// faced, never a shorter list (SP-14).
+    pub(crate) fn addrs(&self, doc: &Address, frame: &Value) -> Result<Vec<String>, Refusal> {
+        let v = self.answered(doc, frame, None)?;
+        let addrs = answers::addrs(&v).ok_or_else(|| unread(frame["op"].as_str().unwrap_or("?"), crate::halt::clipped(&v.to_string(), 200).to_string()))?;
+        Ok(addrs.into_iter().map(str::to_string).collect())
+    }
+
+    /// Reads the claims that name `doc` as their old document or link.
+    ///
+    /// # Errors
+    ///
+    /// [`Reader::answered`]'s errors; an answer that does not read whole,
+    /// faced: read shorter, a daughter already claimed would be claimed again,
+    /// for good (SP-14).
+    pub(crate) fn in_claims(&self, doc: &Address) -> Result<Vec<answers::Claim>, Refusal> {
+        let v = self.answered(doc, &frames::in_claims(&doc.to_string()), None)?;
+        Ok(answers::claims(&v).ok_or_else(|| unread("in_claims", crate::halt::clipped(&v.to_string(), 200).to_string()))?)
     }
 
     /// Reads the content extent of `doc`, at the head or as of `at`.
@@ -829,6 +866,22 @@ pub(crate) fn session_ended(during: &str, on_end: OnEnd) -> Refusal {
         "the board answered `Skepd-Session: closed` (wire.md §Sessions)",
         on_end.act(),
     ))
+}
+
+/// Returns the halt of a `/changes` row that does not read: `what` says what
+/// of it.
+pub(in crate::merge) fn unread_row(row: &Value, what: &str) -> Halt {
+    unread("/changes", format!("{what}: {}", crate::halt::clipped(&row.to_string(), 200)))
+}
+
+/// Returns the halt of a list of an answer that does not read whole.
+///
+/// An act reads one before its first write and after it — a landing its
+/// daughters' claims before the shot, and the claims and the records' links
+/// after — so the face says nothing of what was written: what stands is read
+/// again by the act run or resumed.
+fn unread(op: &str, cause: String) -> Halt {
+    Halt::face(format!("`{op}` answered a document this client cannot read"), cause, "this board is not speaking the wire this client expects")
 }
 
 /// Faces an answer without the shape the frame's `resp` promises.

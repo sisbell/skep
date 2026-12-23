@@ -420,6 +420,10 @@ struct World {
     no_own_count: bool,
     /// `doc_metadata` serves no `arranged_at`: an older board.
     no_arranged_at: bool,
+    /// What an op's answers, or the feed's pages under `/changes`, hold in
+    /// place of what the world says: the op, the place in the answer and what
+    /// stands there, an answer that does not read.
+    damaged: Vec<(&'static str, &'static str, Value)>,
 }
 
 impl World {
@@ -1953,6 +1957,21 @@ impl Scripted {
     }
 }
 
+/// Returns `answer` to `op` with what `damaged` puts in the places it names of
+/// that op's answers, where the answer has them.
+fn damage(damaged: &[(&'static str, &'static str, Value)], op: &str, answer: Response) -> Response {
+    let mut body: Value = match damaged.iter().any(|(of, ..)| *of == op) {
+        true => serde_json::from_slice(&answer.body).expect("a scripted answer is JSON"),
+        false => return answer,
+    };
+    for (_, at, with) in damaged.iter().filter(|(of, ..)| *of == op) {
+        if let Some(place) = body.pointer_mut(at) {
+            *place = with.clone();
+        }
+    }
+    Response { body: body.to_string().into_bytes(), ..answer }
+}
+
 impl Dialer for Scripted {
     fn exchange(&self, _origin: &Origin, req: &Request) -> Result<Response, DialError> {
         let frame: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
@@ -2023,6 +2042,7 @@ impl Dialer for Scripted {
             "/health" => Ok(reply(200, w.health())),
             "/op" => {
                 let answer = w.op(&frame, None)?;
+                let answer = damage(&w.damaged, frame["op"].as_str().unwrap_or("?"), answer);
                 let value_read = frame["op"] == "retrieve_v" && frame["specs"][0]["doc"] != HEAD_MEMBER_1;
                 match w.value_answer_cap {
                     Some(cap) if value_read && answer.body.len() > cap => Err(DialError::TooLarge { cap }),
@@ -2066,7 +2086,10 @@ impl Dialer for Scripted {
                 200,
                 json!({"nonce": "ab".repeat(32), "principal": 1, "ttl_ms": 60000}),
             )),
-            p if p.starts_with("/changes?") => Ok(w.changes(p)),
+            p if p.starts_with("/changes?") => {
+                let page = w.changes(p);
+                Ok(damage(&w.damaged, "/changes", page))
+            }
             p => panic!("the merge dialed a path the scripted board does not answer: {p}"),
         }
     }

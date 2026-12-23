@@ -73,6 +73,14 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("LandingUnreadRefusal", Refusal::shell(Name::LANDING_UNREAD, json!({"held": 1, "why": "undecided"})).to_value()),
         ("NoOwnNodeRefusal", Refusal::shell(Name::NO_OWN_NODE, json!({"call": "node.start"})).to_value()),
         ("OtherPanelRefusal", Refusal::shell(Name::OTHER_PANEL, json!({"draft": "1.0.1.0.67", "mint": "1.0.1"})).to_value()),
+        (
+            "MergeRefusal",
+            Refusal::shell(
+                Name::MERGE_REFUSED,
+                json!({"arm": "side_moved", "at": 13, "floor": null, "head": "1.0.1.0.64.2", "nearest": 12, "draft": "1.0.1.0.67", "current": 14, "side": "1.0.1.0.66", "before": 13, "after": null, "fork": "1.0.2.0.69", "source": "1.0.1.0.64.1", "base": "1.0.1.0.64.1", "into": "1.0.1.0.67", "origin": "1.0.2.0.65", "positions": [{"ordinal": 1, "width": 5}], "doc": "1.0.2.0.65", "index": 0, "detail": "head_moved", "member": "1.0.1.0.64.2", "bytes": 9, "budget": 8, "journal": "1.0.1.0.1", "position": 13, "gap": 1}),
+            )
+            .to_value(),
+        ),
         ("ShellRefusal", Refusal::shell(Name::SESSION_ENDED, json!({})).to_value()),
         ("ModeEvent", json!({"board": "b-0", "mode": "ENFORCING", "claimant": "1.0.1", "local_trust": false})),
         ("SessionDiedEvent", json!({"session": "s-0", "reason": sessions::closed()})),
@@ -358,7 +366,7 @@ fn the_file_names_every_shape_call_and_event() {
         "  unwritable?: string;\n  unwritable_class?: 'full' | 'read_only' | 'other';\n",
         "  opened_at?: number;\n  another_window?: true;\n",
         "export interface AnotherWindowEvent {\n  board: string;\n  another_window: boolean;\n}\n",
-        "export type Refusal = RefusedByBoard | HaltFace | BlockedFace | Unreachable | HeldLinesRefusal | WindowPartsOwedRefusal | LandingUnreadRefusal | NoOwnNodeRefusal | OtherPanelRefusal | ShellRefusal;\n",
+        "export type Refusal = RefusedByBoard | HaltFace | BlockedFace | Unreachable | HeldLinesRefusal | WindowPartsOwedRefusal | LandingUnreadRefusal | NoOwnNodeRefusal | OtherPanelRefusal | MergeRefusal | ShellRefusal;\n",
         "export interface NoOwnNodeRefusal {\n  kind: 'shell';\n  name: 'no_own_node';\n  call: string;\n}\n",
         "export interface OtherPanelRefusal {\n  kind: 'shell';\n  name: 'other_panel';\n  draft: string;\n  doc?: string;\n  mint?: string;\n}\n",
         "export interface HeldLinesRefusal {\n  kind: 'shell';\n  name: 'held_lines';\n  doc: string;\n  held: number;\n}\n",

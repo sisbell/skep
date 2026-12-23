@@ -236,7 +236,7 @@ fn the_hosted_arm_counts_a_loopback_origin_at_another_port_as_configured() {
     let sd = embed(dir.path().join("board"), 0, |_| opts.clone(), MediaOptions::default(), DEFAULT_WORKERS).unwrap();
     sd.wait_for_the_index(std::time::Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     let board = board(sd.port());
-    let mut origins: Vec<String> = board.health().unwrap().origins().into_iter().map(str::to_string).collect();
+    let mut origins: Vec<String> = board.health().unwrap().origins().expect("the origins read").into_iter().map(str::to_string).collect();
     origins.sort();
     let p = sd.port();
     let mut expected = vec![format!("http://127.0.0.1:{p}"), format!("http://[::1]:{p}"), format!("http://localhost:{p}"), "http://127.0.0.1:9000".to_string()];
@@ -259,7 +259,7 @@ fn the_hosted_arm_warns_over_the_defaults_alone_and_names_what_it_cannot_see() {
     let dir = tempfile::tempdir().unwrap();
     let sd = spawn(&dir.path().join("board"), false);
     let board = board(sd.port());
-    let mut origins: Vec<String> = board.health().unwrap().origins().into_iter().map(str::to_string).collect();
+    let mut origins: Vec<String> = board.health().unwrap().origins().expect("the origins read").into_iter().map(str::to_string).collect();
     origins.sort();
     let p = sd.port();
     let mut expected = vec![format!("http://127.0.0.1:{p}"), format!("http://[::1]:{p}"), format!("http://localhost:{p}")];

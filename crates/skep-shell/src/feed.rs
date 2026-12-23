@@ -376,21 +376,32 @@ impl Supplements for Stopped {
 struct Ticks {
     waiting: AtomicBool,
     latest: AtomicU64,
+    /// Whether the stream opened again since the last tick was taken: the
+    /// board may have started again.
+    reopened: AtomicBool,
 }
 
 impl Ticks {
-    /// Notes a commit at `position`: whether a tick is owed, none waiting.
-    fn note(&self, position: u64) -> bool {
+    /// Notes a commit at `position`, the first of a stream that opened again
+    /// where `reopened` holds: whether a tick is owed, none waiting.
+    ///
+    /// The mark is set before the tick is, so the tick that finds it is this
+    /// commit's or the one that waits ahead of it, never a later one.
+    fn note(&self, position: u64, reopened: bool) -> bool {
+        if reopened {
+            self.reopened.store(true, Ordering::SeqCst);
+        }
         self.latest.fetch_max(position, Ordering::SeqCst);
         !self.waiting.swap(true, Ordering::SeqCst)
     }
 
     /// Takes the waiting tick: the mark cleared, then the latest position read.
     ///
-    /// That position is the one the read about to run reaches at least.
-    fn take(&self) -> u64 {
+    /// That position is the one the read about to run reaches at least. Beside
+    /// it stands whether the stream opened again since the tick before.
+    fn take(&self) -> (u64, bool) {
         self.waiting.store(false, Ordering::SeqCst);
-        self.latest.load(Ordering::SeqCst)
+        (self.latest.load(Ordering::SeqCst), self.reopened.swap(false, Ordering::SeqCst))
     }
 }
 
@@ -433,7 +444,7 @@ impl FeedThreads {
             let _ = stop_tx.send(stream.stopper());
             while let Some(next) = stream.next() {
                 let cmd = match next {
-                    Ok(position) if reader_ticks.note(position) => Cmd::Tick,
+                    Ok(position) if reader_ticks.note(position, stream.reopened()) => Cmd::Tick,
                     Ok(_) => continue,
                     Err(h) => Cmd::Unreachable(h.to_string()),
                 };
@@ -605,7 +616,8 @@ impl<'b> Feeder<'b> {
     fn serve(&mut self, cmd: Cmd, ticks: &Ticks) -> Served {
         match cmd {
             Cmd::Tick => {
-                if self.tick(ticks.take()) {
+                let (position, reopened) = ticks.take();
+                if self.tick(position, reopened) {
                     return Served::ProbeAtOutageEnd;
                 }
             }
@@ -699,19 +711,29 @@ impl<'b> Feeder<'b> {
     ///
     /// It answers whether the tick ended an announced silence.
     ///
+    /// `reopened` says that the commit stream opened again since the last
+    /// tick, which is all a board's new start shows of itself: the index is
+    /// told ahead of the poll, so what it said of an older board is said no
+    /// more unless this poll meets one again
+    /// (`Consumer::board_started_again`), and the `index` event follows the
+    /// poll as it follows any.
+    ///
     /// The commit stream answers, so its outage ends. The tick's `/health`
     /// read is a verdict of the board's: where it answers after an announced
     /// silence, the state it owes ([`Feeder::announce`]) ends an unreachable
     /// hold at this board too (§3c.4), so the loop probes at once where it
     /// answers true: the resend runs where the board is back and a session
     /// stands.
-    fn tick(&mut self, position: u64) -> bool {
+    fn tick(&mut self, position: u64, reopened: bool) -> bool {
         self.stream_said = false;
         // The `/health` read first: where the board did not answer before,
         // its head is where the published feed starts.
         let answers_again = self.read_health();
         self.open_consumer();
         if let Some(c) = &self.consumer {
+            if reopened {
+                c.board_started_again();
+            }
             match c.poll() {
                 Ok(poll) => {
                     for principal in poll.died {

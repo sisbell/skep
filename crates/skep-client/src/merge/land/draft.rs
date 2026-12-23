@@ -21,7 +21,7 @@ use crate::board::{acked_addr, acked_at, acked_head_moved, answers, frames, Imag
 use crate::halt::{Halt, Refused};
 use crate::merge::compose::Ispan;
 use crate::merge::landings::Landings;
-use crate::merge::reads::{content_prefix, first_difference, ispans_of, stretches, Family, Merged, Refusal, Side};
+use crate::merge::reads::{content_prefix, first_difference, ispans_of, stretches, Family, Merged, Reader, Refusal, Side};
 use crate::merge::undo::{net_changes, whole_change};
 
 use super::faults::{memo_landing_gone, own_fault, own_fault_face, shape_face};
@@ -520,7 +520,8 @@ impl Writer<'_> {
     ///
     /// # Errors
     ///
-    /// [`Writer::marked_landing`]'s, and [`Refusal::HistoryReclaimed`].
+    /// [`Writer::marked_landing`]'s, and [`Refusal::HistoryReclaimed`]; a
+    /// marker whose sides do not all read, faced: it may be this landing's.
     pub(super) fn landing_mark(
         &self,
         merged: &Merged,
@@ -530,9 +531,7 @@ impl Writer<'_> {
         let head = merged.inputs.head.to_string();
         let sides = marked_sides(merged, into);
         if meta.base.is_some() {
-            return Ok(meta
-                .merge
-                .as_ref()
+            return Ok(Reader::marker(meta, into)?
                 .filter(|m| m.head == head && m.sides == sides)
                 .and_then(|m| m.at)
                 .filter(|at| meta.at != Some(*at)));

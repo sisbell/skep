@@ -57,12 +57,14 @@
 //! mapped image — a re-minted span's at the member's addresses, which hold
 //! the same values — in parts ([`parts`]) no larger than the delivery
 //! budget, the wire's list cap and what the dialer's answer cap holds at the
-//! room a position takes (`frames::I_ITEM_ROOM`). A read by identity
-//! refuses whole where one span lies in a document the session may not
-//! read: every gone span of that origin is then told as one withheld value
-//! of its width, as a text read tells a withheld ispan, and the read is made
-//! again without them, once for each such origin. A position the board
-//! holds no value at is `unread`, never text (SP-14).
+//! room a position takes (`frames::I_ITEM_ROOM`), a part refused for its
+//! size all the same asked again as fewer positions, and no atom's bytes
+//! asked, as the draft's text is read (the parent's *The text*). A read by
+//! identity refuses whole where one span lies in a document the session may
+//! not read: every gone span of that origin is then told as one withheld
+//! value of its width, as a text read tells a withheld ispan, and the read
+//! is made again without them, once for each such origin. A position the
+//! board holds no value at is `unread`, never text (SP-14).
 //!
 //! **The bounds** (SP-17). `since` past [`MAX_DRAFT_POSITIONS`] is refused
 //! `too_large` before any text is read, its text being told whole in memory
@@ -97,14 +99,13 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 use skep_client::address::is_address_text;
+use skep_client::board::parts::{cut, read_parts, Stretch};
 use skep_client::board::{frames, paged_image, whole_image, Image};
-use skep_client::dial::MAX_ANSWER_BYTES;
 use skep_client::text::diff::{Gone, Identity, Note, Source, Unplanned};
 
 use super::super::optional;
 use super::rows::{diffed as diffed_rows, line_table, DiffRows, ROWS_CONTEXT_LINES};
-use super::{read, refused, unread, Answer, Calls, Read, Text, Tiles, Uncounted, MAX_DRAFT_POSITIONS, READ_POSITIONS, WHOLE_CONTENT};
-use crate::attest::MAX_WIRE_LIST;
+use super::{answer_too_long, content, read, refused, unread, Answer, Calls, Read, Text, Tiles, Unfinished, MAX_DRAFT_POSITIONS, WHOLE_CONTENT};
 use crate::refusal::Refusal;
 
 /// How many times the draft is imaged and read before the call gives up.
@@ -310,49 +311,26 @@ fn read_ispans(calls: &impl Calls, doc: &str, given: &Image, stat: bool, at: u64
     Ok(Ok(Now { image: given.clone(), text, as_of: at }))
 }
 
-/// One span a part of the gone read asks: positions of one gone span.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Asking {
-    /// The gone span, by index.
-    span: usize,
-    /// How far into the span the positions asked begin.
-    into: u64,
-    /// How many positions are asked.
-    width: u64,
-}
-
 /// Returns the parts the gone spans are read in.
 ///
-/// Each span is read from `read` positions into it on. A part is one
-/// `retrieve_i`: at most the delivery budget's positions
-/// ([`READ_POSITIONS`]), at most a wire list's spans ([`MAX_WIRE_LIST`]),
-/// and no more positions than the dialer's answer cap holds at the most
-/// room one takes under its span's longest address, its last — an item of
-/// its own a position, where the values do not run on — so a part's answer
-/// of per-byte values is read whole, however they are stored. A span past a
-/// part goes on in the next; a
+/// Each span is read from `read` positions into it on, each stretch's `into`
+/// counted from the span's own first. A part is one `retrieve_i`, cut as the
+/// library cuts any (`board::parts::cut`): at most the delivery budget's
+/// positions and a wire list's spans, and no more positions than the
+/// dialer's answer cap holds at the most room one takes under its span's
+/// longest address, its last — an item of its own a position, where the
+/// values do not run on — so a part's answer of per-byte values is read
+/// whole, however they are stored. A span past a part goes on in the next; a
 /// span marked in `withheld`, and one read to its end, is in none.
-fn parts(gone: &[Gone], read: &[u64], withheld: &[bool]) -> Vec<Vec<Asking>> {
-    let budget = MAX_ANSWER_BYTES.saturating_sub(frames::I_DELIVERY_ENVELOPE) as u64;
-    let (mut parts, mut part, mut positions, mut bytes) = (Vec::new(), Vec::new(), 0u64, 0u64);
-    for (span, gone) in gone.iter().enumerate().filter(|(span, _)| !withheld[*span]) {
-        let digits = gone.first.saturating_add(gone.width).to_string().len();
-        let room = (frames::I_ITEM_ROOM + gone.prefix.len() + ".".len() + digits) as u64;
-        let mut into = read[span];
-        while into < gone.width {
-            let fits = (READ_POSITIONS - positions).min((budget - bytes) / room);
-            if fits == 0 || part.len() == MAX_WIRE_LIST {
-                parts.push(std::mem::take(&mut part));
-                (positions, bytes) = (0, 0);
-                continue;
-            }
-            let width = fits.min(gone.width - into);
-            part.push(Asking { span, into, width });
-            (positions, bytes, into) = (positions + width, bytes + width * room, into + width);
-        }
-    }
-    if !part.is_empty() {
-        parts.push(part);
+fn parts(gone: &[Gone], read: &[u64], withheld: &[bool]) -> Vec<Vec<Stretch>> {
+    let left: Vec<u64> = gone.iter().enumerate().map(|(span, gone)| if withheld[span] { 0 } else { gone.width.saturating_sub(read[span]) }).collect();
+    let room = |span: usize| {
+        let digits = gone[span].first.saturating_add(gone[span].width).to_string().len();
+        (frames::I_ITEM_ROOM + gone[span].prefix.len() + ".".len() + digits) as u64
+    };
+    let mut parts = cut(&left, room);
+    for stretch in parts.iter_mut().flatten() {
+        stretch.into += read[stretch.span];
     }
     parts
 }
@@ -369,10 +347,10 @@ fn withheld_origin(refusal: &Refusal) -> Option<&str> {
 
 /// Reads the values of the gone spans by identity, each as a text.
 ///
-/// The spans are read in parts ([`parts`]), each item of the answer — a
-/// stretch of a span's positions — pushed as a text read pushes a delivery
-/// item. Where the board refuses a part
-/// `withheld`, naming a document, every span of that document's content is
+/// The spans are read in parts ([`parts`]), a part too large for one answer
+/// asked again as fewer positions (`board::parts::read_parts`), each item of
+/// the answer — a stretch of a span's positions — pushed as a text read
+/// pushes a delivery item. Where the board refuses a part `withheld`, naming a document, every span of that document's content is
 /// told as one withheld value of its width and the parts are made again
 /// without them — once for each document, a refusal naming one a second
 /// time, or one no span lies in, being the call's.
@@ -384,71 +362,75 @@ fn withheld_origin(refusal: &Refusal) -> Option<&str> {
 /// another width than it states, one running past its span, items short of
 /// the positions or past them — or that holds no value at one of them, and
 /// `unknown_item` for a value whose positions cannot be counted. The outer
-/// one is the board's or the shell's refusal of a read.
+/// one is the board's or the shell's refusal of a read, a part's for its
+/// size only where the part is one position.
 fn read_gone(calls: &impl Calls, doc: &str, gone: &[Gone]) -> Result<Result<Vec<Text>, Answer>, Refusal> {
     let mut texts: Vec<Text> = gone.iter().map(|_| Text::default()).collect();
     let (mut read, mut withheld) = (vec![0u64; gone.len()], vec![false; gone.len()]);
     let mut origins: BTreeSet<String> = BTreeSet::new();
-    'again: loop {
-        for part in parts(gone, &read, &withheld) {
-            let starts: Vec<String> = part.iter().map(|asking| format!("{}.{}", gone[asking.span].prefix, gone[asking.span].first.saturating_add(asking.into))).collect();
-            let spans: Vec<(&str, u64)> = starts.iter().zip(&part).map(|(start, asking)| (start.as_str(), asking.width)).collect();
-            let delivery = match calls.op(frames::retrieve_i(&spans)) {
-                Ok(delivery) => delivery,
-                Err(refusal) => {
-                    let Some(origin) = withheld_origin(&refusal).filter(|origin| !origins.contains(*origin)).map(str::to_string) else { return Err(refusal) };
-                    let content = format!("{origin}.0.1");
-                    let of_origin: Vec<usize> = (0..gone.len()).filter(|span| gone[*span].prefix == content).collect();
-                    if of_origin.is_empty() {
-                        return Err(refusal);
-                    }
-                    for span in of_origin {
-                        withheld[span] = true;
-                        texts[span] = Text::default();
-                        texts[span].gap(gone[span].width, "withheld");
-                    }
-                    origins.insert(origin);
-                    continue 'again;
-                }
-            };
-            let Some(items) = delivery["items"].as_array() else {
-                return Ok(Err(unread(doc, "retrieve_i")));
-            };
-            let mut items = items.iter();
-            for asking in &part {
-                // The span's items, each a stretch of its positions, until
-                // they are all read.
-                let mut left = asking.width;
-                while left > 0 {
-                    let Some(item) = items.next() else {
-                        return Ok(Err(unread(doc, "retrieve_i")));
-                    };
-                    let value = &item["value"];
-                    if value.is_null() {
-                        return Ok(Err(unread(doc, "retrieve_i")));
-                    }
-                    let before = texts[asking.span].positions();
-                    if let Err(Uncounted { kind }) = texts[asking.span].push(value) {
-                        return Ok(Err(refused(doc, "unknown_item", json!({"kind": kind}))));
-                    }
-                    // An item is as wide as it says and lies within one
-                    // span: one of another width, or one that runs past the
-                    // positions asked, is no answer to them.
-                    let took = texts[asking.span].positions() - before;
-                    if took == 0 || took > left || item["width"].as_str().and_then(|width| width.parse::<u64>().ok()) != Some(took) {
-                        return Ok(Err(unread(doc, "retrieve_i")));
-                    }
-                    left -= took;
-                }
-                read[asking.span] = asking.into + asking.width;
-            }
-            // An item past the positions asked answers none of them.
-            if items.next().is_some() {
-                return Ok(Err(unread(doc, "retrieve_i")));
-            }
+    loop {
+        let asked = read_parts(
+            parts(gone, &read, &withheld),
+            |part| {
+                let starts: Vec<String> = part.iter().map(|asked| format!("{}.{}", gone[asked.span].prefix, gone[asked.span].first.saturating_add(asked.into))).collect();
+                frames::retrieve_i(&starts.iter().zip(part).map(|(start, asked)| (start.as_str(), asked.width)).collect::<Vec<_>>())
+            },
+            |asked| gone[asked.span].prefix.clone(),
+            |frame| content(calls, frame),
+            answer_too_long,
+            |part, delivery| values_of(part, delivery, &mut texts, &mut read),
+        );
+        let refusal = match asked {
+            Ok(()) => return Ok(Ok(texts)),
+            Err(Unfinished::Refused(refusal)) => refusal,
+            Err(unfinished) => return unfinished.answer(doc, "retrieve_i").map(Err),
+        };
+        let Some(origin) = withheld_origin(&refusal).filter(|origin| !origins.contains(*origin)).map(str::to_string) else { return Err(refusal) };
+        let content = format!("{origin}.0.1");
+        let of_origin: Vec<usize> = (0..gone.len()).filter(|span| gone[*span].prefix == content).collect();
+        if of_origin.is_empty() {
+            return Err(refusal);
         }
-        return Ok(Ok(texts));
+        for span in of_origin {
+            withheld[span] = true;
+            texts[span] = Text::default();
+            texts[span].gap(gone[span].width, "withheld");
+        }
+        origins.insert(origin);
     }
+}
+
+/// Reads the answer to `part` of the gone spans into their `texts`, and
+/// counts in `read` how far each span is read.
+///
+/// It answers whether the answer is one to the part: an item is as wide as
+/// it says and lies within one span, so one of another width, one that runs
+/// past the positions asked, one that holds no value, and items short of the
+/// positions or past them are no answer to it.
+///
+/// # Errors
+///
+/// [`Unfinished::Uncounted`] for a value whose positions cannot be counted.
+fn values_of(part: &[Stretch], delivery: &Value, texts: &mut [Text], read: &mut [u64]) -> Result<bool, Unfinished> {
+    let Some(items) = delivery["items"].as_array() else { return Ok(false) };
+    let mut items = items.iter();
+    for asked in part {
+        // The span's items, each a stretch of its positions, until they are
+        // all read.
+        let mut left = asked.width;
+        while left > 0 {
+            let Some(item) = items.next().filter(|item| !item["value"].is_null()) else { return Ok(false) };
+            let before = texts[asked.span].positions();
+            texts[asked.span].push(&item["value"])?;
+            let took = texts[asked.span].positions() - before;
+            if took == 0 || took > left || item["width"].as_str().and_then(|width| width.parse::<u64>().ok()) != Some(took) {
+                return Ok(false);
+            }
+            left -= took;
+        }
+        read[asked.span] = asked.into + asked.width;
+    }
+    Ok(items.next().is_none())
 }
 
 /// Returns the text before, told from the draft's text and the gone values.

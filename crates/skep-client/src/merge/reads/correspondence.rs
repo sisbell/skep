@@ -137,14 +137,11 @@ fn records_held_to(
                 frames::Slot::Any,
                 frames::Slot::Spans(&subtype),
             );
-            let v = reader.answered(origin, &query, None)?;
-            if v["resp"].as_str() != Some("addrs") {
-                return Err(shape("find_links_ftt", &v).into());
-            }
+            let hits = reader.addrs(origin, &query)?;
             // The hits to read: each once, none whose record is kept, none
             // homed outside the account's own documents.
             let mut wanted: Vec<&str> = Vec::new();
-            for hit in answers::addrs(&v) {
+            for hit in hits.iter().map(String::as_str) {
                 if kept.contains(hit) || wanted.contains(&hit) {
                     continue;
                 }

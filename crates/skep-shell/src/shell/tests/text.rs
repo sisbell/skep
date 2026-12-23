@@ -89,6 +89,11 @@ fn addresses(shell: &Shell, session: &str, draft: &str) -> Vec<String> {
     addresses
 }
 
+/// The frame the values at `spans` are read by, no atom's bytes asked.
+fn by_identity(spans: &[(&str, u64)]) -> Value {
+    skep_client::board::frames::with_longest_value(skep_client::board::frames::retrieve_i(spans), 0)
+}
+
 /// Returns a fresh draft of the account `1.0.1` holding `text`, under
 /// `session`.
 fn draft_holding(shell: &Shell, session: &str, text: &str) -> String {
@@ -1027,7 +1032,7 @@ fn a_mark_holds_its_drafts_identity_and_an_edit_and_a_move_are_told_by_the_diff_
     );
     assert_eq!(answer["notes"], json!([{"kind": "moved_within_lines", "bytes": "9"}]), "`beta = 2` and its line break, kept by identity inside a changed line");
     assert_eq!(watched.ops().last().map(String::as_str), Some("retrieve_i"));
-    assert_eq!(watched.frames.borrow().last(), Some(&skep_client::board::frames::retrieve_i(&[(&before[10], 24)])), "the gone line alone, by the addresses the mark holds it at");
+    assert_eq!(watched.frames.borrow().last(), Some(&by_identity(&[(&before[10], 24)])), "the gone line alone, by the addresses the mark holds it at");
     assert!(watched.frames.borrow().iter().all(|frame| frame["op"] != "retrieve_v" || frame["specs"][0]["doc"] == draft), "no text of the mark read by position");
     // The counts alone read no text.
     let watched = Watched::over(&g.shell, |_, _| None);
@@ -1044,6 +1049,48 @@ fn a_mark_holds_its_drafts_identity_and_an_edit_and_a_move_are_told_by_the_diff_
     // A document the board does not register is the call's refusal.
     let refused = g.shell.call("text.diff", &json!({"session": g.session, "doc": draft, "since": "1.0.1.0.4000"})).unwrap_err();
     assert_eq!(refused.name(), "doc_not_registered", "{refused}");
+    g.shell.shutdown();
+    sd.shutdown();
+}
+
+/// Checks that a draft of large atoms is edited and diffed at the daemon.
+///
+/// Two atoms of 3,000,000 characters stand between words, each written by a
+/// frame of its own: whole, the draft weighs more than one answer may. A word
+/// is edited by `text.replace` and by `text.edit`, and, the atoms taken out,
+/// the diff since a mark made before tells them gone, each one position, `{…}`
+/// where it stood. Each reads the draft's text in one request and the gone
+/// spans in one, an atom weighing the mark it is given by.
+#[test]
+fn a_draft_of_large_atoms_is_edited_and_diffed_its_content_read_in_one_request() {
+    const LARGE: usize = 3_000_000;
+    let dir = TempDir::new().unwrap();
+    let sd = spawn(&dir.path().join("board"), true);
+    let g = ground(&dir, &sd);
+    let draft = draft_holding(&g.shell, &g.session, "alpha beta\n");
+    for (at, fill) in [(7, "v"), (8, "w")] {
+        g.op(skep_client::board::frames::insert_plain_atom(&draft, at, &fill.repeat(LARGE), position(&g.shell, &g.session, &draft), None));
+    }
+    let content = |watched: &[Value]| watched.iter().filter(|frame| ["retrieve_v", "retrieve_i"].contains(&frame["op"].as_str().unwrap_or_default())).map(|frame| frame["op"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // The premise: asked whole, the text is past what one answer may weigh.
+    let whole = g.shell.call("op", &json!({"session": g.session, "frame": skep_client::board::frames::retrieve_v(&draft, 1, 13)})).unwrap_err();
+    assert_eq!(whole.name(), "too_many_items", "{whole}");
+    let marked = g.shell.call("text.mark", &json!({"session": g.session, "doc": draft})).unwrap_or_else(|r| panic!("{r}"));
+
+    let edited = g.shell.call("text.replace", &json!({"session": g.session, "doc": draft, "old": "alpha", "new": "alpine"})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((edited["outcome"].as_str(), edited["ordinal"].as_str()), (Some("replaced"), Some("4")), "{edited}");
+    let watched = Watched::over(&g.shell, |_, _| None);
+    let edited = edit_through(&watched, &g.session, &json!({"doc": draft, "edits": [{"old": "beta", "new": "zeta"}]})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(edited["outcome"].as_str(), Some("edited"), "{edited}");
+    assert_eq!(content(&watched.frames.borrow()), ["retrieve_v"], "one content read an edit");
+    let across = g.shell.call("text.replace", &json!({"session": g.session, "doc": draft, "old": "alpine zeta", "new": "x"})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((across["cause"].as_str(), across["kind"].as_str()), (Some("crosses_atom"), Some("atom")), "{across}");
+
+    g.op(skep_client::board::frames::delete(&draft, 8, 2, position(&g.shell, &g.session, &draft), None));
+    let watched = Watched::over(&g.shell, |_, _| None);
+    let diffed = diff_through(&watched, &g.session, &json!({"doc": draft, "since": marked["mark"]}), &as_read).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(content(&watched.frames.borrow()), ["retrieve_v", "retrieve_i"], "one read of the draft's text, and one of what it lost");
+    assert_eq!((diffed["outcome"].as_str(), diffed["rows"].clone()), (Some("diffed"), json!(["@@ -1,1 +1,1 @@", "-1\talpha {…}{…}beta", "+1\talpine zeta"])), "{diffed}");
     g.shell.shutdown();
     sd.shutdown();
 }
@@ -1458,7 +1505,7 @@ fn a_diff_of_ispans_answers_the_rows_of_the_draft_that_arranges_them() {
     assert_eq!(imaged, [&skep_client::board::frames::image(&mark, 1, u64::MAX)], "the mark imaged, and no draft");
     let read = frames.iter().find(|frame| frame["op"] == "retrieve_i").expect("a read by identity");
     let listed: Vec<(&str, u64)> = ispans.as_array().unwrap().iter().map(|ispan| (ispan["i_start"].as_str().unwrap(), ispan["width"].as_str().unwrap().parse().unwrap())).collect();
-    assert_eq!(read, &skep_client::board::frames::retrieve_i(&listed), "the spans' text in one read, an ispan a span of it");
+    assert_eq!(read, &by_identity(&listed), "the spans' text in one read, an ispan a span of it");
 
     // The counts alone: the mark imaged, and no text read.
     let from = relay.frames().len();

@@ -175,7 +175,8 @@ impl Landings {
     ///
     /// # Errors
     ///
-    /// The feed walk's (`feed_rows`), through `reader`.
+    /// The feed walk's (`feed_rows`), through `reader`, a landing's row whose
+    /// sides do not all read among them.
     pub(super) fn read(reader: &Reader<'_>, draft: &Address) -> Result<Landings, Refusal> {
         let mut rows = Vec::new();
         feed_rows(reader, &draft.to_string(), true, 0, |row| {
@@ -184,7 +185,9 @@ impl Landings {
                 return;
             }
             rows.push(if row["merge"].is_object() {
-                let named = answers::marker_of(row).unwrap_or_else(|| MergeMarker {
+                // A row whose marker does not read ended the walk before it
+                // came here: what is no marker names no head, or no sides.
+                let named = answers::marker_of(row).ok().flatten().unwrap_or_else(|| MergeMarker {
                     sides: Vec::new(),
                     head: String::new(),
                     head_copied: None,

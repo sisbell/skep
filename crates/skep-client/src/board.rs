@@ -168,17 +168,24 @@ impl Health {
         self.body["auth"]["local_trust"].as_bool().unwrap_or(false)
     }
 
-    fn list(&self, name: &str) -> Vec<&str> {
-        self.body["auth"][name].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
+    /// Returns the origins `auth` lists under `name`, whole or not at all.
+    fn list(&self, name: &str) -> Option<Vec<&str>> {
+        self.body["auth"][name].as_array()?.iter().map(Value::as_str).collect()
     }
 
     /// Returns `auth.origins` — the bare arm's set.
-    pub fn origins(&self) -> Vec<&str> {
+    ///
+    /// `None` where the answer does not say it: the member is absent or no
+    /// list, or an entry of it is no text. An empty set is a set of none
+    /// (SP-14).
+    pub fn origins(&self) -> Option<Vec<&str>> {
         self.list("origins")
     }
 
     /// Returns `auth.signed_origins` — the signed arm's set (AUTH-6.14).
-    pub fn signed_origins(&self) -> Vec<&str> {
+    ///
+    /// `None` where the answer does not say it, as [`Health::origins`].
+    pub fn signed_origins(&self) -> Option<Vec<&str>> {
         self.list("signed_origins")
     }
 
@@ -806,6 +813,22 @@ fn json_of(resp: &Response) -> Result<Value, Halt> {
     json_of_body(&resp.body)
 }
 
+/// Returns the fault of an answer to `op` the wire does not give: `what` says
+/// what of it does not read.
+pub(crate) fn off_the_wire(op: &str, what: impl fmt::Display) -> Halt {
+    Halt::Dial(crate::dial::DialError::Response(format!("not a {op} answer: {what}")))
+}
+
+/// Returns a `/changes` page's rows, whole or not at all (SP-14).
+///
+/// # Errors
+///
+/// A page whose `changes` is absent or no list, or an entry of which names no
+/// position, is no answer the wire gives (wire.md §The change feed).
+fn page_rows(v: &Value) -> Result<&Vec<Value>, Halt> {
+    v["changes"].as_array().filter(|rows| rows.iter().all(|row| row["at"].is_u64())).ok_or_else(|| off_the_wire("`/changes`", "its `changes` is no list of rows that each name their position"))
+}
+
 /// Parses an answer's body as one JSON document.
 fn json_of_body(body: &[u8]) -> Result<Value, Halt> {
     serde_json::from_slice(body).map_err(|e| Halt::Dial(crate::dial::DialError::Response(format!("the answer was not JSON ({e}): {}", String::from_utf8_lossy(body)))))
@@ -1115,6 +1138,20 @@ impl Board {
         }
     }
 
+    /// Makes a guest discovery, answering its addresses in the order served.
+    ///
+    /// # Errors
+    ///
+    /// A rejection is the board's refusal; an answer that is no list of
+    /// addresses, or one entry of which is none, is [`Halt::Dial`], never a
+    /// shorter list (SP-14); otherwise [`Board::guest`]'s errors.
+    #[cfg(feature = "acting")]
+    pub(crate) fn guest_addrs(&self, frame: &Value) -> Result<Vec<String>, Halt> {
+        let v = self.read(frame)?;
+        let addrs = answers::addrs(&v).ok_or_else(|| off_the_wire(frame["op"].as_str().unwrap_or("?"), crate::halt::clipped(&v.to_string(), 200)))?;
+        Ok(addrs.into_iter().map(str::to_string).collect())
+    }
+
     /// Sends `POST /op-at` — one read frame answered as of `at`.
     ///
     /// The position faults and the reconstruction bound are answers of this
@@ -1162,7 +1199,9 @@ impl Board {
     /// It presents no token, so the death signal on its answer is a fault of
     /// the board or the transport (the module's doc), a halt. A status other
     /// than `200` and `410 history_reclaimed` is a transport refusal,
-    /// [`Halt::Refused`]; a dial that fails is [`Halt::Dial`].
+    /// [`Halt::Refused`]; a dial that fails is [`Halt::Dial`], as are a `200`
+    /// body that is not JSON and a page whose rows do not read, which say
+    /// nothing of whether the row is there (SP-14).
     pub fn changes_key(&self, at: u64) -> Result<ChangeKey, Halt> {
         let since = at.saturating_sub(1);
         let req = Request::get(format!("/changes?since={since}&limit=1"));
@@ -1177,8 +1216,8 @@ impl Board {
                     }
                     _ => return Err(transport_refused(&resp)),
                 }
-                let Some(entry) = v["changes"].as_array().and_then(|rows| rows.iter().find(|r| r["at"].as_u64() == Some(at)))
-                else {
+                let v = json_of(&resp)?;
+                let Some(entry) = page_rows(&v)?.iter().find(|r| r["at"].as_u64() == Some(at)) else {
                     return Ok(ChangeKey::NoEntry);
                 };
                 Ok(match entry.get("key") {
@@ -1214,12 +1253,13 @@ impl Board {
     /// passes it wherever `more` stands, and a `fits` is a limit of at least
     /// one row below the one asked — so a reader re-asking as each answer
     /// says advances or shrinks every time; an answer that does not is
-    /// [`Halt::Dial`], as are a dial that fails and a `200` body that is not
-    /// JSON. Any other status or `error` is a transport refusal,
-    /// [`Halt::Refused`].
+    /// [`Halt::Dial`], as are a page with no list of rows that each name their
+    /// position, never read as a page of no change (SP-14), a dial that fails
+    /// and a `200` body that is not JSON. Any other status or `error` is a
+    /// transport refusal, [`Halt::Refused`].
     pub fn changes(&self, token: Option<&Token>, query: &ChangesQuery<'_>) -> Result<ChangesAnswer, Halt> {
         let req = Request::get(query.path());
-        let off_the_wire = |what: String| Halt::Dial(crate::dial::DialError::Response(format!("not a `/changes` answer: {what}")));
+        let off_the_wire = |what: String| off_the_wire("`/changes`", what);
         match self.authed(token, req)? {
             Authed::Closed(_) if token.is_none() => Err(guest_closed()),
             Authed::Closed(_) => Ok(ChangesAnswer::Closed),
@@ -1228,7 +1268,7 @@ impl Board {
                 match (resp.status, v["error"].as_str()) {
                     (200, _) => {
                         let v = json_of(&resp)?;
-                        let changes = v["changes"].as_array().cloned().unwrap_or_default();
+                        let changes = page_rows(&v)?.clone();
                         let last = v["last"].as_u64().unwrap_or(query.since);
                         let more = v["more"].as_bool().unwrap_or(false);
                         if last < query.since || (more && last <= query.since) {
@@ -1476,7 +1516,7 @@ fn key_set_of(v: &Value) -> Result<KeySetAnswer, Halt> {
         }
         return Err(r.refused(v));
     }
-    let shape = || Halt::Dial(crate::dial::DialError::Response(format!("not a key_set answer: {v}")));
+    let shape = || off_the_wire("key_set", v);
     if v["resp"].as_str() != Some("key_set") {
         return Err(shape());
     }

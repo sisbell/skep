@@ -951,11 +951,11 @@ impl Request {
 ///
 /// # Errors
 ///
-/// The read's faults.
+/// The read's faults, [`Fault::Shape`] for claims that do not read whole among
+/// them: a claim that does not read may be the one that names the daughter.
 pub(crate) fn claimed_by_own(door: &Door<'_>, p: &Publisher<'_>, daughter: &Address) -> Result<bool, Fault> {
     let daughter = daughter.to_string();
-    let v = door.answered(&daughter, &frames::in_claims(&daughter))?;
-    Ok(own_claim_names(&answers::claims(&v), p.account))
+    Ok(own_claim_names(&door.claims(&daughter, &frames::in_claims(&daughter))?, p.account))
 }
 
 /// Returns `daughters` with each one an active claim of the person's own

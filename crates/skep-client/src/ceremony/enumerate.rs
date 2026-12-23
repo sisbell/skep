@@ -24,7 +24,8 @@ use skep_identity::Fingerprint;
 
 use super::say;
 use crate::address::{doc_1_of, document_of, MAX_PRINCIPAL_COMPONENTS};
-use crate::board::{answers, frames, Board, KeySet, KeySetAnswer, T_ENROLL};
+use crate::board::answers::{self, SlotStarts};
+use crate::board::{frames, off_the_wire, Board, KeySet, KeySetAnswer, Rejection, T_ENROLL};
 use crate::halt::{clipped, Halt};
 use crate::person::Person;
 
@@ -51,31 +52,47 @@ pub struct Closure {
 
 /// Returns the `to` slot's first address of a link, off `read_link`.
 ///
+/// It is `None` where no link is there, and where the link's `to` is empty.
+///
 /// # Errors
 ///
-/// [`Board::guest`]'s errors.
+/// [`Board::guest`]'s errors; the board's refusal; an answer that is no link's
+/// value, or whose `to` does not read, which is never no link (SP-14).
 pub fn link_subject(board: &Board, link: &str) -> Result<Option<String>, Halt> {
-    let lv = board.guest(&frames::read_link(&[link]))?;
-    Ok(answers::sole_entry(&lv).and_then(answers::link_to).map(str::to_string))
+    let v = board.guest(&frames::read_link(&[link]))?;
+    if let Some(r) = Rejection::of(&v) {
+        return Err(r.refused(&v));
+    }
+    match answers::sole_entry(&v).map(|entry| answers::link_slot_starts(entry, 1)) {
+        Some(SlotStarts::Starts(to)) => Ok(to.first().map(|subject| subject.to_string())),
+        Some(SlotStarts::NoLink) => Ok(None),
+        Some(SlotStarts::Unread) | None => Err(off_the_wire("read_link", clipped(&v.to_string(), 200))),
+    }
 }
 
 /// Returns the enroll links homed in `home`, each with its subject.
 ///
 /// They are every genesis (and holder enrollment) deposited into one doc 1
-/// — the enumeration's read.
+/// — the enumeration's read; none where the doc 1 is not registered, as an
+/// account that never signed in has none.
 ///
 /// # Errors
 ///
-/// [`Board::guest`]'s errors, the discovery's and each `read_link`'s.
+/// The discovery's: its reads' errors, the board's other refusals, and an
+/// answer that does not read whole, which would leave an account out.
+/// [`link_subject`]'s.
 pub fn enroll_links_homed(board: &Board, home: &str) -> Result<Vec<(String, String)>, Halt> {
-    let v = board.guest(&frames::find_links_ftt_home(T_ENROLL, home))?;
+    let links = match board.guest_addrs(&frames::find_links_ftt_home(T_ENROLL, home)) {
+        Err(Halt::Refused(refused)) if refused.code == "doc_not_registered" => Vec::new(),
+        read => read?,
+    };
     let mut out = Vec::new();
-    for link in answers::addrs(&v) {
-        if document_of(link).as_deref() != Some(home) {
+    for link in links {
+        if document_of(&link).as_deref() != Some(home) {
             continue;
         }
-        if let Some(subject) = link_subject(board, link)? {
-            out.push((link.to_string(), subject));
+        if let Some(subject) = link_subject(board, &link)? {
+            out.push((link, subject));
         }
     }
     Ok(out)
@@ -233,6 +250,36 @@ mod tests {
             let halt = by_reference_cone(&fake::board(&fake), &mut Scripted::new(Vec::new()), &["1.0.1".to_string()]).expect_err(frontier);
             assert!(halt.to_string().contains("names no child of it"), "{frontier}: {halt}");
             assert_eq!(fake.log(), ["POST /op next_account_prefix"], "{frontier}");
+        }
+    }
+
+    /// The enrolled links of a doc 1 are read whole, or the walk halts.
+    ///
+    /// A doc 1 that is not registered homes none. A list with an entry that is
+    /// no address, the board's other refusals, and a link whose `to` does not
+    /// read each end the walk: read as fewer, an account the key opens would
+    /// be left out of it. An absent link names no account.
+    #[test]
+    fn the_enrolled_links_of_a_doc_1_are_read_whole_or_the_walk_halts() {
+        const HOME: &str = "1.0.1.0.1";
+        let homed = |found: serde_json::Value, link: serde_json::Value| {
+            let fake = Fake::new(move |req| match fake::frame(req)["op"].as_str() {
+                Some("find_links_ftt") => fake::json(200, found.clone()),
+                Some("read_link") => fake::json(200, json!({"as_of": 9, "resp": "link_value", "links": [{"at": null, "link": link}]})),
+                other => panic!("the read sends no {other:?}"),
+            });
+            enroll_links_homed(&fake::board(&fake), HOME)
+        };
+        let addrs = |list: serde_json::Value| json!({"addrs": list, "as_of": 9, "resp": "addrs"});
+        let refused = |code: &str| json!({"resp": "rejected", "code": code, "disposition": "reorder", "op": "find_links_ftt"});
+        let link = format!("{HOME}.0.2.1");
+        let to = |slot: serde_json::Value| json!({"slots": [[], slot, []]});
+        let whole = || to(json!([{"start": "1.0.3", "width": "0.0.1"}]));
+        assert_eq!(homed(addrs(json!([link])), whole()), Ok(vec![(link.clone(), "1.0.3".to_string())]));
+        assert_eq!(homed(refused("doc_not_registered"), whole()), Ok(Vec::new()), "no doc 1 yet");
+        assert_eq!(homed(addrs(json!([link])), json!(null)), Ok(Vec::new()), "no link there");
+        for (found, link, code) in [(addrs(json!([link, 7])), whole(), 4), (refused("too_many_items"), whole(), 1), (addrs(json!([link])), to(json!([{"width": "0.0.1"}])), 4)] {
+            assert_eq!(homed(found.clone(), link.clone()).expect_err("no list").exit_code(), code, "{found} {link}");
         }
     }
 

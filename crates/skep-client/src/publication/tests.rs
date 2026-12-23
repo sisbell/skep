@@ -183,6 +183,10 @@ struct World {
     memo: BTreeMap<String, Value>,
     /// The next publish is answered this document, applied not.
     refuse_next: Option<Value>,
+    /// What an op's answers hold in place of what the world says: the op, the
+    /// place in the answer and what stands there, an answer that does not
+    /// read.
+    damaged: Vec<(&'static str, &'static str, Value)>,
     /// The next N acknowledgments are lost at the transport, the write
     /// applied.
     drop_acks: usize,
@@ -1347,6 +1351,21 @@ impl Scripted {
     }
 }
 
+/// Returns `answer` to `op` with what `damaged` puts in the places it names of
+/// that op's answers, where the answer has them.
+fn damage(damaged: &[(&'static str, &'static str, Value)], op: &str, answer: Response) -> Response {
+    let mut body: Value = match damaged.iter().any(|(of, ..)| *of == op) {
+        true => serde_json::from_slice(&answer.body).expect("a scripted answer is JSON"),
+        false => return answer,
+    };
+    for (_, at, with) in damaged.iter().filter(|(of, ..)| *of == op) {
+        if let Some(place) = body.pointer_mut(at) {
+            *place = with.clone();
+        }
+    }
+    Response { body: body.to_string().into_bytes(), ..answer }
+}
+
 impl Dialer for Scripted {
     fn exchange(&self, _origin: &Origin, req: &DialRequest) -> Result<Response, DialError> {
         let frame: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
@@ -1361,7 +1380,7 @@ impl Dialer for Scripted {
                 let claimant = if w.claimed { json!(ACCOUNT) } else { Value::Null };
                 Ok(reply(200, json!({"ok": true, "log_position": w.position, "chain_head": chain_hex(w.position), "auth": {"claimant": claimant, "local_trust": true, "origins": [], "signed_origins": []}})))
             }
-            "/op" => w.op(&frame),
+            "/op" => w.op(&frame).map(|answer| damage(&w.damaged, frame["op"].as_str().unwrap_or("?"), answer)),
             p if p.starts_with("/changes?") => Ok(w.changes(p)),
             p => panic!("the composition dialed a path the scripted board does not answer: {p}"),
         }
@@ -2464,6 +2483,43 @@ fn an_own_claim_already_naming_a_daughter_drops_its_group_and_its_entry_together
     let frames = dialer.frames("publish");
     assert_eq!(frames.len(), 2, "re-signed once");
     assert_eq!((frames[0]["supersede"].clone(), frames[1]["supersede"].clone()), (json!([e11, e12]), json!([e12])));
+}
+
+/// A LIST OF AN ANSWER THAT DOES NOT READ IS THE COMPOSITION'S FAULT, NEVER A
+/// SHORTER ONE (SP-14). One claim that does not read at a daughter — the own
+/// claim that names it, which read as none would claim it again for good, or
+/// another beside it — ends the build at that read, and no list ends it the
+/// same; a discovery one address of which is none ends the enumeration, and a
+/// first publication's lost answer is not said to stand nowhere over the
+/// claims of its edition unread. Nothing is sent past any.
+#[test]
+fn a_list_of_an_answer_that_does_not_read_is_a_fault_and_nothing_is_sent_past_it() {
+    let (mut world, _) = World::base();
+    let (e11, e12) = with_daughters(&mut world);
+    world.claim(N, &e11, &format!("{E}.1.1.1"));
+    let (dialer, _, _, _, p) = publisher_over(world);
+    let asked = Inputs { supersede: vec![a(&e11), a(&e12)], ..inputs() };
+    let (e, panel) = enumeration_and_panel(&p, &asked);
+    let own = json!({"active": true, "claim": format!("{N}.0.2.9"), "home": N, "new": format!("{E}.1.1.1"), "old": e11});
+    let without = |member: &str| {
+        let mut claim = own.clone();
+        claim.as_object_mut().unwrap().remove(member);
+        claim
+    };
+    let unread = |fault: Fault, op: &str| assert!(matches!(&fault, Fault::Shape { op: of, .. } if of == op), "{op}: {fault:?}");
+    for claims in [json!([without("home")]), json!([own, without("claim")]), json!([7, own]), json!(null), json!("none")] {
+        dialer.world().damaged = vec![("in_claims", "/claims", claims.clone())];
+        dialer.clear();
+        unread(build(&p, &asked, &e, &panel, &switched(None)).expect_err("claims that do not read"), "in_claims");
+        assert_eq!(dialer.frames("in_claims").len(), 1, "{claims}: ended at the first daughter's read");
+    }
+    dialer.world().damaged = vec![("find_links_v", "/addrs", json!([format!("{N}.0.2.1"), "1.0.x"]))];
+    unread(enumerate(&p, &asked).expect_err("a discovery that does not read"), "find_links_v");
+    dialer.world().damaged = Vec::new();
+    assert!(matches!(build(&p, &asked, &e, &panel, &switched(None)), Ok(Built::Request(request)) if request.supersede == [a(&e12)]), "the same reads, whole: the claimed daughter dropped");
+    let door = Door::new(p.board, p.token);
+    assert_eq!(door.claims(&e11, &frames::in_claims(&e11)).expect("whole").len(), 1);
+    assert!(dialer.frames("publish").is_empty(), "nothing sent");
 }
 
 /// `supersede_refused` REACHES THE CALLER TYPED, never as this library's
@@ -4124,6 +4180,58 @@ fn a_damaged_head_record_sends_nothing_claimed_or_not() {
             other => panic!("claimed {claimed}: {other:?}"),
         }
         assert!(dialer.frames("publish").is_empty(), "claimed {claimed}: no frame: {:?}", dialer.ops());
+    }
+}
+
+/// EVERY CODE OF THE WIRE'S TABLE OF THE SHOT'S REFUSALS HAS ITS ARM HERE. The
+/// table is read off the wire document, each code answered to a send and held
+/// to the arm this test gives it, so a code the wire gains has no place here
+/// until it is given one, and one taken out of a list kept by hand comes out
+/// as the board's refusal verbatim, which is told. Every code of the two lists
+/// stands in the table. `head_moved` alone is the board's verbatim: it answers
+/// a publication that asks for the head, and this request never does.
+#[test]
+fn every_code_of_the_wires_table_has_its_arm_in_the_publication() {
+    let codes = super::send::wire_shot_codes();
+    for code in super::send::SHOT_CODES.iter().chain(&super::send::DEPOSIT_CODES) {
+        assert!(codes.iter().any(|known| known == code), "`{code}` is a code of the table: {codes:?}");
+    }
+    let (world, _) = World::base();
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
+    for code in &codes {
+        let (addr, detail) = match code.as_str() {
+            "withheld" => (O.to_string(), None),
+            "already_published" => (format!("{E}.1"), None),
+            "supersede_refused" => (E.to_string(), Some("base")),
+            "claim_refused" => (E.to_string(), Some("member_stands")),
+            "old_refused" => (D.to_string(), Some("absent")),
+            _ => (D.to_string(), None),
+        };
+        dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": code, "detail": detail, "disposition": "permanent", "op": "publish", "site": {"index": 0, "addr": addr}}));
+        let sent = send(&p, &inputs(), &mut request).unwrap_or_else(|fault| panic!("`{code}`: {fault:?}"));
+        let Sent::Refused(refusal) = sent else { panic!("`{code}`: {sent:?}") };
+        let as_named = match code.as_str() {
+            "publication_over_budget" => matches!(refusal, Refusal::BudgetRace { .. }),
+            "doc_not_registered" => refusal == Refusal::NoSuchDocument,
+            "not_owner" => matches!(refusal, Refusal::UnownedDraft { .. }),
+            "base_superseded" => matches!(refusal, Refusal::BaseSuperseded { .. }),
+            "withheld" => matches!(refusal, Refusal::WindowWithheld { .. }),
+            "already_published" => matches!(refusal, Refusal::Twin { .. }),
+            "kept_place_moved" => matches!(refusal, Refusal::KeptPlaceMoved { .. }),
+            "stray_place_unrecorded" => matches!(refusal, Refusal::OwnFault(OwnFault::StrayPlace { .. })),
+            "claim_refused" => matches!(refusal, Refusal::ClaimRefused { .. }),
+            "supersede_refused" => matches!(refusal, Refusal::SupersedeRefused { .. }),
+            "head_moved" => matches!(&refusal, Refusal::Other(Halt::Refused(r)) if r.code == "head_moved"),
+            "source_not_registered" | "bad_ispan" | "private_source_versionless" | "base_not_in_chain" | "base_extent_too_large" | "too_many_values" | "dangling_source" | "too_many_ispans" => {
+                refusal == Refusal::OwnFault(OwnFault::Shot { code: code.clone() })
+            }
+            "link_home_refused" | "old_refused" | "duplicate_original" | "read_with_in_links" | "retract_refused" | "original_refused" | "read_with_refused" => {
+                matches!(&refusal, Refusal::OwnFault(OwnFault::Deposit { code: of, .. }) if of == code)
+            }
+            new => panic!("the wire's table names `{new}`, which has no arm here: give the publication one, and its place in this test"),
+        };
+        assert!(as_named, "`{code}` comes out as {refusal:?}");
     }
 }
 

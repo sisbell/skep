@@ -17,9 +17,10 @@
 //! rows `3.54` to `3.59` as `rows.rs` spells them, the rail record
 //! `3.60`, the steward's classification `3.61`, the two media cell kinds
 //! `3.88` and `3.89`, the grant `3.90` and the consumption marker `3.91` —
-//! the two designations the map pins and no code names yet, the file
-//! metadata family's parent `3.27` with its sub-rows `3.27.1` to `3.27.3` and
-//! mode's two values, and the tree designation `3.28`; the core set the
+//! the file-metadata family's parent `3.27` with its sub-rows `3.27.1` to
+//! `3.27.3` and mode's two values, the tree designation `3.28`, and the
+//! tree-state family, a file tree's states — `3.31` its parent, written by
+//! nothing, with `3.31.1` snapshot and `3.31.2` piece; the core set the
 //! seeding plan curates (`3.5` to `3.21` with their subtypes, `3.30`, `3.40`
 //! to `3.45`, `3.50` the meta-type) with `3.4` correction in the plan's own
 //! slot; `3.46` reader-state, the social extension's first, a reader's own
@@ -43,8 +44,10 @@
 //! `3.46` to `3.49`
 //! beyond the built ones, `3.46.2` (reserved for `flagged`), `3.51` to
 //! `3.53` (the registry-machinery reserve, unallocated), `3.87` (reserved
-//! for the proxy kind), the test-only `3.90.1`, and every range the map
-//! marks unallocated — nothing is named at an ordinal nobody allocated.
+//! for the proxy kind), the test-only `3.90.1`, what is left of the
+//! tree-state family's range `3.31` to `3.39` past its three rows, and every
+//! range the map marks unallocated — nothing is named at an ordinal nobody
+//! allocated.
 //! Nor at the two the map allocates with their pins held (commons-map
 //! decision 11 (d), (h)): `3.26` run-of, a run's record, pinned once the
 //! prototype has tried a run's document, and `3.63.7` uses, the code-link
@@ -599,14 +602,16 @@ const SPELLINGS: &[Spelling] = &[
         purpose: "The file-metadata family's parent: a tree's statements about a document — \
                   its path, its mode, a symlink — each a kind under this one, homed in the \
                   tree; a link typed at the parent itself is written by nothing.",
-        endsets: "from: the name's text in the tree's journal, or empty for a bare fact; to: \
-                  the document the statement is about.",
+        endsets: "from: the name's text (published text in a file tree, text of the tree's own \
+                  document in any other tree), or empty for a bare fact; to: the document the \
+                  statement is about.",
     },
     Spelling {
         ordinals: &[27, 1],
         name: "path",
         purpose: "A tree's statement of a document's path.",
-        endsets: "from: the path's text in the tree's journal; to: the document.",
+        endsets: "from: the path's text (published text in a file tree, text of the tree's own \
+                  document in any other tree); to: the document.",
     },
     Spelling {
         ordinals: &[27, 2],
@@ -623,29 +628,57 @@ const SPELLINGS: &[Spelling] = &[
     Spelling {
         ordinals: &[27, 2, 2],
         name: "regular",
-        purpose: "The mode regular (git 100644), written only to undo executable.",
+        purpose: "The mode regular (git 100644): it undoes executable in a tree that is no file \
+                  tree; a file tree writes none, its state naming the executable link or not.",
         endsets: "from: empty; to: the document.",
     },
     Spelling {
         ordinals: &[27, 3],
         name: "symlink",
-        purpose: "A tree's statement that a path is a symlink to a target, both texts in the tree's journal.",
+        purpose: "A tree's statement that a path is a symlink to a target, both texts published \
+                  text in a file tree and text of the tree's own document in any other tree.",
         endsets: "from: the symlink's own path text; to: its target's text.",
     },
     Spelling {
         ordinals: &[28],
         name: "tree-designation",
-        purpose: "The tree designation: an account's doc 1 names a tree's journal, the \
-                  document that holds the tree's snapshots and its file metadata.",
-        endsets: "from: the account's doc 1; to: the tree's journal.",
+        purpose: "The tree designation: an account's doc 1 names a file tree's home, the \
+                  document that holds the tree's snapshots and its names; for file trees alone.",
+        endsets: "from: the account's doc 1; to: the tree.",
     },
-    // ── lang, and the social set (3.40–3.45) ─────────────────────────────
+    // ── lang (3.30) ──────────────────────────────────────────────────────
     Spelling {
         ordinals: &[30],
         name: "lang",
         purpose: "The language of a passage; the language code rides as a parameter span.",
         endsets: "from: empty; to: the passage.",
     },
+    // ── a file tree's states (3.31–3.39) ─────────────────────────────────
+    Spelling {
+        ordinals: &[31],
+        name: "tree-state",
+        purpose: "The tree-state family's parent: a file tree's states — a snapshot, and a \
+                  piece of one — each a kind under this one, homed in the tree; a link typed \
+                  at the parent itself is written by nothing.",
+        endsets: "from and to: as the rows under it say.",
+    },
+    Spelling {
+        ordinals: &[31, 1],
+        name: "snapshot",
+        purpose: "A snapshot: one state of a file tree, homed in the tree.",
+        endsets: "from: the words of the record that made the state, or empty where there is \
+                  none; to: what the state holds, each by address: a file's version, a name \
+                  link of the tree, a piece.",
+    },
+    Spelling {
+        ordinals: &[31, 2],
+        name: "piece",
+        purpose: "A piece: a part of a file tree's state, a folder's share of it, homed in the \
+                  tree.",
+        endsets: "from: empty; to: what a snapshot's may name, each by address: a file's \
+                  version, a name link of the tree, a piece.",
+    },
+    // ── the social set (3.40–3.45) ───────────────────────────────────────
     Spelling {
         ordinals: &[40],
         name: "follow",
@@ -939,10 +972,10 @@ const SPELLINGS: &[Spelling] = &[
     Spelling {
         ordinals: &[63, 2],
         name: "concerns",
-        purpose: "An issue is about this code; one to a tree's manifest makes its document an \
-                  issue of that tree.",
-        endsets: "from: the issue's words (why, who), or its title in the one to the manifest; \
-                  to: the code, or the tree.",
+        purpose: "An issue is about this code; one to a tree makes its document an issue of \
+                  that tree.",
+        endsets: "from: the issue's words (why, who), or its title in the one to the tree; to: \
+                  the code, or the tree.",
     },
     Spelling {
         ordinals: &[63, 3],
@@ -1025,7 +1058,8 @@ const SPELLINGS: &[Spelling] = &[
         ordinals: &[101],
         name: "author",
         purpose: "The author: a link from the author's name to the whole document; made from outside a document, a claim that the author is really someone else (LM 4/52).",
-        endsets: "from: the author's name; to: the document.",
+        endsets: "from: the author's name; to: the document, or the passages of it the named \
+                  author wrote.",
     },
     Spelling {
         ordinals: &[102],

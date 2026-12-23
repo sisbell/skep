@@ -4,8 +4,8 @@
 //! audit-view classes (PUB-kickoff D3) — the registry's among them: the
 //! binding, the takedown record and the policy link with their subtype
 //! rows by prefix, and the registration's request rows, answer rows and
-//! approval link, each at its own row (REG-1.44, REG-1.46) — for the one
-//! question the write path
+//! approval link, each at its own row (REG-1.44, REG-1.46) — and by a file
+//! tree's two, its states and its names, for the one question the write path
 //! asks that the fold does not: which refusal a `nullify`'s target class
 //! earns. It reads the fold's recognition — [`TypeAddrs::kind_of`] and
 //! [`single_address`], in `crate::shape` — and changes none of it; nothing
@@ -15,22 +15,29 @@ use skep_address::{is_prefix, subtree_of, Address, Span};
 
 use crate::shape::{single_address, sole_span, CredentialKind, TypeAddrs};
 
-/// PUB-6.64's members, the record classes read under the audit view.
+/// PUB-6.64's members, the classes of link a `nullify` is refused at.
 ///
-/// The publication spec reads each class's honored state under the audit
-/// view, so a `nullify` of one clears nothing and is refused at the write
-/// path. The list is the members' list and never the boundary: the next
-/// audit-view class is one arm here — with its
-/// [`AuditClass::requires_published_home`] and
-/// [`AuditClass::requires_published_new`] answers, which the compiler
+/// Most are read under the audit view: the publication spec reads such a
+/// class's honored state there, so a `nullify` of one clears nothing. The
+/// others are read under the active view and stand on a ground of their own,
+/// which each says at its arm: a fact of its maker's past act
+/// ([`AuditClass::Supersession`], [`AuditClass::Correspondence`]), and what
+/// a published file tree's later states rest on ([`AuditClass::TreeState`],
+/// [`AuditClass::TreeName`]).
+///
+/// The list is the members' list and never the boundary. The next class is
+/// one arm here, with its [`AuditClass::requires_published_home`],
+/// [`AuditClass::requires_published_new`] and
+/// [`AuditClass::requires_snapshot_in_home`] answers, which the compiler
 /// demands, and its entry in this type's own list of classes, which it does
-/// not — and an address at [`WriteTypes::new`], one or more, which refuses a
-/// builder that gives a class none, with no edit to any rule that reads
-/// them. Which type
-/// address each class sits at is the caller's to supply (the commons ledger's
-/// numbers, pinned in the engine; M7's own reserved tumbler for the
-/// supersession claim) — this crate is parametric over them exactly as it is
-/// over the three credential addresses (AUTH-7.1).
+/// not; and an address at [`WriteTypes::new`], one or more, which refuses a
+/// builder that gives a class none. The refusal that reads them takes no edit
+/// where it reads the class's keys already. A class with a key of its own
+/// brings one more answer here and, in the refusal, the read that answers it.
+/// Which type address each class sits at is the caller's to supply (the
+/// commons ledger's numbers, pinned in the engine; M7's own reserved tumbler
+/// for the supersession claim) — this crate is parametric over them exactly
+/// as it is over the three credential addresses (AUTH-7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AuditClass {
     /// The succession pair's `successor-of` claim (PUB-7.63).
@@ -163,6 +170,33 @@ pub enum AuditClass {
     /// record is homed in a doc 1 by rule, so membership waits on no home
     /// read.
     Registration,
+    /// A file tree's states: its snapshots and their pieces.
+    ///
+    /// It is a member only where the link's own home is published:
+    /// [`AuditClass::requires_published_home`] answers `true`. The class sits
+    /// at its family's parent, so a snapshot, a piece and a link typed at the
+    /// bare parent are members by prefix (L10). They are read under the
+    /// active view, and the ground is what a tree is: every later state names
+    /// the one before it, so to retract the current snapshot would roll a
+    /// published tree back for every reader and leave each later one resting
+    /// on a state no reader finds, and to retract a piece would split a state
+    /// a snapshot still names. A state is changed by a later snapshot. In a
+    /// private home nothing rests on a snapshot, and its owner may retract
+    /// it as any link.
+    TreeState,
+    /// The names a file tree gives its files: a path, a mode, a symlink.
+    ///
+    /// It is a member only where the link's own home is published and holds
+    /// a snapshot: [`AuditClass::requires_published_home`] and
+    /// [`AuditClass::requires_snapshot_in_home`] both answer `true`. The
+    /// class sits at the file-metadata family's parent, so every kind beneath
+    /// it is a member by prefix (L10). It is read under the active view, and
+    /// the ground is [`AuditClass::TreeState`]'s: a state names each of its
+    /// names by address, so a name retracted would vanish from a state that
+    /// still names it. A home with no snapshot is no file tree, or is one no
+    /// state of which stands yet, and its owner may retract its names; so
+    /// may a private tree's.
+    TreeName,
 }
 
 impl AuditClass {
@@ -171,11 +205,12 @@ impl AuditClass {
     /// The language enumerates no enum's arms, so it is kept by hand: the
     /// compiler does not hold it to the enum, and the suite holds it only to
     /// the classes its fixture names. It sits beside
-    /// [`AuditClass::requires_published_home`] and
-    /// [`AuditClass::requires_published_new`], whose exhaustive matches are
-    /// where a new class first fails to compile, so the class joins it in
+    /// [`AuditClass::requires_published_home`],
+    /// [`AuditClass::requires_published_new`] and
+    /// [`AuditClass::requires_snapshot_in_home`], whose exhaustive matches
+    /// are where a new class first fails to compile, so the class joins it in
     /// that edit.
-    const ALL: [AuditClass; 13] = [
+    const ALL: [AuditClass; 15] = [
         AuditClass::SuccessorOf,
         AuditClass::DelegatorEndorsement,
         AuditClass::ConsumptionMarker,
@@ -189,6 +224,8 @@ impl AuditClass {
         AuditClass::Supersession,
         AuditClass::Correspondence,
         AuditClass::Registration,
+        AuditClass::TreeState,
+        AuditClass::TreeName,
     ];
 
     /// Returns whether membership needs the link's own home published.
@@ -203,7 +240,9 @@ impl AuditClass {
     /// membership waits on the link's home.
     pub fn requires_published_home(self) -> bool {
         match self {
-            AuditClass::StewardClassification => true,
+            AuditClass::StewardClassification | AuditClass::TreeState | AuditClass::TreeName => {
+                true
+            }
             AuditClass::SuccessorOf
             | AuditClass::DelegatorEndorsement
             | AuditClass::ConsumptionMarker
@@ -255,7 +294,44 @@ impl AuditClass {
             | AuditClass::TakedownRecord
             | AuditClass::PolicyLink
             | AuditClass::Correspondence
-            | AuditClass::Registration => false,
+            | AuditClass::Registration
+            | AuditClass::TreeState
+            | AuditClass::TreeName => false,
+        }
+    }
+
+    /// Returns whether membership needs a snapshot in the link's own home.
+    ///
+    /// Where it answers `true`, a link of this class is a member only where
+    /// the document it is homed in holds a file tree's snapshot; in any other
+    /// home it is an ordinary link. A tree's names alone answer `true`: the
+    /// file-metadata family serves every tree, and the names of a tree that
+    /// keeps no snapshot stay its owner's to retract.
+    ///
+    /// The key stands beside [`AuditClass::requires_published_home`] and is
+    /// answered the same way: the type half is [`WriteTypes::target_class`]'s,
+    /// and the look for a snapshot is a world read this crate cannot take, so
+    /// the caller takes it, keyed on this answer and never on a variant it
+    /// names. Matched exhaustively with no wildcard, so a new class does not
+    /// compile until it says whether its membership waits on what its home
+    /// holds.
+    pub fn requires_snapshot_in_home(self) -> bool {
+        match self {
+            AuditClass::TreeName => true,
+            AuditClass::SuccessorOf
+            | AuditClass::DelegatorEndorsement
+            | AuditClass::ConsumptionMarker
+            | AuditClass::JournalDesignation
+            | AuditClass::RailRecord
+            | AuditClass::StewardClassification
+            | AuditClass::Replaces
+            | AuditClass::Binding
+            | AuditClass::TakedownRecord
+            | AuditClass::PolicyLink
+            | AuditClass::Supersession
+            | AuditClass::Correspondence
+            | AuditClass::Registration
+            | AuditClass::TreeState => false,
         }
     }
 }
@@ -278,11 +354,13 @@ pub enum TargetClass {
     /// Retraction is never a second revocation path: a share is withdrawn by
     /// revoking it.
     Grant,
-    /// A class read under the audit view (PUB-6.64), recognized by type.
+    /// A class of PUB-6.64's list, recognized by type.
     ///
-    /// Where [`AuditClass::requires_published_home`] holds, the link is a
-    /// member only if its own home is published — the one half of membership
-    /// this pure classifier leaves to its caller.
+    /// The class's keys are the half of membership this pure classifier
+    /// leaves to its caller: where [`AuditClass::requires_published_home`],
+    /// [`AuditClass::requires_published_new`] or
+    /// [`AuditClass::requires_snapshot_in_home`] answers `true`, the link is
+    /// a member only if what that key asks holds as well.
     AuditView(AuditClass),
 }
 
@@ -290,7 +368,7 @@ pub enum TargetClass {
 ///
 /// It is a copy of the fold's three credential kinds (PUB-kickoff D3) —
 /// [`TypeAddrs`] and its `kind_of`, untouched and the one rule the fold reads
-/// — widened beside them by the grants class and PUB-6.64's audit-view
+/// — widened beside them by the grants class and PUB-6.64's
 /// classes, for the one question the write path asks that the fold does not:
 /// which refusal a `nullify`'s target class earns. Constructed once by the
 /// daemon from the credential types it already holds and the class addresses

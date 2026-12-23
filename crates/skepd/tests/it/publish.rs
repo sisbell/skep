@@ -1215,6 +1215,67 @@ fn the_birth_version_is_one_commit_and_a_refused_shot_leaves_no_residue() {
     sd.shutdown();
 }
 
+/// A version may hold no words (PUB-1642).
+///
+/// A shot whose `ispans` is the empty list is acked as any other, in one
+/// commit, and its member reads back empty to a guest: the birth version of
+/// an edition born empty, and the version after one that held words, which
+/// the bare address then floats to while the version before it reads as it
+/// did. And so is a shot that names its change, where the change takes out
+/// every position of the base and places none.
+#[test]
+fn a_version_may_be_published_with_no_words() {
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let e = edition(port, &signed);
+    let empty = |doc: &str| {
+        let v = op(port, None, &format!(r#"{{"op":"retrieve_doc_v_span_set","doc":"{doc}"}}"#));
+        expect_resp(&v, "span_set")["set"] == serde_json::json!([])
+    };
+
+    // The birth version, of no words.
+    let frame = publish_frame(&e, None, None, &[]);
+    assert!(frame.contains(r#""ispans":[]"#), "the frame names no ispan: {frame}");
+    let before = head_position(port);
+    let birth = acked_addr(&op(port, Some(&signed), &frame));
+    assert_eq!(birth, format!("{e}.1"), "the chain's first member");
+    let entry = one_entry(port, before, "the birth version of no words");
+    assert_eq!(
+        (entry["op"].as_str(), &entry["docs"]),
+        (Some("publish"), &serde_json::json!([birth]))
+    );
+    assert!(
+        empty(&birth) && empty(&e),
+        "the member reads back empty, and the bare address with it"
+    );
+
+    // A version that holds words, then one that holds none.
+    let d = draft_with(port, &bare, "abc");
+    let worded = shot(
+        port,
+        &signed,
+        &e,
+        Some((&birth, 0)),
+        Some(&d),
+        &[ispan(&d, &format!("{d}.0.1.1"), 3)],
+    );
+    assert_eq!(
+        (worded.as_str(), text(port, &worded, 1, 3).as_str()),
+        (format!("{e}.2").as_str(), "abc")
+    );
+    let emptied = shot(port, &signed, &e, Some((&worded, 3)), None, &[]);
+    assert_eq!(emptied, format!("{e}.3"), "the chain's next member");
+    assert!(empty(&emptied) && empty(&e), "it reads back empty, and the bare address floats to it");
+    assert_eq!(text(port, &worded, 1, 3), "abc", "the version before it reads as it did");
+
+    // The change form: every position of the base out, none in — off a base
+    // that is no longer the head, so the member is that base's daughter.
+    let frame = publish_frame_by_stretches(&e, (&worded, 3), None, &[(1, 3, 0)], &[]);
+    let cleared = acked_addr(&op(port, Some(&signed), &frame));
+    assert_eq!(cleared, format!("{worded}.1"));
+    assert!(empty(&cleared), "a change that leaves nothing standing reads back empty");
+    sd.shutdown();
+}
+
 /// THE KEPT PLACES ON THE WIRE (the link-sets design §5.7; wire.md §The
 /// publish shot and head-float, the kept places; §Arrangement, `places`): a
 /// shot carrying, beside its `ispans`, the place a draft-native ispan held in

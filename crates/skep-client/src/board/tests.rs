@@ -313,6 +313,68 @@ fn the_type_constants_are_the_wires_spellings() {
     assert_eq!(frames::end_span("1.0.1.0.1.0.1.4", 2), json!({"start":"1.0.1.0.1.0.1.4","width":"2"}), "a request end's span: the width a natural");
 }
 
+/// Checks that each type constant names the vocabulary's row it is said to.
+///
+/// Every public constant of the client that names a commons type is held to
+/// the row of its name in `skep-registry`'s table, which spells each address
+/// once: the frames' types, the three credential kinds, and the formatting
+/// line's families with the one inline style it leaves out. A constant that
+/// joins `frames.rs` joins here: its source is read for the `T_` names it
+/// declares. `T_SUPERSEDES` and `T_RETRACTION` are the format's reserved
+/// tumblers and no rows, so they stand outside.
+#[cfg(feature = "acting")]
+#[test]
+fn every_type_constant_is_the_tables_row_of_its_name() {
+    use crate::publication::enumerate::{FORMATTING_TYPES, INLINE_MARK};
+
+    let of_frames = [
+        ("T_GRANT", frames::T_GRANT, "grant"),
+        ("T_REPLACES", frames::T_REPLACES, "replaces"),
+        ("T_CORRESPONDENCE", frames::T_CORRESPONDENCE, "correspondence"),
+        ("T_HELD_REMOVAL", frames::T_HELD_REMOVAL, "held-removal"),
+        ("T_MARKS", frames::T_MARKS, "marks"),
+        ("T_FIXES", frames::T_FIXES, "fixes"),
+        ("T_CONCERNS", frames::T_CONCERNS, "concerns"),
+        ("T_FOUND_WHILE", frames::T_FOUND_WHILE, "found-while"),
+        ("T_READ_WITH", frames::T_READ_WITH, "read-with"),
+        ("T_EDITION", frames::T_EDITION, "edition"),
+        ("T_MAIL", frames::T_MAIL, "mail"),
+        ("T_SNAPSHOT", frames::T_SNAPSHOT, "snapshot"),
+        ("T_PIECE", frames::T_PIECE, "piece"),
+        ("T_PATH", frames::T_PATH, "path"),
+        ("T_EXECUTABLE", frames::T_EXECUTABLE, "executable"),
+        ("T_SYMLINK", frames::T_SYMLINK, "symlink"),
+        ("T_TREE_DESIGNATION", frames::T_TREE_DESIGNATION, "tree-designation"),
+        ("T_TITLE", frames::T_TITLE, "title"),
+        ("T_AUTHOR", frames::T_AUTHOR, "author"),
+    ];
+    let declared: Vec<&str> = include_str!("frames.rs")
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub const T_")?.split_once(':'))
+        .map(|(name, _)| name)
+        .collect();
+    let listed: Vec<&str> = of_frames.iter().map(|(name, ..)| &name["T_".len()..]).collect();
+    assert_eq!(listed, declared, "the types frames.rs declares, in its order");
+
+    let elsewhere = [
+        ("T_ENROLL", T_ENROLL, "enroll"),
+        ("T_RETIRE", T_RETIRE, "retire"),
+        ("T_CLAIM", T_CLAIM, "claim"),
+        ("FORMATTING_TYPES[0]", FORMATTING_TYPES[0], "heading"),
+        ("FORMATTING_TYPES[1]", FORMATTING_TYPES[1], "paragraph"),
+        ("FORMATTING_TYPES[2]", FORMATTING_TYPES[2], "inline"),
+        ("INLINE_MARK", INLINE_MARK, "mark"),
+    ];
+    for (constant, spelled, name) in of_frames.into_iter().chain(elsewhere) {
+        let rows: Vec<String> = skep_registry::vocabulary()
+            .iter()
+            .filter(|row| row.name == name)
+            .map(|row| row.address.to_string())
+            .collect();
+        assert_eq!(rows, [spelled], "{constant} is the table's row named {name}");
+    }
+}
+
 /// The most room a position of a read by identity takes is the constant's.
 ///
 /// An `i_delivery` item is spelled as the board marshals one, a comma after

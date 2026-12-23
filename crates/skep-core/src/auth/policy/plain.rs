@@ -17,10 +17,10 @@ use std::sync::LazyLock;
 use skep_address::{document_of, validate, Address};
 use skep_arrangement::{trunk_of, Caller, Deposit};
 use skep_engine::types::{
-    t_approval, t_binding, t_consumption_marker, t_correspondence, t_endorse, t_grant,
-    t_journal_designation, t_policy_link, t_rail_record, t_replaces, t_reply_approved,
+    t_approval, t_binding, t_consumption_marker, t_correspondence, t_endorse, t_file_metadata,
+    t_grant, t_journal_designation, t_policy_link, t_rail_record, t_replaces, t_reply_approved,
     t_reply_denied, t_reply_refused, t_request_board_carries_on, t_request_fresh,
-    t_steward_classification, t_successor_of, t_takedown, IDENTITY_TYPES,
+    t_steward_classification, t_successor_of, t_takedown, t_tree_state, IDENTITY_TYPES,
 };
 use skep_febe::Op;
 use skep_identity::{
@@ -28,8 +28,9 @@ use skep_identity::{
 };
 use skep_kernel::Attestation;
 use skep_links::{
-    base_ispans, enc, is_correspondence_class, is_replaces_class, price_publication_reads, registry,
-    EndArg, Endset, HasLinks, LinkView, NamedAddress, PublishTarget, ReadPrice, ShippedType, SlotArg,
+    base_ispans, enc, is_correspondence_class, is_replaces_class, price_publication_reads,
+    registry, EndArg, Endset, HasLinks, LinkView, NamedAddress, PublishTarget, ReadPrice,
+    ShippedType, SlotArg, View,
 };
 use skep_namespace::{
     first_document_address, system_account, HasM3, PrincipalId, BOOTSTRAP_PRINCIPAL,
@@ -46,7 +47,7 @@ use skep_engine::World;
 /// same three credential kinds (a clone of the engine's one frozen
 /// instance, so the fold and the write path cannot disagree about a
 /// credential), widened beside them by the grants class and PUB-6.64's
-/// audit-view members. Read by [`nullify_refusal`] alone — the target's
+/// members. Read by [`retraction_class_refusal`] alone — the target's
 /// class, and through [`old_is_the_makers_own`] the class of a supersession
 /// claim's `old`; the fold and `deposits_credential_link` read
 /// [`IDENTITY_TYPES`] (`kind_of`, the I2 rule, takes none of these classes —
@@ -77,10 +78,17 @@ use skep_engine::World;
 /// link-sets design §5.7; the publish shot's own record class) — a subtype
 /// under counterpart `3.102`, which is no class address, so the parent stays
 /// an ordinary type and the prefix-free assertion below holds against every
-/// other class (none is `3.102`). Adding a member of PUB-6.64's class is one
-/// `AuditClass` arm and one address in this list; the refusal that reads
-/// them takes no edit. The list order is the recognition order and every
-/// address is pairwise prefix-free.
+/// other class (none is `3.102`). A file tree's two classes sit at their
+/// families' parents, `3.31` and `3.27`, so a snapshot, a piece, and each kind
+/// of name is a member by prefix; the tree's designation `3.28` is under
+/// neither, and its retraction lands.
+///
+/// Adding a member of PUB-6.64's class is one `AuditClass` arm and one
+/// address in this list, and the refusal that reads them takes no edit where
+/// it reads the class's keys already. A class with a key of its own brings
+/// that key's read to the refusal, as the names of a file tree brought the
+/// look for a snapshot in their home ([`holds_a_snapshot`]). The list order
+/// is the recognition order and every address is pairwise prefix-free.
 ///
 /// # Panics
 ///
@@ -112,6 +120,8 @@ fn write_types() -> &'static WriteTypes {
                 (AuditClass::Registration, t_reply_refused().clone()),
                 (AuditClass::Registration, t_reply_denied().clone()),
                 (AuditClass::Registration, t_approval().clone()),
+                (AuditClass::TreeState, t_tree_state().clone()),
+                (AuditClass::TreeName, t_file_metadata().clone()),
             ],
         )
     });
@@ -173,7 +183,7 @@ fn supersedes_type() -> Address {
 ///   path — a share is withdrawn by *revoking* it (a superseding grant
 ///   record, in the supersession shape).
 /// * audit-view class (PUB-6.64) → `nullify_audit_view`, one code for the
-///   class list: the honored state is read under the audit view, so a landed
+///   class list: most members' state is read under the audit view, so a landed
 ///   retraction would drop the record from the active-view reads that serve
 ///   it (PUB-6.13, PUB-6.20) and make PUB-4.12's "a nullified marker still
 ///   consumes" false — and, at the `replaces` link a grant is deposited with
@@ -184,7 +194,15 @@ fn supersedes_type() -> Address {
 ///   home is published (RES-207, keyed on the type *and* on
 ///   `published(document_of(target))` — the same read the publish-class
 ///   gate takes one slot earlier, no read added); draft-homed it is an
-///   ordinary link, admitted. The supersession claim (`assert_sup`'s and
+///   ordinary link, admitted. A file tree's states — a snapshot, a piece —
+///   are members on the same key: in a published home each later state rests
+///   on them, and in a private one nothing does. The names a file tree gives
+///   its files are members where that home is published *and* holds a
+///   snapshot, the look [`holds_a_snapshot`] takes: a state names its names
+///   by address, so one retracted would vanish from a state that still names
+///   it, while the names of a tree that keeps no state are its owner's to
+///   retract. Both are read under the active view; what a retraction would
+///   break is what later links rest on. The supersession claim (`assert_sup`'s and
 ///   `edit_link`'s, typed M7's supersedes ghost) is a member only where the
 ///   claim's `new` — its `to`, single-denoted by the Df-DISC(ii) schema
 ///   every stored claim keeps — is homed in a PUBLISHED document (the
@@ -533,6 +551,14 @@ pub fn publication_base(world: &World, op: &mut Op) {
 /// — the one producer behind [`nullify_refusal`] and
 /// [`retract_class_refusal`]: the target's link and its class, read the same
 /// for every caller, then the token chosen last.
+///
+/// A class is a member under the keys it answers, each a fact of the target:
+/// its own home published, a snapshot in that home, or its two ends
+/// (`AuditClass`'s three answers). Where a key fails the link is an ordinary
+/// one and this answers nothing. **What this costs:** the target's link, a
+/// publication read for a class keyed on its home, and for a file tree's
+/// names in a published home the look, two seeks at most whatever the home
+/// holds; the ends' key reads one link more.
 fn retraction_class_refusal(
     world: &World,
     home: &Address,
@@ -544,11 +570,15 @@ fn retraction_class_refusal(
     let class = write_types().target_class(link.type_slot())?;
     let m3 = world.m3();
     let claimed = world.identity().claimant().is_some();
-    // The class's own token, chosen before entitlement is consulted — the
-    // arms carrying keys of their own are the home-conditional class's
-    // (RES-207, `AuditClass::requires_published_home` — the classification
-    // link alone): the link's own home published; and the endpoint-
-    // conditional class's (`AuditClass::requires_published_new` — the
+    // The class's own token, chosen before entitlement is consulted. The
+    // arms carrying keys of their own are three, each read off the class's
+    // answer. The home's (RES-207, `AuditClass::requires_published_home` —
+    // the classification link, a file tree's states and its names): the
+    // link's own home published. The snapshot's
+    // (`AuditClass::requires_snapshot_in_home` — a file tree's names alone):
+    // a snapshot held in that same home, looked for only once the home is
+    // known to be published, so a private home costs no look. And the
+    // endpoints' (`AuditClass::requires_published_new` — the
     // supersession claim alone, PUB-6.64): the home of the link the claim's
     // `to` denotes published, and the link its `from` denotes the claim's
     // maker's own — by its subject where it is a credential, by its seat
@@ -566,6 +596,12 @@ fn retraction_class_refusal(
         TargetClass::AuditView(audit_class)
             if audit_class.requires_published_home()
                 && !document_of(target).as_ref().is_some_and(|d| published(world, d)) =>
+        {
+            return None
+        }
+        TargetClass::AuditView(audit_class)
+            if audit_class.requires_snapshot_in_home()
+                && !document_of(target).as_ref().is_some_and(|d| holds_a_snapshot(world, d)) =>
         {
             return None
         }
@@ -589,6 +625,52 @@ fn retraction_class_refusal(
         return None;
     }
     Some(token)
+}
+
+/// Returns whether the document `home` holds a file tree's snapshot, the key
+/// of the class of a tree's names.
+///
+/// It asks the link store for the home's first link of each of two types
+/// ([`SNAPSHOT_TYPES`]) and stops at the first there is: a snapshot, or a link
+/// typed at the family's bare parent, which is a state of the tree by its
+/// type and of no kind yet. A piece alone is no snapshot, being a part of a
+/// state no link of the home names. A retracted snapshot counts: the look
+/// reads the audit view, so it takes one key at most of each type, and a
+/// home whose names were held once stays one whose names are held.
+///
+/// **What this costs:** two seeks at most, one a type, whatever the home
+/// holds (`LinkState::first_typed_in`).
+///
+/// # Panics
+///
+/// Panics if `home` is not a document address, which `document_of` of a link
+/// always is.
+fn holds_a_snapshot(world: &World, home: &Address) -> bool {
+    SNAPSHOT_TYPES.iter().any(|ty| world.links().first_typed_in(home, ty, View::Audit).is_some())
+}
+
+/// The types a file tree's snapshot stands under in the look for one: the
+/// kind `snapshot`, and its family's parent.
+///
+/// The parent is the engine's pin. The kind is no pin, since it would stand
+/// under the parent's prefix, so its address is read off the vocabulary's
+/// table by the row's name ([`snapshot_type`]). Built once, at the first look.
+static SNAPSHOT_TYPES: LazyLock<[Endset; 2]> =
+    LazyLock::new(|| [enc([&snapshot_type()]), enc([t_tree_state()])]);
+
+/// Returns the address of the type `snapshot`, a file tree's state, as the
+/// vocabulary's table holds it.
+///
+/// # Panics
+///
+/// Panics where the table holds no row of that name, which this build's
+/// does.
+fn snapshot_type() -> Address {
+    skep_registry::vocabulary()
+        .iter()
+        .find(|row| row.name == "snapshot")
+        .map(|row| row.address.clone())
+        .expect("the vocabulary's table holds a row named `snapshot`")
 }
 
 /// Returns whether the link a claim's `to` denotes is homed in a published

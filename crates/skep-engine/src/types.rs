@@ -55,9 +55,19 @@
 //! [`t_fixes`], [`t_concerns`], [`t_found_while`] (commons-map decision 11
 //! (g)). The client's publication composition reads all four as record
 //! classes. No daemon index reads them and no refusal keys on them; they
-//! stand last in [`pins_outside_the_registry`], in that order. The three
-//! kinds are two-ordinal pins, built as the correspondence is, and siblings:
-//! the family's parent `3.63` is no pin, so none sits under another's prefix.
+//! follow the link-sets rows in [`pins_outside_the_registry`], in that
+//! order. The three kinds are two-ordinal pins, built as the correspondence
+//! is, and siblings: the family's parent `3.63` is no pin, so none sits under
+//! another's prefix.
+//!
+//! A file tree's rows join as two pins, each a family's parent:
+//! [`t_tree_state`], over a tree's snapshots and their pieces, and
+//! [`t_file_metadata`], over the names a tree gives its files. The daemon's
+//! write path reads both, as two classes a `nullify` is refused at, each
+//! taking the kinds beneath its parent by prefix; no engine index reads
+//! them. They stand last in [`pins_outside_the_registry`], in that order.
+//! No kind of either family is a pin: one would sit under its parent's
+//! prefix.
 //!
 //! The registry's rows (REG-1.14, REG-1.15; commons-map's table of them)
 //! are `skep-registry`'s table, read through readers here —
@@ -401,7 +411,8 @@ pub fn t_succession_policy() -> &'static Address {
 /// consumption marker, the journal designation, the rail record, the
 /// steward's classification, `replaces`, then the link-sets rows: read-with,
 /// the correspondence and the held removal, then the source-control rows:
-/// `marks`, `fixes`, `concerns` and `found-while` — and the list is
+/// `marks`, `fixes`, `concerns` and `found-while`, then a file tree's two
+/// families: its states and its files' metadata — and the list is
 /// the parent's domain as the engine sees it (REG-1.31). A pin that joins
 /// stands last, so the place of every pin before it holds. The three
 /// credential types stand
@@ -413,7 +424,7 @@ pub fn t_succession_policy() -> &'static Address {
 /// suite holds every pin of this list, and the three, to be an entry of
 /// that domain. The ledger's tests hold this list to be exactly the pins
 /// outside the registry's table but those three.
-pub fn pins_outside_the_registry() -> [&'static Address; 15] {
+pub fn pins_outside_the_registry() -> [&'static Address; 17] {
     [
         t_grant(),
         t_edition(),
@@ -430,6 +441,8 @@ pub fn pins_outside_the_registry() -> [&'static Address; 15] {
         t_fixes(),
         t_concerns(),
         t_found_while(),
+        t_tree_state(),
+        t_file_metadata(),
     ]
 }
 
@@ -610,7 +623,7 @@ pub fn t_fixes() -> &'static Address {
 ///
 /// commons-map.md's agent-link row: "`3.63.2` | concerns — 'this issue is
 /// about that code'" — `from` the issue's words, or its title in the one to
-/// a tree's manifest, `to` the code or the tree; the second kind under the
+/// a tree, `to` the code or the tree; the second kind under the
 /// code-link family. An issue's record, its kind and its subject, which the
 /// client's publication composition reads as a record class (commons-map
 /// decision 11 (g)). No daemon index reads it and no refusal keys on it: the
@@ -631,6 +644,34 @@ pub fn t_concerns() -> &'static Address {
 /// [`t_read_with`] is.
 pub fn t_found_while() -> &'static Address {
     static ADDR: LazyLock<Address> = LazyLock::new(|| commons_subtype(&[63, 6]));
+    &ADDR
+}
+
+// ── a file tree's rows ─────────────────────────────────────────────────────
+
+/// Returns the tree-state family's parent: `1.1.0.1.0.1.0.3.31`.
+///
+/// A file tree's states: a snapshot, one state of the tree, at `3.31.1` and
+/// a piece, a folder's share of a state, at `3.31.2`, each a link homed in
+/// the tree; no link is written at the parent. A `nullify` of either is
+/// refused where the tree is published, since every later state rests on the
+/// ones before it. The class is recognized by this address as a prefix, so
+/// it takes both kinds, and neither is a pin.
+pub fn t_tree_state() -> &'static Address {
+    static ADDR: LazyLock<Address> = LazyLock::new(|| commons_type(31));
+    &ADDR
+}
+
+/// Returns the file-metadata family's parent: `1.1.0.1.0.1.0.3.27`.
+///
+/// What a tree states about a document: its path, its mode, a symlink, each
+/// a kind beneath this one and a link homed in the tree; no link is written
+/// at the parent. A `nullify` of one is refused where the tree is published
+/// and holds a snapshot, since a state names its files' names by address.
+/// The class is recognized by this address as a prefix, so it takes every
+/// kind, and none is a pin.
+pub fn t_file_metadata() -> &'static Address {
+    static ADDR: LazyLock<Address> = LazyLock::new(|| commons_type(27));
     &ADDR
 }
 

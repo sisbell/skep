@@ -5,9 +5,12 @@
 //! AUDIT-VIEW class (PUB-6.64, `nullify_audit_view` — the succession pair,
 //! the consumption marker, the journal designation, the rail record, the
 //! steward's classification link where its home is published, the `replaces`
-//! link a re-share is deposited with, PUB-5.15; and the correspondence
-//! record, the link-sets design §5.7, whose daemon-level cell waits on its
-//! one writer, the publish shot's). Each cell ×
+//! link a re-share is deposited with, PUB-5.15; the correspondence
+//! record, the link-sets design §5.7, that a publish shot mints; and, on the
+//! ground that a published file tree's later states rest on them and not on
+//! the view they are read under, a tree's snapshots and pieces where their
+//! home is published, and the names it gives its files where that home holds
+//! a snapshot too). Each cell ×
 //! the caller classes the pack names: the OWNER (signed), a STRANGER (signed,
 //! non-entitled), the GUEST, and the BARE OWNER on a published home — plus
 //! the negative cell (the edition claim's owner retraction ADMITTED) and the
@@ -41,6 +44,16 @@ const T_EDITION_EXPANDED: &str = "1.1.0.1.0.1.0.3.14.2";
 /// prefix of their kinds (REG-1.21, REG-1.46).
 const T_POLICY_LINK_OWN: &str = "1.1.0.1.0.1.0.3.58.1";
 const T_TAKEDOWN_LIFTED: &str = "1.1.0.1.0.1.0.3.57.2";
+/// A file tree's states — the family's parent, which nothing writes, and its
+/// two kinds — and its designation, which is no member.
+const T_TREE_STATE: &str = "1.1.0.1.0.1.0.3.31";
+const T_SNAPSHOT: &str = "1.1.0.1.0.1.0.3.31.1";
+const T_PIECE: &str = "1.1.0.1.0.1.0.3.31.2";
+const T_TREE_DESIGNATION: &str = "1.1.0.1.0.1.0.3.28";
+/// The names a tree gives its files: a path, a mode's value and a symlink.
+const T_PATH: &str = "1.1.0.1.0.1.0.3.27.1";
+const T_EXECUTABLE: &str = "1.1.0.1.0.1.0.3.27.2.1";
+const T_SYMLINK: &str = "1.1.0.1.0.1.0.3.27.3";
 
 /// A rejection's verdict: the code, or `credential_refused:<token>` for the
 /// daemon-originated family (the `auth_wire` convention).
@@ -448,6 +461,99 @@ fn an_audit_view_class_nullify_is_refused_to_the_owner_and_masked_for_strangers(
     let draft_classification =
         typed_link_addr(port, &bare, &working, &[working.as_str()], &[working.as_str()], T_STEWARD_CLASSIFICATION);
     expect_resp(&nullify(port, Some(&bare), &working, &draft_classification), "ack_addr");
+    sd.shutdown();
+}
+
+/// Checks that a published tree's states are refused retraction, and a
+/// private tree's land.
+///
+/// A snapshot, a piece and a link typed at the family's bare parent, homed in
+/// a published document of the owner's: the signed owner is answered
+/// `nullify_audit_view`, permanent, the bare one the publish-class gate, a
+/// stranger `not_owner`; nothing commits and each link stands. The tree's
+/// designation beside them is no member, and its owner's retraction lands.
+/// The same three homed in a private draft are ordinary links: a stranger is
+/// answered `not_owner` still, and the owner's retraction of each lands.
+#[test]
+fn a_published_trees_states_are_refused_retraction_and_a_private_trees_land() {
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let (_, stranger) = signed_stranger(port, &signed, 954, 54);
+    let states = |token: &str, tree: &str| -> Vec<(&'static str, String)> {
+        [("a tree state", T_TREE_STATE), ("a snapshot", T_SNAPSHOT), ("a piece", T_PIECE)]
+            .map(|(what, ty)| (what, typed_link_addr(port, token, tree, &[], &[tree], ty)))
+            .to_vec()
+    };
+
+    let tree = published_edition(port, &signed);
+    let designation =
+        typed_link_addr(port, &signed, &tree, &[CLAIMANT_DOC1], &[&tree], T_TREE_DESIGNATION);
+    let published = states(&signed, &tree);
+    let before = head_position(port);
+    for (what, target) in &published {
+        let v = nullify(port, Some(&signed), &tree, target);
+        assert_eq!(rejection_verdict(&v), "credential_refused:nullify_audit_view", "{what}: {v}");
+        assert_eq!(v["disposition"].as_str(), Some("permanent"), "{what}: {v}");
+        let v = nullify(port, Some(&bare), &tree, target);
+        assert_eq!(
+            rejection_verdict(&v),
+            "credential_refused:signed_session_required",
+            "{what}: {v}"
+        );
+        assert_not_owner(&nullify(port, Some(&stranger), &tree, target), &tree);
+        assert!(link_resident(port, None, target), "{what}: nothing was retracted");
+    }
+    assert_eq!(head_position(port), before, "the refusals commit nothing");
+    expect_resp(&nullify(port, Some(&signed), &tree, &designation), "ack_addr");
+
+    let look = owner_draft(port, &bare);
+    for (what, target) in &states(&bare, &look) {
+        assert_not_owner(&nullify(port, Some(&stranger), &look, target), &look);
+        let v = nullify(port, Some(&bare), &look, target);
+        assert_eq!(v["resp"].as_str(), Some("ack_addr"), "{what} in a private tree: {v}");
+    }
+    sd.shutdown();
+}
+
+/// Checks that a tree's names are refused retraction only where their
+/// published home holds a snapshot.
+///
+/// A path, a mode's value and a symlink, each homed in a document of the
+/// owner's. Beside a snapshot, or a state typed at the family's bare parent,
+/// in a published home, the owner is answered `nullify_audit_view` and a
+/// stranger `not_owner`. In a published home that holds no state, though
+/// others of the owner's do, or a piece alone, and in a private home that
+/// holds a snapshot, each is an ordinary link and its owner's retraction
+/// lands.
+#[test]
+fn a_trees_names_are_refused_retraction_only_beside_a_snapshot_in_a_published_home() {
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let (_, stranger) = signed_stranger(port, &signed, 955, 55);
+    for (what, tree, state, refused) in [
+        ("a snapshot", published_edition(port, &signed), Some(T_SNAPSHOT), true),
+        ("a state typed at the parent", published_edition(port, &signed), Some(T_TREE_STATE), true),
+        ("no state", published_edition(port, &signed), None, false),
+        ("a piece alone", published_edition(port, &signed), Some(T_PIECE), false),
+        ("a snapshot, in a private home", owner_draft(port, &bare), Some(T_SNAPSHOT), false),
+    ] {
+        if let Some(ty) = state {
+            typed_link_addr(port, &signed, &tree, &[], &[&tree], ty);
+        }
+        for ty in [T_PATH, T_EXECUTABLE, T_SYMLINK] {
+            let name = typed_link_addr(port, &signed, &tree, &[], &[CLAIMANT_DOC1], ty);
+            assert_not_owner(&nullify(port, Some(&stranger), &tree, &name), &tree);
+            let v = nullify(port, Some(&signed), &tree, &name);
+            if refused {
+                assert_eq!(
+                    rejection_verdict(&v),
+                    "credential_refused:nullify_audit_view",
+                    "{ty} beside {what}: {v}"
+                );
+                assert!(link_resident(port, None, &name), "{ty} beside {what}: it stands");
+            } else {
+                assert_eq!(v["resp"].as_str(), Some("ack_addr"), "{ty} beside {what}: {v}");
+            }
+        }
+    }
     sd.shutdown();
 }
 

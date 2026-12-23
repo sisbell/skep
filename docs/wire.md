@@ -2881,9 +2881,13 @@ the actor resolves:
      its revocation. The token reaches the owner of BOTH the record's home
      and the target.
      <!-- design: asked LINK-TYPES supersedes-and-replaces D3 -->
-   * `nullify_audit_view`: the target is of a class whose honored state is
-     read under the AUDIT view. The token reaches the owner of BOTH the
-     record's home and the target. The classes:
+   * `nullify_audit_view`: the target is of a class listed here. Each is
+     kept from retraction on one of three grounds. Most are read under the
+     AUDIT view, where a retraction would change nothing. A supersession
+     claim and a correspondence record are facts of their owner's own past
+     act. A published file tree's states and names are what its later
+     states rest on. The token reaches the owner of BOTH the record's home
+     and the target. The classes:
      - the succession pair: `successor-of` `1.1.0.1.0.1.0.3.59` and the
        delegator endorsement (`endorse`, `1.1.0.1.0.1.0.3.42`);
      - the consumption marker (`1.1.0.1.0.1.0.3.91`) and the journal
@@ -2900,6 +2904,15 @@ the actor resolves:
      - the registration's request rows, answer rows and approval link,
        each at its own address (`1.1.0.1.0.1.0.3.54.1.1`, `…3.54.1.2`,
        `…3.54.2.1`, `…3.54.2.2`, `…3.54.2.3`, `…3.54.4`);
+     - the correspondence record (`1.1.0.1.0.1.0.3.102.1`), which a
+       `publish` writes (§The publish shot and head-float);
+     - a file tree's states (`1.1.0.1.0.1.0.3.31`) with their subtype rows
+       by prefix, a snapshot `…3.31.1` and a piece `…3.31.2`, where the
+       LINK's OWN HOME is published;
+     - the names a file tree gives its files (`1.1.0.1.0.1.0.3.27`) with
+       their subtype rows by prefix, where the LINK's OWN HOME is published
+       and holds a snapshot. A home holds one where a link typed `…3.31` or
+       `…3.31.1` is homed there, retracted or not. A piece alone is none;
      - the SUPERSESSION CLAIM, `assert_sup`'s and `edit_link`'s, typed
        `1.1.0.1.0.1.0.1.4`, where both of these hold:
        - its `new` (its `to`, one address) is homed in a PUBLISHED
@@ -2919,6 +2932,10 @@ the actor resolves:
    * the registration's vouch (`1.1.0.1.0.1.0.3.54.3`);
    * the edition claim (`…3.14`);
    * a draft-homed classification link;
+   * a snapshot, a piece or a name link in a private home, whatever that
+     home holds;
+   * a name link in a home that holds no snapshot;
+   * a file tree's designation (`…3.28`);
    * any other supersession claim.
 
    ONE code covers the list; a client splits the face by the target's
@@ -3764,6 +3781,11 @@ The member's arrangement is the client's `ispans`. Where the shot names
 `stretches`, it is the base with those stretches replaced by the
 `ispans`. §The publish shot and head-float gives what the shot lands,
 its deposits, its price and its refusals.
+
+A member may hold no words. `ispans` may be the empty list, and
+`stretches` may take out every position the copy took and put none in.
+The shot is acked and its member minted. The member reads back empty, but
+for any positions of its base past `base_extent`, which it keeps.
 
 THE TARGET takes one of two forms:
 
@@ -4958,6 +4980,32 @@ revocation it follows, the record at `1.0.1.0.1.0.2.9`.
 {"from":{"addrs":["1.0.1.0.64"]},"home":"1.0.1.0.1","op":"make_link","replaces":"1.0.1.0.1.0.2.9","to":{"addrs":["1.0.2"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.90"]}}
 ```
 
+A file tree's snapshot, one state of the tree `1.0.1.0.66`, homed in the
+tree. Its `from` names the words of the record that made the state. Its
+`to` names, each by address, a file's version, a name link of the tree
+and a piece. Its `replaces` names the snapshot before it.
+
+<!-- wire: request make_link -->
+```json
+{"from":{"spans":[{"start":"1.0.1.0.67.0.1.1","width":"64"}]},"home":"1.0.1.0.66","op":"make_link","replaces":"1.0.1.0.66.0.2.3","to":{"addrs":["1.0.1.0.68.2","1.0.1.0.66.0.2.1","1.0.1.0.66.0.2.4"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.31.1"]}}
+```
+
+A piece of that state, a folder's share of it. Its `from` is the address
+form's empty slot, and it carries no `replaces`.
+
+<!-- wire: request make_link -->
+```json
+{"from":{"addrs":[]},"home":"1.0.1.0.66","op":"make_link","to":{"addrs":["1.0.1.0.69.1","1.0.1.0.66.0.2.2"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.31.2"]}}
+```
+
+A name link of that tree, a file's path. Its `from` names the path's
+eleven bytes in the record, and its `to` the file's document.
+
+<!-- wire: request make_link -->
+```json
+{"from":{"spans":[{"start":"1.0.1.0.67.0.1.8","width":"11"}]},"home":"1.0.1.0.66","op":"make_link","to":{"addrs":["1.0.1.0.68"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.27.1"]}}
+```
+
 **`emit`** — write a managed tuple of type `ty` from `from` to the `to`
 addresses, homed in `home`. `from` is one address, `to` a list of
 addresses, and `ty` a list of spans, each one type address's unit span.
@@ -5981,11 +6029,11 @@ Every event has this framing (`data` is compact JSON, the position alone):
 <!-- wire: sse commit_event -->
 ```
 event: commit
-data: {"log_position":460}
+data: {"log_position":469}
 ```
 
-A worked exchange on a board at 459, where a write elsewhere then commits
-at 460:
+A worked exchange on a board at 468, where a write elsewhere then commits
+at 469:
 
 ```
 GET /events HTTP/1.1
@@ -5999,12 +6047,12 @@ Content-Type: text/event-stream
 Cache-Control: no-cache
 
 event: commit
-data: {"log_position":459}
+data: {"log_position":468}
 
 :ka
 
 event: commit
-data: {"log_position":460}
+data: {"log_position":469}
 ```
 
 Rules:
@@ -6186,42 +6234,42 @@ mailbox, a draft, so the account holder's `drafts=true` page carries it.
 The two narrowings compose.
 
 The examples below are live daemon bytes; only the `time` values are
-illustrative. A fresh board stands at 436 before any client writes, and at
-459 once claimed:
+illustrative. A fresh board stands at 445 before any client writes, and at
+468 once claimed:
 
 - the link-type registry's seed (§Registry) inserts into the system
   account's staging draft at 3, masked at every class but the system's;
 - it publishes into `1.1.0.1.0.1` at 10, the row naming the member alone
   to every class but the system's;
-- one `defines` link per type follows, three records apart, to 436, each
+- one `defines` link per type follows, three records apart, to 445, each
   a public entry with `key: "system"`;
-- the claim ceremony's five commits (§A first board) stand at 438, 440,
-  443, 446 and 449;
-- the first head `H.1` (below) inserts into the staging draft at 452 and
-  publishes into `H` at 459, with `key: "system"`.
+- the claim ceremony's five commits (§A first board) stand at 447, 449,
+  452, 455 and 458;
+- the first head `H.1` (below) inserts into the staging draft at 461 and
+  publishes into `H` at 468, with `key: "system"`.
 
-The flow then runs from 459 in bare sessions on a CLAIMED-PERMISSIVE
+The flow then runs from 468 in bare sessions on a CLAIMED-PERMISSIVE
 board, so every `key` reads `"bare"` and no row carries `attest`:
 
-- `delegate` at 461, its row carrying the minted pair;
-- the home mint at 463, its row naming the home and then the mailbox;
-- a second, private document at 464;
-- a two-byte `insert` at 467;
-- `make_link` at 470, its row carrying the minted link's address.
+- `delegate` at 470, its row carrying the minted pair;
+- the home mint at 472, its row naming the home and then the mailbox;
+- a second, private document at 473;
+- a two-byte `insert` at 476;
+- `make_link` at 479, its row carrying the minted link's address.
 
-The feed past 459, `GET /changes?since=459`, read AS PRINCIPAL 1, the
+The feed past 468, `GET /changes?since=468`, read AS PRINCIPAL 1, the
 owner of the private documents:
 
 <!-- wire: changes feed -->
 ```json
-{"changes":[{"at":461,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":463,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":464,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":467,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":470,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":470,"more":false}
+{"changes":[{"at":470,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":472,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":473,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":476,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":479,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":479,"more":false}
 ```
 
-The first page of the same feed, `GET /changes?since=459&limit=2`:
+The first page of the same feed, `GET /changes?since=468&limit=2`:
 
 <!-- wire: changes feed_page -->
 ```json
-{"changes":[{"at":461,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":463,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":463,"more":true}
+{"changes":[{"at":470,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":472,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":472,"more":true}
 ```
 
 The same feed read as the GUEST, with no token. The home mint's row is
@@ -6230,7 +6278,7 @@ are masked, so `last` is the last visible position and `more` is false:
 
 <!-- wire: changes feed_guest -->
 ```json
-{"changes":[{"at":461,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":463,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":463,"more":false}
+{"changes":[{"at":470,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":472,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":472,"more":false}
 ```
 
 A SIGNED entry's row, for contrast: a grant link deposited into the

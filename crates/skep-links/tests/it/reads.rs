@@ -7,8 +7,9 @@
 //! root — the enumeration reads at the cardinality their loops need, the BH3
 //! endpoint pair in its two matching regimes beside the join that covers
 //! nothing, the residence and activity clauses every active-view read is held
-//! to, and BH4's ungated `age` beside the staleness family that refuses every
-//! class and aborts on an off-contract `ty`.
+//! to, BH4's ungated `age` beside the staleness family that refuses every
+//! class and aborts on an off-contract `ty`, and the look for one home's first
+//! link of a type, which ends at its first hit.
 //!
 //! The registry's population is the compiled shipped five (owner ruling,
 //! 2026-08-26 — the app-decl seam is deleted): arbitrary type NUMBERS are
@@ -20,8 +21,11 @@
 use crate::common;
 
 use common::*;
+use skep_address::{validate, Address, Nat, Tumbler};
 use skep_kernel::TxnError;
-use skep_links::{enc, HasLinks, NotBh4, Pattern, RetractStaleError, SlotArg, Tuple, View};
+use skep_links::{
+    enc, HasLinks, LinkState, NotBh4, Pattern, RetractStaleError, SlotArg, Tuple, View,
+};
 
 #[test]
 fn view_defaults_to_the_default_view() {
@@ -687,4 +691,147 @@ fn retract_stale_panics_on_an_off_contract_ty_rather_than_rejecting_not_bh4() {
     let k = kernel();
     let w = writer(&k);
     let _ = w.retract_stale(P1, &doc2(), &skew(), 0);
+}
+
+/// Returns the address one component below `ty`: its first subtype.
+fn beneath(ty: &Address) -> Address {
+    let deeper = ty.tumbler().iter().cloned().chain([Nat::from(1u32)]);
+    validate(Tumbler::new(deeper).expect("nonempty")).expect("a deeper element is an address")
+}
+
+/// Checks what the look for a home's first link of a type finds.
+///
+/// It finds the home's own first, in address order, and no other home's; it
+/// takes a type for itself alone, never one beneath it or above it, and never
+/// a slot that names a second type beside it, though a slot that says the
+/// type twice says no other; and it finds a retracted link under the audit
+/// view, and the next that stands under the active one.
+#[test]
+fn a_homes_first_link_of_a_type_is_its_own_and_of_that_type_alone() {
+    let k = kernel();
+    let w = writer(&k);
+    let sought = unregistered_ta(1);
+    let ty = unregistered_ty(1);
+    let looked =
+        |home: &Address, view: View| k.snapshot().world().links().first_typed_in(home, &ty, view);
+
+    assert_eq!(looked(&doc1(), View::Audit), None, "no link of the type stands anywhere");
+    let elsewhere = deposit_in(&k, &doc2(), &[ca(1)], &[ca(2)], &sought);
+    assert_eq!(looked(&doc1(), View::Audit), None, "another home holds one, and this one none");
+    assert_eq!(looked(&doc2(), View::Audit), Some(elsewhere), "the home that holds it");
+
+    // Beside the type and not of it: one beneath it, and one named with it.
+    open_deposit(&w, &[ca(1)], &[ca(2)], &[beneath(&sought)]);
+    open_deposit(&w, &[ca(1)], &[ca(2)], &[sought.clone(), unregistered_ta(2)]);
+    open_deposit(&w, &[ca(1)], &[ca(2)], &[unregistered_ta(2)]);
+    assert_eq!(looked(&doc1(), View::Audit), None, "a subtype, a pair of types and another type");
+    let under = enc(&[beneath(&sought)]);
+    let snap = k.snapshot();
+    assert_eq!(
+        snap.world().links().first_typed_in(&doc2(), &under, View::Audit),
+        None,
+        "asked beneath the type, a link typed above is none"
+    );
+    drop(snap);
+
+    let first = open_deposit(&w, &[ca(1)], &[ca(2)], &[sought.clone(), sought.clone()]);
+    let second = open_deposit(&w, &[ca(3)], &[ca(4)], std::slice::from_ref(&sought));
+    for view in [View::Audit, View::Active, View::Default] {
+        assert_eq!(looked(&doc1(), view), Some(first.clone()), "{view:?}: the first by address");
+    }
+    w.nullify(P1, &doc1(), &first).expect("retract the first");
+    assert_eq!(looked(&doc1(), View::Audit), Some(first), "retracted, it is still held");
+    assert_eq!(looked(&doc1(), View::Active), Some(second.clone()), "the next that stands");
+    assert_eq!(looked(&doc1(), View::Default), Some(second.clone()), "`Default` reads as `Active`");
+    w.nullify(P1, &doc1(), &second).expect("retract the second");
+    assert_eq!(looked(&doc1(), View::Active), None, "none that stands");
+}
+
+/// Checks that an address that is no document is refused by the look: its
+/// key range would be no home's, and an answer off it would read as one's.
+#[test]
+#[should_panic(expected = "first_typed_in: `home` is a document address")]
+fn a_look_in_an_account_is_the_callers_bug() {
+    let k = kernel();
+    k.snapshot().world().links().first_typed_in(&a(&[1, 0, 1]), &unregistered_ty(1), View::Audit);
+}
+
+/// Checks what the look for a home's first link of a type costs, counted.
+///
+/// Four homes: one whose first link is of the type; one with a single link of
+/// it among hundreds of others; one with hundreds of it; and one with
+/// hundreds of links and none of it. Every figure of the counting seam is the
+/// same over the three that hold one, a key taken and nothing else, and over
+/// the fourth none moves. Under the active view the look steps over the
+/// retracted links ahead of the one that stands, a key each. Each figure is
+/// said before any is judged (`R-MEASURE`), so a run that fails here still
+/// reports them all.
+#[test]
+fn the_look_for_a_homes_first_link_of_a_type_ends_at_its_first_hit() {
+    const MANY: u32 = 300;
+    let k = kernel_with_documents(4);
+    let ty = unregistered_ty(1);
+    let (sought, other) = (unregistered_ta(1), unregistered_ta(2));
+    let put =
+        |home: &Address, n: u32, ty: &Address| deposit_in(&k, home, &[ca(n + 1)], &[ca(n + 2)], ty);
+    put(&doc(1), 0, &sought);
+    let mut amid = None;
+    for n in 0..MANY {
+        put(&doc(2), n, &other);
+        if n == MANY / 2 {
+            amid = Some(put(&doc(2), n, &sought));
+        }
+        put(&doc(3), n, &sought);
+        put(&doc(4), n, &other);
+    }
+    let first_of = |d: u32| {
+        let snap = k.snapshot();
+        let links = snap.world().links();
+        LinkState::counted(None, || links.first_typed_in(&doc(d), &ty, View::Audit))
+    };
+    let looks = [1, 2, 3, 4].map(first_of);
+    for (home, (found, figures)) in
+        ["one link, of the type", "one of it among many", "many of it", "many links and none of it"]
+            .iter()
+            .zip(&looks)
+    {
+        eprintln!(
+            "R-MEASURE first_typed_in, a home of {home}: found {}, {figures:?}",
+            found.is_some()
+        );
+    }
+    let taken = |keys: u64| {
+        move |figures: &[(&'static str, u64)]| {
+            figures.iter().all(|&(name, n)| n == if name == "typed keys taken" { keys } else { 0 })
+                && figures.iter().any(|(name, _)| *name == "typed keys taken")
+        }
+    };
+    for (d, (found, figures)) in (1..).zip(&looks[..3]) {
+        assert!(found.is_some(), "home {d} holds a link of the type");
+        assert!(taken(1)(figures), "home {d}: one key taken, and nothing else: {figures:?}");
+    }
+    assert_eq!(looks[1].0, amid, "the one among the many");
+    assert_eq!(looks[3].0, None, "home 4 holds none");
+    assert!(taken(0)(&looks[3].1), "home 4: no key taken, whatever it holds: {:?}", looks[3].1);
+
+    // The active view steps over what was retracted ahead of the first that
+    // stands: the audit view's one key is the bound a caller asks for.
+    let w = writer(&k);
+    let doomed: Vec<Address> = {
+        let snap = k.snapshot();
+        snap.world().links().homed_in_past(&doc(3), None, View::Audit).take(10).collect()
+    };
+    for link in &doomed {
+        w.nullify(P1, &doc(3), link).expect("the owner retracts a link of the home");
+    }
+    let snap = k.snapshot();
+    let links = snap.world().links();
+    let (_, active) = LinkState::counted(None, || links.first_typed_in(&doc(3), &ty, View::Active));
+    let (_, audit) = LinkState::counted(None, || links.first_typed_in(&doc(3), &ty, View::Audit));
+    eprintln!(
+        "R-MEASURE first_typed_in past {} retracted: active {active:?}, audit {audit:?}",
+        doomed.len()
+    );
+    assert!(taken(11)(&active), "a key for each retracted link ahead, and the hit: {active:?}");
+    assert!(taken(1)(&audit), "under the audit view one key still: {audit:?}");
 }

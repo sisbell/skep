@@ -177,6 +177,48 @@ fn a_fresh_board_names_every_type_once_to_a_guest() {
     sd.shutdown();
 }
 
+/// Checks that a fresh board names a file tree's states, each kind under its
+/// parent.
+///
+/// The addresses and the names are written out here rather than read off the
+/// table, so a row at another number fails at the number it left. A guest who
+/// asks at the parent `3.31` meets the parent's definition and its two
+/// kinds', a type's span covering its subtypes'; who asks at a kind meets
+/// that kind's alone; and the family's next number names nothing.
+#[test]
+fn a_fresh_board_names_a_file_trees_states_each_under_its_parent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn_unclaimed(dir.path());
+    let port = sd.port();
+    let mut family = Vec::new();
+    for (ty, name) in [
+        ("1.1.0.1.0.1.0.3.31", "tree-state"),
+        ("1.1.0.1.0.1.0.3.31.1", "snapshot"),
+        ("1.1.0.1.0.1.0.3.31.2", "piece"),
+    ] {
+        let links = definition_links(port, None, ty);
+        assert_eq!(links.len(), 1, "{ty}: one definition link: {links:?}");
+        let text = from_text(port, None, &links[0]);
+        assert_eq!(text.lines().next(), Some(name), "{ty}: the name");
+        assert_eq!(text.lines().nth(1), Some(ty), "{name}: the address its section says");
+        family.push(links[0].clone());
+    }
+    let under_the_parent = serde_json::json!({"op": "find_links_ftt", "q": {
+        "from": "any",
+        "home": "any",
+        "to": unit_span("1.1.0.1.0.1.0.3.31"),
+        "ty": unit_span(&defines_type().to_string()),
+    }});
+    assert_eq!(
+        addrs_of(&op(port, None, &under_the_parent.to_string())),
+        family,
+        "asked at the parent: the parent's definition and its two kinds'"
+    );
+    let next = definition_links(port, None, "1.1.0.1.0.1.0.3.31.3");
+    assert!(next.is_empty(), "the family's next number names nothing: {next:?}");
+    sd.shutdown();
+}
+
 /// R2 — A REOPEN WRITES NOTHING: the committed position is unchanged, no
 /// `open:` seed line is said, and every type still has one link.
 #[test]
@@ -434,7 +476,7 @@ fn a_board_seeded_before_the_registration_rows_gains_the_ten_at_the_next_open() 
     let sd = spawn_unclaimed(fresh.path());
     assert_eq!(vocabulary().len() as u64, SEED_TYPES, "the layout's size is the table's");
     assert_eq!(log_position(sd.port()), SEED_HEAD, "a fresh board's head");
-    assert_eq!(SEED_HEAD, 436, "the head a fresh board stands at, every row of the table a link");
+    assert_eq!(SEED_HEAD, 445, "the head a fresh board stands at, every row of the table a link");
     sd.shutdown();
 }
 
@@ -646,6 +688,8 @@ fn every_pin_the_workspace_holds_is_a_row_of_the_table() {
         ("fixes", types::t_fixes()),
         ("concerns", types::t_concerns()),
         ("found-while", types::t_found_while()),
+        ("tree-state", types::t_tree_state()),
+        ("file-metadata", types::t_file_metadata()),
     ];
     for &(name, pin) in typed {
         assert_eq!(row(pin), Some(name), "the engine's pin {pin} is the row named {name}");

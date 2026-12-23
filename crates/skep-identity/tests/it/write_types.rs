@@ -49,12 +49,18 @@ const T_REGISTRATION_ROWS: [&[u32]; 6] = [
     &[1, 1, 0, 1, 0, 1, 0, 2, 54, 4],
 ];
 
+// A file tree's two classes sit at their families' parents, one ordinal
+// deep, as the real ones do (`3.31` and `3.27`), so every kind beneath each
+// is its member by prefix.
+const T_TREE_STATE: &[u32] = &[1, 1, 0, 1, 0, 1, 0, 2, 31];
+const T_FILE_METADATA: &[u32] = &[1, 1, 0, 1, 0, 1, 0, 2, 27];
+
 fn credential() -> TypeAddrs {
     TypeAddrs::new(addr(T_ENROLL), addr(T_RETIRE), addr(T_CLAIM))
 }
 
-/// The list in PUB-6.64's order, the registration class last, one pair a
-/// leaf row.
+/// The list in PUB-6.64's order, then the registration class, one pair a
+/// leaf row, and a file tree's two last.
 fn audit_list() -> Vec<(AuditClass, skep_address::Address)> {
     let mut list = vec![
         (AuditClass::SuccessorOf, addr(T_SUCCESSOR_OF)),
@@ -71,6 +77,8 @@ fn audit_list() -> Vec<(AuditClass, skep_address::Address)> {
         (AuditClass::Correspondence, addr(T_CORRESPONDENCE)),
     ];
     list.extend(T_REGISTRATION_ROWS.map(|row| (AuditClass::Registration, addr(row))));
+    list.push((AuditClass::TreeState, addr(T_TREE_STATE)));
+    list.push((AuditClass::TreeName, addr(T_FILE_METADATA)));
     list
 }
 
@@ -238,6 +246,8 @@ fn the_declared_order_of_the_classes_decides_nothing() {
         T_POLICY_LINK,
         T_SUPERSESSION,
         T_CORRESPONDENCE,
+        T_TREE_STATE,
+        T_FILE_METADATA,
     ]
     .into_iter()
     .chain(T_REGISTRATION_ROWS)
@@ -251,18 +261,34 @@ fn the_declared_order_of_the_classes_decides_nothing() {
     }
 }
 
-/// RES-207/PUB-6.64 — which audit-view classes are members only where the
-/// link's own home is published: the steward's classification link, and no
-/// other. The whole table, so a flipped answer is discovered here rather than
-/// as a permanent refusal the spec does not make.
+/// RES-207/PUB-6.64 — which classes are members only where the link's own
+/// home is published: the steward's classification link and a file tree's
+/// two, its states and its names, and no other. The whole table, so a flipped
+/// answer is discovered here rather than as a permanent refusal the spec does
+/// not make.
 #[test]
-fn only_the_steward_classification_requires_a_published_home() {
+fn the_classification_and_a_file_trees_two_classes_require_a_published_home() {
     for (class, _) in audit_list() {
         assert_eq!(
             class.requires_published_home(),
-            class == AuditClass::StewardClassification,
+            [AuditClass::StewardClassification, AuditClass::TreeState, AuditClass::TreeName]
+                .contains(&class),
             "{class:?}"
         );
+    }
+}
+
+/// Checks which classes are members only where the link's home holds a
+/// snapshot.
+///
+/// A tree's names, and no other: its states need no snapshot beside them. The
+/// whole table, as the home key's test is, so a flipped answer is discovered
+/// here rather than as a name nobody may correct in a home that keeps no
+/// state.
+#[test]
+fn only_a_trees_names_require_a_snapshot_in_their_home() {
+    for (class, _) in audit_list() {
+        assert_eq!(class.requires_snapshot_in_home(), class == AuditClass::TreeName, "{class:?}");
     }
 }
 
@@ -321,8 +347,9 @@ fn a_many_span_slot_is_ordinary_in_two_steps() {
 /// delegator endorsement's class, a grant subtype is a grant, two levels down
 /// too; the registry's subtype rows — LIFTED under the takedown record, the
 /// disavowal under the policy link — are their kinds' members (REG-1.21,
-/// REG-1.46). A "subtype" of a CREDENTIAL type is nothing: `kind_of` is
-/// `Equal`-only (the fold's frozen rule) and the classes do not reach it.
+/// REG-1.46), and a file tree's kinds are their families' parents'. A
+/// "subtype" of a CREDENTIAL type is nothing: `kind_of` is `Equal`-only (the
+/// fold's frozen rule) and the classes do not reach it.
 #[test]
 fn a_subtype_by_prefix_is_a_member_of_its_class() {
     let t = write_types();
@@ -340,6 +367,16 @@ fn a_subtype_by_prefix_is_a_member_of_its_class() {
         t.target_class(&[unit(&[1, 1, 0, 1, 0, 1, 0, 2, 42, 2])]),
         Some(TargetClass::AuditView(AuditClass::DelegatorEndorsement)),
         "endorse.trust"
+    );
+    assert_eq!(
+        t.target_class(&[unit(&[1, 1, 0, 1, 0, 1, 0, 2, 31, 2])]),
+        Some(TargetClass::AuditView(AuditClass::TreeState)),
+        "a piece of a tree's state"
+    );
+    assert_eq!(
+        t.target_class(&[unit(&[1, 1, 0, 1, 0, 1, 0, 2, 27, 2, 1])]),
+        Some(TargetClass::AuditView(AuditClass::TreeName)),
+        "a mode's value, two levels down"
     );
     assert_eq!(t.target_class(&[unit(&[1, 1, 0, 1, 0, 1, 0, 2, 90, 3])]), Some(TargetClass::Grant));
     assert_eq!(

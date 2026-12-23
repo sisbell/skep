@@ -75,12 +75,12 @@ pub const T_FIXES: &str = "1.1.0.1.0.1.0.3.63.1";
 /// The `concerns` type (the registry's vocabulary, `3.63.2`).
 ///
 /// A kind under the code-link family `3.63`. The vocabulary's row: "An issue
-/// is about this code; one to a tree's manifest makes its document an issue
-/// of that tree" — `from` the issue's words, or its title in the one to the
-/// manifest, `to` the code or the tree. An issue's record, its kind and its
-/// subject, so the publication composition reads the exact type as a record
-/// class (commons-map decision 11 (g)) and no publication offers it: a
-/// carried copy's home would read as an issue.
+/// is about this code; one to a tree makes its document an issue of that
+/// tree" — `from` the issue's words, or its title in the one to the tree,
+/// `to` the code or the tree. An issue's record, its kind and its subject,
+/// so the publication composition reads the exact type as a record class
+/// (commons-map decision 11 (g)) and no publication offers it: a carried
+/// copy's home would read as an issue.
 pub const T_CONCERNS: &str = "1.1.0.1.0.1.0.3.63.2";
 
 /// The `found-while` type (the registry's vocabulary, `3.63.6`).
@@ -115,6 +115,72 @@ pub const T_EDITION: &str = "1.1.0.1.0.1.0.3.14";
 /// this crate reads mail: the constant stands for an embedder, the `ty` its
 /// [`window_ftt`] takes.
 pub const T_MAIL: &str = "1.1.0.1.0.1.0.3.15";
+
+/// The type of a file tree's snapshot (the registry's vocabulary, `3.31.1`).
+///
+/// The vocabulary's row: "A snapshot: one state of a file tree, homed in the
+/// tree" — `from` the words of the record that made the state, or empty where
+/// there is none, `to` what the state holds, each by address: a file's
+/// version, a name link of the tree, a piece. A later snapshot names the one
+/// it follows in its `replaces`. The board refuses the retraction of one
+/// homed in a published tree (`nullify_audit_view`).
+pub const T_SNAPSHOT: &str = "1.1.0.1.0.1.0.3.31.1";
+
+/// The type of a piece of a file tree's state (the registry's vocabulary,
+/// `3.31.2`).
+///
+/// The vocabulary's row: "A piece: a part of a file tree's state, a folder's
+/// share of it, homed in the tree" — `from` empty, `to` what a snapshot's may
+/// name. The board refuses the retraction of one homed in a published tree,
+/// as it does a snapshot's.
+pub const T_PIECE: &str = "1.1.0.1.0.1.0.3.31.2";
+
+/// The type of a file's path in a tree (the registry's vocabulary, `3.27.1`).
+///
+/// The vocabulary's row: "A tree's statement of a document's path" — `from`
+/// the path's text, which is published text in a file tree and text of the
+/// tree's own document in any other, `to` the document, homed in the tree.
+/// The board refuses the retraction of one whose home is published and holds
+/// a snapshot, and of [`T_EXECUTABLE`] and [`T_SYMLINK`] with it.
+pub const T_PATH: &str = "1.1.0.1.0.1.0.3.27.1";
+
+/// The type that says a file of a tree is executable (the registry's
+/// vocabulary, `3.27.2.1`).
+///
+/// The vocabulary's row: "The mode executable (git 100755)" — `from` empty,
+/// `to` the document, homed in the tree. A file tree's file is executable
+/// while a state names its link, and the tree writes none of the mode
+/// `regular`.
+pub const T_EXECUTABLE: &str = "1.1.0.1.0.1.0.3.27.2.1";
+
+/// The type of a symlink in a tree (the registry's vocabulary, `3.27.3`).
+///
+/// The vocabulary's row: "A tree's statement that a path is a symlink to a
+/// target" — `from` the symlink's own path text, `to` its target's text, both
+/// of them words and neither a document, homed in the tree.
+pub const T_SYMLINK: &str = "1.1.0.1.0.1.0.3.27.3";
+
+/// The type of a file tree's designation (the registry's vocabulary, `3.28`).
+///
+/// The vocabulary's row: "The tree designation: an account's doc 1 names a
+/// file tree's home" — `from` the account's doc 1, `to` the tree. A listing
+/// of an account's file trees asks by it. Its owner may retract it, whatever
+/// the tree holds.
+pub const T_TREE_DESIGNATION: &str = "1.1.0.1.0.1.0.3.28";
+
+/// The type of a title (the registry's vocabulary, `3.100`).
+///
+/// The vocabulary's row: "The title: a link from the title's principal
+/// appearance to the whole document" — `from` the title's text, `to` the
+/// document.
+pub const T_TITLE: &str = "1.1.0.1.0.1.0.3.100";
+
+/// The type of an author's name (the registry's vocabulary, `3.101`).
+///
+/// The vocabulary's row: "The author: a link from the author's name to the
+/// whole document" — `from` the author's name, `to` the document, or the
+/// passages of it the named author wrote.
+pub const T_AUTHOR: &str = "1.1.0.1.0.1.0.3.101";
 
 /// The registry document the commons types are defined in (wire.md §Link
 /// discovery reads, "The name of a type").

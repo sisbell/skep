@@ -125,7 +125,9 @@ back — is this crate:
   curates (`3.5`–`3.21` with their subtypes, `3.30`, `3.40`–`3.45`), the
   reader-state family `3.46` with `3.46.1` and `3.46.3`–`3.46.5`,
   `replaces` `3.12`, the designations `3.22`, `3.27` and `3.28`,
-  `marks` `3.25`, the link a mark of a draft carries, the
+  `marks` `3.25`, the link a mark of a draft carries, the tree-state family
+  `3.31`, a file tree's states, with its kinds `3.31.1` and `3.31.2`
+  (`snapshot`, `piece`), the
   meta-type `defines` `3.50`, the registry's rows named as `rows` names
   them — the registration family's names, purposes and endsets
   commons-map's words — the rail record `3.60`, the steward's

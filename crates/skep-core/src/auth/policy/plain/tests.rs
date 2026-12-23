@@ -110,6 +110,70 @@ impl TwoAccounts {
             "the premise: claimed"
         );
     }
+
+    /// Mints the maker one document more, born published or private.
+    fn mint(&self, published: bool) -> String {
+        let mut op = serde_json::json!({"op": "create_new_document", "account": "1.0.1"});
+        if published {
+            op["published"] = true.into();
+        }
+        exec(&self.febe, self.maker.1, op).to_string()
+    }
+
+    /// Writes the maker a link typed the commons type at `path` (`31.1`),
+    /// homed in `home`: `from` empty, `to` the home by address.
+    fn typed_link(&self, home: &str, path: &str) -> Address {
+        exec(
+            &self.febe,
+            self.maker.1,
+            serde_json::json!({"op": "make_link", "home": home, "from": {"addrs": []},
+                "to": {"addrs": [home]}, "ty": {"addrs": [format!("1.1.0.1.0.1.0.3.{path}")]}}),
+        )
+    }
+
+    /// Answers the nullify class over the board as it stands: `caller`
+    /// retracting `target`, the record filed in `home`.
+    fn nullify_answer(
+        &self,
+        home: &str,
+        target: &Address,
+        caller: PrincipalId,
+    ) -> Option<CredentialRefusal> {
+        let lock = crate::auth::CredentialLock::new();
+        let home = crate::codec::wire_address(home).expect("a home's address");
+        let op = Op::Nullify { home, target: target.clone() };
+        let snap = self.engine.kernel().snapshot();
+        let held = lock.read();
+        nullify_refusal(&held, snap.world(), &op, caller)
+    }
+}
+
+/// Returns a publication onto the maker's home that retracts: `retract` its
+/// list, `originals` its rider's, one entry apiece and nothing else.
+fn publication_retracting(retract: Vec<Address>, originals: Vec<Address>) -> Op {
+    use skep_arrangement::Shot;
+    use skep_links::{OriginalEntry, PublishDeposits};
+    Op::Publish {
+        target: PublishTarget::Document(addr_of(&[1, 0, 1, 0, 1])),
+        shot: Shot {
+            base: None,
+            draft: None,
+            also: vec![],
+            keep_base: false,
+            ispans: vec![],
+            stretches: Vec::new(),
+        },
+        places: vec![],
+        also_places: vec![],
+        deposits: PublishDeposits {
+            retract,
+            originals: originals
+                .into_iter()
+                .map(|old| OriginalEntry { old, rest: vec![] })
+                .collect(),
+            ..PublishDeposits::default()
+        },
+    }
 }
 
 /// The steps M5 charges a re-window of `entries` places holding `pieces`
@@ -994,20 +1058,14 @@ fn a_correspondence_records_nullify_is_refused_to_its_owner_and_falls_through_fo
     // list is judged first: an entry of each refused names the `retract`
     // list's.
     use crate::auth::policy::{retract_class_refusal, RetractClassRefusal, RetractList};
-    use skep_arrangement::Shot;
-    use skep_links::{OriginalEntry, PublishDeposits, PublishTarget};
-    let publish = |retract: Vec<Address>, originals: Vec<Address>| Op::Publish {
-        target: PublishTarget::Document(addr_of(&[1, 0, 1, 0, 1])),
-        shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
-        places: vec![],
-        also_places: vec![],
-        deposits: PublishDeposits {
-            retract,
-            originals: originals.into_iter().map(|old| OriginalEntry { old, rest: vec![] }).collect(),
-            ..PublishDeposits::default()
-        },
+    let rider = |caller: PrincipalId, originals: Vec<Address>| {
+        retract_class_refusal(
+            &lock.read(),
+            world,
+            &publication_retracting(vec![], originals),
+            caller,
+        )
     };
-    let rider = |caller: PrincipalId, originals: Vec<Address>| retract_class_refusal(&lock.read(), world, &publish(vec![], originals), caller);
     assert_eq!(
         rider(maker_id, vec![counterpart.clone(), record.clone()]),
         Some(RetractClassRefusal { list: RetractList::Originals, index: 1, cause: "audit_view" }),
@@ -1015,11 +1073,187 @@ fn a_correspondence_records_nullify_is_refused_to_its_owner_and_falls_through_fo
     );
     assert_eq!(rider(other_id, vec![record.clone()]), None, "a stranger's rider: nothing here");
     assert_eq!(
-        retract_class_refusal(&lock.read(), world, &publish(vec![record.clone()], vec![record.clone()]), maker_id),
+        retract_class_refusal(
+            &lock.read(),
+            world,
+            &publication_retracting(vec![record.clone()], vec![record.clone()]),
+            maker_id
+        ),
         Some(RetractClassRefusal { list: RetractList::Retract, index: 0, cause: "audit_view" }),
         "the retract list is judged ahead of the rider"
     );
     assert!(world.links().is_active(&record), "the record stands: nothing here writes");
+}
+
+/// Checks that a file tree's states are permanent where the tree is
+/// published, and its owner's to retract where it is private.
+///
+/// A snapshot, a piece and a link typed at the family's bare parent are one
+/// class, asked at the maker's published home and at its private draft: the
+/// owner is answered `nullify_audit_view` at the first and nothing at the
+/// second, where the link is an ordinary one. A stranger is answered nothing
+/// at either, filing from the link's home or from a home of its own, so it
+/// meets the store's `not_owner` and is told nothing of the class.
+#[test]
+fn a_trees_states_are_kept_in_a_published_home_and_retracted_in_a_private_one() {
+    let board = TwoAccounts::open();
+    board.claim();
+    let (maker, other) = (board.maker.0, board.other.0);
+    for path in ["31", "31.1", "31.2"] {
+        for (home, answer) in
+            [(&board.home, Some(CredentialRefusal::NullifyAuditView)), (&board.draft, None)]
+        {
+            let state = board.typed_link(home, path);
+            assert_eq!(
+                board.nullify_answer(home, &state, maker),
+                answer,
+                "3.{path} in {home}: its owner"
+            );
+            for filed in [home, &board.other_home] {
+                assert_eq!(
+                    board.nullify_answer(filed, &state, other),
+                    None,
+                    "3.{path} in {home}: a stranger filing in {filed}"
+                );
+            }
+        }
+    }
+}
+
+/// Checks that a tree's names are permanent where their published home holds
+/// a snapshot, and nowhere else.
+///
+/// Each kind of name — a path, a mode's value, a symlink — is asked in eight
+/// homes of the maker's. It is refused where the home is published and holds a
+/// snapshot, one typed at the family's bare parent, or one its owner
+/// retracted before the class was asked, which stands in the home still. It
+/// is an ordinary link where the published home holds no state, though the
+/// homes beside it do; where it holds a piece alone, a part of a state no link
+/// of the home names; where it holds a tree's designation alone; and in a
+/// private home, whatever that holds.
+#[test]
+fn a_trees_names_are_kept_only_where_their_published_home_holds_a_snapshot() {
+    let board = TwoAccounts::open();
+    board.claim();
+    let (maker, other) = (board.maker.0, board.other.0);
+
+    let holding = |published: bool, states: &[&str]| {
+        let home = board.mint(published);
+        for path in states {
+            board.typed_link(&home, path);
+        }
+        home
+    };
+    let retracted = holding(true, &[]);
+    let snapshot = board.typed_link(&retracted, "31.1");
+    exec(
+        &board.febe,
+        board.maker.1,
+        serde_json::json!({"op": "nullify", "home": retracted, "target": snapshot.to_string()}),
+    );
+    for (home, kept, what) in [
+        (holding(true, &["31.1"]), true, "a snapshot"),
+        (holding(true, &["31"]), true, "a state typed at the parent"),
+        (holding(true, &["31.2", "31.1"]), true, "a piece, then a snapshot"),
+        (retracted, true, "a snapshot retracted before"),
+        (holding(true, &[]), false, "no state, other homes holding one"),
+        (holding(true, &["31.2"]), false, "a piece alone"),
+        (holding(true, &["28"]), false, "a designation alone"),
+        (holding(false, &["31.1"]), false, "a snapshot, the home private"),
+    ] {
+        let answer = || kept.then_some(CredentialRefusal::NullifyAuditView);
+        for path in ["27.1", "27.2.1", "27.3"] {
+            let name = board.typed_link(&home, path);
+            assert_eq!(
+                board.nullify_answer(&home, &name, maker),
+                answer(),
+                "3.{path} beside {what}: its owner"
+            );
+            assert_eq!(
+                board.nullify_answer(&home, &name, other),
+                None,
+                "3.{path} beside {what}: a stranger"
+            );
+        }
+    }
+}
+
+/// Checks that a publication's two lists judge a file tree's links as a
+/// `nullify` does.
+///
+/// A snapshot, a piece and a name beside the snapshot, each behind an entry
+/// that passes, are refused `audit_view` at their own index in `retract` and
+/// in the rider, where the tree is published. The same three of a private
+/// tree pass in both lists.
+#[test]
+fn a_publication_that_retracts_a_trees_states_or_names_is_refused_at_the_entry() {
+    use crate::auth::policy::{retract_class_refusal, RetractClassRefusal, RetractList};
+    use crate::auth::CredentialLock;
+
+    let board = TwoAccounts::open();
+    board.claim();
+    let lock = CredentialLock::new();
+    let judged = |retract: Vec<Address>, originals: Vec<Address>| {
+        let op = publication_retracting(retract, originals);
+        let snap = board.engine.kernel().snapshot();
+        retract_class_refusal(&lock.read(), snap.world(), &op, board.maker.0)
+    };
+    for published in [true, false] {
+        let tree = board.mint(published);
+        let designation = board.typed_link(&tree, "28");
+        for path in ["31.1", "31.2", "27.1"] {
+            let link = board.typed_link(&tree, path);
+            let refused = |list: RetractList| {
+                published.then_some(RetractClassRefusal { list, index: 1, cause: "audit_view" })
+            };
+            let entries = || vec![designation.clone(), link.clone()];
+            assert_eq!(
+                judged(entries(), vec![]),
+                refused(RetractList::Retract),
+                "3.{path}, published {published}: `retract`"
+            );
+            assert_eq!(
+                judged(vec![], entries()),
+                refused(RetractList::Originals),
+                "3.{path}, published {published}: `originals`"
+            );
+        }
+    }
+}
+
+/// Checks that a tree's designation is its owner's to retract, beside a
+/// snapshot in the same published home.
+///
+/// The designation is of neither class, whatever the home holds: its
+/// retraction takes the tree off its owner's listing, and changes no state
+/// and no name. The snapshot beside it, asked by the same caller, is refused.
+#[test]
+fn a_trees_designation_is_retracted_beside_a_snapshot() {
+    let board = TwoAccounts::open();
+    board.claim();
+    let snapshot = board.typed_link(&board.home, "31.1");
+    let designation = board.typed_link(&board.home, "28");
+    let answer = |target: &Address| board.nullify_answer(&board.home, target, board.maker.0);
+    assert_eq!(answer(&designation), None, "the designation: an ordinary link");
+    assert_eq!(
+        answer(&snapshot),
+        Some(CredentialRefusal::NullifyAuditView),
+        "the snapshot beside it"
+    );
+}
+
+/// Checks the two types the look for a snapshot asks for.
+///
+/// They are the kind `snapshot`, read off the vocabulary's table by its name,
+/// and its family's parent, the engine's pin: the two addresses are spelled
+/// out here, so a row renumbered or a name moved to another kind fails here.
+/// The piece is neither.
+#[test]
+fn the_look_for_a_snapshot_asks_for_the_kind_and_its_parent() {
+    let snapshot = addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 31, 1]);
+    let parent = addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 31]);
+    assert_eq!(snapshot_type(), snapshot);
+    assert_eq!(*SNAPSHOT_TYPES, [enc([&snapshot]), enc([&parent])]);
 }
 
 /// Checks that PUB-2.15's projection is address arithmetic and total.
@@ -1072,6 +1306,8 @@ fn the_write_path_input_recognizes_every_pinned_class() {
         (AuditClass::PolicyLink, t_policy_link()),
         (AuditClass::Supersession, &supersedes_type()),
         (AuditClass::Correspondence, t_correspondence()),
+        (AuditClass::TreeState, t_tree_state()),
+        (AuditClass::TreeName, t_file_metadata()),
     ] {
         assert_eq!(
             types.target_class(&unit(addr)),
@@ -1106,6 +1342,24 @@ fn the_write_path_input_recognizes_every_pinned_class() {
         assert_eq!(types.target_class(&unit(addr)), Some(TargetClass::AuditView(class)));
     }
     assert_eq!(types.target_class(&unit(skep_engine::types::t_endpoint())), None);
+    // A file tree's kinds are their families' members by the same rule: a
+    // snapshot and a piece, a path, a mode's value and a symlink. The tree's
+    // designation is under neither parent.
+    for (class, path) in [
+        (AuditClass::TreeState, &[31, 1][..]),
+        (AuditClass::TreeState, &[31, 2]),
+        (AuditClass::TreeName, &[27, 1]),
+        (AuditClass::TreeName, &[27, 2, 1]),
+        (AuditClass::TreeName, &[27, 3]),
+    ] {
+        let kind = addr_of(&[&[1, 1, 0, 1, 0, 1, 0, 3], path].concat());
+        assert_eq!(
+            types.target_class(&unit(&kind)),
+            Some(TargetClass::AuditView(class)),
+            "3.{path:?}"
+        );
+    }
+    assert_eq!(types.target_class(&unit(&addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 28]))), None);
     // The edition class (3.14) is read under the active view: no class.
     assert_eq!(types.target_class(&unit(skep_engine::types::t_edition())), None);
     // A content I-span names nothing here either.

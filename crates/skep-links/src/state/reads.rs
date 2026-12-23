@@ -10,7 +10,8 @@
 //! `match_links_in` the AND over one home and `stab_in_slots` beside
 //! `count_in_slots`, one home's hits at several slots lifted or counted —
 //! the home ranges `homes_under` /
-//! `homed_in` / `homed_under` and the store's `homes`, and the typed stab
+//! `homed_in` / `homed_under` and the store's `homes`, the look
+//! `first_typed_in`, one home's first link of a type, and the typed stab
 //! `stab_typed` with `stab_typed_in`, one home's share of it. The stabs
 //! answer from the spanfilade beside this file, home by home; the home
 //! ranges and the type slot's candidate homes come off the map's and the
@@ -128,6 +129,13 @@ pub struct CurrentMember {
 fn count_seek() {
     #[cfg(feature = "test-hooks")]
     super::spanfilade::tally::seek();
+}
+
+/// Counts one key of a typed slice taken by a look within one home; nothing
+/// without the test seam.
+fn count_typed_key() {
+    #[cfg(feature = "test-hooks")]
+    super::spanfilade::tally::typed_key();
 }
 
 /// Counts one query span compared with one stored span by the per-link
@@ -993,6 +1001,48 @@ impl LinkState {
         self.type_slice_class(&class, view).map(lift).collect()
     }
 
+    /// Returns the first link of type `ty` homed in `home` that `view`
+    /// admits, or `None` where the home holds none.
+    ///
+    /// It is the look of a reader that asks whether one home holds a link of
+    /// one type, and wants no list of them: the first of the home's own links
+    /// that [`LinkState::type_slice`] would answer, in M1's address order, and
+    /// the walk ends at it. The type is met by its class, as everywhere in the
+    /// store ([`coverage_class`]): a link typed at a type beneath `ty` or
+    /// above it is not of it, and neither is one whose slot names another
+    /// type beside it, while a slot that says `ty` twice, or says it beside a
+    /// type beneath it, covers what `ty` covers and is of it. A version
+    /// member is a home of its own, and its links are none of its document's.
+    /// `view ∈ {Audit, Active}` only (`Default` reads as `Active`).
+    ///
+    /// **What this costs.** One seek of the type's own ordered set, at the
+    /// start of the home's key range, then the keys it takes there: under
+    /// `Audit` one at most, whatever the home holds and however many of them
+    /// are of the type; under `Active` the nullified links of the type it
+    /// steps over besides. Nothing is stepped for the home's links of other
+    /// types, nor for another home's of this one, and a type no link was ever
+    /// deposited under costs no seek. `tests/it/reads.rs` counts it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `home` is not a document address, as
+    /// [`LinkState::homed_in`] does, and if `ty` is not level-uniform, as
+    /// [`coverage_class`] does.
+    pub fn first_typed_in(&self, home: &Address, ty: &Endset, view: View) -> Option<Address> {
+        assert!(
+            document_of(home).as_ref() == Some(home),
+            "first_typed_in: `home` is a document address, a link's home"
+        );
+        let slice = self.hints.type_slices.get(&coverage_class(ty))?;
+        let active = default_to_active(view) == View::Active;
+        let (lo, hi) = link_chain_bounds(home);
+        slice
+            .range::<_, Tumbler>((Included(&lo), Excluded(&hi)))
+            .inspect(|_| count_typed_key())
+            .find(|t| !(active && self.nullified(t)))
+            .map(|t| lift(t))
+    }
+
     /// Returns the homes holding a link whose address `home` covers.
     ///
     /// They are the documents — version members among them, a member being a
@@ -1302,10 +1352,11 @@ impl LinkState {
     /// the entries stepped, those of them that name `watched`, the ranges
     /// of a home's filings a stab probed, and the filings those ranges
     /// handed over; and beside them the seeks a walk of the store's homes
-    /// made ([`LinkState::homes_under`]) and the pairs of spans the per-link
-    /// overlap test compared. A count and no clock, for the suites that hold
-    /// a read's cost to what the index's cards say of it. Nothing is counted
-    /// outside the closure, or on another thread.
+    /// made ([`LinkState::homes_under`]), the keys of a typed slice a look in
+    /// one home took ([`LinkState::first_typed_in`]) and the pairs of spans
+    /// the per-link overlap test compared. A count and no clock, for the
+    /// suites that hold a read's cost to what the index's cards say of it.
+    /// Nothing is counted outside the closure, or on another thread.
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     pub fn counted<R>(watched: Option<&Address>, read: impl FnOnce() -> R) -> (R, Vec<(&'static str, u64)>) {

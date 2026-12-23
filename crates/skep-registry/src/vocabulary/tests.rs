@@ -13,7 +13,7 @@ const PATHS: &[&str] = &[
     "6", "6.1", "6.2", "6.3", "7", "8", "9", "9.1", "9.2", "9.3", "10", "10.1", "10.2", "10.3",
     "10.4", "11", "12", "13", "14", "14.1", "14.2", "14.3", "14.4", "14.5", "15", "15.1", "15.2",
     "15.3", "15.4", "16", "17", "18", "18.1", "18.2", "18.3", "19", "20", "21", "21.1", "21.2",
-    "21.3", "21.4", "21.5", "21.6", "21.7", "21.8", "22", "23", "23.1", "23.2", "23.3", "23.4", "23.5", "23.6", "23.7", "24", "25", "27", "27.1", "27.2", "27.2.1", "27.2.2", "27.3", "28", "30", "40", "41", "42",
+    "21.3", "21.4", "21.5", "21.6", "21.7", "21.8", "22", "23", "23.1", "23.2", "23.3", "23.4", "23.5", "23.6", "23.7", "24", "25", "27", "27.1", "27.2", "27.2.1", "27.2.2", "27.3", "28", "30", "31", "31.1", "31.2", "40", "41", "42",
     "42.1", "42.2", "42.3", "43", "44", "44.1", "44.2", "45", "46", "46.1", "46.3", "46.4", "46.5",
     "50", "54", "54.1", "54.1.1", "54.1.2", "54.2", "54.2.1", "54.2.2", "54.2.3", "54.3", "54.4",
     "55", "56", "57", "57.1",
@@ -23,24 +23,25 @@ const PATHS: &[&str] = &[
 
 /// The ordinals the table must not name.
 ///
-/// They are the reserved structural and
-/// social extensions beyond the built ones — `3.23` inline, `3.24` the
-/// held removal and `3.25` marks seeded, `3.26` held for run-of until its
-/// pin, `3.29` free — the
+/// They are the reserved structural and social extensions beyond the built
+/// ones — `3.23` inline, `3.24` the held removal and `3.25` marks seeded,
+/// `3.26` held for run-of until its pin, `3.29` free — the tree-state
+/// family's next kind `3.31.3` and the next ordinal of its range, `3.32`, the
 /// registry-machinery reserve's unallocated `3.51`–`3.53` (REG-1.24: `3.54`
 /// is the registration kind's, and the reserve's others name nothing), the
-/// ordinals under the registration no row takes yet — past its approval,
-/// past the request's two kinds and past the reply's three answers — the
-/// code-link family's `3.63.7`, held for uses until its pin, the
-/// proxy kind's `3.87`, the test-only `3.90.1`, the file-metadata family's
-/// reserved `3.27.4`, the reader-state family's reserved `3.46.2`, the
-/// literary set's free `3.106`, and the unallocated ranges' first ordinals
-/// (`3.71` read-with now seeded beside layout, the tier's next free `3.72`
-/// unnamed).
+/// ordinals under the registration no row takes yet — past its approval, past
+/// the request's two kinds and past the reply's three answers — the code-link
+/// family's `3.63.7`, held for uses until its pin, the proxy kind's `3.87`,
+/// the test-only `3.90.1`, the file-metadata family's reserved `3.27.4`, the
+/// reader-state family's reserved `3.46.2`, the literary set's free `3.106`,
+/// and the unallocated ranges' first ordinals (`3.71` read-with now seeded
+/// beside layout, the tier's next free `3.72` unnamed).
 const NOT_SEEDED: &[&[u32]] = &[
     &[27, 4],
     &[26],
     &[29],
+    &[31, 3],
+    &[32],
     &[46, 2],
     &[47],
     &[48],
@@ -397,8 +398,8 @@ fn the_code_link_family_stands_at_3_63_with_its_words() {
         (
             &[63, 2],
             "concerns",
-            "An issue is about this code; one to a tree's manifest makes its document an issue of that tree.",
-            "from: the issue's words (why, who), or its title in the one to the manifest; to: the code, or the tree.",
+            "An issue is about this code; one to a tree makes its document an issue of that tree.",
+            "from: the issue's words (why, who), or its title in the one to the tree; to: the code, or the tree.",
         ),
         (
             &[63, 3],
@@ -446,6 +447,126 @@ fn the_code_link_family_stands_at_3_63_with_its_words() {
         "in path order, between the steward's classification and layout"
     );
     assert_eq!(definition_at(&commons_type(&[63, 7])), None, "uses: its pin held");
+}
+
+/// Checks that the tree-state family stands at `3.31` with its words.
+///
+/// The parent and its two kinds stand after the language's row and ahead of
+/// the social set, each held to its name, its purpose and its endsets word
+/// for word: the parent, written by nothing, says its endsets are the rows'
+/// under it; a snapshot names what a state holds; a piece names what a
+/// snapshot may.
+#[test]
+fn the_tree_state_family_stands_at_3_31_with_its_words() {
+    let rows: [(&[u32], &str, &str, &str); 3] = [
+        (
+            &[31],
+            "tree-state",
+            "The tree-state family's parent: a file tree's states — a snapshot, and a piece of one — each a kind under this one, homed in the tree; a link typed at the parent itself is written by nothing.",
+            "from and to: as the rows under it say.",
+        ),
+        (
+            &[31, 1],
+            "snapshot",
+            "A snapshot: one state of a file tree, homed in the tree.",
+            "from: the words of the record that made the state, or empty where there is none; to: what the state holds, each by address: a file's version, a name link of the tree, a piece.",
+        ),
+        (
+            &[31, 2],
+            "piece",
+            "A piece: a part of a file tree's state, a folder's share of it, homed in the tree.",
+            "from: empty; to: what a snapshot's may name, each by address: a file's version, a name link of the tree, a piece.",
+        ),
+    ];
+    for (ordinals, name, purpose, endsets) in rows {
+        let row = definition_at(&commons_type(ordinals))
+            .unwrap_or_else(|| panic!("3.{ordinals:?}: a row"));
+        let path = ordinals.iter().map(ToString::to_string).collect::<Vec<_>>().join(".");
+        assert_eq!(row.address.tumbler().to_string(), format!("1.1.0.1.0.1.0.3.{path}"));
+        assert_eq!(row.name, name, "3.{path}: the name");
+        assert_eq!(row.purpose, purpose, "{name}: the purpose");
+        assert_eq!(row.endsets, endsets, "{name}: the endsets");
+    }
+    let around: Vec<&[u32]> = vocabulary()
+        .iter()
+        .map(|d| d.ordinals)
+        .skip_while(|ordinals| *ordinals != [30])
+        .take(5)
+        .collect();
+    assert_eq!(
+        around,
+        [&[30][..], &[31], &[31, 1], &[31, 2], &[40]],
+        "in path order, between the language's row and the social set"
+    );
+}
+
+/// Checks that the rows a file tree is met through hold their words, whole.
+///
+/// Three put a name's text where both kinds of tree keep it: published text
+/// in a file tree, and text of the tree's own document in any other. `regular`
+/// undoes `executable` in the one kind and is written by nothing in the
+/// other. The designation is a file tree's alone, a concern may be about a
+/// tree, and an author's `to` may be passages. None of the seven calls the
+/// tree a journal or a manifest: it is a document that holds links and no
+/// words, and `3.22` alone keeps the word *journal*, for a kind of its own.
+#[test]
+fn the_rows_a_file_tree_is_met_through_hold_their_words() {
+    let rows: [(&[u32], &str, &str, &str); 7] = [
+        (
+            &[27],
+            "file-metadata",
+            "The file-metadata family's parent: a tree's statements about a document — its path, its mode, a symlink — each a kind under this one, homed in the tree; a link typed at the parent itself is written by nothing.",
+            "from: the name's text (published text in a file tree, text of the tree's own document in any other tree), or empty for a bare fact; to: the document the statement is about.",
+        ),
+        (
+            &[27, 1],
+            "path",
+            "A tree's statement of a document's path.",
+            "from: the path's text (published text in a file tree, text of the tree's own document in any other tree); to: the document.",
+        ),
+        (
+            &[27, 2, 2],
+            "regular",
+            "The mode regular (git 100644): it undoes executable in a tree that is no file tree; a file tree writes none, its state naming the executable link or not.",
+            "from: empty; to: the document.",
+        ),
+        (
+            &[27, 3],
+            "symlink",
+            "A tree's statement that a path is a symlink to a target, both texts published text in a file tree and text of the tree's own document in any other tree.",
+            "from: the symlink's own path text; to: its target's text.",
+        ),
+        (
+            &[28],
+            "tree-designation",
+            "The tree designation: an account's doc 1 names a file tree's home, the document that holds the tree's snapshots and its names; for file trees alone.",
+            "from: the account's doc 1; to: the tree.",
+        ),
+        (
+            &[63, 2],
+            "concerns",
+            "An issue is about this code; one to a tree makes its document an issue of that tree.",
+            "from: the issue's words (why, who), or its title in the one to the tree; to: the code, or the tree.",
+        ),
+        (
+            &[101],
+            "author",
+            "The author: a link from the author's name to the whole document; made from outside a document, a claim that the author is really someone else (LM 4/52).",
+            "from: the author's name; to: the document, or the passages of it the named author wrote.",
+        ),
+    ];
+    for (ordinals, name, purpose, endsets) in rows {
+        let row = definition_at(&commons_type(ordinals))
+            .unwrap_or_else(|| panic!("3.{ordinals:?}: a row"));
+        assert_eq!(row.name, name, "3.{ordinals:?}: the name");
+        assert_eq!(row.purpose, purpose, "{name}: the purpose");
+        assert_eq!(row.endsets, endsets, "{name}: the endsets");
+        for word in ["journal", "manifest"] {
+            assert!(!row.section().contains(word), "{name}: a tree is no {word}");
+        }
+    }
+    let journal = definition_at(&commons_type(&[22])).expect("the journal designation's row");
+    assert!(journal.purpose.contains("journal"), "the journal designation keeps its word");
 }
 
 /// THE MAIL ROWS ADDRESS A MAILBOX: `mail` `3.15` and its four subtypes,
@@ -597,7 +718,9 @@ fn every_mark_says_from_empty_and_its_matter_in_to() {
         assert_eq!(endsets(&[21, ordinal]), format!("from: empty; to: {matter}."), "3.21.{ordinal}");
     }
     assert_eq!(endsets(&[30]), "from: empty; to: the passage.");
-    for ordinals in [&[23][..], &[23, 2], &[24], &[27, 2], &[27, 2, 1], &[57, 2], &[58, 1]] {
+    for ordinals in
+        [&[23][..], &[23, 2], &[24], &[27, 2], &[27, 2, 1], &[31, 2], &[57, 2], &[58, 1]]
+    {
         assert!(endsets(ordinals).starts_with("from: empty; to: "), "3.{ordinals:?}: a mark");
     }
     assert_eq!(endsets(&[3]), "from: the claiming account; to: empty.", "the claim stands as built");

@@ -326,16 +326,24 @@ pub enum CredentialRefusal {
     NullifyNotRevocation,
     /// The nullify class's audit-view cell (PUB-6.64).
     ///
-    /// A target of a class whose honored state the spec reads under the
-    /// audit view — the succession pair, the consumption marker, the journal
-    /// designation, the rail record, the steward's classification link in a
-    /// published home, the `replaces` link a grant is deposited with
-    /// (PUB-5.15), the registry's binding, takedown record and policy link —
-    /// or the supersession claim whose `new` is homed in a published
-    /// document and whose `old` is its maker's own, a fact of its maker's own
-    /// past act. One code for the class list; the client splits the face by
-    /// the target's type, which the owner can read. Token
-    /// `nullify_audit_view` — the wire's (wire.md §Credential refusals).
+    /// The target is of one of three sorts, and one code answers for all.
+    ///
+    /// * A class whose honored state the spec reads under the audit view: the
+    ///   succession pair, the consumption marker, the journal designation, the
+    ///   rail record, the steward's classification link in a published home,
+    ///   the `replaces` link a grant is deposited with (PUB-5.15), the
+    ///   registry's binding, takedown record and policy link, and the
+    ///   registration's request, answers and approval.
+    /// * A fact of its maker's own past act: the supersession claim whose
+    ///   `new` is homed in a published document and whose `old` is its maker's
+    ///   own, and the correspondence record a publication mints.
+    /// * What a published file tree's later states rest on: its snapshots and
+    ///   their pieces, where the link's own home is published, and the names
+    ///   it gives its files, where that home holds a snapshot too.
+    ///
+    /// The client splits the face by the target's type, which the owner can
+    /// read. Token `nullify_audit_view` — the wire's (wire.md §Credential
+    /// refusals).
     NullifyAuditView,
     /// The `replaces` class's sole-writer fence (PUB-5.15).
     ///

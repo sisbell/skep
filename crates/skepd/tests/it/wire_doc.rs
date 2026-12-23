@@ -709,6 +709,90 @@ fn op_row(name: &str) -> String {
     prose_after("\n## Operations", &format!("\n**`{name}`** —"), &["\n**`", "\n### ", "\n## "])
 }
 
+/// Checks that the document shows a file tree's links and says which of them
+/// are kept from retraction.
+///
+/// Among the `make_link` requests one is a snapshot's, one a piece's and one a
+/// path's, each in the slots its kind takes: a snapshot with its record's
+/// words in the I-span form, what it holds by address and the snapshot it
+/// follows; a piece with an empty `from` and no `replaces`; a path with its
+/// bytes in the I-span form and the document by address, each homed in one
+/// tree. The `nullify` class's list names both families' parents, and what
+/// stands outside it names the tree's designation, which the list does not.
+#[test]
+fn doc_shows_a_file_trees_links_and_names_the_two_kept_from_retraction() {
+    use skep_engine::types::{t_file_metadata, t_tree_state};
+
+    let links: Vec<Value> = blocks()
+        .into_iter()
+        .filter(|(kind, name, _)| kind == "request" && name == "make_link")
+        .map(|(_, _, body)| serde_json::from_str(&body).expect("doc block is JSON"))
+        .collect();
+    let typed = |path: &str| -> &Value {
+        let ty = serde_json::json!({"addrs": [format!("1.1.0.1.0.1.0.3.{path}")]});
+        let of_type: Vec<&Value> = links.iter().filter(|link| link["ty"] == ty).collect();
+        assert_eq!(of_type.len(), 1, "one `make_link` example is typed `3.{path}`: {of_type:?}");
+        of_type[0]
+    };
+    let filled =
+        |slot: &Value, form: &str| slot[form].as_array().is_some_and(|items| !items.is_empty());
+    let tree = typed("31.1")["home"].as_str().expect("the snapshot's home");
+
+    let snapshot = typed("31.1");
+    assert!(
+        filled(&snapshot["from"], "spans"),
+        "a snapshot's `from`, its record's words: {snapshot}"
+    );
+    let held: Vec<&str> = snapshot["to"]["addrs"]
+        .as_array()
+        .expect("by address")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let own = format!("{tree}.0.2.");
+    assert_eq!(
+        held.iter().filter(|a| a.starts_with(&own)).count(),
+        2,
+        "a name link and a piece of the tree: {held:?}"
+    );
+    assert_eq!(
+        held.iter().filter(|a| !a.contains(".0.2.")).count(),
+        1,
+        "a file's version: {held:?}"
+    );
+    let before = snapshot["replaces"].as_str().expect("the snapshot it follows");
+    assert!(
+        before.starts_with(&own) && !held.contains(&before),
+        "a link of the tree it does not hold: {before}"
+    );
+
+    let piece = typed("31.2");
+    assert_eq!(
+        piece["from"],
+        serde_json::json!({"addrs": []}),
+        "a piece's `from` is empty: {piece}"
+    );
+    assert!(
+        filled(&piece["to"], "addrs") && piece.get("replaces").is_none(),
+        "what it holds, and no `replaces`: {piece}"
+    );
+
+    let path = typed("27.1");
+    assert!(filled(&path["from"], "spans"), "a path's bytes: {path}");
+    assert_eq!(path["to"]["addrs"].as_array().map(Vec::len), Some(1), "one document: {path}");
+    for link in [piece, path] {
+        assert_eq!(link["home"].as_str(), Some(tree), "homed in the one tree: {link}");
+    }
+
+    let kept = prose("\n   * `nullify_audit_view`:", &["\n   OUTSIDE the list"]);
+    let outside = prose("\n   OUTSIDE the list", &["\n\n"]);
+    for class in [t_tree_state(), t_file_metadata()] {
+        assert!(kept.contains(&format!("`{class}`")), "the class's list names {class}");
+    }
+    assert!(outside.contains("`…3.28`"), "the designation stands outside the list: {outside}");
+    assert!(!kept.contains("3.28`"), "and not in it");
+}
+
 /// The `new_id` bound is one number in two places, the `delegate` entry and
 /// the codec's parse. The first backticked number of two or more digits in
 /// the entry is read out, checked to be 2^53 − 1, and handed to the codec:

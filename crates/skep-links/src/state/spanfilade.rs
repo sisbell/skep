@@ -503,13 +503,14 @@ fn lift_home(home: &Home) -> Address {
 ///
 /// The figures are the ranges a walk opens, the entries it steps, the
 /// ranges a stab probes and the filings it is handed; and, of the reads
-/// beside the index, the seeks a walk of the store's homes makes and the
-/// pairs of spans a per-link overlap test compares. A count stands only
-/// while [`tally::counted`] runs its closure, on the
-/// thread that runs it, so a read outside one pays a thread-local's test
-/// and counts nothing. Each site of the index counts through one of the
-/// four functions below, which without the seam are empty; the reads count
-/// their two through their own (`reads.rs`).
+/// beside the index, the seeks a walk of the store's homes makes, the keys
+/// of a typed slice a look in one home takes and the pairs of spans a
+/// per-link overlap test compares. A count stands only while
+/// [`tally::counted`] runs its closure, on the thread that runs it, so a read
+/// outside one pays a thread-local's test and counts nothing. Each site of
+/// the index counts through one of the four functions below, which without
+/// the seam are empty; the reads count their three through their own
+/// (`reads.rs`).
 #[cfg(feature = "test-hooks")]
 pub(super) mod tally {
     use std::cell::RefCell;
@@ -527,6 +528,7 @@ pub(super) mod tally {
         probes: u64,
         filings: u64,
         seeks: u64,
+        typed_keys: u64,
         pairs: u64,
     }
 
@@ -572,6 +574,11 @@ pub(super) mod tally {
         count(|tally| tally.seeks += 1);
     }
 
+    /// One key of a typed slice taken by a look within one home.
+    pub(in super::super) fn typed_key() {
+        count(|tally| tally.typed_keys += 1);
+    }
+
     /// One query span compared with one stored span by a per-link overlap
     /// test.
     pub(in super::super) fn pair() {
@@ -592,6 +599,7 @@ pub(super) mod tally {
             ("stab ranges probed", tally.probes),
             ("filings handed over", tally.filings),
             ("home seeks made", tally.seeks),
+            ("typed keys taken", tally.typed_keys),
             ("span pairs compared", tally.pairs),
         ];
         (answer, figures)

@@ -16,7 +16,7 @@ use skep_content::Val;
 use skep_discovery::{FourSet, GoOn, LinkRow, LinkValueRow, OrphanReport, SlotSpec, SupClaim, Window};
 use skep_febe::{
     AlsoPlaces, BirthVersion, Codec, Deposit, Disposition, DocumentMetadata, EditionClaim, FaultSite, AskedIspan,
-    LinkRead, MintTime, Op, OpKind, ParseError, RejectCode, Rejection, ReqId, Request, Response, ShotTerms,
+    IItem, IValue, LinkRead, MintTime, Op, OpKind, ParseError, RejectCode, Rejection, ReqId, Request, Response, ShotTerms,
     SlotArg, SuccessorSpec, TimeSource, UniversalGrant,
 };
 use skep_kernel::Seq;
@@ -29,7 +29,7 @@ use skep_retrieval::{
     CompareGoOn, CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem, Flagged,
     LineNumbers, OperandGoOn, RegionSpec, SpanFault, Spec,
 };
-use skep_core::codec::JsonCodec;
+use skep_core::codec::{to_bytes, JsonCodec};
 
 // ── fixture vocabulary ──
 
@@ -618,9 +618,12 @@ fn all_requests() -> Vec<Request> {
         rq(None, Op::ReadLink { links: vec![link1(), link2(), link1()] }),
         rq(None, Op::ReadLink { links: Vec::new() }),
         rq(None, Op::FollowLink { a: link1(), slot: 2 }),
-        rq(None, Op::RetrieveV { specs: vec![Spec { doc: d1(), span: cspan(1, 11) }] }),
+        rq(None, Op::RetrieveV { specs: vec![Spec { doc: d1(), span: cspan(1, 11) }], longest_value: None }),
         // The I-space retrieve over one element span, and the content frontier.
-        rq(None, Op::RetrieveI { spans: vec![AskedIspan { start: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(3) }] }),
+        rq(None, Op::RetrieveI { spans: vec![AskedIspan { start: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(3) }], longest_value: None }),
+        // The two content reads, each naming the longest value it wants.
+        rq(None, Op::RetrieveV { specs: vec![Spec { doc: d1(), span: cspan(1, 11) }], longest_value: Some(0) }),
+        rq(None, Op::RetrieveI { spans: vec![AskedIspan { start: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(3) }], longest_value: Some(u64::MAX) }),
         rq(None, Op::ContentFrontier { doc: d1() }),
         rq(None, Op::RetrieveDocVSpan { doc: d1() }),
         rq(None, Op::RetrieveDocVSpanSet { doc: d1() }),
@@ -2010,6 +2013,37 @@ fn all_responses() -> Vec<(&'static str, Response)> {
                 as_of: Seq(9),
             },
         ),
+        // A delivery with the two items that stand for what they do not hold,
+        // each between two runs, and an empty one.
+        (
+            "delivery_marks",
+            Response::Delivery {
+                items: Delivery(vec![
+                    DeliveryItem::Bytes(b"ab"[..].into()),
+                    DeliveryItem::Withheld { origin: d2(), width: n(3) },
+                    DeliveryItem::Bytes(b"c"[..].into()),
+                    DeliveryItem::LongValue { bytes: 4_000_000 },
+                    DeliveryItem::Bytes(b"d"[..].into()),
+                ]),
+                as_of: Seq(9),
+            },
+        ),
+        ("delivery_empty", Response::Delivery { items: Delivery::default(), as_of: Seq(9) }),
+        // The read by identity: a run, a composite, a value by its length and
+        // positions that hold none; and one that asked nothing.
+        (
+            "i_delivery",
+            Response::IDelivery {
+                items: vec![
+                    IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(2), value: IValue::Bytes(b"hi".to_vec()) },
+                    IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 3]), width: n(1), value: IValue::Atom(Val::new(b"chunk".to_vec())) },
+                    IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 4]), width: n(1), value: IValue::LongValue { bytes: 4_000_000 } },
+                    IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 5]), width: n(3), value: IValue::Absent },
+                ],
+                as_of: Seq(9),
+            },
+        ),
+        ("i_delivery_empty", Response::IDelivery { items: Vec::new(), as_of: Seq(9) }),
         (
             "span_set",
             Response::SpanSet { set: [iextent()].into_iter().collect::<SpanSet>(), as_of: Seq(9) },
@@ -3094,6 +3128,22 @@ fn every_response_shape_marshals_deterministically() {
     }
 }
 
+/// Every answer's bytes are the canonical ones (DAEMON-1121): each object's
+/// keys in order and nothing between two tokens, a delivery written an item
+/// at a time as an answer written off one tree. Parsed and written again by
+/// the one writer of a tree, each is the same bytes.
+#[test]
+fn every_answer_parsed_and_written_again_is_the_same_bytes() {
+    let mut deliveries = 0;
+    for (name, answer) in all_responses() {
+        let bytes = JsonCodec.marshal(&answer);
+        let tree: Value = serde_json::from_slice(&bytes).expect("marshal emits JSON");
+        assert_eq!(String::from_utf8_lossy(&bytes), String::from_utf8_lossy(&to_bytes(&tree)), "{name}");
+        deliveries += usize::from(matches!(answer, Response::Delivery { .. } | Response::IDelivery { .. }));
+    }
+    assert_eq!(deliveries, 5, "both deliveries, mixed and empty, are among them");
+}
+
 /// The rejection codes wire.md documents: every backtick-quoted
 /// snake_case token in §Rejection codes. Harvested from the arbiter rather
 /// than restated, because a third hand transcription would drift the same
@@ -3343,6 +3393,8 @@ fn every_disposition_marshals_and_diagnostics_are_omitted_when_absent() {
             addr: Some(d2()),
             as_of: Some(Seq(5)),
             current: Some(Seq(9)),
+            budget: Some(131_072),
+            fits: Some(FaultSite::MOST_FITS),
         }),
         detail: Some("d2 not registered".into()),
         io_kind: None,
@@ -3357,6 +3409,9 @@ fn every_disposition_marshals_and_diagnostics_are_omitted_when_absent() {
     // The stale-edit refusal's two positions ride as positions (skep #442).
     assert_eq!(v["site"]["as_of"].as_u64(), Some(5));
     assert_eq!(v["site"]["current"].as_u64(), Some(9));
+    // A refused delivery's two numbers ride as numbers.
+    assert_eq!(v["site"]["budget"].as_u64(), Some(131_072));
+    assert_eq!(v["site"]["fits"].as_u64(), Some(9_007_199_254_740_991));
     assert_eq!(v["detail"].as_str(), Some("d2 not registered"));
 }
 
@@ -3685,6 +3740,110 @@ fn delivery_runs_coalesce_and_split() {
     )
     .unwrap();
     assert_eq!(items_of(&mixed), expect);
+}
+
+/// The characters a JSON string spells `byte` in, where it is one byte of
+/// text, by JSON's shortest escapes (DAEMON-1247).
+fn shortest_escape(byte: u8) -> usize {
+    match byte {
+        b'"' | b'\\' | 0x08 | 0x09 | 0x0a | 0x0c | 0x0d => 2,
+        0x00..=0x1f => 6,
+        _ => 1,
+    }
+}
+
+/// The one composite value `value` as each of the three renderings spells it:
+/// a delivery's item, an item by identity's value, and a request's.
+fn renderings(value: &[u8]) -> [Value; 3] {
+    let val = || Val::new(value.to_vec());
+    let items = |answer: &Response| serde_json::from_slice::<Value>(&JsonCodec.marshal(answer)).expect("json")["items"][0].clone();
+    let by_position = items(&Response::Delivery { items: Delivery(vec![DeliveryItem::Content(val())]), as_of: Seq(9) });
+    let item = IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 1]), width: n(1), value: IValue::Atom(val()) };
+    let by_identity = items(&Response::IDelivery { items: vec![item], as_of: Seq(9) })["value"].clone();
+    let insert = Op::Insert { doc: d1(), at: vp(1, 1), values: vec![val()], deposit: Deposit::Undeclared, as_of: Seq(9) };
+    let request: Value = serde_json::from_slice(&JsonCodec.marshal_request(&Request::from(insert))).expect("json");
+    [by_position, by_identity, request["values"][0].clone()]
+}
+
+/// A composite value comes back in the shorter of its two forms, a tie as
+/// text (DAEMON-1246): so in at most two characters a byte, and no longer
+/// than the shortest frame that could send it.
+///
+/// Each of the 256 byte values in values of its own kind, mixes a byte either
+/// side of the tie and at it, a long text with one zero, and bytes that are
+/// no UTF-8, by position, by identity and in a request written back, which
+/// parses to the same value.
+#[test]
+fn a_composite_comes_back_in_the_shorter_of_its_forms() {
+    // The writer spells each byte of text in its shortest escape.
+    for byte in 0..=0x7fu8 {
+        let written = to_bytes(&Value::String(char::from(byte).to_string()));
+        assert_eq!(written.len() - 2, shortest_escape(byte), "byte {byte:#04x}");
+    }
+    let mut values: Vec<Vec<u8>> = (0..=255u8).flat_map(|byte| [2, 3, 7].map(|n| vec![byte; n])).collect();
+    let filled = |n: usize, head: &[u8]| [head, &vec![b'x'; n - head.len()]].concat();
+    // Six for the zero and one for each byte after it, against two a byte:
+    // five bytes tie. A quotation mark and a line break tie at two.
+    values.extend([4, 5, 6].map(|n| filled(n, b"\0")));
+    values.extend([9, 10, 11].map(|n| filled(n, b"\0\x1f")));
+    values.extend([6, 7, 8].map(|n| filled(n, b"\0\"\n")));
+    values.extend([b"\"\\".to_vec(), b"\n\t\r".to_vec(), "é".as_bytes().to_vec(), "é\0".as_bytes().to_vec(), "日本語\0".as_bytes().to_vec()]);
+    values.push(filled(100_000, b"\0"));
+    values.push([&vec![b'x'; 100_000][..], b"\xff"].concat());
+    values.push("word ".bytes().cycle().take(20_000).flat_map(|b| [b, 0]).collect());
+
+    let (mut texts, mut hexes) = (0, 0);
+    for value in &values {
+        let what = format!("{} bytes from {:02x?}", value.len(), &value[..value.len().min(4)]);
+        let hex = 2 * value.len();
+        let text = std::str::from_utf8(value).ok().map(|_| value.iter().map(|b| shortest_escape(*b)).sum::<usize>());
+        let expected = match text {
+            Some(length) if length <= hex => ("atom", length),
+            _ => ("atom_hex", hex),
+        };
+        for spelled in renderings(value) {
+            let (form, held) = spelled.as_object().and_then(|item| item.iter().next()).unwrap_or_else(|| panic!("{what}: an atom item: {spelled}"));
+            let length = to_bytes(held).len() - 2;
+            assert_eq!((form.as_str(), length), expected, "{what}");
+            assert!(length <= hex && length <= text.unwrap_or(hex), "{what}: no longer than the shortest frame that sends it");
+        }
+        let insert = Op::Insert { doc: d1(), at: vp(1, 1), values: vec![Val::new(value.clone())], deposit: Deposit::Undeclared, as_of: Seq(9) };
+        let written = JsonCodec.marshal_request(&Request::from(insert));
+        let Op::Insert { values: read, .. } = parse_ok(&JsonCodec, &written).op else { panic!("{what}: an insert") };
+        assert_eq!(read, [Val::new(value.clone())], "{what}: the same value read back");
+        *(if expected.0 == "atom" { &mut texts } else { &mut hexes }) += 1;
+    }
+    assert!(texts > 100 && hexes > 100, "both forms are met: {texts} and {hexes}");
+}
+
+/// A content read's `longest_value` is one optional number, on both reads:
+/// absent and `null` alike none, any whole number of a machine word taken, and
+/// a wrong type or a misspelled member refused, naming it (DAEMON-1248).
+#[test]
+fn a_content_read_names_the_longest_value_it_wants_in_one_optional_number() {
+    let codec = JsonCodec;
+    let frames = |member: &str| {
+        [
+            format!(r#"{{"op":"retrieve_v","specs":[{{"doc":"1.0.1.0.1","span":{{"start":"1.1","width":"0.3"}}}}]{member}}}"#),
+            format!(r#"{{"op":"retrieve_i","spans":[{{"start":"1.0.1.0.1.0.1.1","width":"3"}}]{member}}}"#),
+        ]
+    };
+    for (member, wanted) in [("", None), (r#","longest_value":null"#, None), (r#","longest_value":0"#, Some(0)), (r#","longest_value":65536"#, Some(65_536)), (r#","longest_value":18446744073709551615"#, Some(u64::MAX))] {
+        for frame in frames(member) {
+            let request = parse_ok(&codec, frame.as_bytes());
+            let (Op::RetrieveV { longest_value, .. } | Op::RetrieveI { longest_value, .. }) = &request.op else { panic!("{frame}: a content read") };
+            assert_eq!(*longest_value, wanted, "{frame}");
+            let written: Value = serde_json::from_slice(&codec.marshal_request(&request)).expect("json");
+            assert_eq!(written.get("longest_value").and_then(Value::as_u64), wanted, "{frame}: written back only where it is named");
+        }
+    }
+    for bad in [r#","longest_value":"5""#, r#","longest_value":-1"#, r#","longest_value":1.5"#, r#","longest_value":[5]"#, r#","longest_value":18446744073709551616"#, r#","longest_values":5"#] {
+        for frame in frames(bad) {
+            let refused = codec.parse(frame.as_bytes()).err().unwrap_or_else(|| panic!("{frame} must not parse"));
+            let detail = refused.detail.expect("a parse failure names what failed");
+            assert!(detail.contains("longest_value"), "{frame}: {detail}");
+        }
+    }
 }
 
 /// wire.md §Value encodings: a zero-width span is "rejected at parse" — so
@@ -4295,9 +4454,11 @@ fn the_link_and_metadata_reads_take_their_lists_alone_and_answer_each_entry_in_p
 /// components and of 256 with ordinals of one digit and of twenty, the two
 /// positions and the time at their longest and the time's longer source —
 /// spell, tumbler for tumbler, the text the weight counts, inside the frames
-/// it allows. So an answer the surface admits at its budget is one this
-/// codec sends within it. And the weight is close: past the tumblers' text
-/// it allows a list its frames and nothing else.
+/// it allows. So do the two deliveries (ENG-2341, ENG-2475), over items of
+/// every kind at their longest and their shortest. So an answer the surface
+/// admits at its budget is one this codec sends within it. And the weight is
+/// close: past the tumblers' text it allows a list its frames and nothing
+/// else, and an item of a delivery at its longest nothing at all.
 #[test]
 fn the_codec_renders_a_weighed_answer_within_its_weight() {
     /// The bytes a transport's head may take of an answer's frame; the
@@ -4349,4 +4510,66 @@ fn the_codec_renders_a_weighed_answer_within_its_weight() {
     within(&Response::LinkValuePage { links: rows, next, exhausted: false, as_of: Seq(u64::MAX) }, "the page of every row");
     within(&Response::LinkValuePage { links: Vec::new(), next: Some(address(256)), exhausted: true, as_of: Seq(u64::MAX) }, "the empty page at a deep cursor");
     assert_eq!(Response::Count { n: 1, as_of: Seq(9) }.weight(), None, "no other answer is weighed");
+
+    // The two deliveries, every kind of item at its longest and its shortest:
+    // alone, and more of them together than the bytes the answer's own frame
+    // leaves over, so that an item a byte past its frame shows. A run's items
+    // stand between marks, since two that meet are one.
+    const MANY: usize = 2_000;
+    let element = |comps: usize, last: u64| validate(Tumbler::new(deep(comps - 3, 1).into_iter().chain([Nat::from(0u32), Nat::from(1u32), Nat::from(last)])).expect("nonempty")).expect("an element's address");
+    let document = |comps: usize| validate(Tumbler::new([1, 0, 1, 0].map(|c| Nat::from(c as u32)).into_iter().chain(deep(comps - 4, 1))).expect("nonempty")).expect("a document's address");
+    let long = |bytes: u64| DeliveryItem::LongValue { bytes };
+    let value = |bytes: &[u8]| DeliveryItem::Content(Val::new(bytes.to_vec()));
+    // Each kind, whether its rendering is its longest, and its item with what
+    // parts it from the next.
+    let kinds: Vec<(&str, bool, Vec<DeliveryItem>)> = vec![
+        ("a run of escapes", true, vec![DeliveryItem::Bytes([0u8; 5][..].into()), long(2)]),
+        ("a run of text", false, vec![DeliveryItem::Bytes(b"text"[..].into()), long(2)]),
+        ("a run in hex", false, vec![DeliveryItem::Bytes([0xffu8; 5][..].into()), long(2)]),
+        ("a byte stored alone", true, vec![value(&[0]), long(2)]),
+        ("a value in hex", true, vec![value(&[0xff, 0xfe, 0xfd])]),
+        ("a value of zeros", true, vec![value(&[0, 0])]),
+        ("a value of text", false, vec![value(b"text")]),
+        ("a value of quotation marks", false, vec![value(b"\"\"\"")]),
+        ("a link position", true, vec![DeliveryItem::Ref(address(8))]),
+        ("a deep link position", true, vec![DeliveryItem::Ref(address(256))]),
+        ("a withheld ispan", true, vec![DeliveryItem::Withheld { origin: document(5), width: n(1) }]),
+        ("a deep withheld ispan", true, vec![DeliveryItem::Withheld { origin: document(256), width: n(u64::MAX) }]),
+        ("a short length", true, vec![long(2)]),
+        ("a long length", true, vec![long(u64::MAX)]),
+    ];
+    let mut every = Vec::new();
+    for (what, longest, items) in &kinds {
+        within(&Response::Delivery { items: Delivery(items.clone()), as_of: Seq(u64::MAX) }, what);
+        let many = Delivery(std::iter::repeat_n(items, MANY).flatten().cloned().collect());
+        let (rendered, weight) = within(&Response::Delivery { items: many, as_of: Seq(u64::MAX) }, &format!("many of {what}"));
+        assert!(!longest || weight - rendered < 1_024, "{what}: the frame is what the longest rendering takes: {weight} B over {rendered} B");
+        every.extend(items.clone());
+    }
+    within(&Response::Delivery { items: Delivery(every), as_of: Seq(u64::MAX) }, "every kind of item");
+
+    let by_identity: Vec<(&str, bool, Nat, IValue)> = vec![
+        ("a run of escapes", true, n(5), IValue::Bytes(vec![0; 5])),
+        ("a run of text", false, n(4), IValue::Bytes(b"text".to_vec())),
+        ("a run in hex", false, n(5), IValue::Bytes(vec![0xff; 5])),
+        ("one byte", true, n(1), IValue::Bytes(vec![0])),
+        ("a value in hex", true, n(1), IValue::Atom(Val::new(vec![0xff, 0xfe, 0xfd]))),
+        ("a value of text", false, n(1), IValue::Atom(Val::new(b"text".to_vec()))),
+        ("a short length", true, n(1), IValue::LongValue { bytes: 2 }),
+        ("a long length", true, n(1), IValue::LongValue { bytes: u64::MAX }),
+        ("no value", true, n(1), IValue::Absent),
+        ("no value at many positions", true, n(131_072), IValue::Absent),
+    ];
+    let mut every = Vec::new();
+    for (what, longest, width, value) in &by_identity {
+        for at in [element(8, 1), element(256, u64::MAX)] {
+            let item = IItem { at, width: width.clone(), value: value.clone() };
+            within(&Response::IDelivery { items: vec![item.clone()], as_of: Seq(u64::MAX) }, &format!("{what}, by identity"));
+            let many = vec![item.clone(); MANY];
+            let (rendered, weight) = within(&Response::IDelivery { items: many, as_of: Seq(u64::MAX) }, &format!("many of {what}, by identity"));
+            assert!(!longest || weight - rendered < 1_024, "{what}, by identity: the frame is what the longest rendering takes: {weight} B over {rendered} B");
+            every.push(item);
+        }
+    }
+    within(&Response::IDelivery { items: every, as_of: Seq(u64::MAX) }, "every kind of item, by identity");
 }

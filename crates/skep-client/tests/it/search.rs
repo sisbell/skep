@@ -8,12 +8,14 @@
 //! (§4 (i)–(iii)), the events stream; `resume` — `history_reclaimed` reached
 //! on the daemon through its checkpoint seam; `directory` — the orphan test
 //! read off the board and the forget; `bridge` — the query crossing nothing,
-//! the places at the call's class, the jump's band. The fixture is this
-//! module's.
+//! the places at the call's class, the jump's band; `large_values` — values
+//! and documents too large for one answer, read back whole in parts and
+//! searched round. The fixture is this module's.
 
 mod bridge;
 mod consumer;
 mod directory;
+mod large_values;
 mod resume;
 
 use std::path::PathBuf;
@@ -107,16 +109,21 @@ impl Fixture {
     /// attested over its entry frame, the body's pieces the copied values one
     /// per position. Answers the document and its first member, `D.1`.
     pub fn published(&self, signed: &Session<'_>, text: &str) -> (Address, Address) {
+        let draft = self.draft(&self.bare(), CLAIMANT, text);
+        self.published_from(signed, &draft, &text.bytes().map(|b| vec![b]).collect::<Vec<_>>())
+    }
+
+    /// A published edition of `draft`, a draft of the claimant's holding
+    /// `values`, one value a position whatever its length: the document and
+    /// its first member, as [`Fixture::published`] answers them.
+    pub fn published_from(&self, signed: &Session<'_>, draft: &Address, values: &[Vec<u8>]) -> (Address, Address) {
         let signer = self.device();
         let account = parse_address(CLAIMANT).expect("an address");
         let mut frame = json!({"op": "create_new_document", "account": CLAIMANT, "published": true});
         frame["attest"] = attest(&self.board, &signer, &account, &account, &entry_body_empty(ContentFreeOp::CreateNewDocument));
         let doc = parse_address(acked_addr(&document(signed.op(&frame))).expect("a minted address")).expect("an address");
-        let token = self.bare();
-        let draft = self.draft(&token, CLAIMANT, text);
-        let ispans = image_ispans(&self.board, &token, &draft, 1, text.len() as u64);
-        let bytes: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
-        let body = entry_body_publish(bytes.iter().map(|b| ShotSegmentPiece::Value(b)), None::<ShotBase<'_>>);
+        let ispans = image_ispans(&self.board, &self.bare(), draft, 1, values.len() as u64);
+        let body = entry_body_publish(values.iter().map(|value| ShotSegmentPiece::Value(value)), None::<ShotBase<'_>>);
         let mut frame = json!({
             "op": "publish",
             "doc": doc.to_string(),

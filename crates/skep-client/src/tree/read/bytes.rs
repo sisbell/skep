@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::board::answers::{self, Stretches};
 use crate::board::frames;
-use crate::meta::{cut, positions, read_parts};
+use crate::board::parts::{cut, positions, read_parts};
 use crate::tree::names::{Entry, File};
 
 use super::{too_large, Acted, Found, Reader, Refusal};
@@ -62,9 +62,10 @@ impl Reader<'_> {
     /// long a file is was its writer's to say, and nothing past it is read.
     ///
     /// **Cost.** One `doc_metadata`, and one `retrieve_v` for each 131,072
-    /// positions. A part the board refuses for its size, or whose answer
-    /// passes the dialer's cap, is asked again as its halves (TREE-1082). An
-    /// empty file costs no `retrieve_v`.
+    /// positions (TREE-1081). A part the board refuses for its size is asked
+    /// again for what the refusal says fits, and one whose answer passes the
+    /// dialer's cap as its halves ([`read_parts`]). An empty file costs no
+    /// `retrieve_v` (TREE-1082).
     ///
     /// # Errors
     ///

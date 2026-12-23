@@ -164,13 +164,44 @@ pub enum DeliveryItem {
     /// that counts positions sums its length. `Debug` renders its byte count,
     /// never a byte.
     Bytes(Arc<[u8]>),
+    /// One position's composite value, given by its length in bytes: the
+    /// value is longer than the longest the request wants (ENG-2475's mark).
+    ///
+    /// It never stands for a single-byte position, whose value is one of a
+    /// run and comes whole whatever the request wants.
+    LongValue {
+        /// The value's length, in bytes.
+        bytes: u64,
+    },
+}
+
+/// Weighs a delivery as it is built, for the caller that answers it.
+///
+/// M6 counts a delivery in positions and holds no measure of its bytes: what
+/// an item costs to send, and the most an answer may cost, are the caller's
+/// (ENG-2471). The weigher is asked of each item before the delivery keeps
+/// it, in delivery order, and counts the items it lets in. The first item it
+/// refuses ends the delivery ([`RetrieveError::TooManyItems`]).
+///
+/// [`RetrieveError::TooManyItems`]: crate::RetrieveError::TooManyItems
+pub type Weigher<'a> = dyn FnMut(&DeliveryItem) -> Result<(), Overweight> + 'a;
+
+/// A [`Weigher`]'s refusal of an item: the budget, and what of the item fits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Overweight {
+    /// The budget the item would pass, by the weigher's own measure.
+    pub budget: u64,
+    /// How many of the item's positions, from its first, the budget still
+    /// lets in: 0 for an item of one position.
+    pub fits: u64,
 }
 
 /// Renders a content item by its value's BYTE LENGTH, as `Val`'s own `Debug`
 /// does — never a payload byte — a byte-run item by its length the same way,
 /// and a link item by its address in M1's dotted decimal, where a derive
 /// would spell the address out field by field. Shape: `Content(n bytes)` /
-/// `Ref(c₁.….c_#t)` / `Withheld(origin, width wide)` / `Bytes(n bytes)`.
+/// `Ref(c₁.….c_#t)` / `Withheld(origin, width wide)` / `Bytes(n bytes)` /
+/// `LongValue(n bytes)`.
 impl fmt::Debug for DeliveryItem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -180,6 +211,7 @@ impl fmt::Debug for DeliveryItem {
                 write!(f, "Withheld({origin}, {width} wide)")
             }
             DeliveryItem::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+            DeliveryItem::LongValue { bytes } => write!(f, "LongValue({bytes} bytes)"),
         }
     }
 }
@@ -188,7 +220,8 @@ impl fmt::Debug for DeliveryItem {
 /// ascending-V within each spec, no merge, no dedup, no global sort
 /// (ASN-0115 R3/R5/R8); one `Content` item per delivered atom position, one
 /// `Bytes` item per maximal run of delivered single-byte positions and one
-/// item per withheld ispan, as [`Delivery::len`] counts. `Default` is the
+/// item per withheld ispan, as [`Delivery::len`] counts, an atom longer than
+/// the request wants given by its length. `Default` is the
 /// empty delivery, which is the exact answer to an empty spec-set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Delivery(pub Vec<DeliveryItem>);

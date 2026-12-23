@@ -1,6 +1,6 @@
 //! The feed thread over fake boards, and the words it spells for the bridge.
 //!
-//! The suite checks the index state's ten arms and the search words as the
+//! The suite checks the index state's twelve arms and the search words as the
 //! bridge spells them — every arm, standing and mark a declared word, and
 //! the search answer and the listing's built as their declarations say; the
 //! feed thread's start, one `/health` read, and a search or a listing where
@@ -53,11 +53,11 @@ fn entry_over(dialer: impl Dialer + 'static) -> Arc<BoardEntry> {
     Arc::new(BoardEntry { reference: "b-1".into(), board: Arc::new(Board::new(Origin::parse("http://127.0.0.1:9").unwrap(), dialer)) })
 }
 
-/// The ten arms spell their names and members as §4b.2 draws them; a saved
+/// The twelve arms spell their names and members as §4b.2 draws them; a saved
 /// pair names its chain in the chain's own spelling, sixty-four lowercase
 /// hex.
 #[test]
-fn the_state_spells_its_ten_arms() {
+fn the_state_spells_its_twelve_arms() {
     assert_eq!(state_json(&State::None), json!({"arm": "none"}));
     assert_eq!(state_json(&State::Busy)["arm"], "busy");
     let v = state_json(&State::Complete { as_of: 9, floor: Some(2) });
@@ -68,6 +68,8 @@ fn the_state_spells_its_ten_arms() {
     assert_eq!((v["arm"].as_str(), v["lost"]["kind"].as_str(), v["aside"].as_bool()), (Some("building"), Some("damaged"), Some(true)));
     let v = state_json(&State::PastTheCeiling { held: 1, seen: 2, limit: 3 });
     assert_eq!((v["arm"].as_str(), v["limit"].as_u64()), (Some("past_the_ceiling"), Some(3)));
+    assert_eq!(state_json(&State::RefusedForSize { count: 2 }), json!({"arm": "refused_for_size", "count": 2}));
+    assert_eq!(state_json(&State::OlderBoard), json!({"arm": "older_board"}));
     assert_eq!(state_json(&State::AtTheFloor { floor: 5 })["floor"], 5);
     assert_eq!(state_json(&State::NewerSkep { v: Newer::Version { v: 9 } })["v"]["version"], 9);
     let v = state_json(&State::ResumedFromTheFloor { floor: 5, held: ChainAt { position: 3, chain: Chain::from_bytes([0xab; 32]) } });
@@ -89,8 +91,8 @@ fn the_search_words_are_the_bridges_own() {
     assert_eq!((kind_name(Kind::Edition), kind_name(Kind::Draft)), ("edition", "draft"));
 }
 
-/// EVERY INDEX STATE ARM is a declared word: the ten arms built, each
-/// spelled as `state_json` spells it, are exactly `IndexState.arm`'s ten
+/// EVERY INDEX STATE ARM is a declared word: the twelve arms built, each
+/// spelled as `state_json` spells it, are exactly `IndexState.arm`'s twelve
 /// (the mutant that misspells an arm, or spells one the table lacks, sends
 /// the page a state it cannot name).
 #[test]
@@ -105,14 +107,16 @@ fn every_index_state_arm_is_a_declared_word() {
         State::AtTheFloor { floor: 5 },
         State::ResumedFromTheFloor { floor: 5, held },
         State::Unplaced { range: under, count: 2 },
+        State::RefusedForSize { count: 2 },
         State::PastTheCeiling { held: 1, seen: 2, limit: 3 },
+        State::OlderBoard,
         State::NewerSkep { v: Newer::Tokenizer { revision: skep_search::REVISION } },
         State::Busy,
     ];
     let spelled: std::collections::BTreeSet<String> = states.iter().map(|s| format!("'{}'", state_json(s)["arm"].as_str().unwrap_or("?"))).collect();
     let declared = crate::shapes::shape("IndexState").unwrap().fields.iter().find(|f| f.name == "arm").unwrap().ty;
     let words: std::collections::BTreeSet<String> = declared.split(" | ").map(str::to_string).collect();
-    assert_eq!((spelled.len(), spelled), (10, words), "{declared}");
+    assert_eq!((spelled.len(), spelled), (12, words), "{declared}");
 }
 
 /// EVERY STANDING AND MARK spells a declared word: the standings' words — a

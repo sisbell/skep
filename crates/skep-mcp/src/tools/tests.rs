@@ -417,6 +417,63 @@ fn the_edit_reference_names_both_budgets_its_one_code_answers() {
     assert!(!said.contains("past the board's own ispan budget"), "one budget named for two: {said}");
 }
 
+/// The content reads' cards say how a long read goes on, and `insert`'s the
+/// most one call and one value hold.
+///
+/// Each figure is its constant's: the board's two bounds on one delivery, the
+/// most values one write mints and the most bytes a frame holds. The cards
+/// send their reader to the topic that says the rest, which names the two
+/// members of a refusal's site, what each says and where it says nothing, and
+/// the ways to hold the parts to one state. No text offers an agent a read
+/// that leaves a value's bytes out.
+#[test]
+fn the_content_reads_say_how_a_long_read_goes_on_and_an_insert_what_it_holds() {
+    use skep_client::dial::MAX_ANSWER_BYTES;
+    use skep_client::search::MAX_DELIVERY_ITEMS;
+    use skep_shell::MAX_NEW_BYTES;
+    // The board's cap on one frame: an answer's, less its head's room.
+    const FRAME: usize = MAX_ANSWER_BYTES - 64 * 1024;
+    assert_eq!(FRAME, 8 << 20, "the frame's cap, 8 MiB");
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let by_position = card(&catalog, "retrieve_v");
+    for spelled in [
+        "each composite value its own item, {\"atom\"} or {\"atom_hex\"}, whichever spells it shorter".to_string(),
+        format!("A read past {MAX_DELIVERY_ITEMS} positions, or past {MAX_ANSWER_BYTES} bytes of answer, is refused too_many_items whole"),
+        "site.fits says how many of the positions you asked fit".to_string(),
+        "Parts whose as_of is one are of one state".to_string(),
+        "doc_metadata's arranged_at".to_string(),
+        "(READING IN PARTS)".to_string(),
+    ] {
+        assert!(by_position.contains(&spelled), "retrieve_v's card says `{spelled}`: {by_position}");
+    }
+    let insert = card(&catalog, "insert");
+    let holds = format!("One call holds at most {MAX_NEW_BYTES} values and {FRAME} bytes as sent, so one value at most about {} MB as atom_hex and {} MB of plain text as atom", FRAME / 2_000_000, FRAME / 1_000_000);
+    assert!(insert.contains(&holds), "insert's card says `{holds}`: {insert}");
+    let parts = topic(&catalog, "READING IN PARTS");
+    for spelled in [
+        format!("holds at most {MAX_DELIVERY_ITEMS} positions and {MAX_ANSWER_BYTES} bytes"),
+        "site.budget is the bound it passed, and site.fits how many of the positions you asked that bound lets by".to_string(),
+        "Where fits is 0, or no fewer than the positions you asked, it says nothing: ask for the two halves".to_string(),
+        "an arranged_at above the first part's as_of means the text changed".to_string(),
+        "Or give every part after the first the first one's as_of".to_string(),
+    ] {
+        assert!(parts.contains(&spelled), "the topic says `{spelled}`: {parts}");
+    }
+    assert!(topic(&catalog, "ENCODINGS").contains("{\"atom\"} or {\"atom_hex\"} item, whichever spells it shorter"), "the encodings say how a composite value comes back");
+    assert!(!EMBEDDED.contains("longest_value") && !EMBEDDED.contains("long_value"), "no card offers a read that leaves a value's bytes out");
+}
+
+/// The search's card names every arm of the index's state the shell declares.
+#[test]
+fn the_search_card_names_every_arm_of_the_indexs_state() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let declared = skep_shell::shapes::shape("IndexState").and_then(|shape| shape.fields.iter().find(|field| field.name == "arm")).expect("skep-shell declares the index's arm").ty;
+    let declared: BTreeSet<&str> = declared.split(" | ").map(|arm| arm.trim_matches('\'')).collect();
+    let said = card(&catalog, "search");
+    let named: BTreeSet<&str> = said.split_once("{arm: ").and_then(|(_, rest)| rest.split_once(',')).expect("the card lists the arms").0.split('|').collect();
+    assert_eq!(named, declared, "{said}");
+}
+
 /// The re-said read cards state what each read answers and costs.
 ///
 /// `retrieve_i`'s card says its answer is an item a stretch, never one a
@@ -428,16 +485,18 @@ fn the_edit_reference_names_both_budgets_its_one_code_answers() {
 /// forms reads, and that nothing stands.
 #[test]
 fn the_re_said_read_cards_state_what_each_read_answers_and_costs() {
+    use skep_client::dial::MAX_ANSWER_BYTES;
     use skep_client::search::MAX_DELIVERY_ITEMS;
     let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
     let by_identity = card(&catalog, "retrieve_i");
     for spelled in [
         "one item {at, width, value} per STRETCH of the positions, never one a position".to_string(),
         "a run of single-byte values is one content (hex where the run is no UTF-8)".to_string(),
-        "a composite value its own atom, one position wide".to_string(),
+        "a composite value its own atom or atom_hex, one position wide".to_string(),
         "a run holding nothing one null".to_string(),
         "no item runs from one span into the next".to_string(),
         format!("A read of more than {MAX_DELIVERY_ITEMS} positions, the spans' widths summed, is refused too_many_items, whatever its items would number"),
+        format!("and so is one past {MAX_ANSWER_BYTES} bytes of answer; site.fits says how many of the positions fit (READING IN PARTS)"),
     ] {
         assert!(by_identity.contains(&spelled), "retrieve_i's card says `{spelled}`: {by_identity}");
     }

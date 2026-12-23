@@ -176,14 +176,19 @@
 //! (`client.md` §4e; the index itself is `skep-search`'s):
 //!
 //! * `search` — the feed consumer over `/changes` (one read per changed
-//!   document per poll, in parts past the delivery budget, at the class the
-//!   index takes), the index directory beside the key store (the modes, the
+//!   document per poll, in parts past the delivery budget and in smaller ones
+//!   where the board refuses one for its size, with no whole value's bytes, at
+//!   the class the index takes), the index directory beside the key store (the modes, the
 //!   lock, the save by rename, the aside), the resume at open, the session's
 //!   triggers (widen, narrow, the refresh, the forget), the document index
-//!   the plane reads, the state event's ten arms as a typed enum, the bridge
+//!   the plane reads, the state event's twelve arms as a typed enum, the bridge
 //!   call that composes the pair, and the jump's landing rule. A library API
 //!   an embedder calls — the shell, skep-shell, is its embedder — and
 //!   nothing in it assumes a page or a webview.
+//!
+//! Behind either of `search` and `tree` — `board::parts`, a content read made
+//! in parts by what a refusal says fits, the one such reader of this crate
+//! and the shell.
 //!
 //! Behind the default-off `merge` feature — merging versions, the editor's
 //! act on a daughter (the design's merge record):

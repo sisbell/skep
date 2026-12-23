@@ -53,6 +53,17 @@ struct Doc {
     refuse: Option<&'static str>,
 }
 
+/// What a content read of more positions than the board answers is told.
+#[derive(Debug, Clone, Copy)]
+enum Past {
+    /// `too_many_items`, saying how many positions fit.
+    Fits,
+    /// `too_many_items`, with no count.
+    NoCount,
+    /// An answer past the client's cap: `DialError::TooLarge`.
+    TooLong,
+}
+
 /// A grant-typed link naming a grantee.
 #[derive(Debug, Clone)]
 struct GrantRow {
@@ -90,6 +101,16 @@ struct World {
     extents: BTreeMap<String, u64>,
     /// `retrieve_v` answers a document's whole text, whatever width it asks.
     deliver_whole: BTreeSet<String>,
+    /// The most positions one `retrieve_v` of a document is answered, and what
+    /// a longer one is told.
+    most: BTreeMap<String, (u64, Past)>,
+    /// The positions of a document that hold a composite value, whatever its
+    /// text says there: a read that wants none of its bytes is answered its
+    /// length.
+    composites: BTreeMap<String, BTreeSet<u64>>,
+    /// The board does not know a content read's longest value wanted: a frame
+    /// that names one is no frame it parses.
+    older: bool,
     /// `/changes` answers `410 history_reclaimed` with each of these floors in
     /// turn, ahead of any page.
     reclaim: VecDeque<u64>,
@@ -265,6 +286,9 @@ impl World {
         let rejected = |code: &str| reply(200, json!({"resp": "rejected", "code": code, "disposition": "reorder", "op": op}));
         match op {
             "retrieve_v" => {
+                if self.older && frame.get("longest_value").is_some() {
+                    return Ok(reply(200, json!({"resp": "rejected", "code": "malformed", "disposition": "permanent", "op": "unparseable", "detail": "unknown field 'longest_value'"})));
+                }
                 let spec = &frame["specs"][0];
                 let doc = spec["doc"].as_str().unwrap().to_string();
                 let from: u64 = spec["span"]["start"].as_str().unwrap().strip_prefix("1.").unwrap().parse().unwrap();
@@ -284,6 +308,17 @@ impl World {
                 if let Some(code) = d.refuse {
                     return Ok(rejected(code));
                 }
+                if let Some(&(most, past)) = self.most.get(&doc).filter(|(most, _)| width > *most) {
+                    let mut refused = json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": op});
+                    return match past {
+                        Past::TooLong => Err(DialError::TooLarge { cap: 1 }),
+                        Past::NoCount => Ok(reply(200, refused)),
+                        Past::Fits => {
+                            refused["site"] = json!({"budget": 8_454_144, "fits": most});
+                            Ok(reply(200, refused))
+                        }
+                    };
+                }
                 if let Some(origin) = self.withheld_by.get(&doc) {
                     return Ok(reply(200, json!({"resp": "delivery", "as_of": self.position, "items": [{"withheld": {"origin": origin, "width": width.to_string()}}]})));
                 }
@@ -296,11 +331,26 @@ impl World {
                 // Past the text the span delivers nothing, as a board's
                 // delivery is the span within the document's extent at the
                 // read's position (skep-retrieval's `retrieve_v`).
-                let slice = &d.text[lo..hi];
-                let items = match std::str::from_utf8(slice) {
-                    Ok(text) => json!([{"content": text}]),
-                    Err(_) => json!([{"hex": slice.iter().map(|b| format!("{b:02x}")).collect::<String>()}]),
+                let run = |slice: &[u8]| match std::str::from_utf8(slice) {
+                    Ok(text) => json!({"content": text}),
+                    Err(_) => json!({"hex": slice.iter().map(|b| format!("{b:02x}")).collect::<String>()}),
                 };
+                // The text's runs, parted by the composite values among them.
+                let (mut items, mut at) = (Vec::new(), lo);
+                let composites = self.composites.get(&doc).into_iter().flatten().map(|position| *position as usize - 1);
+                for composite in composites.filter(|at| (lo..hi).contains(at)) {
+                    if at < composite {
+                        items.push(run(&d.text[at..composite]));
+                    }
+                    items.push(match frame["longest_value"].as_u64() {
+                        Some(longest) if longest < 4_000_000 => json!({"long_value": {"bytes": 4_000_000, "width": "1"}}),
+                        _ => json!({"atom": "a composite value's own words"}),
+                    });
+                    at = composite + 1;
+                }
+                if at < hi || items.is_empty() {
+                    items.push(run(&d.text[at..hi]));
+                }
                 let as_of = self.position;
                 if self.advance_on_read {
                     self.position += 1;
@@ -812,7 +862,7 @@ fn a_withheld_read_records_its_refusal_a_transport_error_holds_held_and_a_wideni
 fn past_the_ceiling_composes_from_seen_with_units_and_the_limit_in_bytes() {
     let header = Header { board: Chain::from_bytes([1; 32]), floor: None, ranges: Vec::new(), head: None };
     let stats = Stats { units: 10, terms: 0, postings: 0, bytes: 5, tombstones: 0, dead_postings: 0, ceiling: CEILING_BYTES, seen: 3 };
-    let facts = Facts { stats, header: &header, building: None, widening: None, resumed: None, lost: None, aside: false };
+    let facts = Facts { stats, header: &header, older_board: false, building: None, widening: None, resumed: None, lost: None, aside: false };
     assert_eq!(State::compose(&[Part::Index(facts)]), State::PastTheCeiling { held: 10, seen: 3, limit: CEILING_BYTES });
 }
 
@@ -841,7 +891,7 @@ fn past_the_ceiling_counts_the_consumers_own_refusals_once_a_document() {
     };
     let withheld = Header { ranges: vec![range(None, vec![refusal("1.0.1.0.64", "withheld")])], ..header.clone() };
     let stats = |seen: u64| Stats { units: 4, terms: 0, postings: 0, bytes: 0, tombstones: 0, dead_postings: 0, ceiling: CEILING_BYTES, seen };
-    let facts = |header, seen| Facts { stats: stats(seen), header, building: None, widening: None, resumed: None, lost: None, aside: false };
+    let facts = |header, seen| Facts { stats: stats(seen), header, older_board: false, building: None, widening: None, resumed: None, lost: None, aside: false };
     assert_eq!(State::compose(&[Part::Index(facts(&header, 0))]), State::PastTheCeiling { held: 4, seen: 1, limit: CEILING_BYTES });
     assert_eq!(State::compose(&[Part::Index(facts(&header, 2))]), State::PastTheCeiling { held: 4, seen: 3, limit: CEILING_BYTES });
     assert_eq!(State::compose(&[Part::Index(facts(&withheld, 0))]), State::Complete { as_of: 40, floor: None });
@@ -1737,7 +1787,7 @@ fn the_document_index_round_trips_counts_per_account_and_matches_exactly() {
     assert_eq!(Places::first_line(&unit).as_deref(), Some("the first line"));
 }
 
-// ── THE TEN ARMS, THE REST ───────────────────────────────────────────────
+// ── THE TWELVE ARMS, THE REST ───────────────────────────────────────────────
 
 /// §4b.2's `widening {range}` — "R90's fetch running" — observed from the
 /// search thread while the feed thread's widening fetches: the scripted
@@ -1808,36 +1858,92 @@ fn an_index_begun_at_a_reclaim_floor_says_so() {
     assert!(hits(&consumer, Who::Guest, "below").is_empty(), "a document with no feed entry above the floor never enters an index begun after it");
 }
 
-/// The state's composition order, each arm named (§4b.2's ten): `none`,
-/// `building`, `widening`, `complete`, `at_the_floor`,
-/// `resumed_from_the_floor`, `unplaced`, `past_the_ceiling`, `newer_skep`,
-/// `busy` — the last composed by no part.
+/// The state's composition order (CLIENT-1842), each arm ahead of the next:
+/// `newer_skep`, `older_board`, `building`, `widening`, `past_the_ceiling`,
+/// `refused_for_size`, `unplaced`, `resumed_from_the_floor`, `at_the_floor`,
+/// `complete`. `none` is no part's, and `busy` is composed by none.
+///
+/// Each arm's own fact is laid over the one below it, so every arm is met
+/// where it holds alone, with the arm after it, and with every arm after it.
 #[test]
 fn the_composition_names_each_arm_in_its_order() {
-    let header = |floor: Option<u64>, bare: u64| Header {
+    let held = ChainAt { position: 12, chain: Chain::from_bytes([3; 32]) };
+    let arms = [
+        State::NewerSkep { v: Newer::Version { v: 3 } },
+        State::OlderBoard,
+        State::Building { position: 7, units: 4, lost: None, aside: false },
+        State::Widening { range: Range::Board },
+        State::PastTheCeiling { held: 4, seen: 1, limit: CEILING_BYTES },
+        State::RefusedForSize { count: 1 },
+        State::Unplaced { range: Range::Board, count: 2 },
+        State::ResumedFromTheFloor { floor: 30, held },
+        State::AtTheFloor { floor: 30 },
+    ];
+    // The state of an index over which the facts of the arms at `on` hold.
+    let state = |on: &[usize]| {
+        let is = |arm: usize| on.contains(&arm);
+        let refusals = if is(5) { vec![Refusal { doc: addr(DOC1), reason: "too_many_items".into() }] } else { Vec::new() };
+        let header = Header {
+            board: Chain::from_bytes([1; 32]),
+            floor: is(8).then_some(30),
+            ranges: vec![RangeRecord { under: None, held: ChainAt { position: 40, chain: Chain::from_bytes([2; 32]) }, refusals, bare_rows: if is(6) { 2 } else { 0 }, grant: None }],
+            head: None,
+        };
+        let facts = Facts {
+            stats: Stats { units: 4, terms: 0, postings: 0, bytes: 0, tombstones: 0, dead_postings: 0, ceiling: CEILING_BYTES, seen: u64::from(is(4)) },
+            header: &header,
+            older_board: is(1),
+            building: is(2).then_some(7),
+            widening: is(3).then_some(Range::Board),
+            resumed: is(7).then_some((30, held)),
+            lost: None,
+            aside: false,
+        };
+        let faced = is(0).then_some(Part::Faced(Newer::Version { v: 3 }));
+        State::compose(&std::iter::once(Part::Index(facts)).chain(faced).collect::<Vec<_>>())
+    };
+    assert_eq!(State::compose(&[]), State::None);
+    assert_eq!(state(&[]), State::Complete { as_of: 40, floor: None });
+    for (at, arm) in arms.iter().enumerate() {
+        assert_eq!(state(&[at]), *arm, "alone");
+        assert_eq!(state(&[at, at + 1]), *arm, "ahead of the arm after it");
+        assert_eq!(state(&(at..arms.len()).collect::<Vec<_>>()), *arm, "ahead of every arm after it");
+    }
+    assert_ne!(State::Busy, State::None, "busy is the lock's, composed by no part");
+}
+
+/// The documents refused for their size are counted by either reason, each
+/// once whichever ranges record it, over both indexes of the pair; one
+/// refused as withheld, or past the ceiling, is not (SEARCH-1437).
+#[test]
+fn the_documents_refused_for_their_size_are_counted_once_each_and_no_other_is() {
+    let header = |ranges: &[&[(&str, &str)]]| Header {
         board: Chain::from_bytes([1; 32]),
-        floor,
-        ranges: vec![RangeRecord { under: None, held: ChainAt { position: 40, chain: Chain::from_bytes([2; 32]) }, refusals: Vec::new(), bare_rows: bare, grant: None }],
+        floor: None,
+        ranges: ranges
+            .iter()
+            .map(|refusals| RangeRecord {
+                under: None,
+                held: ChainAt { position: 40, chain: Chain::from_bytes([2; 32]) },
+                refusals: refusals.iter().map(|(doc, reason)| Refusal { doc: addr(doc), reason: reason.to_string() }).collect(),
+                bare_rows: 0,
+                grant: None,
+            })
+            .collect(),
         head: None,
     };
-    let stats = |seen: u64| Stats { units: 4, terms: 0, postings: 0, bytes: 0, tombstones: 0, dead_postings: 0, ceiling: CEILING_BYTES, seen };
-    let plain = header(None, 0);
-    fn facts(stats: Stats, header: &Header) -> Facts<'_> {
-        Facts { stats, header, building: None, widening: None, resumed: None, lost: None, aside: false }
-    }
-    assert_eq!(State::compose(&[]), State::None);
-    assert_eq!(State::compose(&[Part::Index(facts(stats(0), &plain))]), State::Complete { as_of: 40, floor: None });
-    assert_eq!(State::compose(&[Part::Index(Facts { building: Some(7), ..facts(stats(0), &plain) })]), State::Building { position: 7, units: 4, lost: None, aside: false });
-    assert_eq!(State::compose(&[Part::Index(Facts { widening: Some(Range::Board), ..facts(stats(0), &plain) })]), State::Widening { range: Range::Board });
-    let floored = header(Some(30), 0);
-    assert_eq!(State::compose(&[Part::Index(facts(stats(0), &floored))]), State::AtTheFloor { floor: 30 });
-    let held = ChainAt { position: 12, chain: Chain::from_bytes([3; 32]) };
-    assert_eq!(State::compose(&[Part::Index(Facts { resumed: Some((30, held)), ..facts(stats(0), &floored) })]), State::ResumedFromTheFloor { floor: 30, held });
-    let bare = header(None, 2);
-    assert_eq!(State::compose(&[Part::Index(facts(stats(0), &bare))]), State::Unplaced { range: Range::Board, count: 2 });
-    assert_eq!(State::compose(&[Part::Index(facts(stats(1), &bare))]), State::PastTheCeiling { held: 4, seen: 1, limit: CEILING_BYTES });
-    assert_eq!(State::compose(&[Part::Index(facts(stats(0), &plain)), Part::Faced(Newer::Version { v: 3 })]), State::NewerSkep { v: Newer::Version { v: 3 } });
-    assert_ne!(State::Busy, State::None, "busy is the lock's, composed by no part");
+    let state = |headers: &[&Header]| {
+        let stats = || Stats { units: 4, terms: 0, postings: 0, bytes: 0, tombstones: 0, dead_postings: 0, ceiling: CEILING_BYTES, seen: 0 };
+        let part = |header| Part::Index(Facts { stats: stats(), header, older_board: false, building: None, widening: None, resumed: None, lost: None, aside: false });
+        State::compose(&headers.iter().map(|header| part(header)).collect::<Vec<_>>())
+    };
+    let published = header(&[&[("1.0.2.0.1", "too_many_items"), ("1.0.3.0.1", "answer_too_large"), ("1.0.4.0.1", "withheld")]]);
+    assert_eq!(state(&[&published]), State::RefusedForSize { count: 2 });
+    let drafts = header(&[&[("1.0.1.0.65", "answer_too_large")], &[("1.0.1.0.65", "answer_too_large"), ("1.0.1.0.66", "doc_not_registered")]]);
+    assert_eq!(state(&[&drafts]), State::RefusedForSize { count: 1 }, "one document under two ranges");
+    assert_eq!(state(&[&published, &drafts]), State::RefusedForSize { count: 3 }, "the pair's");
+    let none = header(&[&[("1.0.4.0.1", "withheld")]]);
+    assert_eq!(state(&[&none]), State::Complete { as_of: 40, floor: None });
 }
 
 /// The module's bound and the `SearchDir` re-export resolve.
@@ -2263,4 +2369,300 @@ fn the_jump_lands_at_the_top_of_the_ordinals_without_wrapping() {
     assert_eq!(land(Span { start: u64::MAX - 1, width: 1 }, &[pair(u64::MAX - 1, u64::MAX, u64::MAX)]), Landing::Carried { at: u64::MAX });
     assert_eq!(land(Span { start: 10, width: 6 }, &[pair(0, u64::MAX, 20)]), Landing::Carried { at: u64::MAX });
     assert_eq!(land(Span { start: 10, width: 6 }, &[pair(8, u64::MAX - 1, 4), pair(12, u64::MAX, 10)]), Landing::Carried { at: u64::MAX });
+}
+
+// ── VALUES AND ANSWERS TOO LARGE ─────────────────────────────────────────
+
+/// The content reads the board served: the document each names, where it
+/// began and its width, and the longest value it wanted.
+fn content_reads(dialer: &Scripted) -> Vec<(String, u64, u64, Option<u64>)> {
+    let served = dialer.served.lock().unwrap();
+    let frames = served.iter().filter(|s| s.line == "POST /op retrieve_v").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap());
+    frames
+        .map(|frame| {
+            let spec = &frame["specs"][0];
+            let number = |v: &Value, prefix: &str| v.as_str().unwrap().strip_prefix(prefix).unwrap().parse().unwrap();
+            (spec["doc"].as_str().unwrap().to_string(), number(&spec["span"]["start"], "1."), number(&spec["span"]["width"], "0."), frame["longest_value"].as_u64())
+        })
+        .collect()
+}
+
+/// EVERY READ OF A DOCUMENT'S CONTENT ASKS FOR NO WHOLE VALUE'S BYTES
+/// (CLIENT-2864): a small document's one read, a long one's parts, a recorded
+/// refusal's retry and the refresh's reads, the head document's own among
+/// them, which the index holds as any other. The two reads of a head record
+/// for its words name no longest value: the poll's, of a head the feed names,
+/// and the resume's, of the one the file saved.
+#[test]
+fn every_content_read_asks_for_no_whole_values_bytes_and_a_head_records_read_does_not() {
+    let long = "1.0.3.0.1";
+    let mut w = World::claimed();
+    w.publish("1.0.2.0.1", "a small one");
+    w.publish(long, &"x".repeat(MAX_DELIVERY_ITEMS as usize + 1));
+    w.draft("1.0.1.2.0.1", b"a draft withheld at first");
+    w.docs.get_mut("1.0.1.2.0.1").unwrap().refuse = Some("withheld");
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    let tok = token();
+    let marked = |what: &str, expected: &[(&str, u64, u64)]| {
+        let (documents, records): (Vec<_>, Vec<_>) = content_reads(&dialer).into_iter().partition(|(.., longest)| longest.is_some());
+        dialer.clear();
+        assert!(records.iter().all(|(doc, from, width, _)| (doc.as_str(), *from, *width) == (HEAD_MEMBER_1, 1, 1)), "{what}: a head record's words alone: {records:?}");
+        let expected: Vec<_> = expected.iter().map(|&(doc, from, width)| (doc.to_string(), from, width, Some(0))).collect();
+        assert_eq!(documents, expected, "{what}");
+        records.len()
+    };
+    dialer.clear();
+    consumer.poll().unwrap();
+    let parts = [("1.0.2.0.1", 1, 11), (long, 1, MAX_DELIVERY_ITEMS), (long, MAX_DELIVERY_ITEMS + 1, 1), (HEAD_MEMBER_1, 1, 1)];
+    let records = marked("the first build", &parts);
+    assert_eq!(records, 1, "and the head record the feed named");
+    consumer.widen(session(&tok)).unwrap();
+    world.lock().unwrap().docs.get_mut("1.0.1.2.0.1").unwrap().refuse = None;
+    dialer.clear();
+    consumer.widen(session(&tok)).unwrap();
+    marked("a refusal's retry", &[("1.0.1.2.0.1", 1, 25)]);
+    consumer.reindex(Who::Guest).unwrap();
+    marked("the refresh", &parts);
+    consumer.close().unwrap();
+    world.lock().unwrap().floor = Some(30);
+    dialer.clear();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    assert_eq!(marked("the resume over a reclaimed history", &[]), 1, "the saved head record re-read");
+    drop(consumer);
+}
+
+/// A value given by its length is the gap a composite value is, at its one
+/// position: the words on both sides are found at their own positions, the
+/// value's own are not, and the index calls itself complete.
+#[test]
+fn a_value_given_by_its_length_is_indexed_around() {
+    let mut w = World::claimed();
+    w.publish("1.0.2.0.1", "before # after");
+    w.composites.insert("1.0.2.0.1".to_string(), BTreeSet::from([8]));
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    for (word, start) in [("before", 1), ("after", 10)] {
+        let answer = consumer.search(Who::Guest, word, &SearchOpts::default()).unwrap();
+        assert_eq!(answer.hits.iter().map(|hit| (hit.doc.to_string(), hit.span.start)).collect::<Vec<_>>(), [("1.0.2.0.1".to_string(), start)], "{word}");
+    }
+    assert!(hits(&consumer, Who::Guest, "composite").is_empty(), "the value's bytes were not asked");
+    assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }));
+}
+
+/// A DOCUMENT WHOSE READ IS REFUSED FOR ITS SIZE IS READ IN SMALLER PARTS AND
+/// FOUND (CLIENT-1754, SEARCH-1089): the board lets by a few positions, and
+/// says so, says nothing, or answers past the client's cap. A word in the
+/// last part is found, and so is one a part's edge falls inside, so the parts
+/// are joined into one text; the parts asked are what fits, else halves.
+#[test]
+fn a_document_refused_for_its_size_is_read_in_smaller_parts_and_found() {
+    for past in [Past::Fits, Past::NoCount, Past::TooLong] {
+        let mut w = World::claimed();
+        w.publish("1.0.2.0.1", "alpha bravo charlie");
+        w.most.insert("1.0.2.0.1".to_string(), (8, past));
+        w.publish("1.0.3.0.1", "delta");
+        let world = shared(w);
+        let (b, dialer) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        consumer.poll().unwrap();
+        for word in ["alpha", "bravo", "charlie", "bravo charlie"] {
+            assert_eq!(hits(&consumer, Who::Guest, word), ["1.0.2.0.1"], "{past:?}: {word}");
+        }
+        assert_eq!(hits(&consumer, Who::Guest, "delta"), ["1.0.3.0.1"], "{past:?}");
+        assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }), "{past:?}: {:?}", consumer.state(Who::Guest));
+        let asked: Vec<_> = content_reads(&dialer).into_iter().filter(|(doc, ..)| doc == "1.0.2.0.1").map(|(_, from, width, _)| (from, width)).collect();
+        match past {
+            Past::Fits => assert_eq!(asked, [(1, 19), (1, 8), (9, 11), (9, 8), (17, 3)]),
+            Past::NoCount | Past::TooLong => assert_eq!(asked, [(1, 19), (1, 9), (1, 4), (5, 5), (10, 10), (10, 5), (15, 5)]),
+        }
+    }
+}
+
+/// AN ANSWER TOO LONG, AND A REFUSAL FOR SIZE AT ONE POSITION, ARE KEPT AS
+/// THE DOCUMENT'S REFUSAL AND THE POLL GOES ON (CLIENT-1757, CLIENT-1758,
+/// SEARCH-1070): the document behind it on the page is found, the range's
+/// position moves, and the index says how many it could not read, never that
+/// it is complete; once the document is read it is complete again. A
+/// connection broken at the same place still ends the poll and holds the
+/// range (the mutant that hands the long answer up stops search for every
+/// document behind it, at every poll).
+#[test]
+fn a_document_too_large_at_one_position_is_kept_as_a_refusal_and_the_poll_goes_on() {
+    for (past, reason) in [(Past::TooLong, "answer_too_large"), (Past::Fits, "too_many_items"), (Past::NoCount, "too_many_items")] {
+        let mut w = World::claimed();
+        w.publish("1.0.2.0.1", "stone");
+        w.most.insert("1.0.2.0.1".to_string(), (0, past));
+        w.publish("1.0.3.0.1", "river");
+        w.transport_fail.insert("1.0.2.0.1".to_string());
+        let world = shared(w);
+        let (b, _) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        let held = |consumer: &Consumer<'_>| {
+            consumer.save().unwrap();
+            load_header(&board_dir(consumer.dir(), &world).file(&BoardDir::published_name()), Class::Guest).ranges[0].held.position
+        };
+        assert!(consumer.poll().is_err(), "a broken connection ends the poll");
+        assert_eq!((held(&consumer), hits(&consumer, Who::Guest, "river").len()), (0, 0), "and holds the range");
+
+        world.lock().unwrap().transport_fail.clear();
+        let poll = consumer.poll().unwrap_or_else(|halt| panic!("{reason}: the poll goes on: {halt}"));
+        assert_eq!(poll.documents, 4, "{reason}: every document of the page was asked, doc 1 and the head's among them");
+        assert_eq!(hits(&consumer, Who::Guest, "river"), ["1.0.3.0.1"], "{reason}: the document behind it is found");
+        assert_eq!(held(&consumer), world.lock().unwrap().position, "{reason}: the range moves");
+        assert_eq!(published_refusals(&consumer, &world), [("1.0.2.0.1".to_string(), reason.to_string())]);
+        assert_eq!(consumer.state(Who::Guest), State::RefusedForSize { count: 1 }, "{reason}");
+
+        // The refresh is the act, and a document the board then answers is
+        // read, and counted no more.
+        consumer.reindex(Who::Guest).unwrap();
+        assert_eq!(consumer.state(Who::Guest), State::RefusedForSize { count: 1 }, "{reason}: refused again");
+        world.lock().unwrap().most.clear();
+        consumer.reindex(Who::Guest).unwrap();
+        assert_eq!(hits(&consumer, Who::Guest, "stone"), ["1.0.2.0.1"], "{reason}");
+        assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }), "{reason}: {:?}", consumer.state(Who::Guest));
+    }
+}
+
+/// THE NEWEST REASON OF A DOCUMENT STANDS (SEARCH-1437), by the poll that
+/// reads its next change and by the refresh: first withheld and then refused
+/// for its size it is counted, and the other way it is not. A draft two
+/// ranges record has one reason under both.
+#[test]
+fn a_documents_newest_refusal_is_the_one_that_stands() {
+    let doc = "1.0.2.0.1";
+    for by_refresh in [false, true] {
+        for size_last in [false, true] {
+            let what = format!("by the refresh {by_refresh}, for its size last {size_last}");
+            let mut w = World::claimed();
+            w.publish(doc, "stone");
+            let world = shared(w);
+            let refuse = |for_size: bool| {
+                let mut w = world.lock().unwrap();
+                w.docs.get_mut(doc).unwrap().refuse = (!for_size).then_some("withheld");
+                w.most = if for_size { BTreeMap::from([(doc.to_string(), (0, Past::Fits))]) } else { BTreeMap::new() };
+            };
+            let (b, _) = board(&world);
+            let tmp = tempfile::tempdir().unwrap();
+            let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+            refuse(!size_last);
+            consumer.poll().unwrap();
+            let reason = |for_size: bool| if for_size { "too_many_items" } else { "withheld" };
+            assert_eq!(published_refusals(&consumer, &world), [(doc.to_string(), reason(!size_last).to_string())], "{what}: the first reason");
+            if by_refresh {
+                refuse(size_last);
+                consumer.reindex(Who::Guest).unwrap();
+            } else {
+                world.lock().unwrap().publish(doc, "stone and more");
+                refuse(size_last);
+                consumer.poll().unwrap();
+            }
+            assert_eq!(published_refusals(&consumer, &world), [(doc.to_string(), reason(size_last).to_string())], "{what}: the newest");
+            match consumer.state(Who::Guest) {
+                State::RefusedForSize { count: 1 } if size_last => {}
+                State::Complete { .. } if !size_last => {}
+                state => panic!("{what}: {state:?}"),
+            }
+        }
+    }
+
+    let mut w = World::claimed();
+    w.draft("1.0.1.2.0.1", b"a draft");
+    w.docs.get_mut("1.0.1.2.0.1").unwrap().refuse = Some("withheld");
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    let tok = token();
+    consumer.widen(session(&tok)).unwrap();
+    let reasons = |consumer: &Consumer<'_>| {
+        consumer.save().unwrap();
+        let header = load_header(&board_dir(consumer.dir(), &world).file(&BoardDir::supplement_name(7)), Class::Principal(7));
+        header.ranges.iter().flat_map(|range| &range.refusals).map(|refusal| refusal.reason.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(reasons(&consumer), ["withheld", "withheld"], "under the account's range and its ancestor's");
+    {
+        let mut w = world.lock().unwrap();
+        w.draft("1.0.1.2.0.1", b"a longer draft");
+        w.most.insert("1.0.1.2.0.1".to_string(), (0, Past::TooLong));
+    }
+    consumer.poll().unwrap();
+    assert_eq!(reasons(&consumer), ["answer_too_large", "answer_too_large"], "one read, and both ranges say why");
+    assert_eq!(consumer.state(Who::Session(session(&tok))), State::RefusedForSize { count: 1 });
+}
+
+/// A BOARD THAT DOES NOT KNOW THE INDEX'S READ IS SAID, AND THE INDEX GOES ON
+/// ONCE IT DOES (CLIENT-2865, CLIENT-2867, DAEMON-1083): the frame refused as
+/// one the board cannot parse is kept beside no document, a refusal already
+/// recorded stands, the range is held at its last whole page, and the read is
+/// asked in no other way. The state says an older board, in a first build and
+/// over a finished index alike, at the poll, the widening and the refresh,
+/// and until a content read is taken again.
+#[test]
+fn an_older_board_is_said_and_the_index_goes_on_once_the_board_knows_the_read() {
+    // The first build.
+    let mut w = World::claimed();
+    w.publish("1.0.2.0.1", "stone");
+    w.older = true;
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    for _ in 0..2 {
+        dialer.clear();
+        let poll = consumer.poll().expect("an older board is a state, not a failure of the poll");
+        assert_eq!(poll.documents, 1, "the empty document before it alone");
+        assert_eq!(consumer.state(Who::Guest), State::OlderBoard, "and never building, for good");
+        assert!(content_reads(&dialer).iter().all(|(.., longest)| *longest == Some(0)), "asked in no other way: {:?}", content_reads(&dialer));
+        assert_eq!(content_reads(&dialer).len(), 1, "and once a poll");
+    }
+    assert_eq!(published_refusals(&consumer, &world), [], "kept beside no document");
+    world.lock().unwrap().older = false;
+    consumer.poll().unwrap();
+    assert_eq!(hits(&consumer, Who::Guest, "stone"), ["1.0.2.0.1"], "it goes on by itself, from the page it held");
+    assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }), "{:?}", consumer.state(Who::Guest));
+
+    // Over a finished index with a refusal standing, a draft of a session's
+    // and a change the feed could not place.
+    let tok = token();
+    let who = Who::Session(session(&tok));
+    {
+        let mut w = world.lock().unwrap();
+        w.publish("1.0.3.0.1", "a withheld one");
+        w.docs.get_mut("1.0.3.0.1").unwrap().refuse = Some("withheld");
+        w.draft("1.0.1.2.0.1", b"a draft");
+        w.bare();
+    }
+    consumer.poll().unwrap();
+    consumer.widen(session(&tok)).unwrap();
+    assert_eq!(consumer.state(who), State::Unplaced { range: Range::Board, count: 1 });
+    let before = published_refusals(&consumer, &world);
+    assert_eq!(before, [("1.0.3.0.1".to_string(), "withheld".to_string())]);
+    world.lock().unwrap().docs.get_mut("1.0.3.0.1").unwrap().refuse = None;
+    world.lock().unwrap().older = true;
+    consumer.reindex(who).unwrap();
+    assert_eq!(consumer.state(who), State::OlderBoard, "the refresh");
+    assert_eq!(published_refusals(&consumer, &world), before, "a standing refusal stands");
+    assert_eq!(hits(&consumer, who, "stone"), ["1.0.2.0.1"], "and what was read is still found");
+    world.lock().unwrap().draft("1.0.1.2.0.1", b"a draft changed");
+    consumer.poll().unwrap();
+    consumer.widen(session(&tok)).unwrap();
+    assert_eq!(consumer.state(who), State::OlderBoard, "the poll and the widening");
+    assert!(hits(&consumer, who, "changed").is_empty());
+
+    world.lock().unwrap().older = false;
+    consumer.poll().unwrap();
+    assert_eq!(hits(&consumer, who, "changed"), ["1.0.1.2.0.1"]);
+    assert_eq!(consumer.state(who), State::Unplaced { range: Range::Board, count: 1 }, "the refresh that did not run cleared no count");
+    consumer.reindex(who).unwrap();
+    assert!(matches!(consumer.state(who), State::Complete { .. }), "{:?}", consumer.state(who));
+    assert_eq!(hits(&consumer, who, "withheld"), ["1.0.3.0.1"]);
 }

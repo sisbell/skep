@@ -1340,7 +1340,7 @@ fn chain_at_json(held: &skep_search::ChainAt) -> Value {
     json!({"position": held.position, "chain": held.chain.to_string()})
 }
 
-/// Returns a state as the bridge spells its ten arms.
+/// Returns a state as the bridge spells its twelve arms.
 ///
 /// The arms are `client.md` §4b.2's `index` event's: `arm` the name, the
 /// arm's own members beside it.
@@ -1359,6 +1359,7 @@ pub fn state_json(state: &State) -> Value {
         State::AtTheFloor { floor } => json!({"arm": "at_the_floor", "floor": floor}),
         State::ResumedFromTheFloor { floor, held } => json!({"arm": "resumed_from_the_floor", "floor": floor, "held": chain_at_json(held)}),
         State::Unplaced { range, count } => json!({"arm": "unplaced", "range": range_json(range), "count": count}),
+        State::RefusedForSize { count } => json!({"arm": "refused_for_size", "count": count}),
         State::PastTheCeiling { held, seen, limit } => json!({"arm": "past_the_ceiling", "held": held, "seen": seen, "limit": limit}),
         State::NewerSkep { v } => {
             let v = match v {
@@ -1367,6 +1368,7 @@ pub fn state_json(state: &State) -> Value {
             };
             json!({"arm": "newer_skep", "v": v})
         }
+        State::OlderBoard => json!({"arm": "older_board"}),
         State::Busy => json!({"arm": "busy"}),
     }
 }

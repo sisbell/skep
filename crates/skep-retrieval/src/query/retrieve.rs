@@ -6,15 +6,15 @@
 use std::sync::Arc;
 
 use num_traits::{One, ToPrimitive, Zero};
-use skep_address::{ordinal, Address, Nat};
+use skep_address::{ordinal, Address, Nat, Span};
 use skep_arrangement::{ordinal_vspan, reading_surface, Ispan, VPos};
-use skep_content::{ContentStore, HasContent, Piece};
+use skep_content::{ContentStore, HasContent, Piece, Val};
 use skep_namespace::M3State;
 
 use super::{ispan_origin, Query, RetrievalWorld};
 use crate::budget::{Count, OverBudget, MAX_DELIVERY_ITEMS, MAX_WALK_STEPS};
 use crate::error::{LinesError, RetrieveError};
-use crate::types::{Delivery, DeliveryItem, Flagged, LineNumbers, Spec};
+use crate::types::{Delivery, DeliveryItem, Flagged, LineNumbers, Spec, Weigher};
 use crate::vspan::{gate_vspan, walk_price, Subspace};
 
 /// Returns whether an ispan of `origin` is withheld from the reader.
@@ -26,6 +26,26 @@ use crate::vspan::{gate_vspan, walk_price, Subspace};
 /// unconsulted.
 fn withheld(m3: &M3State, origin: &Address, readable: &dyn Fn(&Address) -> bool) -> bool {
     !m3.is_registered_document(origin) || !readable(origin)
+}
+
+/// Returns how many positions a gated V-span names, whatever they hold.
+///
+/// A well-formed span acts at its deepest component (`gate_vspan`), so its
+/// width there is the count. A span deeper than a position holds nothing and
+/// names as many all the same.
+fn named(span: &Span) -> Nat {
+    ordinal(span.width()).clone()
+}
+
+/// Returns a stored value as the delivery's item, whole, or by its length
+/// where it is a composite of more than `longest` bytes.
+fn value_item(value: &Val, longest: Option<u64>) -> DeliveryItem {
+    let bytes = value.len() as u64;
+    if bytes > 1 && longest.is_some_and(|longest| bytes > longest) {
+        DeliveryItem::LongValue { bytes }
+    } else {
+        DeliveryItem::Content(value.clone())
+    }
 }
 
 /// Returns the line breaks among `ispan`'s first `k` positions.
@@ -92,7 +112,7 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
     /// repair a batch from the offending spec onward rather than re-checking
     /// it whole.
     /// And it completes over the whole spec-set before any spec is
-    /// walked, so a gate fault always outranks `TooManyItems`.
+    /// walked, so a gate fault always outranks `TooManyItems` (ENG-1802).
     ///
     /// COST IS THE ANSWER'S SIZE, AND THE ANSWER'S SIZE IS SET BY STORED STATE
     /// THE REQUEST DOES NOT SEE. The delivery is at most `Σᵢ |σᵢ ∩ [1, n_Sᵢ]|`
@@ -112,7 +132,12 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
     /// forbids delivering fewer, R5 reordering into something cheaper and R8
     /// collapsing the repeats, and a refused request gets no delivery at all,
     /// so all three hold verbatim for every delivery answered. A caller
-    /// wanting more splits the spec-set or narrows its spans.
+    /// wanting more asks for what the refusal says fits, and then the rest.
+    ///
+    /// The BYTES of this form's delivery are held to nothing: it serves the
+    /// callers that send none of it. A caller that answers a request with a
+    /// delivery reads by [`Query::retrieve_v_masked`], whose weigher holds
+    /// them.
     pub fn retrieve_v(&self, specs: &[Spec]) -> Result<Delivery, RetrieveError> {
         // The masked form under the all-true predicate: its only `Withheld`
         // items are unregistered-origin ispans (PUB-6.37; RES-162). M10's
@@ -120,7 +145,7 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
         // threads in per request; this delegate serves the callers that read
         // for no principal — this crate's suite and skep-engine's cross-store
         // lifecycle suite — unchanged.
-        self.retrieve_v_masked(specs, &|_| true)
+        self.retrieve_v_masked(specs, &|_| true, None, &mut |_| Ok(()))
     }
 
     /// RETRIEVEV with the per-origin consult (PUB-6.41; PUB round 2, lane 3.3,
@@ -154,10 +179,31 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
     /// itself some ispan's origin — as its own content is, PUB-6.41 testing
     /// every ispan against its origin — and never on its own account, its
     /// readability being M10's doc-argument consult (PUB-6.12).
+    ///
+    /// THE LONGEST VALUE WANTED. A composite value of more than `longest_value`
+    /// bytes is delivered as [`DeliveryItem::LongValue`], its length in its
+    /// place; under `None` every value comes whole. A single byte is one
+    /// position of a run, stored as a value or in a stretch, and is never
+    /// given so.
+    ///
+    /// THE DELIVERY'S BYTES. `weigh` is asked of each item, in delivery order,
+    /// before the item is kept (ENG-1804), and the first it refuses ends the
+    /// delivery, no item and no ispan past it read. What it counts, and that
+    /// it lets a first position in whatever that weighs (ENG-2474), are its
+    /// own.
+    ///
+    /// WHAT FITS. A refusal at either budget counts the positions that budget
+    /// lets by over the specs' own spans, end to end in the order sent
+    /// (ENG-2472): every spec before at the width it names, whatever of it
+    /// held nothing; the positions of this one before the item refused, a
+    /// withheld ispan at its width; and of a run refused, as many as still
+    /// fit.
     pub fn retrieve_v_masked(
         &self,
         specs: &[Spec],
         readable: &dyn Fn(&Address) -> bool,
+        longest_value: Option<u64>,
+        weigh: &mut Weigher<'_>,
     ) -> Result<Delivery, RetrieveError> {
         let w = self.0.world();
         let (m3, m5, content) = (w.m3(), w.m5(), w.content());
@@ -171,18 +217,30 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
             gate_vspan(&spec.span)
                 .map_err(|fault| RetrieveError::MalformedSpec { index, fault })?;
         }
-        let over = |OverBudget| RetrieveError::TooManyItems;
+        // What one item more would pass, as the refusal names it: `at` is the
+        // spec the item stands in, `into` how many of that spec's positions
+        // come before it, `part` how many of its own still fit. The spans are
+        // summed only here, so a delivery answered pays nothing for them.
+        let past = |at: usize, into: &Nat, part: u64, budget: u64| {
+            let before: Nat = specs[..at].iter().map(|spec| named(&spec.span)).sum();
+            RetrieveError::TooManyItems { budget, fits: before + into + Nat::from(part) }
+        };
+        let positions_budget = MAX_DELIVERY_ITEMS as u64;
         let mut out = Vec::new();
         // The delivery budget, counted as the delivery is produced
         // (MAX_DELIVERY_ITEMS' card).
         let mut items_produced = Count::against(MAX_DELIVERY_ITEMS);
-        for spec in specs {
+        for (at, spec) in specs.iter().enumerate() {
             // Concatenate per spec, IN ORDER (R5) — no global sort. Classify
             // ONCE per spec, because the answer is constant over the spec's
             // positions. Gated on the address named above; the surface
             // answers.
             let sub = Subspace::of_span(&spec.span);
             let surface = reading_surface(m3, &spec.doc);
+            // The spec's positions already delivered or withheld. A subspace's
+            // positions are dense from 1, so what a span yields starts at its
+            // own start, and any position that holds nothing comes after.
+            let mut into = Nat::zero();
             for ispan in m5.iter_resolve(&surface, &spec.span) {
                 // The per-origin consult (PUB-6.41), asked once per ispan: the
                 // ispan's origin DOCUMENT, tested BEFORE the ispan is expanded.
@@ -195,8 +253,11 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
                 // coalesced with a neighbour (PUB-6.58).
                 let origin = ispan_origin(&ispan);
                 if withheld(m3, &origin, readable) {
-                    items_produced.admit(1).map_err(over)?;
-                    out.push(DeliveryItem::Withheld { origin, width: ispan.width().clone() });
+                    items_produced.admit(1).map_err(|OverBudget| past(at, &into, 0, positions_budget))?;
+                    let item = DeliveryItem::Withheld { origin, width: ispan.width().clone() };
+                    weigh(&item).map_err(|over| past(at, &into, 0, over.budget))?;
+                    into += ispan.width();
+                    out.push(item);
                     continue;
                 }
                 // The ispan's positions as ONE batch, admitted before the first
@@ -206,14 +267,23 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
                 // an item: a byte-run item below stands for its run's width.
                 items_produced
                     .admit(ispan.width().to_usize().unwrap_or(usize::MAX))
-                    .map_err(over)?;
+                    .map_err(|OverBudget| past(at, &into, items_produced.left() as u64, positions_budget))?;
+                // Each item is weighed before it is kept, and stands for
+                // `width` positions of the spec.
+                let mut keep = |item: DeliveryItem, width: usize| {
+                    weigh(&item).map_err(|over| past(at, &into, over.fits, over.budget))?;
+                    into += width;
+                    out.push(item);
+                    Ok(())
+                };
                 match sub {
                     // Per maximal PIECE of the ispan's I-extent, ascending V
                     // (R3) — no dedup (R8): M4's one run read, one predecessor
                     // lookup and a forward walk, lends each piece borrowed —
                     // a run of single-byte values inside one stretch as ONE
                     // `Bytes` item (one allocation per piece), a value as
-                    // `Content` (an `Arc` clone). S3★ — an arranged content
+                    // `Content` (an `Arc` clone), or as its length where it is
+                    // longer than the request wants. S3★ — an arranged content
                     // position has an M4 value — is M5's to keep, on its
                     // WRITE path, at every operation that places a content
                     // ispan; `covered`, asked of the walk after `by_ref()`, is
@@ -221,10 +291,10 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
                     Some(Subspace::Content) => {
                         let mut pieces = content.pieces(ispan.i_start().tumbler(), ispan.width());
                         for piece in pieces.by_ref() {
-                            out.push(match piece {
-                                Piece::Bytes(bytes) => DeliveryItem::Bytes(Arc::from(bytes)),
-                                Piece::Value(v) => DeliveryItem::Content(v.clone()),
-                            });
+                            match piece {
+                                Piece::Bytes(bytes) => keep(DeliveryItem::Bytes(Arc::from(bytes)), bytes.len())?,
+                                Piece::Value(v) => keep(value_item(v, longest_value), 1)?,
+                            }
                         }
                         assert!(
                             pieces.covered(),
@@ -237,7 +307,7 @@ impl<W: RetrievalWorld + HasContent> Query<'_, W> {
                     // over and it outlives only this walk.
                     Some(Subspace::Link) => {
                         for a in ispan.into_addrs() {
-                            out.push(DeliveryItem::Ref(a));
+                            keep(DeliveryItem::Ref(a), 1)?;
                         }
                     }
                     // UNREACHABLE for an ACTIVE position: S3★-aux confines

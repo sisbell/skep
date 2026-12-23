@@ -119,7 +119,12 @@
 //! the request does not see — a document's extent is virtual, so one spec may
 //! name more positions than the store holds values — and the delivery is
 //! built whole before any caller holds it, so it carries a delivery budget,
-//! [`MAX_DELIVERY_ITEMS`]. The operand budget and the coverage budget are each
+//! [`MAX_DELIVERY_ITEMS`], counted in positions. One position may hold a value
+//! of any length, so a delivery is held to its bytes too, by the caller's
+//! measure and figure and not by any M6 holds: [`Query::retrieve_v_masked`]
+//! is handed a [`Weigher`], asks it of each item before it keeps it, and is
+//! refused at the first the weigher refuses, saying at either budget how many
+//! of the positions asked it lets by. The operand budget and the coverage budget are each
 //! counted twice, on the spans handed to M5 and on what they produce;
 //! [`MAX_COMPARE_OPERAND_BLOCKS`]'s card says why.
 //!
@@ -141,7 +146,10 @@
 //! refused asks a version whose arrangement holds fewer ispans.
 //!
 //! The four numbers are published, so a caller sizes a request against them
-//! rather than transcribing them; the walk budget is not — as M8's join
+//! rather than transcribing them; what a weigher holds a delivery to is its
+//! caller's to publish, and no reader can size a request by it, the bytes
+//! being what it asks for, which is why the refusal says what fits; the walk
+//! budget is not — as M8's join
 //! budget is not, no answer here reporting the ispan count it prices — and its
 //! refusal renders it. All of them are refusals rather than truncations — a
 //! COMPARE page answers under a shape of its own, which says it is a page
@@ -222,5 +230,5 @@ pub use query::{Query, RetrievalWorld};
 pub use types::{
     CompareGoOn, ComparePage, CompareRegion, CompareReport, CorrPair, Deletions, Delivery, DeliveryItem,
     Flagged, OperandGoOn,
-    LineNumbers, RegionSpec, Spec,
+    LineNumbers, Overweight, RegionSpec, Spec, Weigher,
 };

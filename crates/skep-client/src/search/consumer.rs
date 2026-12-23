@@ -21,7 +21,9 @@
 //! each — the drafts face passing over a `publish` row's member and an
 //! account's home named beside its mailbox, both published — `retrieve_v`
 //! over the extent `span_set` answers, in parts past
-//! [`MAX_DELIVERY_ITEMS`], an edition at its pinned member (the latest trunk
+//! [`MAX_DELIVERY_ITEMS`] and in smaller ones where the board refuses a part
+//! for its size, asking for no whole value's bytes (CLIENT-2864), an edition
+//! at its pinned member (the latest trunk
 //! member a minting row named, `moved_head`, or the `head` one
 //! `doc_metadata` of the document answers where the feed names none,
 //! §2.4), a draft in sequence, a straddled draft's join held pending until
@@ -32,7 +34,9 @@
 //! whose `op` is `null` or `publish` is counted against its range; a
 //! range's `held` advances only behind a whole page — every document indexed
 //! or its refusal recorded (`withheld`, `too_many_items`,
-//! `unit_past_the_ceiling`), a transport error holding it — and is
+//! `answer_too_large`, `unit_past_the_ceiling`), the newest reason of a
+//! document standing — while a transport error, or a board that does not know
+//! the read, holds it (CLIENT-1758, CLIENT-2865) — and is
 //! fixed as the `/health` pair where the poll drained to `more: false`, by
 //! `GET /chain?at=<position>` alone at a save no draining poll fenced (§5.1);
 //! the newest `H.k` the feed delivered is kept as the header's head record,
@@ -104,7 +108,8 @@ use skep_search::{
 };
 
 use crate::address::{doc_1_of, mailbox_of, parent_account, parse_address, within_principal_depth};
-use crate::board::answers::{self, Delivered};
+use crate::board::answers::{self, answer_too_large, Delivered};
+use crate::board::parts::{cut, positions, read_parts};
 use crate::board::{frames, Answer, Board, ChainAtAnswer, ChangesAnswer, ChangesPage, ChangesQuery, KeySetAnswer, ListFault, Rejection, Token, HEAD_DOCUMENT};
 use crate::derive::too_deep;
 use crate::dial::{Method, RequestHead};
@@ -113,7 +118,7 @@ use crate::halt::Halt;
 use super::bridge::{SessionRef, Who};
 use super::directory::{BoardDir, SearchDir};
 use super::places::{account_of, bare_document, node_of, PlaceRecord, Places};
-use super::state::{Facts, Lost, Newer, Part, Range, State, PAST_THE_CEILING};
+use super::state::{Facts, Lost, Newer, Part, Range, State, ANSWER_TOO_LARGE, PAST_THE_CEILING};
 
 /// The save's cadence in changed units (`client.md` §4e.2; `search.md` §7.1).
 ///
@@ -124,7 +129,7 @@ pub const SAVE_EVERY_UNITS: usize = 64;
 /// The save's cadence in time (the same pin).
 pub const SAVE_EVERY: Duration = Duration::from_secs(30);
 
-/// The delivery budget one `retrieve_v` is bounded by.
+/// The delivery budget in positions one `retrieve_v` is bounded by.
 ///
 /// A document past it is read in parts (`search.md` §2.1). The number is
 /// the frames' one mirror of the board's.
@@ -233,6 +238,9 @@ pub(super) struct Live {
     _lock: File,
     /// The node's prefix — the whole board's range, for the refreshes.
     node: Prefix,
+    /// Whether the board refused the last content read as a frame it does not
+    /// know. It is the board's, whichever index's read met it.
+    older_board: bool,
     pub(super) published: Slot,
     pub(super) supplements: BTreeMap<u64, Supplement>,
 }
@@ -391,7 +399,53 @@ struct ReadPlan {
 enum Fetched {
     Unit { prepared: Prepared, member: Option<Address>, kind: Kind, first: u64, last: u64, parts: u64 },
     Refused(String),
+    /// The board refused the frame of the read itself: it says nothing of the
+    /// document, and is kept beside none (CLIENT-2865).
+    OlderBoard,
     Closed,
+}
+
+/// Why a part of a document's content was not answered.
+enum PartFault {
+    Halt(Halt),
+    Closed,
+}
+
+/// How a read of a document's content ended, where it was not read whole:
+/// the poll's halt, or what [`Fetched`] answers in the unit's place.
+enum ContentEnd {
+    Halt(Box<Halt>),
+    Refused(String),
+    OlderBoard,
+    Closed,
+}
+
+/// What a content read ends as where a part of it failed.
+///
+/// An answer past the dialer's cap, met only at one position, is a refusal of
+/// the document as the board's own is (CLIENT-1757): it is as long at the next
+/// poll. Any other fault of the dial passes, and is the poll's.
+impl From<ListFault<PartFault>> for ContentEnd {
+    fn from(fault: ListFault<PartFault>) -> ContentEnd {
+        match fault {
+            ListFault::Read(PartFault::Closed) => ContentEnd::Closed,
+            ListFault::Read(PartFault::Halt(halt)) if answer_too_large(&halt) => ContentEnd::Refused(ANSWER_TOO_LARGE.to_string()),
+            ListFault::Read(PartFault::Halt(halt)) => ContentEnd::Halt(Box::new(halt)),
+            ListFault::Refused { rejection, .. } if of_the_frame(&rejection) => ContentEnd::OlderBoard,
+            ListFault::Refused { rejection, .. } => ContentEnd::Refused(refusal_reason(rejection.key())),
+            ListFault::Shape { .. } => ContentEnd::Refused(NOT_A_DELIVERY.to_string()),
+        }
+    }
+}
+
+/// Returns whether a content read's refusal is of its frame: the board does
+/// not know what the read asks, so it runs an older skep.
+///
+/// Every read of a document's content carries a member an older board has not
+/// heard of, and a board answers a frame it cannot parse `malformed` under
+/// the op `unparseable` (wire.md §Rejections).
+fn of_the_frame(rejection: &Rejection) -> bool {
+    rejection.code() == "malformed" && rejection.op() == Some("unparseable")
 }
 
 /// What a drain ended with.
@@ -506,7 +560,7 @@ impl<'b> Consumer<'b> {
         let published = self.open_slot(&dir, &chain, Class::Guest, &BoardDir::published_name(), &BoardDir::published_places_name())?;
         let mut mount = self.write();
         let supplements = std::mem::take(mount.supplements_mut());
-        *mount = Mount::Live(Live { dir, chain, _lock: lock, node, published, supplements });
+        *mount = Mount::Live(Live { dir, chain, _lock: lock, node, older_board: false, published, supplements });
         Ok(())
     }
 
@@ -928,8 +982,10 @@ impl<'b> Consumer<'b> {
                 self.with_engine(face, |e| e.widening = Some(Range::of(under.as_ref())));
                 // The recorded refusals retried at the next widening of a
                 // range that covers them (`search.md` §4).
-                if let Fetched::Closed = self.retry_refusals(face, i, token.as_ref(), class)? {
-                    return Ok(Drained::Closed);
+                match self.retry_refusals(face, i, token.as_ref(), class)? {
+                    Fetched::Closed => return Ok(Drained::Closed),
+                    Fetched::OlderBoard => return Ok(self.held_at_an_older_board(face)),
+                    Fetched::Unit { .. } | Fetched::Refused(_) => {}
                 }
             }
             let mut limit: Option<u64> = None;
@@ -951,6 +1007,7 @@ impl<'b> Consumer<'b> {
                             let fetched = self.read_document(token.as_ref(), class, read)?;
                             match &fetched {
                                 Fetched::Closed => return Ok(Drained::Closed),
+                                Fetched::OlderBoard => return Ok(self.held_at_an_older_board(face)),
                                 Fetched::Unit { last, .. } => {
                                     recent.insert(read.doc.clone(), *last);
                                 }
@@ -1030,13 +1087,24 @@ impl<'b> Consumer<'b> {
         Ok(Drained::Done)
     }
 
+    /// Ends a face's drain at a board that does not know the index's read.
+    ///
+    /// The range stays at its last whole page, and so does every range after
+    /// it: each names the same read. No other read is asked in its place
+    /// (CLIENT-2865), and the next poll asks this one again.
+    fn held_at_an_older_board(&self, face: Face) -> Drained {
+        self.with_engine(face, |e| e.widening = None);
+        Drained::Done
+    }
+
     /// Re-reads one range's recorded refusals.
     ///
     /// `search.md` §4: "retried at the next widening of a range that covers
     /// it"; §5.5: the refresh over every range. Each document is read again
     /// at the face's class, indexed where the board now admits it — its
     /// record then cleared — or its refusal recorded afresh. Answers `Closed`
-    /// where the session died.
+    /// where the session died, and `OlderBoard` where the board does not know
+    /// the read, every refusal then standing as it was recorded.
     ///
     /// # Errors
     ///
@@ -1065,8 +1133,8 @@ impl<'b> Consumer<'b> {
                 }
             };
             let fetched = self.read_document(token, class, &plan)?;
-            if let Fetched::Closed = fetched {
-                return Ok(Fetched::Closed);
+            if let Fetched::Closed | Fetched::OlderBoard = fetched {
+                return Ok(fetched);
             }
             self.with_engine(face, |e| match fetched {
                 Fetched::Unit { prepared, member, kind, .. } => {
@@ -1075,13 +1143,8 @@ impl<'b> Consumer<'b> {
                     }
                     e.merge(prepared, kind, member);
                 }
-                Fetched::Refused(reason) => {
-                    if let Some(record) = e.header.ranges.get_mut(range) {
-                        record.refusals.retain(|r| r.doc != doc);
-                    }
-                    e.refuse(range, doc.clone(), reason);
-                }
-                Fetched::Closed => {}
+                Fetched::Refused(reason) => e.refuse(range, doc.clone(), reason),
+                Fetched::OlderBoard | Fetched::Closed => {}
             });
         }
         Ok(Fetched::Refused(String::new()))
@@ -1207,8 +1270,18 @@ impl<'b> Consumer<'b> {
     /// The trunk's head is read where it is unknown, then `span_set` and
     /// `retrieve_v` read in parts over the extent — token-free at guest class
     /// for the published index, under the session's token at the principal's
-    /// class for the supplement — and `prepare` runs outside every lock. The
-    /// board's word bounds nothing the read holds: an extent past the ceiling
+    /// class for the supplement — and `prepare` runs outside every lock.
+    ///
+    /// **No whole value's bytes** (CLIENT-2864). Every part asks for no
+    /// composite value's bytes, and each comes as its length: the index holds
+    /// a gap in the value's place whatever its bytes, so a document costs its
+    /// positions, never the bytes of one value shown at many of them. A part
+    /// the board refuses for its size all the same is asked again as fewer
+    /// positions ([`read_parts`]; CLIENT-1754), and one position refused, or
+    /// answered past what the client reads, is the document's refusal.
+    ///
+    /// **What the read holds.** The
+    /// board's word bounds nothing of it: an extent past the ceiling
     /// is refused unread — a position holds at most one byte of text, so such
     /// a document holds more text than the index admits or is that much gap,
     /// and reading it would take more parts than any unit within the ceiling
@@ -1221,8 +1294,9 @@ impl<'b> Consumer<'b> {
     /// # Errors
     ///
     /// A read's halt — the head's, `span_set` or a part's `retrieve_v`.
-    /// The death signal is `Fetched::Closed` and a board's refusal
-    /// `Fetched::Refused`, no error.
+    /// The death signal is `Fetched::Closed`, a board's refusal and an answer
+    /// past the client's cap `Fetched::Refused`, and a refusal of the frame
+    /// `Fetched::OlderBoard`, no error.
     fn read_document(&self, token: Option<&Token>, class: Class, read: &ReadPlan) -> Result<Fetched, Halt> {
         let mut member = read.member.clone();
         if read.probe {
@@ -1244,37 +1318,64 @@ impl<'b> Consumer<'b> {
         if extent > CEILING_BYTES {
             return Ok(Fetched::Refused(PAST_THE_CEILING.to_string()));
         }
+        let target = target.to_string();
         let mut items: Vec<Item> = Vec::new();
         let mut charge: u64 = 0;
         let mut first: Option<u64> = None;
         let mut last = extent_answer["as_of"].as_u64().unwrap_or(0);
         let mut parts = 0;
-        let mut from = 1;
-        while from <= extent {
-            let width = MAX_DELIVERY_ITEMS.min(extent - from + 1);
-            let v = match self.board.op(token, &frames::retrieve_v(&target.to_string(), from, width))? {
-                Answer::Closed => return Ok(Fetched::Closed),
-                Answer::Document(v) => v,
-            };
-            if let Some(r) = Rejection::of(&v) {
-                return Ok(Fetched::Refused(refusal_reason(r.key())));
+        // The one span asked is cut into parts of one stretch each.
+        let content = read_parts(
+            cut(&[extent], |_| 0),
+            |part| frames::with_longest_value(frames::retrieve_v(&target, part[0].into + 1, positions(part)), 0),
+            |_| target.clone(),
+            |frame| match self.board.op(token, frame) {
+                Ok(Answer::Document(v)) => Ok(v),
+                Ok(Answer::Closed) => Err(PartFault::Closed),
+                Err(halt) => Err(PartFault::Halt(halt)),
+            },
+            |fault| matches!(fault, PartFault::Halt(halt) if answer_too_large(halt)),
+            |part, answer| {
+                let Some((delivered, as_of)) = answers::delivery(answer) else { return Ok(false) };
+                items_of(delivered, part[0].into + 1, positions(part), &mut charge, &mut items).map_err(|reason| ContentEnd::Refused(reason.to_string()))?;
+                first.get_or_insert(as_of);
+                last = as_of;
+                parts += 1;
+                Ok(true)
+            },
+        );
+        // A read answered in part, or refused for anything but its frame, is
+        // one the board knows.
+        match content {
+            Ok(()) if parts == 0 => {}
+            Ok(()) => self.note_older_board(false),
+            Err(ContentEnd::Halt(halt)) => return Err(*halt),
+            Err(ContentEnd::Closed) => return Ok(Fetched::Closed),
+            Err(ContentEnd::OlderBoard) => {
+                self.note_older_board(true);
+                return Ok(Fetched::OlderBoard);
             }
-            let Some((delivered, as_of)) = answers::delivery(&v) else {
-                return Ok(Fetched::Refused(NOT_A_DELIVERY.to_string()));
-            };
-            if let Err(reason) = items_of(delivered, from, width, &mut charge, &mut items) {
-                return Ok(Fetched::Refused(reason.to_string()));
+            Err(ContentEnd::Refused(reason)) => {
+                self.note_older_board(false);
+                return Ok(Fetched::Refused(reason));
             }
-            first.get_or_insert(as_of);
-            last = as_of;
-            parts += 1;
-            from += width;
         }
         let unit = match Unit::new(UnitKey::new(read.doc.clone()), unit_member.clone(), read.kind, class, last, items) {
             Ok(unit) => unit,
             Err(e) => return Ok(Fetched::Refused(format!("discontiguous:{e}"))),
         };
         Ok(Fetched::Unit { prepared: Index::prepare(unit), member, kind: read.kind, first: first.unwrap_or(last), last, parts })
+    }
+
+    /// Notes whether the board refused the last content read as a frame it
+    /// does not know (CLIENT-2867).
+    fn note_older_board(&self, older: bool) {
+        let stands = matches!(&*self.read(), Mount::Live(live) if live.older_board != older);
+        if stands {
+            if let Mount::Live(live) = &mut *self.write() {
+                live.older_board = older;
+            }
+        }
     }
 
     /// Reads the trunk's head member (`search.md` §2.4).
@@ -1341,7 +1442,7 @@ impl<'b> Consumer<'b> {
                 engine.merge(prepared, kind, member);
             }
             Fetched::Refused(reason) => engine.refuse(range, planned.doc.clone(), reason),
-            Fetched::Closed => {}
+            Fetched::OlderBoard | Fetched::Closed => {}
         }
     }
 
@@ -1649,7 +1750,8 @@ impl<'b> Consumer<'b> {
     /// replaced as any re-read is, and nothing dropped: a unit whose re-read
     /// is refused keeps its text and records its refusal; the bare-row
     /// counts cleared; `Building` while it runs; the guest form refreshing
-    /// the published index alone.
+    /// the published index alone. A board that does not know the index's read
+    /// ends the refresh with every record as it stood, the state saying so.
     ///
     /// # Errors
     ///
@@ -1693,11 +1795,19 @@ impl<'b> Consumer<'b> {
             }
             (token, engine.class, keys)
         };
-        self.with_engine(face, |e| e.building = Some(e.header.ranges.iter().map(|r| r.held.position).min().unwrap_or(0)));
+        let was_building = self.with_engine(face, |e| e.building.replace(e.header.ranges.iter().map(|r| r.held.position).min().unwrap_or(0))).flatten();
+        // The refresh did not run: no count is cleared, and a build it met
+        // unfinished is unfinished still.
+        let not_run = || {
+            self.with_engine(face, |e| e.building = was_building);
+            Ok(())
+        };
         let ranges = self.read_live(face, |e| e.header.ranges.len()).unwrap_or(0);
         for range in 0..ranges {
-            if let Fetched::Closed = self.retry_refusals(face, range, token.as_ref(), class)? {
-                return Ok(());
+            match self.retry_refusals(face, range, token.as_ref(), class)? {
+                Fetched::Closed => return Ok(()),
+                Fetched::OlderBoard => return not_run(),
+                Fetched::Unit { .. } | Fetched::Refused(_) => {}
             }
         }
         for (range, doc) in keys {
@@ -1718,6 +1828,9 @@ impl<'b> Consumer<'b> {
                 }
             };
             let read = self.read_document(token.as_ref(), class, &plan)?;
+            if let Fetched::OlderBoard = read {
+                return not_run();
+            }
             self.with_engine(face, |e| match read {
                 Fetched::Unit { prepared, member, kind, .. } => {
                     if let Some(member) = &member {
@@ -1726,7 +1839,7 @@ impl<'b> Consumer<'b> {
                     e.merge(prepared, kind, member);
                 }
                 Fetched::Refused(reason) => e.refuse(range, doc.clone(), reason),
-                Fetched::Closed => {}
+                Fetched::OlderBoard | Fetched::Closed => {}
             });
         }
         self.with_engine(face, |e| {
@@ -1957,13 +2070,13 @@ impl<'b> Consumer<'b> {
             Mount::Busy(_) => State::Busy,
             Mount::Live(live) => {
                 let mut parts = Vec::new();
-                match part_of(&live.published) {
+                match part_of(&live.published, live.older_board) {
                     Some(part) => parts.push(part),
                     None => return State::Busy,
                 }
                 if let Some(principal) = who.principal() {
                     if let Some(s) = live.supplements.get(&principal) {
-                        match part_of(&s.slot) {
+                        match part_of(&s.slot, live.older_board) {
                             Some(part) => parts.push(part),
                             None => return State::Busy,
                         }
@@ -2041,12 +2154,27 @@ impl Engine {
     /// Records a read's refusal beside the range (`search.md` §4).
     ///
     /// It records the document and its reason — the wire's word, or the
-    /// shell's own — once per document.
+    /// shell's own — once per document, and the newest reason is the one that
+    /// stands: a document first withheld and then refused for its size is
+    /// counted among those refused for size, and one refused for its size and
+    /// then withheld is not (SEARCH-1437). The index reads at its one class,
+    /// so the reason is every range's that records the document, whichever of
+    /// them the read was made for.
     fn refuse(&mut self, range: usize, doc: Address, reason: String) {
-        if let Some(record) = self.header.ranges.get_mut(range) {
-            if !record.refusals.iter().any(|r| r.doc == doc) {
-                record.refusals.push(Refusal { doc, reason });
-                self.dirty = true;
+        if range >= self.header.ranges.len() {
+            return;
+        }
+        for (at, record) in self.header.ranges.iter_mut().enumerate() {
+            match record.refusals.iter_mut().find(|r| r.doc == doc) {
+                Some(standing) => {
+                    self.dirty |= standing.reason != reason;
+                    standing.reason.clone_from(&reason);
+                }
+                None if at == range => {
+                    record.refusals.push(Refusal { doc: doc.clone(), reason: reason.clone() });
+                    self.dirty = true;
+                }
+                None => {}
             }
         }
     }
@@ -2055,13 +2183,15 @@ impl Engine {
 /// Returns the composition's part for a slot.
 ///
 /// `None` for a pending resume, which the state answers as busy.
-fn part_of(slot: &Slot) -> Option<Part<'_>> {
+/// `older_board` is the mount's, the same for every slot of it.
+fn part_of(slot: &Slot, older_board: bool) -> Option<Part<'_>> {
     match slot {
         Slot::Faced(newer) => Some(Part::Faced(newer.clone())),
         Slot::Pending => None,
         Slot::Engine(e) => Some(Part::Index(Facts {
             stats: e.index.stats(),
             header: &e.header,
+            older_board,
             building: e.building,
             widening: e.widening.clone(),
             resumed: e.resumed,

@@ -2,7 +2,8 @@
 //! `common`'s readability fixture gives it (PUB round 2, lane 3.3; PUB-6.1,
 //! PUB-6.4, PUB-6.6, PUB-6.8, PUB-6.12, PUB-6.13, PUB-8.46).
 //!
-//! Seven claims, all of them disclosure claims, and each a separate rule:
+//! Seven claims, all of them disclosure claims, and each a separate rule,
+//! and an eighth that is none:
 //!
 //! 1. the DOC-ARGUMENT CONSULT — the first unreadable NAMED document of a
 //!    read answers WITHHELD naming itself, ahead of every other validation;
@@ -19,7 +20,11 @@
 //! 7. and THE LIST READS — each address of a `read_link` or `doc_metadata`
 //!    list answered in its place as a read of it alone answers, the absence
 //!    rule and the consult judged one an entry, and a `read_link` list held
-//!    to the delivery budget on the spans its link values carry.
+//!    to the delivery budget on the spans its link values carry;
+//! 8. WHAT A DELIVERY MAY WEIGH — by position and by identity alike, a read
+//!    past the bytes an answer may weigh, or past the positions, is refused
+//!    whole saying what fits, its first position let in, and a value longer
+//!    than the reader wants is given by its length (ENG-2325, ENG-2340).
 //!
 //! The write path's use of the same predicate is `write_door.rs`.
 //!
@@ -29,9 +34,10 @@
 use crate::common;
 
 use common::*;
+use skep_content::Val;
 use skep_febe::{
-    consult_entries, consult_read, enc, validate, Address, CompareGoOn, CompareRegion, DeliveryItem, Disposition,
-    DocumentMetadata, EditionClaim, Flagged, FourSet, GoOn, LineNumbers, LinkRead, Op, OpKind, OperandGoOn, RegionSpec, RejectCode,
+    consult_entries, consult_read, enc, validate, Address, AskedIspan, CompareGoOn, CompareRegion, Deposit, DeliveryItem, Disposition,
+    DocumentMetadata, EditionClaim, FaultSite, Flagged, FourSet, GoOn, IItem, IValue, LineNumbers, LinkRead, Op, OpKind, OperandGoOn, RegionSpec, RejectCode,
     Rejection, Response, SessionId, SlotArg, SlotSpec, Span, SpanSet, Spec, Tumbler, View, FROM, TO,
 };
 use skep_retrieval::{CompareReport, MAX_DELIVERY_ITEMS};
@@ -155,6 +161,7 @@ fn a_read_is_withheld_naming_its_first_unreadable_document() {
                     Spec { doc: d2.clone(), span: first_span() },
                     Spec { doc: d1.clone(), span: first_span() },
                 ],
+                longest_value: None,
             },
             &d2,
         ),
@@ -244,7 +251,7 @@ fn the_doc_argument_consult_speaks_before_any_other_validation() {
     let rej = rejected(ex(
         &fx.febe,
         fx.user,
-        Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: shallow() }] },
+        Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: shallow() }], longest_value: None },
     ));
     assert_eq!(rej.code, RejectCode::MalformedSpan, "the fixture's span is genuinely faulty");
 
@@ -252,7 +259,7 @@ fn the_doc_argument_consult_speaks_before_any_other_validation() {
         ex(
             &fx.febe,
             other,
-            Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: shallow() }] },
+            Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: shallow() }], longest_value: None },
         ),
         OpKind::RetrieveV,
         &d,
@@ -806,7 +813,7 @@ fn a_delivery_masks_an_unreadable_origin_in_place() {
     ));
     unreadable.lock().expect("no poisoning").push(unreadable_origin.clone());
     let other = fx.febe.open_session(OTHER);
-    let whole = || Op::RetrieveV { specs: vec![Spec { doc: readable_doc.clone(), span: vspan(1, 1, 4) }] };
+    let whole = || Op::RetrieveV { specs: vec![Spec { doc: readable_doc.clone(), span: vspan(1, 1, 4) }], longest_value: None };
 
     // The owner reads both origins: four positions in three ispans — the
     // readable document's first byte, the transcluded byte, the readable
@@ -818,7 +825,7 @@ fn a_delivery_masks_an_unreadable_origin_in_place() {
             .iter()
             .map(|item| match item {
                 DeliveryItem::Bytes(run) => run.len(),
-                DeliveryItem::Content(_) | DeliveryItem::Ref(_) => 1,
+                DeliveryItem::Content(_) | DeliveryItem::Ref(_) | DeliveryItem::LongValue { .. } => 1,
                 DeliveryItem::Withheld { width, .. } => usize::try_from(width).expect("small"),
             })
             .collect()
@@ -1580,5 +1587,260 @@ fn a_windows_page_of_values_answers_what_a_list_read_of_its_addresses_answers() 
                 assert_eq!(rows, want, "{window}, n = {n}: a pass reads the links this caller may read, each once");
             }
         }
+    }
+}
+
+// ─────────────────────── 8. what a delivery may weigh ───────────────────────
+
+/// The two reads of content: by position, and by identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    Position,
+    Identity,
+}
+
+const BOTH: [By; 2] = [By::Position, By::Identity];
+
+/// A draft of USER's whose values were minted in one write, in V-order: so
+/// position `k` of it is I-position `k` of `first`'s stretch.
+struct Values {
+    doc: Address,
+    first: Address,
+}
+
+/// Mints `values` into a fresh draft of USER's.
+fn minted(fx: &Fixture, values: Vec<Val>) -> Values {
+    let doc = create_doc(fx);
+    let op = Op::Insert { doc: doc.clone(), at: vp(1, 1), values, deposit: Deposit::Undeclared, as_of: head(fx) };
+    let (first, _) = ack_addr(ex(&fx.febe, fx.user, op));
+    Values { doc, first }
+}
+
+/// A composite value of `bytes` bytes.
+fn composite(bytes: usize) -> Val {
+    Val::new(vec![b'v'; bytes])
+}
+
+/// Single-byte values, `bytes` of them.
+fn run(bytes: usize) -> Vec<Val> {
+    vec![Val::new(vec![b'r']); bytes]
+}
+
+/// Reads the spans of `values`, each from a position (1 the first) for so
+/// many, by `by`, the longest value wanted `longest`.
+fn read(fx: &Fixture, values: &Values, by: By, spans: &[(u32, u32)], longest_value: Option<u64>) -> Response {
+    let op = match by {
+        By::Position => Op::RetrieveV {
+            specs: spans.iter().map(|&(from, width)| Spec { doc: values.doc.clone(), span: vspan(1, from, width) }).collect(),
+            longest_value,
+        },
+        By::Identity => {
+            let start = |from: u32| validate(skep_address::shift(values.first.tumbler(), &nat(from - 1))).expect("an element address");
+            Op::RetrieveI { spans: spans.iter().map(|&(from, width)| AskedIspan { start: start(from), width: nat(width) }).collect(), longest_value }
+        }
+    };
+    ex(&fx.febe, fx.user, op)
+}
+
+/// How many positions an answer holds, and what it weighs; or the refusal's
+/// budget and what it says fits.
+fn weighed(answer: Response) -> Result<(u64, usize), (u64, u64)> {
+    let positions = match &answer {
+        Response::Delivery { items, .. } => items
+            .iter()
+            .map(|item| match item {
+                DeliveryItem::Bytes(run) => run.len() as u64,
+                DeliveryItem::Withheld { width, .. } => u64::try_from(width).expect("small"),
+                DeliveryItem::Content(_) | DeliveryItem::Ref(_) | DeliveryItem::LongValue { .. } => 1,
+            })
+            .sum(),
+        Response::IDelivery { items, .. } => items.iter().map(|item| u64::try_from(&item.width).expect("small")).sum(),
+        Response::Rejected(rejection) => {
+            assert_eq!((rejection.code, rejection.disposition), (RejectCode::TooManyItems, Disposition::Permanent), "{rejection:?}");
+            let site = rejection.site.clone().expect("a refused delivery says what fits");
+            assert_eq!(site, FaultSite { budget: site.budget, fits: site.fits, ..FaultSite::default() }, "the two numbers and no place");
+            return Err((site.budget.expect("the budget"), site.fits.expect("what fits")));
+        }
+        other => panic!("expected a delivery or its refusal, got {other:?}"),
+    };
+    Ok((positions, answer.weight().expect("a delivery is weighed")))
+}
+
+/// The budget in bytes, as a refusal says it.
+const BYTES: u64 = Response::MAX_ANSWER_BYTES as u64;
+
+/// A delivery past the byte budget is refused whole, and what it says fits is
+/// answered: by position and by identity.
+///
+/// Several composites, each under the budget and past it together; two that
+/// weigh exactly the budget, and the same with one byte more; and a run after
+/// a composite, of which as many bytes as still fit are counted.
+#[test]
+fn a_delivery_past_what_an_answer_may_weigh_is_refused_whole_and_what_fits_is_answered() {
+    let fx = setup();
+    let three = minted(&fx, vec![composite(2_000_000); 3]);
+    for by in BOTH {
+        assert_eq!(weighed(read(&fx, &three, by, &[(1, 3)], None)), Err((BYTES, 2)), "{by:?}: the third passes");
+        assert_eq!(weighed(read(&fx, &three, by, &[(1, 1), (2, 1), (3, 1)], None)), Err((BYTES, 2)), "{by:?}: and so in three spans");
+        let (positions, weight) = weighed(read(&fx, &three, by, &[(1, 2)], None)).expect("what fits is answered");
+        assert_eq!(positions, 2, "{by:?}");
+        assert!((8_000_000..=Response::MAX_ANSWER_BYTES).contains(&weight), "{by:?}: two bytes a byte and a frame: {weight} B");
+    }
+
+    // What two composites weigh beside their bytes, read off two small ones,
+    // says how long two are that weigh the budget exactly.
+    let small = minted(&fx, vec![composite(2); 2]);
+    for by in BOTH {
+        let (_, weight) = weighed(read(&fx, &small, by, &[(1, 2)], None)).expect("two small values");
+        let bytes = (Response::MAX_ANSWER_BYTES - (weight - 8)) / 2;
+        let at_it = minted(&fx, vec![composite(2_000_000), composite(bytes - 2_000_000)]);
+        let past_it = minted(&fx, vec![composite(2_000_000), composite(bytes - 2_000_000 + 1)]);
+        assert_eq!(small.doc.tumbler().len(), at_it.doc.tumbler().len(), "addresses of one length");
+        let (_, weight) = weighed(read(&fx, &at_it, by, &[(1, 2)], None)).unwrap_or_else(|refused| panic!("{by:?}: at the budget: {refused:?}"));
+        assert!(Response::MAX_ANSWER_BYTES - weight < 2, "{by:?}: {weight} B, the budget or the byte under it");
+        assert_eq!(weighed(read(&fx, &past_it, by, &[(1, 2)], None)), Err((BYTES, 1)), "{by:?}: a byte more, and the second passes");
+    }
+
+    // A run past what is left is refused with the bytes of it that fit
+    // counted: that many are answered, and one more is not.
+    let then_a_run = minted(&fx, std::iter::once(composite(4_226_000)).chain(run(1_000)).collect());
+    for by in BOTH {
+        let Err((BYTES, fits)) = weighed(read(&fx, &then_a_run, by, &[(1, 1_001)], None)) else { panic!("{by:?}: refused for its bytes") };
+        assert!((100..1_000).contains(&fits), "{by:?}: the composite and part of the run: {fits}");
+        let fits = u32::try_from(fits).expect("small");
+        assert_eq!(weighed(read(&fx, &then_a_run, by, &[(1, fits)], None)).expect("what fits").0, u64::from(fits), "{by:?}");
+        assert_eq!(weighed(read(&fx, &then_a_run, by, &[(1, fits + 1)], None)), Err((BYTES, u64::from(fits))), "{by:?}: and one more is refused");
+    }
+}
+
+/// The first position is let in whatever it weighs (ENG-2474), and nothing
+/// after it once it has passed the budget.
+///
+/// A text value of 5,000,000 bytes weighs 10,000,000, and a codec sends it in
+/// about 5,000,000: alone it is answered, whole; before others it is refused
+/// with itself counted; and after another it is refused, and answered alone.
+#[test]
+fn a_deliverys_first_position_is_let_in_whatever_it_weighs() {
+    let fx = setup();
+    let values = minted(&fx, vec![composite(5_000_000), composite(3), composite(5_000_000)]);
+    for by in BOTH {
+        let (positions, weight) = weighed(read(&fx, &values, by, &[(1, 1)], None)).expect("the first position");
+        assert_eq!(positions, 1, "{by:?}");
+        assert!(weight > Response::MAX_ANSWER_BYTES, "{by:?}: past the budget alone: {weight} B");
+        assert_eq!(weighed(read(&fx, &values, by, &[(1, 3)], None)), Err((BYTES, 1)), "{by:?}: before others, itself is what fits");
+        assert_eq!(weighed(read(&fx, &values, by, &[(2, 2)], None)), Err((BYTES, 1)), "{by:?}: it is let in first and nowhere else");
+        assert_eq!(weighed(read(&fx, &values, by, &[(3, 1)], None)).expect("alone").0, 1, "{by:?}");
+    }
+}
+
+/// What fits counts the positions a request names, whatever ends the read
+/// (ENG-2472): a withheld ispan at its width, a position that holds nothing,
+/// and every span before at the width it names. At the positions' budget the
+/// refusal says so too, and the read by identity, which sums its spans before
+/// it reads a byte, says that budget itself (ENG-2344).
+#[test]
+fn what_fits_counts_the_positions_the_request_names_at_both_budgets() {
+    let (fx, unreadable) = setup_with_unreadable();
+    let values = minted(&fx, vec![composite(2_000_000); 5]);
+    // Twenty positions of another document's before them, which the stranger
+    // may not read.
+    let origin = create_doc(&fx);
+    ack_addr(ex(&fx.febe, fx.user, insert_op(&origin, 1, &[b'o'; 20], head(&fx))));
+    ack(ex(&fx.febe, fx.user, Op::Copy { doc: values.doc.clone(), at: vp(1, 1), specs: vec![vspec(&origin, 1, 20)], as_of: head(&fx) }));
+    unreadable.lock().expect("no poisoning").push(origin);
+    let other = fx.febe.open_session(OTHER);
+    let specs = |spans: &[(u32, u32)]| spans.iter().map(|&(from, width)| Spec { doc: values.doc.clone(), span: vspan(1, from, width) }).collect::<Vec<_>>();
+    let by_position = |session, spans: &[(u32, u32)]| weighed(ex(&fx.febe, session, Op::RetrieveV { specs: specs(spans), longest_value: None }));
+    assert_eq!(by_position(other, &[(1, 25)]), Err((BYTES, 22)), "one withheld item, twenty positions, and two values");
+    assert_eq!(by_position(fx.user, &[(1, 25)]), Err((BYTES, 22)), "a refusal tells nothing of what is withheld");
+    assert_eq!(by_position(fx.user, &[(20, 100), (21, 5)]), Err((BYTES, 3)), "the third value ends it inside the first span");
+    assert_eq!(by_position(fx.user, &[(25, 100), (21, 5)]), Err((BYTES, 101)), "ninety-nine positions past the end count");
+    assert_eq!(by_position(fx.user, &[(1_000, 7), (21, 5)]), Err((BYTES, 9)), "a span that holds nothing counts whole");
+    // By identity, a position nothing was minted at counts too: five values,
+    // then positions 6 to 105 which hold none.
+    assert_eq!(weighed(read(&fx, &values, By::Identity, &[(5, 101), (1, 5)], None)), Err((BYTES, 102)));
+
+    // The budget in positions, by a document of one more than it.
+    let most = u32::try_from(MAX_DELIVERY_ITEMS).expect("the budget fits a u32");
+    let positions = MAX_DELIVERY_ITEMS as u64;
+    let text = minted(&fx, run(MAX_DELIVERY_ITEMS + 1));
+    for by in BOTH {
+        assert_eq!(weighed(read(&fx, &text, by, &[(1, most + 1)], None)), Err((positions, positions)), "{by:?}: one past it");
+        assert_eq!(weighed(read(&fx, &text, by, &[(1, most)], None)).expect("the budget's positions").0, positions, "{by:?}: at it");
+        assert_eq!(weighed(read(&fx, &text, by, &[(1, 10), (1, most)], None)), Err((positions, positions)), "{by:?}: in two spans");
+    }
+    // A span of nothing costs a delivery by position nothing and counts; by
+    // identity its width is a width as any other, summed first.
+    assert_eq!(weighed(read(&fx, &text, By::Position, &[(most + 2, 10), (1, most + 1)], None)), Err((positions, positions + 10)));
+    assert_eq!(weighed(read(&fx, &text, By::Identity, &[(most + 2, 10), (1, most)], None)), Err((positions, positions)));
+}
+
+/// What fits is said at 2^53 − 1 at most, the largest whole number every
+/// client reads as written (DAEMON-1099).
+///
+/// A span may name any number of positions past a document's end and is
+/// answered with nothing, so one before a stretch that is refused makes the
+/// count as wide as the request says. At a count under that number the count
+/// is said.
+#[test]
+fn what_fits_is_said_at_two_to_the_fifty_third_less_one_at_most() {
+    const MOST: u64 = 9_007_199_254_740_991;
+    assert_eq!(FaultSite::MOST_FITS, MOST);
+    let fx = setup();
+    let values = minted(&fx, vec![composite(2_000_000); 3]);
+    let past_the_end = |positions: &str| {
+        let width = Tumbler::new([nat(0), positions.parse().expect("a natural")]).expect("nonempty");
+        Spec { doc: values.doc.clone(), span: Span::new(tum(&[1, 1_000]), width).expect("a span") }
+    };
+    let content = || Spec { doc: values.doc.clone(), span: vspan(1, 1, 3) };
+    let fits = |positions: &str| {
+        let specs = vec![past_the_end(positions), content()];
+        weighed(ex(&fx.febe, fx.user, Op::RetrieveV { specs, longest_value: None })).expect_err("the third value passes")
+    };
+    assert_eq!(fits(&format!("1{}", "0".repeat(30))), (BYTES, MOST));
+    for (positions, said) in [(MOST - 3, MOST - 1), (MOST - 2, MOST), (MOST - 1, MOST), (MOST, MOST), (u64::MAX - 1, MOST), (u64::MAX, MOST)] {
+        assert_eq!(fits(&positions.to_string()), (BYTES, said), "{positions} positions past the end, and two values");
+    }
+    let past = vec![past_the_end(&format!("1{}", "0".repeat(30))), Spec { doc: values.doc.clone(), span: vspan(1, 1, 2) }];
+    assert_eq!(weighed(ex(&fx.febe, fx.user, Op::RetrieveV { specs: past, longest_value: None })).expect("what fits is answered").0, 2);
+}
+
+/// A read may name the longest value whose bytes it wants (DAEMON-1248): one
+/// at that length comes whole, one past it by its length, at its one
+/// position; a run of single bytes comes whole whatever is wanted; and a read
+/// that says nothing is answered every value whole.
+///
+/// A length weighs as the mark it is (ENG-2475): many long values in one
+/// answer are each answered so, where the same read of their bytes is refused
+/// at the second.
+#[test]
+fn a_read_names_the_longest_value_it_wants_and_a_longer_one_is_given_by_its_length() {
+    let fx = setup();
+    let values = minted(&fx, vec![Val::new(b"a".to_vec()), Val::new(b"b".to_vec()), Val::new(b"chunk".to_vec()), Val::new(b"c".to_vec())]);
+    let at = |ordinal: u32| validate(skep_address::shift(values.first.tumbler(), &nat(ordinal - 1))).expect("an element address");
+    let item = |ordinal: u32, value: IValue| match &value {
+        IValue::Bytes(bytes) => IItem { at: at(ordinal), width: nat(bytes.len() as u32), value },
+        _ => IItem { at: at(ordinal), width: nat(1), value },
+    };
+    for longest in [None, Some(5), Some(6), Some(4), Some(2), Some(1), Some(0)] {
+        let whole = longest.is_none_or(|longest| longest >= 5);
+        let (by_position, _) = delivery(read(&fx, &values, By::Position, &[(1, 4)], longest));
+        let chunk = if whole { DeliveryItem::Content(Val::new(b"chunk".to_vec())) } else { DeliveryItem::LongValue { bytes: 5 } };
+        assert_eq!(by_position.0, [DeliveryItem::Bytes(b"ab"[..].into()), chunk, DeliveryItem::Bytes(b"c"[..].into())], "{longest:?}");
+        let Response::IDelivery { items, .. } = read(&fx, &values, By::Identity, &[(1, 4)], longest) else { panic!("an i_delivery") };
+        let chunk = if whole { IValue::Atom(Val::new(b"chunk".to_vec())) } else { IValue::LongValue { bytes: 5 } };
+        assert_eq!(items, [item(1, IValue::Bytes(b"ab".to_vec())), item(3, chunk), item(4, IValue::Bytes(b"c".to_vec()))], "{longest:?}");
+    }
+
+    // One long value named a thousand times: by its bytes the second naming
+    // passes; by its length a thousand marks are one small answer.
+    let long = minted(&fx, vec![composite(4_000_000)]);
+    let thousand = vec![(1, 1); 1_000];
+    for by in BOTH {
+        assert_eq!(weighed(read(&fx, &long, by, &thousand, None)), Err((BYTES, 1)), "{by:?}");
+        assert_eq!(weighed(read(&fx, &long, by, &thousand, Some(4_000_000))), Err((BYTES, 1)), "{by:?}: it is no longer than that");
+        let (positions, weight) = weighed(read(&fx, &long, by, &thousand, Some(3_999_999))).expect("a thousand marks");
+        assert_eq!(positions, 1_000, "{by:?}");
+        assert!(weight < 1_000 * 150, "{by:?}: each weighs as itself: {weight} B");
     }
 }

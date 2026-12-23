@@ -82,7 +82,7 @@ fn read(
     width: u32,
 ) -> Response {
     let specs = vec![Spec { doc: doc.clone(), span: vspan(1, 1, width) }];
-    febe.execute(session, Request::from(Op::RetrieveV { specs }))
+    febe.execute(session, Request::from(Op::RetrieveV { specs, longest_value: None }))
 }
 
 #[track_caller]

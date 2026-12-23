@@ -408,3 +408,35 @@ fn the_atoms_of_many_positions_are_each_found_at_its_own() {
     assert_eq!(delivery_atoms_at(&json!({"as_of":9,"resp":"delivery","items":[{"withheld":{"origin":"1.0.1.0.64","width":"18446744073709551615"}}]}), 2), None, "a width past the positions asked is taken at no one's word");
     assert_eq!(delivery_atoms_at(&json!({"resp":"rejected","code":"withheld"}), 1), None);
 }
+
+/// A composite value given by its length is one position of a composite
+/// value, and an item of a kind this client does not know the positions its
+/// kind carries inside itself, at both decoders of a delivery: a width beside
+/// the kind is none of the wire's, and a kind with none holds one position.
+///
+/// The first item is wire.md's own shape, `<!-- wire: response
+/// delivery_long_value -->`.
+#[test]
+fn an_item_of_another_kind_holds_the_width_its_kind_carries() {
+    let of = |item: Value| json!({"as_of":9,"resp":"delivery","items":[{"content":"a"}, item, {"atom":"after"}]});
+    let marked = of(json!({"long_value":{"bytes":4_000_000,"width":"1"}}));
+    let (items, _) = delivery(&marked).expect("a delivery");
+    assert_eq!(items, [Delivered::Text(b"a".to_vec()), Delivered::Atom, Delivered::Atom], "a composite value, at one position");
+    assert_eq!(delivery_atoms_at(&marked, 3), Some(vec![None, None, Some(b"after".to_vec())]), "its bytes were not asked");
+    assert_eq!(delivery_values(&marked), None, "and it spells no value");
+
+    for (item, width) in [
+        (json!({"moved":{"to":"1.0.1.0.64","width":"3"}}), 3),
+        (json!({"moved":{"width":"3"},"width":"7"}), 3),
+        (json!({"moved":{"to":"1.0.1.0.64"}}), 1),
+        (json!({"moved":true}), 1),
+        (json!({"moved":true,"width":"7"}), 1),
+        (json!({"ref":"1.0.1.0.64.0.2.1"}), 1),
+    ] {
+        let answer = of(item.clone());
+        let (items, _) = delivery(&answer).expect("a delivery");
+        assert_eq!(items, [Delivered::Text(b"a".to_vec()), Delivered::Unknown { width }, Delivered::Atom], "{item}");
+        let atoms = delivery_atoms_at(&answer, 2 + width as usize).unwrap_or_else(|| panic!("{item}: {width} positions between the two"));
+        assert_eq!((atoms.last(), atoms.iter().flatten().count()), (Some(&Some(b"after".to_vec())), 1), "{item}: the item after it at its own position");
+    }
+}

@@ -12,7 +12,7 @@ use skep_discovery::{Cursor, GoOn, LinkRow, LinkValueRow, OrphanReport, SupClaim
 use skep_kernel::Seq;
 use skep_links::{Endset, Invalid, Link, ReadPrice};
 use skep_namespace::PrincipalId;
-use skep_retrieval::{CompareGoOn, CompareReport, Deletions, Delivery, LineNumbers};
+use skep_retrieval::{CompareGoOn, CompareReport, Deletions, Delivery, DeliveryItem, LineNumbers};
 
 use crate::reject::Rejection;
 
@@ -29,8 +29,6 @@ use crate::reject::Rejection;
 /// `Ref` carries one — and has no absent arm, its positions being the
 /// arrangement's, where these are the request's. A value, with the
 /// response's derives.
-///
-/// [`DeliveryItem`]: skep_retrieval::DeliveryItem
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IItem {
     /// The first I-address of the stretch.
@@ -58,19 +56,27 @@ pub enum IValue {
     /// One composite value, at the item's one position: any value that is
     /// not a single byte.
     Atom(Val),
+    /// One composite value, at the item's one position, given by its length:
+    /// it is longer than the longest the request wants
+    /// ([`Op::RetrieveI`](crate::Op::RetrieveI)).
+    LongValue {
+        /// The value's length, in bytes.
+        bytes: u64,
+    },
     /// No value at any position of the item: positions the document never
     /// minted, or link positions, M4 holding content-subspace elements
     /// alone.
     Absent,
 }
 
-/// Renders `Bytes(3 bytes)`, `Atom(5 bytes)` or `Absent`: the kind and the
-/// length, never a byte.
+/// Renders `Bytes(3 bytes)`, `Atom(5 bytes)`, `LongValue(5 bytes)` or
+/// `Absent`: the kind and the length, never a byte.
 impl std::fmt::Debug for IValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             IValue::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
             IValue::Atom(value) => write!(f, "Atom({} bytes)", value.len()),
+            IValue::LongValue { bytes } => write!(f, "LongValue({bytes} bytes)"),
             IValue::Absent => f.write_str("Absent"),
         }
     }
@@ -232,11 +238,13 @@ pub struct LinkRead {
 
 // ── what an answer weighs ──
 //
-// M10 holds two answers to a budget in BYTES: a `read_link` list and a page
-// of links' values. It fixes no byte format (the codec seam), so it counts
-// an answer's WEIGHT: the text M1 writes its tumblers in — the one rendering
-// a tumbler has, which a codec spells verbatim — and a frame a span, a slot,
-// an entry and an answer, the most a transport may spend around that text.
+// M10 holds four answers to a budget in BYTES: a `read_link` list, a page of
+// links' values, and the two deliveries, RETRIEVEV's and RETRIEVEI's. It
+// fixes no byte format (the codec seam), so it counts an answer's WEIGHT: the
+// text M1 writes its tumblers in — the one rendering a tumbler has, which a
+// codec spells verbatim — a frame a span, a slot, an entry, an item and an
+// answer, the most a transport may spend around that text, and a delivery's
+// values at the most a transport may spend on a byte of one.
 // `Response::weight` states the rule and what the transport owes it.
 
 /// The frame of one span: the bytes a transport may spend rendering a span
@@ -257,6 +265,43 @@ const ENTRY_FRAME: usize = 136;
 /// the link's own brackets, and the separator after the row.
 const ROW_FRAME: usize = 56;
 
+/// The most a transport may spend on one byte of a composite value: hex
+/// spells any byte in two characters, and a codec that spells a value as text
+/// does so only where that is no longer (ENG-2341, DAEMON-1246).
+const VALUE_BYTE: usize = 2;
+
+/// The most a transport may spend on one byte of a run of single-byte values:
+/// text's longest escape, `\u00XX`.
+const RUN_BYTE: usize = 6;
+
+/// The frame of a run of single-byte values: its kind and its punctuation.
+const RUN_FRAME: usize = 14;
+
+/// The frame of one composite value, in the longer-named of its two forms.
+const VALUE_FRAME: usize = 15;
+
+/// The frame of a value given by its length, beside the length's own digits:
+/// its kind, its two members' names, and its width, which is one position.
+const LONG_VALUE_FRAME: usize = 37;
+
+/// The frame of a link position, beside its address's text.
+const REF_FRAME: usize = 10;
+
+/// The frame of a withheld ispan, beside its origin's text and its width's
+/// digits: the mark it is, whatever it stands for (ENG-2475).
+const WITHHELD_FRAME: usize = 37;
+
+/// The separator after one item of a delivery by position.
+const ITEM_SEPARATOR: usize = 1;
+
+/// The frame of one item of a delivery by identity, beside its address's
+/// text, its width's digits and its value: its three members' names and
+/// punctuation, and the separator after the item.
+const I_ITEM_FRAME: usize = 30;
+
+/// What stands for no value in an item of a delivery by identity: `null`.
+const ABSENT_FRAME: usize = 4;
+
 /// The frame of one answer: its envelope — the response's name, its
 /// position, a page's cursor aside from the address it spells and its
 /// terminal flag — and the head a transport sends before the body.
@@ -269,12 +314,132 @@ const ANSWER_FRAME: usize = 1024;
 /// built nowhere, but for a component past a machine word, whose text is
 /// made to be measured.
 fn text_bytes(t: &Tumbler) -> usize {
-    let digits = |n: &Nat| match u64::try_from(n) {
-        Ok(0) => 1,
-        Ok(word) => word.ilog10() as usize + 1,
-        Err(_) => n.to_string().len(),
-    };
-    t.iter().map(digits).sum::<usize>() + t.len() - 1
+    t.iter().map(natural_bytes).sum::<usize>() + t.len() - 1
+}
+
+/// Returns how many decimal digits `n` is written in.
+fn natural_bytes(n: &Nat) -> usize {
+    u64::try_from(n).map_or_else(|_| n.to_string().len(), number_bytes)
+}
+
+/// Returns how many decimal digits `n` is written in.
+fn number_bytes(n: u64) -> usize {
+    n.checked_ilog10().map_or(1, |tens| tens as usize + 1)
+}
+
+/// What one item of a delivery weighs: a fixed part, and the single-byte
+/// positions beside it that a budget may let by one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ItemWeight {
+    /// What the item weighs whatever its positions, or whole where it has
+    /// none a budget can part.
+    fixed: usize,
+    /// How many single-byte values the item is a run of, each at
+    /// [`RUN_BYTE`]; 0 for an item that is no run.
+    run: usize,
+}
+
+impl ItemWeight {
+    fn whole(fixed: usize) -> ItemWeight {
+        ItemWeight { fixed, run: 0 }
+    }
+
+    fn run(bytes: usize) -> ItemWeight {
+        ItemWeight { fixed: RUN_FRAME, run: bytes }
+    }
+
+    /// Returns a stored value's weight whole: a single byte's as the run it
+    /// is one of, and a composite's.
+    fn value(bytes: usize) -> ItemWeight {
+        if bytes == 1 {
+            ItemWeight::run(1)
+        } else {
+            ItemWeight::whole(VALUE_FRAME + VALUE_BYTE * bytes)
+        }
+    }
+
+    fn long_value(bytes: u64) -> ItemWeight {
+        ItemWeight::whole(LONG_VALUE_FRAME + number_bytes(bytes))
+    }
+
+    /// Returns the weight with `more` added to its fixed part.
+    fn beside(self, more: usize) -> ItemWeight {
+        ItemWeight { fixed: self.fixed + more, ..self }
+    }
+
+    fn total(self) -> usize {
+        self.fixed + RUN_BYTE * self.run
+    }
+}
+
+/// Returns what an item of a delivery by position weighs.
+///
+/// A run is weighed as each stored piece of it is read, a frame a piece,
+/// where a transport may join the pieces and spend one frame on them all.
+pub(crate) fn delivery_item_weight(item: &DeliveryItem) -> ItemWeight {
+    match item {
+        DeliveryItem::Content(value) => ItemWeight::value(value.len()),
+        DeliveryItem::Bytes(run) => ItemWeight::run(run.len()),
+        DeliveryItem::Ref(link) => ItemWeight::whole(REF_FRAME + text_bytes(link.tumbler())),
+        DeliveryItem::Withheld { origin, width } => {
+            ItemWeight::whole(WITHHELD_FRAME + text_bytes(origin.tumbler()) + natural_bytes(width))
+        }
+        DeliveryItem::LongValue { bytes } => ItemWeight::long_value(*bytes),
+    }
+    .beside(ITEM_SEPARATOR)
+}
+
+/// Returns what an item of a delivery by identity weighs.
+pub(crate) fn i_item_weight(item: &IItem) -> ItemWeight {
+    match &item.value {
+        IValue::Bytes(run) => ItemWeight::run(run.len()),
+        IValue::Atom(value) => ItemWeight::value(value.len()),
+        IValue::LongValue { bytes } => ItemWeight::long_value(*bytes),
+        IValue::Absent => ItemWeight::whole(ABSENT_FRAME),
+    }
+    .beside(I_ITEM_FRAME + text_bytes(item.at.tumbler()) + natural_bytes(&item.width))
+}
+
+/// What a delivery may still weigh, as its items are admitted (ENG-2340).
+///
+/// It is the answer's budget, [`Response::MAX_ANSWER_BYTES`], counted as
+/// [`Response::weight`] counts a delivery. The two deliveries ask it of each
+/// item before they keep it.
+#[derive(Debug)]
+pub(crate) struct DeliveryBudget {
+    /// The answer's frame and the items admitted so far.
+    weight: usize,
+    /// Whether an item was admitted.
+    begun: bool,
+}
+
+impl DeliveryBudget {
+    /// Returns the budget of a delivery with no item yet.
+    pub(crate) fn new() -> DeliveryBudget {
+        DeliveryBudget { weight: ANSWER_FRAME, begun: false }
+    }
+
+    /// Admits an item, counting it, or refuses it and counts nothing.
+    ///
+    /// The delivery's first position is let in whatever it weighs
+    /// (ENG-2474), so a reader that asks for less and less ends; what it ends
+    /// at, it can read. Past that, an item that would take the delivery past
+    /// the budget is refused.
+    ///
+    /// # Errors
+    ///
+    /// How many of the item's positions, from its first, still fit: of a run,
+    /// as many bytes as the budget has room for; of any other item, none.
+    pub(crate) fn admit(&mut self, item: ItemWeight) -> Result<(), u64> {
+        let with_item = self.weight.saturating_add(item.total());
+        let first = !self.begun;
+        if with_item > Response::MAX_ANSWER_BYTES && !(first && item.run <= 1) {
+            let room = Response::MAX_ANSWER_BYTES.saturating_sub(self.weight.saturating_add(item.fixed)) / RUN_BYTE;
+            return Err(room.min(item.run).max(usize::from(first)) as u64);
+        }
+        (self.weight, self.begun) = (with_item, true);
+        Ok(())
+    }
 }
 
 /// Returns what a link's value weighs: a frame a slot, and a span its frame
@@ -466,8 +631,6 @@ pub struct DocumentMetadata {
 /// it did not expect. Every payload carries all three, M6's [`DeliveryItem`]
 /// by a hand-written `Debug` that reports its value's byte length and never
 /// its bytes.
-///
-/// [`DeliveryItem`]: skep_retrieval::DeliveryItem
 ///
 /// Not `Clone`, and not for a bound's sake — every payload clones. Nothing
 /// needs to duplicate an answer: the one thing that outlives its request is
@@ -923,14 +1086,20 @@ impl Response {
     /// (wire.md §Transport), which is the most a client of this wire reads
     /// of one answer.
     ///
-    /// Two answers are held to it, each as it is built: a `read_link` list
-    /// is refused `TooManyItems` whole where its entries pass it, and a page
-    /// of links' values ends before the row that would ([`Response::weight`]).
+    /// Four answers are held to it, each as it is built ([`Response::weight`]):
+    /// a `read_link` list is refused `TooManyItems` whole where its entries
+    /// pass it; a page of links' values ends before the row that would; and a
+    /// delivery, by position or by identity, is refused `TooManyItems` whole
+    /// at the item that would, saying how many of the positions asked fit
+    /// ([`FaultSite::fits`](crate::FaultSite::fits)), its first position let
+    /// in whatever that weighs (ENG-2340, ENG-2474). What that one position
+    /// is sent in, a reader reads all the same: a composite value comes back
+    /// no longer than it was sent, in a request the frame routes' cap held.
     pub const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024 + 64 * 1024;
 
     /// Returns what this answer weighs, where it is one M10 holds to
-    /// [`Response::MAX_ANSWER_BYTES`]: a `read_link` list's and a page of
-    /// links' values'; `None` for every other shape.
+    /// [`Response::MAX_ANSWER_BYTES`]: a `read_link` list's, a page of links'
+    /// values' and the two deliveries'; `None` for every other shape.
     ///
     /// **The weight is M10's count of an answer's bytes**, made without a
     /// byte format: the text M1 writes each tumbler in — the one rendering a
@@ -943,16 +1112,33 @@ impl Response {
     /// the weight an answer is admitted at is the weight it still has once
     /// it is dated.
     ///
-    /// **The transport owes the frames.** A codec that spells a tumbler as
-    /// M1 writes it, and spends no more than these frames around the text —
-    /// the envelope and the head it sends before the body inside the
-    /// answer's 1,024 — renders an admitted answer in at most its weight, so
-    /// in at most [`Response::MAX_ANSWER_BYTES`]. M10 checks none of it: a
-    /// transport with a wider frame owes its own count. The production
-    /// codec's suite holds its rendering inside the weight, a span and an
-    /// entry at a time.
+    /// **A delivery's item weighs what it carries.** A composite value weighs
+    /// two bytes for each of its own and 15, and a run of single-byte values
+    /// six for each and 14; a value given by its length its length's digits
+    /// and 37, a withheld ispan its origin's text, its width's digits and 37,
+    /// each the mark it is and never what it stands for (ENG-2475); a link
+    /// position its address's text and 10; and each with its separator, 1. An
+    /// item by identity weighs its value as those do, 4 where it holds none,
+    /// and its address's text, its width's digits and 30.
+    ///
+    /// **The transport owes the frames, and the value's bytes.** A codec that
+    /// spells a tumbler as M1 writes it, and spends no more than these frames
+    /// around the text — the envelope and the head it sends before the body
+    /// inside the answer's 1,024 — and no more on a value than two characters
+    /// a byte of a composite and six of a run (ENG-2341), renders an admitted
+    /// answer in at most its weight, so in at most
+    /// [`Response::MAX_ANSWER_BYTES`], but for a delivery of the one position
+    /// let in. M10 checks none of it: a transport with a wider frame owes its
+    /// own count. The production codec's suite holds its rendering inside the
+    /// weight, a span, an entry and an item at a time.
     pub fn weight(&self) -> Option<usize> {
         match self {
+            Response::Delivery { items, .. } => {
+                Some(ANSWER_FRAME + items.iter().map(|item| delivery_item_weight(item).total()).sum::<usize>())
+            }
+            Response::IDelivery { items, .. } => {
+                Some(ANSWER_FRAME + items.iter().map(|item| i_item_weight(item).total()).sum::<usize>())
+            }
             Response::LinkValue { links, .. } => Some(ANSWER_FRAME + links.iter().map(LinkRead::weight).sum::<usize>()),
             Response::LinkValuePage { links, next, .. } => {
                 Some(ANSWER_FRAME + cursor_weight(next.as_ref()) + links.iter().map(row_weight).sum::<usize>())

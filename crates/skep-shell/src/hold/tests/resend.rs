@@ -2440,13 +2440,28 @@ enum AtSite {
     ///
     /// It is what a board that serves no `/op-at` answers.
     RouteRefused,
+    /// `500 history_io`: the board could not read its journal.
+    Io,
+    /// `500 history_corrupt`: the board found damage in its journal.
+    Corrupt,
     /// A delivery of other values than the head's.
     Differs,
 }
 
 impl AtSite {
     /// Every answer, in the order the cells walk them.
-    const ALL: [AtSite; 8] = [AtSite::Busy, AtSite::Unanswered, AtSite::Closed, AtSite::Reclaimed, AtSite::NotAPosition, AtSite::BeyondHead, AtSite::RouteRefused, AtSite::Differs];
+    const ALL: [AtSite; 10] = [
+        AtSite::Busy,
+        AtSite::Unanswered,
+        AtSite::Closed,
+        AtSite::Reclaimed,
+        AtSite::NotAPosition,
+        AtSite::BeyondHead,
+        AtSite::RouteRefused,
+        AtSite::Io,
+        AtSite::Corrupt,
+        AtSite::Differs,
+    ];
 
     /// Arms the fake board to answer the read so.
     ///
@@ -2461,6 +2476,8 @@ impl AtSite {
             AtSite::NotAPosition => refused(400, json!({"error": "not_a_position", "nearest": 76})),
             AtSite::BeyondHead => refused(400, json!({"error": "beyond_head", "head": 76})),
             AtSite::RouteRefused => refused(404, json!({"error": "not_found"})),
+            AtSite::Io => refused(500, json!({"error": "history_io", "detail": "reading the journal for this position failed"})),
+            AtSite::Corrupt => refused(500, json!({"error": "history_corrupt"})),
             AtSite::Differs => {
                 fake.text_at.lock().unwrap().insert(77, "aotherb".into());
             }
@@ -2469,11 +2486,11 @@ impl AtSite {
 
     /// Returns whether the answer decides nothing of the landing.
     ///
-    /// It is every reconstruction permit in use, no answer, or the death
-    /// signal; every other answer names no state of the position holding
-    /// the values.
+    /// It is every reconstruction permit in use, a read of the journal that
+    /// failed, no answer, or the death signal; every other answer names no
+    /// state of the position holding the values.
     fn decides_nothing(self) -> bool {
-        matches!(self, AtSite::Busy | AtSite::Unanswered | AtSite::Closed)
+        matches!(self, AtSite::Busy | AtSite::Io | AtSite::Unanswered | AtSite::Closed)
     }
 }
 
@@ -2483,15 +2500,17 @@ impl AtSite {
 /// words ([`a_landing_moved_since`]), its line holding marked `sent`; the
 /// read's site read through `/op-at` at 77 is answered one way per cell
 /// (§3c.5; skep #863, #985). A read that decides nothing — every
-/// reconstruction permit in use, no answer, the death signal — sends
+/// reconstruction permit in use, a read of the journal that failed, no
+/// answer, the death signal — sends
 /// nothing, the line standing as it stood, the board's silence ending the
 /// pass and holding the board unanswered. An answer that names no state of
 /// 77 holding the values — a reclaimed position, one the board names no
-/// state at, a refusal of the route, other values — is no landing
-/// confirmed: the line is sent again, as a site that differs sends it (the
-/// mutant that reads a busy board as other values sends a line that may
-/// have landed; the one that reads a refused route as a read deciding
-/// nothing stands the line at every probe, never handed over).
+/// state at, a refusal of the route, damage in the journal, other values — is
+/// no landing confirmed: the line is sent again, as a site that differs sends
+/// it (the mutant that reads a busy board, or one that could not read its
+/// journal, as other values sends a line that may have landed; the one that
+/// reads a refused route or a damaged journal as a read deciding nothing
+/// stands the line at every probe, never handed over).
 #[test]
 fn each_answer_of_the_site_read_through_op_at_meets_the_resend_as_its_kind_says() {
     for answer in AtSite::ALL {
@@ -2518,8 +2537,9 @@ fn each_answer_of_the_site_read_through_op_at_meets_the_resend_as_its_kind_says(
 /// words ([`a_landing_moved_since`]), its line handed over as `answers_lost`;
 /// the drop reads first, and its site read through `/op-at` at 77 is
 /// answered one way per cell (§3c.4; skep #866, #985). Nothing is dropped
-/// and nothing dialed in any cell: every reconstruction permit in use
-/// refuses the drop `landing_unread` `unread`; no answer refuses it
+/// and nothing dialed in any cell: every reconstruction permit in use, and a
+/// read of the journal that failed, refuse the drop `landing_unread`
+/// `unread`; no answer refuses it
 /// `unanswered`, the board held unanswered; the death signal answers the
 /// session's death; and an answer that names no state of 77 holding the
 /// values refuses it `undecided`, as a site that differs does (the mutant
@@ -2532,10 +2552,10 @@ fn each_answer_of_the_site_read_through_op_at_meets_the_drop_as_its_kind_says() 
         let k = handed_over(&g, &frame, true);
         answer.arm(&g.fake);
         let why = match answer {
-            AtSite::Busy => Some("unread"),
+            AtSite::Busy | AtSite::Io => Some("unread"),
             AtSite::Unanswered => Some("unanswered"),
             AtSite::Closed => None,
-            AtSite::Reclaimed | AtSite::NotAPosition | AtSite::BeyondHead | AtSite::RouteRefused | AtSite::Differs => Some("undecided"),
+            AtSite::Reclaimed | AtSite::NotAPosition | AtSite::BeyondHead | AtSite::RouteRefused | AtSite::Corrupt | AtSite::Differs => Some("undecided"),
         };
         let want = why.map_or(Ok(Resolved::Died), |why| Err(json!({"kind": "shell", "name": "landing_unread", "held": k, "why": why})));
         assert_eq!(g.holds.resolve(&g.session, k, ResolveAct::Drop).map_err(|r| r.to_value()), want, "{answer:?}");
@@ -2543,6 +2563,192 @@ fn each_answer_of_the_site_read_through_op_at_meets_the_drop_as_its_kind_says() 
         assert_eq!((g.fake.sends(), g.lines().len(), site_reads), (0, 1, vec![77]), "{answer:?}: nothing dropped or dialed, one site read at 77");
         assert_eq!(g.holds.lock("b-1").answers(), answer != AtSite::Unanswered, "{answer:?}: a read unanswered holds the board unanswered");
     }
+}
+
+/// The requests a landed `hello` too large for one read is confirmed by, at a
+/// board that answers two positions a read and says `past` of a longer one:
+/// where each asked, where it began and its width.
+///
+/// The site is asked whole as the document stands, then its first part, and
+/// each later part at `then`.
+fn site_requests(past: PastSite, then: u64) -> Vec<(Option<u64>, usize, usize)> {
+    let at = Some(then);
+    match past {
+        PastSite::Fits => vec![(None, 1, 5), (None, 1, 2), (at, 3, 3), (at, 3, 2), (at, 5, 1)],
+        PastSite::NoCount | PastSite::TooLong => vec![(None, 1, 5), (None, 1, 2), (at, 3, 3), (at, 3, 1), (at, 4, 2)],
+    }
+}
+
+/// Checks that a landed insert too large for one read is kept, nothing sent.
+///
+/// The board refuses a read of more than two positions for its size, saying
+/// what fits or not, or answers one past the client's cap (CLIENT-2863). An
+/// insert of `hello` landed, its answer lost: with its own row in the feed,
+/// and with the feed's history reclaimed, where the site alone decides. The
+/// site is read in parts and found, and the line is kept (the mutant that
+/// takes the refusal for other values sends the words again; the one that
+/// takes a long answer for a read deciding nothing leaves the line standing
+/// at every probe).
+#[test]
+fn a_landed_insert_too_large_for_one_read_is_kept_and_nothing_is_sent() {
+    for past in [PastSite::Fits, PastSite::NoCount, PastSite::TooLong] {
+        for read in [ReadAnswer::Reclaimed, ReadAnswer::OwnRow("insert")] {
+            let g = ground();
+            arm_read(&g, read, Some(SiteAnswer::Equal));
+            g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true);
+            *g.fake.site_most.lock().unwrap() = Some((2, past));
+            assert_eq!(g.holds.probe("b-1"), Turn::Done, "{past:?}, {read:?}");
+            assert_eq!((g.fake.sends(), g.lines().len()), (0, 0), "{past:?}, {read:?}: nothing sent, the line kept");
+            assert_eq!(*g.fake.site_asked.lock().unwrap(), site_requests(past, g.fake.read_as_of()), "{past:?}, {read:?}: the later parts at the first one's position");
+        }
+    }
+}
+
+/// Checks that a site one read carries costs one read, as wide as its values.
+#[test]
+fn a_site_one_read_carries_is_read_once() {
+    let g = ground();
+    arm_read(&g, ReadAnswer::OwnRow("insert"), Some(SiteAnswer::Equal));
+    g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true);
+    *g.fake.site_most.lock().unwrap() = Some((5, PastSite::Fits));
+    g.holds.probe("b-1");
+    assert_eq!((g.fake.sends(), g.lines().len()), (0, 0), "kept");
+    assert_eq!(*g.fake.site_asked.lock().unwrap(), [(None, 1, 5)]);
+}
+
+/// Checks that an insert whose words were deleted since is not written twice.
+///
+/// An insert of `hello` landed at 77, too large for one read, and another
+/// session deleted its words at 78 ([`a_landing_moved_since`]). The site
+/// holds other values now, so it is read again as the row at 77 left it, in
+/// parts, every one at 77, and the line is kept there (the mutant that reads
+/// the row's state once, and takes the refusal for other values, writes the
+/// words a second time).
+#[test]
+fn a_deleted_landing_too_large_for_one_read_is_kept_at_its_row_and_not_written_twice() {
+    for past in [PastSite::Fits, PastSite::NoCount, PastSite::TooLong] {
+        let g = ground();
+        let frame = a_landing_moved_since(&g, WordsMoved::Deleted);
+        let k = g.hold_anchored(&frame, anchors(Some(&i(1)), Some(&i(2))), "unreachable", true)["held"].as_u64().unwrap();
+        *g.fake.site_most.lock().unwrap() = Some((2, past));
+        let _ = held_events(&g);
+        assert_eq!(g.holds.probe("b-1"), Turn::Done, "{past:?}");
+        let landed = json!([{"held": k, "burst": "b-1", "at": 77, "addr": i(100)}]);
+        assert_eq!(named_kept(&held_events(&g)), [("kept", 0, Some(&landed))], "{past:?}: kept at the row's position");
+        assert_eq!((g.fake.sends(), g.lines().len()), (0, 0), "{past:?}: nothing sent, no line left");
+        let at_the_row = g.fake.at_site_reads.lock().unwrap().clone();
+        assert!(at_the_row.len() > 1 && at_the_row.iter().all(|at| *at == 77), "{past:?}: every part at the row's position: {at_the_row:?}");
+    }
+}
+
+/// Arms the board to answer two positions of a landed `hello` a read, the
+/// feed's history reclaimed, so that the site alone decides, and takes `look`
+/// as the second part of it reaches the board.
+///
+/// The parts are `he`, `ll` and `o`: the second is the fourth request, after
+/// the whole site and the rest of it were each refused once.
+fn landed_and_read_in_parts(look: impl Fn(&Fake) + Send + 'static) -> Ground {
+    let g = ground();
+    arm_read(&g, ReadAnswer::Reclaimed, Some(SiteAnswer::Equal));
+    g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true);
+    *g.fake.site_most.lock().unwrap() = Some((2, PastSite::Fits));
+    let fake = Arc::clone(&g.fake);
+    *g.fake.at_site.lock().unwrap() = Some(Box::new(move |asked| {
+        if asked == 4 {
+            look(&fake);
+        }
+    }));
+    g
+}
+
+/// Checks that the later parts are read where the first one was.
+///
+/// Another hand's words go before the landed ones between the first part and
+/// the second (CLIENT-2863): the later parts are asked at the position the
+/// first was answered at, and the line is kept (the mutant that reads them as
+/// the document stands finds other values there and sends the words again).
+#[test]
+fn the_later_parts_of_a_site_are_read_at_the_first_ones_position() {
+    let g = landed_and_read_in_parts(|fake| {
+        fake.text_at.lock().unwrap().insert(fake.read_as_of(), "hello".into());
+        *fake.text.lock().unwrap() = "XYhello".into();
+        fake.move_arrangement(DOC, fake.head() + 1);
+    });
+    let first = g.fake.read_as_of();
+    g.holds.probe("b-1");
+    assert_eq!((g.fake.sends(), g.lines().len()), (0, 0), "nothing sent, the line kept");
+    assert_eq!(*g.fake.site_asked.lock().unwrap(), site_requests(PastSite::Fits, first));
+}
+
+/// Checks how an answer to a later part meets the resend.
+///
+/// The second part of three meets a busy history or a failed read of the
+/// journal: nothing is decided, the line stands as it stood, and the next
+/// probe finds the landing (CLIENT-2863, CLIENT-1649; the mutant that takes
+/// either for other values sends the words again). Where the board gives no
+/// state of the first part's position (it keeps no journal, or it serves no
+/// such read) the later parts are read as the document stands and held to
+/// that one position: the landing is found where nothing was written since,
+/// and nothing is decided where something was.
+#[test]
+fn a_later_part_that_is_not_read_decides_nothing() {
+    for (status, error) in [(503, "history_busy"), (500, "history_io")] {
+        let g = landed_and_read_in_parts(move |fake| *fake.at_refused.lock().unwrap() = Some((status, json!({"error": error}))));
+        let before = g.lines();
+        g.holds.probe("b-1");
+        assert_eq!((g.fake.sends(), g.lines()), (0, before), "{error}: nothing sent, the line as it stood");
+        assert_eq!(g.fake.site_asked.lock().unwrap().len(), 4, "{error}: no part after it");
+        *g.fake.at_refused.lock().unwrap() = None;
+        g.holds.probe("b-1");
+        assert_eq!((g.fake.sends(), g.lines().len()), (0, 0), "{error}: the next probe finds the landing");
+    }
+    for (status, error) in [(500, "no_journal"), (404, "not_found"), (500, "history_corrupt")] {
+        for moved in [false, true] {
+            let g = landed_and_read_in_parts(move |fake| {
+                *fake.at_refused.lock().unwrap() = Some((status, json!({"error": error})));
+                if moved {
+                    fake.move_arrangement(DOC, fake.head() + 1);
+                }
+            });
+            let before = g.lines();
+            g.holds.probe("b-1");
+            let stands = if moved { before } else { Vec::new() };
+            assert_eq!((g.fake.sends(), g.lines()), (0, stands), "{error}, a write between two parts: {moved}");
+        }
+    }
+}
+
+/// Checks that one position refused for its size decides nothing.
+///
+/// It is no difference: the words may stand there (CLIENT-2863). As the
+/// document stands and as the row left it alike, nothing is sent.
+#[test]
+fn one_position_of_a_site_refused_for_its_size_decides_nothing() {
+    for past in [PastSite::Fits, PastSite::NoCount, PastSite::TooLong] {
+        for read in [ReadAnswer::OwnRow("insert"), ReadAnswer::Reclaimed] {
+            let g = ground();
+            arm_read(&g, read, Some(SiteAnswer::Equal));
+            g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true);
+            *g.fake.site_most.lock().unwrap() = Some((0, past));
+            let before = g.lines();
+            g.holds.probe("b-1");
+            assert_eq!((g.fake.sends(), g.lines()), (0, before), "{past:?}, {read:?}: nothing sent, the line as it stood");
+        }
+    }
+}
+
+/// Checks that a part of other values ends the read, no part after it asked.
+#[test]
+fn a_part_of_other_values_ends_the_sites_read() {
+    let g = ground();
+    arm_read(&g, ReadAnswer::Reclaimed, Some(SiteAnswer::Equal));
+    g.hold(&insert(DOC, json!(["hello"]), g.fake.head()), "unreachable", true);
+    *g.fake.text.lock().unwrap() = "heXlo".into();
+    *g.fake.site_most.lock().unwrap() = Some((2, PastSite::Fits));
+    let first = g.fake.read_as_of();
+    g.holds.probe("b-1");
+    assert_eq!(g.fake.sends(), 1, "no landing: the line is sent again");
+    assert_eq!(*g.fake.site_asked.lock().unwrap(), site_requests(PastSite::Fits, first)[..4], "the part that differs is the last asked");
 }
 
 /// Checks that a read makes one site read through `/op-at`, at one row.

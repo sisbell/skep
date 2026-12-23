@@ -47,7 +47,9 @@
 //! one `retrieve_i` for each 4,096 names whose words it does not; and an
 //! answer over a published tree asks once more, whether its owner still
 //! lists it. A list the board or the dialer refuses for its size is asked
-//! again as its halves.
+//! again as its halves; a part of a file or of its names, for what the
+//! board's refusal says fits, and else as its halves
+//! ([`read_parts`](crate::board::parts::read_parts)).
 
 mod bytes;
 mod find;

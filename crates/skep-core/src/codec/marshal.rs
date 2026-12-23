@@ -29,7 +29,7 @@ use skep_retrieval::{
 };
 use skep_util::json::{hex_string, obj};
 
-use super::to_bytes;
+use super::{append_bytes, to_bytes};
 
 /// A rejection the *daemon* originates, in the wire's one rejection shape.
 ///
@@ -541,8 +541,14 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         Op::FollowLink { a, slot } => {
             (op_name(OpKind::FollowLink), vec![("a", j_addr(a)), ("slot", j_usize(*slot))])
         }
-        Op::RetrieveV { specs } => (op_name(OpKind::RetrieveV), vec![("specs", j_specs(specs))]),
-        Op::RetrieveI { spans } => (op_name(OpKind::RetrieveI), vec![("spans", j_asked_ispans(spans))]),
+        // The canonical form carries `longest_value` only where the read names
+        // one: the frame without it is every value's whole, byte for byte.
+        Op::RetrieveV { specs, longest_value } => {
+            (op_name(OpKind::RetrieveV), with_longest_value(("specs", j_specs(specs)), *longest_value))
+        }
+        Op::RetrieveI { spans, longest_value } => {
+            (op_name(OpKind::RetrieveI), with_longest_value(("spans", j_asked_ispans(spans)), *longest_value))
+        }
         Op::ContentFrontier { doc } => {
             (op_name(OpKind::ContentFrontier), vec![("doc", j_addr(doc))])
         }
@@ -678,7 +684,11 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
 
 // ── marshal (Response → wire) ────────────────────────────────────────────
 
-pub(super) fn j_response(r: &Response) -> Value {
+/// Renders a response into its canonical bytes.
+///
+/// A delivery's items are written one at a time ([`listed_bytes`]); every
+/// other answer is built as one tree and written.
+pub(super) fn response_bytes(r: &Response) -> Vec<u8> {
     let (name, mut pairs): (&'static str, Vec<(&'static str, Value)>) = match r {
         // The tell rides only where an edit, under either of its names,
         // named a head the trunk moved past; absent on every other ack,
@@ -711,14 +721,14 @@ pub(super) fn j_response(r: &Response) -> Value {
             vec![("successor", j_addr(successor)), ("claim", j_addr(claim)), ("at", j_seq(*at))],
         ),
         Response::Delivery { items, as_of } => {
-            ("delivery", vec![("items", j_items(&items.0)), ("as_of", j_seq(*as_of))])
+            return listed_bytes("delivery", *as_of, |write| each_item(items.as_slice(), write));
         }
         // The read by identity (AUTH-6.38–6.40): one object per stretch of
         // the positions asked, `at` its first address, `width` its
         // positions and `value` what they hold as the delivery renders it —
         // or `null`, a payload option, where they hold nothing.
         Response::IDelivery { items, as_of } => {
-            ("i_delivery", vec![("items", j_iitems(items)), ("as_of", j_seq(*as_of))])
+            return listed_bytes("i_delivery", *as_of, |write| items.iter().map(j_iitem).for_each(write));
         }
         // The content-frontier read: `next`, the next unminted content
         // ordinal, a natural as every ordinal rides.
@@ -934,10 +944,30 @@ pub(super) fn j_response(r: &Response) -> Value {
                 ],
             )
         }
-        Response::Rejected(rej) => return j_rejection(rej),
+        Response::Rejected(rej) => return to_bytes(&j_rejection(rej)),
     };
     pairs.push(("resp", Value::String(name.into())));
-    obj(pairs)
+    to_bytes(&obj(pairs))
+}
+
+/// Writes a list answer's bytes, `{"as_of":…,"items":[…],"resp":…}`, each item
+/// as `each` hands it over.
+///
+/// The three members are the whole of both deliveries, and they stand in
+/// their keys' order, as [`obj`] would sort them.
+fn listed_bytes(resp: &'static str, as_of: Seq, each: impl FnOnce(&mut dyn FnMut(Value))) -> Vec<u8> {
+    let mut out = br#"{"as_of":"#.to_vec();
+    append_bytes(&mut out, &j_seq(as_of));
+    out.extend_from_slice(br#","items":["#);
+    let mut separator: &[u8] = b"";
+    each(&mut |item| {
+        out.extend_from_slice(std::mem::replace(&mut separator, b","));
+        append_bytes(&mut out, &item);
+    });
+    out.extend_from_slice(br#"],"resp":"#);
+    append_bytes(&mut out, &Value::String(resp.into()));
+    out.push(b'}');
+    out
 }
 
 fn j_rejection(rej: &Rejection) -> Value {
@@ -1159,7 +1189,21 @@ fn j_site(s: &FaultSite) -> Value {
     if let Some(current) = s.current {
         pairs.push(("current", j_seq(current)));
     }
+    // A refused delivery's two numbers: the budget it met, and how many of
+    // the positions asked that budget lets by.
+    if let Some(budget) = s.budget {
+        pairs.push(("budget", j_u64(budget)));
+    }
+    if let Some(fits) = s.fits {
+        pairs.push(("fits", j_u64(fits)));
+    }
     obj(pairs)
+}
+
+/// Returns a content read's members, `asked` and the longest value it wants
+/// where it names one.
+fn with_longest_value(asked: (&'static str, Value), longest_value: Option<u64>) -> Vec<(&'static str, Value)> {
+    std::iter::once(asked).chain(longest_value.map(|bytes| ("longest_value", j_u64(bytes)))).collect()
 }
 
 // ── leaf marshalers ──
@@ -1453,17 +1497,18 @@ fn j_compare_regions(rs: &[CompareRegion]) -> Value {
 ///
 /// `utf8` is the only thing the two renderings differ by: a request
 /// `values` element is the bare string, a delivery item is
-/// `{"content": …}`.
-#[derive(Debug)]
-struct ValueItems {
-    out: Vec<Value>,
+/// `{"content": …}`. Each item is handed to `out` as it is rendered: a
+/// request's into its array, a delivery's into the answer's bytes, so no
+/// more than one stands rendered at a time.
+struct ValueItems<F: FnMut(Value)> {
+    out: F,
     byte_run: Vec<u8>,
     utf8: fn(String) -> Value,
 }
 
-impl ValueItems {
-    fn new(utf8: fn(String) -> Value) -> ValueItems {
-        ValueItems { out: Vec::new(), byte_run: Vec::new(), utf8 }
+impl<F: FnMut(Value)> ValueItems<F> {
+    fn new(utf8: fn(String) -> Value, out: F) -> ValueItems<F> {
+        ValueItems { out, byte_run: Vec::new(), utf8 }
     }
 
     /// Adds one position's value to the items.
@@ -1475,7 +1520,7 @@ impl ValueItems {
             self.byte_run.push(*b);
         } else {
             self.flush();
-            self.out.push(j_atom(v));
+            (self.out)(j_atom(v));
         }
     }
 
@@ -1490,11 +1535,11 @@ impl ValueItems {
 
     /// Adds a rendered item that is not a content value.
     ///
-    /// It is a delivery `{"ref"}` or `{"withheld"}`, and it breaks the ispan,
-    /// since an ispan is consecutive by definition.
+    /// It is a delivery `{"ref"}`, `{"withheld"}` or `{"long_value"}`, and it
+    /// breaks the ispan, since an ispan is consecutive by definition.
     fn item(&mut self, v: Value) {
         self.flush();
-        self.out.push(v);
+        (self.out)(v);
     }
 
     /// Emits the pending ispan, if any.
@@ -1509,12 +1554,12 @@ impl ValueItems {
             Ok(s) => (self.utf8)(s),
             Err(e) => obj(vec![("hex", Value::String(hex_string(e.as_bytes())))]),
         };
-        self.out.push(item);
+        (self.out)(item);
     }
 
-    fn finish(mut self) -> Value {
+    /// Emits the last ispan, if one is pending.
+    fn finish(mut self) {
         self.flush();
-        Value::Array(self.out)
     }
 }
 
@@ -1523,22 +1568,49 @@ impl ValueItems {
 /// It is [`p_values`](super::p_values)'s inverse, under [`ValueItems`]' rule
 /// with the bare-string ispan form.
 fn j_values(vs: &[Val]) -> Value {
-    let mut out = ValueItems::new(Value::String);
+    let mut items = Vec::new();
+    let mut out = ValueItems::new(Value::String, |item| items.push(item));
     for v in vs {
         out.value(v);
     }
-    out.finish()
+    out.finish();
+    Value::Array(items)
 }
 
-/// Renders one composite value as its atom item.
+/// Renders one composite value as its atom item, in the shorter of its two
+/// forms.
 ///
-/// The item is `{"atom"}` when its bytes are UTF-8, else `{"atom_hex"}` —
-/// exactly one value per item, never coalesced with its neighbors.
+/// The item is `{"atom"}` where the value's bytes are UTF-8 and the JSON
+/// string that spells them is no longer than their hex, else `{"atom_hex"}`
+/// (DAEMON-1246) — exactly one value per item, never coalesced with its
+/// neighbors. So a value is spelled in at most two characters a byte, and no
+/// value comes back at greater length than it was sent: a frame spells a byte
+/// in two characters as hex, and as text in no fewer than this. The count is
+/// made before either form is, so a value whose text would be long is never
+/// spelled as text to find that out.
 fn j_atom(v: &Val) -> Value {
-    match std::str::from_utf8(v.as_bytes()) {
-        Ok(s) => obj(vec![("atom", Value::String(s.to_owned()))]),
-        Err(_) => obj(vec![("atom_hex", Value::String(hex_string(v.as_bytes())))]),
+    let bytes = v.as_bytes();
+    match std::str::from_utf8(bytes) {
+        Ok(text) if escapes(bytes) <= bytes.len() => obj(vec![("atom", Value::String(text.to_owned()))]),
+        _ => obj(vec![("atom_hex", Value::String(hex_string(bytes)))]),
     }
+}
+
+/// Returns how many characters a JSON string of `bytes` takes past one a byte.
+///
+/// The string uses JSON's shortest escapes (DAEMON-1247), which are the ones
+/// serde_json writes: two characters for the quotation mark, the backslash
+/// and each of the five controls that have a letter, six for any other byte
+/// below 20 (hex), and one for every other byte.
+fn escapes(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .map(|byte| match byte {
+            b'"' | b'\\' | 0x08 | b'\t' | b'\n' | 0x0c | b'\r' => 1,
+            0x00..=0x1f => 5,
+            _ => 0,
+        })
+        .sum()
 }
 
 fn j_view(v: View) -> Value {
@@ -1670,14 +1742,15 @@ fn j_link_value_rows(rows: &[LinkValueRow]) -> Value {
     )
 }
 
-/// Renders a delivery's items.
+/// Renders a delivery's items, each handed to `write` in order.
 ///
 /// They follow [`ValueItems`]' rule with the `{"content"}` run form, plus
-/// link positions as `{"ref"}` and withheld ispans as `{"withheld"}`. The item
+/// link positions as `{"ref"}`, withheld ispans as `{"withheld"}` and a value
+/// given by its length as `{"long_value"}`. The item
 /// key names the granularity, so a client always knows which world it is
 /// looking at.
-fn j_items(items: &[DeliveryItem]) -> Value {
-    let mut out = ValueItems::new(|s| obj(vec![("content", Value::String(s))]));
+fn each_item(items: &[DeliveryItem], write: &mut dyn FnMut(Value)) {
+    let mut out = ValueItems::new(|s| obj(vec![("content", Value::String(s))]), write);
     for it in items {
         match it {
             DeliveryItem::Content(v) => out.value(v),
@@ -1691,39 +1764,46 @@ fn j_items(items: &[DeliveryItem]) -> Value {
                 "withheld",
                 obj(vec![("origin", j_addr(origin)), ("width", j_nat(width))]),
             )])),
+            DeliveryItem::LongValue { bytes } => out.item(j_long_value(*bytes)),
         }
     }
-    out.finish()
+    out.finish();
 }
 
-/// Renders the items of the read by identity, `i_delivery`.
+/// Renders a composite value by its length, `{"long_value": {"bytes",
+/// "width"}}` (DAEMON-1249).
 ///
-/// They are one object per stretch of the positions asked (wire.md §The
-/// response envelope), in span order: `at` the stretch's first address,
+/// It has the withheld item's shape: `width` the positions it holds, one, in
+/// a natural's form, where a client that does not know the kind looks for it
+/// (DAEMON-1111); and the value's length in bytes, a number, under a name of
+/// its own.
+fn j_long_value(bytes: u64) -> Value {
+    obj(vec![("long_value", obj(vec![("bytes", j_u64(bytes)), ("width", Value::String("1".into()))]))])
+}
+
+/// Renders one item of the read by identity, `i_delivery`.
+///
+/// It is one object for a stretch of the positions asked (wire.md §The
+/// response envelope): `at` the stretch's first address,
 /// `width` its positions, a natural as every count rides, and `value` what
 /// M4 holds there, rendered as the delivery renders it — `{"content"}` for
 /// a maximal stretch of single-byte values that is UTF-8 as a whole, else
 /// `{"hex"}`; `{"atom"}` or `{"atom_hex"}` for a composite value, an item of
-/// its own; or `null`, a payload option, for a stretch of positions that
-/// hold none. A reader takes the address of a position inside an item by
-/// adding its offset to `at`'s last component.
-fn j_iitems(items: &[IItem]) -> Value {
-    Value::Array(
-        items
-            .iter()
-            .map(|item| {
-                let value = match &item.value {
-                    IValue::Bytes(bytes) => match std::str::from_utf8(bytes) {
-                        Ok(text) => obj(vec![("content", Value::String(text.to_owned()))]),
-                        Err(_) => obj(vec![("hex", Value::String(hex_string(bytes)))]),
-                    },
-                    IValue::Atom(value) => j_atom(value),
-                    IValue::Absent => Value::Null,
-                };
-                obj(vec![("at", j_addr(&item.at)), ("width", j_nat(&item.width)), ("value", value)])
-            })
-            .collect(),
-    )
+/// its own, or `{"long_value"}` where it is given by its length; or `null`, a
+/// payload option, for a stretch of positions that hold none. A reader takes
+/// the address of a position inside an item by adding its offset to `at`'s
+/// last component.
+fn j_iitem(item: &IItem) -> Value {
+    let value = match &item.value {
+        IValue::Bytes(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) => obj(vec![("content", Value::String(text.to_owned()))]),
+            Err(_) => obj(vec![("hex", Value::String(hex_string(bytes)))]),
+        },
+        IValue::Atom(value) => j_atom(value),
+        IValue::LongValue { bytes } => j_long_value(*bytes),
+        IValue::Absent => Value::Null,
+    };
+    obj(vec![("at", j_addr(&item.at)), ("width", j_nat(&item.width)), ("value", value)])
 }
 
 /// Renders a link as its positional slots, 1-based on the wire as in M7.

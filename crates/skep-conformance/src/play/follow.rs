@@ -289,7 +289,7 @@ impl Cx<'_> {
                     let Some(span) = at.region(b - a).span() else { continue };
                     let items = match self
                         .rig
-                        .exec(Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span }] })
+                        .exec(Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span }], longest_value: None })
                     {
                         Response::Delivery { items, .. } => items.0,
                         r => {

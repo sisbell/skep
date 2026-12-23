@@ -870,7 +870,7 @@ pub fn image_of(fx: &Fixture, d: &Address, from: u32, width: u32) -> Vec<Ispan> 
 /// says of an item that is none.
 #[track_caller]
 pub fn text_of(fx: &Fixture, d: &Address, width: u32, what: &str) -> Vec<u8> {
-    let retrieve = Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: vspan(1, 1, width) }] };
+    let retrieve = Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span: vspan(1, 1, width) }], longest_value: None };
     let mut text = Vec::new();
     for item in delivery(ex(&fx.febe, fx.user, retrieve)).0.iter() {
         match item {

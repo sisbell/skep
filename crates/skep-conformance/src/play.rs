@@ -755,7 +755,7 @@ impl Cx<'_> {
         if specs.is_empty() {
             return Ok(Vec::new());
         }
-        match self.rig.exec(Op::RetrieveV { specs }) {
+        match self.rig.exec(Op::RetrieveV { specs, longest_value: None }) {
             Response::Delivery { items, .. } => Ok(items.0),
             r => Err(refusal(&r)),
         }

@@ -22,8 +22,8 @@
 //! * [`consumer`] — the feed consumer, [`Consumer`] (§4e.2): one per board;
 //!   it owns the lock, the two indexes and the document index's two parts
 //!   under one read-write lock around the engines, polls `/changes` one
-//!   read per changed document per poll in parts past the delivery budget
-//!   at the class the index takes, keeps each range's `held` as the
+//!   read per changed document per poll, in parts past the delivery budget
+//!   and for no whole value's bytes, at the class the index takes, keeps each range's `held` as the
 //!   `/health` pair read before a draining poll, saves every 64 changed
 //!   units or 30 seconds and at close, runs the resume at open (`GET
 //!   /chain?at`, the `H.k` re-read, `Resume::judge`), the triggers — widen,
@@ -33,7 +33,7 @@
 //!   addresses, first lines and counts per account, held as the search index
 //!   is — a published part and a part per principal (PATTERNS P39) — one
 //!   file per part beside its index.
-//! * [`state`] — [`State`], the `index` event's ten arms as a typed enum
+//! * [`state`] — [`State`], the `index` event's twelve arms as a typed enum
 //!   (§4b.2): positions, units, bytes, ranges, a version — never a UI
 //!   string; the words are the UX's.
 //! * [`bridge`] — the bridge's two calls (§4e.5; A-255): `search(session |

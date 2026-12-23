@@ -254,7 +254,8 @@ where
 /// # Panics
 ///
 /// Panics where `execute` answers the read with any shape but an
-/// `i_delivery` or a rejection, which its own contract rules out.
+/// `i_delivery` or a rejection, or gives by its length a value the read asked
+/// whole, which its own contract rules out.
 fn read_by_identity<W>(
     febe: &OperationSurface<W>,
     session: SessionId,
@@ -266,7 +267,7 @@ where
 {
     let request = Request {
         id: None,
-        op: Op::RetrieveI { spans: vec![AskedIspan { start: i.clone(), width: Nat::from(1u32) }] },
+        op: Op::RetrieveI { spans: vec![AskedIspan { start: i.clone(), width: Nat::from(1u32) }], longest_value: None },
         attest: None,
     };
     match febe.execute(session, request) {
@@ -276,6 +277,7 @@ where
             IValue::Bytes(bytes) => Some(Val::new(bytes)),
             IValue::Atom(value) => Some(value),
             IValue::Absent => None,
+            IValue::LongValue { .. } => unreachable!("the read names no longest value, so every value comes whole"),
         })),
         Response::Rejected(rejection) => Err(rejection),
         // M10's own contract: a read answers its one shape or a rejection.

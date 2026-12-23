@@ -196,7 +196,7 @@ fn the_line_reads_refusal_alone_renders_the_walk_budget() {
         LinesError::TooManyItems
     );
     for message in [
-        RetrieveError::TooManyItems.to_string(),
+        RetrieveError::TooManyItems { budget: 1, fits: n(0) }.to_string(),
         CompareError::TooManyBlocks {
             operand: Operand::First,
         }

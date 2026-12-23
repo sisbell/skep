@@ -110,6 +110,11 @@ pub fn compare_content(
             DeliveryItem::Withheld { origin, width } => {
                 raw.push(RawSegment::Withheld(format!("«withheld {origin} w{width}»")))
             }
+            // No read here names a longest value, so none is answered by its
+            // length; one that were would match no golden content either.
+            DeliveryItem::LongValue { bytes } => {
+                raw.push(RawSegment::Withheld(format!("«a value of {bytes} bytes»")))
+            }
         }
     }
     // Opportunistic index-aligned binding: an unbound golden address paired

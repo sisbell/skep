@@ -94,10 +94,10 @@ use std::error::Error;
 use std::fmt;
 
 use serde::Serialize;
-use skep_address::Address;
+use skep_address::{Address, Nat};
 
 use crate::budget::{
-    MAX_COMPARE_OPERAND_BLOCKS, MAX_COMPARE_PAIRS, MAX_DELIVERY_ITEMS, MAX_FIND_COVERAGE_SPANS,
+    MAX_COMPARE_OPERAND_BLOCKS, MAX_COMPARE_PAIRS, MAX_FIND_COVERAGE_SPANS,
     MAX_WALK_STEPS,
 };
 
@@ -149,8 +149,9 @@ pub enum Operand {
 ///
 /// The last is the budget refusal, and the only rejection here that names
 /// nothing the gate faults — only the request's size. It names the budget
-/// it refuses at, the delivery budget: a client learns the number to size
-/// its next request against.
+/// it refuses at, and how much of the request that budget lets by: a client
+/// cannot size a request by bytes it has not seen, so it learns how much of
+/// this one to ask for (ENG-1810).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum RetrieveError {
     DocNotRegistered(Address),
@@ -158,13 +159,28 @@ pub enum RetrieveError {
         index: usize,
         fault: SpanFault,
     },
-    /// The delivery exceeds [`MAX_DELIVERY_ITEMS`] items — refused as it is
-    /// produced, a delivered ispan's positions as one batch (crate doc, *What
-    /// M6 refuses for size*). A document's
-    /// extent is virtual, so one spec may name a delivery no request field
-    /// prices; a refusal, never a truncation, so R3, R5 and R8 hold verbatim
-    /// for every delivery answered.
-    TooManyItems,
+    /// The delivery passes one of its two budgets, refused as it is produced:
+    /// [`MAX_DELIVERY_ITEMS`](crate::MAX_DELIVERY_ITEMS) positions, a delivered ispan's as one batch, or
+    /// what the caller's weigher lets an answer weigh, item by item (crate
+    /// doc, *What M6 refuses for size*). A document's extent is virtual, and
+    /// one position may hold a value of any length, so one spec may name a
+    /// delivery no request field prices; a refusal, never a truncation, so
+    /// R3, R5 and R8 hold verbatim for every delivery answered.
+    TooManyItems {
+        /// The figure of the budget the delivery met: `MAX_DELIVERY_ITEMS`, or
+        /// the weigher's own ([`Overweight::budget`](crate::Overweight::budget)).
+        budget: u64,
+        /// How many of the positions the request names, from the first, that
+        /// budget lets by (ENG-2472).
+        ///
+        /// It is counted over the request's own spans, end to end in the
+        /// order sent: every span before at its width, a withheld ispan at its
+        /// width, and a position that holds nothing as one. A span may name
+        /// any number of positions past a document's end, so the count has no
+        /// bound. It says nothing of the other budget (ENG-2473).
+        #[serde(serialize_with = "skep_address::written::natural::serialize")]
+        fits: Nat,
+    },
 }
 
 /// The line read's rejection: the document, a listed position, or the walk.
@@ -366,11 +382,10 @@ impl fmt::Display for RetrieveError {
             RetrieveError::MalformedSpec { index, fault } => {
                 write!(f, "retrieve_v: spec {index} is malformed: {fault}")
             }
-            RetrieveError::TooManyItems => write!(
+            RetrieveError::TooManyItems { budget, fits } => write!(
                 f,
-                "retrieve_v: the delivery ispans past the delivery budget of \
-                 {MAX_DELIVERY_ITEMS} items (MAX_DELIVERY_ITEMS); narrow its spans or split \
-                 the request"
+                "retrieve_v: the delivery passes its budget of {budget}, which lets by the \
+                 first {fits} of the positions named; ask for that many, or for fewer"
             ),
         }
     }

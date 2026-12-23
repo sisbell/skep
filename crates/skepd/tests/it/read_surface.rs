@@ -381,3 +381,72 @@ fn a_windowed_draft_ispan_is_a_withheld_item_at_its_own_position() {
     }
     sd.shutdown();
 }
+
+// ── what an answer weighs, and what it holds in memory ──
+
+/// AN ANSWER OF MANY SMALL ITEMS IS WRITTEN WITH NO TREE BESIDE IT: 131,072
+/// composite values of two bytes, the most items one delivery holds, by
+/// position and by identity. What the codec holds at once beside the answer
+/// it is handed is the bytes it writes, and one item. The bytes grow by
+/// doubling, the old block standing until the new one holds them, so at most
+/// three times the answer's length; four is the bound. A tree of the answer
+/// is some fifty times it.
+#[test]
+fn an_answer_of_many_small_items_is_written_with_no_tree_beside_it() {
+    use skep_address::{shift, validate, Nat, Tumbler};
+    use skep_content::Val;
+    use skep_core::codec::JsonCodec;
+    use skep_febe::{Codec, IItem, IValue, Response};
+    use skep_kernel::Seq;
+    use skep_retrieval::{Delivery, DeliveryItem, MAX_DELIVERY_ITEMS};
+    let value = || Val::new(b"ab".to_vec());
+    let first = Tumbler::new([1u32, 0, 1, 0, 1, 0, 1, 1].map(Nat::from)).expect("nonempty");
+    let at = |k: usize| validate(shift(&first, &Nat::from(k))).expect("an element address");
+    let by_position = Response::Delivery { items: Delivery((0..MAX_DELIVERY_ITEMS).map(|_| DeliveryItem::Content(value())).collect()), as_of: Seq(9) };
+    let by_identity = Response::IDelivery { items: (0..MAX_DELIVERY_ITEMS).map(|k| IItem { at: at(k), width: Nat::from(1u32), value: IValue::Atom(value()) }).collect(), as_of: Seq(9) };
+    for (what, answer) in [("by position", by_position), ("by identity", by_identity)] {
+        let (bytes, heap) = crate::heap::measured(|| JsonCodec.marshal(&answer));
+        println!("S-MEASURE {MAX_DELIVERY_ITEMS} composite values of two bytes {what}: an answer of {} B, written holding {} B at most", bytes.len(), heap.peak);
+        assert!(bytes.len() > 10 * MAX_DELIVERY_ITEMS, "{what}: an item a value");
+        assert!(heap.peak <= 4 * bytes.len() as u64, "{what}: {} B held to write an answer of {} B", heap.peak, bytes.len());
+    }
+}
+
+/// NO READER'S OWN PART IS REFUSED FOR THE ROOM IT WAS CUT BY: the client
+/// sizes a read by identity by two constants of its own, right up to the
+/// bytes an answer may take, and the board weighs the answer before it sends
+/// it. As many single-byte values as those constants let in, each an item of
+/// its own as between two composite values, weigh no more than the budget, at
+/// a short address and at a long one.
+#[test]
+fn a_part_the_client_cuts_to_the_brim_weighs_no_more_than_an_answer_may() {
+    use skep_address::{validate, Nat, Tumbler};
+    use skep_client::board::frames::{I_DELIVERY_ENVELOPE, I_ITEM_ROOM};
+    use skep_febe::{IItem, IValue, Response};
+    use skep_kernel::Seq;
+    use skep_retrieval::MAX_DELIVERY_ITEMS;
+    for deep in [0usize, 1, 20, 100, 248] {
+        let comps = [1u32, 0, 1, 0, 1].into_iter().chain(std::iter::repeat_n(1, deep)).chain([0, 1, 200_001]);
+        let at = validate(Tumbler::new(comps.map(Nat::from)).expect("nonempty")).expect("an element address");
+        let room = I_ITEM_ROOM + at.tumbler().to_string().len();
+        let brim = ((Response::MAX_ANSWER_BYTES - I_DELIVERY_ENVELOPE) / room).min(MAX_DELIVERY_ITEMS);
+        let item = IItem { at, width: Nat::from(1u32), value: IValue::Bytes(vec![0]) };
+        let weight = Response::IDelivery { items: vec![item; brim], as_of: Seq(9) }.weight().expect("a delivery is weighed");
+        assert!(weight <= Response::MAX_ANSWER_BYTES, "{brim} values at {room} bytes each weigh {weight} B");
+        assert!(brim == MAX_DELIVERY_ITEMS || Response::MAX_ANSWER_BYTES - weight < room, "and the part is cut no smaller than it need be: {weight} B");
+    }
+}
+
+/// A DELIVERY OF TEXT AT THE POSITIONS' BUDGET IS NEVER SPLIT FOR ITS BYTES:
+/// 131,072 single bytes, each its own stored run, weigh well under what an
+/// answer may.
+#[test]
+fn text_at_the_positions_budget_weighs_less_than_an_answer_may_however_it_is_stored() {
+    use skep_febe::Response;
+    use skep_kernel::Seq;
+    use skep_retrieval::{Delivery, DeliveryItem, MAX_DELIVERY_ITEMS};
+    let answer = Response::Delivery { items: Delivery(vec![DeliveryItem::Bytes(b"x"[..].into()); MAX_DELIVERY_ITEMS]), as_of: Seq(9) };
+    let weight = answer.weight().expect("a delivery is weighed");
+    println!("S-MEASURE {MAX_DELIVERY_ITEMS} single bytes, each its own stored run, weigh {weight} B by position");
+    assert!(3 * weight <= 2 * Response::MAX_ANSWER_BYTES, "{weight} B");
+}

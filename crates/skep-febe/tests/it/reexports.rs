@@ -84,7 +84,7 @@ fn a_request_is_built_spelling_one_crate() {
         },
         Op::Copy { doc: doc.clone(), at: at.clone(), specs: vec![vspec.clone()], as_of: Seq(7) },          // M5
         Op::Reinstate { doc: doc.clone(), at, ispans: vec![shot_ispan], as_of: Seq(7) },                       // M5
-        Op::RetrieveV { specs: vec![Spec { doc: doc.clone(), span: span.clone() }] },       // M6
+        Op::RetrieveV { specs: vec![Spec { doc: doc.clone(), span: span.clone() }], longest_value: None },       // M6
         Op::Compare {
             rho1: vec![CompareRegion {
                 region: RegionSpec { doc: doc.clone(), spans: vec![span.clone()] },

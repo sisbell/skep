@@ -106,7 +106,9 @@
 //! is confirmed by its values at its site: read as the document stands, and,
 //! where they stand there no longer — a write since moved them — read again
 //! as the first row that could be the landing left it, through `/op-at` at
-//! that row's position (`Holds::site_at`; skep #985), so a landing whose
+//! that row's position (`Holds::site_at`; skep #985) — in parts where the
+//! site is too large for one read, whose refusal is no verdict on the words
+//! (CLIENT-2863) — so a landing whose
 //! words another writer has moved or deleted since is kept at its row, never
 //! sent again, save a landing the read cannot see, each named below with
 //! what its resend meets. A head no dial of
@@ -214,6 +216,7 @@
 //! board refuses.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -221,7 +224,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use skep_client::board::{acked_at, frames, whole_image_read, Answer, AtAnswer, ChangesAnswer, ChangesQuery, Rejection};
+use skep_client::board::parts::{positions, read_parts, Stretch};
+use skep_client::board::{acked_at, answer_too_large, frames, whole_image_read, Answer, AtAnswer, ChangesAnswer, ChangesQuery, ListFault, Rejection};
 use skep_client::halt::Halt;
 
 use super::{
@@ -797,11 +801,12 @@ enum Round {
     Cut,
 }
 
-/// What one `retrieve_v` at a held burst's site says of its values.
+/// What a read of a held burst's site says of its values.
 ///
 /// It is §3c.5's content confirm, read on the document as it stands
 /// ([`Holds::site`]) or as of a row's position through `/op-at`
-/// ([`Holds::site_at`]; skep #985).
+/// ([`Holds::site_at`]; skep #985), in parts where one read is too large
+/// (CLIENT-2863).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Site {
     /// The values read back equal: the burst stands there.
@@ -812,9 +817,11 @@ enum Site {
     Equal { as_of: Option<u64> },
     /// Other values, or none (the site out of the document's bounds).
     ///
-    /// Through `/op-at`, it is every answer naming no state of the position
-    /// that holds the values: a rejection, a position faulted or reclaimed, a
-    /// refusal of the route.
+    /// Through `/op-at` at a row's position, it is every answer naming no
+    /// state of the position that holds the values: a rejection, a position
+    /// faulted or reclaimed, a refusal of the route, damage found in the
+    /// journal. A read refused for its size, or whose answer is too long, is
+    /// never this: the words may stand there (CLIENT-2863).
     Differs,
     /// No read can decide.
     ///
@@ -824,12 +831,54 @@ enum Site {
     /// The board answered the read with no delivery: an answer no read takes.
     ///
     /// Through `/op-at`, every reconstruction permit in use (`history_busy`)
-    /// is one too.
+    /// is one too, and a read of the journal that failed (`history_io`), at
+    /// any part. So is one position of the site too large to read alone.
     Unread,
     /// The board gave the read no answer (skep #863).
     Unanswered,
     /// The death signal on the session's token met the read.
     Died,
+}
+
+/// Why a part of a site was not read.
+#[derive(Debug)]
+enum SiteFault {
+    /// The answer runs past the client's cap: less is asked.
+    TooLong,
+    /// The board gives no state of the position the part was asked at.
+    NoState,
+    /// The read ends there, with this said of the site.
+    Ends(Site),
+}
+
+/// What a site's read in parts ends as, where a part of it was not read.
+///
+/// A refusal of the board's is other values, but for its size: that, and an
+/// answer too long at one position, decide nothing (CLIENT-2863). A part at a
+/// position the board gives no state of differs.
+impl From<ListFault<SiteFault>> for Site {
+    fn from(fault: ListFault<SiteFault>) -> Site {
+        match fault {
+            ListFault::Read(SiteFault::Ends(site)) => site,
+            ListFault::Read(SiteFault::NoState) => Site::Differs,
+            ListFault::Refused { rejection, .. } if rejection.key() != "too_many_items" => Site::Differs,
+            ListFault::Read(SiteFault::TooLong) | ListFault::Refused { .. } | ListFault::Shape { .. } => Site::Unread,
+        }
+    }
+}
+
+/// Where the next part of a site is read, as [`Holds::site`] goes on.
+#[derive(Debug, Clone, Copy)]
+enum PartAt {
+    /// The document as it stands: no part is read yet.
+    Head,
+    /// The position the first part was answered at, through `/op-at`.
+    Position(u64),
+    /// The document as it stands, while the board still answers at the
+    /// position the first part was: the board gives no state of it.
+    HeadStill(u64),
+    /// Nowhere: the first part named no position to hold the rest to.
+    Nowhere,
 }
 
 /// A board's drain mark (`BoardSlot`'s `draining`), held for one drain.
@@ -1460,11 +1509,16 @@ impl Holds {
     /// **Its cost** (SP-23): the `/changes` pages since `base`, read on until
     /// a row decides it or no page is left; one live `retrieve_v` of the
     /// head's site, for the first row that asks; where that site holds other
-    /// values, one `/op-at` `retrieve_v` at that row's position, a
-    /// reconstruction permit of the board's (wire.md §Reading history); and,
-    /// for an insert it finds landed, one `/op-at` `image` of its site, the
-    /// address its words were minted at ([`Holds::landed`]; skep #998). A
-    /// read takes two reconstruction permits at most, one after the other,
+    /// values, one `/op-at` `retrieve_v` at that row's position; and, for an
+    /// insert it finds landed, one `/op-at` `image` of its site, the address
+    /// its words were minted at ([`Holds::landed`]; skep #998). A site too
+    /// large for one read is read in parts, a request refused for each part
+    /// answered where the board says what fits
+    /// ([`read_parts`]). Each request through `/op-at` takes a
+    /// reconstruction permit of the board's (wire.md §Reading history), one
+    /// after the other and never two at once: the image, each part at the
+    /// row's position, and each part after the first of the document as it
+    /// stands. So a read of a site one read carries takes two at most,
     /// whatever the rows it reads.
     pub(super) fn read_outcome(&self, session: &SessionEntry, doc: &str, head: &HeldLine) -> ReadOutcome {
         let board_reference = session.board_reference.as_str();
@@ -1537,9 +1591,9 @@ impl Holds {
     /// `at` too ([`Holds::landed`]). A row with no position, values that do
     /// not stand there either, and an answer naming no state of `at`, are no
     /// landing the read can confirm ([`ReadOutcome::Undecided`]); a read that
-    /// decides nothing — no answer, every reconstruction permit in use, an
-    /// answer this client cannot read, the death signal — decides nothing
-    /// here either.
+    /// decides nothing — no answer, every reconstruction permit in use, a
+    /// read of the journal that failed, an answer this client cannot read,
+    /// the death signal — decides nothing here either.
     fn landing_as_of(&self, session: &SessionEntry, doc: &str, head: &HeldLine, at: Option<u64>) -> ReadOutcome {
         let Some(at) = at else { return ReadOutcome::Undecided };
         match self.site_at(session, doc, head, at) {
@@ -1656,20 +1710,51 @@ impl Holds {
     /// values its frame spells, on the document as it stands, the delivery
     /// read back as values and held to them, and the position it answered at
     /// kept beside an equal one (skep #969).
+    ///
+    /// Where the board refuses that read for its size, or its answer runs
+    /// past the client's cap, the site is read in parts ([`read_parts`];
+    /// CLIENT-2863): the first as the document stands, and each later one
+    /// through `/op-at` at the position the first was answered at, so no
+    /// write between two of them is read as a difference. The first part of
+    /// other values ends the read. A board that gives no state of that
+    /// position, one that keeps no journal among them, is read as the
+    /// document stands, each part held to that one position: a part answered
+    /// at another decides nothing.
     fn site(&self, session: &SessionEntry, doc: &str, head: &HeldLine) -> Site {
         let Some((from, want)) = insert_site(&head.frame) else { return Site::Unconfirmable };
-        match session.board.op(Some(&session.token), &frames::retrieve_v(doc, from, want.len() as u64)) {
-            Ok(Answer::Document(v)) if Rejection::of(&v).is_none() => {
-                if delivers(&v, &want) {
-                    Site::Equal { as_of: v["as_of"].as_u64() }
-                } else {
-                    Site::Differs
+        let next = Cell::new(PartAt::Head);
+        let mut as_of = None;
+        let read = site_in_parts(
+            doc,
+            from,
+            &want,
+            |frame| match next.get() {
+                PartAt::Head => part_as_it_stands(session, frame),
+                PartAt::Nowhere => Err(SiteFault::Ends(Site::Unread)),
+                PartAt::Position(at) => match part_at(session, at, frame) {
+                    Err(SiteFault::NoState) => {
+                        next.set(PartAt::HeadStill(at));
+                        part_still_at(session, frame)
+                    }
+                    part => part,
+                },
+                PartAt::HeadStill(_) => part_still_at(session, frame),
+            },
+            |answered| {
+                match next.get() {
+                    PartAt::Head => {
+                        as_of = answered;
+                        next.set(answered.map_or(PartAt::Nowhere, PartAt::Position));
+                    }
+                    PartAt::HeadStill(at) if answered != Some(at) => return Err(Site::Unread),
+                    PartAt::HeadStill(_) | PartAt::Position(_) | PartAt::Nowhere => {}
                 }
-            }
-            Ok(Answer::Document(_)) => Site::Differs,
-            Ok(Answer::Closed) => Site::Died,
-            Err(h) if unanswered(&h) => Site::Unanswered,
-            Err(_) => Site::Unread,
+                Ok(())
+            },
+        );
+        match read {
+            Ok(()) => Site::Equal { as_of },
+            Err(site) => site,
         }
     }
 
@@ -1678,26 +1763,23 @@ impl Holds {
     /// It is [`Holds::site`]'s `retrieve_v` made through `/op-at` at `at`,
     /// the position of a row that could be the head's landing (§3c.5;
     /// wire.md §Reading history): the document as that row's own commit left
-    /// it, before any write since moved its words (skep #985). Values read
+    /// it, before any write since moved its words (skep #985). A site too
+    /// large for one read is read in parts, every one at `at`. Values read
     /// back equal there are the burst standing there, at `at`. Every answer
     /// the board gives that names no state of `at` holding them — other
-    /// values, a rejection, a position the journal has reclaimed
-    /// (`history_reclaimed`) or names no state at (`not_a_position`,
-    /// `beyond_head`), a refusal of the route — differs, so a board that
+    /// values, a rejection but for the read's size, a position the journal
+    /// has reclaimed (`history_reclaimed`) or names no state at
+    /// (`not_a_position`, `beyond_head`), damage in the journal
+    /// (`history_corrupt`), a refusal of the route — differs, so a board that
     /// serves no such read leaves the line as the live site read leaves it;
-    /// every reconstruction permit in use (`history_busy`) and an answer this
+    /// every reconstruction permit in use (`history_busy`), a read of the
+    /// journal that failed (`history_io`), which may pass, and an answer this
     /// client cannot read are no answer the read takes.
     fn site_at(&self, session: &SessionEntry, doc: &str, head: &HeldLine, at: u64) -> Site {
         let Some((from, want)) = insert_site(&head.frame) else { return Site::Unconfirmable };
-        match session.board.op_at(Some(&session.token), at, &frames::retrieve_v(doc, from, want.len() as u64)) {
-            Ok(AtAnswer::Document(v)) if Rejection::of(&v).is_none() && delivers(&v, &want) => Site::Equal { as_of: Some(at) },
-            Ok(AtAnswer::Busy) => Site::Unread,
-            Ok(AtAnswer::Closed) => Site::Died,
-            // The board answered, and named no state of `at` holding the
-            // values.
-            Ok(_) | Err(Halt::Refused(_)) => Site::Differs,
-            Err(h) if unanswered(&h) => Site::Unanswered,
-            Err(_) => Site::Unread,
+        match site_in_parts(doc, from, &want, |frame| part_at(session, at, frame), |_| Ok(())) {
+            Ok(()) => Site::Equal { as_of: Some(at) },
+            Err(site) => site,
         }
     }
 
@@ -2303,14 +2385,100 @@ fn insert_site(frame: &Value) -> Option<(u64, Vec<Cow<'_, [u8]>>)> {
     Some((from, values_of(&frame["values"]).ok()?))
 }
 
+/// Reads the site of `want`, the values at `doc`'s positions from `from` on,
+/// and holds what the board delivers to them.
+///
+/// The site is asked whole, and in parts where that is too large
+/// ([`read_parts`]). `read` dials one part, and `answered` is told the
+/// position each part's answer names, before its values are compared.
+///
+/// # Errors
+///
+/// Returns what the site is, where it is not equal: [`Site::Differs`] at the
+/// first part of other values, no part after it asked; what `answered` ends
+/// the read as; and what a part not read says of it (`Site`'s `From`).
+fn site_in_parts(
+    doc: &str,
+    from: u64,
+    want: &[Cow<'_, [u8]>],
+    read: impl FnMut(&Value) -> Result<Value, SiteFault>,
+    mut answered: impl FnMut(Option<u64>) -> Result<(), Site>,
+) -> Result<(), Site> {
+    let whole = Stretch { span: 0, into: 0, width: want.len() as u64 };
+    // The one span asked is cut into parts of one stretch each.
+    let first = |part: &[Stretch]| part.first().map_or(0, |stretch| stretch.into);
+    read_parts(
+        vec![vec![whole]],
+        |part| frames::retrieve_v(doc, from.saturating_add(first(part)), positions(part)),
+        |_| doc.to_string(),
+        read,
+        |fault| matches!(fault, SiteFault::TooLong),
+        |part, delivery| {
+            answered(delivery["as_of"].as_u64())?;
+            let part = want.iter().skip(first(part) as usize).take(positions(part) as usize);
+            if delivers(delivery, part) {
+                Ok(true)
+            } else {
+                Err(Site::Differs)
+            }
+        },
+    )
+}
+
+/// Reads one part of a site on the document as it stands.
+fn part_as_it_stands(session: &SessionEntry, frame: &Value) -> Result<Value, SiteFault> {
+    match session.board.op(Some(&session.token), frame) {
+        Ok(Answer::Document(v)) => Ok(v),
+        Ok(Answer::Closed) => Err(SiteFault::Ends(Site::Died)),
+        Err(h) => Err(part_unread(&h)),
+    }
+}
+
+/// Reads one part of a site on the document as it stands, where only an
+/// answer at one known position is taken.
+///
+/// A refusal names no position it was judged at, so but for the part's size
+/// it decides nothing.
+fn part_still_at(session: &SessionEntry, frame: &Value) -> Result<Value, SiteFault> {
+    let v = part_as_it_stands(session, frame)?;
+    match Rejection::of(&v) {
+        Some(rejection) if rejection.key() != "too_many_items" => Err(SiteFault::Ends(Site::Unread)),
+        _ => Ok(v),
+    }
+}
+
+/// Reads one part of a site as of the position `at`, through `/op-at`.
+fn part_at(session: &SessionEntry, at: u64, frame: &Value) -> Result<Value, SiteFault> {
+    match session.board.op_at(Some(&session.token), at, frame) {
+        Ok(AtAnswer::Document(v)) => Ok(v),
+        Ok(AtAnswer::Busy) => Err(SiteFault::Ends(Site::Unread)),
+        Ok(AtAnswer::Closed) => Err(SiteFault::Ends(Site::Died)),
+        Err(Halt::Refused(refused)) if refused.code == "history_io" => Err(SiteFault::Ends(Site::Unread)),
+        // The board answered, and named no state of `at`.
+        Ok(_) | Err(Halt::Refused(_)) => Err(SiteFault::NoState),
+        Err(h) => Err(part_unread(&h)),
+    }
+}
+
+/// Returns what a part's read that ended in `halt` is.
+fn part_unread(halt: &Halt) -> SiteFault {
+    if answer_too_large(halt) {
+        SiteFault::TooLong
+    } else if unanswered(halt) {
+        SiteFault::Ends(Site::Unanswered)
+    } else {
+        SiteFault::Ends(Site::Unread)
+    }
+}
+
 /// Returns whether `delivery` delivers `want`, value for value and no more.
 ///
 /// It reads lazily, so a board answering more than it was asked costs the
 /// comparison the values asked for and one past them, never a value per
 /// position it chose to deliver.
-fn delivers(delivery: &Value, want: &[Cow<'_, [u8]>]) -> bool {
+fn delivers<'w>(delivery: &Value, mut want: impl Iterator<Item = &'w Cow<'w, [u8]>>) -> bool {
     let mut got = delivered_values(delivery);
-    want.iter().all(|w| matches!(got.next(), Some(Ok(g)) if g == *w)) && got.next().is_none()
+    want.all(|w| matches!(got.next(), Some(Ok(g)) if g == *w)) && got.next().is_none()
 }
 
 /// Returns whether a `/changes` row is of the session's own hand (§3c.5).

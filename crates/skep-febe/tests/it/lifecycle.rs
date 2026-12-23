@@ -171,7 +171,7 @@ fn the_document_family_answers_end_to_end() {
     let (items, as_of) = delivery(ex(
         &fx.febe,
         fx.user,
-        Op::RetrieveV { specs: vec![Spec { doc: edition.clone(), span: vspan(1, 1, 3) }] },
+        Op::RetrieveV { specs: vec![Spec { doc: edition.clone(), span: vspan(1, 1, 3) }], longest_value: None },
     ));
     // Three per-byte positions, one deposit: one byte-run item of three.
     assert_eq!(items.0.len(), 1);
@@ -547,7 +547,7 @@ fn refusals_arrive_typed_classified_and_localized() {
     let rej = rejected(ex(
         &fx.febe,
         fx.user,
-        Op::RetrieveV { specs: vec![Spec { doc: ghost.clone(), span: vspan(1, 1, 1) }] },
+        Op::RetrieveV { specs: vec![Spec { doc: ghost.clone(), span: vspan(1, 1, 1) }], longest_value: None },
     ));
     assert_eq!(rej.code, RejectCode::DocNotRegistered);
     assert_eq!(rej.disposition, Disposition::Reorder);

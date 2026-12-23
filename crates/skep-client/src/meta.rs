@@ -23,8 +23,9 @@
 //!
 //! **What the reads cost.** [`words`] sends one `retrieve_i` for every 4,096
 //! spans or 131,072 positions asked, or fewer where the room an item takes
-//! fills an answer first, and twice as many of any that is refused. The three
-//! forms and the recognition read nothing.
+//! fills an answer first, and asks for less of any that is refused for its
+//! size, as [`read_parts`] says. The three forms and the recognition read
+//! nothing.
 
 use serde_json::Value;
 use skep_address::{Level, Nat, Span, Tumbler};
@@ -32,9 +33,8 @@ use skep_identity::{entry_body_make_link, unit_span, EntryBody, EntrySlot, LinkS
 
 use crate::address::parse_address;
 use crate::board::answers::{self, LinkSpan, LinkValue, ListFault};
-use crate::board::frames::{self, MAX_DELIVERY_ITEMS, MAX_WIRE_LIST};
-use crate::board::Rejection;
-use crate::dial::MAX_ANSWER_BYTES;
+use crate::board::frames;
+use crate::board::parts::{cut, positions, read_parts, Stretch};
 use crate::publication::StoredIspan;
 
 pub use crate::board::frames::{T_EXECUTABLE, T_PATH, T_SYMLINK};
@@ -305,12 +305,12 @@ impl<E> From<ListFault<E>> for WordsFault<E> {
 ///
 /// `read` dials one frame and answers its document, under the caller's token
 /// or as a guest, and `too_large` says which of its errors is an answer past
-/// the client's cap, as [`read_list`](crate::board::read_list) takes them. A
-/// request holds at most 4,096 spans ([`MAX_WIRE_LIST`]) and 131,072
-/// positions ([`MAX_DELIVERY_ITEMS`]), and no more positions than fill an
-/// answer at the room each may take ([`frames::I_ITEM_ROOM`]). One the board
-/// refuses `too_many_items`, or whose answer passes the cap, is asked again as
-/// its halves, down to one position.
+/// the client's cap, as [`read_parts`] takes them. A request holds at most
+/// 4,096 spans ([`frames::MAX_WIRE_LIST`]) and 131,072 positions
+/// ([`frames::MAX_DELIVERY_ITEMS`]), and no more positions than fill an answer
+/// at the room each may take ([`frames::I_ITEM_ROOM`]). One the board refuses
+/// `too_many_items`, or whose answer passes the cap, is asked again for less,
+/// down to one position.
 ///
 /// # Errors
 ///
@@ -358,109 +358,4 @@ pub fn words<E>(slots: &[&[StoredIspan]], most: u64, read: impl FnMut(&Value) ->
         },
     )?;
     Ok(texts)
-}
-
-// ── a delivery read in parts ──────────────────────────────────────────────
-
-/// One stretch of a read made in parts: `width` positions of the span at
-/// index `span`, from `into` positions into it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Stretch {
-    pub(crate) span: usize,
-    pub(crate) into: u64,
-    pub(crate) width: u64,
-}
-
-/// Returns how many positions `part` asks for.
-pub(crate) fn positions(part: &[Stretch]) -> u64 {
-    part.iter().map(|s| s.width).sum()
-}
-
-/// Cuts spans of `widths` positions into the parts they are read in, in
-/// order.
-///
-/// A part holds at most [`MAX_DELIVERY_ITEMS`] positions and
-/// [`MAX_WIRE_LIST`] stretches, and no more positions than an answer within
-/// the dialer's cap has room for at `room(k)` bytes a position of span `k`; a
-/// room of 0 bounds nothing. A span that does not fit goes on in the next
-/// part. A part holds one position at least, whatever its room, and a span of
-/// no positions is in none.
-pub(crate) fn cut(widths: &[u64], room: impl Fn(usize) -> u64) -> Vec<Vec<Stretch>> {
-    let budget = MAX_ANSWER_BYTES.saturating_sub(frames::I_DELIVERY_ENVELOPE) as u64;
-    let (mut parts, mut part, mut held, mut bytes) = (Vec::new(), Vec::new(), 0u64, 0u64);
-    for (span, &width) in widths.iter().enumerate() {
-        let (room, mut into) = (room(span), 0u64);
-        while into < width {
-            let by_room = budget.saturating_sub(bytes).checked_div(room).unwrap_or(u64::MAX);
-            let fits = (MAX_DELIVERY_ITEMS - held).min(by_room);
-            if part.len() == MAX_WIRE_LIST || (fits == 0 && !part.is_empty()) {
-                parts.push(std::mem::take(&mut part));
-                (held, bytes) = (0, 0);
-                continue;
-            }
-            let taken = fits.max(1).min(width - into);
-            part.push(Stretch { span, into, width: taken });
-            (held, bytes, into) = (held + taken, bytes.saturating_add(taken.saturating_mul(room)), into + taken);
-        }
-    }
-    if !part.is_empty() {
-        parts.push(part);
-    }
-    parts
-}
-
-/// Reads `parts` in order, each handed to `take` with its answer.
-///
-/// `frame` builds a part's request and `about` names a stretch in a refusal.
-/// A part the board refuses `too_many_items`, or whose answer passes the
-/// dialer's cap, is read again as its two halves, the first half first: its
-/// stretches split, then the one stretch's positions, down to one position,
-/// whose refusal is the read's. `take` answers whether the answer is one to
-/// the part it was asked.
-///
-/// # Errors
-///
-/// `take`'s own; else the [`ListFault`] of the part that failed, as
-/// [`read_list`](crate::board::read_list) gives a list's.
-pub(crate) fn read_parts<E, F: From<ListFault<E>>>(
-    mut parts: Vec<Vec<Stretch>>,
-    frame: impl Fn(&[Stretch]) -> Value,
-    about: impl Fn(&Stretch) -> String,
-    mut read: impl FnMut(&Value) -> Result<Value, E>,
-    too_large: impl Fn(&E) -> bool,
-    mut take: impl FnMut(&[Stretch], &Value) -> Result<bool, F>,
-) -> Result<(), F> {
-    parts.reverse();
-    while let Some(part) = parts.pop() {
-        let asked = frame(&part);
-        let answer = match read(&asked) {
-            Err(error) if positions(&part) > 1 && too_large(&error) => None,
-            Err(error) => return Err(ListFault::Read(error).into()),
-            Ok(answer) => match Rejection::of(&answer) {
-                Some(rejection) if rejection.key() == "too_many_items" && positions(&part) > 1 => None,
-                Some(rejection) => return Err(ListFault::Refused { about: part.first().map(&about).unwrap_or_default(), rejection, answer }.into()),
-                None => Some(answer),
-            },
-        };
-        let Some(answer) = answer else {
-            let (head, tail) = halves(&part);
-            parts.push(tail);
-            parts.push(head);
-            continue;
-        };
-        if !take(&part, &answer)? {
-            return Err(ListFault::Shape { frame: asked, answer }.into());
-        }
-    }
-    Ok(())
-}
-
-/// Returns the two halves of a part of more than one position.
-fn halves(part: &[Stretch]) -> (Vec<Stretch>, Vec<Stretch>) {
-    if let [one] = part {
-        let left = one.width / 2;
-        return (vec![Stretch { width: left, ..*one }], vec![Stretch { into: one.into + left, width: one.width - left, ..*one }]);
-    }
-    let (head, tail) = part.split_at(part.len() / 2);
-    (head.to_vec(), tail.to_vec())
 }

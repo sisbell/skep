@@ -143,6 +143,7 @@ fn the_staging_draft_is_withheld_from_every_class_but_its_owner_in_memory() {
             session,
             Request::from(Op::RetrieveV {
                 specs: vec![Spec { doc: draft.clone(), span: vspan(1, 1, 1) }],
+                longest_value: None,
             }),
         )
     };

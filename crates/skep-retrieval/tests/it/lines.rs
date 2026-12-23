@@ -43,7 +43,7 @@ impl Counted {
     /// withheld ispan.
     fn of(q: &Query<'_, World>, doc: &Address, readable: &dyn Fn(&Address) -> bool) -> Counted {
         let whole = spec(doc.clone(), vspan(1, 1, 1 << 20));
-        let delivery = ok_of(q.retrieve_v_masked(&[whole], readable));
+        let delivery = ok_of(masked(q, &[whole], readable));
         let (mut breaks, mut hidden_from) = (Vec::new(), None);
         for item in &delivery {
             match item {
@@ -55,6 +55,7 @@ impl Counted {
                     breaks.resize(breaks.len() + width, false);
                 }
                 DeliveryItem::Ref(_) => panic!("a content span delivers no link"),
+                DeliveryItem::LongValue { .. } => panic!("the read wants every value whole"),
             }
         }
         Counted {

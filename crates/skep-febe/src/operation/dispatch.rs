@@ -24,15 +24,17 @@ use skep_discovery::{
 use skep_kernel::{Attestation, Seq};
 use skep_links::{price_publication_reads, Deposited, Invalid, LinkRec};
 use skep_namespace::{M3Rec, PrincipalId, WellKnown};
-use skep_retrieval::{ComparePage, Query, MAX_DELIVERY_ITEMS};
+use skep_retrieval::{ComparePage, DeliveryItem, Overweight, Query, MAX_DELIVERY_ITEMS};
 
 use super::door::{consult_entries, consult_read, home_readable};
 use super::{OperationSurface, WriteCtx};
 use crate::lower::{lower_paged_read, lower_read, lower_txn};
 use crate::publication::{birth_version, covered_universal_grants, require_registered_document};
-use crate::reject::{rejection, RejectCode, Rejection};
+use crate::reject::{rejection, FaultSite, RejectCode, Rejection};
 use crate::request::{AskedIspan, Op};
-use crate::response::{cursor_weight, row_weight, DocumentMetadata, IItem, IValue, LinkRead, Response};
+use crate::response::{
+    cursor_weight, delivery_item_weight, i_item_weight, row_weight, DeliveryBudget, DocumentMetadata, IItem, IValue, LinkRead, Response,
+};
 use crate::successor::successor_link;
 use crate::world::FebeWorld;
 
@@ -617,13 +619,22 @@ where
             }
             // ── content/provenance reads (→ M6, §2; the read by identity and
             //    the frontier read the world directly) ──
-            Op::RetrieveV { specs } => {
+            Op::RetrieveV { specs, longest_value } => {
                 // The delivery masks per ispan through the threaded predicate
                 // (PUB-6.41): each spec's named doc was consulted above; the
                 // ispans its arrangement windows are masked here, a masked ispan
-                // emitted as the withheld arm at its own position.
+                // emitted as the withheld arm at its own position. And it is
+                // weighed as it is built, by the one budget of an answer's
+                // bytes: M6 holds neither its figure nor its weights
+                // (ENG-2471).
+                let mut budget = DeliveryBudget::new();
+                let mut weigh = |item: &DeliveryItem| {
+                    budget
+                        .admit(delivery_item_weight(item))
+                        .map_err(|fits| Overweight { budget: Response::MAX_ANSWER_BYTES as u64, fits })
+                };
                 let items = Query::new(&snap)
-                    .retrieve_v_masked(&specs, &readable)
+                    .retrieve_v_masked(&specs, &readable, longest_value, &mut weigh)
                     .map_err(|e| lower_read(kind, e))?;
                 Ok(Response::Delivery { items, as_of })
             }
@@ -635,17 +646,27 @@ where
             // (P29): the widths summed are the positions read, request
             // arithmetic, refused whole past `MAX_DELIVERY_ITEMS` before the
             // first address is read, as RETRIEVEV's delivery is held to the
-            // same number.
-            Op::RetrieveI { spans } => {
-                let total = spans.iter().try_fold(0u64, |sum, span| {
-                    u64::try_from(&span.width).ok().and_then(|w| sum.checked_add(w))
-                });
-                if total.is_none_or(|n| n > MAX_DELIVERY_ITEMS as u64) {
-                    return Err(rejection(kind, RejectCode::TooManyItems));
-                }
-                let mut items = Vec::new();
-                for span in &spans {
-                    identity_items(world.content(), span, &mut items);
+            // same number; no value is seen there, so what that refusal says
+            // fits is the budget itself (ENG-2344). Then the bytes, by the
+            // budget RETRIEVEV's delivery is held to: each item weighed before
+            // it is kept, and what fits counted over the spans before, at
+            // their widths, and this one's positions before the item refused.
+            Op::RetrieveI { spans, longest_value } => {
+                let refused = |budget: u64, fits: u64| {
+                    let site = FaultSite::of_delivery(budget, &Nat::from(fits));
+                    Rejection::classified(kind, RejectCode::TooManyItems, Some(site))
+                };
+                let widths: Option<Vec<u64>> = spans.iter().map(|span| u64::try_from(&span.width).ok()).collect();
+                let total = widths.as_ref().and_then(|widths| widths.iter().try_fold(0u64, |sum, width| sum.checked_add(*width)));
+                let positions = MAX_DELIVERY_ITEMS as u64;
+                let Some(widths) = widths.filter(|_| total.is_some_and(|total| total <= positions)) else {
+                    return Err(refused(positions, positions));
+                };
+                let (mut budget, mut items) = (DeliveryBudget::new(), Vec::new());
+                for (at, span) in spans.iter().enumerate() {
+                    identity_items(world.content(), span, longest_value, &mut budget, &mut items).map_err(|fits| {
+                        refused(Response::MAX_ANSWER_BYTES as u64, widths[..at].iter().sum::<u64>() + fits)
+                    })?;
                 }
                 Ok(Response::IDelivery { items, as_of })
             }
@@ -1090,11 +1111,26 @@ fn deposit_ack((deposited, at): (Deposited, Seq)) -> Response {
 /// widths pushed sum to the span's. No item joins a position of another
 /// span: a stretch is gathered and pushed within the one call.
 ///
+/// A composite value of more than `longest_value` bytes is pushed as its
+/// length ([`IValue::LongValue`]). Each item is asked of `budget` before it
+/// is pushed, and the first refused ends the read, no entry past it read.
+///
 /// **Precondition.** `span`'s start is an element position and its width at
 /// least one, which the consult's shape check holds; an element position's
 /// last component only grows as the walk advances, so each address formed
 /// is T4-valid.
-fn identity_items(content: &ContentStore, span: &AskedIspan, items: &mut Vec<IItem>) {
+///
+/// # Errors
+///
+/// How many of the span's positions the budget lets by: those of the items
+/// before the one refused, and of a stretch refused as many as still fit.
+fn identity_items(
+    content: &ContentStore,
+    span: &AskedIspan,
+    longest_value: Option<u64>,
+    budget: &mut DeliveryBudget,
+    items: &mut Vec<IItem>,
+) -> Result<(), u64> {
     let (zero, one) = (Nat::from(0u32), Nat::from(1u32));
     // The address of the next position to read, and the positions left.
     let mut at = span.start.tumbler().clone();
@@ -1103,11 +1139,15 @@ fn identity_items(content: &ContentStore, span: &AskedIspan, items: &mut Vec<IIt
     let mut bytes: Vec<u8> = Vec::new();
     let mut began = at.clone();
     let address = |t: &skep_address::Tumbler| validate(t.clone()).expect("a shifted element ordinal stays a T4-valid address");
-    let flush = |bytes: &mut Vec<u8>, began: &skep_address::Tumbler, items: &mut Vec<IItem>| {
-        if !bytes.is_empty() {
-            let width = Nat::from(bytes.len() as u64);
-            items.push(IItem { at: address(began), width, value: IValue::Bytes(std::mem::take(bytes)) });
-        }
+    // The positions of the items pushed, and the one door an item is pushed
+    // by: it is weighed first.
+    let mut pushed = 0u64;
+    let mut push = |began: &skep_address::Tumbler, width: u64, value: IValue| -> Result<(), u64> {
+        let item = IItem { at: address(began), width: Nat::from(width), value };
+        budget.admit(i_item_weight(&item)).map_err(|fits| pushed + fits)?;
+        pushed += width;
+        items.push(item);
+        Ok(())
     };
     while left > zero {
         // The entries that hold the span from here on, piece by piece.
@@ -1129,8 +1169,16 @@ fn identity_items(content: &ContentStore, span: &AskedIspan, items: &mut Vec<IIt
                         }
                         bytes.push(*byte);
                     } else {
-                        flush(&mut bytes, &began, items);
-                        items.push(IItem { at: address(&here), width: one.clone(), value: IValue::Atom(value.clone()) });
+                        if !bytes.is_empty() {
+                            push(&began, bytes.len() as u64, IValue::Bytes(std::mem::take(&mut bytes)))?;
+                        }
+                        let long = value.len() as u64;
+                        let value = if longest_value.is_some_and(|longest| long > longest) {
+                            IValue::LongValue { bytes: long }
+                        } else {
+                            IValue::Atom(value.clone())
+                        };
+                        push(&here, 1, value)?;
                     }
                     reached += &one;
                 }
@@ -1143,17 +1191,22 @@ fn identity_items(content: &ContentStore, span: &AskedIspan, items: &mut Vec<IIt
         }
         // Nothing holds `at`, the walk having stopped there: it, and the
         // positions on from it that hold nothing.
-        flush(&mut bytes, &began, items);
-        let (gap_at, mut gap) = (at.clone(), Nat::from(0u32));
+        if !bytes.is_empty() {
+            push(&began, bytes.len() as u64, IValue::Bytes(std::mem::take(&mut bytes)))?;
+        }
+        let (gap_at, mut gap) = (at.clone(), 0u64);
         loop {
-            gap += &one;
+            gap += 1;
             left -= &one;
             at = shift(&at, &one);
             if left == zero || content.value_at(&at).is_some() {
                 break;
             }
         }
-        items.push(IItem { at: address(&gap_at), width: gap, value: IValue::Absent });
+        push(&gap_at, gap, IValue::Absent)?;
     }
-    flush(&mut bytes, &began, items);
+    if !bytes.is_empty() {
+        push(&began, bytes.len() as u64, IValue::Bytes(bytes))?;
+    }
+    Ok(())
 }

@@ -124,7 +124,7 @@ pub(super) fn h_retrieve_contents(cx: &mut Cx, index: usize, op: &Value, out: &m
                 out.adaptations.push("read-span-from-recorded-strings".into());
                 match region
                     .span()
-                    .map(|span| cx.rig.exec(Op::RetrieveV { specs: vec![Spec { doc: d, span }] }))
+                    .map(|span| cx.rig.exec(Op::RetrieveV { specs: vec![Spec { doc: d, span }], longest_value: None }))
                 {
                     Some(Response::Delivery { items, .. }) => Ok(items.0),
                     Some(r) => Err(refusal(&r)),
@@ -165,7 +165,7 @@ pub(super) fn h_retrieve_contents(cx: &mut Cx, index: usize, op: &Value, out: &m
             };
             let Some(want) = exp.as_str() else { continue };
             let Some(span) = at.region(1).span() else { continue };
-            match cx.rig.exec(Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span }] }) {
+            match cx.rig.exec(Op::RetrieveV { specs: vec![Spec { doc: d.clone(), span }], longest_value: None }) {
                 Response::Delivery { items, .. } => {
                     // One-position comparison through the shared content
                     // comparator, so an address value goes through α
@@ -418,7 +418,7 @@ pub(super) fn h_retrieve_contents(cx: &mut Cx, index: usize, op: &Value, out: &m
         // extent skep reports empty.
         Vec::new()
     } else {
-        match cx.rig.exec(Op::RetrieveV { specs }) {
+        match cx.rig.exec(Op::RetrieveV { specs, longest_value: None }) {
             Response::Delivery { items, .. } => {
                 if !settle_accepted(out, recorded_failure) {
                     return;
@@ -436,7 +436,7 @@ pub(super) fn h_retrieve_contents(cx: &mut Cx, index: usize, op: &Value, out: &m
     // the expected @addr undelivered — instead of voiding the content read.
     let mut items = items;
     if !link_specs.is_empty() {
-        match cx.rig.exec(Op::RetrieveV { specs: link_specs }) {
+        match cx.rig.exec(Op::RetrieveV { specs: link_specs, longest_value: None }) {
             Response::Delivery { items: more, .. } => {
                 if more.0.is_empty() {
                     // The read FIRED and came back silent-empty (M6 R6: an

@@ -514,6 +514,9 @@ fn the_end_of_each_faces_build_of_the_index_is_said_once() {
         index(json!("s-3"), json!({"arm": "complete", "as_of": 4, "floor": 0})),
         index(Value::Null, json!({"arm": "building", "position": 0, "units": 0, "lost": null, "aside": false})),
         index(Value::Null, json!({"arm": "building", "position": 7, "units": 2, "lost": null, "aside": false})),
+        // An older board holds the build up and does not end it.
+        index(Value::Null, json!({"arm": "older_board"})),
+        index(Value::Null, json!({"arm": "building", "position": 7, "units": 2, "lost": null, "aside": false})),
         index(Value::Null, json!({"arm": "complete", "as_of": 9, "floor": 0})),
         index(Value::Null, json!({"arm": "complete", "as_of": 10, "floor": 0})),
         index(json!("s-1"), json!({"arm": "widening", "range": {"under": "1.0.1"}})),
@@ -521,7 +524,9 @@ fn the_end_of_each_faces_build_of_the_index_is_said_once() {
     ] {
         bus.send(event).expect("the drain listens");
     }
-    let said = said_within(&lines, 2);
+    let said = said_within(&lines, 3);
+    assert!(said[0].starts_with("the search index at /store/index stands still"), "the older board, once: {said:?}");
+    let said = &said[1..];
     assert!(said[0].starts_with("the search index at /store/index is complete for the published documents as of position 9, built in "), "{said:?}");
     assert!(said[1].starts_with("the search index at /store/index is built for session s-1's reading in ") && said[1].ends_with(" s, its state `at_the_floor`"), "{said:?}");
     let declared = skep_shell::shapes::shape("IndexState").and_then(|shape| shape.fields.iter().find(|field| field.name == "arm")).expect("skep-shell declares the index's arm").ty;
@@ -550,9 +555,10 @@ fn said_within(lines: &Mutex<Vec<String>>, count: usize) -> Vec<String> {
 ///
 /// Fed by hand in the bus's place: `busy`, from the guest face and then a
 /// session's, is said once, and its end once the guest face answers
-/// otherwise; a newer skep's file and an index past its ceiling once each,
-/// with what each names; a `building` index nothing. The arms read are ones
-/// skep-shell declares for the index's state (`IndexState`).
+/// otherwise; a newer skep's file, an index past its ceiling, a board that
+/// does not know the index's read and documents refused for their size once
+/// each, with what each names; a `building` index nothing. The arms read are
+/// ones skep-shell declares for the index's state (`IndexState`).
 #[test]
 fn the_index_states_that_ask_an_act_are_said_once() {
     let scratch = Scratch::new("drain-index");
@@ -566,17 +572,23 @@ fn the_index_states_that_ask_an_act_are_said_once() {
         index(json!("s-1"), json!({"arm": "busy"})),
         index(Value::Null, json!({"arm": "newer_skep", "v": {"version": 3}})),
         index(Value::Null, json!({"arm": "past_the_ceiling", "held": 9, "seen": 4, "limit": 93075924})),
+        index(Value::Null, json!({"arm": "older_board"})),
+        index(json!("s-1"), json!({"arm": "older_board"})),
+        index(Value::Null, json!({"arm": "refused_for_size", "count": 2})),
+        index(Value::Null, json!({"arm": "refused_for_size", "count": 3})),
         index(Value::Null, json!({"arm": "building", "position": 0, "units": 0, "lost": null, "aside": false})),
     ] {
         bus.send(event).expect("the drain listens");
     }
-    let said = said_within(&lines, 4);
+    let said = said_within(&lines, 6);
     assert!(said[0].starts_with("the search index at /store/index answers busy: another process holds this directory"), "{said:?}");
     assert_eq!(said[1], "the search index at /store/index answers again: its busy was the board's history at the index's resume, now past", "{said:?}");
     assert!(said[2].starts_with("the search index at /store/index was written by a newer skep (index version 3)"), "{said:?}");
     assert!(said[3].starts_with("the search index at /store/index is past its ceiling of 93075924 bytes of text: 4 units"), "{said:?}");
+    assert!(said[4].starts_with("the search index at /store/index stands still: the board does not know the read the index makes and may run an older skep"), "{said:?}");
+    assert!(said[5].starts_with("the search index at /store/index leaves out 2 documents the board would not answer for their size"), "{said:?}");
     let declared = skep_shell::shapes::shape("IndexState").and_then(|shape| shape.fields.iter().find(|field| field.name == "arm")).expect("skep-shell declares the index's arm").ty;
-    for arm in ["busy", "newer_skep", "past_the_ceiling"] {
+    for arm in ["busy", "newer_skep", "past_the_ceiling", "older_board", "refused_for_size"] {
         assert!(declared.contains(&format!("'{arm}'")), "`{arm}` is an arm skep-shell declares: {declared}");
     }
 }

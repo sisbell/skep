@@ -381,8 +381,8 @@ pub fn image_own(doc: &str, from: u64, width: u64) -> Value {
     json!({"op": "image", "d": doc, "own": true, "region": [{"start": format!("1.{from}"), "width": format!("0.{width}")}]})
 }
 
-/// The most room one position of a `retrieve_i` answer takes, its address
-/// apart.
+/// The most one position of a per-byte value weighs in a `retrieve_i`
+/// answer, its address apart.
 ///
 /// An `i_delivery` answer carries one item a stretch of the positions asked
 /// (wire.md §The response envelope, `i_delivery`), so text read by identity
@@ -390,22 +390,40 @@ pub fn image_own(doc: &str, from: u64, width: u64) -> Value {
 /// its own — a per-byte value between two composite values, or the one
 /// position of a span: `{"at":"<address>","value":{"content":"<byte>"},"width":"1"}`
 /// and the comma after it, 46 bytes beside the address where the byte is
-/// spelled as itself and 51 where JSON spells it `\u00XX`; a `hex` item
-/// and a `null` take fewer. A reader that cannot read a part again sizes a
-/// read of per-byte values by it, so no part's answer passes its dialer's
-/// cap ([`MAX_ANSWER_BYTES`](crate::dial::MAX_ANSWER_BYTES)), whatever the
+/// spelled as itself and 51 where JSON spells it `\u00XX`. The board weighs
+/// each such item at the 51, however its byte is spelled, before it answers,
+/// and refuses a read past [`MAX_ANSWER_BYTES`](crate::dial::MAX_ANSWER_BYTES);
+/// a stretch of several and a `null` weigh no more a position. A reader that
+/// cannot read a part again sizes a read of per-byte values by it, so no part
+/// is refused for its size or answered past its dialer's cap, whatever the
 /// values are; a composite value's item is as long as the value, which no
 /// count of positions bounds.
 pub const I_ITEM_ROOM: usize = 51;
 
-/// The room an `i_delivery` answer takes beside its items.
+/// The room an `i_delivery` answer takes beside its items, as the board
+/// weighs it.
 ///
-/// It is the answer's `as_of`, at its widest, its `items` member and its
-/// `resp`, as the board marshals them. A reader sizes a read by identity
-/// so its items at [`I_ITEM_ROOM`] each, their addresses and this room
-/// stay within its dialer's cap
-/// ([`MAX_ANSWER_BYTES`](crate::dial::MAX_ANSWER_BYTES)).
-pub const I_DELIVERY_ENVELOPE: usize = 64;
+/// The board weighs an answer's envelope — its `as_of`, its `items` member
+/// and its `resp` — and the head it sends before the body at 1,024 bytes
+/// together, though they take some 280. A reader sizes a read by identity so
+/// its items at [`I_ITEM_ROOM`] each, their addresses and this room stay
+/// within what the board lets an answer weigh, which is its dialer's cap
+/// ([`MAX_ANSWER_BYTES`](crate::dial::MAX_ANSWER_BYTES)): sized by the
+/// envelope's own bytes instead, a part filled to the brim would be refused.
+pub const I_DELIVERY_ENVELOPE: usize = 1024;
+
+/// Returns the content read `frame`, a [`retrieve_v`] or a [`retrieve_i`],
+/// wanting the bytes of no composite value longer than `bytes`.
+///
+/// The board answers a longer one by its length, in an item of its own kind
+/// at the value's one position (wire.md §Content values, `long_value`), and
+/// weighs it as that mark. At 0 no composite value's bytes come at all; a run
+/// of per-byte values comes whole whatever is asked. A board that does not
+/// know the member refuses the frame, `malformed` under the op `unparseable`.
+pub fn with_longest_value(mut frame: Value, bytes: u64) -> Value {
+    frame["longest_value"] = Value::from(bytes);
+    frame
+}
 
 /// Builds `{"op":"retrieve_i","spans":[{"start":…,"width":…},…]}`.
 ///

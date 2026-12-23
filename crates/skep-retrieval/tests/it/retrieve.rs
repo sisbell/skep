@@ -3,20 +3,21 @@
 //! `Content` item, the seams between them kept, an ispan whose I-extent holds a
 //! key off its chain delivered whole — each stored atom delivered itself and
 //! never a copy of its bytes, R6's silent degradations, the whole-request
-//! gate, the delivery budget, the masked form's per-origin consult,
+//! gate, the delivery budget and the caller's weigher with what each says
+//! fits, a value given by its length, the masked form's per-origin consult,
 //! asked once per ispan, and the withheld item an ispan whose origin is not
 //! registered takes, asking nothing.
 
 use std::cell::RefCell;
 
-use skep_address::{Address, Span};
+use skep_address::{ordinal, Address, Nat, Span};
 use skep_arrangement::AsOf;
 use skep_arrangement::{seat_link, Deposit, HasM5, VSpec, Vstream};
 use skep_content::HasContent;
 use skep_namespace::{HasM3, PrincipalId};
 use skep_retrieval::{
-    Delivery, DeliveryItem, Query, RetrieveError, SpanFault, MAX_COMPARE_OPERAND_BLOCKS,
-    MAX_DELIVERY_ITEMS,
+    Delivery, DeliveryItem, Overweight, Query, RetrieveError, Spec, SpanFault,
+    MAX_COMPARE_OPERAND_BLOCKS, MAX_DELIVERY_ITEMS,
 };
 
 use crate::common::*;
@@ -272,7 +273,7 @@ fn retrieve_v_masked_withholds_each_unreadable_ispan_at_its_own_position() {
     let q = Query::new(&s);
     let not_doc1 = |d: &Address| *d != doc1();
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(doc2(), vspan(1, 1, 4))], &not_doc1)),
+        ok_of(masked(&q, &[spec(doc2(), vspan(1, 1, 4))], &not_doc1)),
         Delivery(vec![
             text(b"x"),
             DeliveryItem::Withheld {
@@ -288,7 +289,7 @@ fn retrieve_v_masked_withholds_each_unreadable_ispan_at_its_own_position() {
     // The consult is on the ispan's ORIGIN, not the document named: masking
     // doc2 withholds its own ispan and delivers the transcluded ones.
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(doc2(), vspan(1, 1, 4))], &|d| *d != doc2())),
+        ok_of(masked(&q, &[spec(doc2(), vspan(1, 1, 4))], &|d| *d != doc2())),
         Delivery(vec![
             DeliveryItem::Withheld {
                 origin: doc2(),
@@ -300,12 +301,12 @@ fn retrieve_v_masked_withholds_each_unreadable_ispan_at_its_own_position() {
     );
     // The identity predicate IS the unmasked door.
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(doc2(), vspan(1, 1, 4))], &|_| true)),
+        ok_of(masked(&q, &[spec(doc2(), vspan(1, 1, 4))], &|_| true)),
         ok_of(q.retrieve_v(&[spec(doc2(), vspan(1, 1, 4))]))
     );
     // The width withheld is the WINDOW's share of the ispan, not the ispan's
     // whole: positions 3..4 cut the second ispan to one position.
-    let delivery = ok_of(q.retrieve_v_masked(&[spec(doc2(), vspan(1, 3, 2))], &not_doc1));
+    let delivery = ok_of(masked(&q, &[spec(doc2(), vspan(1, 3, 2))], &not_doc1));
     assert_eq!(
         delivery,
         Delivery(vec![
@@ -328,7 +329,7 @@ fn retrieve_v_masked_withholds_each_unreadable_ispan_at_its_own_position() {
     );
     // A delivery counts a withheld ispan ONCE, however many positions it spans.
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(doc2(), vspan(1, 1, 4))], &not_doc1)).len(),
+        ok_of(masked(&q, &[spec(doc2(), vspan(1, 1, 4))], &not_doc1)).len(),
         3
     );
 }
@@ -355,7 +356,7 @@ fn retrieve_v_masked_withholds_a_link_ispan_against_its_home_document() {
         Delivery(vec![DeliveryItem::Ref(vla(1))])
     );
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(pdoc(), vspan(2, 1, 1))], &|d| *d != vdoc())),
+        ok_of(masked(&q, &[spec(pdoc(), vspan(2, 1, 1))], &|d| *d != vdoc())),
         Delivery(vec![DeliveryItem::Withheld {
             origin: vdoc(),
             width: n(1)
@@ -364,7 +365,7 @@ fn retrieve_v_masked_withholds_a_link_ispan_against_its_home_document() {
     // Masking the address NAMED withholds nothing: no delivered ispan
     // originates there.
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(pdoc(), vspan(2, 1, 1))], &|d| *d != pdoc())),
+        ok_of(masked(&q, &[spec(pdoc(), vspan(2, 1, 1))], &|d| *d != pdoc())),
         Delivery(vec![DeliveryItem::Ref(vla(1))])
     );
 }
@@ -387,8 +388,7 @@ fn retrieve_v_masked_consults_its_predicate_after_the_gate_and_once_per_resolved
     };
     // Rejected on its SECOND spec: the first, which would resolve to three
     // ispans, is not resolved and its origins are not consulted.
-    let _ = err_of(q.retrieve_v_masked(
-        &[
+    let _ = err_of(masked(&q, &[
             spec(doc2(), vspan(1, 1, 4)),
             spec(unregistered(), vspan(1, 1, 1)),
         ],
@@ -400,13 +400,12 @@ fn retrieve_v_masked_consults_its_predicate_after_the_gate_and_once_per_resolved
     );
     // Answered whole: once per ispan, in ispan order, of each ispan's origin —
     // doc2, the document named, among them as its own ispan's origin.
-    let _ = ok_of(q.retrieve_v_masked(&[spec(doc2(), vspan(1, 1, 4))], &recording));
+    let _ = ok_of(masked(&q, &[spec(doc2(), vspan(1, 1, 4))], &recording));
     assert_eq!(*asked.borrow(), vec![doc2(), doc1(), doc1()]);
     // A window cutting an ispan consults it once; a second spec of the same
     // origin consults again — per ispan, never memoized per origin.
     asked.borrow_mut().clear();
-    let _ = ok_of(q.retrieve_v_masked(
-        &[spec(doc2(), vspan(1, 3, 1)), spec(doc1(), vspan(1, 1, 3))],
+    let _ = ok_of(masked(&q, &[spec(doc2(), vspan(1, 3, 1)), spec(doc1(), vspan(1, 1, 3))],
         &recording,
     ));
     assert_eq!(*asked.borrow(), vec![doc1(), doc1()]);
@@ -432,7 +431,7 @@ fn retrieve_v_masked_consults_its_predicate_of_the_floated_ispans_origin_not_of_
         asked.borrow_mut().push(d.clone());
         true
     };
-    let _ = ok_of(q.retrieve_v_masked(&[spec(pdoc(), vspan(2, 1, 1))], &recording));
+    let _ = ok_of(masked(&q, &[spec(pdoc(), vspan(2, 1, 1))], &recording));
     assert_eq!(*asked.borrow(), vec![vdoc()]);
 }
 
@@ -469,7 +468,7 @@ fn retrieve_v_withholds_an_ispan_whose_origin_is_not_registered_without_asking_i
         true
     };
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(pdoc(), vspan(1, 1, 3))], &recording)),
+        ok_of(masked(&q, &[spec(pdoc(), vspan(1, 1, 3))], &recording)),
         want
     );
     // Asked about the registered origin — the control that the consult runs
@@ -578,6 +577,144 @@ fn retrieve_v_rejects_the_whole_request_on_any_malformed_spec() {
     ));
 }
 
+/// The refusal at the budget in positions, `fits` of them let by.
+fn past_positions(fits: Nat) -> RetrieveError {
+    RetrieveError::TooManyItems { budget: MAX_DELIVERY_ITEMS as u64, fits }
+}
+
+/// A weigher that lets `most` items in and refuses the next at a budget of 7,
+/// `fits` of that item's positions fitting still.
+fn lets_in(most: usize, fits: u64) -> impl FnMut(&DeliveryItem) -> Result<(), Overweight> {
+    let mut asked = 0;
+    move |_| {
+        asked += 1;
+        if asked > most {
+            return Err(Overweight { budget: 7, fits });
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_delivery_stops_at_the_item_its_weigher_refuses_before_it_is_kept() {
+    // Many items, each in an ispan of its own: the weigher is asked of each
+    // item in order and `readable` of each ispan's origin, and neither is
+    // asked past the third, which the weigher refuses. The request is refused
+    // whole, by the weigher's own budget.
+    let k = mem_kernel();
+    fragmented_doc2(&k); // doc2 = 8192 one-position ispans
+    let s = k.snapshot();
+    let q = Query::new(&s);
+    let (origins, weighed) = (RefCell::new(0), RefCell::new(Vec::new()));
+    let mut third = lets_in(2, 0);
+    let refused = err_of(q.retrieve_v_masked(
+        &[spec(doc2(), vspan(1, 1, 8192))],
+        &|_| {
+            *origins.borrow_mut() += 1;
+            true
+        },
+        None,
+        &mut |item| {
+            weighed.borrow_mut().push(item.clone());
+            third(item)
+        },
+    ));
+    assert_eq!((*origins.borrow(), weighed.borrow().len()), (3, 3), "no ispan and no item past the one refused");
+    assert_eq!(refused, RetrieveError::TooManyItems { budget: 7, fits: n(2) });
+    let first = ok_of(q.retrieve_v(&[spec(doc2(), vspan(1, 1, 3))]));
+    assert_eq!(*weighed.borrow(), first.0, "each item weighed as it would be kept");
+}
+
+#[test]
+fn what_fits_counts_the_positions_the_request_names() {
+    // doc2 = [x][ca1, ca2][ca1], four positions. Whatever ends the delivery,
+    // the count is over the specs' own spans, end to end in the order sent: a
+    // withheld ispan at its width, a position that holds nothing as one, a
+    // spec before at the whole width it names, and of the run refused as many
+    // bytes as still fit.
+    let k = mem_kernel();
+    three_ispans(&k);
+    let s = k.snapshot();
+    let q = Query::new(&s);
+    let not_doc1 = |d: &Address| *d != doc1();
+    let fits = |specs: &[Spec], readable: &dyn Fn(&Address) -> bool, most: usize, part: u64| {
+        match err_of(q.retrieve_v_masked(specs, readable, None, &mut lets_in(most, part))) {
+            RetrieveError::TooManyItems { budget: 7, fits } => fits,
+            other => panic!("{other:?}"),
+        }
+    };
+    let whole = || spec(doc2(), vspan(1, 1, 4));
+    let all = |_: &Address| true;
+    assert_eq!(fits(&[whole()], &all, 0, 1), n(1), "part of the first item");
+    assert_eq!(fits(&[whole()], &all, 1, 0), n(1), "the first ispan");
+    assert_eq!(fits(&[whole()], &all, 1, 1), n(2), "the first ispan, and one byte of the run after it");
+    assert_eq!(fits(&[whole()], &not_doc1, 2, 0), n(3), "a withheld ispan at its two positions");
+    // Past the document's end: two positions of the first spec hold nothing,
+    // and a spec of nothing at all counts every position it names. So does one
+    // whose depth no position has.
+    let past_the_end = spec(doc2(), vspan(1, 1, 6));
+    assert_eq!(fits(&[past_the_end, whole()], &all, 4, 0), n(6 + 1));
+    let nothing = || spec(doc2(), vspan(1, 1_000, 1_000));
+    assert_eq!(fits(&[nothing(), nothing(), whole()], &all, 0, 0), n(2_000));
+    let deep = spec(doc2(), deep_span(1));
+    let named = ordinal(deep.span.width()).clone();
+    assert_eq!(fits(&[deep, whole()], &all, 1, 0), named + n(1));
+}
+
+#[test]
+fn what_fits_at_the_budget_in_positions_is_counted_the_same_way() {
+    // doc2 = doc1's 64 positions, 4096 times. What the budget lets by is that
+    // many positions of what is delivered, but a withheld ispan costs it one
+    // and counts 64, and what holds nothing costs it none and counts all.
+    let k = mem_kernel();
+    let vs = Vstream::new(&k);
+    vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"x"); 64], Deposit::Undeclared, AsOf::Typed(k.current_seq())).expect("insert commits");
+    let whole = VSpec { source: doc1(), span: vspan(1, 1, 64) };
+    vs.copy(P1, &doc2(), vp(1, 1), &vec![whole; 4096], AsOf::Typed(k.current_seq())).expect("copy commits");
+    let s = k.snapshot();
+    let q = Query::new(&s);
+    let budget = u32::try_from(MAX_DELIVERY_ITEMS).expect("the budget fits a u32");
+    let named = 1u32 << 18;
+    let all = spec(doc2(), vspan(1, 1, named));
+    let nothing = spec(doc2(), vspan(1, named + 1, 500));
+    assert_eq!(err_of(q.retrieve_v(&[nothing.clone(), all.clone()])), past_positions(n(500 + budget)));
+    // One position short of an ispan's edge: the last ispan let by is parted.
+    assert_eq!(err_of(q.retrieve_v(&[spec(doc2(), vspan(1, 1, 1)), all.clone()])), past_positions(n(budget)));
+    // Withheld ispans alone, one item each: past the budget only in number.
+    let many = vec![all.clone(); 33];
+    assert_eq!(
+        err_of(masked(&q, &many, &|_| false)),
+        past_positions(n(64) * n(budget)),
+        "131,072 withheld ispans of 64 positions"
+    );
+    // What fits is what is answered: that many of the positions, asked again.
+    assert_eq!(positions(&ok_of(q.retrieve_v(&[nothing, spec(doc2(), vspan(1, 1, budget))]))), MAX_DELIVERY_ITEMS);
+}
+
+#[test]
+fn a_value_longer_than_the_request_wants_is_delivered_by_its_length() {
+    // An atom of three bytes between two runs. At its own length it comes
+    // whole; one byte less and its length stands at its one position; and a
+    // single byte is a run's whatever is wanted, stored alone or in a
+    // stretch.
+    let k = mem_kernel();
+    let vs = Vstream::new(&k);
+    vs.insert(P1, &doc1(), vp(1, 1), vec![val(b"a"), val(b"b"), val(b"XYZ"), val(b"c")], Deposit::Undeclared, AsOf::Typed(k.current_seq()))
+        .expect("insert commits");
+    let s = k.snapshot();
+    let q = Query::new(&s);
+    let read = |longest: Option<u64>| ok_of(q.retrieve_v_masked(&[spec(doc1(), vspan(1, 1, 4))], &|_| true, longest, &mut |_| Ok(())));
+    let whole = Delivery(vec![text(b"ab"), DeliveryItem::Content(val(b"XYZ")), text(b"c")]);
+    for longest in [None, Some(3), Some(4), Some(u64::MAX)] {
+        assert_eq!(read(longest), whole, "{longest:?}");
+    }
+    for longest in [Some(0), Some(1), Some(2)] {
+        let marked = read(longest);
+        assert_eq!(marked, Delivery(vec![text(b"ab"), DeliveryItem::LongValue { bytes: 3 }, text(b"c")]), "{longest:?}");
+        assert_eq!(positions(&marked), 4, "one position still");
+    }
+}
+
 #[test]
 fn retrieve_v_refuses_a_delivery_past_its_budget_whole() {
     // `MAX_DELIVERY_ITEMS`' card: a document's extent is VIRTUAL — one COPY
@@ -618,8 +755,9 @@ fn retrieve_v_refuses_a_delivery_past_its_budget_whole() {
     assert_eq!(at_budget.len(), MAX_DELIVERY_ITEMS / 64);
     assert!(at_budget.iter().all(|item| *item == text(&[b'x'; 64])));
     let e = err_of(q.retrieve_v(&[spec(doc2(), vspan(1, 1, budget + 1))]));
-    assert_eq!(e, RetrieveError::TooManyItems);
-    // The refusal names its budget, so a client narrows against the number.
+    assert_eq!(e, past_positions(n(budget)));
+    // The refusal names its budget and what of the request fits it, so a
+    // client asks for that much, and is answered.
     assert!(e.to_string().contains(&MAX_DELIVERY_ITEMS.to_string()));
     // The budget is the SPEC-SET's: two specs of half the budget and a
     // position more — each under it alone — are refused together.
@@ -629,13 +767,13 @@ fn retrieve_v_refuses_a_delivery_past_its_budget_whole() {
             spec(doc2(), vspan(1, 1, past_half)),
             spec(doc2(), vspan(1, 1, past_half)),
         ])),
-        RetrieveError::TooManyItems
+        past_positions(n(budget))
     );
     // The budget counts ITEMS, and a withheld ispan is one item however many
     // positions it spans: the whole document, every ispan masked, is 4096
     // items and is answered.
     assert_eq!(
-        ok_of(q.retrieve_v_masked(&[spec(doc2(), vspan(1, 1, 1 << 18))], &|d| *d != doc1())).len(),
+        ok_of(masked(&q, &[spec(doc2(), vspan(1, 1, 1 << 18))], &|d| *d != doc1())).len(),
         4096
     );
 }
@@ -674,6 +812,6 @@ fn retrieve_v_answers_a_spec_set_of_specs_past_the_end_of_a_fragmented_document(
     };
     let mut specs = vec![spec(doc2(), vspan(1, 1, 1))];
     specs.extend(vec![spec(doc2(), vspan(1, 8193, 1)); many]);
-    assert_eq!(ok_of(q.retrieve_v_masked(&specs, &recording)).len(), 1);
+    assert_eq!(ok_of(masked(&q, &specs, &recording)).len(), 1);
     assert_eq!(*asked.borrow(), vec![doc1()], "one ispan resolved, one origin asked");
 }

@@ -119,7 +119,7 @@ fn every_read_reports_the_committed_head_as_its_as_of() {
         Op::EffectiveOwner { addr: fx.account.clone() },
         Op::ReadLink { links: vec![l1.clone()] },
         Op::FollowLink { a: l1.clone(), slot: FROM },
-        Op::RetrieveV { specs: vec![Spec { doc: draft.clone(), span: vspan(1, 1, 3) }] },
+        Op::RetrieveV { specs: vec![Spec { doc: draft.clone(), span: vspan(1, 1, 3) }], longest_value: None },
         Op::RetrieveDocVSpan { doc: draft.clone() },
         Op::RetrieveDocVSpanSet { doc: draft.clone() },
         Op::LineNumbers { doc: draft.clone(), positions: vec![vp(1, 1)], lines: vec![nat(1)] },

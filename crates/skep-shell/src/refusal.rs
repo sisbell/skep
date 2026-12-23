@@ -660,8 +660,8 @@ impl Refusal {
     /// A board's verdict carries its `site` beside the body — every member
     /// the wire names (wire.md §Rejections), each as the board fills it and
     /// absent where the code carries none: `addr`, `operand` and `fault` as
-    /// strings, `index`, `region`, `slot`, `as_of` and `current` as numbers
-    /// — so the page reads a refusal's site off the value, typed as the
+    /// strings, `index`, `region`, `slot`, `as_of`, `current`, and a refused
+    /// delivery's `budget` and `fits`, as numbers — so the page reads a refusal's site off the value, typed as the
     /// shell declares it (`shapes`' `RefusedByBoard`), and never off the
     /// body (skep #713). A halt is its face's three words, never the path
     /// the face names beside them (§4b.3; SP-15).
@@ -675,7 +675,7 @@ impl Refusal {
                         site.insert(member.into(), Value::from(text));
                     }
                 }
-                for member in ["index", "region", "slot", "as_of", "current"] {
+                for member in ["index", "region", "slot", "as_of", "current", "budget", "fits"] {
                     if let Some(n) = r.body["site"][member].as_u64() {
                         site.insert(member.into(), Value::from(n));
                     }
@@ -833,6 +833,12 @@ mod tests {
         let r = skep_client::board::Rejection::of(&body).expect("a rejected document");
         let v = Refusal::from(r.refused(&body)).to_value();
         assert_eq!((v["site"]["addr"].as_str(), v["site"].get("index")), (Some("1.0.1.0.64.3"), None), "{v}");
+        // A refused delivery's budget, and how much of the read fits it, as
+        // the numbers they are on the wire.
+        let body = json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": "retrieve_v", "site": {"budget": 8_454_144, "fits": 9_007_199_254_740_991u64}});
+        let r = skep_client::board::Rejection::of(&body).expect("a rejected document");
+        let v = Refusal::from(r.refused(&body)).to_value();
+        assert_eq!(v["site"], json!({"budget": 8_454_144, "fits": 9_007_199_254_740_991u64}), "{v}");
     }
 
     /// Checks that a verdict's name is the token its rejection dispatches on.

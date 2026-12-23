@@ -297,6 +297,7 @@ pub fn delivered_bytes(d: &Delivery) -> Vec<Vec<u8>> {
             DeliveryItem::Bytes(run) => run.to_vec(),
             DeliveryItem::Ref(_) => panic!("expected a content item, got a link reference"),
             DeliveryItem::Withheld { .. } => panic!("expected a content item, got a withheld ispan"),
+            DeliveryItem::LongValue { .. } => panic!("expected a value whole, got its length"),
         })
         .collect()
 }

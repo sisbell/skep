@@ -602,6 +602,20 @@ impl<T: Clone> Armed<T> {
     }
 }
 
+/// What a read of more of the draft's text than the board answers is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PastSite {
+    /// `too_many_items`, saying how many positions fit.
+    Fits,
+    /// `too_many_items`, with no count.
+    NoCount,
+    /// An answer past the client's cap: `DialError::TooLarge`.
+    TooLong,
+}
+
+/// A look a cell takes as a read of the draft's text reaches the board.
+type SiteLook = Box<dyn Fn(usize) + Send>;
+
 /// A board under test, its every answer armed or recorded.
 ///
 /// It holds the chain `board_term` reads — or no `H.1` at all, where one is
@@ -638,13 +652,25 @@ impl<T: Clone> Armed<T> {
 /// read answers it, and an `/op-at` `image` answering the draft's image at the
 /// position asked, the positions each kind asked recorded apart, or no answer,
 /// the death signal, a refusal or, for an `image`, the ispans a cell arms in its
-/// place; the `/health`
+/// place; a read of the draft's text of more positions than a cell arms the
+/// board to answer refused for its size, or answered past the client's cap, at
+/// `/op` and `/op-at` alike, each such read recorded, a look the cell takes as
+/// each reaches the board; the `/health`
 /// reads counted, one armed to panic once, and each held at a gate while it is
 /// shut; and its `/events` stream, none, a commit a millisecond without end
 /// where a cell arms one, or a live stream that says nothing where a cell arms
 /// that.
 struct Fake {
     chain: String,
+    /// The most positions of the draft's text one read is answered, where a
+    /// cell sets it, and what a longer one is answered.
+    site_most: Mutex<Option<(usize, PastSite)>>,
+    /// Each read of the draft's text, in order: the position an `/op-at` one
+    /// asked, none for one of `/op`, then where it began and its width.
+    site_asked: Mutex<Vec<(Option<u64>, usize, usize)>>,
+    /// A look the cell takes as each read of the draft's text reaches the
+    /// board, handed how many have: a write between two parts of one read.
+    at_site: Mutex<Option<SiteLook>>,
     no_head: AtomicBool,
     head_closed: AtomicBool,
     head_unreachable: AtomicBool,
@@ -787,6 +813,9 @@ impl Fake {
     fn on_chain(chain: &str) -> Arc<Fake> {
         Arc::new(Fake {
             chain: chain.to_string(),
+            site_most: Mutex::new(None),
+            site_asked: Mutex::new(Vec::new()),
+            at_site: Mutex::new(None),
             no_head: AtomicBool::new(false),
             head_closed: AtomicBool::new(false),
             head_unreachable: AtomicBool::new(false),
@@ -892,18 +921,50 @@ impl Fake {
         ispans
     }
 
+    /// Records a read of the draft's text, and lets the cell look at it.
+    ///
+    /// `at` is the position an `/op-at` read asked.
+    fn note_site(&self, at: Option<u64>, spec: &Value) {
+        let (from, width) = span(spec).unwrap_or((0, 0));
+        let asked = {
+            let mut asked = self.site_asked.lock().unwrap();
+            asked.push((at, from, width));
+            asked.len()
+        };
+        if let Some(look) = self.at_site.lock().unwrap().as_ref() {
+            look(asked);
+        }
+    }
+
     /// Returns the answer a `retrieve_v` of `text` gets, as of `as_of`.
     ///
     /// It delivers the positions `spec` names, one position more where the
     /// site is armed to deliver past them, or refuses `out_of_bounds` where
     /// they pass the text: the one answer `/op` and `/op-at` give a site read.
-    fn delivery(&self, text: &str, spec: &Value, as_of: u64) -> Response {
+    /// More positions than the board is armed to answer are refused first.
+    ///
+    /// # Errors
+    ///
+    /// `DialError::TooLarge` where the cell arms such a read's answer to run
+    /// past the client's cap.
+    fn delivery(&self, text: &str, spec: &Value, as_of: u64) -> Result<Response, DialError> {
         let (from, width) = span(spec).unwrap_or((0, 0));
+        if let Some((most, past)) = self.site_most.lock().unwrap().filter(|(most, _)| width > *most) {
+            let mut refused = json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": "retrieve_v"});
+            return match past {
+                PastSite::TooLong => Err(DialError::TooLarge { cap: 1 }),
+                PastSite::NoCount => Ok(ok(refused)),
+                PastSite::Fits => {
+                    refused["site"] = json!({"budget": 131_072, "fits": most});
+                    Ok(ok(refused))
+                }
+            };
+        }
         let width = width + usize::from(self.over_deliver.load(Ordering::SeqCst));
-        match text.get(from.saturating_sub(1)..from.saturating_sub(1) + width) {
+        Ok(match text.get(from.saturating_sub(1)..from.saturating_sub(1) + width) {
             Some(cut) if from > 0 => ok(json!({"resp": "delivery", "items": [{"content": cut}], "as_of": as_of})),
             _ => ok(json!({"resp": "rejected", "code": "out_of_bounds", "disposition": "permanent", "op": "retrieve_v"})),
-        }
+        })
     }
 
     /// The `/health` gate shut: each read waits there until it opens.
@@ -1068,8 +1129,9 @@ impl Dialer for Fake {
                 if self.site_closed.load(Ordering::SeqCst) {
                     return Ok(closed());
                 }
+                self.note_site(None, &body["specs"][0]);
                 let text = self.text.lock().unwrap().clone();
-                return Ok(self.delivery(&text, &body["specs"][0], self.read_as_of()));
+                return self.delivery(&text, &body["specs"][0], self.read_as_of());
             }
             if self.op_unreachable.load(Ordering::SeqCst) {
                 return Err(DialError::Connect("the board is not answering".into()));
@@ -1122,6 +1184,7 @@ impl Dialer for Fake {
             let site = body["frame"]["op"].as_str() == Some("retrieve_v");
             if site {
                 self.at_site_reads.lock().unwrap().push(at);
+                self.note_site(Some(at), &body["frame"]["specs"][0]);
             } else {
                 self.at_reads.lock().unwrap().push(at);
             }
@@ -1136,7 +1199,7 @@ impl Dialer for Fake {
             }
             if site {
                 let text = self.text_at.lock().unwrap().get(&at).cloned().unwrap_or_else(|| self.text.lock().unwrap().clone());
-                return Ok(self.delivery(&text, &body["frame"]["specs"][0], at));
+                return self.delivery(&text, &body["frame"]["specs"][0], at);
             }
             let region = &body["frame"]["region"][0];
             let from = region["start"].as_str().and_then(|s| s.strip_prefix("1.")).and_then(|s| s.parse().ok()).unwrap_or(1);

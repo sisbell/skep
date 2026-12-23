@@ -142,8 +142,16 @@ impl fmt::Debug for Op {
             Op::FollowLink { a, slot } => {
                 f.debug_struct("FollowLink").field("a", a).field("slot", slot).finish()
             }
-            Op::RetrieveV { specs } => f.debug_struct("RetrieveV").field("specs", specs).finish(),
-            Op::RetrieveI { spans } => f.debug_struct("RetrieveI").field("spans", spans).finish(),
+            Op::RetrieveV { specs, longest_value } => f
+                .debug_struct("RetrieveV")
+                .field("specs", specs)
+                .field("longest_value", longest_value)
+                .finish(),
+            Op::RetrieveI { spans, longest_value } => f
+                .debug_struct("RetrieveI")
+                .field("spans", spans)
+                .field("longest_value", longest_value)
+                .finish(),
             Op::ContentFrontier { doc } => {
                 f.debug_struct("ContentFrontier").field("doc", doc).finish()
             }

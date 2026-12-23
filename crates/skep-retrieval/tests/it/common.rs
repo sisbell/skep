@@ -17,7 +17,7 @@ use skep_kernel::{CheckpointPolicy, Durability, Kernel, KernelConfig, SaltSource
 use skep_namespace::{HasM3, M3Rec, M3State, PrincipalId, FIRST_ORDINARY_DOCUMENT};
 use skep_retrieval::{
     CompareError, CompareGoOn, ComparePage, CompareRegion, CompareReport, Delivery, DeliveryItem, Query,
-    RegionSpec, Spec,
+    RegionSpec, RetrieveError, Spec,
 };
 
 // ---- the minimal engine assembly (composition contract) ----
@@ -317,9 +317,19 @@ pub fn positions(d: &Delivery) -> usize {
             DeliveryItem::Withheld { width, .. } => {
                 usize::try_from(width).expect("a test width fits a usize")
             }
-            DeliveryItem::Content(_) | DeliveryItem::Ref(_) => 1,
+            DeliveryItem::Content(_) | DeliveryItem::Ref(_) | DeliveryItem::LongValue { .. } => 1,
         })
         .sum()
+}
+
+/// RETRIEVEV through `readable`, every value whole and its bytes weighed by
+/// nobody: the masked form as a cell that asks nothing of either reads it.
+pub fn masked(
+    q: &Query<'_, World>,
+    specs: &[Spec],
+    readable: &dyn Fn(&Address) -> bool,
+) -> Result<Delivery, RetrieveError> {
+    q.retrieve_v_masked(specs, readable, None, &mut |_| Ok(()))
 }
 
 /// doc1 arranged with content a, b, c (ca1..ca3).

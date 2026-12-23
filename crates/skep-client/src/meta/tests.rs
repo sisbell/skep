@@ -251,18 +251,3 @@ fn a_read_of_words_stops_at_the_value_that_passes_its_bound() {
     }
     assert_eq!(board().within(&[vec![], vec![]], 0).unwrap(), ["", ""], "a name of no words weighs nothing");
 }
-
-#[test]
-fn a_read_in_parts_holds_the_boards_budget_and_the_dialers_cap() {
-    let shape = |parts: Vec<Vec<Stretch>>| parts.into_iter().map(|part| part.into_iter().map(|s| (s.span, s.into, s.width)).collect::<Vec<_>>()).collect::<Vec<_>>();
-    assert_eq!(shape(cut(&[], |_| 0)), Vec::<Vec<_>>::new());
-    assert_eq!(shape(cut(&[0], |_| 0)), Vec::<Vec<_>>::new(), "no position is asked for nothing");
-    assert_eq!(shape(cut(&[131_072], |_| 0)), [[(0, 0, 131_072)]]);
-    assert_eq!(shape(cut(&[131_073], |_| 0)), [[(0, 0, 131_072)], [(0, 131_072, 1)]]);
-    assert_eq!(shape(cut(&[3, 0, 131_071], |_| 0)), [vec![(0, 0, 3), (2, 0, 131_069)], vec![(2, 131_069, 2)]]);
-    // No more positions than an answer within the cap has room for, and one
-    // at least.
-    let room = (MAX_ANSWER_BYTES - frames::I_DELIVERY_ENVELOPE) as u64;
-    assert_eq!(shape(cut(&[5], |_| room / 2)), [[(0, 0, 2)], [(0, 2, 2)], [(0, 4, 1)]]);
-    assert_eq!(shape(cut(&[2], |_| u64::MAX)), [[(0, 0, 1)], [(0, 1, 1)]]);
-}

@@ -354,7 +354,7 @@ fn the_file_names_every_shape_call_and_event() {
         "  before: string | AnchorPiece | null;\n  after: string | AnchorPiece | null;\n",
         "export interface AnchorPiece {\n  burst: string;\n  offset: number;\n}\n",
         "  span?: { start: string; width: string }[];\n",
-        "  site: { addr?: string; index?: number; operand?: 'first' | 'second'; region?: number; slot?: number; fault?: string; as_of?: number; current?: number };\n",
+        "  site: { addr?: string; index?: number; operand?: 'first' | 'second'; region?: number; slot?: number; fault?: string; as_of?: number; current?: number; budget?: number; fits?: number };\n",
         "  unwritable?: string;\n  unwritable_class?: 'full' | 'read_only' | 'other';\n",
         "  opened_at?: number;\n  another_window?: true;\n",
         "export interface AnotherWindowEvent {\n  board: string;\n  another_window: boolean;\n}\n",

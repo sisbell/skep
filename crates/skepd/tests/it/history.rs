@@ -1305,3 +1305,39 @@ fn a_metadata_list_below_the_reclaim_floor_answers_each_document_in_its_place() 
     assert_eq!((st, &alone["docs"][0]), (200, reclaimed), "the home alone answers the same entry: {alone}");
     sd.shutdown();
 }
+
+/// A DELIVERY AT A PAST POSITION IS THE HEAD'S, whatever ends it or shortens
+/// it: a composite value in the shorter of its two forms, a value given by
+/// its length, and a read refused for its size with the budget it met and
+/// what fits, by position and by identity, are the same documents through
+/// `/op-at` at the head's position as through `/op`; and what fits is
+/// answered there too.
+#[test]
+fn a_delivery_at_a_past_position_is_shortened_and_refused_as_at_the_head() {
+    let (_dir, _sd, port, token) = claimant_signed();
+    let long = "x".repeat(2_300_000);
+    let zeros = "00".repeat(64);
+    let doc = draft_with(port, &token, "a");
+    let insert = format!(r#"{{"op":"insert","doc":"{doc}","at":{{"subspace":"1","ordinal":"2"}},"values":[{{"atom_hex":"{zeros}"}},{{"atom":"{long}"}},{{"atom":"{long}"}}]}}"#);
+    let acked = op(port, Some(&token), &insert);
+    let (first, at) = (expect_resp(&acked, "ack_addr")["addr"].as_str().expect("an address").to_string(), acked["at"].as_u64().expect("a position"));
+    let by_position = |width: u32, member: &str| format!(r#"{{"op":"retrieve_v","specs":[{{"doc":"{doc}","span":{{"start":"1.1","width":"0.{width}"}}}}]{member}}}"#);
+    let by_identity = |width: u32, member: &str| format!(r#"{{"op":"retrieve_i","spans":[{{"start":"{first}","width":"{width}"}}]{member}}}"#);
+    let same = |frame: &str| {
+        let (now, then) = (op(port, Some(&token), frame), op_at_ok(port, Some(&token), at, frame));
+        assert_eq!(now.to_string(), then.to_string(), "the same document at the head and at {at}");
+        now
+    };
+    // The first two positions, then all four: the zeros as hex, and the
+    // second long value past the bytes an answer may take.
+    assert_eq!(same(&by_position(2, ""))["items"], json!([{"content": "a"}, {"atom_hex": zeros}]));
+    assert_eq!(same(&by_identity(1, ""))["items"][0]["value"], json!({"atom_hex": zeros}));
+    assert_eq!(same(&by_position(4, ""))["site"], json!({"budget": 8_454_144, "fits": 3}));
+    assert_eq!(same(&by_identity(3, ""))["site"], json!({"budget": 8_454_144, "fits": 2}));
+    assert_eq!(same(&by_position(3, ""))["items"].as_array().map(Vec::len), Some(3), "what fits is answered");
+    let mark = |bytes: u64| json!({"long_value": {"bytes": bytes, "width": "1"}});
+    let marked = r#","longest_value":63"#;
+    assert_eq!(same(&by_position(4, marked))["items"], json!([{"content": "a"}, mark(64), mark(2_300_000), mark(2_300_000)]));
+    let values: Vec<Value> = same(&by_identity(3, marked))["items"].as_array().expect("items").iter().map(|item| item["value"].clone()).collect();
+    assert_eq!(values, [mark(64), mark(2_300_000), mark(2_300_000)]);
+}

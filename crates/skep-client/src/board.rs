@@ -66,6 +66,8 @@ use crate::origin::Origin;
 
 pub(crate) mod answers;
 pub mod frames;
+#[cfg(any(feature = "search", feature = "tree"))]
+pub mod parts;
 #[cfg(test)]
 pub(crate) mod fake;
 #[cfg(test)]
@@ -618,8 +620,11 @@ impl fmt::Debug for Board {
 /// `doc`, draft or account, `already_published`'s member; `index` an entry
 /// in a list — an `ispans` entry at `kept_place_moved` and
 /// `stray_place_unrecorded`, a deposit's entry in its own list at the six
-/// deposit tokens; `fault` a code's own sub-token where one rides. Empty
-/// where the code carries no site.
+/// deposit tokens; `fault` a code's own sub-token where one rides; `budget`
+/// and `fits` ride a delivery's `too_many_items` alone, and say which budget
+/// the read met and how many of the positions it asked that budget lets by
+/// (`parts::read_parts` goes on by them). Empty where the code carries no
+/// site.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Site {
     /// `site.addr`.
@@ -628,6 +633,19 @@ pub struct Site {
     pub index: Option<u64>,
     /// `site.fault`.
     pub fault: Option<String>,
+    /// `site.budget`: the figure of the budget a delivery was refused at.
+    pub budget: Option<u64>,
+    /// `site.fits`: how many of the positions a delivery asked, from the
+    /// first, that budget lets by.
+    pub fits: Option<u64>,
+}
+
+impl Site {
+    /// Reads a refusal's `site` member, each part where the refusal fills it.
+    fn of(site: &Value) -> Site {
+        let text = |member: &str| site[member].as_str().map(str::to_string);
+        Site { addr: text("addr"), index: site["index"].as_u64(), fault: text("fault"), budget: site["budget"].as_u64(), fits: site["fits"].as_u64() }
+    }
 }
 
 /// A `rejected` document, decoded (wire.md §Rejections).
@@ -654,11 +672,7 @@ impl Rejection {
             code: v["code"].as_str().unwrap_or("?").to_string(),
             detail: v["detail"].as_str().map(str::to_string),
             op: v["op"].as_str().map(str::to_string),
-            site: Site {
-                addr: v["site"]["addr"].as_str().map(str::to_string),
-                index: v["site"]["index"].as_u64(),
-                fault: v["site"]["fault"].as_str().map(str::to_string),
-            },
+            site: Site::of(&v["site"]),
         })
     }
 
@@ -676,11 +690,7 @@ impl Rejection {
             code: code.to_string(),
             detail: entry["detail"].as_str().map(str::to_string),
             op: Some(op.to_string()),
-            site: Site {
-                addr: entry["site"]["addr"].as_str().map(str::to_string),
-                index: entry["site"]["index"].as_u64(),
-                fault: entry["site"]["fault"].as_str().map(str::to_string),
-            },
+            site: Site::of(&entry["site"]),
         })
     }
 

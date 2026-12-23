@@ -16,7 +16,7 @@ readme = "README.md"
 # The library every acting client embeds, its `search` feature on: the
 # shell's half of search — the feed consumer, the index directory, the
 # bridge's two calls over the index (the search and the document index's
-# listing) and the state event's ten arms — is what `feed` consumes,
+# listing) and the state event's twelve arms — is what `feed` consumes,
 # `shell`'s `search` row reading the call's bound and options beside it,
 # and the text edit (`shell/text.rs`) the delivery budget it reads a
 # draft's text in parts of (`search::MAX_DELIVERY_ITEMS`) — beside the

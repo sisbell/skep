@@ -225,6 +225,19 @@ fn fixture(name: &str) -> Response {
             ]),
             as_of: Seq(9),
         },
+        // A composite value given by its length, between two runs it parts.
+        "delivery_long_value" => Response::Delivery {
+            items: Delivery(vec![
+                DeliveryItem::Bytes(b"a"[..].into()),
+                DeliveryItem::LongValue { bytes: 4_000_000 },
+                DeliveryItem::Bytes(b"b"[..].into()),
+            ]),
+            as_of: Seq(9),
+        },
+        "i_delivery_long_value" => Response::IDelivery {
+            items: vec![IItem { at: a(&[1, 0, 1, 0, 1, 0, 1, 3]), width: n(1), value: IValue::LongValue { bytes: 4_000_000 } }],
+            as_of: Seq(9),
+        },
         // The read by identity: one item per stretch of
         // the positions asked — two per-byte values, a composite value on
         // its own, and three positions the document never minted, `null` —
@@ -589,6 +602,16 @@ fn fixture(name: &str) -> Response {
                 fault: Some(SpanFault::NotOrdinalLevel),
                 ..FaultSite::default()
             }),
+            detail: None,
+            io_kind: None,
+        }),
+        // A delivery past the answer's bytes: the bound it met and how many
+        // of the positions asked fit it, two numbers under the site.
+        "rejected_delivery" => Response::Rejected(Rejection {
+            op: OpKind::RetrieveV,
+            code: RejectCode::TooManyItems,
+            disposition: Disposition::Permanent,
+            site: Some(FaultSite { budget: Some(skep_febe::Response::MAX_ANSWER_BYTES as u64), fits: Some(2), ..FaultSite::default() }),
             detail: None,
             io_kind: None,
         }),
@@ -1744,7 +1767,7 @@ fn doc_states_the_largest_single_answer() {
     for figure in [
         format!("one file of up to **{} MiB**", skep_media::limits::MAX_BLOB_BYTES >> 20),
         format!("at most **{} MiB** of entries", skep_core::limits::MAX_CHANGES_PAGE_BYTES >> 20),
-        format!("`MAX_DELIVERY_ITEMS` = {} items", skep_retrieval::MAX_DELIVERY_ITEMS),
+        format!("`MAX_DELIVERY_ITEMS` = {} items, and at {} bytes, head and body", skep_retrieval::MAX_DELIVERY_ITEMS, grouped(skep_febe::Response::MAX_ANSWER_BYTES)),
         format!("`MAX_ANSWER_SPANS` = {} spans", skep_discovery::MAX_ANSWER_SPANS),
         format!("`MAX_COMPARE_PAIRS` = {} pairs", skep_retrieval::MAX_COMPARE_PAIRS),
     ] {
@@ -2207,7 +2230,8 @@ fn doc_states_the_read_refusals_budgets_through_their_constants() {
 }
 
 /// Each read's answer cap, read through its constant: the `retrieve_v`
-/// and `retrieve_i` entries' delivery budget, the `image` entry's page,
+/// and `retrieve_i` entries' delivery budgets, in positions and in bytes,
+/// with the most a refusal says fits, the `image` entry's page,
 /// the `find_links_ftt` entry's links, the windowed forms' region and
 /// values page, and §The response envelope's `link_value_page` and
 /// `compare_page`.
@@ -2217,6 +2241,16 @@ fn doc_states_each_reads_answer_cap_through_its_constant() {
     use skep_retrieval::{MAX_COMPARE_OPERAND_BLOCKS, MAX_DELIVERY_ITEMS};
     assert_eq!(figure_after(&op_row("retrieve_v"), "`MAX_DELIVERY_ITEMS` = "), MAX_DELIVERY_ITEMS, "the `retrieve_v` entry states its delivery budget");
     assert_eq!(figure_after(&op_row("retrieve_i"), "`MAX_DELIVERY_ITEMS` = "), MAX_DELIVERY_ITEMS, "the `retrieve_i` entry states its delivery budget");
+    let bytes = format!("{} bytes", grouped(skep_febe::Response::MAX_ANSWER_BYTES));
+    for read in ["retrieve_v", "retrieve_i"] {
+        assert!(op_row(read).contains(&bytes), "the `{read}` entry states its answer's bytes, {bytes:?}");
+    }
+    let parts = prose_after("\n## Operations", "\n**Reading in parts.**", &["\n**`"]);
+    let budgets = format!("the bound the read passed, {} or {}", MAX_DELIVERY_ITEMS, skep_febe::Response::MAX_ANSWER_BYTES);
+    assert!(parts.contains(&budgets), "the two figures a refusal's `budget` is, {budgets:?}");
+    assert_eq!(skep_febe::FaultSite::MOST_FITS, (1 << 53) - 1);
+    let machine = prose("\n**Machine-bounded integers**", &["\n**Spans**"]);
+    assert!(parts.contains("`fits` is said at 2^53 − 1 at most") && machine.contains("`fits` is 2^53 − 1 at most"), "the most `fits` says");
     let page = format!("the first {MAX_IMAGE_ISPANS}, each whole");
     assert!(op_row("image").contains(&page), "the `image` entry states its page, {page:?}");
     let links = format!("{} links (`MAX_FOUND_LINKS`)", grouped(MAX_FOUND_LINKS));
@@ -2235,6 +2269,19 @@ fn doc_states_each_reads_answer_cap_through_its_constant() {
     }
     let compare = prose_after("\n## The response envelope", "\n**`compare_page`** —", &["\n**`", "\n### ", "\n## "]);
     assert_eq!(figure_after(&compare, "`MAX_COMPARE_OPERAND_BLOCKS` = "), MAX_COMPARE_OPERAND_BLOCKS, "`compare_page` states an operand's page");
+}
+
+/// The cap on the values one `insert` or one `edit` mints is stated in both
+/// entries at the figure the codec refuses past, and a frame at it parses.
+#[test]
+fn doc_states_the_cap_on_the_values_one_write_mints() {
+    let cap = 262_144;
+    let frame = |values: usize| format!(r#"{{"as_of":7,"at":{{"ordinal":"1","subspace":"1"}},"doc":"1.0.1.0.1","op":"insert","values":["{}"]}}"#, "x".repeat(values));
+    assert!(JsonCodec.parse(frame(cap).as_bytes()).is_ok(), "the cap parses");
+    assert!(JsonCodec.parse(frame(cap + 1).as_bytes()).is_err(), "one value more does not");
+    for write in ["insert", "edit"] {
+        assert!(op_row(write).contains(&format!("more than {} values", grouped(cap))), "the `{write}` entry states the cap");
+    }
 }
 
 /// The record's cap, the shot's frame budget and the feed's resident
@@ -2417,7 +2464,7 @@ fn doc_response_examples_match_the_codec() {
     // documents. A shape in one and not the other is a drift — and adding
     // one to the oracle is exactly what an author does to quiet it, after
     // which the shape ships undocumented and both lists pass. (A new
-    // `Response` VARIANT is caught by the compiler at `j_response`, not by
+    // `Response` VARIANT is caught by the compiler at `response_bytes`, not by
     // either list; this catches a shape that reaches the wire without
     // reaching both.)
     let mut oracle: Vec<&str> = skepd::fuzz_support::RESP_SHAPES.to_vec();

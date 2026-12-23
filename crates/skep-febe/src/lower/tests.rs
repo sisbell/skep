@@ -681,7 +681,7 @@ fn flat_variants_lower_to_the_same_named_code() {
         RetrieveError::MalformedSpec { index: 0, fault: SpanFault::NotOrdinalLevel },
         RejectCode::MalformedSpan,
     );
-    same_name(RetrieveError::TooManyItems);
+    same_name(RetrieveError::TooManyItems { budget: 1, fits: Nat::from(0u32) });
     same_name(LinesError::DocNotRegistered);
     same_name(LinesError::NotContentSubspace { index: 0 });
     same_name(LinesError::RangeNotPresent { index: 0 });
@@ -764,7 +764,7 @@ fn the_durability_arm_carries_the_io_kind_and_no_other_arm_does() {
         let rej = lower_txn(OpKind::Insert, e);
         assert_eq!(rej.io_kind, None, "{arm} is no I/O failure and carries no kind");
     }
-    let rej = lower_read(OpKind::RetrieveV, RetrieveError::TooManyItems);
+    let rej = lower_read(OpKind::RetrieveV, RetrieveError::TooManyItems { budget: 1, fits: Nat::from(0u32) });
     assert_eq!(rej.io_kind, None, "a read's refusal carries no kind");
 }
 

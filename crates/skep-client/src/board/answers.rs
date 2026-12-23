@@ -1148,7 +1148,8 @@ pub(crate) fn first_atom(v: &Value) -> Option<Vec<u8>> {
 /// apiece: an item holds one position where it is an atom, and as many as
 /// it carries otherwise — a `content` item's bytes or a `hex` run's, one a
 /// position, which the board may join across specs; a `withheld` item's
-/// width; any other kind's `width`, one where it carries none — so each
+/// width; any other kind's `width`, one where it carries none, a composite
+/// value given by its length among them, whose bytes were not asked — so each
 /// position's item is found whatever the board joined. An `atom_hex` that
 /// does not decode is `None` at its position, as [`first_atom`] reads it.
 ///
@@ -1174,7 +1175,7 @@ pub(crate) fn delivery_atoms_at(v: &Value, positions: usize) -> Option<Vec<Optio
         } else if let Some(withheld) = item.get("withheld") {
             withheld["width"].as_str().and_then(|w| w.parse().ok())?
         } else {
-            item["width"].as_str().and_then(|w| w.parse().ok()).unwrap_or(1)
+            usize::try_from(other_kinds_width(item)).ok()?
         };
         // Held to the positions asked before a width is taken at its word.
         if width > positions - atoms.len().min(positions) {
@@ -1185,10 +1186,20 @@ pub(crate) fn delivery_atoms_at(v: &Value, positions: usize) -> Option<Vec<Optio
     (atoms.len() == positions).then_some(atoms)
 }
 
+/// Returns how many positions an item of no kind read by name holds.
+///
+/// A kind that holds positions carries its width inside the kind, where the
+/// `withheld` item carries its own (wire.md §Content values), so a client
+/// that does not know the kind keeps the item in its place and its count of
+/// positions runs on. One that carries no width holds one position.
+fn other_kinds_width(item: &Value) -> u64 {
+    item.as_object().into_iter().flat_map(serde_json::Map::values).find_map(|kind| kind["width"].as_str()?.parse().ok()).unwrap_or(1)
+}
+
 /// One item of a `delivery`, as the wire types it (wire.md §Value encodings).
 ///
 /// It comes before the search index's own typing: a `content` item's bytes
-/// or a `hex` run's, an `atom`/`atom_hex` at one position, a `withheld` ispan
+/// or a `hex` run's, a composite value at one position, a `withheld` ispan
 /// at its width with its origin, and an item kind this crate does not know,
 /// kept at the width it carries by the wire's forward rule.
 #[cfg_attr(not(feature = "search"), allow(dead_code))]
@@ -1198,7 +1209,8 @@ pub(crate) enum Delivered {
     ///
     /// The bytes are one per position.
     Text(Vec<u8>),
-    /// An `atom` or `atom_hex`: one position, a composite value.
+    /// An `atom`, an `atom_hex`, or a `long_value`, which gives the value by
+    /// its length: one position, a composite value.
     Atom,
     /// A `withheld` ispan: `width` positions, the origin document's address.
     Withheld { origin: String, width: u64 },
@@ -1226,14 +1238,13 @@ pub(crate) fn delivery(v: &Value) -> Option<(Vec<Delivered>, u64)> {
             Delivered::Text(text.as_bytes().to_vec())
         } else if let Some(hex) = item["hex"].as_str() {
             Delivered::Text(crate::hex::decode(hex)?)
-        } else if item.get("atom").is_some() || item.get("atom_hex").is_some() {
+        } else if ["atom", "atom_hex", "long_value"].iter().any(|kind| item.get(kind).is_some()) {
             Delivered::Atom
         } else if let Some(w) = item.get("withheld") {
             let width = w["width"].as_str().and_then(|w| w.parse().ok())?;
             Delivered::Withheld { origin: w["origin"].as_str()?.to_string(), width }
         } else {
-            let width = item["width"].as_str().and_then(|w| w.parse().ok()).unwrap_or(1);
-            Delivered::Unknown { width }
+            Delivered::Unknown { width: other_kinds_width(item) }
         };
         items.push(typed);
     }

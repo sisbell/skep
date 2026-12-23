@@ -302,14 +302,15 @@ fn halted_line(path: &Path, why: &str) -> String {
 
 /// Returns the line an `index` event's state asks of the log, with its arm.
 ///
-/// The state is skep-shell's `IndexState`, three of whose arms ask an act of
+/// The state is skep-shell's `IndexState`, five of whose arms ask an act of
 /// whoever runs the adapter (search.md §5.1, §5.6, §7.4): `busy`, another
 /// process holding the index's directory, as a dev provider over the same
 /// `--dir` does — a second adapter waits for the first at the start, the
 /// store's lock its own — `newer_skep`, the file a newer skep's,
-/// faced and searched not; and `past_the_ceiling`, units left out past the
-/// index's ceiling. `index_dir` is the directory the line names. `None` for
-/// every other arm.
+/// faced and searched not; `older_board`, a board that does not know the
+/// index's read; `past_the_ceiling`, units left out past the index's ceiling;
+/// and `refused_for_size`, documents left out for their size. `index_dir` is
+/// the directory the line names. `None` for every other arm.
 fn index_line(state: &Value, index_dir: &str) -> Option<(&'static str, String)> {
     match state["arm"].as_str()? {
         "busy" => Some((
@@ -331,6 +332,19 @@ fn index_line(state: &Value, index_dir: &str) -> Option<(&'static str, String)> 
                 ),
             ))
         }
+        "older_board" => Some((
+            "older_board",
+            format!(
+                "the search index at {index_dir} stands still: the board does not know the read the index makes and may run an older skep than this adapter, so nothing published or written since is found — run the board on this adapter's skep; the index then goes on by itself"
+            ),
+        )),
+        "refused_for_size" => Some((
+            "refused_for_size",
+            format!(
+                "the search index at {index_dir} leaves out {} documents the board would not answer for their size, and search and places answer without them: the index's refresh, in a shell's window, asks for them again",
+                state["count"]
+            ),
+        )),
         "past_the_ceiling" => Some((
             "past_the_ceiling",
             format!(
@@ -345,10 +359,10 @@ fn index_line(state: &Value, index_dir: &str) -> Option<(&'static str, String)> 
 /// Returns the line a face's build of the index says at its end.
 ///
 /// A build is its face's `building` or `widening`, `took` from the first
-/// heard to the first arm past both, `busy` and `none` aside: `complete`, as
-/// of the position the index reached, or another the state names — a floor,
-/// a ceiling, units unplaced, a newer skep's file — in which the build ended
-/// all the same. `face` is the session the face is, `None` for the published
+/// heard to the first arm past both, `busy`, `none` and `older_board` aside:
+/// `complete`, as of the position the index reached, or another the state
+/// names — a floor, a ceiling, units unplaced, documents refused for their
+/// size, a newer skep's file — in which the build ended all the same. `face` is the session the face is, `None` for the published
 /// face.
 fn built_line(index_dir: &str, face: Option<&str>, state: &Value, took: Duration) -> String {
     let whose = face.map_or_else(|| "the published documents".to_string(), |session| format!("session {session}'s reading"));
@@ -366,8 +380,8 @@ fn built_line(index_dir: &str, face: Option<&str>, state: &Value, took: Duration
 /// was said for has answered otherwise, which is said too — a busy the board's
 /// history caused at the index's resume ends at a later poll, and one another
 /// process's lock causes never does. A face's build is timed from its first
-/// `building` or `widening` to the first arm past both, `busy` and `none`
-/// aside, and its end said once (`built_line`).
+/// `building` or `widening` to the first arm past both, `busy`, `none` and
+/// `older_board` aside, and its end said once (`built_line`).
 #[derive(Debug, Default)]
 struct IndexSaid {
     /// The arms said, of those `index_line` reads.
@@ -396,7 +410,8 @@ impl IndexSaid {
             "building" | "widening" => {
                 self.building.entry(face.clone()).or_insert_with(Instant::now);
             }
-            "busy" | "none" | "" => {}
+            // A build an older board holds up has not ended.
+            "busy" | "none" | "older_board" | "" => {}
             _ => {
                 if let Some(began) = self.building.remove(&face) {
                     lines.push(built_line(index_dir, face.as_deref(), state, began.elapsed()));

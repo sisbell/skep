@@ -423,10 +423,11 @@ fn a_position_of_a_read_by_identity_takes_its_room_at_most() {
     let example = r#"{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},{"at":"1.0.1.0.1.0.1.3","value":{"atom":"chunk"},"width":"1"},{"at":"1.0.1.0.1.0.1.4","value":null,"width":"3"}],"resp":"i_delivery"}"#;
     let first = r#"{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},"#;
     assert!(example.contains(first) && first.len() == 46 + 1 + addr.len());
-    // The answer's envelope at its widest — the largest `as_of` — takes the
-    // room the constant gives it.
+    // The answer's envelope at its widest — the largest `as_of` — and the
+    // head the board sends before it stand well inside the room the constant
+    // gives them, which is what the board weighs them at.
     let widest = json!({"as_of": u64::MAX, "items": [], "resp": "i_delivery"}).to_string();
-    assert!(widest.len() <= frames::I_DELIVERY_ENVELOPE, "{widest}");
+    assert!(widest.len() + 512 <= frames::I_DELIVERY_ENVELOPE, "{widest}");
     // A part of the delivery budget at that room, under a short address,
     // fits the dialer's cap; under a long one it does not, so a reader sizes
     // its parts by the room.
@@ -434,6 +435,20 @@ fn a_position_of_a_read_by_identity_takes_its_room_at_most() {
     let envelope = frames::I_DELIVERY_ENVELOPE;
     assert!(budget * (frames::I_ITEM_ROOM + 13) + envelope <= crate::dial::MAX_ANSWER_BYTES);
     assert!(budget * (frames::I_ITEM_ROOM + 22) + envelope > crate::dial::MAX_ANSWER_BYTES);
+}
+
+/// A content read's longest value wanted is one number beside what it asks,
+/// on both reads, and a frame without it is as it was.
+#[test]
+fn a_content_read_carries_the_longest_value_it_wants() {
+    let by_position = frames::retrieve_v("1.0.1.0.1", 3, 5);
+    let by_identity = frames::retrieve_i(&[("1.0.1.0.1.0.1.1", 2)]);
+    for frame in [by_position, by_identity] {
+        assert_eq!(frame.get("longest_value"), None);
+        let mut marked = frames::with_longest_value(frame.clone(), 0);
+        assert_eq!(marked.as_object_mut().and_then(|members| members.remove("longest_value")), Some(json!(0)));
+        assert_eq!(marked, frame, "and nothing else moves");
+    }
 }
 
 /// A read by identity answers one value a position, `null` in its place.
@@ -563,6 +578,11 @@ fn a_rejection_carries_its_site_where_the_code_names_one() {
     assert_eq!((old.key(), old.detail(), old.site().index, old.op()), ("old_refused", Some("superseded"), Some(0), Some("publish")));
     let bare = Rejection::of(&json!({"code":"signed_session_required","disposition":"permanent","op":"publish","resp":"rejected"})).unwrap();
     assert_eq!(*bare.site(), Site::default());
+    // A refused delivery's two numbers, whole and in a list's entry.
+    let past = json!({"code":"too_many_items","disposition":"permanent","op":"retrieve_v","resp":"rejected","site":{"budget":8_454_144,"fits":3}});
+    for refused in [Rejection::of(&past).unwrap(), Rejection::of_entry(&past, "retrieve_v").unwrap()] {
+        assert_eq!(*refused.site(), Site { budget: Some(8_454_144), fits: Some(3), ..Site::default() });
+    }
 }
 
 /// wire.md §Rejections: a walk keys on the `detail` of the two families

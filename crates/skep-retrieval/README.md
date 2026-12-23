@@ -9,7 +9,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   in the order asked: a maximal run of single-byte positions as one
   `Bytes` item, an atom as its own `Content` item, a link position as
   its address; `retrieve_v_masked` withholds each ispan whose origin the
-  caller's predicate cannot read.
+  caller's predicate cannot read, gives an atom longer than the caller
+  wants by its length, and asks the caller's `Weigher` of each item before
+  it keeps it.
 - **`line_numbers`** — a document's line numbers, with no text moved:
   the line each listed position lies on, the position each listed line
   starts at, and the line count, counted from the content store's
@@ -37,7 +39,9 @@ Read-only by construction: no transaction, no lock, no write path —
 every query pins one immutable snapshot. `retrieve_v`, `line_numbers`,
 `compare` and `find_docs_containing` refuse a request past their budgets
 rather than answer part of it; a page of `compare_page` says on itself
-that it is a page, and where the rest begins.
+that it is a page, and where the rest begins. `retrieve_v` has two, one in
+positions and the weigher's, and a refusal at either says how many of the
+positions asked it lets by.
 
 ## License
 

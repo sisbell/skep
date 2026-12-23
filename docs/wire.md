@@ -129,7 +129,8 @@ The largest answer a client must accept is its route's:
 A frame answer on `/op` or `/op-at` is bounded by the read that makes
 it:
 
-- a delivery, at `MAX_DELIVERY_ITEMS` = 131072 items (§Content &
+- a delivery, by position or by identity, at `MAX_DELIVERY_ITEMS` =
+  131072 items, and at 8,454,144 bytes, head and body (§Content &
   provenance reads);
 - an endset or projection answer, at `MAX_ANSWER_SPANS` = 65536 spans;
 - a compare report, at
@@ -741,17 +742,29 @@ A frame is read whatever the order of its members, and in the lenient
 forms §Value encodings names. The daemon always writes the canonical
 forms.
 
-A positioned read answers the same bytes across repeats and daemon
-restarts:
+A positioned read answers the same bytes across repeats and restarts of
+one build of the daemon:
 
 - `POST /op-at`, for the same `at` and the same frame;
 - `GET /dump?at`, for the same `at`;
 - `GET /changes`, for the same `since`, `limit`, `under` and `drafts`.
 
-`GET /dump` and `GET /changes` depend on the reader's class too: the
-head's publication state, its grant state and the presented token's
-principal. Two readers of one class get the same bytes, and a guest's
-answer differs from an owner's.
+`POST /op-at`, `GET /dump` and `GET /changes` depend on the reader's
+class too: the head's publication state, its grant state and the
+presented token's principal. The class is judged at the head, at a past
+position too (§Reading history). Two readers of one class get the same
+bytes, and a guest's answer differs from an owner's.
+
+Another build of the daemon may spell a standing composite value in its
+other form (§Content values). The value is the same.
+
+Two things stand outside this:
+
+- a busy pool's refusal, `history_busy`, whole or in its place in a
+  list;
+- the time an answer gives for a commit, `time`, with `time_from`, the
+  word on where it was read. The board tells it as it can when it
+  answers (§Links (raw reads)).
 
 Below the journal's floor, `/op-at` and `/dump?at` answer
 `410 history_reclaimed`, never different bytes. The change feed is kept
@@ -793,6 +806,10 @@ own `400` refusal answers.
 - `slot`, `index` and `region` within a request;
 - a window's `n`, and the counts of links and homes that `count` and
   `homes` answer;
+- a content read's `longest_value`, and a `long_value` item's `bytes`
+  (§Content values);
+- `budget` and `fits` within a refused delivery's `site` (§Rejections).
+  `fits` is 2^53 − 1 at most;
 - `chain_depth`, and the figures `publish_cost` answers;
 - principal ids.
 
@@ -837,15 +854,31 @@ The *read form*, the items of a `delivery`:
 - A **maximal run of consecutive single-byte values** is one item:
   `{"content": "<str>"}` where the whole run is UTF-8, else
   `{"hex": "<hex>"}`. It spans one position per byte.
-- A **composite value** is an item of its own, at one position:
-  `{"atom": "<str>"}` where its bytes are UTF-8, else
-  `{"atom_hex": "<hex>"}`.
+- A **composite value** is an item of its own, at one position, in the
+  shorter of two forms:
+  - `{"atom": "<str>"}` where its bytes are UTF-8 and the JSON string
+    that spells them is no longer than their hex;
+  - else `{"atom_hex": "<hex>"}`. Its bytes may be UTF-8 all the same.
+
+  The string is spelled in JSON's shortest escapes. Those are two
+  characters for `"`, for `\` and for each of the bytes 08, 09, 0A, 0C
+  and 0D (hex), six for any other byte below 20 (hex), and one for every
+  other byte.
+- A **composite value given by its length** is
+  `{"long_value": {"bytes": n, "width": "1"}}`, at its one position. The
+  read asked for no value so long (`longest_value`, §Content &
+  provenance reads). `bytes` is the value's length.
 - A **link position** is `{"ref": "<address>"}`.
 - A **withheld ispan** is
   `{"withheld": {"origin": "<address>", "width": "<nat>"}}`: an ispan
   the reader may not read, at its own position. `origin` is the ispan's
   origin document and `width` its position count. Each withheld ispan is
   one item, even two from one origin. Only `retrieve_v` emits it.
+
+Later kinds of item may be added. Keep an item of a kind you do not know
+in its place, and read the items after it. It holds as many positions as
+the `width` inside its kind says, as a withheld ispan does, and one
+where its kind carries none.
 
 A read naming a document the reader may not read at all is refused
 `withheld` (§Rejections).
@@ -855,7 +888,7 @@ and `{"atom": "hello"}` spans one.
 
 A canonical request joins values the same way. A maximal per-byte run is
 one bare string, or one `{"hex"}` where it is not UTF-8. A composite
-value takes its atom form.
+value takes the form it is read back in, the shorter of its two.
 
 **Views** are `"audit"`, `"active"` or `"default"`. `"audit"` shows
 everything ever created, and `"active"` what is not retracted.
@@ -1013,9 +1046,9 @@ The member is absent on every `ack_addr` that committed:
 ```
 
 **`delivery`** — retrieve_v: `items` in the order the specs were sent.
-Each is a `content`, `hex`, `atom`, `atom_hex`, `ref` or `withheld` item
-(§Content values). This example delivers five per-byte positions and one
-link position:
+Each is a `content`, `hex`, `atom`, `atom_hex`, `ref`, `withheld` or
+`long_value` item (§Content values). This example delivers five per-byte
+positions and one link position:
 
 <!-- wire: response delivery -->
 ```json
@@ -1038,6 +1071,14 @@ as a withheld item at its own position:
 {"as_of":9,"items":[{"content":"a"},{"withheld":{"origin":"1.0.1.0.64","width":"3"}}],"resp":"delivery"}
 ```
 
+One composite value of 4,000,000 bytes between two per-byte positions,
+answered by its length to a read whose `longest_value` is less:
+
+<!-- wire: response delivery_long_value -->
+```json
+{"as_of":9,"items":[{"content":"a"},{"long_value":{"bytes":4000000,"width":"1"}},{"content":"b"}],"resp":"delivery"}
+```
+
 **`i_delivery`** — retrieve_i, the read by identity. `items` holds one
 item for each stretch of the positions asked, in span order:
 
@@ -1057,6 +1098,13 @@ and three positions holding nothing:
 <!-- wire: response i_delivery -->
 ```json
 {"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.1","value":{"content":"hi"},"width":"2"},{"at":"1.0.1.0.1.0.1.3","value":{"atom":"chunk"},"width":"1"},{"at":"1.0.1.0.1.0.1.4","value":null,"width":"3"}],"resp":"i_delivery"}
+```
+
+A composite value given by its length is the item's `value`:
+
+<!-- wire: response i_delivery_long_value -->
+```json
+{"as_of":9,"items":[{"at":"1.0.1.0.1.0.1.3","value":{"long_value":{"bytes":4000000,"width":"1"}},"width":"1"}],"resp":"i_delivery"}
 ```
 
 **`frontier`** — content_frontier: `next` is the next unminted content
@@ -1738,7 +1786,7 @@ Fields:
     still work.
 * `site` — optional fault localization, present only where the store
   reported one:
-  `{"operand": "first"|"second"?, "region": n?, "slot": n?, "index": n?, "fault": "<span fault>"?, "addr": "<address>"?, "as_of": n?, "current": n?}`.
+  `{"operand": "first"|"second"?, "region": n?, "slot": n?, "index": n?, "fault": "<span fault>"?, "addr": "<address>"?, "as_of": n?, "current": n?, "budget": n?, "fits": n?}`.
   * `index` and `fault` place a malformed span in a multi-span request.
     Span faults are `not_ordinal_level`, `not_level_uniform`,
     `start_not_zero_free` and `start_too_shallow`.
@@ -1762,6 +1810,11 @@ Fields:
     last changed at (§Arrangement, the typed state). It is
     `doc_metadata`'s `arranged_at` of the address the edit names, or of
     the bare document for a deposit naming an older member.
+  * `budget` and `fits` ride a delivery's `too_many_items` alone, a
+    `retrieve_v`'s or a `retrieve_i`'s, always together. `budget` is the
+    figure of the bound the read passed. `fits` is how many of the
+    positions asked that bound lets by (§Content & provenance reads,
+    **Reading in parts.**).
 * `detail` — an optional message, always present on `unparseable`, where
   it says what failed to parse. On `credential_refused` it is a machine
   token, one a refusal, such as `signed_session_required`. It is the one
@@ -1772,6 +1825,14 @@ Fields:
 <!-- wire: response rejected_site -->
 ```json
 {"code":"malformed_span","disposition":"permanent","op":"retrieve_v","resp":"rejected","site":{"fault":"not_ordinal_level","index":1}}
+```
+
+A delivery past the bytes an answer may take, of which the first two
+positions fit:
+
+<!-- wire: response rejected_delivery -->
+```json
+{"code":"too_many_items","disposition":"permanent","op":"retrieve_v","resp":"rejected","site":{"budget":8454144,"fits":2}}
 ```
 
 An unparseable frame (unknown op, bad JSON, unknown field, malformed
@@ -2109,6 +2170,11 @@ Content and provenance reads (§Content & provenance reads):
   - a retrieve-v delivery of more than `MAX_DELIVERY_ITEMS` = 131072
     items, one per delivered position and one per withheld ispan;
   - a read by identity whose spans' widths, summed, pass that number;
+  - a delivery of either read that would weigh more than
+    `MAX_ANSWER_BYTES` = 8454144 bytes, head and body. Its first
+    position is answered whatever it weighs. At this bound and the two
+    above, the refusal says which was passed and how much of the read
+    fits it (§Rejections; §Content & provenance reads);
   - a read-link list whose links would carry more than that number of
     spans in all. An absent link counts none;
   - a read-link list whose answer would weigh more than
@@ -3458,6 +3524,8 @@ Arrangement. Each entry below names the ones its own members decide.
 of `values` is a §Content values write form. → `ack_addr` (the first
 minted I-address).
 
+- `malformed`, at the parse (§The request envelope): `values` holds more
+  than 262,144 values.
 - `empty_content`: `values` is empty.
 - `too_many_ispans`: the insert would leave the list it lands in past
   the list cap.
@@ -5175,12 +5243,60 @@ up to 4,096 link addresses. A single link is a list of one.
 
 **`retrieve_v`** — deliver the content of the given (doc, span) specs, in
 submitted order. → `delivery`. A delivery past `MAX_DELIVERY_ITEMS` =
-131072 items is refused whole: `too_many_items` (§Rejection codes).
+131072 items, or past 8,454,144 bytes, head and body, is refused whole:
+`too_many_items` (§Rejection codes). Its first position is answered
+whatever it weighs.
 
 <!-- wire: request retrieve_v -->
 ```json
 {"op":"retrieve_v","specs":[{"doc":"1.0.1.0.1","span":{"start":"1.1","width":"0.11"}}]}
 ```
+
+- The bytes are weighed as the delivery is built. A composite value
+  counts two for each of its own, and a single-byte value six. So a read
+  may be refused whose answer would have been shorter.
+- A read may carry `longest_value`, a number of bytes: the longest
+  composite value whose bytes it wants. A longer one is answered by its
+  length, as a `long_value` item (§Content values), and weighs as that
+  item.
+- A read without `longest_value` is answered every value whole. A run of
+  single-byte values comes whole whatever it says.
+
+This example asks for no composite value's bytes:
+
+<!-- wire: request retrieve_v -->
+```json
+{"longest_value":0,"op":"retrieve_v","specs":[{"doc":"1.0.1.0.1","span":{"start":"1.1","width":"0.11"}}]}
+```
+
+**Reading in parts.** A `retrieve_v` or a `retrieve_i` past a bound is
+asked again as fewer positions. The refusal's `site` says how many:
+
+- `budget` is the bound the read passed, 131072 or 8454144.
+- `fits` is how many of the positions asked that bound lets by. It
+  counts the request's own spans, end to end in the order sent. A
+  withheld ispan counts its `width`, and a position that holds nothing
+  counts as one.
+- Ask for that many, then for the rest.
+- `fits` speaks for the one bound. The other may refuse that many again,
+  with a smaller count.
+- A `fits` of 0, or of as many positions as were asked or more, says
+  nothing. Ask for the two halves.
+- `fits` is said at 2^53 − 1 at most.
+
+A part cut inside a character gives that part's run as `hex`. Join the
+parts' bytes before you read them as text.
+
+The parts of one `retrieve_v` must be of one state:
+
+- Parts that carry one `as_of` are.
+- Else read `doc_metadata` of the document once, after the last part. An
+  `arranged_at` above the first part's `as_of` means the text changed.
+  Read again from the start.
+- Or read every part at one position, by `/op-at` (§Reading history).
+
+A value a `retrieve_i` answers never changes, so its parts need no such
+check.
 
 **`retrieve_i`** — THE READ BY IDENTITY: deliver the values at the
 I-ADDRESSES the `spans` name. → `i_delivery`.
@@ -5199,11 +5315,23 @@ I-ADDRESSES the `spans` name. → `i_delivery`.
   the read (§The read predicate). A span into a document you may not read
   is refused `withheld`, naming that document.
 - A read of more than `MAX_DELIVERY_ITEMS` = 131072 positions, the spans'
-  widths summed, is refused whole: `too_many_items`.
+  widths summed, is refused whole: `too_many_items`. So is one whose
+  answer would weigh more than 8,454,144 bytes, weighed as
+  `retrieve_v`'s is, its first position answered whatever it weighs.
+- `longest_value` asks what it asks of `retrieve_v`. A longer value's
+  item holds the `long_value` object as its `value`.
+- Past a bound, read in parts (**Reading in parts.**, above). The bound on
+  positions is judged before a value is read, so its `fits` is that
+  bound.
 
 <!-- wire: request retrieve_i -->
 ```json
 {"op":"retrieve_i","spans":[{"start":"1.0.1.0.1.0.1.1","width":"5"}]}
+```
+
+<!-- wire: request retrieve_i -->
+```json
+{"longest_value":65536,"op":"retrieve_i","spans":[{"start":"1.0.1.0.1.0.1.1","width":"5"}]}
 ```
 
 **`content_frontier`** — the next unminted content ordinal under `doc`:

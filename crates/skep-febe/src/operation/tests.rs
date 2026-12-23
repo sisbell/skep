@@ -17,7 +17,7 @@ use skep_namespace::{HasM3, M3Rec, M3State, Namespace, PrincipalId};
 
 use super::*;
 use crate::publication::birth_version;
-use crate::reject::{Disposition, Rejection};
+use crate::reject::{Disposition, FaultSite, Rejection};
 use crate::request::tests::{addr, tum};
 use crate::request::{AskedIspan, Op, ReqId, SuccessorSpec};
 use crate::response::{BirthVersion, CommittedAck, IItem, IValue};
@@ -809,7 +809,7 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
     let head = febe.log_position();
     let elem = |ordinal: u32| elem_at(&doc, skep_address::content_subspace(), ordinal, "a content address");
     let span = |start: Address, width: u32| AskedIspan { start, width: Nat::from(width) };
-    let read = |spans: Vec<AskedIspan>| febe.execute(owner, Request::from(Op::RetrieveI { spans }));
+    let read = |spans: Vec<AskedIspan>| febe.execute(owner, Request::from(Op::RetrieveI { spans, longest_value: None }));
 
     let Response::IDelivery { items, as_of } = read(vec![span(elem(1), 4)]) else {
         panic!("the owner's read by identity answers")
@@ -857,9 +857,12 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
         (zero.code, zero.site.as_ref().and_then(|s| s.index)),
         (RejectCode::EmptyWidth, Some(0))
     );
-    // The budget: refused whole, no site.
+    // The budget: refused whole, its site the budget and what of the request
+    // it lets by, and no place in the request.
+    let budget = skep_retrieval::MAX_DELIVERY_ITEMS as u64;
     let wide = rejected(read(vec![span(elem(1), skep_retrieval::MAX_DELIVERY_ITEMS as u32 + 1)]));
-    assert_eq!((wide.code, wide.site), (RejectCode::TooManyItems, None));
+    let site = FaultSite { budget: Some(budget), fits: Some(budget), ..FaultSite::default() };
+    assert_eq!((wide.code, wide.site), (RejectCode::TooManyItems, Some(site)));
     assert!(
         matches!(
             read(vec![span(elem(1), skep_retrieval::MAX_DELIVERY_ITEMS as u32)]),
@@ -878,7 +881,7 @@ fn the_read_by_identity_reaches_every_minted_value_and_withholds_on_the_derived_
     assert_eq!(gated_doc, doc, "the two surfaces mint one address sequence");
     let gated_owner = gated.open_session(DRAFT_OWNER);
     let withheld = rejected(
-        gated.execute(gated_owner, Request::from(Op::RetrieveI { spans: vec![span(elem(1), 2)] })),
+        gated.execute(gated_owner, Request::from(Op::RetrieveI { spans: vec![span(elem(1), 2)], longest_value: None })),
     );
     assert_eq!(withheld.code, RejectCode::Withheld);
     assert_eq!(withheld.disposition, Disposition::Reorder);
@@ -1060,7 +1063,7 @@ fn a_read_by_identity_answers_stretches_whose_positions_are_the_per_position_rea
     let elem = |subspace: Nat, ordinal: u32| elem_at(&doc, subspace, ordinal, "an element address");
     let content = |ordinal: u32| elem(skep_address::content_subspace(), ordinal);
     let span = |start: Address, width: u32| AskedIspan { start, width: Nat::from(width) };
-    let read = |spans: Vec<AskedIspan>| match febe.execute(owner, Request::from(Op::RetrieveI { spans })) {
+    let read = |spans: Vec<AskedIspan>| match febe.execute(owner, Request::from(Op::RetrieveI { spans, longest_value: None })) {
         Response::IDelivery { items, .. } => items,
         other => panic!("the owner's read by identity answers: {other:?}"),
     };
@@ -1117,6 +1120,7 @@ fn a_read_by_identity_answers_stretches_whose_positions_are_the_per_position_rea
     // The budget is the positions read, whatever the items would number.
     let budget = skep_retrieval::MAX_DELIVERY_ITEMS as u32;
     assert_eq!(read(vec![span(content(1), budget)]).len(), 4, "the budget's positions: four items");
-    let past = rejected(febe.execute(owner, Request::from(Op::RetrieveI { spans: vec![span(content(1), budget), span(content(1), 1)] })));
-    assert_eq!((past.code, past.site), (RejectCode::TooManyItems, None), "one position past the budget, in two spans: refused whole");
+    let past = rejected(febe.execute(owner, Request::from(Op::RetrieveI { spans: vec![span(content(1), budget), span(content(1), 1)], longest_value: None })));
+    let site = FaultSite { budget: Some(u64::from(budget)), fits: Some(u64::from(budget)), ..FaultSite::default() };
+    assert_eq!((past.code, past.site), (RejectCode::TooManyItems, Some(site)), "one position past the budget, in two spans: refused whole, before a byte is read");
 }

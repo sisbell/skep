@@ -178,8 +178,8 @@ pub(crate) fn all_ops() -> Vec<(Op, bool)> {
         ),
         (Op::ReadLink { links: vec![doc()] }, true),
         (Op::FollowLink { a: doc(), slot: 1 }, true),
-        (Op::RetrieveV { specs: vec![Spec { doc: doc(), span: vspan() }] }, true),
-        (Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 2)] }, true),
+        (Op::RetrieveV { specs: vec![Spec { doc: doc(), span: vspan() }], longest_value: None }, true),
+        (Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 2)], longest_value: None }, true),
         (Op::ContentFrontier { doc: doc() }, true),
         (Op::RetrieveDocVSpan { doc: doc() }, true),
         (Op::RetrieveDocVSpanSet { doc: doc() }, true),
@@ -446,6 +446,7 @@ fn the_read_by_identity_and_the_price_read_derive_documents_and_a_spans_shape_is
             // there, but the consult is the document's.
             asked_ispan(&[1, 0, 1, 0, 1, 0, 2, 1], 1),
         ],
+        longest_value: None,
     };
     assert_eq!(
         op.derived_doc_arguments(),
@@ -459,13 +460,13 @@ fn the_read_by_identity_and_the_price_read_derive_documents_and_a_spans_shape_is
         (&[1, 0, 1, 0, 64, 1][..], AskedIspanFault::NoElementPosition),
     ] {
         let op =
-            Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 1), asked_ispan(start, 1)] };
+            Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 1), asked_ispan(start, 1)], longest_value: None };
         assert_eq!(op.derived_doc_arguments(), Err((1, fault)), "{start:?}: by the span's index");
     }
-    let op = Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0)] };
+    let op = Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0)], longest_value: None };
     assert_eq!(op.derived_doc_arguments(), Err((0, AskedIspanFault::EmptyWidth)));
     // The first fault in span order speaks, whichever kind it is.
-    let op = Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0), asked_ispan(&[1], 1)] };
+    let op = Op::RetrieveI { spans: vec![asked_ispan(&[1, 0, 1, 0, 1, 0, 1, 1], 0), asked_ispan(&[1], 1)], longest_value: None };
     assert_eq!(op.derived_doc_arguments(), Err((0, AskedIspanFault::EmptyWidth)));
     // The price read derives each original's home, an address that is no
     // element's deriving none.

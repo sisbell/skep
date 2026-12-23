@@ -83,7 +83,7 @@ use skep_util::json::{hex_nibble, obj};
 
 pub use marshal::{credential_refused_reply, doc_metadata_reply, key_set_reply, op_name, registry_refused_reply, EntryReply};
 pub(crate) use marshal::j_attest;
-use marshal::{j_response, req_pairs};
+use marshal::{req_pairs, response_bytes};
 
 /// The most elements one wire array may carry, applied at [`p_list`].
 ///
@@ -346,8 +346,15 @@ impl Codec for JsonCodec {
         parse_request(frame).map_err(ParseError::from)
     }
 
+    /// Marshals a response, canonical: every object's keys in order, nothing
+    /// between two tokens (DAEMON-1121).
+    ///
+    /// The two deliveries are written an item at a time, each into the
+    /// answer's bytes as it is rendered, so what stands beside the response
+    /// is its bytes and never a tree of it: an answer of many small items
+    /// would cost a tree fifty times its length.
     fn marshal(&self, resp: &Response) -> Vec<u8> {
-        to_bytes(&j_response(resp))
+        response_bytes(resp)
     }
 }
 
@@ -551,8 +558,8 @@ pub fn to_bytes(v: &Value) -> Vec<u8> {
 /// Appends a `Value` tree's bytes to `out`, as [`to_bytes`] writes them.
 ///
 /// It is that marshal into a buffer the caller holds, for a document marshaled
-/// a part at a time — the change feed's page, a row at a time — under the
-/// same proof.
+/// a part at a time — the change feed's page, a row at a time, and a
+/// delivery, an item at a time — under the same proof.
 pub(crate) fn append_bytes(out: &mut Vec<u8>, v: &Value) {
     serde_json::to_writer(out, v)
         .expect("serializing a serde_json::Value with string keys cannot fail");
@@ -835,12 +842,14 @@ fn parse_op(name: &str, fields: &mut Fields) -> Result<Op, Refusal> {
         // naming one `a` names an unknown field `finish` refuses.
         "read_link" => Op::ReadLink { links: fields.addrs("links")? },
         "follow_link" => Op::FollowLink { a: fields.addr("a")?, slot: fields.usize("slot")? },
-        "retrieve_v" => Op::RetrieveV { specs: fields.specs("specs")? },
+        // The two content reads each may name the longest composite value
+        // whose bytes they want (wire.md §Content values).
+        "retrieve_v" => Op::RetrieveV { specs: fields.specs("specs")?, longest_value: fields.u64_opt("longest_value")? },
         // The read by identity and the content-frontier read (AUTH-6.38–6.40;
         // wire.md §Content & provenance reads) — an interim grammar: a span
         // is `{"start": <address>, "width": <nat>}`, its document derived,
         // never named; the frontier read names its `doc`.
-        "retrieve_i" => Op::RetrieveI { spans: fields.asked_ispans("spans")? },
+        "retrieve_i" => Op::RetrieveI { spans: fields.asked_ispans("spans")?, longest_value: fields.u64_opt("longest_value")? },
         "content_frontier" => Op::ContentFrontier { doc: fields.addr("doc")? },
         "retrieve_doc_v_span" => Op::RetrieveDocVSpan { doc: fields.addr("doc")? },
         "retrieve_doc_v_span_set" => Op::RetrieveDocVSpanSet { doc: fields.addr("doc")? },
@@ -1468,6 +1477,21 @@ impl Fields {
         match self.take_opt(k) {
             None => Ok(None),
             Some(v) => p_compare_go_on(&v).map(Some).map_err(|e| PErr(format!("field '{k}': {e}"))),
+        }
+    }
+
+    /// Takes an optional machine-bounded number.
+    ///
+    /// Absent and explicit `null` alike read `None`.
+    ///
+    /// # Errors
+    ///
+    /// A [`PErr`] naming the field where it is present and no non-negative
+    /// JSON integer.
+    fn u64_opt(&mut self, k: &'static str) -> PResult<Option<u64>> {
+        match self.take_opt(k) {
+            None => Ok(None),
+            Some(v) => p_u64(&v).map(Some).map_err(|e| PErr(format!("field '{k}': {e}"))),
         }
     }
 

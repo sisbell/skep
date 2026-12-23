@@ -170,18 +170,23 @@ pub const MAX_FIND_COVERAGE_SPANS: usize = MAX_COMPARE_OPERAND_BLOCKS;
 /// [`MAX_COMPARE_PAIRS`]' 64 MiB report, the largest answer any budget here
 /// admits. It is also M5's `MAX_REINSERTED_UNITS`, the substrate's existing
 /// ceiling on how many units — values, or whole runs of single bytes — one
-/// publish shot may stage live. What the items
-/// RENDER to — each content item's bytes — is the transport's to bound.
+/// publish shot may stage live. What the items RENDER to — each content
+/// item's bytes, which one long value shown at many positions multiplies — is
+/// held by the second budget of a delivery, whose figure and measure are its
+/// caller's: the [`Weigher`] handed in is asked of each item before it is
+/// kept.
 ///
 /// A REFUSAL, never a truncation, counted as the delivery is produced: a
 /// withheld ispan as one item, a delivered ispan's positions as ONE batch admitted
-/// before its first position is expanded. So R3 (exactness), R5 (submitted
+/// before its first position is expanded. It says how many of the positions
+/// the request names it lets by, a withheld ispan there at its width. So R3 (exactness), R5 (submitted
 /// order) and R8 (no dedup) hold verbatim for every delivery answered, as
 /// COMPARE's budgets leave X12 R1–R2 and FINDDOCSCONTAINING's leaves
 /// FD-COMPLETE. A caller wanting more splits the spec-set or narrows its spans.
 ///
 /// [`Delivery::len`]: crate::Delivery::len
 /// [`DeliveryItem`]: crate::DeliveryItem
+/// [`Weigher`]: crate::Weigher
 pub const MAX_DELIVERY_ITEMS: usize = 1 << 17;
 
 /// The most ispans one line read's walk of its document may pull, priced
@@ -283,6 +288,11 @@ impl Count {
         }
         self.admitted += items;
         Ok(())
+    }
+
+    /// Returns how many items the budget still admits.
+    pub(crate) fn left(&self) -> usize {
+        self.budget - self.admitted
     }
 }
 

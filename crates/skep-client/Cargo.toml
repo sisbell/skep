@@ -46,7 +46,7 @@ test-hooks = ["acting"]
 # `search` — THE SHELL's HALF of search (client.md §4e; lane SH): the feed
 # consumer over `/changes`, the index directory beside the key store, the
 # resume at open, the session's triggers, the document index the plane
-# reads, the state event's ten arms, the bridge call that composes the pair
+# reads, the state event's twelve arms, the bridge call that composes the pair
 # and the jump's landing rule — the `search` module, over `skep-search`.
 # OFF BY DEFAULT, as `tls` is: the default build of the library holds no
 # feed consumer and makes no content read, so client.md §1.1's fence ("no

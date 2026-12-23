@@ -470,7 +470,7 @@ fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
     let short = "1.0.1.0.65.0.1";
     // The room a position takes under a span's longest address, its last.
     let room = |gone: &Gone| (frames::I_ITEM_ROOM + format!("{}.{}", gone.prefix, gone.first + gone.width).len()) as u64;
-    let budget = (MAX_ANSWER_BYTES - 64) as u64;
+    let budget = (MAX_ANSWER_BYTES - frames::I_DELIVERY_ENVELOPE) as u64;
     // One long span under a short address: the answer cap bounds a part, a
     // little under the delivery budget's positions.
     let long = [span(short, 3 * READ_POSITIONS + 5)];
@@ -512,7 +512,7 @@ fn a_gone_stretch_wider_than_one_part_is_read_in_two_and_drawn_whole() {
     assert_eq!(board.ops()[5..], ["retrieve_i", "retrieve_i"]);
     // The first part: as many positions as the answer cap holds at the most
     // room one takes under the span's last address.
-    let fits = (MAX_ANSWER_BYTES - 64) as u64 / (frames::I_ITEM_ROOM + format!("{SINCE}.0.1.{}", READ_POSITIONS + 11).len()) as u64;
+    let fits = (MAX_ANSWER_BYTES - frames::I_DELIVERY_ENVELOPE) as u64 / (frames::I_ITEM_ROOM + format!("{SINCE}.0.1.{}", READ_POSITIONS + 11).len()) as u64;
     assert_eq!(last(&board.sent.borrow()[6]["spans"][0]["start"]), fits + 1, "the second part goes on where the first ended");
     let rows = answer["rows"].as_array().expect("rows");
     assert_eq!(

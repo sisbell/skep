@@ -947,10 +947,13 @@ impl Lower for RetrieveError {
                 RejectCode::MalformedSpan,
                 Some(FaultSite { index: Some(index), fault: Some(fault), ..FaultSite::default() }),
             ),
-            // The delivery budget names the request's whole shape and no
-            // position in it, so it carries no site — `TooMuchCoverage`'s
-            // position exactly.
-            RetrieveError::TooManyItems => (RejectCode::TooManyItems, None),
+            // A delivery's budgets fault no one position of the request: the
+            // site says which of the two it met and how much of the request
+            // that one lets by, since no reader can size a delivery by bytes
+            // it has not seen (ENG-2325).
+            RetrieveError::TooManyItems { budget, fits } => {
+                (RejectCode::TooManyItems, Some(FaultSite::of_delivery(budget, &fits)))
+            }
         }
     }
 }

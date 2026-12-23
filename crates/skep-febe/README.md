@@ -25,7 +25,14 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `DocumentMetadata` names its trunk's newest member (`head`); the two
   windows take `values` and then answer the links themselves
   (`Response::LinkValuePage`), a page cut before the row that would
-  pass that weight; and `find_links_ftt` is refused `TooManyItems` past
+  pass that weight; the two content reads, `Op::RetrieveV` and
+  `Op::RetrieveI`, are refused `TooManyItems` past `MAX_DELIVERY_ITEMS`
+  positions and past that weight, as their items are built and with the
+  first position let in, the refusal's site naming the budget and how many
+  of the positions asked it lets by (`FaultSite::budget`,
+  `FaultSite::fits`), and each may name the longest composite value whose
+  bytes it wants (`longest_value`), a longer one answered by its length;
+  and `find_links_ftt` is refused `TooManyItems` past
   the bound on its answer; each
   entry carries the position of the commit that minted its address off
   the name space's position map, and a slot for the transport's testimony

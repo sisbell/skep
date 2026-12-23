@@ -556,10 +556,29 @@ pub enum Op {
     /// positions are preserved and a caller handles that arm.
     ///
     /// **Size.** Its work is not bounded by its request's size;
-    /// [`Codec::parse`] says why and what a route owes.
+    /// [`Codec::parse`] says why. The delivery is held to two budgets as it is
+    /// built, and refused whole past either (`TooManyItems`): to
+    /// `skep_retrieval::MAX_DELIVERY_ITEMS` positions, and to the bytes an
+    /// answer may weigh ([`Response::MAX_ANSWER_BYTES`]), its first position
+    /// let in whatever that weighs. The refusal's site says which budget it
+    /// met and how many of the positions asked that budget lets by
+    /// ([`FaultSite::fits`]).
     ///
     /// [`Codec::parse`]: crate::Codec::parse
-    RetrieveV { specs: Vec<Spec> },
+    /// [`Response::MAX_ANSWER_BYTES`]: crate::Response::MAX_ANSWER_BYTES
+    /// [`FaultSite::fits`]: crate::FaultSite::fits
+    RetrieveV {
+        /// The spans to deliver, each of one document, in order.
+        specs: Vec<Spec>,
+        /// The longest composite value, in bytes, whose bytes the reader
+        /// wants; `None` where it wants every value whole (DAEMON-1248).
+        ///
+        /// A longer one is answered by its length, as
+        /// `DeliveryItem::LongValue`, and weighs as that mark. It speaks of
+        /// composite values alone: a run of single bytes comes whole whatever
+        /// it says, so 0 and 1 ask for the same.
+        longest_value: Option<u64>,
+    },
     /// RETRIEVEI, the read by identity (AUTH-6.38–6.40).
     ///
     /// It answers the values at I-addresses (the media record's "the read by
@@ -592,9 +611,21 @@ pub enum Op {
     /// summed, request arithmetic — to `skep_retrieval::MAX_DELIVERY_ITEMS`,
     /// as RETRIEVEV's is held by its positions, and refused whole past it
     /// (`TooManyItems`), before the first address is read; its items are
-    /// never more than those positions, and for text far fewer.
+    /// never more than those positions, and for text far fewer. And it is
+    /// held to the bytes an answer may weigh as its items are built, as
+    /// RETRIEVEV's delivery is, its first position let in. A refusal at the
+    /// positions reads nothing, so what it says fits is that budget itself
+    /// and says nothing of the bytes.
     /// The grammar is interim; AUTH's docket pins the final.
-    RetrieveI { spans: Vec<AskedIspan> },
+    RetrieveI {
+        /// The I-spans to read, in order.
+        spans: Vec<AskedIspan>,
+        /// The longest composite value whose bytes the reader wants, as
+        /// [`Op::RetrieveV`]'s; a longer one is [`IValue::LongValue`].
+        ///
+        /// [`IValue::LongValue`]: crate::IValue::LongValue
+        longest_value: Option<u64>,
+    },
     /// The content-frontier read (AUTH-6.38): `doc`'s content mint frontier.
     ///
     /// It is the next unminted content ordinal — a draft's mint count plus
@@ -1387,7 +1418,7 @@ impl Op {
     /// [`OperationSurface::execute`]: crate::OperationSurface::execute
     pub fn doc_arguments(&self) -> Vec<&Address> {
         match self {
-            Op::RetrieveV { specs } => specs.iter().map(|s| &s.doc).collect(),
+            Op::RetrieveV { specs, .. } => specs.iter().map(|s| &s.doc).collect(),
             Op::RetrieveDocVSpan { doc }
             | Op::RetrieveDocVSpanSet { doc }
             | Op::LineNumbers { doc, .. } => vec![doc],
@@ -1502,7 +1533,7 @@ impl Op {
     /// [`consult_read`]: crate::consult_read
     pub fn derived_doc_arguments(&self) -> Result<Vec<Address>, (usize, AskedIspanFault)> {
         match self {
-            Op::RetrieveI { spans } => spans
+            Op::RetrieveI { spans, .. } => spans
                 .iter()
                 .enumerate()
                 .map(|(index, span)| {

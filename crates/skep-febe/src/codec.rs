@@ -90,12 +90,14 @@ pub trait Codec {
     /// `skep_retrieval::MAX_DELIVERY_ITEMS` items as it is produced, before
     /// the first address past the budget is expanded
     /// (`RejectCode::TooManyItems`); reaching a spec's span is a descent of
-    /// its document's ispan-list, which no budget prices. What
-    /// that leaves this layer is what the items render to — each content
-    /// item's bytes, which one large value placed at many positions multiplies
-    /// — and the delivery it renders arrives bounded and whole, so a
-    /// response-size cap here can sum its items' lengths before it builds a
-    /// byte of the rendering.
+    /// its document's ispan-list, which no budget prices. Nor is what the
+    /// items render to left to this layer, though one long value placed at
+    /// many positions multiplies it: M10 weighs each item before the delivery
+    /// keeps it and refuses the delivery whole past
+    /// [`Response::MAX_ANSWER_BYTES`], but for its first position. What that
+    /// leaves the transport is what it owes the weight
+    /// ([`Response::weight`]): no wider a frame, and a value in no more
+    /// characters a byte.
     ///
     /// [`Op::LineNumbers`] walks every content ispan of the document it names,
     /// whatever its two lists hold, and asks M4 two counts an ispan: a cost set

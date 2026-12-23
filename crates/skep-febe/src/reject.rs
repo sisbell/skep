@@ -8,7 +8,7 @@
 
 use std::{fmt, io};
 
-use skep_address::Address;
+use skep_address::{Address, Nat};
 use skep_kernel::Seq;
 use skep_retrieval::{Operand, SpanFault};
 
@@ -205,6 +205,39 @@ pub struct FaultSite {
     /// before placing its text again. Filled with `as_of`, and by the same
     /// six verdicts.
     pub current: Option<Seq>,
+    /// The figure of the budget a refused delivery met (ENG-2325).
+    ///
+    /// `too_many_items`'s on RETRIEVEV and RETRIEVEI alone, beside `fits`:
+    /// `skep_retrieval::MAX_DELIVERY_ITEMS` where the delivery passed it in
+    /// positions, [`Response::MAX_ANSWER_BYTES`] where it did in bytes. Every
+    /// other refusal of that code says nowhere.
+    ///
+    /// [`Response::MAX_ANSWER_BYTES`]: crate::Response::MAX_ANSWER_BYTES
+    pub budget: Option<u64>,
+    /// How many of the positions a refused delivery's request names, from the
+    /// first, that budget lets by (ENG-2472): what the reader asks for next.
+    ///
+    /// Filled with `budget`. It is counted over the request's own spans, end
+    /// to end in the order sent, a withheld ispan at its width and a position
+    /// that holds nothing as one. It is a hint (ENG-2473): it speaks for the
+    /// one budget named, and says nothing where it is 0 or no fewer than were
+    /// asked. It is [`FaultSite::MOST_FITS`] at most, whatever the count: one
+    /// span may name any number of positions past a document's end, and a
+    /// smaller count is still one the budget lets by.
+    pub fits: Option<u64>,
+}
+
+impl FaultSite {
+    /// The most [`FaultSite::fits`] says: 2^53 − 1, the largest whole number a
+    /// client whose numbers are doubles reads as it was written (DAEMON-1099).
+    pub const MOST_FITS: u64 = (1 << 53) - 1;
+
+    /// Returns the site of a delivery refused at `budget`, which lets by
+    /// `fits` of the positions asked.
+    pub(crate) fn of_delivery(budget: u64, fits: &Nat) -> FaultSite {
+        let fits = u64::try_from(fits).map_or(FaultSite::MOST_FITS, |fits| fits.min(FaultSite::MOST_FITS));
+        FaultSite { budget: Some(budget), fits: Some(fits), ..FaultSite::default() }
+    }
 }
 
 /// The deduped union of every store error variant plus M10's own (§5).

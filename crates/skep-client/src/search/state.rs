@@ -1,4 +1,4 @@
-//! The state event's ten arms, the search index's own state as a typed enum.
+//! The state event's twelve arms, the search index's own state as a typed enum.
 //!
 //! The event is `client.md` §4b.2's `index(board, session?, state)`
 //! (§4e.5). Every arm carries what the design names for it (a position, a
@@ -16,17 +16,21 @@
 //! 1. no part — the guest form over a board the shell holds no index for —
 //!    is `None`;
 //! 2. a part faced as a newer skep's file is `NewerSkep`, the pair unusable;
-//! 3. a part still building — the first build or a rebuild, the whole
+//! 3. a board that does not know the index's read is `OlderBoard`, ahead of
+//!    a build it holds up (CLIENT-2867);
+//! 4. a part still building — the first build or a rebuild, the whole
 //!    published board read from the floor — is `Building`;
-//! 4. a part widening — R90's fetch running over a range — is `Widening`;
-//! 5. a part past the ceiling — `seen > 0`, or a document the consumer
+//! 5. a part widening — R90's fetch running over a range — is `Widening`;
+//! 6. a part past the ceiling — `seen > 0`, or a document the consumer
 //!    refused past it before reading it whole, as a range records it — is
 //!    `PastTheCeiling`;
-//! 6. a range whose bare-row count stands withholds `complete`: `Unplaced`;
-//! 7. a part that met `history_reclaimed` at this open and kept its file is
+//! 7. documents that stand refused for their size withhold `complete`:
+//!    `RefusedForSize` (CLIENT-2866);
+//! 8. a range whose bare-row count stands withholds `complete`: `Unplaced`;
+//! 9. a part that met `history_reclaimed` at this open and kept its file is
 //!    `ResumedFromTheFloor`;
-//! 8. a part whose file states a floor above 0 is `AtTheFloor`;
-//! 9. else `Complete`, `as_of` the lowest `held` over the pair's ranges.
+//! 10. a part whose file states a floor above 0 is `AtTheFloor`;
+//! 11. else `Complete`, `as_of` the lowest `held` over the pair's ranges.
 //!
 //! `Busy` is composed by no part: the consumer answers it while a second
 //! process holds the feeder's lock (`search.md` §5.6, which refuses it in
@@ -46,6 +50,16 @@ use skep_search::{ChainAt, Header, Revision, Stats};
 /// §7.4); the word is the shell's own, written by the consumer and counted
 /// here, so the one spelling serves both.
 pub(super) const PAST_THE_CEILING: &str = "unit_past_the_ceiling";
+
+/// The reason a range records for a document whose answer the client does not
+/// read: it runs past the dialer's cap at one position of the document.
+///
+/// The board gave no refusal, so the word is the shell's own.
+pub(super) const ANSWER_TOO_LARGE: &str = "answer_too_large";
+
+/// The reasons a range records for a document refused for its size: the
+/// board's own word, and [`ANSWER_TOO_LARGE`] (SEARCH-1437).
+const FOR_SIZE: [&str; 2] = ["too_many_items", ANSWER_TOO_LARGE];
 
 /// A range of a feed, as the state names it.
 ///
@@ -112,7 +126,7 @@ pub enum Newer {
     },
 }
 
-/// The ten arms (`client.md` §4b.2), typed.
+/// The twelve arms (`client.md` §4b.2; CLIENT-1841), typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     /// No index for this board.
@@ -186,6 +200,19 @@ pub enum State {
         /// How many changes on it could not be placed.
         count: u64,
     },
+    /// Documents the index could not read for their size.
+    ///
+    /// Each stands refused beside its range: the board refused its read as
+    /// too many items down to one position, or the answer there runs past
+    /// what the client reads. `complete` is withheld while one stands, and
+    /// the refresh is the act (CLIENT-2866): the published index asks for
+    /// such a document again only there, or when the document changes. A
+    /// document its reader may not read is refused as withheld, and is not
+    /// counted.
+    RefusedForSize {
+        /// How many documents stand so refused, each once.
+        count: u64,
+    },
     /// The typed refusal past the stated limit (`search.md` §7.4).
     ///
     /// `held` and `seen` are in units, `limit` in bytes. `seen` counts the
@@ -210,6 +237,12 @@ pub enum State {
         /// Which of the two.
         v: Newer,
     },
+    /// The board does not know the index's read, and may run an older skep.
+    ///
+    /// The index asks for no whole value's bytes, and an older board refuses
+    /// that frame. Each range is held at its last whole page, and goes on by
+    /// itself once the board takes the read (CLIENT-2865, CLIENT-2867).
+    OlderBoard,
     /// A second shell on the same data directory finds the feeder's lock held.
     ///
     /// Its search is refused while the lock is held, the state saying search
@@ -245,6 +278,9 @@ pub struct Facts<'a> {
     /// It holds the ranges with their `held` and bare-row counts, and the
     /// floor.
     pub header: &'a Header,
+    /// Whether the board refused the last content read as a frame it does not
+    /// know: the one fact here that is the board's and not this index's.
+    pub older_board: bool,
     /// The position a build in progress has reached, where one runs.
     pub building: Option<u64>,
     /// The range a widening in progress fetches, where one runs.
@@ -275,6 +311,9 @@ impl State {
                 Part::Index(facts) => live.push(facts),
             }
         }
+        if live.iter().any(|f| f.older_board) {
+            return State::OlderBoard;
+        }
         if let Some(facts) = live.iter().find(|f| f.building.is_some()) {
             return State::Building {
                 position: facts.building.unwrap_or(0),
@@ -286,9 +325,13 @@ impl State {
         if let Some(range) = live.iter().find_map(|f| f.widening.clone()) {
             return State::Widening { range };
         }
-        let past = |f: &Facts<'_>| f.stats.seen.saturating_add(refused_past_the_ceiling(f.header));
+        let past = |f: &Facts<'_>| f.stats.seen.saturating_add(refused(f.header, &[PAST_THE_CEILING]));
         if let Some((facts, seen)) = live.iter().map(|f| (f, past(f))).find(|(_, seen)| *seen > 0) {
             return State::PastTheCeiling { held: facts.stats.units, seen, limit: facts.stats.ceiling };
+        }
+        let for_size: u64 = live.iter().map(|f| refused(f.header, &FOR_SIZE)).sum();
+        if for_size > 0 {
+            return State::RefusedForSize { count: for_size };
         }
         for facts in &live {
             if let Some(range) = facts.header.ranges.iter().find(|r| r.bare_rows > 0) {
@@ -307,11 +350,12 @@ impl State {
     }
 }
 
-/// Counts the documents the consumer refused past the ceiling.
+/// Counts the documents one index's ranges record as refused for any of
+/// `reasons`, each once, whichever ranges recorded it.
 ///
-/// They are the documents refused before being read whole, as the header's
-/// ranges record them — each once, whichever ranges recorded it.
-fn refused_past_the_ceiling(header: &Header) -> u64 {
-    let docs: BTreeSet<&Address> = header.ranges.iter().flat_map(|r| &r.refusals).filter(|r| r.reason == PAST_THE_CEILING).map(|r| &r.doc).collect();
+/// Two indexes of a pair hold no document in common, the one the published
+/// documents and the other a principal's drafts, so their counts add.
+fn refused(header: &Header, reasons: &[&str]) -> u64 {
+    let docs: BTreeSet<&Address> = header.ranges.iter().flat_map(|r| &r.refusals).filter(|r| reasons.contains(&r.reason.as_str())).map(|r| &r.doc).collect();
     docs.len() as u64
 }

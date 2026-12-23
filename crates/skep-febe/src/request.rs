@@ -394,7 +394,9 @@ pub enum Op {
     /// base with those stretches replaced; M10 hands either form through as
     /// the codec parsed it. M5's composite
     /// decides the destination at commit (the trunk's next member, or the
-    /// base's daughter — PUB-2.39), places the ispans by their origin
+    /// base's daughter — PUB-2.39; a request whose deposits set
+    /// `require_head` is refused whole, `HeadMoved`, before it would mint a
+    /// daughter), places the ispans by their origin
     /// (PUB-2.40) and runs the source gate (PUB-6.23) under the session's
     /// visibility class, which M10 lends it for this one write — the value
     /// the five link writes lend M7; M10 hands the shot through verbatim and
@@ -443,15 +445,19 @@ pub enum Op {
     /// two forms so a request names exactly one. `deposits` is the edition
     /// claim's flag (`claim: true`, at either form: the claim homed in the
     /// edition the commit mints or the one `doc` names, which must hold no
-    /// member yet — skep #692) and the request's three optional lists
-    /// beside the shot — `links`, `retract`, `read_with` (M7's
-    /// [`PublishDeposits`]) — every public deposit the one commit stages
-    /// after the records and before the re-window; empty where the request
-    /// sends none, which with the document form is today's shot. The deposits lie INSIDE the signed preimage: the body
-    /// is the shot's rows then each public deposit's, in the one order M7's
-    /// plan gives them. M10 hands both through verbatim; the shape of each
-    /// member is the codec's, and what each deposit is refused is M7's plan's,
-    /// lowered here with its entry's index.
+    /// member yet — skep #692), the request's optional lists beside the shot
+    /// — `links`, `retract`, `read_with` and `supersede` — whose public
+    /// deposits the one commit stages after the records and before the
+    /// re-window, the private rider `originals`, and `require_head`, which
+    /// deposits nothing and asks that the member be the trunk's next (M7's
+    /// [`PublishDeposits`]); empty where the request sends none of them,
+    /// which with the document form is today's shot. The public deposits lie
+    /// INSIDE the signed preimage: the body is the shot's rows then each
+    /// public deposit's, in the one order M7's plan gives them. The rider
+    /// and `require_head` are outside it. M10 hands both through verbatim;
+    /// the shape of each member is the codec's, and what is refused of them
+    /// is M7's plan's, lowered here: an entry with its index, a moved head
+    /// under `require_head` with the head's address.
     ///
     /// **Size.** Its work is not bounded by its request's size;
     /// [`Codec::parse`] says why and what a route owes.

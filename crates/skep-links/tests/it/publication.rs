@@ -1327,6 +1327,7 @@ fn a_publication_lands_its_copy_claim_retraction_and_read_with_in_one_commit() {
         read_with: vec![set_s()],
         supersede: vec![],
         originals: vec![],
+        require_head: false,
         base_ispans: vec![],
     };
     let (member, seq) = publish(&k, &the_shot, &deposits).expect("the one commit");
@@ -1422,6 +1423,7 @@ fn a_homes_link_addresses_rise_in_the_plans_order_within_one_commit() {
         read_with: vec![set_s()],
         supersede: vec![],
         originals: vec![],
+        require_head: false,
         base_ispans: vec![],
     };
     let (member, _) = publish(&k, &the_shot, &deposits).expect("the commit");
@@ -1451,7 +1453,7 @@ fn a_minting_publication_mints_the_edition_and_homes_the_claim_in_it() {
     let before = k.snapshot();
     let the_shot = Shot { base: None, draft: Some(doc1()), also: vec![], keep_base: false, ispans: vec![shot_ispan(&doc1(), &ca(1), 3)], stretches: Vec::new() };
     let target = PublishTarget::Mint { account: account.clone() };
-    let deposits = PublishDeposits { claim: true, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let deposits = PublishDeposits { claim: true, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     let (member, seq) = writer(&k).publication(P1, &target, &the_shot, &[], &[], &deposits).expect("the mint");
     // The deposits world holds the account's first four documents, `S` the
     // fourth, so the mint is its fifth.
@@ -1578,7 +1580,7 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
     let theirs = w.makelink(P2, &sib_doc(), SlotArg::Addrs(vec![sib_doc()]), SlotArg::Addrs(vec![]), SlotArg::Addrs(vec![citation()])).expect("their link").0;
     let the_shot = shot_off_head(&k, vec![]);
     let copy = |home: NamedAddress, old: Option<Address>| entry(home, iextents(&pca(1), 3), addrs(&[&doc2()]), addrs(&[&citation()]), old);
-    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     assert_eq!(refused_plan(&k, &the_shot, links_only(vec![copy(NamedAddress::Address(doc2()), None)])), PlanFault::LinkHome { index: 0 }, "a private home");
     assert_eq!(refused_plan(&k, &the_shot, links_only(vec![copy(NamedAddress::Address(pmember(1)), None)])), PlanFault::LinkHome { index: 0 }, "a member");
     assert_eq!(refused_plan(&k, &the_shot, links_only(vec![copy(NamedAddress::Address(sib_doc()), None)])), PlanFault::NotOwner(sib_doc()), "another's");
@@ -1610,11 +1612,11 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
         PlanFault::MemberSpan { index: 0 },
         "past the member's placed positions"
     );
-    let retract_only = |retract: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract, read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let retract_only = |retract: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract, read_with: vec![], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     assert_eq!(refused_plan(&k, &the_shot, retract_only(vec![theirs.clone()])), PlanFault::Retract { index: 0, cause: RetractCause::NotOwner });
     assert_eq!(refused_plan(&k, &the_shot, retract_only(vec![l.clone()])), PlanFault::Retract { index: 0, cause: RetractCause::NotPublished });
     assert_eq!(refused_plan(&k, &the_shot, retract_only(vec![m.clone(), link_of(&pmember(1), 7)])), PlanFault::Retract { index: 1, cause: RetractCause::Absent });
-    let read_with_only = |read_with: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract: vec![], read_with, supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let read_with_only = |read_with: Vec<Address>| PublishDeposits { claim: false, links: vec![], retract: vec![], read_with, supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     assert_eq!(refused_plan(&k, &the_shot, read_with_only(vec![doc2()])), PlanFault::ReadWith { index: 0, cause: ReadWithCause::NotPublished });
     assert_eq!(refused_plan(&k, &the_shot, read_with_only(vec![set_s(), pmember(1)])), PlanFault::ReadWith { index: 1, cause: ReadWithCause::NotDocument });
     assert_eq!(refused_plan(&k, &the_shot, read_with_only(vec![sib_doc()])), PlanFault::ReadWith { index: 0, cause: ReadWithCause::NotOwner });
@@ -1622,11 +1624,11 @@ fn each_refused_entry_names_its_index_and_commits_nothing() {
     // The order: a links fault speaks ahead of a retract fault ahead of a
     // read-with fault.
     assert_eq!(
-        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![copy(NamedAddress::Address(doc2()), None)], retract: vec![theirs.clone()], read_with: vec![doc2()], supersede: vec![], originals: vec![], base_ispans: vec![] }),
+        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![copy(NamedAddress::Address(doc2()), None)], retract: vec![theirs.clone()], read_with: vec![doc2()], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] }),
         PlanFault::LinkHome { index: 0 }
     );
     assert_eq!(
-        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![], retract: vec![theirs], read_with: vec![doc2()], supersede: vec![], originals: vec![], base_ispans: vec![] }),
+        refused_plan(&k, &the_shot, PublishDeposits { claim: false, links: vec![], retract: vec![theirs], read_with: vec![doc2()], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] }),
         PlanFault::Retract { index: 0, cause: RetractCause::NotOwner }
     );
     // THE SUPERSEDED OLD: once `L` is accepted — its copy in the member,
@@ -1738,7 +1740,7 @@ fn an_original_reaching_the_published_words_through_a_whole_work_end_alone_is_re
     assert_eq!(whole, link_of(&doc2(), 2));
     let the_shot = shot_off_head(&k, vec![]);
     let copy = |old: &Address| entry(NamedAddress::Member, member_spans(1, 3), addrs(&[&doc2()]), addrs(&[&citation()]), Some(old.clone()));
-    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let links_only = |links: Vec<LinkEntry>| PublishDeposits { claim: false, links, retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     assert_eq!(
         refused_plan(&k, &the_shot, links_only(vec![copy(&whole)])),
         PlanFault::Old { index: 0, cause: OldCause::WholeWork },
@@ -1781,7 +1783,7 @@ fn a_retracted_target_and_a_standing_read_with_are_skipped_and_a_private_one_is_
     // A read-with in the PRIVATE notes alone: not counted.
     w.makelink(P1, &doc2(), SlotArg::Addrs(vec![pdoc()]), SlotArg::Addrs(vec![set_s()]), SlotArg::Addrs(vec![read_with_type().clone()])).expect("a private read-with");
     let the_shot = shot_off_head(&k, vec![]);
-    let deposits = PublishDeposits { claim: false, links: vec![], retract: vec![m.clone()], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let deposits = PublishDeposits { claim: false, links: vec![], retract: vec![m.clone()], read_with: vec![set_s()], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     let (m2, _) = publish(&k, &the_shot, &deposits).expect("the rest lands");
     assert_eq!(m2, pmember(2));
     let s = k.snapshot();
@@ -1794,13 +1796,13 @@ fn a_retracted_target_and_a_standing_read_with_are_skipped_and_a_private_one_is_
     );
     // Now the public one stands: a third publication's read-with is skipped.
     let the_shot = shot_off_head(&k, vec![]);
-    let (m3, _) = publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] }).expect("the shot lands");
+    let (m3, _) = publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] }).expect("the shot lands");
     assert_eq!(m3, pmember(3));
     assert_eq!(k.snapshot().world().links().readlink(&link_of(&set_s(), 2)), None, "the standing read-with skips the entry");
     // Retracted, the public read-with no longer stands, and the next is written.
     w.nullify(P1, &set_s(), &link_of(&set_s(), 1)).expect("retracted");
     let the_shot = shot_off_head(&k, vec![]);
-    publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], base_ispans: vec![] }).expect("the shot lands");
+    publish(&k, &the_shot, &PublishDeposits { claim: false, links: vec![], retract: vec![], read_with: vec![set_s()], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] }).expect("the shot lands");
     assert_eq!(k.snapshot().world().links().readlink(&link_of(&set_s(), 3)).map(|l| l.type_slot().clone()), Some(enc([read_with_type()])));
 }
 
@@ -1826,7 +1828,7 @@ fn a_homes_link_ordinals_rise_with_commit_position_across_commits() {
     for (commit, count) in [2u32, 3, 1].into_iter().enumerate() {
         let the_shot = shot_off_head(&k, vec![]);
         let base = 10 * commit as u32;
-        let deposits = PublishDeposits { claim: false, links: (1..=count).map(|n| into_s(base + n)).collect(), retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], base_ispans: vec![] };
+        let deposits = PublishDeposits { claim: false, links: (1..=count).map(|n| into_s(base + n)).collect(), retract: vec![], read_with: vec![], supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
         let (_, seq) = publish(&k, &the_shot, &deposits).expect("the commit");
         seqs.push(seq);
     }
@@ -1917,6 +1919,7 @@ fn the_price_of_a_publications_reads_is_its_five_terms_against_the_one_budget() 
         read_with: vec![set_s(), set_s()],
         supersede: vec![],
         originals: vec![],
+        require_head: false,
         base_ispans: vec![],
     };
     // No place: nothing is re-windowed, and the re-window's term is nothing.
@@ -2229,7 +2232,7 @@ fn the_worst_case_table_is_the_bytes_the_kernel_prices_each_kind_at() {
         ty: EndArg::Addrs((1..=MAX_SLOT_SPANS as u32).map(|i| NamedAddress::Address(a(&[1, 1, 0, 1, 0, 1, 0, 3, 23, i]))).collect()),
         old: None,
     };
-    let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     let copy = measure(&|| commit(&into_e, &base_shot(vec![]), &[], &with(vec![full.clone()], vec![], vec![]))) - shot_bytes;
     // THE SHOT AT AN EMPTY HEAD: the shots above left the head a member of
     // no positions, and a shot off it carries `base_extent` 0 where the
@@ -2682,6 +2685,7 @@ fn the_plan_is_a_pure_function_of_the_world_and_the_request() {
         read_with: vec![set_s()],
         supersede: vec![],
         originals: vec![],
+        require_head: false,
         base_ispans: vec![],
     };
     let snap = k.snapshot();
@@ -2744,6 +2748,37 @@ fn a_shot_naming_a_daughter_lands_on_the_trunk_or_is_refused_as_head_moved() {
     assert_eq!(member, pmember(3), "the trunk's next member");
     let s = k.snapshot();
     assert!(supersession_claim_in(s.world().links(), &pdoc(), &e11, &member), "the claim names the trunk's next member");
+}
+
+/// THE COMMIT HOLDS `require_head` (PUB-2.39's head/older): over a kernel
+/// holding `E.1` and the head `E.2`, a shot under the flag off each base the
+/// trunk moved past — the older member, the bare document, a daughter — is
+/// refused naming the head, and nothing commits: no member, no position. The
+/// same shot without the flag then lands its base's daughter, the head where
+/// it was. Off the head the flag lets the trunk's next member land, and off
+/// the bare document of a chain with no member it lets the first.
+#[test]
+fn a_shot_under_require_head_lands_the_trunks_next_member_or_nothing() {
+    let k = kernel_over(deposits_world());
+    draft_holding(&k, "abc");
+    let none = PublishDeposits::default();
+    let next = PublishDeposits { require_head: true, ..PublishDeposits::default() };
+    let first = Shot { base: Some(skep_arrangement::Base { member: pdoc(), extent: n(0) }), ..shot(None, vec![shot_ispan(&doc1(), &ca(1), 3)]) };
+    assert_eq!(publish(&k, &first, &next).expect("no member stands: the first lands").0, pmember(1));
+    assert_eq!(publish(&k, &shot_off(&k, &pmember(1)), &next).expect("off the head").0, pmember(2));
+    let e11 = a(&[1, 0, 1, 0, nth_doc(3), 1, 1]);
+    for (base, lands) in [
+        (pmember(1), e11.clone()),
+        (pdoc(), a(&[1, 0, 1, 0, nth_doc(3), 1, 2])),
+        (e11.clone(), a(&[1, 0, 1, 0, nth_doc(3), 1, 1, 1])),
+    ] {
+        let off = shot_off(&k, &base);
+        assert_eq!(refused_plan(&k, &off, next.clone()), PlanFault::HeadMoved(pmember(2)), "off {base}: refused, nothing committed");
+        assert!(!k.snapshot().world().m3().is_registered_document(&lands), "off {base}: no member minted");
+        assert_eq!(publish(&k, &off, &none).expect("without the flag").0, lands, "off {base}: the base's daughter");
+        assert_eq!(trunk_head(k.snapshot().world().m3(), &pdoc()), Some(pmember(2)), "off {base}: the head stands");
+    }
+    assert_eq!(publish(&k, &shot_off(&k, &pmember(2)), &next).expect("off the head, the daughters standing").0, pmember(3));
 }
 
 // ───────────────── the originals the commit ends (the private rider) ─────────────────
@@ -4623,7 +4658,7 @@ fn flat_kinds_over(board: NumberedBoard) -> FlatKinds {
         let extent = s.world().m5().content_count(&head);
         Shot { base: Some(skep_arrangement::Base { member: head, extent }), draft: (!fresh.is_empty()).then(|| draft.clone()), also: vec![], keep_base: false, ispans: fresh, stretches: Vec::new() }
     };
-    let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], base_ispans: vec![] };
+    let with = |links: Vec<LinkEntry>, retract: Vec<Address>, read_with: Vec<Address>| PublishDeposits { claim: false, links, retract, read_with, supersede: vec![], originals: vec![], require_head: false, base_ispans: vec![] };
     let less = |with: (u64, u64), without: (u64, u64)| (with.0 - without.0, with.1 - without.1);
     let mut kinds: Vec<(&'static str, u64, u64)> = Vec::new();
     let mut kind = |name: &'static str, (staged, priced): (u64, u64)| kinds.push((name, staged, priced));

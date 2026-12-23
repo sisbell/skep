@@ -18,11 +18,13 @@
 //! one [`OriginalEntry`] per original the commit ends — a private link of
 //! the caller's whose copy this request's `retract` list retracts, by
 //! address, and the REST where one stands, the original's words no copy of
-//! it ever covered, as content I-spans. The rider is outside the signed
-//! preimage and no term of the count: its writes are private, in the
-//! original's home. An entry names an address the commit
-//! mints by TAG ([`NamedAddress`]): the member by `member`, the edition by
-//! `edition`. An end is one of three forms
+//! it ever covered, as content I-spans — and the flag `require_head`, which
+//! deposits nothing: it asks that the publication land as the trunk's next
+//! member or be refused whole. The rider and the flag are outside the
+//! signed preimage and no term of the count: the rider's writes are
+//! private, in the original's home, and the flag has none. An entry names
+//! an address the commit mints by TAG ([`NamedAddress`]): the member by
+//! `member`, the edition by `edition`. An end is one of three forms
 //! ([`EndArg`]): the address form, the I-span form, or THE MEMBER-POSITION
 //! FORM — spans of the member's positions inside `[1, placed]`
 //! ([`MemberSpan`]), the form an end on this shot's own new words takes,
@@ -41,23 +43,27 @@
 //! copy's private claim beside it, outside the signed set, and, in a list
 //! of its own that is in no home ([`DepositPlan::originals`]), the
 //! originals the rider ends ([`PlannedOriginal`]), each with the fresh mark
-//! its rest takes, an original already retracted skipped. The first fault
-//! in list order refuses the whole ([`PlanFault`]), naming the entry. The
-//! edition claim is homed in
+//! its rest takes, an original already retracted skipped. A fault refuses
+//! the whole ([`PlanFault`]): under `require_head`, a base the trunk has
+//! moved past, naming the trunk's head, ahead of the lists; then the first
+//! fault in list order, naming the entry. The edition claim is homed in
 //! the edition whichever form names it — the tag `edition` at the mint
 //! form, the trunk's own address at the document form, where it sorts among
 //! the other homes — and the plan plans the row either way: whether the
 //! document form may carry it at all (the edition holding no member yet) is
 //! the composite's step, judged on the same base ahead of the plan.
 //!
-//! **The member a claim names.** A supersession claim names the member by
-//! tag, and the plan asks where the shot lands before it plans one: where a
-//! member stands and the base is not the trunk's head, M5 mints the base's
-//! daughter (PUB-2.39), so the `supersede` list is refused whole as
-//! `head_moved`, and every claim the plan holds names the trunk's next
-//! member. The plan restates M5's destination rule through M5's own head
-//! read, and `tests/it/publication.rs` holds the two to each other over a
-//! kernel.
+//! **Where the shot lands.** Where a member stands and the base is not the
+//! trunk's head, M5 mints the base's daughter (PUB-2.39). Two members of
+//! the request ask the plan that the shot mint the trunk's next member
+//! instead. `require_head` asks it for the publication, whatever it
+//! deposits, and the request is refused whole ([`PlanFault::HeadMoved`]). A
+//! `supersede` list asks it for its claims, which name the member by tag:
+//! without the flag the list is refused whole as `head_moved`, so every
+//! claim the plan holds names the trunk's next member. A request with
+//! neither lands as the daughter. The plan restates M5's destination rule
+//! through M5's own head read, and `tests/it/publication.rs` holds the two
+//! to each other over a kernel.
 //!
 //! **One world, one plan.** Under the daemon's serialization lock the
 //! snapshot the admission reads IS the base the transaction opens on (the
@@ -272,6 +278,16 @@ pub struct OriginalEntry {
 /// member of it, so a request carrying the rider alone is not empty and is
 /// planned.
 ///
+/// `require_head` is NO DEPOSIT: it asks that the publication land as the
+/// trunk's next member or be refused whole. Set, at the document form, a
+/// base the trunk has moved past is refused [`PlanFault::HeadMoved`] with
+/// the head and nothing is kept, where without it the shot lands as that
+/// base's daughter. It is outside the signed preimage, as the rider is, so
+/// whoever sends a signed shot again may leave it out. At the mint form it
+/// asks nothing: the edition has no chain before the commit. A request
+/// carrying it alone is not empty and is planned, so the daemon's composer
+/// meets the moved head ahead of the signature check.
+///
 /// `base_ispans` is THE BOARD'S OWN MEMBER, never the wire's: the ispans
 /// VERSION ⟨k⟩ — the member the shot's base names — arranges over its
 /// positions `1 ..= extent` ([`base_ispans`]), which THE VALIDATION's (3)
@@ -298,6 +314,10 @@ pub struct PublishDeposits {
     /// The originals the commit ends, one entry each — the private rider;
     /// absent and empty alike on the wire.
     pub originals: Vec<OriginalEntry>,
+    /// Whether the publication lands as the trunk's next member or is
+    /// refused whole (`require_head: true`): no deposit, and outside the
+    /// signed preimage.
+    pub require_head: bool,
     /// The ispans version ⟨k⟩ arranges over its positions `1 ..= extent`, in
     /// V-order — the daemon's read ahead of the lock ([`base_ispans`]), no
     /// member of the wire's; empty where none was read.
@@ -305,16 +325,34 @@ pub struct PublishDeposits {
 }
 
 impl PublishDeposits {
-    /// Returns whether the request carries no deposit and no rider: no
-    /// claim, none of the four lists, no original. The base's ispans are no
-    /// deposit: they key (3)'s check of a `links` entry, and carry nothing.
+    /// Returns whether the request asks nothing of the plan: no claim, none
+    /// of the four lists, no original, and no `require_head`. That flag is no
+    /// deposit, and is counted all the same: a request that sets it must be
+    /// planned, the plan being where a moved head is refused. The base's
+    /// ispans are not counted: they key (3)'s check of a `links` entry, and
+    /// ask nothing.
+    ///
+    /// Every field is named, with no `..`, so a field added to the struct
+    /// fails to compile here until it is counted.
     pub fn is_empty(&self) -> bool {
-        !self.claim
-            && self.links.is_empty()
-            && self.retract.is_empty()
-            && self.read_with.is_empty()
-            && self.supersede.is_empty()
-            && self.originals.is_empty()
+        let Self {
+            claim,
+            links,
+            retract,
+            read_with,
+            supersede,
+            originals,
+            require_head,
+            // The board's own read of the base, no member of the request.
+            base_ispans: _,
+        } = self;
+        !*claim
+            && !*require_head
+            && links.is_empty()
+            && retract.is_empty()
+            && read_with.is_empty()
+            && supersede.is_empty()
+            && originals.is_empty()
     }
 }
 
@@ -561,8 +599,8 @@ impl DepositPlan {
 /// `caller` is the writer, whose homes the reads range over; `target` the
 /// request's form; `shot` the request's shot, read for its draft, for its
 /// base and for the member's positions a member-position end names;
-/// `deposits` the four lists and the rider. The reads are the design's
-/// in-lock reads,
+/// `deposits` the claim's flag, the four lists, the rider and
+/// `require_head`. The reads are the design's in-lock reads,
 /// composed from M7's own primitives (the survey's C16): (3)'s claims
 /// naming `old` over the caller's homes alone — `homes_under` of the
 /// caller's account, then one typed stab per home — never another hand's;
@@ -573,7 +611,13 @@ impl DepositPlan {
 /// `to` the set's, exactly; (6)'s claims naming the daughter over the
 /// caller's homes, as (3)'s.
 ///
-/// In order, per entry, the first fault refusing the whole:
+/// Ahead of every entry, where the request sets `require_head`: at the
+/// document form a member standing and a base that is not the trunk's head
+/// refuse the whole as `HeadMoved`, naming the head, since the shot would
+/// mint the base's daughter. The mint form is asked nothing, its edition
+/// having no chain before the commit.
+///
+/// Then in order, per entry, the first fault refusing the whole:
 ///
 /// 3. each `links` entry: its home registered, then the caller's (ω), then
 ///    the tag `member` or a published trunk document; the slot forms — the
@@ -666,7 +710,8 @@ impl DepositPlan {
 ///
 /// # Errors
 ///
-/// [`PlanFault`], the first in the order above.
+/// [`PlanFault`], the first in the order above; `ClaimWithoutDraft` ahead
+/// of them all, where the claim's flag is set and the shot names no draft.
 pub fn plan_deposits<W: LinkWorld + HasM5>(
     world: &W,
     caller: Caller,
@@ -685,6 +730,17 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
             PublishTarget::Mint { .. } => NamedAddress::Edition,
         };
         homes.entry(edition).or_default().push(PlannedDeposit::EditionClaim { origin });
+    }
+    // The chain the shot lands in and the member it lands on: none at the
+    // mint form, whose edition the commit mints.
+    let edition = target.document().map(trunk_of);
+    let base = shot.base.as_ref().map(|base| &base.member);
+    // `require_head`: the trunk's next member or nothing, asked before any
+    // ispan of the shot or entry of a list is read.
+    if deposits.require_head {
+        if let Some(head) = edition.as_ref().and_then(|trunk| moved_head(m3, trunk, base)) {
+            return Err(PlanFault::HeadMoved(head));
+        }
     }
     let image = PositionImage::of(request_image(shot));
     let base_words = BaseWords::of(&deposits.base_ispans);
@@ -787,7 +843,6 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
         originals.push(PlannedOriginal { index, old: entry.old.clone(), home, rest });
     }
     // (5) each read-with.
-    let edition = target.document().map(trunk_of);
     for (index, set) in deposits.read_with.iter().enumerate() {
         check_read_with(m3, caller, set).map_err(|cause| PlanFault::ReadWith { index, cause })?;
         if let Some(edition) = &edition {
@@ -803,7 +858,6 @@ pub fn plan_deposits<W: LinkWorld + HasM5>(
     // (6) each daughter superseded: the shot landing on the trunk, then each
     // a member of the chain, not the base, named once; one a claim of the
     // caller's own already names is skipped.
-    let base = shot.base.as_ref().map(|base| &base.member);
     if !deposits.supersede.is_empty() {
         if let Some(head) = edition.as_ref().and_then(|trunk| moved_head(m3, trunk, base)) {
             return Err(PlanFault::Supersede { index: 0, cause: SupersedeCause::HeadMoved(head) });
@@ -927,6 +981,9 @@ fn claimed_onto_a_mark(links: &LinkState, homes: &[Address], old: &Address, mark
 
 /// Returns the trunk's head where a shot off `base` would not mint the
 /// trunk's next member (THE VALIDATION's (6); PUB-2.39's head/older).
+///
+/// It is asked for `require_head`, whose request is then refused whole, and
+/// for a `supersede` list, whose claims must name the trunk's next member.
 ///
 /// A member stands and the base is not it: an older member or a daughter,
 /// whose own daughter the shot mints; the bare document, which lands as the

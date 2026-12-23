@@ -1856,26 +1856,32 @@ impl Fields {
     /// `also_places` entry's draft against the `also` list the shot took;
     /// the deposits' member positions read against the same ispans. The claim
     /// rides either form (skep #692) and names the rendering draft, so
-    /// `draft` is required beside it at both.
+    /// `draft` is required beside it at both. `require_head` is no deposit
+    /// and is carried with them: it asks that the shot's base be the trunk's
+    /// head, so `base` is required beside it at both forms.
     ///
     /// # Errors
     ///
     /// A [`Refusal`] where a member is refused — the entry named where it is
-    /// a place's or a deposit's — or where `claim` is set and no `draft` is
-    /// named.
+    /// a place's or a deposit's — where `claim` is set and no `draft` is
+    /// named, or where `require_head` is set and no `base` is.
     #[allow(clippy::type_complexity)]
     fn publication(
         &mut self,
     ) -> Result<(PublishTarget, Shot, Vec<Option<VPos>>, Vec<AlsoPlaces>, PublishDeposits), Refusal> {
         let target = self.publish_target()?;
         let claim = self.flag("claim")?;
+        let require_head = self.flag("require_head")?;
         let shot = self.shot()?;
         if claim && shot.draft.is_none() {
             return Err(PErr("field 'claim': the edition claim names the rendering draft, so 'draft' is required beside it".into()).into());
         }
+        if require_head && shot.base.is_none() {
+            return Err(PErr("field 'require_head': the flag asks that the base be the trunk's head, so 'base' is required beside it".into()).into());
+        }
         let places = self.places(&shot)?;
         let also_places = self.also_places(&shot)?;
-        let deposits = self.deposits(&shot, &target, claim)?;
+        let deposits = self.deposits(&shot, &target, claim, require_head)?;
         Ok((target, shot, places, also_places, deposits))
     }
 
@@ -1931,8 +1937,9 @@ impl Fields {
     /// the merge bridge lane, brief A) — `links`, `retract`, `read_with` and
     /// `supersede` — and the private rider beside `retract`, `originals`
     /// (§5.7 (vi′)), each optional and read as the empty list where absent
-    /// — and carries `claim`, the edition claim's flag the `publish` arm
-    /// read ahead of the shot, beside them.
+    /// — and carries, beside them, the two flags the caller read ahead of
+    /// the shot: `claim`, the edition claim's, and `require_head`, which is
+    /// no deposit.
     ///
     /// Each list is one wire list under [`MAX_WIRE_LIST`]. A `links` entry
     /// is `{home, ty, from, to, old?}` ([`p_link_entry`]); a `retract` entry
@@ -1956,7 +1963,7 @@ impl Fields {
     /// A [`Refusal`] where a list is no array or is past the cap (no
     /// index), and naming the entry in its `index` — the `malformed`
     /// rejection's `site.index` — where an entry is refused.
-    fn deposits(&mut self, shot: &Shot, target: &PublishTarget, claim: bool) -> Result<PublishDeposits, Refusal> {
+    fn deposits(&mut self, shot: &Shot, target: &PublishTarget, claim: bool, require_head: bool) -> Result<PublishDeposits, Refusal> {
         let image = PositionImage::of(request_image(shot));
         let mints = target.mints();
         let links = match self.take_opt("links") {
@@ -1979,7 +1986,7 @@ impl Fields {
             None => Vec::new(),
             Some(v) => indexed_list(&v, "supersede", p_addr)?,
         };
-        Ok(PublishDeposits { claim, links, retract, read_with, supersede, originals, base_ispans: Vec::new() })
+        Ok(PublishDeposits { claim, links, retract, read_with, supersede, originals, require_head, base_ispans: Vec::new() })
     }
 }
 

@@ -20,7 +20,8 @@ use skep_febe::{
 use skep_identity::{KeySet, SigAlgRow};
 use skep_kernel::{Attestation, Seq};
 use skep_links::{
-    EndArg, Endset, Invalid, Link, LinkEntry, NamedAddress, OriginalEntry, PublishTarget, ReadPrice, View,
+    EndArg, Endset, Invalid, Link, LinkEntry, NamedAddress, OriginalEntry, PublishDeposits, PublishTarget, ReadPrice,
+    View,
 };
 use skep_retrieval::{
     CompareGoOn, CompareRegion, CorrPair, Deletions, DeliveryItem, Flagged, Operand, OperandGoOn, RegionSpec,
@@ -396,26 +397,45 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
         // `also`'s order, each list as `places` is — and so do the
         // deposits (the link-sets design §5.7): the target in its one form
         // (`doc`, or `account` with `mint: true`), `claim: true` where the
-        // deposits claim, at either form (an unset flag is no field), and
-        // each of `links`, `retract`, `originals`, `read_with` and
-        // `supersede` only where it holds an entry — and so does the stretch
-        // list: `stretches` rides only where the shot names one, each entry
-        // its three naturals as decimal strings, and the whole form
-        // marshals to no member. The price read carries
-        // the same members under its own name, so one arm writes both.
+        // deposits claim, at either form, and `require_head: true` where the
+        // request asks to land as the trunk's next member (an unset flag is
+        // no field), and each of `links`, `retract`, `originals`, `read_with`
+        // and `supersede` only where it holds an entry — and so does the
+        // stretch list: `stretches` rides only where the shot names one, each
+        // entry its three naturals as decimal strings, and the whole form
+        // marshals to no member. The price read carries the same members
+        // under its own name, so one arm writes both.
         Op::Publish { target, shot, places, also_places, deposits }
         | Op::PublishCost { target, shot, places, also_places, deposits } => {
+            // Every field is named, with no `..`, so a field added to the
+            // deposits fails to compile here until it is spelled.
+            let PublishDeposits {
+                claim,
+                links,
+                retract,
+                read_with,
+                supersede,
+                originals,
+                require_head,
+                // The board's own read of the base, no member of the wire's.
+                base_ispans: _,
+            } = deposits;
             let mut pairs = match target {
                 PublishTarget::Document(doc) => vec![("doc", j_addr(doc))],
                 PublishTarget::Mint { account } => vec![("account", j_addr(account)), ("mint", Value::Bool(true))],
             };
-            if deposits.claim {
+            if *claim {
                 pairs.push(("claim", Value::Bool(true)));
             }
             pairs.push(("ispans", j_shot_ispans(&shot.ispans)));
             if let Some(base) = &shot.base {
                 pairs.push(("base", j_addr(&base.member)));
                 pairs.push(("base_extent", j_nat(&base.extent)));
+            }
+            // The trunk's head required of the base rides only where set, as
+            // `claim` does.
+            if *require_head {
+                pairs.push(("require_head", Value::Bool(true)));
             }
             if !shot.stretches.is_empty() {
                 let stretches = shot.stretches.iter().map(|stretch| {
@@ -459,20 +479,20 @@ pub(super) fn req_pairs(op: &Op) -> (&'static str, Vec<(&'static str, Value)>) {
             if !also_places.is_empty() {
                 pairs.push(("also_places", Value::Array(also_places)));
             }
-            if !deposits.links.is_empty() {
-                pairs.push(("links", Value::Array(deposits.links.iter().map(j_link_entry).collect())));
+            if !links.is_empty() {
+                pairs.push(("links", Value::Array(links.iter().map(j_link_entry).collect())));
             }
-            if !deposits.retract.is_empty() {
-                pairs.push(("retract", j_addrs(&deposits.retract)));
+            if !retract.is_empty() {
+                pairs.push(("retract", j_addrs(retract)));
             }
-            if !deposits.originals.is_empty() {
-                pairs.push(("originals", Value::Array(deposits.originals.iter().map(j_original_entry).collect())));
+            if !originals.is_empty() {
+                pairs.push(("originals", Value::Array(originals.iter().map(j_original_entry).collect())));
             }
-            if !deposits.read_with.is_empty() {
-                pairs.push(("read_with", j_addrs(&deposits.read_with)));
+            if !read_with.is_empty() {
+                pairs.push(("read_with", j_addrs(read_with)));
             }
-            if !deposits.supersede.is_empty() {
-                pairs.push(("supersede", j_addrs(&deposits.supersede)));
+            if !supersede.is_empty() {
+                pairs.push(("supersede", j_addrs(supersede)));
             }
             (op_name(op.kind()), pairs)
         }
@@ -2042,10 +2062,10 @@ fn code_name(c: RejectCode) -> &'static str {
         RejectCode::SelfSupersession => "self_supersession",
         RejectCode::IllFormedSuccessor => "ill_formed_successor",
         RejectCode::DcViolation => "dc_violation",
-        // The publication's deposits (the link-sets design §5.7; lane S3):
-        // seven tokens, tabled in §Rejection codes — the supersession
-        // claim's the merge bridge lane's (brief A) — and the edition
-        // claim's own beside them (skep #692).
+        // The publication's deposits (the link-sets design §5.7; lane S3),
+        // tabled in §Rejection codes — the supersession claim's the merge
+        // bridge lane's (brief A) — and beside them the edition claim's own
+        // (skep #692) and `require_head`'s, which name no entry.
         RejectCode::LinkHomeRefused => "link_home_refused",
         RejectCode::OldRefused => "old_refused",
         RejectCode::DuplicateOriginal => "duplicate_original",
@@ -2055,9 +2075,10 @@ fn code_name(c: RejectCode) -> &'static str {
         RejectCode::ReadWithRefused => "read_with_refused",
         RejectCode::SupersedeRefused => "supersede_refused",
         RejectCode::ClaimRefused => "claim_refused",
+        RejectCode::HeadMoved => "head_moved",
         // The publication's in-lock reads priced past their budget ahead of
         // the daemon's lock (the link-sets design §5.7; lane S4), tabled in
-        // §Rejection codes beside the deposits' six.
+        // §Rejection codes beside the deposits'.
         RejectCode::PublicationOverBudget => "publication_over_budget",
         RejectCode::NoSuchSubspace => "no_such_subspace",
         RejectCode::EmptySubspace => "empty_subspace",

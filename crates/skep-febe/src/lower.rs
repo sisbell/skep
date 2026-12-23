@@ -649,6 +649,10 @@ impl Lower for PublishError {
 /// `original_refused`, `read_with_refused` and `supersede_refused`, the
 /// cause as `detail`.
 ///
+/// `HeadMoved`, a base the trunk has moved past under `require_head`, is the
+/// whole request's and names no entry: `head_moved` with the trunk's head as
+/// `site.addr`, no index and no `detail`.
+///
 /// `NotOwner`, a `links` entry's home that is not the caller's, rides
 /// `not_owner` with the home as `site.addr`, ω's own site; `supersede_refused`
 /// at `head_moved` rides the trunk's head as `site.addr` beside the first
@@ -662,6 +666,13 @@ impl Lower for PlanFault {
     fn lower(self) -> (RejectCode, Option<FaultSite>) {
         let at = |index: usize| Some(FaultSite { index: Some(index), ..FaultSite::default() });
         match self {
+            // The request's own refusal, of no entry: the trunk's head, the
+            // base the client composes again on, and nothing else in the
+            // site.
+            PlanFault::HeadMoved(head) => (
+                RejectCode::HeadMoved,
+                Some(FaultSite { addr: Some(head), ..FaultSite::default() }),
+            ),
             PlanFault::NotOwner(a) => not_owner(a),
             PlanFault::LinkHome { index } => (RejectCode::LinkHomeRefused, at(index)),
             PlanFault::DuplicateOriginal { index } => (RejectCode::DuplicateOriginal, at(index)),
@@ -701,7 +712,7 @@ impl Lower for PlanFault {
         }
     }
 
-    /// The five detailed codes carry their cause's token as `detail`.
+    /// The codes whose fault has a cause carry its token as `detail`.
     fn lower_with_detail(self) -> (RejectCode, Option<FaultSite>, Option<String>) {
         let detail = match &self {
             PlanFault::Old { cause, .. } => Some(cause.token().to_string()),

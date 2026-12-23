@@ -673,11 +673,12 @@ impl From<EmitCoreError> for PublicationError {
 ///    onto such a chain lands as the first member's daughter and is refused
 ///    here all the same where it claims, the claim being no daughter's; the
 ///    mint form's edition is memberless by construction. Then the plan
-///    ([`plan_deposits`]) — THE VALIDATION's (3), (4), (4′), (5) and (6),
-///    the first fault in list order refusing the whole as `Plan`, (6)
-///    refusing
-///    a `supersede` list whole, `head_moved`, where a member stands and the
-///    base is not the trunk's head, so every supersession claim staged
+///    ([`plan_deposits`]), a fault refusing the whole as `Plan`: first,
+///    where the request sets `require_head`, a member that stands and is
+///    not the base, so the shot staged below is the trunk's next member;
+///    then THE VALIDATION's (3), (4), (4′), (5) and (6), the first fault in
+///    list order, (6) refusing a `supersede` list whole, `head_moved`, on
+///    the same reading of the head, so every supersession claim staged
 ///    below names the trunk's next member — the same world the daemon's
 ///    composer read for the body it checked the signature against (the
 ///    survey's C8: under the serialization lock the admission's snapshot is
@@ -1379,10 +1380,10 @@ where
     /// parallel to `shot.ispans` by index — empty for a request that sends
     /// none; `also_places` the kept places of each draft `also` names, one
     /// [`AlsoPlaces`] per draft that is re-windowed — empty for one that
-    /// re-windows no `also` draft; `deposits` the request's four lists and
-    /// its private rider —
-    /// empty for one that sends none. All empty, at the document form, is
-    /// today's shot.
+    /// re-windows no `also` draft; `deposits` the edition claim's flag, the
+    /// request's four lists, its private rider and `require_head` — empty
+    /// for one that sends none. All empty, at the document form, is
+    /// today's shot, which lands wherever its base puts it.
     ///
     /// Returns `(member, seq)`: the member's address, the ack's — at the
     /// mint form, the first member of the edition minted, its trunk — and

@@ -903,8 +903,10 @@ pub fn shot_ispan(origin: &str, i_start: &str, width: u64) -> Value {
 
 /// Every member of a `publish` request (wire.md §Arrangement, `publish`;
 /// §The publish shot and head-float): `doc`, `draft`, `also`, `ispans`,
-/// `places`, `also_places`, `base`, `base_extent`, `account`, `mint`,
-/// `claim`, `links`, `retract`, `originals`, `read_with`, `supersede`.
+/// `stretches`, `places`, `also_places`, `keep_base`, `base`,
+/// `base_extent`, `require_head`, `account`, `mint`, `claim`, `links`,
+/// `retract`, `originals`, `read_with`, `supersede`; beside them `attest`
+/// and `id`.
 ///
 /// The two forms the link-sets design §5.7 draws: the DOCUMENT form, `doc`
 /// present and `account` absent; THE MINT FORM, `account` present with
@@ -916,12 +918,13 @@ pub fn shot_ispan(origin: &str, i_start: &str, width: u64) -> Value {
 /// its default is not spelled, so a frame carrying none of the optional
 /// members is the bare shot byte for byte — `{"op":"publish","doc":…,
 /// "ispans":[…]}` with `base` and `base_extent` together where the shot is
-/// staged from a member, `draft` where one is named, `also` where the
-/// family's other drafts are named beside it, `keep_base` where the shot
-/// keeps the draft's base, `attest` where the caller composed one and `id`
-/// the per-session idempotency key — and
-/// [`publication`] is the one builder every shot goes through, the merge
-/// landing's and the dev board's included.
+/// staged from a member, `require_head` where the shot is to land as the
+/// trunk's next member or not at all, `draft` where one is named, `also`
+/// where the family's other drafts are named beside it, `keep_base` where
+/// the shot keeps the draft's base, `attest` where the caller composed one
+/// and `id` the per-session idempotency key — and [`publication`] is the one
+/// builder every shot goes through, the merge landing's and the dev board's
+/// included.
 #[derive(Debug, Clone, Default)]
 pub struct PublishFrame<'a> {
     /// The published document, the trunk — the document form.
@@ -935,6 +938,14 @@ pub struct PublishFrame<'a> {
     pub claim: bool,
     /// The base member and `base_extent`, together or neither.
     pub base: Option<(&'a str, u64)>,
+    /// `require_head: true`: the publication lands as the trunk's next
+    /// member or is refused whole (wire.md §Arrangement, `publish`).
+    ///
+    /// Sent only where true, beside `base`: the board refuses it beside none,
+    /// `malformed`. Where the trunk has moved past the base the refusal is
+    /// `head_moved`, its `site.addr` the trunk's head, with no index and no
+    /// `detail`, and nothing of the publication is kept.
+    pub require_head: bool,
     /// The stretches of the base the ispans replace, each
     /// `(start, width, count)`: `width` positions of the base from `start`
     /// on replaced by the next `count` entries of `ispans` (wire.md
@@ -998,72 +1009,98 @@ pub struct AlsoPlacesFrame<'a> {
 
 /// Builds a `publish` request with every member [`PublishFrame`] names.
 ///
-/// The members are spelled as `tools.json`'s `publish` entry and wire.md
-/// §Arrangement spell them; `places` is sent only where an entry is a place
-/// (a list of `null`s is the shot as before, so it is left out),
-/// `also_places` only with the entries whose list carries a place, in
-/// `also`'s order, and only where one remains (the canonical form the codec
-/// writes), `stretches`, `also`, `links`, `retract`, `originals`,
-/// `read_with` and
-/// `supersede` only where non-empty, `mint`, `claim` and `keep_base` only
-/// where true.
+/// The members are spelled as wire.md §Arrangement spells them; `places` is
+/// sent only where an entry is a place (a list of `null`s is the shot as
+/// before, so it is left out), `also_places` only with the entries whose
+/// list carries a place, in `also`'s order, and only where one remains (the
+/// canonical form the codec writes), `stretches`, `also`, `links`,
+/// `retract`, `originals`, `read_with` and `supersede` only where non-empty,
+/// `mint`, `claim`, `require_head` and `keep_base` only where true.
+///
+/// Every field of the frame is named, with no `..`, so a field added to it
+/// fails to compile here until it is spelled.
 pub fn publication(p: &PublishFrame<'_>) -> Value {
-    let mut frame = with_id(json!({"op": "publish", "ispans": p.ispans}), p.id);
-    if let Some(doc) = p.doc {
+    let PublishFrame {
+        doc,
+        account,
+        mint,
+        claim,
+        base,
+        require_head,
+        stretches,
+        draft,
+        also,
+        keep_base,
+        ispans,
+        places,
+        also_places,
+        links,
+        retract,
+        originals,
+        read_with,
+        supersede,
+        attest,
+        id,
+    } = p;
+    let mut frame = with_id(json!({"op": "publish", "ispans": ispans}), *id);
+    if let Some(doc) = doc {
         frame["doc"] = Value::String(doc.to_string());
     }
-    if let Some(account) = p.account {
+    if let Some(account) = account {
         frame["account"] = Value::String(account.to_string());
     }
-    if p.mint {
+    if *mint {
         frame["mint"] = Value::Bool(true);
     }
-    if p.claim {
+    if *claim {
         frame["claim"] = Value::Bool(true);
     }
-    if let Some((member, extent)) = p.base {
+    if let Some((member, extent)) = base {
         frame["base"] = Value::String(member.to_string());
         frame["base_extent"] = Value::String(extent.to_string());
     }
-    if !p.stretches.is_empty() {
-        let stretches = p.stretches.iter().map(|(start, width, count)| {
+    if *require_head {
+        frame["require_head"] = Value::Bool(true);
+    }
+    if !stretches.is_empty() {
+        let stretches = stretches.iter().map(|(start, width, count)| {
             json!({"start": start.to_string(), "width": width.to_string(), "count": count.to_string()})
         });
         frame["stretches"] = Value::Array(stretches.collect());
     }
-    if let Some(draft) = p.draft {
+    if let Some(draft) = draft {
         frame["draft"] = Value::String(draft.to_string());
     }
-    if !p.also.is_empty() {
-        frame["also"] = json!(p.also);
+    if !also.is_empty() {
+        frame["also"] = json!(also);
     }
-    if p.keep_base {
+    if *keep_base {
         frame["keep_base"] = Value::Bool(true);
     }
-    if p.places.iter().any(|place| !place.is_null()) {
-        frame["places"] = Value::Array(p.places.to_vec());
+    if places.iter().any(|place| !place.is_null()) {
+        frame["places"] = Value::Array(places.to_vec());
     }
-    let also_places: Vec<Value> = p.also_places.iter().filter(|entry| entry.places.iter().any(|place| !place.is_null())).map(|entry| json!({"draft": entry.draft, "places": entry.places})).collect();
+    let also_places: Vec<Value> = also_places.iter().filter(|entry| entry.places.iter().any(|place| !place.is_null())).map(|entry| json!({"draft": entry.draft, "places": entry.places})).collect();
     if !also_places.is_empty() {
         frame["also_places"] = Value::Array(also_places);
     }
-    if !p.links.is_empty() {
-        frame["links"] = Value::Array(p.links.to_vec());
+    if !links.is_empty() {
+        frame["links"] = Value::Array(links.to_vec());
     }
-    if !p.retract.is_empty() {
-        frame["retract"] = json!(p.retract);
+    if !retract.is_empty() {
+        frame["retract"] = json!(retract);
     }
-    if !p.originals.is_empty() {
-        frame["originals"] = Value::Array(p.originals.to_vec());
+    if !originals.is_empty() {
+        frame["originals"] = Value::Array(originals.to_vec());
     }
-    if !p.read_with.is_empty() {
-        frame["read_with"] = json!(p.read_with);
+    if !read_with.is_empty() {
+        frame["read_with"] = json!(read_with);
     }
-    if !p.supersede.is_empty() {
-        frame["supersede"] = json!(p.supersede);
+    if !supersede.is_empty() {
+        frame["supersede"] = json!(supersede);
     }
-    if let Some(a) = &p.attest {
-        frame["attest"] = a.clone();
+    if let Some(attest) = attest {
+        frame["attest"] = attest.clone();
     }
     frame
 }

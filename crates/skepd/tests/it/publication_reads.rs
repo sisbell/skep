@@ -867,6 +867,46 @@ fn publish_cost_answers_the_seven_figures_and_the_five_budgets_and_writes_nothin
     sd.shutdown();
 }
 
+/// THE PRICE UNDER `require_head`: the flag is a member the price reads as
+/// `publish` does and no figure of it, off the head and off a base the trunk
+/// has moved past alike — the whole answer equal with the flag and without
+/// it, the position it was read at among them. The price refuses no moved
+/// head, where a `publish` of the same members off the moved base is refused
+/// `head_moved`; beside no base the flag is `malformed` here as there.
+#[test]
+fn publish_cost_answers_the_same_with_require_head_and_without_it_off_any_base() {
+    let (_dir, sd, port, signed, bare) = claimant_sessions();
+    let e = published_edition(port, &signed);
+    let publish_text = |text: &str, base: Option<(&str, u64)>| {
+        let d = draft_with(port, &bare, text);
+        acked_addr(&op(port, Some(&signed), &publish_frame(&e, base, Some(&d), &[ispan(&d, &format!("{d}.0.1.1"), 3)])))
+    };
+    let e1 = publish_text("abc", None);
+    let e2 = publish_text("def", Some((&e1, 3)));
+    let d = draft_with(port, &bare, "ghi");
+    let before = head_position(port);
+    for (base, name) in [(&e2, "off the head"), (&e1, "off a base the trunk moved past"), (&e, "off the document itself")] {
+        let extent = if *base == e { "0" } else { "3" };
+        let off = |flag: Value| {
+            let mut extra = json!({"base": base, "base_extent": extent});
+            if !flag.is_null() {
+                extra["require_head"] = flag;
+            }
+            op(port, Some(&bare), &publish_cost(&e, &d, 3, extra))
+        };
+        let without = off(Value::Null);
+        expect_resp(&without, "publish_cost");
+        assert_eq!(off(json!(true)), without, "{name}: every figure as without the flag");
+        assert_eq!(off(json!(false)), without, "{name}: and the flag unset");
+    }
+    let refused = op(port, Some(&bare), &publish_cost(&e, &d, 3, json!({"require_head": true})));
+    assert!(expect_resp(&refused, "rejected")["detail"].as_str().is_some_and(|detail| detail.contains("'require_head'")), "beside no base: {refused}");
+    assert_eq!(head_position(port), before, "a read moves no position");
+    let moved = publish_cost(&e, &d, 3, json!({"base": e1, "base_extent": "3", "require_head": true})).replace("publish_cost", "publish");
+    assert_eq!(expect_resp(&op(port, Some(&signed), &moved), "rejected")["code"].as_str(), Some("head_moved"), "the publication priced off the moved base is the one refused");
+    sd.shutdown();
+}
+
 /// THE CONSULT, AND THE GUEST. The price states the ispan count of each draft
 /// a list re-windows, so a draft the caller may not read answers `withheld`
 /// naming it — the rendering draft, then an `also` draft — to a stranger

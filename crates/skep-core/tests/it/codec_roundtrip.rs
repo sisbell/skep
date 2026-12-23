@@ -374,7 +374,8 @@ fn all_requests() -> Vec<Request> {
         // every member and every end form on one shot — a `links` entry
         // homed in the member by tag with an address-form `from` naming the
         // member, a member-position `to` and an `old`; one homed by address
-        // with I-span ends and no `old`; a `retract` and a `read_with`.
+        // with I-span ends and no `old`; a `retract` and a `read_with` — and
+        // the flag that asks for the trunk's head, its base named.
         rq(
             None,
             Op::Publish {
@@ -414,6 +415,7 @@ fn all_requests() -> Vec<Request> {
                     read_with: vec![d2()],
                     supersede: vec![],
                     originals: vec![],
+                    require_head: true,
                     base_ispans: vec![],
                 },
             },
@@ -470,6 +472,7 @@ fn all_requests() -> Vec<Request> {
                     read_with: vec![d2()],
                     supersede: vec![],
                     originals: vec![],
+                    require_head: false,
                     base_ispans: vec![],
                 },
             },
@@ -1214,6 +1217,60 @@ fn a_shots_keep_base_rides_only_beside_its_draft() {
         let rej = Rejection::unparseable(e);
         assert_eq!((rej.op, rej.code), (OpKind::Unparseable, RejectCode::Malformed), "{what}");
         assert!(detail.contains("'keep_base'") && site.and_then(|s| s.index).is_none(), "{what}: {detail}");
+    }
+}
+
+/// A publication's `require_head` is a flag the codec reads beside `base`
+/// alone, at either form, for `publish` and `publish_cost` alike.
+///
+/// It asks that the publication land as the trunk's next member (wire.md
+/// §Arrangement, `publish`). `require_head: true` rides the canonical form
+/// and parses back to the same request; absent, `null` and `false` alike are
+/// the flag unset, no member in the canonical form, refused nowhere — beside
+/// no base too. The flag without `base`, or one that is no boolean, is
+/// refused at the door as `malformed`, the member named and no entry at
+/// fault. The mint form naming a base is the store's to refuse, not the
+/// codec's.
+#[test]
+fn a_publications_require_head_rides_only_beside_its_base() {
+    let codec = JsonCodec;
+    const ISPANS: &str = r#"[{"origin":"1.0.1.0.69","i_start":"1.0.1.0.69.0.1.1","width":"2"}]"#;
+    const BASE: &str = r#","base":"1.0.1.0.1.2","base_extent":"3""#;
+    const FORMS: [&str; 2] = [r#""doc":"1.0.1.0.1""#, r#""mint":true,"account":"1.0.1""#];
+    let require_head_of = |req: &Request| match &req.op {
+        Op::Publish { deposits, .. } | Op::PublishCost { deposits, .. } => (deposits.require_head, deposits.is_empty()),
+        other => panic!("a publication or its price, not {other:?}"),
+    };
+    let canonical = |req: &Request| String::from_utf8(codec.marshal_request(req)).expect("utf-8");
+    for op in ["publish", "publish_cost"] {
+        for form in FORMS {
+            let frame = |members: &str| format!(r#"{{"op":"{op}",{form}{members},"ispans":{ISPANS}}}"#).into_bytes();
+            let req = parse_ok(&codec, &frame(&format!(r#"{BASE},"require_head":true"#)));
+            assert_eq!(require_head_of(&req), (true, false), "{op}, {form}: asked, and the plan is asked for it");
+            let text = canonical(&req);
+            assert!(text.contains(r#""require_head":true"#), "{text}");
+            assert_eq!(parse_ok(&codec, text.as_bytes()), req, "the canonical form parses to the same request");
+            for base in [BASE, ""] {
+                let absent = parse_ok(&codec, &frame(base));
+                assert_eq!(require_head_of(&absent), (false, true), "{op}, {form}: the flag unset");
+                assert!(!canonical(&absent).contains("require_head"), "{op}, {form}: no member in the canonical form");
+                for unset in [r#","require_head":null"#, r#","require_head":false"#] {
+                    assert_eq!(parse_ok(&codec, &frame(&format!("{base}{unset}"))), absent, "{op}, {form}, {base}{unset}: as the member absent");
+                }
+            }
+            let beside_base = |value: &str| format!(r#"{BASE},"require_head":{value}"#);
+            for (members, what) in [
+                (r#","require_head":true"#.to_string(), "without base"),
+                (beside_base(r#""yes""#), "no boolean"),
+                (beside_base("1"), "a number"),
+            ] {
+                let e = codec.parse(&frame(&members)).expect_err("refused");
+                let (site, detail) = (e.site.clone(), e.detail.clone().unwrap_or_default());
+                let rej = Rejection::unparseable(e);
+                assert_eq!((rej.op, rej.code), (OpKind::Unparseable, RejectCode::Malformed), "{op}, {form}: {what}");
+                assert!(detail.contains("'require_head'") && site.and_then(|s| s.index).is_none(), "{op}, {form}: {what}: {detail}");
+            }
+        }
     }
 }
 
@@ -3080,14 +3137,15 @@ fn documented_reject_codes() -> Vec<String> {
     out
 }
 
-/// The full `RejectCode` wire-name table — all 98 codes, pinned.
+/// The full `RejectCode` wire-name table — all 99 codes, pinned.
 /// `code_name` is exhaustive over the enum, so the compiler forces a new
 /// variant to be NAMED; this forces the name to be the one wire.md
 /// publishes, and the harvest above forces the table to hold every code
-/// the document lists save the one the daemon originates itself.
+/// the document lists save the one the daemon originates itself, and the
+/// document to list every code of the table.
 #[test]
 fn reject_code_names_are_pinned() {
-    let table: [(RejectCode, &str); 98] = [
+    let table: [(RejectCode, &str); 99] = [
         (RejectCode::Unauthenticated, "unauthenticated"),
         (RejectCode::Malformed, "malformed"),
         (RejectCode::Durability, "durability"),
@@ -3171,6 +3229,7 @@ fn reject_code_names_are_pinned() {
         (RejectCode::ReadWithRefused, "read_with_refused"),
         (RejectCode::SupersedeRefused, "supersede_refused"),
         (RejectCode::ClaimRefused, "claim_refused"),
+        (RejectCode::HeadMoved, "head_moved"),
         (RejectCode::PublicationOverBudget, "publication_over_budget"),
         (RejectCode::NoSuchSubspace, "no_such_subspace"),
         (RejectCode::EmptySubspace, "empty_subspace"),
@@ -3220,17 +3279,21 @@ fn reject_code_names_are_pinned() {
     // this test: the right answer is to read the new sentence and decide
     // whether it names a code, not to widen the list to quiet it.
     const NOT_TABLE_ROWS: [&str; 3] = ["credential_refused", "detail", "permanent"];
-    // Every other code the document lists must be pinned here. The reverse
-    // is deliberately NOT asserted: a name `code_name` can emit before
-    // wire.md tables it — `too_many_values`, M5's publish re-insert budgets,
-    // was one until the small-fixes lane tabled it (2026-09-25) — is a
-    // documentation debt for the document's owner, not a table error.
+    // Every other code the document lists must be pinned here, and every
+    // code pinned here must be in the document's list: a code a client can
+    // be answered and cannot look up is a gap in the document.
     let documented = documented_reject_codes();
     let pinned: std::collections::HashSet<&str> = table.iter().map(|&(_, n)| n).collect();
     for name in &documented {
         assert!(
             pinned.contains(name.as_str()) || NOT_TABLE_ROWS.contains(&name.as_str()),
             "wire.md documents rejection code '{name}', which this table does not pin"
+        );
+    }
+    for (code, name) in table {
+        assert!(
+            documented.iter().any(|d| d == name),
+            "{code:?} is answered as '{name}', which wire.md §Rejection codes does not list"
         );
     }
     for name in NOT_TABLE_ROWS {

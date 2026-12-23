@@ -666,7 +666,10 @@ daemon restart and when its session ends.
 
 A write answered `500 internal_panic` may have committed with no memo,
 so its repeat may run again (§HTTP status codes). After a `500`, read
-the board before any re-send: the memo alone cannot tell.
+the board before any re-send: the memo alone cannot tell. A `publish`
+under `require_head` that landed does not land twice. Its repeat is
+refused `head_moved`, or `already_published` where it re-inserts a
+draft's words.
 
 A credential deposit (§The claim ceremony and credentials) has a memo of
 its own, matched by its session and its `id` alone.
@@ -1752,6 +1755,8 @@ Fields:
     draft re-windowed at the place `index` names. That is the rendering
     `draft`, or a draft `also` names whose `also_places` entry carries
     the place (§The publish shot and head-float, the kept places).
+  * On `head_moved`, `addr` names the trunk's head. It is the site's one
+    field (§The publish shot and head-float).
   * `as_of` and `current` ride `arrangement_moved` alone. `as_of` echoes
     the state the edit named. `current` is the position the arrangement
     last changed at (§Arrangement, the typed state). It is
@@ -1973,8 +1978,8 @@ Publication (§The publish shot and head-float):
   published identity. No correspondence record the caller may read
   names that identity whole as its to-span. `site.index` names the
   ispans entry and `site.addr` the draft.
-- The deposits' eight codes carry `site.index`, the entry's place in its
-  own list:
+- The deposits' codes carry `site.index`, the entry's place in its own
+  list:
   - `link_home_refused`: a links entry's home is neither the tag member
     nor a published document of yours. A home of another's answers
     `not_owner` instead.
@@ -2001,6 +2006,10 @@ Publication (§The publish shot and head-float):
 - `claim_refused`: the document form carries claim: true, and doc
   already holds a member. `site.addr` names the edition. `detail` is
   member_stands.
+- `head_moved`: the shot carries require_head: true, a member stands,
+  and the shot's base is not the trunk's head. The whole publication is
+  refused and nothing is committed. `site.addr` names the trunk's head.
+  The site names no entry, and no `detail` rides.
 - `publication_over_budget`: the shot's price passes one of three
   bounds. It names no site. `detail` names each bound passed, with its
   figures.
@@ -2183,15 +2192,20 @@ anchors:
 - A base that is still the trunk's head mints the trunk's next member:
   `1.0.1.0.1.2` after `1.0.1.0.1.1`.
 - A base the trunk has moved past mints the base's daughter, in the
-  nested form: `1.0.1.0.1.1.1`.
+  nested form: `1.0.1.0.1.1.1`. That holds for a shot without
+  `require_head`.
 - While the chain is empty, `base` = `doc` and `base` absent both mint
   the first member, `.1`.
 - Once a member stands, `base` = `doc` mints the first member's
-  daughter, `1.0.1.0.1.1.1`. `doc_metadata`'s `shot_base` then records
-  `doc` as its base.
+  daughter, `1.0.1.0.1.1.1`, for a shot without `require_head`.
+  `doc_metadata`'s `shot_base` then records `doc` as its base.
 - Once a member stands, `base` absent is refused `base_superseded`.
 - A shot carrying `supersede` off a base other than the head is refused
   `supersede_refused`, `detail` `head_moved` (the deposits, below).
+- A shot carrying `require_head: true` mints the trunk's next member or
+  nothing. Off a base other than the head it is refused `head_moved`,
+  `site.addr` the head. `base` = `doc` is such a base once a member
+  stands.
 - A member address given as `doc` publishes into its document.
 
 **The correspondence records**. For each piece of draft words a shot
@@ -2353,6 +2367,13 @@ A `supersede` entry:
 carrying `supersede`, the request is refused whole: `supersede_refused`,
 `detail` `head_moved`. A signed request is answered so with its
 signature unchecked, never `attestation_invalid`.
+
+**The race under `require_head`.** Where the head moved under a shot
+carrying `require_head: true`, the request is refused whole:
+`head_moved`, `site.addr` the trunk's head. It is refused so ahead of
+every entry of its lists, a `supersede` entry among them. A signed
+request is answered so with its signature unchecked, never
+`attestation_invalid`.
 
 **The deposits in the signed body**. Each public deposit adds one group
 to `publish`'s signed body, behind the shot's rows (§Arrangement,
@@ -2564,6 +2585,7 @@ The shot's refusals. Each commits nothing.
 | `stray_place_unrecorded` | permanent | `index` = the `ispans` entry, `addr` = the draft | a kept place in the draft `addr` names stands beside an ispan of published words the shot does not mint, and no correspondence record you may read names those words whole as its `to` |
 | `not_owner` | permanent | `addr` = the account | the mint form's parent account is not the session principal's |
 | `claim_refused` | permanent | `addr` = the edition | the document form carries `claim: true` and `doc` already holds a member; `detail` is `member_stands` |
+| `head_moved` | permanent | `addr` = the trunk's head | the shot carries `require_head: true`, a member stands, and `base` is not the trunk's head |
 | `link_home_refused`, `old_refused`, `duplicate_original`, `read_with_in_links`, `retract_refused`, `read_with_refused` | permanent | `index` = the entry in its own list | a deposit's entry is refused (the deposits' refusals, above); `old_refused`, `retract_refused` and `read_with_refused` carry the cause as `detail` |
 | `supersede_refused` | permanent | `index` = the entry in `supersede`; at `head_moved`, `index` = 0 and `addr` = the trunk's head | a `supersede` entry is refused, the cause as `detail`: `head_moved`, `not_member`, `base` or `duplicate` |
 | `original_refused` | permanent | `index` = the entry in `originals` | an entry of the private rider is refused, the cause as `detail`: `absent`, `not_owner`, `public`, `duplicate`, `not_content_span`, `too_large`, `fenced_type`, `rest_outside`, `unclaimed`; or the original's class: `audit_view`, `not_retraction`, `not_revocation` |
@@ -3881,6 +3903,20 @@ words without moving that draft's base:
   canonical form writes the flag only where it is `true`.
 - `keep_base` without `draft` is `malformed`, naming the member.
 
+`require_head`, optional, is a flag. `true` asks that the shot land as
+the trunk's next member, or not at all:
+
+- Where a member stands and `base` is not the trunk's head, the whole
+  publication is refused `head_moved`. `site.addr` is the trunk's head,
+  and nothing is committed (§The publish shot and head-float).
+- `base` = `doc` is refused so once a member stands. While none stands,
+  the shot mints the first member.
+- Absent, `null` and `false` alike leave the destination to `base`. The
+  canonical form writes the flag only where it is `true`.
+- `require_head` without `base` is `malformed`, naming the member.
+- It serves the document form alone. At the mint form a `base` is
+  refused `base_not_in_chain`.
+
 `places`, optional, is the rendering draft's KEPT PLACES (§The publish
 shot and head-float, the kept places). It is a list parallel to `ispans`
 by index. Each entry is a V-position, spelled as `reinstate`'s `at`, or
@@ -4038,6 +4074,8 @@ IN THE ADDRESS FORM, AND THE BASE EXTENT, in this order:
 - `base` is no member of the frame. A verifier reads it as
   `doc_metadata`'s `shot_base`, beside `base_extent`, and composes it
   into the preimage.
+- `require_head` is no part of the body. A signed shot sent again may
+  leave it out, and verifies the same.
 - A window is signed by where it quotes from, never by its bytes.
 - The same signed shot sent again naming another base spells another
   group. It is refused `attestation_invalid:signature`.
@@ -4053,10 +4091,13 @@ A reader holding the member composes the body again from its
 - an ispan the member holds across two images is spelled in each image's
   part, never joined.
 
-A REPLAYED shot verifies as it did. Its `base` is no longer the head, so
-it mints that base's daughter, never the trunk's next. A replayed shot
-that re-inserts words from a draft meets the twin fence instead:
-`already_published`, nothing minted.
+A REPLAYED shot verifies as it did. Its `base` is no longer the head:
+
+- Sent without `require_head`, it mints that base's daughter, never the
+  trunk's next.
+- Sent with `require_head`, it is refused `head_moved`, nothing minted.
+- One that re-inserts words from a draft meets the twin fence first, sent
+  either way: `already_published`, nothing minted.
 
 `content` and `gate` are defences, as at `insert` (§Rejection codes).
 
@@ -4068,11 +4109,12 @@ ordinal 4; and beside the shot one accepted link homed in the member,
 `from` the member's own fourth and fifth positions (the draft's new
 words, by the member-position form) and `to` another document, its
 private original named, one link retracted with the private original it
-stands for ended by the rider, and one read-with:
+stands for ended by the rider, and one read-with. Its `require_head`
+asks that it land as the third member or not at all:
 
 <!-- wire: request publish -->
 ```json
-{"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}],"links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish","originals":[{"old":"1.0.1.0.69.0.2.2"}],"places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"retract":["1.0.1.0.1.0.2.1"]}
+{"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}],"links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish","originals":[{"old":"1.0.1.0.69.0.2.2"}],"places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"require_head":true,"retract":["1.0.1.0.1.0.2.1"]}
 ```
 
 A shot that names its CHANGE: off the third member, taken at five
@@ -4093,9 +4135,9 @@ It carries a `publish`'s members, each parsed as `publish` parses it:
 
 - `doc`, or `mint` with `account`;
 - `claim`;
-- `base` and `base_extent`;
+- `base`, `base_extent` and `require_head`;
 - `draft`, `also` and `keep_base`;
-- `ispans`;
+- `ispans` and `stretches`;
 - `places` and `also_places`;
 - `links`, `retract`, `originals`, `read_with` and `supersede`.
 
@@ -4104,6 +4146,7 @@ What answers when:
 - A frame the codec refuses as a `publish` is refused here the same,
   `malformed`.
 - `attest` is an unknown field here, as on every read.
+- `require_head` changes no figure. A moved head is not refused here.
 - It answers what a `publish` of these members would be priced at,
   over the state the read pins (§The publish shot and head-float). It
   answers whether or not a budget is passed.
@@ -4141,7 +4184,7 @@ This example prices the publication above:
 
 <!-- wire: request publish_cost -->
 ```json
-{"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}],"links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish_cost","originals":[{"old":"1.0.1.0.69.0.2.2"}],"places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"retract":["1.0.1.0.1.0.2.1"]}
+{"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}],"links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish_cost","originals":[{"old":"1.0.1.0.69.0.2.2"}],"places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"require_head":true,"retract":["1.0.1.0.1.0.2.1"]}
 ```
 
 ### Media — the reference cell and its door, the upload and the fetch

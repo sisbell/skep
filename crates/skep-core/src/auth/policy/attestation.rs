@@ -146,12 +146,17 @@ use skep_engine::World;
 ///    spec, an unregistered source, a slot past a budget — passes unattested
 ///    to that refusal; a `create_well_known_document` whose `account` is no
 ///    account's address names no slot and passes unattested to the store's
-///    `not_an_account`; a principal with no account answers
+///    `not_an_account`; a `publish` whose deposits M7's plan refuses — an
+///    entry of its lists, or, under `require_head`, a base the trunk has
+///    moved past — passes unattested to the store's refusal of the same
+///    request, which names the entry or the trunk's head; a principal with
+///    no account answers
 ///    `attestation_invalid:not_enrolled_at_position`. A write passed through
 ///    unattested here drops the member it presented — never verified, never
 ///    written — and is one the store or the door refuses, each passing arm's
 ///    premise, so nothing commits unattested; the pairing of each arm with
-///    the refusal it defers to is pinned in skepd's `signed_ops.rs`.
+///    the refusal it defers to is pinned in skepd's `signed_ops.rs`, the
+///    deposit plan's in its `publish.rs`.
 /// 7. (2): the member's marker tag names its row (a tag no row names is
 ///    `malformed`), whose token is the entry frame's `alg`; the blob's width
 ///    under it (a width not the row's is `malformed` too); the key set that
@@ -223,9 +228,11 @@ pub(super) fn attestation_check(
         // draft's ispans pass the store's re-insert budget, a link slot passes
         // M7's budgets, a V-spec names a source the door withholds, M10's
         // successor build refuses the request, or M7's deposit plan refuses
-        // a publication's entry (the link-sets design §5.7) — the plan the
-        // store runs again inside the transaction over the same base,
-        // answering the typed rejection naming the entry. The store's or
+        // a publication (the link-sets design §5.7) — an entry of its lists,
+        // or a base the trunk has moved past under `require_head` — the plan
+        // the store runs again inside the transaction over the same base,
+        // answering the typed rejection naming the entry, or the trunk's
+        // head. The store's or
         // the door's own answer is owed, so the write passes through
         // unattested to it.
         Err(

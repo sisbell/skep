@@ -53,6 +53,7 @@ fn invariant_forced_and_state_dependent_codes_are_permanent() {
         RejectCode::AlreadyPublished,
         RejectCode::StrayPlaceUnrecorded,
         RejectCode::ClaimRefused,
+        RejectCode::HeadMoved,
         RejectCode::SupersedeRefused,
     ] {
         assert_eq!(code.disposition(), Disposition::Permanent);
@@ -300,6 +301,10 @@ fn documented_disposition(c: RejectCode) -> Disposition {
         // (skep #692): the member stands for good, so the same request
         // never lands and the client sends the shot without its claim.
         | RejectCode::ClaimRefused
+        // `require_head` at a base the trunk moved past: a trunk's head
+        // never moves back to an earlier member, so the same request never
+        // lands and the client composes again on the head.
+        | RejectCode::HeadMoved
         // The publication's in-lock reads priced past their budget (lane
         // S4): the same board prices the same request the same, so a
         // reissue cannot help and the client narrows.
@@ -327,7 +332,7 @@ fn documented_disposition(c: RejectCode) -> Disposition {
 /// Every code, in declaration order — the domain the policy is total
 /// over. A newly added code lands here and in
 /// [`documented_disposition`].
-const ALL_CODES: [RejectCode; 97] = [
+const ALL_CODES: [RejectCode; 99] = [
     RejectCode::Unauthenticated,
     RejectCode::Malformed,
     RejectCode::Durability,
@@ -367,6 +372,7 @@ const ALL_CODES: [RejectCode; 97] = [
     RejectCode::EmptyResult,
     RejectCode::NotArranged,
     RejectCode::OutOfBounds,
+    RejectCode::ArrangementMoved,
     RejectCode::EmptyWidth,
     RejectCode::BadCutCount,
     RejectCode::NotAscending,
@@ -410,6 +416,7 @@ const ALL_CODES: [RejectCode; 97] = [
     RejectCode::ReadWithRefused,
     RejectCode::SupersedeRefused,
     RejectCode::ClaimRefused,
+    RejectCode::HeadMoved,
     RejectCode::PublicationOverBudget,
     RejectCode::NoSuchSubspace,
     RejectCode::EmptySubspace,

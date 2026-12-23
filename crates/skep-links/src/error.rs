@@ -490,17 +490,27 @@ impl SupersedeCause {
 }
 
 /// The deposit plan's refusal (the link-sets design §5.7, THE VALIDATION's
-/// (3)–(6) and (4′)): the first fault in list order, naming its entry.
+/// (3)–(6) and (4′)): under `require_head`, a base the trunk has moved past,
+/// the request's own fault and no entry's; else the first fault in list
+/// order, naming its entry.
 ///
 /// The lane's tokens (the survey's ruling 8), each a `RejectCode` with a
-/// site — the entry's index, beside it the trunk's head for a moved head
-/// ([`SupersedeCause::HeadMoved`]), or, for a `links` entry's home that is
-/// not the caller's, the home's address, `not_owner`'s own site. The slot
-/// forms and the class fences answer as `make_link`'s do, with the entry.
-/// Built by `plan_deposits` (`writes/publication/plan.rs`), and carried by
+/// site — the entry's index, beside it the trunk's head for a `supersede`
+/// list at a moved head ([`SupersedeCause::HeadMoved`]); the trunk's head
+/// alone for the request's own ([`PlanFault::HeadMoved`]); or, for a `links`
+/// entry's home that is not the caller's, the home's address, `not_owner`'s
+/// own site. The slot forms and the class fences answer as `make_link`'s do,
+/// with the entry. Built by `plan_deposits` (`writes/publication/plan.rs`), and carried by
 /// [`PublicationError::Plan`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanFault {
+    /// The request sets `require_head` and the trunk has moved past its base:
+    /// the trunk's head, which the shot would have landed beside.
+    ///
+    /// It is the whole request's and names no entry, and it speaks ahead of
+    /// every entry's own fault. The same fact at a `supersede` list, in a
+    /// request that does not set the flag, is [`SupersedeCause::HeadMoved`].
+    HeadMoved(Address),
     /// A `links` entry's bare home is not the caller's: ω, with the home.
     NotOwner(Address),
     /// A `links` entry's home is neither the tag `member` nor a published
@@ -617,11 +627,11 @@ pub enum PlanFault {
 /// states their order, the draft's registration and ownership among them);
 /// then THE TWIN FENCE (`AlreadyPublished`), before anything is staged;
 /// then, at the document form, the edition claim's precondition (`Publish`
-/// carrying `ClaimRefused`); then THE DEPOSIT PLAN (`Plan`: THE
+/// carrying `ClaimRefused`); then THE DEPOSIT PLAN (`Plan`: where the
+/// request sets `require_head`, a base the trunk has moved past; then THE
 /// VALIDATION's (3), (4), (4′), (5) and (6), the first fault in list
-/// order); then
-/// the shot's staging (`Publish` again: the re-insert's count, the existence
-/// walk, the placement, the member's mint); then, per correspondence
+/// order); then the shot's staging (`Publish` again: the re-insert's
+/// count, the existence walk, the placement, the member's mint); then, per correspondence
 /// record, the deposit gate's home check (`HomeNotRegistered`, `NotOwner`)
 /// — a backstop the admission's draft slots make unreachable on the
 /// composite's path, reachable through
@@ -645,8 +655,9 @@ pub enum PublicationError {
     /// The shot's own refusal, as `publish` states it — and, at the mint
     /// form, the account's registration and ownership under its codes.
     Publish(PublishError),
-    /// The deposit plan's refusal: a `links`, `retract`, `originals`,
-    /// `read_with` or `supersede` entry, the first fault in list order.
+    /// The deposit plan's refusal: under `require_head`, a base the trunk
+    /// has moved past; else a `links`, `retract`, `originals`, `read_with`
+    /// or `supersede` entry, the first fault in list order.
     Plan(PlanFault),
     /// A draft-native ispan of the request overlaps a span a correspondence
     /// record homed in the named draft whose identity the ispan is — the
@@ -945,6 +956,9 @@ impl Error for EditLinkError {
 impl fmt::Display for PlanFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            PlanFault::HeadMoved(head) => {
+                write!(f, "require_head: the trunk has moved past the base; its head is {head}")
+            }
             PlanFault::NotOwner(_) => f.write_str("a links entry's home is not the caller's (ω)"),
             PlanFault::LinkHome { index } => write!(
                 f,

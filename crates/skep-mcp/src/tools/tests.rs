@@ -592,7 +592,7 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
     let frame: BTreeSet<&str> = price.difference(&open.union(&count).copied().collect()).copied().collect();
     assert_eq!(
         frame,
-        BTreeSet::from(["ispans", "account", "base", "base_extent", "keep_base", "stretches", "places", "also_places", "links", "retract", "originals", "read_with", "supersede"]),
+        BTreeSet::from(["ispans", "account", "base", "base_extent", "keep_base", "require_head", "stretches", "places", "also_places", "links", "retract", "originals", "read_with", "supersede"]),
         "and, at its frame's form, a publish frame's own beside them"
     );
     for not_a_tool in ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "frobnicate"] {

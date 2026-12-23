@@ -67,10 +67,11 @@
 //!   byte for byte the one it was; the
 //!   kept places a `publish` carries beside its shot (`Op::Publish`'s
 //!   `places` and `also_places`, the link-sets design §5.7) are no part of
-//!   it, outside the preimage as `draft`, `also` and `keep_base` are, so a
-//!   shot with places in either list verifies as the same shot without
-//!   them, and a shot keeping its draft's base as the same shot moving it;
-//!   and,
+//!   it, outside the preimage as `draft`, `also`, `keep_base` and
+//!   `require_head` are, so a shot with places in either list verifies as
+//!   the same shot without them, a shot keeping its draft's base as the same
+//!   shot moving it, and a shot asking to land at the trunk's head or not at
+//!   all as the same shot asking nothing; and,
 //!   behind the shot's rows, THE DEPOSIT ROWS of a
 //!   publication that carries `links`, `retract`, `read_with` or
 //!   `supersede` entries
@@ -143,11 +144,12 @@
 //!   ([`ComposeFault::SuccessorRefused`]): the dispatch refuses the same
 //!   request by the same function.
 //! * a `publish` whose deposits M7's plan refuses
-//!   ([`ComposeFault::DepositRefused`]): a `links`, `retract`, `read_with`
-//!   or `supersede` entry the design's validation (3)–(6) refuses over this
-//!   snapshot — the
+//!   ([`ComposeFault::DepositRefused`]): under `require_head`, a base the
+//!   trunk has moved past, or an entry of its lists the design's validation
+//!   (3)–(6) refuses, over this snapshot — the
 //!   store refuses the same request by the same function, with the same
-//!   fault, and answers it as the typed rejection naming the entry.
+//!   fault, and answers it as the typed rejection naming the trunk's head,
+//!   or the entry.
 //! * the `doc` of a `create_well_known_document` whose `account` is no
 //!   account's address ([`ComposeFault::NoSlotAddress`]): no slot stands
 //!   under another tier, and the store refuses the write `not_an_account`.
@@ -278,15 +280,17 @@ pub(super) enum ComposeFault {
     /// past a budget — so no frame is composed: the dispatch refuses the same
     /// request by the same function, before any driver.
     SuccessorRefused,
-    /// A `publish` whose deposits M7's plan refuses (the link-sets design
-    /// §5.7's validation (3)–(6)).
+    /// A `publish` whose deposits M7's plan refuses: an entry of its lists
+    /// (the link-sets design §5.7's validation (3)–(6)), or, under
+    /// `require_head`, a base the trunk has moved past.
     ///
     /// The plan is a pure function of the world and the request, run here
     /// over the snapshot that is, under the serialization lock, the base the
     /// transaction opens on — so the store's own plan, inside the
     /// transaction, refuses the same request with this same fault, lowered
     /// to the typed rejection naming the entry (`link_home_refused`,
-    /// `old_refused`, … with `site.index`), which is the answer owed; no
+    /// `old_refused`, … with `site.index`) or the trunk's head
+    /// (`head_moved`, with `site.addr`), which is the answer owed; no
     /// frame is composed.
     DepositRefused(PlanFault),
 }
@@ -489,13 +493,17 @@ pub(super) fn compose(
         // The kept places the request carries beside the shot — `places`,
         // the rendering draft's, and `also_places`, each `also` draft's (the
         // link-sets design §5.7) — are outside the preimage, as `draft`,
-        // `also` and `keep_base` are: the shot alone is read here — the body
-        // spells every re-minted ispan by its values and names no draft, so a
-        // shot naming the family's other drafts signs as the same shot
-        // naming none, and one keeping its draft's base as one moving it —
-        // and a shot with places in either list signs as the same shot without
-        // them. The deposits beside it are IN the preimage, behind the shot's
-        // rows (`publication_body`).
+        // `also`, `keep_base` and `require_head` are: the body names none of
+        // them. So a shot keeping its draft's base signs as one moving it,
+        // one under `require_head` as one without it, and one with places in
+        // either list as the same shot without them. Naming a draft still
+        // changes how its ispans are spelled: a run of a named draft's words
+        // is re-minted and spelled by its values, and were that draft not
+        // named it would be a window, spelled by its address; so a shot
+        // naming the family's other drafts and one naming none sign alike
+        // only where the shot holds no words of theirs. The public deposits
+        // beside it are IN the preimage, behind the shot's rows
+        // (`publication_body`).
         Op::Publish { target, shot, deposits, .. } => {
             // The frame's `doc`: the trunk at the document form, the parent
             // account at the mint form — the term M5's classing takes too
@@ -733,14 +741,17 @@ fn refused(refusal: PublishRefusal) -> ComposeFault {
 /// the links stored agree by construction — spelled per home in
 /// the plan's order by skep-identity's one builder
 /// ([`entry_body_publication`]), each deposit the rows its own act would
-/// sign ([`deposit_rows`]). A request carrying no deposit and no rider is
-/// `shot_body`
-/// byte for byte; the plan is not asked for it, so a shot alone costs what
-/// it cost before. A request carrying the `originals` rider is planned —
-/// its refusal is answered here, ahead of the signature check, as every
-/// plan fault is — and spells the rows of its public deposits alone, the
-/// rider in none (the link-sets design §5.7 (vi′)): with the rider alone it
-/// spells `shot_body` byte for byte, which is what the client signs.
+/// sign ([`deposit_rows`]). A request carrying no deposit and no rider, and
+/// not setting `require_head`, is `shot_body` byte for byte; the plan is not
+/// asked for it, so a shot alone costs what it cost before. One that sets
+/// `require_head` is planned, so a base the trunk has moved past is refused
+/// here, ahead of the signature check; the flag is spelled in no row, and
+/// alone it leaves `shot_body` byte for byte. A request carrying the
+/// `originals` rider is planned — its refusal is answered here, ahead of the
+/// signature check, as every plan fault is — and spells the rows of its
+/// public deposits alone, the rider in none (the link-sets design §5.7
+/// (vi′)): with the rider alone it spells `shot_body` byte for byte, which is
+/// what the client signs.
 ///
 /// # Errors
 ///

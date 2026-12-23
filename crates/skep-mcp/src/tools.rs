@@ -342,6 +342,7 @@ const ADAPTER_TOOLS: &[(&str, Tool, &[&str])] = &[
             "base",
             "base_extent",
             "keep_base",
+            "require_head",
             "stretches",
             "places",
             "also_places",

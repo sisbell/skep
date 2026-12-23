@@ -294,7 +294,8 @@ fn a_daughter_lands_under_its_base_and_a_deposit_lands_in_the_head_member() {
     assert_eq!(text(port, &m2, 2, 1), "z", "the interval's deposit, carried");
 
     // Shot C, ALSO staged off m1, after B landed: m1's DAUGHTER, in the
-    // nested form (PUB-2.55) — nothing is refused for want of a base.
+    // nested form (PUB-2.55) — a shot that does not set `require_head` is
+    // not refused for a base the trunk has moved past.
     let daughter = acked_addr(&op(
         port,
         Some(&signed),
@@ -2340,12 +2341,50 @@ fn a_re_ask_under_a_pending_publications_id_is_answered_its_acknowledgment_and_n
 /// under the same `id` re-executes and lands a daughter.
 #[test]
 fn a_publication_answered_500_after_its_commit_stands_and_the_read_precedes_any_re_send() {
-    use skep_kernel::Step;
-
     let (_dir, sd, port) = claimed_board();
     let b = deposit_board(port);
+    let signed = landed_behind_a_500(&sd, &b, serde_json::json!({"id": "lost-c"}));
+    // The hazard: a blind re-send under the same id, with no memo to answer
+    // it, re-executes — off a base the trunk has moved past, a daughter.
+    let again = op_as_written(port, Some(&b.signed), &signed);
+    assert_eq!(acked_addr(&again), format!("{}.1.1", b.e), "the wire's gap: a retry after a 500 may re-execute");
+    sd.daemon().release_the_checkpoint_thread();
+    sd.shutdown();
+}
+
+/// THE SAME `500` UNDER `require_head`: the landed shot's own commit moved
+/// the head past its base, so the blind re-send — the same frame, the same
+/// `id`, no memo to answer it — is refused `head_moved` naming the version
+/// the `500` hid, nothing committed and no daughter minted. The shot sent
+/// once stands once, however often it is sent.
+#[test]
+fn a_publication_under_require_head_answered_500_lands_once_however_often_it_is_sent() {
+    let (_dir, sd, port) = claimed_board();
+    let b = deposit_board(port);
+    let signed = landed_behind_a_500(&sd, &b, serde_json::json!({"id": "lost-c", "require_head": true}));
+    let before = head_position(port);
+    for sending in ["the second", "the third"] {
+        let again = op_as_written(port, Some(&b.signed), &signed);
+        assert_head_moved(&again, &format!("{}.2", b.e), sending);
+        assert_eq!(head_position(port), before, "{sending}: nothing committed");
+    }
+    assert!(!registered(port, &format!("{}.1.1", b.e)) && !registered(port, &format!("{}.3", b.e)), "one version");
+    sd.daemon().release_the_checkpoint_thread();
+    sd.shutdown();
+}
+
+/// A records-less shot off `E.1` with `extra`'s members, landed as `E.2`
+/// behind a `500`: the checkpoint thread held and the byte bound at one, so
+/// the publication's own commit runs the backstop's checkpoint inline past
+/// its install, armed to panic. Answers the frame as it was signed and sent,
+/// its commit read back and never memoized; the checkpoint thread is the
+/// caller's to release.
+fn landed_behind_a_500(sd: &skepd::Skepd, b: &DepositBoard, extra: Value) -> String {
+    use skep_kernel::Step;
+
+    let port = sd.port();
     let member1 = acked_addr(&op(port, Some(&b.signed), &b.shot()));
-    let frame = with_members(&records_less_shot(port, &b, &member1), serde_json::json!({"id": "lost-c"}));
+    let frame = with_members(&records_less_shot(port, b, &member1), extra);
     let signed = attach_attest(port, &b.signed, &frame);
     sd.daemon().hold_the_checkpoint_thread();
     sd.daemon().set_checkpoint_bytes_bound(1);
@@ -2362,12 +2401,17 @@ fn a_publication_answered_500_after_its_commit_stands_and_the_read_precedes_any_
     assert!(head_position(port) > before, "committed past the position before it");
     assert_eq!(text(port, &member2, 1, 3), "abc", "the version the 500 hid stands");
     assert!(!registered(port, &format!("{}.1.1", b.e)) && !registered(port, &format!("{}.3", b.e)), "one version");
-    // The hazard: a blind re-send under the same id, with no memo to answer
-    // it, re-executes — off a base the trunk has moved past, a daughter.
-    let again = op_as_written(port, Some(&b.signed), &signed);
-    assert_eq!(acked_addr(&again), format!("{}.1.1", b.e), "the wire's gap: a retry after a 500 may re-execute");
-    sd.daemon().release_the_checkpoint_thread();
-    sd.shutdown();
+    signed
+}
+
+/// Assert the moved head's refusal under `require_head`: its own code,
+/// permanent, `site.addr` the trunk's head and nothing else in the site, no
+/// `detail`.
+fn assert_head_moved(v: &Value, head: &str, what: &str) {
+    let rej = expect_resp(v, "rejected");
+    assert_eq!((rej["op"].as_str(), rej["code"].as_str(), rej["disposition"].as_str()), (Some("publish"), Some("head_moved"), Some("permanent")), "{what}: {v}");
+    assert_eq!(rej["site"], serde_json::json!({"addr": head}), "{what}: the head alone: {v}");
+    assert!(rej.get("detail").is_none(), "{what}: {v}");
 }
 
 /// THE POSITION-FENCED READ (the link-sets design §5.7, W7 (3)): three
@@ -2472,6 +2516,66 @@ fn a_retry_of_a_committed_publication_replays_its_ack_ahead_of_the_admission() {
     assert_deposit_refused(&fresh, "old_refused", 0, Some("superseded"));
     assert_eq!(head_position(port), before);
     assert_eq!(text(port, &member, 1, 3), "abc");
+    sd.shutdown();
+}
+
+/// THE MEMO UNDER `require_head`: a shot whose own commit moved the head
+/// past its base, sent again under the same `id` on the same session, is
+/// answered its acknowledgment — the same member, the same position — and is
+/// not judged again; the same shot under a fresh `id` is judged, and refused
+/// `head_moved` naming the member the first sending minted.
+#[test]
+fn a_repeat_under_require_head_replays_its_ack_though_its_own_commit_moved_the_head() {
+    let (_dir, sd, port) = claimed_board();
+    let b = deposit_board(port);
+    let member1 = acked_addr(&op(port, Some(&b.signed), &b.full()));
+    let shot = records_less_shot(port, &b, &member1);
+    let under = |id: &str| with_members(&shot, serde_json::json!({"require_head": true, "id": id}));
+    let first = op(port, Some(&b.signed), &under("next-1"));
+    let member2 = acked_addr(&first);
+    assert_eq!(member2, format!("{}.2", b.e), "off the head: the trunk's next member");
+    let before = head_position(port);
+    assert_eq!(op(port, Some(&b.signed), &under("next-1")), first, "the committed publication's ack, replayed");
+    assert_head_moved(&op(port, Some(&b.signed), &under("next-2")), &member2, "under a fresh id");
+    assert_eq!(op(port, Some(&b.signed), &under("next-1")), first, "and the first id's ack again");
+    assert_eq!(head_position(port), before, "one commit");
+    assert!(!registered(port, &format!("{member1}.1")), "no daughter");
+    sd.shutdown();
+}
+
+/// THE FLAG WITH NO BASE: `require_head: true` in a frame naming no `base` is
+/// the codec's refusal at either form — `malformed`, the op `unparseable`,
+/// the member named — and nothing is committed; the same frames without the
+/// flag land. A base at the mint form is the store's own refusal, with the
+/// flag as without it.
+#[test]
+fn require_head_beside_no_base_is_refused_at_the_door_at_either_form() {
+    let (_dir, sd, port) = claimed_board();
+    let b = deposit_board(port);
+    let mint = |shot: &str| {
+        let mut v: Value = serde_json::from_str(shot).expect("a frame");
+        v.as_object_mut().expect("an object").remove("doc");
+        with_members(&v.to_string(), serde_json::json!({"mint": true, "account": CLAIMANT_ACCOUNT}))
+    };
+    let forms = [(b.shot(), "the document form"), (mint(&publish_frame(&b.e, None, None, &[])), "the mint form")];
+    let before = head_position(port);
+    for (frame, name) in &forms {
+        let v = op_as_written(port, Some(&b.signed), &with_members(frame, serde_json::json!({"require_head": true})));
+        let rej = expect_resp(&v, "rejected");
+        assert_eq!((rej["code"].as_str(), rej["op"].as_str()), (Some("malformed"), Some("unparseable")), "{name}: {v}");
+        assert!(rej["detail"].as_str().is_some_and(|d| d.contains("'require_head'")), "{name}: {v}");
+        assert!(rej["site"].get("index").is_none(), "{name}: no entry at fault: {v}");
+    }
+    let based = mint(&publish_frame(&b.e, Some((&b.e, 0)), None, &[]));
+    for flag in [true, false] {
+        let v = op(port, Some(&b.signed), &with_members(&based, serde_json::json!({"require_head": flag})));
+        assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("base_not_in_chain"), "a base at the mint form, the flag {flag}: {v}");
+    }
+    assert_eq!(head_position(port), before, "nothing committed");
+    for (frame, name) in &forms {
+        let v = op(port, Some(&b.signed), &with_members(frame, serde_json::json!({"require_head": false})));
+        assert!(acked_addr(&v).ends_with(".1"), "{name}: the flag unset, the first member: {v}");
+    }
     sd.shutdown();
 }
 
@@ -2747,6 +2851,54 @@ fn a_head_moved_under_a_shot_naming_a_daughter_is_refused_ahead_of_the_signature
     let landed = acked_addr(&op(port, Some(&b.signed), &b.shot()));
     assert_eq!(landed, format!("{}.2.1", b.e), "the shot alone: the base's daughter, never minted before");
     assert!(claim_rows(port, None, &b.e11).is_empty(), "and it carries no claim");
+    sd.shutdown();
+}
+
+/// THE TRUNK'S NEXT MEMBER OR NOTHING, AHEAD OF THE SIGNATURE: a shot with
+/// no deposit under `require_head`, signed off the head `E.2` and sent after
+/// another shot moved the head to `E.3`, is refused `head_moved` naming
+/// `E.3`, nothing committed. The refusal is the plan's, so it speaks ahead
+/// of the signature check: the frame carrying another shot's signature is
+/// answered the same, where without the flag it is
+/// `attestation_invalid:signature`. The flag is outside the signed body, so
+/// the frame signed with it lands with it left out, as the base's daughter
+/// `E.2.1`. Its draft's words are then published, so sent again it meets the
+/// twin fence, which stands ahead of the plan, with the flag as without it.
+#[test]
+fn a_base_the_trunk_moved_past_is_refused_ahead_of_the_signature_under_require_head() {
+    let (_dir, sd, port) = claimed_board();
+    let b = merge_board(port);
+    let asked = with_members(&b.shot(), serde_json::json!({"require_head": true}));
+    let signed = attach_attest(port, &b.signed, &asked);
+    assert!(signed.contains("\"attest\""), "signed before the head moves");
+    // The head moves: another shot off E.2, from another draft, whose
+    // signature no body of the first shot verifies against.
+    let d5 = draft_with(port, &b.bare, "vwx");
+    let mover = attach_attest(port, &b.signed, &publish_frame(&b.e, Some((&b.e2, 3)), Some(&d5), &[ispan(&d5, &format!("{d5}.0.1.1"), 3)]));
+    let e3 = acked_addr(&op_as_written(port, Some(&b.signed), &mover));
+    assert_eq!(e3, format!("{}.3", b.e));
+    let anothers: Value = serde_json::from_str(&mover).expect("a frame");
+    let missigned = |frame: &str| with_members(frame, serde_json::json!({"attest": anothers["attest"]}));
+    let without = |frame: &str| {
+        let mut v: Value = serde_json::from_str(frame).expect("a frame");
+        v.as_object_mut().expect("an object").remove("require_head").expect("the flag");
+        v.to_string()
+    };
+    let before = head_position(port);
+    assert_head_moved(&op_as_written(port, Some(&b.signed), &signed), &e3, "rightly signed");
+    assert_head_moved(&op_as_written(port, Some(&b.signed), &missigned(&asked)), &e3, "carrying another shot's signature");
+    let v = op_as_written(port, Some(&b.signed), &missigned(&b.shot()));
+    let rej = expect_resp(&v, "rejected");
+    assert_eq!((rej["code"].as_str(), rej["detail"].as_str()), (Some("credential_refused"), Some("attestation_invalid:signature")), "without the flag the signature is judged: {v}");
+    assert_eq!(head_position(port), before, "nothing committed");
+    let landed = acked_addr(&op_as_written(port, Some(&b.signed), &without(&signed)));
+    assert_eq!(landed, format!("{}.2.1", b.e), "the flag left out, the same signature: the base's daughter");
+    let before = head_position(port);
+    for (frame, name) in [(signed.clone(), "with the flag"), (without(&signed), "without it")] {
+        let v = op_as_written(port, Some(&b.signed), &frame);
+        assert_eq!(expect_resp(&v, "rejected")["code"].as_str(), Some("already_published"), "{name}, its draft's words published: {v}");
+    }
+    assert_eq!(head_position(port), before, "nothing committed");
     sd.shutdown();
 }
 

@@ -935,7 +935,7 @@ fn doc_names_the_credential_replaces_token_under_links_writes() {
     );
 }
 
-/// The deposits' tokens: §Rejection codes carries the eight tokens a
+/// The deposits' tokens: §Rejection codes carries the tokens a
 /// publication's deposits answer, and §Links (writes) the `retract`
 /// entry's. The daemon's answers are pinned in `publish.rs` and
 /// `signed_ops.rs`; this pins that the contract names them.
@@ -967,6 +967,84 @@ fn doc_carries_the_private_riders_token() {
 fn doc_carries_the_supersession_claims_token() {
     let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
     assert!(codes.contains("`supersede_refused`"), "§Rejection codes carries the token");
+}
+
+/// The moved head's token under `require_head`: §Rejection codes carries
+/// `head_moved` as a code of its own, beside the cause of
+/// `supersede_refused` that is spelled the same; the `publish` entry names
+/// the member with it, and so do the destination and the table of the
+/// shot's refusals. The daemon's answers are pinned in `publish.rs`; this
+/// pins that the contract names both words.
+#[test]
+fn doc_carries_the_moved_heads_token_and_the_member_that_asks_for_it() {
+    let codes = prose("\n### Rejection codes", &["\n### The version-chain refusals"]);
+    assert!(codes.contains("- `head_moved`: the shot carries require_head: true"), "§Rejection codes carries the token as its own code");
+    let row = op_row("publish");
+    assert!(row.contains("`require_head`, optional, is a flag.") && row.contains("refused `head_moved`"), "the `publish` entry gives the member and its refusal");
+    assert!(row.contains("`require_head` without `base` is `malformed`"), "and what it needs beside it");
+    let shot = prose("\n### The publish shot and head-float", &["\n### Credential refusals"]);
+    assert!(shot.contains("- A shot carrying `require_head: true` mints the trunk's next member or nothing."), "the destination names the member");
+    assert!(shot.contains("| `head_moved` | permanent | `addr` = the trunk's head |"), "the table of the shot's refusals has its row");
+}
+
+/// THE PRICE's MEMBERS: the `publish_cost` entry lists the members a price
+/// is asked with, and the list is what the codec writes.
+///
+/// The fullest request at each form is built with every field of the shot
+/// and of the deposits named, so a field added to either fails to compile
+/// here until it is given, and is then held to the list: a member the
+/// written form carries and the entry leaves out turns this red, and so does
+/// a member the entry lists that no request carries. `doc` is the document
+/// form's alone, `account` and `mint` the mint form's.
+#[test]
+fn doc_lists_every_member_a_price_is_asked_with() {
+    use skep_arrangement::{Base, Shot, ShotIspan, ShotStretch};
+    use skep_febe::{Op, Request};
+    use skep_links::{AlsoPlaces, EndArg, LinkEntry, NamedAddress, OriginalEntry, PublishDeposits, PublishTarget};
+
+    let row = op_row("publish_cost");
+    let list = row.split_once("parses it:").and_then(|(_, rest)| rest.split_once("What answers when:")).expect("the entry lists the members ahead of its answers").0;
+    let listed: BTreeSet<String> = list.split('`').skip(1).step_by(2).map(str::to_string).collect();
+    assert!(listed.len() > 10, "the entry's list reads as {listed:?}");
+
+    let (doc, draft, other) = (a(&[1, 0, 1, 0, 1]), a(&[1, 0, 1, 0, 69]), a(&[1, 0, 1, 0, 70]));
+    let link = |home: &Address, k: u64| a(&home.tumbler().iter().map(|c| u64::try_from(c).expect("small")).chain([0, 2, k]).collect::<Vec<_>>());
+    let place = Some(VPos::content(n(4)));
+    for (target, absent) in [
+        (PublishTarget::Document(doc.clone()), &["account", "mint"][..]),
+        (PublishTarget::Mint { account: a(&[1, 0, 1]) }, &["doc"][..]),
+    ] {
+        let shot = Shot {
+            base: Some(Base { member: a(&[1, 0, 1, 0, 1, 2]), extent: n(3) }),
+            draft: Some(draft.clone()),
+            also: vec![other.clone()],
+            keep_base: true,
+            ispans: vec![ShotIspan { origin: draft.clone(), ispan: Ispan::new(a(&[1, 0, 1, 0, 69, 0, 1, 1]), n(2)).expect("an ispan") }],
+            stretches: vec![ShotStretch { start: n(1), width: n(1), count: 1 }],
+        };
+        let deposits = PublishDeposits {
+            claim: true,
+            links: vec![LinkEntry {
+                home: NamedAddress::Member,
+                from: EndArg::Addrs(vec![NamedAddress::Member]),
+                to: EndArg::Addrs(vec![]),
+                ty: EndArg::Addrs(vec![NamedAddress::Address(a(&[1, 1, 0, 1, 0, 1, 0, 3, 13]))]),
+                old: None,
+            }],
+            retract: vec![link(&doc, 1)],
+            read_with: vec![other.clone()],
+            supersede: vec![a(&[1, 0, 1, 0, 1, 1, 1])],
+            originals: vec![OriginalEntry { old: link(&draft, 2), rest: vec![] }],
+            require_head: true,
+            base_ispans: vec![],
+        };
+        let also_places = vec![AlsoPlaces { draft: other.clone(), places: vec![place.clone()] }];
+        let op = Op::PublishCost { target, shot, places: vec![place.clone()], also_places, deposits };
+        let frame: Value = serde_json::from_slice(&JsonCodec.marshal_request(&Request { id: None, op, attest: None })).expect("the written form is JSON");
+        let written: BTreeSet<String> = frame.as_object().expect("an object").keys().filter(|key| *key != "op").cloned().collect();
+        let of_this_form: BTreeSet<String> = listed.iter().filter(|name| !absent.contains(&name.as_str())).cloned().collect();
+        assert_eq!(written, of_this_form, "the members the codec writes, and those the `publish_cost` entry lists without {absent:?}");
+    }
 }
 
 /// The kept places' token: §Rejection codes carries `kept_place_moved`.

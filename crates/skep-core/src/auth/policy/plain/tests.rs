@@ -249,7 +249,7 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
         shot,
         places,
         also_places: Vec::new(),
-        deposits: PublishDeposits { claim: false, links: Vec::new(), retract: Vec::new(), read_with: vec![home.clone(); read_with], supersede: Vec::new(), originals: Vec::new(), base_ispans: Vec::new() },
+        deposits: PublishDeposits { claim: false, links: Vec::new(), retract: Vec::new(), read_with: vec![home.clone(); read_with], supersede: Vec::new(), originals: Vec::new(), require_head: false, base_ispans: Vec::new() },
     };
     // The homes: a link in the maker's home, in its draft, and in each of
     // fourteen documents minted beside them.
@@ -369,6 +369,7 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
             read_with: Vec::new(),
             supersede: Vec::new(),
             originals: Vec::new(),
+            require_head: false,
             base_ispans: Vec::new(),
         },
     };

@@ -538,8 +538,9 @@ fn each_supersede_refusal_names_its_entry_and_its_cause() {
 /// first entry, `head_moved` naming the head, ahead of every entry's own
 /// check: a later entry's `not_member`, the base named, and the skip of a
 /// daughter the caller's own claim names. (5) still speaks ahead of it; a
-/// request naming no daughter plans at a moved head as before; and a chain
-/// with no member has no head to move, every entry there `not_member`.
+/// request naming no daughter and not setting `require_head` plans at a
+/// moved head as before; and a chain with no member has no head to move,
+/// every entry there `not_member`.
 #[test]
 fn a_supersede_list_beside_a_base_the_trunk_moved_past_is_refused_whole_as_head_moved() {
     let world = chain_world();
@@ -553,7 +554,7 @@ fn a_supersede_list_beside_a_base_the_trunk_moved_past_is_refused_whole_as_head_
         assert_eq!(refused(supersede(vec![trunk()])), head_moved, "{name}: ahead of the first entry's own `not_member`");
         let rw = PublishDeposits { read_with: vec![a(&[1, 0, 1, 0, nth_doc(2)])], supersede: vec![daughter(1, 1)], ..PublishDeposits::default() };
         assert!(matches!(refused(rw), PlanFault::ReadWith { index: 0, .. }), "{name}: (5) speaks ahead of (6)");
-        assert!(plan_deposits(&world, P1, &target, &shot, &PublishDeposits::default()).expect("planned").is_empty(), "{name}: no daughter, no refusal");
+        assert!(plan_deposits(&world, P1, &target, &shot, &PublishDeposits::default()).expect("planned").is_empty(), "{name}: no daughter and no `require_head`, no refusal");
     }
     let off_daughter = off(&daughter(1, 1));
     let named_base = plan_deposits(&world, P1, &target, &off_daughter, &supersede(vec![daughter(1, 1)])).expect_err("refused");
@@ -571,6 +572,47 @@ fn a_supersede_list_beside_a_base_the_trunk_moved_past_is_refused_whole_as_head_
         let refused = plan_deposits(&world, P1, &memberless, &shot, &supersede(vec![s1.clone()])).expect_err("refused");
         assert_eq!(refused, PlanFault::Supersede { index: 0, cause: SupersedeCause::NotMember }, "no member stands: no head moved");
     }
+}
+
+/// THE TRUNK'S NEXT MEMBER OR NOTHING: under `require_head` a shot whose
+/// base is not the trunk's head `E.2` — the older member `E.1`, the bare
+/// document, the daughter `E.1.1` — is refused whole, naming the head and
+/// no entry. The flag is asked ahead of every list: it speaks before a
+/// `read_with` entry at fault itself, and before a `supersede` list, whose
+/// own refusal of the same fact names its first entry where the flag is not
+/// set. It refuses nothing off the head, in a chain with no member, at the
+/// mint form, whose edition has no chain before the commit, or where it is
+/// not set, and it plans no deposit of its own.
+#[test]
+fn a_base_the_trunk_moved_past_is_refused_whole_ahead_of_every_entry_under_require_head() {
+    let world = chain_world();
+    let target = PublishTarget::Document(trunk());
+    let head_moved = PlanFault::HeadMoved(member(2));
+    let asked = |deposits: PublishDeposits| PublishDeposits { require_head: true, ..deposits };
+    let faulty = || PublishDeposits { read_with: vec![a(&[1, 0, 1, 0, nth_doc(2)])], ..PublishDeposits::default() };
+    for (base, name) in [(member(1), "an older member"), (trunk(), "the bare document"), (daughter(1, 1), "a daughter")] {
+        let shot = off(&base);
+        let plan = |deposits: &PublishDeposits| plan_deposits(&world, P1, &target, &shot, deposits);
+        let alone = asked(PublishDeposits::default());
+        assert!(!alone.is_empty(), "the flag alone asks for the plan");
+        assert_eq!(plan(&alone).expect_err("refused"), head_moved, "{name}");
+        assert_eq!(plan(&asked(faulty())).expect_err("refused"), head_moved, "{name}: ahead of an entry at fault");
+        assert_eq!(plan(&asked(supersede(vec![daughter(1, 1)]))).expect_err("refused"), head_moved, "{name}: ahead of the `supersede` list");
+        // The same three requests without the flag.
+        assert!(plan(&PublishDeposits::default()).expect("planned").is_empty(), "{name}: nothing asked, nothing refused");
+        assert!(matches!(plan(&faulty()).expect_err("refused"), PlanFault::ReadWith { index: 0, .. }), "{name}: the entry's own fault");
+        assert_eq!(
+            plan(&supersede(vec![daughter(1, 1)])).expect_err("refused"),
+            PlanFault::Supersede { index: 0, cause: SupersedeCause::HeadMoved(member(2)) },
+            "{name}: the list's own refusal"
+        );
+    }
+    let alone = asked(PublishDeposits::default());
+    assert!(plan_deposits(&world, P1, &target, &off(&member(2)), &alone).expect("off the head").is_empty(), "off the head: planned, and no deposit of its own");
+    assert!(plan_deposits(&world, P1, &PublishTarget::Document(set()), &off(&set()), &alone).expect("no member").is_empty(), "no member stands: no head moved");
+    let mint = PublishTarget::Mint { account: a(&[1, 0, 1]) };
+    let birth = Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() };
+    assert!(plan_deposits(&world, P1, &mint, &birth, &alone).expect("the mint form").is_empty(), "the mint form is asked nothing");
 }
 
 /// THE SKIP: a daughter an ACTIVE claim of the caller's own already names

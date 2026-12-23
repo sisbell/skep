@@ -763,6 +763,7 @@ impl Request {
             mint: self.mint.is_some(),
             claim: self.claim,
             base: base.as_ref().map(|(m, e)| (m.as_str(), *e)),
+            require_head: false,
             stretches: &stretches,
             draft: draft.as_deref(),
             also: &also.iter().map(String::as_str).collect::<Vec<_>>(),

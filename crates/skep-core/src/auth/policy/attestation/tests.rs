@@ -249,6 +249,53 @@ fn the_sessions_own_key_is_the_first_candidate() {
     );
 }
 
+/// Checks that `require_head` lies outside the signed preimage.
+///
+/// Two requests differing in the flag alone compose the same entry frame,
+/// byte for byte, so a signature made over either verifies both. The shot's
+/// base is the document itself, in a chain with no member: the plan admits it
+/// under the flag, so a frame is composed for both.
+#[test]
+fn a_shot_under_require_head_composes_the_same_entry_frame_as_the_same_shot_without_it() {
+    use skep_arrangement::{trunk_head, Base};
+    use skep_febe::{PublishDeposits, PublishTarget};
+    use skep_identity::BoardTerm;
+    use skep_namespace::{head_document, HasM3, SYSTEM_PRINCIPAL};
+    use skep_signature::TAG_MLDSA65_ED25519;
+
+    let engine = skep_engine::Engine::open(KernelConfig {
+        durability: Durability::InMemory,
+        checkpoint: CheckpointPolicy::Manual,
+        salt: SaltSource::Seeded(0),
+    })
+    .expect("in-memory genesis cannot fail");
+    let snap = engine.kernel().snapshot();
+    let world = snap.world();
+    assert_eq!(trunk_head(world.m3(), &head_document()), None, "the premise: no member stands");
+    let publish = |require_head: bool| Op::Publish {
+        target: PublishTarget::Document(head_document()),
+        shot: Shot {
+            base: Some(Base { member: head_document(), extent: Nat::from(0u32) }),
+            draft: None,
+            also: Vec::new(),
+            keep_base: false,
+            ispans: Vec::new(),
+            stretches: Vec::new(),
+        },
+        places: Vec::new(),
+        also_places: Vec::new(),
+        deposits: PublishDeposits { require_head, ..PublishDeposits::default() },
+    };
+    let alg = SigAlgRow::of_tag(TAG_MLDSA65_ED25519).expect("tag 1").token;
+    let frame = |op: Op| {
+        let board = BoardTerm { log_position: 1, chain: [0; 32] };
+        entry::compose(world, &op, SYSTEM_PRINCIPAL, board).expect("the shot composes").to_bytes(alg)
+    };
+    let without = frame(publish(false));
+    assert!(!without.is_empty(), "the premise: a frame composes");
+    assert_eq!(frame(publish(true)), without, "`require_head` alone differing: the same bytes");
+}
+
 /// Checks that the kept places lie outside the signed preimage.
 ///
 /// Two requests differing in `also_places` alone — one carrying an `also`

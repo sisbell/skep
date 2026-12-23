@@ -42,14 +42,15 @@ fn wrappers_recurse() {
 }
 
 /// The deposit plan's lowering (the link-sets design §5.7; lane S3): every
-/// refusal of a `links`, `retract`, `read_with` or `supersede` entry carries
-/// the entry's
-/// index in `site.index` — the content clause its slot beside it, and
-/// nothing else — save ω's, which rides `not_owner` with the home as
-/// `site.addr`, the moved head's, which rides the trunk's head as
-/// `site.addr` beside the first entry, and the claim-without-draft shape,
-/// which names no entry. The four detailed codes carry their cause's token
-/// as `detail` through `lower_txn` (`Lower::lower_with_detail`); every other
+/// refusal of a `links`, `retract`, `originals`, `read_with` or `supersede`
+/// entry carries the entry's index in `site.index` — the content clause its
+/// slot beside it, and nothing else — save ω's, which rides `not_owner` with
+/// the home as `site.addr`, and a `supersede` list's at a moved head, which
+/// rides the trunk's head as `site.addr` beside the first entry. Two faults
+/// name no entry: the moved head under `require_head`, its own code with the
+/// trunk's head as `site.addr` alone, and the claim-without-draft shape,
+/// with no site. The codes whose fault has a cause carry its token as
+/// `detail` through `lower_txn` (`Lower::lower_with_detail`); every other
 /// carries none.
 #[test]
 fn a_plan_refusal_names_its_entry_and_the_content_clause_its_slot() {
@@ -67,8 +68,8 @@ fn a_plan_refusal_names_its_entry_and_the_content_clause_its_slot() {
         (PlanFault::CorrespondenceClass { index: 4 }, RejectCode::DcViolation, None),
         (PlanFault::MemberSpan { index: 4 }, RejectCode::Malformed, None),
         (PlanFault::Retract { index: 4, cause: RetractCause::NotPublished }, RejectCode::RetractRefused, Some("not_published")),
-        // The private rider's (the link-sets design §5.7 (vi′)): the fifth
-        // detailed code, each cause its token.
+        // The private rider's (the link-sets design §5.7 (vi′)), each cause
+        // its token.
         (PlanFault::Original { index: 4, cause: OriginalCause::Absent }, RejectCode::OriginalRefused, Some("absent")),
         (PlanFault::Original { index: 4, cause: OriginalCause::NotOwner }, RejectCode::OriginalRefused, Some("not_owner")),
         (PlanFault::Original { index: 4, cause: OriginalCause::Public }, RejectCode::OriginalRefused, Some("public")),
@@ -79,7 +80,7 @@ fn a_plan_refusal_names_its_entry_and_the_content_clause_its_slot() {
         (PlanFault::Original { index: 4, cause: OriginalCause::RestOutside }, RejectCode::OriginalRefused, Some("rest_outside")),
         (PlanFault::Original { index: 4, cause: OriginalCause::Unclaimed }, RejectCode::OriginalRefused, Some("unclaimed")),
         (PlanFault::ReadWith { index: 4, cause: ReadWithCause::NotDocument }, RejectCode::ReadWithRefused, Some("not_document")),
-        // The merge bridge lane's (brief A): the fourth detailed code.
+        // The merge bridge lane's (brief A), each cause its token.
         (PlanFault::Supersede { index: 4, cause: SupersedeCause::NotMember }, RejectCode::SupersedeRefused, Some("not_member")),
         (PlanFault::Supersede { index: 4, cause: SupersedeCause::Base }, RejectCode::SupersedeRefused, Some("base")),
         (PlanFault::Supersede { index: 4, cause: SupersedeCause::Duplicate }, RejectCode::SupersedeRefused, Some("duplicate")),
@@ -104,6 +105,15 @@ fn a_plan_refusal_names_its_entry_and_the_content_clause_its_slot() {
     assert_eq!((site.index, site.addr), (Some(0), Some(doc())), "the first entry and the trunk's head");
     assert!(site.slot.is_none() && site.fault.is_none() && site.operand.is_none() && site.region.is_none());
     assert_eq!(rej.detail.as_deref(), Some("head_moved"));
+    // The same fact under `require_head` is the request's own: its own code,
+    // permanent, the trunk's head alone in the site, no entry and no detail.
+    let rej = lower_txn(OpKind::Publish, TxnError::Rejected(PublicationError::Plan(PlanFault::HeadMoved(doc()))));
+    assert_eq!((rej.code, rej.disposition), (RejectCode::HeadMoved, Disposition::Permanent));
+    let site = rej.site.expect("the head rides the site");
+    assert_eq!((site.addr, site.index), (Some(doc()), None), "the trunk's head, and no entry");
+    assert!(site.slot.is_none() && site.fault.is_none() && site.operand.is_none() && site.region.is_none());
+    assert!(site.as_of.is_none() && site.current.is_none());
+    assert_eq!(rej.detail, None, "no detail rides the code");
     // The content clause names the slot beside the entry.
     let (code, site) = PlanFault::NotContentSpan { index: 1, slot: TO }.lower();
     assert_eq!(code, RejectCode::NotContentSubspace);

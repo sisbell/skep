@@ -153,10 +153,11 @@ pub struct FaultSite {
     /// record the caller may read covers whole, `addr` the draft being
     /// re-windowed at it), by the edit's per-change verdicts (the change in
     /// the request's `changes`, whichever of its ispans or its positions is at
-    /// fault), by the publication's deposit plan (the six deposit codes,
+    /// fault), by the publication's deposit plan (the codes of its entries,
     /// and every slot-form and class-fence code a `links` entry answers:
-    /// the entry's position in its own list — `links`, `retract` or
-    /// `read_with` — never a span's within a slot), and by a transport's
+    /// the entry's position in its own list — `links`, `retract`,
+    /// `originals`, `read_with` or `supersede` — never a span's within a
+    /// slot), and by a transport's
     /// codec refusing the shape of one entry of a request's own list
     /// (`Malformed`, through `Rejection::unparseable`: a `publish`'s
     /// `places`, `links`, `retract` or `read_with` entry, an edit's
@@ -178,9 +179,11 @@ pub struct FaultSite {
     /// doc-argument consult and source consult, and M5's publish shot —
     /// naming the first unreadable document in declaration order (PUB-8.4's
     /// pinned `site.addr`); the landing's `fork_base_moved` naming the
-    /// fork's source — and from the publication's own four:
+    /// fork's source — and from the publication's own:
     /// `already_published` naming the member the words were published into,
-    /// `claim_refused` naming the edition that already holds a member, and
+    /// `claim_refused` naming the edition that already holds a member,
+    /// `head_moved` naming the trunk's head, `supersede_refused` at its
+    /// `head_moved` naming it beside the first entry in `index`, and
     /// the re-window's `kept_place_moved` and `stray_place_unrecorded`
     /// naming the draft being re-windowed — the rendering draft, or a draft
     /// `also` names whose `also_places` entry carries the place — beside
@@ -448,9 +451,12 @@ pub enum RejectCode {
     /// chain the draft's recorded base lies in, or of its fork's source's
     /// document.
     BaseNotInChain,
-    /// The base is absent or the document itself while a member exists.
+    /// The base is absent while the document already has a member.
     ///
-    /// The document's pre-chain arrangement is no base (PUB-2.34, PUB-2.66).
+    /// The birth shape names nothing to land under once the chain has opened
+    /// (PUB-2.34). The document itself named as the base is no case of this:
+    /// the shot lands as the first member's daughter, or is refused
+    /// [`RejectCode::HeadMoved`] where the request sets `require_head`.
     BaseSuperseded,
     /// The base extent exceeds the base's current content count.
     ///
@@ -567,8 +573,9 @@ pub enum RejectCode {
     //    Each is
     //    permanent, carries its entry's index in `site.index`, and the five
     //    that name a cause carry it as `detail`, `head_moved` naming the
-    //    trunk's head in `site.addr` beside the index; the edition claim's
-    //    own, last of them, names the edition in `site.addr` instead. ──
+    //    trunk's head in `site.addr` beside the index. The last two name no
+    //    entry: the edition claim's own names the edition in `site.addr`,
+    //    and `require_head`'s the trunk's head. ──
     /// A `links` entry's home is neither the tag `member` nor a published
     /// document of the caller's.
     ///
@@ -650,6 +657,20 @@ pub enum RejectCode {
     /// request never lands; the act that exists is the shot without its
     /// claim. Nothing is committed.
     ClaimRefused,
+    /// The publication sets `require_head` and the trunk has moved past its
+    /// base.
+    ///
+    /// A member stands and the base is not the trunk's head — an older
+    /// member, a daughter, or the document itself — so the shot would mint
+    /// the base's daughter, and the request asks to be the trunk's next
+    /// member or nothing. The whole publication is refused: `site.addr` is
+    /// the trunk's head, and no `index` and no `detail` ride the code.
+    /// Without the flag the shot lands as the daughter, and a `supersede`
+    /// list beside it answers `supersede_refused`, its `detail` this code's
+    /// word. Permanent by the catch-all: a head never moves back, so the
+    /// client composes again on the head `site.addr` names. Nothing is
+    /// committed.
+    HeadMoved,
     /// A publication's in-lock reads are priced past their budget (the
     /// link-sets design §5.7, EVERY IN-LOCK READ IS BOUNDED BY A REFUSAL
     /// AHEAD OF THE LOCK; lane S4).
@@ -789,7 +810,9 @@ impl RejectCode {
     /// publication's in-lock reads — its homes' entries, its re-window's
     /// steps, its fence's stabs and its ispans placed by reference — and on
     /// the bytes it would stage: the same board prices the same request
-    /// the same; the client narrows it), `TxnUnencodable`
+    /// the same; the client narrows it), `HeadMoved` (the trunk's head never
+    /// moves back to the base the request names; the client composes again
+    /// on the head), `TxnUnencodable`
     /// (a record M2 could not frame, its serializer refusing it or the frame
     /// cap — the same request re-presented stages the same record), the
     /// recovery-steering `NotNextForm` (re-derive via `NextAccountPrefix`, a

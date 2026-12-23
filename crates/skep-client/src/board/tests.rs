@@ -188,6 +188,7 @@ fn the_builders_spell_the_wires_own_examples() {
     let frame = frames::publication(&frames::PublishFrame {
         doc: Some("1.0.1.0.1"),
         base: Some(("1.0.1.0.1.2", 3)),
+        require_head: true,
         draft: Some("1.0.1.0.69"),
         also: &["1.0.1.0.70", "1.0.1.0.71"],
         ispans: &ispans,
@@ -200,7 +201,7 @@ fn the_builders_spell_the_wires_own_examples() {
     });
     assert_eq!(
         frame,
-        json!({"also":["1.0.1.0.70","1.0.1.0.71"],"also_places":[{"draft":"1.0.1.0.70","places":[null,{"ordinal":"9","subspace":"1"}]}],"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish","places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"retract":["1.0.1.0.1.0.2.1"],"ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}]})
+        json!({"also":["1.0.1.0.70","1.0.1.0.71"],"also_places":[{"draft":"1.0.1.0.70","places":[null,{"ordinal":"9","subspace":"1"}]}],"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish","places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"require_head":true,"retract":["1.0.1.0.1.0.2.1"],"ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}]})
     );
     // A frame carrying no optional member is the bare shot — byte for byte.
     let bare = frames::publication(&frames::PublishFrame { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), draft: Some("1.0.1.0.69"), ispans: &ispans, id: Some("k"), ..frames::PublishFrame::default() });
@@ -210,6 +211,14 @@ fn the_builders_spell_the_wires_own_examples() {
     // no member either.
     let mint = frames::publication(&frames::PublishFrame { account: Some("1.0.1"), mint: true, claim: true, draft: Some("1.0.1.0.69"), also: &["1.0.1.0.71"], ispans: &ispans[1..], places: &[Value::Null], also_places: &also_places[1..], ..frames::PublishFrame::default() });
     assert_eq!(mint, json!({"account":"1.0.1","also":["1.0.1.0.71"],"claim":true,"draft":"1.0.1.0.69","mint":true,"op":"publish","ispans":ispans[1..]}));
+    // `require_head` is written only where the caller asks: beside the base
+    // it is judged by, no member where it is false, and the price's frame
+    // carries it as given.
+    let off = |require_head| frames::publication(&frames::PublishFrame { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), require_head, ispans: &ispans[..1], ..frames::PublishFrame::default() });
+    let asked = json!({"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","op":"publish","require_head":true,"ispans":ispans[..1]});
+    assert_eq!(off(true), asked);
+    assert_eq!(off(false), json!({"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","op":"publish","ispans":ispans[..1]}), "false: no member");
+    assert_eq!(frames::publish_cost(off(true))["require_head"], true, "the price's frame is the publication's");
 }
 
 /// The merge marker read (the merge bridge lane): `merge_marker` decodes

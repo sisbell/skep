@@ -2618,6 +2618,19 @@ fn a_publication_given_as_its_own_frame_is_priced_by_one_read_and_mints_nothing(
     assert_eq!((g.position(), g.call("places", json!({"session": g.session})).unwrap()["docs"].as_array().map(Vec::len)), (head, listed), "the head unmoved, nothing minted");
     assert_eq!(g.call("publication.count", json!({"session": g.session})).unwrap_err().name(), "no_panel", "and no panel stood");
 
+    // The document form under `require_head`: the flag is handed on as given,
+    // beside the base the board judges it by, and the price is the one the
+    // same frame has without it but for the flag's own bytes.
+    let based = json!({"doc": x, "base": x, "base_extent": "0", "ispans": [frames::shot_ispan(&x, &format!("{x}.0.1.1"), 5)]});
+    let mut asked = based.clone();
+    asked["require_head"] = json!(true);
+    let priced = g.call("publication.price", with_session(&asked)).unwrap_or_else(|r| panic!("{r}"));
+    let sent = relay.frames().pop().expect("the frame");
+    assert_eq!((&sent["require_head"], &sent), (&json!(true), &frames::publish_cost(asked.clone())), "the flag handed on with the members as given");
+    let mut without = g.call("publication.price", with_session(&based)).unwrap_or_else(|r| panic!("{r}"));
+    without["price"]["body"] = priced["price"]["body"].clone();
+    assert_eq!(priced, without, "no figure of the board's moves with the flag");
+
     // A frame the board refuses: a member no publication carries.
     let mut unknown = frame.clone();
     unknown["selection"] = json!([]);

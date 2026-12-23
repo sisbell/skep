@@ -496,11 +496,12 @@ pub enum Fault {
         draft: Address,
     },
     /// The board answered a document this client cannot read as the frame's
-    /// answer; `op` the frame, `body` the answer, clipped.
+    /// answer; `op` the frame, `body` the answer, clipped, or what of it does
+    /// not read.
     Shape {
         /// The frame's op.
         op: String,
-        /// The answer, clipped.
+        /// The answer, clipped, or what of it does not read.
         body: String,
     },
     /// Every other halt: the board's refusals verbatim, transport faults.
@@ -1049,6 +1050,14 @@ impl<'a> Door<'a> {
 /// Faces an answer without the shape the frame's `resp` promises.
 pub(crate) fn shape(frame: &Value, v: &Value) -> Fault {
     Fault::Shape { op: frame["op"].as_str().unwrap_or("?").to_string(), body: crate::halt::clipped(&v.to_string(), 200).to_string() }
+}
+
+/// Returns the fault of a `doc_metadata` whose stretches do not read.
+///
+/// It is raised where the stretches of `member` are asked for: the entry's
+/// other terms stand, and a reader that asks for none answers as it would.
+pub(crate) fn unread_stretches(member: &str) -> Fault {
+    Fault::Shape { op: "doc_metadata".to_string(), body: answers::unread_stretches(member) }
 }
 
 /// Returns whether `home`'s account is `account` exactly — the owned-home

@@ -1104,6 +1104,53 @@ fn a_landing_is_found_by_its_arrangement_whatever_stretches_its_shot_spelled() {
     assert_eq!(resumed(early, 3, vec![(15, 0, 3)], None), None, "the new words a position early: another arrangement of this base");
 }
 
+/// A MEMBER WHOSE STRETCHES DO NOT READ IS NO LANDING FOUND AND NONE MISSED.
+/// The member stands as this merge's landing left it, born of the head by
+/// two stretches, and its `doc_metadata` serves a list one entry of which
+/// does not read, the first or the later one, or no list at all. What it
+/// holds cannot be told from what precedes that entry, so a `resume` and a
+/// landing by a shot are refused as over an answer this client cannot read,
+/// with nothing sent: neither says that the member is another's, on which a
+/// second one would be minted.
+#[test]
+fn a_landing_over_a_member_whose_stretches_do_not_read_is_refused_with_nothing_sent() {
+    let third = format!("{D}.3");
+    let entry = |start: &str, width: &str, placed: &str| json!({"start": start, "width": width, "placed": placed});
+    let planted = |list: Option<Option<Value>>| {
+        let (dialer, board, signer, session) = signed_in(draft_landing_world());
+        let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
+        {
+            let mut w = dialer.world();
+            w.text(D, 16, "!!!");
+            w.member(&third, vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 7), ispan(D, 16, 3)], Some(15));
+            let d = w.docs.get_mut(&third).unwrap();
+            (d.placed, d.chain_depth, d.stretches) = (Some(4), 1, vec![(1, 1, 1), (16, 0, 3)]);
+            w.odd_stretches = list.into_iter().map(|list| (third.clone(), list)).collect();
+            w.trunk_head.insert(D.to_string(), third.clone());
+        }
+        dialer.clear();
+        let answers = [resume(board, &merged, shot(&session, &signer)), land(board, &merged, shot(&session, &signer)).map(Some)];
+        let sent: usize = ["publish", "insert", "make_link", "set_arrangement"].iter().map(|op| dialer.frames(op).len()).sum();
+        (answers, sent)
+    };
+    let (found, _) = planted(None);
+    for landed in found {
+        assert!(matches!(&landed, Ok(Some(Landed::Member { address, .. })) if address.to_string() == third), "the premise: a list that reads is this merge's landing: {landed:?}");
+    }
+    for (what, list) in [
+        ("the first entry", Some(json!([{"start": "1", "width": "1"}, entry("16", "0", "3")]))),
+        ("a later entry, past another change", Some(json!([entry("1", "1", "1"), {"start": "16", "width": "0"}]))),
+        ("a later entry, past this merge's own change", Some(json!([entry("16", "0", "3"), null]))),
+        ("no such member", None),
+    ] {
+        let (answers, sent) = planted(Some(list));
+        for refused in answers {
+            assert!(matches!(&refused, Err(Refusal::Halt(halt)) if halt.to_string().contains("doc_metadata") && halt.to_string().contains(&format!("`stretches` of {third}"))), "{what}: {refused:?}");
+        }
+        assert_eq!(sent, 0, "{what}: nothing sent");
+    }
+}
+
 /// The world of a file of 5,000 ispans: the base `D.1` holds the trunk's
 /// words at every second address, no ispan I-adjacent to the next; the head
 /// `D.2` holds them and one word more at its end; the daughter `D.1.1` holds

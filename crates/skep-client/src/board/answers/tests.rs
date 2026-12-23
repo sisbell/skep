@@ -130,24 +130,36 @@ fn the_reads_decode_the_wires_own_examples() {
 /// A `doc_metadata` entry's document, its shot's stretches read whole or
 /// said unread, and the time beside its `at`.
 ///
-/// The merge's list ends at the first entry that does not read and is empty
-/// for `null`, so a length summed off it would be wrong and say nothing:
-/// the whole read tells the three apart, and an absent member from `null`.
-#[cfg(feature = "tree")]
+/// A list with one entry that does not read is no shorter list, whichever
+/// entry it is, and an absent member is no `null`: a length summed off
+/// either would be wrong and say nothing. The entry around such a list
+/// still reads, every other term of it as it stands.
 #[test]
 fn a_shots_stretches_are_read_whole_or_said_unread() {
     let entry = |stretches: Value| json!({"at":9,"base_extent":"100","doc":"1.0.1.0.64","owner":"1.0.1","placed":"7","published":true,"stretches":stretches,"time":1786838400052u64,"time_from":"anchor"});
     let two = json!([{"start":"3","width":"2","placed":"5"},{"start":"9","width":"1","placed":"2"}]);
-    let mut short = two.clone();
-    short[1].as_object_mut().expect("an entry").remove("width");
+    let damaged = |k: usize| {
+        let mut list = two.clone();
+        list[k].as_object_mut().expect("an entry").remove("width");
+        list
+    };
 
     let member = metadata(&entry(two.clone())).expect("a doc_metadata entry");
     assert_eq!(member.doc.as_deref(), Some("1.0.1.0.64"), "the document the member projects to");
-    assert_eq!(shot_stretches(&entry(two)), Stretches::Whole(vec![(3, 2, 5), (9, 1, 2)]));
-    assert_eq!(shot_stretches(&entry(json!([]))), Stretches::Whole(Vec::new()), "a list of none is a list");
-    assert_eq!(shot_stretches(&entry(Value::Null)), Stretches::Unnamed);
-    assert_eq!((shot_stretches(&entry(short.clone())), metadata(&entry(short)).expect("an entry").stretches), (Stretches::Unread, vec![(3, 2, 5)]), "the merge's own list is as it was");
-    assert_eq!((shot_stretches(&json!({})), shot_stretches(&entry(json!("3")))), (Stretches::Unread, Stretches::Unread), "no member, and no list");
+    let mut unserved = entry(Value::Null);
+    unserved.as_object_mut().expect("an entry").remove("stretches");
+    for (what, served, read) in [
+        ("a whole list", entry(two.clone()), Stretches::Whole(vec![(3, 2, 5), (9, 1, 2)])),
+        ("a list of none", entry(json!([])), Stretches::Whole(Vec::new())),
+        ("no list named", entry(Value::Null), Stretches::Unnamed),
+        ("a first entry that does not read", entry(damaged(0)), Stretches::Unread),
+        ("a later entry that does not read", entry(damaged(1)), Stretches::Unread),
+        ("no list", entry(json!("3")), Stretches::Unread),
+        ("no such member", unserved, Stretches::Unread),
+    ] {
+        assert_eq!(shot_stretches(&served), read, "{what}");
+        assert_eq!(metadata(&served).expect("the entry around it reads"), Metadata { stretches: read, ..member.clone() }, "{what}: the one term that differs");
+    }
 
     assert_eq!(testimony(&entry(Value::Null)), Some(Testimony { time: 1786838400052, from: TimeFrom::Anchor }));
     assert_eq!(testimony(&json!({"at":7,"time":1786838400047u64,"time_from":"feed"})), Some(Testimony { time: 1786838400047, from: TimeFrom::Feed }));

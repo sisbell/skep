@@ -840,16 +840,60 @@ impl Request {
     }
 
     /// Returns the request's own shape, what the price reads off the
-    /// request alone: each list's length — the places counted where a place
-    /// is carried — the signed body's bytes, and the distinct positions of
-    /// the named drafts its ispans re-insert, which the price holds to the
-    /// budget the board answers.
+    /// request alone: each list's length — the places, its own and each
+    /// `also` draft's, counted where a place is carried — the signed body's
+    /// bytes, and the distinct positions of the named drafts its ispans
+    /// re-insert, which the price holds to the budget the board answers.
+    ///
+    /// Every field of the request is named, with no `..`, so a field added to
+    /// it fails to compile here until it is counted, or said to be no list a
+    /// frame carries.
     pub fn shape(&self) -> Shape {
-        let drafts: Vec<Address> = self.draft.iter().chain(&self.also).cloned().collect();
+        let Request {
+            ispans,
+            places,
+            entries,
+            retract,
+            read_with,
+            originals,
+            supersede,
+            stretches,
+            also,
+            also_places,
+            draft,
+            // One value each, and no list.
+            doc: _,
+            mint: _,
+            claim: _,
+            base: _,
+            keep_base: _,
+            id: _,
+            // Never sent as they stand: the pieces are signed, and counted as
+            // the body's bytes, and the rest are the library's own.
+            pieces: _,
+            stray_records: _,
+            unspellable: _,
+            count: _,
+            price: _,
+            as_of: _,
+        } = self;
+        let carried = |places: &[Option<u64>]| places.iter().filter(|place| place.is_some()).count();
+        let drafts: Vec<Address> = draft.iter().chain(also).cloned().collect();
         Shape {
-            lists: [self.ispans.len(), self.places.iter().filter(|p| p.is_some()).count(), self.entries.len(), self.retract.len(), self.read_with.len(), self.originals.len()],
+            lists: [
+                ispans.len(),
+                carried(places),
+                entries.len(),
+                retract.len(),
+                read_with.len(),
+                originals.len(),
+                supersede.len(),
+                stretches.len(),
+                also.len(),
+                also_places.iter().map(|entry| carried(&entry.places)).max().unwrap_or(0),
+            ],
             body: self.body().as_bytes().len(),
-            values: price::distinct_draft_positions(&self.ispans, &drafts),
+            values: price::distinct_draft_positions(ispans, &drafts),
         }
     }
 

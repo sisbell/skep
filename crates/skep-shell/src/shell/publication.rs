@@ -69,7 +69,9 @@
 //! fresh panel answered (item 1 (a)). Every panel records the session it was
 //! opened or last touched under and dies with it: the bus's watcher
 //! ([`Publications::ended`]) drops a dead session's panels and says `ended` for
-//! each, whichever thread met the death (§4b.1's one session rule; §4b.2).
+//! each, whichever thread met the death (§4b.1's one session rule; §4b.2), and
+//! a call that comes before the watcher drops them itself
+//! ([`Shell::family_key`]).
 //!
 //! A re-open brings a panel back in the form it holds, never another
 //! (skep #979). Every member the open passes — `doc` or `mint`, `claim`,
@@ -519,20 +521,25 @@ impl Publications {
     /// Drops every panel that stood under `session_reference`, saying `ended`
     /// for each (§4b.2): the session died with the panel standing or held.
     pub(super) fn ended(&self, bus: &EventBus, session_reference: &str) {
-        let gone: Vec<PanelState> = {
+        self.drop_under(bus, |session| session == session_reference);
+    }
+
+    /// Drops every panel whose session `gone` names, saying `ended` for each.
+    fn drop_under(&self, bus: &EventBus, gone: impl Fn(&str) -> bool) {
+        let dropped: Vec<PanelState> = {
             let mut families = self.families.lock().expect("the panels' lock");
-            let mut gone = Vec::new();
+            let mut dropped = Vec::new();
             for family in families.values_mut() {
-                if family.standing.as_ref().is_some_and(|s| s.session == session_reference) {
-                    gone.extend(family.standing.take());
+                if family.standing.as_ref().is_some_and(|s| gone(&s.session)) {
+                    dropped.extend(family.standing.take());
                 }
-                let (dead, kept): (Vec<PanelState>, Vec<PanelState>) = std::mem::take(&mut family.held).into_iter().partition(|s| s.session == session_reference);
+                let (dead, kept): (Vec<PanelState>, Vec<PanelState>) = std::mem::take(&mut family.held).into_iter().partition(|s| gone(&s.session));
                 family.held = kept;
-                gone.extend(dead);
+                dropped.extend(dead);
             }
-            gone
+            dropped
         };
-        for state in gone {
+        for state in dropped {
             bus.emit(EventName::Publication, json!({"board": state.board, "session": state.session, "draft": state.draft().to_string(), "state": "ended"}));
         }
     }
@@ -645,8 +652,20 @@ impl Shell {
         Ok(Signed { signer, account })
     }
 
-    /// Returns the family's key for a session: its board and its principal.
-    pub(super) fn family_key(session: &SessionEntry) -> (String, u64) {
+    /// Returns a session's family key, what dead sessions left dropped first.
+    ///
+    /// The key is the session's board and its principal. A session's end
+    /// takes it out of the table and then says `session-died`, and the bus's
+    /// watcher drops what stood under it once every subscriber has that event:
+    /// a call under the session re-opened in its place can come first. So each
+    /// panel and each composition whose session has left the table is dropped
+    /// here, as the watcher drops it, `ended` said for a panel by whichever of
+    /// the two comes first and never by both. No call confirms, counts, lands
+    /// or takes back what a dead session left (§4b.1's one session rule).
+    pub(super) fn family_key(&self, session: &SessionEntry) -> (String, u64) {
+        let gone = |reference: &str| self.sessions.get(reference).is_none();
+        self.publications.drop_under(&self.bus, gone);
+        self.merges.drop_under(gone);
         (session.board_reference.clone(), session.facts.principal)
     }
 
@@ -992,7 +1011,7 @@ impl Shell {
         }
         let session = self.session(&args["session"])?;
         let signed = self.signed(&session, Write::unjudged("publication.open"))?;
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         let (state, hold) = self.open_panel(&session, &signed, OpenArgs { draft, also, doc, mint, claim, selection, notes, readable_drafts, published, merge_landing: false })?;
         let price = panel_price(&signed.publisher(&session), &state).map_err(|f| self.fault(&session, "publication.open", f))?;
         let answer = panel_json(&state, &price, hold);
@@ -1145,7 +1164,7 @@ impl Shell {
     ///
     /// Steps 3 to 6 of [`Shell::publication_open`]'s.
     pub(super) fn open_panel(&self, session: &Arc<SessionEntry>, signed: &Signed, args: OpenArgs) -> Result<(PanelState, Option<Value>), Refusal> {
-        let key = Self::family_key(session);
+        let key = self.family_key(session);
         let p = signed.publisher(session);
         let fault = |f: Fault| self.fault(session, "publication.open", f);
         // A panel of this draft standing or held: re-opened as it stands
@@ -1387,7 +1406,7 @@ impl Shell {
     pub(super) fn publication_count(&self, args: &Value) -> Result<Value, Refusal> {
         let (on, destinations, raw_answers) = Self::confirmed_form(args)?;
         let session = self.session(&args["session"])?;
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         let mut state = self.publications.standing(&key).ok_or_else(|| Refusal::shell(Name::NO_PANEL, json!({"session": session.reference})))?;
         let (switches, answers) = Self::confirmed_args(&state, on, &destinations, &raw_answers)?;
         state.switches = switches;
@@ -1429,7 +1448,7 @@ impl Shell {
     /// Returns `malformed_args` naming `session`, then `session_ended`.
     pub(super) fn publication_cancel(&self, args: &Value) -> Result<Value, Refusal> {
         let session = self.session(&args["session"])?;
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         if let Some(state) = self.publications.take_standing(&key) {
             self.publication_event(&session, state.draft(), "cancelled", json!({}));
         }
@@ -1540,7 +1559,7 @@ impl Shell {
     pub(super) fn publication_confirm(&self, args: &Value) -> Result<Value, Refusal> {
         let (on, destinations, raw_answers) = Self::confirmed_form(args)?;
         let session = self.session(&args["session"])?;
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         let state = self.publications.standing(&key).ok_or_else(|| Refusal::shell(Name::NO_PANEL, json!({"session": session.reference})))?;
         let (switches, answers) = Self::confirmed_args(&state, on, &destinations, &raw_answers)?;
         let draft = state.draft().clone();
@@ -2148,6 +2167,10 @@ fn term_json(t: Term) -> &'static str {
         Term::Retract => "retract",
         Term::ReadWith => "read_with",
         Term::Originals => "originals",
+        Term::Supersede => "supersede",
+        Term::Stretches => "stretches",
+        Term::Also => "also",
+        Term::AlsoPlaces => "also_places",
         Term::Body => "body",
         Term::Values => "values",
         Term::Units => "units",

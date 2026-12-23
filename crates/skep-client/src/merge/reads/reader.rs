@@ -263,6 +263,15 @@ impl<'a> Reader<'a> {
         Ok((meta, answers::as_of(&v)))
     }
 
+    /// Returns the halt of a `doc_metadata` whose stretches do not read.
+    ///
+    /// It is raised where the stretches of `member` are asked for: the
+    /// entry's other terms stand, and an act that asks for none reads as it
+    /// would.
+    pub(in crate::merge) fn unread_stretches(member: &Address) -> Halt {
+        unreadable("doc_metadata", answers::unread_stretches(&member.to_string()))
+    }
+
     /// Reads the content extent of `doc`, at the head or as of `at`.
     ///
     /// # Errors
@@ -824,9 +833,17 @@ pub(crate) fn session_ended(during: &str, on_end: OnEnd) -> Refusal {
 
 /// Faces an answer without the shape the frame's `resp` promises.
 pub(crate) fn shape(op: &str, v: &Value) -> Halt {
+    unreadable(op, crate::halt::clipped(&v.to_string(), 200).to_string())
+}
+
+/// Returns the halt of an answer this client cannot read.
+///
+/// `op` is the frame it answers, and `cause` what it is, or what of it does
+/// not read.
+fn unreadable(op: &str, cause: String) -> Halt {
     Halt::face(
         format!("`{op}` answered a document this client cannot read"),
-        crate::halt::clipped(&v.to_string(), 200).to_string(),
+        cause,
         "this board is not speaking the wire this client expects; nothing was written",
     )
 }

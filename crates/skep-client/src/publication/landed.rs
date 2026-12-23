@@ -50,19 +50,21 @@
 //! the request's stretches there. That is a fact of the member and not of
 //! how the change was spelled: a request cut another way finds its own
 //! member, and another writer's member over the same base, holding another
-//! change, is not taken for it. Then, at either case, a COPY
-//! of every `links` entry in that entry's own home at the member's commit
-//! position, found by THE POSITION-FENCED READ (a home's link ordinals rise
-//! with commit position; no read serves a home's frontier, so a galloping
-//! probe over `read_link` finds it, then a binary search for the first
-//! ordinal at or past the position and the first past it, `O(log n)` reads
-//! a home, counted), each copy matched by endset and type, a member-position
-//! end compared by the I-spans the member's positions hold; and every
-//! `retract` mark STANDING RETRACTED (the retraction-stands read). Pass: the
-//! acknowledgment, the publication complete. A member that holds the ispans
-//! and fails the rest is ANOTHER's commit: the twin face's data, never the
-//! end. No member found: nothing committed — and at the minting form, where
-//! no claim stands, the halt's data: the publication may already stand.
+//! change, is not taken for it. A member's list that does not read whole is
+//! a fault and no verdict: set against part of it, a member that holds the
+//! change would be passed over and the request sent again. Then, at either
+//! case, a COPY of every `links` entry in that entry's own home at the
+//! member's commit position, found by THE POSITION-FENCED READ (a home's link
+//! ordinals rise with commit position; no read serves a home's frontier, so a
+//! galloping probe over `read_link` finds it, then a binary search for the
+//! first ordinal at or past the position and the first past it, `O(log n)`
+//! reads a home, counted), each copy matched by endset and type, a
+//! member-position end compared by the I-spans the member's positions hold; and
+//! every `retract` mark STANDING RETRACTED (the retraction-stands read). Pass:
+//! the acknowledgment, the publication complete. A member that holds the ispans
+//! and fails the rest is ANOTHER's commit: the twin face's data, never the end.
+//! No member found: nothing committed — and at the minting form, where no claim
+//! stands, the halt's data: the publication may already stand.
 
 use std::collections::BTreeSet;
 
@@ -70,14 +72,14 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::answers::{ImageIspan, LinkValue};
+use crate::board::answers::{ImageIspan, LinkValue, Stretches};
 use crate::board::frames::{self, Slot, T_CORRESPONDENCE, T_EDITION};
 use crate::board::{ChangesAnswer, ChangesQuery};
 
 use super::enumerate::{read_record, Record};
 use super::request::{AlsoPlaces, End, EntryHome, Request};
 use super::send::{Ack, AckVia};
-use super::{home_of_link, owned_by, trunk_of, Door, Fault, Inputs, MemberImage, Publisher, Ispan};
+use super::{home_of_link, owned_by, trunk_of, unread_stretches, Door, Fault, Inputs, MemberImage, Publisher, Ispan};
 
 /// The ispans and places after the twin pre-check re-composed what the
 /// draft's records already name.
@@ -310,7 +312,9 @@ pub enum Verdict {
 ///
 /// # Errors
 ///
-/// The reads' faults.
+/// The reads' faults; [`Fault::Shape`] where a request that names its
+/// stretches is held against a member whose own do not read, which is no
+/// verdict on that member (SP-14).
 pub fn landed(p: &Publisher<'_>, inputs: &Inputs, request: &Request, base: Base) -> Result<Verdict, Fault> {
     let door = Door::new(p.board, p.token);
     landed_with(&door, p, inputs, request, base)
@@ -422,7 +426,10 @@ pub(crate) fn landed_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, r
     }
 }
 
-/// The birth shape's walk: the trunk's first member, then its daughters.
+/// Tests the trunk's first member alone, the one the birth shape mints.
+///
+/// Where none stands nothing committed; else the verdict is that member's.
+/// No daughter of it is read.
 fn walk_birth(door: &Door<'_>, inputs: &Inputs, request: &Request) -> Result<Verdict, Fault> {
     let Some(trunk) = inputs.doc.as_ref() else { return Ok(Verdict::NotFound) };
     let Some(first) = parse_address(&format!("{trunk}.1")) else { return Ok(Verdict::NotFound) };
@@ -602,9 +609,10 @@ pub(crate) fn clipped(image: &[ImageIspan], from: u64, width: u64) -> Vec<ImageI
 ///
 /// The landed test's second case (the module's doc). The member's
 /// `shot_base` and `base_extent` are the request's; the hulls of the two
-/// stretch lists are planned ([`hulls`]) — a member born of no list is the
-/// one stretch over its base's positions, its `placed` leading it — and in
-/// each the member's image is compared with what the request places there:
+/// stretch lists are planned ([`hulls`]) — a member whose shot named no list
+/// is the one stretch over its base's positions, its `placed` leading it —
+/// and in each the member's image is compared with what the request places
+/// there:
 /// its ispans, a named draft's matching any stretch of the trunk's identity of
 /// its width, and the base's own image between them, address for address.
 /// What is read is the hulls: the member's image there, and the base's
@@ -612,7 +620,10 @@ pub(crate) fn clipped(image: &[ImageIspan], from: u64, width: u64) -> Vec<ImageI
 ///
 /// # Errors
 ///
-/// The image reads' faults.
+/// [`Fault::Shape`] where the member's stretches do not read, before an
+/// image is read: over a shorter list a member that holds the change would
+/// read as one that does not, and the request would be sent again. Then the
+/// image reads' faults.
 fn holds_change(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &str, meta: &crate::board::answers::Metadata, trunk: &Address) -> Result<Option<Vec<ImageIspan>>, Fault> {
     let Some((base, extent)) = &request.base else { return Ok(None) };
     let base = base.to_string();
@@ -634,8 +645,13 @@ fn holds_change(door: &Door<'_>, inputs: &Inputs, request: &Request, member: &st
             (stretch.start, stretch.width, ispans.map(|ispan| ispan.width).sum())
         })
         .collect();
-    let born: Vec<Positions> = if meta.stretches.is_empty() { vec![(1, member_extent, placed)] } else { meta.stretches.clone() };
-    let Some(plan) = hulls(&born, &asked) else { return Ok(None) };
+    let whole = [(1, member_extent, placed)];
+    let born: &[Positions] = match &meta.stretches {
+        Stretches::Unnamed => &whole,
+        Stretches::Whole(born) => born,
+        Stretches::Unread => return Err(unread_stretches(member)),
+    };
+    let Some(plan) = hulls(born, &asked) else { return Ok(None) };
     let mut over_the_change: Vec<Vec<ImageIspan>> = vec![Vec::new(); request.stretches.len()];
     for hull in plan {
         let actual = if hull.member.1 == 0 { Vec::new() } else { door.image(member, hull.member.0, hull.member.1)? };

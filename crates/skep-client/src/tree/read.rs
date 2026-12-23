@@ -7,8 +7,9 @@
 //! many thousand names is a handful of requests, never one a name.
 //!
 //! **What is refused.** A state is answered whole and well formed or not at
-//! all: one past the reader's budget, or broken in any way its check names,
-//! is a [`Refusal`], and no part of it is handed back (TREE-1041, TREE-1051).
+//! all: one past the reader's budget, or whose names pass a bound of their
+//! own, or broken in any way its check names, is a [`Refusal`], and no part of
+//! it is handed back (TREE-1041, TREE-1051).
 //! A read the board refuses or that fails is a refusal of its own and never an
 //! absence (SP-14); a question that finds nothing says why.
 //!
@@ -25,6 +26,17 @@
 //! each time. Where the caller names a folder ([`Reader::keeping`]) the links
 //! outlive the reader, in one file a tree under the board's chain; no answer
 //! rests on that file, and with it removed every answer is the same.
+//!
+//! **What an answer may keep.** What a tree holds is its writer's to say, and
+//! anyone may write one. So the words of a state's names are held to two
+//! bounds: the positions still to read to [`MAX_WORDS`], before any is read,
+//! and the bytes to [`MAX_WORD_BYTES`], as they arrive. The names the reader
+//! kept from an earlier read count in the bytes, so a state is read or refused
+//! for its weight whatever was read before it. The names of a document in one
+//! tree, the authors of a record, a label, the words that may be named again
+//! and the statements of a tree's snapshots are each held to the same bytes.
+//! Past a bound nothing of that read is kept. No bound stands on what a reader
+//! keeps over its life, one answer after another.
 //!
 //! **What a read costs.** Each find's own doc gives its requests. In all of
 //! them: a tree is one `doc_metadata` read, once for a published tree and
@@ -77,6 +89,23 @@ pub const BUDGET: u64 = 1 << 20;
 /// name one stretch, so the count of addresses does not bound what the names
 /// weigh. It is 64 for each address of [`BUDGET`].
 pub const MAX_WORDS: u64 = BUDGET * 64;
+
+/// The most bytes of words one answer keeps.
+///
+/// The words are a state's names, those the reader kept before among them;
+/// the names of a document in a tree, or the authors of a record; the
+/// statements of a tree's snapshots.
+///
+/// The positions do not bound them. One position may hold a value as long as
+/// the longest request, 8 MiB, and many links may name that one position.
+///
+/// It is 64 MiB, one byte for each position of [`MAX_WORDS`]. A name typed as
+/// text takes one byte a position, so a bound under this one would refuse, for
+/// its weight, a state of plain names that the positions let through; and a
+/// higher one would admit no other name of that kind, only more of the long
+/// values no path is made of. Beside it a reader holds one answer of the
+/// board, the dialer's cap at most.
+pub const MAX_WORD_BYTES: u64 = MAX_WORDS;
 
 /// Which of a tree's own links or its files' words an import wrote last.
 ///
@@ -146,6 +175,16 @@ pub enum Refusal {
         address: String,
         /// The positions they cover.
         positions: u64,
+    },
+    /// The words the answer needs hold more bytes than one answer keeps.
+    ///
+    /// The bound is [`MAX_WORD_BYTES`]. How many they hold is not told: the
+    /// read stopped at the value that passed it.
+    TooHeavy {
+        /// The snapshot or the tree whose words they are, or the one link.
+        address: String,
+        /// The bound, in bytes.
+        most: u64,
     },
     /// The board holds no value at an address a name's words cover.
     NoWords {
@@ -287,6 +326,7 @@ impl fmt::Display for Refusal {
             Refusal::NotASnapshot { address } => write!(f, "no snapshot is at {address}"),
             Refusal::PastBudget { snapshot, named, budget } => write!(f, "the state {snapshot} names more than {budget} addresses: reading stopped at {named}"),
             Refusal::PastWords { address, positions } => write!(f, "the names of {address} cover {positions} positions, past {MAX_WORDS}"),
+            Refusal::TooHeavy { address, most } => write!(f, "the words of {address} hold more than {most} bytes, the most one answer keeps"),
             Refusal::NoWords { address } => write!(f, "a name's words cover {address}, where the board holds nothing"),
             Refusal::Broken { snapshot, fault } => write!(f, "the state {snapshot} is not well formed: {fault}"),
             Refusal::NoState { tree, reached } => write!(f, "the tree {tree} has no state: {}", match reached {
@@ -337,6 +377,19 @@ impl Refusal {
     fn shape(op: &str) -> Refusal {
         Refusal::Halt(Halt::Dial(DialError::Response(format!("no answer to {op} the wire gives"))))
     }
+
+    /// Returns the refusal a failed read of words is.
+    ///
+    /// `about` is the address whose words they are, and `most` the bound the
+    /// whole answer is held to: the read is given what the words the reader
+    /// has already leave of it.
+    fn of_words(fault: WordsFault<Refusal>, about: &str, most: u64) -> Refusal {
+        match fault {
+            WordsFault::Read(fault) => (*fault).into(),
+            WordsFault::Nothing { address } => Refusal::NoWords { address },
+            WordsFault::TooHeavy { .. } => Refusal::TooHeavy { address: about.to_string(), most },
+        }
+    }
 }
 
 impl From<ListFault<Refusal>> for Refusal {
@@ -345,15 +398,6 @@ impl From<ListFault<Refusal>> for Refusal {
             ListFault::Read(refusal) => refusal,
             ListFault::Refused { about, rejection, answer } => Refusal::of(&rejection, &about, &answer),
             ListFault::Shape { frame, .. } => Refusal::shape(frame["op"].as_str().unwrap_or("a read")),
-        }
-    }
-}
-
-impl From<WordsFault<Refusal>> for Refusal {
-    fn from(fault: WordsFault<Refusal>) -> Refusal {
-        match fault {
-            WordsFault::Read(fault) => (*fault).into(),
-            WordsFault::Nothing { address } => Refusal::NoWords { address },
         }
     }
 }
@@ -373,6 +417,8 @@ pub struct Reader<'a> {
     board: &'a Board,
     token: Option<&'a Token>,
     budget: u64,
+    /// The most bytes of words one answer keeps: [`MAX_WORD_BYTES`].
+    most: u64,
     folder: Option<PathBuf>,
     trees: BTreeMap<String, Kept>,
 }
@@ -392,7 +438,19 @@ struct Kept {
     /// The words of the name links.
     texts: BTreeMap<String, Text>,
     /// What each snapshot's record states.
-    statements: BTreeMap<String, Result<Statement, StatementFault>>,
+    statements: BTreeMap<String, Stated>,
+}
+
+/// A snapshot's statement as the reader keeps it: decoded, and weighed.
+///
+/// A statement may spell a member as long as its value is, so an answer over
+/// many kept ones is held to the same bound as one that reads them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stated {
+    /// How many bytes its value holds.
+    weight: u64,
+    /// What it says, or what is wrong with it.
+    says: Result<Statement, StatementFault>,
 }
 
 /// A tree's snapshots as one read found them.
@@ -432,7 +490,7 @@ impl<'a> Reader<'a> {
     /// Returns a reader over `board` that reads under `token`, or as a guest
     /// where it is `None`, with [`BUDGET`] and no folder. Nothing is read.
     pub fn new(board: &'a Board, token: Option<&'a Token>) -> Reader<'a> {
-        Reader { board, token, budget: BUDGET, folder: None, trees: BTreeMap::new() }
+        Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new() }
     }
 
     /// Returns the reader with a budget of `named` addresses a state, each
@@ -685,11 +743,20 @@ impl<'a> Reader<'a> {
     /// Reads the words of `links`, name links of the tree `tree`, that are
     /// not kept yet, by lists, and keeps them. `about` is the address whose
     /// names they are.
+    ///
+    /// The names of `links` are one answer's, so those kept already count
+    /// with those read: what is refused for its weight does not turn on what
+    /// was read before it.
     fn read_texts(&mut self, tree: &str, about: &str, links: &[(String, Link)]) -> Result<(), Refusal> {
         let kept = self.kept(tree)?;
         let mut missing: Vec<&String> = Vec::new();
         let mut asked: Vec<&[StoredIspan]> = Vec::new();
-        for (address, link) in links.iter().filter(|(address, _)| !kept.texts.contains_key(address)) {
+        let mut held = 0u64;
+        for (address, link) in links {
+            if let Some(text) = kept.texts.get(address) {
+                held = held.saturating_add((text.name.len() + text.target.len()) as u64);
+                continue;
+            }
             let (name, target): (&[StoredIspan], &[StoredIspan]) = match link {
                 Link::Path { words, .. } => (words, &[]),
                 Link::Symlink { words, target } => (words, target),
@@ -698,23 +765,31 @@ impl<'a> Reader<'a> {
             missing.push(address);
             asked.extend([name, target]);
         }
-        let mut texts = self.words(about, &asked)?.into_iter();
+        let mut texts = self.words(about, held, &asked)?.into_iter();
         let read: Vec<(String, Text)> = missing.into_iter().map(|address| (address.clone(), Text { name: texts.next().unwrap_or_default(), target: texts.next().unwrap_or_default() })).collect();
         self.kept(tree)?.texts.extend(read);
         Ok(())
     }
 
-    /// Reads the words of many names, by lists, `about` the address whose
-    /// names they are.
+    /// Reads the words of many names, by lists.
     ///
-    /// They are held to [`MAX_WORDS`] before a read is cut: a span's width is
-    /// a stranger's to write.
-    fn words(&self, about: &str, slots: &[&[StoredIspan]]) -> Result<Vec<Vec<u8>>, Refusal> {
+    /// `about` is the address whose names they are, and `held` the bytes of
+    /// the same answer's words that the reader has already. They are held to
+    /// [`MAX_WORDS`] before a read is cut, and to [`MAX_WORD_BYTES`] as they
+    /// arrive: how wide a span is and how long a value is are a stranger's to
+    /// write.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::PastWords`], before a read; [`Refusal::TooHeavy`], before a
+    /// read where `held` alone passes the bound; then what fails of a read.
+    fn words(&self, about: &str, held: u64, slots: &[&[StoredIspan]]) -> Result<Vec<Vec<u8>>, Refusal> {
         let positions = slots.iter().flat_map(|slot| slot.iter()).fold(0u64, |sum, span| sum.saturating_add(span.width));
         if positions > MAX_WORDS {
             return Err(Refusal::PastWords { address: about.to_string(), positions });
         }
-        Ok(meta::words(slots, |frame| self.op(frame), too_large)?)
+        let room = self.most.checked_sub(held).ok_or_else(|| Refusal::TooHeavy { address: about.to_string(), most: self.most })?;
+        meta::words(slots, room, |frame| self.op(frame), too_large).map_err(|fault| Refusal::of_words(fault, about, self.most))
     }
 
     // ── the folder ────────────────────────────────────────────────────

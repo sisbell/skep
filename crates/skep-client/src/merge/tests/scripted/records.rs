@@ -695,6 +695,34 @@ fn verify_answers_equal_differs_and_unreadable() {
     assert!(dialer.frames("compare").iter().all(|f| f.get("cur").is_none()), "parts within the operand budget are one page each");
 }
 
+/// A landed member whose stretches do not read is given no verdict.
+///
+/// Whether its shot named a change says how far the member is read, so a
+/// list with an entry that does not read, the first or a later one, and an
+/// answer with no such member are each refused as an answer this client
+/// cannot read. It is never [`Verdict::Differs`], which would say that the
+/// member holds another merge, nor [`Verdict::Unreadable`], which says that
+/// it is withheld.
+#[test]
+fn a_landed_member_whose_stretches_do_not_read_is_given_no_verdict() {
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    land(board, &merged, shot(&session, &signer)).expect("landed");
+    let record = current_record(board, &merged.key, "the record");
+    let member = format!("{D}.3");
+    let read = json!({"start": "1", "width": "0", "placed": "4"});
+    assert_eq!(verify(board, Some(&token()), &record), Ok(Verdict::Equal), "the premise: a list that reads");
+    for (what, list) in [
+        ("the first entry", Some(json!([{"start": "1", "width": "0"}, read]))),
+        ("a later entry", Some(json!([read, {"start": "9", "width": "0"}]))),
+        ("no such member", None),
+    ] {
+        dialer.world().odd_stretches.insert(member.clone(), list);
+        let refused = verify(board, Some(&token()), &record);
+        assert!(matches!(&refused, Err(Refusal::Halt(halt)) if halt.to_string().contains("doc_metadata") && halt.to_string().contains(&format!("`stretches` of {member}"))), "{what}: {refused:?}");
+    }
+}
+
 /// A withheld input withholds the verdict; an unregistered one is refused.
 ///
 /// The race shape landed by a shot verifies Equal; with the trunk, the

@@ -286,6 +286,9 @@ type OnRefused = Box<dyn FnOnce(&mut World) + Send>;
 struct World {
     position: u64,
     docs: BTreeMap<String, DocState>,
+    /// What a document's entry answers for its `stretches` in place of the
+    /// list it holds: any JSON, or `None` for an entry with no such member.
+    odd_stretches: BTreeMap<String, Option<Value>>,
     values: BTreeMap<(String, u64), Val>,
     links: Vec<LinkRow>,
     claims: Vec<ClaimRow>,
@@ -920,6 +923,11 @@ impl World {
                     // response envelope, `arranged_at`).
                     let arranged_at = d.history.range(..=position).next_back().map(|(at, _)| *at).filter(|at| *at > 0);
                     let mut answer = json!({"doc": doc, "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": staged.map(|(b, _)| b.clone()), "base_copied": staged.map(|(_, c)| c.to_string()), "merge": merge, "at": d.minted.or_else(|| d.history.keys().next().copied()), "arranged_at": arranged_at});
+                    match self.odd_stretches.get(doc) {
+                        Some(Some(list)) => answer["stretches"] = list.clone(),
+                        Some(None) => drop(answer.as_object_mut().expect("an object").remove("stretches")),
+                        None => {}
+                    }
                     // The address named's own content count, never floated —
                     // absent on an older board.
                     if !self.no_own_count {

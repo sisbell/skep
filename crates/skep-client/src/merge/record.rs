@@ -80,7 +80,7 @@ use serde_json::{json, Value};
 use skep_address::{Address, Nat};
 
 use crate::address::{document_of, parse_address};
-use crate::board::answers::{self, ImageIspan, MergeMarker};
+use crate::board::answers::{self, ImageIspan, MergeMarker, Stretches};
 use crate::board::{frames, Board, Token};
 use crate::halt::Halt;
 use crate::publication::{home_of_link, owned_by};
@@ -2039,12 +2039,13 @@ pub enum Verdict {
 /// [`Refusal::NotAPosition`] naming the draft as the record's — the record
 /// was not written against this board's history as it stands; a client
 /// join the oracle disagrees with is this library's own fault, faced; a
-/// landed member with no `placed` term is faced; the landed document's
-/// reads' refusals but `withheld`, `doc_not_registered` and a reclaimed
-/// landing position, which answer [`Verdict::Unreadable`]; an `image` ispan
-/// that is no content I-address. The death signal under the token at any
-/// read is [`Refusal::SessionEnded`], the verification made again on a new
-/// session.
+/// landed member with no `placed` term is faced, and so is one whose
+/// stretches do not read, which say neither that it holds M nor that it
+/// does not (SP-14); the landed document's reads' refusals but `withheld`,
+/// `doc_not_registered` and a reclaimed landing position, which answer
+/// [`Verdict::Unreadable`]; an `image` ispan that is no content I-address.
+/// The death signal under the token at any read is
+/// [`Refusal::SessionEnded`], the verification made again on a new session.
 pub fn verify(board: &Board, token: Option<&Token>, record: &Record) -> Result<Verdict, Refusal> {
     let reader = Reader::new(board, token, OnEnd::Rerun);
     let head = record.head().ok_or_else(|| {
@@ -2139,8 +2140,13 @@ pub fn verify(board: &Board, token: Option<&Token>, record: &Record) -> Result<V
             let placed = meta.placed.ok_or_else(|| Halt::face(format!("{member} carries no `placed` term"), "a member a shot minted carries the positions the client placed (wire.md §Namespace, `doc_metadata`)", "this member was not minted by a shot this library can verify"))?;
             // A shot that named its stretches placed its change among the
             // head's positions: the member holds M over as many leading
-            // positions as M is wide, and is read that far.
-            let leading = if meta.stretches.is_empty() { placed } else { answered.iter().map(|a| a.ispan.width).sum() };
+            // positions as M is wide, and is read that far. Which of the two
+            // it was, stretches that do not read do not say.
+            let leading = match meta.stretches {
+                Stretches::Unnamed => placed,
+                Stretches::Whole(_) => answered.iter().map(|a| a.ispan.width).sum(),
+                Stretches::Unread => return Err(Reader::unread_stretches(member).into()),
+            };
             (member.clone(), None, leading)
         }
         RecordLanding::Draft { draft, position } => {

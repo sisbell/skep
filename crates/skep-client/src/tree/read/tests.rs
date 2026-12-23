@@ -480,6 +480,112 @@ fn names_whose_words_pass_every_bound_are_refused_before_a_read() {
     assert_eq!(scripted.asked().get("retrieve_i"), None);
 }
 
+/// Writes one value of `bytes` bytes and returns the span of its position.
+fn long_value(world: &mut World, record: &str, bytes: usize) -> Value {
+    let words = world.words.entry(record.into()).or_default();
+    words.push(vec![b'x'; bytes]);
+    span(&format!("{record}.0.1.{}", words.len()), 1)
+}
+
+/// Lands a symlink called `text` whose target is the position `target`.
+fn symlink_to(world: &mut World, tree: &str, record: &str, text: &str, target: &Value) -> String {
+    let own = world.say(record, text);
+    world.typed(tree, vec![own], vec![target.clone()], T_SYMLINK)
+}
+
+/// Four symlinks that point at one position hold its value four times.
+#[test]
+fn a_state_whose_names_weigh_past_the_bound_is_refused_and_one_at_it_is_read() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let long = long_value(&mut world, &record, 1000);
+    let links: Vec<String> = ["a", "b", "c", "d"].iter().map(|name| symlink_to(&mut world, TREE, &record, name, &long)).collect();
+    let snapshot = world.snapshot(TREE, Some(&record), &links.iter().map(String::as_str).collect::<Vec<_>>(), None);
+    let weight = 4 * 1001;
+    let scripted = Scripted::over(world);
+
+    let mut reader = Reader { most: weight - 1, ..scripted.reader() };
+    let refused = Refusal::TooHeavy { address: snapshot.clone(), most: weight - 1 };
+    assert_eq!((reader.at_address(&snapshot), reader.current(TREE)), (Err(refused.clone()), Err(refused.clone())));
+    assert!(refused.to_string().contains(&snapshot) && refused.to_string().contains("4003 bytes"), "{refused}");
+    assert!(reader.trees[TREE].texts.is_empty(), "nothing of a refused read is kept");
+    reader.most = weight;
+    assert_eq!(paths(&reader.at_address(&snapshot).unwrap().state), ["a", "b", "c", "d"], "at the bound it is read whole");
+    assert_eq!(scripted.reader().at_address(&snapshot).unwrap().state.names().len(), 4, "and at the reader's own");
+}
+
+/// The third state holds no name that the first two do not.
+///
+/// So a reader that has read both has nothing of it left to read.
+#[test]
+fn a_state_is_refused_for_its_weight_whatever_was_read_before_it() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let long = long_value(&mut world, &record, 1000);
+    let [a, b, c] = ["a", "b", "c"].map(|name| symlink_to(&mut world, TREE, &record, name, &long));
+    let first = world.snapshot(TREE, Some(&record), &[&a, &b], None);
+    let second = world.snapshot(TREE, Some(&record), &[&b, &c], Some(&first));
+    let third = world.snapshot(TREE, Some(&record), &[&a, &b, &c], Some(&second));
+    let scripted = Scripted::over(world);
+    let within = |most: u64| Reader { most, ..scripted.reader() };
+
+    let refused = Err(Refusal::TooHeavy { address: third.clone(), most: 3002 });
+    assert_eq!(within(3002).at_address(&third), refused, "a reader that has read nothing");
+    for before in [vec![&first], vec![&first, &second]] {
+        let mut reader = within(3002);
+        for state in &before {
+            assert_eq!(reader.at_address(state).unwrap().state.names().len(), 2);
+        }
+        assert_eq!(reader.at_address(&third), refused, "one that has read {before:?}");
+        assert_eq!(reader.at_address(&first).unwrap().state.names().len(), 2, "what it kept it keeps");
+    }
+    let mut at_it = within(3003);
+    for (state, names) in [(&first, 2), (&second, 2), (&third, 3)] {
+        assert_eq!(at_it.at_address(state).unwrap().state.names().len(), names);
+    }
+}
+
+/// Every other find that reads words, each over a long value of its own.
+#[test]
+fn every_find_that_reads_words_is_held_to_the_same_bytes() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let version = world.version(&doc(1), 1, "1");
+    let short = world.path(TREE, &record, "a", &doc(1));
+    let snapshot = world.snapshot(TREE, Some(&record), &[&version, &short], None);
+    let long = long_value(&mut world, &record, 1000);
+    let title = world.typed(TREE, vec![long.clone()], vec![span(TREE, 1)], T_TITLE);
+    let message = world.say(&record, "a message");
+    world.typed(TREE, vec![long.clone()], vec![message], T_AUTHOR);
+    // A name of the same document that an earlier state gave it.
+    let earlier = world.typed(TREE, vec![long], vec![span(&doc(1), 1)], T_PATH);
+    let scripted = Scripted::over(world);
+    let within = |most: u64| Reader { most, ..scripted.reader() };
+
+    let of_tree = |most: u64| Refusal::TooHeavy { address: TREE.into(), most };
+    assert_eq!(within(999).label(TREE), Err(Refusal::TooHeavy { address: title, most: 999 }), "a label is the one link's words");
+    assert_eq!(within(1000).label(TREE).unwrap().unwrap().text.len(), 1000);
+    assert_eq!(within(999).authors(TREE, &record), Err(of_tree(999)));
+    assert_eq!(within(1000).authors(TREE, &record).unwrap().authors[0].name.len(), 1000);
+    assert_eq!(within(1000).reusable(TREE, &[b"a"]), Err(of_tree(1000)), "the words of both path links");
+    assert_eq!(within(1001).reusable(TREE, &[b"a"]).unwrap().len(), 1);
+
+    // Of one tree the refusal is the answer; of every tree it stands beside
+    // the others' names.
+    scripted.land(|world| {
+        world.doc(OTHER, true).designate(OTHER);
+        let copied = world.path(OTHER, &record, "copied", &doc(1));
+        world.snapshot(OTHER, Some(&record), &[&version, &copied], None);
+        let was = world.snapshot(TREE, Some(&record), &[&version, &earlier], Some(&snapshot));
+        world.snapshot(TREE, Some(&record), &[&version, &short], Some(&was));
+    });
+    assert_eq!(within(1000).names_of(&doc(1), Where::Tree(TREE)), Err(of_tree(1000)));
+    let everywhere = within(1000).names_of(&doc(1), Where::Everywhere).unwrap();
+    let told: Vec<(&str, usize, Option<&Refusal>)> = everywhere.trees.iter().map(|tree| (tree.tree.as_str(), tree.names.len(), tree.refused.as_ref())).collect();
+    assert_eq!(told, [(TREE, 0, Some(&of_tree(1000))), (OTHER, 1, None)]);
+    assert_eq!(within(1001).names_of(&doc(1), Where::Tree(TREE)).unwrap().trees[0].names.len(), 2);
+}
+
 // ── the chain ─────────────────────────────────────────────────────────────
 
 /// Lands one file and returns the version, its path link and the record: what
@@ -743,6 +849,36 @@ fn a_statement_that_does_not_read_is_passed_over_and_named() {
     // Readable since, it answers.
     scripted.land(|world| world.withheld.clear());
     assert_eq!(reader.at_commit(TREE, "aaaa2").unwrap().acted, reader.at_address(&second).unwrap().acted);
+}
+
+/// Three snapshots that name one record hold its statement three times.
+#[test]
+fn statements_that_weigh_past_the_bound_are_refused_whatever_was_read_before() {
+    let mut world = World::new();
+    let (version, path, _) = one_file(&mut world, TREE);
+    let mut statement = stated("commit", Some(&commit("aaaa1")));
+    statement["note"] = json!("x".repeat(1000));
+    let weight = statement.to_string().len() as u64;
+    let record = world.record("1.0.1.0.30", statement);
+    let mut chain: Vec<String> = Vec::new();
+    for _ in 0..3 {
+        chain.push(world.snapshot(TREE, Some(&record), &[&version, &path], chain.last().map(String::as_str)));
+    }
+    let scripted = Scripted::over(world);
+    let within = |most: u64| Reader { most, ..scripted.reader() };
+
+    let most = 3 * weight - 1;
+    let refused = Err(Refusal::TooHeavy { address: TREE.into(), most });
+    let mut cold = within(most);
+    assert_eq!(cold.at_commit(TREE, "aaaa1"), refused);
+    assert!(cold.trees[TREE].statements.is_empty(), "nothing of a refused read is kept");
+    let mut warm = within(most);
+    for (read, snapshot) in chain.iter().enumerate() {
+        assert!(warm.made(snapshot).unwrap().statement.is_some(), "one statement is inside it");
+        assert_eq!((warm.trees[TREE].statements.len(), warm.at_commit(TREE, "aaaa1")), (read + 1, refused.clone()), "after {} of them", read + 1);
+    }
+    let found = within(3 * weight).at_commit(TREE, "aaaa1").unwrap();
+    assert_eq!((&found.acted.snapshot, found.others.len()), (&chain[2], 2), "at the bound the commit is found");
 }
 
 // ── the names of a document ───────────────────────────────────────────────

@@ -604,11 +604,56 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
     }
 }
 
-/// Whether the request carries a member an older daemon would not parse —
-/// a `claim` at the document form among them, which a board before skep
-/// #692 refused `malformed`.
+/// Returns whether the request carries a member a board may not know.
+///
+/// Such a member is an optional one, which a daemon older than it does not
+/// parse — a `claim` at the document form among them, which a board before
+/// skep #692 refused `malformed`. The members every board parses count for
+/// nothing: a request always carries some of them, and a refusal of one is
+/// this library's own fault whatever the board's age. Every field of the
+/// request is named, with no `..`, so a member added to it fails to compile
+/// here until it is told which it is.
 fn carries_members(request: &Request) -> bool {
-    !request.entries.is_empty() || !request.retract.is_empty() || !request.originals.is_empty() || !request.read_with.is_empty() || !request.supersede.is_empty() || request.places.iter().any(Option::is_some) || request.also_places.iter().any(AlsoPlaces::carries_a_place) || request.mint.is_some() || request.claim
+    let Request {
+        // The optional members.
+        mint,
+        claim,
+        stretches,
+        also,
+        keep_base,
+        places,
+        also_places,
+        entries,
+        retract,
+        originals,
+        read_with,
+        supersede,
+        // What every board parses, and the frame's own `id`.
+        doc: _,
+        base: _,
+        draft: _,
+        ispans: _,
+        id: _,
+        // Never sent as they stand.
+        stray_records: _,
+        pieces: _,
+        unspellable: _,
+        count: _,
+        price: _,
+        as_of: _,
+    } = request;
+    mint.is_some()
+        || *claim
+        || !stretches.is_empty()
+        || !also.is_empty()
+        || *keep_base
+        || places.iter().any(Option::is_some)
+        || also_places.iter().any(AlsoPlaces::carries_a_place)
+        || !entries.is_empty()
+        || !retract.is_empty()
+        || !originals.is_empty()
+        || !read_with.is_empty()
+        || !supersede.is_empty()
 }
 
 /// Returns the draft a re-window refusal names — `site.addr`, the draft

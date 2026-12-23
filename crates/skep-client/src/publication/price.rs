@@ -4,10 +4,13 @@
 //!
 //! Seven terms, each a [`Term`] with how far it passes its cap. Two are the
 //! request's own shape, judged here with no read, since a frame past
-//! either does not parse and so cannot be priced: THE LISTS — `ispans`,
-//! `places`, `links`, `retract`, `read_with` and the `originals` rider,
-//! each against the codec's wire-list cap, 4,096 — and THE BODY — the
-//! signed body against the frame routes' request-body cap, 8 MiB. Five are
+//! either does not parse and so cannot be priced: THE LISTS — every list a
+//! publication carries, each against the most the codec's parse takes in it
+//! ([`LISTS`]): 65,536 for `ispans`, for the `places` beside them and for
+//! each draft's own places in `also_places`; 4,096, the wire-list cap, for
+//! `links`, `retract`, `read_with`, the `originals` rider, `supersede`,
+//! `stretches` and `also` — and THE BODY — the signed body against the
+//! frame routes' request-body cap, 8 MiB. Five are
 //! judged against THE BOARD's numbers, and the board is asked for them
 //! (`publish_cost`, wire.md §Arrangement, answered as [`PublishCost`]):
 //! THE VALUES — the distinct draft-native positions, counted here off the
@@ -62,6 +65,17 @@ pub enum Term {
     ReadWith,
     /// The `originals` rider against the wire-list cap.
     Originals,
+    /// The `supersede` list against the wire-list cap.
+    Supersede,
+    /// The `stretches` list against the wire-list cap.
+    Stretches,
+    /// The `also` list against the wire-list cap.
+    Also,
+    /// The places of the `also_places` entry that carries the most.
+    ///
+    /// They ride `ispans`' cap as `places` do, each entry's list held to it
+    /// by itself.
+    AlsoPlaces,
     /// The signed body against the request-body cap.
     Body,
     /// The distinct draft-native positions against the board's positions
@@ -83,12 +97,36 @@ pub enum Term {
     Bytes,
 }
 
+/// The lists a publication carries, each with its cap.
+///
+/// The cap is the most the board's parse takes in the list (wire.md §The
+/// publish shot and head-float, THE CAPS). [`Shape::lists`] and
+/// [`Price::lists`] count them in this order, and are as long as this list is.
+/// So a list added here compiles nowhere a shape is counted until it is
+/// counted there too, and [`Shape::over`] holds it to its cap from then on.
+///
+/// The number of the `also_places` entries is none of them: they are no more
+/// than the drafts `also` names, whose own cap holds them.
+pub const LISTS: [(Term, usize); 10] = [
+    (Term::Ispans, MAX_WIRE_ISPANS),
+    (Term::Places, MAX_WIRE_ISPANS),
+    (Term::Links, MAX_WIRE_LIST),
+    (Term::Retract, MAX_WIRE_LIST),
+    (Term::ReadWith, MAX_WIRE_LIST),
+    (Term::Originals, MAX_WIRE_LIST),
+    (Term::Supersede, MAX_WIRE_LIST),
+    (Term::Stretches, MAX_WIRE_LIST),
+    (Term::Also, MAX_WIRE_LIST),
+    (Term::AlsoPlaces, MAX_WIRE_ISPANS),
+];
+
 /// The request's own shape: what the price reads off the request alone.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Shape {
-    /// Each list's length: `ispans`, `places`, `links`, `retract`,
-    /// `read_with`, `originals`.
-    pub lists: [usize; 6],
+    /// Each list's length, in [`LISTS`]' order: `ispans`, `places`, `links`,
+    /// `retract`, `read_with`, `originals`, `supersede`, `stretches`, `also`,
+    /// and the most places any one entry of `also_places` carries.
+    pub lists: [usize; LISTS.len()],
     /// The signed body's bytes.
     pub body: usize,
     /// The distinct draft-native positions: counted here, and judged
@@ -101,12 +139,13 @@ impl Shape {
     /// holds the members a `publish` carries and a `publish_cost` prices, as
     /// the wire spells them (wire.md §Arrangement).
     ///
-    /// Each list's length is the frame's own array's — the places counted
-    /// where one is carried — a member absent, or no array, an empty list;
-    /// and `values` the distinct positions its ispans name in the frame's
-    /// `draft` and the drafts its `also` names, an ispan that reads as none
-    /// naming none. No member's form is judged: a frame the board cannot
-    /// parse is the board's to refuse, where it is asked.
+    /// Each list's length is the frame's own array's — the places, of
+    /// `places` and of an `also_places` entry, counted where one is carried —
+    /// a member absent, or no array, an empty list; and `values` the distinct
+    /// positions its ispans name in the frame's `draft` and the drafts its
+    /// `also` names, an ispan that reads as none naming none. No member's
+    /// form is judged: a frame the board cannot parse is the board's to
+    /// refuse, where it is asked.
     ///
     /// **`body` is the frame's own size, not the publish body's.** It is
     /// the bytes of `frame` as written — the body of the request that asks
@@ -130,8 +169,20 @@ impl Shape {
                 Some(Ispan::new(address(&ispan["origin"])?, i_start, ispan["width"].as_str()?.parse().ok()?))
             })
             .collect();
+        let carried = |places: &[Value]| places.iter().filter(|place| !place.is_null()).count();
         Shape {
-            lists: [list("ispans").len(), list("places").iter().filter(|place| !place.is_null()).count(), list("links").len(), list("retract").len(), list("read_with").len(), list("originals").len()],
+            lists: [
+                list("ispans").len(),
+                carried(list("places")),
+                list("links").len(),
+                list("retract").len(),
+                list("read_with").len(),
+                list("originals").len(),
+                list("supersede").len(),
+                list("stretches").len(),
+                list("also").len(),
+                list("also_places").iter().filter_map(|entry| entry["places"].as_array()).map(|places| carried(places)).max().unwrap_or(0),
+            ],
             body: frame.to_string().len(),
             values: distinct_draft_positions(&ispans, &drafts),
         }
@@ -145,10 +196,7 @@ impl Shape {
     /// board's to state ([`Price::of`]).
     pub fn over(&self) -> Vec<(Term, u64)> {
         let mut over = Vec::new();
-        for (term, n) in [Term::Ispans, Term::Places, Term::Links, Term::Retract, Term::ReadWith, Term::Originals].into_iter().zip(self.lists) {
-            // The ispans, and the places beside them, take the cap on what
-            // one frame places; every other list the list cap.
-            let cap = if matches!(term, Term::Ispans | Term::Places) { MAX_WIRE_ISPANS } else { MAX_WIRE_LIST };
+        for ((term, cap), n) in LISTS.into_iter().zip(self.lists) {
             if n > cap {
                 over.push((term, (n - cap) as u64));
             }
@@ -189,9 +237,9 @@ impl Budgets {
 /// The price.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Price {
-    /// Each list's length: `ispans`, `places`, `links`, `retract`, `read_with`,
-    /// `originals`.
-    pub lists: [usize; 6],
+    /// Each list's length, in [`LISTS`]' order, as [`Shape::lists`] counts
+    /// them.
+    pub lists: [usize; LISTS.len()],
     /// The signed body's bytes.
     pub body: usize,
     /// The distinct draft-native positions.
@@ -223,17 +271,18 @@ impl Price {
 
     /// Returns the price of a request of `shape` the board prices at `cost`.
     ///
-    /// The lists and the body are judged against this library's two caps,
-    /// and every other term against the budget the board answered for it,
-    /// whatever number that is: the shape's distinct positions against
-    /// `position_budget`, the board's units against `unit_budget`, its
-    /// reads ([`PublishCost::reads`]) against `read_budget`, the entries'
-    /// reads among them ([`PublishCost::entry_reads`]) against
-    /// `entry_budget`, its staged bytes against `byte_budget`. The budgets
-    /// are kept beside the figures as answered ([`Price::budgets`]). `None`
-    /// is a request the board was not asked about, a list or its body
-    /// already past a cap: its values and its units are judged against
-    /// nothing, there being no budget to hold them to, and it carries none.
+    /// The lists and the body are judged against the caps a frame must be
+    /// inside to parse ([`Shape::over`]), and every other term against the
+    /// budget the board answered for it, whatever number that is: the shape's
+    /// distinct positions against `position_budget`, the board's units against
+    /// `unit_budget`, its reads ([`PublishCost::reads`]) against
+    /// `read_budget`, the entries' reads among them
+    /// ([`PublishCost::entry_reads`]) against `entry_budget`, its staged bytes
+    /// against `byte_budget`. The budgets are kept beside the figures as
+    /// answered ([`Price::budgets`]). `None` is a request the board was not
+    /// asked about, a list or its body already past a cap: its values and its
+    /// units are judged against nothing, there being no budget to hold them
+    /// to, and it carries none.
     pub fn of(shape: &Shape, cost: Option<&PublishCost>) -> Price {
         let mut over = shape.over();
         let (mut units, mut reads, mut entry_reads, mut bytes) = (0u64, 0u64, 0u64, 0u64);

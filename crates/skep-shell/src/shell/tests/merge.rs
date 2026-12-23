@@ -1246,6 +1246,54 @@ fn a_composition_a_landing_set_aside_dies_with_its_session() {
     assert_eq!(sole(&meta)["merge"]["at"].as_u64(), Some(p1), "L's merge stands: {meta}");
 }
 
+/// Returns the next session, the ground's out of the table and not said dead.
+///
+/// It is what a call under the session re-opened after a restart finds
+/// before the bus's watcher has run.
+fn next_before_the_death_is_said(g: &Ground) -> String {
+    g.shell.sessions.close(&g.session).expect("the session stood");
+    g.call("session", json!({"board": g.board})).unwrap()["session"].as_str().unwrap().to_string()
+}
+
+/// Checks that a composition is gone with its session before its death is said.
+///
+/// A session's end takes it out of the table and then says `session-died`,
+/// and the bus's watcher drops its compositions after every subscriber has
+/// heard: a call under the next session can fall between
+/// ([`next_before_the_death_is_said`]). E.1.1's merge and then E.1.2's land in
+/// L, one composition standing and one set aside: under the next session
+/// `merge.land` and `merge.undo` are refused `no_merge` naming it, nothing
+/// sent (the mutant that leaves a dead session's compositions to the watcher
+/// takes the landing back).
+#[test]
+fn a_composition_is_gone_with_its_session_before_its_death_is_said() {
+    let (g, f) = family_ground();
+    let e12 = another_daughter(&g, &f, " later");
+    let (l, _) = merged_into_l(&g, &f);
+    merged_into(&g, &f, &e12, &l);
+    let next = next_before_the_death_is_said(&g);
+    assert_no_merge(&g, &next);
+    let refused = g.call("merge.land", json!({"session": next})).unwrap_err().to_value();
+    assert_eq!((refused["name"].as_str(), refused["session"].as_str()), (Some("no_merge"), Some(next.as_str())), "{refused}");
+}
+
+/// Checks that a composition a withdrawal took aside is gone likewise.
+///
+/// E.1.1's landing in L is withdrawn, and the table alone lets the session go
+/// ([`next_before_the_death_is_said`]): the next session puts the withdrawn
+/// merge back in L, and no composition stands again with it, so its next undo
+/// is refused `no_merge` (the mutant that leaves a dead session's
+/// compositions to the watcher takes the landing back).
+#[test]
+fn a_withdrawn_composition_is_gone_with_its_session_before_its_death_is_said() {
+    let (g, f) = family_ground();
+    let (l, _) = merged_into_l(&g, &f);
+    let withdrawn = g.call("merge.withdraw", json!({"session": g.session, "draft": l})).unwrap_or_else(|r| panic!("{r}"));
+    let next = next_before_the_death_is_said(&g);
+    g.call("merge.undo", json!({"session": next, "draft": l, "withdrawal": withdrawn["position"]})).unwrap_or_else(|r| panic!("the withdrawal put back: {r}"));
+    assert_no_merge(&g, &next);
+}
+
 /// Checks that a landing over another hand's merge sets nothing aside.
 ///
 /// Three cells against the daemon (skep #981). E.1.1's merge lands in L

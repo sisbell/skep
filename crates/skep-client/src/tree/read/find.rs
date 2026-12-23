@@ -24,7 +24,7 @@ use crate::tree::names::{reusable, Entry, Reusable};
 use crate::tree::state::{InOrder, State, Text, Tree};
 use crate::tree::statement;
 
-use super::{bytes, home_of, one_unit, too_large, Asked, Chain, Folded, Reached, Reader, Refusal};
+use super::{bytes, home_of, one_unit, too_large, Asked, Chain, Folded, Reached, Reader, Refusal, Stated};
 
 /// The links one page of a walk up asks for. The least address is walked
 /// first, so most of what names a version is never read (TREE-1103).
@@ -428,7 +428,11 @@ impl Reader<'_> {
     /// # Errors
     ///
     /// [`Refusal::NotASnapshot`], [`Refusal::NoTree`] or
-    /// [`Refusal::Withheld`] for the address; then the state's own.
+    /// [`Refusal::Withheld`] for the address; then the state's own:
+    /// [`Refusal::PastBudget`] for the addresses it names,
+    /// [`Refusal::PastWords`] and [`Refusal::TooHeavy`] for the positions and
+    /// the bytes of its names, [`Refusal::NoWords`], [`Refusal::Broken`], and
+    /// what fails of a read.
     pub fn at_address(&mut self, snapshot: &str) -> Result<Found, Refusal> {
         let (tree, value) = self.snapshot_at(snapshot)?;
         let chain = self.chain(&tree)?;
@@ -445,7 +449,8 @@ impl Reader<'_> {
     ///
     /// [`Refusal::NoTree`] or [`Refusal::Withheld`] for the address;
     /// [`Refusal::NoState`] where no snapshot is honored, with how far its
-    /// import came, by three requests more at most; then the state's own.
+    /// import came, by three requests more at most; then the state's own, as
+    /// [`Reader::at_address`] gives them.
     pub fn current(&mut self, tree: &str) -> Result<Found, Refusal> {
         let tree = self.tree(tree)?;
         let chain = self.chain(&tree)?;
@@ -500,8 +505,10 @@ impl Reader<'_> {
     /// # Errors
     ///
     /// [`Refusal::NotACommitId`], before anything is read;
-    /// [`Reader::current`]'s; [`Refusal::AmbiguousCommit`];
-    /// [`Refusal::NoCommit`], with where the tree's line of commits begins.
+    /// [`Reader::current`]'s; [`Refusal::TooHeavy`] naming the tree, where the
+    /// statements of its honored snapshots hold more bytes in all than one
+    /// answer keeps; [`Refusal::AmbiguousCommit`]; [`Refusal::NoCommit`], with
+    /// where the tree's line of commits begins.
     pub fn at_commit(&mut self, tree: &str, name: &str) -> Result<Found, Refusal> {
         if !(4..=64).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Refusal::NotACommitId { name: name.to_string() });
@@ -562,7 +569,10 @@ impl Reader<'_> {
     /// [`Refusal::NoDocument`] where the address is no document's own. Of one
     /// tree, that tree's own refusal, save that one with no state answers with
     /// every link apart; of every tree, what fails of the read itself, a tree
-    /// that is refused standing with its refusal.
+    /// that is refused standing with its refusal. A tree's own is its current
+    /// state's, or [`Refusal::PastWords`] or [`Refusal::TooHeavy`] naming the
+    /// tree, for the document's names there. Each tree is held to those bounds
+    /// by itself, so one written to pass them has no other refused.
     pub fn names_of(&mut self, document: &str, asked: Where<'_>) -> Result<NamesOf, Refusal> {
         let document = own_document(document).ok_or_else(|| Refusal::NoDocument { address: document.to_string() })?;
         let one = match asked {
@@ -615,7 +625,7 @@ impl Reader<'_> {
         }
         let words: Vec<Vec<StoredIspan>> = named.iter().map(|(_, value, _)| content(&value.from).unwrap_or_default()).collect();
         let slots: Vec<&[StoredIspan]> = words.iter().map(Vec::as_slice).collect();
-        let paths = self.words(home, &slots)?;
+        let paths = self.words(home, 0, &slots)?;
         let names = named.into_iter().zip(paths).map(|((link, _, standing), path)| Name { path, link, standing }).collect();
         Ok(InTree { tree: tree.address.clone(), names, unnamed, notices: self.of_the_tree(&tree)?, refused: None })
     }
@@ -736,7 +746,9 @@ impl Reader<'_> {
     /// # Errors
     ///
     /// [`Refusal::NoDocument`] where the address is no document's own;
-    /// [`Refusal::NoStateOfRecord`] where no honored snapshot names it.
+    /// [`Refusal::NoStateOfRecord`] where no honored snapshot names it;
+    /// [`Refusal::PastWords`] or [`Refusal::TooHeavy`] naming the tree, for
+    /// the authors' names.
     pub fn authors(&mut self, tree: &str, record: &str) -> Result<Authors, Refusal> {
         let record = own_document(record).ok_or_else(|| Refusal::NoDocument { address: record.to_string() })?;
         let tree = self.tree(tree)?;
@@ -756,7 +768,7 @@ impl Reader<'_> {
                 kept.push((link, name, wrote));
             }
         }
-        let names = self.words(home, &kept.iter().map(|(_, name, _)| name.as_slice()).collect::<Vec<_>>())?;
+        let names = self.words(home, 0, &kept.iter().map(|(_, name, _)| name.as_slice()).collect::<Vec<_>>())?;
         let authors = kept.into_iter().zip(names).map(|((link, _, wrote), name)| Author { name, wrote, link }).collect();
         Ok(Authors { acted: self.acted(&tree, &chain, &snapshot, &value)?, record, authors })
     }
@@ -773,8 +785,9 @@ impl Reader<'_> {
     ///
     /// # Errors
     ///
-    /// [`Refusal::NoTree`] or [`Refusal::Withheld`] for the tree; what fails
-    /// of a read.
+    /// [`Refusal::NoTree`] or [`Refusal::Withheld`] for the tree;
+    /// [`Refusal::PastWords`] or [`Refusal::TooHeavy`] naming the tree, for the
+    /// words of all its path links and symlinks; what fails of a read.
     pub fn reusable(&mut self, tree: &str, texts: &[&[u8]]) -> Result<Vec<Option<Reusable>>, Refusal> {
         let tree = self.tree(tree)?;
         let chain = self.chain(&tree)?;
@@ -801,14 +814,15 @@ impl Reader<'_> {
     ///
     /// # Errors
     ///
-    /// [`Refusal::NoTree`] or [`Refusal::Withheld`] for the tree; what fails
-    /// of a read.
+    /// [`Refusal::NoTree`] or [`Refusal::Withheld`] for the tree;
+    /// [`Refusal::PastWords`] or [`Refusal::TooHeavy`] naming the title link,
+    /// for the label's words; what fails of a read.
     pub fn label(&mut self, tree: &str) -> Result<Option<Label>, Refusal> {
         let tree = self.tree(tree)?;
         let Folded { honored, links } = self.folded(&tree, T_TITLE, |value| value.to_exactly(&tree.address))?;
         let Some(link) = honored.last().cloned() else { return Ok(None) };
         let words = links.iter().find(|(address, _)| *address == link).and_then(|(_, value)| content(&value.from)).unwrap_or_default();
-        let text = self.words(&link, &[&words])?.pop().unwrap_or_default();
+        let text = self.words(&link, 0, &[&words])?.pop().unwrap_or_default();
         Ok(Some(Label { text, link, notices: self.of_the_tree(&tree)? }))
     }
 
@@ -1012,20 +1026,35 @@ impl Reader<'_> {
     /// reader may not read, or that is not there, is a fault of that snapshot
     /// and not kept; the board refuses a list whole for one withheld record,
     /// so the records are then asked about and the rest read without them.
+    ///
+    /// Many snapshots may name one record, so the statements of one ask are
+    /// held to one answer's bytes in all, those kept already counted with
+    /// those read.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::TooHeavy`] naming the tree; what fails of a read.
     fn statements(&mut self, tree: &str, snapshots: &[String]) -> Result<Vec<Option<Result<Statement, StatementFault>>>, Refusal> {
+        let most = self.most;
         let kept = self.kept(tree)?;
         let mut wanted: Vec<(String, StoredIspan)> = Vec::new();
-        for snapshot in snapshots.iter().filter(|snapshot| !kept.statements.contains_key(*snapshot)) {
+        let mut held = 0u64;
+        for snapshot in snapshots {
+            if let Some(stated) = kept.statements.get(snapshot) {
+                held = held.saturating_add(stated.weight);
+                continue;
+            }
             let first = kept.links.get(snapshot).and_then(|value| content(&value.from)).and_then(|words| words.into_iter().next());
             wanted.extend(first.map(|span| (snapshot.clone(), StoredIspan { width: 1, ..span })));
         }
+        let room = most.checked_sub(held).ok_or_else(|| Refusal::TooHeavy { address: tree.to_string(), most })?;
         let mut told: BTreeMap<String, Result<Statement, StatementFault>> = BTreeMap::new();
         let mut asked_about = false;
         while !wanted.is_empty() {
             let slots: Vec<&[StoredIspan]> = wanted.iter().map(|(_, span)| std::slice::from_ref(span)).collect();
-            match meta::words(&slots, |frame| self.op(frame), too_large) {
+            match meta::words(&slots, room, |frame| self.op(frame), too_large) {
                 Ok(values) => {
-                    let read: Vec<(String, Result<Statement, StatementFault>)> = wanted.drain(..).zip(values).map(|((snapshot, _), value)| (snapshot, Statement::of(&value))).collect();
+                    let read: Vec<(String, Stated)> = wanted.drain(..).zip(values).map(|((snapshot, _), value)| (snapshot, Stated { weight: value.len() as u64, says: Statement::of(&value) })).collect();
                     self.kept(tree)?.statements.extend(read);
                 }
                 Err(WordsFault::Nothing { address }) => {
@@ -1033,7 +1062,7 @@ impl Reader<'_> {
                     told.extend(wanted.iter().filter(|(_, span)| missing(span)).map(|(snapshot, _)| (snapshot.clone(), Err(StatementFault::Nothing { address: address.clone() }))));
                     wanted.retain(|(_, span)| !missing(span));
                 }
-                Err(fault) => match Refusal::from(fault) {
+                Err(fault) => match Refusal::of_words(fault, tree, most) {
                     Refusal::Withheld { .. } if !asked_about => {
                         asked_about = true;
                         let withheld = self.withheld_of(wanted.iter().filter_map(|(_, span)| span.document()).collect())?;
@@ -1046,7 +1075,7 @@ impl Reader<'_> {
             }
         }
         let kept = self.kept(tree)?;
-        Ok(snapshots.iter().map(|snapshot| told.get(snapshot).or_else(|| kept.statements.get(snapshot)).cloned()).collect())
+        Ok(snapshots.iter().map(|snapshot| told.get(snapshot).or_else(|| kept.statements.get(snapshot).map(|stated| &stated.says)).cloned()).collect())
     }
 
     /// Asks which of `documents` the reader may not read, by lists.

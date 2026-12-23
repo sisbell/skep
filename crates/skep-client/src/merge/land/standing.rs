@@ -8,12 +8,12 @@
 
 use skep_address::Address;
 
-use crate::board::answers::Metadata;
+use crate::board::answers::{Metadata, Stretches};
 use crate::board::Board;
 use crate::merge::compose::Ispan;
 use crate::merge::reads::{
     daughter_of, first_difference, first_word_difference, is_trunk_member, next_trunk_member,
-    position_of, ispans_of, Family, Merged, OnEnd, Refusal,
+    position_of, ispans_of, Family, Merged, OnEnd, Reader, Refusal,
 };
 use crate::merge::record::RecordLanding;
 use crate::merge::windows::{self, ShotParts};
@@ -211,7 +211,7 @@ pub(super) enum Standing {
 enum Holds {
     /// Not registered.
     Nothing,
-    /// Another arrangement, or one this reader cannot read.
+    /// Another arrangement, or one withheld from this reader.
     Other,
     /// M — over its first `placed` positions where its shot named its whole
     /// arrangement, and as the head with its stretches replaced where its
@@ -272,7 +272,7 @@ impl Writer<'_> {
     /// The test is the publication's (`publication/landed.rs`), in its two
     /// cases, and this site's base is the head the merge composed on, its
     /// request's ispans the answered list. A member whose shot named its whole
-    /// arrangement — its `doc_metadata` serves no stretch — holds the list
+    /// arrangement — its `doc_metadata` serves no list — holds the list
     /// over its first `placed` positions: one whose `placed` is not the
     /// list's width holds another list, and its image is not read. A member
     /// whose shot named its stretches holds it by its arrangement
@@ -292,9 +292,11 @@ impl Writer<'_> {
     ///
     /// The member's reads' refusals but `withheld`, a `doc_not_registered`
     /// on its metadata and a member too fragmented to image, which answer as
-    /// what it holds; an `image` ispan that is no content I-address; the word
-    /// reads' refusals, each as itself; where the board serves no mint
-    /// position, the feed walk's halts.
+    /// what it holds; stretches of the member that do not read, faced as an
+    /// answer this client cannot read and never as what it holds, since they
+    /// tell neither (SP-14); an `image` ispan that is no content I-address;
+    /// the word reads' refusals, each as itself; where the board serves no
+    /// mint position, the feed walk's halts.
     fn holds(&self, merged: &Merged, shot: &ShotParts, member: &Address) -> Result<Holds, Refusal> {
         let meta = match self.reader.metadata(member, None) {
             Ok(m) => m,
@@ -303,27 +305,29 @@ impl Writer<'_> {
             Err(e) => return Err(e),
         };
         let Some(placed) = meta.placed else { return Ok(Holds::Other) };
-        let re_minted = if meta.stretches.is_empty() {
-            if placed != shot.ispans.iter().map(|a| a.ispan.width).sum::<u64>() {
-                return Ok(Holds::Other);
+        let re_minted = match &meta.stretches {
+            Stretches::Unnamed => {
+                if placed != shot.ispans.iter().map(|a| a.ispan.width).sum::<u64>() {
+                    return Ok(Holds::Other);
+                }
+                let image = match self.reader.image(member, None, 1, placed) {
+                    Ok(ispans) => ispans,
+                    Err(Refusal::Unreadable(_)) => return Ok(Holds::Other),
+                    Err(e) => return Err(e),
+                };
+                let actual = ispans_of(&image)?;
+                let expected: Vec<(Ispan, Family)> =
+                    shot.ispans.iter().map(|a| (a.ispan.clone(), a.family)).collect();
+                if first_difference(&expected, &actual, &merged.inputs.doc).is_some() {
+                    return Ok(Holds::Other);
+                }
+                windows::re_minted(&shot.ispans)
             }
-            let image = match self.reader.image(member, None, 1, placed) {
-                Ok(ispans) => ispans,
-                Err(Refusal::Unreadable(_)) => return Ok(Holds::Other),
-                Err(e) => return Err(e),
-            };
-            let actual = ispans_of(&image)?;
-            let expected: Vec<(Ispan, Family)> =
-                shot.ispans.iter().map(|a| (a.ispan.clone(), a.family)).collect();
-            if first_difference(&expected, &actual, &merged.inputs.doc).is_some() {
-                return Ok(Holds::Other);
-            }
-            windows::re_minted(&shot.ispans)
-        } else {
-            match self.holds_change(merged, shot, member, &meta)? {
+            Stretches::Whole(born) => match self.holds_change(merged, shot, member, &meta, born)? {
                 Some(re_minted) => re_minted,
                 None => return Ok(Holds::Other),
-            }
+            },
+            Stretches::Unread => return Err(Reader::unread_stretches(member).into()),
         };
         let doc = &merged.inputs.doc;
         if first_word_difference(&self.reader, doc, &merged.maps, member, &re_minted)?.is_some() {
@@ -345,8 +349,8 @@ impl Writer<'_> {
     /// cut against the head's image, which the composition holds
     /// (`cut_against`, a draft side's ispans alone made to ride — the cut is
     /// this walk's own, and need not be the one the shot spelled); and the
-    /// member is read in the hulls of its own stretch list and that cut's
-    /// ([`hulls`]), each compared with what the cut places there — the
+    /// member is read in the hulls of `born`, its own stretch list, and that
+    /// cut's ([`hulls`]), each compared with what the cut places there — the
     /// list's ispans, and the head's own between them, read off the image in
     /// hand. So the reads are the member's, where the change lies, and
     /// nothing of the head. The answer is each re-minted ispan with the
@@ -365,6 +369,7 @@ impl Writer<'_> {
         shot: &'s ShotParts,
         member: &Address,
         meta: &Metadata,
+        born: &[Positions],
     ) -> Result<Option<Vec<(u64, Option<usize>, &'s Ispan)>>, Refusal> {
         let head = merged.inputs.head.to_string();
         if meta.shot_base.as_deref() != Some(head.as_str()) || meta.base_extent != Some(merged.head_extent) {
@@ -393,7 +398,7 @@ impl Writer<'_> {
                 (stretch.start, stretch.width, width)
             })
             .collect();
-        let Some(plan) = hulls(&meta.stretches, &asked) else { return Ok(None) };
+        let Some(plan) = hulls(born, &asked) else { return Ok(None) };
         let doc = &merged.inputs.doc;
         let mut re_minted = Vec::new();
         for hull in plan {

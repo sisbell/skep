@@ -1516,15 +1516,15 @@ pub(crate) struct Metadata {
     /// daughter's address does not always name; `None` in the birth shape
     /// and where no shot minted the address.
     pub(crate) shot_base: Option<String>,
-    /// The stretches of that base the shot's ispans replaced, each
-    /// `(start, width, placed)`: `width` positions of the base from `start`
-    /// on replaced by `placed` positions of the shot's own (wire.md §The
-    /// response envelope, `doc_metadata`'s `stretches`). Empty where the
-    /// board serves `null`: no shot minted the address, or its shot named
-    /// its whole arrangement, whose `placed` positions lead the member. An
-    /// entry that does not read ends the list there; [`shot_stretches`] tells
-    /// that list, and the board's `null`, from one read whole.
-    pub(crate) stretches: Vec<(u64, u64, u64)>,
+    /// The stretches of that base the shot's ispans replaced.
+    ///
+    /// They are `doc_metadata`'s `stretches` (wire.md §The response
+    /// envelope), read whole or said unread ([`shot_stretches`]). An entry
+    /// whose stretches do not read is still an entry: every other term of it
+    /// stands, and a reader that never asks for the stretches answers as it
+    /// would. One that asks and finds [`Stretches::Unread`] has an answer it
+    /// cannot read, and faces it so ([`unread_stretches`]).
+    pub(crate) stretches: Stretches,
     /// How many shots that named a stretch list stand between the address
     /// named and the nearest base none minted (`doc_metadata`'s
     /// `chain_depth`): 0 for a member of a shot that named none; `None`
@@ -1692,7 +1692,7 @@ pub(crate) fn metadata(v: &Value) -> Option<Metadata> {
         placed: count("placed"),
         base_extent: count("base_extent"),
         shot_base: v["shot_base"].as_str().map(str::to_string),
-        stretches: v["stretches"].as_array().map(|list| list.iter().map_while(stretch).collect()).unwrap_or_default(),
+        stretches: shot_stretches(v),
         chain_depth: v["chain_depth"].as_u64(),
         source: v["source"].as_str().map(str::to_string),
         source_copied: count("source_copied"),
@@ -1715,16 +1715,17 @@ fn stretch(entry: &Value) -> Option<(u64, u64, u64)> {
 
 /// The stretches a shot named, with what did not read told apart.
 ///
-/// [`Metadata`]'s own list holds what reads up to the first entry that does
-/// not, and is empty for `null` as for a list of none. A reader that sums the
-/// list takes this one: a sum over part of it would be a wrong length that
-/// says nothing (SP-14).
-#[cfg_attr(not(feature = "tree"), allow(dead_code))]
+/// A list is never cut at an entry that does not read. A length summed over
+/// part of it, or a member set against part of it, would be wrong and say
+/// nothing (SP-14), so what does not read whole is no list at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stretches {
-    /// `null`: the shot named none, or no shot minted the address.
+    /// `null`: the shot named its whole arrangement, whose `placed`
+    /// positions lead the member, or no shot minted the address.
     Unnamed,
-    /// Every entry of the list, each `(start, width, placed)`, in its order.
+    /// Every entry of the list, each `(start, width, placed)`, in its order:
+    /// `width` positions of the base from `start` on replaced by `placed`
+    /// positions of the shot's own. A list of no entry replaced nothing.
     Whole(Vec<(u64, u64, u64)>),
     /// The member is absent or no list, or one of its entries does not read.
     Unread,
@@ -1732,13 +1733,20 @@ pub(crate) enum Stretches {
 
 /// Decodes the `stretches` of one entry of a `doc_metadata` answer
 /// ([`list_entries`]), the whole list or none of it.
-#[cfg_attr(not(feature = "tree"), allow(dead_code))]
 pub(crate) fn shot_stretches(v: &Value) -> Stretches {
     match v.get("stretches") {
         Some(Value::Null) => Stretches::Unnamed,
         Some(Value::Array(list)) => list.iter().map(stretch).collect::<Option<Vec<_>>>().map_or(Stretches::Unread, Stretches::Whole),
         Some(_) | None => Stretches::Unread,
     }
+}
+
+/// Returns what is said of `address` where its stretches do not read.
+///
+/// It is the cause the fault of such an answer names, whichever caller's.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+pub(crate) fn unread_stretches(address: &str) -> String {
+    format!("the `stretches` of {address} are no list that reads whole")
 }
 
 /// When the board says a position committed (wire.md §The response envelope,

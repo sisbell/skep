@@ -360,7 +360,7 @@ fn a3_the_price_with_no_panel_answers_the_opens_price_and_a_frames_with_nothing_
     for budget in budgets {
         assert_eq!(priced[budget], raw[budget], "{budget} is the board's own");
     }
-    assert_eq!((&priced["price"]["lists"], &priced["price"]["over"]), (&json!([2, 0, 0, 0, 1, 0]), &json!([])), "the lists read off the frame: {priced}");
+    assert_eq!((&priced["price"]["lists"], &priced["price"]["over"]), (&json!([2, 0, 0, 0, 1, 0, 0, 0, 0, 0]), &json!([])), "the lists read off the frame: {priced}");
     assert_eq!((racer.head(), mcp.call_json("places", json!({}))["docs"].as_array().map(Vec::len)), (head, listed), "the head unmoved, nothing minted");
     assert_eq!(mcp.call_error("publication_count", json!({}))["name"], "no_panel", "and no panel stood");
     // The raw read is no tool of the adapter's: the price serves it.

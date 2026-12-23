@@ -157,8 +157,13 @@ impl Words {
     }
 
     fn words(&self, names: &[Vec<StoredIspan>]) -> Result<Vec<String>, WordsFault<TooLong>> {
+        self.within(names, u64::MAX)
+    }
+
+    /// Reads the names, keeping `most` bytes of them at most.
+    fn within(&self, names: &[Vec<StoredIspan>], most: u64) -> Result<Vec<String>, WordsFault<TooLong>> {
         let slots: Vec<&[StoredIspan]> = names.iter().map(Vec::as_slice).collect();
-        words(&slots, |frame| self.read(frame), |_| true).map(|texts| texts.into_iter().map(|text| String::from_utf8(text).unwrap()).collect())
+        words(&slots, most, |frame| self.read(frame), |_| true).map(|texts| texts.into_iter().map(|text| String::from_utf8(text).unwrap()).collect())
     }
 
     fn requests(&self) -> usize {
@@ -207,19 +212,44 @@ fn a_read_of_words_that_fails_says_what_failed() {
     let slot = [said(1, 5)];
 
     let withheld = json!({"resp": "rejected", "code": "withheld", "op": "retrieve_i", "site": {"addr": RECORD}});
-    let fault = words(&[&slot], refused(withheld), |_| true).unwrap_err();
+    let fault = words(&[&slot], u64::MAX, refused(withheld), |_| true).unwrap_err();
     assert!(matches!(&fault, WordsFault::Read(fault) if matches!(&**fault, ListFault::Refused { about, rejection, .. } if about == "1.0.1.0.8.0.1.1" && rejection.code() == "withheld")), "{fault:?}");
 
     // One position refused for its size is the read's refusal: no half is
     // left to ask for.
     let one = [said(1, 1)];
-    assert_eq!(words(&[&one], |_| Err(TooLong), |_| true), Err(ListFault::Read(TooLong).into()));
+    assert_eq!(words(&[&one], u64::MAX, |_| Err(TooLong), |_| true), Err(ListFault::Read(TooLong).into()));
     let short = json!({"resp": "i_delivery", "items": [{"at": "1.0.1.0.8.0.1.1", "width": "4", "value": {"content": "four"}}]});
-    assert!(matches!(words(&[&slot], refused(short), |_| true), Err(WordsFault::Read(fault)) if matches!(*fault, ListFault::Shape { .. })), "fewer positions than were asked");
+    assert!(matches!(words(&[&slot], u64::MAX, refused(short), |_| true), Err(WordsFault::Read(fault)) if matches!(*fault, ListFault::Shape { .. })), "fewer positions than were asked");
 
     // A position that holds nothing is named by its address.
     let board = Words { values: vec![Some(b"a".to_vec()), None], ..Words::of("") };
     assert_eq!(board.words(&[vec![said(1, 1)], vec![said(1, 2)]]), Err(WordsFault::Nothing { address: format!("{RECORD}.0.1.2") }));
+}
+
+/// What names weigh is told by the answers alone.
+///
+/// One position may hold a long value, and many names may cover it. So the
+/// read ends at the value that passes the bound, and no part after it is
+/// asked for.
+#[test]
+fn a_read_of_words_stops_at_the_value_that_passes_its_bound() {
+    let long = "x".repeat(10);
+    let board = || Words { values: vec![Some(long.clone().into_bytes()), Some(b"b".to_vec())], ..Words::of("") };
+    // Two requests: 4,096 names of the one long value, then one of a byte.
+    let mut names = vec![vec![said(1, 1)]; 4096];
+    names.push(vec![said(2, 1)]);
+    let weight = 4096 * 10 + 1;
+
+    let at_it = board();
+    let texts = at_it.within(&names, weight).unwrap();
+    assert_eq!((&texts[0], &texts[4095], &texts[4096], at_it.requests()), (&long, &long, &"b".to_string(), 2), "at the bound every name is read");
+    for (most, requests) in [(weight - 1, 2), (weight - 2, 1), (10, 1), (9, 1), (0, 1)] {
+        let board = board();
+        assert_eq!(board.within(&names, most), Err(WordsFault::TooHeavy { most }));
+        assert_eq!(board.requests(), requests, "at a bound of {most}");
+    }
+    assert_eq!(board().within(&[vec![], vec![]], 0).unwrap(), ["", ""], "a name of no words weighs nothing");
 }
 
 #[test]

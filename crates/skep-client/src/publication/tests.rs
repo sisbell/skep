@@ -168,6 +168,9 @@ struct FeedRow {
 struct World {
     position: u64,
     docs: BTreeMap<String, DocState>,
+    /// What a document's entry answers for its `stretches` in place of the
+    /// list it holds: any JSON, or `None` for an entry with no such member.
+    odd_stretches: BTreeMap<String, Option<Value>>,
     values: BTreeMap<(String, u64), u8>,
     /// The positions holding a composite value, an atom, in place of a byte.
     atoms: BTreeMap<(String, u64), String>,
@@ -576,7 +579,13 @@ impl World {
                         let members = self.docs.keys().filter_map(|other| other.strip_prefix(&format!("{trunk}.")).filter(|k| !k.contains('.')).and_then(|k| k.parse::<u64>().ok()));
                         members.max().map(|k| format!("{trunk}.{k}"))
                     });
-                    json!({"head": head, "doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "at": d.at})
+                    let mut told = json!({"head": head, "doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "at": d.at});
+                    match self.odd_stretches.get(doc) {
+                        Some(Some(list)) => told["stretches"] = list.clone(),
+                        Some(None) => drop(told.as_object_mut().expect("an entry").remove("stretches")),
+                        None => {}
+                    }
+                    told
                 };
                 let docs: Vec<Value> = frame["docs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
                 Ok(reply(200, json!({"resp": "doc_metadata", "as_of": position, "docs": docs})))
@@ -2625,7 +2634,7 @@ fn a_request_naming_daughters_is_priced_by_the_board_with_its_supersede_list() {
 }
 
 /// THE SHAPE PAST ITS OWN CAP IS REFUSED HERE, WITH NO FRAME: the ispans, or
-/// the places beside them, past the 65,536 one frame may place, another
+/// a draft's places beside them, past the 65,536 one frame may place, another
 /// list past 4,096, or the body past 8 MiB — the board is not asked, a
 /// frame past a list's cap or the body cap parsing nowhere — and the price
 /// names those terms with no units, no reads and no bytes beside them, its
@@ -2635,12 +2644,12 @@ fn a_request_naming_daughters_is_priced_by_the_board_with_its_supersede_list() {
 #[test]
 fn a_shape_past_its_own_cap_is_refused_before_any_frame() {
     assert_eq!((MAX_WIRE_ISPANS, MAX_WIRE_LIST), (skep_arrangement::MAX_PLACED_ISPANS, 4_096), "the ispans' cap is the store's number for what one request places");
-    let within = price::Shape { lists: [MAX_WIRE_ISPANS, MAX_WIRE_ISPANS, 4_096, 4_096, 4_096, 4_096], body: price::REQUEST_BODY_BYTES, values: 1 << 30 };
+    let within = price::Shape { lists: [MAX_WIRE_ISPANS, MAX_WIRE_ISPANS, 4_096, 4_096, 4_096, 4_096, 4_096, 4_096, 4_096, MAX_WIRE_ISPANS], body: price::REQUEST_BODY_BYTES, values: 1 << 30 };
     assert!(within.over().is_empty(), "at every cap is inside it");
-    let lists = price::Shape { lists: [MAX_WIRE_ISPANS + 1, MAX_WIRE_ISPANS + 3, 4_100, 0, 0, 4_098], ..within.clone() };
-    assert_eq!(lists.over(), vec![(Term::Ispans, 1), (Term::Places, 3), (Term::Links, 4), (Term::Originals, 2)]);
-    let past_the_list_cap = price::Shape { lists: [4_097, 4_097, 4_097, 0, 0, 0], ..within.clone() };
-    assert_eq!(past_the_list_cap.over(), vec![(Term::Links, 1)], "the ispans and their places ride their own cap");
+    let lists = price::Shape { lists: [MAX_WIRE_ISPANS + 1, MAX_WIRE_ISPANS + 3, 4_100, 0, 0, 4_098, 0, 4_101, 0, MAX_WIRE_ISPANS + 6], ..within.clone() };
+    assert_eq!(lists.over(), vec![(Term::Ispans, 1), (Term::Places, 3), (Term::Links, 4), (Term::Originals, 2), (Term::Stretches, 5), (Term::AlsoPlaces, 6)]);
+    let past_the_list_cap = price::Shape { lists: [4_097, 4_097, 4_097, 0, 0, 0, 0, 0, 0, 4_097], ..within.clone() };
+    assert_eq!(past_the_list_cap.over(), vec![(Term::Links, 1)], "the ispans and every draft's places ride their own cap");
     let wide = price::Shape { body: price::REQUEST_BODY_BYTES + 7, ..within.clone() };
     assert_eq!(wide.over(), vec![(Term::Body, 7)]);
     let unasked = Price::of(&wide, None);
@@ -2657,6 +2666,82 @@ fn a_shape_past_its_own_cap_is_refused_before_any_frame() {
     let priced = price(&p, &many).unwrap();
     assert!(priced.over.contains(&(Term::Ispans, 1)) && !priced.admits(), "{priced:?}");
     assert!(dialer.ops().is_empty(), "no frame: {:?}", dialer.ops());
+}
+
+/// Returns `request` with none of the members a publication may leave out:
+/// its target, its base, its draft and its ispans alone.
+fn bare(request: &Request) -> Request {
+    Request {
+        mint: None,
+        claim: false,
+        stretches: vec![],
+        also: vec![],
+        keep_base: false,
+        places: vec![None; request.ispans.len()],
+        also_places: vec![],
+        entries: vec![],
+        retract: vec![],
+        originals: vec![],
+        read_with: vec![],
+        supersede: vec![],
+        ..request.clone()
+    }
+}
+
+/// Returns `bare` with `n` entries in the list `term` names, each entry of
+/// `built`'s own form.
+fn holding(bare: &Request, built: &Request, term: Term, n: usize) -> Request {
+    let mut r = bare.clone();
+    let daughters = || (0..n as u64).map(|k| a(&format!("{E}.1.{}", k + 1))).collect::<Vec<_>>();
+    let places = || (0..n as u64).map(|k| Some(k + 1)).collect::<Vec<_>>();
+    match term {
+        Term::Ispans => {
+            r.ispans = (0..n as u64).map(|k| ispan(E, 1 + k, 1)).collect();
+            r.pieces = r.ispans.iter().map(|_| Piece::Values(vec![vec![b'x']])).collect();
+        }
+        Term::Places => r.places = places(),
+        Term::Links => r.entries = vec![built.entries[0].clone(); n],
+        Term::Retract => r.retract = daughters(),
+        Term::ReadWith => r.read_with = daughters(),
+        Term::Originals => r.originals = daughters().into_iter().map(|old| OriginalEntry { old, rest: vec![], marks: vec![] }).collect(),
+        Term::Supersede => r.supersede = daughters(),
+        Term::Stretches => r.stretches = (0..n as u64).map(|k| Stretch { start: 1 + 2 * k, width: 1, count: 0 }).collect(),
+        Term::Also => r.also = daughters(),
+        // Two drafts' lists, the longer one second: each is held by itself.
+        Term::AlsoPlaces => r.also_places = vec![AlsoPlaces { draft: a(N), places: vec![Some(1)] }, AlsoPlaces { draft: a(Z), places: places() }],
+        Term::Body | Term::Values | Term::Units | Term::Reads | Term::Entries | Term::Bytes => panic!("{term:?} is no list"),
+    }
+    r
+}
+
+/// EVERY LIST A PUBLICATION CARRIES IS HELD TO ITS OWN CAP, read off a
+/// request and off a frame of the same members alike: at the most the
+/// board's parse takes no list is a term, and one entry past it that list
+/// is, alone, by one, with nothing asked of the board. The lists keep their
+/// order, the first six where a page that reads one by its place finds it.
+#[test]
+fn every_list_past_its_cap_is_a_term_off_a_request_and_off_a_frame() {
+    let (world, _) = World::base();
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, request) = built(&dialer, board, tok, signer, &switched(None));
+    let bare = bare(&request);
+    assert_eq!(price::LISTS.map(|(term, _)| term)[..6], [Term::Ispans, Term::Places, Term::Links, Term::Retract, Term::ReadWith, Term::Originals]);
+    for (place, (term, cap)) in price::LISTS.into_iter().enumerate() {
+        let at_it = holding(&bare, &request, term, cap);
+        let mut lists = bare.shape().lists;
+        lists[place] = cap;
+        for (off, shape) in [("a request", at_it.shape()), ("a frame", price::Shape::of_frame(&at_it.price_frame()))] {
+            assert_eq!((shape.lists, shape.over()), (lists, vec![]), "{term:?} at its cap off {off}");
+        }
+        let past = holding(&bare, &request, term, cap + 1);
+        for (off, shape) in [("a request", past.shape()), ("a frame", price::Shape::of_frame(&past.price_frame()))] {
+            assert_eq!(shape.over(), vec![(term, 1)], "{term:?} one past it off {off}");
+        }
+        dialer.clear();
+        let priced = price(&p, &past).unwrap();
+        assert_eq!((priced.over.clone(), priced.lists[place], priced.admits()), (vec![(term, 1)], cap + 1, false), "{term:?}");
+        assert!(dialer.ops().is_empty(), "{term:?}: no frame: {:?}", dialer.ops());
+    }
 }
 
 /// NO PRICE WHERE THE BOARD CANNOT BE ASKED: the build fails with the
@@ -4123,6 +4208,33 @@ fn every_refusal_arm_carries_its_face_data() {
     assert!(matches!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::Other(_))));
     let position = dialer.world().position;
     assert_eq!(dialer.world().position, position, "nothing committed by a refusal");
+}
+
+/// AN OLDER BOARD IS KNOWN BY EACH OPTIONAL MEMBER ALONE. A board that does
+/// not know a member refuses the frame before it reads what it is, so its
+/// refusal names no `publish`; a request bare but for one such member, each
+/// in turn, is told that the board is older. One that carries none of them
+/// is a frame every board parses, and its refusal is this library's own
+/// fault.
+#[test]
+fn an_older_boards_refusal_is_known_by_each_optional_member_alone() {
+    let (world, _) = World::base();
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, request) = built(&dialer, board, tok, signer, &switched(None));
+    let bare = bare(&request);
+    let refused = |mut request: Request| {
+        dialer.world().refuse_next = Some(json!({"resp": "rejected", "code": "malformed", "detail": "unknown field", "disposition": "permanent", "op": "unparseable"}));
+        let Sent::Refused(refusal) = send(&p, &inputs(), &mut request).unwrap() else { panic!("the board refuses it") };
+        refusal
+    };
+    assert_eq!(refused(bare.clone()), Refusal::OwnFault(OwnFault::Shot { code: "malformed".into() }), "no optional member");
+    let older = Refusal::OlderBoard { detail: Some("unknown field".into()) };
+    assert_eq!(refused(Request { doc: None, mint: Some(a(ACCOUNT)), ..bare.clone() }), older, "mint");
+    assert_eq!(refused(Request { claim: true, ..bare.clone() }), older, "claim");
+    assert_eq!(refused(Request { keep_base: true, ..bare.clone() }), older, "keep_base");
+    for (term, _) in price::LISTS.into_iter().filter(|(term, _)| *term != Term::Ispans) {
+        assert_eq!(refused(holding(&bare, &request, term, 1)), older, "{term:?}");
+    }
 }
 
 /// THE ONE RE-SIGN: `attestation_invalid:signature` where a `retract` mark
@@ -6848,6 +6960,56 @@ fn a_change_whose_answer_was_lost_is_found_by_its_members_arrangement() {
         d.ispans = vec![ispan(E, 1, 19), ispan(Z, 1, 3), ispan(E, 23, 7), ispan(O, 1, 5)];
     }
     assert_eq!(found(&request), Verdict::NotFound, "another writer's words in the same stretch");
+}
+
+/// A MEMBER WHOSE STRETCHES DO NOT READ GIVES NO VERDICT. Whether a lost
+/// publication landed is read off where its member's stretches lie, so an
+/// answer whose list holds an entry that does not read, the first or a
+/// later one, or that has no such member, is one this library cannot read:
+/// the landed test is a fault that names the member, never that the member
+/// is another's nor that it is this request's. The send that asked it stops
+/// there, the change sent twice under one id and no third time.
+#[test]
+fn a_lost_answer_over_a_member_whose_stretches_do_not_read_is_a_fault() {
+    let member = format!("{E}.2");
+    let faced = |fault: Fault| match fault {
+        Fault::Shape { op, body } => assert!(op == "doc_metadata" && body.contains("stretches") && body.contains(&member), "{op}: {body}"),
+        other => panic!("{other:?}"),
+    };
+    let (world, _) = base_at_depth(0);
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
+    assert!(matches!(send(&p, &inputs(), &mut request).unwrap(), Sent::Acknowledged(ack) if ack.member == a(&member)), "the premise: the change lands");
+    let landed_as = |list: Option<Option<Value>>| {
+        dialer.world().odd_stretches = list.into_iter().map(|list| (member.clone(), list)).collect();
+        landed(&p, &inputs(), &request, Base::Member(a(&member)))
+    };
+    assert!(matches!(landed_as(None), Ok(Verdict::Passed(_))), "the premise: a list that reads is this request's change");
+    let own = match dialer.world().docs[&member].stretches[..] {
+        [(start, width, placed)] => json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()}),
+        ref other => panic!("the premise: one stretch: {other:?}"),
+    };
+    for (what, list) in [
+        ("the first entry", Some(json!([{"start": "20", "width": "0"}, own]))),
+        ("a later entry, past the request's own change", Some(json!([own, {"start": "21", "width": "0"}]))),
+        ("a later entry, past another change", Some(json!([{"start": "5", "width": "0", "placed": "2"}, null]))),
+        ("no such member", None),
+    ] {
+        match landed_as(Some(list)) {
+            Err(fault) => faced(fault),
+            Ok(verdict) => panic!("{what}: {verdict:?}"),
+        }
+    }
+
+    // Through the send: both acknowledgments lost.
+    let (mut world, _) = base_at_depth(0);
+    world.odd_stretches.insert(member.clone(), Some(json!([{"start": "20", "width": "0"}])));
+    world.drop_acks = 2;
+    let (dialer, board, tok, signer, p) = publisher_over(world);
+    let (_, _, mut request) = built(&dialer, board, tok, signer, &switched(Some(S2)));
+    dialer.clear();
+    faced(send(&p, &inputs(), &mut request).expect_err("no verdict"));
+    assert_eq!(dialer.frames("publish").len(), 2, "one re-ask under the same id, no third");
 }
 
 /// A ONE-WORD PUBLICATION OF A DRAFT OF 5,000 ISPANS sends its change. The

@@ -273,6 +273,13 @@ pub enum WordsFault<E> {
         /// The position's address.
         address: String,
     },
+    /// The names hold more bytes than the caller keeps.
+    ///
+    /// None of them is answered.
+    TooHeavy {
+        /// The most the caller keeps, in bytes.
+        most: u64,
+    },
 }
 
 impl<E> From<ListFault<E>> for WordsFault<E> {
@@ -290,6 +297,12 @@ impl<E> From<ListFault<E>> for WordsFault<E> {
 /// of them: the board is asked each span by itself, and an answer is cut by
 /// the widths asked. A name of no spans is an empty text and costs nothing.
 ///
+/// `most` is the most the caller keeps, in bytes, all the names counted
+/// together and a value as often as the names cover it. How many positions a
+/// name covers says nothing of it: one position may hold a value of megabytes,
+/// and many names may cover that one. The read stops at the value that passes
+/// it, before that value is kept, and asks for no part after.
+///
 /// `read` dials one frame and answers its document, under the caller's token
 /// or as a guest, and `too_large` says which of its errors is an answer past
 /// the client's cap, as [`read_list`](crate::board::read_list) takes them. A
@@ -304,9 +317,12 @@ impl<E> From<ListFault<E>> for WordsFault<E> {
 /// [`WordsFault::Read`] with the dial's own error, with a refusal other than
 /// the list's budget, with that one at a single position, or with an answer
 /// of another number of positions than was asked or holding one that is no
-/// value; [`WordsFault::Nothing`] where a position holds no value.
-pub fn words<E>(slots: &[&[StoredIspan]], read: impl FnMut(&Value) -> Result<Value, E>, too_large: impl Fn(&E) -> bool) -> Result<Vec<Vec<u8>>, WordsFault<E>> {
+/// value; [`WordsFault::Nothing`] where a position holds no value;
+/// [`WordsFault::TooHeavy`] at the first value that takes the names past
+/// `most`.
+pub fn words<E>(slots: &[&[StoredIspan]], most: u64, read: impl FnMut(&Value) -> Result<Value, E>, too_large: impl Fn(&E) -> bool) -> Result<Vec<Vec<u8>>, WordsFault<E>> {
     let mut texts: Vec<Vec<u8>> = slots.iter().map(|_| Vec::new()).collect();
+    let mut left = most;
     let asked: Vec<(usize, &StoredIspan)> = slots.iter().enumerate().flat_map(|(name, slot)| slot.iter().map(move |span| (name, span))).collect();
     let widths: Vec<u64> = asked.iter().map(|(_, span)| span.width).collect();
     let room = |span: usize| {
@@ -330,7 +346,10 @@ pub fn words<E>(slots: &[&[StoredIspan]], read: impl FnMut(&Value) -> Result<Val
                 let (name, span) = asked[stretch.span];
                 for k in 0..stretch.width {
                     match values.next().flatten() {
-                        Some(value) => texts[name].extend(value),
+                        Some(value) => {
+                            left = left.checked_sub(value.len() as u64).ok_or(WordsFault::TooHeavy { most })?;
+                            texts[name].extend(value);
+                        }
                         None => return Err(WordsFault::Nothing { address: start_of(span, stretch.into.saturating_add(k)) }),
                     }
                 }

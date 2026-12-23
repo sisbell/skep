@@ -389,14 +389,16 @@
 //! re-open of a composition as there is of a panel: the re-open is the
 //! marker's, the board's — recording the session it was composed under and
 //! dying with it, dropped by the bus's watcher at `session-died` as the
-//! panels are, saying nothing: a composition's state crosses in its calls'
-//! answers alone, and the contract names no event for the family. `land`
-//! and `undo` with nothing standing answer `no_merge` naming the session,
-//! save where a composition a later landing set aside stands again, its
-//! draft carrying its landing as read then (below); `land` over a draft
-//! that no longer carries the standing composition's landing, and `undo`
-//! over one whose latest landing is another, drop it, answering `no_merge`
-//! naming the draft (**`merge.land`**, **`merge.undo`**; skep #992, #1050).
+//! panels are, or by a call that comes before the watcher
+//! (`Shell::family_key`), saying nothing: a composition's state crosses in
+//! its calls' answers alone, and the contract names no event for the
+//! family. `land` and `undo` with nothing standing answer `no_merge` naming
+//! the session, save where a composition a later landing set aside stands
+//! again, its draft carrying its landing as read then (below); `land` over a
+//! draft that no longer carries the standing composition's landing, and
+//! `undo` over one whose latest landing is another, drop it, answering
+//! `no_merge` naming the draft (**`merge.land`**, **`merge.undo`**;
+//! skep #992, #1050).
 //! A composition stands for one landing, known by its draft and the
 //! position the board marks it at (`Composition::marks`): a draft's marker,
 //! or on a draft with no recorded base, which carries none, the landing
@@ -884,9 +886,14 @@ impl Merges {
     /// Set aside or not, the session died with it (the family's one session
     /// rule).
     pub(super) fn ended(&self, session_reference: &str) {
-        self.standing.lock().expect("the compositions' lock").retain(|_, c| c.session != session_reference);
-        self.withdrawn.lock().expect("the compositions' lock").retain(|_, c| c.session != session_reference);
-        self.replaced.lock().expect("the compositions' lock").retain(|_, c| c.session != session_reference);
+        self.drop_under(|session| session == session_reference);
+    }
+
+    /// Drops every composition whose session `gone` names, set aside or not.
+    pub(super) fn drop_under(&self, gone: impl Fn(&str) -> bool) {
+        self.standing.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
+        self.withdrawn.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
+        self.replaced.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
     }
 }
 
@@ -1544,7 +1551,7 @@ impl Shell {
         // which is asked for its held lines.
         let first_write = if into.is_some() { "set_arrangement" } else { "stage" };
         let signed = self.signed(&session, Write::call("merge.compose", first_write).over(into.iter().map(ToString::to_string)))?;
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         let kind = merge_kind(&signed.account).ok_or_else(|| Refusal::shell(Name::NO_ACCOUNT, json!({})))?;
         // THE MERGED ARM: a daughter a claim of the person's own already
         // names, nothing composed into a draft and nothing landed.
@@ -2050,7 +2057,7 @@ impl Shell {
         let resolutions = optional(args, "resolutions", |v| v.as_object().cloned())?;
         let raw_answers = optional(args, "answers", |v| v.as_object().filter(|m| m.values().all(Value::is_string)).cloned())?.unwrap_or_default();
         let session = self.session(&args["session"])?;
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         // The composition standing, or one set aside whose landing its draft
         // carries again, read by its marker as this row's gate reads it.
         let mut composition = self.standing_or_set_aside(&session, &key, Write::call("merge.land", "publish"), |draft| self.draft_marker(&session, draft))?;
@@ -2287,7 +2294,7 @@ impl Shell {
         if !args["draft"].is_null() || !args["withdrawal"].is_null() {
             return self.merge_unwithdraw(&session, args);
         }
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         // The composition standing, or one set aside whose landing its draft
         // carries again, read by the landing standing as this row's gate
         // reads it.
@@ -2358,7 +2365,7 @@ impl Shell {
     pub(super) fn merge_withdraw(&self, args: &Value) -> Result<Value, Refusal> {
         let draft = address_arg(&args["draft"]).ok_or_else(|| Refusal::malformed("draft"))?;
         let session = self.session(&args["session"])?;
-        let key = Self::family_key(&session);
+        let key = self.family_key(&session);
         // The one write door, over the draft the withdrawal sets whole.
         let signed = self.signed(&session, Write::call("merge.withdraw", "set_arrangement").over([draft.to_string()]))?;
         let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
@@ -2409,7 +2416,7 @@ impl Shell {
     pub(super) fn merge_unwithdraw(&self, session: &SessionEntry, args: &Value) -> Result<Value, Refusal> {
         let draft = address_arg(&args["draft"]).ok_or_else(|| Refusal::malformed("draft"))?;
         let withdrawal = args["withdrawal"].as_u64().ok_or_else(|| Refusal::malformed("withdrawal"))?;
-        let key = Self::family_key(session);
+        let key = self.family_key(session);
         // The one write door, over the draft the undo sets whole.
         let signed = self.signed(session, Write::call("merge.undo", "set_arrangement").over([draft.to_string()]))?;
         let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };

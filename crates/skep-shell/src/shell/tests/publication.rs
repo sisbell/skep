@@ -1215,6 +1215,70 @@ fn the_refusals_that_name_a_draft_carry_it() {
     assert_eq!(answer, json!({"outcome": "refused", "arm": "own_fault", "fault": {"kind": "stray_place", "index": 2, "draft": "1.0.1.0.67"}}));
 }
 
+/// Returns the refusal after `refusal`, in the library's own order.
+///
+/// Each carries every member it can. The first answers `None`, and `None`
+/// answers the last. The match has no `_`, so a refusal the library adds stops
+/// the build here until it has its place, and with that its line in the
+/// declaration.
+fn next_refusal(refusal: Option<&skep_client::publication::Refusal>) -> Option<skep_client::publication::Refusal> {
+    use skep_client::publication::{LineageCause, OwnFault, RaceKey, Refusal as R, SupersedeCause};
+    let address = |text: &str| skep_client::address::parse_address(text).expect("an address");
+    let race = || Some(RaceKey { at: 9, key: None, signed: true });
+    Some(match refusal {
+        None => R::Twin { member: address("1.0.1.0.64.1"), missing: None },
+        Some(R::Twin { .. }) => R::KeptPlaceMoved { index: 1, draft: address("1.0.1.0.67"), race: race() },
+        Some(R::KeptPlaceMoved { .. }) => R::UnownedDraft { draft: address("1.0.1.0.67") },
+        Some(R::UnownedDraft { .. }) => R::NotOwner { addr: Some(address("1.0.1.0.64")) },
+        Some(R::NotOwner { .. }) => R::ClaimRefused { edition: Some(address("1.0.1.0.64")) },
+        Some(R::ClaimRefused { .. }) => R::SupersedeRefused { index: 0, cause: SupersedeCause::HeadMoved { head: Some(address("1.0.1.0.64.3")) } },
+        Some(R::SupersedeRefused { .. }) => R::WindowWithheld { origin: Some(address("1.0.1.0.69")) },
+        Some(R::WindowWithheld { .. }) => R::NeedsSignedSession,
+        Some(R::NeedsSignedSession) => R::NoSuchDocument,
+        Some(R::NoSuchDocument) => R::OlderBoard { detail: Some("unknown field `also`".into()) },
+        Some(R::OlderBoard { .. }) => R::HeadUnreadable,
+        Some(R::HeadUnreadable) => R::SessionEnded,
+        Some(R::SessionEnded) => R::BudgetRace { detail: Some("priced over the budget".into()) },
+        Some(R::BudgetRace { .. }) => R::MayAlreadyStand,
+        Some(R::MayAlreadyStand) => R::BaseSuperseded { first: address("1.0.1.0.64.1") },
+        Some(R::BaseSuperseded { .. }) => R::Lineage { index: 3, original: address("1.0.1.0.68.0.2.1"), cause: LineageCause::Superseded, race: race() },
+        Some(R::Lineage { .. }) => R::OwnFault(OwnFault::Shot { code: "base_not_in_chain".into() }),
+        Some(R::OwnFault(_)) => R::Other(skep_client::Halt::Dial(skep_client::DialError::Response("no answer the wire gives".into()))),
+        Some(R::Other(_)) => return None,
+    })
+}
+
+/// Checks that a refused publication's declaration names every arm.
+///
+/// Each arm stands there with the members it carries, spelled as the
+/// declaration spells one: its name, then its members in braces.
+///
+/// The arms and their members are read off the composition itself, so an
+/// arm the declaration leaves out, or a member of one, is told here.
+#[test]
+fn the_declaration_of_a_refused_publication_names_every_arm_and_its_members() {
+    let card = crate::shapes::shape("PublicationRefused").expect("the declared shape").doc;
+    let (mut arms, mut last) = (std::collections::BTreeSet::new(), None);
+    while let Some(refusal) = next_refusal(last.as_ref()) {
+        let (arm, members) = super::super::publication::refusal_arm(&refusal);
+        crate::shapes::assert_declared("PublicationRefused", &super::super::publication::refused_json(arm, members.clone()));
+        let spelled = |text: &str| -> Option<std::collections::BTreeSet<String>> {
+            let listed = text.split_once(&format!("`{arm} {{"))?.1.split_once('}')?.0;
+            Some(listed.split(", ").map(str::to_string).collect())
+        };
+        let carried: std::collections::BTreeSet<String> = members.as_object().expect("an arm's members").keys().cloned().collect();
+        if carried.is_empty() {
+            assert!(card.contains(&format!("`{arm}`")) || spelled(card).is_some(), "the declaration names the arm `{arm}`: {card}");
+        } else {
+            let declared = spelled(card).unwrap_or_else(|| panic!("the declaration names the arm `{arm}` with its members: {card}"));
+            assert_eq!(declared, carried, "the members the declaration gives `{arm}`");
+        }
+        assert!(arms.insert(arm), "`{arm}` is one refusal's arm");
+        last = Some(refusal);
+    }
+    assert_eq!(arms.len(), 18, "every refusal of the library's: {arms:?}");
+}
+
 /// Checks that a publication that only removes published words leaves the
 /// draft's next publication landing after the version it made (B3-S10).
 ///
@@ -2162,19 +2226,59 @@ fn the_same_open_after_a_restated_confirm_re_opens_the_panel_and_lands() {
     assert_eq!(member["items"].as_array().unwrap().iter().map(|i| i["content"].as_str().unwrap_or("")).collect::<String>(), "abcdabcd", "{member}");
 }
 
+/// Checks that a panel is gone with its session before its death is said.
+///
+/// A session's end takes it out of the table and then says `session-died`,
+/// and the bus's watcher drops its panels after every subscriber has heard: a
+/// call under the next session can fall between. Here the table alone lets
+/// the session go, two panels under it, one standing and one held. Under the
+/// next session `count` and `confirm` are refused `no_panel` naming it, with
+/// nothing sent, `ended` is said once for each panel, and an open on the held
+/// panel's draft is a fresh one; the death then said drops nothing of the new
+/// panel's and says `ended` for none again, and the confirm lands (the mutant
+/// that leaves a dead session's panels to the watcher publishes at the first
+/// confirm what the dead session opened).
+#[test]
+fn a_panel_is_gone_with_its_session_before_its_death_is_said() {
+    let (g, edition, held) = staged_ground("abc");
+    let standing = g.staged(&edition, "xyz");
+    let open = |session: &str, draft: &str| {
+        g.call("publication.open", json!({"session": session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"))
+    };
+    open(&g.session, &held);
+    open(&g.session, &standing);
+    g.shell.sessions.close(&g.session).expect("the session stood");
+    let next = g.call("session", json!({"board": g.board})).unwrap()["session"].as_str().unwrap().to_string();
+    let before = g.position();
+    for call in ["publication.confirm", "publication.count"] {
+        let refused = g.call(call, json!({"session": next})).map_or_else(|r| r.to_value(), |answered| panic!("{call} acted on the dead session's panel: {answered}"));
+        assert_eq!((refused["name"].as_str(), refused["session"].as_str()), (Some("no_panel"), Some(next.as_str())), "{call}: {refused}");
+    }
+    assert_eq!(g.position(), before, "nothing sent");
+    assert_eq!(g.states_once(2), ["ended", "ended"], "each panel of the dead session, once");
+    let opened = open(&next, &held);
+    assert!(opened["hold"].is_null(), "a fresh panel, none held: {opened}");
+    g.shell.bus.emit(EventName::SessionDied, json!({"session": g.session, "reason": crate::sessions::closed()}));
+    let acked = g.call("publication.confirm", json!({"session": next})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((acked["outcome"].as_str(), acked["member"].as_str()), (Some("acknowledged"), Some(format!("{edition}.1").as_str())), "{acked}");
+    assert_eq!(g.states_once(4), ["ended", "ended", "sent", "acknowledged"], "the death said, no panel ends twice");
+}
+
 /// THE PRIVATE RIDER through the shell (the link-sets design §5.7 (vi′);
 /// skep #894): after a first version, the draft holds a strong mark of its
 /// own over the member's words, its public copy in `E.1` with the accept
 /// claim in the draft, and the held removal of the copy. `publication.open`
 /// answers the removal under its declared shape with `original` the draft's
 /// mark and `rest` empty — every word covered — and the price counts the
-/// rider as its sixth list; `publication.confirm` lands the version, after
-/// which the copy and the original are both retracted, the original's
-/// retraction homed in the draft, and the feed row names the draft.
+/// rider in its place, the sixth of the lists; `publication.confirm` lands
+/// the version, after which the copy and the original are both retracted,
+/// the original's retraction homed in the draft, and the feed row names the
+/// draft.
 #[test]
 fn a_held_removals_original_is_answered_under_its_shape_and_ended_by_the_confirm() {
     use skep_client::board::frames::{find_links_ftt, T_HELD_REMOVAL};
     use skep_client::board::T_RETRACTION;
+    use skep_client::publication::price::{Term, LISTS};
     let (g, edition, draft) = staged_ground("the quick brown fox");
     let inputs = json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]});
     g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
@@ -2194,8 +2298,9 @@ fn a_held_removals_original_is_answered_under_its_shape_and_ended_by_the_confirm
     assert_eq!(removals.len(), 1, "{panel}");
     crate::shapes::assert_declared("Removal", &removals[0]);
     assert_eq!((removals[0]["mark"].as_str(), removals[0]["original"].as_str(), removals[0]["rest"].as_array().map(Vec::len)), (Some(copy.as_str()), Some(original.as_str()), Some(0)), "{}", removals[0]);
-    assert_eq!(panel["price"]["lists"].as_array().map(Vec::len), Some(6), "the rider is the sixth list: {}", panel["price"]);
-    assert_eq!(panel["price"]["lists"][5], json!(1), "{}", panel["price"]);
+    let rider = LISTS.iter().position(|(term, _)| *term == Term::Originals).expect("the rider is a list");
+    assert_eq!((rider, panel["price"]["lists"].as_array().map(Vec::len)), (5, Some(LISTS.len())), "{}", panel["price"]);
+    assert_eq!(panel["price"]["lists"][rider], json!(1), "{}", panel["price"]);
     assert_eq!(panel["count"]["r"], json!(1), "{}", panel["count"]);
     let before = g.position();
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -2614,7 +2719,7 @@ fn a_publication_given_as_its_own_frame_is_priced_by_one_read_and_mints_nothing(
     let raw = g.op(frames::publish_cost(frame.clone()));
     assert_eq!(raw["resp"], "publish_cost", "the premise: {raw}");
     assert_eq!(priced_figures(&priced), priced_raw(&raw), "the figures and the budgets the frame sent raw answers: {raw}");
-    assert_eq!((&priced["price"]["lists"], priced["price"]["body"].as_u64(), &priced["price"]["over"]), (&json!([2, 0, 1, 0, 1, 0]), Some(sent.to_string().len() as u64), &json!([])), "the lists and the bytes read off the frame: {priced}");
+    assert_eq!((&priced["price"]["lists"], priced["price"]["body"].as_u64(), &priced["price"]["over"]), (&json!([2, 0, 1, 0, 1, 0, 0, 0, 0, 0]), Some(sent.to_string().len() as u64), &json!([])), "the lists and the bytes read off the frame: {priced}");
     assert_eq!((g.position(), g.call("places", json!({"session": g.session})).unwrap()["docs"].as_array().map(Vec::len)), (head, listed), "the head unmoved, nothing minted");
     assert_eq!(g.call("publication.count", json!({"session": g.session})).unwrap_err().name(), "no_panel", "and no panel stood");
 

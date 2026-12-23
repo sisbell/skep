@@ -119,7 +119,7 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("PublicationStanding", json!({"base": "1.0.1.0.64.1", "standing": "behind", "head": "1.0.1.0.64.3", "left_behind": ["1.0.1.0.71"]})),
         (
             "PublicationPanel",
-            json!({"rows": [], "formatting": {"marks": [], "cut": 0, "removals": []}, "read_with": {"1.0.1.0.65": true}, "count": {"l": 0, "n": 0, "r": 0, "e": 0, "claim": false, "read_with": []}, "price": {"lists": [0, 0, 0, 0, 0, 0], "body": 0, "values": 0, "units": 0, "reads": 0, "entry_reads": 0, "bytes": 0, "over": []}, "windows": [], "parts": [], "inherited": [{"draft": "1.0.1.0.71", "passages": 2}], "merge_records": [{"draft": "1.0.1.0.73", "n": 2}], "edition_links": 1, "p3_stands": true, "standing": "behind", "head": "1.0.1.0.64.3", "left_behind": ["1.0.1.0.71"], "hold": {"since": 1}}),
+            json!({"rows": [], "formatting": {"marks": [], "cut": 0, "removals": []}, "read_with": {"1.0.1.0.65": true}, "count": {"l": 0, "n": 0, "r": 0, "e": 0, "claim": false, "read_with": []}, "price": {"lists": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "body": 0, "values": 0, "units": 0, "reads": 0, "entry_reads": 0, "bytes": 0, "over": []}, "windows": [], "parts": [], "inherited": [{"draft": "1.0.1.0.71", "passages": 2}], "merge_records": [{"draft": "1.0.1.0.73", "n": 2}], "edition_links": 1, "p3_stands": true, "standing": "behind", "head": "1.0.1.0.64.3", "left_behind": ["1.0.1.0.71"], "hold": {"since": 1}}),
         ),
         ("PublicationRow", json!({"home": "1.0.1.0.67", "kind": {"public": {"read_with": false}}, "label": "notes here", "links": ["1.0.1.0.67.0.2.1"], "types": [], "line": {"p": 0, "d": 0, "c": 0, "t": 0, "u": 0}, "read_through": 0, "unchanged": ["1.0.1.0.67.0.2.1"], "fold": {"unchanged": 1, "changed": 0}, "changed_types": [], "unchanged_types": []})),
         ("TypeFold", json!({"ty": "1.1.0.1.0.1.0.3.13", "n": 1, "far": ["1.0.1.0.70"]})),
@@ -130,12 +130,12 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("LinkValue", json!({"from": [{"start": "1.0.1.0.64.0.1.5", "width": "0.0.0.0.0.0.0.5"}], "to": [], "ty": [{"start": "1.1.0.1.0.1.0.3.13", "width": "0.0.0.0.0.0.0.0.1"}], "at": 7})),
         ("LinkSpan", json!({"start": "1.0.1.0.64.0.1.5", "width": "0.0.0.0.0.0.0.5"})),
         ("Count", json!({"l": 3, "n": 2, "r": 1, "e": 0, "claim": false, "read_with": ["1.0.1.0.66"], "supersede": ["1.0.1.0.64.1.1"]})),
-        ("Price", json!({"lists": [3, 1, 4, 1, 1, 0], "body": 120, "values": 10, "units": 2, "reads": 20, "entry_reads": 12, "bytes": 5000, "over": [{"term": "lists", "by": 1}]})),
+        ("Price", json!({"lists": [3, 1, 4, 1, 1, 0, 1, 1, 1, 1], "body": 120, "values": 10, "units": 2, "reads": 20, "entry_reads": 12, "bytes": 5000, "over": [{"term": "lists", "by": 1}]})),
         ("PriceOver", json!({"term": "links", "by": 4})),
         (
             "PublicationPriced",
             json!({
-                "price": {"lists": [3, 1, 4, 1, 1, 0], "body": 120, "values": 10, "units": 2, "reads": 20, "entry_reads": 12, "bytes": 5000, "over": []},
+                "price": {"lists": [3, 1, 4, 1, 1, 0, 1, 1, 1, 1], "body": 120, "values": 10, "units": 2, "reads": 20, "entry_reads": 12, "bytes": 5000, "over": []},
                 "read_budget": 708608, "entry_budget": 65536, "byte_budget": 67108864, "unit_budget": 131072, "position_budget": null
             }),
         ),
@@ -545,8 +545,8 @@ fn the_prices_card_states_each_figure_as_its_constant_holds_it() {
     let card = shape("Price").expect("the Price shape").doc;
     assert_eq!(MAX_WIRE_ISPANS, skep_arrangement::MAX_PLACED_ISPANS, "the premise: the client's cap on what one frame places is the board's");
     let stated = [
-        format!("`ispans` and the `places` beside them, {} each, the board's number for what one frame places", grouped(MAX_WIRE_ISPANS as u64)),
-        format!("`links`, `retract`, `read_with`, `originals`, {} each", grouped(MAX_WIRE_LIST as u64)),
+        format!("`ispans`, the `places` beside them and each draft's own in `also_places`, {} each, the board's number for what one frame places", grouped(MAX_WIRE_ISPANS as u64)),
+        format!("`links`, `retract`, `read_with`, `originals`, `supersede`, `stretches` and `also`, {} each", grouped(MAX_WIRE_LIST as u64)),
         format!("`body` the signed body ({} MiB)", REQUEST_BODY_BYTES / MIB),
         format!("held to the positions budget the board answers ({})", grouped(skep_arrangement::MAX_REINSERTED_VALUES as u64)),
         format!("held to the units budget it answers ({})", grouped(skep_arrangement::MAX_REINSERTED_UNITS as u64)),

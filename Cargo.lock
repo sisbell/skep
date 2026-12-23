@@ -1391,6 +1391,7 @@ dependencies = [
 name = "skep-corpus"
 version = "0.1.0"
 dependencies = [
+ "skep-git",
  "tempfile",
 ]
 
@@ -1449,6 +1450,13 @@ dependencies = [
  "skep-links",
  "skep-namespace",
  "skep-retrieval",
+ "tempfile",
+]
+
+[[package]]
+name = "skep-git"
+version = "0.1.0"
+dependencies = [
  "tempfile",
 ]
 

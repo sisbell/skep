@@ -2,8 +2,8 @@
 //!
 //! ONE RULE IN ONE PLACE: THE CUT of a git repository's prose into
 //! documents of 1–10 KiB, read at ONE PINNED COMMIT through `git` alone —
-//! `ls-tree` for the tier, `cat-file --batch` for the bytes — never from the
-//! working tree, and nothing of the repository copied anywhere. Two callers
+//! the commit's listing for the tier, its objects for the bytes — never from
+//! the working tree, and nothing of the repository copied anywhere. Two callers
 //! take it: the search index's budgets suite
 //! (`crates/skep-search/tests/it/budgets.rs`), which measures `search.md`
 //! §7's pins over the design repository's prose, and the dev board's seeding
@@ -13,14 +13,14 @@
 //! — the suite reads its `SKEP_SEARCH_CORPUS`, the tool its `--repo` and
 //! `--pin` — and this crate reads no environment variable of its own.
 //!
-//! **The repository read is the one handed in.** Every `git` the crate runs
-//! is `git -C <repo>` started without the repository-local variables git
-//! itself lists ([`GIT_LOCAL_VARIABLES`]). `-C` moves only where git
-//! starts: an exported `GIT_DIR` names a repository whatever `-C` says, and
-//! `GIT_COMMON_DIR` and the object directories steer refs and objects the
-//! same way. A hook runs with them exported, and githooks(5) tells a hook
-//! that runs git in another repository to clear them. Cleared, the pin is
-//! judged and read in the repository the caller named.
+//! **The repository read is the one handed in.** Every read goes through
+//! `skep-git`, which starts git in the repository the caller named, whatever
+//! the environment exports, and follows no replace ref, so a pin is the same
+//! commit on every machine. A listing is the whole commit's from any folder
+//! of the repository, and a file's name is the one git holds, never git's
+//! quoted form of it. A name is text here: a commit that holds one that is not
+//! UTF-8 is refused by that name ([`Error::Unreadable`]), never decoded to
+//! another and never left out unsaid.
 //!
 //! THE RECORDS TIER ([`in_tier`]): every file tracked at the pin whose
 //! basename is not `_context.*` and whose extension is not an image's or a
@@ -60,18 +60,19 @@
 //! anchor a citation's link, choose a version's paragraph and send a cited
 //! section to the document holding it.
 //!
-//! Membership: `std` and a `git` child process, nothing else — no skep
-//! crate, no feature, no platform call. Every `git` failure and every
-//! shortfall is an [`Error`] a caller renders; nothing here panics on what a
-//! repository holds.
+//! Membership: `std` and `skep-git`, nothing else — no other crate of
+//! skep's, no feature, no platform call, and no git started here. Every
+//! `git` failure and every shortfall is an [`Error`] a caller renders;
+//! nothing here panics on what a repository holds.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+use std::collections::HashMap;
 use std::fmt;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+
+use skep_git::{Answer, Kind, Repository};
 
 /// The cut's smallest document: 1 KiB.
 pub const CUT_MIN: usize = 1 << 10;
@@ -94,33 +95,6 @@ pub const CUT_RULE_SUBTREE: &str = "cut-v2";
 /// compared case-insensitively.
 pub const MEDIA_EXTENSIONS: [&str; 8] =
     ["png", "jpg", "jpeg", "gif", "webp", "avif", "mp4", "webm"];
-
-/// Git's repository-local variables, cleared from every `git` the crate runs.
-///
-/// Git's own list, as `git rev-parse --local-env-vars` prints it and in its
-/// order, less `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`. Each name
-/// here locates a repository or a part of one — its directory, its common
-/// directory, its objects and their alternates, its index, its work tree —
-/// and an exported one overrides `git -C`. The two left out carry the
-/// configuration a person gave (`git -c`, or counted `GIT_CONFIG_KEY_n`
-/// pairs such as a container's `safe.directory`) and locate nothing; git
-/// keeps the same two when it runs a command in another repository
-/// (`prepare_other_repo_env`).
-pub const GIT_LOCAL_VARIABLES: [&str; 13] = [
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_CONFIG",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_IMPLICIT_WORK_TREE",
-    "GIT_GRAFT_FILE",
-    "GIT_INDEX_FILE",
-    "GIT_NO_REPLACE_OBJECTS",
-    "GIT_REPLACE_REF_BASE",
-    "GIT_PREFIX",
-    "GIT_SHALLOW_FILE",
-    "GIT_COMMON_DIR",
-];
 
 /// Whether a tracked path belongs to the records tier.
 pub fn in_tier(path: &str) -> bool {
@@ -159,7 +133,7 @@ pub struct Document {
 /// One tracked file of the records tier at the pin: its path and its size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// The path as `ls-tree` lists it.
+    /// The path from the repository's root, as git holds it.
     pub path: String,
     /// The blob's size in bytes.
     pub size: u64,
@@ -220,17 +194,19 @@ pub enum Error {
         /// The pin as given.
         pin: String,
     },
-    /// A path the tier lists is not a blob at the pin: the header
-    /// `cat-file --batch` answered for it.
+    /// A path asked for is not a blob at the pin.
     NotABlob {
         /// The path asked.
         path: String,
-        /// The header line answered.
+        /// What git answered for it: the header of another object, or that
+        /// the object is missing.
         header: String,
     },
-    /// `ls-tree` answered a line the reader cannot parse.
+    /// The pin's listing holds a line the tier cannot take: one of another
+    /// form, one with no size, as a gitlink has none, or one whose path is
+    /// not UTF-8.
     Unreadable {
-        /// The line.
+        /// The line, its path escaped where it is not UTF-8.
         line: String,
     },
     /// The paragraph source ran out before `wanted` documents were cut.
@@ -269,7 +245,7 @@ impl std::error::Error for Error {}
 /// reads — the whole tier, or one subtree of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Corpus {
-    repo: PathBuf,
+    repository: Repository,
     pin: String,
     subtree: Option<String>,
 }
@@ -297,20 +273,15 @@ impl Corpus {
     ///    trust — with what git said, its `safe.directory` advice included.
     /// 2. [`Error::NoCommit`] where the pin names no commit of it.
     pub fn open(repo: impl Into<PathBuf>, pin: &str) -> Result<Corpus, Error> {
-        let corpus = Corpus { repo: repo.into(), pin: pin.to_string(), subtree: None };
-        corpus.output(&["rev-parse", "--git-dir"])?;
-        let mut cmd = corpus.git();
-        cmd.args(["cat-file", "-e", &format!("{pin}^{{commit}}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let status = cmd.status().map_err(|e| Error::Git {
-            command: format!("git -C {} cat-file -e {pin}^{{commit}}", corpus.repo.display()),
-            said: e.to_string(),
-        })?;
-        if !status.success() {
-            return Err(Error::NoCommit { repo: corpus.repo, pin: pin.to_string() });
+        let repository = Repository::at(repo);
+        repository.run(["rev-parse", "--git-dir"]).map_err(|e| refusal(e, None))?;
+        match repository.run(["cat-file", "-e", &format!("{pin}^{{commit}}")]) {
+            Ok(_) => Ok(Corpus { repository, pin: pin.to_string(), subtree: None }),
+            Err(skep_git::Error::Failed { .. }) => {
+                Err(Error::NoCommit { repo: repository.path().into(), pin: pin.to_string() })
+            }
+            Err(e) => Err(refusal(e, None)),
         }
-        Ok(corpus)
     }
 
     /// The same repository and pin with the paragraph source restricted to
@@ -325,7 +296,7 @@ impl Corpus {
 
     /// The repository's path.
     pub fn repo(&self) -> &Path {
-        &self.repo
+        self.repository.path()
     }
 
     /// The pin as given.
@@ -348,56 +319,21 @@ impl Corpus {
         }
     }
 
-    /// Returns `git -C <repo>`, started without [`GIT_LOCAL_VARIABLES`].
-    ///
-    /// The one place the crate builds a git command, so no read it makes
-    /// can be steered to another repository by what the caller's
-    /// environment exports.
-    fn git(&self) -> Command {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C").arg(&self.repo);
-        for name in GIT_LOCAL_VARIABLES {
-            cmd.env_remove(name);
-        }
-        cmd
-    }
-
-    /// Runs `git -C <repo>` with `args` to its end and returns its stdout.
+    /// The records tier's entries at the pin, in `ls-tree` order, with their
+    /// sizes.
     ///
     /// # Errors
     ///
-    /// [`Error::Git`] where git cannot be run, or fails: the command and
-    /// what git said on stderr.
-    fn output(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
-        let command = format!("git -C {} {}", self.repo.display(), args.join(" "));
-        let out = self
-            .git()
-            .args(args)
-            .output()
-            .map_err(|e| Error::Git { command: command.clone(), said: e.to_string() })?;
-        if !out.status.success() {
-            return Err(Error::Git {
-                command,
-                said: String::from_utf8_lossy(&out.stderr).into_owned(),
-            });
-        }
-        Ok(out.stdout)
-    }
-
-    /// The records tier's entries at the pin, in `ls-tree` order, with their
-    /// sizes.
+    /// - [`Error::Git`] where git fails.
+    /// - [`Error::Unreadable`] at the first line of the pin's listing the
+    ///   tier cannot take, whether or not its file would be in the tier.
     pub fn tier(&self) -> Result<Vec<Entry>, Error> {
-        let out = self.output(&["ls-tree", "-r", "-l", &self.pin])?;
-        let text = String::from_utf8_lossy(&out);
+        let listed = self.repository.listing_with_sizes(&self.pin).map_err(|e| refusal(e, None))?;
         let mut entries = Vec::new();
-        for line in text.lines() {
-            let unreadable = || Error::Unreadable { line: line.to_string() };
-            let (meta, path) = line.split_once('\t').ok_or_else(unreadable)?;
-            let size = meta
-                .split_whitespace()
-                .nth(3)
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(unreadable)?;
+        for entry in listed {
+            let (Some(size), Ok(path)) = (entry.size, std::str::from_utf8(&entry.path)) else {
+                return Err(Error::Unreadable { line: line_of(&entry) });
+            };
             if in_tier(path) {
                 entries.push(Entry { path: path.to_string(), size });
             }
@@ -424,61 +360,45 @@ impl Corpus {
 
     /// The bytes of `paths` at the pin, in order, through one `git cat-file
     /// --batch`.
+    ///
+    /// Each file is asked for by the id the pin's listing gives it, so a
+    /// path is read whatever it holds, a line break included. A path the
+    /// listing has no file at is asked for by its name, and what git answers
+    /// is the refusal's.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::Git`] where git fails.
+    /// - [`Error::NotABlob`] at the first path that is no file of the pin,
+    ///   or whose object the repository lacks.
     pub fn blobs(&self, paths: &[String]) -> Result<Vec<Vec<u8>>, Error> {
-        let command = format!("git -C {} cat-file --batch", self.repo.display());
-        let git = |e: String| Error::Git { command: command.clone(), said: e };
-        let mut child = self
-            .git()
-            .args(["cat-file", "--batch"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| git(e.to_string()))?;
-        let mut stdin = child.stdin.take().ok_or_else(|| git("no stdin".into()))?;
-        let asks: String = paths.iter().map(|p| format!("{}:{p}\n", self.pin)).collect();
-        let writer = std::thread::spawn(move || stdin.write_all(asks.as_bytes()));
-        let mut out = Vec::new();
-        child
-            .stdout
-            .take()
-            .ok_or_else(|| git("no stdout".into()))?
-            .read_to_end(&mut out)
-            .map_err(|e| git(e.to_string()))?;
-        writer
-            .join()
-            .map_err(|_| git("the writer thread panicked".into()))?
-            .map_err(|e| git(e.to_string()))?;
-        let finished = child.wait_with_output().map_err(|e| git(e.to_string()))?;
-        if !finished.status.success() {
-            return Err(git(String::from_utf8_lossy(&finished.stderr).into_owned()));
-        }
-
+        let listed = self.repository.listing(&self.pin).map_err(|e| refusal(e, None))?;
+        let ids: HashMap<&[u8], &str> =
+            listed.iter().map(|entry| (entry.path.as_slice(), entry.id.as_str())).collect();
+        let asks: Vec<String> = paths
+            .iter()
+            .map(|path| match ids.get(path.as_bytes()) {
+                Some(id) => id.to_string(),
+                None => format!("{}:{path}", self.pin),
+            })
+            .collect();
         let mut blobs = Vec::with_capacity(paths.len());
-        let mut at = 0usize;
-        for path in paths {
-            let not_a_blob = |header: &[u8]| Error::NotABlob {
-                path: path.clone(),
-                header: String::from_utf8_lossy(header).into_owned(),
+        for answer in self.repository.objects(&asks).map_err(|e| refusal(e, None))? {
+            // One answer for each path, in order. Git may still fail once
+            // the last is read, and that failure is no path's.
+            let at = blobs.len();
+            let header = match answer {
+                Ok(Answer::Object(object)) if object.kind == Kind::Blob => {
+                    blobs.push(object.bytes);
+                    continue;
+                }
+                Ok(Answer::Object(object)) => {
+                    format!("{} {} {}", object.id, object.kind, object.bytes.len())
+                }
+                Ok(Answer::Missing { .. }) => format!("{} missing", asks[at]),
+                Err(e) => return Err(refusal(e, paths.get(at))),
             };
-            let nl =
-                out[at..].iter().position(|&b| b == b'\n').ok_or_else(|| not_a_blob(&out[at..]))?
-                    + at;
-            let header = &out[at..nl];
-            let fields: Vec<&[u8]> = header.split(|&b| b == b' ').collect();
-            if fields.len() != 3 || fields[1] != b"blob" {
-                return Err(not_a_blob(header));
-            }
-            let size: usize = std::str::from_utf8(fields[2])
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(|| not_a_blob(header))?;
-            at = nl + 1;
-            if out.len() < at + size {
-                return Err(git(format!("the batch ended inside `{path}`")));
-            }
-            blobs.push(out[at..at + size].to_vec());
-            at += size + 1;
+            return Err(Error::NotABlob { path: paths[at].clone(), header });
         }
         Ok(blobs)
     }
@@ -578,6 +498,41 @@ impl Corpus {
     pub fn cut(&self, n: usize) -> Result<Vec<Document>, Error> {
         Ok(self.cut_sourced(n)?.documents.into_iter().map(|s| s.document).collect())
     }
+}
+
+/// Returns the corpus's own refusal for what `skep-git` could not do.
+///
+/// `path` is the file whose object was asked for, where one was: the refusal
+/// names it, whatever git was asked by.
+fn refusal(failed: skep_git::Error, path: Option<&String>) -> Error {
+    use skep_git::Error as Failed;
+    let named = |ask: String| path.cloned().unwrap_or(ask);
+    match failed {
+        Failed::NotRun { command, said } | Failed::Failed { command, said } => {
+            Error::Git { command, said }
+        }
+        Failed::Unreadable { record } => Error::Unreadable { line: record },
+        Failed::Header { ask, header } => Error::NotABlob { path: named(ask), header },
+        Failed::LineBreak { ref ask } => {
+            Error::NotABlob { path: named(ask.clone()), header: failed.to_string() }
+        }
+        Failed::Ended { command, ask } => {
+            Error::Git { command, said: format!("the batch ended inside `{}`", named(ask)) }
+        }
+    }
+}
+
+/// Returns an entry as the line `ls-tree -l` prints for it.
+///
+/// The path is shown as it stands where it is UTF-8, else escaped, so the
+/// line names the file either way.
+fn line_of(entry: &skep_git::Entry) -> String {
+    let size = entry.size.map_or_else(|| "-".to_string(), |size| size.to_string());
+    let path = match std::str::from_utf8(&entry.path) {
+        Ok(path) => path.to_string(),
+        Err(_) => entry.path.escape_ascii().to_string(),
+    };
+    format!("{:06o} {} {} {size:>7}\t{path}", entry.mode, entry.kind, entry.id)
 }
 
 /// `text` cut to at most [`PARAGRAPH_CAP`] bytes on a character boundary.

@@ -3,9 +3,9 @@
 //! system temp dir — `git init`, one commit — so the rule is checked over
 //! bytes the test chose, with no corpus of the world's in the tree.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
 
@@ -83,17 +83,17 @@ fn prose_file(file: &str, n: usize) -> String {
     })
 }
 
-/// Runs the suite's own `git -C <repo>` with `args` and returns its stdout.
+/// Runs the suite's own `git -C <repo>`, fed `input`; returns its stdout.
 ///
 /// The stdout comes back trimmed. No person's configuration reaches the
-/// command, and none of [`GIT_LOCAL_VARIABLES`]: an exported `GIT_DIR`
-/// would make the temp dir the work tree of the repository it names, and
-/// the fixture's commit would land there.
+/// command, and none of [`skep_git::CLEARED_VARIABLES`]: an exported
+/// `GIT_DIR` would make the temp dir the work tree of the repository it
+/// names, and the fixture's commit would land there.
 ///
 /// # Panics
 ///
 /// Where git cannot be run, or fails.
-fn git(repo: &Path, args: &[&str]) -> String {
+fn fed(repo: &Path, args: &[&str], input: &[u8]) -> String {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(repo)
@@ -107,13 +107,23 @@ fn git(repo: &Path, args: &[&str]) -> String {
         ])
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
-    for name in GIT_LOCAL_VARIABLES {
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for name in skep_git::CLEARED_VARIABLES {
         cmd.env_remove(name);
     }
-    let out = cmd.output().expect("git runs");
+    let mut child = cmd.spawn().expect("git runs");
+    child.stdin.take().expect("its stdin").write_all(input).expect("its input is written");
+    let out = child.wait_with_output().expect("git ends");
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Runs the suite's own git with no input.
+fn git(repo: &Path, args: &[&str]) -> String {
+    fed(repo, args, b"")
 }
 
 /// A repository under the system temp dir holding `files`, committed once;
@@ -328,6 +338,96 @@ fn the_pin_is_judged_at_open_and_the_bytes_are_the_commits_not_the_trees() {
     assert_eq!(moved.records().unwrap()[0].bytes, b"the working tree moved on\n");
 }
 
+// ── WHAT A REPOSITORY MAY HOLD ──────────────────────────────────────────
+
+/// Checks that a file whose name git would quote is in the tier as itself.
+///
+/// Git prints such a name in quotation marks, its bytes escaped, where it is
+/// not asked for names ended by NUL: a `.md` file so printed ends in `.md"`,
+/// and an image so printed in `.png"`.
+#[test]
+fn a_name_git_would_quote_is_the_files_own_in_the_tier_and_the_records() {
+    let files: [(&str, &[u8]); 5] = [
+        ("a line\nbreak.md", b"the name's line break is its own"),
+        ("folder/\"quoted\".md", b"in quotation marks"),
+        ("plain.md", b"plain"),
+        ("\u{e9}.md", b"past ASCII"),
+        ("\u{e9}.png", b"an image, out of the tier"),
+    ];
+    let (tmp, head) = repository(&files);
+    let corpus = Corpus::open(tmp.path(), &head).expect("the pin is a commit");
+    let names: Vec<&str> = files[..4].iter().map(|(name, _)| *name).collect();
+    assert_eq!(corpus.markdown().expect("the listing"), names);
+    let documents: Vec<Document> = files[..4]
+        .iter()
+        .map(|(name, bytes)| Document { name: name.to_string(), bytes: bytes.to_vec() })
+        .collect();
+    assert_eq!(corpus.records().expect("the blobs"), documents);
+}
+
+#[test]
+fn a_corpus_opened_at_a_folder_of_the_repository_is_the_whole_repositorys() {
+    let (tmp, head) = suite_repository();
+    let root = Corpus::open(tmp.path(), &head).expect("the pin is a commit");
+    let folder = Corpus::open(tmp.path().join("ux"), &head).expect("the pin is a commit");
+    let tier = root.tier().expect("the listing");
+    assert_eq!(tier.len(), 5);
+    assert_eq!(folder.tier().expect("the listing"), tier);
+    assert_eq!(folder.records().expect("the blobs"), root.records().expect("the blobs"));
+}
+
+/// Checks that a file the tier cannot list refuses it whole, by its line.
+///
+/// A path that is not UTF-8 is a name no [`Entry`] can hold, and a gitlink
+/// is a file with no size: neither is passed over.
+#[test]
+fn a_path_that_is_not_text_and_a_gitlink_each_refuse_the_tier_by_name() {
+    let (tmp, _) = repository(&[("a.md", b"prose")]);
+    let blob = git(tmp.path(), &["rev-parse", "HEAD:a.md"]);
+    let link = "1".repeat(40);
+    let not_text = format!("100644 blob {blob}       5\tcaf\\xe9.md");
+    let gitlink = format!("160000 commit {link}       -\tmodule");
+    let entries: [(String, &[u8], String); 2] = [
+        (format!("100644 {blob}\t"), b"caf\xe9.md", not_text),
+        (format!("160000 {link}\t"), b"module", gitlink),
+    ];
+    for (object, name, line) in entries {
+        let info = [object.as_bytes(), name, b"\0"].concat();
+        git(tmp.path(), &["read-tree", "HEAD"]);
+        fed(tmp.path(), &["update-index", "-z", "--index-info"], &info);
+        let tree = git(tmp.path(), &["write-tree"]);
+        let pin = git(tmp.path(), &["commit-tree", &tree, "-m", "beside a.md"]);
+        let corpus = Corpus::open(tmp.path(), &pin).expect("the pin is a commit");
+        let refused = Error::Unreadable { line };
+        assert_eq!(corpus.tier(), Err(refused.clone()));
+        assert_eq!(corpus.records(), Err(refused.clone()));
+        assert_eq!(corpus.cut(1), Err(refused));
+        assert_eq!(corpus.blobs(&["a.md".into()]), Ok(vec![b"prose".to_vec()]), "by its name");
+    }
+}
+
+#[test]
+fn a_path_with_no_blob_at_the_pin_is_refused_by_its_name() {
+    let (tmp, head) = repository(&[("a.md", b"prose"), ("folder/b.md", b"more")]);
+    let corpus = Corpus::open(tmp.path(), &head).expect("the pin is a commit");
+    let refused = |path: &str| match corpus.blobs(&["a.md".into(), path.into()]) {
+        Err(Error::NotABlob { path: named, header }) => {
+            assert_eq!(named, path);
+            header
+        }
+        other => panic!("{path:?}: {other:?}"),
+    };
+    assert_eq!(refused("absent.md"), format!("{head}:absent.md missing"));
+    let folder = git(tmp.path(), &["rev-parse", "HEAD:folder"]);
+    assert!(refused("folder").starts_with(&format!("{folder} tree ")), "another object's header");
+    assert!(refused("no\nfile.md").contains("line break"));
+    // A file whose object the repository has lost is named by its path too.
+    let blob = git(tmp.path(), &["rev-parse", "HEAD:folder/b.md"]);
+    let (dir, file) = blob.split_at(2);
+    std::fs::remove_file(tmp.path().join(".git/objects").join(dir).join(file)).expect("the object");
+    assert_eq!(refused("folder/b.md"), format!("{blob} missing"));
+}
+
 // ── GIT'S OWN VARIABLES ─────────────────────────────────────────────────
 
 /// Checks that a decoy's `GIT_DIR` and its kin move no read and no write.
@@ -412,34 +512,4 @@ fn a_repository_variable_in_the_environment_never_moves_the_read() {
         "the child's claims did not all run and hold:\n{stdout}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-/// Checks that the crate's `git` clears git's repository-local variables.
-///
-/// Every name `git rev-parse --local-env-vars` prints is cleared but the
-/// two that carry configuration, which are kept; the list read is git's
-/// own, so a git that grows it fails here until [`GIT_LOCAL_VARIABLES`]
-/// names the new one. The command clears that constant whole.
-#[test]
-fn every_git_the_crate_runs_starts_without_the_repository_local_variables() {
-    let listed =
-        Command::new("git").args(["rev-parse", "--local-env-vars"]).output().expect("git runs");
-    assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
-    let listed = String::from_utf8(listed.stdout).expect("the names are text");
-    let corpus = Corpus { repo: PathBuf::from("."), pin: "HEAD".into(), subtree: None };
-    let cmd = corpus.git();
-    let cleared: BTreeSet<&str> = cmd
-        .get_envs()
-        .filter(|(_, value)| value.is_none())
-        .map(|(name, _)| name.to_str().expect("a variable's name is text"))
-        .collect();
-    assert!(listed.lines().count() > 2, "git lists its variables: {listed:?}");
-    for name in listed.lines() {
-        if ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"].contains(&name) {
-            assert!(!cleared.contains(name), "{name} carries configuration, and is kept");
-        } else {
-            assert!(cleared.contains(name), "git lists {name} as repository-local: clear it");
-        }
-    }
-    assert_eq!(cleared, BTreeSet::from(GIT_LOCAL_VARIABLES), "the one list, cleared whole");
 }

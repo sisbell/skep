@@ -33,6 +33,8 @@ in the list below: a crate may depend only on crates listed above it.
   and none owns.
 - `skep-blobs` — the blob store: the deposited files, the partial uploads,
   the upload records and the leases.
+- `skep-git` — the one start of git, and the readers of its listings and
+  its objects.
 - `skep-corpus` — the prose corpus a dev board is seeded from and the
   search budgets are measured over.
 - `skep-http` — the plain HTTP/1.1 subset two programs speak over loopback.

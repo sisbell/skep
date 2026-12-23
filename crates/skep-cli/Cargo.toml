@@ -93,7 +93,7 @@ skep-registry = { path = "../skep-registry" }
 skep-address = { path = "../skep-address" }
 # THE CORPUS the dev binary seeds from: the tier's filter and the cut rule
 # the search budgets share (`skep-corpus`'s crate doc states the rule);
-# std and a `git` child process, nothing of skep.
+# std and `skep-git`, which starts git and reads its answers.
 skep-corpus = { path = "../skep-corpus" }
 # THE SHELL's CORE the dev binary's `serve` verb serves to a page over
 # loopback: the bridge's calls and events, the references, the person

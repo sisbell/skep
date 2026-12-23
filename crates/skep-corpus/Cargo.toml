@@ -5,14 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
-description = "The prose corpus a dev board is seeded from and the search budgets are measured over: a git repository read at one pinned commit through `git` alone — the records tier's filter, the paragraphs of its `.md` files, and the deterministic cut into documents of 1–10 KiB (`cut-v1` over the tier, `cut-v2` over a chosen subtree), each document with the paragraphs it was joined from. std and a `git` child process; nothing of skep, no feature."
+description = "The prose corpus a dev board is seeded from and the search budgets are measured over: a git repository read at one pinned commit through `git` alone — the records tier's filter, the paragraphs of its `.md` files, and the deterministic cut into documents of 1–10 KiB (`cut-v1` over the tier, `cut-v2` over a chosen subtree), each document with the paragraphs it was joined from. std and skep-git, which starts git and reads its answers; nothing else of skep, no feature."
 readme = "README.md"
 
-# No dependency: the crate is `std` and a `git` child process. The two
-# callers — skep-search's budgets suite and skep-cli's dev binary — hand it
-# the repository's path and the pin; it reads no environment variable of
-# its own, and clears git's repository-local ones from every git it runs.
+# One dependency: `skep-git`, the one start of git and its readers, which
+# every read of the repository goes through. The two callers — skep-search's
+# budgets suite and skep-cli's dev binary — hand the crate the repository's
+# path and the pin; it reads no environment variable of its own.
 [dependencies]
+skep-git = { path = "../skep-git" }
 
 [dev-dependencies]
 # The unit suite builds a repository of its own under the system temp dir —

@@ -1,0 +1,48 @@
+# skep-git
+
+The one start of git, and the readers of what it answers: git started in
+the repository a caller names, so that nothing the machine or the
+environment holds beside it changes the answer; a tree's listing read as
+bytes, each name whole; and objects read by their stated size, one at a
+time.
+
+Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
+
+- **The start**, `Repository::git` — `git --no-replace-objects -C
+  <repository>` as a `Command`, to be given its arguments, without the
+  variables of `CLEARED_VARIABLES`: the repository-local ones git lists
+  (`GIT_DIR` and its kin, which a hook exports and `git -C` does not
+  override), and `GIT_DIFF_OPTS`, which would change the hunks of a diff.
+  The two that carry what a person gave by `git -c` are left.
+  `Repository::run` runs a call to its end and answers its `Output`.
+- **The listing**, `Repository::listing` — every file of a tree as an
+  `Entry`: its mode, its `Kind`, its object's id and its path as bytes,
+  never quoted and never decoded, from the tree's root whichever folder of
+  the repository it is asked from. `Repository::listing_with_sizes` adds
+  each file's size, and `records` is the cut at NUL alone, for a `-z`
+  listing of another form.
+- **The objects**, `Repository::objects` — one `Answer` for each ask, in
+  order, through one `git cat-file --batch`: an `Object`, read by the size
+  git states whatever its bytes are, or `Missing`, naming the ask. Each is
+  handed on before the next is asked for, so one is held at a time; a
+  caller may stop at any of them, and no git is left running.
+
+Every failure is an `Error` a caller renders, naming the command and git's
+own words, the record, or the ask. The crate writes no stream, and nothing
+a repository holds makes it panic.
+
+The prose corpus, `skep-corpus`, reads through it today. An item lives here
+if and only if it is the start or a reader any caller needs; which commits,
+refs or differences a caller asks git for is the caller's own. The crate
+names nothing of skep and depends on `std` alone, and on a `git` on the
+path. Its rules are stated in its crate root, `src/lib.rs`, its one module;
+its place in the workspace, in `ARCHITECTURE.md` §Code map.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](../../LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](../../LICENSE-MIT))
+
+at your option.

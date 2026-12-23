@@ -1,0 +1,19 @@
+[package]
+name = "skep-git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "The one start of git, and the readers of what it answers: git started in the repository a caller names, clear of the environment variables and the replace refs that would change its answer; a tree's listing read as bytes, each name whole; and objects read by their stated size, one at a time. It names no git call beyond the two its readers make; std alone, nothing of skep, no feature."
+readme = "README.md"
+
+# No dependency: the crate is `std` and a `git` child process. It takes
+# nothing of skep, so any crate that reads a repository may call it, and
+# none reaches a skep crate through it.
+[dependencies]
+
+[dev-dependencies]
+# The unit suite builds repositories of its own under the system temp dir;
+# nothing is written under the workspace.
+tempfile.workspace = true

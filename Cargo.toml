@@ -23,6 +23,7 @@ members = [
     "crates/skep-core",
     "crates/skep-registry",
     "crates/skep-search",
+    "crates/skep-git",
     "crates/skep-corpus",
     "crates/skep-http",
     "crates/skep-resolve",

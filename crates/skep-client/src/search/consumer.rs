@@ -124,13 +124,11 @@ pub const SAVE_EVERY_UNITS: usize = 64;
 /// The save's cadence in time (the same pin).
 pub const SAVE_EVERY: Duration = Duration::from_secs(30);
 
-/// `MAX_DELIVERY_ITEMS`, the delivery budget one `retrieve_v` is bounded by.
+/// The delivery budget one `retrieve_v` is bounded by.
 ///
-/// It is `crates/skep-retrieval/src/budget.rs`'s `1 << 17` (wire.md
-/// §Content & provenance reads): a document past it is read in parts
-/// (`search.md` §2.1). The number alone is mirrored here, as the index's
-/// suite mirrors it.
-pub const MAX_DELIVERY_ITEMS: u64 = 1 << 17;
+/// A document past it is read in parts (`search.md` §2.1). The number is
+/// the frames' one mirror of the board's.
+pub use crate::board::frames::MAX_DELIVERY_ITEMS;
 
 /// The grants class type address.
 ///

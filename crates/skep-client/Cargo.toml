@@ -69,6 +69,17 @@ search = ["acting", "dep:skep-search"]
 # Its one dependency of its own, `sha2`, compiles no crate a build would
 # not: skep-identity links it in every build.
 merge = ["acting", "dep:sha2"]
+# `tree` — A PROJECT'S FILES, READ BACK: the `tree` module, which reads a
+# file tree's record — a state from its snapshot, which snapshots and
+# labels are honored, a state found by an address, a position or a git
+# commit, a path at a state, a file's names and its bytes — and the `meta`
+# module beside it, the links that name a path, an executable file and a
+# symlink, with the read of many names' words. It writes nothing.
+# OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
+# default build of the library does not. Nothing turns it on yet but this
+# crate's own tests. Implies `acting`: a link's form gives the body a signer
+# signs. No dependency of its own.
+tree = ["acting"]
 
 [dependencies]
 # M1 — the address vocabulary the entry frame and the walks spell addresses
@@ -132,9 +143,10 @@ rustls-platform-verifier = { workspace = true, optional = true }
 # A build that compiles no test never reads this table. `default-features =
 # false`, so this line adds `test-hooks` (and the `acting` it implies),
 # `search` — so the `search` module's suites compile and run under a plain
-# `cargo test` and the workspace gate, no flag added — and `merge`, so the
-# `merge` module's suite does too, and nothing else.
-skep-client = { path = ".", features = ["test-hooks", "search", "merge"], default-features = false }
+# `cargo test` and the workspace gate, no flag added — `merge`, so the
+# `merge` module's suite does too, and `tree`, so the `tree` and `meta`
+# modules' suites do, and nothing else.
+skep-client = { path = ".", features = ["test-hooks", "search", "merge", "tree"], default-features = false }
 # The index's own types, named by the search suites directly — the units
 # they feed, the pair's inputs they check — with no feature of its own.
 skep-search = { path = "../skep-search" }

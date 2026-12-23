@@ -173,7 +173,9 @@ cargo check -p skep-search || exit $?
 # no signer, no store, no ceremony: what a daemon embedding the dialer would
 # take), the ACTING half explicitly, the SEARCH half — `search`, default-off,
 # the shell's feed consumer over skep-search, which the test run below
-# compiles only through the crate's self dev-dependency — and BOTH binaries
+# compiles only through the crate's self dev-dependency — the MERGE half and
+# the TREE half, `merge` and `tree`, each default-off and each alone here,
+# where the test run compiles them together — and BOTH binaries
 # of skep-cli without `tls`: `skep`, whose sidecar image is built
 # `--no-default-features --bin skep` (the `--bin` keeps the dev binary out
 # of the image, which `tests/it/dev.rs` holds), and `skep-dev`, which needs
@@ -182,6 +184,7 @@ cargo check -p skep-client --lib --no-default-features || exit $?
 cargo check -p skep-client --lib --features acting || exit $?
 cargo check -p skep-client --lib --features search || exit $?
 cargo check -p skep-client --lib --features merge || exit $?
+cargo check -p skep-client --lib --features tree || exit $?
 cargo check -p skep-cli --bins --no-default-features || exit $?
 
 # skep-cli's `dev-hooks` build, which no test run below makes at the

@@ -73,8 +73,8 @@ mod tests;
 
 pub use answers::{
     answer_too_large, compare_pass, edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, link_value_page, link_value_page_listed, link_value_row, link_values, list_entries, merge_marker,
-    metadata_answers, paged_compare, paged_image, publish_cost, read_list, sole_entry, whole_image, whole_image_read, EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue,
-    LinkValuePage, ListAnswer, ListFault, MergeMarker, Pass, PublishCost, ToFilter, PAGE_RESTARTS,
+    metadata_answers, paged_compare, paged_image, publish_cost, read_list, sole_entry, testimony, whole_image, whole_image_read, EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue,
+    LinkValuePage, ListAnswer, ListFault, MergeMarker, Pass, PublishCost, Testimony, TimeFrom, ToFilter, PAGE_RESTARTS,
 };
 
 /// The enroll credential type address, the first of the three.

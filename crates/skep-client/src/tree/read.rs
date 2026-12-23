@@ -1,0 +1,866 @@
+//! The reader of a tree over a board.
+//!
+//! A [`Reader`] is asked for a state by the address of its snapshot, by a
+//! position or by a git commit, or for the current one; for what a path is at
+//! a state, what a document is called, which state a record made or first
+//! held a version; and for a file's bytes. It reads by lists: a state of
+//! many thousand names is a handful of requests, never one a name.
+//!
+//! **What is refused.** A state is answered whole and well formed or not at
+//! all: one past the reader's budget, or broken in any way its check names,
+//! is a [`Refusal`], and no part of it is handed back (TREE-1041, TREE-1051).
+//! A read the board refuses or that fails is a refusal of its own and never an
+//! absence (SP-14); a question that finds nothing says why.
+//!
+//! **What every answer says of itself.** The address of the snapshot it acted
+//! on (TREE-1105), and the [`Notice`]s: that a newer state stands, that this
+//! one never was current, that its owner took it back or took the tree off
+//! their listing, and that a private tree's state pins nothing. They are
+//! facts; the words are the caller's (SP-10).
+//!
+//! **What is kept.** A reader reads each snapshot, piece and name link once
+//! and keeps it by address, with a published tree's current snapshot, which it
+//! asks the board for a successor of before each answer (TREE-1107). A
+//! private tree's snapshots can be taken back, so its chain is walked afresh
+//! each time. Where the caller names a folder ([`Reader::keeping`]) the links
+//! outlive the reader, in one file a tree under the board's chain; no answer
+//! rests on that file, and with it removed every answer is the same.
+//!
+//! **What a read costs.** Each find's own doc gives its requests. In all of
+//! them: a tree is one `doc_metadata` read, once for a published tree and
+//! each time for a private one; its chain is two listings in pages the first
+//! time, and one query for a successor after; the walk is one `read_link`
+//! list for each 4,096 links of a level the reader does not hold; the check
+//! is one `doc_metadata` list for each 4,096 versions it does not hold, and
+//! one `retrieve_i` for each 4,096 names whose words it does not; and an
+//! answer over a published tree asks once more, whether its owner still
+//! lists it. A list the board or the dialer refuses for its size is asked
+//! again as its halves.
+
+mod bytes;
+mod find;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::address::document_of;
+use crate::board::answers::{self, ListFault};
+use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
+use crate::board::{answer_too_large, link_value_page_listed, link_values, read_list, sole_entry, Answer, Board, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token};
+use crate::dial::DialError;
+use crate::halt::Halt;
+use crate::hex;
+use crate::meta::{self, own_document, Link, WordsFault};
+use crate::publication::StoredIspan;
+
+use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, Text, Tree};
+
+pub use bytes::{ExtentFault, FileBytes};
+pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, Made, Name, NamesOf, Notice, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
+
+#[cfg(test)]
+mod tests;
+
+/// The addresses a state's snapshot and pieces may name, each counted every
+/// time, where the caller gives no other budget (TREE-1041).
+pub const BUDGET: u64 = 1 << 20;
+
+/// The positions the words one answer reads may cover in all: a state's
+/// names, or the names of a document in a tree.
+///
+/// A name link's words are any stretch of published text, and many links may
+/// name one stretch, so the count of addresses does not bound what the names
+/// weigh. It is 64 for each address of [`BUDGET`].
+pub const MAX_WORDS: u64 = BUDGET * 64;
+
+/// Which of a tree's own links or its files' words an import wrote last.
+///
+/// It is how far an import came that stopped before its snapshot, read off
+/// the tree's links by type (TREE-1094).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reached {
+    /// The tree alone: it holds no title link.
+    Tree,
+    /// A title link, and no path link: the record or the files' documents.
+    Label,
+    /// Path links, and no piece: the names.
+    Names,
+    /// Pieces, and no snapshot: the pieces, or the reading back before the
+    /// snapshot.
+    Pieces,
+    /// Snapshots, and none of them honored: each names a predecessor that is
+    /// none of the tree's honored ones. In a private tree the first may have
+    /// been taken back, and every later one then follows a snapshot no
+    /// listing gives.
+    Snapshots,
+}
+
+/// Why a reader answers no state, no name and no bytes.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// The read failed, or the board refused it for a cause of its own.
+    Halt(Halt),
+    /// The session the reader reads under has ended.
+    SessionEnded,
+    /// A document the answer needs is not the reader's to read.
+    Withheld {
+        /// The document.
+        address: String,
+    },
+    /// No tree is at the address: it is no document's own address, or no
+    /// document is there.
+    NoTree {
+        /// The address asked.
+        address: String,
+    },
+    /// No document or version is at the address.
+    NoDocument {
+        /// The address asked.
+        address: String,
+    },
+    /// No snapshot is at the address: no link is there, or a link of another
+    /// type or typed wider.
+    NotASnapshot {
+        /// The address asked.
+        address: String,
+    },
+    /// The state names more addresses than the reader's budget (TREE-1041).
+    PastBudget {
+        /// The snapshot.
+        snapshot: String,
+        /// The addresses named where the read stopped; it read no further to
+        /// learn the whole count.
+        named: u64,
+        /// The budget.
+        budget: u64,
+    },
+    /// The words the answer needs cover more positions than [`MAX_WORDS`].
+    PastWords {
+        /// The snapshot or the tree whose words they are, or the one link.
+        address: String,
+        /// The positions they cover.
+        positions: u64,
+    },
+    /// The board holds no value at an address a name's words cover.
+    NoWords {
+        /// The address.
+        address: String,
+    },
+    /// The state is not well formed (TREE-1051).
+    Broken {
+        /// The snapshot.
+        snapshot: String,
+        /// The first condition it breaks.
+        fault: Fault,
+    },
+    /// The tree has no honored snapshot, so it has no state (TREE-1094).
+    NoState {
+        /// The tree.
+        tree: String,
+        /// How far the tree's import came.
+        reached: Reached,
+    },
+    /// The position stands before the tree's first state.
+    NoStateAt {
+        /// The tree.
+        tree: String,
+        /// The position asked.
+        position: u64,
+        /// The first honored snapshot.
+        first: String,
+        /// Its position.
+        first_at: u64,
+    },
+    /// The state at a position cannot be told: the board gives no position
+    /// for a snapshot that may be the one.
+    Undated {
+        /// The snapshot.
+        snapshot: String,
+    },
+    /// The name is no commit id: not 4 to 64 hexadecimal digits. A branch, a
+    /// tag or an expression is a repository's to resolve (TREE-1098).
+    NotACommitId {
+        /// The name asked.
+        name: String,
+    },
+    /// The prefix begins the ids of several commits the tree holds.
+    AmbiguousCommit {
+        /// The prefix asked.
+        prefix: String,
+        /// Every commit it begins.
+        commits: Vec<String>,
+    },
+    /// The tree holds no state of the commit (TREE-1099).
+    NoCommit(Box<Unheld>),
+    /// The statement of the snapshot's record does not read, or is none of a
+    /// snapshot's (TREE-1136).
+    Statement {
+        /// The snapshot.
+        snapshot: String,
+        /// What is wrong with it.
+        fault: StatementFault,
+    },
+    /// No state names the record (TREE-1102).
+    NoStateOfRecord {
+        /// The record.
+        record: String,
+        /// The snapshots that name it and do not count: homed in a tree of
+        /// another account, or honored in none.
+        snapshots: Vec<String>,
+    },
+    /// No honored state of the tree names the version (TREE-1103).
+    NoStateOfVersion {
+        /// The version asked.
+        version: String,
+        /// The version of the same document the current state holds.
+        current: Option<String>,
+        /// Why the current state did not say, where it could not be read.
+        unread: Option<Box<Refusal>>,
+        /// The documents the version's new words come from. Empty where its
+        /// change only took words out; `None` where the board keeps no terms
+        /// that tell its new words from the rest.
+        records: Option<Vec<String>>,
+        /// When the version was minted, where the board says.
+        time: Option<Testimony>,
+    },
+    /// Nothing stands at the path in the state.
+    NoPath {
+        /// The snapshot.
+        snapshot: String,
+        /// The path asked.
+        path: String,
+    },
+    /// A symlink stands at the path, and it has no bytes of its own.
+    NotAFile {
+        /// The snapshot.
+        snapshot: String,
+        /// The path asked.
+        path: String,
+    },
+    /// How long the file is cannot be told (TREE-1083).
+    NoExtent {
+        /// The version, or the document in a private tree.
+        address: String,
+        /// Why.
+        fault: ExtentFault,
+    },
+    /// The file is longer than the caller takes.
+    TooLong {
+        /// The version, or the document in a private tree.
+        address: String,
+        /// Its positions.
+        extent: u64,
+        /// The most the caller takes.
+        most: u64,
+    },
+    /// The file holds a run of a document that is not the reader's to read,
+    /// so none of it is answered (TREE-1050).
+    WithheldRun {
+        /// The version, or the document in a private tree.
+        address: String,
+        /// The document the run was written in.
+        origin: String,
+    },
+    /// The folder the reader keeps links in could not be written.
+    Folder {
+        /// The file or folder.
+        path: PathBuf,
+        /// The failure.
+        error: String,
+    },
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Halt(halt) => write!(f, "{halt}"),
+            Refusal::SessionEnded => f.write_str("the session has ended"),
+            Refusal::Withheld { address } => write!(f, "{address} is not yours to read"),
+            Refusal::NoTree { address } => write!(f, "no tree is at {address}"),
+            Refusal::NoDocument { address } => write!(f, "no document is at {address}"),
+            Refusal::NotASnapshot { address } => write!(f, "no snapshot is at {address}"),
+            Refusal::PastBudget { snapshot, named, budget } => write!(f, "the state {snapshot} names more than {budget} addresses: reading stopped at {named}"),
+            Refusal::PastWords { address, positions } => write!(f, "the names of {address} cover {positions} positions, past {MAX_WORDS}"),
+            Refusal::NoWords { address } => write!(f, "a name's words cover {address}, where the board holds nothing"),
+            Refusal::Broken { snapshot, fault } => write!(f, "the state {snapshot} is not well formed: {fault}"),
+            Refusal::NoState { tree, reached } => write!(f, "the tree {tree} has no state: {}", match reached {
+                Reached::Tree => "it holds no link yet",
+                Reached::Label => "it has a label and no name",
+                Reached::Names => "it has names and no piece",
+                Reached::Pieces => "it has pieces and no snapshot",
+                Reached::Snapshots => "none of its snapshots is honored",
+            }),
+            Refusal::NoStateAt { tree, position, first, first_at } => write!(f, "the tree {tree} has no state at {position}: its first is {first}, at {first_at}"),
+            Refusal::Undated { snapshot } => write!(f, "the board gives no position for the state {snapshot}"),
+            Refusal::NotACommitId { name } => write!(f, "`{name}` is no commit id: in the repository, `git rev-parse '{name}^{{commit}}'` answers the id it names"),
+            Refusal::AmbiguousCommit { prefix, commits } => write!(f, "{prefix} begins the ids of {} commits: {}", commits.len(), commits.join(", ")),
+            Refusal::NoCommit(unheld) => write!(f, "{unheld}"),
+            Refusal::Statement { snapshot, fault } => write!(f, "the statement of the state {snapshot} {fault}"),
+            Refusal::NoStateOfRecord { record, .. } => write!(f, "no state names the record {record}"),
+            Refusal::NoStateOfVersion { version, .. } => write!(f, "no state of the tree names {version}"),
+            Refusal::NoPath { snapshot, path } => write!(f, "the state {snapshot} names nothing at `{path}`"),
+            Refusal::NotAFile { snapshot, path } => write!(f, "`{path}` is a symlink in the state {snapshot}"),
+            Refusal::NoExtent { address, fault } => write!(f, "how long {address} is cannot be told: {fault}"),
+            Refusal::TooLong { address, extent, most } => write!(f, "{address} holds {extent} positions, past the {most} asked for"),
+            Refusal::WithheldRun { address, origin } => write!(f, "{address} holds words of {origin}, which is not yours to read"),
+            Refusal::Folder { path, error } => write!(f, "{}: {error}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+impl Refusal {
+    /// Returns whether the read itself failed, whatever it was asked of: a
+    /// question about many trees stops at one of these, and passes over a tree
+    /// that is refused for a cause of its own.
+    fn is_of_the_read(&self) -> bool {
+        matches!(self, Refusal::Halt(_) | Refusal::SessionEnded)
+    }
+
+    /// Returns the refusal a board's rejection is, `about` the address the
+    /// read was of where the rejection names none.
+    fn of(rejection: &Rejection, about: &str, answer: &Value) -> Refusal {
+        if rejection.code() == "withheld" {
+            return Refusal::Withheld { address: rejection.site().addr.clone().unwrap_or_else(|| about.to_string()) };
+        }
+        Refusal::Halt(rejection.refused(answer))
+    }
+
+    /// Returns the refusal of an answer that is none the wire gives to `op`.
+    fn shape(op: &str) -> Refusal {
+        Refusal::Halt(Halt::Dial(DialError::Response(format!("no answer to {op} the wire gives"))))
+    }
+}
+
+impl From<ListFault<Refusal>> for Refusal {
+    fn from(fault: ListFault<Refusal>) -> Refusal {
+        match fault {
+            ListFault::Read(refusal) => refusal,
+            ListFault::Refused { about, rejection, answer } => Refusal::of(&rejection, &about, &answer),
+            ListFault::Shape { frame, .. } => Refusal::shape(frame["op"].as_str().unwrap_or("a read")),
+        }
+    }
+}
+
+impl From<WordsFault<Refusal>> for Refusal {
+    fn from(fault: WordsFault<Refusal>) -> Refusal {
+        match fault {
+            WordsFault::Read(fault) => (*fault).into(),
+            WordsFault::Nothing { address } => Refusal::NoWords { address },
+        }
+    }
+}
+
+/// Returns whether a refusal is the dialer's of an answer past its cap.
+fn too_large(refusal: &Refusal) -> bool {
+    matches!(refusal, Refusal::Halt(halt) if answer_too_large(halt))
+}
+
+// ── the reader ────────────────────────────────────────────────────────────
+
+/// A reader of trees over one board, with what it has read.
+///
+/// It reads under the token it is made with, or as a guest. What it keeps
+/// grows with what it is asked: the links of every state read, each once.
+pub struct Reader<'a> {
+    board: &'a Board,
+    token: Option<&'a Token>,
+    budget: u64,
+    folder: Option<PathBuf>,
+    trees: BTreeMap<String, Kept>,
+}
+
+/// What a reader keeps of one tree. None of it is an authority: each was
+/// read of the board, and what can change is asked again.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Kept {
+    /// The tree, where it is published: a published document stays so.
+    tree: Option<Tree>,
+    /// A published tree's honored snapshots, in order.
+    chain: Vec<String>,
+    /// The snapshots, pieces and name links read, by address.
+    links: BTreeMap<String, LinkValue>,
+    /// The versions a published tree's states name.
+    members: BTreeMap<String, Member>,
+    /// The words of the name links.
+    texts: BTreeMap<String, Text>,
+    /// What each snapshot's record states.
+    statements: BTreeMap<String, Result<Statement, StatementFault>>,
+}
+
+/// A tree's snapshots as one read found them.
+struct Chain {
+    /// The honored ones, in order: the last is current.
+    honored: Vec<String>,
+    /// Every one the listing gave; `None` where the chain was gone on with
+    /// from what the reader keeps, and no listing was read.
+    listed: Option<BTreeSet<String>>,
+}
+
+impl Chain {
+    /// Returns the current snapshot.
+    fn current(&self) -> Option<&str> {
+        self.honored.last().map(String::as_str)
+    }
+}
+
+/// The links of one kind a listing gave, and the ones among them that count.
+struct Folded {
+    /// The honored ones, in order: the last is current.
+    honored: Vec<String>,
+    /// Every one, in address order, with its value.
+    links: Vec<(String, LinkValue)>,
+}
+
+/// The four-set of a query, each slot one address or open.
+#[derive(Default, Clone, Copy)]
+struct Asked<'q> {
+    home: Option<&'q str>,
+    from: Option<&'q str>,
+    to: Option<&'q str>,
+    ty: &'q [&'q str],
+}
+
+impl<'a> Reader<'a> {
+    /// Returns a reader over `board` that reads under `token`, or as a guest
+    /// where it is `None`, with [`BUDGET`] and no folder. Nothing is read.
+    pub fn new(board: &'a Board, token: Option<&'a Token>) -> Reader<'a> {
+        Reader { board, token, budget: BUDGET, folder: None, trees: BTreeMap::new() }
+    }
+
+    /// Returns the reader with a budget of `named` addresses a state, each
+    /// counted every time the snapshot or a piece names it.
+    pub fn with_budget(mut self, named: u64) -> Reader<'a> {
+        self.budget = named;
+        self
+    }
+
+    /// Returns the reader keeping what it reads under `folder` too.
+    ///
+    /// A tree's file is read the first time the tree is asked about and
+    /// written by [`Reader::save`] alone. It stands at
+    /// `<folder>/<chain>/<tree>.json`, `<chain>` the hexadecimal chain of the
+    /// board's first head record, and names both inside (TREE-1108). It holds
+    /// public facts alone: the links and versions of a published tree, and
+    /// nothing of a private one. A file of another board or another tree, or
+    /// one that does not read, is never used and is set aside beside its
+    /// name; a board that serves no chain keeps nothing here.
+    pub fn keeping(mut self, folder: impl Into<PathBuf>) -> Reader<'a> {
+        self.folder = Some(folder.into());
+        self
+    }
+
+    // ── the dial ──────────────────────────────────────────────────────
+
+    /// Sends one frame and answers its document.
+    fn op(&self, frame: &Value) -> Result<Value, Refusal> {
+        match self.board.op(self.token, frame).map_err(Refusal::Halt)? {
+            Answer::Document(answer) => Ok(answer),
+            Answer::Closed => Err(Refusal::SessionEnded),
+        }
+    }
+
+    /// Sends one frame and answers it as a list, its entries left as bytes.
+    fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
+        self.board.op_list(self.token, frame).map_err(Refusal::Halt)?.ok_or(Refusal::SessionEnded)
+    }
+
+    /// Reads one page of the links `asked` matches, with their values: `n` at
+    /// most, past `cur`.
+    ///
+    /// The board matches by overlap and answers active links alone, so each
+    /// row is still the caller's to hold to what it asked (TREE-1104).
+    fn page(&self, asked: Asked<'_>, cur: Option<&str>, n: u64) -> Result<LinkValuePage, Refusal> {
+        let spans = |addresses: &[&str]| addresses.iter().flat_map(|address| unit_spans(address)).collect::<Vec<Value>>();
+        let one = |address: Option<&str>| address.map(|address| spans(&[address]));
+        let (home, from, to, ty) = (one(asked.home), one(asked.from), one(asked.to), spans(asked.ty));
+        let frame = frames::window_four_values(slot(&home), slot(&from), slot(&to), Slot::Spans(&ty), cur, n);
+        let answer = self.list(&frame)?;
+        if let Some(rejection) = Rejection::of(answer.document()) {
+            return Err(Refusal::of(&rejection, asked.home.or(asked.to).or(asked.from).unwrap_or_default(), answer.document()));
+        }
+        let page = link_value_page_listed(&answer).ok_or_else(|| Refusal::shape("window_ftt"))?;
+        // A page that neither ends the read nor moves it on is no page.
+        let moved = page.next.as_deref().is_some_and(|next| cur.is_none_or(|cur| order(cur, next).is_lt()));
+        if !page.exhausted && !moved {
+            return Err(Refusal::shape("window_ftt"));
+        }
+        Ok(page)
+    }
+
+    /// Reads every link `asked` matches that `keep` keeps, in address order.
+    fn every(&self, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
+        let (mut rows, mut cur) = (Vec::new(), None);
+        loop {
+            let page = self.page(asked, cur.as_deref(), MAX_WIRE_LIST as u64)?;
+            rows.extend(page.links.into_iter().filter(|(address, value)| keep(address, value)));
+            if page.exhausted {
+                return Ok(rows);
+            }
+            cur = page.next;
+        }
+    }
+
+    // ── the tree and its links ────────────────────────────────────────
+
+    /// Returns what is kept of `tree`, its file read the first time.
+    fn kept(&mut self, tree: &str) -> Result<&mut Kept, Refusal> {
+        if !self.trees.contains_key(tree) {
+            let kept = match self.file_of(tree)? {
+                Some((file, chain)) => opened(&file, &chain, tree).unwrap_or_default(),
+                None => Kept::default(),
+            };
+            self.trees.insert(tree.to_string(), kept);
+        }
+        Ok(self.trees.entry(tree.to_string()).or_default())
+    }
+
+    /// Returns the tree at `address`, a document's own address.
+    ///
+    /// A published tree is read once; a private one each time, since its
+    /// owner may publish it.
+    fn tree(&mut self, address: &str) -> Result<Tree, Refusal> {
+        let none = || Refusal::NoTree { address: address.to_string() };
+        let address = own_document(address).ok_or_else(none)?;
+        if let Some(tree) = &self.kept(&address)?.tree {
+            return Ok(tree.clone());
+        }
+        let entry = self.metadata(&address)?.ok_or_else(none)?;
+        let meta = answers::metadata(&entry).ok_or_else(|| Refusal::shape("doc_metadata"))?;
+        let tree = Tree { address: address.clone(), owner: meta.owner, published: meta.published };
+        if tree.published {
+            self.kept(&address)?.tree = Some(tree.clone());
+        }
+        Ok(tree)
+    }
+
+    /// Reads how the board describes the document or version at `address`:
+    /// `None` where it holds none.
+    fn metadata(&self, address: &str) -> Result<Option<Value>, Refusal> {
+        let answer = self.op(&frames::doc_metadata(&[address]))?;
+        match Rejection::of_one(&answer) {
+            Some(rejection) if rejection.code() == "doc_not_registered" => Ok(None),
+            Some(rejection) => Err(Refusal::of(&rejection, address, &answer)),
+            None => sole_entry(&answer).cloned().map(Some).ok_or_else(|| Refusal::shape("doc_metadata")),
+        }
+    }
+
+    /// Reads the links at `addresses` of the tree `tree`, those not kept by
+    /// lists: `None` in the place of an address no link is at.
+    fn links(&mut self, tree: &str, addresses: &[String]) -> Result<Vec<Option<LinkValue>>, Refusal> {
+        let kept = self.kept(tree)?;
+        let missing: Vec<String> = addresses.iter().filter(|address| !kept.links.contains_key(*address)).cloned().collect();
+        let read = link_values(&missing, |frame| self.list(frame), too_large)?;
+        let kept = self.kept(tree)?;
+        kept.links.extend(missing.into_iter().zip(read).filter_map(|(address, value)| Some((address, value?))));
+        Ok(addresses.iter().map(|address| kept.links.get(address).cloned()).collect())
+    }
+
+    // ── the chains ────────────────────────────────────────────────────
+
+    /// Reads a chain of the tree cold: every link of the type `kind` that
+    /// `keep` keeps, in address order, and the honored ones among them
+    /// (TREE-1093, TREE-1095).
+    ///
+    /// It is two listings, the links and then the tree's `replaces` links. A
+    /// link and its companion are one commit, so a link that lands between
+    /// the two listings is in neither as this reads them, and none is met
+    /// without the one it follows.
+    fn folded(&self, tree: &Tree, kind: &str, keep: impl Fn(&LinkValue) -> bool) -> Result<Folded, Refusal> {
+        let home = tree.address.as_str();
+        let of_kind = |ty: &'static str| move |address: &str, value: &LinkValue| home_of(address) == Some(home) && value.typed_exactly(ty);
+        let links = self.every(Asked { home: Some(home), ty: &[kind], ..Asked::default() }, |address, value| home_of(address) == Some(home) && value.typed_exactly(kind) && keep(value))?;
+        let follows = self.every(Asked { home: Some(home), ty: &[T_REPLACES], ..Asked::default() }, of_kind(T_REPLACES))?;
+        let listed: BTreeSet<&str> = links.iter().map(|(address, _)| address.as_str()).collect();
+        let mut replaces: BTreeMap<&str, &str> = BTreeMap::new();
+        for (_, value) in &follows {
+            if let (Some(from), Some(to)) = (one_unit(&value.from), one_unit(&value.to)) {
+                if listed.contains(from) {
+                    replaces.entry(from).or_insert(to);
+                }
+            }
+        }
+        let chain = honored(links.iter().map(|(address, _)| (address.as_str(), replaces.get(address.as_str()).copied())));
+        let honored = chain.into_iter().map(str::to_string).collect();
+        Ok(Folded { honored, links })
+    }
+
+    /// Returns the tree's honored snapshots as they stand now.
+    ///
+    /// A published tree's are gone on with from the last one kept, by one
+    /// query for each that landed since and one that finds none: a snapshot
+    /// once read never leaves the chain (TREE-1107). A private tree's may, its
+    /// last one included, so nothing kept of its chain is asked: it is walked
+    /// afresh.
+    fn chain(&mut self, tree: &Tree) -> Result<Chain, Refusal> {
+        let keeps = tree.published;
+        let mut chain = if keeps { self.kept(&tree.address)?.chain.clone() } else { Vec::new() };
+        let Some(mut last) = chain.last().cloned() else {
+            let Folded { honored, links } = self.folded(tree, T_SNAPSHOT, |_| true)?;
+            let listed = links.iter().map(|(address, _)| address.clone()).collect();
+            let kept = self.kept(&tree.address)?;
+            kept.links.extend(links);
+            if keeps {
+                kept.chain = honored.clone();
+            }
+            return Ok(Chain { honored, listed: Some(listed) });
+        };
+        while let Some(next) = self.successor(tree, &last)? {
+            last.clone_from(&next);
+            chain.push(next);
+        }
+        self.kept(&tree.address)?.chain = chain.clone();
+        Ok(Chain { honored: chain, listed: None })
+    }
+
+    // ── a state ───────────────────────────────────────────────────────
+
+    /// Reads the state `snapshot` names, whole and checked.
+    ///
+    /// `value` is the snapshot's own. What the state names is read by lists,
+    /// a level of links at a time.
+    fn state(&mut self, tree: &Tree, snapshot: &str, value: &LinkValue) -> Result<State, Refusal> {
+        let budget = self.budget;
+        let walked = walk(tree, snapshot, value, budget, |addresses| self.links(&tree.address, addresses)).map_err(|stopped| match stopped {
+            Stopped::Read(refusal) => refusal,
+            Stopped::PastBudget { named, budget } => Refusal::PastBudget { snapshot: snapshot.to_string(), named, budget },
+            Stopped::Fault(fault) => Refusal::Broken { snapshot: snapshot.to_string(), fault },
+        })?;
+        let members = self.members(tree, walked.documents())?;
+        self.read_texts(&tree.address, snapshot, walked.links())?;
+        let texts = &self.kept(&tree.address)?.texts;
+        check(walked, &members, texts).map_err(|fault| Refusal::Broken { snapshot: snapshot.to_string(), fault })
+    }
+
+    /// Reads how the board describes each of `addresses`, the versions a
+    /// state of `tree` names or a private tree's documents, by lists.
+    ///
+    /// One the board holds no document at is left out. In a published tree
+    /// one the reader may not read is a version of a private document, which
+    /// the check refuses by that name; in a private tree it is the reader's
+    /// own refusal.
+    fn members(&mut self, tree: &Tree, addresses: &[String]) -> Result<BTreeMap<String, Member>, Refusal> {
+        let kept = self.kept(&tree.address)?;
+        let mut members: BTreeMap<String, Member> = addresses.iter().filter_map(|address| Some((address.clone(), kept.members.get(address)?.clone()))).collect();
+        let missing: Vec<&String> = addresses.iter().filter(|address| !members.contains_key(*address)).collect();
+        let (mut read, mut refused): (Vec<(String, Member)>, Option<Refusal>) = (Vec::new(), None);
+        read_list(&missing, frames::doc_metadata, |frame| self.list(frame), too_large, |index, entry, _| {
+            let address = missing[index];
+            match Rejection::of_entry(entry, "doc_metadata") {
+                Some(rejection) if rejection.code() == "doc_not_registered" => true,
+                Some(rejection) if rejection.code() == "withheld" && tree.published => {
+                    let document = document_of(address).unwrap_or_else(|| address.clone());
+                    read.push((address.clone(), Member { document, published: false, at: None }));
+                    true
+                }
+                Some(rejection) => {
+                    refused.get_or_insert_with(|| Refusal::of(&rejection, address, entry));
+                    true
+                }
+                None => {
+                    let member = answers::metadata(entry).and_then(|meta| Some(Member { document: meta.doc?, published: meta.published, at: meta.at }));
+                    let told = member.is_some();
+                    read.extend(member.map(|member| (address.clone(), member)));
+                    told
+                }
+            }
+        })?;
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
+        if tree.published {
+            self.kept(&tree.address)?.members.extend(read.iter().filter(|(_, member)| member.published).cloned());
+        }
+        members.extend(read);
+        Ok(members)
+    }
+
+    /// Reads the words of `links`, name links of the tree `tree`, that are
+    /// not kept yet, by lists, and keeps them. `about` is the address whose
+    /// names they are.
+    fn read_texts(&mut self, tree: &str, about: &str, links: &[(String, Link)]) -> Result<(), Refusal> {
+        let kept = self.kept(tree)?;
+        let mut missing: Vec<&String> = Vec::new();
+        let mut asked: Vec<&[StoredIspan]> = Vec::new();
+        for (address, link) in links.iter().filter(|(address, _)| !kept.texts.contains_key(address)) {
+            let (name, target): (&[StoredIspan], &[StoredIspan]) = match link {
+                Link::Path { words, .. } => (words, &[]),
+                Link::Symlink { words, target } => (words, target),
+                Link::Executable { .. } => continue,
+            };
+            missing.push(address);
+            asked.extend([name, target]);
+        }
+        let mut texts = self.words(about, &asked)?.into_iter();
+        let read: Vec<(String, Text)> = missing.into_iter().map(|address| (address.clone(), Text { name: texts.next().unwrap_or_default(), target: texts.next().unwrap_or_default() })).collect();
+        self.kept(tree)?.texts.extend(read);
+        Ok(())
+    }
+
+    /// Reads the words of many names, by lists, `about` the address whose
+    /// names they are.
+    ///
+    /// They are held to [`MAX_WORDS`] before a read is cut: a span's width is
+    /// a stranger's to write.
+    fn words(&self, about: &str, slots: &[&[StoredIspan]]) -> Result<Vec<Vec<u8>>, Refusal> {
+        let positions = slots.iter().flat_map(|slot| slot.iter()).fold(0u64, |sum, span| sum.saturating_add(span.width));
+        if positions > MAX_WORDS {
+            return Err(Refusal::PastWords { address: about.to_string(), positions });
+        }
+        Ok(meta::words(slots, |frame| self.op(frame), too_large)?)
+    }
+
+    // ── the folder ────────────────────────────────────────────────────
+
+    /// Returns the file `tree` is kept in and the board's chain: `None` where
+    /// the reader has no folder or the board serves no chain.
+    fn file_of(&self, tree: &str) -> Result<Option<(PathBuf, String)>, Refusal> {
+        let Some(folder) = &self.folder else { return Ok(None) };
+        let Some(term) = self.board.board_term().map_err(Refusal::Halt)? else { return Ok(None) };
+        let chain = hex::encode(&term.chain);
+        Ok(Some((folder.join(&chain).join(format!("{tree}.json")), chain)))
+    }
+
+    /// Writes what the reader keeps of each published tree it has read into
+    /// its folder, and returns the files.
+    ///
+    /// Each is written whole beside its name and renamed over the file before
+    /// it, folders `0700` and files `0600`. A file that stands at the name
+    /// and is not this board's and this tree's is set aside first, under the
+    /// first free `<tree>.json.aside.<n>`, and nothing is written over it. No
+    /// file is written with no folder, or on a board that serves no chain.
+    /// The one read it may send is the board's first head record, where the
+    /// board has not been asked for it.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Halt`] where the board's chain cannot be read;
+    /// [`Refusal::Folder`] with the first file or folder that fails, the ones
+    /// before it written.
+    pub fn save(&self) -> Result<Vec<PathBuf>, Refusal> {
+        let mut saved = Vec::new();
+        for (address, kept) in &self.trees {
+            let Some(tree) = kept.tree.as_ref().filter(|tree| tree.published) else { continue };
+            let Some((file, chain)) = self.file_of(address)? else { continue };
+            written(&file, &chain, tree, kept).map_err(|error| Refusal::Folder { path: file.clone(), error: error.to_string() })?;
+            saved.push(file);
+        }
+        Ok(saved)
+    }
+}
+
+/// Returns the unit span at `address`, as a slot of a query takes it.
+fn unit_spans(address: &str) -> Vec<Value> {
+    match frames::unit_span(address) {
+        Value::Array(spans) => spans,
+        span => vec![span],
+    }
+}
+
+/// Returns the slot over `spans`, open where they are none.
+fn slot(spans: &Option<Vec<Value>>) -> Slot<'_> {
+    spans.as_deref().map_or(Slot::Any, Slot::Spans)
+}
+
+/// Returns the home of the link at `address`, or `None` where it is no
+/// link's.
+fn home_of(address: &str) -> Option<&str> {
+    address.rsplit_once(".0.2.").map(|(home, _)| home)
+}
+
+/// Returns the one address a slot names by its own unit span.
+fn one_unit(slot: &[LinkSpan]) -> Option<&str> {
+    match slot {
+        [span] if span.is_unit() => Some(&span.start),
+        _ => None,
+    }
+}
+
+// ── a kept file ───────────────────────────────────────────────────────────
+
+/// Reads the file at `path` as what was kept of `tree` on the board whose
+/// chain is `chain`.
+///
+/// `None` where no file is there or it cannot be used: it names another board
+/// or another tree, or does not read. One that cannot be used is set aside;
+/// where even that fails nothing is lost, since it is not used and
+/// [`written`] sets it aside again before it writes.
+fn opened(path: &Path, chain: &str, tree: &str) -> Option<Kept> {
+    let bytes = fs::read(path).ok()?;
+    let kept = kept_of(&bytes, chain, tree);
+    if kept.is_none() {
+        let _ = set_aside(path);
+    }
+    kept
+}
+
+/// Reads a kept file's bytes, or `None` where they are of another board or
+/// another tree, or are no whole file of this form.
+fn kept_of(bytes: &[u8], chain: &str, tree: &str) -> Option<Kept> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    if v["board"].as_str()? != chain {
+        return None;
+    }
+    if v["tree"].as_str()? != tree {
+        return None;
+    }
+    let position = |at: &Value| if at.is_null() { Some(None) } else { at.as_u64().map(Some) };
+    let slot = |spans: &Value| -> Option<Vec<LinkSpan>> { spans.as_array()?.iter().map(|span| Some(LinkSpan { start: span[0].as_str()?.to_string(), width: span[1].as_str()?.to_string() })).collect() };
+    let link = |v: &Value| Some(LinkValue { from: slot(&v["from"])?, to: slot(&v["to"])?, ty: slot(&v["ty"])?, at: position(&v["at"])?, retracted_at: None });
+    let member = |v: &Value| Some(Member { document: v["document"].as_str()?.to_string(), published: true, at: position(&v["at"])? });
+    let links = v["links"].as_object()?.iter().map(|(address, v)| Some((address.clone(), link(v)?))).collect::<Option<BTreeMap<_, _>>>()?;
+    let members = v["members"].as_object()?.iter().map(|(address, v)| Some((address.clone(), member(v)?))).collect::<Option<_>>()?;
+    let snapshots = v["chain"].as_array()?.iter().map(|address| address.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
+    if !snapshots.iter().all(|address| links.get(address).is_some_and(|value| value.typed_exactly(T_SNAPSHOT))) {
+        return None;
+    }
+    let tree = Tree { address: tree.to_string(), owner: v["owner"].as_str()?.to_string(), published: true };
+    Some(Kept { tree: Some(tree), chain: snapshots, links, members, ..Kept::default() })
+}
+
+/// Writes what is kept of `tree` at `path`, whole, by a rename.
+fn written(path: &Path, chain: &str, tree: &Tree, kept: &Kept) -> io::Result<()> {
+    let slot = |spans: &[LinkSpan]| spans.iter().map(|span| json!([span.start, span.width])).collect::<Vec<Value>>();
+    let links: serde_json::Map<String, Value> = kept.links.iter().map(|(address, v)| (address.clone(), json!({"at": v.at, "from": slot(&v.from), "to": slot(&v.to), "ty": slot(&v.ty)}))).collect();
+    let members: serde_json::Map<String, Value> = kept.members.iter().map(|(address, member)| (address.clone(), json!({"document": member.document, "at": member.at}))).collect();
+    let bytes = json!({"board": chain, "tree": tree.address, "owner": tree.owner, "chain": kept.chain, "links": links, "members": members}).to_string();
+    if let Some(folder) = path.parent() {
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(folder)?;
+    }
+    match fs::read(path) {
+        Ok(standing) if kept_of(&standing, chain, &tree.address).is_none() => set_aside(path).map(drop)?,
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let temp = skep_util::file::temp_of(path);
+    skep_util::file::publish_by(path, &temp, 0o600, skep_util::file::OnStale::Replace, |file| io::Write::write_all(file, bytes.as_bytes())).map_err(|failed| failed.error)
+}
+
+/// Moves the file at `path` to the first free `<path>.aside.<n>` and returns
+/// that name. The name is taken by a link that fails where a file stands, so
+/// nothing is written over (SP-21).
+fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let mut n = 1u64;
+    loop {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".aside.{n}"));
+        let aside = PathBuf::from(name);
+        match fs::hard_link(path, &aside) {
+            Ok(()) => return fs::remove_file(path).map(|()| aside),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}

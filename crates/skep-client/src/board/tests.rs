@@ -55,6 +55,20 @@ fn the_frames_spell_the_wire() {
     // The two list reads, a single address a list of one.
     assert_eq!(frames::read_link(&["1.0.1.0.1.0.2.1"]).to_string(), r#"{"links":["1.0.1.0.1.0.2.1"],"op":"read_link"}"#);
     assert_eq!(frames::doc_metadata(&["1.0.1.0.1".to_string(), "1.0.1.0.64".to_string()]).to_string(), r#"{"docs":["1.0.1.0.1","1.0.1.0.64"],"op":"doc_metadata"}"#);
+    // A link whose ends its caller made: wire.md's own path link, byte for
+    // byte, its `from` an I-span with the width a plain natural; an address
+    // end in either slot, which is `make_link`'s frame; and an id.
+    let words = frames::spans_end(&[frames::end_span("1.0.1.0.67.0.1.8", 11)]);
+    assert_eq!(
+        frames::make_link_ends("1.0.1.0.66", words.clone(), frames::addrs_end(&["1.0.1.0.68"]), frames::T_PATH, None).to_string(),
+        r#"{"from":{"spans":[{"start":"1.0.1.0.67.0.1.8","width":"11"}]},"home":"1.0.1.0.66","op":"make_link","to":{"addrs":["1.0.1.0.68"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.27.1"]}}"#
+    );
+    assert_eq!(
+        frames::make_link_ends("1.0.1.0.1", frames::addrs_end(&["1.0.1.0.64"]), frames::addrs_end(&["1.0.2"]), frames::T_GRANT, Some("x")),
+        frames::make_link("1.0.1.0.1", &["1.0.1.0.64"], &["1.0.2"], frames::T_GRANT, Some("x")),
+        "address ends in both slots are the address-form link"
+    );
+    assert_eq!(frames::make_link_ends("1.0.1.0.66", words.clone(), words, frames::T_SYMLINK, Some("x"))["id"], "x");
 }
 
 /// Checks the builders against wire.md's own request examples.

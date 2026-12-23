@@ -17,9 +17,11 @@
 //! retracted-links read's `links` window, a windowed
 //! link read's `page` ([`link_page`]) and an `edition_claims`
 //! answer's rows, a draft's merge marker off a `doc_metadata` entry for an
-//! embedder ([`merge_marker`], the merge bridge lane), and behind `search`
-//! and `merge` a `delivery`'s typed items, its values and the origin of its
-//! first `withheld` item, a `doc_metadata` entry's terms, a `universal_grants`
+//! embedder ([`merge_marker`], the merge bridge lane), the time beside
+//! either list answer's entry ([`testimony`]), and behind `search`, `merge`
+//! and `tree` a `delivery`'s typed items, its values and the origin of its
+//! first `withheld` item, a `doc_metadata` entry's terms and the stretches
+//! its shot named, a `universal_grants`
 //! answer's rows, a head member's pair, a `compare` answer's pairs, a
 //! `claims` answer's rows and an answer's `as_of`. Pure functions of a
 //! document the caller already
@@ -1356,7 +1358,7 @@ fn pair_key(pair: &Value) -> Option<(Foot, Foot, u64)> {
 /// document that is no delivery, and for an item that is no value a caller
 /// can spell: a `withheld` ispan, whose origin [`withheld_origin`] answers, a
 /// `ref`, a hex that does not decode, a kind this crate does not know.
-#[cfg_attr(not(feature = "merge"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "merge", feature = "tree")), allow(dead_code))]
 pub(crate) fn delivery_values(v: &Value) -> Option<Vec<Vec<u8>>> {
     if v["resp"].as_str() != Some("delivery") {
         return None;
@@ -1394,7 +1396,7 @@ pub(crate) fn delivery_values(v: &Value) -> Option<Vec<Vec<u8>>> {
 /// of bytes of another length than its width, a composite value wider than
 /// one position, a hex that does not decode, a kind this crate does not
 /// know.
-#[cfg_attr(not(feature = "merge"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "merge", feature = "tree")), allow(dead_code))]
 pub(crate) fn i_delivery_values(v: &Value) -> Option<Vec<Option<Vec<u8>>>> {
     if v["resp"].as_str() != Some("i_delivery") {
         return None;
@@ -1470,7 +1472,7 @@ pub(crate) fn delivery_atoms(v: &Value) -> Option<(u64, Vec<(u64, Vec<u8>)>)> {
 /// predicate: "a delivery masks per ispan"), and its origin is the document
 /// the ispan was minted under. `None` for a document that is no delivery, or
 /// one that holds no such item.
-#[cfg_attr(not(feature = "merge"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "merge", feature = "tree")), allow(dead_code))]
 pub(crate) fn withheld_origin(v: &Value) -> Option<&str> {
     if v["resp"].as_str() != Some("delivery") {
         return None;
@@ -1495,6 +1497,11 @@ pub(crate) fn withheld_origin(v: &Value) -> Option<&str> {
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Metadata {
+    /// The trunk document the address named projects to (`doc_metadata`'s
+    /// `doc`): the address itself for a document, its document for a version
+    /// member; `None` where the answer carries none.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) doc: Option<String>,
     pub(crate) published: bool,
     pub(crate) owner: String,
     /// The newest member of the document's trunk (`doc_metadata`'s `head`):
@@ -1515,7 +1522,8 @@ pub(crate) struct Metadata {
     /// response envelope, `doc_metadata`'s `stretches`). Empty where the
     /// board serves `null`: no shot minted the address, or its shot named
     /// its whole arrangement, whose `placed` positions lead the member. An
-    /// entry that does not read ends the list there.
+    /// entry that does not read ends the list there; [`shot_stretches`] tells
+    /// that list, and the board's `null`, from one read whole.
     pub(crate) stretches: Vec<(u64, u64, u64)>,
     /// How many shots that named a stretch list stand between the address
     /// named and the nearest base none minted (`doc_metadata`'s
@@ -1677,21 +1685,14 @@ pub(crate) fn marker_of(v: &Value) -> Option<MergeMarker> {
 pub(crate) fn metadata(v: &Value) -> Option<Metadata> {
     let count = |member: &str| v[member].as_str().and_then(natural);
     Some(Metadata {
+        doc: v["doc"].as_str().map(str::to_string),
         published: v["published"].as_bool()?,
         owner: v["owner"].as_str()?.to_string(),
         head: v["head"].as_str().map(str::to_string),
         placed: count("placed"),
         base_extent: count("base_extent"),
         shot_base: v["shot_base"].as_str().map(str::to_string),
-        stretches: v["stretches"]
-            .as_array()
-            .map(|list| {
-                let term = |entry: &Value, member: &str| entry[member].as_str().and_then(natural);
-                list.iter()
-                    .map_while(|entry| Some((term(entry, "start")?, term(entry, "width")?, term(entry, "placed")?)))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        stretches: v["stretches"].as_array().map(|list| list.iter().map_while(stretch).collect()).unwrap_or_default(),
         chain_depth: v["chain_depth"].as_u64(),
         source: v["source"].as_str().map(str::to_string),
         source_copied: count("source_copied"),
@@ -1702,6 +1703,79 @@ pub(crate) fn metadata(v: &Value) -> Option<Metadata> {
         at: v["at"].as_u64(),
         arranged_at: ArrangedAt::of(v.get("arranged_at")),
     })
+}
+
+/// Decodes one entry of a `doc_metadata` answer's `stretches`: its `start`,
+/// its `width` and its `placed`. `None` where one of the three is no
+/// natural.
+fn stretch(entry: &Value) -> Option<(u64, u64, u64)> {
+    let term = |member: &str| entry[member].as_str().and_then(natural);
+    Some((term("start")?, term("width")?, term("placed")?))
+}
+
+/// The stretches a shot named, with what did not read told apart.
+///
+/// [`Metadata`]'s own list holds what reads up to the first entry that does
+/// not, and is empty for `null` as for a list of none. A reader that sums the
+/// list takes this one: a sum over part of it would be a wrong length that
+/// says nothing (SP-14).
+#[cfg_attr(not(feature = "tree"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Stretches {
+    /// `null`: the shot named none, or no shot minted the address.
+    Unnamed,
+    /// Every entry of the list, each `(start, width, placed)`, in its order.
+    Whole(Vec<(u64, u64, u64)>),
+    /// The member is absent or no list, or one of its entries does not read.
+    Unread,
+}
+
+/// Decodes the `stretches` of one entry of a `doc_metadata` answer
+/// ([`list_entries`]), the whole list or none of it.
+#[cfg_attr(not(feature = "tree"), allow(dead_code))]
+pub(crate) fn shot_stretches(v: &Value) -> Stretches {
+    match v.get("stretches") {
+        Some(Value::Null) => Stretches::Unnamed,
+        Some(Value::Array(list)) => list.iter().map(stretch).collect::<Option<Vec<_>>>().map_or(Stretches::Unread, Stretches::Whole),
+        Some(_) | None => Stretches::Unread,
+    }
+}
+
+/// When the board says a position committed (wire.md §The response envelope,
+/// `link_value`'s `time` and `time_from`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Testimony {
+    /// The time, in unix milliseconds.
+    pub time: u64,
+    /// Where the board read it, which says how exact it is.
+    pub from: TimeFrom,
+}
+
+/// Where the board read a position's time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeFrom {
+    /// The change feed's own row for the position: exact to the minute.
+    Feed,
+    /// The newest hourly time record at or below the position: exact to the
+    /// hour.
+    Anchor,
+}
+
+/// Reads the time beside an address's `at`, off one entry of a `read_link`
+/// or a `doc_metadata` answer ([`list_entries`]).
+///
+/// It is read apart from [`LinkValue`], whose members never change once a
+/// link is read: the same position is testified by the feed while its row
+/// stands and by an hourly record after. `None` where the board holds no
+/// reading for the position, where the entry is no link's or document's, and
+/// for a row of a page of values, which carries no time.
+pub fn testimony(v: &Value) -> Option<Testimony> {
+    let from = match v["time_from"].as_str()? {
+        "feed" => TimeFrom::Feed,
+        "anchor" => TimeFrom::Anchor,
+        _ => return None,
+    };
+    Some(Testimony { time: v["time"].as_u64()?, from })
 }
 
 /// One claim of an `in_claims` or `out_claims` answer.

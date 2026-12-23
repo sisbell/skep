@@ -223,7 +223,7 @@ pub(super) const MAX_SIDES: usize = u8::MAX as usize;
 ///
 /// It is `MAX_DELIVERY_ITEMS`, 131,072 (wire.md §Rejection codes,
 /// `too_many_items`): a value read wider than it is made in parts.
-pub(super) const MAX_DELIVERY_ITEMS: u64 = 1 << 17;
+pub(super) use crate::board::frames::MAX_DELIVERY_ITEMS;
 
 /// How many times a `history_busy` on a read at a position is retried.
 ///

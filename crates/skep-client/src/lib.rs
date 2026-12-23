@@ -208,6 +208,21 @@
 //!   its own spelling. Behind `merge` because it rides that module's reader
 //!   and write; the command is skep-cli's `skep restore`.
 //!
+//! Behind the default-off `tree` feature — a project's files, read back off
+//! a board (`tree-record.md`):
+//!
+//! * `meta` — the links that say what a file is called and what it is, the
+//!   part of that family a file tree needs: the form of a path, an
+//!   executable and a symlink link, each its frame with the body a signer
+//!   signs, how a stored link is recognized as one of the three, and the
+//!   words of many names read together. It knows nothing of a snapshot.
+//! * `tree` — the reader of a file tree: `tree::state`, a state as a value,
+//!   whether it is well formed, which links of a chain are honored and how
+//!   two states differ, all of it pure; `tree::names`, a state's names; and
+//!   `tree::read`, the reader over a board, with the finds, a file's bytes
+//!   and what it keeps between reads. It writes nothing, and no command
+//!   reaches it yet.
+//!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save
 //! credential records — those the admitted read names, and the one a
@@ -216,7 +231,9 @@
 //! `Board::op` is a general frame pipe for its embedders. The fence is a
 //! statement about the default build: the `search` module, off by default,
 //! is §4e's consumer and makes its reads only where an embedder turns the
-//! feature on, as the frontend's shell does.
+//! feature on, as the frontend's shell does; and the `meta` and `tree`
+//! modules, off by default too, read a project's names and files only where
+//! an embedder turns theirs on.
 
 #![forbid(unsafe_code)]
 
@@ -256,6 +273,11 @@ pub mod search;
 pub mod history;
 #[cfg(feature = "merge")]
 pub mod merge;
+
+#[cfg(feature = "tree")]
+pub mod meta;
+#[cfg(feature = "tree")]
+pub mod tree;
 
 pub use board::{Board, Health, KeySet, Token};
 pub use dial::{DialError, Dialer, PlainHttp, Request, Response};

@@ -43,6 +43,16 @@
 //! mapping of an image and the spelling and the judgement of the one write
 //! — is the merge's, which `history` names through `merge/shared.rs` — the
 //! eighth test below.
+//!
+//! THE FILE TREE, GATED: `meta` and `tree` compile only under the `tree`
+//! feature — OFF by default and turned on by no other feature, so the
+//! default build reads no project's names and no file — the ninth test
+//! below.
+//!
+//! THE FORMS UNDER THE TREE, ONE WAY: no file of `meta` names `tree` in
+//! code, so the links that say what a file is called stand without a
+//! snapshot, a piece or a state, for an arrangement that has none — the
+//! tenth test below.
 
 use std::path::{Path, PathBuf};
 
@@ -413,6 +423,74 @@ fn no_file_of_the_merge_names_the_history_module() {
     }
     assert!(read > 0, "src/merge.rs and src/merge/: the files this check reads have moved");
     assert!(faults.is_empty(), "the restore rides the merge, never the merge the restore; these lines name `history`:\n{}", faults.join("\n"));
+}
+
+/// Checks that `meta` and `tree` compile only under the `tree` feature, which
+/// nothing turns on by default.
+///
+/// The library's default build reads no content but credential records
+/// (`src/lib.rs`), and these two read a project's names and its files. Each
+/// stands behind the feature on its own `mod` line. The manifest leaves the
+/// feature out of `default` and out of every other feature, so an embedder
+/// gets them by its name alone; it implies `acting`, whose signed body a
+/// link's form gives. The gate's `--features tree` check proves that the
+/// library compiles with it alone; this one that a build without it holds
+/// neither.
+#[test]
+fn the_tree_and_meta_modules_compile_only_under_the_tree_feature_which_is_off_by_default() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    for module in ["meta", "tree"] {
+        assert!(root.join(format!("src/{module}.rs")).is_file(), "src/{module}.rs: the module this check reads has moved");
+        let declared = format!("pub mod {module};");
+        let at = lines.iter().position(|l| l.trim() == declared).unwrap_or_else(|| panic!("src/lib.rs declares `{declared}`: the declaration this check reads has moved"));
+        let gate = lines[..at].iter().rev().take_while(|l| l.trim_start().starts_with("#[")).find(|l| l.trim() == r#"#[cfg(feature = "tree")]"#);
+        assert!(gate.is_some(), "src/lib.rs:{}: `{declared}` compiles without the `tree` feature", at + 1);
+    }
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let features: Vec<&str> = manifest.lines().skip_while(|l| l.trim() != "[features]").skip(1).take_while(|l| !l.starts_with('[')).filter(|l| !l.trim_start().starts_with('#')).collect();
+    let tree = features.iter().find(|l| l.starts_with("tree = [")).expect("Cargo.toml declares the `tree` feature: the line this check reads has moved");
+    assert!(tree.contains("\"acting\""), "Cargo.toml: the `tree` feature implies `acting`: {tree}");
+    assert!(features.iter().any(|l| l.starts_with("default =")), "a `default` feature line");
+    let on: Vec<&&str> = features.iter().filter(|l| !l.starts_with("tree =") && l.contains("\"tree\"")).collect();
+    assert!(on.is_empty(), "Cargo.toml: another feature turns `tree` on: {on:?}");
+}
+
+/// Checks that no file of `meta` names `tree` in code.
+///
+/// What a snapshot is, and that a state is made of links, is the tree's to
+/// know (LINK-TYPES-1290): an arrangement that holds the same links and no
+/// snapshot takes `meta` alone, and an import the other way would make the
+/// two one cycle. Comments are exempt, doc links included. The module's own
+/// tests are not: what they need of a tree is a tree's to test.
+#[test]
+fn no_file_of_the_meta_module_names_the_tree_module() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert!(src.join("tree.rs").is_file(), "src/tree.rs: the module this check reads has moved");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    files.sort();
+    let (mut read, mut paths, mut faults) = (0, 0, Vec::new());
+    for file in &files {
+        let module = module_of(&src, file);
+        if module != "meta" && !module.starts_with("meta::") {
+            continue;
+        }
+        read += 1;
+        let text = std::fs::read_to_string(file).unwrap();
+        let code: Vec<(usize, &str)> = code_lines(&text).collect();
+        for (n, named_path) in named_paths(&code) {
+            let Some(target) = resolve(&module, &named_path) else { continue };
+            paths += 1;
+            if target == "tree" || target.starts_with("tree::") {
+                let path = file.strip_prefix(&src).unwrap().display();
+                faults.push(format!("src/{path}:{n}: `{module}` names `{target}`"));
+            }
+        }
+    }
+    assert!(read > 0 && paths > 0, "src/meta.rs and src/meta/: the files this check reads have moved, or it no longer reads the paths they name");
+    assert!(faults.is_empty(), "the forms of the name links know nothing of a state; these lines name `tree`:\n{}", faults.join("\n"));
 }
 
 /// Where a module stands against the ceremony.

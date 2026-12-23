@@ -28,6 +28,14 @@ pub const T_REPLACES: &str = "1.1.0.1.0.1.0.3.12";
 /// `slot_too_large`). A read of many addresses goes this many a list.
 pub const MAX_WIRE_LIST: usize = 4096;
 
+/// The most positions one delivery holds: 131,072, the board's
+/// `MAX_DELIVERY_ITEMS` (wire.md §Content & provenance reads).
+///
+/// It bounds a `retrieve_v` and a `retrieve_i` alike: a read of more is
+/// refused whole, `too_many_items`, and is made in parts of at most this
+/// many. The number alone is mirrored here, once for the crate.
+pub const MAX_DELIVERY_ITEMS: u64 = 1 << 17;
+
 /// The correspondence record class (wire.md §The publish shot and head-float,
 /// the correspondence records).
 ///
@@ -1118,8 +1126,12 @@ pub fn addrs_end(addrs: &[&str]) -> Value {
     json!({"addrs": addrs})
 }
 
-/// Builds an end in the I-span form: `{"spans": […]}`, each as [`i_span`]
+/// Builds an end in the I-span form: `{"spans": […]}`, each as [`end_span`]
 /// spells it.
+///
+/// A request spells a span's width as a plain natural. [`i_span`]'s
+/// spelling, a displacement at the start's depth, is a stored slot's and a
+/// four-set query's, and the board parses none of it here.
 pub fn spans_end(spans: &[Value]) -> Value {
     json!({"spans": spans})
 }
@@ -1161,16 +1173,19 @@ pub fn out_claims(x: &str) -> Value {
 ///
 /// AUTH-5.4: deposit slots are address-form only.
 pub fn make_link(home: &str, from: &[&str], to: &[&str], ty: &str, id: Option<&str>) -> Value {
-    with_id(
-        json!({
-            "op": "make_link",
-            "home": home,
-            "from": {"addrs": from},
-            "to": {"addrs": to},
-            "ty": {"addrs": [ty]},
-        }),
-        id,
-    )
+    make_link_ends(home, addrs_end(from), addrs_end(to), ty, id)
+}
+
+/// Builds a `make_link` homed in `home` whose `from` and `to` are ends the
+/// caller made: [`addrs_end`]'s or [`spans_end`]'s, either in either slot.
+///
+/// wire.md §Links (writes): an I-span end is stored as given, and nothing
+/// of its document is read, so a link can name published words by where they
+/// were minted, whatever arranges them. `ty` is in the address form and `id`
+/// optional, as [`make_link`]'s are. The board refuses an I-span end that
+/// starts at no content element `not_content_subspace`.
+pub fn make_link_ends(home: &str, from: Value, to: Value, ty: &str, id: Option<&str>) -> Value {
+    with_id(json!({"op": "make_link", "home": home, "from": from, "to": to, "ty": {"addrs": [ty]}}), id)
 }
 
 /// Builds [`make_link`]'s frame with the optional `replaces` member.

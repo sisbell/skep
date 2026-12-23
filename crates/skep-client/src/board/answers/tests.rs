@@ -127,6 +127,33 @@ fn the_reads_decode_the_wires_own_examples() {
     assert_eq!(line_numbers(&unflagged), None, "a number without its flag");
 }
 
+/// A `doc_metadata` entry's document, its shot's stretches read whole or
+/// said unread, and the time beside its `at`.
+///
+/// The merge's list ends at the first entry that does not read and is empty
+/// for `null`, so a length summed off it would be wrong and say nothing:
+/// the whole read tells the three apart, and an absent member from `null`.
+#[cfg(feature = "tree")]
+#[test]
+fn a_shots_stretches_are_read_whole_or_said_unread() {
+    let entry = |stretches: Value| json!({"at":9,"base_extent":"100","doc":"1.0.1.0.64","owner":"1.0.1","placed":"7","published":true,"stretches":stretches,"time":1786838400052u64,"time_from":"anchor"});
+    let two = json!([{"start":"3","width":"2","placed":"5"},{"start":"9","width":"1","placed":"2"}]);
+    let mut short = two.clone();
+    short[1].as_object_mut().expect("an entry").remove("width");
+
+    let member = metadata(&entry(two.clone())).expect("a doc_metadata entry");
+    assert_eq!(member.doc.as_deref(), Some("1.0.1.0.64"), "the document the member projects to");
+    assert_eq!(shot_stretches(&entry(two)), Stretches::Whole(vec![(3, 2, 5), (9, 1, 2)]));
+    assert_eq!(shot_stretches(&entry(json!([]))), Stretches::Whole(Vec::new()), "a list of none is a list");
+    assert_eq!(shot_stretches(&entry(Value::Null)), Stretches::Unnamed);
+    assert_eq!((shot_stretches(&entry(short.clone())), metadata(&entry(short)).expect("an entry").stretches), (Stretches::Unread, vec![(3, 2, 5)]), "the merge's own list is as it was");
+    assert_eq!((shot_stretches(&json!({})), shot_stretches(&entry(json!("3")))), (Stretches::Unread, Stretches::Unread), "no member, and no list");
+
+    assert_eq!(testimony(&entry(Value::Null)), Some(Testimony { time: 1786838400052, from: TimeFrom::Anchor }));
+    assert_eq!(testimony(&json!({"at":7,"time":1786838400047u64,"time_from":"feed"})), Some(Testimony { time: 1786838400047, from: TimeFrom::Feed }));
+    assert_eq!((testimony(&json!({"at":7,"time":null,"time_from":null})), testimony(&json!({"at":7,"time":5,"time_from":"a clock"}))), (None, None), "no reading, and a source this client does not know");
+}
+
 /// A record's value is a delivery's composite item, `atom` or `atom_hex`.
 ///
 /// It is never a run of per-byte values, whatever it spells.

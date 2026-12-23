@@ -39,7 +39,10 @@
 //! the framing re-check and the refused answer, the approval in its order
 //! and resumed from a stop after each write, the read-back under a lost
 //! race, next-form, the denial, the unattended hand under each policy, the
-//! three derived lists and a door with no policy.
+//! three derived lists and a door with no policy; `tree` drives the `tree`
+//! and `meta` modules — a tree of files written by hand over raw frames, read
+//! back by address, position and commit, a private one beside it — over a
+//! claimed permissive board.
 
 mod backup;
 mod claim;
@@ -64,5 +67,6 @@ mod rotate;
 mod search;
 mod share;
 mod tidy;
+mod tree;
 mod verifier;
 mod well_known;

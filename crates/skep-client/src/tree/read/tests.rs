@@ -1,0 +1,1415 @@
+//! The reader over a scripted board: a board given as data, a tree's links,
+//! its files and its records, answering the reads a tree is read by as the
+//! wire gives them. Nothing on it is written by the library: each test lands
+//! what it needs by hand, and counts what the reader asked.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+use super::find::StatementFault;
+use super::*;
+use crate::board::fake::{self, Fake};
+use crate::board::frames::{T_AUTHOR, T_EXECUTABLE, T_PATH, T_PIECE, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
+use crate::board::TimeFrom;
+use crate::dial::{Dialer, Headers, Request, RequestHead, Response, StreamedResponse, MAX_ANSWER_BYTES};
+use crate::origin::Origin;
+use crate::tree::names::Entry;
+
+const OWNER: &str = "1.0.1";
+const LISTING: &str = "1.0.1.0.1";
+const TREE: &str = "1.0.1.0.9";
+/// A second tree of the same account, and one of another's.
+const OTHER: &str = "1.0.1.0.10";
+const THEIRS: &str = "1.0.2.0.9";
+
+// ── a board as data ───────────────────────────────────────────────────────
+
+/// A document or a version, as `doc_metadata` tells it and `retrieve_v`
+/// reads it.
+#[derive(Clone)]
+struct Doc {
+    published: bool,
+    at: Value,
+    /// `placed`, `base_extent` and `stretches`, as the wire spells them.
+    placed: Value,
+    base_extent: Value,
+    stretches: Value,
+    /// Each position's value, with the document it was written in: `None` a
+    /// position whose origin the reader may not read.
+    arranged: Vec<(String, Option<Vec<u8>>)>,
+}
+
+/// The board: everything a tree's reader reads, and what it was asked.
+#[derive(Default)]
+struct World {
+    docs: BTreeMap<String, Doc>,
+    /// Each link's slots as the wire spells them, with `at`, 0 where the
+    /// board gives none, and `retracted_at`; by the numbers of its address,
+    /// so in address order.
+    links: BTreeMap<Vec<u64>, (String, Value, u64, Value)>,
+    /// A record's values, each at one position of its own words.
+    words: BTreeMap<String, Vec<Vec<u8>>>,
+    /// The last link of each home.
+    last: BTreeMap<String, u64>,
+    withheld: BTreeSet<String>,
+    position: u64,
+    /// The chain of the board's first head record.
+    chain: Option<[u8; 32]>,
+    /// The most positions a `retrieve_v` is answered for, and the most rows a
+    /// page holds.
+    most: Option<u64>,
+    page: Option<usize>,
+}
+
+/// Returns the numbers of a dotted address.
+fn numbers(address: &str) -> Vec<u64> {
+    address.split('.').map(|n| n.parse().unwrap()).collect()
+}
+
+/// Returns one span as the board stores it.
+fn span(start: &str, width: u64) -> Value {
+    json!({"start": start, "width": format!("{}{width}", "0.".repeat(start.split('.').count() - 1))})
+}
+
+/// Returns a stored span's two ends.
+fn ends(span: &Value) -> (Vec<u64>, Vec<u64>) {
+    let (start, width) = (numbers(span["start"].as_str().unwrap()), numbers(span["width"].as_str().unwrap()));
+    let mut reach = start.clone();
+    *reach.last_mut().unwrap() += width.last().unwrap();
+    (start, reach)
+}
+
+/// Returns whether a slot of a query meets a stored one: open, or by overlap
+/// of any two spans.
+fn meets(asked: &Value, stored: &[Value]) -> bool {
+    let Some(asked) = asked.as_array() else { return asked == "any" };
+    asked.iter().any(|a| {
+        let (start, reach) = ends(a);
+        stored.iter().any(|s| {
+            let (s_start, s_reach) = ends(s);
+            start < s_reach && s_start < reach
+        })
+    })
+}
+
+/// Returns a link's position as an answer tells it.
+fn given(at: u64) -> Value {
+    if at == 0 { Value::Null } else { json!(at) }
+}
+
+fn rejected(op: &str, code: &str, addr: Option<&str>) -> Value {
+    json!({"resp": "rejected", "op": op, "code": code, "disposition": "permanent", "site": {"addr": addr}})
+}
+
+impl World {
+    // ── what a test lands ─────────────────────────────────────────────
+
+    /// Returns a board that holds the tree, published and designated, and
+    /// its owner's listing.
+    fn new() -> World {
+        let mut world = World::default();
+        world.doc(LISTING, true).doc(TREE, true).designate(TREE);
+        world
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.position += 1;
+        self.position
+    }
+
+    fn doc(&mut self, address: &str, published: bool) -> &mut World {
+        let at = self.tick();
+        self.docs.insert(address.into(), Doc { published, at: json!(at), placed: Value::Null, base_extent: Value::Null, stretches: Value::Null, arranged: Vec::new() });
+        self
+    }
+
+    /// Lands a version of a published document holding `text`, each byte its
+    /// own, and returns its address.
+    fn version(&mut self, document: &str, k: u32, text: &str) -> String {
+        if !self.docs.contains_key(document) {
+            self.doc(document, true);
+        }
+        let address = format!("{document}.{k}");
+        self.doc(&address, true);
+        let doc = self.docs.get_mut(&address).unwrap();
+        doc.placed = json!(text.len().to_string());
+        doc.arranged = text.bytes().map(|b| (document.to_string(), Some(vec![b]))).collect();
+        address
+    }
+
+    fn link(&mut self, home: &str, from: Vec<Value>, to: Vec<Value>, ty: Vec<Value>) -> String {
+        let last = self.last.entry(home.to_string()).or_default();
+        *last += 1;
+        let address = format!("{home}.0.2.{last}");
+        let at = self.tick();
+        self.links.insert(numbers(&address), (address.clone(), json!([from, to, ty]), at, Value::Null));
+        address
+    }
+
+    fn typed(&mut self, home: &str, from: Vec<Value>, to: Vec<Value>, ty: &str) -> String {
+        self.link(home, from, to, vec![span(ty, 1)])
+    }
+
+    fn designate(&mut self, tree: &str) -> &mut World {
+        self.typed(LISTING, vec![span(LISTING, 1)], vec![span(tree, 1)], T_TREE_DESIGNATION);
+        self
+    }
+
+    /// Takes back the link at `address`.
+    fn retract(&mut self, address: &str) {
+        let at = self.tick();
+        self.links.get_mut(&numbers(address)).unwrap().3 = json!(at);
+    }
+
+    /// Lands a record whose first value is `statement`, and returns it.
+    fn record(&mut self, record: &str, statement: Value) -> String {
+        self.doc(record, true);
+        self.words.insert(record.into(), vec![statement.to_string().into_bytes()]);
+        record.to_string()
+    }
+
+    /// Writes `text` into a record's words, and returns its span.
+    fn say(&mut self, record: &str, text: &str) -> Value {
+        let words = self.words.entry(record.into()).or_default();
+        let first = words.len() + 1;
+        words.extend(text.bytes().map(|b| vec![b]));
+        span(&format!("{record}.0.1.{first}"), text.len() as u64)
+    }
+
+    /// Lands a path link: `document` is called `text` in `tree`, the words in
+    /// `record`.
+    fn path(&mut self, tree: &str, record: &str, text: &str, document: &str) -> String {
+        let words = self.say(record, text);
+        self.typed(tree, vec![words], vec![span(document, 1)], T_PATH)
+    }
+
+    fn piece(&mut self, tree: &str, names: &[&str]) -> String {
+        self.typed(tree, vec![], names.iter().map(|name| span(name, 1)).collect(), T_PIECE)
+    }
+
+    /// Lands a snapshot that names `names`, its record's statement first, and
+    /// the `replaces` link beside it in the same commit.
+    fn snapshot(&mut self, tree: &str, record: Option<&str>, names: &[&str], replaces: Option<&str>) -> String {
+        let from = record.map(|record| span(&format!("{record}.0.1.1"), 1)).into_iter().collect();
+        let snapshot = self.typed(tree, from, names.iter().map(|name| span(name, 1)).collect(), T_SNAPSHOT);
+        if let Some(replaced) = replaces {
+            let at = self.position;
+            let companion = self.typed(tree, vec![span(&snapshot, 1)], vec![span(replaced, 1)], T_REPLACES);
+            self.position = at;
+            self.links.get_mut(&numbers(&companion)).unwrap().2 = at;
+        }
+        snapshot
+    }
+
+    fn at(&self, link: &str) -> u64 {
+        self.links[&numbers(link)].2
+    }
+
+    // ── what the board answers ────────────────────────────────────────
+
+    fn answer(&self, frame: &Value) -> Value {
+        match frame["op"].as_str().unwrap() {
+            "doc_metadata" => json!({"resp": "doc_metadata", "as_of": self.position, "docs": listed(&frame["docs"]).iter().map(|doc| self.metadata(doc)).collect::<Vec<_>>()}),
+            "read_link" => json!({"resp": "link_value", "as_of": self.position, "links": listed(&frame["links"]).iter().map(|link| self.value(link)).collect::<Vec<_>>()}),
+            "window_ftt" => self.window(frame),
+            "retrieve_i" => self.identity(frame),
+            "retrieve_v" => self.positions(frame),
+            "image" => self.image(frame),
+            other => panic!("a tree is not read by {other}"),
+        }
+    }
+
+    fn metadata(&self, address: &str) -> Value {
+        let document = document_of(address).unwrap_or_default();
+        if self.withheld.contains(&document) {
+            return json!({"code": "withheld", "disposition": "reorder", "site": {"addr": address}});
+        }
+        let Some(doc) = self.docs.get(address) else { return json!({"code": "doc_not_registered", "disposition": "reorder", "site": {"addr": address}}) };
+        json!({"doc": document, "head": null, "published": doc.published, "owner": crate::address::account_of(address), "birth": null, "birth_extent": null,
+            "placed": doc.placed, "base_extent": doc.base_extent, "shot_base": null, "stretches": doc.stretches, "chain_depth": null, "source": null, "source_copied": null,
+            "base": null, "base_copied": null, "merge": null, "own_count": doc.arranged.len().to_string(), "arranged_at": doc.at, "at": doc.at, "time": 1_700_000_000_000u64, "time_from": "feed"})
+    }
+
+    fn value(&self, address: &str) -> Value {
+        match self.links.get(&numbers(address)).filter(|_| self.readable(address)) {
+            Some((_, slots, at, retracted)) => json!({"link": {"slots": slots}, "at": given(*at), "time": 1_700_000_000_000u64 + at, "time_from": "feed", "retracted_at": retracted}),
+            None => json!({"link": null, "at": null, "time": null, "time_from": null, "retracted_at": null}),
+        }
+    }
+
+    fn readable(&self, address: &str) -> bool {
+        document_of(address).is_none_or(|document| !self.withheld.contains(&document))
+    }
+
+    fn window(&self, frame: &Value) -> Value {
+        assert_eq!(frame["values"], json!(true));
+        let q = &frame["q"];
+        assert!(q["home"] != "any" || q["from"] != "any" || q["to"] != "any", "a scan of a whole class takes a permit: {frame}");
+        let slot = |slots: &Value, k: usize| slots[k].as_array().unwrap().clone();
+        let past = frame["cur"].as_str().map(numbers);
+        let mut rows = self.links.iter().filter(|(key, (address, slots, _, retracted))| {
+            let home = span(home_of(address).unwrap(), 1);
+            retracted.is_null()
+                && self.readable(address)
+                && past.as_ref().is_none_or(|past| *key > past)
+                && meets(&q["home"], &[home])
+                && meets(&q["from"], &slot(slots, 0))
+                && meets(&q["to"], &slot(slots, 1))
+                && meets(&q["ty"], &slot(slots, 2))
+        });
+        let n = frame["n"].as_u64().unwrap().min(self.page.unwrap_or(4096) as u64) as usize;
+        let page: Vec<Value> = rows.by_ref().take(n).map(|(_, (address, slots, at, _))| json!({"a": address, "at": given(*at), "link": {"slots": slots}})).collect();
+        let next = page.last().map_or(frame["cur"].clone(), |row| row["a"].clone());
+        json!({"resp": "link_value_page", "as_of": self.position, "links": page, "next": next, "exhausted": rows.next().is_none()})
+    }
+
+    fn identity(&self, frame: &Value) -> Value {
+        let spans = frame["spans"].as_array().unwrap();
+        assert!(spans.len() <= MAX_WIRE_LIST);
+        let mut items = Vec::new();
+        for asked in spans {
+            let (start, width) = (asked["start"].as_str().unwrap(), asked["width"].as_str().unwrap().parse::<usize>().unwrap());
+            let document = document_of(start).unwrap();
+            if self.withheld.contains(&document) {
+                return rejected("retrieve_i", "withheld", Some(&document));
+            }
+            let first = *numbers(start).last().unwrap() as usize;
+            for k in 0..width {
+                let value = self.words.get(&document).and_then(|words| words.get(first - 1 + k)).map(|value| match value.as_slice() {
+                    [byte] => json!({"hex": crate::hex::encode(&[*byte])}),
+                    atom => json!({"atom_hex": crate::hex::encode(atom)}),
+                });
+                items.push(json!({"at": format!("{document}.0.1.{}", first + k), "width": "1", "value": value}));
+            }
+        }
+        json!({"resp": "i_delivery", "as_of": self.position, "items": items})
+    }
+
+    fn positions(&self, frame: &Value) -> Value {
+        let spec = &frame["specs"][0];
+        let (address, span) = (spec["doc"].as_str().unwrap(), &spec["span"]);
+        if address == crate::board::HEAD_MEMBER_1 {
+            return match self.chain {
+                Some(chain) => json!({"resp": "delivery", "items": [{"atom": json!({"type": "skep-head", "position": 1, "chain": crate::hex::encode(&chain)}).to_string()}]}),
+                None => rejected("retrieve_v", "doc_not_registered", Some(address)),
+            };
+        }
+        let (first, width) = (numbers(span["start"].as_str().unwrap())[1], numbers(span["width"].as_str().unwrap())[1]);
+        if width > self.most.unwrap_or(131_072) {
+            return rejected("retrieve_v", "too_many_items", None);
+        }
+        let arranged = &self.docs[address].arranged[first as usize - 1..(first - 1 + width) as usize];
+        let mut items: Vec<Value> = Vec::new();
+        for (origin, value) in arranged {
+            items.push(match value.as_deref() {
+                None => json!({"withheld": {"origin": origin, "width": "1"}}),
+                Some([byte]) => json!({"hex": crate::hex::encode(&[*byte])}),
+                Some(atom) => json!({"atom_hex": crate::hex::encode(atom)}),
+            });
+        }
+        json!({"resp": "delivery", "as_of": self.position, "items": items})
+    }
+
+    fn image(&self, frame: &Value) -> Value {
+        let arranged = &self.docs[frame["d"].as_str().unwrap()].arranged;
+        let ispans: Vec<Value> = arranged.iter().enumerate().map(|(k, (origin, _))| json!({"i_start": format!("{origin}.0.1.{}", k + 1), "origin": origin, "width": "1"})).collect();
+        json!({"resp": "ispans", "as_of": self.position, "ispans": ispans})
+    }
+}
+
+fn listed(list: &Value) -> Vec<String> {
+    let list: Vec<String> = list.as_array().unwrap().iter().map(|entry| entry.as_str().unwrap().to_string()).collect();
+    assert!(list.len() <= MAX_WIRE_LIST);
+    list
+}
+
+/// A scripted board over a world the test goes on changing.
+struct Scripted {
+    world: Arc<Mutex<World>>,
+    fake: Arc<Fake>,
+    board: Board,
+}
+
+impl Scripted {
+    fn over(world: World) -> Scripted {
+        let world = Arc::new(Mutex::new(world));
+        let answering = world.clone();
+        let fake = Fake::new(move |req| fake::json(200, answering.lock().unwrap().answer(&fake::frame(req))));
+        let board = fake::board(&fake);
+        Scripted { world, fake, board }
+    }
+
+    fn reader(&self) -> Reader<'_> {
+        Reader::new(&self.board, None)
+    }
+
+    /// Changes the board between two reads.
+    fn land<T>(&self, change: impl FnOnce(&mut World) -> T) -> T {
+        change(&mut self.world.lock().unwrap())
+    }
+
+    /// Returns the requests sent since the last call, counted by operation.
+    fn asked(&self) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for line in self.fake.log() {
+            *counts.entry(line.rsplit_once(' ').unwrap().1.to_string()).or_default() += 1;
+        }
+        self.fake.sent.lock().unwrap().clear();
+        counts
+    }
+}
+
+/// Returns counts as [`Scripted::asked`] gives them.
+fn counts(of: &[(&str, usize)]) -> BTreeMap<String, usize> {
+    of.iter().map(|(op, n)| (op.to_string(), *n)).collect()
+}
+
+fn paths(state: &State) -> Vec<&str> {
+    state.names().iter().map(Entry::path).collect()
+}
+
+fn doc(k: u32) -> String {
+    format!("1.0.1.0.{}", 100 + k)
+}
+
+/// Returns a commit id that begins with `prefix`.
+fn commit(prefix: &str) -> String {
+    format!("{prefix}{}", "0".repeat(40 - prefix.len()))
+}
+
+fn stated(act: &str, id: Option<&str>) -> Value {
+    json!({"type": "snapshot", "act": act, "commit": id})
+}
+
+// ── reading a state ───────────────────────────────────────────────────────
+
+#[test]
+fn one_state_divided_three_ways_reads_as_one_state() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let names = ["README", "src/a", "src/b", "src/c", "src/d", "src/e", "docs/x"];
+    let mut each: Vec<(String, String)> = Vec::new();
+    for (k, name) in names.into_iter().enumerate() {
+        let version = world.version(&doc(k as u32), 1, name);
+        each.push((version, world.path(TREE, &record, name, &doc(k as u32))));
+    }
+    let run = world.typed(TREE, vec![], vec![span(&doc(1), 1)], T_EXECUTABLE);
+    let target = world.say(&record, "../README");
+    let own = world.say(&record, "docs/top");
+    let top = world.typed(TREE, vec![own], vec![target], T_SYMLINK);
+    let of = |range: std::ops::Range<usize>| each[range].iter().flat_map(|(version, path)| [version.as_str(), path.as_str()]).collect::<Vec<&str>>();
+    let all = [of(0..7), vec![&run, &top]].concat();
+
+    // In the snapshot alone.
+    let flat = world.snapshot(TREE, Some(&record), &all, None);
+    // In two pieces a folder.
+    let src = [world.piece(TREE, &of(1..4)), world.piece(TREE, &[of(4..6), vec![&run]].concat())];
+    let docs = [world.piece(TREE, &of(6..7)), world.piece(TREE, &[&top])];
+    let halves = world.snapshot(TREE, Some(&record), &[of(0..1), vec![&src[0], &src[1], &docs[0], &docs[1]]].concat(), Some(&flat));
+    // In a deep chain, a folder cut in three and one piece named twice.
+    let cut = [world.piece(TREE, &of(1..3)), world.piece(TREE, &of(3..5)), world.piece(TREE, &[of(5..6), vec![&run]].concat())];
+    let deep = world.piece(TREE, &[&cut[0], &cut[1], &cut[2]]);
+    let deeper = world.piece(TREE, &[&deep, &docs[0], &cut[1]]);
+    let deepest = world.piece(TREE, &[&deeper]);
+    let chained = world.snapshot(TREE, Some(&record), &[of(0..1), vec![&deepest, &docs[1]]].concat(), Some(&halves));
+
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let states: Vec<Found> = [&flat, &halves, &chained].into_iter().map(|snapshot| reader.at_address(snapshot).unwrap()).collect();
+    assert_eq!(paths(&states[0].state), ["README", "docs/top", "docs/x", "src/a", "src/b", "src/c", "src/d", "src/e"]);
+    for other in &states[1..] {
+        assert_eq!(other.state.names(), states[0].state.names());
+        assert!(states[0].state.difference(&other.state).is_empty());
+    }
+    let top = states[2].at("docs/top").unwrap();
+    assert!(matches!(top.entry, Entry::Symlink(link) if link.target == b"../README"));
+}
+
+#[test]
+fn a_state_past_its_budget_is_refused_with_the_count_and_one_at_it_is_read() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let (one, two) = (world.version(&doc(1), 1, "1"), world.version(&doc(2), 1, "2"));
+    let (a, b) = (world.path(TREE, &record, "a", &doc(1)), world.path(TREE, &record, "b", &doc(2)));
+    // Seven addresses named, one version of them by both pieces.
+    let pieces = [world.piece(TREE, &[&one, &a]), world.piece(TREE, &[&two, &b, &one])];
+    let snapshot = world.snapshot(TREE, Some(&record), &[&pieces[0], &pieces[1]], None);
+    let scripted = Scripted::over(world);
+
+    let found = scripted.reader().with_budget(7).at_address(&snapshot).unwrap();
+    assert_eq!((found.state.named(), paths(&found.state)), (7, vec!["a", "b"]));
+    assert_eq!(scripted.reader().with_budget(6).at_address(&snapshot), Err(Refusal::PastBudget { snapshot: snapshot.clone(), named: 7, budget: 6 }));
+    assert_eq!(scripted.reader().with_budget(6).current(TREE), Err(Refusal::PastBudget { snapshot: snapshot.clone(), named: 7, budget: 6 }));
+    assert_eq!(scripted.reader().with_budget(1).current(TREE), Err(Refusal::PastBudget { snapshot, named: 2, budget: 1 }));
+}
+
+#[test]
+fn a_broken_state_is_refused_whole_and_by_the_boards_own_word() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let version = world.version(&doc(1), 1, "1");
+    let path = world.path(TREE, &record, "a", &doc(1));
+    let bare = world.snapshot(TREE, Some(&record), &[&doc(1), &path], None);
+    let whole = world.snapshot(TREE, Some(&record), &[&version, &path], Some(&bare));
+    let scripted = Scripted::over(world);
+    assert_eq!(scripted.reader().at_address(&bare), Err(Refusal::Broken { snapshot: bare.clone(), fault: Fault::Stray { address: doc(1) } }));
+    assert!(scripted.reader().at_address(&whole).is_ok());
+
+    // A version its reader may not read is one of a private document.
+    scripted.land(|world| world.withheld.insert(doc(1)));
+    assert_eq!(scripted.reader().at_address(&whole), Err(Refusal::Broken { snapshot: whole.clone(), fault: Fault::Private { address: version } }));
+    // A name whose words are not the reader's, and one whose words are not
+    // there.
+    scripted.land(|world| (world.withheld.clear(), world.withheld.insert(record.clone())));
+    assert_eq!(scripted.reader().at_address(&whole), Err(Refusal::Withheld { address: record.clone() }));
+    scripted.land(|world| (world.withheld.clear(), world.words.get_mut(&record).unwrap().truncate(1)));
+    assert_eq!(scripted.reader().at_address(&whole), Err(Refusal::NoWords { address: format!("{record}.0.1.2") }));
+}
+
+#[test]
+fn names_whose_words_pass_every_bound_are_refused_before_a_read() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let version = world.version(&doc(1), 1, "1");
+    let path = world.typed(TREE, vec![span(&format!("{record}.0.1.1"), u64::MAX / 4); 5], vec![span(&doc(1), 1)], T_PATH);
+    let snapshot = world.snapshot(TREE, Some(&record), &[&version, &path], None);
+    let scripted = Scripted::over(world);
+    assert!(matches!(scripted.reader().at_address(&snapshot), Err(Refusal::PastWords { address, positions: u64::MAX }) if address == snapshot));
+    assert_eq!(scripted.asked().get("retrieve_i"), None);
+}
+
+// ── the chain ─────────────────────────────────────────────────────────────
+
+/// Lands one file and returns the version, its path link and the record: what
+/// a state of one file names.
+fn one_file(world: &mut World, tree: &str) -> (String, String, String) {
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let version = world.version(&doc(1), 1, "one");
+    let path = world.path(tree, &record, "a", &doc(1));
+    (version, path, record)
+}
+
+#[test]
+fn a_race_is_lost_by_the_later_address_whichever_way_the_chain_is_found() {
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let names = [version.as_str(), path.as_str()];
+    let first = world.snapshot(TREE, Some(&record), &names, None);
+    let second_first = world.snapshot(TREE, Some(&record), &names, None);
+    let scripted = Scripted::over(world);
+    let mut warm = scripted.reader();
+    assert_eq!(warm.current(TREE).unwrap().acted.snapshot, first);
+
+    // Two on one predecessor, one on the loser, and the chain on from the
+    // winner, landed while the warm reader held the first.
+    let [winner, loser, on_loser, last] = scripted.land(|world| {
+        let winner = world.snapshot(TREE, Some(&record), &names, Some(&first));
+        let loser = world.snapshot(TREE, Some(&record), &names, Some(&first));
+        let on_loser = world.snapshot(TREE, Some(&record), &names, Some(&loser));
+        let last = world.snapshot(TREE, Some(&record), &names, Some(&winner));
+        [winner, loser, on_loser, last]
+    });
+    let mut cold = scripted.reader();
+    for reader in [&mut warm, &mut cold] {
+        assert_eq!(reader.current(TREE).unwrap().acted.snapshot, last);
+        for inert in [&second_first, &loser, &on_loser] {
+            let acted = reader.at_address(inert).unwrap().acted;
+            assert_eq!(acted.notices, [Notice::NotCurrent { current: Some(last.clone()) }, Notice::NeverCurrent]);
+        }
+        assert_eq!(reader.at_address(&winner).unwrap().acted.notices, [Notice::NotCurrent { current: Some(last.clone()) }]);
+    }
+    assert_eq!(warm.trees[TREE].chain, cold.trees[TREE].chain);
+    assert_eq!(warm.trees[TREE].chain, [first, winner, last]);
+}
+
+#[test]
+fn a_row_typed_wider_than_a_snapshot_or_its_companion_is_set_aside() {
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let names = || vec![span(&version, 1), span(&path, 1)];
+    // Links the board answers beside the snapshots, by overlap.
+    world.link(TREE, vec![], names(), vec![span("1.1.0.1.0.1.0.3.31", 1)]);
+    world.link(TREE, vec![], names(), vec![span(T_SNAPSHOT, 1), span(T_PIECE, 1)]);
+    let first = world.snapshot(TREE, Some(&record), &[&version, &path], None);
+    let scripted = Scripted::over(world);
+    let mut warm = scripted.reader();
+    assert_eq!(warm.current(TREE).unwrap().acted.snapshot, first);
+    scripted.land(|world| {
+        // A `replaces` whose `from` is no snapshot, and one from two.
+        let piece = world.piece(TREE, &[&path]);
+        world.typed(TREE, vec![span(&piece, 1)], vec![span(&first, 1)], T_REPLACES);
+        world.typed(TREE, vec![span(&first, 1), span(&piece, 1)], vec![span(&first, 1)], T_REPLACES);
+    });
+    assert_eq!(warm.current(TREE).unwrap().acted.snapshot, first);
+    assert_eq!(scripted.reader().current(TREE).unwrap().acted.snapshot, first);
+}
+
+#[test]
+fn a_listing_of_many_pages_is_read_to_its_end() {
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let mut last = None;
+    for _ in 0..7 {
+        last = Some(world.snapshot(TREE, Some(&record), &[&version, &path], last.as_deref()));
+    }
+    world.page = Some(2);
+    let scripted = Scripted::over(world);
+    assert_eq!(Some(scripted.reader().current(TREE).unwrap().acted.snapshot), last);
+    // Four pages of the seven snapshots, three of the six companions, and one
+    // for the listing.
+    assert_eq!(scripted.asked()["window_ftt"], 8);
+}
+
+#[test]
+fn the_labels_fold_as_the_snapshots_do_and_a_retraction_rolls_one_back() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let title = |world: &mut World, text: &str, replaces: Option<&str>| {
+        let words = world.say(&record, text);
+        let link = world.typed(TREE, vec![words], vec![span(TREE, 1)], T_TITLE);
+        if let Some(replaced) = replaces {
+            world.typed(TREE, vec![span(&link, 1)], vec![span(replaced, 1)], T_REPLACES);
+        }
+        link
+    };
+    let first = title(&mut world, "first", None);
+    let won = title(&mut world, "won", Some(&first));
+    title(&mut world, "lost", Some(&first));
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let label = |reader: &mut Reader<'_>| reader.label(TREE).unwrap().map(|label| (String::from_utf8(label.text).unwrap(), label.link));
+    assert_eq!(label(&mut reader), Some(("won".into(), won.clone())), "of two relabels the first stands");
+
+    let current = scripted.land(|world| title(world, "current", Some(&won)));
+    assert_eq!(label(&mut reader), Some(("current".into(), current.clone())));
+    scripted.land(|world| {
+        world.retract(&current);
+        title(world, "inert", Some(&current));
+    });
+    assert_eq!(label(&mut reader), Some(("won".into(), won)), "the one before it stands again, and one that follows the retracted is inert");
+    // Another document's title in the same home is no label of the tree.
+    scripted.land(|world| (world.retract(&first), world.doc(OTHER, true).designate(OTHER).typed(OTHER, vec![], vec![span(TREE, 1)], T_TITLE)));
+    assert_eq!(label(&mut reader), None);
+    assert_eq!(scripted.reader().label(OTHER).unwrap(), None);
+}
+
+// ── the finds and what they say ───────────────────────────────────────────
+
+/// A tree of three honored states of one file, at three commits, and one that
+/// lost a race: `[first, second, third, inert]`.
+fn three_states(world: &mut World) -> [String; 4] {
+    let start = commit("aaaa1");
+    let mut statement = stated("first_import", Some(&start));
+    statement["start"] = json!({"state": start});
+    let record = world.record("1.0.1.0.20", statement);
+    let path = world.path(TREE, &record, "a", &doc(1));
+    let one = world.version(&doc(1), 1, "one");
+    let first = world.snapshot(TREE, Some(&record), &[&one, &path], None);
+    let two = world.version(&doc(1), 2, "two");
+    let record = world.record("1.0.1.0.21", stated("commit", Some(&commit("aaaa2"))));
+    let second = world.snapshot(TREE, Some(&record), &[&two, &path], Some(&first));
+    let three = world.version(&doc(1), 3, "three");
+    let record = world.record("1.0.1.0.22", stated("commit", Some(&commit("bbbb"))));
+    let third = world.snapshot(TREE, Some(&record), &[&three, &path], Some(&second));
+    let record = world.record("1.0.1.0.23", stated("commit", Some(&commit("cccc"))));
+    let inert = world.snapshot(TREE, Some(&record), &[&three, &path], Some(&second));
+    [first, second, third, inert]
+}
+
+#[test]
+fn each_notice_is_given_once_whichever_way_the_state_was_asked_for() {
+    for designated in [true, false] {
+        let mut world = World::new();
+        let [_, second, third, inert] = three_states(&mut world);
+        let (second_at, third_at) = (world.at(&second), world.at(&third));
+        if !designated {
+            world.retract(&format!("{LISTING}.0.2.1"));
+        }
+        let scripted = Scripted::over(world);
+        let mut reader = scripted.reader();
+        let unlisted = |mut notices: Vec<Notice>| {
+            notices.extend((!designated).then_some(Notice::OffTheListing));
+            notices
+        };
+        let current = unlisted(vec![]);
+        let older = unlisted(vec![Notice::NotCurrent { current: Some(third.clone()) }]);
+        let never = unlisted(vec![Notice::NotCurrent { current: Some(third.clone()) }, Notice::NeverCurrent]);
+        let asks = [
+            (reader.current(TREE), &third, &current),
+            (reader.at_address(&third), &third, &current),
+            (reader.at_position(TREE, third_at), &third, &current),
+            (reader.at_commit(TREE, &commit("bbbb")), &third, &current),
+            (reader.at_address(&second), &second, &older),
+            (reader.at_position(TREE, second_at), &second, &older),
+            (reader.at_commit(TREE, "aaaa2"), &second, &older),
+            (reader.at_address(&inert), &inert, &never),
+        ];
+        for (k, (found, snapshot, notices)) in asks.into_iter().enumerate() {
+            let found = found.unwrap();
+            assert_eq!((&found.acted.snapshot, &found.acted.notices), (snapshot, notices), "ask {k}, designated {designated}");
+            assert_eq!(found.state.snapshot(), snapshot);
+            assert_eq!(found.at("a").unwrap().acted.snapshot, *snapshot);
+        }
+    }
+}
+
+#[test]
+fn a_position_an_inert_snapshot_holds_answers_the_honored_one_before_it() {
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let names = [version.as_str(), path.as_str()];
+    world.position = 9;
+    let first = world.snapshot(TREE, Some(&record), &names, None);
+    world.position = 19;
+    let inert = world.snapshot(TREE, Some(&record), &names, None);
+    world.position = 29;
+    let second = world.snapshot(TREE, Some(&record), &names, Some(&first));
+    assert_eq!([&first, &inert, &second].map(|link| world.at(link)), [10, 20, 30]);
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    assert_eq!(reader.at_position(TREE, 9), Err(Refusal::NoStateAt { tree: TREE.into(), position: 9, first: first.clone(), first_at: 10 }));
+    for (position, snapshot) in [(10, &first), (20, &first), (25, &first), (30, &second), (31, &second)] {
+        assert_eq!(reader.at_position(TREE, position).unwrap().acted.snapshot, *snapshot, "at {position}");
+    }
+}
+
+/// A snapshot the board gives no position for may be the one that stood at
+/// the position asked. It is named, and the one before it is not answered in
+/// its place; where a later one stands at or below the position, that one is
+/// the answer and nothing of the others is asked.
+#[test]
+fn a_snapshot_with_no_position_is_not_passed_over_by_a_position_asked() {
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let names = [version.as_str(), path.as_str()];
+    let mut chain: Vec<String> = Vec::new();
+    for at in [10, 20, 30, 40] {
+        world.position = at - 1;
+        chain.push(world.snapshot(TREE, Some(&record), &names, chain.last().map(String::as_str)));
+    }
+    for undated in [0, 2] {
+        world.links.get_mut(&numbers(&chain[undated])).unwrap().2 = 0;
+    }
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    for (position, undated) in [(5, 0), (35, 2)] {
+        assert_eq!(reader.at_position(TREE, position), Err(Refusal::Undated { snapshot: chain[undated].clone() }), "at {position}");
+    }
+    assert_eq!(reader.at_position(TREE, 40).unwrap().acted.snapshot, chain[3]);
+}
+
+#[test]
+fn a_commit_is_found_by_its_id_or_a_prefix_no_other_has() {
+    let mut world = World::new();
+    let [first, second, third, _] = three_states(&mut world);
+    // A labelled import again of the second state's commit.
+    let record = world.record("1.0.1.0.24", stated("reimport", Some(&commit("aaaa2"))));
+    let names: Vec<String> = [format!("{}.2", doc(1)), format!("{TREE}.0.2.1")].to_vec();
+    let again = world.snapshot(TREE, Some(&record), &[&names[0], &names[1]], Some(&third));
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+
+    for name in [commit("aaaa2"), "aaaa2".into(), "AAAA20".into()] {
+        let found = reader.at_commit(TREE, &name).unwrap();
+        assert_eq!((found.acted.snapshot, found.others), (again.clone(), vec![second.clone()]), "{name}: the newest, and the other named");
+    }
+    assert_eq!(reader.at_commit(TREE, "aaaa1").unwrap().acted.snapshot, first);
+    assert_eq!(reader.at_commit(TREE, "bbbb").unwrap().others, Vec::<String>::new());
+    assert_eq!(reader.at_commit(TREE, "aaaa"), Err(Refusal::AmbiguousCommit { prefix: "aaaa".into(), commits: vec![commit("aaaa1"), commit("aaaa2")] }));
+
+    scripted.asked();
+    for name in ["main", "v1.0", "HEAD~2", "abc", "", &"a".repeat(65)] {
+        let refused = reader.at_commit(TREE, name).unwrap_err();
+        assert_eq!(refused, Refusal::NotACommitId { name: name.into() });
+        assert!(refused.to_string().contains(&format!("git rev-parse '{name}^{{commit}}'")), "{refused}");
+    }
+    assert_eq!(scripted.asked(), counts(&[]), "nothing is read for a name that is no id");
+}
+
+#[test]
+fn a_statement_that_does_not_read_is_passed_over_and_named() {
+    let mut world = World::new();
+    let [_, second, third, _] = three_states(&mut world);
+    world.withheld.insert("1.0.1.0.21".into());
+    let scripted = Scripted::over(world);
+    let withheld = vec![(second.clone(), StatementFault::Withheld { record: "1.0.1.0.21".into() })];
+    let mut reader = scripted.reader();
+    let found = reader.at_commit(TREE, "bbbb").unwrap();
+    assert_eq!((&found.acted.snapshot, &found.acted.notices), (&third, &vec![Notice::StatementsRefused { snapshots: withheld.clone() }]));
+    let Err(Refusal::NoCommit(unheld)) = reader.at_commit(TREE, "aaaa2") else { panic!("the commit is the withheld one's") };
+    assert_eq!((unheld.held, unheld.refused), (2, withheld));
+    // Readable since, it answers.
+    scripted.land(|world| world.withheld.clear());
+    assert_eq!(reader.at_commit(TREE, "aaaa2").unwrap().acted, reader.at_address(&second).unwrap().acted);
+}
+
+// ── the names of a document ───────────────────────────────────────────────
+
+/// Returns the names an answer gives of a document in one tree, each with its
+/// link and, of a former one, the snapshot that names it.
+fn named(tree: &InTree) -> Vec<(String, String, Option<String>)> {
+    let snapshot = |standing: &Standing| match standing {
+        Standing::Current { .. } => None,
+        Standing::Former { snapshot } => Some(snapshot.clone()),
+    };
+    tree.names.iter().map(|name| (String::from_utf8(name.path.clone()).unwrap(), name.link.clone(), snapshot(&name.standing))).collect()
+}
+
+#[test]
+fn a_file_renamed_and_renamed_back_is_named_by_all_three_links() {
+    let mut world = World::new();
+    let (version, a, record) = one_file(&mut world, TREE);
+    let piece = world.piece(TREE, &[&version, &a]);
+    let first = world.snapshot(TREE, Some(&record), &[&piece], None);
+    let b = world.path(TREE, &record, "b", &doc(1));
+    let inner = world.piece(TREE, &[&b]);
+    let outer = world.piece(TREE, &[&version, &inner]);
+    let second = world.snapshot(TREE, Some(&record), &[&outer], Some(&first));
+    let back = world.path(TREE, &record, "a", &doc(1));
+    let third = world.snapshot(TREE, Some(&record), &[&version, &back], Some(&second));
+    // A link to a version of the document, which the board answers by overlap,
+    // and one no honored state names: a lost race's alone.
+    let words = world.say(&record, "beneath");
+    world.typed(TREE, vec![words], vec![span(&version, 1)], T_PATH);
+    let lost = world.path(TREE, &record, "lost", &doc(1));
+    world.snapshot(TREE, Some(&record), &[&version, &lost], Some(&second));
+    // Another tree of the owner's names it too, one is broken, and a
+    // stranger's calls it by a name of its own.
+    world.doc(OTHER, true).designate(OTHER);
+    let copied = world.path(OTHER, &record, "copied", &doc(1));
+    world.snapshot(OTHER, Some(&record), &[&version, &copied], None);
+    world.doc("1.0.1.0.11", true);
+    let broken = world.path("1.0.1.0.11", &record, "broken", &doc(1));
+    let bad = world.snapshot("1.0.1.0.11", Some(&record), &[&broken], None);
+    world.doc(THEIRS, true);
+    let theirs = world.path(THEIRS, &record, "rude", &doc(1));
+
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let here = reader.names_of(&doc(1), Where::Tree(TREE)).unwrap();
+    assert_eq!((here.document.as_str(), here.trees.len(), here.is_named()), (doc(1).as_str(), 1, true));
+    let in_tree = &here.trees[0];
+    assert_eq!(named(in_tree), [("a".into(), a, Some(first)), ("b".into(), b, Some(second)), ("a".into(), back, None)]);
+    assert_eq!((&in_tree.unnamed, &in_tree.notices, &in_tree.refused), (&vec![lost], &vec![], &None));
+    assert_eq!(in_tree.names[2].standing, Standing::Current { snapshot: third });
+
+    let everywhere = reader.names_of(&doc(1), Where::Everywhere).unwrap();
+    let trees: Vec<&str> = everywhere.trees.iter().map(|tree| tree.tree.as_str()).collect();
+    assert_eq!(trees, [TREE, OTHER, "1.0.1.0.11", THEIRS]);
+    assert_eq!(everywhere.trees[0], here.trees[0]);
+    assert_eq!(named(&everywhere.trees[1]), [("copied".into(), copied, None)]);
+    assert_eq!(everywhere.trees[2].refused, Some(Refusal::Broken { snapshot: bad, fault: Fault::NoVersion { link: broken, document: doc(1) } }));
+    assert_eq!((&everywhere.trees[3].names, &everywhere.trees[3].unnamed, &everywhere.trees[3].notices), (&vec![], &vec![theirs], &vec![Notice::OffTheListing]));
+
+    // A document no tree names, and an address that is none.
+    let none = reader.names_of(&doc(9), Where::Tree(TREE)).unwrap();
+    assert_eq!((none.is_named(), none.trees.len(), none.trees[0].unnamed.len()), (false, 1, 0));
+    assert_eq!(reader.names_of(&version, Where::Tree(TREE)), Err(Refusal::NoDocument { address: version }));
+}
+
+#[test]
+fn the_snapshot_that_made_a_version_is_the_first_honored_one_that_reaches_it() {
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let base = world.snapshot(TREE, Some(&record), &[&version, &path], None);
+    // The version made, named first by a race's loser; its piece written
+    // again in the third state, and by many pieces no snapshot names.
+    let made = world.version(&doc(1), 2, "two");
+    let stray: Vec<String> = (0..70).map(|_| world.piece(TREE, &[&made])).collect();
+    let winner = world.snapshot(TREE, Some(&record), &[&version, &path], Some(&base));
+    let lost = world.snapshot(TREE, Some(&record), &[&made, &path], Some(&base));
+    let piece = world.piece(TREE, &[&made, &path]);
+    let outer = world.piece(TREE, &[&piece]);
+    let first = world.snapshot(TREE, Some(&record), &[&outer], Some(&winner));
+    let kept = world.snapshot(TREE, Some(&record), &[&outer], Some(&first));
+    let again = world.piece(TREE, &[&made, &path]);
+    let third = world.snapshot(TREE, Some(&record), &[&again], Some(&kept));
+    // A version no honored state names, its words the record's and another's.
+    let unnamed = world.version(&doc(1), 3, "three");
+    for (k, origin) in [(0, "1.0.1.0.40"), (1, "1.0.1.0.40"), (2, "1.0.1.0.41")] {
+        world.docs.get_mut(&unnamed).unwrap().arranged[k].0 = origin.into();
+    }
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let acted = reader.of_version(TREE, &made).unwrap();
+    assert_eq!((&acted.snapshot, &acted.notices), (&first, &vec![Notice::NotCurrent { current: Some(third) }]));
+    assert_ne!(first, lost);
+    assert_eq!(stray.len(), 70, "more than one page of the links that name it");
+    assert_eq!(reader.of_version(TREE, &version).unwrap().snapshot, base);
+
+    let told = |reader: &mut Reader<'_>| match reader.of_version(TREE, &unnamed) {
+        Err(Refusal::NoStateOfVersion { current, unread: None, records, time, .. }) => (current, records, time.map(|time| time.from)),
+        other => panic!("{other:?}"),
+    };
+    let records = |documents: &[&str]| Some(documents.iter().map(|document| document.to_string()).collect::<Vec<_>>());
+    assert_eq!(told(&mut reader), (Some(made.clone()), records(&["1.0.1.0.40", "1.0.1.0.41", &doc(1)]), Some(TimeFrom::Feed)));
+    // Only the words its stretches placed are new; one that took words out
+    // placed none; and one with no terms tells nothing of them.
+    let shot = |world: &mut World, stretches: Value| {
+        let doc = world.docs.get_mut(&unnamed).unwrap();
+        (doc.base_extent, doc.stretches) = (json!("4"), stretches);
+    };
+    scripted.land(|world| shot(world, json!([{"start": "1", "width": "0", "placed": "1"}, {"start": "4", "width": "0", "placed": "0"}])));
+    assert_eq!(told(&mut reader).1, records(&["1.0.1.0.40"]));
+    scripted.land(|world| shot(world, json!([{"start": "1", "width": "1", "placed": "0"}, {"start": "3", "width": "0", "placed": "1"}])));
+    assert_eq!(told(&mut reader).1, records(&["1.0.1.0.40"]), "the third of the base, moved one back");
+    scripted.land(|world| shot(world, json!([{"start": "2", "width": "3", "placed": "0"}])));
+    assert_eq!(told(&mut reader).1, records(&[]));
+    scripted.land(|world| world.docs.get_mut(&unnamed).unwrap().placed = Value::Null);
+    assert_eq!(told(&mut reader).1, None);
+    assert_eq!(reader.of_version(TREE, &format!("{}.9", doc(1))), Err(Refusal::NoDocument { address: format!("{}.9", doc(1)) }));
+}
+
+// ── what is found of nothing ──────────────────────────────────────────────
+
+#[test]
+fn a_question_that_finds_nothing_says_why() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let stopped = |reached: Reached| Err(Refusal::NoState { tree: TREE.into(), reached });
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    assert_eq!(reader.current(TREE), stopped(Reached::Tree));
+    // A link typed at the parent of a step's kind is no step reached.
+    scripted.land(|world| world.link(TREE, vec![], vec![span(&doc(1), 1)], vec![span("1.1.0.1.0.1.0.3.27", 1)]));
+    assert_eq!(reader.current(TREE), stopped(Reached::Tree));
+    scripted.land(|world| world.typed(TREE, vec![], vec![span(TREE, 1)], T_TITLE));
+    assert_eq!(reader.current(TREE), stopped(Reached::Label));
+    let version = scripted.land(|world| world.version(&doc(1), 1, "one"));
+    let path = scripted.land(|world| world.path(TREE, &record, "a", &doc(1)));
+    assert_eq!(reader.at_position(TREE, 5), stopped(Reached::Names));
+    scripted.land(|world| world.piece(TREE, &[&version, &path]));
+    assert_eq!(reader.at_commit(TREE, "aaaa"), stopped(Reached::Pieces));
+    let orphan = scripted.land(|world| world.snapshot(TREE, Some(&record), &[&version, &path], Some(&format!("{TREE}.0.2.99"))));
+    assert_eq!(reader.current(TREE), stopped(Reached::Snapshots));
+    assert_eq!(reader.at_address(&orphan).unwrap().acted.notices, [Notice::NotCurrent { current: None }, Notice::NeverCurrent]);
+
+    // An address that is no snapshot, no tree, or no address.
+    for address in [path.as_str(), &format!("{TREE}.0.2.98"), &version, TREE, "tree", ""] {
+        assert_eq!(reader.at_address(address), Err(Refusal::NotASnapshot { address: address.into() }));
+    }
+    assert_eq!(reader.at_address("1.0.1.0.77.0.2.1"), Err(Refusal::NoTree { address: "1.0.1.0.77".into() }));
+    for address in ["1.0.1.0.77", &version, "1.0.1", "tree"] {
+        assert_eq!(reader.current(address), Err(Refusal::NoTree { address: address.into() }));
+    }
+    let nothing = Refusal::NoStateOfRecord { record: record.clone(), snapshots: vec![orphan] };
+    assert_eq!(reader.of_record(&record), Err(nothing), "a snapshot no chain honors makes no state");
+    let state = reader.at_address(&format!("{TREE}.0.2.5")).unwrap();
+    assert_eq!(state.at("b"), Err(Refusal::NoPath { snapshot: state.acted.snapshot.clone(), path: "b".into() }));
+}
+
+#[test]
+fn a_commit_the_tree_does_not_hold_is_answered_with_where_its_line_begins() {
+    let mut world = World::new();
+    let [first, ..] = three_states(&mut world);
+    let scripted = Scripted::over(world);
+    let Err(refused @ Refusal::NoCommit(_)) = scripted.reader().at_commit(TREE, "dddd") else { panic!("no state is of it") };
+    assert!(refused.to_string().contains(&format!("its line begins at {}, imported as a state", commit("aaaa1"))), "{refused}");
+    let Refusal::NoCommit(unheld) = refused else { unreachable!() };
+    assert_eq!(*unheld, Unheld { tree: TREE.into(), commit: "dddd".into(), held: 3, first, start: Some(Start::State(commit("aaaa1"))), refused: vec![] });
+
+    // A folder's import states no commit, and says so.
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let only = world.snapshot(TREE, Some(&record), &[&version, &path], None);
+    let Err(Refusal::NoCommit(unheld)) = Scripted::over(world).reader().at_commit(TREE, "dddd") else { panic!("no state is of it") };
+    assert_eq!((unheld.held, unheld.first, unheld.start), (0, only, None));
+}
+
+#[test]
+fn the_state_a_record_made_is_one_its_own_account_honors() {
+    let mut world = World::new();
+    let [first, second, third, inert] = three_states(&mut world);
+    // A stranger's tree names the second state's record, and is honored
+    // there; and a snapshot of the owner's names its first words second.
+    world.doc(THEIRS, true);
+    world.snapshot(THEIRS, Some("1.0.1.0.21"), &[], None);
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    assert_eq!(reader.of_record("1.0.1.0.20").unwrap().snapshot, first);
+    let acted = reader.of_record("1.0.1.0.21").unwrap();
+    assert_eq!((acted.snapshot, acted.notices), (second, vec![Notice::NotCurrent { current: Some(third) }]));
+    assert_eq!(reader.of_record("1.0.1.0.23"), Err(Refusal::NoStateOfRecord { record: "1.0.1.0.23".into(), snapshots: vec![inert] }));
+    assert_eq!(reader.of_record("1.0.1.0.99"), Err(Refusal::NoStateOfRecord { record: "1.0.1.0.99".into(), snapshots: vec![] }));
+}
+
+// ── who and when ──────────────────────────────────────────────────────────
+
+#[test]
+fn who_made_a_state_and_when_are_read_off_its_link_and_the_act_off_its_statement() {
+    let mut world = World::new();
+    let (version, path, _) = one_file(&mut world, TREE);
+    let names = [version.as_str(), path.as_str()];
+    let mut last: Option<String> = None;
+    let mut land = |world: &mut World, record: &str, statement: Value| {
+        let record = world.record(record, statement);
+        let snapshot = world.snapshot(TREE, Some(&record), &names, last.as_deref());
+        last = Some(snapshot.clone());
+        snapshot
+    };
+    // Its `by` and its time disagree with the link's, and are not read.
+    let mut lying = stated("first_import", None);
+    (lying["by"], lying["at"], lying["time"], lying["account"]) = (json!("someone else"), json!(1), json!(2), json!("1.0.2"));
+    let first = land(&mut world, "1.0.1.0.30", lying);
+    let acts = [("commit", Act::Commit), ("reimport", Act::Reimport), ("undo", Act::Undo), ("forward_write", Act::ForwardWrite), ("later", Act::Other("later".into()))];
+    let told: Vec<(String, Act)> = acts.into_iter().enumerate().map(|(k, (act, is))| (land(&mut world, &format!("1.0.1.0.{}", 31 + k), stated(act, None)), is)).collect();
+    let bad = [
+        (json!({"type": "mail", "act": "commit"}), StatementFault::Type { says: Some("mail".into()) }),
+        (json!({"act": "commit"}), StatementFault::Type { says: None }),
+        (json!({"type": 7}), StatementFault::Member { name: "type" }),
+        (json!({"type": "snapshot", "commit": "main"}), StatementFault::Member { name: "commit" }),
+        (json!({"type": "snapshot", "start": {"state": 3}}), StatementFault::Member { name: "start" }),
+        (json!(["type", "snapshot"]), StatementFault::NotAnObject),
+    ];
+    let bad: Vec<(String, StatementFault)> = bad.into_iter().enumerate().map(|(k, (statement, fault))| (land(&mut world, &format!("1.0.1.0.{}", 50 + k), statement), fault)).collect();
+    let unrecorded = world.snapshot(TREE, None, &names, None);
+    let (first_at, account) = (world.at(&first), OWNER.to_string());
+
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let made = reader.made(&first).unwrap();
+    assert_eq!((made.at, made.account, made.record), (Some(first_at), account, Some("1.0.1.0.30".into())));
+    assert_eq!(made.time.map(|time| (time.time, time.from)), Some((1_700_000_000_000 + first_at, TimeFrom::Feed)));
+    assert_eq!(made.statement, Some(Statement { act: Some(Act::FirstImport), commit: None, start: None }));
+    for (snapshot, act) in told {
+        assert_eq!(reader.made(&snapshot).unwrap().statement.unwrap().act, Some(act));
+    }
+    for (snapshot, fault) in bad {
+        assert_eq!(reader.made(&snapshot), Err(Refusal::Statement { snapshot, fault }));
+    }
+    let made = reader.made(&unrecorded).unwrap();
+    assert_eq!((made.record, made.statement), (None, None));
+    assert_eq!(made.acted.notices.last(), Some(&Notice::NeverCurrent));
+}
+
+#[test]
+fn only_what_an_honored_record_says_of_its_authors_and_its_words_counts() {
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    let author = |world: &mut World, name: &Value, to: Value| world.typed(TREE, vec![name.clone()], vec![to], T_AUTHOR);
+    let message = world.say(&record, "a message");
+    let (ada, brian) = (world.say(&record, "Ada"), world.say(&record, "Brian"));
+    let by_ada = author(&mut world, &ada, message.clone());
+    author(&mut world, &ada, message.clone());
+    let by_brian = author(&mut world, &brian, message);
+    // A stopped run's record: its author, and its words for the same path.
+    let stopped = world.record("1.0.1.0.21", stated("commit", None));
+    let message = world.say(&stopped, "a message");
+    let ghost = world.say(&stopped, "Ghost");
+    author(&mut world, &ghost, message);
+    let early = world.path(TREE, &stopped, "b", &doc(2));
+    let snapshot = world.snapshot(TREE, Some(&record), &[&version, &path], None);
+
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let authors = reader.authors(TREE, &record).unwrap();
+    let told: Vec<(&[u8], &str)> = authors.authors.iter().map(|author| (author.name.as_slice(), author.link.as_str())).collect();
+    assert_eq!(told, [(&b"Ada"[..], by_ada.as_str()), (b"Brian", by_brian.as_str())]);
+    assert_eq!((authors.acted.snapshot.as_str(), authors.authors[0].wrote.len()), (snapshot.as_str(), 1));
+    assert_eq!(reader.authors(TREE, &stopped), Err(Refusal::NoStateOfRecord { record: stopped.clone(), snapshots: vec![] }));
+
+    let offered = reader.reusable(TREE, &[b"a", b"b", b"c"]).unwrap();
+    assert_eq!(offered[0].as_ref().map(|words| (&words.link, &words.record)), Some((&path, &record)));
+    assert_eq!((&offered[1], &offered[2]), (&None, &None), "words in a stopped run's record are not offered");
+    // Named by an honored snapshot since, they are.
+    scripted.land(|world| {
+        let two = world.version(&doc(2), 1, "two");
+        world.snapshot(TREE, Some(&stopped), &[&version, &path, &two, &early], Some(&snapshot))
+    });
+    assert_eq!(reader.reusable(TREE, &[b"b"]).unwrap()[0].as_ref().map(|words| &words.link), Some(&early));
+    assert_eq!(reader.authors(TREE, &stopped).unwrap().authors.len(), 1);
+}
+
+// ── a file's bytes ────────────────────────────────────────────────────────
+
+/// Returns a tree of one file at `a`, its version as `change` leaves it, and
+/// the version's address.
+fn one_version(text: &str, change: impl FnOnce(&mut Doc)) -> (World, String) {
+    let mut world = World::new();
+    let (_, path, record) = one_file(&mut world, TREE);
+    let version = world.version(&doc(1), 2, text);
+    change(world.docs.get_mut(&version).unwrap());
+    world.snapshot(TREE, Some(&record), &[&version, &path], None);
+    (world, version)
+}
+
+/// Reads the file at `a` in the current state, and returns its bytes with
+/// what reading them asked.
+fn bytes_of(scripted: &Scripted) -> (Result<String, Refusal>, BTreeMap<String, usize>) {
+    let mut reader = scripted.reader();
+    let found = reader.current(TREE).unwrap();
+    scripted.asked();
+    let read = reader.bytes(&found, "a", 1 << 20).map(|read| {
+        assert_eq!((read.acted, read.address), (&found.acted, read.file.version.as_deref().unwrap_or(&read.file.document)));
+        String::from_utf8(read.bytes).unwrap()
+    });
+    (read, scripted.asked())
+}
+
+#[test]
+fn what_the_head_took_after_a_version_is_no_part_of_the_files_bytes() {
+    let placed = |world_of: (World, String)| bytes_of(&Scripted::over(world_of.0)).0;
+    assert_eq!(placed(one_version("hello and more", |doc| doc.placed = json!("5"))), Ok("hello".into()));
+    // A change over a base of 100: ten positions became four, and two went in.
+    let text: String = ('a'..='z').cycle().take(120).collect();
+    let shot = |base: &str, stretches: Value| {
+        let base = json!(base);
+        move |doc: &mut Doc| (doc.placed, doc.base_extent, doc.stretches) = (json!("6"), base, stretches)
+    };
+    let grown = json!([{"start": "11", "width": "10", "placed": "4"}, {"start": "60", "width": "0", "placed": "2"}]);
+    assert_eq!(placed(one_version(&text, shot("100", grown))), Ok(text[..96].into()));
+    let shrunk = json!([{"start": "2", "width": "7", "placed": "0"}]);
+    assert_eq!(placed(one_version(&text, shot("8", shrunk))), Ok(text[..1].into()));
+    // More taken out than the base held is no length.
+    let (world, version) = one_version(&text, shot("3", json!([{"start": "1", "width": "4", "placed": "0"}])));
+    assert_eq!(placed((world, version.clone())), Err(Refusal::NoExtent { address: version, fault: ExtentFault::NoCount }));
+}
+
+#[test]
+fn a_version_whose_terms_do_not_tell_its_length_is_refused() {
+    let (world, version) = one_version("hello", |doc| doc.placed = Value::Null);
+    let refused = |fault: ExtentFault| Err(Refusal::NoExtent { address: version.clone(), fault });
+    let (read, asked) = bytes_of(&Scripted::over(world));
+    assert_eq!((read, asked), (refused(ExtentFault::NoTerms), counts(&[("doc_metadata", 1)])), "never read whole");
+
+    let with = |stretches: Value| {
+        let shot = |doc: &mut Doc| (doc.base_extent, doc.stretches) = (json!("3"), stretches);
+        bytes_of(&Scripted::over(one_version("hello", shot).0)).0
+    };
+    let cut = json!([{"start": "1", "width": "0", "placed": "1"}, {"start": "2", "placed": "0"}]);
+    assert_eq!(with(cut), refused(ExtentFault::Unread), "a list whose second entry does not read");
+    assert_eq!(with(Value::Null), Ok("hello".into()), "none named: what the publication placed");
+    assert_eq!(with(json!([])), Ok("hel".into()), "an empty list changes nothing of the base");
+    assert_eq!(with(json!("all")), refused(ExtentFault::Unread));
+}
+
+#[test]
+fn a_part_too_long_is_asked_again_as_halves_and_an_empty_file_costs_no_read() {
+    let read = |n: usize| ("doc_metadata", n);
+    let of = |length: usize, most: Option<u64>| {
+        let text: String = ('a'..='z').cycle().take(length).collect();
+        let (mut world, _) = one_version(&text, |_| ());
+        world.most = most;
+        let (bytes, asked) = bytes_of(&Scripted::over(world));
+        assert_eq!(bytes, Ok(text));
+        asked
+    };
+    assert_eq!(of(0, None), counts(&[read(1)]));
+    assert_eq!(of(131_072, None), counts(&[read(1), ("retrieve_v", 1)]));
+    assert_eq!(of(131_073, None), counts(&[read(1), ("retrieve_v", 2)]));
+    assert_eq!(of(101, Some(60)), counts(&[read(1), ("retrieve_v", 3)]), "one part refused once");
+
+    // The same where the answer passes the dialer's cap.
+    struct Capped(Arc<Fake>);
+    impl Dialer for Capped {
+        fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
+            let frame = fake::frame(req);
+            let answer = self.0.exchange(origin, req);
+            match frame["specs"][0]["span"]["width"].as_str().and_then(|width| width.strip_prefix("0.")?.parse::<u64>().ok()) {
+                Some(width) if width > 60 => Err(DialError::TooLarge { cap: MAX_ANSWER_BYTES }),
+                _ => answer,
+            }
+        }
+        fn stream(&self, _: &Origin, _: &RequestHead, _: &mut dyn std::io::Read, _: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+            unreachable!("no read of a tree streams")
+        }
+    }
+    let text: String = ('a'..='z').cycle().take(101).collect();
+    let mut scripted = Scripted::over(one_version(&text, |_| ()).0);
+    scripted.board = Board::new(fake::origin(), Capped(scripted.fake.clone()));
+    assert_eq!(bytes_of(&scripted), (Ok(text), counts(&[read(1), ("retrieve_v", 3)])));
+}
+
+#[test]
+fn a_file_longer_than_the_caller_takes_is_refused_before_its_bytes_are_read() {
+    let (world, version) = one_version("hello", |_| ());
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let found = reader.current(TREE).unwrap();
+    scripted.asked();
+    assert_eq!(reader.bytes(&found, "a", 4), Err(Refusal::TooLong { address: version.clone(), extent: 5, most: 4 }));
+    assert_eq!(scripted.asked(), counts(&[("doc_metadata", 1)]));
+    assert_eq!(reader.bytes(&found, "a", 5).unwrap().bytes, b"hello");
+    assert_eq!(reader.bytes(&found, "b", 5), Err(Refusal::NoPath { snapshot: found.acted.snapshot.clone(), path: "b".into() }));
+    // One position that holds a value of many bytes.
+    scripted.land(|world| world.docs.get_mut(&version).unwrap().arranged[0].1 = Some(b"a long value".to_vec()));
+    assert_eq!(reader.bytes(&found, "a", 5), Err(Refusal::TooLong { address: version, extent: 5, most: 5 }));
+}
+
+#[test]
+fn a_run_its_reader_may_not_read_refuses_the_file_and_names_where_it_was_written() {
+    let (world, version) = one_version("hello", |doc| doc.arranged[3] = ("1.0.3.0.8".into(), None));
+    assert_eq!(bytes_of(&Scripted::over(world)).0, Err(Refusal::WithheldRun { address: version, origin: "1.0.3.0.8".into() }));
+}
+
+// ── a private tree ────────────────────────────────────────────────────────
+
+/// Lands a private tree of one draft at three states, and returns its
+/// snapshots.
+fn private_tree(world: &mut World) -> [String; 3] {
+    let record = world.record("1.0.1.0.20", stated("first_import", Some(&commit("aaaa"))));
+    world.doc(OTHER, false).doc(&doc(1), false);
+    world.docs.get_mut(&record).unwrap().published = false;
+    world.docs.get_mut(&doc(1)).unwrap().arranged = b"draft".iter().map(|b| (doc(1), Some(vec![*b]))).collect();
+    let path = world.path(OTHER, &record, "a", &doc(1));
+    let first = world.snapshot(OTHER, Some(&record), &[&doc(1), &path], None);
+    let second = world.snapshot(OTHER, Some(&record), &[&doc(1), &path], Some(&first));
+    let third = world.snapshot(OTHER, Some(&record), &[&doc(1), &path], Some(&second));
+    [first, second, third]
+}
+
+#[test]
+fn every_answer_over_a_private_tree_says_that_it_pins_nothing() {
+    let mut world = World::new();
+    let [first, _, third] = private_tree(&mut world);
+    let words = world.say("1.0.1.0.20", "label");
+    world.typed(OTHER, vec![words], vec![span(OTHER, 1)], T_TITLE);
+    let first_at = world.at(&first);
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let record = "1.0.1.0.20";
+    let found = reader.current(OTHER).unwrap();
+    assert!(!found.state.pins());
+    let says = |notices: &[Notice]| assert_eq!(notices.iter().filter(|notice| **notice == Notice::PinsNothing).count(), 1, "{notices:?}");
+    says(&found.acted.notices);
+    says(&found.at("a").unwrap().acted.notices);
+    says(&reader.bytes(&found, "a", 99).unwrap().acted.notices);
+    says(&reader.at_address(&first).unwrap().acted.notices);
+    says(&reader.at_position(OTHER, first_at).unwrap().acted.notices);
+    let by_commit = reader.at_commit(OTHER, "aaaa").unwrap();
+    says(&by_commit.acted.notices);
+    assert_eq!((by_commit.acted.snapshot, by_commit.others.len()), (third, 2));
+    says(&reader.names_of(&doc(1), Where::Tree(OTHER)).unwrap().trees[0].notices);
+    says(&reader.names_of(&doc(1), Where::Everywhere).unwrap().trees[0].notices);
+    says(&reader.of_record(record).unwrap().notices);
+    says(&reader.of_version(OTHER, &doc(1)).unwrap().notices);
+    says(&reader.made(&first).unwrap().acted.notices);
+    says(&reader.authors(OTHER, record).unwrap().acted.notices);
+    says(&reader.label(OTHER).unwrap().unwrap().notices);
+}
+
+#[test]
+fn a_private_trees_state_is_walked_afresh_and_one_taken_back_says_so() {
+    let mut world = World::new();
+    let [first, second, third] = private_tree(&mut world);
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let found = reader.current(OTHER).unwrap();
+    assert_eq!((found.acted.snapshot.as_str(), &found.acted.notices), (third.as_str(), &vec![Notice::PinsNothing]));
+    let file = found.state.names().of(&doc(1)).unwrap();
+    assert_eq!((file.path.as_str(), &file.version), ("a", &None), "it names the document and no version");
+    assert_eq!(reader.bytes(&found, "a", 99).unwrap().bytes, b"draft");
+
+    // The draft edited, and the last snapshot taken back, between two reads.
+    let retracted_at = scripted.land(|world| {
+        world.docs.get_mut(&doc(1)).unwrap().arranged.push((doc(1), Some(b"!".to_vec())));
+        world.retract(&third);
+        world.position
+    });
+    assert_eq!(reader.bytes(&found, "a", 99).unwrap().bytes, b"draft!", "the same state, and other bytes");
+    assert_eq!(reader.current(OTHER).unwrap().acted.snapshot, second);
+    let taken = [Notice::NotCurrent { current: Some(second.clone()) }, Notice::TakenBack { at: Some(retracted_at) }, Notice::PinsNothing];
+    assert_eq!(reader.at_address(&third).unwrap().acted.notices, taken, "and never that it never was current");
+    assert_eq!(reader.made(&third).unwrap().acted.notices, taken);
+
+    // Its first taken back, no later one follows an honored one.
+    scripted.land(|world| world.retract(&first));
+    assert_eq!(reader.current(OTHER), Err(Refusal::NoState { tree: OTHER.into(), reached: Reached::Snapshots }));
+
+    // One that names a version is no private tree's state, and a reader who
+    // may not read the tree is told that.
+    scripted.land(|world| {
+        let version = world.version(&doc(2), 1, "x");
+        let path = world.path(OTHER, "1.0.1.0.20", "b", &doc(2));
+        let bad = world.snapshot(OTHER, Some("1.0.1.0.20"), &[&version, &path], None);
+        assert_eq!(world.links.values().filter(|(address, ..)| *address == bad).count(), 1);
+    });
+    let Err(Refusal::Broken { fault, .. }) = reader.current(OTHER) else { panic!("a version in a private tree") };
+    assert_eq!(fault, Fault::Stray { address: format!("{}.1", doc(2)) });
+    scripted.land(|world| world.withheld.insert(OTHER.into()));
+    for refused in [scripted.reader().current(OTHER), scripted.reader().at_address(&second)] {
+        assert_eq!(refused, Err(Refusal::Withheld { address: OTHER.into() }));
+    }
+}
+
+// ── what is kept ──────────────────────────────────────────────────────────
+
+#[test]
+fn a_cold_read_of_ten_thousand_names_asks_by_lists_and_a_warm_one_twice() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let mut folders: Vec<String> = Vec::new();
+    for folder in 0..100u32 {
+        let mut names: Vec<String> = Vec::new();
+        for k in 0..100u32 {
+            let document = doc(folder * 100 + k);
+            names.push(world.version(&document, 1, ""));
+            names.push(world.path(TREE, &record, &format!("d{folder:02}/f{k:02}"), &document));
+        }
+        folders.push(world.piece(TREE, &names.iter().map(String::as_str).collect::<Vec<_>>()));
+    }
+    let root = world.piece(TREE, &folders.iter().map(String::as_str).collect::<Vec<_>>());
+    let snapshot = world.snapshot(TREE, Some(&record), &[&root], None);
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let found = reader.current(TREE).unwrap();
+    assert_eq!((found.state.names().len(), found.state.named()), (10_000, 20_101));
+    let cold = scripted.asked();
+    // The tree and three lists of versions; the piece, the folders and three
+    // lists of name links; three lists of words; two listings and the
+    // owner's.
+    assert_eq!(cold, counts(&[("doc_metadata", 4), ("read_link", 5), ("retrieve_i", 3), ("window_ftt", 3)]));
+    let requests: usize = cold.values().sum();
+    assert!(requests < 60 && requests * 100 < 10_000, "{requests} requests");
+
+    // The current state again, and by its address.
+    assert_eq!(reader.current(TREE).unwrap(), found);
+    assert_eq!(scripted.asked(), counts(&[("window_ftt", 2)]), "a query for a successor and one for the owner's listing");
+    assert_eq!(reader.at_address(&snapshot).unwrap(), found);
+    assert_eq!(scripted.asked(), counts(&[("window_ftt", 2)]));
+}
+
+/// Returns the names of the files under `folder`, by their path there.
+fn files(folder: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().map(Result::unwrap) {
+        let name = entry.file_name().into_string().unwrap();
+        if entry.path().is_dir() {
+            names.extend(files(&entry.path()).into_iter().map(|inner| format!("{name}/{inner}")));
+        } else {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+#[test]
+fn a_kept_file_serves_its_own_board_and_tree_and_is_never_an_authority() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut world = World::new();
+    let [first, _, third, inert] = three_states(&mut world);
+    private_tree(&mut world);
+    world.chain = Some([7; 32]);
+    let here = hex::encode(&[7; 32]);
+    let scripted = Scripted::over(world);
+    let answers = |reader: &mut Reader<'_>| (reader.current(TREE), reader.at_address(&first), reader.at_address(&inert), reader.at_commit(TREE, "aaaa2"), reader.current(OTHER));
+    let told = answers(&mut scripted.reader());
+    let mut keeping = scripted.reader().keeping(folder.path());
+    assert_eq!(answers(&mut keeping), told);
+    assert_eq!(files(folder.path()), Vec::<String>::new(), "nothing is written unasked");
+    let file = folder.path().join(&here).join(format!("{TREE}.json"));
+    assert_eq!(keeping.save().unwrap(), [file.as_path()]);
+    assert_eq!(files(folder.path()), [format!("{here}/{TREE}.json")], "and nothing of a private tree");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains(&format!("{OTHER}.")), "{text}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&file), mode(file.parent().unwrap())), (0o600, 0o700));
+    }
+
+    // Another reader starts from it: no listing of the chain and no link of
+    // the current state is read again, and what landed since is found.
+    scripted.asked();
+    let mut warm = scripted.reader().keeping(folder.path());
+    assert_eq!(warm.current(TREE), told.0);
+    // The words, the successor and the owner's listing; the board's own name
+    // was read once, by the reader before.
+    assert_eq!(scripted.asked(), counts(&[("retrieve_i", 1), ("window_ftt", 2)]));
+    assert_eq!(answers(&mut warm), told);
+    let names = [format!("{}.3", doc(1)), format!("{TREE}.0.2.1")];
+    let landed = scripted.land(|world| world.snapshot(TREE, None, &[&names[0], &names[1]], Some(&third)));
+    assert_eq!(warm.current(TREE).unwrap().acted.snapshot, landed);
+    assert_eq!(warm.save().unwrap(), [file.as_path()], "written over its own");
+    assert_eq!(files(folder.path()).len(), 1);
+
+    // Removed, every answer is the same.
+    let kept = answers(&mut scripted.reader().keeping(folder.path()));
+    fs::remove_file(&file).unwrap();
+    assert_eq!(answers(&mut scripted.reader().keeping(folder.path())), kept);
+}
+
+#[test]
+fn a_kept_file_of_another_board_or_tree_or_one_torn_is_set_aside() {
+    let folder = tempfile::tempdir().unwrap();
+    // Another board, whose tree at the same address holds another state.
+    let mut world = World::new();
+    let (version, path, record) = one_file(&mut world, TREE);
+    world.snapshot(TREE, Some(&record), &[&version, &path], None);
+    world.chain = Some([1; 32]);
+    let theirs = Scripted::over(world);
+    let mut reader = theirs.reader().keeping(folder.path());
+    reader.current(TREE).unwrap();
+    let their_file = reader.save().unwrap().remove(0);
+    let (their_bytes, there) = (fs::read_to_string(&their_file).unwrap(), hex::encode(&[1; 32]));
+
+    let mut world = World::new();
+    let three = three_states(&mut world);
+    world.chain = Some([2; 32]);
+    let scripted = Scripted::over(world);
+    let told = scripted.reader().current(TREE).unwrap();
+    assert_eq!(told.acted.snapshot, three[2]);
+    let here = hex::encode(&[2; 32]);
+    let file = folder.path().join(&here).join(format!("{TREE}.json"));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let torn = &their_bytes[..their_bytes.len() / 2];
+    let misplaced = [their_bytes.clone(), their_bytes.replace(&there, &here).replace(&format!("\"tree\":\"{TREE}\""), &format!("\"tree\":\"{OTHER}\"")), torn.to_string(), "{}".into(), String::new()];
+    for (k, bytes) in misplaced.iter().enumerate() {
+        fs::write(&file, bytes).unwrap();
+        let mut reader = scripted.reader().keeping(folder.path());
+        assert_eq!(reader.current(TREE).unwrap(), told, "file {k}");
+        assert!(!file.exists(), "file {k} is set aside");
+        let aside = file.with_file_name(format!("{TREE}.json.aside.{}", k + 1));
+        assert_eq!(fs::read_to_string(aside).unwrap(), *bytes, "file {k} stands whole beside its name");
+    }
+    // One that came to stand there after the tree was read is set aside
+    // before this board's is written.
+    let mut reader = scripted.reader().keeping(folder.path());
+    reader.current(TREE).unwrap();
+    fs::write(&file, &their_bytes).unwrap();
+    assert_eq!(reader.save().unwrap(), [file.as_path()]);
+    assert_eq!(fs::read_to_string(file.with_file_name(format!("{TREE}.json.aside.6"))).unwrap(), their_bytes);
+    assert_eq!(scripted.reader().keeping(folder.path()).current(TREE).unwrap(), told);
+
+    // A board that serves no chain keeps nothing.
+    let empty = tempfile::tempdir().unwrap();
+    scripted.land(|world| world.chain = None);
+    let unnamed = fake::board(&scripted.fake);
+    let mut reader = Reader::new(&unnamed, None).keeping(empty.path());
+    assert_eq!((reader.current(TREE).unwrap(), reader.save().unwrap()), (told, vec![]));
+    assert_eq!(files(empty.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_read_that_fails_is_the_reads_own_refusal_and_never_an_absence() {
+    // The first request, the second, and so on, each refused for a cause of
+    // the board's own, up to one more than the find sends.
+    let mut world = World::new();
+    three_states(&mut world);
+    let whole = Scripted::over(world);
+    whole.reader().at_commit(TREE, "aaaa2").unwrap();
+    let requests: usize = whole.asked().values().sum();
+    assert_eq!(requests, 8);
+    let world = whole.world.clone();
+    for failing in 0..requests {
+        let (answering, count) = (world.clone(), Mutex::new(0));
+        let fake = Fake::new(move |req| {
+            let mut count = count.lock().unwrap();
+            *count += 1;
+            let frame = fake::frame(req);
+            fake::json(200, if *count == failing + 1 { rejected(frame["op"].as_str().unwrap(), "scan_busy", None) } else { answering.lock().unwrap().answer(&frame) })
+        });
+        let board = fake::board(&fake);
+        let answer = Reader::new(&board, None).at_commit(TREE, "aaaa2");
+        assert!(matches!(&answer, Err(Refusal::Halt(Halt::Refused(refused))) if refused.code == "scan_busy"), "request {failing}: {answer:?}");
+    }
+    // The session's end is told by itself.
+    let fake = Fake::new(|_| fake::closed());
+    let board = fake::board(&fake);
+    let token = Token::parse(&"0".repeat(32)).unwrap();
+    assert_eq!(Reader::new(&board, Some(&token)).current(TREE), Err(Refusal::SessionEnded));
+}

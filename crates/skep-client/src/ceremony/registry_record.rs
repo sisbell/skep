@@ -76,7 +76,7 @@ use skep_registry::{
 
 use super::attest_member;
 use crate::address::{document_of, parse_address};
-use crate::board::{acked_addr, acked_at, answers, frames, Answer, Board, HistoryRow, LinkValue, ListFault, Rejection, Token};
+use crate::board::{acked_addr, acked_at, answers, frames, value_read, Answer, Board, HistoryRow, LinkValue, ListFault, Rejection, Token, ValueRead};
 use crate::ceremony::deposit::{closed_face, shape_face, verified_atom};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, RecordFrame, Signer};
@@ -917,15 +917,17 @@ impl<'b> Atoms<'b> {
     /// Reads the bytes of the atom at `atom`, arranged in `home`.
     ///
     /// `None` where the home is not registered or holds no content, where
-    /// its arrangement does not hold the atom, and where the value there
-    /// is no atom's.
+    /// its arrangement does not hold the atom, and where the value there is no
+    /// atom's, or is one this reader may not read: any account may arrange
+    /// such a value in a home of its own.
     ///
     /// # Errors
     ///
     /// The death signal under the token, faced; the board's refusal of a
-    /// read other than `doc_not_registered` at the home; an extent that does
-    /// not read, faced as the board's fault and never a home of no content
-    /// (SP-14); and [`Board::op`]'s errors.
+    /// read other than `doc_not_registered` at the home; an extent, an image
+    /// or a value that does not read, faced as the board's fault and never a
+    /// home of no content or an atom that is not there (SP-14); and
+    /// [`Board::op`]'s errors.
     pub fn read(&mut self, home: &str, atom: &str) -> Result<Option<Vec<u8>>, Halt> {
         let during = "reading a record";
         let held = |maps: &[(String, u64, Vec<answers::ImageIspan>)]| maps.iter().find(|(h, ..)| h == home).and_then(|(_, _, runs)| answers::ordinal_of(runs, atom));
@@ -941,7 +943,7 @@ impl<'b> Atoms<'b> {
                     return Ok(None);
                 }
                 let image = imaged(self.board, self.token, &frames::image(home, 1, extent), during)?;
-                let Some(runs) = answers::image_ispans(&image, extent) else { return Ok(None) };
+                let runs = answers::image_ispans(&image, extent).ok_or_else(|| shape_face(&image))?;
                 self.maps.retain(|(h, ..)| h != home);
                 self.maps.push((home.to_string(), extent, runs));
                 let Some(ordinal) = held(&self.maps) else { return Ok(None) };
@@ -949,7 +951,11 @@ impl<'b> Atoms<'b> {
             }
         };
         let v = answered(self.board, self.token, &frames::retrieve_v(home, ordinal, 1), during)?;
-        Ok(answers::first_atom(&v))
+        match value_read(&v) {
+            Some(ValueRead::Atom(bytes)) => Ok(Some(bytes)),
+            Some(ValueRead::Other | ValueRead::Withheld) => Ok(None),
+            None => Err(shape_face(&v)),
+        }
     }
 }
 
@@ -1202,6 +1208,44 @@ mod tests {
         assert_eq!(empty.log(), ["POST /op retrieve_doc_v_span_set"], "a home with no content is asked nothing more");
         let unminted = Fake::new(|_| fake::json(200, json!({"code": "doc_not_registered", "disposition": "permanent", "op": "retrieve_doc_v_span_set", "resp": "rejected"})));
         assert_eq!(endpoint_history(&fake::board(&unminted), None, HOME), Ok(Vec::new()), "a home not yet minted holds no deposit");
+    }
+
+    /// A record's bytes that do not read are never no record (SP-14).
+    ///
+    /// The home's I-map with a run that does not parse, runs past the home's
+    /// length or no list, and a value whose answer is another kind of answer,
+    /// holds no item or holds bytes that do not decode: the reader halts at
+    /// each. An atom the map does not hold is none, and so is a value that
+    /// reads and is no atom's, one the reader may not read among them: any
+    /// account may arrange one in a home of its own.
+    #[test]
+    fn an_atom_whose_map_or_value_does_not_read_is_never_said_to_be_absent() {
+        let atom = format!("{HOME}.0.1.4");
+        let held = json!([{"i_start": atom, "width": "1"}]);
+        let delivery = |items: Value| json!({"as_of": 9, "items": items, "resp": "delivery"});
+        let read = |runs: Value, value: Value| {
+            let fake = Fake::new(move |req| {
+                fake::json(200, match fake::frame(req)["op"].as_str() {
+                    Some("retrieve_doc_v_span_set") => json!({"as_of": 9, "resp": "span_set", "set": [{"start": "1.1", "width": "0.3"}]}),
+                    Some("image") => json!({"as_of": 9, "resp": "ispans", "ispans": runs}),
+                    Some("retrieve_v") => value.clone(),
+                    other => panic!("the atom's read sends no {other:?}"),
+                })
+            });
+            Atoms::new(&fake::board(&fake), None).read(HOME, &atom)
+        };
+        let record = delivery(json!([{"atom": "REC"}]));
+        assert_eq!(read(held.clone(), record.clone()), Ok(Some(b"REC".to_vec())), "the premise");
+        for runs in [json!([{"i_start": atom, "width": "x"}]), json!([{"i_start": atom, "width": "9"}]), json!("x"), Value::Null] {
+            assert!(read(runs.clone(), record.clone()).is_err(), "a map unread: {runs}");
+        }
+        for value in [json!({"as_of": 9, "resp": "addrs", "addrs": []}), delivery(Value::Null), delivery(json!([])), delivery(json!([{"atom_hex": "zz"}])), delivery(json!([{"atom": 7}]))] {
+            assert!(read(held.clone(), value.clone()).is_err(), "a value unread: {value}");
+        }
+        assert_eq!(read(json!([{"i_start": format!("{HOME}.0.1.7"), "width": "3"}]), record), Ok(None), "an atom the home does not arrange");
+        for other in [json!([{"content": "x"}]), json!([{"withheld": {"origin": "1.0.3.0.64", "width": "1"}}])] {
+            assert_eq!(read(held.clone(), delivery(other.clone())), Ok(None), "{other}");
+        }
     }
 
     /// A home in more runs than one answer carries is read whole.

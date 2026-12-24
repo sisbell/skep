@@ -172,9 +172,11 @@ its end.
   - `skep_kernel::kernel` (the open's order)
   - `skep_blobs::store` (the two read-only doors)
   - `skepd::server` (the start's order) and `skep_core::auth::blocked` (the list read first)
+  - `skepd::tools` (the inventory's store judged ahead of the journal's open)
+  - `skep_client::ceremony::import` (a typed path looked for before a question is asked)
   - `skep_provision::args` and `skep_provision::statedir` (a start refuses what would fail later)
 
-  **Checked by:** `crates/skepd/tests/it/open.rs` (`a_misspelled_variable_stops_the_start_before_the_directory_is_touched`, `a_link_under_blobs_is_refused_before_the_engines_open_touches_the_directory`, `a_held_port_refuses_in_milliseconds_with_the_bind_line_and_creates_no_directory`, `the_registry_root_under_the_reclaiming_default_stops_before_the_directory_is_touched`); `crates/skepd/tests/it/checkpoint_settings.rs` (`the_registry_root_opens_under_never_alone_at_every_library_door`); `crates/skep-blobs/tests/it/reopen.rs` (`a_link_at_a_name_open_acts_on_fails_the_open_and_touches_nothing`).
+  **Checked by:** `crates/skepd/tests/it/open.rs` (`a_misspelled_variable_stops_the_start_before_the_directory_is_touched`, `a_link_under_blobs_is_refused_before_the_engines_open_touches_the_directory`, `a_held_port_refuses_in_milliseconds_with_the_bind_line_and_creates_no_directory`, `the_registry_root_under_the_reclaiming_default_stops_before_the_directory_is_touched`); `crates/skepd/tests/it/checkpoint_settings.rs` (`the_registry_root_opens_under_never_alone_at_every_library_door`); `crates/skep-blobs/tests/it/reopen.rs` (`a_link_at_a_name_open_acts_on_fails_the_open_and_touches_nothing`); `crates/skepd/tests/it/tools.rs` (`a_copy_made_by_hard_links_is_refused_with_nothing_written_to_it_or_to_the_board`, `a_copy_whose_store_is_itself_a_link_is_refused_by_name`).
   **Closed:** #245, #381, #408, #484, #485, #1058. From P13.
 
 ## What is said, and by whom
@@ -287,7 +289,11 @@ its end.
   - `skep_client::board` (its `answers` and the change feed's page). A list of an answer that holds an entry that does not read is said unread. It is never answered as a shorter list. No list is never answered as an empty one. Every caller faces an unread list in its own words, and nothing is written over it. A signed list that does not read is never said to be empty.
   - `skep_client::share`. A sharing record that does not read is named, and ends the read. It is never read as naming fewer accounts, which would be a grant to every account. It is never read as no record. No grant and no revocation is written after it.
   - `skep_client::board` (`content_extent`, the feed's page and `/health`). A document's length that does not read is said unread, never 0. A page that does not say where it ends or whether more stands is no page. A health answer that does not say the board's position is no answer, never position 0. The shell reads a length, a find and a document's claims by the same readers.
-  - `skep_client::share` and `skep_client::derive::records`. The board's refusal of one link's read ends the read, naming the link. A link that is not there has an answer of its own, so a refusal is never read as no record. A link that another account made too heavy to read ends no walk. It is told by the one slot that says whose record it is.
+  - `skep_client::share` and `skep_client::derive::records`. The board's refusal of one link's read ends the read, naming the link. A link that is not there has an answer of its own, so a refusal is never read as no record. A link that another account made too heavy to read ends no walk. Of the records of sharing, it is told by the one slot that says whose record it is. No credential record weighs so much, so such a link is none, whomever it names.
+  - `skep_client::derive::records` and `skep_client::ceremony::enumerate`. A link that a search answered is kept only where its type and its target are exactly the ones searched for. Any other that reads is no record, whatever else it holds. One whose type or target does not read halts, since it could be the record.
+  - `skep_client::derive::records`, `skep_client::ceremony::deposit` and `skep_client::ceremony::registry_record`. A record's home whose map does not read halts, and so does a value whose answer does not read. Neither is a record that did not read back, nor one that is not there.
+  - `skep_client::board` (`key_set`, `challenge` and `chain_at`). A key's grade, a set's position, a challenge's principal and a chain value's position are each said, or the answer is a fault. None is guessed.
+  - `skep_client::merge::journal`. A page whose link does not lie past the cursor it was asked from ends the find. No journal is minted for it.
   - `skep_shell::hold`. A feed row whose documents do not all read may be the write that changed any of them. It marks every held line for a new look.
   - `skep_client::search::consumer`. A discovery read of the grants a session holds may be refused, run past what the client reads, or not read. It leaves standing the grants its last answer named. A feed row whose documents do not all read is counted as a change not placed. A refresh reads the feed again. It leaves the count at the rows that still do not read, and clears none where it does not end. A link that did not read is remembered as nothing, and asked for again.
   - `skep_client::merge::record`. A record lookup counts a record no candidate in two cases alone. Its journal is withheld, unregistered or past the image read's budget (`image`), or its atom is unarranged. The lookups are the current record's (`current`), the composition's prior records, and the read-first of the landing and of the take-backs. Every other refusal of a read is answered as itself, the session's end among them, never as no record standing.
@@ -301,17 +307,22 @@ its end.
   - `crates/skep-shell/src/sessions/tests.rs` (`a_retirement_read_names_its_position_whatever_its_hand`, `a_board_term_is_read_only_where_the_boards_head_record_reads`)
   - `crates/skep-shell/src/hold/tests/labels.rs` (`a_failed_read_leaves_what_an_earlier_read_named_and_labels_are_inert`)
   - `crates/skep-shell/src/hold/tests/write.rs` (`a_signed_burst_over_an_unreadable_head_record_is_held_and_sent_once_it_reads`)
-  - `crates/skep-client/src/board/tests.rs` (`a_head_record_present_but_unreadable_halts_and_only_an_absent_one_is_none`, `the_board_head_tells_an_owed_head_from_a_board_no_one_has_claimed`, `a_page_with_no_list_of_changes_is_no_page`, `an_end_a_more_or_a_head_that_is_not_said_is_no_answer_the_wire_gives`)
+  - `crates/skep-client/src/board/tests.rs` (`a_head_record_present_but_unreadable_halts_and_only_an_absent_one_is_none`, `the_board_head_tells_an_owed_head_from_a_board_no_one_has_claimed`, `a_page_with_no_list_of_changes_is_no_page`, `an_end_a_more_or_a_head_that_is_not_said_is_no_answer_the_wire_gives`, `a_grade_a_position_or_a_principal_that_is_not_said_is_no_answer_the_wire_gives`)
   - `crates/skep-client/src/publication/tests.rs` (`a_damaged_head_record_sends_nothing_claimed_or_not`, `the_boards_own_board_unavailable_is_head_unreadable_signed_or_not`, `a_list_of_an_answer_that_does_not_read_is_a_fault_and_nothing_is_sent_past_it`)
   - `crates/skep-client/src/merge/tests/scripted/land.rs` (`claims_at_a_daughter_that_do_not_read_end_the_landing_with_nothing_sent`, `a_page_that_does_not_move_ends_the_landing_and_the_last_page_holds_the_newest_record`)
   - `crates/skep-client/src/merge/tests/scripted/undo.rs` (`a_marker_whose_sides_do_not_all_read_is_refused_with_nothing_sent`)
   - `crates/skep-client/src/share/tests.rs` (`a_claimed_board_serving_no_head_record_sends_no_grant_and_an_unclaimed_one_sends_it_unsigned`, `a_record_whose_reader_does_not_read_is_said_unread_and_nothing_is_written_over_it`, `a_record_whose_read_is_refused_ends_every_read_and_nothing_is_written_over_it`, `a_record_another_made_too_heavy_to_read_ends_no_list_of_what_is_shared`)
   - `crates/skep-client/src/board/answers/tests.rs` (`every_list_of_an_answer_is_read_whole_or_said_unread`, `a_length_that_does_not_read_is_never_nothing`)
-  - `crates/skep-client/src/derive/records/tests.rs` (`a_credential_link_that_does_not_read_ends_the_read_and_an_absent_one_is_none`)
-  - `crates/skep-client/src/ceremony/deposit.rs` (`a_length_that_does_not_read_is_never_a_home_of_nothing`)
+  - `crates/skep-client/src/derive/records/tests.rs` (`a_credential_link_that_does_not_read_ends_the_read_and_an_absent_one_is_none`, `a_link_too_heavy_to_read_is_never_this_accounts_record_and_the_record_beside_it_is_read`, `a_link_is_kept_only_where_its_type_and_its_to_are_exactly_the_ones_asked`, `a_record_whose_value_does_not_read_ends_the_read_and_one_not_arranged_is_none`)
+  - `crates/skep-client/tests/it/heavy_links.rs` (`another_accounts_oversized_link_stops_no_recovery`, `another_accounts_oversized_link_stops_no_retirement_and_no_rotation`, `another_accounts_oversized_link_stops_no_handoff_and_no_hire`, `a_heavy_claim_or_a_heavy_link_at_home_stops_no_walk`)
+  - `crates/skep-cli/tests/it/ceremonies.rs` (`verify_and_bind_end_beside_another_accounts_oversized_link`)
+  - `crates/skep-client/src/ceremony/deposit.rs` (`a_length_that_does_not_read_is_never_a_home_of_nothing`, `a_read_back_that_does_not_read_is_never_a_mismatch`)
+  - `crates/skep-client/src/ceremony/registry_record.rs` (`an_atom_whose_map_or_value_does_not_read_is_never_said_to_be_absent`)
+  - `crates/skep-client/src/ceremony/enumerate.rs` (`a_heavy_link_or_one_of_another_type_is_no_enrollment_of_a_homes`)
+  - `crates/skep-client/src/merge/tests/scripted/journals.rs` (`a_board_that_repeats_a_page_ends_the_find_and_mints_nothing`)
   - `crates/skep-shell/src/attest/tests.rs` (`an_answer_that_does_not_read_ends_the_composition_with_nothing_signed`)
   - `crates/skep-shell/src/shell/tests/merge.rs` (`claims_at_a_daughter_that_do_not_read_are_said_and_nothing_is_composed`)
-  - `crates/skep-client/src/ceremony/trail.rs` (`a_trail_that_does_not_read_is_never_said_to_be_absent`)
+  - `crates/skep-client/src/ceremony/trail.rs` (`a_trail_that_does_not_read_is_never_said_to_be_absent`, `a_claim_too_heavy_to_read_or_of_another_type_is_no_trail`)
   - `crates/skep-client/src/derive.rs` (`a_signed_list_that_does_not_read_is_never_said_to_be_empty`)
   - `crates/skep-client/src/search/tests.rs` (`a_discovery_that_fails_keeps_the_grants_the_last_one_answered`, `a_row_whose_documents_do_not_all_read_is_a_change_not_placed`, `a_refresh_that_does_not_end_clears_no_count_and_the_next_poll_goes_on`, `a_link_the_index_could_not_read_is_asked_for_again_and_a_heavy_one_once`)
   - `crates/skep-client/src/merge/tests/scripted/land_refusals.rs` (`a_claimed_board_serving_no_head_record_lands_nothing_and_an_unclaimed_one_lands_unsigned`, `a_landing_that_stands_writes_its_record_unsigned_while_the_head_is_owed`)
@@ -326,7 +337,9 @@ its end.
   debug form.
   **Holds it:**
   - `skep_shell::refs`, `skep_shell::log` and `skep_shell::person`
-  - `skep_shell::script` and `skep_shell::dev_arm` (a refused script line named by its number; what a script typed never said)
+  - `skep_shell::script` and `skep_shell::dev_arm` (a refused script line named by its number; what a script typed never said, a path only where something stands at it)
+  - `skep_client::board` (an answer that is not JSON told by its length and the parser's words)
+  - `skep_client::ceremony::import` (a typed path that names no file never said back)
   - `skep_client::ceremony` (a wrong answer at a confirmation or a pick, never shown back)
   - `skep_cli::commands` (the same at a share; no line of a reply in `bind`'s halts)
   - `skep_client::halt` (a face's path beside its words, never in them)
@@ -342,7 +355,9 @@ its end.
   - `crates/skep-shell/src/shell/tests/door.rs` (`a_shells_options_print_no_seed`, `a_face_about_a_file_crosses_as_its_words_and_its_path_is_said_on_talk`)
   - `crates/skep-shell/src/person/tests.rs` (`a_walks_halt_crosses_as_its_refusal_naming_no_path`)
   - `crates/skep-shell/src/script.rs` (`no_part_of_a_seed_is_shown_for_a_line_that_is_refused`)
-  - `crates/skep-shell/src/dev_arm.rs` (`no_part_of_a_seed_is_said_for_a_line_that_is_understood`)
+  - `crates/skep-shell/src/dev_arm.rs` (`no_part_of_a_seed_is_said_for_a_line_that_is_understood`, `a_path_a_script_typed_is_said_only_where_something_stands_there`)
+  - `crates/skep-client/src/board/tests.rs` (`an_answer_cut_short_shows_no_part_of_a_token`)
+  - `crates/skep-client/tests/it/recover.rs` (`a_seed_typed_for_a_files_path_is_never_shown`)
   - `crates/skep-cli/src/commands/tests.rs` (`a_wrong_answer_at_the_shares_confirmation_is_never_shown_back`)
   - `crates/skep-client/src/store/tests.rs` (`every_face_about_a_file_names_its_path_beside_its_words_and_never_in_them`)
   - `crates/skep-client/tests/it/backup.rs` (`the_destroy_offer_names_its_anchor_and_says_the_files_path_natively_before_it`)

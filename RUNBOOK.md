@@ -2205,12 +2205,22 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    `unread: {error}`. So a copy that lacks `feed-attest.log`, or holds
    it torn, still proves clean (Restore, step 5).
 
+   It looks at `blobs/` first, before it opens the journal. A copy it
+   refuses there is left as found, with no `kernel.lock` made and no
+   tail cut.
+
    It refuses a copy whose `blobs/` holds a link or a special file the
    store never makes, exit 1. It counts and names them as the open's
    refusal does (Start, step 3):
 
    ```
    skepd inventory: blobs/ holds {n} entries the blob store never makes, and nothing was followed or written through them: {file} has {n} links; … Then try again.
+   ```
+
+   It refuses a copy whose `blobs/` is itself a link, exit 1:
+
+   ```
+   skepd inventory: blobs/ at {dir} is itself a link, which the inventory does not follow: the stored files are another directory's, and prove nothing of this one; put the directory the link leads to in its place, and run the inventory again
    ```
 
    Of the blob store's two logs, it reports what its reading found

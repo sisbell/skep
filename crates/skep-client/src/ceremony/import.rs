@@ -1,8 +1,9 @@
 //! The anchor import step (`client.md` §4a.2 R1; §4a.3) — never a command.
 //!
-//! It takes one anchor, from a file (`--anchor <path>` — a path inside the
-//! store refused ahead of the kept-or-placed question, §3.4; kept-or-placed
-//! asked when the ceremony opens, the destroy-at-end stated,
+//! It takes one anchor, from a file (`--anchor <path>` — a path that names no
+//! file never said back, since a seed can be typed for one (SP-15); a path
+//! inside the store refused ahead of the kept-or-placed question, §3.4;
+//! kept-or-placed asked when the ceremony opens, the destroy-at-end stated,
 //! AUTH-5.54 step 3's file arm), from paper (the 64 hex typed, then a
 //! fingerprint prefix of at least one R42 group, §9 item 35; AUTH-5.41), or
 //! neither — "I hold neither" an answer, the no-artifact face (AUTH-5.16's
@@ -27,6 +28,7 @@
 //! record signed with it, and the anchor's end — its close or its drop —
 //! takes the seed with it.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use skep_identity::{Fingerprint, PublicKey};
@@ -454,20 +456,33 @@ pub fn import_anchor(person: &mut dyn Person, cx: &ImportContext<'_>) -> Result<
 
 /// Runs the file arm.
 ///
-/// The path inside the store is refused ahead of the question; the
-/// destroy-at-end stated; kept-or-placed asked (a secret moment); the file
-/// parsed, its `anchor` member true; AUTH-5.22's facts compared.
+/// The file is looked for before anything is said of its path: a sheet spells
+/// its seed in groups a person may type for a path, so one that names nothing
+/// is not repeated (SP-15), wherever it would lie. Then a path inside the
+/// store is refused ahead of the question; the destroy-at-end stated;
+/// kept-or-placed asked (a secret moment); the file parsed, its `anchor`
+/// member true; AUTH-5.22's facts compared.
 ///
 /// # Errors
 ///
-/// A path inside the store, ahead of the question; an abandoned question;
-/// a file missing, unreadable or mis-pathed; a file cut short — the front
-/// of a key file an export killed inside its write left at its final name
-/// (§4.2), faced as that state and never as a device key's; a file the
-/// parse refuses; a device key's file; and the facts' disagreement. Each
-/// face about the file names its path beside its words, never in them
-/// (§4b.3: the file's pick is native, its path with it).
+/// A path that names no file, that names a folder, or that could not be looked
+/// up, each without the path, with nothing said or asked before it; a path
+/// inside the store, ahead of the question; an abandoned question; a file that
+/// cannot be read; a file cut short — the front of a key file an export killed
+/// inside its write left at its final name (§4.2), faced as that state and
+/// never as a device key's; a file the parse refuses; a device key's file; and
+/// the facts' disagreement. Each face about a file that stands names its path
+/// beside its words, never in them (§4b.3: the file's pick is native, its path
+/// with it).
 fn import_file(person: &mut dyn Person, cx: &ImportContext<'_>, path: &Path) -> Result<Handed, Halt> {
+    let not_shown = "what was typed is not shown, since a sheet's seed can be typed for a path (AUTH-5.67: HALT AND SURFACE, never a fallback)";
+    let act = "check the path and hand it in again; a seed is typed at the PRINT's answer, never here";
+    match std::fs::metadata(path) {
+        Ok(found) if found.is_dir() => return Err(Halt::face("the path typed names a folder, not a file", not_shown, act)),
+        Ok(_) => {}
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Err(Halt::face("the path typed names no file", not_shown, act)),
+        Err(e) => return Err(Halt::face(format!("the path typed could not be looked up: {e}"), not_shown, act)),
+    }
     if cx.store.contains_path(path) {
         return Err(Halt::face_at(
             path,

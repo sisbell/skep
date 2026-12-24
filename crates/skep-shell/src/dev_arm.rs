@@ -11,7 +11,8 @@
 //! typed, the anchor files placed under the provider's own directory, the
 //! re-type declined, no artifact held. Every answer is said on the `Talk`
 //! stream, naming the moment and what was done and never the seed, nor any
-//! text a script typed, which may be one (CLIENT-1332; SP-15): the
+//! text a script typed, which may be one (CLIENT-1332; SP-15): a path a
+//! script typed is said only where something stands at it, and the
 //! sheet a walk shows is kept in this process where a script runs, so its
 //! `retype sheet` can type it back, and dropped by the auto arm, which types
 //! no seed — it leaves the process nowhere. The native statements — those
@@ -224,19 +225,27 @@ impl DevArm {
     /// Answers one anchor file's destination (secret).
     ///
     /// The auto arm places anchor `which` under its own directory; a script
-    /// names a path.
+    /// names a path, said only where something stands there: the folder may be
+    /// one the walk has yet to make, and a seed can be typed for it (SP-15).
     ///
     /// # Errors
     ///
     /// Returns [`Abandoned`] where the script abandons or is exhausted, or
     /// answers another moment's kind.
     pub fn destination(&self, which: usize) -> Result<PathBuf, Abandoned> {
-        let dir = match self.answering("the destination")? {
-            Answering::Auto { anchors } => anchors.join(format!("anchor-{which}")),
-            Answering::Script(Answer::Destination(dir)) => dir,
+        let (dir, shown) = match self.answering("the destination")? {
+            Answering::Auto { anchors } => (anchors.join(format!("anchor-{which}")), true),
+            Answering::Script(Answer::Destination(dir)) => {
+                let stands = stands(&dir);
+                (dir, stands)
+            }
             Answering::Script(other) => return self.wrong_kind("the destination", &other),
         };
-        self.say(format_args!("anchor {which} is placed under {}", dir.display()));
+        if shown {
+            self.say(format_args!("anchor {which} is placed under {}", dir.display()));
+        } else {
+            self.say(format_args!("anchor {which} is placed under the folder the script names, where nothing stands yet (the path is not shown)"));
+        }
         Ok(dir)
     }
 
@@ -273,7 +282,9 @@ impl DevArm {
     /// Answers the anchor import (secret).
     ///
     /// The auto arm holds neither; a script hands a file, types off a sheet,
-    /// types its own, or holds neither.
+    /// types its own, or holds neither. A file's path is said only where
+    /// something stands there, since a seed can be typed for it (SP-15); the
+    /// walk looks for the file itself, and halts where there is none.
     ///
     /// # Errors
     ///
@@ -286,7 +297,11 @@ impl DevArm {
                 Ok(Imported::Neither)
             }
             Answering::Script(Answer::ImportFile(p)) => {
-                self.say(format_args!("the import hands the file {}", p.display()));
+                if stands(&p) {
+                    self.say(format_args!("the import hands the file {}", p.display()));
+                } else {
+                    self.say("the import hands a file, and nothing stands at the path the script names (the path is not shown)");
+                }
                 Ok(Imported::File(p))
             }
             Answering::Script(Answer::ImportSheet(n)) => match self.off_sheet(n) {
@@ -332,6 +347,13 @@ impl DevArm {
             Answering::Script(other) => self.wrong_kind("kept-or-placed", &other),
         }
     }
+}
+
+/// Returns whether something stands at `path`, as the walk will look for it.
+///
+/// A look-up that is refused found nothing there.
+fn stands(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok()
 }
 
 #[cfg(test)]
@@ -443,6 +465,36 @@ mod tests {
         assert!(talked.contains("own text, the row asked for") && !talked.contains("ROW"), "{talked}");
     }
 
+    /// Checks that a path a script typed is said only where something stands.
+    ///
+    /// A seed written for an import's file or for an anchor's destination
+    /// names nothing: the moment is answered with it all the same, and no
+    /// part of it is said on `Talk`, there or where another moment meets the
+    /// line. A file and a folder that stand are said by their paths.
+    #[test]
+    fn a_path_a_script_typed_is_said_only_where_something_stands_there() {
+        const GROUPS: [&str; 16] =
+            ["a1b2", "c3d4", "e5f6", "0718", "293a", "4b5c", "6d7e", "8f90", "1a2b", "3c4d", "5e6f", "7081", "92a3", "b4c5", "d6e7", "f809"];
+        let seed = GROUPS.concat();
+        for (line, own, said) in [(format!("import file {seed}"), "import", Said::File(PathBuf::from(&seed))), (format!("destination {seed}"), "destination", Said::Path(PathBuf::from(&seed)))] {
+            let answers = crate::script::parse(&line).expect("a line the grammar knows");
+            for moment in MOMENTS {
+                let (talk, lines) = talk();
+                let answered = ask(&DevArm::script(answers.clone(), talk), moment);
+                assert_eq!(answered, if moment == own { said.clone() } else { Said::Abandoned }, "`{line}` at {moment}");
+                let talked = lines.lock().unwrap().join("\n");
+                assert!(!talked.is_empty() && !GROUPS.iter().any(|group| talked.contains(group)), "`{line}` at {moment}: {talked}");
+            }
+        }
+        let (file, folder) = (std::env::current_exe().expect("this test's own file"), std::env::temp_dir());
+        for (answer, moment, path) in [(Answer::ImportFile(file.clone()), "import", &file), (Answer::Destination(folder.clone()), "destination", &folder)] {
+            let (talk, lines) = talk();
+            ask(&DevArm::script(vec![answer], talk), moment);
+            let talked = lines.lock().unwrap().join("\n");
+            assert!(talked.contains(&path.display().to_string()), "a path that stands is said at {moment}: {talked}");
+        }
+    }
+
     /// Checks that a sheet too short to type off abandons the walk.
     ///
     /// A sheet whose fingerprint is shorter than the prefix a typed answer
@@ -482,7 +534,7 @@ mod tests {
     /// What a moment answered, a typed seed spelled out.
     ///
     /// It is never read through `Debug`, which hides the seed.
-    #[derive(Debug, PartialEq)]
+    #[derive(Debug, Clone, PartialEq)]
     enum Said {
         Typed(String, String),
         Declined,

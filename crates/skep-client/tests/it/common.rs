@@ -603,6 +603,131 @@ pub fn keyed_sub_account(board: &Board, anchors: &Path, owner: &HybridSigner, n:
     account
 }
 
+// ── ANOTHER ACCOUNT's OVERSIZED LINK ─────────────────────────────────────
+//
+// Any account on a board may write a link in a published document of its own
+// whose type, ends and count of addresses are its to choose. The board takes
+// it as an ordinary link where its type is not exactly a credential's.
+
+/// The daemon, waited on for as long as a build with no optimisation takes
+/// over a frame of megabytes, on a machine with other work: the client's own
+/// dialer gives up after ten seconds.
+///
+/// `past` is whether it is asked for a past state. Where it is not, every read
+/// of one is answered as by a board that keeps none, its history reclaimed to
+/// its head, so a walk goes by the keys' labels alone and is spared the
+/// bisection of each record's position over a journal that holds such frames.
+pub struct Patient {
+    pub past: bool,
+}
+
+/// A board at `sd`'s port over [`Patient`].
+pub fn patient_board(port: u16, past: bool) -> Board {
+    Board::new(origin_of(port), Patient { past })
+}
+
+impl Dialer for Patient {
+    fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
+        use std::io::Write;
+        if req.path == "/op-at" && !self.past {
+            return Ok(Response { status: 410, headers: Headers::default(), body: br#"{"error":"history_reclaimed","floor":1000000}"#.to_vec() });
+        }
+        let io = |e: std::io::Error| DialError::Io(e.to_string());
+        let mut stream = std::net::TcpStream::connect((origin.dial_host(), origin.port())).map_err(io)?;
+        stream.set_read_timeout(Some(Duration::from_secs(240))).map_err(io)?;
+        let mut head = format!("{} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nContent-Length: {}\r\n", req.method.as_str(), req.path, origin.dial_host(), origin.port(), req.body.len());
+        for (name, value) in &req.headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        stream.write_all(format!("{head}\r\n").as_bytes()).and_then(|()| stream.write_all(&req.body)).map_err(io)?;
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).map_err(io)?;
+        let end = answer.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| DialError::Response("no head".into()))?;
+        let head = String::from_utf8_lossy(&answer[..end]).into_owned();
+        let mut lines = head.lines();
+        let status = lines.next().and_then(|line| line.split(' ').nth(1)).and_then(|code| code.parse().ok()).ok_or_else(|| DialError::Response("no status".into()))?;
+        let headers = Headers(lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_string(), value.trim().to_string())).collect());
+        Ok(Response { status, headers, body: answer.split_off(end + 4) })
+    }
+
+    fn stream(&self, _: &Origin, _: &RequestHead, _: &mut dyn Read, _: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+        unreachable!("no walk here streams")
+    }
+}
+
+/// As many addresses as one end of a link holds, each so long that no answer
+/// carries the value of a link that names them all: 100 components and some
+/// 1,950 characters apiece, which is a frame of eight megabytes.
+pub fn long_addresses() -> Vec<String> {
+    let run = format!("{}.", "1".repeat(19)).repeat(92);
+    (0..frames::MAX_WIRE_LIST).map(|k| format!("1.0.1.0.1.0.1.{run}{}", 10_000 + k)).collect()
+}
+
+/// A link of `from`, `to` and the types `ty`, homed in `home`, from `token`'s
+/// SIGNED session as `account` under `signer`: a `make_link` in the address
+/// form carrying the `attest` a link into a published document carries (the
+/// entry frame over its slots). Answers the link's address with the frame's
+/// length as sent, or the refusal's document.
+#[allow(clippy::too_many_arguments)] // the board, the session, the hand, the home and the link's own slots
+pub fn wire_link(board: &Board, token: &Token, signer: &HybridSigner, account: &str, home: &str, from: &[String], to: &[String], ty: &[String]) -> Result<(String, usize), String> {
+    let term = board.board_term().expect("term").expect("H.1");
+    let alg = HybridSigner::public_key(signer).alg();
+    let address = |a: &str| parse_address(a).expect("an address");
+    let spans = |end: &[String]| end.iter().map(|a| unit_span(&address(a))).collect::<Vec<_>>();
+    let (from_spans, to_spans, ty_spans) = (spans(from), spans(to), spans(ty));
+    let body = skep_identity::entry_body_make_link(LinkSlots { from: EntrySlot(&from_spans), to: EntrySlot(&to_spans), ty: EntrySlot(&ty_spans) });
+    let bytes = entry_frame(alg, term, &address(account), DocTerm::One(&address(home)), &body);
+    let attest = serde_json::json!({"alg": alg, "sig": sig_hex(&HybridSigner::sign(signer, &bytes))});
+    let frame = serde_json::json!({"op": "make_link", "home": home, "from": {"addrs": from}, "to": {"addrs": to}, "ty": {"addrs": ty}, "attest": attest});
+    let sent = frame.to_string().len();
+    let Answer::Document(v) = board.op(Some(token), &frame).expect("the link") else { return Err("closed".into()) };
+    acked_addr(&v).map(|link| (link.to_string(), sent)).ok_or_else(|| v.to_string())
+}
+
+/// The types of the links another account writes over a person's records, each
+/// beside the type whose search answers it: one beneath the enrollment's, the
+/// enrollment's beside another, and one beneath the retirement's.
+pub fn types_beside_a_credentials() -> [(&'static str, Vec<String>); 3] {
+    [(T_ENROLL, vec![format!("{T_ENROLL}.1")]), (T_ENROLL, vec![T_ENROLL.to_string(), "1.1.0.1.0.1.0.3.12".to_string()]), (T_RETIRE, vec![format!("{T_RETIRE}.1")])]
+}
+
+/// ANOTHER ACCOUNT's heavy links, one of each of `types`
+/// ([`types_beside_a_credentials`]), each naming `subject` as a credential
+/// record's link does, with [`long_addresses`] as its `from`. They are written
+/// by the account `1.0.1.<n>`, delegated and keyed for it, from its own signed
+/// session into its own published home.
+///
+/// The premise is asserted here: that search answers the link, and the board
+/// refuses the link's own read for its weight.
+pub fn plant_heavy_links(board: &Board, anchors: &Path, owner: &HybridSigner, n: u64, subject: &str, types: &[(&'static str, Vec<String>)]) {
+    let stranger = signer_from_seed(&[200 + n as u8; 32]);
+    let id = 5_000 + n;
+    let account = keyed_sub_account(board, anchors, owner, n, id, &stranger, "another's");
+    let token = wire_session(board, id, &stranger);
+    let home = wire_home(board, &token, &stranger, &account).expect("the other account's own home");
+    let from = long_addresses();
+    for (searched, ty) in types {
+        let (link, sent) = wire_link(board, &token, &stranger, &account, &home, &from, &[subject.to_string()], ty).unwrap_or_else(|refused| panic!("the board takes no link typed {ty:?}: {refused}"));
+        let found = board.guest(&frames::find_links_ftt(searched, subject)).expect("the search");
+        assert!(found["addrs"].as_array().is_some_and(|addrs| addrs.iter().any(|a| *a == link)), "the premise: a search for {subject}'s records finds {link}: {found}");
+        assert_too_heavy(board, &link);
+        println!("MEASURE a link typed {ty:?}: {sent} bytes sent, its `from` {} bytes of an answer", value_bytes(&from));
+    }
+    board.session_close(&token).expect("the close");
+}
+
+/// The premise of an oversized link: the board refuses its read, alone, for
+/// its weight.
+pub fn assert_too_heavy(board: &Board, link: &str) {
+    let read = board.guest(&frames::read_link(&[link])).expect("the link's read");
+    assert_eq!((read["resp"].as_str(), read["code"].as_str()), (Some("rejected"), Some("too_many_items")), "the premise: no answer carries {link}");
+}
+
+/// The bytes the spans of `end` take in a `read_link` answer.
+fn value_bytes(end: &[String]) -> usize {
+    end.iter().map(|a| frames::unit_span(a)[0].to_string().len() + 1).sum()
+}
+
 // ── THE CONSOLE SUITE's HANDS ────────────────────────────────────────────
 //
 // A request is written by an intake home's own hand and a policy version by

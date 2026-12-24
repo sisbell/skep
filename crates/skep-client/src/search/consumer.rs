@@ -73,7 +73,8 @@
 //! **The triggers** (§4e.3): [`Consumer::widen`] at a session open and a
 //! principal switch, and the poll's discovery reads at a discovered grant —
 //! the ranges the principal's prefix, its ancestors' and each grant's, each
-//! from its own `held` or from the floor where new; [`Consumer::narrow`] at
+//! from its own `held` or, where new, from the start of the feed or the floor
+//! the file records; [`Consumer::narrow`] at
 //! close, death and switch-away — the supplement unmounted, its file kept;
 //! revocation no operation (R90). A widening the mount cannot take yet — an
 //! unclaimed board, a lock another process holds — keeps the session, its
@@ -686,8 +687,8 @@ impl<'b> Consumer<'b> {
                 let (index, header) = fresh(class, chain);
                 let cursors = header.ranges.iter().map(|r| r.held.position).collect();
                 // The published index's first build reads the whole board
-                // from the floor; a fresh supplement's first fetch is a
-                // widening, not a build.
+                // from the start of the feed, position 0; a fresh
+                // supplement's first fetch is a widening, not a build.
                 let building = matches!(class, Class::Guest).then_some(0);
                 (index, header, cursors, building)
             }
@@ -1724,8 +1725,9 @@ impl<'b> Consumer<'b> {
     /// Adopts the honored set.
     ///
     /// A prefix new to the supplement's header is a widening at a
-    /// fold-honored grant — a range from the floor, its grant's cell keys
-    /// written beside it (`search.md` §3.1, §4).
+    /// fold-honored grant — a range from where a new one starts
+    /// (`Engine::add_range`), its grant's cell keys written beside it
+    /// (`search.md` §3.1, §4).
     fn adopt_honored(&self, principal: u64, honored: Vec<Honored>) {
         let mut guard = self.write();
         let Mount::Live(live) = &mut *guard else { return };
@@ -1751,8 +1753,9 @@ impl<'b> Consumer<'b> {
     /// read and the widening made: the principal's supplement opened where
     /// it is pending — the aside check and the resume as at the published
     /// index — its ranges the principal's own account prefix, its ancestors'
-    /// and each honored grant's, each fetched from its own `held` or from
-    /// the floor where new, the state `Widening` while each fetches and,
+    /// and each honored grant's, each fetched from its own `held` or, where
+    /// new, from the start of the feed or the floor the supplement's file
+    /// records, the state `Widening` while each fetches and,
     /// after, the one the pair composes. A mount still not live — an
     /// unclaimed board, a lock another process holds — keeps the session and
     /// reads nothing more; the poll that mounts makes its widening.
@@ -2308,8 +2311,9 @@ impl<'b> Consumer<'b> {
 impl Engine {
     /// Adds a range at a widening (`search.md` §4).
     ///
-    /// It starts from the floor where new — its pair the genesis seed at 0
-    /// until a drain fixes it.
+    /// It is read from the floor the file records, or from the start of the
+    /// feed, position 0, where it records none; its pair is the genesis seed
+    /// at 0 until a drain fixes it.
     fn add_range(&mut self, under: Option<Address>, grant: Option<Grant>) {
         self.header.ranges.push(RangeRecord { under, held: ChainAt { position: 0, chain: zero_chain() }, refusals: Vec::new(), bare_rows: 0, grant });
         self.cursors.push(self.header.floor.unwrap_or(0));

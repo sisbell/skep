@@ -11,7 +11,9 @@
 //! the volume refuses said standing — and re-running under a fresh one), the
 //! supersession trail from the lost anchor's enroll link to the new pair's,
 //! the lost anchor retired — on the race arm every key enrolled since L0
-//! too — and the end face. The surviving anchor is disposed of with the
+//! too, for eight rounds at most, each key that still stands past them named
+//! and carried by one warning off the last look — and the end face, which
+//! says what that look found. The surviving anchor is disposed of with the
 //! person ahead of every halt the arm takes after its import, so a placed
 //! copy's removal is never left to the drop, which can say nothing. The
 //! device arm's helpers it shares are its parent's.
@@ -39,6 +41,12 @@ use crate::store::{FileStore};
 /// Runs the loss arm, L0–L7 (`client.md` §4a.6).
 ///
 /// It is AUTH-5.59's loss arm (AUTH-5.47).
+///
+/// On the race arm the walk reads the set after each write and retires each
+/// key enrolled since L0, for eight rounds at most. Where a hand is still
+/// enrolling past them, the walk names each key its last look found that no
+/// act of its own accounts for, and carries the same in
+/// [`Recovered::warnings`]: it ends well, since what it retired is retired.
 ///
 /// # Errors
 ///
@@ -131,8 +139,18 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
     let lost_label = reads.records.label_of(&lost_fp);
     let surviving_fp_expected: Option<Fingerprint> = anchors.iter().find(|f| **f != lost_fp).copied();
     let surviving_label = surviving_peek.as_ref().and_then(|s| s.label.clone()).or_else(|| surviving_fp_expected.and_then(|f| reads.records.label_of(&f)));
-    // The finder question (P27).
-    let finder = person.yes_no(Public(Question { text: format!("could the lost sheet ({}) be in someone else's hands — found, taken, or simply not known destroyed? (the race arm re-reads the set after each write and retires every key you do not account for)", row_text(&lost_fp, &reads.records)) })).map_err(|_| abandoned())?;
+    // The finder question, each answer with its price where it is wrong
+    // (P27).
+    let finder = person
+        .yes_no(Public(Question {
+            text: format!(
+                "could the lost sheet ({}) be in someone else's hands — found, taken, or simply not known destroyed?\n  \
+                 yes  this walk reads the set again after each write, for eight rounds at most, and puts each other key it finds enrolled since it began to you for retirement; where nobody holds the sheet, that can be a key of your own, and a key you retire is never accepted again\n  \
+                 no   this walk retires no key another hand enrolls while it runs; where someone does hold the sheet, such a key goes on opening this account until it is retired",
+                row_text(&lost_fp, &reads.records)
+            ),
+        }))
+        .map_err(|_| abandoned())?;
     let accounted_at_l0: Vec<Fingerprint> = reads.walk.set.enrolled.iter().map(|e| e.fingerprint).collect();
     let race = finder;
     // L1: the two boxes, prefilled from the lost paper's label.
@@ -191,7 +209,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
     let facts = Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() };
     let mut retired: Vec<Fingerprint> = Vec::new();
     let mut enrolled_pair: Vec<Fingerprint> = Vec::new();
-    let result = (|| -> Result<(String, Vec<AnchorArtifact>), Halt> {
+    let mut warnings: Vec<String> = Vec::new();
+    let result = (|| -> Result<(String, Vec<AnchorArtifact>, Vec<String>), Halt> {
         let fs_reads = FirstSessionReads::take(board, &account, &surviving.fingerprint, Some(store))?;
         let mut new_link: Option<String> = None;
         let mut artifacts: Vec<AnchorArtifact> = Vec::new();
@@ -296,35 +315,60 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
             say(person, "AUTH-5.17", format!("the lost anchor {lost_fp} already stands retired"));
         }
         if race {
-            for round in 0..8 {
+            // Each look is the read after the last write; what the look past
+            // the eighth round finds is what the walk leaves standing.
+            let mut round = 0;
+            let standing = loop {
                 let unaccounted: Vec<Fingerprint> = set.enrolled.iter().filter(|e| !accounted_at_l0.contains(&e.fingerprint) && !enrolled_pair.contains(&e.fingerprint) && !retired.contains(&e.fingerprint)).map(|e| e.fingerprint).collect();
                 if unaccounted.is_empty() {
-                    break;
+                    break unaccounted;
                 }
                 records = credential_records_from(board, &account, &own, &mut placed)?;
-                say(person, "AUTH-5.64", format!("race round {}: {} fingerprint(s) enrolled since L0 — a finder's device key as much as an anchor", round + 1, unaccounted.len()));
+                if round == 8 {
+                    break unaccounted;
+                }
+                round += 1;
+                say(person, "AUTH-5.64", format!("race round {round}: {} fingerprint(s) enrolled since L0 — a finder's device key as much as an anchor", unaccounted.len()));
                 for fp in unaccounted {
                     retire_one(board, person, &session, &surviving.signer, &reads, &set, &records, &fp, &held, PreviewSite::LossArm)?;
                     retired.push(fp);
                     set = reread(board, &account)?;
                 }
+            };
+            if standing.is_empty() {
+                say(person, "AUTH-5.64 (residual)", "COMPLETION is the read after the last write, and it found no key enrolled since L0 that this walk did not write or retire; the recovery read over this account (AUTH-5.89) and, at a served board, the report (AUTH-5.60 step 4) are acts beside this one, and this walk made neither");
+            } else {
+                let residual = format!(
+                    "eight rounds and a hand still enrolling: TERMINATION IS NOT GUARANTEED — the walk stops here with that stated, never reported closed; {} still enrolled at {account}: {}; retire each as it stands — a device key by `skep recover --lost <fp-prefix>`, an anchor by `skep recover --anchor-lost --lost <fp-prefix>`",
+                    standing.len(),
+                    standing.iter().map(|f| row_text(f, &records)).collect::<Vec<_>>().join(", ")
+                );
+                say(person, "AUTH-5.64 (residual)", residual.clone());
+                warnings.push(residual);
             }
-            say(person, "AUTH-5.64 (residual)", "COMPLETION is the read after the last write; a finder writing at machine rate can survive the rounds — TERMINATION IS NOT GUARANTEED; the recovery read over this account (AUTH-5.89) and, at a served board, the report (AUTH-5.60 step 4) exist beside it");
         }
-        Ok((trail, artifacts))
+        // The anchors the last look found beside the surviving paper and the
+        // fresh pair, whoever enrolled them.
+        let beside: Vec<String> = set.enrolled.iter().filter(|e| e.anchor && e.fingerprint != surviving.fingerprint && !enrolled_pair.contains(&e.fingerprint)).map(|e| row_text(&e.fingerprint, &records)).collect();
+        Ok((trail, artifacts, beside))
     })();
     // L7: the close; the end face.
     let _ = session.close();
     surviving.dispose(person);
-    let (trail, artifacts) = result?;
+    let (trail, artifacts, beside) = result?;
     let noun = if opts.paper { "sheets" } else { "anchor files" };
+    let pair = artifacts.iter().map(|a| format!("{} ({})", a.fingerprint, a.label)).collect::<Vec<_>>().join(", ");
+    let anchors = if beside.is_empty() {
+        format!("THREE anchors stand enrolled — the surviving old paper and the fresh pair ({pair})")
+    } else {
+        format!("the surviving old paper and the fresh pair ({pair}) stand enrolled, and beside them {} anchor(s) this walk neither enrolled nor retired: {}", beside.len(), beside.join(", "))
+    };
     say(
         person,
         "AUTH-5.59 step 5",
         format!(
-            "THE END: THREE anchors stand enrolled — the surviving old paper and the fresh pair ({}) — the trail at {trail}. Keep the fresh {noun} apart from each other (statement (b)) and the OLD sheet apart from both, as senior as they are and still outranking every device session (AUTH-5.47), or destroy it — never discard it where it can be found. The LOST sheet, retired, opens nothing, ever, if it turns up (AUTH-2.98): destroy it so it is not filed beside the sheets that replaced it. NO COMMAND IN THIS VERSION RETIRES THE SURVIVING OLD PAPER — that is the anchor REPLACEMENT run under its own session, LATER. No `closed` arrives and nothing waits for one.",
-            artifacts.iter().map(|a| format!("{} ({})", a.fingerprint, a.label)).collect::<Vec<_>>().join(", ")
+            "THE END: {anchors} — the trail at {trail}. Keep the fresh {noun} apart from each other (statement (b)) and the OLD sheet apart from both, as senior as they are and still outranking every device session (AUTH-5.47), or destroy it — never discard it where it can be found. The LOST sheet, retired, opens nothing, ever, if it turns up (AUTH-2.98): destroy it so it is not filed beside the sheets that replaced it. NO COMMAND IN THIS VERSION RETIRES THE SURVIVING OLD PAPER — that is the anchor REPLACEMENT run under its own session, LATER. No `closed` arrives and nothing waits for one."
         ),
     );
-    Ok(Recovered { facts, enrolled: artifacts.iter().map(|a| a.fingerprint).collect(), retired, binding_line: None, containment: false, recovery_read: Vec::new(), warnings: Vec::new() })
+    Ok(Recovered { facts, enrolled: artifacts.iter().map(|a| a.fingerprint).collect(), retired, binding_line: None, containment: false, recovery_read: Vec::new(), warnings })
 }

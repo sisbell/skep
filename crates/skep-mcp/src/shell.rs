@@ -486,15 +486,16 @@ fn open_session(shell: &Shell, board: &str) -> Result<SessionOpened, Refusal> {
 /// Returns a refusal of a session's open with no answer's text in it.
 ///
 /// The open reads the answer to `POST /session` (AUTH-6.2), whose body
-/// carries the session's token, and the client's refusal of an answer it
-/// cannot read quotes that answer: a `200` an intermediary re-framed, or cut
-/// short with no length to catch it, comes back as a dial fault quoting a
-/// live token — a bearer credential this adapter would hand the agent in a
-/// tool result, and whoever reads its log in a line of it. So a dial fault
-/// stands only where its variant names the fault and no answer's bytes; any
-/// other — a malformed answer, or a variant this crate does not know — is
-/// replaced by one sentence, `UNQUOTED`. The refusal's kind and name stand,
-/// and the open is judged by them (`refused_open`), never by its text.
+/// carries the session's token — a bearer credential this adapter would hand
+/// the agent in a tool result, and whoever reads its log in a line of it,
+/// were a refusal to quote that answer. The client tells an answer it cannot
+/// parse by its length, a `200` an intermediary re-framed or cut short among
+/// them, and quotes others of the wire's answers in part. This adapter does
+/// not rest on which: a dial fault stands only where its variant names the
+/// fault and no answer's bytes, and any other — a malformed answer, or a
+/// variant this crate does not know — is replaced by one sentence,
+/// `UNQUOTED`. The refusal's kind and name stand, and the open is judged by
+/// them (`refused_open`), never by its text.
 fn unquoted(refusal: Refusal) -> Refusal {
     match refusal {
         Refusal::Unreachable(dial) => Refusal::Unreachable(match dial {

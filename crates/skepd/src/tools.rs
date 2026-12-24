@@ -15,7 +15,14 @@
 //! backup: it opens the board's journal through the engine's ordinary
 //! public open — recovery reads the committed state, under the exclusion
 //! lock the kernel takes, so a directory a daemon serves is refused at that
-//! lock and never read beside it — walks the replayed world into a fresh
+//! lock and never read beside it — once a read of `blobs/` alone has found
+//! nothing there the inventory refuses (`judge_store`; PATTERNS SP-8): a
+//! `blobs/` that is itself a link ([`ToolError::LinkedStore`]), whose files
+//! are another directory's and prove nothing of this one; and a link, a second
+//! link to a file the store writes in place, or a special file under it, as a
+//! copy made by hard links holds. A copy so refused is left as it was found,
+//! no lock file made and no tail cut, which on such a copy would be the live
+//! board's own. It then walks the replayed world into a fresh
 //! cell index through the walk the daemon's open runs (`skep-media`'s
 //! `index.rs`), and opens the blob store read-only (`skep-blobs`'s
 //! `Store::inspect`: the logs read as the open reads them, their torn tails
@@ -128,6 +135,11 @@ pub enum ToolError {
     /// tail: the operator's copy to make writable, told apart from a journal
     /// that would not open.
     ReadOnlyCopy(PathBuf),
+    /// The directory's `blobs/` is itself a link, which was not followed.
+    ///
+    /// The stored files it leads to are another directory's: read through it,
+    /// a copy that holds no picture would prove clean.
+    LinkedStore(PathBuf),
     /// The engine's open refused the journal for another reason.
     ///
     /// A corrupt journal, a bad checkpoint, a damaged tail — the kernel's
@@ -175,6 +187,13 @@ impl fmt::Display for ToolError {
                 f,
                 "the copy at {} is read-only: the inventory's open writes the kernel's lock and may \
                  cut a torn tail; run it over a writable copy",
+                dir.display()
+            ),
+            ToolError::LinkedStore(dir) => write!(
+                f,
+                "blobs/ at {} is itself a link, which the inventory does not follow: the stored \
+                 files are another directory's, and prove nothing of this one; put the directory \
+                 the link leads to in its place, and run the inventory again",
                 dir.display()
             ),
             ToolError::Journal(e) => write!(f, "the journal could not be opened: {e}"),
@@ -245,14 +264,20 @@ pub enum HoleCheck {
 ///
 /// In the order it meets them: [`ToolError::NoBoard`] where no journal
 /// segment stands at `data_dir` or the directory does not stand, and
-/// [`ToolError::Io`] where it cannot be read; [`ToolError::JournalHeld`]
-/// where a live kernel holds the journal, [`ToolError::ReadOnlyCopy`] where
-/// the copy cannot be written, and [`ToolError::Journal`] where the engine's
-/// open refuses the journal for another reason — a damaged tail among them,
-/// which the inventory never cuts; and [`ToolError::Io`] where the blob
-/// store, the kept files' listing or a referenced file cannot be read.
+/// [`ToolError::Io`] where it cannot be read; [`ToolError::LinkedStore`] where
+/// its `blobs/` is itself a link, and [`ToolError::Io`] where `blobs/` holds a
+/// link, a second link to a file the store writes in place, or a special file,
+/// or cannot be read: each decided by reading alone, before the journal's open
+/// writes anything, so the directory is left as it was found; then
+/// [`ToolError::JournalHeld`] where a live kernel holds the journal,
+/// [`ToolError::ReadOnlyCopy`] where the copy cannot be written, and
+/// [`ToolError::Journal`] where the engine's open refuses the journal for
+/// another reason — a damaged tail among them, which the inventory never
+/// cuts; and [`ToolError::Io`] where the blob store, the kept files' listing
+/// or a referenced file cannot be read.
 pub fn inventory(data_dir: &Path, check: HoleCheck) -> Result<Value, ToolError> {
     require_board(data_dir)?;
+    judge_store(data_dir)?;
     let engine = open_journal(data_dir)?;
     let snapshot = engine.kernel().snapshot();
     let index = CellIndex::new();
@@ -668,9 +693,36 @@ fn open_journal(dir: &Path) -> Result<Engine, ToolError> {
     })
 }
 
+/// Judges the store at [`STORE_DIR`] in `dir` by reading alone, ahead of the
+/// journal's open and all it writes (PATTERNS SP-8), as the daemon's start
+/// makes the same check ahead of the engine's.
+///
+/// `blobs/` is looked at itself, never through a link it may be: the store's
+/// own check answers for a root that stands as a directory, and passes any
+/// other. One that does not stand holds nothing to refuse.
+///
+/// # Errors
+///
+/// [`ToolError::LinkedStore`] where `blobs/` is itself a link, one that leads
+/// nowhere among them; [`ToolError::Io`] where it cannot be looked at, named,
+/// or holds what the store never makes
+/// (`Store::refuse_links_and_special_files`).
+fn judge_store(dir: &Path) -> Result<(), ToolError> {
+    let root = dir.join(STORE_DIR);
+    match fs::symlink_metadata(&root) {
+        Ok(meta) if meta.file_type().is_symlink() => return Err(ToolError::LinkedStore(dir.to_path_buf())),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io::Error::new(e.kind(), format!("{STORE_DIR}/: stat: {e}")).into()),
+    }
+    Ok(Store::refuse_links_and_special_files(root)?)
+}
+
 /// Returns the store's inspection at [`STORE_DIR`] in `dir`.
 ///
 /// `None` where no `blobs/` stands — a board that never opened its store.
+/// The inspection makes the store's own check of planted links again, as its
+/// precondition.
 ///
 /// # Errors
 ///

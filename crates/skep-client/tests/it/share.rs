@@ -1,5 +1,6 @@
 //! SHARING AND PRIVASHING against the real daemon (`skep_client::share`;
-//! wire.md §The read predicate, "A grant is an ordinary `make_link`";
+//! wire.md §The read predicate, "A grant is a `make_link` in the owner's
+//! doc 1";
 //! PUB-5.1, PUB-5.13, PUB-5.15, PUB-5.108): three keyed sibling accounts
 //! under the claimant — siblings read nothing of each other's — each with
 //! its home and a signed session. A private draft of A's is withheld from B

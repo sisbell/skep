@@ -24,8 +24,8 @@ use skep_identity::Fingerprint;
 
 use super::say;
 use crate::address::{doc_1_of, document_of, MAX_PRINCIPAL_COMPONENTS};
-use crate::board::answers::{self, SlotStarts};
-use crate::board::{frames, off_the_wire, Board, KeySet, KeySetAnswer, Rejection, T_ENROLL};
+use crate::board::{answers, frames, off_the_wire, Board, KeySet, KeySetAnswer, Rejection, T_ENROLL};
+use crate::derive::records::sole_subject;
 use crate::halt::{clipped, Halt};
 use crate::person::Person;
 
@@ -50,23 +50,28 @@ pub struct Closure {
     pub reads: usize,
 }
 
-/// Returns the `to` slot's first address of a link, off `read_link`.
+/// Returns the one address a link of the type `ty` is aimed at, off
+/// `read_link`.
 ///
-/// It is `None` where no link is there, and where the link's `to` is empty.
+/// `link` is one a search over `ty` answered, and such a search matches by
+/// overlap, so any account's link may be among its answers. `None` where no
+/// link is there, and where the link's stored type is not exactly `ty` or its
+/// stored `to` not one address's own (AUTH-1219). `None` too where the board
+/// refuses the read for the link's weight: a supersession claim names one
+/// address in each slot, and an enrollment weighs less than an answer may
+/// (`derive::records`), so a link no answer carries is neither.
 ///
 /// # Errors
 ///
-/// [`Board::guest`]'s errors; the board's refusal; an answer that is no link's
-/// value, or whose `to` does not read, which is never no link (SP-14).
-pub fn link_subject(board: &Board, link: &str) -> Result<Option<String>, Halt> {
+/// [`Board::guest`]'s errors; every other refusal of the read, naming the
+/// link; an answer that is no link's value, or whose type or `to` does not
+/// read, which is never no link (SP-14).
+pub fn link_subject(board: &Board, link: &str, ty: &str) -> Result<Option<String>, Halt> {
     let v = board.guest(&frames::read_link(&[link]))?;
-    if let Some(r) = Rejection::of(&v) {
-        return Err(r.refused(&v));
-    }
-    match answers::sole_entry(&v).map(|entry| answers::link_slot_starts(entry, 1)) {
-        Some(SlotStarts::Starts(to)) => Ok(to.first().map(|subject| subject.to_string())),
-        Some(SlotStarts::NoLink) => Ok(None),
-        Some(SlotStarts::Unread) | None => Err(off_the_wire("read_link", clipped(&v.to_string(), 200))),
+    match Rejection::of(&v) {
+        Some(r) if r.key() == "too_many_items" => Ok(None),
+        Some(r) => Err(r.refused_about(&v, &format!("the link at {link}"))),
+        None => sole_subject(link, answers::sole_entry(&v).ok_or_else(|| off_the_wire("read_link", clipped(&v.to_string(), 200)))?, ty),
     }
 }
 
@@ -74,7 +79,9 @@ pub fn link_subject(board: &Board, link: &str) -> Result<Option<String>, Halt> {
 ///
 /// They are every genesis (and holder enrollment) deposited into one doc 1
 /// — the enumeration's read; none where the doc 1 is not registered, as an
-/// account that never signed in has none.
+/// account that never signed in has none. A link the search answers that is no
+/// enrollment is left out ([`link_subject`]): a hand holding a stolen key can
+/// write one there of any weight.
 ///
 /// # Errors
 ///
@@ -91,7 +98,7 @@ pub fn enroll_links_homed(board: &Board, home: &str) -> Result<Vec<(String, Stri
         if document_of(&link).as_deref() != Some(home) {
             continue;
         }
-        if let Some(subject) = link_subject(board, &link)? {
+        if let Some(subject) = link_subject(board, &link, T_ENROLL)? {
             out.push((link, subject));
         }
     }
@@ -273,13 +280,49 @@ mod tests {
         let addrs = |list: serde_json::Value| json!({"addrs": list, "as_of": 9, "resp": "addrs"});
         let refused = |code: &str| json!({"resp": "rejected", "code": code, "disposition": "reorder", "op": "find_links_ftt"});
         let link = format!("{HOME}.0.2.1");
-        let to = |slot: serde_json::Value| json!({"slots": [[], slot, []]});
+        let to = |slot: serde_json::Value| json!({"slots": [[], slot, frames::unit_span(T_ENROLL)]});
         let whole = || to(json!([{"start": "1.0.3", "width": "0.0.1"}]));
         assert_eq!(homed(addrs(json!([link])), whole()), Ok(vec![(link.clone(), "1.0.3".to_string())]));
         assert_eq!(homed(refused("doc_not_registered"), whole()), Ok(Vec::new()), "no doc 1 yet");
         assert_eq!(homed(addrs(json!([link])), json!(null)), Ok(Vec::new()), "no link there");
         for (found, link, code) in [(addrs(json!([link, 7])), whole(), 4), (refused("too_many_items"), whole(), 1), (addrs(json!([link])), to(json!([{"width": "0.0.1"}])), 4)] {
             assert_eq!(homed(found.clone(), link.clone()).expect_err("no list").exit_code(), code, "{found} {link}");
+        }
+    }
+
+    /// A link too heavy to read is no enrollment of a home's.
+    ///
+    /// A hand holding a stolen key can write one into the account's own doc 1.
+    /// It is passed over, as is a link typed beneath the enrollment's or naming
+    /// more than one account, and the enrollments beside it are read. Every
+    /// other refusal of a link's read halts, naming the link.
+    #[test]
+    fn a_heavy_link_or_one_of_another_type_is_no_enrollment_of_a_homes() {
+        const HOME: &str = "1.0.1.0.1";
+        let (theirs, own) = (format!("{HOME}.0.2.7"), format!("{HOME}.0.2.1"));
+        let value = |to: serde_json::Value, ty: serde_json::Value| json!({"as_of": 9, "resp": "link_value", "links": [{"at": null, "link": {"slots": [[], to, ty]}}]});
+        let refused = |code: &str| json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": "read_link"});
+        let (to, ty) = (frames::unit_span("1.0.3"), frames::unit_span(T_ENROLL));
+        let homed = |said: serde_json::Value| {
+            let (first, second, whole) = (theirs.clone(), own.clone(), value(to.clone(), ty.clone()));
+            let fake = Fake::new(move |req| {
+                let f = fake::frame(req);
+                fake::json(200, match f["op"].as_str() {
+                    Some("find_links_ftt") => json!({"addrs": [first, second], "as_of": 9, "resp": "addrs"}),
+                    Some("read_link") if f["links"][0] == first.as_str() => said.clone(),
+                    Some("read_link") => whole.clone(),
+                    other => panic!("the read sends no {other:?}"),
+                })
+            });
+            enroll_links_homed(&fake::board(&fake), HOME)
+        };
+        let two = json!([to[0], frames::unit_span("1.0.4")[0]]);
+        for said in [refused("too_many_items"), value(to.clone(), frames::unit_span(&format!("{T_ENROLL}.1"))), value(two, ty.clone())] {
+            assert_eq!(homed(said.clone()), Ok(vec![(own.clone(), "1.0.3".to_string())]), "{said}");
+        }
+        for code in ["withheld", "internal"] {
+            let halt = homed(refused(code)).expect_err("every other refusal");
+            assert!(matches!(&halt, Halt::Refused(r) if r.code == code) && halt.to_string().contains(&theirs), "{code}: {halt}");
         }
     }
 
@@ -335,7 +378,7 @@ mod tests {
                         Some("1.0.1.0.1.0.2.1") => "1.0.3",
                         _ => "1.0.2",
                     };
-                    fake::json(200, json!({"as_of": 9, "resp": "link_value", "links": [{"at": null, "link": {"slots": [[], [{"start": to, "width": "0.0.1"}], []]}, "time": null, "time_from": null}]}))
+                    fake::json(200, json!({"as_of": 9, "resp": "link_value", "links": [{"at": null, "link": {"slots": [[], [{"start": to, "width": "0.0.1"}], frames::unit_span(T_ENROLL)]}, "time": null, "time_from": null}]}))
                 }
                 other => panic!("the closure sends no {other:?}"),
             }

@@ -51,19 +51,23 @@ impl Trail<'_> {
     /// Reads whether a supersession claim from `old` to `new` already stands.
     ///
     /// It is the resume read — `find_links_ftt` over the supersedes type and
-    /// `old`'s unit span, each claim's `to` read off `read_link` — answering
-    /// the claim's address, else `None`. A claim is permanent, so `None` is
-    /// said only over a whole list, each claim of it read: a list or a claim
-    /// that does not read halts, and the walk writes no second trail over one
-    /// it could not read (SP-14).
+    /// `old`'s unit span, each claim's `to` read off `read_link`
+    /// ([`link_subject`]) — answering the claim's address, else `None`. A link
+    /// the search answers that is typed otherwise, names another link beside
+    /// `new`, or is too heavy to read is no trail, and any account may write
+    /// one from `old`: it is passed over. A claim is permanent, so `None` is
+    /// said only over a whole list, each other claim of it read: a list or a
+    /// claim that does not read halts, and the walk writes no second trail
+    /// over one it could not read (SP-14).
     ///
     /// # Errors
     ///
     /// The discovery's and each `read_link`'s: the reads' errors, the board's
-    /// refusal, and an answer that does not read whole.
+    /// refusal but of a claim for its weight, and an answer that does not read
+    /// whole.
     pub fn present(&self, board: &Board) -> Result<Option<String>, Halt> {
         for claim in board.guest_addrs(&frames::find_links_ftt_from(T_SUPERSEDES, self.old))? {
-            if link_subject(board, &claim)?.as_deref() == Some(self.new) {
+            if link_subject(board, &claim, T_SUPERSEDES)?.as_deref() == Some(self.new) {
                 return Ok(Some(claim));
             }
         }
@@ -166,7 +170,7 @@ mod tests {
             (trail.present(&fake::board(&fake)), fake.log())
         };
         let addrs = |list: Value| json!({"resp": "addrs", "as_of": 9, "addrs": list});
-        let to = |slot: Value| json!({"slots": [[{"start": trail.old, "width": "0.0.0.0.0.0.0.1"}], slot, []]});
+        let to = |slot: Value| json!({"slots": [frames::unit_span(trail.old), slot, frames::unit_span(T_SUPERSEDES)]});
         let new = || to(json!([{"start": NEW, "width": "0.0.0.0.0.0.0.1"}]));
         assert_eq!(present(addrs(json!([CLAIM])), new()).0, Ok(Some(CLAIM.to_string())));
         for list in [json!([7]), json!([CLAIM, null]), json!([null, CLAIM]), json!(CLAIM), Value::Null] {
@@ -181,6 +185,47 @@ mod tests {
         }
         for (list, link) in [(json!([]), new()), (json!([CLAIM]), to(json!([{"start": "1.0.1.0.1.0.2.8", "width": "0.0.0.0.0.0.0.1"}]))), (json!([CLAIM]), Value::Null)] {
             assert_eq!(present(addrs(list.clone()), link.clone()).0, Ok(None), "{list} {link}");
+        }
+    }
+
+    /// A claim too heavy to read is no trail, nor is one of another type.
+    ///
+    /// Any account may write a link from the old enroll link: one whose value
+    /// no answer carries, or one typed beneath the supersession's, or naming
+    /// the new link beside another. None is the trail and none ends the read,
+    /// so the trail beside it is found and, where none stands, none is said.
+    /// Every other refusal of a claim's read halts, naming the claim.
+    #[test]
+    fn a_claim_too_heavy_to_read_or_of_another_type_is_no_trail() {
+        const NEW: &str = "1.0.1.0.1.0.2.9";
+        const THEIRS: &str = "1.0.2.0.1.0.2.5";
+        const CLAIM: &str = "1.0.1.0.1.0.2.12";
+        let trail = Trail { home: "1.0.1.0.1", old: "1.0.1.0.1.0.2.3", new: NEW };
+        let value = |to: Value, ty: Value| json!({"resp": "link_value", "as_of": 9, "links": [{"at": 8, "link": {"slots": [frames::unit_span(trail.old), to, ty]}}]});
+        let refused = |code: &str| json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": "read_link"});
+        let (new, ty) = (frames::unit_span(NEW), frames::unit_span(T_SUPERSEDES));
+        let present = |claims: &[&str], theirs: Value| {
+            let (found, whole) = (json!({"resp": "addrs", "as_of": 9, "addrs": claims}), value(new.clone(), ty.clone()));
+            let fake = Fake::new(move |req| {
+                let f = fake::frame(req);
+                fake::json(200, match (f["op"].as_str(), f["links"][0].as_str()) {
+                    (Some("find_links_ftt"), _) => found.clone(),
+                    (Some("read_link"), Some(THEIRS)) => theirs.clone(),
+                    (Some("read_link"), _) => whole.clone(),
+                    other => panic!("the resume read sends no {other:?}"),
+                })
+            });
+            trail.present(&fake::board(&fake))
+        };
+        let beneath = frames::unit_span(&format!("{T_SUPERSEDES}.1"));
+        let and_another = json!([new[0], frames::unit_span("1.0.1.0.1.0.2.8")[0]]);
+        for theirs in [refused("too_many_items"), value(new.clone(), beneath), value(new.clone(), json!([])), value(and_another, ty.clone())] {
+            assert_eq!(present(&[THEIRS, CLAIM], theirs.clone()), Ok(Some(CLAIM.to_string())), "{theirs}");
+            assert_eq!(present(&[THEIRS], theirs.clone()), Ok(None), "{theirs}: none stands");
+        }
+        for code in ["withheld", "internal"] {
+            let halt = present(&[THEIRS, CLAIM], refused(code)).expect_err("every other refusal");
+            assert!(matches!(&halt, Halt::Refused(r) if r.code == code) && halt.to_string().contains(THEIRS), "{code}: {halt}");
         }
     }
 }

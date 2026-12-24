@@ -1,8 +1,8 @@
 //! Sharing and privashing — the grant as this client composes and reads it.
 //!
 //! The module sits behind `acting` (`docs/wire.md` §The read predicate, "A
-//! grant is an ordinary `make_link`"; the PUB spec's part 05, the grant
-//! record and §Privashing). The board already honours every record this
+//! grant is a `make_link` in the owner's doc 1"; the PUB spec's part 05, the
+//! grant record and §Privashing). The board already honours every record this
 //! module writes; what it adds is the composing and the reading: a share is
 //! a grant-class link homed in the issuer's own doc 1 (PUB-5.17), `from` the
 //! content prefix — one document, or one account, covering every document
@@ -425,7 +425,7 @@ impl Ledger {
     /// `records` are the grant-class links homed in `issuer`'s doc 1, and
     /// `replaces` holds each grant's named state, read off the `replaces`
     /// link beside it; the grants come out in address order. The walk is
-    /// the fold's (wire.md §The read predicate; PUB-5.15 (iv)): a grant is
+    /// the fold's (PUB-5.15 (iv)): a grant is
     /// honoured where the state it names is its key's current one — no
     /// `replaces` over an empty key, or the key's latest revocation — and is
     /// inert otherwise; a supersession withdraws the live grant it names and

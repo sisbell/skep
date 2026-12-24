@@ -345,8 +345,8 @@ a stop with its own wait; the clean stop's line says what the loop answered,
 how much of the run it was busy and the longest a request waited, and the
 next line how long the shell's stop took, its save of the index growing
 with the index. No line quotes an answer's text — the client's refusal of
-an answer it cannot parse is cut at its parse error — and none runs past
-four kilobytes. A harness may read the log or leave it: a reader that stops
+an answer it cannot parse names the parse error and the answer's length, and
+the line is cut there — and none runs past four kilobytes. A harness may read the log or leave it: a reader that stops
 reading never holds the adapter up — the lines it leaves are dropped, and
 the next line it takes says how many went, at the moment the first of them
 was said.

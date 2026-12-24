@@ -12,13 +12,14 @@
 //! carries its own moments, and joins the board's stream by them.
 //!
 //! **What a line never carries.** The log says what happened at the board,
-//! never what a principal read (D9). A line can quote an answer all the same:
-//! skep-client's refusal of an answer it cannot parse quotes the answer whole,
-//! and the shell's feed thread says such a refusal where its read of a
-//! document's text — a draft's among them, under the agent's own session —
-//! met an intermediary that re-framed or cut the answer. So `logged` cuts each
-//! such quote at its parse error (`QUOTED_ANSWER`), and clips every line at
-//! `LINE_BYTES` of rendered text, each cut saying how many bytes it took.
+//! never what a principal read (D9). skep-client's refusal of an answer it
+//! cannot parse is the line that would: the shell's feed thread says such a
+//! refusal where its read of a document's text — a draft's among them, under
+//! the agent's own session — met an intermediary that re-framed or cut the
+//! answer. The client says the parse error and the answer's length, and no
+//! byte of it; and `logged` holds the line to that, cutting whatever else
+//! follows the parse error (`QUOTED_ANSWER`). It clips every line at
+//! `LINE_BYTES` of rendered text. Each cut says how many bytes it took.
 //!
 //! Three rules travel with a line's write, the ones `notice` keeps for the
 //! daemon: it never fails the work it reports on, never reports, and, while
@@ -77,14 +78,18 @@ const QUEUE_BYTES: usize = 1024 * 1024;
 /// multiply it.
 const LINE_BYTES: usize = 4096;
 
-/// The words that open skep-client's quote of an answer it cannot parse.
+/// The words that open skep-client's refusal of an answer it cannot parse.
 ///
-/// The refusal reads `the answer was not JSON (<the parse error>): <the
-/// answer>` (skep-client's `json_of`), the answer whole, up to the client's
-/// answer cap: `logged` keeps the parse error, which names a line and a column
-/// and no text, and cuts the rest of the line, since where the answer ends no
-/// byte of it says.
+/// The refusal reads `the answer was not JSON (<the parse error>): <n> bytes,
+/// not shown` (skep-client's `json_of`), and no byte of the answer is in it:
+/// `logged` keeps the parse error, which names a line and a column and no
+/// text, with the length (`UNSHOWN`), and cuts the rest of the line. The cut
+/// is a second fence: were the answer itself to follow the parse error, where
+/// it ends no byte of it would say.
 const QUOTED_ANSWER: &str = "the answer was not JSON";
+
+/// The words after the answer's length in that refusal.
+const UNSHOWN: &str = " bytes, not shown";
 
 /// The longest the exit waits on a reader that takes no line.
 const DRAIN_STALL: Duration = Duration::from_secs(2);
@@ -182,10 +187,10 @@ fn panic_line(thread: Option<&str>, location: Option<&Location<'_>>, payload: Op
 /// writes the clipboard, CR overwrites the line. So of the C0 controls, DEL
 /// and the bidi controls a board chose, none acts there but the line feed,
 /// and no text it chose opens a line of the log as `skep-mcp: `. A C1 control
-/// passes as it came, as `render_inert` passes it. An answer skep-client
-/// quotes is cut at its parse error (`unquoted_answer`), and the rendered
-/// text clipped at `LINE_BYTES` (`clipped`), before the line reaches the
-/// queue (D9).
+/// passes as it came, as `render_inert` passes it. skep-client's refusal of
+/// an answer it cannot parse is cut past its parse error and the answer's
+/// length (`unquoted_answer`), and the rendered text clipped at `LINE_BYTES`
+/// (`clipped`), before the line reaches the queue (D9).
 fn logged(at: SystemTime, line: impl Display) -> String {
     let text = line.to_string();
     let mut body = String::new();
@@ -201,21 +206,39 @@ fn logged(at: SystemTime, line: impl Display) -> String {
     format!("skep-mcp: {} {}", Rfc3339(at), clipped(&body))
 }
 
-/// Returns `text` with the answer skep-client quotes cut, where it quotes one.
+/// Returns `text` with no text of an answer skep-client could not parse.
 ///
-/// The quote opens `QUOTED_ANSWER` and its parse error in parentheses, then
-/// `: ` and the answer whole; what follows the parse error's closing
-/// parenthesis is cut, to the line's end, and named by its count. Where no
-/// parse error follows, everything past `QUOTED_ANSWER` is cut.
+/// The client's refusal opens `QUOTED_ANSWER` and its parse error in
+/// parentheses, then `: ` and the answer's length; what follows those is cut,
+/// to the line's end, and named by its count. Where the length does not follow
+/// the parse error, everything past the parse error's closing parenthesis is
+/// cut, and where no parse error follows, everything past `QUOTED_ANSWER`.
 fn unquoted_answer(text: &str) -> Cow<'_, str> {
     let Some(at) = text.find(QUOTED_ANSWER) else { return Cow::Borrowed(text) };
     let stem = at + QUOTED_ANSWER.len();
     // serde_json's messages hold no `): `, so the first closes the error.
     let kept = match text[stem..].strip_prefix(" (").and_then(|error| error.find("): ")) {
-        Some(close) => stem + " (".len() + close + ")".len(),
+        Some(close) => {
+            let closed = stem + " (".len() + close + ")".len();
+            closed + said_length(&text[closed..])
+        }
         None => stem,
     };
+    if kept == text.len() {
+        return Cow::Borrowed(text);
+    }
     Cow::Owned(format!("{}: the answer's text and the rest of this line not shown ({} bytes)", &text[..kept], text.len() - kept))
+}
+
+/// Returns how many bytes of `rest` say an unparsed answer's length: `: `, a
+/// count and `UNSHOWN`; none where `rest` opens otherwise.
+fn said_length(rest: &str) -> usize {
+    let Some(said) = rest.strip_prefix(": ") else { return 0 };
+    let digits = said.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 || !said[digits..].starts_with(UNSHOWN) {
+        return 0;
+    }
+    ": ".len() + digits + UNSHOWN.len()
 }
 
 /// Returns a line's rendered text clipped at `LINE_BYTES`, its rest counted.

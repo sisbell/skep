@@ -15,17 +15,22 @@
 
 use std::path::Path;
 
-use skep_client::board::Board;
+use skep_client::address::{doc_1_of, parse_address};
+use skep_client::board::{acked_addr, frames, Answer, Board, Scope, T_ENROLL};
 use skep_client::ceremony::claim::{self, ClaimOutcome, NotebookOptions};
+use skep_client::ceremony::deposit::{deposit, Deposit, DepositKind};
 use skep_client::ceremony::enroll::{enroll, EnrollOptions};
+use skep_client::ceremony::first_session::{mint_home, FirstSessionReads};
+use skep_client::ceremony::handshake::{handshake, Site};
 use skep_client::dial::PlainHttp;
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::sheet::{KeyFile, Label, Seed};
+use skep_client::sign::{sig_hex, signer_from_seed, Signer};
 use skep_client::store::{FileStore, KeyStore};
 use skep_client::Origin;
-use skep_identity::parse_enroll;
+use skep_identity::{entry_body_make_link, entry_frame, parse_enroll, unit_span, DocTerm, Enrollment, EntrySlot, LinkSlots};
 
-use crate::common::{origin, s, skep, skep_os, spawn, tree, Run};
+use crate::common::{origin, s, skep, skep_os, spawn, spawn_keeping_no_past, tree, Run};
 
 const TWENTY_FIVE: [&str; 25] = [
     "keygen",
@@ -217,6 +222,83 @@ fn the_hop_binds_a_second_device_and_one_binding_stands_in_for_the_principal() {
     assert!(r.err.contains("act: pass --principal with one of 1, 7"), "{}", r.err);
     let r = skep(&["session", "--board", &board, "--dir", s(&store_a), "--principal", "1"], &[], None);
     assert_eq!(r.code, 0, "named, it opens: {r:?}");
+}
+
+/// Writes, as the account `1.0.1.2` seated for it, a link that a search for
+/// the credential records of `1.0.1` answers and no answer carries: typed
+/// beneath the enrollment's type, its `to` that account, its `from` as many
+/// long addresses as one end holds. It is homed in the writer's own published
+/// home, from its own signed session.
+///
+/// The premise is asserted: the board refuses the link's read for its weight.
+fn plant_a_heavy_link(board: &Board, store: &FileStore, anchor: &Path) {
+    let device = store.load(&store.key_path(&store.device_keys().unwrap()[0].fingerprint)).unwrap().signer();
+    let paper = KeyFile::parse(&std::fs::read(anchor).unwrap()).unwrap().signer();
+    let stranger = signer_from_seed(&[202; 32]);
+    let account = "1.0.1.2";
+    let owner = handshake(board, Scope::Full, &device, 1, Site::Session).unwrap();
+    let Answer::Document(v) = owner.op(&frames::delegate(account, 5_002, None)).unwrap() else { panic!("closed") };
+    assert_eq!(acked_addr(&v), Some(account), "{v}");
+    owner.close().unwrap();
+    let under_paper = handshake(board, Scope::Full, &paper, 1, Site::Session).unwrap();
+    let entry = Enrollment::new(Signer::public_key(&stranger).clone(), false, Some("another's".into())).unwrap();
+    deposit(board, under_paper.token(), &Deposit { home: "1.0.1.0.1", subject: account, kind: DepositKind::Enroll(vec![entry]), hand: Some(&paper), id: "seat" }).unwrap_or_else(|halt| panic!("{halt}"));
+    under_paper.close().unwrap();
+    let theirs = handshake(board, Scope::Full, &stranger, 5_002, Site::Session).unwrap();
+    let reads = FirstSessionReads::take(board, account, &Signer::fingerprint(&stranger), None).unwrap();
+    assert!(mint_home(board, &reads, &theirs, &stranger).unwrap(), "the writer's own home");
+    // A `make_link` into a published document, attested over its slots.
+    let home = doc_1_of(account);
+    let run = format!("{}.", "1".repeat(19)).repeat(92);
+    let from: Vec<String> = (0..frames::MAX_WIRE_LIST).map(|k| format!("1.0.1.0.1.0.1.{run}{}", 10_000 + k)).collect();
+    let ty = format!("{T_ENROLL}.1");
+    let address = |a: &str| parse_address(a).unwrap();
+    let (from_spans, to_spans, ty_spans) = (from.iter().map(|a| unit_span(&address(a))).collect::<Vec<_>>(), [unit_span(&address("1.0.1"))], [unit_span(&address(&ty))]);
+    let body = entry_body_make_link(LinkSlots { from: EntrySlot(&from_spans), to: EntrySlot(&to_spans), ty: EntrySlot(&ty_spans) });
+    let alg = Signer::public_key(&stranger).alg();
+    let bytes = entry_frame(alg, board.board_term().unwrap().unwrap(), &address(account), DocTerm::One(&address(&home)), &body);
+    let addresses: Vec<&str> = from.iter().map(String::as_str).collect();
+    let mut frame = frames::make_link(&home, &addresses, &["1.0.1"], &ty, None);
+    frame["attest"] = serde_json::json!({"alg": alg, "sig": sig_hex(&Signer::sign(&stranger, &bytes))});
+    // An unoptimised daemon can take longer over a frame of eight megabytes
+    // than the client waits for its answer: the link is minted all the same,
+    // and what is read after it is asked for until it is answered.
+    let sent = theirs.op(&frame);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    let answered = |frame: &serde_json::Value, wanted: &dyn Fn(&serde_json::Value) -> bool| loop {
+        if let Some(answer) = board.guest(frame).ok().filter(|answer| wanted(answer)) {
+            break answer;
+        }
+        assert!(std::time::Instant::now() < deadline, "the board took no such link: {sent:?}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let homed = |found: &serde_json::Value| found["addrs"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)).find(|a| a.starts_with(&home));
+    let link = homed(&answered(&frames::find_links_ftt(&ty, "1.0.1"), &|found| homed(found).is_some())).expect("the link");
+    let read = answered(&frames::read_link(&[&link]), &|_| true);
+    assert_eq!(read["code"], "too_many_items", "the premise: no answer carries {link}");
+}
+
+/// ANOTHER ACCOUNT'S OVERSIZED LINK ENDS NEITHER `verify` NOR `bind`
+/// (AUTH-1219; SP-14): each compares the genesis record with what the person
+/// holds, which reads the account's credential records, beside a link that a
+/// search for them answers and no answer carries. Both run to their end at the
+/// binary, given the anchor files the compare is made against.
+#[test]
+fn verify_and_bind_end_beside_another_accounts_oversized_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sd, board) = spawn_keeping_no_past(&dir.path().join("board"));
+    let store = dir.path().join("store");
+    claim_board(&board, &store, &dir.path().join("anchors"));
+    let anchors = ["a", "b"].map(|which| std::fs::read_dir(dir.path().join("anchors").join(which)).unwrap().next().expect("the anchor's file").unwrap().path());
+    let dialed = Board::new(Origin::parse(&origin(sd.port())).unwrap(), PlainHttp::new());
+    plant_a_heavy_link(&dialed, &FileStore::open(&store), &anchors[0]);
+    let compared = ["--anchor", s(&anchors[0]), "--anchor", s(&anchors[1])];
+    let r = skep(&[&["verify", "--board", &board, "--dir", s(&store)][..], &compared].concat(), &[], None);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.lines().contains(&"account 1.0.1"), "{}", r.out);
+    let facts = format!("account 1.0.1\nprincipal 1\norigin {board}\n");
+    let r = skep(&[&["bind", "--board", &board, "--dir", s(&store), "--payload", "-"][..], &compared].concat(), &[], Some(facts.as_bytes()));
+    assert_eq!(r.code, 0, "{r:?}");
 }
 
 /// Beat (a) through the binary, idempotent — the address printed, then

@@ -883,8 +883,47 @@ fn page_end(v: &Value) -> Result<(u64, bool), Halt> {
 }
 
 /// Parses an answer's body as one JSON document.
+///
+/// # Errors
+///
+/// A body that is not JSON: told by the parser's words, a line and a column,
+/// and by its length. No byte of it is in the fault, since a session's answer
+/// cut short holds its token and a delivery a document's text (SP-15).
 fn json_of_body(body: &[u8]) -> Result<Value, Halt> {
-    serde_json::from_slice(body).map_err(|e| Halt::Dial(crate::dial::DialError::Response(format!("the answer was not JSON ({e}): {}", String::from_utf8_lossy(body)))))
+    serde_json::from_slice(body).map_err(|e| Halt::Dial(crate::dial::DialError::Response(format!("the answer was not JSON ({e}): {} bytes, not shown", body.len()))))
+}
+
+/// What a `retrieve_v` of one position answered ([`value_read`]).
+#[cfg(feature = "acting")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ValueRead {
+    /// A composite value, whole: a record's bytes.
+    Atom(Vec<u8>),
+    /// A value of another kind, which is no record's: a content byte, a link
+    /// position, a value given by its length alone.
+    Other,
+    /// The board holds a value there that this reader may not read.
+    Withheld,
+}
+
+/// Decodes the answer of a `retrieve_v` of one position.
+///
+/// `None` where the answer does not read: it is no delivery, holds no item, or
+/// its item's bytes do not decode. Such an answer says nothing of what stands
+/// there, so no reader takes it for another value or for none (SP-14).
+#[cfg(feature = "acting")]
+pub(crate) fn value_read(v: &Value) -> Option<ValueRead> {
+    if v["resp"].as_str() != Some("delivery") {
+        return None;
+    }
+    let item = v["items"].as_array()?.first()?.as_object().filter(|item| !item.is_empty())?;
+    if item.contains_key("withheld") {
+        return Some(ValueRead::Withheld);
+    }
+    match answers::first_atom(v) {
+        Some(bytes) => Some(ValueRead::Atom(bytes)),
+        None => (!item.contains_key("atom") && !item.contains_key("atom_hex")).then_some(ValueRead::Other),
+    }
 }
 
 /// Returns a write ack's `at`, where the document is an ack.
@@ -1034,15 +1073,16 @@ impl Board {
 
     /// Reads `GET /challenge?principal=n` (wire.md §Sessions).
     ///
-    /// The nonce and `ttl_ms` are read off the body.
+    /// The nonce, the principal and `ttl_ms` are read off the body.
     ///
     /// # Errors
     ///
-    /// A body missing either — or carrying an empty nonce or a TTL of zero —
-    /// is no challenge this client signs: the face names which member is
-    /// missing, and no nonce is spent on it. A status other than `200` is the
-    /// board's refusal, [`Halt::Refused`]; a dial that fails or a body that is
-    /// not JSON is [`Halt::Dial`].
+    /// A body missing any of them — or carrying an empty nonce or a TTL of
+    /// zero — is no challenge this client signs: the face names which member
+    /// is missing, and no nonce is spent on it. A principal that is not said
+    /// is never taken for the one asked for (SP-14). A status other than
+    /// `200` is the board's refusal, [`Halt::Refused`]; a dial that fails or a
+    /// body that is not JSON is [`Halt::Dial`].
     pub fn challenge(&self, principal: u64) -> Result<Challenge, Halt> {
         let resp = self.exchange(&Request::get(format!("/challenge?principal={principal}")))?;
         if resp.status != 200 {
@@ -1058,7 +1098,8 @@ impl Board {
         };
         let nonce = v["nonce"].as_str().filter(|n| !n.is_empty()).ok_or_else(|| missing("nonce"))?;
         let ttl_ms = v["ttl_ms"].as_u64().filter(|t| *t > 0).ok_or_else(|| missing("ttl_ms"))?;
-        Ok(Challenge { nonce: nonce.to_string(), principal: v["principal"].as_u64().unwrap_or(principal), ttl: Duration::from_millis(ttl_ms) })
+        let principal = v["principal"].as_u64().ok_or_else(|| missing("principal"))?;
+        Ok(Challenge { nonce: nonce.to_string(), principal, ttl: Duration::from_millis(ttl_ms) })
     }
 
     /// Opens a session: `POST /session` (AUTH-6.2).
@@ -1381,19 +1422,20 @@ impl Board {
     ///
     /// # Errors
     ///
-    /// A `200` whose body is not JSON or carries no 32-byte `chain`, and a
-    /// dial that fails, are [`Halt::Dial`]; any other status or `error` is a
-    /// transport refusal, [`Halt::Refused`].
+    /// A `200` whose body is not JSON, carries no 32-byte `chain` or does not
+    /// say the position it is of, and a dial that fails, are [`Halt::Dial`]:
+    /// a position that is not said is never taken for the one asked for
+    /// (SP-14). Any other status or `error` is a transport refusal,
+    /// [`Halt::Refused`].
     pub fn chain_at(&self, at: u64) -> Result<ChainAtAnswer, Halt> {
         let resp = self.exchange(&Request::get(format!("/chain?at={at}")))?;
         let v: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
         match (resp.status, v["error"].as_str()) {
             (200, _) => {
                 let v = json_of(&resp)?;
-                let chain = v["chain"].as_str().and_then(crate::hex::decode32).ok_or_else(|| {
-                    Halt::Dial(crate::dial::DialError::Response(format!("not a chain answer: {v}")))
-                })?;
-                Ok(ChainAtAnswer::Chain { at: v["at"].as_u64().unwrap_or(at), chain })
+                let unread = || Halt::Dial(crate::dial::DialError::Response(format!("not a chain answer: {v}")));
+                let chain = v["chain"].as_str().and_then(crate::hex::decode32).ok_or_else(unread)?;
+                Ok(ChainAtAnswer::Chain { at: v["at"].as_u64().ok_or_else(unread)?, chain })
             }
             (410, Some("history_reclaimed")) => Ok(ChainAtAnswer::HistoryReclaimed { floor: v["floor"].as_u64() }),
             (400, Some("beyond_head")) => Ok(ChainAtAnswer::BeyondHead { head: v["head"].as_u64() }),
@@ -1455,7 +1497,8 @@ impl Board {
     ///
     /// Another rejection is the board's refusal; an answer that is no
     /// well-formed `key_set`, or one whose fingerprint disagrees with its
-    /// key, is [`Halt::Dial`]; otherwise [`Board::guest`]'s errors.
+    /// key, is [`Halt::Dial`], as is one that leaves out its `as_of` or the
+    /// `anchor` of a key; otherwise [`Board::guest`]'s errors.
     pub fn key_set(&self, account: &str) -> Result<KeySetAnswer, Halt> {
         key_set_of(&self.guest(&frames::key_set(account))?)
     }
@@ -1586,7 +1629,9 @@ pub(crate) fn guest_closed() -> Halt {
 ///
 /// Another rejection is the board's refusal; a document that is no
 /// well-formed `key_set` answer, or one whose fingerprint disagrees with its
-/// key, is [`Halt::Dial`].
+/// key, is [`Halt::Dial`]. So is one that does not say the position it was
+/// read at, or whether each of its keys, enrolled or retired, is an anchor: a
+/// key's grade is never guessed (SP-14).
 fn key_set_of(v: &Value) -> Result<KeySetAnswer, Halt> {
     if let Some(r) = Rejection::of(v) {
         if r.key() == "not_an_account" {
@@ -1598,7 +1643,7 @@ fn key_set_of(v: &Value) -> Result<KeySetAnswer, Halt> {
     if v["resp"].as_str() != Some("key_set") {
         return Err(shape());
     }
-    let mut set = KeySet { as_of: v["as_of"].as_u64().unwrap_or(0), ..KeySet::default() };
+    let mut set = KeySet { as_of: v["as_of"].as_u64().ok_or_else(shape)?, ..KeySet::default() };
     for e in v["enrolled"].as_array().ok_or_else(shape)? {
         let alg = e["alg"].as_str().ok_or_else(shape)?;
         let key = PublicKey::parse(alg, e["key"].as_str().ok_or_else(shape)?).map_err(|_| shape())?;
@@ -1606,11 +1651,11 @@ fn key_set_of(v: &Value) -> Result<KeySetAnswer, Halt> {
         if Fingerprint::of(&key) != fingerprint {
             return Err(shape());
         }
-        set.enrolled.push(EnrolledKey { fingerprint, key, anchor: e["anchor"].as_bool().unwrap_or(false) });
+        set.enrolled.push(EnrolledKey { fingerprint, key, anchor: e["anchor"].as_bool().ok_or_else(shape)? });
     }
     for e in v["retired"].as_array().ok_or_else(shape)? {
         let fingerprint = e["fingerprint"].as_str().and_then(Fingerprint::parse_hex).ok_or_else(shape)?;
-        set.retired.push(RetiredKey { fingerprint, anchor: e["anchor"].as_bool().unwrap_or(false) });
+        set.retired.push(RetiredKey { fingerprint, anchor: e["anchor"].as_bool().ok_or_else(shape)? });
     }
     Ok(KeySetAnswer::Set(set))
 }

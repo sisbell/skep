@@ -337,6 +337,10 @@ struct World {
     /// Every page of a window says that more stands and names this as where
     /// the next begins, where one is set.
     stuck_page: Option<Value>,
+    /// Every page of a window is the first, whatever cursor it is asked past,
+    /// where one is set: this many more are served, and one asked for past
+    /// them is refused, so a reader that goes round ends.
+    repeated_pages: Option<usize>,
     /// `/op-at` answers `history_reclaimed` below this position, where
     /// one is set: the journal reclaimed there.
     floor: Option<u64>,
@@ -1247,7 +1251,14 @@ impl World {
                         .map(|c| c.parse::<u64>().expect("a component"))
                         .collect::<Vec<u64>>()
                 };
-                let cur = frame["cur"].as_str().map(key);
+                let cur = match &mut self.repeated_pages {
+                    Some(0) => return Ok(reply(500, json!({"error": "asked_for_a_repeated_page_again", "op": op}))),
+                    Some(left) => {
+                        *left -= 1;
+                        None
+                    }
+                    None => frame["cur"].as_str().map(key),
+                };
                 let n = frame["n"].as_u64().unwrap_or(1).max(1) as usize;
                 let mut past: Vec<&str> = addrs
                     .into_iter()

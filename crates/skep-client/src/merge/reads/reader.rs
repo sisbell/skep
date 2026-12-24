@@ -297,6 +297,19 @@ impl<'a> Reader<'a> {
         Ok(addrs.into_iter().map(str::to_string).collect())
     }
 
+    /// Returns whether `address` lies past `cur` in address order, as every
+    /// link of a window's page lies past the cursor the page was asked from;
+    /// at the start of a read, with no cursor, each does.
+    ///
+    /// It is what a reader of pages goes on by: a page that does not move past
+    /// its cursor would have it read the same page for ever.
+    pub(in crate::merge) fn lies_past(address: &str, cur: Option<&str>) -> bool {
+        // Address order over the dotted spelling, whatever the size of its
+        // numbers: none carries a leading zero, so a longer one is greater.
+        let order = |address: &str| address.split('.').map(|number| (number.len(), number.to_string())).collect::<Vec<_>>();
+        cur.is_none_or(|cur| order(address) > order(cur))
+    }
+
     /// Reads a windowed discovery about `doc` page by page to its last,
     /// answering its addresses in the order served.
     ///
@@ -310,9 +323,6 @@ impl<'a> Reader<'a> {
     /// whole, and one that says more stands and does not move past its cursor,
     /// faced, never the end of the list (SP-14).
     pub(crate) fn addrs_in_pages(&self, doc: &Address, page: impl Fn(Option<&str>) -> Value) -> Result<Vec<String>, Refusal> {
-        // Address order over the dotted spelling, whatever the size of its
-        // numbers: none carries a leading zero, so a longer one is greater.
-        let order = |address: &str| address.split('.').map(|number| (number.len(), number.to_string())).collect::<Vec<_>>();
         let (mut out, mut cur) = (Vec::new(), None::<String>);
         loop {
             let frame = page(cur.as_deref());
@@ -323,7 +333,7 @@ impl<'a> Reader<'a> {
             if window.exhausted {
                 return Ok(out);
             }
-            match window.next.filter(|next| cur.as_ref().is_none_or(|cur| order(next) > order(cur))) {
+            match window.next.filter(|next| Reader::lies_past(next, cur.as_deref())) {
                 Some(next) => cur = Some(next),
                 None => return Err(unread("a page that says more stands and does not move past its cursor: ").into()),
             }

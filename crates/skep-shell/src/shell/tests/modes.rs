@@ -909,15 +909,17 @@ fn a_paper_claim_hands_the_page_no_seed_and_no_path() {
 /// one per anchor, and the dev arm's in the provider. A notebook claim under
 /// a script of two `destination` lines — the claim's only secret moments
 /// where nothing is printed — lands each anchor file in its own named
-/// directory, the dev arm saying each placement on `Talk` (the mutant row
-/// that hands the walk destinations of its own lands both files where the
-/// script never said, its two lines unread).
+/// directory, the dev arm saying each placement on `Talk`: by its path where
+/// the directory stands, and without it where the walk has yet to make it
+/// (SP-15). The mutant row that hands the walk destinations of its own lands
+/// both files where the script never said, its two lines unread.
 #[test]
 fn a_scripted_claim_places_its_anchors_where_its_script_says() {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let (a, b) = (dir.path().join("anchor-a"), dir.path().join("anchor-b"));
+    std::fs::create_dir(&b).expect("the second anchor's directory stands");
     let (talk, lines) = talk();
     let mut opts = ShellOptions::new(vec![Origin::parse(&origin).unwrap()], dir.path().join("store"), SessionMode::Bare { principal: 1 }, talk);
     opts.arm = ArmConfig::Script(vec![script::Answer::Destination(a.clone()), script::Answer::Destination(b.clone())]);
@@ -928,10 +930,11 @@ fn a_scripted_claim_places_its_anchors_where_its_script_says() {
     let claimed = shell.call("claim", &json!({"board": board, "name": "a name"})).unwrap_or_else(|r| panic!("{r}\n{}", lines.lock().unwrap().join("\n")));
     assert_eq!(claimed["account"], "1.0.1");
     let talked = lines.lock().unwrap().join("\n");
-    for (which, place) in [(0, &a), (1, &b)] {
+    let (made, stood) = ("the folder the script names, where nothing stands yet (the path is not shown)".to_string(), b.display().to_string());
+    for (which, place, said) in [(0, &a, made), (1, &b, stood)] {
         let files = std::fs::read_dir(place).map(Iterator::count).unwrap_or(0);
         assert_eq!(files, 1, "anchor {which}'s one file under {}:\n{talked}", place.display());
-        assert!(talked.contains(&format!("dev arm: anchor {which} is placed under {}", place.display())), "the dev arm placed anchor {which}:\n{talked}");
+        assert!(talked.contains(&format!("dev arm: anchor {which} is placed under {said}")), "the dev arm placed anchor {which}:\n{talked}");
     }
     shell.shutdown();
     drop(shell);

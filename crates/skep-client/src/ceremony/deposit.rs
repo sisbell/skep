@@ -35,7 +35,7 @@ use std::fmt;
 use serde_json::Value;
 use skep_identity::{canonical_record, parse_enroll, Enrollment, Fingerprint};
 
-use crate::board::{acked_addr, answers, frames, off_the_wire, Answer, Board, KeySetAnswer, Rejection, Token, T_ENROLL, T_RETIRE};
+use crate::board::{acked_addr, answers, frames, off_the_wire, value_read, Answer, Board, KeySetAnswer, Rejection, Token, ValueRead, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, RecordFrame, Signer};
 
@@ -276,16 +276,19 @@ pub(crate) fn closed_face(during: &str) -> Halt {
 ///
 /// The bytes at the atom's address are the record written — the I→V
 /// inversion over `image`, read whole in pages where the home holds more
-/// runs than one answer carries, then `retrieve_v` (AUTH-2.114); an atom
-/// the arrangement does not hold, or an I-map that does not read whole,
-/// does not read back (AUTH-2.115).
+/// runs than one answer carries, then `retrieve_v` (AUTH-2.114). Other bytes
+/// there, a value of another kind and an atom the arrangement does not hold
+/// do not read back (AUTH-2.115).
 ///
 /// # Errors
 ///
 /// The death signal on any of its three reads is the session's end and
 /// never a mismatch, and a refusal of any of them is the board's, surfaced
-/// as it answered — never a record that did not read back, nor is an extent
-/// that does not read: a good record's key would be retired for it (SP-14).
+/// as it answered. An answer of any of them that does not read halts: an
+/// extent, an I-map that does not read whole, and a value whose answer is no
+/// delivery, holds no item or holds bytes that do not decode, with one the
+/// board withholds. None is a record that did not read back: a good record's
+/// key would be retired for it (SP-14).
 fn read_back(board: &Board, token: Option<&Token>, home: &str, atom: &str, expected: &str) -> Result<bool, DepositHalt> {
     let closed = || DepositHalt::SessionClosed(closed_face("reading the record back"));
     let answered = |answer: Answer| -> Result<Value, DepositHalt> {
@@ -300,9 +303,14 @@ fn read_back(board: &Board, token: Option<&Token>, home: &str, atom: &str, expec
         return Ok(false);
     }
     let image = answered(answers::whole_image_read(board, token, &frames::image(home, 1, extent))?)?;
-    let Some(ordinal) = answers::image_ispans(&image, extent).and_then(|runs| answers::ordinal_of(&runs, atom)) else { return Ok(false) };
+    let runs = answers::image_ispans(&image, extent).ok_or_else(|| off_the_wire("image", crate::halt::clipped(&image.to_string(), 200)))?;
+    let Some(ordinal) = answers::ordinal_of(&runs, atom) else { return Ok(false) };
     let v = answered(board.op(token, &frames::retrieve_v(home, ordinal, 1))?)?;
-    Ok(answers::first_atom(&v).as_deref() == Some(expected.as_bytes()))
+    match value_read(&v) {
+        Some(ValueRead::Atom(bytes)) => Ok(bytes == expected.as_bytes()),
+        Some(ValueRead::Other) => Ok(false),
+        Some(ValueRead::Withheld) | None => Err(off_the_wire("retrieve_v", crate::halt::clipped(&v.to_string(), 200)).into()),
+    }
 }
 
 /// Runs the composition.
@@ -504,7 +512,7 @@ fn reconcile_or_face(board: &Board, d: &Deposit<'_>, r: &Rejection, v: &Value, w
                     }
                     if let Some(fp) = record_fps.iter().find(|fp| set.retired(fp).is_some()) {
                         return other(Halt::face(
-                            format!("key {fp} is RETIRED at {} and nothing was written", d.subject),
+                            format!("key {fp} is RETIRED at {} and no key was enrolled; the record's text stands in {}, linked by nothing", d.subject, d.home),
                             "nothing_changed over a retired fingerprint is PERMANENT: I4 (AUTH-2.98) bars its re-entry forever",
                             "the one act is a fresh keypair under a new byline (`skep keygen`), enrolled by a key still in the set",
                         ));
@@ -691,10 +699,11 @@ mod tests {
     /// AUTH-5.5's read-back (AUTH-2.114, AUTH-2.115).
     ///
     /// The bytes at the atom's V-position — its ordinal off the I-map, never
-    /// off its address — are the record written; an atom the arrangement does
-    /// not hold, or an I-map that does not read whole, does not read back,
-    /// and nothing is read past the read that settles it; the death signal on
-    /// any of its three reads is the session's end, never a mismatch.
+    /// off its address — are the record written; other bytes there, or an atom
+    /// the arrangement does not hold, do not read back, and nothing is read
+    /// past the read that settles it; an I-map that does not read whole halts,
+    /// never shifted onto the position after it; the death signal on any of
+    /// its three reads is the session's end, never a mismatch.
     #[test]
     fn the_read_back_is_the_arranged_bytes_and_nothing_else() {
         let read = |fake: &Arc<Fake>| read_back(&fake::board(fake), Some(&token()), HOME, ATOM, "REC");
@@ -710,10 +719,11 @@ mod tests {
         let fake = reading(3, json!([{"i_start": "1.0.1.0.1.0.1.7", "width": "3"}]), |_| "REC", None);
         assert_eq!(read(&fake), Ok(false));
         assert!(!fake.log().iter().any(|l| l == "POST /op retrieve_v"), "{:?}", fake.log());
-        // A run that does not parse: the map is absent, never shifted onto
-        // the position after it.
+        // A run that does not parse: no map, and nothing is read past it.
         let broken = json!([{"i_start": "1.0.1.0.1.0.1.7", "width": "x"}, {"i_start": ATOM, "width": "1"}]);
-        assert_eq!(read(&reading(3, broken, |start| if start == "1.1" { "REC" } else { "XXX" }, None)), Ok(false));
+        let fake = reading(3, broken, |start| if start == "1.1" { "REC" } else { "XXX" }, None);
+        assert_eq!(Halt::from(read(&fake).expect_err("a map unread")).exit_code(), 4);
+        assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set", "POST /op image"]);
         // No content at all: no `image`.
         let fake = reading(0, held.clone(), |_| "REC", None);
         assert_eq!(read(&fake), Ok(false));
@@ -725,14 +735,14 @@ mod tests {
 
     /// A read-back's I-map is its runs' size, never the widths a board names.
     ///
-    /// A run 2^63 wide over an extent of 3 is no map, read at once with
-    /// nothing read after it; and a refused `image` is the board's refusal as
-    /// it answered, never a record that did not read back.
+    /// A run 2^63 wide over an extent of 3 is no map: the read-back halts at
+    /// once, with nothing read after it; and a refused `image` is the board's
+    /// refusal as it answered. Neither is a record that did not read back.
     #[test]
     fn a_read_back_holds_runs_and_surfaces_a_refused_image() {
         let read = |fake: &Arc<Fake>| read_back(&fake::board(fake), Some(&token()), HOME, ATOM, "REC");
         let fake = reading(3, json!([{"i_start": ATOM, "width": "9223372036854775808"}]), |_| "REC", None);
-        assert_eq!(read(&fake), Ok(false));
+        assert_eq!(Halt::from(read(&fake).expect_err("a map unread")).exit_code(), 4);
         assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set", "POST /op image"]);
         let refused = Fake::new(|req| match fake::frame(req)["op"].as_str() {
             Some("retrieve_doc_v_span_set") => fake::json(200, span_set(3)),
@@ -802,6 +812,87 @@ mod tests {
             }
             assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set", "POST /op retrieve_doc_v_span_set"], "{unread}");
         }
+    }
+
+    /// A read-back that does not read is no mismatch (SP-14).
+    ///
+    /// The home's I-map with a run that does not parse, runs past the home's
+    /// length or no list, and a value whose answer is another kind of answer,
+    /// holds no item, holds bytes that do not decode or is withheld: the
+    /// read-back halts, and a deposit links nothing. Taken for a mismatch, the
+    /// key of a good record would be retired. Other bytes, a value of another
+    /// kind and an atom the map does not hold are the mismatch.
+    #[test]
+    fn a_read_back_that_does_not_read_is_never_a_mismatch() {
+        let held = json!([{"i_start": ATOM, "width": "1"}]);
+        let items = |items: Value| json!({"as_of": 9, "items": items, "resp": "delivery"});
+        let over = |runs: Value, value: Value| {
+            Fake::new(move |req| {
+                fake::json(200, match fake::frame(req)["op"].as_str() {
+                    Some("retrieve_doc_v_span_set") => span_set(3),
+                    Some("insert") => json!({"addr": ATOM, "at": 10, "resp": "ack_addr"}),
+                    Some("image") => json!({"as_of": 9, "resp": "ispans", "ispans": runs}),
+                    Some("retrieve_v") => value.clone(),
+                    other => panic!("nothing is sent past a read-back that is not the record, and {other:?} was"),
+                })
+            })
+        };
+        let maps = [json!([{"i_start": ATOM, "width": "x"}]), json!([{"i_start": ATOM, "width": "4"}]), json!("x"), Value::Null].map(|runs| (runs, delivery("REC")));
+        let values = [
+            json!({"as_of": 9, "resp": "addrs", "addrs": []}),
+            items(Value::Null),
+            items(json!([])),
+            items(json!([{"atom_hex": "zz"}])),
+            items(json!([{"atom": 7}])),
+            items(json!([{"withheld": {"origin": "1.0.1.0.64", "width": "1"}}])),
+        ];
+        for (runs, value) in maps.into_iter().chain(values.map(|value| (held.clone(), value))) {
+            let fake = over(runs.clone(), value.clone());
+            let halt = Halt::from(read_back(&fake::board(&fake), Some(&token()), HOME, ATOM, "REC").expect_err("no mismatch"));
+            assert_eq!(halt.exit_code(), 4, "{runs} {value}: {halt}");
+            let halt = deposit(&fake::board(&fake), &token(), &retirement("x")).expect_err("nothing linked");
+            assert!(!halt.to_string().contains("is not the record written"), "{runs} {value}: {halt}");
+        }
+        for (runs, value) in [
+            (held.clone(), delivery("XXX")),
+            (held.clone(), items(json!([{"content": "R"}]))),
+            (json!([{"i_start": "1.0.1.0.1.0.1.7", "width": "3"}]), delivery("REC")),
+        ] {
+            let fake = over(runs.clone(), value.clone());
+            assert_eq!(read_back(&fake::board(&fake), Some(&token()), HOME, ATOM, "REC"), Ok(false), "{runs} {value}");
+        }
+    }
+
+    /// A key retired at the account is told with what stands (AUTH-1491).
+    ///
+    /// The record's insert is taken and its link refused `nothing_changed`,
+    /// the account's set listing the key retired: no key was enrolled, and the
+    /// record's text stands in the home, which the face says. It never says
+    /// that nothing was written.
+    #[test]
+    fn a_key_retired_at_the_account_is_told_with_the_text_that_stands() {
+        let key = Signer::public_key(&crate::sign::signer_from_seed(&[5; 32])).clone();
+        let fp = Fingerprint::of(&key);
+        let entry = Enrollment::new(key, false, Some("phone".into())).expect("a label");
+        let record = canonical_record(std::slice::from_ref(&entry), None);
+        let fake = Fake::new(move |req| {
+            fake::json(200, match fake::frame(req)["op"].as_str() {
+                Some("retrieve_doc_v_span_set") => span_set(1),
+                Some("insert") => json!({"addr": ATOM, "at": 10, "resp": "ack_addr"}),
+                Some("image") => json!({"as_of": 10, "resp": "ispans", "ispans": [{"i_start": ATOM, "width": "1"}]}),
+                Some("retrieve_v") => delivery(&record),
+                Some("make_link") => json!({"code": "credential_refused", "detail": "nothing_changed", "disposition": "permanent", "op": "make_link", "resp": "rejected"}),
+                Some("key_set") => json!({"as_of": 10, "resp": "key_set", "enrolled": [], "retired": [{"fingerprint": fp.to_hex(), "anchor": false}]}),
+                other => panic!("the deposit sends no {other:?} here"),
+            })
+        });
+        let enrollment = Deposit { home: HOME, subject: "1.0.1", kind: DepositKind::Enroll(vec![entry]), hand: None, id: "x" };
+        let halt = Halt::from(deposit(&fake::board(&fake), &token(), &enrollment).expect_err("a retired key"));
+        let said = halt.to_string();
+        assert!(said.contains(&format!("key {fp} is RETIRED at 1.0.1")) && said.contains("no key was enrolled"), "{said}");
+        assert!(said.contains(&format!("the record's text stands in {HOME}, linked by nothing")), "{said}");
+        assert!(!said.contains("nothing was written"), "{said}");
+        assert!(said.contains("PERMANENT") && said.contains("a fresh keypair under a new byline"), "the cause and the act: {said}");
     }
 
     /// AUTH-5.5: a record that does not read back is never linked.

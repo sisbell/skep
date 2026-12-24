@@ -708,7 +708,7 @@ fn publisher<'a>(writer: &Writer<'a>) -> Publisher<'a> {
 ///
 /// # Errors
 ///
-/// [`origin_state`]'s and [`window_records`]'s faults, a window of the
+/// [`origin_state`]'s and `window_records`' faults, a window of the
 /// merger's own answering `withheld` among them.
 fn read_windows(door: &Door<'_>, account: &str, merged: &Merged, draft: Option<&Address>) -> Result<(Vec<Window>, BTreeSet<Address>), Fault> {
     let mut states: BTreeMap<String, OriginState> = BTreeMap::new();

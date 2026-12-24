@@ -300,6 +300,12 @@ struct Account {
     refused: Vec<(String, &'static str)>,
     /// What `follow_link` answers of a link's `to`.
     to_alone: Vec<(String, Value)>,
+    /// The links a search answers beside the records' own, each by the type
+    /// searched for.
+    beside: Vec<(&'static str, String)>,
+    /// What `retrieve_v` answers of the k-th record's atom, in place of its
+    /// bytes.
+    values: Vec<(usize, Value)>,
     /// What `retrieve_doc_v_span_set` answers of the home, in place of its
     /// length.
     extent: Option<Value>,
@@ -323,11 +329,14 @@ impl Account {
     fn answers(self) -> impl Fn(&crate::dial::Request) -> crate::dial::Response + Send + Sync + 'static {
         let claim = "1.0.1.0.1.0.2.900";
         let found = |of: &Account, f: &Value, at: u64| -> Vec<String> {
-            match f["q"]["ty"][0]["start"].as_str() {
-                Some(T_CLAIM) => if at >= 3 { vec![claim.to_string()] } else { Vec::new() },
-                Some(T_ENROLL) => (1..=of.minted.len()).filter(|k| of.minted[k - 1] <= at).map(Account::link).collect(),
+            let ty = f["q"]["ty"][0]["start"].as_str().unwrap_or("?");
+            let mut links = match ty {
+                T_CLAIM => if at >= 3 { vec![claim.to_string()] } else { Vec::new() },
+                T_ENROLL => (1..=of.minted.len()).filter(|k| of.minted[k - 1] <= at).map(Account::link).collect(),
                 _ => Vec::new(),
-            }
+            };
+            links.extend(of.beside.iter().filter(|(of, _)| *of == ty).map(|(_, link)| link.clone()));
+            links
         };
         let atoms: Vec<Vec<u8>> = (1..=self.minted.len())
             .map(|k| {
@@ -374,6 +383,9 @@ impl Account {
                 "image" => fake::json(200, json!({"as_of": self.head, "resp": "ispans", "ispans": [{"i_start": Account::atom(1), "width": atoms.len().to_string()}]})),
                 "retrieve_v" if body["specs"][0]["doc"] == HOME => {
                     let k: usize = body["specs"][0]["span"]["start"].as_str().unwrap().rsplit('.').next().unwrap().parse().unwrap();
+                    if let Some((_, said)) = self.values.iter().find(|(of, _)| *of == k) {
+                        return fake::json(200, said.clone());
+                    }
                     fake::json(200, json!({"as_of": self.head, "resp": "delivery", "items": [{"atom": String::from_utf8(atoms[k - 1].clone()).unwrap()}]}))
                 }
                 "retrieve_v" => fake::json(200, json!({"resp": "rejected", "op": "retrieve_v", "code": "doc_not_registered", "disposition": "permanent"})),
@@ -398,8 +410,7 @@ fn searches(fake: &Fake) -> usize {
 /// read, or its read is refused, and the read halts naming the link — passed
 /// over, a key's record would be missing and nothing would say so. A link that
 /// is not there is answered `null`, and is no record. A link too heavy to read
-/// is told by its `to` alone: one of another account ends no read, and one of
-/// this account's does.
+/// ends no read, whatever its `to`: no credential link weighs so much.
 #[test]
 fn a_credential_link_that_does_not_read_ends_the_read_and_an_absent_one_is_none() {
     let account = Account { minted: vec![5, 9], head: 20, ..Account::default() };
@@ -425,11 +436,136 @@ fn a_credential_link_that_does_not_read_ends_the_read_and_an_absent_one_is_none(
         assert!(matches!(&halt, Halt::Refused(r) if r.code == code) && halt.to_string().contains(&second), "{code}: {halt}");
     }
     let heavy = |to: Value| read(Account { refused: vec![(second.clone(), "too_many_items")], to_alone: vec![(second.clone(), json!({"as_of": 20, "resp": "follow", "result": {"ok": to}}))], ..account.clone() });
-    for (whose, to) in [("an account beneath", json!(frames::unit_span("1.0.1.2"))), ("more than one", json!([to[0], {"start": "1.0.1.2", "width": "0.0.0.1"}])), ("none", json!([]))] {
+    for (whose, to) in [("this account", json!(frames::unit_span("1.0.1"))), ("an account beneath", json!(frames::unit_span("1.0.1.2"))), ("more than one", json!([to[0], {"start": "1.0.1.2", "width": "0.0.0.1"}])), ("none", json!([]))] {
         assert_eq!(links(heavy(to)), Ok(vec![Account::link(1)]), "a heavy link to {whose} is no record of this account's");
     }
-    let halt = heavy(json!(frames::unit_span("1.0.1"))).expect_err("this account's own");
-    assert!(matches!(&halt, Halt::Refused(r) if r.code == "too_many_items") && halt.to_string().contains(&second), "{halt}");
+}
+
+/// A link of another account's, in a document of its own.
+const THEIRS: &str = "1.0.2.0.1.0.2.5";
+
+/// A LINK TOO HEAVY TO READ IS NEVER THIS ACCOUNT'S RECORD, AND THE RECORD
+/// BESIDE IT IS READ (SP-14). Any account may write a link that a search for
+/// this account's records answers and whose value no answer carries: its type
+/// beneath a credential type, its `to` this account, its `from` thousands of
+/// long addresses. Among the enrollments and among the retirements, whatever
+/// its `to` names, the records are the ones that stand without it, each with
+/// its position and its hand; and its `to` is not asked for by itself. Every
+/// other refusal of its read still ends the read, naming the link.
+#[test]
+fn a_link_too_heavy_to_read_is_never_this_accounts_record_and_the_record_beside_it_is_read() {
+    let account = Account { minted: vec![5, 9], head: 20, ..Account::default() };
+    let read = |account: Account| {
+        let fake = account.board();
+        (credential_records(&fake::board(&fake), "1.0.1", &[]), fake)
+    };
+    let (alone, _) = read(account.clone());
+    let alone = alone.expect("the premise: the records with no such link among them");
+    assert_eq!(alone.records.iter().map(|r| r.position).collect::<Vec<_>>(), [Some(5), Some(9)]);
+    let both = json!([{"start": "1.0.1", "width": "0.0.1"}, {"start": "1.0.3", "width": "0.0.1"}]);
+    for kind in [T_ENROLL, T_RETIRE] {
+        let beside = |code: &'static str, to: Value| Account {
+            beside: vec![(kind, THEIRS.to_string())],
+            refused: vec![(THEIRS.to_string(), code)],
+            to_alone: vec![(THEIRS.to_string(), json!({"as_of": 20, "resp": "follow", "result": {"ok": to}}))],
+            ..account.clone()
+        };
+        for (whose, to) in [("this account", frames::unit_span("1.0.1")), ("an account beneath", frames::unit_span("1.0.1.2")), ("two accounts", both.clone()), ("none", json!([]))] {
+            let (records, fake) = read(beside("too_many_items", to));
+            assert_eq!(records.as_ref(), Ok(&alone), "a heavy link typed {kind}, its `to` {whose}");
+            assert!(!fake.log().iter().any(|line| line.ends_with("follow_link")), "nothing more is asked of it: {:?}", fake.log());
+        }
+        for code in ["withheld", "internal", "scan_busy"] {
+            let halt = read(beside(code, frames::unit_span("1.0.1"))).0.expect_err("every other refusal");
+            assert!(matches!(&halt, Halt::Refused(r) if r.code == code) && halt.to_string().contains(THEIRS), "{kind} {code}: {halt}");
+        }
+    }
+}
+
+/// A LINK IS KEPT ONLY WHERE ITS TYPE AND ITS `to` ARE EXACTLY THE ONES ASKED
+/// (AUTH-1219). The board answers a search by overlap, so the links of a type
+/// beneath the credential type, of the type beside another, naming this
+/// account beside another, or a span that only starts at it, are answered too:
+/// none is a record of this account's, though each names an atom that holds
+/// one, and none is read further, so one whose `from` does not read ends
+/// nothing. A type or a `to` that does not read could be this account's own,
+/// and so could a link that passes both whose `from` does not: each ends the
+/// read, naming the link.
+#[test]
+fn a_link_is_kept_only_where_its_type_and_its_to_are_exactly_the_ones_asked() {
+    const BESIDE: &str = "1.0.1.0.1.0.2.77";
+    let account = Account { minted: vec![5], head: 20, ..Account::default() };
+    let read = |slots: Value| {
+        let held = Account { beside: vec![(T_ENROLL, BESIDE.to_string())], links: vec![(BESIDE.to_string(), json!({"slots": slots}))], ..account.clone() };
+        credential_records(&fake::board(&held.board()), "1.0.1", &[]).map(|records| records.records.into_iter().map(|r| r.link).collect::<Vec<_>>())
+    };
+    let (from, to, ty) = (frames::unit_span(&Account::atom(1)), frames::unit_span("1.0.1"), frames::unit_span(T_ENROLL));
+    let mut premise = read(json!([from, to, ty])).expect("the premise");
+    premise.sort();
+    assert_eq!(premise, [Account::link(1), BESIDE.to_string()], "the premise: with both exact it is a record");
+    let beneath = frames::unit_span(&format!("{T_ENROLL}.1"));
+    let and_another = json!([ty[0], frames::unit_span("1.1.0.1.0.1.0.3.12")[0]]);
+    let two = json!([to[0], frames::unit_span("1.0.2")[0]]);
+    let wider = json!([{"start": "1.0.1", "width": "0.0.2"}]);
+    for (what, to, ty) in [
+        ("a type beneath the kind's", to.clone(), beneath.clone()),
+        ("the kind's type beside another", to.clone(), and_another),
+        ("a type that is a wider span", to.clone(), json!([{"start": T_ENROLL, "width": ty[0]["width"].as_str().unwrap().replace('1', "2")}])),
+        ("no type", to.clone(), json!([])),
+        ("this account and another", two, ty.clone()),
+        ("a span that only starts at this account", wider, ty.clone()),
+        ("no account", json!([]), ty.clone()),
+    ] {
+        for from in [from.clone(), json!("x"), json!([{"width": "0.1"}])] {
+            assert_eq!(read(json!([from, to, ty])), Ok(vec![Account::link(1)]), "{what}, its `from` {from}");
+        }
+    }
+    for (what, slots) in [
+        ("a type that is no list", json!([from, to, "x"])),
+        ("a type whose start is no address", json!([from, to, [{"start": "1.x", "width": "0.1"}]])),
+        ("a type with no width", json!([from, to, [{"start": T_ENROLL}]])),
+        ("no type slot", json!([from, to])),
+        ("a `to` that is no list", json!([from, null, ty])),
+        ("a `to` with no width", json!([from, [{"start": "1.0.1"}], ty])),
+        ("a `to` that does not read, its type another", json!([from, "x", beneath])),
+        ("a `from` that is no list, both exact", json!(["x", to, ty])),
+        ("a `from` whose start is no address, both exact", json!([[{"start": "1.0.x", "width": "0.1"}], to, ty])),
+    ] {
+        let halt = read(slots).expect_err(what);
+        assert!(halt.exit_code() == 4 && halt.to_string().contains(BESIDE), "{what}: {halt}");
+    }
+}
+
+/// A RECORD WHOSE BYTES DO NOT READ IS NEVER NO RECORD (SP-14). What the board
+/// answers of the second record's value is another kind of answer, holds no
+/// item, holds bytes that do not decode, is withheld, or is a refusal: the
+/// read halts, naming the atom, where a list one short would say nothing of
+/// the key. A value of another kind reads, and is no record; and so is an atom
+/// the home's arrangement does not hold.
+#[test]
+fn a_record_whose_value_does_not_read_ends_the_read_and_one_not_arranged_is_none() {
+    let account = Account { minted: vec![5, 9], head: 20, ..Account::default() };
+    let read = |account: Account| credential_records(&fake::board(&account.board()), "1.0.1", &[]).map(|records| records.records.into_iter().map(|r| r.link).collect::<Vec<_>>());
+    let holding = |said: Value| read(Account { values: vec![(2, said)], ..account.clone() });
+    let delivery = |items: Value| json!({"as_of": 20, "resp": "delivery", "items": items});
+    for unread in [
+        json!({"as_of": 20, "resp": "addrs", "addrs": []}),
+        json!({"as_of": 20, "resp": "delivery"}),
+        delivery(json!([])),
+        delivery(json!([{}])),
+        delivery(json!([{"atom": 7}])),
+        delivery(json!([{"atom_hex": "zz"}])),
+        delivery(json!([{"withheld": {"origin": "1.0.1.0.64", "width": "1"}}])),
+        json!({"resp": "rejected", "op": "retrieve_v", "code": "internal", "disposition": "reorder"}),
+    ] {
+        let halt = holding(unread.clone()).expect_err("a value unread");
+        assert!(halt.to_string().contains(&Account::atom(2)), "{unread}: {halt}");
+    }
+    for other in [json!([{"content": "x"}]), json!([{"hex": "ff"}]), json!([{"ref": "1.0.1"}]), json!([{"long_value": {"bytes": 4_000_000, "width": "1"}}])] {
+        assert_eq!(holding(delivery(other.clone())), Ok(vec![Account::link(1)]), "a value of another kind: {other}");
+    }
+    let elsewhere = json!({"slots": [frames::unit_span(&Account::atom(99)), frames::unit_span("1.0.1"), frames::unit_span(T_ENROLL)]});
+    assert_eq!(read(Account { links: vec![(Account::link(2), elsewhere)], ..account.clone() }), Ok(vec![Account::link(1)]), "an atom the home does not arrange");
 }
 
 /// A home whose length does not read, or whose read is refused, ends the read

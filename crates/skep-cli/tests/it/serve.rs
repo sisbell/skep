@@ -778,7 +778,10 @@ fn f3_the_person_over_the_bridge_claims_and_a_cancel_abandons() {
         "the script's start line names the file, its answers and when it is read:\n{said}"
     );
     assert!(said.contains("dev arm: the sheet for fingerprint"), "the SECRET sheet went to the dev arm:\n{said}");
-    assert!(said.contains(&format!("anchor 0 is placed under {}", a.display())), "the script placed the anchor:\n{said}");
+    // The folder the script names is the walk's to make, so its path is not
+    // said as the script's; the file written in it is said by the walk.
+    assert!(said.contains("anchor 0 is placed under the folder the script names, where nothing stands yet (the path is not shown)"), "the script placed the anchor:\n{said}");
+    assert!(said.contains(&format!("anchor file written: {}", a.display())), "the walk wrote the anchor there:\n{said}");
     assert!(said.contains("the re-type is typed off sheet 0"), "the script answered the re-type:\n{said}");
     assert!(!said.contains("seed_grouped") && moments.iter().all(|m| !m.to_string().contains("seed")), "no seed crossed");
     // The second run: cancelled at the first answerable moment.

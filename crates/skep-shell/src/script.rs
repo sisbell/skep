@@ -21,17 +21,18 @@
 //! **A line may hold a seed**, whatever the grammar makes of it: a mistyped
 //! `import typed` is a refused line or another form's, and a seed can be
 //! pasted anywhere. So a refused line is named by its number alone, and an
-//! answer's `Debug` shows no text and no prefix typed (CLIENT-1332; SP-15).
+//! answer's `Debug` shows no text, no path and no prefix typed (CLIENT-1332;
+//! SP-15).
 
 use std::fmt;
 use std::path::PathBuf;
 
 /// One scripted answer.
 ///
-/// Its `Debug` shows what was typed as `…` — a confirmation's text, an
-/// import's seed and its prefix, which a line that swaps the two or drops a
-/// word puts in each other's place — so no `Talk` line that names an answer
-/// carries a seed.
+/// Its `Debug` shows what was typed as `…` — a confirmation's text, a path,
+/// which a seed can be typed for, an import's seed and its prefix, which a
+/// line that swaps the two or drops a word puts in each other's place — so no
+/// `Talk` line that names an answer carries a seed.
 #[derive(Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Answer {
@@ -71,8 +72,8 @@ impl fmt::Debug for Answer {
             Answer::RetypeSheet(n) => f.debug_tuple("RetypeSheet").field(n).finish(),
             Answer::RetypeWrong => f.write_str("RetypeWrong"),
             Answer::RetypeDeclined => f.write_str("RetypeDeclined"),
-            Answer::Destination(path) => f.debug_tuple("Destination").field(path).finish(),
-            Answer::ImportFile(path) => f.debug_tuple("ImportFile").field(path).finish(),
+            Answer::Destination(_) => f.write_str("Destination(…)"),
+            Answer::ImportFile(_) => f.write_str("ImportFile(…)"),
             Answer::ImportSheet(n) => f.debug_tuple("ImportSheet").field(n).finish(),
             Answer::ImportTyped { .. } => f.write_str("ImportTyped(…)"),
             Answer::ImportNeither => f.write_str("ImportNeither"),
@@ -206,13 +207,18 @@ mod tests {
     /// Checks that a typed seed prints nowhere.
     ///
     /// What was typed is in no text the script's values print: an answer's
-    /// `Debug` shows a typed import and a typed confirmation as `…`, whichever
-    /// of the words the seed is, and every other answer as the derive would.
+    /// `Debug` shows a typed import, a typed confirmation and a path as `…`,
+    /// whichever of the words the seed is, and every other answer as the
+    /// derive would.
     #[test]
     fn a_typed_seed_prints_nowhere() {
         for line in ["import typed 5e5e5e5e abcd", "import typed abcd 5e5e5e5e", "typed 5e5e5e5e abcd"] {
             let shown = format!("{:?}", parse(line).unwrap());
             assert!(shown.contains("yped(…)") && !shown.contains("abcd") && !shown.contains("5e5e"), "{shown}");
+        }
+        for line in ["import file 5e5e5e5e", "destination 5e5e5e5e"] {
+            let shown = format!("{:?}", parse(line).unwrap());
+            assert!(shown.contains("(…)") && !shown.contains("5e5e"), "{shown}");
         }
         assert_eq!(format!("{:?}", Answer::RetypeSheet(2)), "RetypeSheet(2)", "every other answer prints as the derive would");
     }

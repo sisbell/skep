@@ -703,6 +703,85 @@ fn a_challenge_missing_its_nonce_or_its_ttl_is_refused_by_name() {
     }
 }
 
+/// A SECRET IN AN ANSWER THAT DOES NOT PARSE IS SHOWN NOWHERE (SP-15): a
+/// session's answer cut short inside its token, met by the session's open, a
+/// guest's read, a list read and `/health`. The fault names the answer's
+/// length and the parser's line and column; no group of the token is in its
+/// words or in its `Debug`.
+#[test]
+fn an_answer_cut_short_shows_no_part_of_a_token() {
+    const GROUPS: [&str; 8] = ["9f3a", "6c21", "d4b8", "e07a", "5c1b", "2d4e", "6f70", "8192"];
+    let whole = format!(r#"{{"principal":1,"session":"{}"}}"#, GROUPS.concat());
+    // Cut inside the token's last group, and just past the token.
+    for cut in [whole.len() - 4, whole.len() - 1] {
+        let answer = &whole[..cut];
+        let board = Board::new(origin(), Answering::new(answer, false));
+        let asked = [
+            ("the session's open", board.session_open(SessionBody::Bare { principal: 1 }).map(drop)),
+            ("a guest's read", board.guest(&frames::key_set("1.0.1")).map(drop)),
+            ("a list read", board.guest_list(&frames::read_link(&["1.0.1.0.1.0.2.1"])).map(drop)),
+            ("`/health`", board.health().map(drop)),
+        ];
+        for (what, read) in asked {
+            let halt = read.expect_err(what);
+            assert_eq!(halt.exit_code(), 4, "{what}: {halt}");
+            for shown in [halt.to_string(), format!("{halt:?}")] {
+                assert!(!GROUPS.iter().any(|group| shown.contains(group)), "{what} shows the token: {shown}");
+                assert!(shown.contains("the answer was not JSON (") && shown.contains(" at line 1 column ") && shown.contains(&format!("{cut} bytes")), "{what}: {shown}");
+            }
+        }
+    }
+}
+
+/// WHAT A READ TOOK FOR ITS DEFAULT IS NO ANSWER THE WIRE GIVES (SP-14): the
+/// `anchor` of an enrolled key and of a retired one, by which its grade is
+/// told, a key set's `as_of`, a challenge's `principal` and a chain answer's
+/// `at`. Each absent, `null` or of another type is a fault, and is never read
+/// as `false`, as position 0 or as what was asked for.
+#[test]
+fn a_grade_a_position_or_a_principal_that_is_not_said_is_no_answer_the_wire_gives() {
+    // `document` with the member at `pointer` left out, `null`, and each of
+    // `others`.
+    let without = |document: &Value, pointer: &str, others: &[Value]| -> Vec<Value> {
+        let (parent, member) = pointer.rsplit_once('/').expect("a pointer");
+        let mut left_out = document.clone();
+        left_out.pointer_mut(parent).and_then(Value::as_object_mut).expect("an object").remove(member).expect("the member stands");
+        let mut out = vec![left_out];
+        for other in std::iter::once(&Value::Null).chain(others) {
+            let mut said = document.clone();
+            *said.pointer_mut(pointer).expect("the member stands") = other.clone();
+            out.push(said);
+        }
+        out
+    };
+    let key = skep_signature::HybridSigner::from_seed(skep_signature::TAG_MLDSA65_ED25519, &[7; 32]).expect("tag 1").public_key().clone();
+    let set = json!({
+        "as_of": 9, "resp": "key_set",
+        "enrolled": [{"alg": key.alg(), "key": key.to_hex(), "fingerprint": Fingerprint::of(&key).to_hex(), "anchor": true}],
+        "retired": [{"fingerprint": "ab".repeat(32), "anchor": true}],
+    });
+    let KeySetAnswer::Set(whole) = key_set_of(&set).expect("a whole set") else { panic!("an account") };
+    assert!(whole.as_of == 9 && whole.enrolled[0].anchor && whole.retired[0].anchor, "the premise");
+    for (pointer, others) in [("/enrolled/0/anchor", [json!("true"), json!(1)]), ("/retired/0/anchor", [json!("true"), json!(1)]), ("/as_of", [json!("9"), json!(-1)])] {
+        for said in without(&set, pointer, &others) {
+            let halt = key_set_of(&said).expect_err("no key set");
+            assert!(halt.exit_code() == 4 && halt.to_string().contains("not a key_set answer"), "{pointer}: {halt}");
+        }
+    }
+    let challenge = json!({"nonce": "ab".repeat(32), "principal": 7, "ttl_ms": 60_000});
+    for said in without(&challenge, "/principal", &[json!("7"), json!(-7)]) {
+        let halt = Board::new(origin(), Answering::new(&said.to_string(), false)).challenge(7).expect_err("no challenge");
+        assert!(halt.exit_code() == 3 && halt.to_string().contains("the challenge carried no principal"), "{said}: {halt}");
+    }
+    let chain = json!({"at": 5, "chain": "cd".repeat(32)});
+    let at = |said: &Value| Board::new(origin(), Answering::new(&said.to_string(), false)).chain_at(5);
+    assert_eq!(at(&chain).expect("a whole answer"), ChainAtAnswer::Chain { at: 5, chain: [0xcd; 32] });
+    for said in without(&chain, "/at", &[json!("5"), json!(-5)]) {
+        let halt = at(&said).expect_err("no chain answer");
+        assert!(halt.exit_code() == 4 && halt.to_string().contains("not a chain answer"), "{said}: {halt}");
+    }
+}
+
 /// D13: `H.1`'s pair is read ONCE per board and kept only once the board
 /// answers one — a board with no head yet is asked again, never answered
 /// absent from a cache; a head once read is never asked for again.

@@ -45,7 +45,10 @@
 //! claimed permissive board; `media` drives the `media` module — a file sent
 //! and fetched back, a line cut under it, a limit that refuses it as it is
 //! written, a board that takes no uploads, and the upload's whole vector set
-//! by the module's own acts — over a claimed permissive board.
+//! by the module's own acts — over a claimed permissive board; `heavy_links`
+//! runs each walk that reads an account's credential records, and the two
+//! that read a supersession trail, beside links another account wrote too
+//! heavy for any answer.
 
 mod backup;
 mod claim;
@@ -55,6 +58,7 @@ mod cut_short;
 mod enroll;
 mod handoff;
 mod handshake;
+mod heavy_links;
 mod hire;
 mod hosted;
 mod lists;

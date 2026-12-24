@@ -125,11 +125,15 @@ pub struct Recovered {
     /// (AUTH-5.60 step 4).
     pub recovery_read: Vec<String>,
     /// The warnings the walk raised.
+    ///
+    /// Among them, on the stolen arm, the containment act and the loss arm's
+    /// race rounds, is one that names each key still enrolled at the walk's
+    /// last look, where a hand was enrolling past the last round.
     pub warnings: Vec<String>,
 }
 
 fn abandoned() -> Halt {
-    Halt::face("the walk was abandoned", "the person left", "re-run when ready; every state resumes by reading (P4)")
+    Halt::face("the walk was abandoned", "the person left", "re-run when ready; every state resumes by reading")
 }
 
 /// Returns the store's device keys for this walk, their public facts.

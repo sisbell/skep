@@ -19,7 +19,8 @@
 //! 3. a board that does not know the index's read is `OlderBoard`, ahead of
 //!    a build it holds up (CLIENT-2867);
 //! 4. a part still building — the first build or a rebuild, the whole
-//!    published board read from the floor — is `Building`;
+//!    published board read from the start of the feed, or from the floor its
+//!    file records — is `Building`;
 //! 5. a part widening — R90's fetch running over a range — is `Widening`;
 //! 6. a part past the ceiling — `seen > 0`, or a document the consumer
 //!    refused past it before reading it whole, as a range records it — is
@@ -137,11 +138,12 @@ pub enum State {
     None,
     /// The first build or a rebuild (§4e.2).
     ///
-    /// The whole published board is read from the floor: the position
-    /// reached and the units indexed so far; `lost` what the rebuild cannot
-    /// restore, where this is a rebuild; `aside` where an index naming
-    /// another board, or another principal's class, was set aside under its
-    /// own name and this board's built fresh (`search.md` §5.4).
+    /// The whole published board is read from the start of the feed, or from
+    /// the floor its file records: the position reached and the units indexed
+    /// so far; `lost` what the rebuild cannot restore, where this is a
+    /// rebuild; `aside` where an index naming another board, or another
+    /// principal's class, was set aside under its own name and this board's
+    /// built fresh (`search.md` §5.4).
     Building {
         /// The feed position the build has reached.
         position: u64,

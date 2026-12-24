@@ -247,7 +247,7 @@ pub fn declined(what: &str) -> Halt {
     Halt::face(
         format!("the {what} was declined at the preview: nothing was written"),
         "the typed answer was `no`",
-        "re-run when ready; every state of this walk resumes by reading the board (P4)",
+        "re-run when ready; every state of this walk resumes by reading the board",
     )
 }
 
@@ -292,6 +292,14 @@ mod tests {
         assert_eq!(answer, Previewed::Confirmed);
         assert!(!person.said("CANNOT BE WRITTEN") && !person.said("THE LAST DEVICE KEY"), "{}", person.transcript.join("\n"));
         assert!(person.said("AUTH-5.59 step 4") && person.said("CONSENT confirm"), "{}", person.transcript.join("\n"));
+    }
+
+    /// The declined preview's halt names no pattern by its number.
+    #[test]
+    fn a_declined_previews_halt_names_no_pattern_by_its_number() {
+        let said = declined("retirement").to_string();
+        assert!(said.contains("resumes by reading the board"), "{said}");
+        assert!(!said.split("(P").skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_digit())), "{said}");
     }
 
     /// The typed answer is the row's first R42 group and nothing near it.

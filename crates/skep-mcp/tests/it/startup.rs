@@ -229,9 +229,8 @@ fn a_token_in_a_session_answer_the_client_cannot_read_reaches_no_log_line() {
 /// thread's first read of a document's text — the head document's, which the
 /// index's open reads — with a delivery an intermediary cut short, its length
 /// undeclared, whose text holds a sentence of the document's: the feed says
-/// the index could not open in skep-client's words, the parse error kept and
-/// the answer's text cut, its bytes counted, and no line carries the
-/// sentence (D9).
+/// the index could not open in skep-client's words, the parse error and the
+/// answer's length, and no line carries the sentence (D9).
 #[test]
 fn a_documents_text_in_an_answer_the_client_cannot_parse_reaches_no_log_line() {
     const SENTENCE: &str = "a sentence of the document's own";
@@ -250,7 +249,7 @@ fn a_documents_text_in_an_answer_the_client_cannot_parse_reaches_no_log_line() {
     let log = mcp.log_holding(&["the index could not open: "], Duration::from_secs(30));
     let line = log.lines().find(|line| line.contains("the index could not open: ")).expect("the feed's line");
     assert!(line.contains(": the answer was not JSON (") && line.contains(" at line 1 column "), "the parse error kept: {line}");
-    assert!(line.contains("): the answer's text and the rest of this line not shown ("), "the answer's text cut, counted: {line}");
+    assert!(line.contains("): ") && line.contains(" bytes, not shown"), "the answer told by its length: {line}");
     let (status, log) = mcp.finish_logged();
     assert!(status.success(), "{status:?}\n{log}");
     assert!(!log.contains(SENTENCE), "the document's text reaches the log:\n{log}");

@@ -29,7 +29,10 @@
 //! own documents sorting before a sub-account's, or at a page that holds
 //! none. So the find costs one page per journal of the account's and one
 //! more, whatever number of records each holds, and no answer grows with
-//! them. A `home` naming an account walks every home under it: the board
+//! them. A page whose link does not lie past the cursor it was asked from
+//! says nothing of where the links end, so it ends the find as an answer this
+//! client does not know, and no journal is minted for it (SP-14). A `home`
+//! naming an account walks every home under it: the board
 //! admits each page under its class-scan permits and refuses it `scan_busy`
 //! while every one is in use. A page is reissued then, under the
 //! publication's backoff and bound (`SCAN_BUSY_REISSUES`, the link-sets
@@ -215,7 +218,9 @@ pub(super) fn found(
 ///
 /// # Errors
 ///
-/// As [`find`]'s; a page of a shape this client does not know, faced.
+/// As [`find`]'s; a page of a shape this client does not know, faced, and so
+/// is one whose link does not lie past the cursor it was asked from: a board
+/// that repeats a page would have the walk go round for ever (SP-14).
 fn earliest_links(
     board: &Board,
     merger: &Merger<'_>,
@@ -233,6 +238,9 @@ fn earliest_links(
         let Some(page) = answers::link_page(&v) else {
             return Err(shape("the find answered a shape this client does not know", &v).into());
         };
+        if page.batch.first().is_some_and(|link| !Reader::lies_past(link, cur.as_deref())) {
+            return Err(shape("the find answered a shape this client does not know: a page that does not move past its cursor", &v).into());
+        }
         let Some(link) = page.batch.first().filter(|link| owned_by(link, merger.account)) else {
             return Ok(earliest);
         };

@@ -2,9 +2,10 @@
 //! AUTH-5.47): the kept file imported, the new key enrolled, the lost one
 //! retired, the session closed, the binding appended; the resume at R4 off
 //! `key_set`; the paper path; the artifact's facts against the board before
-//! any `/challenge`; "I hold neither"; the store path refused; the keyless
-//! and `claimant == null` halts; the agent's containment act — and THE
-//! STOLEN ARM with its re-read rounds and the recovery read.
+//! any `/challenge`; "I hold neither"; the store path refused; a typed path
+//! that names no file never said back; the keyless and `claimant == null`
+//! halts; the agent's containment act — and THE STOLEN ARM with its re-read
+//! rounds and the recovery read.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -267,7 +268,7 @@ fn an_agents_account_takes_the_containment_act_and_enrolls_nothing() {
 /// The walk reads the account's records again after each retirement, and the
 /// position of each by bisecting the board's past; where a walk of sixteen
 /// retirements goes by the keys' labels alone, that is most of its time.
-struct NoPast(PlainHttp);
+pub(crate) struct NoPast(pub(crate) PlainHttp);
 
 impl Dialer for NoPast {
     fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
@@ -439,6 +440,68 @@ fn a_seed_typed_for_a_lost_anchors_fingerprint_is_never_shown() {
         assert!(halt.contains("the answer names no single anchor"), "{halt}\n{}", person.transcript.join("\n"));
         assert!(!groups.iter().any(|group| halt.contains(group)), "{halt}");
     }
+}
+
+/// A SEED TYPED FOR A FILE'S PATH IS NEVER SHOWN (SP-15). A sheet's seed can be
+/// typed, whole or in its groups, where the import asks for the kept file's
+/// path, or given to `--anchor`. No file stands there: beside the walk, in the
+/// key store, beneath a file or in a folder that may not be searched, and
+/// where a folder does stand under that name it is no file. The walk halts
+/// before it says or asks anything of the path, no part of it is in what it
+/// says or in the halt, and no nonce is spent. A file that stands is said, and
+/// asked about, by its path, and so named in the halt.
+#[cfg(unix)]
+#[test]
+fn a_seed_typed_for_a_files_path_is_never_shown() {
+    use std::os::unix::fs::PermissionsExt;
+    const GROUPS: [&str; 16] = ["a1b2", "c3d4", "e5f6", "0718", "293a", "4b5c", "6d7e", "8f90", "1a2b", "3c4d", "5e6f", "7081", "92a3", "b4c5", "d6e7", "f809"];
+    let l = lose_the_device();
+    let (board, log) = recording_board(crate::common::origin_of(l.sd.port()));
+    let (a_file, sealed, folders) = (l.dir.path().join("a-file"), l.dir.path().join("sealed"), l.dir.path().join("folders"));
+    std::fs::write(&a_file, "no key file").unwrap();
+    std::fs::create_dir(&sealed).unwrap();
+    for seed in [GROUPS.concat(), GROUPS.join(" ")] {
+        std::fs::create_dir_all(folders.join(&seed)).unwrap();
+        for (what, path, state) in [
+            ("a name in the folder the command runs in", std::path::PathBuf::from(&seed), "the path typed names no file"),
+            ("a name in the key store", l.store.root().join(&seed), "the path typed names no file"),
+            ("a name beneath a file", a_file.join(&seed), "the path typed names no file"),
+            ("a name in a folder that may not be searched", sealed.join(&seed), "the path typed could not be looked up"),
+            ("a folder's name", folders.join(&seed), "the path typed names a folder, not a file"),
+        ] {
+            std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+            for flag in [false, true] {
+                let mut script = vec![Script::YesNo(true)];
+                if !flag {
+                    script.push(Script::ImportFile(path.clone()));
+                }
+                let mut person = Scripted::new(script);
+                let halt = recover(&board, &l.store, &mut person, &options(flag.then(|| path.clone()), Some(false))).expect_err(what);
+                for shown in [halt.to_string(), format!("{halt:?}"), person.transcript.join("\n")] {
+                    assert!(!GROUPS.iter().any(|group| shown.contains(group)), "{what}, by `--anchor`: {flag}: {shown}");
+                }
+                assert!(halt.to_string().contains(state), "{what}: {halt}");
+                assert!(!person.said("kept-or-placed"), "{what}: nothing is asked of it: {:?}", person.transcript);
+            }
+            std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    assert!(!log.lock().unwrap().iter().any(|line| line.starts_with("GET /challenge")), "no nonce spent: {:?}", log.lock().unwrap());
+    // A file stands: its path is said, asked about and named, as it was.
+    let mut person = Scripted::new(vec![Script::YesNo(true), Script::ImportFile(a_file.clone()), Script::KeptOrPlaced(KeptOrPlaced::Kept)]);
+    let halt = recover(&board, &l.store, &mut person, &options(None, Some(false))).expect_err("no key file").to_string();
+    let path = a_file.display().to_string();
+    assert!(person.said(&format!("the file at {path} is imported for this ceremony alone")) && person.said(&format!("SECRET kept-or-placed {path}")), "{:?}", person.transcript);
+    assert!(halt.contains(&path), "{halt}");
+}
+
+/// A walk its person leaves names no pattern by its number.
+#[test]
+fn an_abandoned_walks_halt_names_no_pattern_by_its_number() {
+    let l = lose_the_device();
+    let said = recover(&board_of(&l), &l.store, &mut Scripted::new(vec![Script::Abandon]), &options(None, None)).expect_err("the person left").to_string();
+    assert!(said.contains("the walk was abandoned") && said.contains("every state resumes by reading"), "{said}");
+    assert!(!said.split("(P").skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_digit())), "{said}");
 }
 
 /// CONTAINED IS SAID ONLY WHERE THE LAST LOOK SHOWS IT: a hand holding the

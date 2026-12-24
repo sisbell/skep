@@ -20,11 +20,12 @@ fn raw_control(r: &Run) -> bool {
 }
 
 /// A BOARD'S BYTES REACH THE TERMINAL INERT, NEVER AS COMMANDS (`talk`,
-/// `show`, `data`; AUTH-5.2's rendering): an answer that is no JSON, a
-/// claimant and an origin list carrying a screen clear and a clipboard
-/// write, a refusal whose code sets the title — by a 7-bit escape or by the
-/// 8-bit C1 controls — each reach stderr as code points, and a reply's line
-/// carrying an escape not at all — the health body passed VERBATIM on
+/// `show`, `data`; AUTH-5.2's rendering): a claimant and an origin list
+/// carrying a screen clear and a clipboard write, a refusal whose code sets
+/// the title — by a 7-bit escape or by the 8-bit C1 controls — each reach
+/// stderr as code points, and an answer that is no JSON, told by its length,
+/// and a reply's line carrying an escape not at all (SP-15) — the health body
+/// passed VERBATIM on
 /// stdout (AUTH-5.86), JSON's own escapes and all — and a claimant on
 /// stdout reaches it with its C0 controls as code points, its line break
 /// never a second DATA line.
@@ -32,7 +33,8 @@ fn raw_control(r: &Run) -> bool {
 fn a_board_s_bytes_reach_the_terminal_inert_never_as_commands() {
     let r = skep(&["health", "--board", &canned(200, b"\x1b]0;pwned\x07\x1b[2J")], &[], None);
     assert_eq!(r.code, 4, "an answer that is no JSON is transport: {r:?}");
-    assert!(r.err.contains("<U+001B>]0;pwned<U+0007><U+001B>[2J") && !raw_control(&r), "{r:?}");
+    assert!(r.err.contains("the answer was not JSON (") && r.err.contains("14 bytes, not shown"), "{r:?}");
+    assert!(!r.err.contains("pwned") && !r.err.contains("<U+001B>") && !raw_control(&r), "no byte of the answer: {r:?}");
 
     const BODY: &[u8] = br#"{"auth":{"claimant":"1.0.1\u001b[2J","local_trust":false,"origins":["\u001b]52;c;cHduZWQ=\u0007"],"signed_origins":[]},"log_position":0}"#;
     let r = skep(&["health", "--board", &canned(200, BODY)], &[], None);

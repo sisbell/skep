@@ -157,16 +157,17 @@ fn a_log_line_is_inert_and_opens_as_the_adapters_once() {
     assert_eq!(at_epoch("person seam: refuse — é"), format!("{EPOCH}person seam: refuse — é"));
 }
 
-/// An answer skep-client quotes reaches the log cut at its parse error.
+/// An answer skep-client cannot parse reaches the log as its length alone.
 ///
 /// The client's own refusal of a `200` it cannot parse — a document's text
 /// a stand-in dialer answers, cut short — said in a feed line as the shell
-/// says it: the parse error stays, naming a line and a column, and the
-/// answer's text goes, to the line's end, its bytes counted; a quote with no
-/// parse error after it is cut whole; a line that quotes nothing is as it
-/// came (D9).
+/// says it: the parse error stays, naming a line and a column, with the
+/// answer's length, and none of its text is there. The log's own cut stands
+/// behind the client's words: text past the length, an answer in the length's
+/// place, and one with no parse error before it are each cut to the line's
+/// end, their bytes counted; a line that says none of it is as it came (D9).
 #[test]
-fn an_answer_the_client_quotes_reaches_the_log_cut_at_its_parse_error() {
+fn an_answer_the_client_cannot_parse_reaches_the_log_as_its_length_alone() {
     const ANSWER: &str = r#"{"resp":"delivery","items":[{"content":"a draft's private sentence"#;
     let board = Board::new(Origin::parse("http://127.0.0.1:1").expect("a canonical origin"), Answering(ANSWER));
     let halt = board.guest(&json!({"op": "retrieve_v", "specs": []})).expect_err("an answer the client cannot parse");
@@ -174,7 +175,13 @@ fn an_answer_the_client_quotes_reaches_the_log_cut_at_its_parse_error() {
     assert!(!said.contains("a draft's private sentence"), "the document's text reaches the log: {said}");
     let error = said.split("the answer was not JSON (").nth(1).and_then(|rest| rest.split_once("): ")).map(|(error, _)| error).expect("the parse error kept");
     assert!(error.contains(" at line 1 column "), "the parse error names its line and column: {said}");
-    assert!(said.ends_with(&format!("): the answer's text and the rest of this line not shown ({} bytes)", ": ".len() + ANSWER.len())), "{said}");
+    assert!(said.ends_with(&format!("): {} bytes, not shown", ANSWER.len())), "the length kept, and nothing cut: {said}");
+    let after = logged(UNIX_EPOCH, "x: the answer was not JSON (e at line 1 column 2): 9 bytes, not shown {\"session\":\"t\"}");
+    assert_eq!(after, format!("{EPOCH}x: the answer was not JSON (e at line 1 column 2): 9 bytes, not shown: the answer's text and the rest of this line not shown (16 bytes)"));
+    for quoted in ["{\"session\":\"t\"}", "9 bytes {\"session\":\"t\"}", " bytes, not shown"] {
+        let quoted_line = logged(UNIX_EPOCH, format!("x: the answer was not JSON (e at line 1 column 2): {quoted}"));
+        assert_eq!(quoted_line, format!("{EPOCH}x: the answer was not JSON (e at line 1 column 2): the answer's text and the rest of this line not shown ({} bytes)", ": ".len() + quoted.len()));
+    }
     let bare = logged(UNIX_EPOCH, "x: the answer was not JSON: {\"session\":\"t\"}\n  more");
     assert_eq!(bare, format!("{EPOCH}x: the answer was not JSON: the answer's text and the rest of this line not shown (24 bytes)"));
     assert_eq!(logged(UNIX_EPOCH, "the answer arrived whole"), format!("{EPOCH}the answer arrived whole"));

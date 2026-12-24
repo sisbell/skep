@@ -197,6 +197,30 @@ fn the_journals_find_is_reissued_while_the_board_is_busy() {
     );
 }
 
+/// A BOARD THAT REPEATS A PAGE ENDS THE FIND (SP-14): asked past the first
+/// journal's links, the board answers the first page again, whatever the
+/// cursor. The find is faced after that second page, as an answer that does
+/// not move past its cursor: it goes round no more, takes no journal for the
+/// earliest, and mints none.
+#[test]
+fn a_board_that_repeats_a_page_ends_the_find_and_mints_nothing() {
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merger = merger(&session, &signer);
+    let record = compose(board, Some(&token()), &race_inputs()).expect("composed").record;
+    {
+        let mut w = dialer.world();
+        for home in ["1.0.1.0.68", "1.0.1.0.74"] {
+            w.doc(home, false, ACCOUNT, Vec::new());
+            file(&mut w, home, &record, &[&format!("{D}.1.1")], Some(30));
+        }
+        w.repeated_pages = Some(6);
+    }
+    dialer.clear();
+    let refused = journal::of(board, &merger, &a(K), None).expect_err("a page that repeats");
+    assert!(matches!(&refused, Refusal::Halt(Halt::Halt(face)) if face.state.contains("the find answered a shape this client does not know")), "{refused:?}");
+    assert_eq!(dialer.ops(), ["window_ftt", "window_ftt"], "faced after the second page, nothing minted");
+}
+
 /// THE FIND COSTS A PAGE A JOURNAL, WHATEVER THE RECORDS: `journal::of`
 /// over an account with R records in one journal, one in another and three
 /// in a sub-account's journal answers the journal the first record went to

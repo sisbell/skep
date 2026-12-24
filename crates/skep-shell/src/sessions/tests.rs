@@ -393,10 +393,10 @@ impl Dialer for KeySets {
 }
 
 /// A `key_set` answer as of `as_of`: the keys `enrolled`, the fingerprints
-/// `retired`.
+/// `retired`, none of them an anchor.
 fn key_set_answer(as_of: u64, enrolled: &[&skep_identity::PublicKey], retired: &[Fingerprint]) -> Value {
-    let enrolled: Vec<Value> = enrolled.iter().map(|k| json!({"alg": k.alg(), "key": k.to_hex(), "fingerprint": Fingerprint::of(k).to_hex()})).collect();
-    let retired: Vec<Value> = retired.iter().map(|f| json!({"fingerprint": f.to_hex()})).collect();
+    let enrolled: Vec<Value> = enrolled.iter().map(|k| json!({"alg": k.alg(), "key": k.to_hex(), "fingerprint": Fingerprint::of(k).to_hex(), "anchor": false})).collect();
+    let retired: Vec<Value> = retired.iter().map(|f| json!({"fingerprint": f.to_hex(), "anchor": false})).collect();
     json!({"resp": "key_set", "as_of": as_of, "enrolled": enrolled, "retired": retired})
 }
 

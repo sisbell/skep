@@ -190,8 +190,8 @@ fn line(s: &str) -> String {
     out
 }
 
-/// At most `n` bytes of `s`, cut at a char boundary, as one summary
-/// [`line`].
+/// At most `n` bytes of `s`, cut at a char boundary, as one summary line
+/// (`line`).
 fn trunc(s: &str, n: usize) -> String {
     if s.len() <= n {
         line(s)

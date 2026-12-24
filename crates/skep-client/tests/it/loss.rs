@@ -4,13 +4,15 @@
 //! trail from the lost anchor's link to the new one, the lost anchor
 //! retired, the surviving one still enrolled, L1's boxes prefilled from the
 //! lost paper's label, L5's failure arm with the dead pair's files said by
-//! their paths natively (AUTH-5.40; §4b.3), the end face — and the imported
-//! paper's placed copy and the `closed` face, each at a halt.
+//! their paths natively (AUTH-5.40; §4b.3), the end face, the race arm that
+//! stops with a hand still enrolling — and the imported paper's placed copy
+//! and the `closed` face, each at a halt.
 
-use skep_client::board::{frames, Answer, KeySetAnswer, T_SUPERSEDES};
+use skep_client::board::{frames, Answer, Board, KeySetAnswer, T_SUPERSEDES};
 use skep_client::ceremony::recover::{recover, RecoverOptions};
 use skep_client::ceremony::trail::Trail;
 use skep_client::derive::records::{credential_records, Kind};
+use skep_client::dial::PlainHttp;
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::person::KeptOrPlaced;
 use skep_client::sheet::KeyFile;
@@ -19,8 +21,9 @@ use skep_client::store::FileStore;
 use skep_identity::{Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{anchor_file, board, claim, files_in, key_file, keygen, spawn, wire_enroll, wire_retire, wire_session, Hooked};
+use crate::common::{anchor_file, board, claim, files_in, fp_of, key_file, keygen, origin_of, spawn, wire_enroll, wire_retire, wire_session, Hooked};
 use crate::common::sole;
+use crate::recover::NoPast;
 
 fn options(anchor: std::path::PathBuf, lost: &str, out: &std::path::Path) -> RecoverOptions {
     RecoverOptions {
@@ -62,6 +65,13 @@ fn the_loss_arm_enrolls_a_fresh_pair_as_one_record_writes_the_trail_and_retires_
     // question; AUTH-5.47's urgency.
     assert!(person.said("ENROLLED ANCHORS") && person.said("the genesis, at position"), "{t}");
     assert!(person.said("could the lost sheet") && person.said("LOSS IS NOT RETIREMENT"), "{t}");
+    // The question states what each answer costs where it is wrong (P27), and
+    // promises no more than the arm does.
+    let question = person.transcript.iter().find(|line| line.contains("could the lost sheet")).expect("the finder question");
+    for price in ["that can be a key of your own, and a key you retire is never accepted again", "such a key goes on opening this account until it is retired"] {
+        assert!(question.contains(price), "{price}: {question}");
+    }
+    assert!(!question.contains("retires every key"), "{question}");
     // L1: the boxes PREFILLED from the LOST paper's label, the surviving
     // file's label shown as the other name to avoid.
     let lost_label = lost.label.as_deref().unwrap();
@@ -100,6 +110,70 @@ fn the_loss_arm_enrolls_a_fresh_pair_as_one_record_writes_the_trail_and_retires_
     let mut person = Scripted::new(vec![Script::YesNo(false), Script::LabelDefault, Script::LabelDefault, Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept)]);
     let err = recover(&board, &store, &mut person, &options(surviving_path, &lost.fingerprint.to_hex()[..8], dir.path())).expect_err("the lost paper is retired: not an enrolled anchor");
     assert!(err.to_string().contains("no enrolled anchor starts with"), "{err}");
+}
+
+/// The race arm that stops names each key that still stands, and warns.
+///
+/// A hand enrolls a key at each retirement's confirmation, past the eighth
+/// round. The walk looks once more and says the stolen arm's words, with the
+/// last key and its label, and one warning carries the same. Where the last
+/// key is an anchor the end face does not say that three anchors stand, and
+/// names it. Where the hand stops first the last look finds none: there is no
+/// warning, and no line says or hints that a key stands.
+#[test]
+fn the_race_arm_that_stops_names_the_keys_that_still_stand() {
+    // The lost paper and eight rounds; the hand's last key is planted at the
+    // eighth's confirmation.
+    for (plants, last_is_anchor) in [(9usize, false), (9, true), (3, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let sd = spawn(&dir.path().join("board"), false);
+        let plain = board(sd.port());
+        let store = FileStore::open(dir.path().join("store"));
+        keygen(&store, "notebook");
+        let anchors = dir.path().join("anchors");
+        claim(&plain, &store, &anchors);
+        let (surviving_path, surviving) = anchor_file(&anchors, "a");
+        let (_, lost) = anchor_file(&anchors, "b");
+        let walked = Board::new(origin_of(sd.port()), NoPast(PlainHttp::new()));
+        let hand = surviving.signer();
+        let planted = |k: usize| signer_from_seed(&[150 + k as u8; 32]);
+        let mut script = vec![Script::YesNo(true), Script::LabelDefault, Script::LabelDefault, Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(false)];
+        script.extend((0..9).map(|_| Script::Confirm(true)));
+        let mut person = Hooked::new(script);
+        person.on_confirm = Box::new(move |k, _| {
+            if k >= plants {
+                return;
+            }
+            let token = wire_session(&plain, 1, &hand);
+            let entry = Enrollment::new(HybridSigner::public_key(&planted(k)).clone(), last_is_anchor && k + 1 == plants, Some(format!("planted {k}"))).unwrap();
+            wire_enroll(&plain, &token, &hand, "1.0.1.0.1", "1.0.1", &[entry]).expect("the plant");
+            plain.session_close(&token).unwrap();
+        });
+        let done = recover(&walked, &store, &mut person, &options(surviving_path, &lost.fingerprint.to_hex()[..8], dir.path())).unwrap_or_else(|h| panic!("{h}\n{}", person.inner.transcript.join("\n")));
+        let t = person.inner.transcript.join("\n");
+        let KeySetAnswer::Set(set) = walked.key_set("1.0.1").unwrap() else { panic!() };
+        let end = person.inner.transcript.iter().find(|line| line.contains("THE END:")).expect("the end face");
+        let residual = person.inner.transcript.iter().rfind(|line| line.contains("[AUTH-5.64 (residual)]")).expect("the rounds' last line");
+        if plants < 9 {
+            assert_eq!((set.enrolled.len(), done.retired.len()), (4, 4), "the premise: the device, the surviving paper and the pair: {t}");
+            assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+            assert!(residual.contains("COMPLETION is the read after the last write"), "{residual}");
+            for hint in ["still enroll", "NOT GUARANTEED", "can survive", "planted"] {
+                assert!(!residual.contains(hint), "`{hint}`: {residual}");
+            }
+            assert!(end.contains("THREE anchors stand enrolled"), "{end}");
+            continue;
+        }
+        let last = fp_of(&planted(8));
+        assert!(set.enrolled(&last).is_some_and(|e| e.anchor == last_is_anchor) && done.retired.len() == 9, "the premise: the last plant stands past the eighth round: {t}");
+        let [warning] = done.warnings.as_slice() else { panic!("one warning: {:?}\n{t}", done.warnings) };
+        for said in [residual, warning] {
+            assert!(said.contains("eight rounds and a hand still enrolling") && said.contains("TERMINATION IS NOT GUARANTEED") && said.contains(&last.to_string()) && said.contains("planted 8"), "{said}");
+            assert!(!said.contains(&fp_of(&planted(7)).to_string()), "off the last look: {said}");
+        }
+        assert_eq!(end.contains("THREE anchors stand"), !last_is_anchor, "{end}");
+        assert_eq!(end.contains(&last.to_string()), last_is_anchor, "{end}");
+    }
 }
 
 /// L5's failure arm retires the dead pair, says its files natively, re-runs.

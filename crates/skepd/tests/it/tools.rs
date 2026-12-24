@@ -14,7 +14,9 @@
 //! and the two subcommands of the one binary the operator already has.
 //! And what the engine's open DOES to the copy, said: the torn tail it cut,
 //! in bytes, as `journal.tail_cut`; and a copy the open cannot write
-//! refused by name, never as a journal that would not open.
+//! refused by name, never as a journal that would not open. And what is
+//! refused before that open, with nothing written: a copy made by hard links,
+//! and one whose `blobs/` is itself a link.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -791,4 +793,130 @@ fn a_copy_whose_tail_is_damage_is_refused_and_left_as_found() {
         .expect("run the inventory");
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("damaged journal tail: "));
+}
+
+// ── a store the inventory refuses before it opens the journal ────────────
+
+/// Every file under `root` by its length and its bytes' hash, a link by where
+/// it leads: what a copy, or the board beside it, must be found with again.
+#[cfg(unix)]
+fn contents(root: &Path) -> BTreeMap<PathBuf, (usize, String)> {
+    let mut out = BTreeMap::new();
+    let mut under = vec![root.to_path_buf()];
+    while let Some(dir) = under.pop() {
+        for entry in fs::read_dir(&dir).expect("a directory") {
+            let entry = entry.expect("an entry");
+            let (path, kind) = (entry.path(), entry.file_type().expect("a file type"));
+            if kind.is_dir() {
+                under.push(path);
+            } else if kind.is_symlink() {
+                let leads_to = fs::read_link(&path).expect("the link").display().to_string();
+                out.insert(path, (0, leads_to));
+            } else {
+                let bytes = fs::read(&path).expect("a file");
+                out.insert(path, (bytes.len(), blob_hex(&bytes)));
+            }
+        }
+    }
+    out
+}
+
+/// A stopped board at `dir` holding one picture a cell names.
+#[cfg(unix)]
+fn stopped_board_with_a_picture(dir: &Path) {
+    let bytes = seeded_bytes(2_000, 9);
+    let sd = spawn(dir);
+    let port = sd.port();
+    let owner = open_session(port, CLAIMANT_PRINCIPAL);
+    put_whole(port, &owner, &bytes);
+    assert_eq!(insert_cell(port, &owner, &owner_draft(port, &owner), &bytes, 2_000), "ok");
+    sd.shutdown();
+    wait_for_the_lock(dir);
+}
+
+/// The binary's inventory over `dir`: its exit code and its stderr.
+#[cfg(unix)]
+fn binary_inventory(dir: &Path) -> (Option<i32>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_skepd")).args(["inventory", "--data-dir"]).arg(dir).output().expect("run the inventory");
+    assert!(out.stdout.is_empty(), "no object: {}", String::from_utf8_lossy(&out.stdout));
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// THE INVENTORY WRITES NOTHING TO A COPY IT REFUSES (PATTERNS SP-8): a copy
+/// of a stopped board made by hard links, every file a second name of the
+/// board's own but the kernel's lock, which is left out. Past the journal's
+/// last marker stand bytes that spell no frame, and beside it a half-written
+/// `checkpoint.tmp`: both are what the engine's open cuts and removes, and the
+/// journal's file is the board's own. The blob store's logs have a second
+/// link, so the copy is refused by the store's refusal, and it is made before
+/// the journal's open: the copy and the board hold what they held, byte for
+/// byte, and no lock file is made. The binary exits 1 with the same line.
+#[cfg(unix)]
+#[test]
+fn a_copy_made_by_hard_links_is_refused_with_nothing_written_to_it_or_to_the_board() {
+    fn link_board(src: &Path, dst: &Path) {
+        fs::create_dir(dst).expect("the copy's directory");
+        for entry in fs::read_dir(src).expect("read the board") {
+            let entry = entry.expect("an entry");
+            let to = dst.join(entry.file_name());
+            if entry.file_type().expect("a file type").is_dir() {
+                link_board(&entry.path(), &to);
+            } else if entry.file_name() != "kernel.lock" {
+                fs::hard_link(entry.path(), &to).expect("a second name");
+            }
+        }
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (board, copy) = (dir.path().join("board"), dir.path().join("copy"));
+    stopped_board_with_a_picture(&board);
+    let mut segment = fs::OpenOptions::new().append(true).open(active_segment(&board)).expect("open the segment");
+    segment.write_all(&[0xA5u8; 777]).expect("append the garbage");
+    drop(segment);
+    fs::write(board.join("checkpoint.tmp"), b"half a checkpoint").expect("the stray");
+    link_board(&board, &copy);
+    let (board_before, copy_before) = (contents(&board), contents(&copy));
+    for check in [HoleCheck::Rehash, HoleCheck::LengthOnly] {
+        let refused = tools::inventory(&copy, check).map(|v| v["journal"].clone());
+        assert_eq!(contents(&copy), copy_before, "the copy was written to: {refused:?}");
+        assert_eq!(contents(&board), board_before, "the board was written to through the copy: {refused:?}");
+        assert!(!copy.join("kernel.lock").exists(), "a lock file was made in the copy");
+        let line = refused.expect_err("a store with second links").to_string();
+        assert!(line.starts_with("blobs/ holds ") && line.contains(" links"), "{line}");
+        let (code, said) = binary_inventory(&copy);
+        assert_eq!((code, said.trim_end()), (Some(1), format!("skepd inventory: {line}").as_str()));
+        assert_eq!((contents(&copy), contents(&board)), (copy_before.clone(), board_before.clone()), "the binary wrote");
+    }
+}
+
+/// A COPY WHOSE STORE IS ITSELF A LINK IS REFUSED BY NAME: the copy's `blobs/`
+/// leads to the board's own, whose files are whole, so read through the link
+/// the copy would prove clean and hold no picture. It is refused under both
+/// checks, `blobs/` named, before anything is written to it, and so is one
+/// whose link leads nowhere, which reads as a copy with no store. The binary
+/// exits 1 with the same line. The copy with the directory in the link's place
+/// proves clean.
+#[cfg(unix)]
+#[test]
+fn a_copy_whose_store_is_itself_a_link_is_refused_by_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let board = dir.path().join("board");
+    stopped_board_with_a_picture(&board);
+    for (name, leads_to) in [("linked", board.join("blobs")), ("nowhere", dir.path().join("gone"))] {
+        let copy = dir.path().join(name);
+        copy_board(&board, &copy);
+        fs::remove_file(copy.join("kernel.lock")).expect("the copy's lock file");
+        fs::remove_dir_all(copy.join("blobs")).expect("the copy's store");
+        std::os::unix::fs::symlink(&leads_to, copy.join("blobs")).expect("the link");
+        let (board_before, copy_before) = (contents(&board), contents(&copy));
+        for check in [HoleCheck::Rehash, HoleCheck::LengthOnly] {
+            let line = tools::inventory(&copy, check).map(|v| holes_of(&v)).expect_err("a store that is a link").to_string();
+            assert!(line.starts_with("blobs/ at ") && line.contains(" is itself a link, which the inventory does not follow"), "{name}: {line}");
+            assert_eq!(binary_inventory(&copy), (Some(1), format!("skepd inventory: {line}\n")), "{name}");
+        }
+        assert_eq!((contents(&copy), contents(&board)), (copy_before, board_before), "{name}: written to");
+        fs::remove_file(copy.join("blobs")).expect("the link");
+        copy_board(&board.join("blobs"), &copy.join("blobs"));
+        let v = tools::inventory(&copy, HoleCheck::Rehash).expect("the copy with a store of its own");
+        assert_eq!(holes_of(&v), Vec::new(), "{name}: clean");
+    }
 }

@@ -101,6 +101,56 @@ impl Tap {
     }
 }
 
+/// A daemon that accepts signed sessions at a second origin, and that origin:
+/// a door in front of the daemon that passes every request on whole but one of
+/// a past state (`/op-at`), which it answers as a board that keeps none, its
+/// history reclaimed.
+///
+/// A command that reads an account's records asks for the position of each by
+/// probes of the board's past, and an unoptimised daemon takes longer over a
+/// past that holds a commit of megabytes than the client waits for an answer.
+/// Each request is one connection, its body measured by its `Content-Length`.
+pub fn spawn_keeping_no_past(dir: &Path) -> (Skepd, String) {
+    const RECLAIMED: &str = r#"{"error":"history_reclaimed","floor":1000000}"#;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("the door's port");
+    let door = origin(listener.local_addr().expect("the door's address").port());
+    let sd = spawn_also_at(dir, false, std::slice::from_ref(&door));
+    let upstream = sd.port();
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let Ok(mut client) = client else { continue };
+            std::thread::spawn(move || {
+                let (mut request, mut buf) = (Vec::new(), [0u8; 8192]);
+                let whole = loop {
+                    let head = request.windows(4).position(|w| w == b"\r\n\r\n");
+                    let declared = head.map(|end| (end + 4, String::from_utf8_lossy(&request[..end]).into_owned())).map(|(at, head)| {
+                        at + head.lines().find_map(|l| l.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")).and_then(|(_, n)| n.trim().parse::<usize>().ok())).unwrap_or(0)
+                    });
+                    if declared.is_some_and(|end| request.len() >= end) {
+                        break true;
+                    }
+                    match client.read(&mut buf) {
+                        Ok(n @ 1..) => request.extend_from_slice(&buf[..n]),
+                        _ => break false,
+                    }
+                };
+                if !whole {
+                    return;
+                }
+                if request.starts_with(b"POST /op-at ") {
+                    let _ = write!(client, "HTTP/1.1 410 Gone\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{RECLAIMED}", RECLAIMED.len());
+                } else if let Ok(mut server) = TcpStream::connect(("127.0.0.1", upstream)) {
+                    if server.write_all(&request).is_ok() {
+                        let _ = std::io::copy(&mut server, &mut client);
+                    }
+                }
+                let _ = client.shutdown(Shutdown::Write);
+            });
+        }
+    });
+    (sd, door)
+}
+
 /// A daemon that accepts signed sessions at a second origin, a [`Tap`]'s,
 /// and the tap in front of it. Each request is one connection
 /// (`Connection: close`) and a client makes them one after another, so the

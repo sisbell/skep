@@ -22,9 +22,18 @@
 //! exit (§2.3) — and the order is derived position-free, genesis-first
 //! (AUTH-2.100) plus link-address order (AUTH-5.69); the position and the
 //! hand are then not derivable and the face asserts neither (§9 item 50).
-//! A link of the class that does not read, or whose read the board refuses,
-//! ends the read naming it (SP-14): passed over, a key's record would be
-//! missing and nothing would say so.
+//!
+//! **Which links are the account's.** The discovery matches by overlap, so it
+//! answers links that are no record of the account's, and any account may
+//! write one. A link is kept only where its stored type is exactly the kind's
+//! and its stored `to` exactly the account (AUTH-1219). One whose own read the
+//! board refuses for its weight is passed over too: a credential link's three
+//! slots never weigh so much, so it is another's, whatever its `to` says, and
+//! it ends nobody's read. Any other link that does not read, or whose read the
+//! board refuses, could be the account's own, and ends the read naming it, as
+//! does a record whose bytes do not read (SP-14): passed over, a key's record
+//! would be missing and nothing would say so.
+//!
 //! The label a fingerprint carries is the one on the record that first
 //! enrolled it (AUTH-5.69).
 //!
@@ -44,8 +53,7 @@ use skep_identity::{parse_record_value, signer_of, BoardTerm, CredentialRecord, 
 
 use crate::address::{document_of, parent_account, parse_address, within_principal_depth};
 use crate::board::answers::ImageIspan;
-use crate::board::answers::{SlotAlone, SlotStarts};
-use crate::board::{answers, frames, guest_closed, off_the_wire, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, ListFault, Rejection, T_CLAIM, T_ENROLL, T_RETIRE};
+use crate::board::{answers, frames, guest_closed, off_the_wire, value_read, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, LinkSpan, LinkValue, ListFault, Rejection, ValueRead, T_CLAIM, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 
 #[cfg(test)]
@@ -532,20 +540,33 @@ fn inversion(board: &Board, home: &str) -> Result<Vec<ImageIspan>, Halt> {
 
 /// Returns the record atom's bytes at `atom` in `home`, through the inversion.
 ///
+/// `None` where the home's arrangement does not hold the atom, and where the
+/// value there is of another kind, no atom's.
+///
 /// # Errors
 ///
-/// [`Board::guest`]'s errors.
+/// [`Board::guest`]'s errors; the board's refusal of the value, and a value
+/// that does not read or that the board withholds, each naming the atom: a
+/// record is never dropped for bytes that were not read (SP-14).
 fn atom_bytes(board: &Board, home: &str, ispans: &[ImageIspan], atom: &str) -> Result<Option<Vec<u8>>, Halt> {
     let Some(ordinal) = answers::ordinal_of(ispans, atom) else { return Ok(None) };
-    Ok(answers::first_atom(&board.guest(&frames::retrieve_v(home, ordinal, 1))?))
+    let v = board.guest(&frames::retrieve_v(home, ordinal, 1))?;
+    if let Some(r) = Rejection::of(&v) {
+        return Err(r.refused_about(&v, &format!("the value at {atom}, a credential record's")));
+    }
+    match value_read(&v) {
+        Some(ValueRead::Atom(bytes)) => Ok(Some(bytes)),
+        Some(ValueRead::Other) => Ok(None),
+        Some(ValueRead::Withheld) | None => Err(off_the_wire("retrieve_v", format!("the credential record at {atom} does not read: {}", crate::halt::clipped(&v.to_string(), 200)))),
+    }
 }
 
-/// Returns the deposits' links of `ty` whose `to` overlaps `account`'s span.
+/// Returns the links a search for `account`'s records of the type `ty` finds.
 ///
 /// They come as addresses, each with the document it lies in, in address
-/// order. The four-set query matches by span overlap, so a link naming an
-/// account above `account` or beneath it answers too, and the caller keeps
-/// the ones whose own `to` names it.
+/// order. The four-set query matches by span overlap, so a link of a type
+/// beneath `ty`, or naming an account above `account` or beneath it, answers
+/// too, and the caller keeps the account's own ([`atom_named`]).
 ///
 /// # Errors
 ///
@@ -564,80 +585,108 @@ fn components(address: &str) -> Vec<u128> {
     address.split('.').filter_map(|c| c.parse().ok()).collect()
 }
 
-/// A link's first `to` and first `from`: what a record's link names as its
-/// subject and as its atom. Neither, where no link of this account's is there.
-type Ends = (Option<String>, Option<String>);
-
-/// Returns the ends the `read_link` entry of `link` names.
+/// Returns the spans of the slot at `index` of a `read_link` entry's link: 0
+/// its `from`, 1 its `to`, 2 its type.
 ///
-/// `link: null`, the answer of an address no link stands at, names none.
-///
-/// # Errors
-///
-/// An end that does not read, naming the link and never as an end that names
-/// nothing (SP-14).
-fn ends_of(link: &str, entry: &Value) -> Result<Ends, Halt> {
-    let first = |starts: Vec<&str>| starts.first().map(|start| (*start).to_string());
-    match (answers::link_slot_starts(entry, 1), answers::link_slot_starts(entry, 0)) {
-        (SlotStarts::NoLink, _) | (_, SlotStarts::NoLink) => Ok((None, None)),
-        (SlotStarts::Starts(to), SlotStarts::Starts(from)) => Ok((first(to), first(from))),
-        (SlotStarts::Unread, _) | (_, SlotStarts::Unread) => Err(off_the_wire("read_link", format!("the credential link at {link} does not read: {}", crate::halt::clipped(&entry.to_string(), 200)))),
-    }
+/// `None` where the slot is no list, or a span of it names no start that is an
+/// address, or no width.
+fn slot_spans(entry: &Value, index: usize) -> Option<Vec<LinkSpan>> {
+    let spans = entry["link"]["slots"].get(index)?.as_array()?;
+    spans.iter().map(|span| Some(LinkSpan { start: span["start"].as_str().filter(|start| answers::is_address(start))?.to_string(), width: span["width"].as_str()?.to_string() })).collect()
 }
 
-/// Reads the ends of the one link at `link`, a link of `account`'s where its
-/// `to` names it.
+/// Returns the halt of a link whose `read_link` entry does not read.
+fn unread_link(link: &str, entry: &Value) -> Halt {
+    off_the_wire("read_link", format!("the link at {link} does not read: {}", crate::halt::clipped(&entry.to_string(), 200)))
+}
+
+/// Returns the one address the link at `link` is aimed at, off its `read_link`
+/// entry, where the link's type is exactly `ty`.
 ///
-/// A link the board refuses for its weight alone is told by its `to`, read by
-/// itself ([`answers::slot_alone`]). The discovery matches by overlap, so it
-/// finds the credential links of an account beneath this one, or above it,
-/// whose hand may be another's, and an enrollment's `from` may name as many
-/// positions as a frame holds: such a link is no record of this account's, and
-/// never ends its read.
+/// It is the reader's two tests of a link a search answered (AUTH-1219): the
+/// stored type is the one unit span at `ty`, and the stored `to` one address's
+/// own unit span, which the caller compares with the address it searched for.
+/// `None` where either fails, and where no link is there (`link: null`): such
+/// a link is no record of the class, whatever its `from` holds, and its `from`
+/// is not looked at.
 ///
 /// # Errors
 ///
-/// The reads' halts; the board's refusal of the read, naming the link, but of
-/// a heavy one that names another account; and [`ends_of`]'s.
-fn ends_alone(board: &Board, link: &str, account: &str) -> Result<Ends, Halt> {
+/// A type or a `to` that does not read, naming the link: it could be the
+/// record searched for (SP-14).
+pub(crate) fn sole_subject(link: &str, entry: &Value, ty: &str) -> Result<Option<String>, Halt> {
+    if entry.get("link").is_some_and(Value::is_null) {
+        return Ok(None);
+    }
+    let (Some(to), Some(typed)) = (slot_spans(entry, 1), slot_spans(entry, 2)) else { return Err(unread_link(link, entry)) };
+    let value = LinkValue { from: Vec::new(), to, ty: typed, at: None, retracted_at: None };
+    Ok(value.to.first().map(|span| span.start.clone()).filter(|subject| value.typed_exactly(ty) && value.to_exactly(subject)))
+}
+
+/// Returns the atom the link at `link` names, off its `read_link` entry, where
+/// the link is a record of `account`'s of the type `ty`.
+///
+/// `None` where it is no such record ([`sole_subject`]), and where its `from`
+/// names nothing.
+///
+/// # Errors
+///
+/// [`sole_subject`]'s; and a `from` that does not read, of a link that is the
+/// account's.
+fn atom_named(link: &str, entry: &Value, ty: &str, account: &str) -> Result<Option<String>, Halt> {
+    if sole_subject(link, entry, ty)?.as_deref() != Some(account) {
+        return Ok(None);
+    }
+    let from = slot_spans(entry, 0).ok_or_else(|| unread_link(link, entry))?;
+    Ok(from.into_iter().next().map(|span| span.start))
+}
+
+/// Reads the one link at `link`, for the atom it names where it is a record of
+/// `account`'s of the type `ty` ([`atom_named`]).
+///
+/// A link the board refuses for its weight alone is none. A credential link's
+/// `to` and type are one address each, and its `from`, even as many addresses
+/// of the one home it lies in as a slot holds, weighs less than an answer may.
+/// So a link no answer carries is another's, which any account may aim at any
+/// other's, and it never ends this read.
+///
+/// # Errors
+///
+/// The reads' halts; every other refusal of the read, naming the link; an
+/// answer that is no list of one; and [`atom_named`]'s.
+fn atom_named_alone(board: &Board, link: &str, ty: &str, account: &str) -> Result<Option<String>, Halt> {
     let v = board.guest(&frames::read_link(&[link]))?;
-    if let Some(entry) = answers::sole_entry(&v) {
-        return ends_of(link, entry);
+    match Rejection::of(&v) {
+        Some(r) if r.key() == "too_many_items" => Ok(None),
+        Some(r) => Err(r.refused_about(&v, &format!("the credential link at {link}"))),
+        None => atom_named(link, answers::sole_entry(&v).ok_or_else(|| unread_link(link, &v))?, ty, account),
     }
-    let Some(r) = Rejection::of(&v) else { return Err(off_the_wire("read_link", format!("the credential link at {link} does not read: {}", crate::halt::clipped(&v.to_string(), 200)))) };
-    if r.key() == "too_many_items" {
-        match answers::slot_alone(board, None, link, 2)? {
-            SlotAlone::One(to) if to == account => {}
-            SlotAlone::One(_) | SlotAlone::NotOne => return Ok((None, None)),
-            SlotAlone::Closed => return Err(guest_closed()),
-        }
-    }
-    Err(r.refused_about(&v, &format!("the credential link at {link}")))
 }
 
-/// Reads the ends of each of `links`, the class's links a discovery for
-/// `account` answered, in order.
+/// Reads each of `links`, the links a search for `account`'s records of the
+/// type `ty` answered, in order: the atom each names, `None` for one that is
+/// no record of the account's.
 ///
 /// The links go a wire list's worth a `read_link` list
 /// ([`answers::read_list`]), each `(link, home)` read by its link. Where the
 /// board refuses a link's own read, or answers no list, each link is read
-/// alone and judged by its own answer ([`ends_alone`]).
+/// alone and judged by its own answer ([`atom_named_alone`]).
 ///
 /// # Errors
 ///
-/// The reads' halts; the first link that does not read, or whose own read is
-/// refused, naming it.
-fn link_ends(board: &Board, links: &[(String, String)], account: &str) -> Result<Vec<Ends>, Halt> {
+/// The reads' halts; the first link that does not read and could be the
+/// account's, or whose own read is refused but for its weight, naming it.
+fn atoms_named(board: &Board, links: &[(String, String)], ty: &str, account: &str) -> Result<Vec<Option<String>>, Halt> {
     let addresses: Vec<&str> = links.iter().map(|(link, _)| link.as_str()).collect();
-    let mut ends = Vec::with_capacity(links.len());
+    let mut atoms = Vec::with_capacity(links.len());
     let listed = answers::read_list(&addresses, |list| frames::read_link(list), |frame| board.guest_list(frame), answers::answer_too_large, |index, entry, _| {
-        ends.push(ends_of(addresses[index], entry));
+        atoms.push(atom_named(addresses[index], entry, ty, account));
         true
     });
     match listed {
-        Ok(()) => ends.into_iter().collect(),
+        Ok(()) => atoms.into_iter().collect(),
         Err(ListFault::Read(halt)) => Err(halt),
-        Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => addresses.iter().map(|link| ends_alone(board, link, account)).collect(),
+        Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => addresses.iter().map(|link| atom_named_alone(board, link, ty, account)).collect(),
     }
 }
 
@@ -708,9 +757,10 @@ impl Placed {
 /// # Errors
 ///
 /// Any of its reads' errors; the bisection's probes halt on the death
-/// signal and on history reads that stay busy. A link of the class that does
-/// not read, or whose own read the board refuses, halts naming it (the
-/// module's doc), but where `link: null` says that none is there.
+/// signal and on history reads that stay busy. A link that could be the
+/// account's and does not read, one whose own read the board refuses but for
+/// its weight, and a record whose bytes do not read each halt naming it (the
+/// module's doc); `link: null` says that none is there.
 pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, PublicKey)]) -> Result<Records, Halt> {
     credential_records_from(board, account, own, &mut Placed::default())
 }
@@ -747,19 +797,13 @@ pub(crate) fn credential_records_from(board: &Board, account: &str, own: &[(Fing
     let mut records = Vec::new();
     for kind in [Kind::Enroll, Kind::Retire] {
         let ty = kind.type_address();
-        // The kind's links with their homes, and each link's two ends read
-        // in as few lists as carry them.
+        // The kind's links with their homes, read in as few lists as carry
+        // them, and of each that is a record of this account's the atom it
+        // names (AUTH-2.113's residence read is per subject).
         let links = links_of(board, ty, account)?;
-        let ends = link_ends(board, &links, account)?;
-        for ((link, home), (to, from)) in links.into_iter().zip(ends) {
-            // The four-set query matches by span overlap, so a link naming an
-            // account above this one (its subtree covering this address)
-            // answers too: the record is this account's only where the link's
-            // own `to` names it (AUTH-2.113's residence read is per subject).
-            if to.as_deref() != Some(account) {
-                continue;
-            }
-            let Some(atom) = from.as_deref() else { continue };
+        let atoms = atoms_named(board, &links, ty, account)?;
+        for ((link, home), atom) in links.into_iter().zip(atoms) {
+            let Some(atom) = atom.as_deref() else { continue };
             if !inversions.contains_key(&home) {
                 inversions.insert(home.clone(), inversion(board, &home)?);
             }

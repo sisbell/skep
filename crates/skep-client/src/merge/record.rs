@@ -1070,7 +1070,7 @@ fn side_ix(v: &Value) -> Option<SideIx> {
 /// It is the newest record naming the key, the trunk owner's records
 /// current over another account's (§4, "Its currency"; decision 8), found
 /// as "How a reader finds it" says: the links of `kind` to each side
-/// (`find_links_ftt` over `ty` and `to`, never a class scan), each homed in
+/// (`window_ftt` over `ty` and `to`, never a class scan), each homed in
 /// the journal holding its record, each record's atom read through its
 /// journal's arrangement — `image` then `retrieve_v`, never `retrieve_i` —
 /// and its key checked. A record whose journal the reader may not read is
@@ -1374,7 +1374,8 @@ pub fn standing_landing(
 /// Returns `account`'s own merge records of `kind` linked to `draft`, as a
 /// walk from the newest down ([`NewestFirst`]).
 ///
-/// They are found through the links of the kind to the draft, each link
+/// They are found through the links of the kind to the draft, read page by
+/// page as [`record_links`] reads a side's, each link
 /// kept where its address lies in `account` exactly — never in an account
 /// nested under it — before its record is read: a record names in
 /// `replaces` one of its own home's (P20), so another account's record, a
@@ -1398,9 +1399,9 @@ pub fn standing_landing(
 ///
 /// # Errors
 ///
-/// The link read's refusal at the draft, `withheld` and `doc_not_registered`
-/// naming it, and an answer of it that does not read whole, faced; then
-/// [`minted`]'s.
+/// A page's refusal at the draft, `withheld` and `doc_not_registered`
+/// naming it, and a page that does not read whole or does not move past its
+/// cursor, faced; then [`minted`]'s.
 pub(super) fn linked_to<'r, 'a>(
     reader: &'r Reader<'a>,
     kind: &Address,
@@ -1408,7 +1409,7 @@ pub(super) fn linked_to<'r, 'a>(
     account: &str,
     head: &str,
 ) -> Result<NewestFirst<'r, 'a>, Refusal> {
-    let links = reader.addrs(draft, &frames::find_links_ftt(&kind.to_string(), &draft.to_string()))?;
+    let links = reader.addrs_in_pages(draft, |cur| frames::window_ftt(&kind.to_string(), &draft.to_string(), cur, RECORD_LINKS_PAGE))?;
     // Every link found is an address, so one that does not parse is longer
     // than this client holds, where none of the account's stands.
     let own: Vec<Address> = links
@@ -1565,19 +1566,29 @@ pub(super) fn newest(found: impl IntoIterator<Item = Found>) -> Option<Found> {
     found.into_iter().max_by_key(Found::age)
 }
 
+/// How many of a side's record links one page of their find names.
+///
+/// It is a wire list's worth, past what the merges of one document come to,
+/// so a side costs one request, and a page's answer is far within what this
+/// client reads.
+const RECORD_LINKS_PAGE: u64 = 4_096;
+
 /// Returns the links of `kind` to each of `to`, each link once, in the order
 /// the board answered them.
 ///
-/// It is one `find_links_ftt` over `ty` and `to` the side, never a class
-/// scan, for each side: the links a reader finds records through (§4, "How
-/// a reader finds it"). A link whose address is longer than this client
-/// holds, where nothing stands, is passed over.
+/// It is `window_ftt` over `ty` and `to` the side, never a class scan, read
+/// page by page to its end for each side: the links a reader finds records
+/// through (§4, "How a reader finds it"). The board bounds how many links one
+/// `find_links_ftt` answers and refuses the read past it, and any account may
+/// link to a published side, so the find is asked in pages, which nothing
+/// bounds. A link whose address is longer than this client holds, where
+/// nothing stands, is passed over.
 ///
 /// # Errors
 ///
-/// The finds' refusals as [`Reader::answered`] answers them, each side its
-/// find's; an answer that does not read whole, faced, since the record it
-/// leaves out may be the newest.
+/// The pages' refusals as [`Reader::answered`] answers them, each side its
+/// own; a page that does not read whole or does not move past its cursor,
+/// faced, since the record it leaves out may be the newest.
 pub(super) fn record_links<'a>(
     reader: &Reader<'_>,
     kind: &Address,
@@ -1586,7 +1597,7 @@ pub(super) fn record_links<'a>(
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for side in to {
-        for link in reader.addrs(side, &frames::find_links_ftt(&kind.to_string(), &side.to_string()))? {
+        for link in reader.addrs_in_pages(side, |cur| frames::window_ftt(&kind.to_string(), &side.to_string(), cur, RECORD_LINKS_PAGE))? {
             let address = parse_address(&link);
             if seen.insert(link) {
                 out.extend(address);

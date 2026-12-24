@@ -96,7 +96,7 @@ impl Imaged {
             Halt::face(
                 "a document's image cannot be held",
                 format!("the image of {doc} {read} arranges positions up to the largest ordinal"),
-                "this is a board fault; nothing was written",
+                "this is a board fault",
             )
         })
     }
@@ -269,7 +269,7 @@ impl<'a> Reader<'a> {
     /// entry's other terms stand, and an act that asks for none reads as it
     /// would.
     pub(in crate::merge) fn unread_stretches(member: &Address) -> Halt {
-        unreadable("doc_metadata", answers::unread_stretches(&member.to_string()))
+        unread("doc_metadata", answers::unread_stretches(&member.to_string()))
     }
 
     /// Returns the merge marker `meta`, the metadata of `draft`, carries.
@@ -295,6 +295,39 @@ impl<'a> Reader<'a> {
         let v = self.answered(doc, frame, None)?;
         let addrs = answers::addrs(&v).ok_or_else(|| unread(frame["op"].as_str().unwrap_or("?"), crate::halt::clipped(&v.to_string(), 200).to_string()))?;
         Ok(addrs.into_iter().map(str::to_string).collect())
+    }
+
+    /// Reads a windowed discovery about `doc` page by page to its last,
+    /// answering its addresses in the order served.
+    ///
+    /// `page` spells the frame past a cursor, none at the start. A link
+    /// minted while the pages are read stands in the answer where it lies past
+    /// the cursor, as one minted after a single find stands in none.
+    ///
+    /// # Errors
+    ///
+    /// [`Reader::answered`]'s errors, at any page; a page that does not read
+    /// whole, and one that says more stands and does not move past its cursor,
+    /// faced, never the end of the list (SP-14).
+    pub(crate) fn addrs_in_pages(&self, doc: &Address, page: impl Fn(Option<&str>) -> Value) -> Result<Vec<String>, Refusal> {
+        // Address order over the dotted spelling, whatever the size of its
+        // numbers: none carries a leading zero, so a longer one is greater.
+        let order = |address: &str| address.split('.').map(|number| (number.len(), number.to_string())).collect::<Vec<_>>();
+        let (mut out, mut cur) = (Vec::new(), None::<String>);
+        loop {
+            let frame = page(cur.as_deref());
+            let v = self.answered(doc, &frame, None)?;
+            let unread = |what: &str| unread(frame["op"].as_str().unwrap_or("?"), format!("{what}{}", crate::halt::clipped(&v.to_string(), 200)));
+            let window = answers::link_page(&v).ok_or_else(|| unread(""))?;
+            out.extend(window.batch);
+            if window.exhausted {
+                return Ok(out);
+            }
+            match window.next.filter(|next| cur.as_ref().is_none_or(|cur| order(next) > order(cur))) {
+                Some(next) => cur = Some(next),
+                None => return Err(unread("a page that says more stands and does not move past its cursor: ").into()),
+            }
+        }
     }
 
     /// Reads the claims that name `doc` as their old document or link.
@@ -323,13 +356,12 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     ///
-    /// [`Reader::answered`]'s errors; an answer that is no `span_set`, faced.
+    /// [`Reader::answered`]'s errors; an answer that is no `span_set`, or
+    /// whose extent does not read, faced and never an extent of 0 (SP-14).
     pub(super) fn span_set(&self, doc: &Address, at: Option<u64>) -> Result<(u64, Option<u64>), Refusal> {
         let v = self.answered(doc, &frames::span_set(&doc.to_string()), at)?;
-        if v["resp"].as_str() != Some("span_set") {
-            return Err(shape("retrieve_doc_v_span_set", &v).into());
-        }
-        Ok((answers::content_extent(&v), answers::as_of(&v)))
+        let extent = answers::content_extent(&v).ok_or_else(|| shape("retrieve_doc_v_span_set", &v))?;
+        Ok((extent, answers::as_of(&v)))
     }
 
     /// Images content ordinals `from ..` of `doc`, `width` of them.
@@ -506,7 +538,7 @@ impl<'a> Reader<'a> {
                 return Err(Halt::face(
                     format!("a position of {doc} cannot be read as a value"),
                     format!("the delivery from {from} holds an item no value is spelled from — a reference, a hex that does not decode, or a kind this client does not know: {}", crate::halt::clipped(&v.to_string(), 200)),
-                    "this is a board fault, or an item kind newer than this client — update the client where the kind is new; nothing was written",
+                    "this is a board fault, or an item kind newer than this client — update the client where the kind is new",
                 )
                 .into());
             };
@@ -562,7 +594,7 @@ impl<'a> Reader<'a> {
                 return Err(Halt::face(
                     format!("a word {holder} held cannot be read as a value"),
                     format!("the read by identity from {} holds an item no value is spelled from — a hex that does not decode, a per-byte item of another length than one byte, or a kind this client does not know: {}", starts.first().map_or("", String::as_str), crate::halt::clipped(&v.to_string(), 200)),
-                    "this is a board fault, or an item kind newer than this client — update the client where the kind is new; nothing was written",
+                    "this is a board fault, or an item kind newer than this client — update the client where the kind is new",
                 )
                 .into());
             };
@@ -573,7 +605,7 @@ impl<'a> Reader<'a> {
                 return Err(Halt::face(
                     format!("the board holds no value at {at}"),
                     format!("{at} is a word {holder}'s image arranged, and the read by identity answered `null` there — a position never minted"),
-                    "this is a board fault; nothing was written",
+                    "this is a board fault",
                 )
                 .into());
             }
@@ -646,7 +678,7 @@ impl ValueFault {
             ValueFault::Count { asked, got } => Halt::face(
                 format!("{doc} delivered {got} positions where {asked} were asked"),
                 "a value read delivers one value a position asked, in the order asked",
-                "this is a board fault; nothing was written",
+                "this is a board fault",
             )
             .into(),
         }
@@ -874,31 +906,21 @@ pub(in crate::merge) fn unread_row(row: &Value, what: &str) -> Halt {
     unread("/changes", format!("{what}: {}", crate::halt::clipped(&row.to_string(), 200)))
 }
 
-/// Returns the halt of a list of an answer that does not read whole.
+/// Returns the halt of an answer this client cannot read.
 ///
-/// An act reads one before its first write and after it — a landing its
-/// daughters' claims before the shot, and the claims and the records' links
-/// after — so the face says nothing of what was written: what stands is read
-/// again by the act run or resumed.
+/// `op` is the frame it answers, and `cause` what it is, or what of it does
+/// not read. An act reads before its first write and after it — a landing its
+/// daughters' claims before the shot, and the claims, the records' links and
+/// the journal's extent after — so the face says nothing of what was written:
+/// what stands is read again by the act run or resumed. So it is with the
+/// other faces of this door's reads.
 fn unread(op: &str, cause: String) -> Halt {
     Halt::face(format!("`{op}` answered a document this client cannot read"), cause, "this board is not speaking the wire this client expects")
 }
 
 /// Faces an answer without the shape the frame's `resp` promises.
 pub(crate) fn shape(op: &str, v: &Value) -> Halt {
-    unreadable(op, crate::halt::clipped(&v.to_string(), 200).to_string())
-}
-
-/// Returns the halt of an answer this client cannot read.
-///
-/// `op` is the frame it answers, and `cause` what it is, or what of it does
-/// not read.
-fn unreadable(op: &str, cause: String) -> Halt {
-    Halt::face(
-        format!("`{op}` answered a document this client cannot read"),
-        cause,
-        "this board is not speaking the wire this client expects; nothing was written",
-    )
+    unread(op, crate::halt::clipped(&v.to_string(), 200).to_string())
 }
 
 #[cfg(test)]

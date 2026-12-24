@@ -68,7 +68,7 @@ use std::ops::Range;
 use serde_json::{json, Value};
 use skep_address::{Address, Nat, Span, Tumbler};
 use skep_client::address::{document_of, well_known_of, WELL_KNOWN_SLOTS};
-use skep_client::board::{answer_too_large, frames, publish_cost, read_list, sole_entry, whole_image_read, Answer, Board, ListAnswer, ListFault, PublishCost, Rejection, Token, T_SUPERSEDES};
+use skep_client::board::{addrs, answer_too_large, claims, content_extent, frames, publish_cost, read_list, sole_entry, whole_image_read, Answer, Board, ListAnswer, ListFault, PublishCost, Rejection, Token, T_SUPERSEDES};
 use skep_client::dial::MAX_ANSWER_BYTES;
 use skep_client::halt::Halt;
 use skep_client::sign::{sig_hex, Signer};
@@ -443,6 +443,17 @@ fn too_large(fault: &Option<Halt>) -> bool {
 
 fn fault(state: impl Into<String>, cause: impl Into<String>) -> Halt {
     Halt::face(state, cause, "this is the shell's frame and never your act; nothing was sent")
+}
+
+/// Returns the halt of `what`, an answer the board gave that does not read.
+///
+/// Nothing is signed over what an answer leaves unsaid (SP-14).
+fn unread(what: String, v: &Value) -> Halt {
+    let mut body = v.to_string();
+    if let Some((end, _)) = body.char_indices().nth(200) {
+        body.truncate(end);
+    }
+    fault(format!("the board's answer for {what} does not read"), body)
 }
 
 /// Returns `text` as an address.
@@ -844,20 +855,17 @@ impl Composer<'_> {
     ///
     /// # Errors
     ///
-    /// Returns a halt where the extent passes [`MAX_ANSWER_BYTES`] positions,
-    /// an ispan of the map is no I-extent, the map or the delivery disagrees
-    /// with the extent, a position cannot be read back as values, or the
-    /// kept values pass [`MAX_FRAME_BYTES`]; and whatever a read refuses
+    /// Returns a halt where the extent does not read, never a document of no
+    /// positions (SP-14), or passes [`MAX_ANSWER_BYTES`] positions, an ispan
+    /// of the map is no I-extent, the map or the delivery disagrees with the
+    /// extent, a position cannot be read back as values, or the kept values
+    /// pass [`MAX_FRAME_BYTES`]; and whatever a read refuses
     /// ([`Composer::read`]).
     fn read_back<'f>(&self, wanted: Wanted<'f>, spent: &mut usize) -> Result<ReadBack<'f>, Unattested> {
         let origin = wanted.origin;
         let mut reading = wanted.seal();
         let set = self.read(&frames::span_set(origin))?;
-        let extent = set["set"]
-            .as_array()
-            .and_then(|s| s.iter().find(|x| x["start"].as_str() == Some("1.1")))
-            .and_then(|s| s["width"].as_str()?.rsplit('.').next()?.parse::<u64>().ok())
-            .unwrap_or(0);
+        let extent = content_extent(&set).ok_or_else(|| unread(format!("the length of {origin}"), &set))?;
         if extent > MAX_ANSWER_BYTES as u64 {
             return Err(fault(
                 format!("{origin} holds {extent} positions, more than one delivery can carry"),
@@ -1183,11 +1191,13 @@ impl Composer<'_> {
     ///
     /// # Errors
     ///
-    /// Returns whatever a read refuses ([`Composer::read`]).
+    /// Returns whatever a read refuses ([`Composer::read`]), and a halt where
+    /// the find's list does not read whole: a link left out of it would be
+    /// signed for again (SP-14).
     fn read_with_stands(&self, edition: &str, set: &str) -> Result<bool, Unattested> {
         let q = json!({"op": "find_links_ftt", "q": {"home": "any", "from": frames::unit_span(edition), "to": frames::unit_span(set), "ty": frames::unit_span(T_READ_WITH)}});
         let v = self.read(&q)?;
-        let hits: Vec<String> = v["addrs"].as_array().map(|hits| hits.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        let hits: Vec<String> = addrs(&v).ok_or_else(|| unread(format!("the list of links reading {edition} with {set}"), &v))?.into_iter().map(str::to_string).collect();
         match self.read_with_stands_listed(&hits, edition, set) {
             Some(stands) => stands,
             None => self.read_with_stands_each(&hits, edition, set),
@@ -1381,16 +1391,16 @@ impl Composer<'_> {
     ///
     /// # Errors
     ///
-    /// Returns whatever a read refuses ([`Composer::read`]).
+    /// Returns whatever a read refuses ([`Composer::read`]), and a halt where
+    /// the claims do not read whole: one left out would be signed for again
+    /// (SP-14).
     fn claimed_by_own(&self, daughter: &str) -> Result<bool, Unattested> {
         let v = self.read(&frames::in_claims(daughter))?;
-        let claims: Vec<&Value> = v["claims"].as_array().map(|rows| rows.iter().collect()).unwrap_or_default();
-        for claim in claims {
-            if claim["active"].as_bool() == Some(false) {
+        for claim in claims(&v).ok_or_else(|| unread(format!("the list of claims naming {daughter}"), &v))? {
+            if !claim.active {
                 continue;
             }
-            let Some(home) = claim["home"].as_str() else { continue };
-            let owner = self.read(&frames::effective_owner(home))?;
+            let owner = self.read(&frames::effective_owner(&claim.home))?;
             if owner["prefix"].as_str() == Some(self.account) {
                 return Ok(true);
             }

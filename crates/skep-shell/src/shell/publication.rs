@@ -2437,6 +2437,7 @@ pub(super) fn refusal_arm(refusal: &PubRefusal) -> (&'static str, Value) {
         PubRefusal::BudgetRace { detail } => ("budget_race", json!({"detail": detail})),
         PubRefusal::MayAlreadyStand => ("may_already_stand", json!({})),
         PubRefusal::BaseSuperseded { first } => ("base_superseded", json!({"first": first.to_string()})),
+        PubRefusal::ListTooLong { doc, detail } => ("list_too_long", json!({"doc": doc.to_string(), "detail": detail})),
         // The confirm answers a lineage refusal by its re-statement
         // (`Shell::confirm_standing`); the arm's members are its own.
         PubRefusal::Lineage { index, original, cause, race } => ("lineage", json!({"index": index, "original": original.to_string(), "cause": cause.token(), "race": race.as_ref().map(race_json)})),

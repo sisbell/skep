@@ -1241,7 +1241,8 @@ fn next_refusal(refusal: Option<&skep_client::publication::Refusal>) -> Option<s
         Some(R::SessionEnded) => R::BudgetRace { detail: Some("priced over the budget".into()) },
         Some(R::BudgetRace { .. }) => R::MayAlreadyStand,
         Some(R::MayAlreadyStand) => R::BaseSuperseded { first: address("1.0.1.0.64.1") },
-        Some(R::BaseSuperseded { .. }) => R::Lineage { index: 3, original: address("1.0.1.0.68.0.2.1"), cause: LineageCause::Superseded, race: race() },
+        Some(R::BaseSuperseded { .. }) => R::ListTooLong { doc: address("1.0.1.0.67"), detail: Some("262145 of 262144".into()) },
+        Some(R::ListTooLong { .. }) => R::Lineage { index: 3, original: address("1.0.1.0.68.0.2.1"), cause: LineageCause::Superseded, race: race() },
         Some(R::Lineage { .. }) => R::OwnFault(OwnFault::Shot { code: "base_not_in_chain".into() }),
         Some(R::OwnFault(_)) => R::Other(skep_client::Halt::Dial(skep_client::DialError::Response("no answer the wire gives".into()))),
         Some(R::Other(_)) => return None,
@@ -1276,7 +1277,7 @@ fn the_declaration_of_a_refused_publication_names_every_arm_and_its_members() {
         assert!(arms.insert(arm), "`{arm}` is one refusal's arm");
         last = Some(refusal);
     }
-    assert_eq!(arms.len(), 18, "every refusal of the library's: {arms:?}");
+    assert_eq!(arms.len(), 19, "every refusal of the library's: {arms:?}");
 }
 
 /// Checks that a publication that only removes published words leaves the

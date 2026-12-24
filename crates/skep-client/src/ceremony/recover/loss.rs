@@ -30,7 +30,7 @@ use crate::ceremony::preview::PreviewSite;
 use crate::ceremony::reads::{r0, Act};
 use crate::ceremony::say;
 use crate::ceremony::trail::Trail;
-use crate::derive::records::{credential_records, Hand};
+use crate::derive::records::{credential_records, credential_records_from, Hand, Placed};
 use crate::halt::Halt;
 use crate::person::{LabelBox, Person, Public, Question};
 use crate::sheet::{read_key_file, render_inert, Facts, KeyFile, Label};
@@ -121,7 +121,9 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                 let m: Vec<&Fingerprint> = anchors.iter().filter(|f| f.to_hex().starts_with(&prefix) && !prefix.is_empty()).collect();
                 match m.as_slice() {
                     [one] => **one,
-                    _ => return Err(Halt::face(format!("`{prefix}` names no single anchor"), "pick by a prefix of at least one R42 group", "re-run with `--lost <fp-prefix>`")),
+                    // What was typed is not shown: a sheet's seed can be typed
+                    // for its fingerprint (SP-15).
+                    _ => return Err(Halt::face("the answer names no single anchor", "pick by a prefix of at least one R42 group", "re-run with `--lost <fp-prefix>`")),
                 }
             }
         }
@@ -284,7 +286,8 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
         };
         // L6: the lost anchor retired; on the race arm every unaccounted key.
         let mut set = reread(board, &account)?;
-        let mut records = credential_records(board, &account, &own)?;
+        let mut placed = Placed::of(&reads.records);
+        let mut records = credential_records_from(board, &account, &own, &mut placed)?;
         if set.enrolled(&lost_fp).is_some() {
             retire_one(board, person, &session, &surviving.signer, &reads, &set, &records, &lost_fp, &held, PreviewSite::LossArm)?;
             retired.push(lost_fp);
@@ -298,7 +301,7 @@ pub(super) fn loss_arm(board: &Board, store: &FileStore, person: &mut dyn Person
                 if unaccounted.is_empty() {
                     break;
                 }
-                records = credential_records(board, &account, &own)?;
+                records = credential_records_from(board, &account, &own, &mut placed)?;
                 say(person, "AUTH-5.64", format!("race round {}: {} fingerprint(s) enrolled since L0 — a finder's device key as much as an anchor", round + 1, unaccounted.len()));
                 for fp in unaccounted {
                     retire_one(board, person, &session, &surviving.signer, &reads, &set, &records, &fp, &held, PreviewSite::LossArm)?;

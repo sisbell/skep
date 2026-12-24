@@ -352,6 +352,11 @@ struct Records {
     universal: Vec<Value>,
     /// Whether a list of more than one link is refused, so each is read alone.
     alone: bool,
+    /// The links the board refuses the read of, in a list and alone, and by
+    /// what code.
+    refused: Vec<(String, &'static str)>,
+    /// What `follow_link` answers of a link's `from`, by the link.
+    from_alone: Vec<(String, Value)>,
 }
 
 /// A link's value: its `from` and its `to` as served, each a list of spans.
@@ -390,8 +395,15 @@ fn records_board(records: Records) -> Arc<Fake> {
                 if records.alone && asked.len() > 1 {
                     return fake::json(200, json!({"resp": "rejected", "code": "withheld", "disposition": "reorder", "op": "read_link"}));
                 }
+                if let Some((_, code)) = records.refused.iter().find(|(at, _)| asked.iter().any(|link| link == at)) {
+                    return fake::json(200, json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": "read_link"}));
+                }
                 let entry = |link: &Value| records.grants.iter().chain(&records.replaces).find(|(at, _)| link == at).map(|(_, value)| json!({"at": 3, "link": value})).expect("a link of the board's");
                 json!({"resp": "link_value", "as_of": 9, "links": asked.iter().map(entry).collect::<Vec<_>>()})
+            }
+            "follow_link" => {
+                assert_eq!(frame["slot"], 1, "a revocation is told by its `from`");
+                records.from_alone.iter().find(|(at, _)| frame["a"] == *at).map(|(_, answer)| answer.clone()).expect("a slot the test says")
             }
             "universal_grants" => json!({"resp": "universal_grants", "as_of": 9, "rows": records.universal}),
             "make_link" => json!({"resp": "ack_addr", "addr": at(40).to_string(), "at": 10}),
@@ -464,6 +476,81 @@ fn a_record_whose_reader_does_not_read_is_said_unread_and_nothing_is_written_ove
         assert!(halt.as_ref().is_some_and(|halt| halt.to_string().contains("`find_links_ftt` answered a document this client cannot read")), "a discovery: {read}: {halt:?}");
     }
     assert!(links(&fake).is_empty(), "nothing written: {:?}", fake.log());
+}
+
+/// A RECORD WHOSE READ THE BOARD REFUSES IS NO ABSENT RECORD, AND NOTHING IS
+/// WRITTEN OVER IT (SP-14). A link that is not there is answered `null`, so a
+/// refusal says nothing of whether a record stands: beside a grant that reads,
+/// each reader of the records halts with the board's refusal, naming the
+/// record, whether the links are read in one list or each alone, and no link
+/// is written. In the issuer's own doc 1 a record too heavy to read ends the
+/// read the same.
+#[test]
+fn a_record_whose_read_is_refused_ends_every_read_and_nothing_is_written_over_it() {
+    let good = (at(1).to_string(), slots(naming(&[DOC]), naming(&[GRANTEE])));
+    let other = (at(2).to_string(), slots(naming(&[OTHER_DOC]), naming(&[GRANTEE])));
+    for code in ["withheld", "internal", "too_many_items"] {
+        for alone in [false, true] {
+            let fake = records_board(Records { grants: vec![good.clone(), other.clone()], alone, refused: vec![(at(2).to_string(), code)], from_alone: vec![(at(2).to_string(), follows(json!([])))], ..Records::default() });
+            for (read, halt) in every_reader(&fake) {
+                if read == "held" && code == "too_many_items" {
+                    assert_eq!(halt, None, "another's record, told by its weight: {read}");
+                    continue;
+                }
+                let Some(Halt::Refused(refused)) = &halt else { panic!("{code}, alone {alone}: {read} answered {halt:?}") };
+                assert!(refused.code == code && refused.detail.as_ref().is_some_and(|said| said.contains(&at(2).to_string())), "{code}: {read}: {refused:?}");
+            }
+            assert!(links(&fake).is_empty(), "{code}, alone {alone}: nothing written: {:?}", fake.log());
+        }
+    }
+}
+
+/// What `follow_link` answers of a slot holding `spans`.
+fn follows(spans: Value) -> Value {
+    json!({"resp": "follow", "as_of": 9, "result": {"ok": spans}})
+}
+
+/// A RECORD ANOTHER ACCOUNT MADE TOO HEAVY TO READ ENDS NO LIST OF WHAT IS
+/// SHARED WITH A PERSON. Any account may write a link of the class that names
+/// this one beside more addresses than an answer holds, and nobody can take it
+/// away: [`held`] lists the grant beside it. In the doc 1 of the grant's own
+/// issuer, such a link withdraws the grant where its `from`, read by itself, is
+/// the grant and nothing else, and not where it names more, none, or has more
+/// in it than an answer holds; a `from` that does not read, or whose read is
+/// refused for another cause, ends the list, naming the link.
+#[test]
+fn a_record_another_made_too_heavy_to_read_ends_no_list_of_what_is_shared() {
+    let token = Token::parse(TOKEN).expect("a token");
+    let good = (at(1).to_string(), slots(naming(&[DOC]), naming(&[GRANTEE])));
+    let listed = |heavy: &str, from: Option<Value>| {
+        let board = fake::board(&records_board(Records {
+            grants: vec![good.clone(), (heavy.to_string(), Value::Null)],
+            refused: vec![(heavy.to_string(), "too_many_items")],
+            from_alone: from.map(|from| (heavy.to_string(), from)).into_iter().collect(),
+            ..Records::default()
+        }));
+        held(&board, &token, GRANTEE).map(|grants| grants.iter().map(|g| g.at.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(listed("1.0.2.0.1.0.2.1", None), Ok(vec![at(1)]), "homed in another's doc 1, and asked nothing more");
+    let heavy = at(2).to_string();
+    let span = |start: &str, width: &str| json!({"start": start, "width": width});
+    let (grant, unit) = (at(1).to_string(), "0.0.0.0.0.0.0.1");
+    let withdrawn: Vec<Address> = Vec::new();
+    for (what, from, want) in [
+        ("the grant alone", follows(json!([span(&grant, unit)])), withdrawn),
+        ("the grant and the link after it", follows(json!([span(&grant, "0.0.0.0.0.0.0.2")])), vec![at(1)]),
+        ("the grant beside another", follows(json!([span(&grant, unit), span("1.0.9.0.64", "0.0.0.0.1")])), vec![at(1)]),
+        ("another", follows(json!([span("1.0.9.0.64", "0.0.0.0.1")])), vec![at(1)]),
+        ("none", follows(json!([])), vec![at(1)]),
+        ("no link there", json!({"resp": "follow", "as_of": 9, "result": {"err": "invalid"}}), vec![at(1)]),
+        ("a slot too heavy itself", json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": "follow_link"}), vec![at(1)]),
+    ] {
+        assert_eq!(listed(&heavy, Some(from)), Ok(want), "its `from` is {what}");
+    }
+    for unread in [follows(json!([{"width": "0.1"}])), follows(json!("x")), json!({"resp": "follow", "as_of": 9}), json!({"resp": "rejected", "code": "internal", "disposition": "reorder", "op": "follow_link"})] {
+        let halt = listed(&heavy, Some(unread.clone())).expect_err("a `from` that does not read");
+        assert!(halt.to_string().contains(&heavy), "{unread}: {halt}");
+    }
 }
 
 /// A record that reads is read as it was, and an absent link is no record.

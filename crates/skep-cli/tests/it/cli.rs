@@ -1175,7 +1175,7 @@ fn bind_asks_for_the_account_on_stderr_and_reads_the_answer_from_stdin() {
     let r = skep(&["bind", "--board", "http://127.0.0.1:1", "--dir", s(&store), "--principal", "1"], &[], Some(b"not-an-address\n"));
     assert_eq!(r.code, 3, "a halt on the facts, never transport: {r:?}");
     assert!(r.err.contains("account address (from the reply — the enrolling device's, the giver's at a handoff, or your host's): "), "the prompt on stderr: {}", r.err);
-    assert!(r.err.contains("`not-an-address` is not an account address"), "the answer read from stdin: {}", r.err);
+    assert!(r.err.contains("the answer typed is not an account address") && !r.err.contains("not-an-address"), "the answer read from stdin, and never shown back: {}", r.err);
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
 }
 

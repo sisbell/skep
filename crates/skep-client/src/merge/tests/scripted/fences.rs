@@ -53,8 +53,9 @@ fn a_composition_and_a_landing_read_nothing_at_a_position_and_a_busy_history_sto
 /// merger's account and `ty` the kind (the `journal` module's doc): one
 /// page for each record written with no journal named into an account
 /// holding none, and for `journal::of` one page past each journal and one
-/// more; every `find_links_ftt` constrains `to` or `from`, or a `home`
-/// naming one document, and takes no permit (wire.md §Link discovery
+/// more; every other page, a record lookup's, constrains `to`, and every
+/// `find_links_ftt` constrains `to` or `from`, or a `home` naming one
+/// document, and takes no permit (wire.md §Link discovery
 /// reads). A record written into a journal named sends no class scan. The
 /// frame constructors answer the same test.
 #[test]
@@ -80,12 +81,13 @@ fn the_one_class_scan_the_module_sends_is_the_journals_find() {
         "the premise: `journal::of` finds the journal minted"
     );
     let queries = dialer.frames("find_links_ftt");
-    assert!(!queries.is_empty(), "the premise: the lookups sent their reads");
     assert!(
         queries.iter().all(|f| !class_scan(&f["q"])),
         "no class scan: {queries:?}"
     );
-    let pages = dialer.frames("window_ftt");
+    let (lookups, pages): (Vec<Value>, Vec<Value>) = dialer.frames("window_ftt").into_iter().partition(|page| page["q"]["to"] != "any");
+    assert!(!lookups.is_empty(), "the premise: the lookups sent their reads");
+    assert!(lookups.iter().all(|page| !class_scan(&page["q"])), "no class scan: {lookups:?}");
     for page in &pages {
         let q = &page["q"];
         assert!(class_scan(q), "{q}");
@@ -127,13 +129,14 @@ fn the_one_class_scan_the_module_sends_is_the_journals_find() {
         "no class scan: {:?}",
         dialer.frames("find_links_ftt")
     );
-    assert_eq!(
-        dialer.frames("window_ftt"),
-        Vec::<Value>::new(),
-        "no page of the account's homes"
+    assert!(
+        dialer.frames("window_ftt").iter().all(|f| !class_scan(&f["q"])),
+        "no page of the account's homes: {:?}",
+        dialer.frames("window_ftt")
     );
     for frame in [
         frames::find_links_ftt(K, D),
+        frames::window_ftt(K, D, None, 1),
         frames::find_links_ftt_from(K, D),
         frames::find_links_ftt_home(K, DOC1),
     ] {

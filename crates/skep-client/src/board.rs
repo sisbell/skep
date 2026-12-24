@@ -37,6 +37,9 @@
 //! — every frame of which [`frames`] spells, and whose read answers the
 //! child `answers` decodes, but for the registry reads' answers, which
 //! `Board` decodes itself, and an envelope member a caller reads in place.
+//! The readers of a find's addresses ([`addrs`]), of a document's claims
+//! ([`claims`]) and of a document's length ([`content_extent`]) are an
+//! embedder's too, so what does not read is told alike on both sides (SP-14).
 //! Beside those the crate lends an embedder readers no code of its own
 //! calls, each of an answer the embedder dialed for itself: [`merge_marker`],
 //! a draft's merge marker off a `doc_metadata` answer; [`homes`], the count
@@ -80,8 +83,8 @@ pub(crate) mod fake;
 mod tests;
 
 pub use answers::{
-    answer_too_large, compare_pass, edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, link_value_page, link_value_page_listed, link_value_row, link_values, list_entries, merge_marker,
-    metadata_answers, paged_compare, paged_image, publish_cost, read_list, sole_entry, testimony, whole_image, whole_image_read, EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue,
+    addrs, answer_too_large, claims, compare_pass, content_extent, edition_claims as edition_claim_rows, history, homes, image_pass, in_one_state, line_numbers, link_page, link_value, link_value_page, link_value_page_listed, link_value_row, link_values, list_entries, merge_marker,
+    metadata_answers, paged_compare, paged_image, publish_cost, read_list, sole_entry, testimony, whole_image, whole_image_read, Claim, EditionClaim, Flagged, History, HistoryRow, HomeCount, ImageIspan, Image, LineNumbers, LinkPage, LinkSpan, LinkValue,
     LinkValuePage, ListAnswer, ListFault, MergeMarker, Pass, PublishCost, Testimony, TimeFrom, ToFilter, PAGE_RESTARTS,
 };
 
@@ -205,6 +208,9 @@ impl Health {
     }
 
     /// Returns `log_position` — the committed head.
+    ///
+    /// Every answer [`Board::health`] returns says it. A value made by hand
+    /// that does not is read as 0.
     pub fn log_position(&self) -> u64 {
         self.body["log_position"].as_u64().unwrap_or(0)
     }
@@ -809,6 +815,13 @@ impl Rejection {
         self.refused(&body)
     }
 
+    /// Returns the refusal of a read of `what`, one of several a caller made,
+    /// as [`Rejection::refused`] does, its detail naming `what` first.
+    pub(crate) fn refused_about(&self, body: &Value, what: &str) -> Halt {
+        let said = self.detail.as_ref().map(|detail| format!(": {detail}")).unwrap_or_default();
+        Rejection { detail: Some(format!("the read of {what}{said}")), ..self.clone() }.refused(body)
+    }
+
     /// Returns the refusal as the family's `Refused` member.
     pub fn refused(&self, body: &Value) -> Halt {
         Halt::Refused(Refused {
@@ -853,6 +866,20 @@ pub(crate) fn off_the_wire(op: &str, what: impl fmt::Display) -> Halt {
 /// position, is no answer the wire gives (wire.md §The change feed).
 fn page_rows(v: &Value) -> Result<&Vec<Value>, Halt> {
     v["changes"].as_array().filter(|rows| rows.iter().all(|row| row["at"].is_u64())).ok_or_else(|| off_the_wire("`/changes`", "its `changes` is no list of rows that each name their position"))
+}
+
+/// Returns where a `/changes` page ends and whether more stands: its `last`
+/// and its `more`.
+///
+/// # Errors
+///
+/// A page that does not say either, or says it as another type, is no answer
+/// the wire gives: a guessed end would pass changes over, or read them again
+/// for ever, and a guessed `more` would call a feed read to its end (SP-14).
+fn page_end(v: &Value) -> Result<(u64, bool), Halt> {
+    let last = v["last"].as_u64().ok_or_else(|| off_the_wire("`/changes`", "its `last` is no position"))?;
+    let more = v["more"].as_bool().ok_or_else(|| off_the_wire("`/changes`", "its `more` is no truth value"))?;
+    Ok((last, more))
 }
 
 /// Parses an answer's body as one JSON document.
@@ -990,13 +1017,18 @@ impl Board {
     /// # Errors
     ///
     /// A status other than `200` is the board's refusal, [`Halt::Refused`];
-    /// a dial that fails or a body that is not JSON is [`Halt::Dial`].
+    /// a dial that fails, a body that is not JSON and one whose
+    /// `log_position` is no position are [`Halt::Dial`]: a head that is not
+    /// said is never position 0 (SP-14).
     pub fn health(&self) -> Result<Health, Halt> {
         let resp = self.exchange(&Request::get("/health"))?;
         if resp.status != 200 {
             return Err(transport_refused(&resp));
         }
         let body = json_of(&resp)?;
+        if !body["log_position"].is_u64() {
+            return Err(off_the_wire("`/health`", "its `log_position` is no position"));
+        }
         Ok(Health { body, raw: resp.body })
     }
 
@@ -1300,8 +1332,9 @@ impl Board {
     /// one row below the one asked — so a reader re-asking as each answer
     /// says advances or shrinks every time; an answer that does not is
     /// [`Halt::Dial`], as are a page with no list of rows that each name their
-    /// position, never read as a page of no change (SP-14), a dial that fails
-    /// and a `200` body that is not JSON. Any other status or `error` is a
+    /// position, never read as a page of no change, a page that does not say
+    /// its `last` or its `more` (SP-14), a dial that fails and a `200` body
+    /// that is not JSON. Any other status or `error` is a
     /// transport refusal, [`Halt::Refused`].
     pub fn changes(&self, token: Option<&Token>, query: &ChangesQuery<'_>) -> Result<ChangesAnswer, Halt> {
         let req = Request::get(query.path());
@@ -1315,8 +1348,7 @@ impl Board {
                     (200, _) => {
                         let v = json_of(&resp)?;
                         let changes = page_rows(&v)?.clone();
-                        let last = v["last"].as_u64().unwrap_or(query.since);
-                        let more = v["more"].as_bool().unwrap_or(false);
+                        let (last, more) = page_end(&v)?;
                         if last < query.since || (more && last <= query.since) {
                             return Err(off_the_wire(format!("a page from {} whose `last` is {last} with `more` {more}", query.since)));
                         }

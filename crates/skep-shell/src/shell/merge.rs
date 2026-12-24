@@ -474,7 +474,7 @@ use std::sync::Mutex;
 use serde_json::{json, Map, Value};
 use skep_address::{validate, Address, Nat, Tumbler};
 use skep_client::address::{account_of, doc_1_of, document_of};
-use skep_client::board::{frames, merge_marker, ChangesAnswer, ChangesQuery, MergeMarker, Rejection};
+use skep_client::board::{claims, frames, merge_marker, ChangesAnswer, ChangesQuery, MergeMarker, Rejection};
 use skep_client::halt::Halt;
 use skep_client::merge::{self as lib, Family, Gap, GapId, GapKind, Misfit, NoUndo, Placement, ResolvedBy, Role, Ispan, SideAt, SideIx, SideState, WindowPart};
 use skep_client::publication::{Ispan as SelectionIspan, Standing};
@@ -1169,7 +1169,9 @@ impl Shell {
     /// # Errors
     ///
     /// `unreadable` and `no_such_document` naming the daughter, the board's
-    /// other verdicts verbatim, `unreachable`, `session_died`.
+    /// other verdicts verbatim, `unreachable`, `session_died`; `shape` where
+    /// the claims do not read whole, never as a daughter none names: a merge
+    /// published already would be composed again (SP-14).
     fn own_claim_naming(&self, session: &SessionEntry, daughter: &Address, account: &str) -> Result<Option<(Address, Vec<Address>)>, Refusal> {
         let text = daughter.to_string();
         let v = self.family_read(session, &frames::in_claims(&text))?;
@@ -1180,20 +1182,19 @@ impl Shell {
                 _ => Refusal::from(r.refused(&v)),
             });
         }
+        let rows = claims(&v).ok_or_else(|| Refusal::shell(Name::SHAPE, json!({"op": "in_claims", "body": clipped(&v.to_string(), 200)})))?;
         let mut member = None;
-        let mut claims = Vec::new();
-        for row in v["claims"].as_array().into_iter().flatten() {
-            let active = row["active"].as_bool().unwrap_or(true);
-            let owned = row["home"].as_str().and_then(account_of).as_deref() == Some(account);
-            if !active || !owned {
+        let mut naming = Vec::new();
+        for row in rows {
+            if !row.active || account_of(&row.home).as_deref() != Some(account) {
                 continue;
             }
-            if let (Some(new), Some(claim)) = (row["new"].as_str().and_then(bounded_address), row["claim"].as_str().and_then(bounded_address)) {
+            if let (Some(new), Some(claim)) = (bounded_address(&row.new), bounded_address(&row.claim)) {
                 member.get_or_insert(new);
-                claims.push(claim);
+                naming.push(claim);
             }
         }
-        Ok(member.map(|m| (m, claims)))
+        Ok(member.map(|m| (m, naming)))
     }
 
     /// Returns whether a write under `draft` landed after position `since`.

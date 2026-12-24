@@ -433,11 +433,12 @@ impl Name {
     /// `named` and `served` (`Refusal::DraftBaseDisagrees`) and
     /// `base_disagrees` with `named` and `served`
     /// (`Refusal::NamedBaseDisagrees`), each never met by this shell, which
-    /// names no base.
+    /// names no base. Each reason and its members stand in the page's
+    /// declaration (`shapes`' `BaseUnknownRefusal`).
     pub const BASE_UNKNOWN: Name = Name("base_unknown");
     /// Two drafts off one head: no merge shape
     /// (`skep_client::merge::Refusal::TwoDrafts`); the way out is to shoot
-    /// one.
+    /// one. It carries no member (`shapes`' `TwoDraftsRefusal`).
     pub const TWO_DRAFTS: Name = Name("two_drafts");
     /// One write would place more runs than a write may.
     ///

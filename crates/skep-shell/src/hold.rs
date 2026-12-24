@@ -951,7 +951,8 @@ struct ShiftTest {
 /// It is what a moved document's shift test goes stale by
 /// ([`Holds::note_rows`]). A row whose testimony the board lost names no
 /// document, and may be the write that changed any of them (wire.md
-/// §`/changes`), so it names them all.
+/// §`/changes`), so it names them all; and so does a row whose documents do
+/// not all read, which may be the write that changed any other (SP-14).
 #[derive(Debug, Default)]
 pub(crate) struct RowsNamed {
     docs: HashSet<String>,
@@ -961,10 +962,10 @@ pub(crate) struct RowsNamed {
 impl RowsNamed {
     /// Notes the documents a `/changes` row names.
     pub(crate) fn note(&mut self, row: &Value) {
-        match row["docs"].as_array() {
-            Some(docs) => self.docs.extend(docs.iter().filter_map(Value::as_str).map(str::to_owned)),
-            None => self.every = true,
-        }
+        let docs = row["docs"].as_array().map(Vec::as_slice);
+        let read = |doc: &Value| doc.as_str().is_some_and(skep_client::address::is_address_text);
+        self.every |= !docs.is_some_and(|docs| docs.iter().all(read));
+        self.docs.extend(docs.unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned));
     }
 
     /// Returns whether a row named `doc`.

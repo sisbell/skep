@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::json;
@@ -279,6 +280,204 @@ fn a_long_homes_inversion_is_read_whole_in_pages() {
     assert_eq!(ispans.len(), 5_000);
     assert_eq!(answers::ordinal_of(&ispans, &home.ispans[4_499].0), Some(4_500), "an atom on the second page, at its own ordinal");
     assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set", "POST /op image", "POST /op image"]);
+}
+
+/// The home the records of [`Account`]'s board lie in.
+const HOME: &str = "1.0.1.0.1";
+
+/// A claimed board holding the credential records of the account `1.0.1`.
+///
+/// Its records are enrollments of one key each, homed in `1.0.1.0.1`, the
+/// k-th at the link `…0.2.k` over the atom `…0.1.k`, minted at `minted[k - 1]`;
+/// the claim is minted at 3. Its history answers every position up to `head`.
+#[derive(Clone, Default)]
+struct Account {
+    minted: Vec<u64>,
+    head: u64,
+    /// What `read_link` answers of a link in place of what it holds.
+    links: Vec<(String, Value)>,
+    /// The links the board refuses the read of, and by what code.
+    refused: Vec<(String, &'static str)>,
+    /// What `follow_link` answers of a link's `to`.
+    to_alone: Vec<(String, Value)>,
+    /// What `retrieve_doc_v_span_set` answers of the home, in place of its
+    /// length.
+    extent: Option<Value>,
+}
+
+impl Account {
+    fn link(k: usize) -> String {
+        format!("{HOME}.0.2.{k}")
+    }
+
+    fn atom(k: usize) -> String {
+        format!("{HOME}.0.1.{k}")
+    }
+
+    /// The board, its records' links as `self` says.
+    fn board(self) -> Arc<Fake> {
+        Fake::new(self.answers())
+    }
+
+    /// What the board answers each request.
+    fn answers(self) -> impl Fn(&crate::dial::Request) -> crate::dial::Response + Send + Sync + 'static {
+        let claim = "1.0.1.0.1.0.2.900";
+        let found = |of: &Account, f: &Value, at: u64| -> Vec<String> {
+            match f["q"]["ty"][0]["start"].as_str() {
+                Some(T_CLAIM) => if at >= 3 { vec![claim.to_string()] } else { Vec::new() },
+                Some(T_ENROLL) => (1..=of.minted.len()).filter(|k| of.minted[k - 1] <= at).map(Account::link).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let atoms: Vec<Vec<u8>> = (1..=self.minted.len())
+            .map(|k| {
+                let key = HybridSigner::public_key(&crate::sign::signer_from_seed(&[k as u8; 32])).clone();
+                canonical_record(&[Enrollment::new(key, false, Some(format!("key {k}"))).unwrap()], None).into_bytes()
+            })
+            .collect();
+        move |req| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            match req.path.as_str() {
+                "/health" => return fake::json(200, json!({"ok": true, "log_position": self.head, "chain_head": "00".repeat(32), "auth": {"claimant": "1.0.1", "local_trust": true, "origins": [], "signed_origins": []}})),
+                "/op-at" => {
+                    let at = body["at"].as_u64().expect("a position");
+                    let f = &body["frame"];
+                    return match f["op"].as_str() {
+                        Some("find_links_ftt") => fake::json(200, json!({"as_of": at, "resp": "addrs", "addrs": found(&self, f, at)})),
+                        _ => fake::json(200, json!({"as_of": at, "resp": "span_set", "set": []})),
+                    };
+                }
+                path if path.starts_with("/changes") => return fake::json(200, json!({"changes": [], "last": self.head, "more": false})),
+                _ => {}
+            }
+            match body["op"].as_str().unwrap_or("?") {
+                "find_links_ftt" => fake::json(200, json!({"as_of": self.head, "resp": "addrs", "addrs": found(&self, &body, self.head)})),
+                "read_link" => {
+                    let asked: Vec<&str> = body["links"].as_array().expect("links").iter().filter_map(Value::as_str).collect();
+                    if let Some((_, code)) = self.refused.iter().find(|(link, _)| asked.contains(&link.as_str())) {
+                        return fake::json(200, json!({"resp": "rejected", "code": code, "disposition": "permanent", "op": "read_link"}));
+                    }
+                    let entry = |link: &&str| {
+                        if let Some((_, said)) = self.links.iter().find(|(of, _)| of == link) {
+                            return json!({"at": 5, "link": said});
+                        }
+                        let k: usize = link.rsplit('.').next().unwrap().parse().unwrap();
+                        json!({"at": 5, "link": {"slots": [frames::unit_span(&Account::atom(k)), frames::unit_span("1.0.1"), frames::unit_span(T_ENROLL)]}})
+                    };
+                    fake::json(200, json!({"as_of": self.head, "resp": "link_value", "links": asked.iter().map(entry).collect::<Vec<_>>()}))
+                }
+                "follow_link" => {
+                    assert_eq!(body["slot"], 2, "a credential link is told by its subject");
+                    fake::json(200, self.to_alone.iter().find(|(link, _)| body["a"] == *link).map(|(_, said)| said.clone()).expect("a slot the test says"))
+                }
+                "retrieve_doc_v_span_set" => fake::json(200, self.extent.clone().unwrap_or_else(|| json!({"as_of": self.head, "resp": "span_set", "set": [{"start": "1.1", "width": format!("0.{}", atoms.len())}]}))),
+                "image" => fake::json(200, json!({"as_of": self.head, "resp": "ispans", "ispans": [{"i_start": Account::atom(1), "width": atoms.len().to_string()}]})),
+                "retrieve_v" if body["specs"][0]["doc"] == HOME => {
+                    let k: usize = body["specs"][0]["span"]["start"].as_str().unwrap().rsplit('.').next().unwrap().parse().unwrap();
+                    fake::json(200, json!({"as_of": self.head, "resp": "delivery", "items": [{"atom": String::from_utf8(atoms[k - 1].clone()).unwrap()}]}))
+                }
+                "retrieve_v" => fake::json(200, json!({"resp": "rejected", "op": "retrieve_v", "code": "doc_not_registered", "disposition": "permanent"})),
+                "effective_owner" => fake::json(200, json!({"as_of": self.head, "resp": "owner", "prefix": "1.0.1", "principal": 1})),
+                other => panic!("the records' read sends no `{other}`"),
+            }
+        }
+    }
+}
+
+/// The searches for a position `fake` was asked for: a search opens with the
+/// discovery at position 0.
+fn searches(fake: &Fake) -> usize {
+    fake.sent.lock().unwrap().iter().filter(|(_, req)| req.path == "/op-at").filter(|(_, req)| {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        body["at"] == 0 && body["frame"]["op"] == "find_links_ftt"
+    }).count()
+}
+
+/// A CREDENTIAL LINK THAT DOES NOT READ ENDS THE READ, AND ONE WHOSE READ THE
+/// BOARD REFUSES (SP-14): of two records the second's `to` or `from` does not
+/// read, or its read is refused, and the read halts naming the link — passed
+/// over, a key's record would be missing and nothing would say so. A link that
+/// is not there is answered `null`, and is no record. A link too heavy to read
+/// is told by its `to` alone: one of another account ends no read, and one of
+/// this account's does.
+#[test]
+fn a_credential_link_that_does_not_read_ends_the_read_and_an_absent_one_is_none() {
+    let account = Account { minted: vec![5, 9], head: 20, ..Account::default() };
+    let read = |account: Account| credential_records(&fake::board(&account.board()), "1.0.1", &[]);
+    let links = |read: Result<Records, Halt>| read.map(|records| records.records.into_iter().map(|r| r.link).collect::<Vec<_>>());
+    assert_eq!(links(read(account.clone())), Ok(vec![Account::link(1), Account::link(2)]), "the premise");
+    let second = Account::link(2);
+    let holding = |slots: Value| Account { links: vec![(second.clone(), slots)], ..account.clone() };
+    assert_eq!(links(read(holding(Value::Null))), Ok(vec![Account::link(1)]), "no link there");
+    let (from, to, ty) = (frames::unit_span(&Account::atom(2)), frames::unit_span("1.0.1"), frames::unit_span(T_ENROLL));
+    for (what, slots) in [
+        ("a `to` with no start", json!({"slots": [from, [{"width": "0.0.1"}], ty]})),
+        ("a `to` whose later span has none", json!({"slots": [from, [to[0], {"width": "0.0.1"}], ty]})),
+        ("a `from` that is no list", json!({"slots": ["x", to, ty]})),
+        ("a start that is no address", json!({"slots": [[{"start": "1.0.x", "width": "0.1"}], to, ty]})),
+        ("no slots", json!({})),
+    ] {
+        let halt = read(holding(slots)).expect_err(what);
+        assert!(halt.exit_code() == 4 && halt.to_string().contains(&second), "{what}: {halt}");
+    }
+    for code in ["withheld", "internal"] {
+        let halt = read(Account { refused: vec![(second.clone(), code)], ..account.clone() }).expect_err("a refused read");
+        assert!(matches!(&halt, Halt::Refused(r) if r.code == code) && halt.to_string().contains(&second), "{code}: {halt}");
+    }
+    let heavy = |to: Value| read(Account { refused: vec![(second.clone(), "too_many_items")], to_alone: vec![(second.clone(), json!({"as_of": 20, "resp": "follow", "result": {"ok": to}}))], ..account.clone() });
+    for (whose, to) in [("an account beneath", json!(frames::unit_span("1.0.1.2"))), ("more than one", json!([to[0], {"start": "1.0.1.2", "width": "0.0.0.1"}])), ("none", json!([]))] {
+        assert_eq!(links(heavy(to)), Ok(vec![Account::link(1)]), "a heavy link to {whose} is no record of this account's");
+    }
+    let halt = heavy(json!(frames::unit_span("1.0.1"))).expect_err("this account's own");
+    assert!(matches!(&halt, Halt::Refused(r) if r.code == "too_many_items") && halt.to_string().contains(&second), "{halt}");
+}
+
+/// A home whose length does not read, or whose read is refused, ends the read
+/// of the records: read as nothing, every record in it would be missing.
+#[test]
+fn a_records_home_whose_length_does_not_read_is_no_home_of_no_records() {
+    let read = |extent: Value| credential_records(&fake::board(&Account { minted: vec![5], head: 20, extent: Some(extent), ..Account::default() }.board()), "1.0.1", &[]);
+    assert_eq!(read(json!({"as_of": 20, "resp": "span_set", "set": []})).map(|r| r.records.len()), Ok(0), "a home that holds nothing");
+    for unread in [json!({"as_of": 20, "resp": "span_set", "set": [{"start": "1.1", "width": "0.x"}]}), json!({"as_of": 20, "resp": "span_set"}), json!({"resp": "rejected", "op": "retrieve_doc_v_span_set", "code": "internal", "disposition": "reorder"})] {
+        let halt = read(unread.clone()).expect_err("no length");
+        assert!(halt.to_string().contains(HOME), "{unread}: {halt}");
+    }
+}
+
+/// A RECORD PLACED ONCE IS NOT PLACED AGAIN (AUTH-1929). An account's records
+/// are read, one more is minted, and they are read again with the positions the
+/// first reading found: the second searches for the new one's alone, and says
+/// of every other record what the first did. A record the first could not
+/// place, minted past the head that reading took, is searched for again; and
+/// the second reading says what a reading with no positions handed to it says.
+#[test]
+fn a_record_placed_once_is_not_placed_again_and_one_not_placed_is() {
+    let of = |minted: &[u64], head: u64| Account { minted: minted.to_vec(), head, ..Account::default() }.board();
+    let mut placed = Placed::default();
+    let first = of(&[5, 9], 20);
+    let before = credential_records_from(&fake::board(&first), "1.0.1", &[], &mut placed).expect("the records");
+    assert_eq!((before.records.iter().map(|r| r.position).collect::<Vec<_>>(), before.claim_entry), (vec![Some(5), Some(9)], Some(3)));
+    assert_eq!(searches(&first), 3, "the claim's and each record's");
+    let later = of(&[5, 9, 24], 30);
+    let after = credential_records_from(&fake::board(&later), "1.0.1", &[], &mut placed).expect("the records");
+    assert_eq!(searches(&later), 1, "the new record's alone");
+    assert_eq!(after.records[..2], before.records[..], "what was placed is said as it was");
+    assert_eq!((after.records[2].position, after.records[2].base), (Some(24), Some(23)));
+    assert_eq!(after, credential_records(&fake::board(&of(&[5, 9, 24], 30)), "1.0.1", &[]).expect("a reading of its own"), "as a reading handed nothing says it");
+
+    // The third record is found, and its history not yet: the discovery at the
+    // head this reading took answers it nowhere.
+    let mut placed = Placed::default();
+    let unplaced = Account { minted: vec![5, 9, 24], head: 20, ..Account::default() };
+    let ahead = {
+        let (known, late) = (unplaced.answers(), Account { minted: vec![5, 9, 24], head: 30, ..Account::default() }.answers());
+        Fake::new(move |req| if req.path == "/op" { late(req) } else { known(req) })
+    };
+    let read = credential_records_from(&fake::board(&ahead), "1.0.1", &[], &mut placed).expect("the records");
+    assert_eq!(read.records.iter().map(|r| r.position).collect::<BTreeSet<_>>(), BTreeSet::from([None, Some(5), Some(9)]), "the third is past the head");
+    let later = of(&[5, 9, 24], 30);
+    let after = credential_records_from(&fake::board(&later), "1.0.1", &[], &mut placed).expect("the records");
+    assert_eq!((searches(&later), after.records[2].position), (1, Some(24)), "asked again, and it alone");
 }
 
 /// The account's links are read a list a kind: `n` enroll links the

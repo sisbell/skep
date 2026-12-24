@@ -541,6 +541,48 @@ fn the_declaration_of_a_merges_refusal_names_every_arm_and_its_members() {
     assert_eq!(declared, arms, "the arms the declaration lists");
 }
 
+/// Checks that the declarations of the two refusals a merge names by their
+/// own names, a base not known and two drafts, say all they carry.
+///
+/// The library's refusals are walked, each composed as the shell answers it.
+/// Every reason of `base_unknown` stands in its declaration with the members it
+/// carries, its name, then its members in braces, and no reason is declared
+/// that none answers; `two_drafts` stands in its own, with none.
+#[test]
+fn the_declarations_of_an_unknown_base_and_of_two_drafts_say_all_they_carry() {
+    let (_dir, shell, standing) = over_nowhere();
+    let session = shell.sessions.get(&standing).expect("the session");
+    let (mut unknown, mut drafts, mut last) = (Vec::new(), Vec::new(), None);
+    while let Some(refusal) = next_refusal(last.as_ref()) {
+        let crossed = shell.merge_refusal(&session, refusal.clone());
+        match crossed.name() {
+            "base_unknown" => unknown.push(crossed.to_value()),
+            "two_drafts" => drafts.push(crossed.to_value()),
+            _ => {}
+        }
+        last = Some(refusal);
+    }
+    let shape = crate::shapes::shape("BaseUnknownRefusal").expect("the declared shape");
+    let declared: BTreeSet<&str> = shape.fields.iter().find(|field| field.name == "reason").expect("a reason").ty.split(" | ").map(|reason| reason.trim_matches('\'')).collect();
+    let mut reasons = BTreeSet::new();
+    for value in &unknown {
+        crate::shapes::assert_declared("BaseUnknownRefusal", value);
+        let reason = value["reason"].as_str().expect("a reason");
+        assert!(reasons.insert(reason), "`{reason}` is one refusal's reason");
+        let carried: BTreeSet<&str> = value.as_object().expect("a refusal").keys().map(String::as_str).filter(|member| !["kind", "name", "reason"].contains(member)).collect();
+        let (_, rest) = shape.doc.split_once(&format!("`{reason} {{")).unwrap_or_else(|| panic!("the declaration names the reason `{reason}` with its members {carried:?}"));
+        let spelled: BTreeSet<&str> = rest.split_once('}').expect("the members' end").0.split(", ").collect();
+        assert_eq!(spelled, carried, "the members the declaration gives `{reason}`");
+    }
+    assert_eq!(declared, reasons, "the reasons the declaration lists");
+    let [drafts] = drafts.as_slice() else { panic!("one refusal of two drafts: {drafts:?}") };
+    crate::shapes::assert_declared("TwoDraftsRefusal", drafts);
+    let whole = crate::shapes::shape("ShellRefusal").expect("the open shape").doc;
+    for name in ["BaseUnknownRefusal", "TwoDraftsRefusal"] {
+        assert!(whole.contains(&format!("`{name}`")), "the open declaration points at `{name}`: {whole}");
+    }
+}
+
 /// Checks that a published journal crosses as typed data naming it.
 ///
 /// The library's `PublishedJournal` is `merge_refused` with the arm
@@ -712,17 +754,17 @@ fn a_side_moved_crosses_as_typed_data_naming_the_side_and_its_two_states() {
 
 /// Returns a board whose trunk `doc` holds `members`, and the frames sent it.
 ///
-/// Its `/health` is a board that takes writes and its `in_claims` names no
-/// claim; its `doc_metadata` of `doc` and of each member the trunk holds is
-/// a published document's, never arranged since its mint, its `head` the
-/// trunk's newest member, of a daughter of a trunk member one recording its
-/// address parent as its `shot_base`, of any other address
+/// Its `/health` is a board that takes writes and its `in_claims` answers
+/// `claims` for its list; its `doc_metadata` of `doc` and of each member the
+/// trunk holds is a published document's, never arranged since its mint, its
+/// `head` the trunk's newest member, of a daughter of a trunk member one
+/// recording its address parent as its `shot_base`, of any other address
 /// `doc_not_registered`; its `retrieve_doc_v_span_set` is `withheld`, so a
 /// composition, past the head's fence, stops at its read of the head's
-/// extent, naming the head it was handed. Every other `/op` is an empty delivery (no
-/// `H.1`, so no index opens) and every other path is answered nothing. It
-/// keeps the frame of each `/op` and `/op-at` in the order sent.
-fn trunk_board(doc: &str, members: u64) -> (String, Arc<Mutex<Vec<Value>>>) {
+/// extent, naming the head it was handed. Every other `/op` is an empty
+/// delivery (no `H.1`, so no index opens) and every other path is answered
+/// nothing. It keeps the frame of each `/op` and `/op-at` in the order sent.
+fn trunk_board(doc: &str, members: u64, claims: Value) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let frames = Arc::new(Mutex::new(Vec::new()));
@@ -730,8 +772,8 @@ fn trunk_board(doc: &str, members: u64) -> (String, Arc<Mutex<Vec<Value>>>) {
     let doc = doc.to_string();
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let (kept, doc) = (Arc::clone(&kept), doc.clone());
-            thread::spawn(move || answer_as_a_trunk(stream, &doc, members, &kept));
+            let (kept, doc, claims) = (Arc::clone(&kept), doc.clone(), claims.clone());
+            thread::spawn(move || answer_as_a_trunk(stream, &doc, members, &claims, &kept));
         }
     });
     (origin, frames)
@@ -752,7 +794,7 @@ fn trunk_member_read(doc: &str, frame: &Value) -> Option<u64> {
 ///
 /// The request is its head through the blank line, its body as long as its
 /// `Content-Length` says.
-fn answer_as_a_trunk(mut stream: std::net::TcpStream, doc: &str, members: u64, frames: &Mutex<Vec<Value>>) {
+fn answer_as_a_trunk(mut stream: std::net::TcpStream, doc: &str, members: u64, claims: &Value, frames: &Mutex<Vec<Value>>) {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -784,7 +826,7 @@ fn answer_as_a_trunk(mut stream: std::net::TcpStream, doc: &str, members: u64, f
                 Some("doc_metadata") if registered => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"published": true, "owner": "1.0.2", "head": head, "arranged_at": null}]}),
                 Some("doc_metadata") if parent.is_some() => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"published": true, "owner": "1.0.2", "head": head, "shot_base": parent, "arranged_at": null}]}),
                 Some("doc_metadata") => json!({"resp": "doc_metadata", "as_of": 10, "docs": [{"code": "doc_not_registered", "disposition": "reorder"}]}),
-                Some("in_claims") => json!({"resp": "claims", "as_of": 10, "claims": []}),
+                Some("in_claims") => json!({"resp": "claims", "as_of": 10, "claims": claims}),
                 Some("retrieve_doc_v_span_set") => json!({"resp": "rejected", "code": "withheld", "op": "retrieve_doc_v_span_set"}),
                 _ => json!({"resp": "delivery", "as_of": 10, "items": []}),
             }
@@ -813,7 +855,7 @@ fn the_head_read_is_one_read_and_hands_the_composition_the_newest_member() {
     let doc = "1.0.2.0.64";
     let compose = |members: u64| -> (Refusal, Vec<Value>) {
         let dir = TempDir::new().unwrap();
-        let (origin, frames) = trunk_board(doc, members);
+        let (origin, frames) = trunk_board(doc, members, json!([]));
         let store = dir.path().join("store");
         let (shell, _) = open_shell(&origin, &store, SessionMode::Bare { principal: 1 });
         // A key in the store, so the hand is admitted and the head is read.
@@ -837,6 +879,52 @@ fn the_head_read_is_one_read_and_hands_the_composition_the_newest_member() {
         }
     }
     assert_eq!(behind[0], behind[1], "the head costs the same reads five versions behind and a thousand");
+}
+
+/// Checks that claims at a daughter that do not read are said, and nothing is
+/// composed (SP-14).
+///
+/// `merge.compose` of a daughter reads first whether a claim of the person's
+/// own already names it, which says that the merge is published. A claim with
+/// no `new` or no `home`, one beside it that is no claim, and no list at all
+/// are answered `shape`, naming the read: passed over, the merge would be
+/// composed again. Nothing is staged or set. A claim that reads and is
+/// another account's names nothing here, and the composition goes on to the
+/// head, as over none.
+#[test]
+fn claims_at_a_daughter_that_do_not_read_are_said_and_nothing_is_composed() {
+    let doc = "1.0.2.0.64";
+    let claim = json!({"active": true, "claim": "1.0.2.0.1.0.2.7", "home": "1.0.2.0.1", "old": format!("{doc}.1.1"), "new": format!("{doc}.2")});
+    let without = |member: &str| {
+        let mut claim = claim.clone();
+        claim.as_object_mut().unwrap().remove(member);
+        claim
+    };
+    let theirs = json!({"active": true, "claim": "1.0.3.0.1.0.2.7", "home": "1.0.3.0.1", "old": format!("{doc}.1.1"), "new": format!("{doc}.2")});
+    for (what, claims, name) in [
+        ("no `new`", json!([without("new")]), "shape"),
+        ("no `home`", json!([without("home")]), "shape"),
+        ("one beside it that is no claim", json!([claim, 7]), "shape"),
+        ("no list", Value::Null, "shape"),
+        ("another account's", json!([theirs]), "unreadable"),
+        ("none", json!([]), "unreadable"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let (origin, frames) = trunk_board(doc, 2, claims);
+        let store = dir.path().join("store");
+        let (shell, _) = open_shell(&origin, &store, SessionMode::Bare { principal: 1 });
+        let KeyId(fingerprint) = FileStore::open(&store).generate(None).unwrap();
+        let session = register(&shell, "8e", Facts { principal: 2, account: Some("1.0.2".into()), kind: SessionKind::Signed { fingerprint, set_account: "1.0.2".into() } });
+        let refused = shell.call("merge.compose", &json!({"session": session, "doc": doc, "alternative": format!("{doc}.1.1")})).unwrap_err();
+        shell.shutdown();
+        let v = refused.to_value();
+        assert_eq!(refused.name(), name, "{what}: {v}");
+        if name == "shape" {
+            assert!(v["op"] == "in_claims" && v["body"].as_str().is_some_and(|body| body.contains("claims")), "{what}: {v}");
+        }
+        let sent = frames.lock().unwrap();
+        assert!(sent.iter().all(|f| f["op"] != "stage" && f["op"] != "set_arrangement"), "{what}: nothing staged or set: {sent:?}");
+    }
 }
 
 /// A MERGED LIST PAST 4,096 ISPANS is composed under the cap and landed in its

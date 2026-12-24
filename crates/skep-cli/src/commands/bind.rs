@@ -54,12 +54,13 @@ const REPLY_SENDER: &str = "whoever printed the reply — the enrolling device, 
 /// A reply naming another origin halts. A fact the reply names against
 /// `given`, or against `--account`, halts as a second line would; a
 /// reply's principal line that is no principal halts, never standing as one
-/// not given. The halts [`fact_line`] comes to name the line by its number,
-/// and no halt echoes more of a line, nor of a value, than [`clipped`]
-/// keeps: the reply's writer sizes its lines, and a halt is one block the
-/// person reads. A payload that cannot be read ([`read_payload`]), an
-/// account the prompt cannot read, no principal, and an account that is no
-/// address halt too.
+/// not given. The halts [`fact_line`] comes to name the line by its number
+/// and show none of it, and no halt echoes more of a fact's value than
+/// [`clipped`] keeps: the reply's writer sizes its lines, and a halt is one
+/// block the person reads. A payload that cannot be read
+/// ([`read_payload`]), an account the prompt cannot read, no principal, and
+/// an account that is no address halt too — the last without showing what
+/// was typed at the prompt, where a seed can be pasted (SP-15).
 fn facts_of(c: &CommandLine, board: &Board, given: Option<u64>) -> Result<Facts, Halt> {
     let mut account = c.value("--account").map(str::to_owned);
     let mut principal = given;
@@ -91,6 +92,7 @@ fn facts_of(c: &CommandLine, board: &Board, given: Option<u64>) -> Result<Facts,
             }
         }
     }
+    let asked = account.is_none();
     let account = match account {
         Some(a) => a,
         None => answer("account address (from the reply — the enrolling device's, the giver's at a handoff, or your host's): ")
@@ -101,7 +103,8 @@ fn facts_of(c: &CommandLine, board: &Board, given: Option<u64>) -> Result<Facts,
     };
     let principal = principal.ok_or_else(|| Halt::face("no principal", "--principal (or SKEP_PRINCIPAL), or a `principal` line in the reply, is required", "pass --principal <n>"))?;
     if account.is_empty() || !skep_client::address::is_address_text(&account) {
-        return Err(Halt::face(format!("`{}` is not an account address", clipped(&account)), "an address is dotted decimal", "pass --account <address>"));
+        let state = if asked { "the answer typed is not an account address".to_string() } else { format!("`{}` is not an account address", clipped(&account)) };
+        return Err(Halt::face(state, "an address is dotted decimal", "pass --account <address>"));
     }
     Ok(Facts { account, principal, origin: board.dialed().clone() })
 }
@@ -135,11 +138,12 @@ impl Fact {
 ///
 /// Returns a halt for a line that shows other than it reads, or that opens
 /// with a fact's name and is not exactly that name and one value, the halt
-/// naming the line by `number`, from 1, and its text clipped.
+/// naming the line by `number`, from 1, and showing none of it: the file
+/// handed in may be a key file, one of whose lines is its seed (SP-15).
 fn fact_line(number: usize, line: &str) -> Result<Option<(Fact, &str)>, Halt> {
     if !shows_as_it_reads(line) {
         return Err(Halt::face(
-            format!("the reply's line {number}, `{}`, holds a character a screen does not show as it reads", clipped(line)),
+            format!("the reply's line {number} holds a character a screen does not show as it reads"),
             "a control character or a bidi control moves the cursor, erases or reorders a line, so a screen can show a reply other than the one `bind` reads: the reply is refused whole",
             format!("re-take the three facts from {REPLY_SENDER}"),
         ));
@@ -149,7 +153,7 @@ fn fact_line(number: usize, line: &str) -> Result<Option<(Fact, &str)>, Halt> {
     match (words.next(), words.next()) {
         (Some(value), None) => Ok(Some((fact, value))),
         _ => Err(Halt::face(
-            format!("the reply's line {number}, `{}`, is not one fact", clipped(line)),
+            format!("the reply's line {number} is not one fact"),
             "a line that opens with a fact's name — `account`, `principal`, `origin` — names that fact and one value, as the reply prints it",
             format!("re-take the three facts from {REPLY_SENDER}"),
         )),

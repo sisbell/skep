@@ -985,10 +985,18 @@ impl Dialer for Moving {
 /// of them, makes every test stale (the mutant that hands nothing leaves a
 /// moved line's mark what it was for as long as it stands; the one that
 /// reads only named documents misses a write whose testimony the board lost).
+/// So does a row whose documents do not all read, which may name the other by
+/// the entry that does not (SP-14).
 #[test]
 fn a_drafts_read_owes_the_shift_tests_of_the_documents_its_rows_named() {
     let (named, other) = ("1.0.1.0.1", "1.0.1.0.64");
-    for (cell, docs, other_stale) in [("a row naming its document", json!([named]), false), ("a row of lost testimony", Value::Null, true)] {
+    for (cell, docs, other_stale) in [
+        ("a row naming its document", json!([named]), false),
+        ("a row of lost testimony", Value::Null, true),
+        ("a row with an entry that is no text", json!([named, 7]), true),
+        ("a row with an entry that is no address", json!(["1.0.x", named]), true),
+        ("a row whose documents are no list", json!(named), true),
+    ] {
         let script = move |since: u64, _: Option<u64>| if since < 6 { ok(json!({"changes": [{"at": 6, "op": "insert", "docs": docs.clone(), "key": "bare"}], "last": 6, "more": false})) } else { page(&[], since, false) };
         let entry = entry_over(Paging { script: Box::new(script), asked: Mutex::new(Vec::new()) });
         let store = TempDir::new().unwrap();

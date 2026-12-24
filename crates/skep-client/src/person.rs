@@ -109,8 +109,9 @@ pub struct Retype {
 /// The re-type's answer.
 ///
 /// It is the hex and a fingerprint prefix of at least one R42 group (§9
-/// item 35), or the re-type declined (§4.2 step 9). Its `Debug` shows the
-/// seed as `…`.
+/// item 35), or the re-type declined (§4.2 step 9). Its `Debug` shows what
+/// was typed as `…`, the prefix too: a person who swaps the two types the
+/// seed as the prefix (SP-15).
 #[derive(Clone, PartialEq, Eq)]
 pub enum Retyped {
     /// The hex as typed, with a fingerprint prefix.
@@ -122,9 +123,7 @@ pub enum Retyped {
 impl fmt::Debug for Retyped {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Retyped::Typed { fingerprint_prefix, .. } => {
-                f.debug_struct("Typed").field("seed_hex", &format_args!("…")).field("fingerprint_prefix", fingerprint_prefix).finish()
-            }
+            Retyped::Typed { .. } => f.write_str("Typed(…)"),
             Retyped::Declined => f.write_str("Declined"),
         }
     }
@@ -170,7 +169,7 @@ pub struct Import {
 
 /// The import's answer.
 ///
-/// Its `Debug` shows a typed seed as `…`.
+/// Its `Debug` shows what was typed as `…`, as [`Retyped`]'s does.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Imported {
     /// A file picked from disk.
@@ -185,9 +184,7 @@ impl fmt::Debug for Imported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Imported::File(path) => f.debug_tuple("File").field(path).finish(),
-            Imported::Typed { fingerprint_prefix, .. } => {
-                f.debug_struct("Typed").field("seed_hex", &format_args!("…")).field("fingerprint_prefix", fingerprint_prefix).finish()
-            }
+            Imported::Typed { .. } => f.write_str("Typed(…)"),
             Imported::Neither => f.write_str("Neither"),
         }
     }
@@ -332,17 +329,17 @@ mod tests {
 
     /// The secret class prints no key material.
     ///
-    /// The marker prints as `Secret(…)` whatever it holds, and a typed seed
-    /// shows as `…` beside its public prefix.
+    /// The marker prints as `Secret(…)` whatever it holds, and what was typed
+    /// shows as `…`, whichever of the two words the seed is.
     #[test]
     fn a_secret_moment_prints_no_seed() {
         let seed_hex = "5e".repeat(32);
         let retyped = Retyped::Typed { seed_hex: seed_hex.clone(), fingerprint_prefix: "0123abcd".into() };
         let imported = Imported::Typed { seed_hex: seed_hex.clone(), fingerprint_prefix: "0123abcd".into() };
-        for printed in [format!("{:?}", Secret(retyped.clone())), format!("{retyped:?}"), format!("{imported:?}"), format!("{:?}", Secret(Retype { prompt: "type the seed".into() }))] {
-            assert!(!printed.contains("5e5e5e5e"), "{printed}");
+        let swapped = (Retyped::Typed { seed_hex: "0123abcd".into(), fingerprint_prefix: seed_hex.clone() }, Imported::Typed { seed_hex: "0123abcd".into(), fingerprint_prefix: seed_hex });
+        for printed in [format!("{:?}", Secret(retyped.clone())), format!("{retyped:?}"), format!("{imported:?}"), format!("{swapped:?}"), format!("{:?}", Secret(Retype { prompt: "type the seed".into() }))] {
+            assert!(!printed.contains("5e5e5e5e") && !printed.contains("0123abcd"), "{printed}");
         }
         assert_eq!(format!("{:?}", Secret(imported)), "Secret(…)");
-        assert!(format!("{retyped:?}").contains("0123abcd"));
     }
 }

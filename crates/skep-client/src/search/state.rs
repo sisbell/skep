@@ -189,11 +189,13 @@ pub enum State {
         /// The saved pair the ranges held before the resume.
         held: ChainAt,
     },
-    /// A bare row's change could not be placed on `range`.
+    /// A row's change could not be placed on `range`.
     ///
-    /// Testimony lost to a crash names no document, so `complete` is
-    /// withheld while the count stands; the act that exists is the refresh
-    /// (`search.md` §5.4).
+    /// Testimony lost to a crash names no document, and a row's documents may
+    /// not all read, so `complete` is withheld while the count stands; the act
+    /// that exists is the refresh (`search.md` §5.4). It reads the range again
+    /// and leaves the count at the rows whose documents still do not all read:
+    /// a row that names none is cleared, since it will never name one.
     Unplaced {
         /// The range the bare rows arrived on.
         range: Range,

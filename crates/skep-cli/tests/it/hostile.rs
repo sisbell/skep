@@ -23,11 +23,11 @@ fn raw_control(r: &Run) -> bool {
 /// `show`, `data`; AUTH-5.2's rendering): an answer that is no JSON, a
 /// claimant and an origin list carrying a screen clear and a clipboard
 /// write, a refusal whose code sets the title — by a 7-bit escape or by the
-/// 8-bit C1 controls — and a reply carrying an escape each reach stderr as
-/// code points — the health body passed VERBATIM on stdout (AUTH-5.86),
-/// JSON's own escapes and all — and a claimant on stdout reaches it with
-/// its C0 controls as code points, its line break never a second DATA
-/// line.
+/// 8-bit C1 controls — each reach stderr as code points, and a reply's line
+/// carrying an escape not at all — the health body passed VERBATIM on
+/// stdout (AUTH-5.86), JSON's own escapes and all — and a claimant on
+/// stdout reaches it with its C0 controls as code points, its line break
+/// never a second DATA line.
 #[test]
 fn a_board_s_bytes_reach_the_terminal_inert_never_as_commands() {
     let r = skep(&["health", "--board", &canned(200, b"\x1b]0;pwned\x07\x1b[2J")], &[], None);
@@ -54,10 +54,10 @@ fn a_board_s_bytes_reach_the_terminal_inert_never_as_commands() {
     let dir = tempfile::tempdir().unwrap();
     let r = skep(&["bind", "--board", DEAD, "--dir", s(&dir.path().join("store")), "--payload", "-"], &[], Some(b"account 1.0.1\nprincipal 1\norigin http://x\x1b[2J\n"));
     assert_eq!(r.code, 3, "a halt on the reply, before any socket: {r:?}");
-    assert!(r.err.contains("origin http://x<U+001B>[2J") && !raw_control(&r), "{r:?}");
+    assert!(r.err.contains("the reply's line 3 holds a character") && !r.err.contains("http://x") && !raw_control(&r), "the line named by its number, none of it shown: {r:?}");
 
     // stdout: the idempotent hosted claim prints the board's claimant.
-    let board = canned(200, br#"{"auth":{"claimant":"1.0.1\u001b]52;c;cHduZWQ=\u0007\naccount 1.0.9","local_trust":false,"origins":[],"signed_origins":[]}}"#);
+    let board = canned(200, br#"{"auth":{"claimant":"1.0.1\u001b]52;c;cHduZWQ=\u0007\naccount 1.0.9","local_trust":false,"origins":[],"signed_origins":[]},"log_position":9}"#);
     let r = skep(&["claim", "--hosted", "-", "--board", &board], &[], Some(b"{}"));
     assert_eq!(r.code, 0, "{r:?}");
     assert_eq!(r.out, "claimed by 1.0.1<U+001B>]52;c;cHduZWQ=<U+0007><U+000A>account 1.0.9\n", "one DATA line, its controls code points");
@@ -108,12 +108,14 @@ fn a_reply_that_says_two_things_is_refused_never_read_as_the_last_one() {
     assert_eq!(r.code, 4, "one value named three times stands, and the board is dialed: {r:?}");
 }
 
-/// A HALT ECHOES A REPLY'S TEXT TO ITS BOUND, NEVER WHOLE (`bind`'s
-/// `fact_line`, `facts_of`; `shared::clipped`): a reply's line the size of
-/// a payload — refused for an escape at its end, or naming an account that
-/// is no address — halts naming the line by its number and echoing its
-/// first characters alone, so the one block the person reads, and an
-/// operator's log, stays a few lines whatever the reply's writer sent.
+/// A HALT ECHOES A REPLY'S VALUE TO ITS BOUND, AND A LINE NOT AT ALL
+/// (`bind`'s `fact_line`, `facts_of`; `shared::clipped`): a reply's line the
+/// size of a payload, refused for an escape at its end, halts naming the
+/// line by its number and showing none of it, as a key file handed in for a
+/// reply shows none of its seed; a line naming an account that is no address
+/// echoes the value's first characters alone. So the one block the person
+/// reads, and an operator's log, stays a few lines whatever the reply's
+/// writer sent.
 #[test]
 fn a_halt_echoes_a_replys_text_to_its_bound_never_whole() {
     let dir = tempfile::tempdir().unwrap();
@@ -128,8 +130,17 @@ fn a_halt_echoes_a_replys_text_to_its_bound_never_whole() {
     let long = "a".repeat(100_000);
     let r = bind(&[], format!("account 1.0.1\n{long}\x1b\n").as_bytes());
     assert_eq!(r.code, 3, "{}", head(&r));
-    assert!(r.err.contains(&format!("the reply's line 2, `{}…`, holds a character", &long[..120])), "{}", head(&r));
+    assert!(r.err.contains("the reply's line 2 holds a character") && !r.err.contains("aaaa"), "{}", head(&r));
     assert!(r.err.len() < 4096 && !raw_control(&r), "the halt is a few lines, not the reply: {} bytes", r.err.len());
+    // A key file an editor indented with tabs, and one whose fact's line
+    // holds its seed: the line's number, and no part of the seed.
+    let seed = "a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f809";
+    for (reply, line) in [(format!("{{\n\t\"seed\": \"{seed}\"\n}}\n"), 2), (format!("account 1.0.1 {seed}\n"), 1)] {
+        let r = bind(&[], reply.as_bytes());
+        assert_eq!(r.code, 3, "{}", head(&r));
+        assert!(r.err.contains(&format!("the reply's line {line} ")), "{}", head(&r));
+        assert!(!seed.as_bytes().chunks(4).any(|group| r.err.contains(std::str::from_utf8(group).unwrap())), "{}", head(&r));
+    }
     let r = bind(&["--principal", "1"], format!("account {long}\n").as_bytes());
     assert_eq!(r.code, 3, "{}", head(&r));
     assert!(r.err.contains(&format!("`{}…` is not an account address", &long[..120])), "{}", head(&r));

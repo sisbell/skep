@@ -7,12 +7,13 @@
 //! ([`read_list`], [`link_values`], [`metadata_answers`], over a list
 //! answer whose entries are parsed one at a time, [`ListAnswer`]), a
 //! window's page of its links' values ([`link_value_page`]), a `read_link`
-//! entry's slots (the first starts, and whole
+//! entry's slots (every start of one, [`link_slot_starts`], and whole
 //! as spans with the
 //! link's age, [`LinkValue`], with the two tests of where a stored slot
 //! lies, [`LinkValue::to_at_or_under`] and [`LinkValue::typed_at_or_under`],
 //! and [`ToFilter`] over the first), a `delivery`'s first value, a
-//! `span_set`'s content extent and an `ispans` answer's I-map, the count by
+//! `span_set`'s content extent ([`content_extent`]) and an `ispans` answer's
+//! I-map, the count by
 //! home's `homes`, the line read's `line_numbers` ([`line_numbers`]), the
 //! retracted-links read's `links` window, a windowed
 //! link read's `page` ([`link_page`]) and an `edition_claims`
@@ -98,7 +99,7 @@ pub(crate) fn is_address(text: &str) -> bool {
 /// A discovery is `find_links_*`, `find_docs_containing` or `show_origin`.
 /// `None` where the document is no such answer, a rejection among them, or an
 /// entry of its list is no address (the module's doc).
-pub(crate) fn addrs(v: &Value) -> Option<Vec<&str>> {
+pub fn addrs(v: &Value) -> Option<Vec<&str>> {
     v["addrs"].as_array()?.iter().map(address).collect()
 }
 
@@ -583,27 +584,6 @@ pub(crate) fn sole_load_refusal(v: &Value) -> Option<AtAnswer> {
     }
 }
 
-/// Returns the first address a `read_link` entry's from slot names.
-///
-/// It is a credential link's record atom (AUTH-2.113).
-pub(crate) fn link_from(v: &Value) -> Option<&str> {
-    slot_start(v, 0)
-}
-
-/// Returns the first address a `read_link` entry's to slot names.
-///
-/// It is a credential link's subject, a supersession claim's new link.
-pub(crate) fn link_to(v: &Value) -> Option<&str> {
-    slot_start(v, 1)
-}
-
-/// Returns the first span's start in slot `index` of a `read_link` entry.
-///
-/// The slots are served in their read-back order: from, to, type.
-fn slot_start(v: &Value, index: usize) -> Option<&str> {
-    v["link"]["slots"].get(index)?.get(0)?["start"].as_str()
-}
-
 /// What a `read_link` entry says of one slot of its link.
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -624,10 +604,10 @@ pub(crate) enum SlotStarts<'a> {
 ///
 /// The entry is one of a `link_value` answer's ([`list_entries`]). The
 /// read-back order is 0 from, 1 to, 2 type. A grant reader needs the whole
-/// slot, where `link_to` answers one address: a `to` naming two is a record
-/// of neither kind (PUB-5.15). So a slot is never cut at a span that does not
-/// read ([`SlotStarts::Unread`]): of a `to` of one such span nothing would be
-/// left, and an empty `to` is the grant to every account.
+/// slot: a `to` naming two is a record of neither kind (PUB-5.15). So a slot
+/// is never cut at a span that does not read ([`SlotStarts::Unread`]): of a
+/// `to` of one such span nothing would be left, and an empty `to` is the
+/// grant to every account.
 #[cfg_attr(not(feature = "acting"), allow(dead_code))]
 pub(crate) fn link_slot_starts(v: &Value, index: usize) -> SlotStarts<'_> {
     if v.get("link").is_some_and(Value::is_null) {
@@ -635,6 +615,60 @@ pub(crate) fn link_slot_starts(v: &Value, index: usize) -> SlotStarts<'_> {
     }
     let spans = v["link"]["slots"].get(index).and_then(Value::as_array);
     spans.and_then(|spans| spans.iter().map(|span| address(&span["start"])).collect()).map_or(SlotStarts::Unread, SlotStarts::Starts)
+}
+
+/// What one slot of a link names, the slot read alone ([`slot_alone`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SlotAlone {
+    /// The slot is the one unit span at this address: it names that address
+    /// and nothing beside it.
+    One(String),
+    /// No link the reader may read is there, or the slot names no address,
+    /// or more than one.
+    NotOne,
+    /// The death signal under the reader's token.
+    Closed,
+}
+
+/// Reads one slot of the link at `link`: 1 its `from`, 2 its `to`.
+///
+/// It is how a link too heavy to read whole is judged. The board refuses the
+/// `read_link` of one whose value weighs more than an answer may, in a list
+/// and alone, and any account may write one; what a record is told by is one
+/// address in one slot, which is read here apart from the slot that weighs.
+/// A slot the board refuses for its weight, or whose answer runs past what
+/// this client reads, names more than one address.
+///
+/// # Errors
+///
+/// [`Board::op`]'s, but that answer past the cap; the board's other refusals,
+/// naming the link; an answer that does not read, never as a slot of none
+/// (SP-14).
+pub(crate) fn slot_alone(board: &Board, token: Option<&Token>, link: &str, slot: u64) -> Result<SlotAlone, Halt> {
+    let v = match board.op(token, &frames::follow_link(link, slot)) {
+        Ok(Answer::Document(v)) => v,
+        Ok(Answer::Closed) => return Ok(SlotAlone::Closed),
+        Err(halt) if answer_too_large(&halt) => return Ok(SlotAlone::NotOne),
+        Err(halt) => return Err(halt),
+    };
+    if let Some(r) = Rejection::of(&v) {
+        return match r.key() {
+            "too_many_items" => Ok(SlotAlone::NotOne),
+            _ => Err(r.refused_about(&v, &format!("a slot of the link at {link}"))),
+        };
+    }
+    let result = &v["result"];
+    if v["resp"] == "follow" && result["err"] == "invalid" {
+        return Ok(SlotAlone::NotOne);
+    }
+    let spans = result["ok"].as_array().filter(|_| v["resp"] == "follow").and_then(|spans| {
+        spans.iter().map(|span| Some(LinkSpan { start: address(&span["start"])?.to_string(), width: span["width"].as_str()?.to_string() })).collect::<Option<Vec<_>>>()
+    });
+    match spans.as_deref() {
+        Some([span]) if span.is_unit() => Ok(SlotAlone::One(span.start.clone())),
+        Some(_) => Ok(SlotAlone::NotOne),
+        None => Err(super::off_the_wire("follow_link", format!("of {link}: {}", crate::halt::clipped(&v.to_string(), 200)))),
+    }
 }
 
 /// One span of a `read_link` answer's slot, as stored (wire.md §Value
@@ -1075,15 +1109,16 @@ pub struct LinkPage {
 /// Decodes a `page` answer — one window of a windowed link read.
 ///
 /// `None` for a document that is no such answer, a batch entry that is no
-/// address's text, or a window without its `exhausted`. `next` is the
-/// answer's own member and never read off the batch: an empty window past a
-/// cursor carries that cursor, and one at the start carries none.
+/// address, or a window without its `exhausted`: a page read shorter would
+/// pass a link over in silence (the module's doc). `next` is the answer's own
+/// member and never read off the batch: an empty window past a cursor carries
+/// that cursor, and one at the start carries none.
 pub fn link_page(v: &Value) -> Option<LinkPage> {
     if v["resp"].as_str() != Some("page") {
         return None;
     }
     let window = &v["window"];
-    let batch = window["batch"].as_array()?.iter().map(|a| a.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
+    let batch = window["batch"].as_array()?.iter().map(|a| address(a).map(str::to_string)).collect::<Option<Vec<_>>>()?;
     Some(LinkPage { batch, next: window["next"].as_str().map(str::to_string), exhausted: window["exhausted"].as_bool()? })
 }
 
@@ -1898,14 +1933,18 @@ pub fn testimony(v: &Value) -> Option<Testimony> {
 ///
 /// It holds the claim's address, its `old`, its `new`, its home and whether
 /// it is active (wire.md §The response envelope, `claims`).
-#[cfg_attr(not(feature = "acting"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Claim {
-    pub(crate) claim: String,
-    pub(crate) old: String,
-    pub(crate) new: String,
-    pub(crate) home: String,
-    pub(crate) active: bool,
+pub struct Claim {
+    /// The claim's own address.
+    pub claim: String,
+    /// The document or link it claims superseded.
+    pub old: String,
+    /// The one it names as the successor.
+    pub new: String,
+    /// The document it is homed in, whose owner wrote it.
+    pub home: String,
+    /// Whether it is active; true where the board does not say.
+    pub active: bool,
 }
 
 /// Returns a `claims` answer's rows in the order served.
@@ -1913,8 +1952,7 @@ pub(crate) struct Claim {
 /// `None` for a document that is no such answer, and where a row of it does
 /// not read: one of whose four addresses is none, or whose `active` is
 /// present and no boolean. An absent `active` is true.
-#[cfg_attr(not(feature = "acting"), allow(dead_code))]
-pub(crate) fn claims(v: &Value) -> Option<Vec<Claim>> {
+pub fn claims(v: &Value) -> Option<Vec<Claim>> {
     if v["resp"].as_str() != Some("claims") {
         return None;
     }
@@ -1937,13 +1975,20 @@ pub(crate) fn as_of(v: &Value) -> Option<u64> {
 ///
 /// The answer is `retrieve_doc_v_span_set`'s; the count is the width of its
 /// span at the content subspace's first position, `1.1` — and 0 where no
-/// content stands.
-pub(crate) fn content_extent(v: &Value) -> u64 {
-    v["set"]
-        .as_array()
-        .and_then(|s| s.iter().find(|x| x["start"].as_str() == Some("1.1")))
-        .and_then(|s| s["width"].as_str()?.rsplit('.').next()?.parse().ok())
-        .unwrap_or(0)
+/// span of the set stands there, the document holding no content.
+///
+/// `None` for a document that is no such answer, a rejection among them, a
+/// span that names no start, and a width that does not read: a length that
+/// was not read is never nothing (the module's doc).
+pub fn content_extent(v: &Value) -> Option<u64> {
+    if v["resp"].as_str() != Some("span_set") {
+        return None;
+    }
+    let spans = v["set"].as_array()?.iter().map(|span| Some((span["start"].as_str()?, &span["width"]))).collect::<Option<Vec<_>>>()?;
+    match spans.into_iter().find(|(start, _)| *start == "1.1") {
+        Some((_, width)) => width.as_str()?.rsplit('.').next()?.parse().ok(),
+        None => Some(0),
+    }
 }
 
 /// The most ispans one `image` answer carries — M8's ispan budget.

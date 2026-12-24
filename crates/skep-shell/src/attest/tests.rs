@@ -181,6 +181,10 @@ struct Fake {
     /// scripts none, [`Fake::priced`] at one unit and the budgets a board
     /// of this build states.
     cost: Mutex<Option<Value>>,
+    /// What an op's answer holds in place of what the fake says: the op, the
+    /// place in the answer and what stands there, an answer that does not
+    /// read.
+    damaged: Option<(&'static str, &'static str, Value)>,
     closed: AtomicBool,
     dialed: Mutex<Vec<String>>,
 }
@@ -230,6 +234,15 @@ impl Dialer for Fake {
             return Ok(Response { status: 200, headers: Headers(vec![("Skepd-Session".into(), "closed".into())]), body: Vec::new() });
         }
         let unknown = || ok(json!({"resp": "rejected", "code": "doc_not_registered", "disposition": "reorder"}));
+        if let Some((_, at, with)) = self.damaged.as_ref().filter(|(of, ..)| *of == op) {
+            let mut answer = match op.as_str() {
+                "retrieve_doc_v_span_set" => json!({"resp": "span_set", "set": []}),
+                "in_claims" => json!({"resp": "claims", "as_of": 1, "claims": []}),
+                _ => json!({"resp": "addrs", "addrs": [], "as_of": 1}),
+            };
+            *answer.pointer_mut(at).expect("a place in the answer") = with.clone();
+            return Ok(ok(answer));
+        }
         Ok(match op.as_str() {
             "retrieve_doc_v_span_set" => {
                 let doc = frame["doc"].as_str().unwrap_or("");
@@ -1016,6 +1029,47 @@ fn a_publications_supersede_entries_spell_the_claims_group_and_an_own_claim_is_s
     let rows = [DepositRow { home: DepositHome::Edition, kind: DepositKind::Supersede, ty: stored(vec![SlotElement::Span(&sup_ty)]), from: stored(vec![SlotElement::Span(&first)]), to: stored(vec![SlotElement::Member]) }];
     let shot = entry_body_publish([ShotSegmentPiece::Value(b"a"), ShotSegmentPiece::Value(b"b"), ShotSegmentPiece::Value(b"c")], None);
     assert_eq!(body.as_bytes(), entry_body_publication(shot, &rows).as_bytes(), "homed under the edition's tag so the frame signs");
+}
+
+/// AN ANSWER THAT DOES NOT READ IS SIGNED OVER BY NOTHING (SP-14). The claims
+/// at a daughter with a row of no home, or no list of them; the find of the
+/// read-with links with an entry that is no address; and the length of the
+/// document whose words the shot copies in, its width not a number: each ends
+/// the composition in the shell's own halt, naming what does not read, and no
+/// frame is attested. Read short, the body would be one the board refuses.
+#[test]
+fn an_answer_that_does_not_read_ends_the_composition_with_nothing_signed() {
+    let claim = json!({"active": true, "claim": "1.0.1.0.68.0.2.3", "new": "1.0.1.0.1.1.2.1", "old": "1.0.1.0.1.1.2"});
+    let homed = |home: Value| {
+        let mut claim = claim.clone();
+        claim["home"] = home;
+        claim
+    };
+    let frame = json!({
+        "op": "publish", "doc": "1.0.1.0.1", "draft": "1.0.1.0.64",
+        "ispans": [ispan("1.0.1.0.64", "1.0.1.0.64.0.1.1", 3)],
+        "read_with": ["1.0.1.0.65"],
+        "supersede": ["1.0.1.0.1.1.2"],
+    });
+    for (op, at, with, named) in [
+        ("in_claims", "/claims", json!([claim]), "the list of claims naming 1.0.1.0.1.1.2"),
+        ("in_claims", "/claims", json!([homed(json!("1.0.2.0.1")), 7]), "the list of claims naming 1.0.1.0.1.1.2"),
+        ("in_claims", "/claims", Value::Null, "the list of claims naming 1.0.1.0.1.1.2"),
+        ("find_links_ftt", "/addrs", json!(["1.0.1.0.65.0.2.1", 7]), "the list of links reading 1.0.1.0.1 with 1.0.1.0.65"),
+        ("find_links_ftt", "/addrs", Value::Null, "the list of links reading 1.0.1.0.1 with 1.0.1.0.65"),
+        ("retrieve_doc_v_span_set", "/set", json!([{"start": "1.1", "width": "0.x"}]), "the length of 1.0.1.0.64"),
+        ("retrieve_doc_v_span_set", "/set", Value::Null, "the length of 1.0.1.0.64"),
+    ] {
+        let g = Ground::over(Fake { damaged: Some((op, at, with.clone())), ..Fake::default() }.text("1.0.1.0.64", "1.0.1.0.64.0.1", 1, "abc"));
+        let mut attached = frame.clone();
+        let refused = g.composer().attach(&mut attached).expect_err("an answer that does not read").to_string();
+        assert!(refused.contains(&format!("the board's answer for {named} does not read")), "{op} {with}: {refused}");
+        assert_eq!(attached, frame, "{op} {with}: nothing is attached");
+    }
+    let g = Ground::over(Fake::default().text("1.0.1.0.64", "1.0.1.0.64.0.1", 1, "abc"));
+    let mut attached = frame.clone();
+    g.composer().attach(&mut attached).expect("the premise: every answer reads");
+    assert!(attached["attest"]["sig"].is_string());
 }
 
 /// THE CANONICAL MEMBER-POSITION END (the client lane's C2): a `links`

@@ -333,7 +333,7 @@ fn the_claim_is_read_and_the_record_is_written_after_the_shot_each_read_first() 
         [
             "publish",
             "in_claims",
-            "find_links_ftt",
+            "window_ftt",
             "window_ftt",
             "create_new_document",
             "retrieve_doc_v_span_set",
@@ -347,13 +347,13 @@ fn the_claim_is_read_and_the_record_is_written_after_the_shot_each_read_first() 
         dialer.frames("in_claims")[0],
         json!({"op": "in_claims", "view": "active", "y": format!("{D}.1.1")})
     );
-    let links = dialer.frames("find_links_ftt");
+    let pages = dialer.frames("window_ftt");
     assert_eq!(
-        links.iter().map(|f| f["q"]["to"][0]["start"].clone()).collect::<Vec<_>>(),
-        [json!(format!("{D}.1.1"))],
-        "the record's read-first: the links of the kind to the daughter, the side but the head"
+        (pages[0]["q"]["to"][0]["start"].clone(), &pages[0]["cur"], pages[0]["n"].as_u64()),
+        (json!(format!("{D}.1.1")), &Value::Null, Some(4_096)),
+        "the record's read-first: the links of the kind to the daughter, the side but the head, a page that holds them all"
     );
-    let page = &dialer.frames("window_ftt")[0];
+    let page = &pages[1];
     assert_eq!(
         (
             page["q"]["home"][0]["start"].as_str(),
@@ -983,15 +983,79 @@ fn claims_at_a_daughter_that_do_not_read_end_the_landing_with_nothing_sent() {
 
     let (dialer, board, signer, session) = signed_in(World::race().whole_form_due());
     let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
-    dialer.world().damaged = vec![("find_links_ftt", "/addrs", json!([format!("{DOC1}.0.2.7"), "1.0.x"]))];
+    dialer.world().damaged = vec![("window_ftt", "/window/batch", json!([format!("{DOC1}.0.2.7"), "1.0.x"]))];
     let refused = land(board, &merged, shot(&session, &signer)).expect_err("the records' links unread");
     let Refusal::Halt(Halt::Halt(face)) = &refused else { panic!("{refused:?}") };
-    assert!(face.state.contains("`find_links_ftt`") && !face.act.contains("nothing was written"), "{face}");
+    assert!(face.state.contains("`window_ftt`") && !face.act.contains("nothing was written"), "{face}");
     assert_eq!((dialer.frames("publish").len(), dialer.frames("insert").len()), (1, 0), "the shot landed, and no record: {:?}", dialer.ops());
     dialer.world().damaged = Vec::new();
     let landed = resume(board, &merged, shot(&session, &signer)).expect("resumed").expect("the landing");
     assert!(matches!(&landed, Landed::Member { address, .. } if address.to_string() == format!("{D}.3")), "{landed:?}");
     assert_eq!((dialer.frames("publish").len(), dialer.frames("insert").len()), (1, 1), "the record written, and no second shot");
+}
+
+/// A PAGE OF THE RECORDS' LINKS THAT DOES NOT MOVE ENDS THE ACT, never the end
+/// of the list: the page says that more stands and names no cursor, or one at
+/// or before the last. And past the bound of one find, the landing goes by the
+/// newest record, on the last page: the one it writes replaces that one.
+#[test]
+fn a_page_that_does_not_move_ends_the_landing_and_the_last_page_holds_the_newest_record() {
+    const JOURNAL: &str = "1.0.1.0.80";
+    let (dialer, board, signer, session) = signed_in(World::race());
+    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
+    let daughter = format!("{D}.1.1");
+    let links: Vec<String> = (0..5).map(|k| file(&mut dialer.world(), JOURNAL, &merged.record, &[&daughter], Some(20 + k))).collect();
+    dialer.world().most_found = Some(2);
+    dialer.clear();
+    for cursor in [Value::Null, json!(links[0]), json!("1.0.1.0.1.0.2.1")] {
+        dialer.world().stuck_page = Some(cursor.clone());
+        dialer.clear();
+        let refused = land(board, &merged, shot(&session, &signer)).expect_err("a page that does not move");
+        assert!(matches!(&refused, Refusal::Halt(Halt::Halt(face)) if face.state.contains("`window_ftt`") && face.cause.contains("does not move past its cursor")), "{cursor}: {refused:?}");
+        assert!(dialer.frames("insert").is_empty() && dialer.frames("window_ftt").len() <= 2, "{cursor}: {:?}", dialer.ops());
+    }
+    dialer.world().stuck_page = None;
+    dialer.clear();
+    resume(board, &merged, shot(&session, &signer)).expect("resumed").expect("the landing");
+    assert_eq!(appended_record(&dialer)["replaces"].as_str(), links.last().map(String::as_str), "the newest record is the one replaced");
+}
+
+/// A READ THAT FAILS AFTER THE SHOT SAYS NOTHING OF WHAT WAS WRITTEN. The
+/// journal's length, read at the record's step, answers another document, or a
+/// width that does not parse: the merge has landed, once, the face says that
+/// the answer does not read and never that nothing was written, and `resume`
+/// writes the record once it reads.
+#[test]
+fn a_read_that_fails_after_the_shot_does_not_say_that_nothing_was_written() {
+    for (at, with) in [("/resp", json!("addrs")), ("/set", json!([{"start": "1.1", "width": "0.x"}])), ("/set", Value::Null)] {
+        let (dialer, board, signer, session) = signed_in(World::race());
+        let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+        dialer.world().damaged = vec![("retrieve_doc_v_span_set", at, with.clone())];
+        let refused = land(board, &merged, shot(&session, &signer)).expect_err("the journal's length does not read");
+        let Refusal::Halt(Halt::Halt(face)) = &refused else { panic!("{with}: {refused:?}") };
+        assert!(face.state.contains("`retrieve_doc_v_span_set` answered a document this client cannot read"), "{with}: {face}");
+        assert!(!face.to_string().contains("nothing was written"), "{with}: {face}");
+        assert_eq!((dialer.frames("publish").len(), dialer.frames("insert").len()), (1, 0), "{with}: the shot landed, its record owed: {:?}", dialer.ops());
+        dialer.world().damaged = Vec::new();
+        resume(board, &merged, shot(&session, &signer)).expect("resumed").expect("the landing");
+        assert_eq!((dialer.frames("publish").len(), dialer.frames("insert").len()), (1, 1), "{with}: the record written, and no second shot");
+    }
+}
+
+/// A landing that staged its draft and then finds no count of it says nothing
+/// of what was written: the fresh draft stands. The board, an older one, serves
+/// no `own_count`, and the write that would replace every position the draft
+/// holds is not sent.
+#[test]
+fn a_landing_past_its_stage_does_not_say_that_nothing_was_written() {
+    let (dialer, board, signer, session) = signed_in(draft_landing_world());
+    let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
+    dialer.world().no_own_count = true;
+    dialer.clear();
+    let refused = land(board, &merged, draft_landing(&session, &signer, None)).expect_err("no count of the draft");
+    let Refusal::Halt(Halt::Halt(face)) = &refused else { panic!("{refused:?}") };
+    assert!(face.state.contains("`own_count`") && !face.to_string().contains("nothing was written"), "{face}");
+    assert_eq!((dialer.frames("stage").len(), dialer.frames("set_arrangement").len()), (1, 0), "the draft staged, and nothing set in it: {:?}", dialer.ops());
 }
 
 /// THE RECORD AFTER THE MERGER's OWN PUBLICATION (the merge bridge
@@ -1045,7 +1109,7 @@ fn the_record_is_written_after_the_mergers_own_publication_and_never_a_second_sh
         dialer.ops(),
         [
             "in_claims",
-            "find_links_ftt",
+            "window_ftt",
             "window_ftt",
             "create_new_document",
             "retrieve_doc_v_span_set",
@@ -1481,7 +1545,7 @@ fn the_draft_landing_is_one_set_arrangement_typed_at_the_composition_and_writes_
     );
     assert_eq!(
         ops[..3],
-        ["find_links_ftt", "doc_metadata", "set_arrangement"],
+        ["window_ftt", "doc_metadata", "set_arrangement"],
         "the merger's newest record for the key — the links of the kind to the draft, the one side but the head, none standing — then the draft's base, read as it stands, then the one write: {ops:?}"
     );
     assert!(ops.iter().all(|o| !o.starts_with("at:")), "nothing read at a position: {ops:?}");
@@ -2650,7 +2714,7 @@ fn a_fresh_draft_is_staged_from_the_head_then_landed_in_and_a_re_run_stages_noth
     );
     let ops = dialer.ops();
     assert!(ops.iter().all(|o| !["stage", "set_arrangement", "create_new_document", "insert", "make_link"].contains(&o.as_str())), "nothing staged, nothing written: {ops:?}");
-    assert!(ops.contains(&"find_links_ftt".to_string()), "the record read at the landing: {ops:?}");
+    assert!(ops.contains(&"window_ftt".to_string()), "the record read at the landing: {ops:?}");
     assert_eq!(dialer.world().rows.len(), rows);
     assert_eq!(resume(board, &again, draft_landing(&session, &signer, None)).expect("resumed"), Some(as_found(&landed)));
     // The composition that landed it: its `prior` predates the landing,

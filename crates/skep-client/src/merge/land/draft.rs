@@ -216,7 +216,19 @@ impl Writer<'_> {
                 let standing = tiled(&mut read.ispans.iter().map(|r| (r.prefix.clone(), r.first, r.width)), "the draft as the composition read it")?;
                 net_changes(&standing, &wanted)?
             }
-            None => whole_change(into, meta.own_count, &wanted)?,
+            None => {
+                // A fresh draft was staged by this landing already, so a board
+                // that serves no count is faced with no word of what was
+                // written.
+                let count = meta.own_count.ok_or_else(|| {
+                    Halt::face(
+                        "`doc_metadata` answered no `own_count`",
+                        format!("the read of {into} named no content count of its own (wire.md §The response envelope, `doc_metadata`), and the write replaces every position the draft holds"),
+                        "this board is not speaking the wire this client expects",
+                    )
+                })?;
+                whole_change(into, Some(count), &wanted)?
+            }
         };
         let sides = marked_sides(merged, into);
         let side_refs: Vec<&str> = sides.iter().map(String::as_str).collect();

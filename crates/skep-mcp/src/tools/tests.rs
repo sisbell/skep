@@ -1641,6 +1641,10 @@ fn the_publication_references_state_the_shells_shapes() {
     assert!(confirm.contains("superseded_first where version 1 was"), "the confirm reference re-states a first draft's standing moved: {confirm}");
     assert!(confirm.contains("or its base did, base then the base as read") && confirm.contains("a base or a standing that moved is the restated outcome"), "the confirm reference says a moved base is re-stated, never a refusal: {confirm}");
     assert!(confirm.contains(&format!("{} {{index}}", skep_shell::Name::SELECTION_NOT_ARRANGED.as_str())), "the confirm reference names the refusal of a selection the draft has wholly left: {confirm}");
+    assert!(
+        confirm.contains("list_too_long {doc, detail} (the write would leave the list of doc") && confirm.contains("the same words in fewer, wider pieces are taken"),
+        "the confirm reference names the document whose list is full, and the way on: {confirm}"
+    );
     assert!(confirm.contains("kept_place_moved {index, draft, race}"), "the confirm reference names kept_place_moved's members, the draft that moved among them: {confirm}");
     assert!(
         confirm.contains("claim_refused, supersede_refused {index, detail, head} (the board refused a daughter the write would claim superseded") && confirm.contains("head the newest version at detail head_moved"),

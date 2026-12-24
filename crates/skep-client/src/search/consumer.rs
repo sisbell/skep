@@ -81,12 +81,14 @@
 //! makes each pending supplement's widening, a death there landing in
 //! [`Poll::died`], and a narrowing drops the session first.
 //!
-//! **The person's acts** (§5.5): [`Consumer::reindex`], the refresh — every
-//! unit the pair holds re-read at its own class by `keys_by_range`, nothing
-//! dropped — and [`Consumer::forget`], offered by the shell off
-//! [`Consumer::orphans`] alone: the walk upward from `principal_prefix(n)`,
-//! a `key_set` read at each account until one holds a set, judged at its
-//! terminus. The loop's input is [`events`], the `/events` stream's commit
+//! **The person's acts** (§5.5): [`Consumer::reindex`], the refresh — each
+//! range's feed read again from the lowest position the board still answers,
+//! then every unit the pair holds that the walk did not read, by
+//! `keys_by_range`, each at its own class, nothing dropped — and
+//! [`Consumer::forget`], offered by the shell off [`Consumer::orphans`]
+//! alone: the walk upward from `principal_prefix(n)`, a `key_set` read at
+//! each account until one holds a set, judged at its terminus. The loop's
+//! input is [`events`], the `/events` stream's commit
 //! positions.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,7 +110,7 @@ use skep_search::{
 };
 
 use crate::address::{doc_1_of, mailbox_of, parent_account, parse_address, within_principal_depth};
-use crate::board::answers::{self, answer_too_large, Delivered};
+use crate::board::answers::{self, answer_too_large, Delivered, SlotStarts};
 use crate::board::parts::{cut, positions, read_parts};
 use crate::board::{frames, Answer, Board, ChainAtAnswer, ChangesAnswer, ChangesPage, ChangesQuery, KeySetAnswer, ListFault, Rejection, Token, HEAD_DOCUMENT};
 use crate::derive::too_deep;
@@ -276,6 +278,8 @@ pub(super) struct Engine {
     /// A supplement's maps each draft to its own address.
     heads: BTreeMap<Address, Address>,
     building: Option<u64>,
+    /// The person's refresh reading the ranges again, while it runs.
+    walk: Option<Walk>,
     widening: Option<Range>,
     resumed: Option<(u64, ChainAt)>,
     lost: Option<Lost>,
@@ -285,6 +289,27 @@ pub(super) struct Engine {
     /// Anything to save since the last save.
     dirty: bool,
     last_save: Instant,
+}
+
+/// What a refresh's walk of the ranges has met so far ([`Consumer::reindex`]).
+///
+/// It is kept apart from the records until the refresh ends: while it stands,
+/// no page moves a range's `held` or its count of changes not placed, so a
+/// refresh cut short, or a process that dies in one, leaves both as they
+/// stood and passes nothing over.
+struct Walk {
+    /// Per range, the changes the walk could not place: the rows whose
+    /// documents do not all read. A row that names no document is not among
+    /// them, since it will never name one.
+    unread: Vec<u64>,
+    /// Per range, whether its feed was read to the end.
+    ended: Vec<bool>,
+    /// The documents read again so far, a refused one among them.
+    read: BTreeSet<Address>,
+    /// The engine's cursors as they stood before the walk.
+    cursors: Vec<u64>,
+    /// Its build as it stood before the walk.
+    building: Option<u64>,
 }
 
 /// A draft's join read in parts across a commit.
@@ -316,7 +341,8 @@ pub(super) struct Supplement {
     /// Every grant-typed link naming the principal, by address.
     ///
     /// They are the ones the discovery read has read — a link is immutable,
-    /// so one read each.
+    /// so one read each. One that did not read is not among them, and is
+    /// asked for again at the next discovery.
     links: BTreeMap<String, GrantLink>,
 }
 
@@ -392,7 +418,10 @@ pub struct Orphan {
 /// The plan for one page: what to read, what the rows said.
 struct Plan {
     reads: Vec<ReadPlan>,
-    bare: u64,
+    /// The rows that name no document, their testimony lost.
+    lost: u64,
+    /// The rows whose documents do not all read.
+    unread: u64,
     head_rows: Vec<Address>,
     head_moves: Vec<(Address, Address)>,
     /// Pending joins settled by this page: installed, or discarded.
@@ -681,6 +710,7 @@ impl<'b> Consumer<'b> {
             pending: Vec::new(),
             heads,
             building,
+            walk: None,
             widening: None,
             resumed,
             lost,
@@ -986,6 +1016,7 @@ impl<'b> Consumer<'b> {
             (token, engine.class, ranges)
         };
         let drafts = matches!(face, Face::Supplement(_));
+        let walking = self.read_live(face, |e| e.walk.is_some()).unwrap_or(false);
         // The coalescing across this drain's ranges (§4e.2: "one read per
         // changed document per poll"): a document read on one range's page
         // is not read again for another range's row at or below that read's
@@ -1026,6 +1057,13 @@ impl<'b> Consumer<'b> {
                                 Fetched::Unit { last, .. } => {
                                     recent.insert(read.doc.clone(), *last);
                                 }
+                                // A walk reads the feed from its start, so a
+                                // refused document's older rows are passed
+                                // over: the read was made past every commit
+                                // of the pair's.
+                                Fetched::Refused(_) if walking => {
+                                    recent.insert(read.doc.clone(), pair.position);
+                                }
                                 Fetched::Refused(_) => {}
                             }
                             outcome.documents += 1;
@@ -1038,7 +1076,7 @@ impl<'b> Consumer<'b> {
                                 head_records.push(HeadRecord { member: member.clone(), at: ChainAt { position, chain: Chain::from_bytes(chain) } });
                             }
                         }
-                        self.close_page(face, i, &page, plan.bare, head_records);
+                        self.close_page(face, i, &page, &plan, head_records);
                         cursor = page.last;
                         if !page.more {
                             break;
@@ -1053,7 +1091,7 @@ impl<'b> Consumer<'b> {
                         };
                         self.with_engine(face, |e| {
                             e.header.floor = Some(e.header.floor.map_or(floor, |f| f.max(floor)));
-                            if let Some(held) = refixed {
+                            if let Some(held) = refixed.filter(|_| e.walk.is_none()) {
                                 e.header.ranges[i].held = held;
                             }
                             e.cursors[i] = floor;
@@ -1084,16 +1122,21 @@ impl<'b> Consumer<'b> {
             // The fence (`search.md` §5.1): every entry at or below the pair's
             // position lay on the pages that drained, so `held` is that pair —
             // unless a pending join still holds the range at its last page, or
-            // the drain ended at a floor short of the pair.
+            // the drain ended at a floor short of the pair. A refresh's walk
+            // fixes it once the refresh ends (`Engine::end_walk`).
             self.with_engine(face, |e| {
-                if fenced && !e.pending.iter().any(|p| p.range == i) {
-                    e.header.ranges[i].held = *pair;
-                    e.dirty = true;
-                }
                 if e.cursors[i] < cursor {
                     e.cursors[i] = cursor;
                 }
                 e.widening = None;
+                if let Some(walk) = &mut e.walk {
+                    walk.ended[i] = fenced;
+                    return;
+                }
+                if fenced && !e.pending.iter().any(|p| p.range == i) {
+                    e.header.ranges[i].held = *pair;
+                    e.dirty = true;
+                }
                 if fenced && e.building.is_some() && face == Face::Published {
                     e.building = None;
                 }
@@ -1115,7 +1158,8 @@ impl<'b> Consumer<'b> {
     /// Re-reads one range's recorded refusals.
     ///
     /// `search.md` §4: "retried at the next widening of a range that covers
-    /// it"; §5.5: the refresh over every range. Each document is read again
+    /// it"; §5.5: the refresh over every range, but for a document its walk
+    /// has read already. Each document is read again
     /// at the face's class, indexed where the board now admits it — its
     /// record then cleared — or its refusal recorded afresh. Answers `Closed`
     /// where the session died, and `OlderBoard` where the board does not know
@@ -1129,7 +1173,8 @@ impl<'b> Consumer<'b> {
             let guard = self.read();
             let Mount::Live(live) = &*guard else { return Ok(Fetched::Refused(String::new())) };
             let Some(engine) = Self::engine_of(live, face) else { return Ok(Fetched::Refused(String::new())) };
-            engine.header.ranges.get(range).map(|r| r.refusals.iter().map(|f| f.doc.clone()).collect()).unwrap_or_default()
+            let read = |doc: &Address| engine.walk.as_ref().is_some_and(|walk| walk.read.contains(doc));
+            engine.header.ranges.get(range).map(|r| r.refusals.iter().map(|f| f.doc.clone()).filter(|doc| !read(doc)).collect()).unwrap_or_default()
         };
         for doc in docs {
             let plan = {
@@ -1151,16 +1196,7 @@ impl<'b> Consumer<'b> {
             if let Fetched::Closed | Fetched::OlderBoard = fetched {
                 return Ok(fetched);
             }
-            self.with_engine(face, |e| match fetched {
-                Fetched::Unit { prepared, member, kind, .. } => {
-                    if let Some(member) = &member {
-                        e.heads.insert(doc.clone(), member.clone());
-                    }
-                    e.merge(prepared, kind, member);
-                }
-                Fetched::Refused(reason) => e.refuse(range, doc.clone(), reason),
-                Fetched::OlderBoard | Fetched::Closed => {}
-            });
+            self.with_engine(face, |e| e.land(range, &doc, fetched));
         }
         Ok(Fetched::Refused(String::new()))
     }
@@ -1198,7 +1234,7 @@ impl<'b> Consumer<'b> {
             Mount::Live(live) => Self::engine_of(live, face),
             _ => None,
         };
-        let mut plan = Plan { reads: Vec::new(), bare: 0, head_rows: Vec::new(), head_moves: Vec::new(), install: Vec::new(), discard: Vec::new() };
+        let mut plan = Plan { reads: Vec::new(), lost: 0, unread: 0, head_rows: Vec::new(), head_moves: Vec::new(), install: Vec::new(), discard: Vec::new() };
         let Some(engine) = engine else { return plan };
         let head_doc = parse_address(HEAD_DOCUMENT).expect("the head document's address");
         let mut changed: BTreeMap<Address, u64> = BTreeMap::new();
@@ -1209,7 +1245,7 @@ impl<'b> Consumer<'b> {
             let at = row["at"].as_u64().unwrap_or(0);
             if row["docs"].is_null() {
                 if matches!(op, None | Some("publish")) {
-                    plan.bare += 1;
+                    plan.lost += 1;
                 }
                 continue;
             }
@@ -1218,7 +1254,7 @@ impl<'b> Consumer<'b> {
             // as a bare one, whatever its op.
             let docs: Vec<Option<Address>> = row["docs"].as_array().map_or_else(|| vec![None], |docs| docs.iter().map(|doc| doc.as_str().and_then(parse_address)).collect());
             if docs.contains(&None) {
-                plan.bare += 1;
+                plan.unread += 1;
             }
             let named: Vec<Address> = docs.into_iter().flatten().collect();
             for addr in named.iter().cloned() {
@@ -1334,7 +1370,12 @@ impl<'b> Consumer<'b> {
         if let Some(r) = Rejection::of(&extent_answer) {
             return Ok(Fetched::Refused(refusal_reason(r.key())));
         }
-        let extent = answers::content_extent(&extent_answer);
+        // A length that does not read is the document's refusal in the word of
+        // a delivery that does not: it keeps its last text, where an extent of
+        // 0 would index it as empty (SP-14).
+        let Some(extent) = answers::content_extent(&extent_answer) else {
+            return Ok(Fetched::Refused(NOT_A_DELIVERY.to_string()));
+        };
         if extent > CEILING_BYTES {
             return Ok(Fetched::Refused(PAST_THE_CEILING.to_string()));
         }
@@ -1471,6 +1512,9 @@ impl<'b> Consumer<'b> {
         let mut guard = self.write();
         let Mount::Live(live) = &mut *guard else { return };
         let Some(engine) = Self::engine_of_mut(live, face) else { return };
+        if let Some(walk) = &mut engine.walk {
+            walk.read.insert(planned.doc.clone());
+        }
         match read {
             Fetched::Unit { prepared, member, kind, first, last, parts } => {
                 if kind == Kind::Draft && parts > 1 && first != last {
@@ -1489,12 +1533,17 @@ impl<'b> Consumer<'b> {
 
     /// Closes a page under the write side, behind its last read.
     ///
-    /// The bare rows are counted, the head record kept, the cursor advanced.
-    fn close_page(&self, face: Face, range: usize, page: &ChangesPage, bare: u64, head_records: Vec<HeadRecord>) {
+    /// The bare rows are counted — of a refresh's page, the rows whose
+    /// documents do not all read, in the walk's own count — the head record
+    /// kept, the cursor advanced.
+    fn close_page(&self, face: Face, range: usize, page: &ChangesPage, plan: &Plan, head_records: Vec<HeadRecord>) {
         let mut guard = self.write();
         let Mount::Live(live) = &mut *guard else { return };
         let Some(engine) = Self::engine_of_mut(live, face) else { return };
-        if bare > 0 {
+        let bare = plan.lost + plan.unread;
+        if let Some(walk) = &mut engine.walk {
+            walk.unread[range] += plan.unread;
+        } else if bare > 0 {
             engine.header.ranges[range].bare_rows += bare;
             engine.dirty = true;
         }
@@ -1528,6 +1577,16 @@ impl<'b> Consumer<'b> {
     /// whose address, is longer than this client holds is passed over, since
     /// nothing stands there and any account may grant one.
     ///
+    /// **A link is read by its whole slots, and once** (PUB-5.15): a grant
+    /// names exactly one prefix and exactly this account, a revocation
+    /// exactly one record, and a link that names more in either slot is
+    /// neither. What a link says is remembered for the life of the mount, a
+    /// link never changing; one that does not read, or whose own read the
+    /// board refuses, is remembered as nothing and asked for again at the next
+    /// discovery, the rest of the set standing as it answered (SP-14). One
+    /// refused alone for its weight is remembered as neither: it would be
+    /// refused so at every poll, and a grant weighs nothing.
+    ///
     /// # Errors
     ///
     /// A read's other halt — the grant query, a link's read or
@@ -1554,21 +1613,24 @@ impl<'b> Consumer<'b> {
         }
         if let Some(addrs) = found {
             // What a link's entry says of it: a grant to this account, the
-            // revocation of one, or neither. No entry — an absent link, or a
-            // read the board refused — is neither.
-            let read_of = |link: &str, entry: Option<&Value>| match (entry.and_then(answers::link_from).and_then(parse_address), entry.and_then(answers::link_to).and_then(parse_address)) {
-                (Some(from), Some(to)) if to == account => match from.level() {
-                    Level::Document | Level::Account => {
-                        let issuer = parse_address(link).and_then(|l| account_of(&l));
-                        match issuer {
-                            Some(issuer) => GrantLink::Grant { prefix: from, issuer },
-                            None => GrantLink::Other,
-                        }
-                    }
+            // revocation of one, or neither, an absent link among them; `None`
+            // for an entry that does not read. An address that does not parse
+            // is one longer than this client holds, where nothing stands.
+            let read_of = |link: &str, entry: &Value| -> Option<GrantLink> {
+                let (from, to) = match (answers::link_slot_starts(entry, 0), answers::link_slot_starts(entry, 1)) {
+                    (SlotStarts::NoLink, _) | (_, SlotStarts::NoLink) => return Some(GrantLink::Other),
+                    (SlotStarts::Unread, _) | (_, SlotStarts::Unread) => return None,
+                    (SlotStarts::Starts(from), SlotStarts::Starts(to)) => (from, to),
+                };
+                let Some(from) = <[&str; 1]>::try_from(from).ok().and_then(|[from]| parse_address(from)) else { return Some(GrantLink::Other) };
+                Some(match from.level() {
+                    Level::Document | Level::Account if to == [account.to_string()] => match parse_address(link).and_then(|l| account_of(&l)) {
+                        Some(issuer) => GrantLink::Grant { prefix: from, issuer },
+                        None => GrantLink::Other,
+                    },
                     Level::Element => GrantLink::Revocation { of: from.to_string() },
-                    Level::Node => GrantLink::Other,
-                },
-                _ => GrantLink::Other,
+                    Level::Document | Level::Account | Level::Node => GrantLink::Other,
+                })
             };
             // The links the supplement has not read, in as few lists as
             // carry them, each entry read as a list of one's is.
@@ -1580,7 +1642,7 @@ impl<'b> Consumer<'b> {
                 |frame| self.board.op_list(Some(&token), frame).map_err(Some)?.ok_or(None),
                 |fault: &Option<Halt>| fault.as_ref().is_some_and(answers::answer_too_large),
                 |index, entry, _| {
-                    links.insert(unread[index].clone(), read_of(unread[index], Some(entry)));
+                    links.extend(read_of(unread[index], entry).map(|said| (unread[index].clone(), said)));
                     true
                 },
             );
@@ -1599,7 +1661,11 @@ impl<'b> Consumer<'b> {
                             Answer::Closed => return Ok(None),
                             Answer::Document(v) => v,
                         };
-                        links.insert(link.clone(), read_of(link, answers::sole_entry(&v)));
+                        let said = match answers::sole_entry(&v) {
+                            Some(entry) => read_of(link, entry),
+                            None => Rejection::of(&v).filter(|r| r.key() == "too_many_items").map(|_| GrantLink::Other),
+                        };
+                        links.extend(said.map(|said| (link.clone(), said)));
                     }
                 }
             }
@@ -1820,26 +1886,47 @@ impl<'b> Consumer<'b> {
         self.write().supplements_mut().remove(&principal);
     }
 
-    /// Refreshes every unit the pair holds (`search.md` §5.5).
+    /// Refreshes the pair: its ranges, and every unit it holds
+    /// (`search.md` §5.5).
     ///
-    /// It is `client.md` §4b.1's `opts.reindex`: every unit re-read at its
-    /// own class — the published units token-free, the supplement's at the
-    /// principal's — enumerated by `keys_by_range` over each range, each
-    /// replaced as any re-read is, and nothing dropped: a unit whose re-read
-    /// is refused keeps its text and records its refusal; the bare-row
-    /// counts cleared; `Building` while it runs; the guest form refreshing
-    /// the published index alone. A board that does not know the index's read
-    /// ends the refresh with every record as it stood, the state saying so.
+    /// It is `client.md` §4b.1's `opts.reindex`. Each range's feed is read
+    /// again from the lowest position the board still answers, through the
+    /// drain that feeds the index, so a document no row named when its row
+    /// last came is read once the row reads. Then every refusal and every
+    /// unit held that the walk did not read is read again, enumerated by
+    /// `keys_by_range` over each range: no document is read twice. Each read
+    /// is made at its unit's own class — the published units token-free, the
+    /// supplement's at the principal's — and replaces the unit as any re-read
+    /// does, and nothing is dropped: a unit whose re-read is refused keeps
+    /// its text and records its refusal. The state is `Building` while it
+    /// runs; the guest form refreshes the published index alone.
+    ///
+    /// **The count of changes not placed** is then what the walk counted: a
+    /// row whose documents still do not all read is counted still, and
+    /// withholds `complete`. A row that names no document at all is cleared
+    /// from it, since it will never name one and a count of it would stand
+    /// for good; a document that such a row alone named stays outside the
+    /// index, and no read of the feed finds it.
+    ///
+    /// A refresh that does not end — a read's halt, the session's death, a
+    /// board that does not know the index's read — clears no count and moves
+    /// no range: every record stands as it stood, but for the units read, and
+    /// the next poll goes on from there.
     ///
     /// # Errors
     ///
-    /// A re-read's halt; a save's faults.
+    /// The `/health` pair's read; a re-read's halt, the feed's among them; a
+    /// save's faults.
     ///
     /// # Panics
     ///
     /// Panics where the feed mutex or the engines' lock is poisoned.
     pub fn reindex(&self, who: Who<'_>) -> Result<(), Halt> {
         let _feed = self.feed.lock().expect("the feed mutex");
+        if !self.read().is_live() {
+            return Ok(());
+        }
+        let pair = self.health_pair()?;
         let mut faces = vec![Face::Published];
         if let Some(principal) = who.principal() {
             if self.mounted(principal) {
@@ -1847,55 +1934,93 @@ impl<'b> Consumer<'b> {
             }
         }
         for face in faces {
-            self.refresh(face)?;
+            self.refresh(face, &pair)?;
         }
         self.maybe_save(true)
     }
 
-    fn refresh(&self, face: Face) -> Result<(), Halt> {
-        let (token, class, keys) = {
+    /// Refreshes one face ([`Consumer::reindex`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Consumer::read_again`]'s, every record then left as it stood.
+    fn refresh(&self, face: Face, pair: &ChainAt) -> Result<(), Halt> {
+        let begun = self.with_engine(face, |e| {
+            let ranges = e.header.ranges.len();
+            let from = e.header.floor.unwrap_or(0);
+            let held = e.header.ranges.iter().map(|r| r.held.position).min().unwrap_or(0);
+            e.walk = Some(Walk {
+                unread: vec![0; ranges],
+                ended: vec![false; ranges],
+                read: BTreeSet::new(),
+                cursors: std::mem::replace(&mut e.cursors, vec![from; ranges]),
+                building: e.building.replace(held),
+            });
+        });
+        if begun.is_none() {
+            return Ok(());
+        }
+        let whole = self.read_again(face, pair);
+        self.with_engine(face, |e| e.end_walk(pair, matches!(whole, Ok(true))));
+        whole.map(drop)
+    }
+
+    /// Reads a face's ranges again, then what the walk of them did not read:
+    /// each recorded refusal, and each unit the face holds.
+    ///
+    /// The answer is whether it was all read: `false` where the session died,
+    /// the board does not know the index's read, or a range's feed was not
+    /// read to its end.
+    ///
+    /// # Errors
+    ///
+    /// [`Consumer::drain`]'s, and a document read's halt.
+    fn read_again(&self, face: Face, pair: &ChainAt) -> Result<bool, Halt> {
+        if let Drained::Closed = self.drain(face, pair, &mut Poll::default(), false)? {
+            return Ok(false);
+        }
+        let (token, class, ranges) = {
             let guard = self.read();
-            let Mount::Live(live) = &*guard else { return Ok(()) };
-            let Some(engine) = Self::engine_of(live, face) else { return Ok(()) };
+            let Mount::Live(live) = &*guard else { return Ok(false) };
+            let Some(engine) = Self::engine_of(live, face) else { return Ok(false) };
+            if !engine.walk.as_ref().is_some_and(|walk| walk.ended.iter().all(|ended| *ended)) {
+                return Ok(false);
+            }
             let token = match face {
                 Face::Published => None,
                 Face::Supplement(n) => live.supplements.get(&n).map(|s| s.token.clone()),
             };
-            let mut keys: Vec<(usize, Address)> = Vec::new();
-            let mut seen: BTreeSet<Address> = BTreeSet::new();
+            (token, engine.class, engine.header.ranges.len())
+        };
+        for range in 0..ranges {
+            if let Fetched::Closed | Fetched::OlderBoard = self.retry_refusals(face, range, token.as_ref(), class)? {
+                return Ok(false);
+            }
+        }
+        let held: Vec<(usize, Address)> = {
+            let guard = self.read();
+            let Mount::Live(live) = &*guard else { return Ok(false) };
+            let Some(engine) = Self::engine_of(live, face) else { return Ok(false) };
+            let mut seen: BTreeSet<Address> = engine.walk.as_ref().map(|walk| walk.read.clone()).unwrap_or_default();
+            let mut held = Vec::new();
             for (i, range) in engine.header.ranges.iter().enumerate() {
                 let prefix = range.under.clone().map(Prefix::new).unwrap_or_else(|| live.node.clone());
                 for key in engine.index.keys_by_range(&prefix) {
                     if seen.insert(key.doc().clone()) {
-                        keys.push((i, key.doc().clone()));
+                        held.push((i, key.doc().clone()));
                     }
                 }
             }
-            (token, engine.class, keys)
+            held
         };
-        let was_building = self.with_engine(face, |e| e.building.replace(e.header.ranges.iter().map(|r| r.held.position).min().unwrap_or(0))).flatten();
-        // The refresh did not run: no count is cleared, and a build it met
-        // unfinished is unfinished still.
-        let not_run = || {
-            self.with_engine(face, |e| e.building = was_building);
-            Ok(())
-        };
-        let ranges = self.read_live(face, |e| e.header.ranges.len()).unwrap_or(0);
-        for range in 0..ranges {
-            match self.retry_refusals(face, range, token.as_ref(), class)? {
-                Fetched::Closed => return Ok(()),
-                Fetched::OlderBoard => return not_run(),
-                Fetched::Unit { .. } | Fetched::Refused(_) => {}
-            }
-        }
-        for (range, doc) in keys {
+        for (range, doc) in held {
             let plan = {
                 let guard = self.read();
                 let engine = match &*guard {
                     Mount::Live(live) => Self::engine_of(live, face),
                     _ => None,
                 };
-                let Some(engine) = engine else { return Ok(()) };
+                let Some(engine) = engine else { return Ok(false) };
                 match face {
                     Face::Published => {
                         let member = engine.heads.get(&doc).cloned();
@@ -1906,28 +2031,12 @@ impl<'b> Consumer<'b> {
                 }
             };
             let read = self.read_document(token.as_ref(), class, &plan)?;
-            if let Fetched::OlderBoard = read {
-                return not_run();
+            if let Fetched::Closed | Fetched::OlderBoard = read {
+                return Ok(false);
             }
-            self.with_engine(face, |e| match read {
-                Fetched::Unit { prepared, member, kind, .. } => {
-                    if let Some(member) = &member {
-                        e.heads.insert(doc.clone(), member.clone());
-                    }
-                    e.merge(prepared, kind, member);
-                }
-                Fetched::Refused(reason) => e.refuse(range, doc.clone(), reason),
-                Fetched::OlderBoard | Fetched::Closed => {}
-            });
+            self.with_engine(face, |e| e.land(range, &doc, read));
         }
-        self.with_engine(face, |e| {
-            for range in &mut e.header.ranges {
-                range.bare_rows = 0;
-            }
-            e.building = None;
-            e.dirty = true;
-        });
-        Ok(())
+        Ok(true)
     }
 
     /// Finds the orphaned supplements (`search.md` §5.5; PATTERNS P17).
@@ -2086,13 +2195,15 @@ impl<'b> Consumer<'b> {
             if !(force || (engine.dirty && due)) || !engine.dirty && !force {
                 return Ok(());
             }
+            // A refresh's walk moves its cursors ahead of the counts it will
+            // put beside them, so none is fixed while it runs.
             let fixes: Vec<(usize, u64)> = engine
                 .header
                 .ranges
                 .iter()
                 .zip(&engine.cursors)
                 .enumerate()
-                .filter(|(i, (r, c))| r.held.position < **c && !engine.pending.iter().any(|p| p.range == *i))
+                .filter(|(i, (r, c))| engine.walk.is_none() && r.held.position < **c && !engine.pending.iter().any(|p| p.range == *i))
                 .map(|(i, (_, c))| (i, *c))
                 .collect();
             let compacted = engine.index.compaction_due().then(|| engine.index.compacted());
@@ -2203,6 +2314,48 @@ impl Engine {
         self.header.ranges.push(RangeRecord { under, held: ChainAt { position: 0, chain: zero_chain() }, refusals: Vec::new(), bare_rows: 0, grant });
         self.cursors.push(self.header.floor.unwrap_or(0));
         self.dirty = true;
+    }
+
+    /// Lands what the re-read of `doc`, a document of `range`, answered: the
+    /// unit merged, or its refusal recorded. A refresh's is noted as read.
+    fn land(&mut self, range: usize, doc: &Address, read: Fetched) {
+        if let Some(walk) = &mut self.walk {
+            walk.read.insert(doc.clone());
+        }
+        match read {
+            Fetched::Unit { prepared, member, kind, .. } => {
+                if let Some(member) = &member {
+                    self.heads.insert(doc.clone(), member.clone());
+                }
+                self.merge(prepared, kind, member);
+            }
+            Fetched::Refused(reason) => self.refuse(range, doc.clone(), reason),
+            Fetched::OlderBoard | Fetched::Closed => {}
+        }
+    }
+
+    /// Ends a refresh's walk ([`Consumer::reindex`]).
+    ///
+    /// Where it read all it had to, each range's count of changes not placed
+    /// is the walk's own, and its `held` the pair the walk began at, but for a
+    /// range a pending join still holds; else the counts, the cursors and the
+    /// build stand as they stood before it.
+    fn end_walk(&mut self, pair: &ChainAt, whole: bool) {
+        let Some(walk) = self.walk.take() else { return };
+        self.widening = None;
+        self.dirty = true;
+        if !whole {
+            self.cursors = walk.cursors;
+            self.building = walk.building;
+            return;
+        }
+        for (i, unread) in walk.unread.into_iter().enumerate() {
+            self.header.ranges[i].bare_rows = unread;
+            if !self.pending.iter().any(|p| p.range == i) {
+                self.header.ranges[i].held = *pair;
+            }
+        }
+        self.building = None;
     }
 
     /// Merges a prepared unit under the write side (`search.md` §1.4).

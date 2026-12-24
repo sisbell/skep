@@ -127,7 +127,9 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     let account = opts.account.trim().to_string();
     if account.is_empty() || parent_account(&account).is_none() {
         return Err(Halt::face(
-            format!("`{account}` is not a subdivision's address"),
+            // Never shown: it may be what was typed at the command's prompt,
+            // where a seed can be pasted (SP-15).
+            "the address given is not a subdivision's address",
             "AUTH RES-162: the giver's beat (a) is complete before the recipient's key generation, and the giver hands the recipient the ADDRESS over the channel the keys come back on; a top-level address is no handoff's",
             "ask the giver for the address and pass it as `--account <address>`",
         ));
@@ -333,4 +335,26 @@ pub fn reprint(store: &FileStore, key: Option<&Path>, anchors: &[PathBuf], board
     };
     entries.push(Enrollment::new(device.public.clone(), false, device.label.clone()).expect("a stored label"));
     Ok(encode_enroll(&entries))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::fake::{self, Fake};
+    use crate::person::scripted::Scripted;
+
+    /// An address that is no subdivision's halts before any read, unshown.
+    ///
+    /// The command asks for the address at a prompt, where a seed can be
+    /// pasted (SP-15): no part of it is in the halt.
+    #[test]
+    fn an_address_that_is_no_subdivisions_halts_and_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        for given in ["a1b2c3d4e5f60718", "1.0.7", ""] {
+            let opts = AcceptOptions { account: given.into(), label: None, anchor_out: Vec::new(), paper: false, no_anchors: true, hosted: None, host_name: "host".into(), date: "2026-12-23".into() };
+            let halt = accept(&fake::board(&Fake::unread()), &FileStore::open(dir.path()), &mut Scripted::new(Vec::new()), &opts).expect_err("no subdivision's address");
+            assert!(halt.to_string().contains("the address given is not a subdivision's address"), "{halt}");
+            assert!(given.is_empty() || !halt.to_string().contains(given), "{halt}");
+        }
+    }
 }

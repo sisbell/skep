@@ -330,6 +330,13 @@ struct World {
     /// journal's find, a class scan — is refused `503 scan_busy` this
     /// many times first (wire.md §Link discovery reads).
     scan_busy: usize,
+    /// The most links one find answers, where one is set: a `find_links_ftt`
+    /// of more is refused `too_many_items`, and a page of a window ends at it,
+    /// saying that more stands.
+    most_found: Option<usize>,
+    /// Every page of a window says that more stands and names this as where
+    /// the next begins, where one is set.
+    stuck_page: Option<Value>,
     /// `/op-at` answers `history_reclaimed` below this position, where
     /// one is set: the journal reclaimed there.
     floor: Option<u64>,
@@ -366,8 +373,9 @@ struct World {
     /// which a `compare` answers with no site.
     unregister: Option<(usize, String)>,
     /// A record landing in the middle of a walk: before the `find_links_ftt`
-    /// of this count (the 2nd is the shot's re-read of a window's
-    /// records) is answered, this link and this feed row stand.
+    /// of this count (the 2nd is the shot's re-read of a window's records, a
+    /// merge's own records being found in pages) is answered, this link and
+    /// this feed row stand.
     link_before: Option<(usize, LinkRow, FeedRow)>,
     /// Every shot lands as its base's daughter: the head moved.
     head_moved: bool,
@@ -1226,6 +1234,9 @@ impl World {
                     })
                     .map(|l| l.addr.as_str())
                     .collect();
+                if op == "find_links_ftt" && self.most_found.is_some_and(|most| addrs.len() > most) {
+                    return Ok(reply(200, permanent(&op, "too_many_items", Value::Null)));
+                }
                 if op == "find_links_ftt" {
                     return Ok(reply(200, json!({"resp": "addrs", "as_of": position, "addrs": addrs})));
                 }
@@ -1243,14 +1254,20 @@ impl World {
                     .filter(|a| cur.as_ref().is_none_or(|c| key(a) > *c))
                     .collect();
                 past.sort_by_key(|a| key(a));
-                past.truncate(n);
+                let most = self.most_found.unwrap_or(n).min(n);
+                let exhausted = past.len() < n && past.len() <= most;
+                past.truncate(most);
                 let next = past
                     .last()
                     .map(|a| a.to_string())
                     .or_else(|| frame["cur"].as_str().map(str::to_string));
+                let (exhausted, next) = match &self.stuck_page {
+                    Some(cursor) => (false, cursor.clone()),
+                    None => (exhausted, json!(next)),
+                };
                 Ok(reply(
                     200,
-                    json!({"resp": "page", "as_of": position, "window": {"batch": past, "exhausted": past.len() < n, "next": next}}),
+                    json!({"resp": "page", "as_of": position, "window": {"batch": past, "exhausted": exhausted, "next": next}}),
                 ))
             }
             "read_link" => {

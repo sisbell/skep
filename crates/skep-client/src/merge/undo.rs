@@ -1340,7 +1340,9 @@ fn latest_ending_row(reader: &Reader<'_>, draft: &Address) -> Result<Option<Endi
 /// # Errors
 ///
 /// An ispan whose first I-address is no content I-address, the board's fault,
-/// faced: an image is a board's answer, or one mapped from it.
+/// faced: an image is a board's answer, or one mapped from it. A draft is
+/// read back so after a write whose answer was lost, so the face says nothing
+/// of what was written.
 pub fn written_ispans(image: &Image) -> Result<Vec<Value>, Halt> {
     image
         .ispans()
@@ -1354,7 +1356,7 @@ pub fn written_ispans(image: &Image) -> Result<Vec<Value>, Halt> {
                 Halt::face(
                     "an image ispan is no content I-address",
                     format!("`{named}` is no address in the content subspace"),
-                    "this is a board fault; nothing was written",
+                    "this is a board fault",
                 )
             })?;
             Ok(frames::shot_ispan(&origin.to_string(), &i_start.to_string(), ispan.width))

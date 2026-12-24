@@ -238,7 +238,8 @@ pub fn compare_hire_payload(person: &mut dyn Person, entry: &Enrollment, anchorl
 /// Runs the comparison beat over `entries` for one door.
 ///
 /// `consequence` is what a substituted payload costs at that door, and
-/// `question` the consent's text.
+/// `question` the consent's text. A wrong answer is asked again and never
+/// shown back, since what was typed may be a seed (SP-15).
 ///
 /// # Errors
 ///
@@ -285,7 +286,7 @@ fn compare(person: &mut dyn Person, entries: &[Enrollment], consequence: &str, q
         if typed.is_empty() || typed == "no" || typed == "n" {
             return Ok(false);
         }
-        say(person, "AUTH-5.39", format!("`{typed}` is not the first group of the fingerprint shown ({expected}…); compare again and type that group, or `no`"));
+        say(person, "AUTH-5.39", format!("the answer is not the first group of the fingerprint shown ({expected}…); compare again and type that group, or `no`"));
     }
     Ok(false)
 }
@@ -319,6 +320,13 @@ mod tests {
         for near in [group[..7].to_string(), format!("{group}0")] {
             assert_eq!(compare(vec![Script::Typed(near.clone()); 3]), (false, 3, 3), "`{near}` consented");
         }
+        // A seed typed for the group is asked again and never shown back.
+        const SEED: &str = "a1b2 c3d4 e5f6 0718 293a 4b5c 6d7e 8f90 1a2b 3c4d 5e6f 7081 92a3 b4c5 d6e7 f809";
+        let mut person = Scripted::new(vec![Script::Typed(SEED.into()); 3]);
+        assert_eq!(compare_payload(&mut person, &entries, "skep enroll"), Ok(false));
+        let said: Vec<&String> = person.transcript.iter().filter(|line| line.contains("is not the first group of the fingerprint shown")).collect();
+        assert_eq!(said.len(), 3, "asked again each time: {said:?}");
+        assert!(said.iter().all(|line| line.contains(&group) && !SEED.split(' ').any(|part| line.contains(part))), "{said:?}");
     }
 
     fn entry(seed: u8, anchor: bool, label: Option<&str>) -> Enrollment {

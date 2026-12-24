@@ -220,7 +220,8 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
         _ => {}
     }
     // The typed answer: the row's first R42 group, or `no`; a wrong row is
-    // re-asked (AUTH-5.46: "the wrong row is the mistake stress produces").
+    // re-asked (AUTH-5.46: "the wrong row is the mistake stress produces") and
+    // never shown back, since what was typed may be a seed (SP-15).
     let expected = removed[0].to_hex()[..8].to_string();
     for _ in 0..3 {
         let typed = person
@@ -236,7 +237,7 @@ pub fn preview(person: &mut dyn Person, p: &Preview<'_>) -> Result<Previewed, Ha
         if typed.is_empty() || typed == "no" || typed == "n" {
             return Ok(Previewed::Declined);
         }
-        say(person, "AUTH-5.46", format!("`{typed}` is not the row this act names ({expected}…); type that row's first 8 hex, or `no`"));
+        say(person, "AUTH-5.46", format!("the answer is not the row this act names ({expected}…); type that row's first 8 hex, or `no`"));
     }
     Ok(Previewed::Declined)
 }
@@ -323,5 +324,13 @@ mod tests {
         for near in [group[..7].to_string(), format!("{group}0")] {
             assert_eq!(answer(vec![Script::Typed(near.clone()); 3]), (Previewed::Declined, 3), "`{near}` confirmed");
         }
+        // A seed typed for the row is asked again and never shown back.
+        const SEED: &str = "a1b2 c3d4 e5f6 0718 293a 4b5c 6d7e 8f90 1a2b 3c4d 5e6f 7081 92a3 b4c5 d6e7 f809";
+        let mut person = Scripted::new(vec![Script::Typed(SEED.into()); 3]);
+        let previewed = preview(&mut person, &Preview { account: "1.0.1", set: &set, rows: &rows, closure: &closure, held: &[fp], site: PreviewSite::Retire, own_board: true });
+        assert_eq!(previewed, Ok(Previewed::Declined));
+        let said: Vec<&String> = person.transcript.iter().filter(|line| line.contains("is not the row this act names")).collect();
+        assert_eq!(said.len(), 3, "asked again each time: {said:?}");
+        assert!(said.iter().all(|line| line.contains(&group) && !SEED.split(' ').any(|part| line.contains(part))), "{said:?}");
     }
 }

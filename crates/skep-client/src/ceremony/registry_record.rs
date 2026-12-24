@@ -185,7 +185,7 @@ pub fn latest_stood(history: &[EndpointRecord]) -> Option<&EndpointRecord> {
 pub fn endpoint_history(board: &Board, token: Option<&Token>, home: &str) -> Result<Vec<EndpointRecord>, Halt> {
     let during = "reading the home's endpoint deposits";
     let extent = match read(board, token, &frames::span_set(home), during)? {
-        Ok(v) => answers::content_extent(&v),
+        Ok(v) => answers::content_extent(&v).ok_or_else(|| shape_face(&v))?,
         Err((r, _)) if r.key() == "doc_not_registered" => return Ok(Vec::new()),
         Err((r, v)) => return Err(r.refused(&v)),
     };
@@ -923,8 +923,9 @@ impl<'b> Atoms<'b> {
     /// # Errors
     ///
     /// The death signal under the token, faced; the board's refusal of a
-    /// read other than `doc_not_registered` at the home; and
-    /// [`Board::op`]'s errors.
+    /// read other than `doc_not_registered` at the home; an extent that does
+    /// not read, faced as the board's fault and never a home of no content
+    /// (SP-14); and [`Board::op`]'s errors.
     pub fn read(&mut self, home: &str, atom: &str) -> Result<Option<Vec<u8>>, Halt> {
         let during = "reading a record";
         let held = |maps: &[(String, u64, Vec<answers::ImageIspan>)]| maps.iter().find(|(h, ..)| h == home).and_then(|(_, _, runs)| answers::ordinal_of(runs, atom));
@@ -932,7 +933,7 @@ impl<'b> Atoms<'b> {
             Some(ordinal) => ordinal,
             None => {
                 let extent = match read(self.board, self.token, &frames::span_set(home), during)? {
-                    Ok(v) => answers::content_extent(&v),
+                    Ok(v) => answers::content_extent(&v).ok_or_else(|| shape_face(&v))?,
                     Err((r, _)) if r.key() == "doc_not_registered" => return Ok(None),
                     Err((r, v)) => return Err(r.refused(&v)),
                 };
@@ -1048,6 +1049,27 @@ mod tests {
 
     const ACCOUNT: &str = "1.0.2";
     const HOME: &str = "1.0.2.0.1";
+
+    /// A home whose length does not read holds no deposit and no atom that is
+    /// said to be absent: each of the two readers halts (SP-14), where a home
+    /// that holds nothing answers none.
+    #[test]
+    fn a_home_whose_length_does_not_read_is_never_one_of_no_deposit() {
+        let over = |set: Value| {
+            Fake::new(move |req| match fake::frame(req)["op"].as_str() {
+                Some("retrieve_doc_v_span_set") => fake::json(200, json!({"as_of": 9, "resp": "span_set", "set": set.clone()})),
+                other => panic!("nothing is read past the length here, and {other:?} was"),
+            })
+        };
+        let none = over(json!([]));
+        assert_eq!(endpoint_history(&fake::board(&none), None, HOME).map(|deposits| deposits.len()), Ok(0));
+        assert_eq!(Atoms::new(&fake::board(&none), None).read(HOME, "1.0.2.0.1.0.1.1"), Ok(None));
+        for unread in [Value::Null, json!("1.1"), json!([{"start": "1.1", "width": "0.x"}])] {
+            let fake = over(unread.clone());
+            assert!(endpoint_history(&fake::board(&fake), None, HOME).is_err(), "{unread}: the deposits");
+            assert!(Atoms::new(&fake::board(&fake), None).read(HOME, "1.0.2.0.1.0.1.1").is_err(), "{unread}: an atom");
+        }
+    }
 
     fn term() -> BoardTerm {
         BoardTerm { log_position: 394, chain: [7; 32] }

@@ -102,8 +102,9 @@
 //! 5. [`send`](mod@send) — THE SEND AND THE FACES (§5.7): the frame under the token,
 //!    never unsigned on a claimed board, the one re-ask under the same `id`,
 //!    the refusal family as typed arms with their sites — an entry the
-//!    board refuses by its lineage the arm the caller leaves it out by —
-//!    the one re-sign at a skipped deposit.
+//!    board refuses by its lineage the arm the caller leaves it out by, a
+//!    document whose list the write would overfill named by its own — the
+//!    one re-sign at a skipped deposit.
 //! 6. [`landed`](mod@landed) — THE LANDED TEST (§5.5, §5.7): the twin pre-check before
 //!    the act, and after a lost answer or `already_published` the one test
 //!    that says whether THIS request's effect committed and in which member
@@ -923,14 +924,12 @@ impl<'a> Door<'a> {
         Ok(meta)
     }
 
-    /// Reads the content extent of `doc`.
+    /// Reads the content extent of `doc`; one that does not read is the
+    /// answer's fault, never 0 (SP-14).
     pub(crate) fn extent(&self, doc: &str) -> Result<u64, Fault> {
         let frame = frames::span_set(doc);
         let v = self.answered(doc, &frame)?;
-        if v["resp"].as_str() != Some("span_set") {
-            return Err(shape(&frame, &v));
-        }
-        Ok(answers::content_extent(&v))
+        answers::content_extent(&v).ok_or_else(|| shape(&frame, &v))
     }
 
     /// Images content ordinals `from ..` of `doc`, `width` of them, whole.

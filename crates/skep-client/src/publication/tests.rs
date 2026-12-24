@@ -2491,7 +2491,8 @@ fn an_own_claim_already_naming_a_daughter_drops_its_group_and_its_entry_together
 /// another beside it — ends the build at that read, and no list ends it the
 /// same; a discovery one address of which is none ends the enumeration, and a
 /// first publication's lost answer is not said to stand nowhere over the
-/// claims of its edition unread. Nothing is sent past any.
+/// claims of its edition unread; and a length that does not read ends the
+/// enumeration, never a draft of nothing. Nothing is sent past any.
 #[test]
 fn a_list_of_an_answer_that_does_not_read_is_a_fault_and_nothing_is_sent_past_it() {
     let (mut world, _) = World::base();
@@ -2515,6 +2516,11 @@ fn a_list_of_an_answer_that_does_not_read_is_a_fault_and_nothing_is_sent_past_it
     }
     dialer.world().damaged = vec![("find_links_v", "/addrs", json!([format!("{N}.0.2.1"), "1.0.x"]))];
     unread(enumerate(&p, &asked).expect_err("a discovery that does not read"), "find_links_v");
+    for set in [Value::Null, json!("1.1"), json!([{"start": "1.1", "width": "0.x"}])] {
+        dialer.world().damaged = vec![("retrieve_doc_v_span_set", "/set", set.clone())];
+        unread(Door::new(p.board, p.token).extent(D).expect_err("a length that does not read"), "retrieve_doc_v_span_set");
+        unread(enumerate(&p, &asked).expect_err("never a draft of nothing"), "retrieve_doc_v_span_set");
+    }
     dialer.world().damaged = Vec::new();
     assert!(matches!(build(&p, &asked, &e, &panel, &switched(None)), Ok(Built::Request(request)) if request.supersede == [a(&e12)]), "the same reads, whole: the claimed daughter dropped");
     let door = Door::new(p.board, p.token);
@@ -4223,7 +4229,8 @@ fn every_code_of_the_wires_table_has_its_arm_in_the_publication() {
             "claim_refused" => matches!(refusal, Refusal::ClaimRefused { .. }),
             "supersede_refused" => matches!(refusal, Refusal::SupersedeRefused { .. }),
             "head_moved" => matches!(&refusal, Refusal::Other(Halt::Refused(r)) if r.code == "head_moved"),
-            "source_not_registered" | "bad_ispan" | "private_source_versionless" | "base_not_in_chain" | "base_extent_too_large" | "too_many_values" | "dangling_source" | "too_many_ispans" => {
+            "too_many_ispans" => refusal == Refusal::ListTooLong { doc: a(D), detail: None },
+            "source_not_registered" | "bad_ispan" | "private_source_versionless" | "base_not_in_chain" | "base_extent_too_large" | "too_many_values" | "dangling_source" => {
                 refusal == Refusal::OwnFault(OwnFault::Shot { code: code.clone() })
             }
             "link_home_refused" | "old_refused" | "duplicate_original" | "read_with_in_links" | "retract_refused" | "original_refused" | "read_with_refused" => {
@@ -4275,6 +4282,17 @@ fn every_refusal_arm_carries_its_face_data() {
     assert_eq!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::OwnFault(OwnFault::StrayPlace { index: 0, draft: a(D) })));
     refuse("publication_over_budget", json!({"detail": "70000 in-lock reads priced over the budget of 65536"}));
     assert_eq!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::BudgetRace { detail: Some("70000 in-lock reads priced over the budget of 65536".into()) }));
+    // A full list is told by the document the board names, with its count; the
+    // same code with no site is the placement's budget, this library's own
+    // fault; and a site this client reads no address in rides verbatim.
+    for doc in [E, D] {
+        refuse("too_many_ispans", json!({"site": {"addr": doc}, "detail": "262145 of 262144"}));
+        assert_eq!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::ListTooLong { doc: a(doc), detail: Some("262145 of 262144".into()) }));
+    }
+    refuse("too_many_ispans", json!({}));
+    assert_eq!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::OwnFault(OwnFault::Shot { code: "too_many_ispans".into() })));
+    refuse("too_many_ispans", json!({"site": {"addr": "1.0.x"}}));
+    assert!(matches!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::Other(Halt::Refused(r))) if r.code == "too_many_ispans" && r.body["site"]["addr"] == "1.0.x"));
     refuse("not_owner", json!({"site": {"addr": D}}));
     assert_eq!(send(&p, &inputs(), &mut request).unwrap(), Sent::Refused(Refusal::UnownedDraft { draft: a(D) }));
     refuse("not_owner", json!({"site": {"addr": E}}));

@@ -6,6 +6,7 @@
 //! and `claimant == null` halts; the agent's containment act — and THE
 //! STOLEN ARM with its re-read rounds and the recovery read.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use skep_client::board::{Board, KeySetAnswer, Scope};
@@ -327,6 +328,119 @@ fn an_agents_account_at_the_boards_bound_of_keys_is_contained_whole() {
     assert!(done.containment && done.warnings.is_empty(), "{:?}", done.warnings);
 }
 
+/// The daemon, every request to it counted.
+///
+/// A past state never changes, so one asked for again is answered as it was:
+/// the count is the walk's, and the time is not.
+struct Counting {
+    http: PlainHttp,
+    past: Mutex<HashMap<Vec<u8>, (u16, Vec<u8>)>>,
+    asked: Arc<Mutex<Vec<Asked>>>,
+}
+
+/// One request counted: its path, and its body where it reads a past state.
+type Asked = (String, Vec<u8>);
+
+impl Dialer for Counting {
+    fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
+        let past = req.path == "/op-at";
+        self.asked.lock().unwrap().push((req.path.clone(), if past { req.body.clone() } else { Vec::new() }));
+        if !past {
+            return self.http.exchange(origin, req);
+        }
+        if let Some((status, body)) = self.past.lock().unwrap().get(&req.body) {
+            return Ok(Response { status: *status, headers: Headers::default(), body: body.clone() });
+        }
+        let answer = self.http.exchange(origin, req)?;
+        self.past.lock().unwrap().insert(req.body.clone(), (answer.status, answer.body.clone()));
+        Ok(answer)
+    }
+
+    fn stream(&self, origin: &Origin, head: &RequestHead, body: &mut dyn std::io::Read, on_interim: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+        self.http.stream(origin, head, body, on_interim)
+    }
+}
+
+/// A RECOVERY SEARCHES FOR EACH RECORD'S POSITION ONCE (AUTH-1929): the
+/// containment of fourteen keys reads the account's records again after each
+/// retirement, and searches the board's past for the genesis and for each
+/// retirement the one time, though the last reading holds fifteen records. A
+/// search opens with the discovery at position 0.
+#[test]
+fn a_recovery_of_many_keys_searches_for_each_records_position_once() {
+    let working: Vec<HybridSigner> = (0..14).map(|k| signer_from_seed(&[60 + k; 32])).collect();
+    let (_dir, _sd, board, store, sheet, _) = hired(&working);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let board = Board::new(board.dialed().clone(), Counting { http: PlainHttp::new(), past: Mutex::default(), asked: Arc::clone(&asked) });
+    let mut person = Scripted::new(containing(14));
+    let done = recover(&board, &store, &mut person, &options(Some(sheet), Some(false))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
+    assert!(done.retired.len() == 14 && done.warnings.is_empty(), "contained: {:?}", done.warnings);
+    let asked = asked.lock().unwrap();
+    let past: Vec<serde_json::Value> = asked.iter().filter(|(path, _)| path == "/op-at").map(|(_, body)| serde_json::from_slice(body).expect("a frame")).collect();
+    println!("MEASURE the containment of fourteen keys: {} reads at a position of {} requests", past.len(), asked.len());
+    let searches = |ty: &str| past.iter().filter(|read| read["at"] == 0 && read["frame"]["op"] == "find_links_ftt" && read["frame"]["q"]["ty"][0]["start"] == ty).count();
+    assert_eq!((searches(skep_client::board::T_ENROLL), searches(skep_client::board::T_RETIRE)), (1, 14), "the genesis, and each retirement, once");
+}
+
+/// THE STOLEN ARM THAT STOPS NAMES THE KEYS THAT STILL STAND: a hand holding
+/// the other anchor enrolls a key at each retirement's confirmation, past the
+/// eighth round before the enrollment and again after it. Each time the walk
+/// stops it says that the end is not guaranteed and names the key still
+/// enrolled, with its label; it goes on to enroll the new device all the same;
+/// and one warning, off the last look, names the last key.
+#[test]
+fn a_stolen_accounts_recovery_that_stops_names_the_keys_that_still_stand() {
+    let l = lose_the_device();
+    let board = Board::new(crate::common::origin_of(l.sd.port()), NoPast(PlainHttp::new()));
+    let (kept, _) = anchor_file(&l.anchors, "a");
+    let (_, other) = anchor_file(&l.anchors, "b");
+    let (hand, theirs) = (other.signer(), board_of(&l));
+    let planted = |k: usize| signer_from_seed(&[100 + k as u8; 32]);
+    // The old key and eight rounds, the enrollment, and eight rounds more.
+    const ENROLLMENT: usize = 9;
+    let mut script = vec![Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true)];
+    script.extend((0..18).map(|_| Script::Confirm(true)));
+    let mut person = Hooked::new(script);
+    person.on_confirm = Box::new(move |k, _| {
+        if k == ENROLLMENT {
+            return;
+        }
+        let token = wire_session(&theirs, 1, &hand);
+        let entry = Enrollment::new(HybridSigner::public_key(&planted(k)).clone(), false, Some(format!("planted {k}"))).unwrap();
+        wire_enroll(&theirs, &token, &hand, "1.0.1.0.1", "1.0.1", &[entry]).expect("the plant");
+        theirs.session_close(&token).unwrap();
+    });
+    let done = recover(&board, &l.store, &mut person, &options(Some(kept), Some(true))).unwrap_or_else(|h| panic!("{h}\n{}", person.inner.transcript.join("\n")));
+    let t = person.inner.transcript.join("\n");
+    let (before, last) = (fp_of(&planted(8)), fp_of(&planted(17)));
+    let KeySetAnswer::Set(set) = board.key_set("1.0.1").unwrap() else { panic!() };
+    assert!(set.enrolled(&last).is_some() && set.enrolled.iter().filter(|e| !e.anchor).count() == 2, "the premise: the last plant stands beside the new device");
+    assert_eq!((done.enrolled.as_slice(), set.enrolled(&l.new_fp).is_some()), (&[l.new_fp][..], true), "the new device is enrolled all the same");
+    let stops: Vec<&String> = person.inner.transcript.iter().filter(|line| line.contains("eight rounds and a hand still enrolling")).collect();
+    assert_eq!(stops.len(), 2, "{t}");
+    for (stop, key, label) in [(stops[0], before, "planted 8"), (stops[1], last, "planted 17")] {
+        assert!(stop.contains("TERMINATION IS NOT GUARANTEED") && stop.contains(&key.to_string()) && stop.contains(label) && stop.contains("`skep recover` again"), "{stop}");
+    }
+    let [warning] = done.warnings.as_slice() else { panic!("one warning: {:?}", done.warnings) };
+    assert!(warning.contains(&last.to_string()) && warning.contains("planted 17") && !warning.contains(&before.to_string()), "off the last look: {warning}");
+}
+
+/// A SEED TYPED WHERE A LOST ANCHOR IS ASKED FOR IS NEVER SHOWN (SP-15): a
+/// sheet spells its seed in the groups its fingerprint is spelled in, so the
+/// one can be typed for the other. The loss arm halts, saying that the answer
+/// names no single anchor and no part of it.
+#[test]
+fn a_seed_typed_for_a_lost_anchors_fingerprint_is_never_shown() {
+    let l = lose_the_device();
+    let groups = ["a1b2", "c3d4", "e5f6", "0718", "293a", "4b5c", "6d7e", "8f90", "1a2b", "3c4d", "5e6f", "7081", "92a3", "b4c5", "d6e7", "f809"];
+    for seed in [groups.concat(), groups.join(" ")] {
+        let mut person = Scripted::new(vec![Script::Answer(seed)]);
+        let halt = recover(&board_of(&l), &l.store, &mut person, &RecoverOptions { anchor_lost: true, ..options(None, Some(false)) }).expect_err("no anchor is named").to_string();
+        assert!(halt.contains("the answer names no single anchor"), "{halt}\n{}", person.transcript.join("\n"));
+        assert!(!groups.iter().any(|group| halt.contains(group)), "{halt}");
+    }
+}
+
 /// CONTAINED IS SAID ONLY WHERE THE LAST LOOK SHOWS IT: a hand holding the
 /// other custody anchor enrolls a device key at each confirmation, so after as
 /// many retirements as an account holds keys one stands. The walk names it,
@@ -387,7 +501,7 @@ fn the_stolen_arm_retires_what_the_thief_enrolls_between_rounds() {
     let planted_fp = fp_of(&planted);
     let thief_key = l.old.signer();
     let thief_board = board_of(&l);
-    let mut person = Hooked::new(vec![Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true), Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Answer("1.0.1.2".into())]);
+    let mut person = Hooked::new(vec![Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true), Script::Confirm(true), Script::Confirm(true), Script::Confirm(true), Script::Answer("a1b2c3d4 1.0.1.2".into())]);
     person.on_confirm = Box::new(move |i, _| {
         if i == 0 {
             let token = wire_session(&thief_board, 1, &thief_key);
@@ -411,6 +525,7 @@ fn the_stolen_arm_retires_what_the_thief_enrolls_between_rounds() {
     // thief's delegation stands in the cone; the loopback cell's line.
     assert!(person.inner.said("GENESES RETURNED") && person.inner.said("1.0.1.2: genesis written by"), "{t}");
     assert!(person.inner.said("WHICH OF THESE ARE ACTS OF YOUR OWN"), "the witness question (RES-184):\n{t}");
+    assert!(person.inner.said("word 1 of the answer is none of the addresses returned") && !t.contains("a1b2c3d4"), "an answer that names none is told by its place, never shown (SP-15):\n{t}");
     assert!(person.inner.said("THE BOUNDARY LINE"), "{t}");
     assert!(done.recovery_read.iter().any(|l| l.contains("NO REPORT at a loopback-bound notebook")), "{:?}", done.recovery_read);
     assert!(!done.recovery_read.iter().any(|l| l.contains("1.0.1.2 (genesis in")), "the marked handoff is not reported: {:?}", done.recovery_read);

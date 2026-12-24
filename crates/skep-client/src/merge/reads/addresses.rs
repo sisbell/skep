@@ -48,7 +48,8 @@ pub(in crate::merge) fn content_prefix(origin: &Address) -> String {
 /// # Errors
 ///
 /// An ispan whose `i_start` is no content I-address is the board's fault,
-/// named.
+/// named. A landing reads an image after its write too, so the face says
+/// nothing of what was written.
 pub(crate) fn ispans_of(imaged: &[ImageIspan]) -> Result<Vec<Ispan>, Halt> {
     let mut out: Vec<Ispan> = Vec::new();
     for r in imaged {
@@ -57,7 +58,7 @@ pub(crate) fn ispans_of(imaged: &[ImageIspan]) -> Result<Vec<Ispan>, Halt> {
             Halt::face(
                 "an `image` ispan is no content I-address",
                 format!("`{i_start}` has no `.0.1.` content marker before its ordinal"),
-                "this is a board fault; nothing was written",
+                "this is a board fault",
             )
         })?;
         if let Some(last) = out.last_mut() {

@@ -35,7 +35,7 @@ use std::fmt;
 use serde_json::Value;
 use skep_identity::{canonical_record, parse_enroll, Enrollment, Fingerprint};
 
-use crate::board::{acked_addr, answers, frames, Answer, Board, KeySetAnswer, Rejection, Token, T_ENROLL, T_RETIRE};
+use crate::board::{acked_addr, answers, frames, off_the_wire, Answer, Board, KeySetAnswer, Rejection, Token, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, RecordFrame, Signer};
 
@@ -201,8 +201,8 @@ impl Written<'_> {
 ///
 /// # Errors
 ///
-/// The death signal, a refusal of the read, an extent at the top of the
-/// ordinal range, and [`Board::op`]'s errors.
+/// The death signal, a refusal of the read, an extent that does not read or
+/// lies at the top of the ordinal range, and [`Board::op`]'s errors.
 pub fn next_content_ordinal(board: &Board, token: Option<&Token>, doc: &str) -> Result<(u64, u64), Halt> {
     ordinal_at(board, token, doc).map_err(Halt::from)
 }
@@ -219,9 +219,11 @@ pub fn next_content_ordinal(board: &Board, token: Option<&Token>, doc: &str) -> 
 /// # Errors
 ///
 /// The death signal is [`DepositHalt::SessionClosed`]; a refusal of the read
-/// is the board's; an extent at the top of the ordinal range, which leaves
-/// no ordinal after it, is the board's fault and halts before the insert,
-/// as is an answer that names no position; and [`Board::op`]'s errors.
+/// is the board's; an answer whose extent does not read is no answer the
+/// wire gives, never a home that holds nothing (SP-14); an extent at the top
+/// of the ordinal range, which leaves no ordinal after it, is the board's
+/// fault and halts before the insert, as is an answer that names no position;
+/// and [`Board::op`]'s errors.
 fn ordinal_at(board: &Board, token: Option<&Token>, doc: &str) -> Result<(u64, u64), DepositHalt> {
     match board.op(token, &frames::span_set(doc))? {
         Answer::Closed => Err(DepositHalt::SessionClosed(closed_face("reading the home's extent"))),
@@ -229,7 +231,7 @@ fn ordinal_at(board: &Board, token: Option<&Token>, doc: &str) -> Result<(u64, u
             if let Some(r) = Rejection::of(&v) {
                 return Err(r.refused(&v).into());
             }
-            let ordinal = answers::content_extent(&v).checked_add(1).ok_or_else(|| {
+            let ordinal = home_extent(&v)?.checked_add(1).ok_or_else(|| {
                 DepositHalt::Other(Halt::face(
                     format!("{doc} answered an extent with no ordinal after it"),
                     "`retrieve_doc_v_span_set` named a content extent at the top of the ordinal range, so no position \
@@ -248,6 +250,15 @@ fn ordinal_at(board: &Board, token: Option<&Token>, doc: &str) -> Result<(u64, u
             Ok((ordinal, as_of))
         }
     }
+}
+
+/// Returns the content extent of the home `v` is the span set of.
+///
+/// # Errors
+///
+/// An answer whose extent does not read is no answer the wire gives (SP-14).
+fn home_extent(v: &Value) -> Result<u64, Halt> {
+    answers::content_extent(v).ok_or_else(|| off_the_wire("retrieve_doc_v_span_set", crate::halt::clipped(&v.to_string(), 200)))
 }
 
 /// Returns the face of the death signal met while `during`.
@@ -273,7 +284,8 @@ pub(crate) fn closed_face(during: &str) -> Halt {
 ///
 /// The death signal on any of its three reads is the session's end and
 /// never a mismatch, and a refusal of any of them is the board's, surfaced
-/// as it answered — never a record that did not read back.
+/// as it answered — never a record that did not read back, nor is an extent
+/// that does not read: a good record's key would be retired for it (SP-14).
 fn read_back(board: &Board, token: Option<&Token>, home: &str, atom: &str, expected: &str) -> Result<bool, DepositHalt> {
     let closed = || DepositHalt::SessionClosed(closed_face("reading the record back"));
     let answered = |answer: Answer| -> Result<Value, DepositHalt> {
@@ -283,7 +295,7 @@ fn read_back(board: &Board, token: Option<&Token>, home: &str, atom: &str, expec
             None => Ok(v),
         }
     };
-    let extent = answers::content_extent(&answered(board.op(token, &frames::span_set(home))?)?);
+    let extent = home_extent(&answered(board.op(token, &frames::span_set(home))?)?)?;
     if extent == 0 {
         return Ok(false);
     }
@@ -768,6 +780,28 @@ mod tests {
         assert_eq!(halt.exit_code(), 3, "{halt}");
         assert!(halt.to_string().contains("an extent with no ordinal after it"), "{halt}");
         assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set"]);
+    }
+
+    /// A home whose length does not read is no home that holds nothing.
+    ///
+    /// Before the insert the deposit halts and sends none: at an ordinal of 1
+    /// the record would be written over the first. At the read-back it halts,
+    /// and is no record that did not read back, for which a good record's key
+    /// would be retired (SP-14).
+    #[test]
+    fn a_length_that_does_not_read_is_never_a_home_of_nothing() {
+        for unread in [json!({"as_of": 9, "resp": "span_set"}), json!({"as_of": 9, "resp": "span_set", "set": "x"}), json!({"as_of": 9, "resp": "span_set", "set": [{"start": "1.1", "width": "0.x"}]})] {
+            let said = unread.clone();
+            let fake = Fake::new(move |req| match fake::frame(req)["op"].as_str() {
+                Some("retrieve_doc_v_span_set") => fake::json(200, said.clone()),
+                other => panic!("nothing is read or sent past a length that does not read, and {other:?} was"),
+            });
+            let board = fake::board(&fake);
+            for halt in [Halt::from(deposit(&board, &token(), &retirement("x")).expect_err("no ordinal")), Halt::from(read_back(&board, Some(&token()), HOME, ATOM, "REC").expect_err("no mismatch"))] {
+                assert!(halt.exit_code() == 4 && halt.to_string().contains("retrieve_doc_v_span_set"), "{unread}: {halt}");
+            }
+            assert_eq!(fake.log(), ["POST /op retrieve_doc_v_span_set", "POST /op retrieve_doc_v_span_set"], "{unread}");
+        }
     }
 
     /// AUTH-5.5: a record that does not read back is never linked.

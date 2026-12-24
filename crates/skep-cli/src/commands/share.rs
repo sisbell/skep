@@ -421,14 +421,25 @@ fn keep_clause(grant: &Grant) -> String {
 ///
 /// # Errors
 ///
-/// Returns the decline ([`declined`]) on `no`, `n` or an empty answer, and
-/// after the third wrong one; and a halt where the confirmation is not
-/// answered, the act abandoned.
+/// [`confirm_by`]'s.
 fn confirm(consent: bool, what: &str, expected: &str, act: &str) -> Result<(), Stop> {
     if consent {
         return Ok(());
     }
-    let mut person = Terminal;
+    confirm_by(&mut Terminal, &mut |line| talk(line), what, expected, act)
+}
+
+/// Asks the typed confirmation of `person`, saying each wrong answer by `say`.
+///
+/// A wrong answer is never shown back: a seed can be pasted at any prompt,
+/// and what the act names is all the person needs (SP-15).
+///
+/// # Errors
+///
+/// Returns the decline ([`declined`]) on `no`, `n` or an empty answer, and
+/// after the third wrong one; and a halt where the confirmation is not
+/// answered, the act abandoned.
+pub(super) fn confirm_by(person: &mut dyn Person, say: &mut dyn FnMut(String), what: &str, expected: &str, act: &str) -> Result<(), Stop> {
     for _ in 0..3 {
         let typed = person
             .confirm_typed(Consent(Confirmation { text: format!("CONFIRM {what}"), expected: expected.to_string() }))
@@ -440,7 +451,7 @@ fn confirm(consent: bool, what: &str, expected: &str, act: &str) -> Result<(), S
         if typed.is_empty() || typed == "no" || typed == "n" {
             return Err(declined(act));
         }
-        talk(format!("`{typed}` is not what this act names ({expected}); type that, or `no`"));
+        say(format!("the answer is not what this act names ({expected}); type that, or `no`"));
     }
     Err(declined(act))
 }

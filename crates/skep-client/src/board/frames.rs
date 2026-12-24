@@ -629,6 +629,15 @@ pub fn read_link<S: AsRef<str>>(links: &[S]) -> Value {
     json!({"op": "read_link", "links": links.iter().map(AsRef::as_ref).collect::<Vec<&str>>()})
 }
 
+/// Builds `{"op":"follow_link","a":…,"slot":…}` (wire.md §Links (raw reads)).
+///
+/// It reads one slot of the link at `link`, 1 its `from`, 2 its `to` and 3
+/// its type: how a link is read whose value whole weighs more than one answer
+/// may, which `read_link` refuses `too_many_items`.
+pub(crate) fn follow_link(link: &str, slot: u64) -> Value {
+    json!({"op": "follow_link", "a": link, "slot": slot})
+}
+
 /// Builds `{"op":"doc_metadata","docs":[…]}` (wire.md §Namespace; PUB-8.12).
 ///
 /// It reads the publication bit and the chain's facts of each document of

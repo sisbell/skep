@@ -875,6 +875,44 @@ fn a_page_with_no_list_of_changes_is_no_page() {
     assert_eq!(answering(json!({"changes": []})).changes_key(6).unwrap(), ChangeKey::NoEntry);
 }
 
+/// A page that does not say where it ends, or whether more stands, is no page,
+/// and a `/health` that does not say the board's position is no answer.
+///
+/// Each member absent, `null` or of another type faults, naming the read: a
+/// guessed end passes changes over, a guessed `more` calls the feed read to
+/// its end, and a guessed head is position 0.
+#[test]
+fn an_end_a_more_or_a_head_that_is_not_said_is_no_answer_the_wire_gives() {
+    let answering = |body: Value| fake::board(&fake::Fake::new(move |_| fake::json(200, body.clone())));
+    let without = |body: &Value, member: &str, value: Option<Value>| {
+        let mut body = body.clone();
+        match value {
+            Some(value) => body[member] = value,
+            None => drop(body.as_object_mut().expect("an object").remove(member)),
+        }
+        body
+    };
+    let page = json!({"changes": [{"at": 6, "op": "insert"}], "last": 6, "more": false, "head": 9});
+    let health = json!({"ok": true, "log_position": 9, "chain_head": "00".repeat(32), "auth": {"claimant": null, "local_trust": true}});
+    assert!(matches!(answering(page.clone()).changes(None, &ChangesQuery { since: 5, ..ChangesQuery::default() }), Ok(ChangesAnswer::Page(ChangesPage { last: 6, more: false, .. }))), "the premise");
+    assert_eq!(answering(health.clone()).health().expect("the premise").log_position(), 9);
+    let unsaid = |right: &str| [None, Some(Value::Null), Some(json!("6")), Some(json!([])), Some(json!(-1)), Some(if right == "more" { json!(1) } else { json!(true) })];
+    for member in ["last", "more"] {
+        for value in unsaid(member) {
+            let body = without(&page, member, value);
+            let halt = answering(body.clone()).changes(None, &ChangesQuery { since: 5, ..ChangesQuery::default() }).expect_err("no page");
+            assert_eq!(halt.exit_code(), 4, "{body}: {halt}");
+            assert!(halt.to_string().contains("`/changes`") && halt.to_string().contains(&format!("`{member}`")), "{body}: {halt}");
+        }
+    }
+    for value in unsaid("log_position") {
+        let body = without(&health, "log_position", value);
+        let halt = answering(body.clone()).health().expect_err("no answer");
+        assert_eq!(halt.exit_code(), 4, "{body}: {halt}");
+        assert!(halt.to_string().contains("`/health`") && halt.to_string().contains("`log_position`"), "{body}: {halt}");
+    }
+}
+
 /// A board that says it takes uploads takes them; one that says it does not,
 /// that says nothing of them, or whose word is no truth value takes none.
 #[test]

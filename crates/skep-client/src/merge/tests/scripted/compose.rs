@@ -26,6 +26,42 @@
 
 use super::*;
 
+/// A MERGE'S RECORDS ARE FOUND PAST THE FIND'S BOUND: the board answers no
+/// find of more than two links, and gives pages of two, and seven records of
+/// the merge stand linked to the daughter, the newest on the last page. The
+/// composition goes by that one, as the lookup does, each side's links read a
+/// page at a time past the last; and where one page holds them all, one page is
+/// asked. And a side whose length does not read is no side that holds nothing
+/// (SP-14).
+#[test]
+fn a_merges_records_are_found_past_the_bound_of_one_find() {
+    const JOURNAL: &str = "1.0.1.0.80";
+    let (dialer, board, _) = open(World::race());
+    let merged = compose(&board, Some(&token()), &race_inputs()).expect("composed");
+    let daughter = format!("{D}.1.1");
+    let links: Vec<String> = (0..7).map(|k| file(&mut dialer.world(), JOURNAL, &merged.record, &[&daughter], Some(20 + k))).collect();
+    dialer.world().most_found = Some(2);
+    let refused = board.op(Some(&token()), &frames::find_links_ftt(K, &daughter)).expect("answered");
+    assert!(matches!(&refused, Answer::Document(v) if v["code"] == "too_many_items"), "the premise: {refused:?}");
+    let link = |r: Option<Record>| r.and_then(|r| r.link).map(|l| l.to_string());
+    let cursors = |dialer: &Scripted| dialer.frames("window_ftt").iter().map(|f| f["cur"].clone()).collect::<Vec<_>>();
+    dialer.clear();
+    let again = compose(&board, Some(&token()), &race_inputs()).expect("composed past the bound");
+    assert_eq!(link(again.prior), links.last().cloned(), "the newest, on the last page");
+    assert_eq!(cursors(&dialer), [Value::Null, json!(links[1]), json!(links[3]), json!(links[5])], "a page past each one's last");
+    assert_eq!(link(current(&board, Some(&token()), &a(K), &merged.key).expect("the lookup")), links.last().cloned());
+
+    dialer.world().most_found = None;
+    dialer.clear();
+    compose(&board, Some(&token()), &race_inputs()).expect("composed");
+    assert_eq!(cursors(&dialer), [Value::Null], "one page where it holds them all");
+    println!("MEASURE a merge's records, one side of 7 links: {} request", cursors(&dialer).len());
+
+    dialer.world().damaged = vec![("retrieve_doc_v_span_set", "/set", json!([{"start": "1.1", "width": "0.x"}]))];
+    let refused = compose(&board, Some(&token()), &race_inputs()).expect_err("a length that does not read");
+    assert!(matches!(&refused, Refusal::Halt(Halt::Halt(face)) if face.state.contains("`retrieve_doc_v_span_set`")), "{refused:?}");
+}
+
 /// The documents `dialer` served a `doc_metadata` for, in order.
 fn metadata_read(dialer: &Scripted) -> Vec<String> {
     dialer.frames("doc_metadata").iter().map(|f| f["docs"][0].as_str().unwrap().to_string()).collect()
@@ -62,7 +98,7 @@ fn compose_reads_in_the_records_order_and_writes_nothing() {
             "image",
             "retrieve_v",
             "doc_metadata",
-            "find_links_ftt"
+            "window_ftt"
         ],
         "every read at the head, none rebuilding a past state"
     );
@@ -337,7 +373,7 @@ fn a_version_begun_before_version_1_composes_over_the_documents_own_arrangement(
             "retrieve_v",
             "retrieve_v",
             "doc_metadata",
-            "find_links_ftt"
+            "window_ftt"
         ],
         "the trunk's metadata, the daughter's for its recorded base, the head's fence, the head and the daughter and their values, the head's fence again — nothing of `D`, all at the head"
     );
@@ -766,7 +802,7 @@ fn case_j_a_fork_of_a_published_version_merges_from_the_source_the_board_serves(
             "retrieve_v",
             "doc_metadata",
             "doc_metadata",
-            "find_links_ftt"
+            "window_ftt"
         ]
     );
     let metadata = metadata_read(&dialer);
@@ -1380,7 +1416,7 @@ fn a_draft_sides_base_is_read_off_the_board_and_a_named_one_must_agree() {
             "retrieve_v",
             "doc_metadata",
             "doc_metadata",
-            "find_links_ftt"
+            "window_ftt"
         ]
     );
     assert_eq!(

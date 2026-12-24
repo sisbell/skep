@@ -77,12 +77,20 @@
 //! grant to one account would be a grant to every account. So each list, each
 //! key's state and each write that goes by one halts naming the record, and
 //! no write is made after it: passed over, the record could be its key's
-//! latest, and a second grant would be written beside it. An address longer
-//! than this client holds (`answers::is_address`) is no failed read. In the
-//! caller's own doc 1, where only the caller's hand writes, it halts the read
-//! alike; in what another account wrote — a record [`held`] finds, a prefix
-//! [`privashed`] lists — nothing stands at it, and the record or the row is
-//! passed over, since any account may write one and nobody can take it away.
+//! latest, and a second grant would be written beside it. A board that
+//! refuses the read of a record ends it the same: a link that is not there,
+//! or not this reader's to see, is answered `null` and never by a refusal.
+//!
+//! Two records any account can write are no failed read: one that names an
+//! address longer than this client holds (`answers::is_address`), and one
+//! whose value weighs more than one answer may, which the board refuses
+//! `too_many_items` even alone. In the caller's own doc 1, where only the
+//! caller's hand writes, each halts the read alike; in what another account
+//! wrote — a record [`held`] finds, a prefix [`privashed`] lists — it is
+//! passed over, since nobody can take it away. It is no grant that opens
+//! anything: nothing stands at the one's address, and a grant names one prefix
+//! and one reader, which weigh nothing. As a revocation it counts all the
+//! same, told by its `from` alone.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -92,7 +100,7 @@ use skep_address::{document_of, Address, Level};
 use skep_identity::{entry_body_make_link, entry_body_make_link_replacing, entry_frame, unit_span, DocTerm, EntryBody, EntrySlot, LinkSlots};
 
 use crate::address::{doc_1_of, first_child, parent_account, parse_address};
-use crate::board::answers::SlotStarts;
+use crate::board::answers::{SlotAlone, SlotStarts};
 use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFault, Rejection, Token};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, Signer};
@@ -583,10 +591,10 @@ pub fn agent_space_of(account: &Address) -> Option<Address> {
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; a discovery that does not read, faced, and a record
-/// that does not, faced naming it (the module's doc); the death signal under
-/// `token` as a halt; this library's own fault, faced, where `account` is no
-/// address.
+/// `doc_not_registered`, and of a record's read, naming the record; a
+/// discovery that does not read, faced, and a record that does not, faced
+/// naming it (the module's doc); the death signal under `token` as a halt;
+/// this library's own fault, faced, where `account` is no address.
 ///
 /// # Panics
 ///
@@ -612,8 +620,8 @@ fn ledger(board: &Board, token: Option<&Token>, account: &str) -> Result<Ledger,
 /// # Errors
 ///
 /// [`read_records`]'s; a record naming an address longer than this client
-/// holds, faced naming it: its key cannot be told, and it could be the
-/// latest of any (the module's doc).
+/// holds, or too heavy to be read, faced naming it: its key cannot be told,
+/// and it could be the latest of any (the module's doc).
 fn own_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<LinkRecord>, Halt> {
     let mut records = Vec::with_capacity(links.len());
     for (link, read) in links.iter().zip(read_records(board, token, links)?) {
@@ -621,6 +629,7 @@ fn own_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result
             ReadBack::Record(record) => records.push(record),
             ReadBack::NoRecord => {}
             ReadBack::TooLong { .. } => return Err(unread_record(link, "it names an address longer than this client holds")),
+            ReadBack::TooHeavy(refusal) => return Err(refusal),
         }
     }
     Ok(records)
@@ -636,8 +645,9 @@ fn own_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; a discovery or a record of the doc 1 that does not
-/// read, faced, never an empty state (the module's doc); the death signal
+/// `doc_not_registered`, and of a record's read, naming the record; a
+/// discovery or a record of the doc 1 that does not read, faced, never an
+/// empty state (the module's doc); the death signal
 /// under `token` as a halt; this library's own fault, faced, where
 /// `issuer_account` is no address.
 ///
@@ -656,8 +666,9 @@ pub fn key_state(board: &Board, token: Option<&Token>, issuer_account: &str, pre
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; a discovery or a record of that doc 1 that does not
-/// read, faced (the module's doc); the death signal under `token` as a halt.
+/// `doc_not_registered`, and of a record's read, naming the record; a
+/// discovery or a record of that doc 1 that does not read, faced (the
+/// module's doc); the death signal under `token` as a halt.
 pub fn grant_at(board: &Board, token: Option<&Token>, at: &Address) -> Result<Option<(Grant, GrantState)>, Halt> {
     let Some(issuer) = issuer_of_record(at) else { return Ok(None) };
     Ok(ledger(board, token, &issuer.to_string())?.grant(at).cloned())
@@ -672,8 +683,9 @@ pub fn grant_at(board: &Board, token: Option<&Token>, at: &Address) -> Result<Op
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`; a discovery or a record of the doc 1 that does not
-/// read, faced, the record named, and no part of the list answered (the
+/// `doc_not_registered`, and of a record's read; a discovery or a record of
+/// the doc 1 that does not read, faced; in either, the record named, and no
+/// part of the list answered (the
 /// module's doc); the death signal under `token` as a halt; this library's
 /// own fault, faced, where `account` is no address.
 ///
@@ -696,25 +708,28 @@ pub fn issued(board: &Board, token: Option<&Token>, account: &str) -> Result<Vec
 /// address above it.
 ///
 /// A record that names an address longer than this client holds, or stands at
-/// one, is passed over: nothing it could open stands there, and any account
-/// may write one naming this one (the module's doc). A record of the issuer's
-/// doc 1 whose `from` is the grant withdraws it all the same, whatever its
-/// `to` names (PUB-5.13).
+/// one, is passed over, and so is one too heavy to be read: neither is a grant
+/// that opens anything, and any account may write one naming this one (the
+/// module's doc). A record of the issuer's doc 1 whose `from` is the grant
+/// withdraws it all the same, whatever its `to` names (PUB-5.13): the `from`
+/// of a heavy one is read by itself.
 ///
 /// # Errors
 ///
 /// The reads' halts; the board's refusal of a discovery other than
-/// `doc_not_registered`, and of `effective_owner`; a discovery or a record
-/// that does not read, faced, the record named, and no part of the list
-/// answered (the module's doc); the death signal under `token` as a halt;
-/// this library's own fault, faced, where `account` is no address.
+/// `doc_not_registered`, of `effective_owner`, and of a record's read but for
+/// its weight, the record named; a discovery or a record that does not read,
+/// faced, the record named, and no part of the list answered (the module's
+/// doc); the death signal under `token` as a halt; this library's own fault,
+/// faced, where `account` is no address.
 pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, Halt> {
     let me = address_of(account)?;
     let mut grants = Vec::new();
     let mut revoked: Vec<Address> = Vec::new();
     let named = links(board, Some(token), &frames::find_links_ftt(T_GRANT, account))?;
     for record in read_records(board, Some(token), &named)? {
-        // No link there, or an address in it past what this client holds.
+        // No link there, an address in it past what this client holds, or
+        // more in it than a grant or a revocation names.
         let ReadBack::Record(record) = record else { continue };
         let Some(issuer) = issuer_of_record(&record.at) else { continue };
         let [from] = record.from.as_slice() else { continue };
@@ -750,7 +765,14 @@ pub fn held(board: &Board, token: &Token, account: &str) -> Result<Vec<Grant>, H
         // list's worth.
         let homed = |frame: &Value| -> Result<Vec<String>, Halt> { Ok(links(board, Some(token), frame)?.into_iter().filter(|hit| crate::address::document_of(hit).as_deref() == Some(home.as_str())).collect()) };
         let hits = homed(&frames::find_links_ftt_from(T_GRANT, &grant.at.to_string()))?;
-        let withdrawn = read_records(board, Some(token), &hits)?.iter().any(|r| r.from() == Some(std::slice::from_ref(&grant.at)));
+        let mut withdrawn = false;
+        for (hit, record) in hits.iter().zip(read_records(board, Some(token), &hits)?) {
+            withdrawn |= match record {
+                ReadBack::Record(LinkRecord { from, .. }) | ReadBack::TooLong { from: Some(from) } => from == [grant.at.clone()],
+                ReadBack::TooHeavy(_) => from_alone(board, token, hit)?.as_ref() == Some(&grant.at),
+                ReadBack::TooLong { from: None } | ReadBack::NoRecord => false,
+            };
+        }
         if withdrawn {
             continue;
         }
@@ -819,8 +841,10 @@ pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Vec<Privashed>,
 /// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
 /// past the read before the frame or before its signed re-send;
 /// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
-/// halt as [`Refusal::Halt`], a lost acknowledgement whose read-back finds
-/// no grant standing with the `replaces` it sent among them.
+/// halt as [`Refusal::Halt`], a record of the issuer's that does not read or
+/// whose read is refused, nothing sent past it, and a lost acknowledgement
+/// whose read-back finds no grant standing with the `replaces` it sent among
+/// them.
 pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Address) -> Result<Grant, Refusal> {
     let account = address_of(issuer.account)?;
     if grantee.level() != Level::Account {
@@ -868,7 +892,8 @@ pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Add
 /// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
 /// past the read before the frame or before its signed re-send;
 /// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
-/// halt as [`Refusal::Halt`].
+/// halt as [`Refusal::Halt`], a record of the issuer's that does not read or
+/// whose read is refused, nothing sent past it, among them.
 pub fn privash(board: &Board, issuer: &Issuer<'_>, document: &Address) -> Result<Grant, Refusal> {
     let account = address_of(issuer.account)?;
     match document.level() {
@@ -1083,22 +1108,30 @@ fn links(board: &Board, token: Option<&Token>, frame: &Value) -> Result<Vec<Stri
 enum ReadBack {
     /// The record, every address of it.
     Record(LinkRecord),
-    /// No link is there for this reader, or the board refused the read of it.
+    /// No link is there for this reader.
     NoRecord,
     /// A record that names an address longer than this client holds, or
     /// stands at one (`answers::is_address`): its `from` where that slot
     /// names none, which is what a revocation is told by.
     TooLong { from: Option<Vec<Address>> },
+    /// A record whose value weighs more than one answer may, so that the board
+    /// refuses the read of it alone: that refusal, naming the record. It names
+    /// more than a grant or a revocation does in one slot, or in both.
+    TooHeavy(Halt),
 }
 
-impl ReadBack {
-    /// Returns the `from` slot's addresses, where the record has one read.
-    fn from(&self) -> Option<&[Address]> {
-        match self {
-            ReadBack::Record(record) => Some(&record.from),
-            ReadBack::TooLong { from } => from.as_deref(),
-            ReadBack::NoRecord => None,
-        }
+/// Returns the one address the `from` of the record at `link` names, read by
+/// itself; `None` where it names none, more than one, or one longer than this
+/// client holds.
+///
+/// # Errors
+///
+/// [`answers::slot_alone`]'s; the death signal as a halt.
+fn from_alone(board: &Board, token: &Token, link: &str) -> Result<Option<Address>, Halt> {
+    match answers::slot_alone(board, Some(token), link, 1)? {
+        SlotAlone::One(address) => Ok(parse_address(&address)),
+        SlotAlone::NotOne => Ok(None),
+        SlotAlone::Closed => Err(closed("reading a grant")),
     }
 }
 
@@ -1107,14 +1140,21 @@ impl ReadBack {
 /// # Errors
 ///
 /// [`record_of`]'s, an answer that is neither a list of one nor a refusal
-/// faced the same; the read's halts; the death signal as a halt.
+/// faced the same; the board's refusal of the read, naming the record, but
+/// for its weight ([`ReadBack::TooHeavy`]): a link that is not there is
+/// answered `null`, so a refusal says nothing of whether a record stands; the
+/// read's halts; the death signal as a halt.
 fn read_record(board: &Board, token: Option<&Token>, link: &str) -> Result<ReadBack, Halt> {
     let v = answered(board, token, &frames::read_link(&[link]), "reading a grant")?;
-    match answers::sole_entry(&v) {
-        Some(entry) => record_of(link, entry),
-        None if Rejection::of(&v).is_some() => Ok(ReadBack::NoRecord),
-        None => Err(unread_record(link, crate::halt::clipped(&v.to_string(), 200))),
+    if let Some(entry) = answers::sole_entry(&v) {
+        return record_of(link, entry);
     }
+    let Some(r) = Rejection::of(&v) else { return Err(unread_record(link, crate::halt::clipped(&v.to_string(), 200))) };
+    let refusal = r.refused_about(&v, &format!("the sharing record at {link}"));
+    if r.key() == "too_many_items" {
+        return Ok(ReadBack::TooHeavy(refusal));
+    }
+    Err(refusal)
 }
 
 /// Returns what the `read_link` entry of `link` says of it.
@@ -1144,12 +1184,13 @@ fn record_of(link: &str, entry: &Value) -> Result<ReadBack, Halt> {
 ///
 /// Where the board refuses a link's own read, or answers no list, each link
 /// is read alone ([`read_record`]) and judged by its own answer, so a
-/// refusal is that one link's — no record — and never the whole read's.
+/// refusal names the one link it is of.
 ///
 /// # Errors
 ///
-/// The first record of `links` that does not read, faced naming it; the
-/// reads' halts; the death signal as a halt.
+/// The first record of `links` that does not read, or whose own read is
+/// refused but for its weight, naming it; the reads' halts; the death signal
+/// as a halt.
 fn read_records(board: &Board, token: Option<&Token>, links: &[String]) -> Result<Vec<ReadBack>, Halt> {
     let mut records = Vec::with_capacity(links.len());
     let listed = answers::read_list(links, |list| frames::read_link(list), |frame| board.op_list(token, frame)?.ok_or_else(|| closed("reading a grant")), answers::answer_too_large, |index, entry, _| {

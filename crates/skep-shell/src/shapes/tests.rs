@@ -81,6 +81,11 @@ fn samples() -> Vec<(&'static str, Value)> {
             )
             .to_value(),
         ),
+        (
+            "BaseUnknownRefusal",
+            Refusal::shell(Name::BASE_UNKNOWN, json!({"reason": "bare_source", "side": "1.0.1.0.66", "source": "1.0.1.0.64", "hop": "1.0.1.0.64.1.1", "named": "1.0.1.0.64.1", "served": "1.0.1.0.64.2"})).to_value(),
+        ),
+        ("TwoDraftsRefusal", Refusal::shell(Name::TWO_DRAFTS, json!({})).to_value()),
         ("ShellRefusal", Refusal::shell(Name::SESSION_ENDED, json!({})).to_value()),
         ("ModeEvent", json!({"board": "b-0", "mode": "ENFORCING", "claimant": "1.0.1", "local_trust": false})),
         ("SessionDiedEvent", json!({"session": "s-0", "reason": sessions::closed()})),
@@ -366,7 +371,8 @@ fn the_file_names_every_shape_call_and_event() {
         "  unwritable?: string;\n  unwritable_class?: 'full' | 'read_only' | 'other';\n",
         "  opened_at?: number;\n  another_window?: true;\n",
         "export interface AnotherWindowEvent {\n  board: string;\n  another_window: boolean;\n}\n",
-        "export type Refusal = RefusedByBoard | HaltFace | BlockedFace | Unreachable | HeldLinesRefusal | WindowPartsOwedRefusal | LandingUnreadRefusal | NoOwnNodeRefusal | OtherPanelRefusal | MergeRefusal | ShellRefusal;\n",
+        "export type Refusal = RefusedByBoard | HaltFace | BlockedFace | Unreachable | HeldLinesRefusal | WindowPartsOwedRefusal | LandingUnreadRefusal | NoOwnNodeRefusal | OtherPanelRefusal | MergeRefusal | BaseUnknownRefusal | TwoDraftsRefusal | ShellRefusal;\n",
+        "export interface TwoDraftsRefusal {\n  kind: 'shell';\n  name: 'two_drafts';\n}\n",
         "export interface NoOwnNodeRefusal {\n  kind: 'shell';\n  name: 'no_own_node';\n  call: string;\n}\n",
         "export interface OtherPanelRefusal {\n  kind: 'shell';\n  name: 'other_panel';\n  draft: string;\n  doc?: string;\n  mint?: string;\n}\n",
         "export interface HeldLinesRefusal {\n  kind: 'shell';\n  name: 'held_lines';\n  doc: string;\n  held: number;\n}\n",

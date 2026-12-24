@@ -3,7 +3,9 @@
 //! The walk keeps the stolen order (R4 ahead of R3, `key_set` re-read after
 //! each retirement, the loop while any unaccounted non-anchor fingerprint
 //! stands, completion the read after R3's commit, termination not
-//! guaranteed said — AUTH-5.60 step 2's own order; AUTH-5.64's residual),
+//! guaranteed said, and where the rounds end with a hand still enrolling each
+//! key still enrolled named, and carried by one warning off the last look —
+//! AUTH-5.60 step 2's own order; AUTH-5.64's residual),
 //! and, in its child `loss`, the loss arm L0–L7 (`--anchor-lost`,
 //! AUTH-5.59's loss arm; AUTH-5.47). R0's reads in their order and R0's
 //! halts (the keyless face naming `skep keygen` then `skep recover`;
@@ -51,7 +53,7 @@ use crate::ceremony::handshake::{handshake, Session, Site};
 use crate::ceremony::import::{import_anchor, no_artifact_face, whose_account, ImportContext, ImportOutcome, ImportedAnchor, Whose};
 use crate::ceremony::preview::{declined, preview, Preview, PreviewSite, Previewed, Row};
 use crate::ceremony::reads::{r0, A4Cell, Act, Reads};
-use crate::derive::records::{credential_records, Hand, Records};
+use crate::derive::records::{credential_records, credential_records_from, Hand, Placed, Records};
 use crate::halt::Halt;
 use crate::person::{Confirmation, Consent, Person, Public, Question};
 use crate::sheet::{group_hex, render_inert, Facts};
@@ -217,7 +219,9 @@ fn reread(board: &Board, account: &str) -> Result<KeySet, Halt> {
 ///
 /// An anchor match is refused ahead of any frame, as are a `--lost` prefix
 /// matching no enrolled key or more than one; an abandoned pick; and a
-/// picked prefix naming no single key of the list.
+/// picked prefix naming no single key of the list, told by its place in the
+/// answer and never shown: a sheet spells its seed in the groups its
+/// fingerprint is spelled in, so the one can be typed for the other (SP-15).
 fn targets(person: &mut dyn Person, set: &KeySet, records: &Records, held: &[Fingerprint], lost: &[String]) -> Result<Vec<Fingerprint>, Halt> {
     let mut out = Vec::new();
     if !lost.is_empty() {
@@ -265,12 +269,12 @@ fn targets(person: &mut dyn Person, set: &KeySet, records: &Records, held: &[Fin
                     ),
                 }))
                 .map_err(|_| abandoned())?;
-            for token in answer.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()) {
+            for (n, token) in answer.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).enumerate() {
                 let prefix = token.to_ascii_lowercase();
                 let matches: Vec<&Fingerprint> = many.iter().filter(|f| f.to_hex().starts_with(&prefix)).collect();
                 match matches.as_slice() {
                     [one] => out.push(**one),
-                    _ => return Err(Halt::face(format!("`{prefix}` names no single key of the list"), "pick by a prefix of at least one R42 group", "re-run with `--lost <fp-prefix>`")),
+                    _ => return Err(Halt::face(format!("word {} of the answer names no single key of the list", n + 1), "pick by a prefix of at least one R42 group", "re-run with `--lost <fp-prefix>`")),
                 }
             }
             Ok(out)
@@ -425,11 +429,11 @@ fn recovery_read(board: &Board, person: &mut dyn Person, reads: &Reads, stolen: 
                 text: "WHICH OF THESE ARE ACTS OF YOUR OWN — a handoff (`skep handoff`), or beneath your agent space a hire? The key is the tell and you are the witness: your custody pile names your ANCHORED hires by address and label; an ANCHORLESS hire leaves no paper; a plant under a label you also use is told apart by the ADDRESS alone — and a plant you mark as your own is the class this read cannot close (AUTH RES-184). Answer the addresses, space-separated, or `none`:\n> ".into(),
             }))
             .map_err(|_| abandoned())?;
-        for token in answer.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty() && *t != "none") {
+        for (n, token) in answer.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).enumerate().filter(|(_, t)| *t != "none") {
             if returned.iter().any(|(s, _, _)| s == token) {
                 marked.push(token.to_string());
             } else {
-                say(person, "AUTH-5.89", format!("`{token}` is none of the addresses returned; ignored"));
+                say(person, "AUTH-5.89", format!("word {} of the answer is none of the addresses returned; ignored", n + 1));
             }
         }
     }
@@ -562,12 +566,13 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
             // retirement: what is read last is the look the act ends by.
             let mut set = reread(board, &reads.walk.set_account)?;
             let mut records = reads.records.clone();
+            let mut placed = Placed::of(&records);
             for _ in 0..MAX_ENROLLED_KEYS {
                 let Some(fp) = set.enrolled.iter().find(|e| !e.anchor && !retired.contains(&e.fingerprint)).map(|e| e.fingerprint) else { break };
                 retire_one(board, person, &session, &anchor.signer, &reads, &set, &records, &fp, &held, PreviewSite::RecoverDevice)?;
                 retired.push(fp);
                 set = reread(board, &reads.walk.set_account)?;
-                records = credential_records(board, &reads.walk.set_account, &own)?;
+                records = credential_records_from(board, &reads.walk.set_account, &own, &mut placed)?;
             }
             let standing: Vec<String> = set.enrolled.iter().filter(|e| !e.anchor).map(|e| row_text(&e.fingerprint, &records)).collect();
             if standing.is_empty() {
@@ -588,11 +593,15 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
         // The R4 rounds (a closure over the shared state).
         let mut set = reads.walk.set.clone();
         let mut records = reads.records.clone();
+        let mut placed = Placed::of(&records);
         let picked = targets(person, &set, &records, &held, &opts.lost)?;
         let kept: Vec<Fingerprint> = set.enrolled.iter().filter(|e| !e.anchor && !picked.contains(&e.fingerprint)).map(|e| e.fingerprint).collect();
         let mut accounted: Vec<Fingerprint> = kept;
         accounted.push(device.fingerprint);
-        let r4 = |person: &mut dyn Person, set: &mut KeySet, records: &mut Records, mut round_targets: Vec<Fingerprint>, retired: &mut Vec<Fingerprint>| -> Result<(), Halt> {
+        // It answers what still stands where the rounds end with a hand still
+        // enrolling: the keys the last look found that no act of the walk
+        // accounts for, said and handed back.
+        let mut r4 = |person: &mut dyn Person, set: &mut KeySet, records: &mut Records, mut round_targets: Vec<Fingerprint>, retired: &mut Vec<Fingerprint>| -> Result<Option<String>, Halt> {
             let mut rounds = 0usize;
             loop {
                 for fp in &round_targets {
@@ -608,21 +617,27 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
                     *set = reread(board, &reads.walk.set_account)?;
                 }
                 if !stolen {
-                    return Ok(());
+                    return Ok(None);
                 }
                 // The re-read after each round: a fingerprint appearing
                 // between rounds is shown as what it is.
                 *set = reread(board, &reads.walk.set_account)?;
                 let unaccounted: Vec<Fingerprint> = set.enrolled.iter().filter(|e| !e.anchor && !accounted.contains(&e.fingerprint) && !retired.contains(&e.fingerprint)).map(|e| e.fingerprint).collect();
                 if unaccounted.is_empty() {
-                    return Ok(());
+                    return Ok(None);
                 }
                 rounds += 1;
+                *records = credential_records_from(board, &reads.walk.set_account, &own, &mut placed)?;
                 if rounds > 8 {
-                    say(person, "AUTH-5.64 (residual)", "eight rounds and a hand still enrolling: TERMINATION IS NOT GUARANTEED — the walk stops here with that stated, never reported closed");
-                    return Ok(());
+                    let residual = format!(
+                        "eight rounds and a hand still enrolling: TERMINATION IS NOT GUARANTEED — the walk stops here with that stated, never reported closed; {} still enrolled at {}: {}; run `skep recover` again, which goes on from the set as it stands",
+                        unaccounted.len(),
+                        reads.walk.set_account,
+                        unaccounted.iter().map(|f| row_text(f, records)).collect::<Vec<_>>().join(", ")
+                    );
+                    say(person, "AUTH-5.64 (residual)", residual.clone());
+                    return Ok(Some(residual));
                 }
-                *records = credential_records(board, &reads.walk.set_account, &own)?;
                 say(person, "AUTH-5.64", format!("round {rounds}: {} fingerprint(s) ENROLLED SINCE THIS WALK BEGAN — {}", unaccounted.len(), unaccounted.iter().map(|f| row_text(f, records)).collect::<Vec<_>>().join(", ")));
                 round_targets = unaccounted;
             }
@@ -682,13 +697,12 @@ pub fn recover(board: &Board, store: &FileStore, person: &mut dyn Person, opts: 
                 Err(other) => return Err(other.into()),
             }
         }
-        if !stolen {
-            // The lost arm keeps R3 → R4.
-            r4(person, &mut set, &mut records, picked.clone(), &mut retired)?;
-        } else {
-            // Completion is the read made after R3's enroll commits.
-            r4(person, &mut set, &mut records, Vec::new(), &mut retired)?;
-        }
+        // The lost arm keeps R3 → R4; on the stolen arm, completion is the
+        // read made after R3's enroll commits. This pass is the last, so what
+        // it leaves standing is what the walk leaves: an earlier pass's keys
+        // are its first round's.
+        let last_targets = if stolen { Vec::new() } else { picked.clone() };
+        warnings.extend(r4(person, &mut set, &mut records, last_targets, &mut retired)?);
         Ok(Recovered { facts: Facts { account: account.clone(), principal: opts.principal, origin: board.dialed().clone() }, enrolled: vec![device.fingerprint], retired: retired.clone(), binding_line: None, containment: false, recovery_read: Vec::new(), warnings: warnings.clone() })
     })();
     // R5: the mirror's close — the session, and the placed copy destroyed.
@@ -737,6 +751,26 @@ mod tests {
     fn the_most_keys_an_account_holds_is_the_daemons_own_bound() {
         let policy = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skep-core/src/auth/policy/credential.rs")).expect("the daemon's credential policy");
         assert!(policy.contains(&format!("const MAX_ENROLLED_KEYS: usize = {MAX_ENROLLED_KEYS};")), "the daemon's bound is another than {MAX_ENROLLED_KEYS}");
+    }
+
+    /// A seed typed for a lost key's fingerprint is never shown (SP-15).
+    ///
+    /// Two keys this store does not hold are asked for by prefix: a word that
+    /// names neither, or both, halts by its place in the answer, and one that
+    /// names each is taken.
+    #[test]
+    fn a_picked_prefix_that_names_no_single_key_is_told_by_its_place() {
+        let set = set(&[(9, true), (1, false), (2, false)]);
+        let records = Records { account: "1.0.1".into(), records: Vec::new(), head: 9, floor: None, claim_entry: None, claimed: true };
+        let pick = |answer: &str| {
+            let mut person = crate::person::scripted::Scripted::new(vec![crate::person::scripted::Script::Answer(answer.into())]);
+            targets(&mut person, &set, &records, &[], &[])
+        };
+        let of = |n: usize| set.enrolled[n].fingerprint;
+        let (one, two) = (of(1).to_hex()[..8].to_string(), of(2).to_hex()[..8].to_string());
+        assert_eq!(pick(&format!("{one}, {two}")), Ok(vec![of(1), of(2)]));
+        let halt = pick(&format!("{one} zz-a1b2c3d4e5f6")).expect_err("no key").to_string();
+        assert!(halt.contains("word 2 of the answer names no single key of the list") && !halt.contains("a1b2"), "{halt}");
     }
 
     /// Returns a device key's public facts as the store's lookup answers them.

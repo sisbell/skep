@@ -113,8 +113,18 @@ struct World {
     /// What a row's `docs` hold in place of what the world says, by the row's
     /// position: a list that does not read.
     odd_docs: BTreeMap<u64, Value>,
+    /// What `read_link` answers of a link in place of what its row says.
+    odd_links: BTreeMap<String, Value>,
+    /// The links whose read is refused, in a list and alone, and by what code.
+    refused_links: BTreeMap<String, &'static str>,
+    /// `/changes` breaks the connection once this many more pages are served.
+    pages_left: Option<usize>,
+    /// The session dies once this many more pages are served.
+    dies_after: Option<usize>,
     /// `span_set` answers this extent for a document, whatever its text.
     extents: BTreeMap<String, u64>,
+    /// `span_set` answers this set for a document: one that does not read.
+    odd_sets: BTreeMap<String, Value>,
     /// `retrieve_v` answers a document's whole text, whatever width it asks.
     deliver_whole: BTreeSet<String>,
     /// The most positions one `retrieve_v` of a document is answered, and what
@@ -392,6 +402,9 @@ impl World {
                 if let Some(code) = d.refuse {
                     return Ok(rejected(code));
                 }
+                if let Some(set) = self.odd_sets.get(doc) {
+                    return Ok(reply(200, json!({"resp": "span_set", "as_of": self.position, "set": set})));
+                }
                 let extent = self.extents.get(doc).copied().unwrap_or(d.text.len() as u64);
                 let set = if extent == 0 { json!([]) } else { json!([{"start": "1.1", "width": format!("0.{extent}")}]) };
                 Ok(reply(200, json!({"resp": "span_set", "as_of": self.position, "set": set})))
@@ -424,14 +437,21 @@ impl World {
             "read_link" => {
                 // One entry an address of the list, `link` null in its place
                 // where no grant stands.
+                let asked: Vec<&str> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if let Some(code) = asked.iter().find_map(|link| self.refused_links.get(*link)) {
+                    return Ok(rejected(code));
+                }
                 let entry = |a: &str| {
+                    if let Some(said) = self.odd_links.get(a) {
+                        return json!({"at": null, "link": said, "time": null, "time_from": null});
+                    }
                     let Some(g) = self.grants.iter().find(|g| g.link == a) else {
                         return json!({"at": null, "link": null, "time": null, "time_from": null});
                     };
                     let slot = |addr: &str| json!([{"start": addr, "width": "0.1"}]);
                     json!({"at": null, "link": {"slots": [slot(&g.from), slot(&g.to), slot(super::consumer::T_GRANT)]}, "time": null, "time_from": null})
                 };
-                let links: Vec<Value> = frame["links"].as_array().into_iter().flatten().filter_map(Value::as_str).map(entry).collect();
+                let links: Vec<Value> = asked.into_iter().map(entry).collect();
                 Ok(reply(200, json!({"resp": "link_value", "as_of": self.position, "links": links})))
             }
             "universal_grants" => {
@@ -498,7 +518,18 @@ impl Dialer for Scripted {
         match req.path.as_str() {
             "/health" => Ok(reply(200, world.health())),
             "/op" => world.op(&frame),
-            path if path.starts_with("/changes?") => Ok(world.changes(path)),
+            path if path.starts_with("/changes?") => {
+                if world.dies_after == Some(0) {
+                    world.closed = true;
+                    return Ok(crate::board::fake::closed());
+                }
+                if world.pages_left == Some(0) {
+                    return Err(DialError::Io("the scripted board broke the connection".into()));
+                }
+                world.dies_after = world.dies_after.map(|n| n - 1);
+                world.pages_left = world.pages_left.map(|n| n - 1);
+                Ok(world.changes(path))
+            }
             path if path.starts_with("/chain?at=") => Ok(world.chain(path)),
             path => panic!("the consumer dialed a path the scripted board does not answer: {path}"),
         }
@@ -1629,8 +1660,8 @@ fn a_universal_grant_over_an_address_too_long_to_hold_leaves_the_rest_honored() 
 /// A ROW WHOSE DOCUMENTS DO NOT ALL READ IS A CHANGE NOT PLACED (SP-14): the
 /// document of it that reads is indexed all the same, the row is counted a
 /// change the feed could not place, whatever its op and whichever entry it is,
-/// a list that is none among them, and the state says so until a refresh
-/// clears the count, as it clears any such row's. The range goes on past it.
+/// a list that is none among them, and the state says so until a refresh finds
+/// that every row reads. The range goes on past it.
 #[test]
 fn a_row_whose_documents_do_not_all_read_is_a_change_not_placed() {
     let mut w = World::claimed();
@@ -1653,6 +1684,251 @@ fn a_row_whose_documents_do_not_all_read_is_a_change_not_placed() {
     world.lock().unwrap().odd_docs.clear();
     consumer.reindex(Who::Guest).unwrap();
     assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }), "{:?}", consumer.state(Who::Guest));
+    assert_eq!(found("gravel"), ["1.0.2.0.65"], "found once the row that names it reads");
+}
+
+/// A REFRESH READS THE DOCUMENT A DAMAGED ROW NAMED, AND SAYS COMPLETE ONLY
+/// THEN (SP-14). A row whose documents do not read names a document no other
+/// row does, on the board's own feed and on a session's drafts. Refreshed while
+/// the row is still damaged, its count stands and the state withholds
+/// complete, the count the walk's own and not added to the last; refreshed once
+/// the row reads, the document is found and the state is complete. No document
+/// is read twice by one refresh, whether the walk reads it or the units held
+/// do, a refused one among them; and a row that names no document is cleared
+/// each time, since it will never name one.
+#[test]
+fn a_refresh_finds_what_a_damaged_row_named_and_says_complete_only_then() {
+    let mut w = World::claimed();
+    w.publish("1.0.2.0.64", "pebble");
+    let at = w.publish("1.0.2.0.65", "gravel");
+    w.odd_docs.insert(at, json!(["1.0.x"]));
+    w.publish("1.0.2.0.66", "sand");
+    w.publish("1.0.2.0.66", "sand and silt");
+    w.publish("1.0.2.0.67", "clay");
+    w.publish("1.0.2.0.67", "clay");
+    w.bare();
+    w.draft("1.0.1.2.0.1", b"a draft");
+    let at = w.draft("1.0.1.2.0.3", b"a lost draft");
+    w.odd_docs.insert(at, json!([7]));
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    let tok = token();
+    consumer.widen(session(&tok)).unwrap();
+    let who = Who::Session(session(&tok));
+    world.lock().unwrap().docs.get_mut("1.0.2.0.67").unwrap().refuse = Some("withheld");
+    assert_eq!(consumer.state(Who::Guest), State::Unplaced { range: Range::Board, count: 2 }, "the damaged row and the bare one");
+    let reads_each = |dialer: &Scripted| {
+        let served = dialer.served.lock().unwrap();
+        let mut reads: BTreeMap<String, usize> = BTreeMap::new();
+        for s in served.iter().filter(|s| s.line == "POST /op retrieve_doc_v_span_set") {
+            *reads.entry(serde_json::from_slice::<Value>(&s.body).unwrap()["doc"].as_str().unwrap().to_string()).or_default() += 1;
+        }
+        reads
+    };
+    for _ in 0..2 {
+        world.lock().unwrap().changes_asked = 0;
+        dialer.clear();
+        consumer.reindex(who).unwrap();
+        assert_eq!(consumer.state(Who::Guest), State::Unplaced { range: Range::Board, count: 1 }, "the row is still damaged; the bare one is cleared");
+        assert!(matches!(consumer.state(who), State::Unplaced { .. }), "{:?}", consumer.state(who));
+        assert!(hits(&consumer, who, "gravel").is_empty() && hits(&consumer, who, "lost").is_empty());
+        let reads = reads_each(&dialer);
+        assert!(reads.contains_key("1.0.2.0.64") && reads.contains_key("1.0.2.0.67") && reads.contains_key("1.0.1.2.0.1") && reads.values().all(|n| *n == 1), "each document read once: {reads:?}");
+        consumer.poll().unwrap();
+        assert_eq!(consumer.state(Who::Guest), State::Unplaced { range: Range::Board, count: 1 }, "a poll counts it no second time");
+    }
+    {
+        let mut w = world.lock().unwrap();
+        w.odd_docs.clear();
+        w.changes_asked = 0;
+    }
+    dialer.clear();
+    consumer.reindex(who).unwrap();
+    assert_eq!((hits(&consumer, Who::Guest, "gravel"), hits(&consumer, who, "lost")), (vec!["1.0.2.0.65".to_string()], vec!["1.0.1.2.0.3".to_string()]));
+    assert!(matches!(consumer.state(Who::Guest), State::Complete { .. }) && matches!(consumer.state(who), State::Complete { .. }), "{:?}", consumer.state(who));
+    assert!(reads_each(&dialer).values().all(|n| *n == 1), "{:?}", reads_each(&dialer));
+}
+
+/// A REFRESH THAT DOES NOT END CLEARS NO COUNT: the session dies under its
+/// walk, or a page of the board's own feed is not answered, and the count
+/// stands as it stood, no range moved, so the state still withholds complete;
+/// the next poll goes on from where the last one ended, and a commit made
+/// meanwhile is indexed. A file saved after it says no more than it did.
+#[test]
+fn a_refresh_that_does_not_end_clears_no_count_and_the_next_poll_goes_on() {
+    let mut w = World::claimed();
+    let at = w.publish("1.0.2.0.65", "gravel");
+    w.odd_docs.insert(at, json!(["1.0.x"]));
+    w.draft("1.0.1.2.0.1", b"a draft");
+    let at = w.draft("1.0.1.2.0.3", b"a lost draft");
+    w.odd_docs.insert(at, json!([7]));
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    let tok = token();
+    consumer.widen(session(&tok)).unwrap();
+    let who = Who::Session(session(&tok));
+    let before = (consumer.state(Who::Guest), consumer.state(who));
+    assert_eq!(before.0, State::Unplaced { range: Range::Board, count: 1 });
+    consumer.save().unwrap();
+    let file = board_dir(consumer.dir(), &world).file(&BoardDir::published_name());
+    let ranges = |consumer: &Consumer<'_>| {
+        consumer.save().unwrap();
+        load_header(&file, Class::Guest).ranges.iter().map(|r| (r.held.position, r.bare_rows)).collect::<Vec<_>>()
+    };
+    let held = ranges(&consumer);
+
+    // The feed's page fails: the refresh is a halt.
+    world.lock().unwrap().pages_left = Some(0);
+    consumer.reindex(Who::Guest).expect_err("a page that is not answered");
+    world.lock().unwrap().pages_left = None;
+    assert_eq!((consumer.state(Who::Guest), ranges(&consumer)), (before.0.clone(), held.clone()), "nothing cleared, and no range moved");
+    // The session dies in the walk of its drafts, the board's own feed read.
+    world.lock().unwrap().dies_after = Some(1);
+    consumer.reindex(who).unwrap();
+    {
+        let mut w = world.lock().unwrap();
+        assert!(w.closed, "the premise: the session died");
+        (w.dies_after, w.closed) = (None, false);
+    }
+    assert_eq!(consumer.state(who), before.1, "the supplement's count stands");
+    world.lock().unwrap().publish("1.0.2.0.68", "chalk");
+    consumer.poll().unwrap();
+    assert_eq!(hits(&consumer, Who::Guest, "chalk"), ["1.0.2.0.68"], "the next poll goes on");
+    assert_eq!(consumer.state(Who::Guest), State::Unplaced { range: Range::Board, count: 1 }, "and counts the row no second time");
+}
+
+/// What a refresh costs over an index of 300 documents with one change not
+/// placed: the feed's pages, and each document once.
+#[test]
+fn a_refresh_costs_the_feeds_pages_and_each_document_once() {
+    let mut w = World::claimed();
+    for i in 0..300 {
+        w.publish(&format!("1.0.2.0.{}", 100 + i), "some words");
+    }
+    let at = w.publish("1.0.2.0.900", "gravel");
+    w.odd_docs.insert(at, json!(["1.0.x"]));
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    dialer.clear();
+    consumer.reindex(Who::Guest).unwrap();
+    let pages = dialer.lines().iter().filter(|line| line.starts_with("GET /changes")).count();
+    let documents = dialer.reads_of("retrieve_doc_v_span_set");
+    println!("MEASURE a refresh over 300 documents and one change not placed: {pages} pages, {documents} documents, {} requests", dialer.lines().len());
+    // The head's member and the account's home stand beside the 300.
+    assert_eq!((pages, documents), (2, 302));
+}
+
+/// THE INDEX HONORS A GRANT BY ITS WHOLE SLOTS (PUB-5.15): a link whose `to`
+/// names this account and another, or whose `from` names two documents, is no
+/// grant, and widens nothing; one that names one of each is; and a revocation
+/// names one record, whatever its `to` holds beside the account.
+#[test]
+fn the_index_honors_a_grant_by_its_whole_slots() {
+    let slot = |addresses: &[&str]| json!(addresses.iter().map(|a| json!({"start": a, "width": "0.1"})).collect::<Vec<_>>());
+    let link = |from: &[&str], to: &[&str]| json!({"slots": [slot(from), slot(to), slot(&[super::consumer::T_GRANT])]});
+    let mut w = World::claimed();
+    for (k, word) in [(1u64, "two readers"), (2, "two documents"), (3, "one of each"), (4, "withdrawn")] {
+        w.draft(&format!("1.0.2.0.{}", 66 + k), word.as_bytes());
+        w.grants.push(GrantRow { link: format!("1.0.2.0.1.0.2.{k}"), from: format!("1.0.2.0.{}", 66 + k), to: SUB_ACCOUNT.to_string() });
+    }
+    w.grants.push(GrantRow { link: "1.0.2.0.1.0.2.5".to_string(), from: "1.0.2.0.1.0.2.4".to_string(), to: SUB_ACCOUNT.to_string() });
+    w.odd_links.insert("1.0.2.0.1.0.2.1".into(), link(&["1.0.2.0.67"], &[SUB_ACCOUNT, "1.0.9"]));
+    w.odd_links.insert("1.0.2.0.1.0.2.2".into(), link(&["1.0.2.0.68", "1.0.2.0.1"], &[SUB_ACCOUNT]));
+    w.odd_links.insert("1.0.2.0.1.0.2.5".into(), link(&["1.0.2.0.1.0.2.4"], &[SUB_ACCOUNT, "1.0.9"]));
+    let world = shared(w);
+    let (b, dialer) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    let tok = token();
+    consumer.widen(session(&tok)).unwrap();
+    let under: Vec<String> = dialer.lines().iter().filter_map(|line| line.split_once("under=1.0.2").map(|(_, rest)| rest.split('&').next().unwrap().to_string())).collect();
+    assert_eq!(under, [".0.69"], "the one range a grant opens: {:?}", dialer.lines());
+    let who = Who::Session(session(&tok));
+    assert_eq!((hits(&consumer, who, "each"), hits(&consumer, who, "readers"), hits(&consumer, who, "documents")), (vec!["1.0.2.0.69".to_string()], Vec::new(), Vec::new()));
+}
+
+/// A LINK THE INDEX COULD NOT READ IS ASKED FOR AGAIN (SP-14): one whose entry
+/// does not read, and one whose own read the board refuses, are remembered as
+/// nothing, the grants beside them honored; at the next poll both read, and
+/// each is honored. A link refused for its weight is asked for once, and never
+/// again, since it would be refused at every poll; and what was read once is
+/// not read again.
+#[test]
+fn a_link_the_index_could_not_read_is_asked_for_again_and_a_heavy_one_once() {
+    for (what, code) in [("an entry that does not read", None), ("a refused read", Some("internal")), ("a heavy link", Some("too_many_items"))] {
+        let mut w = World::claimed();
+        for k in 1..=2u64 {
+            w.draft(&format!("1.0.2.0.{}", 66 + k), format!("words{k}").as_bytes());
+            w.grants.push(GrantRow { link: format!("1.0.2.0.1.0.2.{k}"), from: format!("1.0.2.0.{}", 66 + k), to: SUB_ACCOUNT.to_string() });
+        }
+        let bad = "1.0.2.0.1.0.2.2".to_string();
+        match code {
+            Some(code) => drop(w.refused_links.insert(bad.clone(), code)),
+            None => drop(w.odd_links.insert(bad.clone(), json!({"slots": [[{"width": "0.1"}], [{"start": SUB_ACCOUNT, "width": "0.1"}], []]}))),
+        }
+        let world = shared(w);
+        let (b, dialer) = board(&world);
+        let tmp = tempfile::tempdir().unwrap();
+        let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+        let tok = token();
+        consumer.widen(session(&tok)).unwrap();
+        let who = Who::Session(session(&tok));
+        assert_eq!((hits(&consumer, who, "words1"), hits(&consumer, who, "words2")), (vec!["1.0.2.0.67".to_string()], Vec::new()), "{what}: the rest of the set as it answered");
+        {
+            let mut w = world.lock().unwrap();
+            w.odd_links.clear();
+            w.refused_links.clear();
+            w.position += 1;
+        }
+        let asked = |dialer: &Scripted| {
+            let served = dialer.served.lock().unwrap();
+            served.iter().filter(|s| s.line == "POST /op read_link").map(|s| serde_json::from_slice::<Value>(&s.body).unwrap()["links"].clone()).collect::<Vec<_>>()
+        };
+        dialer.clear();
+        consumer.poll().unwrap();
+        if code == Some("too_many_items") {
+            assert_eq!(asked(&dialer), Vec::<Value>::new(), "{what}: never asked for again");
+            assert!(hits(&consumer, who, "words2").is_empty(), "{what}");
+        } else {
+            assert_eq!(asked(&dialer), [json!([bad])], "{what}: asked for again, alone");
+            assert_eq!(hits(&consumer, who, "words2"), ["1.0.2.0.68"], "{what}: honored once it reads");
+        }
+        dialer.clear();
+        consumer.poll().unwrap();
+        assert_eq!(asked(&dialer), Vec::<Value>::new(), "{what}: read once");
+    }
+}
+
+/// A document whose length does not read keeps its last text, its refusal
+/// recorded in the word of a delivery that does not read, and the poll goes on:
+/// read as nothing, it would be indexed as empty over what it said (SP-14).
+#[test]
+fn a_document_whose_length_does_not_read_keeps_its_last_text() {
+    let mut w = World::claimed();
+    w.publish("1.0.2.0.64", "pebble");
+    let world = shared(w);
+    let (b, _) = board(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let consumer = Consumer::open(&b, SearchDir::new(tmp.path())).unwrap();
+    consumer.poll().unwrap();
+    {
+        let mut w = world.lock().unwrap();
+        w.publish("1.0.2.0.64", "boulder");
+        w.odd_sets.insert("1.0.2.0.64".into(), json!([{"start": "1.1", "width": "0.x"}]));
+        w.publish("1.0.2.0.65", "sand");
+    }
+    consumer.poll().expect("the poll goes on");
+    assert_eq!((hits(&consumer, Who::Guest, "pebble"), hits(&consumer, Who::Guest, "sand")), (vec!["1.0.2.0.64".to_string()], vec!["1.0.2.0.65".to_string()]));
+    assert_eq!(published_refusals(&consumer, &world), [("1.0.2.0.64".to_string(), "not_a_delivery".to_string())]);
 }
 
 /// The discovery reads the links it has not read a list: `n` grant-typed

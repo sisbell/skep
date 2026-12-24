@@ -217,7 +217,8 @@ fn text_of(board: &Board, token: Option<&Token>, member: &str) -> Result<Option<
             },
         }
     };
-    let extent = answers::content_extent(&answered(&frames::span_set(member))?);
+    let v = answered(&frames::span_set(member))?;
+    let extent = answers::content_extent(&v).ok_or_else(|| shape_face(&v))?;
     if extent == 0 {
         return Ok(Some(Vec::new()));
     }
@@ -444,4 +445,31 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
         ));
     }
     Ok(PolicySet { document, created: created.created, version, published: true, at: acked_at(&v), policy })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::board::fake::{self, Fake};
+
+    /// A policy version whose length does not read is no empty policy.
+    ///
+    /// Read as nothing, a door's rules would be read as none (SP-14); a
+    /// version that holds nothing is one of no text.
+    #[test]
+    fn a_policy_whose_length_does_not_read_is_never_an_empty_one() {
+        let text = |set: serde_json::Value| {
+            let fake = Fake::new(move |req| match fake::frame(req)["op"].as_str() {
+                Some("retrieve_doc_v_span_set") => fake::json(200, json!({"as_of": 9, "resp": "span_set", "set": set.clone()})),
+                other => panic!("nothing is read past the length here, and {other:?} was"),
+            });
+            text_of(&fake::board(&fake), None, "1.0.1.0.5.1")
+        };
+        assert_eq!(text(json!([])), Ok(Some(Vec::new())), "a version of no text");
+        for unread in [serde_json::Value::Null, json!("1.1"), json!([{"start": "1.1", "width": "0.x"}])] {
+            assert!(text(unread.clone()).is_err(), "{unread}");
+        }
+    }
 }

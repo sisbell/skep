@@ -223,7 +223,7 @@ fn each_call_writes_the_replaces_record_where_a_record_stands_and_none_where_non
         };
         assert_eq!(record, None, "{name}: no record stood, none written");
         assert!(dialer.frames("set_arrangement").len() == 1, "{name}: the act stands: {:?}", dialer.ops());
-        assert!(dialer.ops().contains(&"find_links_ftt".to_string()), "{name}: the links of the kind to the draft read: {:?}", dialer.ops());
+        assert!(dialer.ops().contains(&"window_ftt".to_string()), "{name}: the links of the kind to the draft read: {:?}", dialer.ops());
         assert!(dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty() && dialer.frames("create_new_document").is_empty(), "{name}: nothing of a record: {:?}", dialer.ops());
         assert_eq!(dialer.world().rows.len(), rows + 1, "{name}: the one write alone");
         assert!(dialer.world().standing(S).1.is_none(), "{name}: the marker cleared");

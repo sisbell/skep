@@ -1175,14 +1175,18 @@ fn clipped(text: &str) -> String {
 }
 
 /// Returns the merge's refusal for a window read's fault.
+///
+/// The parts are read before a shot, and again after one: where its answer was
+/// lost, and for the acknowledgment of a landing by the panel's route. So no
+/// face of it says what was written.
 fn refused(fault: Fault, writer: &Writer<'_>) -> Refusal {
     match fault {
         Fault::Unreadable(doc) => Refusal::Unreadable(doc),
         Fault::NoSuchDocument(doc) => Refusal::NoSuchDocument(doc),
         Fault::SessionEnded => session_ended("reading the merge's window parts", writer.reader.on_end()),
         Fault::Halt(h) => Refusal::Halt(h),
-        Fault::Busy => Refusal::Halt(Halt::face("the board was busy reading a window's records", "scan_busy or history_busy past the bounded reissues", "run this again in a moment; nothing was written")),
-        Fault::Shape { op, body } => Refusal::Halt(Halt::face(format!("`{op}` answered a document this client cannot read"), body, "this board is not speaking the wire this client expects; nothing was written")),
+        Fault::Busy => Refusal::Halt(Halt::face("the board was busy reading a window's records", "scan_busy or history_busy past the bounded reissues", "run this again in a moment")),
+        Fault::Shape { op, body } => Refusal::Halt(Halt::face(format!("`{op}` answered a document this client cannot read"), body, "this board is not speaking the wire this client expects")),
         other => own_fault_face("a window read met a fault it does not expect", format!("{other}")),
     }
 }

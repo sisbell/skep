@@ -10,7 +10,8 @@
 //! moment the way a developer on a throwaway board would — the confirmation
 //! typed, the anchor files placed under the provider's own directory, the
 //! re-type declined, no artifact held. Every answer is said on the `Talk`
-//! stream, naming the moment and what was done and never the seed: the
+//! stream, naming the moment and what was done and never the seed, nor any
+//! text a script typed, which may be one (CLIENT-1332; SP-15): the
 //! sheet a walk shows is kept in this process where a script runs, so its
 //! `retype sheet` can type it back, and dropped by the auto arm, which types
 //! no seed — it leaves the process nowhere. The native statements — those
@@ -242,7 +243,8 @@ impl DevArm {
     /// Answers a typed confirmation (consent).
     ///
     /// The auto arm types the row asked for; a script types the row, `no`,
-    /// or its own text.
+    /// or its own text, which is answered as it stands and never said: a
+    /// typed import that lost its first word reads as one, its seed the text.
     ///
     /// # Errors
     ///
@@ -260,7 +262,8 @@ impl DevArm {
                 Ok("no".to_string())
             }
             Answering::Script(Answer::Typed(t)) => {
-                self.say(format_args!("the confirmation `{text}` is answered `{t}`"));
+                let row = if t.trim().eq_ignore_ascii_case(expected) { "the row asked for" } else { "not the row asked for" };
+                self.say(format_args!("the confirmation `{text}` is answered in the script's own text, {row} (the text is not shown)"));
                 Ok(t)
             }
             Answering::Script(other) => self.wrong_kind("the confirmation", &other),
@@ -406,6 +409,38 @@ mod tests {
         let said = lines.lock().unwrap().join("\n");
         assert!(said.contains("another moment's kind") && said.contains("ImportTyped"), "{said}");
         assert!(!said.contains("5e5e"), "the seed never reaches TALK: {said}");
+    }
+
+    /// Checks that a line understood as another form shows no seed either.
+    ///
+    /// A typed import that lost its first word parses as a confirmation in
+    /// text, and one with its two words swapped as itself. Each is met by
+    /// every moment: no part of the seed, nor the prefix, is said on `Talk`,
+    /// and the confirmation is answered with the text all the same, the arm
+    /// saying whether it is the row.
+    #[test]
+    fn no_part_of_a_seed_is_said_for_a_line_that_is_understood() {
+        const GROUPS: [&str; 16] =
+            ["a1b2", "c3d4", "e5f6", "0718", "293a", "4b5c", "6d7e", "8f90", "1a2b", "3c4d", "5e6f", "7081", "92a3", "b4c5", "d6e7", "f809"];
+        const PREFIX: &str = "9e8d7c6b";
+        let (whole, grouped) = (GROUPS.concat(), GROUPS.join(" "));
+        for (line, confirms) in [(format!("typed {whole} {PREFIX}"), true), (format!("typed {grouped} {PREFIX}"), true), (format!("import typed {PREFIX} {whole}"), false), (format!("import typed {whole} {PREFIX}"), false)] {
+            let answers = crate::script::parse(&line).expect("a line the grammar knows");
+            for moment in MOMENTS {
+                let (talk, lines) = talk();
+                let said = ask(&DevArm::script(answers.clone(), talk), moment);
+                let talked = lines.lock().unwrap().join("\n");
+                assert!(!talked.is_empty() && !GROUPS.iter().chain([&PREFIX]).any(|part| talked.contains(part)), "`{line}` at {moment}: {talked}");
+                if confirms && moment == "confirm" {
+                    assert_eq!(said, Said::Row(line["typed ".len()..].to_string()), "the moment is answered with the text");
+                    assert!(talked.contains("not the row asked for"), "{talked}");
+                }
+            }
+        }
+        let (talk, lines) = talk();
+        assert_eq!(ask(&DevArm::script(vec![Answer::Typed("ROW".into())], talk), "confirm"), Said::Row("ROW".into()));
+        let talked = lines.lock().unwrap().join("\n");
+        assert!(talked.contains("own text, the row asked for") && !talked.contains("ROW"), "{talked}");
     }
 
     /// Checks that a sheet too short to type off abandons the walk.

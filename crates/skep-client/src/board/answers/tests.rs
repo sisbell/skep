@@ -18,10 +18,10 @@ fn the_reads_decode_the_wires_own_examples() {
     assert_eq!(addrs(&json!({"as_of":9,"n":2,"resp":"count"})), None, "no discovery's answer");
     let link = json!({"as_of":9,"links":[{"at":null,"link":{"slots":[[{"start":"1.0.1.0.1.0.1.1","width":"0.0.0.0.0.0.0.5"}],[{"start":"1.0.1.0.64.0.1.1","width":"0.0.0.0.0.0.0.6"}],[{"start":"1.0.1.0.65.0.1.1","width":"0.0.0.0.0.0.0.1"}]]},"time":null,"time_from":null}],"resp":"link_value"});
     let entry = sole_entry(&link).expect("a list of one");
-    assert_eq!((link_from(entry), link_to(entry)), (Some("1.0.1.0.1.0.1.1"), Some("1.0.1.0.64.0.1.1")));
-    assert_eq!(link_to(&json!({"at":null,"link":null,"time":null,"time_from":null})), None);
-    assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[{"start":"1.1","width":"0.5"}]})), 5);
-    assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[]})), 0);
+    assert_eq!((link_slot_starts(entry, 0), link_slot_starts(entry, 1)), (SlotStarts::Starts(vec!["1.0.1.0.1.0.1.1"]), SlotStarts::Starts(vec!["1.0.1.0.64.0.1.1"])));
+    assert_eq!(link_slot_starts(&json!({"at":null,"link":null,"time":null,"time_from":null}), 1), SlotStarts::NoLink);
+    assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[{"start":"1.1","width":"0.5"}]})), Some(5));
+    assert_eq!(content_extent(&json!({"as_of":9,"resp":"span_set","set":[]})), Some(0));
     // `<!-- wire: response compare -->`: the report's one pair; and
     // `<!-- wire: response compare_page -->`, a page of one, which is no
     // report — its pairs are read with the pages after it or not at all.
@@ -228,6 +228,9 @@ fn every_list_of_an_answer_is_read_whole_or_said_unread() {
     let found = json!({"as_of": 9, "resp": "addrs", "addrs": ["1.0.1.0.1.0.2.1", "1.0.1.0.1.0.2.2"]});
     held("addrs", &found, "/addrs", &no_address, |v| addrs(v).map(|found| found.into_iter().map(str::to_string).collect()));
 
+    let page = json!({"as_of": 9, "resp": "page", "window": {"batch": ["1.0.1.0.1.0.2.1", "1.0.1.0.1.0.2.2"], "exhausted": true, "next": "1.0.1.0.1.0.2.2"}});
+    held("page", &page, "/window/batch", &no_address, |v| link_page(v).map(|page| page.batch));
+
     let claim = json!({"claim": "1.0.1.0.1.0.2.4", "old": "1.0.1.0.64.0.2.1", "new": "1.0.1.0.65.0.2.1", "home": "1.0.1.0.1", "active": false});
     let answer = json!({"as_of": 9, "resp": "claims", "claims": [claim, with(&claim, "active", None)]});
     let mut damaged: Vec<Value> = ["claim", "old", "new", "home"].iter().flat_map(|member| [with(&claim, member, None), with(&claim, member, Some(json!("1.0.0.1")))]).collect();
@@ -283,6 +286,35 @@ fn every_list_of_an_answer_is_read_whole_or_said_unread() {
     for none in [json!({"at": 7}), json!({"link": {}}), json!({"link": {"slots": []}})] {
         assert_eq!(link_slot_starts(&none, 1), SlotStarts::Unread, "{none}");
     }
+}
+
+/// A document's length is what its span set says, or is said unread.
+///
+/// A set with no span at the content's first position, a set of none among
+/// them, is a document that holds nothing. A set that is absent or no list, a
+/// span with no start, a width that does not parse and an answer of another
+/// kind are no length: read as nothing, a record would be written over the
+/// first, and a document's text would be taken out of the index.
+#[test]
+fn a_length_that_does_not_read_is_never_nothing() {
+    let extent = |set: Value| content_extent(&json!({"as_of": 9, "resp": "span_set", "set": set}));
+    assert_eq!(extent(json!([{"start": "1.1", "width": "0.5"}, {"start": "2.1", "width": "0.3"}])), Some(5), "content before links");
+    assert_eq!((extent(json!([])), extent(json!([{"start": "2.1", "width": "0.3"}]))), (Some(0), Some(0)), "no content stands");
+    for unread in [
+        Value::Null,
+        json!("1.1"),
+        json!({"start": "1.1", "width": "0.5"}),
+        json!([{"start": "1.1", "width": "0.x"}]),
+        json!([{"start": "1.1", "width": 5}]),
+        json!([{"start": "1.1"}]),
+        json!([{"width": "0.5"}]),
+        json!([7]),
+    ] {
+        assert_eq!(extent(unread.clone()), None, "{unread}");
+    }
+    assert_eq!(content_extent(&json!({"as_of": 9, "resp": "span_set"})), None, "no set");
+    assert_eq!(content_extent(&json!({"resp": "rejected", "code": "withheld"})), None, "a refusal");
+    assert_eq!(content_extent(&json!({"as_of": 9, "resp": "addrs", "set": []})), None, "another answer");
 }
 
 /// A record's value is a delivery's composite item, `atom` or `atom_hex`.

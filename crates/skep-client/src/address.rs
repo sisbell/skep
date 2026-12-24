@@ -61,6 +61,10 @@ pub fn first_child(account: &str) -> String {
 }
 
 /// Returns an account's doc 1 at its computable address (AUTH-2.109; M3's pin).
+///
+/// It is the identity fold's own arithmetic over the dotted text, and this
+/// module's suite holds the two equal: the document a record is homed in is
+/// the one the board looks for it in.
 pub fn doc_1_of(account: &str) -> String {
     format!("{account}.0.1")
 }
@@ -278,6 +282,20 @@ mod tests {
     fn the_first_ordinary_document_is_the_namespaces_own() {
         assert_eq!(FIRST_ORDINARY_DOCUMENT, u64::from(skep_namespace::FIRST_ORDINARY_DOCUMENT));
         assert!(1 < MAILBOX_SLOT && MAILBOX_SLOT < FIRST_ORDINARY_DOCUMENT);
+    }
+
+    /// An account's first document is the one the identity fold computes.
+    ///
+    /// Where either arithmetic moves alone, this fails and names the account:
+    /// for a top-level account, one under another node, an agent's and a
+    /// deeper one, the text this crate builds is the fold's address in the
+    /// wire's spelling.
+    #[test]
+    fn an_accounts_first_document_is_the_folds_own() {
+        for account in ["1.0.5", "1.0.1", "1.3.0.5", "1.0.5.1.1", "1.0.5.2.7.1.9"] {
+            let parsed = parse_address(account).expect("an account's address");
+            assert_eq!(doc_1_of(account), skep_identity::doc_1_of(&parsed).to_string(), "{account}");
+        }
     }
 
     /// The mailbox's slot is the namespace's own constant, held.

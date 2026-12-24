@@ -17,14 +17,21 @@
 //! kept | placed                     the kept-or-placed answer
 //! abandon                           the person leaves at this moment
 //! ```
+//!
+//! **A line may hold a seed**, whatever the grammar makes of it: a mistyped
+//! `import typed` is a refused line or another form's, and a seed can be
+//! pasted anywhere. So a refused line is named by its number alone, and an
+//! answer's `Debug` shows no text and no prefix typed (CLIENT-1332; SP-15).
 
 use std::fmt;
 use std::path::PathBuf;
 
 /// One scripted answer.
 ///
-/// Its `Debug` shows a typed import's seed as `…`, as `skep-client`'s
-/// `Imported` does, so no `Talk` line that names an answer carries a seed.
+/// Its `Debug` shows what was typed as `…` — a confirmation's text, an
+/// import's seed and its prefix, which a line that swaps the two or drops a
+/// word puts in each other's place — so no `Talk` line that names an answer
+/// carries a seed.
 #[derive(Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Answer {
@@ -60,16 +67,14 @@ impl fmt::Debug for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Answer::Confirm(yes) => f.debug_tuple("Confirm").field(yes).finish(),
-            Answer::Typed(text) => f.debug_tuple("Typed").field(text).finish(),
+            Answer::Typed(_) => f.write_str("Typed(…)"),
             Answer::RetypeSheet(n) => f.debug_tuple("RetypeSheet").field(n).finish(),
             Answer::RetypeWrong => f.write_str("RetypeWrong"),
             Answer::RetypeDeclined => f.write_str("RetypeDeclined"),
             Answer::Destination(path) => f.debug_tuple("Destination").field(path).finish(),
             Answer::ImportFile(path) => f.debug_tuple("ImportFile").field(path).finish(),
             Answer::ImportSheet(n) => f.debug_tuple("ImportSheet").field(n).finish(),
-            Answer::ImportTyped { fingerprint_prefix, .. } => {
-                f.debug_struct("ImportTyped").field("seed_hex", &format_args!("…")).field("fingerprint_prefix", fingerprint_prefix).finish()
-            }
+            Answer::ImportTyped { .. } => f.write_str("ImportTyped(…)"),
             Answer::ImportNeither => f.write_str("ImportNeither"),
             Answer::Kept => f.write_str("Kept"),
             Answer::Placed => f.write_str("Placed"),
@@ -78,21 +83,20 @@ impl fmt::Debug for Answer {
     }
 }
 
-/// A script line the grammar refuses: its number and the line.
+/// A script line the grammar refuses, by its number.
 ///
-/// An `import typed` line is named by its form alone, since the words after
-/// the form may be a seed.
+/// No word of the line is carried, since any of them may be a seed's: what
+/// makes the line one the grammar refuses may be the very word that would
+/// have said so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptError {
     /// The line's number, counted from 1.
     pub line: usize,
-    /// The line, trimmed — `import typed …` for a typed import's.
-    pub text: String,
 }
 
 impl fmt::Display for ScriptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "script line {}: `{}` is no answer the grammar knows", self.line, self.text)
+        write!(f, "script line {} is no answer the grammar knows; the line is not shown, since it may hold a seed", self.line)
     }
 }
 
@@ -112,8 +116,7 @@ pub fn parse(text: &str) -> Result<Vec<Answer>, ScriptError> {
             continue;
         }
         let words: Vec<&str> = line.split_whitespace().collect();
-        let shown = if words.starts_with(&["import", "typed"]) { "import typed …" } else { line };
-        let refused = || ScriptError { line: i + 1, text: shown.to_string() };
+        let refused = || ScriptError { line: i + 1 };
         let index = |w: Option<&&str>| -> Result<usize, ScriptError> {
             match w {
                 None => Ok(0),
@@ -149,7 +152,7 @@ mod tests {
     /// Checks that every form parses and a line of no form is refused.
     ///
     /// A comment and a blank line are skipped, and the refused line is named
-    /// by its number.
+    /// by its number alone.
     #[test]
     fn the_script_grammar_parses_every_form_and_refuses_the_rest() {
         let text = "# a comment\n\nconfirm yes\nconfirm no\ntyped a wrong row\nretype sheet\nretype sheet 1\nretype wrong\nretype declined\ndestination /tmp/a\nimport file /tmp/k\nimport sheet\nimport typed 00ff abcd\nimport neither\nkept\nplaced\nabandon\n";
@@ -159,8 +162,8 @@ mod tests {
         assert_eq!(answers[4], Answer::RetypeSheet(1));
         assert_eq!(answers[10], Answer::ImportTyped { seed_hex: "00ff".into(), fingerprint_prefix: "abcd".into() });
         let e = parse("confirm yes\nconfirm maybe\n").unwrap_err();
-        assert_eq!((e.line, e.text.as_str()), (2, "confirm maybe"));
-        assert!(e.to_string().contains("line 2"));
+        assert_eq!(e, ScriptError { line: 2 });
+        assert!(e.to_string().contains("line 2") && !e.to_string().contains("maybe"), "{e}");
     }
 
     /// Checks that the grammar refuses every near miss of its fixed forms.
@@ -202,17 +205,51 @@ mod tests {
 
     /// Checks that a typed seed prints nowhere.
     ///
-    /// A typed import's seed is in no text the script's values print: its
-    /// answer's `Debug` shows the seed as `…`, and a refused `import typed`
-    /// line is named by its form alone.
+    /// What was typed is in no text the script's values print: an answer's
+    /// `Debug` shows a typed import and a typed confirmation as `…`, whichever
+    /// of the words the seed is, and every other answer as the derive would.
     #[test]
     fn a_typed_seed_prints_nowhere() {
-        let answers = parse("import typed 5e5e5e5e abcd").unwrap();
-        let shown = format!("{answers:?}");
-        assert!(shown.contains("ImportTyped") && shown.contains("abcd") && !shown.contains("5e5e"), "{shown}");
-        let e = parse("kept\nimport typed 5e5e5e5e\n").unwrap_err();
-        assert_eq!((e.line, e.text.as_str()), (2, "import typed …"));
-        assert!(!e.to_string().contains("5e5e"), "{e}");
+        for line in ["import typed 5e5e5e5e abcd", "import typed abcd 5e5e5e5e", "typed 5e5e5e5e abcd"] {
+            let shown = format!("{:?}", parse(line).unwrap());
+            assert!(shown.contains("yped(…)") && !shown.contains("abcd") && !shown.contains("5e5e"), "{shown}");
+        }
         assert_eq!(format!("{:?}", Answer::RetypeSheet(2)), "RetypeSheet(2)", "every other answer prints as the derive would");
+    }
+
+    /// A made-up seed's sixteen groups of four hex digits, no two alike.
+    const GROUPS: [&str; 16] =
+        ["a1b2", "c3d4", "e5f6", "0718", "293a", "4b5c", "6d7e", "8f90", "1a2b", "3c4d", "5e6f", "7081", "92a3", "b4c5", "d6e7", "f809"];
+    /// A made-up fingerprint prefix, beside that seed.
+    const PREFIX: &str = "9e8d7c6b";
+
+    /// Checks that no word of a refused line is shown, whatever it holds.
+    ///
+    /// A line that misspells a typed import, or loses, joins or adds a word,
+    /// holds the seed as surely as the form itself, in one word or in its
+    /// groups. Neither the refusal's words nor its `Debug` carries a group of
+    /// it or the prefix, and each names the line by its number.
+    #[test]
+    fn no_part_of_a_seed_is_shown_for_a_line_that_is_refused() {
+        let (whole, grouped) = (GROUPS.concat(), GROUPS.join(" "));
+        for opening in ["imprt typed", "Import typed", "import tpyed", "importtyped", "import", "", "retype sheet", "import sheet", "confirm", "kept", "abandon", "import neither"] {
+            for seed in [&whole, &grouped] {
+                for prefix in [PREFIX, ""] {
+                    let line = format!("{opening} {seed} {prefix}");
+                    let e = parse(&format!("kept\n# a comment\n{line}\nplaced\n")).expect_err(&line);
+                    assert_eq!(e.line, 3, "`{line}`");
+                    for shown in [e.to_string(), format!("{e:?}")] {
+                        assert!(shown.contains('3'), "the line's number: {shown}");
+                        assert!(!GROUPS.iter().chain([&PREFIX]).any(|part| shown.contains(part)), "`{line}` is shown: {shown}");
+                    }
+                }
+            }
+        }
+        // A typed import with a word too few or too many, and a confirmation
+        // in text that lost its text.
+        for line in [format!("import typed {whole}"), format!("import typed {grouped} {PREFIX}"), "typed".to_string()] {
+            let e = parse(&line).expect_err(&line);
+            assert!(!GROUPS.iter().chain([&PREFIX]).any(|part| format!("{e} {e:?}").contains(part)), "{e}");
+        }
     }
 }

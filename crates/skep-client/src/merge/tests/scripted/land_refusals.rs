@@ -603,7 +603,7 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     );
     assert_eq!(
         dialer.ops(),
-        ["find_links_ftt", "doc_metadata"],
+        ["window_ftt", "doc_metadata"],
         "the merger's newest record for the key, by the links of the kind to the daughter, the one side but the head, then the one read of X, as it stands"
     );
     nothing_sent("a landing into X");
@@ -676,7 +676,7 @@ fn an_edit_past_the_drafts_closing_fence_is_past_p_and_the_draft_landing_refuses
     // The frames of a composition no hand edits, counted from 1.
     let (dialer, board, _) = open(draft_landing_world());
     compose(&board, Some(&token()), &draft_inputs()).expect("composed untouched");
-    let first_find = dialer.served_index("find_links_ftt");
+    let first_find = dialer.served_index("window_ftt");
     let head = format!("{D}.2");
     {
         let served = dialer.served.lock().unwrap();

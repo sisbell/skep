@@ -6,7 +6,9 @@
 //! at the address it answered, a content read bounded to the credential
 //! atoms that discovery returned (`retrieve_v` at the atom's position, the
 //! I→V inversion over `image`, AUTH-2.114), the bisection over `/op-at` for
-//! each record's position (at most 2·⌈log₂ head⌉ + 3 probes, AUTH-5.68), and
+//! each record's position (at most 2·⌈log₂ head⌉ + 3 probes, AUTH-5.68) — once
+//! a walk, where the walk hands each reading the positions it has found
+//! ([`Placed`]), since a position never changes (AUTH-1929) — and
 //! the hand: at a record carrying its own `sig` — every record above the
 //! claim — the key that verifies it over the `record` frame, this store's
 //! own keys first, then a trial over the set that opens the home's account
@@ -20,6 +22,9 @@
 //! exit (§2.3) — and the order is derived position-free, genesis-first
 //! (AUTH-2.100) plus link-address order (AUTH-5.69); the position and the
 //! hand are then not derivable and the face asserts neither (§9 item 50).
+//! A link of the class that does not read, or whose read the board refuses,
+//! ends the read naming it (SP-14): passed over, a key's record would be
+//! missing and nothing would say so.
 //! The label a fingerprint carries is the one on the record that first
 //! enrolled it (AUTH-5.69).
 //!
@@ -39,6 +44,7 @@ use skep_identity::{parse_record_value, signer_of, BoardTerm, CredentialRecord, 
 
 use crate::address::{document_of, parent_account, parse_address, within_principal_depth};
 use crate::board::answers::ImageIspan;
+use crate::board::answers::{SlotAlone, SlotStarts};
 use crate::board::{answers, frames, guest_closed, off_the_wire, Answer, AtAnswer, Board, ChangeKey, KeySet, KeySetAnswer, ListFault, Rejection, T_CLAIM, T_ENROLL, T_RETIRE};
 use crate::halt::Halt;
 
@@ -501,15 +507,19 @@ fn set_opening_at(board: &Board, account: &str, at: u64) -> Result<Option<KeySet
 ///
 /// It is the ispans its content I-addresses are arranged in, off
 /// `retrieve_doc_v_span_set` and `image` — every ispan the home arranges, the
-/// image read in pages where it holds more than one answer carries — and
-/// none where the I-map does not read whole, so the home's records read as
-/// unreadable and never as another position's bytes.
+/// image read in pages where it holds more than one answer carries.
 ///
 /// # Errors
 ///
-/// [`Board::guest`]'s errors, and [`answers::whole_image_read`]'s.
+/// [`Board::guest`]'s errors, and [`answers::whole_image_read`]'s; the
+/// board's refusal of the home's extent, and an extent or an I-map that does
+/// not read whole, never a home with no record in it (SP-14).
 fn inversion(board: &Board, home: &str) -> Result<Vec<ImageIspan>, Halt> {
-    let extent = answers::content_extent(&board.guest(&frames::span_set(home))?);
+    let v = board.guest(&frames::span_set(home))?;
+    if let Some(r) = Rejection::of(&v) {
+        return Err(r.refused_about(&v, &format!("the length of {home}, a credential record's home")));
+    }
+    let extent = answers::content_extent(&v).ok_or_else(|| off_the_wire("retrieve_doc_v_span_set", format!("of {home}: {}", crate::halt::clipped(&v.to_string(), 200))))?;
     if extent == 0 {
         return Ok(Vec::new());
     }
@@ -554,32 +564,138 @@ fn components(address: &str) -> Vec<u128> {
     address.split('.').filter_map(|c| c.parse().ok()).collect()
 }
 
-/// Reads the first `to` and the first `from` of each of `links`, in order:
-/// what a record's link names as its subject and as its atom.
+/// A link's first `to` and first `from`: what a record's link names as its
+/// subject and as its atom. Neither, where no link of this account's is there.
+type Ends = (Option<String>, Option<String>);
+
+/// Returns the ends the `read_link` entry of `link` names.
 ///
-/// The links go a wire list's worth a `read_link` list
-/// ([`answers::read_list`]), each `(link, home)` read by its link. An
-/// absent link, and one whose end does not read, answers `None` for that
-/// end, as a list of one answers it. Where the board refuses a link's own
-/// read, or answers no list, each link is read alone and judged by its own
-/// answer: a refusal is then that one link's, read as no record, and never
-/// the whole read's.
+/// `link: null`, the answer of an address no link stands at, names none.
 ///
 /// # Errors
 ///
-/// The reads' halts.
-fn link_ends(board: &Board, links: &[(String, String)]) -> Result<Vec<(Option<String>, Option<String>)>, Halt> {
-    let ends_of = |entry: &Value| (answers::link_to(entry).map(str::to_string), answers::link_from(entry).map(str::to_string));
+/// An end that does not read, naming the link and never as an end that names
+/// nothing (SP-14).
+fn ends_of(link: &str, entry: &Value) -> Result<Ends, Halt> {
+    let first = |starts: Vec<&str>| starts.first().map(|start| (*start).to_string());
+    match (answers::link_slot_starts(entry, 1), answers::link_slot_starts(entry, 0)) {
+        (SlotStarts::NoLink, _) | (_, SlotStarts::NoLink) => Ok((None, None)),
+        (SlotStarts::Starts(to), SlotStarts::Starts(from)) => Ok((first(to), first(from))),
+        (SlotStarts::Unread, _) | (_, SlotStarts::Unread) => Err(off_the_wire("read_link", format!("the credential link at {link} does not read: {}", crate::halt::clipped(&entry.to_string(), 200)))),
+    }
+}
+
+/// Reads the ends of the one link at `link`, a link of `account`'s where its
+/// `to` names it.
+///
+/// A link the board refuses for its weight alone is told by its `to`, read by
+/// itself ([`answers::slot_alone`]). The discovery matches by overlap, so it
+/// finds the credential links of an account beneath this one, or above it,
+/// whose hand may be another's, and an enrollment's `from` may name as many
+/// positions as a frame holds: such a link is no record of this account's, and
+/// never ends its read.
+///
+/// # Errors
+///
+/// The reads' halts; the board's refusal of the read, naming the link, but of
+/// a heavy one that names another account; and [`ends_of`]'s.
+fn ends_alone(board: &Board, link: &str, account: &str) -> Result<Ends, Halt> {
+    let v = board.guest(&frames::read_link(&[link]))?;
+    if let Some(entry) = answers::sole_entry(&v) {
+        return ends_of(link, entry);
+    }
+    let Some(r) = Rejection::of(&v) else { return Err(off_the_wire("read_link", format!("the credential link at {link} does not read: {}", crate::halt::clipped(&v.to_string(), 200)))) };
+    if r.key() == "too_many_items" {
+        match answers::slot_alone(board, None, link, 2)? {
+            SlotAlone::One(to) if to == account => {}
+            SlotAlone::One(_) | SlotAlone::NotOne => return Ok((None, None)),
+            SlotAlone::Closed => return Err(guest_closed()),
+        }
+    }
+    Err(r.refused_about(&v, &format!("the credential link at {link}")))
+}
+
+/// Reads the ends of each of `links`, the class's links a discovery for
+/// `account` answered, in order.
+///
+/// The links go a wire list's worth a `read_link` list
+/// ([`answers::read_list`]), each `(link, home)` read by its link. Where the
+/// board refuses a link's own read, or answers no list, each link is read
+/// alone and judged by its own answer ([`ends_alone`]).
+///
+/// # Errors
+///
+/// The reads' halts; the first link that does not read, or whose own read is
+/// refused, naming it.
+fn link_ends(board: &Board, links: &[(String, String)], account: &str) -> Result<Vec<Ends>, Halt> {
     let addresses: Vec<&str> = links.iter().map(|(link, _)| link.as_str()).collect();
     let mut ends = Vec::with_capacity(links.len());
-    let listed = answers::read_list(&addresses, |list| frames::read_link(list), |frame| board.guest_list(frame), answers::answer_too_large, |_, entry, _| {
-        ends.push(ends_of(entry));
+    let listed = answers::read_list(&addresses, |list| frames::read_link(list), |frame| board.guest_list(frame), answers::answer_too_large, |index, entry, _| {
+        ends.push(ends_of(addresses[index], entry));
         true
     });
     match listed {
-        Ok(()) => Ok(ends),
+        Ok(()) => ends.into_iter().collect(),
         Err(ListFault::Read(halt)) => Err(halt),
-        Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => addresses.iter().map(|link| Ok(answers::sole_entry(&board.guest(&frames::read_link(&[link]))?).map_or((None, None), ends_of))).collect(),
+        Err(ListFault::Refused { .. } | ListFault::Shape { .. }) => addresses.iter().map(|link| ends_alone(board, link, account)).collect(),
+    }
+}
+
+/// The positions a walk's readings of the records have found, by the link's
+/// address.
+///
+/// A walk that reads an account's records again after each of its own writes
+/// hands each reading the last one's ([`credential_records_from`]), so each
+/// record's position is searched for once (AUTH-1929: a position never
+/// changes, and may be cached). A position that was not found is not kept: the
+/// link may have been minted after the head that reading took, and is asked
+/// for again.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Placed {
+    /// Each link's position and base, the claim link's among them.
+    links: HashMap<String, (u64, Option<u64>)>,
+    /// The retention floor the searches met, if any.
+    floor: Option<u64>,
+}
+
+impl Placed {
+    /// Returns the positions `records` found.
+    #[cfg(feature = "acting")]
+    pub(crate) fn of(records: &Records) -> Placed {
+        Placed { links: records.records.iter().filter_map(|r| Some((r.link.clone(), (r.position?, r.base)))).collect(), floor: records.floor }
+    }
+
+    /// Returns the position `link` was minted at, searched for by `frame` up
+    /// to `head` where no reading has found it.
+    ///
+    /// # Errors
+    ///
+    /// [`position_of`]'s.
+    fn position(&mut self, board: &Board, frame: &Value, link: &str, head: u64) -> Result<Option<u64>, Halt> {
+        if let Some((position, _)) = self.links.get(link) {
+            return Ok(Some(*position));
+        }
+        let (position, floor) = position_of(board, frame, link, head)?;
+        self.floor = floor.or(self.floor);
+        if let Some(position) = position {
+            self.links.insert(link.to_string(), (position, None));
+        }
+        Ok(position)
+    }
+
+    /// Returns the base of the record at `link`, at `position`, asked for
+    /// where no reading has found it.
+    ///
+    /// # Errors
+    ///
+    /// [`base_of`]'s.
+    fn base(&mut self, board: &Board, link: &str, position: u64) -> Result<Option<u64>, Halt> {
+        if let Some((_, Some(base))) = self.links.get(link) {
+            return Ok(Some(*base));
+        }
+        let base = base_of(board, position)?;
+        self.links.insert(link.to_string(), (position, base));
+        Ok(base)
     }
 }
 
@@ -592,13 +708,28 @@ fn link_ends(board: &Board, links: &[(String, String)]) -> Result<Vec<(Option<St
 /// # Errors
 ///
 /// Any of its reads' errors; the bisection's probes halt on the death
-/// signal and on history reads that stay busy.
+/// signal and on history reads that stay busy. A link of the class that does
+/// not read, or whose own read the board refuses, halts naming it (the
+/// module's doc), but where `link: null` says that none is there.
 pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, PublicKey)]) -> Result<Records, Halt> {
+    credential_records_from(board, account, own, &mut Placed::default())
+}
+
+/// Reads the account's credential records as [`credential_records`] does,
+/// handed the positions `placed` a walk has found.
+///
+/// The records are read again whole, so one another hand wrote is found; only
+/// the search for a position already found, and for its base, is not made
+/// again. What this reading finds is kept in `placed` for the next.
+///
+/// # Errors
+///
+/// [`credential_records`]'s.
+pub(crate) fn credential_records_from(board: &Board, account: &str, own: &[(Fingerprint, PublicKey)], placed: &mut Placed) -> Result<Records, Halt> {
     let health = board.health()?;
     let head = health.log_position();
     let claimed = health.claimant().is_some();
     let term = board.board_term()?;
-    let mut floor: Option<u64> = None;
 
     // The attestation boundary: the claim link's position.
     let mut claim_entry = None;
@@ -606,9 +737,7 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
         if let Some(claimant) = health.claimant() {
             let frame = frames::find_links_ftt_from(T_CLAIM, claimant);
             if let Some(link) = board.guest_addrs(&frame)?.first() {
-                let (pos, f) = position_of(board, &frame, link, head)?;
-                claim_entry = pos;
-                floor = floor.or(f);
+                claim_entry = placed.position(board, &frame, link, head)?;
             }
         }
     }
@@ -621,7 +750,7 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
         // The kind's links with their homes, and each link's two ends read
         // in as few lists as carry them.
         let links = links_of(board, ty, account)?;
-        let ends = link_ends(board, &links)?;
+        let ends = link_ends(board, &links, account)?;
         for ((link, home), (to, from)) in links.into_iter().zip(ends) {
             // The four-set query matches by span overlap, so a link naming an
             // account above this one (its subtree covering this address)
@@ -661,10 +790,9 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
                 },
             };
             let frame = frames::find_links_ftt(ty, account);
-            let (position, f) = position_of(board, &frame, &link, head)?;
-            floor = floor.or(f);
+            let position = placed.position(board, &frame, &link, head)?;
             let base = match position {
-                Some(p) => base_of(board, p)?,
+                Some(p) => placed.base(board, &link, p)?,
                 None => None,
             };
             // A retirement's grade is the signature-filtered table's to read,
@@ -707,7 +835,7 @@ pub fn credential_records(board: &Board, account: &str, own: &[(Fingerprint, Pub
             (None, None) => components(&a.home).cmp(&components(&b.home)).then_with(|| components(&a.link).cmp(&components(&b.link))),
         })
     });
-    Ok(Records { account: account.to_string(), records, head, floor, claim_entry, claimed })
+    Ok(Records { account: account.to_string(), records, head, floor: placed.floor, claim_entry, claimed })
 }
 
 /// Returns the hand of one record.

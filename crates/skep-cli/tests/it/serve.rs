@@ -1926,10 +1926,22 @@ fn the_verbs_usage_is_judged_before_any_socket() {
     }
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("bad.txt");
-    std::fs::write(&script, "confirm maybe\n").unwrap();
-    let (code, _, err) = run(&["serve", "--page-origin", PAGE, "--board", "http://127.0.0.1:1", "--session", "bare", "--script", s(&script)]);
+    let scripted = |text: &str| {
+        std::fs::write(&script, text).unwrap();
+        run(&["serve", "--page-origin", PAGE, "--board", "http://127.0.0.1:1", "--session", "bare", "--script", s(&script)])
+    };
+    let (code, _, err) = scripted("confirm maybe\n");
     assert_eq!(code, 2, "{err}");
-    assert!(err.contains("script line 1"), "{err}");
+    assert!(err.contains("script line 1") && !err.contains("maybe"), "{err}");
+    // A line that misspells a typed import holds a seed: the line's number is
+    // said, and no part of the line on either stream.
+    let groups = ["a1b2", "c3d4", "e5f6", "0718", "293a", "4b5c", "6d7e", "8f90", "1a2b", "3c4d", "5e6f", "7081", "92a3", "b4c5", "d6e7", "f809"];
+    for seed in [groups.concat(), groups.join(" ")] {
+        let (code, out, err) = scripted(&format!("kept\nimprt typed {seed} 9e8d7c6b\n"));
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("script line 2"), "{err}");
+        assert!(!groups.iter().chain([&"9e8d7c6b", &"imprt"]).any(|part| err.contains(part) || out.contains(part)), "a refused line is shown: {err}{out}");
+    }
     // A board that does not answer: a halt before serving, exit 3, and the
     // throwaway made for the run removed on the way out, said so.
     let port = free_port();

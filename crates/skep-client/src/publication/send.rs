@@ -256,7 +256,8 @@ pub enum OwnFault {
         detail: Option<String>,
     },
     /// The shot's own table refused the frame's substance — `base_superseded`
-    /// aside, [`Refusal::BaseSuperseded`].
+    /// aside, [`Refusal::BaseSuperseded`], and `too_many_ispans` where it
+    /// names the document whose list is full, [`Refusal::ListTooLong`].
     ///
     /// `too_many_values` is among them, and is this arm whatever the
     /// request's price said: it is no race. The board refuses it for the
@@ -422,6 +423,20 @@ pub enum Refusal {
         /// The first member of the request's `doc`, `⟨doc⟩.1`.
         first: Address,
     },
+    /// `too_many_ispans` naming a site: the commit would leave one document's
+    /// ispan list past the most a list holds (wire.md §The publish shot and
+    /// head-float). Nothing was published, and the same words in fewer, wider
+    /// ispans are admitted. The code with no site is the placement's budget,
+    /// this library's own fault ([`OwnFault::Shot`]).
+    ListTooLong {
+        /// The document whose list it is, `site.addr`: the one published
+        /// into, a draft whose words the commit re-mints, or a home of the
+        /// links it deposits.
+        doc: Address,
+        /// The board's detail: the count the list would have come to, beside
+        /// the most it holds.
+        detail: Option<String>,
+    },
     /// This library's own fault.
     OwnFault(OwnFault),
     /// The board's refusal, verbatim.
@@ -442,8 +457,10 @@ pub enum Sent {
 
 /// The shot's own table's codes, each the library's own fault —
 /// `base_superseded` aside, its own arm ([`Refusal::BaseSuperseded`]);
-/// `too_many_values` for either of its causes, the positions or the units,
-/// which no race can raise ([`OwnFault::Shot`]).
+/// `too_many_ispans` where it names no site, the placement's budget, and
+/// [`Refusal::ListTooLong`] where it names one; `too_many_values` for either
+/// of its causes, the positions or the units, which no race can raise
+/// ([`OwnFault::Shot`]).
 ///
 /// This list and the next are kept by hand, and this module's suite holds each
 /// code of the wire's own table to the arm it comes out as, so a code the wire
@@ -624,6 +641,12 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
                     None => Refusal::OwnFault(OwnFault::Deposit { code: "old_refused".to_string(), index: site.index, detail }),
                 }
             }
+            // The list's budget, by its site: the board's verdict on a document
+            // the person can name, never this frame's placement.
+            "too_many_ispans" if site.addr.is_some() => match site.addr.as_deref().and_then(parse_address) {
+                Some(doc) => Refusal::ListTooLong { doc, detail },
+                None => Refusal::Other(r.refused(&v)),
+            },
             code if DEPOSIT_CODES.contains(&code) => Refusal::OwnFault(OwnFault::Deposit { code: code.to_string(), index: site.index, detail }),
             code if SHOT_CODES.contains(&code) || code == "malformed" => Refusal::OwnFault(OwnFault::Shot { code: code.to_string() }),
             // The board's state, never this library's frame (a reorder): its

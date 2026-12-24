@@ -239,3 +239,25 @@ fn a_person_door_without_a_terminal_is_a_halt_naming_its_own_moments() {
     assert!(!face.cause.contains("backup moment"), "retire runs no backup moment: {}", face.cause);
     assert!(face.act.contains("scripted Person in-process"), "{}", face.act);
 }
+
+/// Checks that a wrong answer at the share's confirmation is not shown back.
+///
+/// A seed pasted for the address the act names is asked again, three times
+/// in all, then declined: each line said names what the act names and no part
+/// of the seed.
+#[test]
+fn a_wrong_answer_at_the_shares_confirmation_is_never_shown_back() {
+    use skep_client::person::scripted::{Script, Scripted};
+    const SEED: &str = "a1b2 c3d4 e5f6 0718 293a 4b5c 6d7e 8f90 1a2b 3c4d 5e6f 7081 92a3 b4c5 d6e7 f809";
+    let asked = |answers: Vec<Script>| {
+        let mut said: Vec<String> = Vec::new();
+        let stop = share::confirm_by(&mut Scripted::new(answers), &mut |line| said.push(line), "THE SHARE", "1.0.1.0.67", "share");
+        (stop, said)
+    };
+    let (stop, said) = asked(vec![Script::Typed(SEED.into()); 3]);
+    assert!(matches!(&stop, Err(Stop::Halt(Halt::Halt(face))) if face.state.contains("the share was declined")), "declined");
+    assert_eq!(said.len(), 3, "asked again each time: {said:?}");
+    assert!(said.iter().all(|line| line.contains("1.0.1.0.67") && !SEED.split(' ').any(|part| line.contains(part))), "{said:?}");
+    let (stop, said) = asked(vec![Script::Typed(SEED.into()), Script::Typed("1.0.1.0.67".into())]);
+    assert!(stop.is_ok() && said.len() == 1, "the address confirms after a wrong answer: {said:?}");
+}

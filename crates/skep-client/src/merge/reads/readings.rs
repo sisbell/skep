@@ -57,7 +57,8 @@ struct Stretch<'m> {
 /// # Errors
 ///
 /// A position no image holds is the library's own fault: the core places
-/// only positions some side gave it.
+/// only positions some side gave it. A member's words are read so after a shot
+/// whose answer was lost, so the face says nothing of what was written.
 fn locate<'m>(maps: &'m [Imaged], prefer: Option<usize>, ispan: &Ispan) -> Result<Vec<Stretch<'m>>, Halt> {
     let prefix = content_prefix(&ispan.origin);
     let order: Vec<usize> =
@@ -77,7 +78,7 @@ fn locate<'m>(maps: &'m [Imaged], prefer: Option<usize>, ispan: &Ispan) -> Resul
             return Err(Halt::face(
                 format!("no side holds the position {prefix}.{pos}"),
                 "the merged list names a position none of the images read holds — a fault in this client's composition",
-                "this is this client's fault; nothing was written",
+                "this is this client's fault",
             ));
         };
         let width = (end - pos).min(r.first + r.width - pos);

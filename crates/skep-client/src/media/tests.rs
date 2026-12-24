@@ -67,7 +67,7 @@ fn deposit(file: &[u8]) -> Value {
 impl Store {
     fn answer(&mut self, req: &Request) -> Odd {
         if req.path == "/health" {
-            return Ok(fake::json(200, json!({"media": {"uploads": true}})));
+            return Ok(fake::json(200, json!({"log_position": 9, "media": {"uploads": true}})));
         }
         let (path, query) = req.path.split_once('?').unwrap_or((&req.path, ""));
         let id = path.strip_prefix("/blob/upload").expect("the family").trim_start_matches('/').to_string();
@@ -198,7 +198,7 @@ fn off_the_wire(fault: &SendFault) -> bool {
 #[test]
 fn no_upload_is_asked_of_a_board_that_does_not_say_it_takes_them() {
     let token = Token::parse(&"a".repeat(32)).unwrap();
-    for health in [json!({"media": {"uploads": false}}), json!({"auth": {}}), json!({"media": {"uploads": "yes"}})] {
+    for health in [json!({"log_position": 9, "media": {"uploads": false}}), json!({"log_position": 9, "auth": {}}), json!({"log_position": 9, "media": {"uploads": "yes"}})] {
         let said = health.clone();
         let fake = Fake::new(move |_| fake::json(200, said.clone()));
         let board = fake::board(&fake);

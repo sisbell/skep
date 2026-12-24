@@ -1,17 +1,17 @@
-//! A project's files on a board, read back: the tree of a file tree.
+//! A project's files on a board, brought in and read back: the tree of a file
+//! tree.
 //!
 //! A tree is one document that holds links alone (`tree-record.md`, *A tree
 //! and its parts*). Each state of it is one snapshot link, which names the
 //! state's files by version and its names by link, through piece links. Whoever
 //! holds a snapshot's address asks here which files it holds, what they are
 //! called, whether the state can be trusted, whether a newer one stands, and
-//! what a file's bytes are. Whoever has a project asks here what an import of
-//! it would bring in. Nothing here writes: no function of this module sends a
-//! frame that changes a board. An import is planned here, its state divided
-//! into pieces among it, and no piece or snapshot is composed as a link.
+//! what a file's bytes are. Whoever has an account asks which trees it has;
+//! and whoever has a project brings it in as a private tree, or asks what an
+//! import of it would bring in.
 //!
-//! Its five parts, each knowing the ones before it alone, but for one leaf of
-//! the last that the fourth uses:
+//! Its nine parts, each knowing the ones before it alone, but for one leaf of
+//! the eighth that the sixth uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
 //!   link, and which published words a later act may name again.
@@ -21,9 +21,17 @@
 //!   reads nothing.
 //! - [`read`]: the reader over a board: the finds, a file's bytes, and what
 //!   is kept between reads.
+//! - [`home`]: whose a tree is and what it is called, as links, and the list
+//!   of an account's trees.
+//! - [`snapshot`]: a state's pieces and its snapshot, as links, and a state
+//!   read back before its snapshot is written.
 //! - [`source`]: a project's files, read from a folder or a git commit.
+//! - [`record`]: what skep keeps in a working folder, its lock, and the
+//!   exchange of two files.
 //! - [`plan`]: what an import of a source would bring in, and make, as one
 //!   value.
+//! - [`import`]: the import itself, as a private tree; the going on with one
+//!   that stopped, and the giving up.
 //!
 //! The forms of the name links themselves are [`meta`](crate::meta)'s, which
 //! knows nothing of a state.
@@ -42,9 +50,13 @@
 //! hold now, and may lose its snapshots to its owner's retraction, so every
 //! answer over one says so ([`read::Notice::PinsNothing`]).
 
+pub mod home;
+pub mod import;
 pub mod names;
 pub mod plan;
 pub mod read;
+pub mod record;
+pub mod snapshot;
 pub mod source;
 pub mod state;
 

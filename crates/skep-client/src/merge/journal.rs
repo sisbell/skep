@@ -15,8 +15,8 @@
 //! where it is a private draft of the account's — or a private draft minted
 //! on first use with `create_new_document{published: false}`, under the
 //! per-session id `merge.journal:<account>` and asked again once under it
-//! where its answer is lost (`send_write`), so one session mints one
-//! journal. The library never changes a journal's flag.
+//! where its answer is lost (the board module's `send_write`), so one
+//! session mints one journal. The library never changes a journal's flag.
 //!
 //! **The find is a class scan, walked a journal at a time.** The account's
 //! links of the kind are read over `ty` and `home` the account, the read the
@@ -48,11 +48,11 @@ use skep_address::Address;
 
 use crate::address::{document_of, parse_address};
 use crate::board::frames::Slot;
-use crate::board::{acked_addr, answers, frames, Answer, Board, ListAnswer, ListFault, Rejection};
+use crate::board::{acked_addr, answers, frames, send_write, Answer, Board, ListAnswer, ListFault, Rejection};
 use crate::halt::{Halt, Refused};
 use crate::publication::{is_busy, owned_by, SCAN_BUSY_REISSUES};
 
-use super::land::{send_write, Merger, Writer};
+use super::land::{Merger, Writer};
 use super::reads::{comps, session_ended, OnEnd, Reader, Refusal};
 
 /// Returns the journal a merge record goes to (decision 7).

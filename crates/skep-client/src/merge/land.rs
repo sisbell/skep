@@ -304,42 +304,41 @@
 //! names all that makes a write another, and every write — the stage, the
 //! one write into a draft, the shot, the journal's mint, the record's atom
 //! and its link — is asked again once under its id where the transport lost
-//! its answer (`send_write`), a lost acknowledgment within the session
-//! answered by the board's memo and nothing applied twice. `<key>` is the key's text
-//! (`RecordKey::text`). The shot's text is `<key>`, and `~` and the answers
-//! it was given where any window part was answered, for `<stem>.publish`,
-//! then the record's `<stem>.record` and `<stem>.link`; the draft
-//! landing's names the key, the draft and the position the write is typed
-//! against, `<key>:<draft>@<at>`, for `<stem>.draft`, `<stem>.record` and
-//! `<stem>.link` — for a draft named, `<key>:<draft>@<at>~<link>` where the
-//! landing follows a record (`Newest::follows`): `<link>` the merger's
-//! newest record of the key, or the one that record replaces where it names
-//! the draft as landed in, so a retry after the landing's own record is
-//! written spells its first call's text; the stage's names the key and P,
-//! the composition's position, `<key>@<P>`, or `<key>@<P>~<link>` where a
-//! record of the merger's of the key stands, `<link>` the newest one's,
-//! which the landing's record will replace, then `^<q>` where the check for
-//! a landing begun read a landing of the merge in a draft of the merger's
-//! own, q the latest one's position, for `<stem>.stage`. The board
-//! answers a second call over one composition from its ids — but a fresh
-//! landing's past its one write, which finds that landing begun before it
-//! stages — and a landing
-//! composed after a take-back, landed into another draft, landed into its
-//! draft again after a take-back recorded since, or landed fresh again
-//! after its own landing was taken back, its record written or not, is a
-//! write of its own, which the board judges: one typed against a position
-//! its draft has changed since is refused `arrangement_moved`, nothing
-//! written. Where no record moved since an earlier call's write into a
-//! draft named — that landing's own record unwritten, or its take-back's —
-//! a second call spells the same text and the board answers it from the
-//! memo: the acknowledgment names a position at or below the call's own
-//! reads, and it is taken as this landing only where that landing stands in
-//! the draft as this composition's, as [`resume`] finds one, else refused
-//! with nothing written (`Writer::land_into_draft`, the end-to-end check).
-//! The one signed send of a shot after a claim keeps its frame's id: the
-//! board never memoizes a refusal, so it judges that id afresh (wire.md
-//! §Correlation and idempotency), and only that id lets a second call over
-//! the composition meet the write it made, never make another.
+//! its answer (the board module's `send_write`), a lost acknowledgment
+//! within the session answered by the board's memo and nothing applied
+//! twice. `<key>` is the key's text (`RecordKey::text`). The shot's text is
+//! `<key>`, and `~` and the answers it was given where any window part was
+//! answered, for `<stem>.publish`, then the record's `<stem>.record` and
+//! `<stem>.link`; the draft landing's names the key, the draft and the position
+//! the write is typed against, `<key>:<draft>@<at>`, for `<stem>.draft`,
+//! `<stem>.record` and `<stem>.link` — for a draft named,
+//! `<key>:<draft>@<at>~<link>` where the landing follows a record
+//! (`Newest::follows`): `<link>` the merger's newest record of the key, or the
+//! one that record replaces where it names the draft as landed in, so a retry
+//! after the landing's own record is written spells its first call's text; the
+//! stage's names the key and P, the composition's position, `<key>@<P>`, or
+//! `<key>@<P>~<link>` where a record of the merger's of the key stands,
+//! `<link>` the newest one's, which the landing's record will replace, then
+//! `^<q>` where the check for a landing begun read a landing of the merge in a
+//! draft of the merger's own, q the latest one's position, for `<stem>.stage`.
+//! The board answers a second call over one composition from its ids — but a
+//! fresh landing's past its one write, which finds that landing begun before it
+//! stages — and a landing composed after a take-back, landed into another
+//! draft, landed into its draft again after a take-back recorded since, or
+//! landed fresh again after its own landing was taken back, its record written
+//! or not, is a write of its own, which the board judges: one typed against a
+//! position its draft has changed since is refused `arrangement_moved`, nothing
+//! written. Where no record moved since an earlier call's write into a draft
+//! named — that landing's own record unwritten, or its take-back's — a second
+//! call spells the same text and the board answers it from the memo: the
+//! acknowledgment names a position at or below the call's own reads, and it is
+//! taken as this landing only where that landing stands in the draft as this
+//! composition's, as [`resume`] finds one, else refused with nothing written
+//! (`Writer::land_into_draft`, the end-to-end check). The one signed send of a
+//! shot after a claim keeps its frame's id: the board never memoizes a refusal,
+//! so it judges that id afresh (wire.md §Correlation and idempotency), and only
+//! that id lets a second call over the composition meet the write it made,
+//! never make another.
 //!
 //! **The claim rides the shot** (the merge record's §1.5 (i); the merge
 //! bridge lane). The shot's `supersede` names every `Member` side — the
@@ -397,7 +396,7 @@ pub use landing::{Landed, Landing, Merger};
 pub(crate) use faults::{own_fault_face, shape_face};
 pub(super) use faults::{own_fault, Unwritten};
 pub(super) use records::Unrecorded;
-pub(super) use writer::{send_write, Asked, Stem, Writer};
+pub(super) use writer::{Stem, Writer};
 
 /// The most bytes a shot's signed body may run to.
 ///

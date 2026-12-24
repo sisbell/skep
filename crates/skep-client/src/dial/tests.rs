@@ -530,22 +530,26 @@ fn a_frame_exchange_whose_board_says_nothing_is_a_timeout_at_its_per_call_bound(
 /// into a board that is not there, the one that reads a garbled answer as
 /// none ends it on a board that answered, and the one that reads a request
 /// it never made as unanswered holds for ever a burst no probe can send).
+///
+/// And each says whether the board may have taken the request: every one but
+/// those that end before a byte of it was written, by which a write that never
+/// left this machine is told from one whose answer was lost.
 #[test]
 fn every_dial_error_is_an_answer_a_request_unanswered_or_neither() {
     let cells = [
-        (DialError::NotHeld("https".into()), false, false),
-        (DialError::Resolve("x".into()), false, true),
-        (DialError::Connect("x".into()), false, true),
-        (DialError::Timeout("x".into()), false, true),
-        (DialError::Io("x".into()), false, true),
-        (DialError::Response("x".into()), true, false),
-        (DialError::Truncated { declared: 5, got: 2 }, false, true),
-        (DialError::TooLarge { cap: 1 }, true, false),
-        (DialError::Tls("x".into()), false, true),
-        (DialError::Request("x".into()), false, false),
+        (DialError::NotHeld("https".into()), false, false, false),
+        (DialError::Resolve("x".into()), false, true, false),
+        (DialError::Connect("x".into()), false, true, false),
+        (DialError::Timeout("x".into()), false, true, true),
+        (DialError::Io("x".into()), false, true, true),
+        (DialError::Response("x".into()), true, false, true),
+        (DialError::Truncated { declared: 5, got: 2 }, false, true, true),
+        (DialError::TooLarge { cap: 1 }, true, false, true),
+        (DialError::Tls("x".into()), false, true, false),
+        (DialError::Request("x".into()), false, false, false),
     ];
-    for (err, answered, unanswered) in cells {
-        assert_eq!((err.answered(), err.unanswered()), (answered, unanswered), "{err:?}");
+    for (err, answered, unanswered, reached) in cells {
+        assert_eq!((err.answered(), err.unanswered(), err.reached()), (answered, unanswered, reached), "{err:?}");
     }
 }
 

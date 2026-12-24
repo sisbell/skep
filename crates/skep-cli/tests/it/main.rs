@@ -44,7 +44,13 @@
 //! twenty-sixth, `skep import` — the usage forms at a folder that is not
 //! there, then the plan of a folder and of a commit with no board, over a
 //! claimed board by the requests it is sent, over one that nobody claimed and
-//! over one that takes no uploads, and how often it starts git; `tidy` reads
+//! over one that takes no uploads, and how often it starts git; and the act
+//! over a claimed board behind a door, to each of its endings, with the line
+//! that repeats it run on a second board, its document's members, and the word
+//! that ends uploads typed at a pseudo-terminal; `trees` drives the
+//! twenty-seventh, `skep trees` — the list of an account that holds none, and
+//! of one with a finished tree and two whose import stopped, to its owner and
+//! to a guest; `tidy` reads
 //! the crate's own source for the arrangement `src/main.rs` states.
 
 mod ceremonies;
@@ -64,3 +70,4 @@ mod restore;
 mod serve;
 mod share;
 mod tidy;
+mod trees;

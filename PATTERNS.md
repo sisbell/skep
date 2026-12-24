@@ -300,6 +300,7 @@ its end.
   - `skep_client::board::answers` (`shot_stretches`). The list of a version's changed stretches is read whole or said unread. An entry that does not read never makes a shorter list. The publication's walk, the merge's record and the merge's landing take it so.
   - `skep_client::media::upload`. A deposit read with a member or an entry that does not read is said unread. It is never read as fewer deposits.
   - `skep_client::tree::source`. A git that fails ends the read of a folder, and so does a look for a repository that fails. Neither is ever read as a folder of no repository, which would bring in what git keeps out. A file, a folder or an ignore file that cannot be read ends it too, and is never passed over.
+  - `skep_client::tree::import`. A read that fails ends the import, and a plan says what it could not ask. It is never read as no tree, as a file not sent, or as a write that did not land.
 
   **Checked by:**
   - `crates/skep-blobs/tests/it/blobs.rs` (`an_unreadable_size_is_a_failure_never_an_absence`)

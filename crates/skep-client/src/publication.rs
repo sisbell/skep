@@ -136,6 +136,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::{account_of, document_of, parse_address};
+use crate::board::frames::{Slot, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::answers::{self, ImageIspan, LinkValue, ListAnswer, ListFault, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::halt::Halt;
@@ -496,6 +497,17 @@ pub enum Fault {
         /// The rendering draft.
         draft: Address,
     },
+    /// A document the publication draws on is the record of a file tree, which
+    /// an import alone publishes, whole and after its own checks: nothing was
+    /// sent (`tree-record.md` TREE-1279; PUB-2914). `tree_records` says how
+    /// one is told.
+    TreeRecord {
+        /// The document: the rendering draft, one `also` names, or the
+        /// published document the draft would become the next version of.
+        draft: Address,
+        /// The tree whose record it is.
+        tree: Address,
+    },
     /// The board answered a document this client cannot read as the frame's
     /// answer; `op` the frame, `body` the answer, clipped, or what of it does
     /// not read.
@@ -524,6 +536,7 @@ impl fmt::Display for Fault {
             Fault::Busy => f.write_str("the board was busy (scan_busy or history_busy) past the bounded reissues; nothing was published"),
             Fault::SelectionNotArranged { index } => write!(f, "the draft no longer arranges the selection's ispan {index} whole at one place"),
             Fault::OnlyMergeRecords { draft } => write!(f, "{draft} holds only merge records, and they stay private — there is nothing in it to publish"),
+            Fault::TreeRecord { draft, tree } => write!(f, "{draft} is the record of the file tree {tree}, which only an import publishes; nothing was published"),
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
             Fault::Halt(h) => h.fmt(f),
         }
@@ -544,6 +557,79 @@ pub const SCAN_BUSY_REISSUES: u32 = 6;
 /// `history_busy`.
 pub(crate) fn is_busy(code: &str) -> bool {
     code == "scan_busy" || code == "history_busy"
+}
+
+/// Returns those of `documents` that are the record of a file tree, each with
+/// its tree.
+///
+/// A tree's record is told by the tree's own title link: typed a title, homed
+/// in the tree, `to` the tree, and `from` words of the record — and by the
+/// tree's designation, a link that names that home a file tree, homed in the
+/// tree or in its owner's documents. A title homed in the document whose words
+/// it leads from is any document's own, and tells nothing. A designation or a
+/// title since retracted still tells: giving a tree up changes no word of its
+/// record. Between the mint of a record's draft and its tree's title link
+/// nothing on the board ties the two, and a draft of that stretch is answered
+/// as no record.
+///
+/// One search asks for the titles leading from every document at once, and one
+/// more asks at each tree so named whether it is designated.
+///
+/// # Errors
+///
+/// The reads' faults: a search that was not answered never says that a
+/// document is no record (SP-14).
+pub(crate) fn tree_records(door: &Door<'_>, documents: &BTreeSet<String>) -> Result<BTreeMap<String, String>, Fault> {
+    let mut out = BTreeMap::new();
+    let title = frames::unit_span(T_TITLE);
+    let titled = title.as_array().cloned().unwrap_or_default();
+    let every: Vec<&String> = documents.iter().collect();
+    for asked in every.chunks(MAX_WIRE_LIST) {
+        let from: Vec<Value> = asked.iter().flat_map(|document| frames::unit_span(document).as_array().cloned().unwrap_or_default()).collect();
+        let hits = door.addrs(asked[0], &frames::find_links_four(Slot::Any, Slot::Spans(&from), Slot::Any, Slot::Spans(&titled)))?;
+        door.prefetch_links(hits.iter())?;
+        for hit in hits {
+            let Some(tree) = home_of_link(&hit) else { continue };
+            let Some(value) = door.link(&hit)?.filter(|value| value.typed_exactly(T_TITLE) && value.to_exactly(tree)) else { continue };
+            let led: BTreeSet<String> = value.from.iter().filter_map(|span| trunk_of(&span.start)).filter(|led| led != tree && documents.contains(led) && !out.contains_key(led)).collect();
+            if !led.is_empty() && designated(door, tree)? {
+                out.extend(led.into_iter().map(|document| (document, tree.to_string())));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Returns whether a designation names `home` a file tree, retracted or not.
+fn designated(door: &Door<'_>, home: &str) -> Result<bool, Fault> {
+    let hits = door.addrs(home, &frames::find_links_ftt(T_TREE_DESIGNATION, home))?;
+    door.prefetch_links(hits.iter())?;
+    for hit in hits {
+        let own = home_of_link(&hit).is_some_and(|by| account_of(by) == account_of(home));
+        if own && door.link(&hit)?.is_some_and(|value| value.typed_exactly(T_TREE_DESIGNATION) && value.to_exactly(home)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Refuses a publication one of whose own `documents` is a file tree's record
+/// ([`tree_records`]).
+///
+/// # Errors
+///
+/// [`Fault::TreeRecord`] naming the first of them, in their order; else
+/// [`tree_records`]'.
+pub(crate) fn no_tree_record<'d>(door: &Door<'_>, documents: impl IntoIterator<Item = &'d Address>) -> Result<(), Fault> {
+    let documents: Vec<String> = documents.into_iter().filter_map(|document| trunk_of(&document.to_string())).collect();
+    let records = tree_records(door, &documents.iter().cloned().collect())?;
+    first_record(&documents, &records)
+}
+
+/// Refuses the first of `documents` that `records` names.
+fn first_record(documents: &[String], records: &BTreeMap<String, String>) -> Result<(), Fault> {
+    let named = documents.iter().find_map(|document| Some((parse_address(document)?, parse_address(records.get(document)?)?)));
+    named.map_or(Ok(()), |(draft, tree)| Err(Fault::TreeRecord { draft, tree }))
 }
 
 /// Returns the addresses of `asked` that `kept` does not answer, each once,

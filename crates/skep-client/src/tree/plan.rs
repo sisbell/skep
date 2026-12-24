@@ -1,8 +1,9 @@
 //! What an import would bring in, and what it would make, as one value.
 //!
 //! A plan is a pure function of a [`Source`], of what the person said
-//! ([`Terms`]) and of what the board answered ([`Told`]): it reads no disk and
-//! no board, and writes nothing. It is the whole of a first import, made ahead
+//! ([`Terms`]) and of what the board answered ([`Told`] of the account's room,
+//! [`Ground`] of what stands there): it reads no disk and no board, and writes
+//! nothing. It is the whole of a first import, made ahead
 //! of the first write, so that every fault that can be known by then is met
 //! then (TREE-1150). A later act on a tree that stands is planned over that
 //! tree, and is none of this.
@@ -43,9 +44,11 @@ use unicode_normalization::is_nfc;
 
 use crate::board::LinkSpan;
 use crate::media::upload::Deposits;
+use crate::share::Grantee;
 use crate::publication::enumerate::MAX_WIRE_ISPANS;
 use crate::publication::price::REQUEST_BODY_BYTES;
 
+use super::home::Listed;
 use super::read;
 use super::source::class::{Counts, LeftOut, Rule, Why};
 use super::source::{Content, Source};
@@ -62,6 +65,46 @@ pub struct Terms<'t> {
     pub rule: &'t Rule,
     /// What the tree is called: the record's first text.
     pub label: &'t [u8],
+    /// Where it would be written, and what stands there.
+    pub ground: &'t Ground,
+}
+
+/// The board an import would write to, and what stands there that bears on it.
+///
+/// Each answer that is not there gives the reason in its place, as
+/// [`Told`]'s do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ground {
+    /// The board; `None` where none was named.
+    pub board: Option<Named>,
+    /// Who holds a grant of the whole account, and so reads each document of
+    /// it that is yet to be made (TREE-1486).
+    pub readers: Result<Vec<Grantee>, String>,
+    /// The account's own trees that the act turns on: one that holds this
+    /// source already, and one whose import stopped before its title, which
+    /// nothing on the board ties to what it was made of (TREE-1190).
+    pub trees: Result<Vec<Listed>, String>,
+    /// The finished look of the same source that a second one would stand
+    /// beside (TREE-1493).
+    pub older_look: Option<Listed>,
+}
+
+/// A board, by its two names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    /// The origin it is reached at.
+    pub origin: String,
+    /// The first value of its chain, in hexadecimal; `None` where it has none
+    /// yet.
+    pub chain: Option<String>,
+}
+
+impl Ground {
+    /// Returns what is known where the board was asked nothing, for the reason
+    /// `why`.
+    pub fn nothing(why: &str) -> Ground {
+        Ground { board: None, readers: Err(why.to_string()), trees: Err(why.to_string()), older_look: None }
+    }
 }
 
 /// What a board told of itself and of an account.
@@ -220,6 +263,8 @@ pub struct Plan {
     pub counts: Counts,
     /// The `--exclude` patterns, as they were given.
     pub exclude: Vec<Vec<u8>>,
+    /// Those of [`Plan::exclude`] that match nothing the source holds.
+    pub exclude_unmet: Vec<Vec<u8>>,
     /// The paths given to be taken a byte a value that name no file that comes
     /// in.
     pub per_byte_unmet: Vec<Vec<u8>>,
@@ -229,6 +274,8 @@ pub struct Plan {
     pub addresses: u64,
     /// What the board told, and why not what it did not.
     pub told: Told,
+    /// Where it would be written, and what stands there.
+    pub ground: Ground,
     /// What goes by the upload.
     pub uploads: Uploads,
     /// The record's statement, as it would stand.
@@ -303,10 +350,12 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         label: terms.label.to_vec(),
         counts,
         exclude: terms.rule.exclude().to_vec(),
+        exclude_unmet: terms.rule.unmet(entries.iter().map(|entry| (entry.path.as_bytes(), false)).chain(source.left_out.iter().map(|left| (&left.path[..], left.folder)))),
         per_byte_unmet: terms.rule.per_byte().iter().filter(|path| !paths.contains(&path[..])).cloned().collect(),
         not_nfc: entries.iter().filter(|entry| !is_nfc(&entry.path)).map(|entry| entry.path.clone()).collect(),
         addresses: entries.iter().map(|entry| if let Content::File { upload: false, reading, .. } = &entry.content { reading.addresses } else { 0 }).sum(),
         told,
+        ground: terms.ground.clone(),
         uploads,
         statement,
         words,

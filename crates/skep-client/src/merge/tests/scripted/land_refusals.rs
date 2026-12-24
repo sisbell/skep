@@ -16,7 +16,8 @@
 //! journal the act cannot write into leaving the act standing, checked
 //! before the act's first write where named, `journal::check` the
 //! landing's check alone; and a landing write's id, its stem the digest of
-//! its text, admitted by the wire however many sides.
+//! its text, admitted by the wire however many sides; and a file tree's
+//! record, into which nothing is landed and whose words no landing publishes.
 
 use super::*;
 
@@ -460,6 +461,43 @@ fn a_member_found_after_already_published_is_the_landing_with_no_second_shot() {
     assert_eq!(appended_record(&dialer)["answers"], twin_answer(&format!("{D}.0.1.19")), "the record reads the member as it stands");
 }
 
+/// No merge lands in a file tree's record, nor publishes one's words
+/// (TREE-1279).
+///
+/// A tree's title link leads from the words of `S`, the staging draft, or of
+/// `D`, the trunk: a shot that publishes `S`'s side, a shot onto `D`, and a
+/// landing written into `S` are each refused naming the document and the
+/// tree, and nothing is written — no value read for the body, no shot, no
+/// arrangement, no record. The same landings go through where no title link
+/// leads from either (the mutant whose search for the title answers none
+/// lands all three).
+#[test]
+fn no_merge_lands_in_a_file_trees_record() {
+    for record in [None, Some(S), Some(D)] {
+        for into_the_draft in [false, true] {
+            let mut w = draft_landing_world();
+            let tree = record.map(|record| plant_tree(&mut w, record));
+            let (dialer, board, signer, session) = signed_in(w);
+            let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
+            let landing = if into_the_draft { draft_landing(&session, &signer, Some(a(S))) } else { shot(&session, &signer) };
+            dialer.clear();
+            let landed = land(board, &merged, landing);
+            // A landing into `S` writes no word of the trunk's.
+            let named = record.filter(|record| !into_the_draft || *record == S);
+            let Some(named) = named else {
+                landed.unwrap_or_else(|e| panic!("{record:?}, into the draft {into_the_draft}: {e}"));
+                continue;
+            };
+            let refused = landed.expect_err("a file tree's record");
+            assert!(matches!(&refused, Refusal::Halt(h) if h.exit_code() == 3), "{refused:?}");
+            let said = refused.to_string();
+            assert!(said.contains(named) && said.contains(tree.expect("planted")), "{said}");
+            let writes: Vec<String> = dialer.ops().into_iter().filter(|op| ["publish", "set_arrangement", "insert", "make_link", "stage"].contains(&op.as_str())).collect();
+            assert!(writes.is_empty(), "{named}, into the draft {into_the_draft}: {writes:?}");
+        }
+    }
+}
+
 /// Every refusal the draft landing's one write can answer is mapped.
 ///
 /// A draft staged from another document's member meets the board's own
@@ -603,8 +641,8 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     );
     assert_eq!(
         dialer.ops(),
-        ["window_ftt", "doc_metadata"],
-        "the merger's newest record for the key, by the links of the kind to the daughter, the one side but the head, then the one read of X, as it stands"
+        ["window_ftt", "find_links_ftt", "doc_metadata"],
+        "the merger's newest record for the key, by the links of the kind to the daughter, the one side but the head, then the search for a file tree's title link leading from X, then the one read of X, as it stands"
     );
     nothing_sent("a landing into X");
     dialer.clear();

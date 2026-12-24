@@ -15,9 +15,9 @@ use tempfile::TempDir;
 use skep_cell::Cell;
 
 use super::class::{Arm, Counts, Form, Format, IgnoredBy, LeftOut, Reading, Rule, TargetFault, Why, blob_id};
-use super::folder::{By, Disk, Folder, Head, Unreached, WorkTree};
+use super::folder::{By, Disk, Folder, Head, Recorded, Unreached, WorkTree};
 use super::ignore::{Ignores, Name, PatternFault, Patterns, Rules};
-use super::{Content, Origin, Refused, Source, commit, folder, may_fetch, version_in};
+use super::{Content, Entry, Origin, Refused, Source, commit, folder, may_fetch, version_in};
 
 // ── THE SUITE'S OWN GIT ───────────────────────────────────────────────────
 
@@ -735,13 +735,13 @@ fn a_file_that_changes_between_two_looks_is_read_again_and_then_refused() {
             fs::remove_file(tmp.path().join("goes")).expect("a file goes");
         }
     });
-    let source = folder::read_by(tmp.path(), &no_rule(), &once).expect("the second look is the first's again");
+    let source = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), &once).expect("the second look is the first's again");
     assert_eq!(paths(&source), ["a", "b", "came"]);
     assert_eq!(id_at(&source, "a"), blob_id(Format::Sha1, b"z"));
     assert_eq!(once.opened.borrow()["b"], 1, "what did not change is not read again");
 
     let ever = Watched::new(|look| put(tmp.path(), "a", format!("the look {look}")));
-    let refused = folder::read_by(tmp.path(), &no_rule(), &ever).expect_err("it changes again");
+    let refused = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), &ever).expect_err("it changes again");
     assert_eq!(refused, Refused::Changed { paths: bytes(&["a"]) });
 }
 
@@ -754,7 +754,7 @@ fn one_open_of_a_file_gives_its_id_and_the_hash_of_its_cell() {
             put(tmp.path(), "film", &film);
             put(tmp.path(), "text", "t\n");
             let watched = Watched::new(|_| {});
-            let source = folder::read_by(tmp.path(), &no_rule(), &watched).expect("the working tree is read");
+            let source = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), &watched).expect("the working tree is read");
             assert_eq!(*watched.opened.borrow(), BTreeMap::from([("film".to_string(), 1), ("text".to_string(), 1)]));
             assert_eq!(id_at(&source, "film"), git(tmp.path(), &["hash-object", "--no-filters", "film"]));
             let Content::File { upload: true, reading, .. } = &source.entries[0].content else { panic!("a binary goes by the upload") };
@@ -1075,7 +1075,9 @@ fn a_commit_and_its_clean_checkout_give_the_same_files() {
         symlink("d/run", tmp.path().join("link")).expect("a symlink");
         commit_all(tmp.path());
         let commit = commit::read(tmp.path(), "HEAD", &no_rule()).expect("the commit is read");
-        let entries = || folder::read(tmp.path(), &no_rule()).expect("the working tree is read").entries;
+        // A commit's files stand on no disk, which has said nothing of them.
+        let unseen = |entry: Entry| Entry { seen: None, ..entry };
+        let entries = || folder::read(tmp.path(), &no_rule()).expect("the working tree is read").entries.into_iter().map(unseen).collect::<Vec<Entry>>();
         assert_eq!(entries(), commit.entries, "one bit of a group's makes no file executable");
 
         // Where the disk's modes are not trusted the index's are taken.
@@ -1219,6 +1221,77 @@ fn what_no_tree_holds_is_left_out_by_its_name_or_its_kind() {
         git(tree.path(), &["update-index", "--add", "--cacheinfo", &format!("160000,{},module", "1".repeat(40))]);
         let source = folder::read(tree.path(), &no_rule()).expect("a working tree is read");
         assert_eq!((paths(&source), why(&source, "nest"), why(&source, "module")), (vec!["a"], &Why::Nested, &Why::Gitlink));
+    });
+}
+
+/// The folder is one of the repository's own, and then one that the
+/// repository ignores, which is read as a plain one.
+#[test]
+fn a_skepignore_above_the_folder_leaves_out_as_one_inside_it_does() {
+    away_from_the_machine("a_skepignore_above_the_folder_leaves_out_as_one_inside_it_does", || {
+        for ignored in ["", "a/\n"] {
+            let tmp = repository();
+            put_all(tmp.path(), &[(".gitignore", ignored), (".skepignore", "*.key\n*.pem\n/a/sub/only\n"), ("a/.skepignore", "\n!open.pem\n")]);
+            put_all(tmp.path(), &[("a/sub/x", "x"), ("a/sub/my.key", "k"), ("a/sub/d/deep.key", "k"), ("a/sub/one.pem", "p"), ("a/sub/open.pem", "p"), ("a/sub/only", "o")]);
+            let source = folder::read(&tmp.path().join("a/sub"), &no_rule()).expect("the folder is read");
+            assert_eq!(matches!(folder_of(&source).by, By::Git(_)), ignored.is_empty(), "read as {:?}", folder_of(&source).by);
+            assert_eq!(paths(&source), ["open.pem", "x"], "ignored by {ignored:?}");
+            for (path, line, pattern) in [("my.key", 1, "*.key"), ("d/deep.key", 1, "*.key"), ("one.pem", 2, "*.pem"), ("only", 3, "/a/sub/only")] {
+                assert_eq!(why(&source, path), &Why::Ignored(IgnoredBy { file: b"../../.skepignore".to_vec(), line, pattern: pattern.as_bytes().to_vec() }), "{path}");
+            }
+
+            // The deeper file of one name decides, the folder's own the first.
+            put(tmp.path(), "a/sub/.skepignore", "!my.key\n");
+            let source = folder::read(&tmp.path().join("a/sub"), &no_rule()).expect("the folder is read");
+            assert_eq!(paths(&source), [".skepignore", "my.key", "open.pem", "x"], "ignored by {ignored:?}");
+
+            // One that no read can follow keeps nothing out unsaid.
+            fs::remove_file(tmp.path().join("a/.skepignore")).expect("the file goes");
+            symlink("../.skepignore", tmp.path().join("a/.skepignore")).expect("a symlink");
+            let refused = folder::read(&tmp.path().join("a/sub"), &no_rule()).expect_err("an ignore file that is a symlink is not followed");
+            assert!(matches!(&refused, Refused::Unread { paths } if paths[0].0 == b"../.skepignore"), "{refused:?}");
+
+            // One that leaves out the folder itself is told, and no empty
+            // import made of it.
+            fs::remove_file(tmp.path().join("a/.skepignore")).expect("the symlink goes");
+            put(tmp.path(), ".skepignore", "\nsub/\n");
+            let refused = folder::read(&tmp.path().join("a/sub"), &no_rule()).expect_err("the folder is left out");
+            let line = IgnoredBy { file: b"../../.skepignore".to_vec(), line: 2, pattern: b"sub/".to_vec() };
+            assert_eq!(refused, Refused::LeftOut { path: fs::canonicalize(tmp.path().join("a/sub")).expect("the folder's own path"), line });
+        }
+    });
+}
+
+#[test]
+fn a_git_directorys_shape_is_one_row_wherever_it_stands() {
+    away_from_the_machine("a_git_directorys_shape_is_one_row_wherever_it_stands", || {
+        let one_row = |at: &Path, kept: &[&str], what: &str| {
+            let source = folder::read(at, &no_rule()).expect("the folder is read");
+            assert_eq!((paths(&source), arms(&source)), (kept.to_vec(), vec![("inner/store.git".to_string(), Some(Arm::Kind))]), "{what}");
+            assert_eq!((source.left_out[0].folder, &source.left_out[0].why), (true, &Why::GitDirectory), "{what}");
+        };
+        let made = |at: &Path| {
+            put_all(at, &[("a", "a"), ("inner/b", "b")]);
+            git(at, &["init", "-q", "--bare", "inner/store.git"]);
+        };
+        let (plain, tree) = (tempfile::tempdir().expect("a temp dir"), repository());
+        for (at, what) in [(plain.path(), "a plain folder"), (tree.path(), "among untracked files")] {
+            made(at);
+            one_row(at, &["a", "inner/b"], what);
+        }
+        for at in [plain.path(), tree.path()] {
+            put_all(at, &[(".gitignore", "store.git/\n"), (".skepignore", "!inner/store.git/\n")]);
+            one_row(at, &[".gitignore", ".skepignore", "a", "inner/b"], "a line that would take it back in");
+        }
+        // The files in it one by one are no way in either.
+        put_all(tree.path(), &[(".gitignore", "config\ndescription\n"), (".skepignore", "!config\n!description\n")]);
+        one_row(tree.path(), &[".gitignore", ".skepignore", "a", "inner/b"], "a line that would take a file of it back in");
+
+        // What git tracks comes in as git holds it, and the rest stays out.
+        git(tree.path(), &["add", "-f", "inner/store.git/HEAD"]);
+        let source = folder::read(tree.path(), &no_rule()).expect("the folder is read");
+        assert_eq!(paths(&source), [".gitignore", ".skepignore", "a", "inner/b", "inner/store.git/HEAD"]);
+        assert!(source.left_out.iter().all(|left| !left.folder && left.path.starts_with(b"inner/store.git/")), "a folder part of which comes in is not left out whole: {:?}", source.left_out);
     });
 }
 
@@ -1375,6 +1448,29 @@ fn a_repository_git_passes_over_is_not_read_by_the_one_above() {
     });
 }
 
+/// A repository whose own settings say that its files stand elsewhere would
+/// have them read by no list of its own.
+#[test]
+fn a_repository_whose_files_stand_elsewhere_is_refused_with_both_folders() {
+    away_from_the_machine("a_repository_whose_files_stand_elsewhere_is_refused_with_both_folders", || {
+        let (tmp, elsewhere) = (repository(), tempfile::tempdir().expect("a temp dir"));
+        put_all(tmp.path(), &[("a", "a"), ("sub/b", "b")]);
+        let real = |path: &Path| fs::canonicalize(path).expect("the folder's own path");
+        for (named, what) in [(elsewhere.path(), "another folder"), (tmp.path().parent().expect("a folder above"), "one above"), (&tmp.path().join("sub"), "one beneath")] {
+            git(tmp.path(), &["config", "core.worktree", named.to_str().expect("a text path")]);
+            for at in [tmp.path().to_path_buf(), tmp.path().join("sub")] {
+                let refused = folder::read(&at, &no_rule()).expect_err(what);
+                assert!(matches!(&refused, Refused::Elsewhere { found, root } if *found == real(tmp.path()).join(".git") && real(root) == real(named)), "{what}: {refused:?}");
+                let said = refused.to_string();
+                assert!(said.contains(&real(tmp.path()).join(".git").display().to_string()) && said.contains(&real(named).display().to_string()) && said.contains("`core.worktree`"), "{what}: {said}");
+            }
+        }
+        // One that names the folder it stands in changes nothing.
+        git(tmp.path(), &["config", "core.worktree", ".."]);
+        assert_eq!(paths(&folder::read(tmp.path(), &no_rule()).expect("the folder is read")), ["a", "sub/b"]);
+    });
+}
+
 #[test]
 fn a_look_that_fails_is_no_plain_folder() {
     let tmp = tempfile::tempdir().expect("a temp dir");
@@ -1424,4 +1520,75 @@ fn a_plain_folder_is_read_with_no_git_on_the_machine() {
     let source = folder::read(tmp.path(), &no_rule()).expect("git is not started");
     assert_eq!((paths(&source), &folder_of(&source).by), (vec![".gitignore", "a"], &By::ItsFiles));
     println!("{HELD}");
+}
+
+// ── WHAT THE FOLDER'S OWN RECORD NAMES ────────────────────────────────────
+
+#[test]
+fn a_path_the_folders_record_names_stays_though_an_ignore_file_leaves_it_out() {
+    away_from_the_machine("a_path_the_folders_record_names_stays_though_an_ignore_file_leaves_it_out", || {
+        let named = |paths: &[&str]| Recorded { paths: paths.iter().map(|path| path.as_bytes().to_vec()).collect(), by_export: false };
+        // Each of these came in before the lines that leave it out were
+        // written: one by its own name, one beneath a folder.
+        let recorded = named(&["notes.log", "out/kept", "out/deep/gone", "out/other/one", "secret.key", "plain"]);
+        let made = |at: &Path| {
+            put_all(at, &[("plain", "p\n"), ("notes.log", "n\n"), ("other.log", "o\n"), ("out/kept", "k\n"), ("out/new", "x\n"), ("out/other/one", "1\n"), ("secret.key", "s\n")]);
+            put(at, ".gitignore", "*.log\nout/\nsecret.key\n");
+            put(at, ".skepignore", "*.key\nother/\n");
+        };
+        let in_git = repository();
+        git(in_git.path(), &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let plain = tempfile::tempdir().expect("a temp dir");
+        for tmp in [&in_git, &plain] {
+            made(tmp.path());
+            let source = folder::read_recorded(tmp.path(), &no_rule(), &recorded).expect("the folder is read");
+            // What a line written for this very act leaves out stays out, in
+            // a folder of its own among them, and so does a file the record
+            // does not name.
+            assert_eq!(paths(&source), [".gitignore", ".skepignore", "notes.log", "out/kept", "plain"]);
+            let left: Vec<&[u8]> = source.left_out.iter().map(|left| &left.path[..]).collect();
+            assert_eq!(left, [&b"other.log"[..], b"out", b"secret.key"], "the folder is not entered");
+            let unnamed = folder::read(tmp.path(), &no_rule()).expect("the folder is read");
+            assert_eq!(unnamed.entries.len(), 3, "a folder with no record goes by its ignore files");
+        }
+
+        // An `--exclude` speaks of this act too, and a symlink is followed for
+        // no path.
+        let excluded = folder::read_recorded(plain.path(), &excluding(&["out"]), &recorded).expect("the folder is read");
+        assert!(excluded.entries.iter().all(|entry| !entry.path.starts_with("out/")));
+        fs::rename(plain.path().join("out"), plain.path().join("moved")).expect("the folder is moved");
+        symlink("moved", plain.path().join("out")).expect("a symlink");
+        let through = folder::read_recorded(plain.path(), &no_rule(), &recorded).expect("the folder is read");
+        assert!(through.entries.iter().all(|entry| !entry.path.starts_with("out/")));
+    });
+}
+
+#[test]
+fn a_folder_an_export_made_is_read_as_a_plain_one_in_a_repository_too() {
+    away_from_the_machine("a_folder_an_export_made_is_read_as_a_plain_one_in_a_repository_too", || {
+        let tmp = repository();
+        put_all(tmp.path(), &[("sub/a", "a\n"), (".skepignore", "*.key\n"), ("sub/my.key", "k\n")]);
+        commit_all(tmp.path());
+        // git's own lists say nothing of it, and a `.gitignore` in it does.
+        put(tmp.path(), ".git/info/exclude", "new\n");
+        put(tmp.path(), "sub/new", "n\n");
+        let sub = tmp.path().join("sub");
+        let exported = folder::read_recorded(&sub, &no_rule(), &Recorded { paths: BTreeSet::new(), by_export: true }).expect("the folder is read");
+        assert_eq!(folder_of(&exported).by, By::ItsFiles);
+        assert_eq!(paths(&exported), ["a", "new"]);
+        assert_eq!(paths(&folder::read(&sub, &no_rule()).expect("the folder is read")), ["a"]);
+    });
+}
+
+#[test]
+fn an_entry_carries_the_size_and_the_times_from_before_its_read() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    put_all(tmp.path(), &[("a", "one\n")]);
+    let source = folder::read(tmp.path(), &no_rule()).expect("the folder is read");
+    let before = source.entries[0].seen.expect("a file of a folder").stat;
+    assert_eq!(before.size, 4);
+    put(tmp.path(), "a", "longer\n");
+    let later = folder::read(tmp.path(), &no_rule()).expect("the folder is read").entries[0].seen.expect("a file of a folder").stat;
+    assert_eq!((before.size, later.size), (4, 7));
+    assert_ne!(before.changed, later.changed);
 }

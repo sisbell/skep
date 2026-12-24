@@ -14,7 +14,9 @@
 //! named in its owner's agent space; and THE PRIVASH — its statement in the
 //! tier's own words (never a guest; everything this board retains), the
 //! grantee `privashed` in the JSON, the board's privashed set listing it,
-//! a published document refused, and its revocation closing it.
+//! a published document refused, and its revocation closing it; and THE DRAFT
+//! OF ONE FILE of a private tree, whose share names the draft that holds its
+//! words.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,6 +30,8 @@ use skep_client::dial::PlainHttp;
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::sheet::Label;
 use skep_client::store::{FileStore, KeyStore};
+use skep_client::tree::names::Entry;
+use skep_client::tree::read::Reader;
 use skep_client::Origin;
 use skep_identity::Fingerprint;
 use skep_signature::HybridSigner;
@@ -361,4 +365,42 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
     let again = document(&r);
     assert_eq!(again["replaces"].as_str(), rev["at"].as_str());
     assert!(r.err.contains("you revoked this before"), "{}", r.err);
+}
+
+/// A FILE OF A PRIVATE TREE stands in a draft that holds its words by
+/// reference, so a grant on it alone opens none of them. The command says so
+/// ahead of the statement, at a share and at a privash, and names the draft
+/// that holds them; of a draft that no tree names it says nothing.
+#[test]
+fn the_share_of_one_file_of_a_private_tree_names_the_draft_that_holds_its_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let folder = dir.path().join("project");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+    let import = skep(&["import", s(&folder), "--private", "--json", "--board", &rig.origin, "--dir", s(&rig.store)], &[], None);
+    assert_eq!(import.code, 0, "{import:?}");
+    let look = document(&import);
+    let (tree, record) = (look["tree"].as_str().expect("a tree"), look["record"].as_str().expect("a record"));
+    let found = Reader::new(&rig.board, Some(&rig.bare)).current(tree).expect("its state");
+    let Some(Entry::File(file)) = found.state.names().iter().next() else { panic!("one file") };
+
+    let says = |r: &Run, statement: &str| {
+        let said = format!("{} is one file of the private tree {tree}, and holds no words of its own: they stand in the draft {record}", file.document);
+        match (r.err.find(&said), r.err.find(statement)) {
+            (Some(at), Some(statement)) => {
+                assert!(at < statement && r.err.contains(&format!("share {record}, and {tree} with it")), "{}", r.err);
+                true
+            }
+            (None, Some(_)) => false,
+            (_, None) => panic!("no statement: {r:?}"),
+        }
+    };
+    let own = rig.draft();
+    for (doc, of_a_tree) in [(file.document.as_str(), true), (own.as_str(), false), (record, false)] {
+        for (args, statement) in [(&["--doc", doc, "--to", READER, "--yes"][..], "sharing with 1.0.1.2"), (&["--doc", doc, "--privash", "--yes"], "will be privashed")] {
+            let r = rig.share(args);
+            assert_eq!((r.code, says(&r, statement)), (0, of_a_tree), "{doc}: {r:?}");
+        }
+    }
 }

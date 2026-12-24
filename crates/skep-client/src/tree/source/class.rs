@@ -26,9 +26,10 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use skep_cell::{Cell, HASH_BYTES};
 
-use super::ignore::{PatternFault, Patterns};
+use super::ignore::{folders_above, PatternFault, Patterns};
 use super::shown;
 use crate::hex;
+use crate::media::MAX_FILE_BYTES;
 use crate::tree::plan::addresses::Addresses;
 use crate::tree::state::NameFault;
 
@@ -286,6 +287,14 @@ pub struct Rule {
     per_file_cap: u64,
 }
 
+impl Default for Rule {
+    /// The rule of a person who said nothing: no pattern, no path, and the
+    /// board's own cap (MEDIA-1169).
+    fn default() -> Rule {
+        Rule { exclude: Vec::new(), patterns: Patterns::default(), per_byte: BTreeSet::new(), per_file_cap: MAX_FILE_BYTES }
+    }
+}
+
 impl Rule {
     /// Makes the rule of an act.
     ///
@@ -318,6 +327,22 @@ impl Rule {
     pub(super) fn excludes(&self, path: &[u8], folder: bool) -> Option<Why> {
         let pattern = self.patterns.deciding(path, folder).filter(|pattern| !pattern.takes_back)?;
         Some(Why::Excluded { pattern: self.exclude[pattern.line - 1].clone() })
+    }
+
+    /// Returns the `--exclude` patterns that match none of `paths`, each given
+    /// with whether it is a folder, and none of the folders above them.
+    pub fn unmet<'p>(&self, paths: impl IntoIterator<Item = (&'p [u8], bool)>) -> Vec<Vec<u8>> {
+        let mut met = BTreeSet::new();
+        let mut asked = BTreeSet::new();
+        for (path, folder) in paths {
+            for (path, folder) in folders_above(path).filter(|above| !above.is_empty()).map(|above| (above, true)).chain([(path, folder)]) {
+                if met.len() < self.exclude.len() && asked.insert((path, folder)) {
+                    met.extend(self.patterns.matching(path, folder));
+                }
+            }
+        }
+        let unmet = |(n, _): &(usize, &Vec<u8>)| !met.contains(&(n + 1));
+        self.exclude.iter().enumerate().filter(unmet).map(|(_, pattern)| pattern.clone()).collect()
     }
 
     /// Returns whether the file at `path` goes by the upload, and the reason
@@ -380,7 +405,8 @@ impl TargetFault {
 /// The line of an ignore file that left a path out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IgnoredBy {
-    /// The file, from the top of the folder read, or as git names it.
+    /// The file, from the top of the folder read, `../` for each folder it
+    /// stands above it, or as git names it.
     pub file: Vec<u8>,
     /// Its line, from 1.
     pub line: usize,
@@ -403,6 +429,9 @@ pub enum Why {
     Gitlink,
     /// It is a repository of its own, which this one does not track.
     Nested,
+    /// It is a git directory under another name than `.git`, or stands in one
+    /// (TREE-1476).
+    GitDirectory,
     /// It is a folder that holds nothing.
     EmptyFolder,
     /// It is neither a file, a symlink nor a folder, but this.
@@ -439,7 +468,7 @@ impl Why {
         Some(match self {
             Why::Skeps => return None,
             Why::Name(_) => Arm::Path,
-            Why::Gitlink | Why::Nested | Why::EmptyFolder | Why::Special(_) | Why::Target(_) => Arm::Kind,
+            Why::Gitlink | Why::Nested | Why::GitDirectory | Why::EmptyFolder | Why::Special(_) | Why::Target(_) => Arm::Kind,
             Why::Excluded { .. } => Arm::Exclude,
             Why::Ignored(_) | Why::Git => Arm::Ignore,
             Why::PastCap { .. } | Why::NoUploads { .. } => Arm::Binary,
@@ -454,6 +483,7 @@ impl fmt::Display for Why {
             Why::Name(fault) => write!(f, "its name {fault}"),
             Why::Gitlink => f.write_str("is a submodule, another repository's commit"),
             Why::Nested => f.write_str("is a repository of its own, which this one does not track"),
+            Why::GitDirectory => f.write_str("is a git directory, whose store and settings are no files of the project"),
             Why::EmptyFolder => f.write_str("is a folder that holds nothing"),
             Why::Special(kind) => write!(f, "is {kind}, and no file"),
             Why::Target(TargetFault::Empty) => f.write_str("is a symlink with an empty target"),

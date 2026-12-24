@@ -465,8 +465,9 @@ fn the_tree_meta_and_media_modules_compile_only_under_the_tree_feature_which_is_
 /// stored file, and that no client links a crate of the daemon's.
 ///
 /// `skep-cell`, the parser the daemon reads a cell by too, `blake3`, and what
-/// reads a project's files, `skep-git`, `sha1` and `unicode-normalization`,
-/// are optional, and the `tree` feature alone names them; `sha2` is optional
+/// reads and keeps a project's files, `skep-git`, `sha1`,
+/// `unicode-normalization` and `rustix`, are optional, and the `tree` feature
+/// alone names them; `sha2` is optional
 /// too, and `merge` names it beside `tree`. None of the crates the daemon
 /// keeps its stores and its world in is a dependency at all: the parser
 /// stands beneath them, so taking it takes none of them.
@@ -476,7 +477,7 @@ fn a_client_without_the_tree_feature_links_no_cell_and_none_links_the_daemon() {
     let table = |name: &str| manifest.lines().skip_while(|l| l.trim() != name).skip(1).take_while(|l| !l.starts_with('[')).filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).collect::<Vec<_>>();
     let named = |line: &str| line.split(['=', '.']).next().unwrap().trim().to_string();
     let (features, dependencies) = (table("[features]"), table("[dependencies]"));
-    let own = ["skep-cell", "blake3", "skep-git", "sha1", "unicode-normalization"].map(|own| (own, &["tree"][..]));
+    let own = ["skep-cell", "blake3", "skep-git", "sha1", "unicode-normalization", "rustix"].map(|own| (own, &["tree"][..]));
     for (own, by) in own.into_iter().chain([("sha2", &["merge", "tree"][..])]) {
         let line = dependencies.iter().find(|line| named(line) == own).unwrap_or_else(|| panic!("Cargo.toml: no dependency on `{own}`: the line this check reads has moved"));
         assert!(line.contains("optional = true"), "Cargo.toml: `{own}` is linked by every build: {line}");

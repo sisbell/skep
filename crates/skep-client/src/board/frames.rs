@@ -129,9 +129,10 @@ pub const T_MAIL: &str = "1.1.0.1.0.1.0.3.15";
 /// The vocabulary's row: "A snapshot: one state of a file tree, homed in the
 /// tree" — `from` the words of the record that made the state, or empty where
 /// there is none, `to` what the state holds, each by address: a file's
-/// version, a name link of the tree, a piece. A later snapshot names the one
-/// it follows in its `replaces`. The board refuses the retraction of one
-/// homed in a published tree (`nullify_audit_view`).
+/// version, or in a private tree its document, a name link of the tree, a
+/// piece. A later snapshot names the one it follows in its `replaces`. The
+/// board refuses the retraction of one homed in a published tree
+/// (`nullify_audit_view`).
 pub const T_SNAPSHOT: &str = "1.1.0.1.0.1.0.3.31.1";
 
 /// The type of a piece of a file tree's state (the registry's vocabulary,
@@ -146,10 +147,10 @@ pub const T_PIECE: &str = "1.1.0.1.0.1.0.3.31.2";
 /// The type of a file's path in a tree (the registry's vocabulary, `3.27.1`).
 ///
 /// The vocabulary's row: "A tree's statement of a document's path" — `from`
-/// the path's text, which is published text in a file tree and text of the
-/// tree's own document in any other, `to` the document, homed in the tree.
-/// The board refuses the retraction of one whose home is published and holds
-/// a snapshot, and of [`T_EXECUTABLE`] and [`T_SYMLINK`] with it.
+/// the path's text, which is text of the tree's record in a file tree and text
+/// of the tree's own document in any other, `to` the document, homed in the
+/// tree. The board refuses the retraction of one whose home is published and
+/// holds a snapshot, and of [`T_EXECUTABLE`] and [`T_SYMLINK`] with it.
 pub const T_PATH: &str = "1.1.0.1.0.1.0.3.27.1";
 
 /// The type that says a file of a tree is executable (the registry's
@@ -773,6 +774,37 @@ pub fn insert_text(doc: &str, ordinal: u64, text: &str, as_of: u64, id: Option<&
     )
 }
 
+/// One stretch of an insert's content, by what its values are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content<'a> {
+    /// Text, one value a byte.
+    Text(&'a str),
+    /// Bytes that need be no text, one value a byte.
+    Bytes(&'a [u8]),
+    /// One value that holds the whole text: a statement, a stored file's cell.
+    Atom(&'a str),
+}
+
+/// Builds a plain insert of `values` into the draft `doc`, in their order.
+///
+/// It lands before content ordinal `ordinal` (wire.md §Arrangement,
+/// `insert`), and one insert may mix the three kinds a [`Content`] is. The
+/// board gives every value its position in the order written here, so a
+/// writer knows where each stretch stands from the counts alone. An insert
+/// of no value at all is refused `empty_content`. `as_of` is the draft state
+/// the insert is typed against, as [`insert_plain_atom`]'s is.
+pub fn insert_values(doc: &str, ordinal: u64, values: &[Content<'_>], as_of: u64, id: Option<&str>) -> Value {
+    let values: Vec<Value> = values
+        .iter()
+        .map(|value| match value {
+            Content::Text(text) => json!(text),
+            Content::Bytes(bytes) => json!({"hex": crate::hex::encode(bytes)}),
+            Content::Atom(atom) => json!({"atom": atom}),
+        })
+        .collect();
+    with_id(json!({"op": "insert", "doc": doc, "at": place(ordinal), "values": values, "as_of": as_of}), id)
+}
+
 /// Builds `{"op":"delete","doc":…,"p":{…},"width":…,"as_of":…}` (wire.md
 /// §Arrangement).
 ///
@@ -1281,6 +1313,25 @@ pub fn make_link_replacing(home: &str, from: &[&str], to: &[&str], ty: &str, rep
 pub fn make_link_spec(home: &str, from: &[(&str, u64, u64)], to: &[&str], ty: &str, id: Option<&str>) -> Value {
     let from: Vec<Value> = from.iter().map(|&(source, at, width)| v_spec(source, at, width)).collect();
     with_id(json!({"op": "make_link", "home": home, "from": from, "to": {"addrs": to}, "ty": {"addrs": [ty]}}), id)
+}
+
+/// Builds `{"op":"find_docs_containing",…}`: the documents that arrange any of
+/// the `width` positions of `doc` from `from`.
+///
+/// wire.md §Content & provenance reads. The region reads the address named
+/// and carries no `own`.
+pub fn find_docs_containing(doc: &str, from: u64, width: u64) -> Value {
+    json!({"op": "find_docs_containing", "regions": [region(doc, from, width)]})
+}
+
+/// Builds `{"op":"nullify","home":…,"target":…}`: the link `target`
+/// retracted by a link homed in `home`.
+///
+/// wire.md §Links (writes). The link stays, and says from then on that it is
+/// retracted. A published `home` asks for a signature, which this frame does
+/// not carry; a private one of the caller's own asks for none.
+pub fn nullify(home: &str, target: &str, id: Option<&str>) -> Value {
+    with_id(json!({"op": "nullify", "home": home, "target": target}), id)
 }
 
 /// Builds the unit subtree span at `addr` as a four-set slot.

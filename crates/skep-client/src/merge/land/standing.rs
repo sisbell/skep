@@ -133,6 +133,8 @@ pub(super) fn walk(
                 Some(into) => {
                     let newest = writer.newest_record(merged)?;
                     if shoot {
+                        // A file tree's record is written by an import alone.
+                        windows::no_tree_record(&writer, [into])?;
                         check_journal()?;
                     }
                     let text = format!("{}:{into}@{}", merged.key.text(), merged.as_of);

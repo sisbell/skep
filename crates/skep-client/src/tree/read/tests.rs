@@ -16,6 +16,7 @@ use crate::board::frames::{T_AUTHOR, T_EXECUTABLE, T_PATH, T_PIECE, T_SYMLINK, T
 use crate::board::TimeFrom;
 use crate::dial::{Dialer, Headers, Request, RequestHead, Response, StreamedResponse, MAX_ANSWER_BYTES};
 use crate::origin::Origin;
+use crate::tree::home;
 use crate::tree::names::Entry;
 
 const OWNER: &str = "1.0.1";
@@ -44,7 +45,7 @@ struct Doc {
 
 /// The board: everything a tree's reader reads, and what it was asked.
 #[derive(Default)]
-struct World {
+pub(in crate::tree) struct World {
     docs: BTreeMap<String, Doc>,
     /// Each link's slots as the wire spells them, with `at`, 0 where the
     /// board gives none, and `retracted_at`; by the numbers of its address,
@@ -72,7 +73,7 @@ fn numbers(address: &str) -> Vec<u64> {
 }
 
 /// Returns one span as the board stores it.
-fn span(start: &str, width: u64) -> Value {
+pub(in crate::tree) fn span(start: &str, width: u64) -> Value {
     json!({"start": start, "width": format!("{}{width}", "0.".repeat(start.split('.').count() - 1))})
 }
 
@@ -102,7 +103,7 @@ fn given(at: u64) -> Value {
     if at == 0 { Value::Null } else { json!(at) }
 }
 
-fn rejected(op: &str, code: &str, addr: Option<&str>) -> Value {
+pub(in crate::tree) fn rejected(op: &str, code: &str, addr: Option<&str>) -> Value {
     json!({"resp": "rejected", "op": op, "code": code, "disposition": "permanent", "site": {"addr": addr}})
 }
 
@@ -111,7 +112,7 @@ impl World {
 
     /// Returns a board that holds the tree, published and designated, and
     /// its owner's listing.
-    fn new() -> World {
+    pub(in crate::tree) fn new() -> World {
         let mut world = World::default();
         world.doc(LISTING, true).doc(TREE, true).designate(TREE);
         world
@@ -122,7 +123,7 @@ impl World {
         self.position
     }
 
-    fn doc(&mut self, address: &str, published: bool) -> &mut World {
+    pub(in crate::tree) fn doc(&mut self, address: &str, published: bool) -> &mut World {
         let at = self.tick();
         self.docs.insert(address.into(), Doc { published, at: json!(at), placed: Value::Null, base_extent: Value::Null, stretches: Value::Null, arranged: Vec::new() });
         self
@@ -151,7 +152,7 @@ impl World {
         address
     }
 
-    fn typed(&mut self, home: &str, from: Vec<Value>, to: Vec<Value>, ty: &str) -> String {
+    pub(in crate::tree) fn typed(&mut self, home: &str, from: Vec<Value>, to: Vec<Value>, ty: &str) -> String {
         self.link(home, from, to, vec![span(ty, 1)])
     }
 
@@ -183,12 +184,12 @@ impl World {
 
     /// Lands a path link: `document` is called `text` in `tree`, the words in
     /// `record`.
-    fn path(&mut self, tree: &str, record: &str, text: &str, document: &str) -> String {
+    pub(in crate::tree) fn path(&mut self, tree: &str, record: &str, text: &str, document: &str) -> String {
         let words = self.say(record, text);
         self.typed(tree, vec![words], vec![span(document, 1)], T_PATH)
     }
 
-    fn piece(&mut self, tree: &str, names: &[&str]) -> String {
+    pub(in crate::tree) fn piece(&mut self, tree: &str, names: &[&str]) -> String {
         self.typed(tree, vec![], names.iter().map(|name| span(name, 1)).collect(), T_PIECE)
     }
 
@@ -212,7 +213,7 @@ impl World {
 
     // ── what the board answers ────────────────────────────────────────
 
-    fn answer(&self, frame: &Value) -> Value {
+    pub(in crate::tree) fn answer(&self, frame: &Value) -> Value {
         match frame["op"].as_str().unwrap() {
             "doc_metadata" => json!({"resp": "doc_metadata", "as_of": self.position, "docs": listed(&frame["docs"]).iter().map(|doc| self.metadata(doc)).collect::<Vec<_>>()}),
             "read_link" => json!({"resp": "link_value", "as_of": self.position, "links": listed(&frame["links"]).iter().map(|link| self.value(link)).collect::<Vec<_>>()}),
@@ -224,7 +225,7 @@ impl World {
         }
     }
 
-    fn metadata(&self, address: &str) -> Value {
+    pub(in crate::tree) fn metadata(&self, address: &str) -> Value {
         let document = document_of(address).unwrap_or_default();
         if self.withheld.contains(&document) {
             return json!({"code": "withheld", "disposition": "reorder", "site": {"addr": address}});
@@ -1019,6 +1020,14 @@ fn a_question_that_finds_nothing_says_why() {
     let scripted = Scripted::over(world);
     let mut reader = scripted.reader();
     assert_eq!(reader.current(TREE), stopped(Reached::Tree));
+    // Before its title nothing says what the tree was made of, so the one act
+    // on it is the giving up.
+    let give_up = format!("`skep import --abandon --tree {TREE}`");
+    let said = |reached: Reached| Refusal::NoState { tree: TREE.into(), reached }.to_string();
+    assert_eq!(said(Reached::Tree), format!("the tree {TREE} has no state: its import stopped before its files came in. To give it up, {give_up}"));
+    for (reached, where_) in [(Reached::Label, "while its files came in"), (Reached::Names, "while its files were being named"), (Reached::Pieces, "while its state was being made")] {
+        assert_eq!(said(reached), format!("the tree {TREE} has no state: its import stopped {where_}. To go on with it, the import's own line again with `--continue`; to give it up, {give_up}"));
+    }
     // A link typed at the parent of a step's kind is no step reached.
     scripted.land(|world| world.link(TREE, vec![], vec![span(&doc(1), 1)], vec![span("1.1.0.1.0.1.0.3.27", 1)]));
     assert_eq!(reader.current(TREE), stopped(Reached::Tree));
@@ -1119,7 +1128,7 @@ fn who_made_a_state_and_when_are_read_off_its_link_and_the_act_off_its_statement
     let made = reader.made(&first).unwrap();
     assert_eq!((made.at, made.account, made.record), (Some(first_at), account, Some("1.0.1.0.30".into())));
     assert_eq!(made.time.map(|time| (time.time, time.from)), Some((1_700_000_000_000 + first_at, TimeFrom::Feed)));
-    assert_eq!(made.statement, Some(Statement { act: Some(Act::FirstImport), commit: None, start: None }));
+    assert_eq!(made.statement, Some(Statement { act: Some(Act::FirstImport), ..Statement::default() }));
     for (snapshot, act) in told {
         assert_eq!(reader.made(&snapshot).unwrap().statement.unwrap().act, Some(act));
     }
@@ -1467,6 +1476,151 @@ fn a_private_trees_state_is_walked_afresh_and_one_taken_back_says_so() {
     for refused in [scripted.reader().current(OTHER), scripted.reader().at_address(&second)] {
         assert_eq!(refused, Err(Refusal::Withheld { address: OTHER.into() }));
     }
+}
+
+#[test]
+fn a_look_taken_back_is_no_import_that_stopped() {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    world.doc(OTHER, false).doc(&doc(1), false);
+    let label = world.say(&record, "look");
+    world.typed(OTHER, vec![label], vec![span(OTHER, 1)], T_TITLE);
+    let path = world.path(OTHER, &record, "a", &doc(1));
+    let names = world.piece(OTHER, &[&path]);
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let none = |reached: Reached| Refusal::NoState { tree: OTHER.into(), reached };
+    // A link of another kind after the last piece is no snapshot, taken back
+    // or not.
+    let stray = scripted.land(|world| world.typed(OTHER, vec![], vec![span(&doc(1), 1)], T_EXECUTABLE));
+    scripted.land(|world| world.retract(&stray));
+    assert_eq!(reader.current(OTHER), Err(none(Reached::Pieces)), "its import stopped");
+
+    // The last piece and the look's one snapshot, which its owner takes back.
+    let (snapshot, at) = scripted.land(|world| {
+        let top = world.piece(OTHER, &[&names]);
+        let snapshot = world.snapshot(OTHER, Some(&record), &[&doc(1), &top], None);
+        world.retract(&snapshot);
+        (snapshot, world.position)
+    });
+    let taken_back = none(Reached::TakenBack { at: Some(at) });
+    assert_eq!(reader.current(OTHER), Err(taken_back.clone()));
+    assert_eq!(taken_back.to_string(), format!("the tree {OTHER} has no state: its owner took its snapshot back, at position {at}"));
+    assert_eq!(reader.at_address(&snapshot).unwrap().acted.notices[1], Notice::TakenBack { at: Some(at) });
+
+    // Of a look with no file, the snapshot stands after the title.
+    const BARE: &str = "1.0.1.0.11";
+    let at = scripted.land(|world| {
+        world.doc(BARE, false);
+        let label = world.say(&record, "bare");
+        world.typed(BARE, vec![label], vec![span(BARE, 1)], T_TITLE);
+        let snapshot = world.snapshot(BARE, Some(&record), &[], None);
+        world.retract(&snapshot);
+        world.position
+    });
+    assert_eq!(reader.current(BARE), Err(Refusal::NoState { tree: BARE.into(), reached: Reached::TakenBack { at: Some(at) } }));
+}
+
+// ── what a statement says ─────────────────────────────────────────────────
+
+#[test]
+fn a_statement_says_what_the_act_took_its_files_from_and_under_which_options() {
+    let digest = "ab".repeat(32);
+    let folder = json!({"type": "snapshot", "act": "first_import", "source": "folder", "folder_name_hex": "66ff", "folder_path_sha256": digest, "base": null,
+        "published": false, "exclude": ["*.key", {"exclude_hex": "ff2a"}], "per_byte": [], "per_file_cap": 4096, "no_uploads": true, "commit": null});
+    let read = Statement::of(folder.to_string().as_bytes()).unwrap();
+    assert_eq!(read.key, Some(OutsideKey::Folder { name: b"f\xff".to_vec(), path_sha256: digest.clone() }));
+    let options = Options { published: Some(false), exclude: Some(vec![b"*.key".to_vec(), b"\xff*".to_vec()]), per_byte: Some(vec![]), per_file_cap: Some(4096), no_uploads: Some(true) };
+    assert_eq!((read.options, read.base), (options, None));
+
+    let id = commit("aaaa");
+    let git = json!({"type": "snapshot", "act": "commit", "source": "git", "commit": id, "base": "1.0.1.0.9.0.2.3"});
+    let read = Statement::of(git.to_string().as_bytes()).unwrap();
+    assert_eq!((read.key, read.base.as_deref()), (Some(OutsideKey::Commit { id }), Some("1.0.1.0.9.0.2.3")));
+    assert_eq!(read.options, Options::default(), "what a record does not say is no value of an option");
+    // A kind of source this reader does not know names no key, and the rest
+    // still reads.
+    let later = json!({"type": "snapshot", "act": "commit", "source": "archive"});
+    assert_eq!(Statement::of(later.to_string().as_bytes()).unwrap(), Statement { act: Some(Act::Commit), ..Statement::default() });
+
+    for (member, value, named) in [
+        ("folder_name_hex", json!("6"), "folder_name"),
+        ("folder_path_sha256", json!("ab"), "folder_path_sha256"),
+        ("exclude", json!([7]), "exclude"),
+        ("exclude", json!([{"per_byte_hex": "ff"}]), "exclude"),
+        ("published", json!("no"), "published"),
+        ("per_file_cap", json!(-1), "per_file_cap"),
+        ("source", json!("git"), "commit"),
+    ] {
+        let mut bad = folder.clone();
+        bad[member] = value;
+        assert_eq!(Statement::of(bad.to_string().as_bytes()), Err(StatementFault::Member { name: named }), "{member}");
+    }
+}
+
+// ── an account's trees ────────────────────────────────────────────────────
+
+#[test]
+fn an_accounts_trees_are_listed_with_how_far_each_came() {
+    const BARE: &str = "1.0.1.0.11";
+    let mut world = World::new();
+    // A stopped published tree, a private look with a state, and a private
+    // tree that stopped after its designation.
+    world.doc(OTHER, false).doc(BARE, false);
+    let statement = json!({"type": "snapshot", "act": "first_import", "source": "git", "commit": commit("aaaa")});
+    let record = world.record("1.0.1.0.20", statement);
+    world.docs.get_mut(&record).unwrap().published = false;
+    let private = |world: &mut World, tree: &str| world.typed(tree, vec![span(LISTING, 1)], vec![span(tree, 1)], T_TREE_DESIGNATION);
+    private(&mut world, OTHER);
+    private(&mut world, BARE);
+    let label = world.say(&record, "look");
+    world.typed(OTHER, vec![label], vec![span(OTHER, 1)], T_TITLE);
+    world.doc(&doc(1), false);
+    let path = world.path(OTHER, &record, "a", &doc(1));
+    let snapshot = world.snapshot(OTHER, Some(&record), &[&doc(1), &path], None);
+    let at = world.at(&snapshot);
+    // Rows that name no tree of the account's: another's, by the same type.
+    world.doc(THEIRS, true).designate(THEIRS);
+    world.typed(THEIRS, vec![span(LISTING, 1)], vec![span(TREE, 1)], T_TREE_DESIGNATION);
+    let scripted = Scripted::over(world);
+
+    let listed = home::trees(&scripted.reader(), OWNER).unwrap();
+    let told: Vec<_> = listed.iter().map(|tree| (tree.tree.address.as_str(), tree.tree.published, tree.label.as_deref(), tree.came.word(), tree.record.as_deref())).collect();
+    let look = (OTHER, false, Some(&b"look"[..]), "finished", Some("1.0.1.0.20"));
+    assert_eq!(told, [(TREE, true, None, "tree", None), look, (BARE, false, None, "tree", None)]);
+    assert_eq!(listed[1].came.snapshot(), Some((snapshot.as_str(), Some(at))));
+    assert_eq!(listed[0].started.map(|made| made.time), Some(Some(1_700_000_000_000)));
+    // One query for the designations; then the documents, the links and the
+    // labels, a request each; and three for each tree with no state.
+    assert_eq!(scripted.asked(), counts(&[("window_ftt", 2 + 3 + 3), ("doc_metadata", 1), ("retrieve_i", 1)]));
+    let stated = home::stated(&scripted.reader(), &listed).unwrap();
+    assert!(stated[0].is_none() && stated[2].is_none(), "nothing leads to a statement");
+    assert_eq!(stated[1].as_ref().unwrap().as_ref().unwrap().key, Some(OutsideKey::Commit { id: commit("aaaa") }));
+
+    // An account with none is asked one request; and a tree whose designation
+    // was taken back is on no list.
+    scripted.asked();
+    assert_eq!(home::trees(&scripted.reader(), "1.0.3").unwrap(), []);
+    assert_eq!(scripted.asked(), counts(&[("window_ftt", 1)]));
+    scripted.land(|world| world.retract(&format!("{BARE}.0.2.1")));
+    assert_eq!(home::trees(&scripted.reader(), OWNER).unwrap().len(), 2);
+
+    // A look taken back is no stopped one, and of a tree that stopped the
+    // statement stands ahead of its label.
+    const STOPPED: &str = "1.0.1.0.12";
+    scripted.land(|world| {
+        world.retract(&snapshot);
+        world.doc(STOPPED, false);
+        private(world, STOPPED);
+        let record = world.record("1.0.1.0.22", json!({"type": "snapshot", "act": "first_import", "source": "git", "commit": commit("bbbb")}));
+        let label = world.say(&record, "again");
+        world.typed(STOPPED, vec![label], vec![span(STOPPED, 1)], T_TITLE);
+    });
+    let listed = home::trees(&scripted.reader(), OWNER).unwrap();
+    let came: Vec<(&str, bool)> = listed.iter().map(|tree| (tree.came.word(), tree.came.is_stopped())).collect();
+    assert_eq!(came, [("tree", true), ("names", true), ("label", true)]);
+    let stated = home::stated(&scripted.reader(), &listed).unwrap();
+    assert_eq!(stated[2].as_ref().unwrap().as_ref().unwrap().key, Some(OutsideKey::Commit { id: commit("bbbb") }));
 }
 
 // ── what is kept ──────────────────────────────────────────────────────────

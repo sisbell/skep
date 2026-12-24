@@ -773,6 +773,7 @@ impl Shell {
             Fault::Busy => Refusal::shell(Name::BUSY, json!({"call": call, "reissues": lib::SCAN_BUSY_REISSUES})),
             Fault::SelectionNotArranged { index } => Refusal::shell(Name::SELECTION_NOT_ARRANGED, json!({"index": index})),
             Fault::OnlyMergeRecords { draft } => Refusal::shell(Name::ONLY_MERGE_RECORDS, json!({"draft": draft.to_string()})),
+            Fault::TreeRecord { draft, tree } => Refusal::shell(Name::TREE_RECORD, json!({"draft": draft.to_string(), "tree": tree.to_string()})),
             Fault::Shape { op, body } => Refusal::shell(Name::SHAPE, json!({"op": op, "body": body})),
             Fault::Halt(h) => Refusal::from(h),
         }
@@ -988,9 +989,10 @@ impl Shell {
     ///    the family left behind, the enumeration, the panel: `unreadable`,
     ///    `no_such_document`, `busy`, `selection_not_arranged`,
     ///    `only_merge_records` naming the draft where every position of the
-    ///    selection holds a merge record, `shape`, the board's own verdicts
-    ///    verbatim, `unreachable`, and `session_died` where a read met the
-    ///    death signal.
+    ///    selection holds a merge record, `tree_record` naming the draft and
+    ///    the tree where the draft is a file tree's record, `shape`, the
+    ///    board's own verdicts verbatim, `unreachable`, and `session_died`
+    ///    where a read met the death signal.
     pub(super) fn publication_open(&self, args: &Value) -> Result<Value, Refusal> {
         // The row's own members first, each refused in another form before
         // the session is looked up — the order every row keeps.

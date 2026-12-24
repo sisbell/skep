@@ -60,6 +60,13 @@
 //! feature, and `changes` is the merge's feed walk's too, behind `merge`:
 //! in the default build nothing in this crate calls either, and §1.1's "no
 //! `/changes` feed consumer" holds of that build as written.
+//! `Board::feed_after`, behind `tree`, reads that feed page after page for
+//! an import, and never takes a page that did not answer for its end (SP-14).
+//!
+//! A write whose answer the transport lost is asked again by one function,
+//! `send_write`, behind `merge` and `tree`: once, and under the id the frame
+//! carries, so nothing lands twice. It tells its caller which ask answered
+//! (`Asked`).
 
 use std::fmt;
 use std::io::Read;
@@ -342,6 +349,26 @@ pub enum ChangesAnswer {
     /// The death signal on a token-bearing read.
     ///
     /// A token-free read halts on it instead (the module's doc).
+    Closed,
+}
+
+/// What a walk of the change feed came to ([`Board::feed_after`]).
+///
+/// Only [`End`](Walked::End) says that the feed was read to its end: a page
+/// the board did not answer, or one that does not say whether more stands,
+/// is the walk's fault and none of these (SP-14).
+#[cfg(feature = "tree")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Walked<T> {
+    /// A row stopped the walk, with what was made of it.
+    Stopped(T),
+    /// Every row past the position the walk began at was read, `last` being
+    /// the position it was read to.
+    End { last: u64 },
+    /// The feed's memory begins past the position asked from, at `floor`
+    /// where that is known.
+    Reclaimed { floor: Option<u64> },
+    /// The death signal under the token.
     Closed,
 }
 
@@ -846,6 +873,47 @@ pub(crate) fn transport_refused(resp: &Response) -> Halt {
         op: body["op"].as_str().map(str::to_string),
         body,
     })
+}
+
+/// Sends one write under `token`, asking it again once where the transport
+/// lost its answer and the frame carries an `id`.
+///
+/// The board answers a frame under an id it has acknowledged in the session
+/// with that acknowledgment, never judging it again (wire.md §Correlation
+/// and idempotency), so the second ask lands nothing twice: it gets the
+/// write's acknowledgment where the first ask applied it, and applies it
+/// where the first ask never reached the board. A frame naming no id is
+/// sent once. The answer says whether it is the re-ask's ([`Asked`]).
+#[cfg(any(feature = "merge", feature = "tree"))]
+pub(crate) fn send_write(board: &Board, token: &Token, frame: &Value) -> Asked {
+    match board.op(Some(token), frame) {
+        Err(Halt::Dial(first)) if frame.get("id").is_some() => {
+            Asked { answer: board.op(Some(token), frame), again: true, taken: first.reached() }
+        }
+        answer => Asked { answer, again: false, taken: false },
+    }
+}
+
+/// What [`send_write`] answered.
+#[cfg(any(feature = "merge", feature = "tree"))]
+pub(crate) struct Asked {
+    /// The last ask's answer, or the halt it met: [`Board::op`]'s, a dial
+    /// fault past the one re-ask among them.
+    pub(crate) answer: Result<Answer, Halt>,
+    /// Whether the first ask's answer was lost at the transport, `answer`
+    /// being the re-ask's.
+    ///
+    /// A document the re-ask answers is the write's verdict, its
+    /// acknowledgment answered from the board's memo where the first ask
+    /// committed; any other answer of the re-ask leaves the write
+    /// unconfirmed, since the first ask may have committed before its answer
+    /// was lost and the memo does not outlive a restart.
+    #[cfg_attr(not(feature = "merge"), allow(dead_code))]
+    pub(crate) again: bool,
+    /// Whether that first ask may have reached the board: `false` where no
+    /// connection stood to carry it, and where there was one ask alone.
+    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
+    pub(crate) taken: bool,
 }
 
 pub(crate) fn json_of(resp: &Response) -> Result<Value, Halt> {
@@ -1406,6 +1474,39 @@ impl Board {
                     }
                     _ => Err(transport_refused(&resp)),
                 }
+            }
+        }
+    }
+
+    /// Reads the change feed from `query.since`, page after page, handing each
+    /// row to `each` until one stops the walk or the feed ends.
+    ///
+    /// `query` is each page's, its `since` the page's before it; where a page
+    /// would pass the board's budget the walk asks for the rows that fit and
+    /// keeps to that number.
+    ///
+    /// # Errors
+    ///
+    /// [`Board::changes`]'s, for any page: a page that was not answered, or
+    /// that does not say whether more stands, is never the feed's end
+    /// (SP-14), so what the walk had read by then is no whole answer.
+    #[cfg(feature = "tree")]
+    pub(crate) fn feed_after<T>(&self, token: Option<&Token>, query: &ChangesQuery<'_>, mut each: impl FnMut(&Value) -> Option<T>) -> Result<Walked<T>, Halt> {
+        let mut query = query.clone();
+        loop {
+            match self.changes(token, &query)? {
+                ChangesAnswer::Page(page) => {
+                    if let Some(made) = page.changes.iter().find_map(&mut each) {
+                        return Ok(Walked::Stopped(made));
+                    }
+                    if !page.more {
+                        return Ok(Walked::End { last: page.last });
+                    }
+                    query.since = page.last;
+                }
+                ChangesAnswer::TooLarge { fits } => query.limit = Some(fits),
+                ChangesAnswer::HistoryReclaimed { floor } => return Ok(Walked::Reclaimed { floor }),
+                ChangesAnswer::Closed => return Ok(Walked::Closed),
             }
         }
     }

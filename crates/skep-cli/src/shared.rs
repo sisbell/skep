@@ -1,6 +1,6 @@
 //! What both binaries share: the two streams, the stops and the plumbing.
 //!
-//! The binaries are `skep`'s twenty-six commands and `skep-dev`'s two verbs,
+//! The binaries are `skep`'s twenty-seven commands and `skep-dev`'s two verbs,
 //! each root declaring this file as its `shared`. The two streams are
 //! stdout data (`data`, `data_verbatim`, `--help`'s text among what they
 //! carry) and stderr talk (the terminal's `talk`, which the prompts share)
@@ -19,7 +19,7 @@
 //! refusal's, and a write refused `poisoned` or `durability`, named here
 //! where the library's rendering names none (`act_beside`). The operator's
 //! lines of both programs name a key one way (`key_named`) and echo a third
-//! party's text to one bound (`clipped`). What the twenty-six commands share
+//! party's text to one bound (`clipped`). What the twenty-seven commands share
 //! among themselves alone — the person doors, the payload's read, the
 //! anchor boxes' default, the three facts, the whole-set compare — stays in
 //! `commands.rs`.
@@ -72,6 +72,14 @@ pub enum Stop {
     /// and no halt's face of its own: the first line is what the person
     /// reads.
     Refusal(String),
+    /// An act on a tree that did not end well: what the library says of it,
+    /// its lines as written, and the exit status it gives that ending
+    /// (SOURCE-CLIENT-1273 to 1290). A refusal of the client's own is 3 there,
+    /// the board having refused nothing.
+    Ended {
+        said: String,
+        code: i32,
+    },
 }
 
 impl From<Usage> for Stop {
@@ -108,6 +116,7 @@ pub fn finish(program: Program, outcome: Result<(), Stop>) -> i32 {
             None => (h.to_string(), h.exit_code()),
         },
         Err(Stop::Refusal(block)) => (block, 1),
+        Err(Stop::Ended { said, code }) => (said, code),
     };
     talk(format!("{}: {block}", program.name));
     code
@@ -125,7 +134,7 @@ pub fn finish(program: Program, outcome: Result<(), Stop>) -> i32 {
 /// ([`POISONED_ACT`]) and `durability` ([`DURABILITY_ACT`]). `None` where
 /// the block names its act itself (a face, a block) or a refusal's act is
 /// its token's own.
-fn act_beside(h: &Halt) -> Option<String> {
+pub fn act_beside(h: &Halt) -> Option<String> {
     match h {
         Halt::Dial(d) => Some(transport_act(d)),
         Halt::Refused(r) if r.status == 503 && r.code != "index_failed" => Some(

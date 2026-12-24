@@ -207,7 +207,9 @@ impl Writer<'_> {
     ///
     /// # Errors
     ///
-    /// The head's `doc_metadata` read's refusal, where its depth is read;
+    /// [`windows::no_tree_record`]'s, where the document, the draft named or a
+    /// draft side is a file tree's record, nothing sent; the head's
+    /// `doc_metadata` read's refusal, where its depth is read;
     /// [`Refusal::OverCap`] over the ispans the frame would carry — the
     /// change's, or the whole list's where the whole is sent — the list the
     /// kept places cut, nothing sent;
@@ -237,6 +239,14 @@ impl Writer<'_> {
         let rendered = draft.filter(|d| merged.inputs.sides.iter().any(|s| matches!(s, Side::Draft { at, .. } if at == *d)));
         let image = rendered.and_then(|d| merged.maps.iter().find(|m| m.doc == *d)).map(|m| m.ispans.as_slice());
         let sent = windows::kept_places(&shot.ispans, image);
+        // A file tree's record is written by an import alone: neither the
+        // document this shot adds a version to nor a draft whose words it
+        // publishes is one.
+        let sides = merged.inputs.sides.iter().filter_map(|side| match side {
+            Side::Draft { at, .. } => Some(at),
+            _ => None,
+        });
+        windows::no_tree_record(self, std::iter::once(doc).chain(draft).chain(sides))?;
         // The form: the change against the head, or the whole list. What
         // one write sends is held to the cap, never the merged list's count.
         let form = self.form_of(merged, &sent)?;

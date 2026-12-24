@@ -41,77 +41,75 @@
 //! draft arranges is cut into PARTS at the records' edges by the shared
 //! core ([`parts`]) — a stretch one record names as published, or a
 //! stretch none names — each part admitting its own answers
-//! ([`Part::admits`]); (4) `twins` — THE TWINS (the link-sets
-//! design §5.1, the stray words; §5.5): each named draft's correspondence
-//! records whose `from` the selection's carried pieces hold — words an
-//! earlier shot published, shown as a draft's own again by an act the
+//! ([`Part::admits`]); then `tree_record` — whether a document the request
+//! draws on is a file tree's record, which an import alone publishes: a draft
+//! named, or the document it adds a version to, is refused
+//! [`Fault::TreeRecord`], and at a window's part whose words such a record
+//! holds publish-first is no answer (`tree_records`); (4) `twins` — THE TWINS
+//! (the link-sets design §5.1, the stray words; §5.5): each named draft's
+//! correspondence records whose `from` the selection's carried pieces hold —
+//! words an earlier shot published, shown as a draft's own again by an act the
 //! editor's mapping does not reach (a second device's undo, an agent's raw
-//! `reinstate`) or left so in an `also` draft a shot left as it stood —
-//! read as the twin pre-check reads them, one four-set read per named
-//! draft holding a carried piece, in chunks of the wire list cap, each
-//! record read once; each stretch a twin names is STRAY: the request
-//! re-composes it by reference onto the published words the record's `to`
-//! names (`landed`'s cut), and those words join the words any answer can
-//! publish; (5) `find_links_v` — the links on the region, read as ONE
-//! region array where a board answers that — the region within the ispans
-//! one region read resolves and the spans one frame carries — and else in
-//! PARTS the draft's image cuts it into ([`region_parts`]), one
-//! `find_links_v` a part, one after another, their answers joined into the
-//! answer one read gives, each address once in address order;
-//! (6) `links` — each answered address read for its HOME off the address
-//! and kept where the home's account is
-//! the person's EXACTLY, never nested under theirs, and never a home in
-//! the edition's own chain ("`E` no row"); each kept link read once
-//! (`read_link`) and kept as a candidate only where its STORED endset
-//! touches THE WORDS ANY ANSWER CAN PUBLISH ([`Enumeration::publishable`])
-//! through a content span — a whole-work end, a unit span at a document's
-//! or an account's address, is no candidate — and where its stored type is
-//! no record class, by the reader's own exact test (the correspondence
-//! subtype, the held removal, a mark's link, an issue's three records —
-//! `fixes`, `concerns`, `found-while` — a grant, a credential, a
-//! claim, the succession pair, a retraction, the `replaces` link, an
-//! edition claim, the journal designation, the consumption marker); (7)
-//! `counterparts` —
-//! THE COUNTERPART'S IDENTITY: the links on every named part's published
+//! `reinstate`) or left so in an `also` draft a shot left as it stood — read as
+//! the twin pre-check reads them, one four-set read per named draft holding a
+//! carried piece, in chunks of the wire list cap, each record read once; each
+//! stretch a twin names is STRAY: the request re-composes it by reference onto
+//! the published words the record's `to` names (`landed`'s cut), and those
+//! words join the words any answer can publish; (5) `find_links_v` — the links
+//! on the region, read as ONE region array where a board answers that — the
+//! region within the ispans one region read resolves and the spans one frame
+//! carries — and else in PARTS the draft's image cuts it into
+//! ([`region_parts`]), one `find_links_v` a part, one after another, their
+//! answers joined into the answer one read gives, each address once in address
+//! order; (6) `links` — each answered address read for its HOME off the address
+//! and kept where the home's account is the person's EXACTLY, never nested
+//! under theirs, and never a home in the edition's own chain ("`E` no row");
+//! each kept link read once (`read_link`) and kept as a candidate only where
+//! its STORED endset touches THE WORDS ANY ANSWER CAN PUBLISH
+//! ([`Enumeration::publishable`]) through a content span — a whole-work end, a
+//! unit span at a document's or an account's address, is no candidate — and
+//! where its stored type is no record class, by the reader's own exact test
+//! (the correspondence subtype, the held removal, a mark's link, an issue's
+//! three records — `fixes`, `concerns`, `found-while` — a grant, a credential,
+//! a claim, the succession pair, a retraction, the `replaces` link, an edition
+//! claim, the journal designation, the consumption marker); (7) `counterparts`
+//! — THE COUNTERPART'S IDENTITY: the links on every named part's published
 //! words and on every stray stretch's by TWO batched four-set reads,
-//! `{from: […]}` and `{to: […]}`, up to the cap a read, each answered link
-//! kept as (6) keeps one, so an answer at a part needs no read and a link
-//! the person made on published words the draft no longer shows is a
-//! candidate as it was while the draft showed them; (8) `records` — THE
-//! READ-THROUGH's first hop: the twins, then the counterpart records whose
-//! `to` lies in the publishable words — a named part's own record among
-//! them — one four-set read `{home: "any", ty: [the subtype], to: [their
-//! I-spans]}` in chunks of the wire list cap, each record read once and
-//! kept by the exact type, held to the account its home lies in: the class
-//! has one writer, the publish shot, which homes a record only in a draft
-//! its owner's shot re-minted (wire.md §Credential refusals,
-//! `correspondence_not_standalone`), so a record of a draft the person
-//! reads and does not own — a sub-account's, a granted draft's — is that
-//! draft's owner's publication's and is kept as the person's own are, and
-//! the board answers none homed where the person may not read; (9)
-//! `read_through` — the second hop, the links on every record's `from` by
-//! TWO batched four-set reads over all of them, `{from: […]}` and `{to:
-//! […]}`, up to the cap a read, each answered link kept where its home is
-//! a PRIVATE one of the person's (the read-through is private-only: a
-//! public link there is the carriage v1 does not make) and mapped back to
-//! the records whose `from` it overlaps; (10) `claims` —
-//! THE FILTER's reads, run once every candidate is known: one `in_claims`
-//! and one `out_claims`, both `view: "active"`, per candidate; each active
-//! claim of the person's — homed in a home whose account is theirs, off
-//! the claim's address — kept with its successor's `new`, whether that
-//! successor is homed in a published document of theirs (off the caller's
-//! own list and no read), whether it is itself a candidate (proposal 23)
-//! and its stored content ends, read off one `read_link`; and where an
-//! `out_claims` row of the person's names an `old` — the candidate a
-//! successor — that original's `in_claims`, the candidate REVISED where an
-//! accept's claim of the person's names a public copy, wherever the
-//! original's ends lie (W17); (11) `base` — VERSION ⟨k⟩ (**The base**,
-//! below): where the request's `base` names a version member, one
-//! `doc_metadata` of it for its position and one `image` of it over its
-//! positions `1 ..= base_extent`, in parts past the ispan budget — the read
-//! the request's inert check makes, kept on the enumeration
-//! ([`Enumeration::base`]) so the re-read and the build image it never
-//! again. The candidates are grouped BY HOME in the order their homes
+//! `{from: […]}` and `{to: […]}`, up to the cap a read, each answered link kept
+//! as (6) keeps one, so an answer at a part needs no read and a link the person
+//! made on published words the draft no longer shows is a candidate as it was
+//! while the draft showed them; (8) `records` — THE READ-THROUGH's first hop:
+//! the twins, then the counterpart records whose `to` lies in the publishable
+//! words — a named part's own record among them — one four-set read
+//! `{home: "any", ty: [the subtype], to: [their I-spans]}` in chunks of the
+//! wire list cap, each record read once and kept by the exact type, held to the
+//! account its home lies in: the class has one writer, the publish shot, which
+//! homes a record only in a draft its owner's shot re-minted (wire.md
+//! §Credential refusals, `correspondence_not_standalone`), so a record of a
+//! draft the person reads and does not own — a sub-account's, a granted draft's
+//! — is that draft's owner's publication's and is kept as the person's own are,
+//! and the board answers none homed where the person may not read; (9)
+//! `read_through` — the second hop, the links on every record's `from` by TWO
+//! batched four-set reads over all of them, `{from: […]}` and `{to: […]}`, up
+//! to the cap a read, each answered link kept where its home is a PRIVATE one
+//! of the person's (the read-through is private-only: a public link there is
+//! the carriage v1 does not make) and mapped back to the records whose `from`
+//! it overlaps; (10) `claims` — THE FILTER's reads, run once every candidate is
+//! known: one `in_claims` and one `out_claims`, both `view: "active"`, per
+//! candidate; each active claim of the person's — homed in a home whose account
+//! is theirs, off the claim's address — kept with its successor's `new`,
+//! whether that successor is homed in a published document of theirs (off the
+//! caller's own list and no read), whether it is itself a candidate (proposal
+//! 23) and its stored content ends, read off one `read_link`; and where an
+//! `out_claims` row of the person's names an `old` — the candidate a successor
+//! — that original's `in_claims`, the candidate REVISED where an accept's claim
+//! of the person's names a public copy, wherever the original's ends lie (W17);
+//! (11) `base` — VERSION ⟨k⟩ (**The base**, below): where the request's `base`
+//! names a version member, one `doc_metadata` of it for its position and one
+//! `image` of it over its positions `1 ..= base_extent`, in parts past the
+//! ispan budget — the read the request's inert check makes, kept on the
+//! enumeration ([`Enumeration::base`]) so the re-read and the build image it
+//! never again. The candidates are grouped BY HOME in the order their homes
 //! first answered.
 //!
 //! **The composition** ([`Enumeration::composed`]), from those reads and no
@@ -233,12 +231,12 @@ use skep_address::Address;
 
 use crate::address::{account_of, parse_address};
 use crate::board::answers::{self, ImageIspan, LinkValue};
-use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_FIXES, T_FOUND_WHILE, T_GRANT, T_HELD_REMOVAL, T_MARKS, T_REPLACES};
+use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_GRANT, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{T_CLAIM, T_ENROLL, T_RETIRE, T_RETRACTION, T_SUPERSEDES};
 
 use super::landed::{recompose, twin_records};
-use super::parts::{self, compose_part, origin_state, parts_of, window_records, Answer, OriginState, Part, PartComposition, PartKey, Window};
-use super::{home_of_link, owned_by, trunk_of, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
+use super::parts::{self, compose_part, first_origins, in_tree_records, origin_state, parts_of, window_records, Answer, OriginState, Part, PartComposition, PartKey, Window};
+use super::{first_record, home_of_link, owned_by, tree_records, trunk_of, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// The most elements one wire array may carry — the codec's `MAX_WIRE_LIST`,
 /// 4,096, which every list of a request and every four-set slot is held to
@@ -1618,14 +1616,37 @@ fn merge_atoms_of(door: &Door<'_>, d: &str, inputs: &Inputs, placed: &[Placement
 ///
 /// # Errors
 ///
-/// The reads' faults, as [`enumerate`]'s.
+/// The reads' faults, as [`enumerate`]'s, and [`Fault::TreeRecord`] as its.
 pub fn windows(p: &Publisher<'_>, inputs: &Inputs) -> Result<Vec<Window>, Fault> {
     let door = Door::new(p.board, p.token);
     let d = inputs.draft.to_string();
     door.step("image");
     let extent = door.extent(&d)?;
     let image = door.image(&d, 1, extent)?;
-    windows_with(&door, p, inputs, &place_selection(&image, &inputs.selection))
+    let mut windows = windows_with(&door, p, inputs, &place_selection(&image, &inputs.selection))?;
+    ask_tree_records(&door, inputs, &mut windows)?;
+    Ok(windows)
+}
+
+/// Asks whether a file tree's record is among the documents the publication
+/// draws on, and marks each window's part whose words one holds.
+///
+/// The drafts named and the document the request adds a version to are asked
+/// with the windows' own origins, in one search ([`tree_records`]).
+///
+/// # Errors
+///
+/// [`Fault::TreeRecord`] where a named draft or that document is one; else
+/// the reads' faults.
+fn ask_tree_records(door: &Door<'_>, inputs: &Inputs, windows: &mut [Window]) -> Result<(), Fault> {
+    door.step("tree_record");
+    let own: Vec<String> = inputs.named_drafts().chain(&inputs.doc).filter_map(|document| trunk_of(&document.to_string())).collect();
+    let mut asked = first_origins(windows);
+    asked.extend(own.iter().cloned());
+    let records = tree_records(door, &asked)?;
+    first_record(&own, &records)?;
+    in_tree_records(windows, &records);
+    Ok(())
 }
 
 /// Reads the windows through `door`, over the held ispans as `placed` places
@@ -1678,11 +1699,16 @@ pub(crate) fn windows_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, 
 
 /// Returns whether `value` is typed a record class no enumeration offers.
 ///
-/// It is the exact test over the stored type slot — fifteen types, a mark's
-/// link among them (`3.25`), whose `from` is the marked draft's own bytes,
-/// and an issue's three records, `fixes` (`3.63.1`), `concerns` (`3.63.2`)
-/// and `found-while` (`3.63.6`), each read from every home that may hold one
-/// — and the edition class with its subtypes. The code-link family is
+/// It is the exact test over the stored type slot — twenty-two types, a
+/// mark's link among them (`3.25`), whose `from` is the marked draft's own
+/// bytes, an issue's three records, `fixes` (`3.63.1`), `concerns` (`3.63.2`)
+/// and `found-while` (`3.63.6`), each read from every home that may hold one,
+/// and the seven a file tree writes in itself: its designation (`3.28`), its
+/// snapshots and their pieces (`3.31.1`, `3.31.2`), its names (`3.27.1`,
+/// `3.27.2.1`, `3.27.3`) and its title (`3.100`), a copy of any of which
+/// would stand in a document that is no tree — and the edition class with its
+/// subtypes. The title is judged by its type alone, so a title link a person
+/// made is no candidate either. The code-link family is
 /// matched kind by kind, never by its prefix `3.63`: its `tests`, `explains`
 /// and `guides` are authored links the offer carries (commons-map decision
 /// 11 (g)).
@@ -1703,6 +1729,13 @@ pub fn is_record_class(value: &LinkValue) -> bool {
         T_REPLACES,
         T_JOURNAL_DESIGNATION,
         T_CONSUMPTION_MARKER,
+        T_TREE_DESIGNATION,
+        T_SNAPSHOT,
+        T_PIECE,
+        T_PATH,
+        T_EXECUTABLE,
+        T_SYMLINK,
+        T_TITLE,
     ];
     if exact.iter().any(|t| value.typed_exactly(t)) {
         return true;
@@ -1781,7 +1814,9 @@ fn ispan_spans(ispans: &[Ispan]) -> Vec<Value> {
 /// answer, the re-read's a difference; the atoms' reads' faults; then
 /// [`Fault::OnlyMergeRecords`] where every position of the selection holds
 /// a merge record, nothing further read — the re-read's answer too, over
-/// what the draft still arranges of it; then the other reads' faults. A
+/// what the draft still arranges of it; the windows' reads' faults; then
+/// [`Fault::TreeRecord`] where a draft named, or the document the request adds
+/// a version to, is a file tree's record; then the other reads' faults. A
 /// read's faults are `withheld` and `doc_not_registered` on the draft or on
 /// a draft `also` names (each is imaged for its own kept places), the death
 /// signal, `scan_busy` past the reissues, a shape this client cannot read,
@@ -1854,7 +1889,8 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     let region = merged(pieces.iter().map(|(piece, ordinal)| (*ordinal, piece.width)).collect());
     let trunk = inputs.doc.as_ref().map(ToString::to_string);
 
-    let windows = windows_with(door, p, inputs, &placed)?;
+    let mut windows = windows_with(door, p, inputs, &placed)?;
+    ask_tree_records(door, inputs, &mut windows)?;
 
     // THE TWINS: the records whose `from` the named drafts' carried pieces
     // hold, read as the twin pre-check reads them, and the stray words they

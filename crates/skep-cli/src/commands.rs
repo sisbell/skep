@@ -1,4 +1,4 @@
-//! The twenty-six commands, one file each beneath this one, and what they
+//! The twenty-seven commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -15,8 +15,10 @@
 //! twenty-second, the queue read; `approve`, the twenty-third, the
 //! approval by an officer's hand or the unattended one; `deny`, the
 //! twenty-fourth, the denial under a clause; and `set-policy`, the
-//! twenty-fifth, the door's policy published — and `import`, the
-//! twenty-sixth, the plan of an import (TREE-1157) — each a
+//! twenty-fifth, the door's policy published — `import`, the
+//! twenty-sixth, a project brought in as a private tree or its plan
+//! (SOURCE-CLIENT-1126), and `trees`, the twenty-seventh, the trees an
+//! account holds (SOURCE-CLIENT-1129) — each a
 //! `pub fn` that `main` dispatches to and that answers
 //! `Ok` or the [`Stop`] it came to, every walk a library call. What they
 //! share among themselves alone is private here and so visible to each of
@@ -67,6 +69,7 @@ mod rotate;
 mod session;
 mod set_policy;
 mod share;
+mod trees;
 mod verify;
 
 pub use accept::accept;
@@ -94,6 +97,7 @@ pub use rotate::rotate;
 pub use session::session;
 pub use set_policy::set_policy;
 pub use share::share;
+pub use trees::trees;
 pub use verify::verify;
 
 use std::fs::File;
@@ -113,7 +117,7 @@ use skep_identity::{Fingerprint, LabelError, PublicKey, MAX_RECORD_BYTES};
 
 use crate::args::HELP;
 use crate::shared::{
-    self, board_of, clipped, data, data_verbatim, key_named, principal_or_bound,
+    self, act_beside, board_of, clipped, data, data_verbatim, key_named, principal_or_bound,
     require_no_key_file, select_key, store_of, Program, Stop,
 };
 use crate::terminal::{has_terminal, talk};

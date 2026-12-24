@@ -393,34 +393,66 @@ impl Patterns {
         self.patterns.iter().rev().find(|pattern| pattern.takes(path, folder))
     }
 
+    /// Returns the number of each line that matches `path`, whichever of them
+    /// decides.
+    pub fn matching<'p>(&'p self, path: &'p [u8], folder: bool) -> impl Iterator<Item = usize> + 'p {
+        self.patterns.iter().filter(move |pattern| pattern.takes(path, folder)).map(|pattern| pattern.line)
+    }
+
     /// Returns the lines that take back in, and could match a path beneath
     /// `folder`.
-    pub fn taking_back_beneath<'p>(&'p self, folder: &'p [u8]) -> impl Iterator<Item = &'p Pattern> {
-        self.patterns.iter().filter(move |pattern| pattern.takes_back && pattern.reaches_beneath(folder))
+    pub fn taking_back_beneath(&self, folder: &[u8]) -> Vec<&Pattern> {
+        self.patterns.iter().filter(|pattern| pattern.takes_back && pattern.reaches_beneath(folder)).collect()
     }
 }
 
 /// Every ignore file of one name in a folder, each over its own folder.
+///
+/// The folder may be a part of a repository, and then a file of any folder
+/// between the root and it may be among them: it reads the path from its own
+/// folder, as git reads one (TREE-1471).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Ignores {
-    /// By the folder a file stands in: its path from the top, empty for the
-    /// top itself.
+    /// The folder's path from the root, empty where no file above it is read.
+    top: Vec<u8>,
+    /// By the folder a file stands in, its path from the root.
     files: BTreeMap<Vec<u8>, Patterns>,
 }
 
 /// The line that decided about a path, and where it stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decision<'i> {
-    /// The folder of the file it is a line of, from the top.
+    /// The folder of the file it is a line of, from the root.
     pub folder: &'i [u8],
     /// The line.
     pub pattern: &'i Pattern,
 }
 
 impl Ignores {
-    /// Adds the ignore file of `folder`, which holds `file`.
+    /// Returns the files of a folder that stands at `top` beneath the root.
+    pub fn beneath(top: &[u8]) -> Ignores {
+        Ignores { top: top.to_vec(), files: BTreeMap::new() }
+    }
+
+    /// Adds the ignore file of `folder`, a path from the folder read, which
+    /// holds `file`.
     pub fn add(&mut self, folder: &[u8], file: &[u8]) {
+        self.files.insert(joined(&self.top, folder), Patterns::read(file));
+    }
+
+    /// Adds the ignore file of `folder`, a path from the root to a folder
+    /// above the one read, which holds `file`.
+    pub fn add_above(&mut self, folder: &[u8], file: &[u8]) {
         self.files.insert(folder.to_vec(), Patterns::read(file));
+    }
+
+    /// Returns the line that leaves out the folder read itself, or one above
+    /// it, the topmost first.
+    pub fn leaving_the_top_out(&self) -> Option<Decision<'_>> {
+        let mut above: Vec<&[u8]> = folders_above(&self.top).filter(|folder| !folder.is_empty()).collect();
+        above.reverse();
+        let asked = above.into_iter().chain((!self.top.is_empty()).then_some(&self.top[..]));
+        asked.filter_map(|folder| self.of_the_root(folder, true)).find(|decision| !decision.pattern.takes_back)
     }
 
     /// Returns the line that decides about `path`, by its own name alone.
@@ -428,6 +460,11 @@ impl Ignores {
     /// The files asked are those of the folders above it, the deepest first:
     /// the first that has a line matching it decides.
     pub fn deciding(&self, path: &[u8], folder: bool) -> Option<Decision<'_>> {
+        self.of_the_root(&joined(&self.top, path), folder)
+    }
+
+    /// Returns the line that decides about `path`, a path from the root.
+    fn of_the_root(&self, path: &[u8], folder: bool) -> Option<Decision<'_>> {
         folders_above(path).find_map(|above| {
             let (at, patterns) = self.files.get_key_value(above)?;
             let pattern = patterns.deciding(beneath(path, above), folder)?;
@@ -437,10 +474,31 @@ impl Ignores {
 
     /// Returns every line that takes back in and could match a path beneath
     /// `folder`, were anything beneath it looked at.
-    pub fn taking_back_beneath<'i>(&'i self, folder: &'i [u8]) -> impl Iterator<Item = Decision<'i>> {
-        folders_above(folder).filter_map(|above| self.files.get_key_value(above)).flat_map(move |(at, patterns)| {
-            patterns.taking_back_beneath(beneath(folder, at)).map(move |pattern| Decision { folder: at, pattern })
-        })
+    pub fn taking_back_beneath(&self, folder: &[u8]) -> Vec<Decision<'_>> {
+        let folder = joined(&self.top, folder);
+        let mut found = Vec::new();
+        for (at, patterns) in folders_above(&folder).filter_map(|above| self.files.get_key_value(above)) {
+            found.extend(patterns.taking_back_beneath(beneath(&folder, at)).into_iter().map(|pattern| Decision { folder: at, pattern }));
+        }
+        found
+    }
+
+    /// Returns the path, from the folder read, of the file called `name` that
+    /// stands in `folder`, a path from the root: one above the folder read
+    /// opens with `../`.
+    pub fn file_at(&self, name: Name, folder: &[u8]) -> Vec<u8> {
+        let name = name.as_str().as_bytes();
+        if self.top == folder {
+            return name.to_vec();
+        }
+        match folder.strip_prefix(&self.top[..]) {
+            Some(within) if self.top.is_empty() => joined(within, name),
+            Some(within) if within.starts_with(b"/") => joined(&within[1..], name),
+            _ => {
+                let beneath = beneath(&self.top, folder).split(|b| *b == b'/').count();
+                [&b"../".repeat(beneath)[..], name].concat()
+            }
+        }
     }
 }
 
@@ -476,6 +534,12 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// Returns the ignore files of a folder that stands at `top` beneath a
+    /// repository's root.
+    pub fn beneath(top: &[u8]) -> Rules {
+        Rules { gitignore: Ignores::beneath(top), skepignore: Ignores::beneath(top) }
+    }
+
     /// Adds the ignore file called `name` of `folder`, which holds `file`.
     pub fn add(&mut self, name: Name, folder: &[u8], file: &[u8]) {
         match name {
@@ -497,6 +561,17 @@ impl Rules {
 pub fn folders_above(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     let slashes = path.iter().enumerate().rev().filter(|(_, b)| **b == b'/').map(|(at, _)| &path[..at]);
     slashes.chain((!path.is_empty()).then_some(&path[..0]))
+}
+
+/// Returns the path of `name` in `folder`.
+pub fn joined(folder: &[u8], name: &[u8]) -> Vec<u8> {
+    if folder.is_empty() {
+        name.to_vec()
+    } else if name.is_empty() {
+        folder.to_vec()
+    } else {
+        [folder, b"/", name].concat()
+    }
 }
 
 /// Returns `path` from `folder`, one of the folders above it.

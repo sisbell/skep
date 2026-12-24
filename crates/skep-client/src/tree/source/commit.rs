@@ -70,11 +70,7 @@ pub fn read(folder: &Path, revision: &str, rule: &Rule) -> Result<Source, Refuse
     let git = Git { repository: Repository::at(real), found };
     let git_version = git.version()?;
     git.held_whole(git_version.as_deref())?;
-    let commit = match git.run(["rev-parse", "--verify", "--end-of-options", &format!("{revision}^{{commit}}")]) {
-        Ok(id) => String::from_utf8_lossy(&id).trim().to_string(),
-        Err(Refused::Git { failure: skep_git::Error::Failed { said, .. }, .. }) => return Err(Refused::NoCommit { revision: revision.to_string(), said }),
-        Err(refused) => return Err(refused),
-    };
+    let commit = id_of(&git, revision)?;
     let reference = git.reference(revision)?;
     let listing = git.repository.listing(&commit).map_err(|failure| git.refusal(failure))?;
     let skepignore = listing.iter().any(|entry| entry.path.rsplit(|b| *b == b'/').next() == Some(Name::Skepignore.as_str().as_bytes()));
@@ -119,7 +115,7 @@ pub fn read(folder: &Path, revision: &str, rule: &Rule) -> Result<Source, Refuse
         };
         match (excluded, content) {
             (Some(why), _) => leave(entry.path, false, why),
-            (None, Some(content)) => entries.push(Entry { path: String::from_utf8_lossy(&entry.path).into_owned(), id: entry.id, content }),
+            (None, Some(content)) => entries.push(Entry { path: String::from_utf8_lossy(&entry.path).into_owned(), id: entry.id, content, seen: None }),
             (None, None) => unread.push((entry.path, format!("the repository holds no object {}", entry.id))),
         }
     }
@@ -133,6 +129,28 @@ pub fn read(folder: &Path, revision: &str, rule: &Rule) -> Result<Source, Refuse
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let origin = Origin::Commit(Committed { root, commit, reference, git_version, skepignore });
     Ok(Source { entries, left_out: left_out.into_values().collect(), format, origin })
+}
+
+/// Returns the full id of the commit `revision` names in the repository that
+/// `folder` stands in, and reads none of it.
+///
+/// # Errors
+///
+/// Those of [`place`], [`Refused::NoRepository`], [`Refused::NoCommit`] and
+/// [`Refused::Git`].
+pub fn named(folder: &Path, revision: &str) -> Result<String, Refused> {
+    match place(folder)? {
+        Place::Plain { real } => Err(Refused::NoRepository { path: real }),
+        Place::WorkTree { real, found, .. } | Place::GitDirectory { real, found, .. } => id_of(&Git { repository: Repository::at(real), found }, revision),
+    }
+}
+
+fn id_of(git: &Git, revision: &str) -> Result<String, Refused> {
+    match git.run(["rev-parse", "--verify", "--end-of-options", &format!("{revision}^{{commit}}")]) {
+        Ok(id) => Ok(String::from_utf8_lossy(&id).trim().to_string()),
+        Err(Refused::Git { failure: skep_git::Error::Failed { said, .. }, .. }) => Err(Refused::NoCommit { revision: revision.to_string(), said }),
+        Err(refused) => Err(refused),
+    }
 }
 
 /// Returns what `entry` is by git's `answer`: why it is left out, or its

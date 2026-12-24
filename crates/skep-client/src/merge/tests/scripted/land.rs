@@ -1544,9 +1544,9 @@ fn the_draft_landing_is_one_set_arrangement_typed_at_the_composition_and_writes_
         "{ops:?}"
     );
     assert_eq!(
-        ops[..3],
-        ["window_ftt", "doc_metadata", "set_arrangement"],
-        "the merger's newest record for the key — the links of the kind to the draft, the one side but the head, none standing — then the draft's base, read as it stands, then the one write: {ops:?}"
+        ops[..4],
+        ["window_ftt", "find_links_ftt", "doc_metadata", "set_arrangement"],
+        "the merger's newest record for the key — the links of the kind to the draft, the one side but the head, none standing — then the search for a file tree's title link leading from the draft, which finds none, then the draft's base, read as it stands, then the one write: {ops:?}"
     );
     assert!(ops.iter().all(|o| !o.starts_with("at:")), "nothing read at a position: {ops:?}");
     // The draft holds M; the base re-recorded on the head at the extent

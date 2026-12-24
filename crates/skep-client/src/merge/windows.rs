@@ -106,7 +106,8 @@ use crate::halt::Halt;
 use crate::publication::enumerate::read_record_as;
 use crate::publication::landed::recompose;
 use crate::publication::parts::{composed_parts, origin_state, parts_of, OriginState};
-use crate::publication::{self, answers_onto, compose_part, owned_by, renamed, Door, Fault, StoredIspan, OriginAnswer as Answer, OwedAnswer, PartComposition, PartKey, Publisher, Record, Window, MAX_WIRE_LIST};
+use crate::publication::parts::{first_origins, in_tree_records};
+use crate::publication::{self, answers_onto, compose_part, owned_by, renamed, tree_records, Door, Fault, StoredIspan, OriginAnswer as Answer, OwedAnswer, PartComposition, PartKey, Publisher, Record, Window, MAX_WIRE_LIST};
 
 use super::compose::{Item, PlacedIspan, Ispan, SideIx};
 use super::land::{own_fault_face, Merger, Writer};
@@ -704,7 +705,9 @@ fn publisher<'a>(writer: &Writer<'a>) -> Publisher<'a> {
 /// `doc_metadata` per distinct origin at the head, a draft the landing
 /// names passed over as the document's own re-minted words; an unpublished
 /// origin's records are read in its own account, none where it answers
-/// `withheld`, and the ispan is cut into its parts ([`parts_of`]).
+/// `withheld`, and the ispan is cut into its parts ([`parts_of`]). Whether a
+/// file tree's record holds the words of a part that could be published first
+/// is one search over the merger's own origins, made where there is one.
 ///
 /// # Errors
 ///
@@ -748,6 +751,8 @@ fn read_windows(door: &Door<'_>, account: &str, merged: &Merged, draft: Option<&
             records.insert(origin.clone(), origin_records(door, &owner, &origin, &onto)?);
         }
         let held = records.get(&origin).map_or(&[][..], Vec::as_slice);
+        // Whether a part's words stand in a file tree's record is asked once
+        // every window is cut, below.
         let parts = parts_of(&piece, at, held, foreign);
         out.push(Window {
             ispan: i,
@@ -758,7 +763,25 @@ fn read_windows(door: &Door<'_>, account: &str, merged: &Merged, draft: Option<&
             parts,
         });
     }
+    let own = first_origins(&out);
+    if !own.is_empty() {
+        in_tree_records(&mut out, &tree_records(door, &own)?);
+    }
     Ok((out, withheld))
+}
+
+/// Refuses a landing that would write into a file tree's record, or publish
+/// the words of one: a tree's record is an import's alone (TREE-1279).
+///
+/// One search over `documents`, made before the landing's own write.
+///
+/// # Errors
+///
+/// [`Refusal::Halt`] naming the document and its tree; the search's refusals,
+/// as every read's of a window.
+pub(super) fn no_tree_record<'d>(writer: &Writer<'_>, documents: impl IntoIterator<Item = &'d Address>) -> Result<(), Refusal> {
+    let door = Door::new(writer.board, writer.merger.token);
+    publication::no_tree_record(&door, documents).map_err(|fault| refused(fault, writer))
 }
 
 /// Reads the correspondence records homed in `origin` whose `from` covers
@@ -1186,6 +1209,7 @@ fn refused(fault: Fault, writer: &Writer<'_>) -> Refusal {
         Fault::SessionEnded => session_ended("reading the merge's window parts", writer.reader.on_end()),
         Fault::Halt(h) => Refusal::Halt(h),
         Fault::Busy => Refusal::Halt(Halt::face("the board was busy reading a window's records", "scan_busy or history_busy past the bounded reissues", "run this again in a moment")),
+        Fault::TreeRecord { .. } => Refusal::Halt(Halt::face(fault.to_string(), "a merge writes into no file tree's record: its words are the import's, and stand as they were read", "import the project again")),
         Fault::Shape { op, body } => Refusal::Halt(Halt::face(format!("`{op}` answered a document this client cannot read"), body, "this board is not speaking the wire this client expects")),
         other => own_fault_face("a window read met a fault it does not expect", format!("{other}")),
     }

@@ -1,17 +1,17 @@
 //! THE SIX COMMANDS through the binary (`client.md` §2; the build brief §3):
-//! the help lists twenty-six and `--yes` at a retirement is exit 2; each person door refuses
-//! without a controlling terminal, and opens under a pseudo-terminal only
-//! where stdin and stderr are both one, while `accept --reprint`, `enroll
-//! --reply`, `handoff` without `--payload`, `merge` and `restore` run without one; a usage
-//! refusal — a required flag missing, a setting given badly, a key file a
-//! walk cannot take, a flag outside its form — is judged ahead of the door,
-//! and an anchor label at its box ahead of `keygen`'s generation, which
-//! follows the door-side moment, so a moment stopped short leaves no device
-//! key in the store; THE HOP
-//! (store B's `keygen --payload`, A's enrollment, `enroll --reply` writing
-//! nothing, B's `bind` and `session`, A's whole-set compare naming B's key
-//! a later act); THE ONE-BINDING TEST after a claim; beat (a) through the
-//! binary, idempotent; `accept --reprint` from the files, writing nothing.
+//! the help lists twenty-seven and `--yes` at a retirement is exit 2; each
+//! person door refuses without a controlling terminal, and opens under a
+//! pseudo-terminal only where stdin and stderr are both one, while
+//! `accept --reprint`, `enroll --reply`, `handoff` without `--payload`, `merge`
+//! and `restore` run without one; a usage refusal — a required flag missing, a
+//! setting given badly, a key file a walk cannot take, a flag outside its form
+//! — is judged ahead of the door, and an anchor label at its box ahead of
+//! `keygen`'s generation, which follows the door-side moment, so a moment
+//! stopped short leaves no device key in the store; THE HOP (store B's
+//! `keygen --payload`, A's enrollment, `enroll --reply` writing nothing, B's
+//! `bind` and `session`, A's whole-set compare naming B's key a later act); THE
+//! ONE-BINDING TEST after a claim; beat (a) through the binary, idempotent;
+//! `accept --reprint` from the files, writing nothing.
 
 use std::path::Path;
 
@@ -32,7 +32,7 @@ use skep_identity::{entry_body_make_link, entry_frame, parse_enroll, unit_span, 
 
 use crate::common::{origin, s, skep, skep_os, spawn, spawn_keeping_no_past, tree, Run};
 
-const TWENTY_SIX: [&str; 26] = [
+const TWENTY_SEVEN: [&str; 27] = [
     "keygen",
     "claim",
     "session",
@@ -59,6 +59,7 @@ const TWENTY_SIX: [&str; 26] = [
     "deny",
     "set-policy",
     "import",
+    "trees",
 ];
 
 /// A claimed board through the LIBRARY (the notebook arm is a person door
@@ -74,10 +75,10 @@ pub(crate) fn claim_board(board_origin: &str, store: &Path, anchors: &Path) {
 }
 
 #[test]
-fn help_lists_twenty_six_and_names_none_as_not_in_this_build_and_yes_at_a_retirement_is_exit_2() {
+fn help_lists_twenty_seven_and_names_none_as_not_in_this_build_and_yes_at_a_retirement_is_exit_2() {
     let run = skep(&["--help"], &[], None);
     assert_eq!(run.code, 0, "{run:?}");
-    for c in TWENTY_SIX {
+    for c in TWENTY_SEVEN {
         assert!(run.out.contains(&format!("\n  {c} ")), "{c} listed:\n{}", run.out);
     }
     assert!(!run.out.contains("not in this build"), "{}", run.out);

@@ -101,54 +101,99 @@ impl Tap {
     }
 }
 
+/// What a door in front of a daemon does with one request.
+pub enum Passing {
+    /// It goes on whole, and its answer comes back whole.
+    On,
+    /// The door answers it, and the daemon is never asked.
+    Answered(u16, String),
+    /// It goes on whole, and its answer never comes back.
+    AnswerLost,
+    /// It goes nowhere: the connection ends.
+    Lost,
+    /// It goes on with this body, of the same length, in the place of its own.
+    With(Vec<u8>),
+}
+
 /// A daemon that accepts signed sessions at a second origin, and that origin:
-/// a door in front of the daemon that passes every request on whole but one of
-/// a past state (`/op-at`), which it answers as a board that keeps none, its
-/// history reclaimed.
-///
-/// A command that reads an account's records asks for the position of each by
-/// probes of the board's past, and an unoptimised daemon takes longer over a
-/// past that holds a commit of megabytes than the client waits for an answer.
-/// Each request is one connection, its body measured by its `Content-Length`.
-pub fn spawn_keeping_no_past(dir: &Path) -> (Skepd, String) {
-    const RECLAIMED: &str = r#"{"error":"history_reclaimed","floor":1000000}"#;
+/// a door in front of the daemon that asks `judge` of each request, by its
+/// request line and its body. Each request is one connection, its body
+/// measured by its `Content-Length`. One that waits for the daemon's word
+/// before it sends its body, a file's upload, is judged by its line alone, and
+/// is piped both ways where it goes on.
+pub fn spawn_behind_a_door(dir: &Path, judge: impl Fn(&str, &[u8]) -> Passing + Send + Sync + 'static) -> (Skepd, String) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("the door's port");
     let door = origin(listener.local_addr().expect("the door's address").port());
     let sd = spawn_also_at(dir, false, std::slice::from_ref(&door));
     let upstream = sd.port();
+    let judge = Arc::new(judge);
     std::thread::spawn(move || {
         for client in listener.incoming() {
             let Ok(mut client) = client else { continue };
+            let judge = Arc::clone(&judge);
             std::thread::spawn(move || {
-                let (mut request, mut buf) = (Vec::new(), [0u8; 8192]);
-                let whole = loop {
+                let (mut request, mut buf, mut waits) = (Vec::new(), [0u8; 8192], false);
+                let body_at = loop {
                     let head = request.windows(4).position(|w| w == b"\r\n\r\n");
                     let declared = head.map(|end| (end + 4, String::from_utf8_lossy(&request[..end]).into_owned())).map(|(at, head)| {
-                        at + head.lines().find_map(|l| l.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")).and_then(|(_, n)| n.trim().parse::<usize>().ok())).unwrap_or(0)
+                        waits = head.lines().any(|l| l.to_ascii_lowercase().starts_with("expect:"));
+                        (at, at + if waits { 0 } else { 1 } * head.lines().find_map(|l| l.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")).and_then(|(_, n)| n.trim().parse::<usize>().ok())).unwrap_or(0))
                     });
-                    if declared.is_some_and(|end| request.len() >= end) {
-                        break true;
+                    match declared {
+                        Some((at, end)) if request.len() >= end => break Some(at),
+                        _ => {}
                     }
                     match client.read(&mut buf) {
                         Ok(n @ 1..) => request.extend_from_slice(&buf[..n]),
-                        _ => break false,
+                        _ => break None,
                     }
                 };
-                if !whole {
-                    return;
+                let Some(body_at) = body_at else { return };
+                let line = String::from_utf8_lossy(&request[..body_at]).lines().next().unwrap_or_default().to_string();
+                let passing = judge(&line, &request[body_at..]);
+                if let Passing::With(body) = &passing {
+                    assert_eq!(body.len(), request.len() - body_at, "the head still measures it");
+                    request.splice(body_at.., body.iter().copied());
                 }
-                if request.starts_with(b"POST /op-at ") {
-                    let _ = write!(client, "HTTP/1.1 410 Gone\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{RECLAIMED}", RECLAIMED.len());
-                } else if let Ok(mut server) = TcpStream::connect(("127.0.0.1", upstream)) {
-                    if server.write_all(&request).is_ok() {
-                        let _ = std::io::copy(&mut server, &mut client);
+                match passing {
+                    Passing::Lost => {}
+                    Passing::Answered(status, body) => {
+                        let _ = write!(client, "HTTP/1.1 {status} answered\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    }
+                    Passing::On | Passing::With(_) | Passing::AnswerLost => {
+                        if let Ok(mut server) = TcpStream::connect(("127.0.0.1", upstream)) {
+                            let mut answer = Vec::new();
+                            if let (true, Ok(mut from), Ok(mut to)) = (waits, client.try_clone(), server.try_clone()) {
+                                std::thread::spawn(move || std::io::copy(&mut from, &mut to));
+                            }
+                            if server.write_all(&request).is_ok() && !matches!(passing, Passing::AnswerLost) {
+                                let _ = std::io::copy(&mut server, &mut client);
+                            } else {
+                                // It is read to its end, so that what was asked
+                                // has been done before the client is told
+                                // nothing.
+                                let _ = server.read_to_end(&mut answer);
+                            }
+                        }
                     }
                 }
-                let _ = client.shutdown(Shutdown::Write);
+                let _ = client.shutdown(Shutdown::Both);
             });
         }
     });
     (sd, door)
+}
+
+/// A daemon behind a door that passes every request on whole but one of a past
+/// state (`/op-at`), which it answers as a board that keeps none, its history
+/// reclaimed.
+///
+/// A command that reads an account's records asks for the position of each by
+/// probes of the board's past, and an unoptimised daemon takes longer over a
+/// past that holds a commit of megabytes than the client waits for an answer.
+pub fn spawn_keeping_no_past(dir: &Path) -> (Skepd, String) {
+    const RECLAIMED: &str = r#"{"error":"history_reclaimed","floor":1000000}"#;
+    spawn_behind_a_door(dir, |line, _| if line.starts_with("POST /op-at ") { Passing::Answered(410, RECLAIMED.to_string()) } else { Passing::On })
 }
 
 /// A daemon that accepts signed sessions at a second origin, a [`Tap`]'s,

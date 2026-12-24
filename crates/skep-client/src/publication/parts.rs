@@ -10,7 +10,8 @@
 //! placeholder would withhold words anyone reads at the version that
 //! published them; a part no record names is kept private behind a
 //! placeholder or left out, and where the words are the person's own, they
-//! may publish them first ([`Part::foreign`] says where they are not). An
+//! may publish them first ([`Part::foreign`] says where they are not), but for
+//! the words of a file tree's record ([`Part::tree_record`]). An
 //! answer composes one part ([`compose_part`]), an unanswered part comes to
 //! an [`OwedAnswer`] that names it whole, and a part named, un-named or
 //! re-named since its answer is asked again ([`renamed`], [`answers_onto`]).
@@ -30,14 +31,14 @@
 //! records read. The records of a window are read in the origin's own
 //! account, since only the owner writes them (`window_records`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use skep_address::Address;
 
 use crate::board::frames::{self, Slot, T_CORRESPONDENCE};
 
 use super::enumerate::{read_record_as, Record};
-use super::{Door, Fault, StoredIspan, Ispan};
+use super::{trunk_of, Door, Fault, StoredIspan, Ispan};
 
 /// The caller's answer at one part of a window (B3-S11 P2 (i); the link-sets
 /// design §5.7).
@@ -87,6 +88,11 @@ pub struct Part {
     ///
     /// Publishing them first is then no answer of the person's.
     pub foreign: bool,
+    /// Whether the part's words stand in a file tree's record, which an
+    /// import alone publishes (`Fault::TreeRecord`).
+    ///
+    /// Publishing them first is then no one's answer.
+    pub tree_record: bool,
 }
 
 impl Part {
@@ -101,13 +107,13 @@ impl Part {
     /// keep-private or publish-first, whose placeholder would withhold words
     /// anyone reads at the version that published them. At a part no record
     /// names: [`Answer::Drop`], keep-private and, where the words are the
-    /// person's own, publish-first.
+    /// person's own and no file tree's record holds them, publish-first.
     pub fn admits(&self, answer: Answer) -> bool {
         match answer {
             Answer::Drop => true,
             Answer::Counterpart => self.named(),
             Answer::KeepPrivate => !self.named(),
-            Answer::PublishFirst => !self.named() && !self.foreign,
+            Answer::PublishFirst => !self.named() && !self.foreign && !self.tree_record,
         }
     }
 
@@ -158,13 +164,33 @@ impl Window {
     }
 }
 
+/// Marks each part of `windows` whose words stand in one of `records`, the
+/// file trees' records by their documents ([`Part::tree_record`]).
+pub(crate) fn in_tree_records(windows: &mut [Window], records: &BTreeMap<String, String>) {
+    for window in windows {
+        let held = trunk_of(&window.origin.to_string()).is_some_and(|origin| records.contains_key(&origin));
+        for part in &mut window.parts {
+            part.tree_record = held;
+        }
+    }
+}
+
+/// Returns the documents whose standing as a file tree's record decides an
+/// answer at `windows`: the person's own, where a part no record names could
+/// be published first.
+pub(crate) fn first_origins(windows: &[Window]) -> BTreeSet<String> {
+    windows.iter().filter(|window| window.parts.iter().any(|part| !part.named() && !part.foreign)).filter_map(|window| trunk_of(&window.origin.to_string())).collect()
+}
+
 /// Returns `piece`, a window's ispan as its placement places it at `ordinal`,
 /// cut into its parts — the one cut of a window at its records' edges.
 ///
 /// Each stretch the first record covering its first word names, up to the
 /// end of that record's `from`, and each stretch no record covers, up to
 /// the next record's first word. `foreign` says the words are another
-/// account's ([`Part::foreign`]).
+/// account's ([`Part::foreign`]). No part says that a file tree's record
+/// holds its words: that is asked of every window at once
+/// (`in_tree_records`).
 pub fn parts_of(piece: &Ispan, ordinal: u64, records: &[Record], foreign: bool) -> Vec<Part> {
     let chain = piece.chain();
     let mut out = Vec::new();
@@ -175,7 +201,7 @@ pub fn parts_of(piece: &Ispan, ordinal: u64, records: &[Record], foreign: bool) 
             Some(r) => r.from.reach().min(piece.reach()),
             None => records.iter().filter_map(|r| (r.from.chain == chain && r.from.first > cursor).then_some(r.from.first)).min().unwrap_or(piece.reach()).min(piece.reach()),
         };
-        out.push(Part { span: StoredIspan { chain: chain.clone(), first: cursor, width: end - cursor }, ordinal: ordinal + (cursor - piece.i_start), record: covering.cloned(), foreign });
+        out.push(Part { span: StoredIspan { chain: chain.clone(), first: cursor, width: end - cursor }, ordinal: ordinal + (cursor - piece.i_start), record: covering.cloned(), foreign, tree_record: false });
         cursor = end;
     }
     out

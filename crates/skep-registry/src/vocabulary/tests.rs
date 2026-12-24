@@ -454,8 +454,8 @@ fn the_code_link_family_stands_at_3_63_with_its_words() {
 /// The parent and its two kinds stand after the language's row and ahead of
 /// the social set, each held to its name, its purpose and its endsets word
 /// for word: the parent, written by nothing, says its endsets are the rows'
-/// under it; a snapshot names what a state holds; a piece names what a
-/// snapshot may.
+/// under it; a snapshot names what a state holds, a file of a private tree by
+/// its document; a piece names what a snapshot may.
 #[test]
 fn the_tree_state_family_stands_at_3_31_with_its_words() {
     let rows: [(&[u32], &str, &str, &str); 3] = [
@@ -469,13 +469,13 @@ fn the_tree_state_family_stands_at_3_31_with_its_words() {
             &[31, 1],
             "snapshot",
             "A snapshot: one state of a file tree, homed in the tree.",
-            "from: the words of the record that made the state, or empty where there is none; to: what the state holds, each by address: a file's version, a name link of the tree, a piece.",
+            "from: the words of the record that made the state, or empty where there is none; to: what the state holds, each by address: a file's version, or in a private tree its document, a name link of the tree, a piece.",
         ),
         (
             &[31, 2],
             "piece",
             "A piece: a part of a file tree's state, a folder's share of it, homed in the tree.",
-            "from: empty; to: what a snapshot's may name, each by address: a file's version, a name link of the tree, a piece.",
+            "from: empty; to: what a snapshot's may name, each by address: a file's version, or in a private tree its document, a name link of the tree, a piece.",
         ),
     ];
     for (ordinals, name, purpose, endsets) in rows {
@@ -502,8 +502,9 @@ fn the_tree_state_family_stands_at_3_31_with_its_words() {
 
 /// Checks that the rows a file tree is met through hold their words, whole.
 ///
-/// Three put a name's text where both kinds of tree keep it: published text
-/// in a file tree, and text of the tree's own document in any other. `regular`
+/// Three put a name's text where both kinds of tree keep it: text of the
+/// tree's record in a file tree, published or not, and text of the tree's own
+/// document in any other. `regular`
 /// undoes `executable` in the one kind and is written by nothing in the
 /// other. The designation is a file tree's alone, a concern may be about a
 /// tree, and an author's `to` may be passages. None of the seven calls the
@@ -516,13 +517,13 @@ fn the_rows_a_file_tree_is_met_through_hold_their_words() {
             &[27],
             "file-metadata",
             "The file-metadata family's parent: a tree's statements about a document — its path, its mode, a symlink — each a kind under this one, homed in the tree; a link typed at the parent itself is written by nothing.",
-            "from: the name's text (published text in a file tree, text of the tree's own document in any other tree), or empty for a bare fact; to: the document the statement is about.",
+            "from: the name's text (text of the tree's record in a file tree, text of the tree's own document in any other tree), or empty for a bare fact; to: the document the statement is about.",
         ),
         (
             &[27, 1],
             "path",
             "A tree's statement of a document's path.",
-            "from: the path's text (published text in a file tree, text of the tree's own document in any other tree); to: the document.",
+            "from: the path's text (text of the tree's record in a file tree, text of the tree's own document in any other tree); to: the document.",
         ),
         (
             &[27, 2, 2],
@@ -533,7 +534,7 @@ fn the_rows_a_file_tree_is_met_through_hold_their_words() {
         (
             &[27, 3],
             "symlink",
-            "A tree's statement that a path is a symlink to a target, both texts published text in a file tree and text of the tree's own document in any other tree.",
+            "A tree's statement that a path is a symlink to a target, both texts text of the tree's record in a file tree and text of the tree's own document in any other tree.",
             "from: the symlink's own path text; to: its target's text.",
         ),
         (

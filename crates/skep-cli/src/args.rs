@@ -9,7 +9,8 @@
 //! twentieth (AUTH-5.58), `register`, the twenty-first (REG-4.67), or one
 //! of the registrar's four — `review`, `approve`, `deny` and `set-policy`,
 //! the twenty-second to the twenty-fifth (REG-4.107) — or `import`, the
-//! twenty-sixth (TREE-1157), and is judged against
+//! twenty-sixth (TREE-1157), or `trees`, the twenty-seventh
+//! (SOURCE-CLIENT-1129), and is judged against
 //! `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
 //! row, a flag of another command's, a missing value, a value that is
@@ -90,6 +91,13 @@ pub enum Parsed<C = Command> {
     CommandLine(Line<C>),
 }
 
+/// Returns this build as an answer names it beside a line that repeats an act
+/// (TREE-1497): the version, and the commit where the build named one.
+pub fn build() -> String {
+    let commit = option_env!("SKEP_GIT_SHA").map_or_else(String::new, |commit| format!(" at {commit}"));
+    format!("{}{commit}", env!("CARGO_PKG_VERSION"))
+}
+
 /// Returns the `--version` line: `<program> <crate version> (<commit>)`.
 ///
 /// The version is the one Cargo compiled in, and the commit the one the
@@ -109,9 +117,9 @@ fn version_line(program: &str) -> String {
     )
 }
 
-/// One of the twenty-six commands: the verb a command line opens with.
+/// One of the twenty-seven commands: the verb a command line opens with.
 ///
-/// The twenty-six are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The twenty-seven are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -127,9 +135,10 @@ fn version_line(program: &str) -> String {
 /// the twenty-third (a request approved, by an officer's hand or the
 /// unattended one), `deny`, the twenty-fourth (a request denied under a
 /// clause of the door's policy) and `set-policy`, the twenty-fifth (the
-/// door's policy published as its next version; REG-4.131), and `import`,
-/// the twenty-sixth (TREE-1157: the plan of an import of a folder or a
-/// commit, printed). A command is
+/// door's policy published as its next version; REG-4.131), `import`, the
+/// twenty-sixth (SOURCE-CLIENT-1126: a folder or a commit brought in as a
+/// private tree, or the plan of it), and `trees`, the twenty-seventh
+/// (SOURCE-CLIENT-1129: the trees an account holds). A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -160,6 +169,7 @@ pub enum Command {
     Deny,
     SetPolicy,
     Import,
+    Trees,
 }
 
 impl Command {
@@ -192,6 +202,7 @@ impl Command {
             Command::Deny => "deny",
             Command::SetPolicy => "set-policy",
             Command::Import => "import",
+            Command::Trees => "trees",
         }
     }
 }
@@ -218,7 +229,7 @@ pub struct Line<C> {
     operand: Option<String>,
 }
 
-/// The `skep` command's line: one of the twenty-six, and its flags.
+/// The `skep` command's line: one of the twenty-seven, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -283,19 +294,22 @@ enum Form {
     ///
     /// `approve --auto` answers the whole queue, and names no request.
     NoOperand(&'static str),
-    /// The flag is another command's, and no flag of this one: its refusal
-    /// says what does here what a person may have meant by it.
+    /// The flag is another command's, or one of every command's that this
+    /// one does not read: its refusal says what does here what a person may
+    /// have meant by it.
     ///
     /// `import` is given a revision of git's by `--git`, where the reads of a
-    /// state are given a point by `--at` (SOURCE-CLIENT-1227).
+    /// state are given a point by `--at` (SOURCE-CLIENT-1227); and a tree's
+    /// name by `--name`, `--label` being a byline (SOURCE-CLIENT-1550).
     Instead(&'static str, &'static str),
 }
 
 impl Form {
     /// Returns the refusal `line` meets where it breaks this rule.
     ///
-    /// It answers `None` where the line keeps the rule, and for
-    /// [`Form::Instead`], whose flag no line that is read whole holds.
+    /// It answers `None` where the line keeps the rule. The flag of a
+    /// [`Form::Instead`] is on a line that is read whole only where it is one
+    /// of every command's: any other is refused as it is read.
     fn refusal<C: Copy + fmt::Display>(self, line: &Line<C>) -> Option<Usage> {
         let command = line.command;
         let text = match self {
@@ -309,17 +323,18 @@ impl Form {
             Form::NoOperand(flag) if line.given(flag) && line.operand.is_some() => {
                 format!("`{flag}` and `{}` belong to two forms of `{command}`: give one", line.operand.as_deref().unwrap_or_default())
             }
+            Form::Instead(flag, words) if line.given(flag) => format!("`{flag}` is not read by `{command}`: {words}"),
             _ => return None,
         };
         Some(Usage(text))
     }
 }
 
-/// The grammar: the twenty-six commands, each with its flags and its forms.
+/// The grammar: the twenty-seven commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
-/// `deny`, `set-policy` and `import`, each
+/// `deny`, `set-policy`, `import` and `trees`, each
 /// with the flags §2.2 gives it and `HELP` documents, and the rules its
 /// forms hold them to — the forms the record's synopses draw:
 /// `keygen --anchors` (§2.2), `claim`'s notebook walk or `--hosted` (§4.5),
@@ -367,8 +382,12 @@ impl Form {
 /// `set-policy`'s is its operand, the policy's file; `import`'s is its
 /// operand, the folder, `--git`, the revision whose commit comes in, once,
 /// `--exclude` and `--per-byte`, which repeat, each pattern and each path in
-/// the order given, `--published` and `--private`, two apart, and
-/// `--dry-run`, whose short form is `-n`. An operand is the one
+/// the order given, `--published` and `--private`, two apart,
+/// `--dry-run`, whose short form is `-n`, `--name`, the tree's label, once,
+/// and the two ways out of an import that stopped, apart: `--continue`,
+/// which takes the options it was started with, and `--abandon`, which takes
+/// none of them and, inside it, `--tree`, an address in the place of the
+/// folder; `trees`' is `--account`, once. An operand is the one
 /// argument a command takes with no flag before it: the thing its verb
 /// acts on, read where a row names one and refused a second.
 /// That a side and `--doc` are required at `merge`, a reader at `share`,
@@ -376,11 +395,10 @@ impl Form {
 /// root hint at `resolve`, the account and an origin at `deposit`, the
 /// payload at `hire`, the door at `register`, a request or `--auto` at
 /// `approve`, the request and the clause at `deny`, the file at
-/// `set-policy`, and the folder, `--dry-run` and one of `--published` and
-/// `--private` at `import`, is
+/// `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's
 /// judgment, as `retire` judges its `--fingerprint`: no form says "one of".
-const GRAMMAR: [Row<Command>; 26] = [
+const GRAMMAR: [Row<Command>; 27] = [
     Row {
         command: Command::Keygen,
         operand: None,
@@ -538,14 +556,34 @@ const GRAMMAR: [Row<Command>; 26] = [
     Row {
         command: Command::Import,
         operand: Some("<folder>"),
-        once: &["--git"],
+        once: &["--git", "--name", "--tree"],
         repeated: &["--exclude", "--per-byte"],
-        switches: &["--published", "--private", "--dry-run", "-n"],
-        forms: &[Form::Apart("--published", "--private"), Form::Instead("--at", "`--git <revision>` brings in a commit")],
+        switches: &["--published", "--private", "--dry-run", "-n", "--continue", "--abandon"],
+        forms: &[
+            Form::Apart("--published", "--private"),
+            Form::Apart("--continue", "--abandon"),
+            Form::Apart("--continue", "--dry-run"),
+            Form::Apart("--continue", "-n"),
+            // What is given up is a tree, whatever it was made under.
+            Form::Apart("--abandon", "--published"),
+            Form::Apart("--abandon", "--private"),
+            Form::Apart("--abandon", "--dry-run"),
+            Form::Apart("--abandon", "-n"),
+            Form::Apart("--abandon", "--exclude"),
+            Form::Apart("--abandon", "--per-byte"),
+            Form::Apart("--abandon", "--name"),
+            // An address stands in the place of a source.
+            Form::Within("--tree", "--abandon"),
+            Form::Apart("--tree", "--git"),
+            Form::NoOperand("--tree"),
+            Form::Instead("--at", "`--git <revision>` brings in a commit"),
+            Form::Instead("--label", "a label is a key's byline, and `--name <words>` names the tree"),
+        ],
     },
+    Row { command: Command::Trees, operand: None, once: &["--account"], repeated: &[], switches: &[], forms: &[] },
 ];
 
-/// The help text: the twenty-six commands and the flags each takes.
+/// The help text: the twenty-seven commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// above, documented beside it.
@@ -730,21 +768,36 @@ usage: skep <command> [flags]
                and the file is published as its next version, which you
                confirm by typing publish; where the version standing
                already holds the file, nothing is published
-  import       see what an import of a project would bring in: skep
-               import <folder> --dry-run, with --published or --private;
-               it prints the plan of a first import and makes none, the
-               import itself not standing yet: a row a file, a row a path
-               left out with the reason, what goes by upload, and what
-               the record would tell every reader; it writes nothing, on
-               a board or in the folder; in a git repository the files
-               are git's own set, a .skepignore read over it, and where
-               git fails the command stops; in a folder of no repository
-               the .gitignore and .skepignore files in it are gone by;
-               --git brings in a commit instead, whole, as git stores
-               it; a board that is named is asked, by reads alone,
-               whether it takes uploads and how it bounds an edition,
-               and with your key what your account has left; no check
-               for secrets is made; no person door
+  import       bring a project's files in as a private tree: skep import
+               <folder> --private, a look that you read, in which nothing
+               is edited and which publishes nothing; it says its plan,
+               asks nothing, sends the files that are not text by the
+               upload, writes the tree, reads it back against the files,
+               and leaves a .skep in the folder that says what it is a
+               copy of; what it brings in stays on the board for good; run
+               again where nothing has changed it writes nothing, and
+               where something has it makes another look beside the first;
+               an import that stopped is gone on with by --continue, under
+               the options it was started with, and given up by --abandon;
+               with --published, a tree that everyone reads for good, the
+               plan alone is made until a check for secrets stands; with
+               neither it would bring files into a tree that stands, which
+               does not stand yet; --dry-run prints the plan and ends: a
+               row a file, a row a path left out with the reason, what
+               goes by upload, and what the record would tell every
+               reader; the command itself then writes nothing, on a board
+               or in the folder, but a filter of your own that git runs
+               over a file may write in the repository; in a git
+               repository the files are git's own set, a .skepignore read
+               over it, and where git fails the command stops; in a folder
+               of no repository the .gitignore and .skepignore files in it
+               are gone by; --git brings in a commit instead, whole, as
+               git stores it; no check for secrets is made; no person door
+  trees        list the trees of your account, or of the one given: a row
+               a tree, its address, whether it is published, how far it
+               came, the day it was made and its label; a private tree is
+               listed to whoever may read it, and a tree whose import
+               stopped with where it stopped; no person door
 
 flags (a flag beats its env variable; a variable set empty is unset):
   --board <origin>      the board, a canonical origin (env SKEP_BOARD)
@@ -752,8 +805,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
   --key <path>          one key file, bypassing the store's lookup (env
                         SKEP_KEY): read at session, verify, bind,
                         fingerprint, merge, share, restore, deposit,
-                        register, approve, deny, set-policy, import and
-                        accept --reprint, an anchor file
+                        register, approve, deny, set-policy, import,
+                        trees and accept --reprint, an anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -762,11 +815,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         walks taking none yet; not consulted elsewhere
   --principal <n>       the principal (env SKEP_PRINCIPAL), read at
                         session, verify, enroll, recover, retire, rotate,
-                        handoff, hire, merge, share, restore and import
-                        (there beside a board alone) — where omitted, the
-                        store's one binding at the board (a store that
-                        has hired holds its agents' lines too, and then
-                        names its own); at bind, the
+                        handoff, hire, merge, share, restore, import and
+                        trees (at an import's plan beside a board alone) —
+                        where omitted, the store's one binding at the
+                        board (a store that has hired holds its agents'
+                        lines too, and then names its own); at bind, the
                         reply's where omitted; at claim, the new account's
                         id, 1 where omitted; at deposit, the one the board
                         seats at --account where omitted; at approve, deny
@@ -775,12 +828,12 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         not consulted elsewhere
   --label <text>        a byline (keygen, rotate, accept; at register, of
                         the device key it makes, refused where the store
-                        already holds one)
+                        already holds one; refused at import, where --name
+                        names the tree)
   --json                one JSON document on stdout (verify, health,
-                        fingerprint, resolve, import; merge, share and
-                        restore
-                        print one always, so the flag changes nothing
-                        there)
+                        fingerprint, resolve, import, trees; merge, share
+                        and restore print one always, so the flag changes
+                        nothing there)
   --version             this program's version and the commit it was
                         built from, one line on stdout
   keygen:   [--payload]  [--anchors, and with it  [--paper]
@@ -894,14 +947,22 @@ flags (a flag beats its env variable; a variable set empty is unset):
             16384 bytes)  --board <origin>  [--principal <n>]
             [--key <path>]
   import:   <folder> (or any folder of a repository, beside --git)
-            --published | --private (one is required)  --dry-run (or -n;
-            required)  [--git <revision>] (a branch, a tag, an id or HEAD,
-            whose commit comes in)  [--exclude <pattern>]... (one line of
-            an ignore file each, the last that matches deciding, and all
-            of them read after every ignore file)  [--per-byte <path>]...
-            (a file that is not text, taken a byte at a time and sent by
-            no upload)  [--board <origin>]  [--principal <n>]
-            [--key <path>]
+            --private | --published (which makes no tree yet)
+            [--dry-run] (or -n: the plan alone, no board required)
+            [--git <revision>] (a branch, a tag, an id or HEAD, whose
+            commit comes in)  [--name <words>] (the tree's label, else the
+            folder's or the repository's own name)  [--exclude
+            <pattern>]... (one line of an ignore file each, the last that
+            matches deciding, and all of them read after every ignore
+            file)  [--per-byte <path>]... (a file that is not text, taken
+            a byte at a time and sent by no upload)  [--board <origin>]
+            [--principal <n>]  [--key <path>]; or
+            [<folder>]  --continue  with the options it was started with;
+            or [<folder>]  --abandon  [--git <revision>]; or --abandon
+            --tree <address> (one that stopped before its tree was tied to
+            its files)
+  trees:    [--account <address>] (else your own)  --board <origin>
+            [--principal <n>]  [--key <path>]
 
 git's words beside skep's, at an import:
   repository   the tree

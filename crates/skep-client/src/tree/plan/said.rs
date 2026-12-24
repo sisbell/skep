@@ -10,9 +10,10 @@
 //! **What stands in which order.** First what a person must know to read the
 //! rest: that a commit's ignore file was not gone by, and which commit it is.
 //! Then a row a file and a row a path left out, each with its reason. Then
-//! what the choice turns on: who can read it, what a public record would tell,
-//! what is for good, how the folder stands to its commit, and what is not
-//! known.
+//! what the choice turns on: which board it writes to and as whom, who can
+//! read it, what a public record would tell, what stands there already, what a
+//! stop would leave, what is for good, how the folder stands to its commit,
+//! and what is not known.
 //!
 //! **A name is shown as its text**, or, where it is no text a terminal may
 //! carry, with each byte escaped ([`shown`]).
@@ -21,9 +22,14 @@ use std::fmt::Write;
 
 use serde_json::{json, Map, Value};
 
+use super::statement::commit_of;
 use super::uploads::Room;
 use super::Plan;
 use crate::hex;
+use crate::media::upload::Upload;
+use crate::share::Grantee;
+use crate::tree::home::{Came, Listed, Moment};
+use crate::tree::read::Reached;
 use crate::tree::source::class::{Arm, LeftOut};
 use crate::tree::source::folder::{By, Folder, Head, WorkTree};
 use crate::tree::source::{shown, Content, Entry, Origin};
@@ -43,7 +49,8 @@ fn files(n: u64) -> String {
     several(n, "file", "files")
 }
 
-fn bytes(n: u64) -> String {
+/// Returns a number of bytes, as `3 bytes`.
+pub(in crate::tree) fn bytes(n: u64) -> String {
     several(n, "byte", "bytes")
 }
 
@@ -71,15 +78,37 @@ impl Plan {
 
     /// Says what the act would do, in one sentence.
     pub fn sentence(&self) -> String {
-        let out = self.counts.sum();
+        format!("Nothing was written: this import would {}.", self.brings(["bring in", "leave out"]))
+    }
+
+    /// Says what comes in, as what, and how much does not.
+    fn brings(&self, [brings, leaves]: [&str; 2]) -> String {
         format!(
-            "Nothing was written: this import would bring in {}, {}, as a {} tree called {}, and leave out {}.",
+            "{brings} {}, {}, as a {} tree called {}, and {leaves} {}",
             files(self.source.entries.len() as u64),
             bytes(self.size()),
             if self.published { "published" } else { "private" },
             shown(&self.label),
-            several(out, "path", "paths")
+            several(self.counts.sum(), "path", "paths")
         )
+    }
+
+    /// Returns what is said at an act, before its first write: the files are
+    /// counted (SOURCE-CLIENT-1529), and each path left out is named.
+    pub fn before_the_act(&self) -> Vec<String> {
+        let mut lines = vec![format!("This import {}.", self.brings(["brings in", "leaves out"]))];
+        lines.extend(self.opening());
+        lines.extend(self.left_out());
+        lines.extend(self.closing());
+        lines
+    }
+
+    /// Returns a row for each path left out.
+    fn left_out(&self) -> impl Iterator<Item = String> + '_ {
+        self.source.left_out.iter().map(|left| {
+            let arm = left.why.arm().map_or("-", arm_word);
+            format!("left out  {arm:<7}  {}{}  {}", shown(&left.path), if left.folder { "/" } else { "" }, left.why)
+        })
     }
 
     /// Returns the lines that stand ahead of everything else.
@@ -98,16 +127,24 @@ impl Plan {
     /// Returns the lines said after the files: what the choice turns on.
     fn closing(&self) -> Vec<String> {
         let mut lines = Vec::new();
+        lines.extend(self.writes_to());
         if self.published {
             lines.push("Published: anyone can read it, and it can never be taken back.".to_string());
             lines.extend(self.public_record());
+            lines.extend(self.followed());
             lines.push(self.emails());
         } else {
             lines.push(PRIVATE.to_string());
+            lines.extend(self.readers());
+            lines.push(STOPPED.to_string());
         }
+        lines.extend(self.trees());
         lines.extend(self.uploaded());
+        lines.extend(self.unfinished());
         lines.push(format!("The tree will name {} addresses, and this board keeps each in memory for good.", self.division.addresses()));
         match (&self.editions, &self.told.bound) {
+            // No edition is made of a look's record (TREE-1277).
+            _ if !self.published => lines.push(format!("Its record is one private draft, of {}.", several(self.words.positions, "position", "positions"))),
             (Some(editions), _) => lines.push(format!("Its record has {}, in {}.", several(self.words.positions, "position", "positions"), several(editions.len() as u64, "edition", "editions"))),
             (None, Err(why)) => lines.push(format!("How many editions its record takes is not known: {why}.")),
             (None, Ok(_)) => {}
@@ -117,8 +154,74 @@ impl Plan {
             Origin::Folder(folder) => lines.extend(self.folder(folder)),
         }
         lines.extend(self.names());
-        lines.push("A first import is all that is planned: whether a tree of yours holds these files already was not looked for.".to_string());
         lines.push("No check for secrets was made: look through the files above for a key or a password.".to_string());
+        lines
+    }
+
+    /// Says which board the act writes to, and as whom (TREE-1485).
+    fn writes_to(&self) -> Option<String> {
+        let board = self.ground.board.as_ref()?;
+        Some(format!("This writes to {}, as {}.", board.origin, self.told.account.as_deref()?))
+    }
+
+    /// Says who reads each document of the account, those yet to be made
+    /// among them (TREE-1486).
+    fn readers(&self) -> Option<String> {
+        match &self.ground.readers {
+            Err(why) => Some(format!("Who holds a grant of the whole account, and so can read the look from its first word, is not known: {why}.")),
+            Ok(readers) if readers.is_empty() => None,
+            Ok(readers) => {
+                let mut named = readers.iter().map(reader).collect::<Vec<String>>().join(", ");
+                // A sentence opens with a capital, an address with a digit.
+                if let Some(first) = named.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                Some(format!("{named} {} a grant of this whole account and can read the look from its first word.", told(readers.len() as u64, "holds", "hold")))
+            }
+        }
+    }
+
+    /// Says what trees stand that the act turns on.
+    fn trees(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(look) = &self.ground.older_look {
+            let account = self.told.account.as_deref().unwrap_or("the account it is of");
+            lines.push(format!("Your look{}, {}, stays on this board for good and counts against {account}.", of_day(look.started), look.tree.address));
+        }
+        match &self.ground.trees {
+            Err(why) => lines.push(format!("Whether a tree of yours holds these files already is not known: {why}.")),
+            Ok(trees) => lines.extend(trees.iter().filter_map(|tree| self.stands(tree))),
+        }
+        lines
+    }
+
+    /// Says what `tree` is to the act.
+    fn stands(&self, tree: &Listed) -> Option<String> {
+        let address = &tree.tree.address;
+        match &tree.came {
+            Came::Short(Reached::Tree) => Some(format!(
+                "A tree of yours with no name, {address}, was made{} and nothing came in: an import that stopped at its start left it, perhaps one of these files. No import goes on with it. To give it up: `skep import --abandon --tree {address}`.",
+                at_time(tree.started)
+            )),
+            Came::Finished { .. } if tree.tree.published => {
+                let commit = commit_of(&self.source.origin)?;
+                let label = tree.label.as_deref().map_or_else(|| address.clone(), shown);
+                Some(format!("{label} already holds commit {} of this repository. To bring it up to date: `skep sync --tree {address}`, which this build does not have yet.", commit.id))
+            }
+            _ => None,
+        }
+    }
+
+    /// Says of each unfinished upload of the account, with the day it lapses
+    /// (TREE-1487).
+    fn unfinished(&self) -> Vec<String> {
+        let open = self.told.deposits.as_ref().map_or(&[][..], |deposits| &deposits.uploads);
+        if open.is_empty() {
+            return Vec::new();
+        }
+        let n = open.len() as u64;
+        let mut lines = vec![format!("{} {} in this account:", several(n, "unfinished upload", "unfinished uploads"), told(n, "stands", "stand"))];
+        lines.extend(open.iter().map(unfinished));
         lines
     }
 
@@ -132,6 +235,13 @@ impl Plan {
         if let Origin::Folder(folder) = &self.source.origin {
             tells.push(format!("this folder's name, {}, and a fingerprint of its path", shown(&folder.key.name)));
         }
+        if let Some(commit) = commit_of(&self.source.origin) {
+            let mut named = vec![format!("the commit, {}", commit.id)];
+            named.extend(commit.reference.map(|reference| format!("its branch, {}", shown(reference))));
+            named.extend(commit.git_version.map(|version| format!("git's version, {version}")));
+            let last = if named.len() > 1 { named.pop() } else { None };
+            tells.push(named.join(", ") + &last.map_or_else(String::new, |last| format!(", and {last}")));
+        }
         if out > 0 {
             tells.push(format!("that {} {} left out, without {}", several(out, "path", "paths"), told(out, "was", "were"), told(out, "its name", "their names")));
         }
@@ -142,6 +252,15 @@ impl Plan {
         }
         let and = if tells.is_empty() { "" } else { "and " };
         Some(format!("{line}{and}{last}."))
+    }
+
+    /// Says who chooses, by a branch, what a tree that follows it publishes.
+    fn followed(&self) -> Option<String> {
+        let reference = commit_of(&self.source.origin)?.reference?;
+        Some(format!(
+            "This tree will follow {}. Whoever can write to that branch, an agent of yours among them, then chooses what each sync publishes in your name, for good, with only the check for secrets between. No limit you set on what an agent publishes holds back what it puts there.",
+            shown(reference)
+        ))
     }
 
     /// Says how many e-mail addresses would be published.
@@ -167,7 +286,7 @@ impl Plan {
         let one = uploads.files == 1;
         let account = self.told.account.as_deref().unwrap_or("the account that imports them");
         let left = match uploads.room {
-            Room::Left(left) => format!(", which has {} left after {}", bytes(left), if one { "it" } else { "them" }),
+            Room::Left(left) => format!(", which has at least {} left after {}", bytes(left), if one { "it" } else { "them" }),
             Room::NoLimit => ", which has no limit".to_string(),
             Room::Doubtful(_) | Room::NotAsked => String::new(),
         };
@@ -200,7 +319,7 @@ impl Plan {
         match &folder.by {
             By::ItsFiles => lines.push(format!("{} is in no git repository, and was read by the `.gitignore` and `.skepignore` files in it.", shown(folder.real.as_os_str().as_encoded_bytes()))),
             By::ItsFilesIgnored(line) => lines.push(format!(
-                "Git ignores {}, by {}:{}: {}, so it was read as a folder in no repository, by the `.gitignore` and `.skepignore` files in it.",
+                "Git ignores {}, by {}:{}: {}, so it was read as a folder in no repository, by the `.gitignore` and `.skepignore` files in it and each `.skepignore` above it in the repository.",
                 shown(folder.real.as_os_str().as_encoded_bytes()),
                 shown(&line.file),
                 line.line,
@@ -257,6 +376,9 @@ impl Plan {
             let names: Vec<String> = self.not_nfc.iter().map(|name| format!("{} ({})", shown(name.as_bytes()), name.escape_default())).collect();
             lines.push(format!("Not in Unicode's NFC form, so that a name typed the same may not find it: {}.", names.join(", ")));
         }
+        for pattern in &self.exclude_unmet {
+            lines.push(format!("`--exclude {}` matches nothing here, so it leaves nothing out. The record will hold it all the same.", shown(pattern)));
+        }
         for path in &self.per_byte_unmet {
             lines.push(format!("`--per-byte` names {}, and no such file comes in. The record will hold that name all the same.", shown(path)));
         }
@@ -285,10 +407,7 @@ impl Plan {
             };
             format!("{how:<8}  {:06o}  {:>12}  {}{target}", entry.mode(), entry.size(), shown(entry.path.as_bytes()))
         }));
-        rows.extend(self.source.left_out.iter().map(|left| {
-            let arm = left.why.arm().map_or("-", arm_word);
-            format!("left out  {arm:<7}  {}{}  {}", shown(&left.path), if left.folder { "/" } else { "" }, left.why)
-        }));
+        rows.extend(self.left_out());
         rows.extend(self.closing());
         rows
     }
@@ -303,7 +422,14 @@ impl Plan {
             Room::Doubtful(room) => ("may_not_fit", Some(room)),
         };
         let mut not_asked = Map::new();
-        for (what, why) in [("uploads", self.told.uploads.as_ref().err()), ("editions", self.told.bound.as_ref().err()), ("room", self.told.deposits.as_ref().err())] {
+        let unknown = [
+            ("uploads", self.told.uploads.as_ref().err()),
+            ("editions", self.told.bound.as_ref().err()),
+            ("room", self.told.deposits.as_ref().err()),
+            ("readers", self.ground.readers.as_ref().err()),
+            ("trees", self.ground.trees.as_ref().err()),
+        ];
+        for (what, why) in unknown {
             if let Some(why) = why {
                 not_asked.insert(what.to_string(), json!(why));
             }
@@ -318,10 +444,21 @@ impl Plan {
             "bytes": self.size(),
             "addresses": self.division.addresses(),
             "positions": self.words.positions,
-            "editions": self.editions.as_ref().map(Vec::len),
+            "editions": self.editions.as_ref().filter(|_| self.published).map(Vec::len),
             "e_mail_addresses": self.addresses,
-            "uploads": {"files": uploads.files, "bytes": uploads.sum, "held": uploads.held, "room": room, "left": left},
+            "uploads": {
+                "files": uploads.files,
+                "bytes": uploads.sum,
+                "held": uploads.held,
+                "room": room,
+                "left": left,
+                "open": self.told.deposits.as_ref().ok().map(|deposits| deposits.uploads.iter().map(|open| json!({"length": open.length, "offset": open.offset, "expires": open.expires})).collect::<Vec<Value>>()),
+            },
+            "board": self.ground.board.as_ref().map(|board| json!({"origin": board.origin, "chain": board.chain})),
             "account": self.told.account,
+            "readers": self.ground.readers.as_ref().ok().map(|readers| readers.iter().map(Grantee::text).collect::<Vec<String>>()),
+            "older_look": self.ground.older_look.as_ref().map(row),
+            "trees": self.ground.trees.as_ref().ok().map(|trees| trees.iter().map(row).collect::<Vec<Value>>()),
             "not_asked": not_asked,
         });
         if let Value::Object(members) = &mut document {
@@ -359,7 +496,7 @@ impl Plan {
                     git.insert("converted".to_string(), json!(names(&head.converted)));
                     git.insert("hidden".to_string(), json!(names(&head.hidden)));
                     git.insert("new_files".to_string(), json!(head.new_files));
-                    git.insert("new".to_string(), json!(names(&head.new)));
+                    git.insert("new_paths".to_string(), json!(names(&head.new)));
                 }
             }
             Origin::Folder(_) => return None,
@@ -372,6 +509,88 @@ impl Plan {
 const PRIVATE: &str = "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever \
      grant it and whoever runs this board can read it. What it brings in stays on this board for good. It keeps no history: an older state \
      shows what its files hold now. A dry run shows first what would come in.";
+
+/// What a private import that stops leaves, said while it can still be left
+/// undone.
+const STOPPED: &str = "If it stops after its first write, a private tree with no state stays on this board, with what came in until then: \
+     `skep import --continue` goes on with it, and `skep import --abandon` gives it up.";
+
+/// Returns who a grant is to, as a person reads it.
+fn reader(grantee: &Grantee) -> String {
+    grantee.account().map_or_else(|| "every account on this board".to_string(), ToString::to_string)
+}
+
+/// Says of one unfinished upload how far it came and when it lapses.
+pub(in crate::tree) fn unfinished(open: &Upload) -> String {
+    format!("{} of {}, lapses on {}", bytes(open.offset), bytes(open.length), day(open.expires))
+}
+
+/// Returns ` of <day>`, or nothing where the board gives no time.
+fn of_day(moment: Option<Moment>) -> String {
+    moment.and_then(|moment| moment.time).map_or_else(String::new, |time| format!(" of {}", day(time)))
+}
+
+/// Returns ` on <day> at <time>`, or nothing where the board gives no time.
+fn at_time(moment: Option<Moment>) -> String {
+    moment.and_then(|moment| moment.time).map_or_else(String::new, |time| format!(" on {}", clock(time)))
+}
+
+/// Returns the day of `time`, milliseconds since the Unix epoch, as
+/// `2026-12-24`, in UTC.
+pub(in crate::tree) fn day(time: u64) -> String {
+    // Howard Hinnant's `civil_from_days`, over the days since 0000-03-01.
+    let days = time / 86_400_000 + 719_468;
+    let (era, of_era) = (days / 146_097, days % 146_097);
+    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+    format!("{:04}-{month:02}-{:02}", year + era * 400 + u64::from(month <= 2), of_year - (153 * shifted + 2) / 5 + 1)
+}
+
+/// Returns `time` as `2026-12-24 at 17:31 UTC`.
+pub(in crate::tree) fn clock(time: u64) -> String {
+    let minutes = time / 60_000 % 1_440;
+    format!("{} at {:02}:{:02} UTC", day(time), minutes / 60, minutes % 60)
+}
+
+/// Returns a tree's row, as a list of an account's trees gives it.
+pub fn row(listed: &Listed) -> Value {
+    let moment = |moment: Option<Moment>| moment.map(|moment| json!({"position": moment.at, "time": moment.time}));
+    let mut members = Map::new();
+    members.insert("tree".to_string(), json!(listed.tree.address));
+    match &listed.label {
+        Some(label) => put(&mut members, "label", label),
+        None => {
+            members.insert("label".to_string(), Value::Null);
+        }
+    }
+    members.insert("published".to_string(), json!(listed.tree.published));
+    members.insert("reached".to_string(), json!(listed.came.word()));
+    members.insert("record".to_string(), json!(listed.record));
+    members.insert("snapshot".to_string(), json!(listed.came.snapshot().map(|(address, at)| json!({"address": address, "position": at}))));
+    members.insert("started".to_string(), json!(moment(listed.started)));
+    members.insert("newest_write".to_string(), json!(moment(listed.newest)));
+    Value::Object(members)
+}
+
+/// Returns the same as one line of text: the address, whether the tree is
+/// published, how far it came, the day it was made, and its label; and, where
+/// an import of it stopped, where.
+pub fn line(listed: &Listed) -> String {
+    let kind = if listed.tree.published { "published" } else { "private" };
+    let made = listed.started.and_then(|moment| moment.time).map_or_else(|| "-".to_string(), day);
+    let label = listed.label.as_deref().map_or_else(|| "(no name)".to_string(), shown);
+    let mut line = format!("{:<14}  {kind:<9}  {:<10}  {made:<10}  {label}", listed.tree.address, listed.came.word());
+    if let Came::Short(reached) = &listed.came {
+        let _ = match reached.stopped() {
+            Some(at) => write!(line, "  (its import stopped {at})"),
+            None if matches!(reached, Reached::TakenBack { .. }) => write!(line, "  (its state was taken back)"),
+            None => write!(line, "  (none of its snapshots is honored)"),
+        };
+    }
+    line
+}
 
 /// Says how the files stand to the commit HEAD names.
 fn against(head: &Head, published: bool) -> Vec<String> {

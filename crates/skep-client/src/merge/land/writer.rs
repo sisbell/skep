@@ -4,12 +4,12 @@
 //! landing, the undo and the withdrawal write through it: one write's
 //! answer, the check of a journal named, the head the shot signs over and
 //! its `attest`. [`Stem`] spells each write's per-session ids (the `land`
-//! module's doc), and [`send_write`] sends every write of a merge — the
-//! journal's mint among them — asking it again once under its id where the
-//! transport lost its answer, so a lost acknowledgment within a session is
-//! answered by the board's memo and nothing applies twice; it tells its
-//! caller whether the answer is the re-ask's ([`Asked`]), which a
-//! take-back reads its write back after.
+//! module's doc), and the board module's [`send_write`] sends every write of a
+//! merge — the journal's mint among them — asking it again once under its id
+//! where the transport lost its answer, so a lost acknowledgment within a
+//! session is answered by the board's memo and nothing applies twice; it tells
+//! its caller whether the answer is the re-ask's (`Asked`), which a take-back
+//! reads its write back after.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ use skep_address::Address;
 use skep_identity::{entry_frame, BoardTerm, DocTerm, EntryBody};
 
 use crate::address::parse_address;
-use crate::board::{Answer, Board, BoardHead, Token};
+use crate::board::{send_write, Answer, Board, BoardHead};
 use crate::halt::Halt;
 use crate::merge::reads::{session_ended, OnEnd, Reader, Refusal};
 use crate::sign::sig_hex;
@@ -52,40 +52,6 @@ impl Stem {
     pub(super) fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-/// Sends one write under `token`, asking it again once where the transport
-/// lost its answer and the frame carries an `id`.
-///
-/// The board answers a frame under an id it has acknowledged in the session
-/// with that acknowledgment, never judging it again (wire.md §Correlation
-/// and idempotency), so the second ask lands nothing twice: it gets the
-/// write's acknowledgment where the first ask applied it, and applies it
-/// where the first ask never reached the board. A frame naming no id is
-/// sent once. The answer says whether it is the re-ask's ([`Asked`]).
-pub(in crate::merge) fn send_write(board: &Board, token: &Token, frame: &Value) -> Asked {
-    match board.op(Some(token), frame) {
-        Err(Halt::Dial(_)) if frame.get("id").is_some() => {
-            Asked { answer: board.op(Some(token), frame), again: true }
-        }
-        answer => Asked { answer, again: false },
-    }
-}
-
-/// What [`send_write`] answered.
-pub(in crate::merge) struct Asked {
-    /// The last ask's answer, or the halt it met: [`Board::op`]'s, a dial
-    /// fault past the one re-ask among them.
-    pub(in crate::merge) answer: Result<Answer, Halt>,
-    /// Whether the first ask's answer was lost at the transport, `answer`
-    /// being the re-ask's.
-    ///
-    /// A document the re-ask answers is the write's verdict, its
-    /// acknowledgment answered from the board's memo where the first ask
-    /// committed; any other answer of the re-ask leaves the write
-    /// unconfirmed, since the first ask may have committed before its answer
-    /// was lost and the memo does not outlive a restart.
-    pub(in crate::merge) again: bool,
 }
 
 /// The landing's writer: the merger and a reader under its token.

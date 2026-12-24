@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!(GRAMMAR.len(), 26, "the twenty-six commands, one row each");
+    assert_eq!(GRAMMAR.len(), 27, "the twenty-seven commands, one row each");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -105,7 +105,10 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
 /// `import`'s row (TREE-1153; SOURCE-CLIENT-1224 to SOURCE-CLIENT-1235): its
 /// folder, the revision once, its patterns and its paths in the order given,
 /// published and private apart, and `-n` beside `--dry-run`. A point to read
-/// at is another command's, refused with the flag that names a commit here.
+/// at is another command's, refused with the flag that names a commit here;
+/// and a byline, which every other command takes, with the one that names a
+/// tree. Going on takes the options of the start, giving up takes none, and an
+/// address stands in the place of a source.
 #[test]
 fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
     let line = ["import", "--published", "folder", "--exclude", "*.log", "--exclude", "!keep.log", "--per-byte", "a.bin", "--git", "HEAD", "-n"];
@@ -115,6 +118,38 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
     assert!(c.switch("-n") && c.switch("--published") && !c.switch("--private") && !c.switch("--dry-run"));
     assert_eq!(refusal(&["import", "folder", "--published", "--private"]), "`--published` and `--private` belong to two forms of `import`: give one");
     assert_eq!(refusal(&["import", "folder", "--at", "HEAD"]), "`--at` is not a flag of `import`: `--git <revision>` brings in a commit");
+    assert_eq!(refusal(&["import", "folder", "--private", "--label", "mine"]), "`--label` is not read by `import`: a label is a key's byline, and `--name <words>` names the tree");
+    for (one, other) in [
+        ("--continue", "--abandon"),
+        ("--continue", "--dry-run"),
+        ("--continue", "-n"),
+        ("--abandon", "--published"),
+        ("--abandon", "--private"),
+        ("--abandon", "--dry-run"),
+        ("--abandon", "-n"),
+        ("--abandon", "--exclude"),
+        ("--abandon", "--per-byte"),
+        ("--abandon", "--name"),
+    ] {
+        let mut line = vec!["import", "folder", one, other];
+        line.extend(["--exclude", "--per-byte", "--name"].contains(&other).then_some("x"));
+        assert_eq!(refusal(&line), format!("`{one}` and `{other}` belong to two forms of `import`: give one"));
+    }
+    assert_eq!(refusal(&["import", "--tree", "1.0.1.0.7"]), "`--tree` belongs to `import --abandon` and is refused without `--abandon`");
+    assert_eq!(refusal(&["import", "--abandon", "--tree", "1.0.1.0.7", "--git", "HEAD"]), "`--tree` and `--git` belong to two forms of `import`: give one");
+    assert_eq!(refusal(&["import", "folder", "--abandon", "--tree", "1.0.1.0.7"]), "`--tree` and `folder` belong to two forms of `import`: give one");
+    for line in [
+        &["import", "folder", "--private", "--name", "a name", "--exclude", "*.log", "--per-byte", "a.bin"][..],
+        &["import", "--continue", "--private", "--exclude", "*.log", "--per-byte", "a.bin", "--name", "a name", "--git", "HEAD"],
+        &["import", "--abandon", "--git", "HEAD"],
+        &["import", "--abandon", "--tree", "1.0.1.0.7"],
+        &["import", "folder"],
+    ] {
+        assert!(parse(argv(line)).is_ok(), "{line:?} parses");
+    }
+    let Parsed::CommandLine(c) = parse(argv(&["trees", "--account", "1.0.1", "--json"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.command.verb(), c.operand(), c.value("--account")), (Command::Trees, "trees", None, Some("1.0.1")));
+    assert_eq!(refusal(&["trees", "1.0.1"]), "unknown argument `1.0.1`");
     assert_eq!(refusal(&["import", "folder", "--git"]), "--git needs a value");
     assert_eq!(refusal(&["import", "folder", "--git", "-n"]), "--git needs a value, and `-n` is a flag");
     assert_eq!(refusal(&["import", "a", "b"]), "`import` takes one <folder>: `a` is given, and `b` is a second");
@@ -308,7 +343,7 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
                     (vec![a], None)
                 }
                 Form::Instead(other, _) => {
-                    assert!(SKEP.rows_name(other) && !row.once.contains(&other) && !row.repeated.contains(&other) && !row.switches.contains(&other), "{form:?} names a flag of another command's alone");
+                    assert!((SKEP.rows_name(other) || GLOBAL.contains(&other)) && !row.once.contains(&other) && !row.repeated.contains(&other) && !row.switches.contains(&other), "{form:?} names a flag of another command's, or one of every command's");
                     (Vec::new(), None)
                 }
             };
@@ -325,7 +360,8 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
 /// THE GRAMMAR from `HELP`'s side: every flag `HELP` shows at a command
 /// — in its description or its flags line — is one that command's parser
 /// takes, in the form it belongs to, and every flag it lists for all
-/// commands is one each takes; so a person following `--help` never
+/// commands is one each takes, save where the help itself says beside the
+/// flag which command refuses it; so a person following `--help` never
 /// meets exit 2 for a flag it showed.
 #[test]
 fn every_flag_help_shows_at_a_command_is_one_its_parser_takes() {
@@ -382,7 +418,11 @@ fn every_flag_help_shows_at_a_command_is_one_its_parser_takes() {
     }
     for row in &GRAMMAR {
         for flag in &every {
-            assert!(takes(row.command, flag), "HELP lists `{flag}` for every command, and `{}` refuses it", row.command);
+            let refused = row.forms.iter().any(|form| matches!(form, Form::Instead(other, _) if other == flag));
+            let beside = HELP.split_once(&format!("\n  {flag} ")).map_or("", |(_, rest)| rest.split("\n  --").next().unwrap_or_default());
+            let said = beside.split_whitespace().collect::<Vec<&str>>().join(" ").contains(&format!("refused at {}", row.command));
+            assert_eq!(refused, said, "HELP says beside `{flag}` whether `{}` refuses it", row.command);
+            assert!(refused || takes(row.command, flag), "HELP lists `{flag}` for every command, and `{}` refuses it", row.command);
         }
     }
 }

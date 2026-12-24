@@ -602,16 +602,16 @@ const SPELLINGS: &[Spelling] = &[
         purpose: "The file-metadata family's parent: a tree's statements about a document — \
                   its path, its mode, a symlink — each a kind under this one, homed in the \
                   tree; a link typed at the parent itself is written by nothing.",
-        endsets: "from: the name's text (published text in a file tree, text of the tree's own \
-                  document in any other tree), or empty for a bare fact; to: the document the \
-                  statement is about.",
+        endsets: "from: the name's text (text of the tree's record in a file tree, text of the \
+                  tree's own document in any other tree), or empty for a bare fact; to: the \
+                  document the statement is about.",
     },
     Spelling {
         ordinals: &[27, 1],
         name: "path",
         purpose: "A tree's statement of a document's path.",
-        endsets: "from: the path's text (published text in a file tree, text of the tree's own \
-                  document in any other tree); to: the document.",
+        endsets: "from: the path's text (text of the tree's record in a file tree, text of the \
+                  tree's own document in any other tree); to: the document.",
     },
     Spelling {
         ordinals: &[27, 2],
@@ -635,8 +635,9 @@ const SPELLINGS: &[Spelling] = &[
     Spelling {
         ordinals: &[27, 3],
         name: "symlink",
-        purpose: "A tree's statement that a path is a symlink to a target, both texts published \
-                  text in a file tree and text of the tree's own document in any other tree.",
+        purpose: "A tree's statement that a path is a symlink to a target, both texts text of \
+                  the tree's record in a file tree and text of the tree's own document in any \
+                  other tree.",
         endsets: "from: the symlink's own path text; to: its target's text.",
     },
     Spelling {
@@ -667,8 +668,8 @@ const SPELLINGS: &[Spelling] = &[
         name: "snapshot",
         purpose: "A snapshot: one state of a file tree, homed in the tree.",
         endsets: "from: the words of the record that made the state, or empty where there is \
-                  none; to: what the state holds, each by address: a file's version, a name \
-                  link of the tree, a piece.",
+                  none; to: what the state holds, each by address: a file's version, or in a \
+                  private tree its document, a name link of the tree, a piece.",
     },
     Spelling {
         ordinals: &[31, 2],
@@ -676,7 +677,7 @@ const SPELLINGS: &[Spelling] = &[
         purpose: "A piece: a part of a file tree's state, a folder's share of it, homed in the \
                   tree.",
         endsets: "from: empty; to: what a snapshot's may name, each by address: a file's \
-                  version, a name link of the tree, a piece.",
+                  version, or in a private tree its document, a name link of the tree, a piece.",
     },
     // ── the social set (3.40–3.45) ───────────────────────────────────────
     Spelling {

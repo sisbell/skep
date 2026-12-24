@@ -431,6 +431,20 @@ impl DialError {
             DialError::NotHeld(_) | DialError::Response(_) | DialError::TooLarge { .. } | DialError::Request(_) => false,
         }
     }
+
+    /// Returns whether the board may have taken the request.
+    ///
+    /// It is false where no byte of it was written, no connection standing to
+    /// carry it ([`DialError::Resolve`], [`DialError::Connect`],
+    /// [`DialError::Tls`]) or the request refused before one opened
+    /// ([`DialError::NotHeld`], [`DialError::Request`]). What a write then did
+    /// is known: nothing.
+    pub fn reached(&self) -> bool {
+        match self {
+            DialError::Resolve(_) | DialError::Connect(_) | DialError::Tls(_) | DialError::NotHeld(_) | DialError::Request(_) => false,
+            DialError::Timeout(_) | DialError::Io(_) | DialError::Truncated { .. } | DialError::Response(_) | DialError::TooLarge { .. } => true,
+        }
+    }
 }
 
 impl fmt::Display for DialError {

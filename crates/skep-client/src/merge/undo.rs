@@ -316,7 +316,7 @@
 //! board whose head is owed as on any other.
 //!
 //! **The lost answer.** Each of the act's writes is asked again once under
-//! its id where the transport lost its answer (the `land` module's
+//! its id where the transport lost its answer (the board module's
 //! `send_write`), and the board answers an id it has acknowledged in the
 //! session with that acknowledgment, so the write lands once and the act
 //! goes on to its record. The one write's answer is lost all the same where
@@ -356,12 +356,12 @@ use skep_address::{content_subspace, document_of, Address};
 
 use crate::address::parse_address;
 use crate::board::answers::{ArrangedAt, Metadata};
-use crate::board::{acked_at, frames, Answer, Board, Image, Rejection};
+use crate::board::{acked_at, frames, send_write, Answer, Asked, Board, Image, Rejection};
 use crate::halt::{Halt, Refused};
 use crate::publication;
 
 use super::land::{
-    own_fault, own_fault_face, send_write, shape_face, Asked, Merger, Unrecorded, Unwritten, Writer,
+    own_fault, own_fault_face, shape_face, Merger, Unrecorded, Unwritten, Writer,
 };
 use super::landings::{arranged_at, before, Before, Landings};
 use super::reads::{
@@ -1557,7 +1557,7 @@ pub(crate) fn whole_change(draft: &Address, count: Option<u64>, wanted: &Image) 
 fn send(writer: &Writer<'_>, frame: &Value, wanted: &[Value], draft: &Address, as_of: u64, act: Act) -> Result<u64, Refusal> {
     let during = act.during();
     let unconfirmed = OnEnd::Unconfirmed(act.lost());
-    let Asked { answer, again } = send_write(writer.board, writer.merger.token, frame);
+    let Asked { answer, again, .. } = send_write(writer.board, writer.merger.token, frame);
     let lost = match answer {
         Ok(Answer::Document(v)) => return judge(&v, frame, draft, as_of, act),
         // A dead token's write ispans as a guest's: the first ask landed

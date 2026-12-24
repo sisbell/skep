@@ -40,7 +40,7 @@ use skep_signature::HybridSigner;
 
 use crate::address::parse_address;
 use crate::board::answers::LinkSpan;
-use crate::board::frames::{T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_FIXES, T_FOUND_WHILE, T_HELD_REMOVAL, T_MARKS, T_READ_WITH};
+use crate::board::frames::{T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_READ_WITH, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{Board, Token, HEAD_MEMBER_1, T_RETRACTION, T_SUPERSEDES};
 use crate::dial::{DialError, Dialer, Headers, Request as DialRequest, RequestHead, Response, StreamedResponse};
 use crate::origin::Origin;
@@ -1538,16 +1538,17 @@ fn the_enumeration_reads_in_order_and_keeps_the_owned_homes_links_on_the_words()
     let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).expect("enumerated");
     let steps: Vec<&str> = e.frames.iter().map(|(s, _)| *s).collect();
-    assert_eq!(steps, ["image", "merge_records", "windows", "twins", "find_links_v", "links", "records", "read_through", "claims", "base"], "no named part and no stray words: the counterparts step sends nothing");
+    assert_eq!(steps, ["image", "merge_records", "windows", "tree_record", "twins", "find_links_v", "links", "records", "read_through", "claims", "base"], "no named part and no stray words: the counterparts step sends nothing");
     assert_eq!(e.frames[0], ("image", 2), "the extent and one image");
     assert_eq!(e.frames[1], ("merge_records", 1), "the atoms of the draft's own ispan, one read; the edition's words and the window's none");
     assert_eq!(e.frames[2], ("windows", 2), "the window's origin's state and one four-set over the records homed in O, which finds none");
-    assert_eq!(e.frames[3], ("twins", 1), "one four-set over D's records from its own ispan, D's alone: no record names those words");
+    assert_eq!(e.frames[3], ("tree_record", 1), "one search for a title link leading from the draft, the edition or the window's origin, which finds none");
+    assert_eq!(e.frames[4], ("twins", 1), "one four-set over D's records from its own ispan, D's alone: no record names those words");
     assert!(e.twins.is_empty(), "{:?}", e.twins);
-    assert_eq!(e.frames[4], ("find_links_v", 1), "ONE region read");
-    assert_eq!(e.frames[6], ("records", 1), "the records read; the record's own read_link was cached when the region read answered it");
-    assert_eq!(e.frames[7].1, 4, "two batched reads, the link's read_link and its home's metadata");
-    assert_eq!(e.frames[9], ("base", 2), "version ⟨k⟩, `E.1`: its position and one image of the positions the copy took");
+    assert_eq!(e.frames[5], ("find_links_v", 1), "ONE region read");
+    assert_eq!(e.frames[7], ("records", 1), "the records read; the record's own read_link was cached when the region read answered it");
+    assert_eq!(e.frames[8].1, 4, "two batched reads, the link's read_link and its home's metadata");
+    assert_eq!(e.frames[10], ("base", 2), "version ⟨k⟩, `E.1`: its position and one image of the positions the copy took");
     let base = e.base.as_ref().expect("`E.1` is a version member");
     assert_eq!((base.member.to_string(), base.extent, base.at, base.image.len()), (format!("{E}.1"), 19, Some(dialer.world().docs[&format!("{E}.1")].at), 1), "the member, its extent, its position, its one ispan");
     assert_eq!(e.merge_atoms, vec![Vec::<u64>::new(); 3], "no merge record");
@@ -1725,6 +1726,121 @@ fn an_issues_records_are_no_candidates_and_its_authored_links_are_offered() {
     let row = drawn.rows.iter().find(|row| row.home.to_string() == I).expect("I's row");
     let folds: Vec<(&str, usize)> = row.types.iter().map(|fold| (fold.ty.as_str(), fold.n)).collect();
     assert_eq!(folds, [(T_TESTS, 1), (T_EXPLAINS, 1), (T_GUIDES, 1)], "the row folds the authored types alone");
+}
+
+/// A tree's links are no candidates, and an authored link beside them is.
+///
+/// Eight links homed in a private document of the person's, `W`, each `from`
+/// `W`'s own words and `to` the same new words of `D`'s: the seven types a
+/// tree writes, and a citation. The region read answers all eight and each is
+/// read; the citation alone is offered (the mutant that takes the seven out
+/// of the record classes offers them). A copy of one would be a snapshot, a
+/// name or a designation homed in a document that is no tree.
+#[test]
+fn a_trees_links_are_no_candidates_and_an_authored_link_beside_them_is_offered() {
+    const W: &str = "1.0.1.0.75";
+    let trees = [T_TREE_DESIGNATION, T_TITLE, T_PATH, T_EXECUTABLE, T_SYMLINK, T_PIECE, T_SNAPSHOT];
+    let (mut world, _) = World::base();
+    world.text(W, 1, "a record");
+    world.doc(W, false, ACCOUNT, vec![ispan(W, 1, 8)]);
+    let typed: Vec<(&str, String)> = trees.into_iter().chain([T_CITATION]).map(|ty| (ty, world.typed(W, vec![iextent(W, 1, 8)], vec![iextent(D, 2, 3)], ty))).collect();
+    let (dialer, _, _, _, p) = publisher_over(world);
+    let e = enumerate(&p, &inputs()).expect("enumerated");
+    let read: Vec<String> = dialer.frames("read_link").iter().flat_map(|frame| frame["links"].as_array().cloned().unwrap_or_default()).filter_map(|link| link.as_str().map(str::to_string)).collect();
+    assert!(typed.iter().all(|(_, link)| read.contains(link)), "premise: the region read answered all eight, and each was read: {read:?}");
+    let offered: Vec<&str> = typed.iter().filter(|(_, link)| e.candidates.iter().any(|c| c.link.to_string() == *link)).map(|(ty, _)| *ty).collect();
+    assert_eq!(offered, [T_CITATION], "the authored link, and none of a tree's");
+}
+
+/// The home of a file tree in the cells below: an empty document, private.
+const TREE: &str = "1.0.1.0.76";
+
+/// Returns `world` with a private tree at [`TREE`], designated in itself.
+fn with_a_tree(mut world: World) -> World {
+    world.doc(TREE, false, ACCOUNT, Vec::new());
+    world.typed(TREE, vec![unit(DOC1)], vec![unit(TREE)], T_TREE_DESIGNATION);
+    world
+}
+
+/// Lays the title link of [`TREE`] on the first words of `record`.
+fn title_from(world: &mut World, record: &str) -> String {
+    world.typed(TREE, vec![iextent(record, 1, 3)], vec![unit(TREE)], T_TITLE)
+}
+
+/// A file tree's record is published by no hand (TREE-1279; PUB-2914).
+///
+/// The draft that a tree's title link leads from is refused `TreeRecord`
+/// naming it and its tree: at the panel's opening, with nothing read past the
+/// search that tells; at a read again, where the title link landed since; at
+/// a build whose `also` names it, though the enumeration it is built over was
+/// asked without it; and where the record is the published document the draft
+/// would add a version to. A draft of the same account that no title link
+/// leads from passes, beside a tree that stands, and so does one whose title
+/// link is homed in a document no designation names a tree (the mutant whose
+/// search for the title answers none refuses nothing).
+#[test]
+fn a_trees_record_is_published_by_no_hand() {
+    let (world, _) = World::base();
+    let (dialer, _, _, _, p) = publisher_over(with_a_tree(world));
+    let inputs = inputs();
+    let (e, first) = enumeration_and_panel(&p, &inputs);
+    let refused = |draft: &str| Fault::TreeRecord { draft: a(draft), tree: a(TREE) };
+
+    title_from(&mut dialer.world(), D);
+    dialer.clear();
+    assert_eq!(enumerate(&p, &inputs).unwrap_err(), refused(D), "at the opening");
+    assert!(dialer.frames("find_links_v").is_empty() && dialer.frames("publish").is_empty(), "nothing read past the search: {:?}", dialer.ops());
+    assert_eq!(reread(&p, &inputs, &e, &first).unwrap_err(), refused(D), "read again after the title link landed");
+    assert_eq!(build(&p, &inputs, &e, &first, &switched(None)).unwrap_err(), refused(D), "at the build");
+    assert_eq!(windows(&p, &inputs).unwrap_err(), refused(D), "at the windows read alone");
+    assert!(refused(D).to_string().contains(D) && refused(D).to_string().contains(TREE));
+
+    // Among `also`: the enumeration was asked without it.
+    let (mut world, _) = World::base();
+    world.text(A, 1, A_TEXT);
+    world.doc(A, false, ACCOUNT, vec![ispan(A, 1, 5)]);
+    let mut world = with_a_tree(world);
+    title_from(&mut world, A);
+    let (_, _, _, _, p) = publisher_over(world);
+    let (e, first) = enumeration_and_panel(&p, &inputs);
+    let beside = Inputs { also: vec![a(A)], ..inputs.clone() };
+    assert_eq!(build(&p, &beside, &e, &first, &switched(None)).unwrap_err(), refused(A));
+
+    // The published document the draft would add a version to.
+    let (world, _) = World::base();
+    let mut world = with_a_tree(world);
+    title_from(&mut world, E);
+    let (_, _, _, _, p) = publisher_over(world);
+    assert_eq!(enumerate(&p, &inputs).unwrap_err(), refused(E));
+
+    // A title homed in a document that no designation names a tree.
+    let (mut world, _) = World::base();
+    world.doc(TREE, false, ACCOUNT, Vec::new());
+    title_from(&mut world, D);
+    let (_, _, _, _, p) = publisher_over(world);
+    enumerate(&p, &inputs).expect("no tree's record");
+}
+
+/// A passage of a file tree's record is not offered publish-first.
+///
+/// `D` shows a passage of `O`, the person's own unpublished draft, which no
+/// record names: the panel offers to publish `O` first, to leave the passage
+/// out and to keep it private. Once a tree's title link leads from `O` the
+/// first is gone, and an answer of it given all the same composes nothing.
+#[test]
+fn a_passage_of_a_trees_record_is_not_offered_publish_first() {
+    use OriginAnswer::{Drop, KeepPrivate, PublishFirst};
+    let (world, _) = World::base();
+    let (dialer, _, _, _, p) = publisher_over(with_a_tree(world));
+    let inputs = inputs();
+    let admitted = |e: &Enumeration| e.windows.iter().find(|w| w.origin == a(O)).expect("the window onto O").parts[0].admitted();
+    assert_eq!(admitted(&enumerate(&p, &inputs).unwrap()), [PublishFirst, Drop, KeepPrivate], "the premise");
+    title_from(&mut dialer.world(), O);
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
+    assert_eq!(admitted(&e), [Drop, KeepPrivate]);
+    let mut first = switched(None);
+    first.answers.insert(part(2, 0), PublishFirst);
+    assert_eq!(owed_of(build(&p, &inputs, &e, &panel, &first).unwrap()), [(part(2, 0), false)], "the part is asked again, and nothing is built");
 }
 
 /// Checks THE FILTER's public arm one key at a time.
@@ -2126,7 +2242,7 @@ fn a_busy_region_read_is_reissued_and_halts_past_the_bound() {
     let (dialer, _, _, _, p) = publisher_over(world);
     dialer.world().busy = 2;
     let e = enumerate(&p, &inputs()).expect("reissued");
-    assert_eq!(e.frames[4], ("find_links_v", 3), "two refusals and the answer");
+    assert_eq!(e.frames[5], ("find_links_v", 3), "two refusals and the answer");
     dialer.world().busy = SCAN_BUSY_REISSUES as usize + 1;
     assert_eq!(enumerate(&p, &inputs()).unwrap_err(), Fault::Busy);
     // `history_busy` at the same door: the panel's first metadata read
@@ -3080,9 +3196,9 @@ fn record_in(doc: &str, from_first: u64, width: u64, to: &str, to_first: u64) ->
 /// too rather than silently nothing.
 #[test]
 fn the_core_says_what_a_part_admits_and_composes_it_from_each_answer() {
-    let named = Part { span: span(O, 1, 5), ordinal: 30, record: Some(record_in(O, 1, 5, E, 12)), foreign: false };
-    let unnamed = Part { span: span(O, 6, 2), ordinal: 35, record: None, foreign: false };
-    let foreign = Part { span: span(OTHER, 1, 3), ordinal: 37, record: None, foreign: true };
+    let named = Part { span: span(O, 1, 5), ordinal: 30, record: Some(record_in(O, 1, 5, E, 12)), foreign: false, tree_record: false };
+    let unnamed = Part { span: span(O, 6, 2), ordinal: 35, record: None, foreign: false, tree_record: false };
+    let foreign = Part { span: span(OTHER, 1, 3), ordinal: 37, record: None, foreign: true, tree_record: false };
     use OriginAnswer::{Counterpart, Drop, KeepPrivate, PublishFirst};
     let admits = |p: &Part| [Counterpart, PublishFirst, Drop, KeepPrivate].map(|x| p.admits(x));
     assert_eq!(admits(&named), [true, false, true, false]);
@@ -3090,6 +3206,8 @@ fn the_core_says_what_a_part_admits_and_composes_it_from_each_answer() {
     assert_eq!(admits(&foreign), [false, false, true, true], "publish-first is the owner's");
     assert_eq!(named.admitted(), vec![Counterpart, Drop]);
     assert_eq!(foreign.admitted(), vec![Drop, KeepPrivate]);
+    let recorded = Part { tree_record: true, ..unnamed.clone() };
+    assert_eq!(recorded.admitted(), vec![Drop, KeepPrivate], "a file tree's record is published first by no one");
     assert_eq!(named.counterpart(), Some(span(E, 12, 5)));
 
     let w = Window { ispan: 2, origin: a(O), owner: ACCOUNT.to_string(), i_start: 1, width: 7, parts: vec![named, unnamed] };
@@ -3111,7 +3229,7 @@ fn the_core_says_what_a_part_admits_and_composes_it_from_each_answer() {
 /// and a leave-out carries where it is not — the rule both routes read.
 #[test]
 fn the_cores_diff_reports_a_part_named_since_and_carries_only_what_stands() {
-    let window = |record: Option<Record>| Window { ispan: 1, origin: a(O), owner: ACCOUNT.to_string(), i_start: 1, width: 5, parts: vec![Part { span: span(O, 1, 5), ordinal: 9, record, foreign: false }] };
+    let window = |record: Option<Record>| Window { ispan: 1, origin: a(O), owner: ACCOUNT.to_string(), i_start: 1, width: 5, parts: vec![Part { span: span(O, 1, 5), ordinal: 9, record, foreign: false, tree_record: false }] };
     let (unnamed, now_named) = (window(None), window(Some(record_in(O, 1, 5, E, 12))));
     let key = part(1, 0);
     assert_eq!(renamed(&[unnamed.clone()], &[now_named.clone()]), vec![(key, Some(a(&format!("{O}.0.2.1"))))]);
@@ -3168,7 +3286,7 @@ fn the_answers_at_each_part_and_the_counterpart() {
     assert_eq!(e.windows.len(), 1, "{:?}", e.windows);
     let w = &e.windows[0];
     assert_eq!((w.ispan, w.origin.to_string(), w.owner.as_str(), w.i_start, w.width), (2, O.to_string(), ACCOUNT, 1, 5));
-    assert_eq!(w.parts, vec![Part { span: StoredIspan { chain: format!("{O}.0.1"), first: 1, width: 5 }, ordinal: 30, record: None, foreign: false }]);
+    assert_eq!(w.parts, vec![Part { span: StoredIspan { chain: format!("{O}.0.1"), first: 1, width: 5 }, ordinal: 30, record: None, foreign: false, tree_record: false }]);
     let unnamed = &w.parts[0];
     assert!([OriginAnswer::PublishFirst, OriginAnswer::Drop, OriginAnswer::KeepPrivate].iter().all(|a| unnamed.admits(*a)) && !unnamed.admits(OriginAnswer::Counterpart), "a part no record names: the three answers");
     let owed = |ispan: usize, k: usize, named: bool| vec![(part(ispan, k), named)];

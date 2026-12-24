@@ -52,9 +52,39 @@ pub(super) struct Facts<'f> {
 /// git that read it.
 pub(super) struct Commit<'c> {
     pub id: &'c str,
-    reference: Option<&'c [u8]>,
-    git_version: Option<&'c str>,
+    /// The full name of its branch, where it came through one.
+    pub reference: Option<&'c [u8]>,
+    pub git_version: Option<&'c str>,
 }
+
+/// The members no line of a plan tells, since none holds a word of the
+/// person's: the act's own fixed words, the numbers it was read and cut by,
+/// and the hand that wrote it.
+///
+/// A member that is neither here nor told would be published for good unsaid
+/// (TREE-1155).
+#[cfg(test)]
+pub(super) const UNTOLD: [&str; 17] = [
+    word::TYPE,
+    word::ACT,
+    word::START,
+    word::BASE,
+    // Each names a file that comes in, whose name is told, or one that does
+    // not, of which the plan says that the record holds the name.
+    word::PER_BYTE,
+    word::DEFAULT_GRAIN,
+    word::BINARY_FIRST_BYTES,
+    word::UTF16_MARK_IS_TEXT,
+    word::PER_FILE_CAP,
+    word::NO_UPLOADS,
+    word::NOT_UTF8_CHANGE,
+    word::UTF16_CHANGE,
+    word::OBJECT_FORMAT,
+    word::POSITION_BUDGET,
+    word::UNIT_BUDGET,
+    word::AUTHORS_RECORDED,
+    word::BY,
+];
 
 /// Returns the commit that the statement of a source from `origin` names.
 pub(super) fn commit_of(origin: &Origin) -> Option<Commit<'_>> {

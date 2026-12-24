@@ -117,6 +117,16 @@ impl Name {
     /// the panel it holds, and the page composes no write (S-35 (a)); the
     /// detail names the `op`.
     pub const PUBLISH_IS_A_CALL: Name = Name("publish_is_a_call");
+    /// A grant of a whole account to every account, refused without a dial
+    /// (PUB-2853).
+    ///
+    /// A link typed as a grant whose `from` is an account's prefix and whose
+    /// `to` is empty opens every draft of the account, and each later one as
+    /// it is written, to every account of the board. `skep share` refuses it,
+    /// and so does the `op` row, at each write that deposits a link; a grant of
+    /// the account to one account and a grant of one draft to everyone pass.
+    /// The detail names the `op` and the `account`.
+    pub const WHOLE_ACCOUNT_TO_EVERYONE: Name = Name("whole_account_to_everyone");
     /// A non-burst write while the own node stands stopped (§3c.4).
     ///
     /// One of the unholdable writes (`hold`'s `UNHOLDABLE_WRITES`) through
@@ -221,6 +231,13 @@ impl Name {
     /// Brief 1's `Fault::OnlyMergeRecords`, at the enumeration, nothing
     /// sent; the detail names the rendering `draft`.
     pub const ONLY_MERGE_RECORDS: Name = Name("only_merge_records");
+    /// A document of the publication is a file tree's record, which an import
+    /// alone publishes.
+    ///
+    /// The library's `Fault::TreeRecord`, at the open, at each read again and
+    /// at the confirm, nothing sent; the detail names the `draft` and the
+    /// `tree`.
+    pub const TREE_RECORD: Name = Name("tree_record");
     /// A board answer the publication's reader cannot read.
     ///
     /// Brief 1's `Fault::Shape`; the detail names the frame's `op` and the

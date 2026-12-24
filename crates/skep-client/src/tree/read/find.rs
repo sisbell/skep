@@ -18,6 +18,7 @@ use crate::address::{account_of, doc_1_of, document_of};
 use crate::board::answers::{self, Stretches};
 use crate::board::frames::{self, MAX_WIRE_LIST, T_AUTHOR, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{image_pass, link_value, link_values, read_list, testimony, whole_image, LinkSpan, LinkValue, Pass, Rejection, Testimony};
+use crate::hex;
 use crate::meta::{self, content, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
 use crate::tree::names::{reusable, Entry, Reusable};
@@ -163,6 +164,42 @@ pub enum Start {
     State(String),
 }
 
+/// What an act took its files from, by the name it has outside any board
+/// (TREE-1323): the same thing is found by it again, and never by an address.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OutsideKey {
+    /// A git commit.
+    Commit {
+        /// Its full id.
+        id: String,
+    },
+    /// A folder.
+    Folder {
+        /// Its own name.
+        name: Vec<u8>,
+        /// The SHA-256 of its path, in lowercase hexadecimal.
+        path_sha256: String,
+    },
+}
+
+/// What the person who made a record asked for, and what the board then took
+/// (TREE-1140, TREE-1436).
+///
+/// `None` says that the record does not say, which is no value of an option.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Options {
+    /// Whether the tree is published.
+    pub published: Option<bool>,
+    /// The patterns given to leave files out, in order.
+    pub exclude: Option<Vec<Vec<u8>>>,
+    /// The paths of the binaries taken a byte a value.
+    pub per_byte: Option<Vec<Vec<u8>>>,
+    /// The most bytes of one file by which files were left out.
+    pub per_file_cap: Option<u64>,
+    /// Whether the state lacks its binaries for want of an upload.
+    pub no_uploads: Option<bool>,
+}
+
 /// What a record's statement says, of what this reader reads in it. A member
 /// it does not know is passed over, and `None` says that a member is missing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -173,6 +210,14 @@ pub struct Statement {
     pub commit: Option<String>,
     /// Where the tree's line of commits begins.
     pub start: Option<Start>,
+    /// What the act took its files from; `None` where it took none, does not
+    /// say, or names a kind this reader does not know.
+    pub key: Option<OutsideKey>,
+    /// What the person asked for.
+    pub options: Options,
+    /// The snapshot the act was planned over; `None` at a first import, whose
+    /// statement says `null`.
+    pub base: Option<String>,
 }
 
 /// What is wrong with a record's statement.
@@ -235,8 +280,50 @@ impl Statement {
         let act = text(statement::ACT)?.map(Act::of);
         let commit = text(statement::COMMIT)?.map(|id| commit_id(id).ok_or(StatementFault::Member { name: statement::COMMIT })).transpose()?;
         let start = held(statement::START).map(|value| start_of(value).ok_or(StatementFault::Member { name: statement::START })).transpose()?;
-        Ok(Statement { act, commit, start })
+        // A value that is not UTF-8 stands under its member's twin.
+        let bytes = |name: &'static str| match held(name) {
+            Some(value) => value.as_str().map(|text| Some(text.as_bytes().to_vec())).ok_or(StatementFault::Member { name }),
+            None => held(&format!("{name}{}", statement::HEX)).map(|value| twin_of(value).ok_or(StatementFault::Member { name })).transpose(),
+        };
+        let key = match text(statement::SOURCE)? {
+            Some(statement::SOURCE_GIT) => Some(OutsideKey::Commit { id: commit.clone().ok_or(StatementFault::Member { name: statement::COMMIT })? }),
+            Some(statement::SOURCE_FOLDER) => {
+                let name = bytes(statement::FOLDER_NAME)?.ok_or(StatementFault::Member { name: statement::FOLDER_NAME })?;
+                let path_sha256 = text(statement::FOLDER_PATH_SHA256)?.filter(|digest| digest.len() == 64).ok_or(StatementFault::Member { name: statement::FOLDER_PATH_SHA256 })?;
+                Some(OutsideKey::Folder { name, path_sha256: path_sha256.to_string() })
+            }
+            // A source of a kind this reader does not know has no key it can
+            // name, and the rest of the statement still reads.
+            Some(_) | None => None,
+        };
+        let flag = |name: &'static str| held(name).map(|value| value.as_bool().ok_or(StatementFault::Member { name })).transpose();
+        let list = |name: &'static str| held(name).map(|value| list_of(name, value).ok_or(StatementFault::Member { name })).transpose();
+        let options = Options {
+            published: flag(statement::PUBLISHED)?,
+            exclude: list(statement::EXCLUDE)?,
+            per_byte: list(statement::PER_BYTE)?,
+            per_file_cap: held(statement::PER_FILE_CAP).map(|value| value.as_u64().ok_or(StatementFault::Member { name: statement::PER_FILE_CAP })).transpose()?,
+            no_uploads: flag(statement::NO_UPLOADS)?,
+        };
+        let base = text(statement::BASE)?.map(str::to_string);
+        Ok(Statement { act, commit, start, key, options, base })
     }
+}
+
+/// Returns the bytes a `_hex` twin gives (TREE-1148).
+fn twin_of(value: &Value) -> Option<Vec<u8>> {
+    hex::decode(value.as_str()?)
+}
+
+/// Returns the values of a statement's list `name`: each a text, or an object
+/// of its one twin.
+fn list_of(name: &str, value: &Value) -> Option<Vec<Vec<u8>>> {
+    let of = |value: &Value| match value {
+        Value::String(text) => Some(text.as_bytes().to_vec()),
+        Value::Object(members) if members.len() == 1 => twin_of(members.get(&format!("{name}{}", statement::HEX))?),
+        _ => None,
+    };
+    value.as_array()?.iter().map(of).collect()
 }
 
 /// Returns the start a statement's member says: an object of the one member
@@ -456,7 +543,8 @@ impl Reader<'_> {
     ///
     /// [`Refusal::NoTree`] or [`Refusal::Withheld`] for the address;
     /// [`Refusal::NoState`] where no snapshot is honored, with how far its
-    /// import came, by three requests more at most; then the state's own, as
+    /// import came, by three requests more at most, or four in a private tree,
+    /// and a page more for each 4,096 of its pieces; then the state's own, as
     /// [`Reader::at_address`] gives them.
     pub fn current(&mut self, tree: &str) -> Result<Found, Refusal> {
         let tree = self.tree(tree)?;
@@ -954,17 +1042,46 @@ impl Reader<'_> {
     /// Returns how far an import came that left `tree` with no honored
     /// snapshot: the furthest of its steps a link of the tree shows, asked
     /// from the last one back, a row each (TREE-1413).
+    ///
+    /// Of a private tree it is first asked whether its owner took a snapshot
+    /// back, which makes it a look that was finished and no import that
+    /// stopped (TREE-1397).
     fn reached(&self, tree: &Tree, chain: &Chain) -> Result<Reached, Refusal> {
         if chain.listed.as_ref().is_some_and(|listed| !listed.is_empty()) {
             return Ok(Reached::Snapshots);
         }
+        self.stopped_at(tree)
+    }
+
+    /// Returns how far the import of `tree` came, of which no snapshot is
+    /// listed.
+    ///
+    /// An import writes a tree's snapshot right after its last piece, or, of a
+    /// state with no name, after its title. So what a private tree's owner may
+    /// have taken back stands at the address after that one, which the board
+    /// still answers.
+    pub(in crate::tree) fn stopped_at(&self, tree: &Tree) -> Result<Reached, Refusal> {
         let home = tree.address.as_str();
+        let of_kind = |ty: &'static str| move |link: &str, value: &LinkValue| home_of(link) == Some(home) && value.typed_exactly(ty);
         for (ty, step) in [(T_PIECE, Reached::Pieces), (T_PATH, Reached::Names), (T_TITLE, Reached::Label)] {
-            if self.any(Asked { home: Some(home), ty: &[ty], ..Asked::default() }, |link, value| home_of(link) == Some(home) && value.typed_exactly(ty))? {
-                return Ok(step);
+            let asked = Asked { home: Some(home), ty: &[ty], ..Asked::default() };
+            // A name stands ahead of the pieces, and no snapshot after it.
+            if tree.published || step == Reached::Names {
+                if self.any(asked, of_kind(ty))? {
+                    return Ok(step);
+                }
+            } else if let Some((last, _)) = self.every(asked, of_kind(ty))?.pop() {
+                return Ok(self.taken_back_after(&last)?.unwrap_or(step));
             }
         }
         Ok(Reached::Tree)
+    }
+
+    /// Asks whether the link after `last` is a snapshot that was taken back.
+    fn taken_back_after(&self, last: &str) -> Result<Option<Reached>, Refusal> {
+        let Some(next) = next_link(last) else { return Ok(None) };
+        let value = link_values(&[next], |frame| self.list(frame), too_large)?.pop().flatten();
+        Ok(value.filter(|value| value.typed_exactly(T_SNAPSHOT) && value.retracted_at.is_some()).map(|value| Reached::TakenBack { at: value.retracted_at }))
     }
 
     /// Returns the honored snapshot that follows `last`, a published tree's
@@ -1148,6 +1265,12 @@ impl Reader<'_> {
     }
 }
 
+/// Returns the address after a link's, in the same home.
+pub(in crate::tree) fn next_link(link: &str) -> Option<String> {
+    let (list, last) = link.rsplit_once('.')?;
+    Some(format!("{list}.{}", last.parse::<u64>().ok()?.checked_add(1)?))
+}
+
 /// Returns whether `value` is a path link of `document`: its `to` that
 /// document's own span, and not one beneath it (TREE-1104).
 fn names_document(value: &LinkValue, document: &str) -> bool {
@@ -1161,7 +1284,7 @@ fn names_exactly(slot: &[LinkSpan], address: &str) -> bool {
 }
 
 /// Returns the record a snapshot's `from` names first.
-fn record_of(value: &LinkValue) -> Option<String> {
+pub(in crate::tree) fn record_of(value: &LinkValue) -> Option<String> {
     content(&value.from)?.first()?.document()
 }
 

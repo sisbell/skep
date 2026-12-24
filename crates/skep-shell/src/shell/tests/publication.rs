@@ -1192,6 +1192,35 @@ fn the_lineage_re_statement_names_the_entry_its_original_and_cause() {
     assert!(quiet.get("race").is_none() && quiet.get("parts").is_none() && quiet["left_out"][0]["cause"] == "retracted", "no race behind it, no part moved: {quiet}");
 }
 
+/// Checks that a tree's record is published by no hand (TREE-1279).
+///
+/// A private tree stands beside its staging draft: an empty document that
+/// designates itself and holds the title link leading from the draft's first
+/// words. The panel over the draft is refused `tree_record` naming the draft
+/// and the tree, at its opening; and a panel opened before the title link
+/// stood is refused so at its confirm, nothing published (the mutant that
+/// answers another refusal's name misnames both).
+#[test]
+fn a_trees_record_is_refused_by_name_at_the_open_and_at_the_confirm() {
+    let g = over_daemon(ground);
+    let draft = g.draft("a tree and its label");
+    let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "mint": "1.0.1", "readable_drafts": [draft], "published": []}));
+    open(&draft).unwrap_or_else(|r| panic!("no title link leads from it yet: {r}"));
+    let tree = g.addr(json!({"op": "create_new_document", "account": "1.0.1"}));
+    let mut links = vec![frames::make_link(&tree, &["1.0.1.0.1"], &[&tree], frames::T_TREE_DESIGNATION, None)];
+    links.push(frames::make_link_ends(&tree, frames::spans_end(&[frames::end_span(&format!("{draft}.0.1.12"), 9)]), frames::addrs_end(&[&tree]), frames::T_TITLE, None));
+    for link in links {
+        let made = g.op(link);
+        assert!(made["addr"].is_string(), "{made}");
+    }
+    let before = g.position();
+    for refused in [g.call("publication.confirm", json!({"session": g.session})), open(&draft)] {
+        let v = refused.expect_err("a tree's record").to_value();
+        assert_eq!((v["name"].as_str(), v["kind"].as_str(), v["draft"].as_str(), v["tree"].as_str()), (Some("tree_record"), Some("shell"), Some(draft.as_str()), Some(tree.as_str())), "{v}");
+    }
+    assert_eq!(g.position(), before, "nothing was published");
+}
+
 /// Checks the refused answers that name a draft, as `confirm` composes
 /// them and as the declaration spells them (skep #739): `kept_place_moved
 /// {index, draft, race}` — `draft` the draft that no longer honours the

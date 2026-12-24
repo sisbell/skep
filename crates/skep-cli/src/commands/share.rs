@@ -46,6 +46,11 @@
 //! for every write: a share, a privash and a revoke. No person door: the
 //! command runs without a terminal under `--yes`.
 //!
+//! **One file's draft of a private tree** holds its words by reference, and a
+//! grant on it alone opens none of them (TREE-1277). Ahead of a share's or a
+//! privash's statement the command says so, and names the draft that holds
+//! them.
+//!
 //! **After.** One JSON document goes on stdout — the grant with its
 //! address, prefix, grantee (`privashed` for the any-principal grant) and
 //! `replaces`; the revocation with the grant it revokes; or, for `--list`,
@@ -65,6 +70,8 @@ use skep_client::person::{Confirmation, Consent, Person};
 use skep_client::share::{self, agent_space_of, Grant, GrantState, Grantee, Issuer, KeyState, Privashed, Refusal, Revocation};
 use skep_client::sign::Signer;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
+use skep_client::tree::home;
+use skep_client::tree::read::{Reader, Refusal as Unread};
 
 use super::{board_of, data_verbatim, has_terminal, key_named, principal_or_bound, select_key, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
@@ -240,6 +247,9 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked)
             if let KeyState::Live(g) = before {
                 return Err(refused(Refusal::AlreadyShared(Box::new(g))));
             }
+            if let Reach::Document(document) = reach {
+                say_where_its_words_stand(board, token, document)?;
+            }
             say_share(reach, &prefix, grantee, &before);
             confirm(asked.consent, &format!("the share of {} with {grantee}", reach_named(reach, &prefix)), &grantee.to_string(), "share")?;
             let grant = share::share(board, &issuer, &prefix, grantee).map_err(refused)?;
@@ -252,6 +262,7 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked)
             if let KeyState::Live(g) = before {
                 return Err(refused(Refusal::AlreadyShared(Box::new(g))));
             }
+            say_where_its_words_stand(board, token, document)?;
             say_privash(document, &before);
             confirm(asked.consent, &format!("the privash of {document}"), &document.to_string(), "privash")?;
             let grant = share::privash(board, &issuer, document).map_err(refused)?;
@@ -317,6 +328,26 @@ fn reach_named(reach: &Reach, prefix: &Address) -> String {
         Reach::Document(d) => d.to_string(),
         Reach::WholeAccount => format!("everything under {prefix} that is yours"),
     }
+}
+
+/// Says, of one file's draft in a private tree, which draft holds its words
+/// (TREE-1277); of any other document, nothing.
+///
+/// # Errors
+///
+/// Returns the halt of a read that failed: whether the grant opens anything is
+/// then not known, and nothing was written.
+fn say_where_its_words_stand(board: &Board, token: &Token, document: &Address) -> Result<(), Halt> {
+    let kept = home::words_of(&mut Reader::new(board, Some(token)), &document.to_string()).map_err(|refusal| match refusal {
+        Unread::Halt(halt) => halt,
+        refusal => Halt::face("whether this draft holds its own words is not known", refusal.to_string(), "nothing was written; run the same line again"),
+    })?;
+    if let Some(home::Kept { tree, record }) = kept {
+        talk(format!(
+            "{document} is one file of the private tree {tree}, and holds no words of its own: they stand in the draft {record}, with those of every other file. Whoever may read {document} alone reads none of them; to let someone read the files, share {record}, and {tree} with it"
+        ));
+    }
+    Ok(())
 }
 
 /// Says the share gesture's statement (PUB-5.29) before the act.

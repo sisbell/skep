@@ -222,23 +222,26 @@
 //!   own and the board's only compared with it, takes up a send whose line
 //!   broke where the board says it stands, and reads what the account has
 //!   sent and may still send; `media::fetch` brings one back, every byte held
-//!   to its cell. It writes nothing into a document, and nothing calls the
-//!   sending yet.
+//!   to its cell. It writes nothing into a document: `tree::import` sends by
+//!   it, and places what it sent.
 //! * `meta` — the links that say what a file is called and what it is, the
 //!   part of that family a file tree needs: the form of a path, an
 //!   executable and a symlink link, each its frame with the body a signer
 //!   signs, how a stored link is recognized as one of the three, and the
 //!   words of many names read together. It knows nothing of a snapshot.
-//! * `tree` — the reader of a file tree: `tree::state`, a state as a value,
-//!   whether it is well formed, which links of a chain are honored, how two
-//!   states differ and how one is cut into pieces, all of it pure;
-//!   `tree::names`, a state's names; and `tree::read`, the reader over a
-//!   board, with the finds, a file's bytes and what it keeps between reads.
-//!   And the plan of an import: `tree::source`, a folder or a git commit read
-//!   into the files that come in and the paths left out, each with why; and
-//!   `tree::plan`, what an import of them would make, printed by the `skep`
-//!   command's `import --dry-run`. It writes nothing, and no command reads a
-//!   tree back yet.
+//! * `tree` — a file tree, read and made. The reader: `tree::state`, a state as
+//!   a value, whether it is well formed, which links of a chain are honored,
+//!   how two states differ and how one is cut into pieces, all of it pure;
+//!   `tree::names`, a state's names; and `tree::read`, the reader over a board,
+//!   with the finds, a file's bytes and what it keeps between reads. And the
+//!   plan of an import: `tree::source`, a folder or a git commit read into the
+//!   files that come in and the paths left out, each with why; and
+//!   `tree::plan`, what an import of them would make. And the import:
+//!   `tree::import` makes a private tree of a source, goes on with one that
+//!   stopped or gives it up, over `tree::home` and `tree::snapshot`, which
+//!   compose a tree's own links, and `tree::record`, what a working folder
+//!   keeps of the tree it is a copy of. The `skep` command's `import` and
+//!   `trees` run them. Nothing of it publishes a tree.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save

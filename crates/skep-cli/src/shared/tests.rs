@@ -10,6 +10,10 @@ const PROGRAM: Program = Program { name: "skep", help: "" };
 fn every_stop_finishes_with_its_exit_code() {
     assert_eq!(finish(PROGRAM, Ok(())), 0);
     assert_eq!(finish(PROGRAM, Err(Usage("a command is required".into()).into())), 2);
+    assert_eq!(finish(PROGRAM, Err(Stop::Refusal("the library's refusal".into()))), 1);
+    for code in [1, 3, 4] {
+        assert_eq!(finish(PROGRAM, Err(Stop::Ended { said: "an act on a tree".into(), code })), code);
+    }
     assert_eq!(finish(PROGRAM, Err(Halt::face("state", "cause", "act").into())), 3);
     let refused = skep_client::Refused {
         status: 200,

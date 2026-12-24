@@ -1023,6 +1023,52 @@ fn a_bare_sessions_write_is_refused_before_any_dial() {
     assert!(recorded.contains(&read), "the bare session's read reached it: {recorded:?}");
 }
 
+/// Checks that no page opens a whole account to everyone (PUB-2853).
+///
+/// A link typed as a grant whose `from` is an account's prefix and whose `to`
+/// is empty would open every draft of the account, and each later one as it is
+/// written. It is refused `whole_account_to_everyone` naming the account and
+/// the op, with nothing dialed: under `op` and in its `/op-at` form, at each
+/// of the three writes that deposit a link, and however its empty end is
+/// spelled. A grant of the account to one account, a grant of one draft to
+/// everyone, and the withdrawal of a grant are each dialed (the mutant that
+/// reads the type and not the two ends refuses all three).
+#[test]
+fn no_page_opens_a_whole_account_to_everyone() {
+    let dir = TempDir::new().unwrap();
+    let (origin, frames) = recording_listener();
+    let (shell, _) = open_shell(&origin, &dir.path().join("store"), SessionMode::Bare { principal: 1 });
+    let board = shell.board_references().remove(0);
+    let fingerprint = skep_identity::Fingerprint::parse_hex(&"5a".repeat(32)).unwrap();
+    let facts = Facts { principal: 2, account: Some("1.0.2".into()), kind: SessionKind::Signed { fingerprint, set_account: "1.0.2".into() } };
+    let open = Open { token: Token::parse(&"8e".repeat(16)).unwrap(), facts, opened_at: 0 };
+    let session = shell.sessions.register(&shell.boards[0], open, &mut shell.feed(&board)).reference.clone();
+    shell.call("places", &json!({"guest": true, "board": board})).unwrap();
+    let grants = "1.1.0.1.0.1.0.3.90";
+    let grant = |from: &str, to: Value| json!({"op": "make_link", "home": "1.0.2.0.1", "from": {"addrs": [from]}, "to": to, "ty": {"addrs": [grants]}});
+    let nobody = json!({"addrs": []});
+    let emitted = json!({"op": "emit", "home": "1.0.2.0.1", "from": {"addrs": ["1.0.2"]}, "to": nobody, "ty": {"addrs": [grants]}});
+    let edited = json!({"op": "edit_link", "original": "1.0.2.0.1.0.2.1", "d_s": "1.0.2.0.1", "d_a": "1.0.2.0.1", "successor": {"from": {"addrs": ["1.0.2"]}, "to": nobody, "ty": {"addrs": [grants]}}});
+    let whole = [grant("1.0.2", nobody.clone()), grant("1.0.2", json!({"spans": []})), grant("1.0.2", json!([])), grant("1.0.2.3", nobody.clone()), emitted, edited];
+    let standing = frames.lock().unwrap().len();
+    for frame in &whole {
+        for sent in [frame.clone(), json!({"at": 5, "frame": frame})] {
+            let refused = shell.call("op", &json!({"session": session, "frame": sent})).unwrap_err();
+            let v = refused.to_value();
+            assert_eq!((refused.name(), v["kind"].as_str(), v["op"].as_str()), ("whole_account_to_everyone", Some("shell"), frame["op"].as_str()), "{sent}: {v}");
+            assert!(v["account"].as_str().is_some_and(|account| account.starts_with("1.0.2")), "{v}");
+        }
+    }
+    let dialed = frames.lock().unwrap()[standing..].to_vec();
+    assert!(dialed.is_empty(), "nothing of a grant refused is dialed: {dialed:?}");
+    for frame in [grant("1.0.2", json!({"addrs": ["1.0.1"]})), grant("1.0.2.0.64", nobody.clone()), grant("1.0.2.0.1.0.2.7", nobody.clone())] {
+        let standing = frames.lock().unwrap().len();
+        let unanswered = shell.call("op", &json!({"session": session, "frame": frame})).unwrap_err();
+        assert_eq!(unanswered.name(), "unreachable", "{frame}: dialed, and the board answers nothing: {unanswered}");
+        assert!(frames.lock().unwrap().len() > standing, "{frame}: reached the board");
+    }
+}
+
 /// Checks that a burst's `id` of the dial ids' prefix is refused undialed.
 ///
 /// It is refused at the `op` row, before any dial (skep #971). The hold

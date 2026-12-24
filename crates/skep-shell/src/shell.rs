@@ -143,32 +143,34 @@
 //! `publish` frame under a session (`publish_is_a_call`: a publication
 //! crosses as `publication.confirm`, the shell composing the one request
 //! from the panel it holds, since the page composes no write — §4b.1's `op`
-//! row, decision 1 (b)); an `after` in the guest form, beside an `/op-at`
-//! frame or a frame that is no `make_link`, no `nullify` and no `delete`, a
-//! piece of a follower standing anywhere but among a `make_link`'s `from` or
-//! `to` spans or a delete's anchors, and a delete follower's anchors not of
-//! the follower's form, each `malformed_args` (`Follower::of`); and a call's
-//! arguments not of its row's form (`shapes`' declarations): a required
-//! member absent or of another form (`accept`'s `address`, absent, answers
-//! `no_address`), and an optional member present in another form, refused
-//! `malformed_args` naming it before any dial — never read as absent; absent
-//! or `null`, an optional member is the row's default. Nothing else of a
-//! frame: `op` is a frame pipe, the frame's semantics the wire's, and a
-//! credential act from the page is refused by the daemon's own
+//! row, decision 1 (b)); a grant of a whole account to every account
+//! (`whole_account_to_everyone`: it would open each draft of the account, and
+//! each later one as it is written — PUB-2853); an `after` in the guest form,
+//! beside an `/op-at` frame or a frame that is no `make_link`, no `nullify` and
+//! no `delete`, a piece of a follower standing anywhere but among a
+//! `make_link`'s `from` or `to` spans or a delete's anchors, and a delete
+//! follower's anchors not of the follower's form, each `malformed_args`
+//! (`Follower::of`); and a call's arguments not of its row's form (`shapes`'
+//! declarations): a required member absent or of another form (`accept`'s
+//! `address`, absent, answers `no_address`), and an optional member present in
+//! another form, refused `malformed_args` naming it before any dial — never
+//! read as absent; absent or `null`, an optional member is the row's default.
+//! Nothing else of a frame: `op` is a frame pipe, the frame's semantics the
+//! wire's, and a credential act from the page is refused by the daemon's own
 //! `content_session` beneath the shell. Every other `/op` under a session,
-//! `/op-at`'s aside, goes by the hold's one path (`Holds::send`): what a
-//! burst is refused at the act for (`Burst::admit`), what is held and what
-//! is reissued within the call are the hold's to say — the standing hold's
-//! cause asked once more there as the door's check behind the shell's, for
-//! a follower write sent at its burst's ack — and what a signed
-//! session's attest signs is `SessionEntry::attest`'s. Where this shell does
-//! not reach a row — `upload` and `restore`, the media rows (the past state's
-//! two `history` rows are others) — the call answers `not_reached` naming
-//! where it stops, never a silent stub: `skep-client` sends a file and fetches
-//! one held to its cell, behind its `tree` feature, which this shell does not
-//! turn on, and holds nothing that makes a picture's document, inserts its
-//! cell or links its type; `fetch` reaches the dialer's streamed form and no
-//! further (the §Recovery order of the media design is not run here).
+//! `/op-at`'s aside, goes by the hold's one path (`Holds::send`): what a burst
+//! is refused at the act for (`Burst::admit`), what is held and what is
+//! reissued within the call are the hold's to say — the standing hold's cause
+//! asked once more there as the door's check behind the shell's, for a follower
+//! write sent at its burst's ack — and what a signed session's attest signs is
+//! `SessionEntry::attest`'s. Where this shell does not reach a row — `upload`
+//! and `restore`, the media rows (the past state's two `history` rows are
+//! others) — the call answers `not_reached` naming where it stops, never a
+//! silent stub: `skep-client` sends a file and fetches one held to its cell,
+//! behind its `tree` feature, which this shell does not turn on, and holds
+//! nothing that makes a picture's document, inserts its cell or links its type;
+//! `fetch` reaches the dialer's streamed form and no further (the §Recovery
+//! order of the media design is not run here).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -181,7 +183,8 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 use skep_address::Address;
-use skep_client::address::is_address_text;
+use skep_client::address::{account_of, is_address_text, parse_address};
+use skep_client::board::frames::T_GRANT;
 use skep_client::board::{AtAnswer, Board, Rejection};
 use skep_client::derive::Mode;
 use skep_client::dial::{Headers, Method, RequestHead};
@@ -2046,34 +2049,34 @@ impl Shell {
     /// `publish` frame refused `publish_is_a_call` without a dial — a
     /// publication crosses as `publication.confirm`, composed by the shell from
     /// the panel it holds, never as a frame the page composed (§4b.1's `op`
-    /// row, decision 1 (b)); for a follower, the follow's answer
-    /// ([`Shell::follow`]) — `not_followed`, `no_such_burst`, `malformed_args`
-    /// naming a place whose piece its burst cannot name or `frame.doc` where a
-    /// delete's anchors name words of a burst on another document, or its own
-    /// answer, the hold's below; else
-    /// the hold's answer ([`Holds::send`]) — a burst's door's refusals among
-    /// it (`Burst::admit`), `malformed_args` naming `frame.id` where the
-    /// burst's `id` begins `shell:`, the prefix of the `id`s the hold resends a
-    /// held line under (skep #971) — the anchors handed to it for a
-    /// burst's line — the identities on either side of the span the burst edits
-    /// and, for a delete or a rearrange, of the units it holds, by which the
-    /// shell shifts the burst where the board refuses it as typed against an
-    /// older state (skep #442, #751); absent, the burst is admitted as one the
-    /// shell cannot shift, held as a moved document there; a piece placed by
-    /// the burst it names, held on the document or kept there
-    /// (`Holds::place_anchors`; skep #969), and refused, nothing held or
-    /// dialed, `malformed_args` naming `anchors.before` or `anchors.after`
-    /// where that burst is no insert or `offset` is not below its positions,
-    /// else `no_such_burst` `{anchor, burst}` where no such burst is held or
-    /// kept — an unholdable write under a standing hold refused `stopped`,
-    /// `poisoned` or `halted` (§3c.4) — or for an `/op-at` frame the board's
-    /// verdict or `unreachable`; and `session_died` where a death signal met at
-    /// the dial or at a read the attest needed ends the session — save for a
-    /// burst, which the hold holds `session_died` before the end (§3c.4), the
-    /// signal met at its dial or at the read its shift or its moved hold makes,
-    /// the call answering `held` once its line carries the death's reason, or
-    /// the hold's own refusal (`held_full`, `store_halted`) where it could not
-    /// hold it.
+    /// row, decision 1 (b)); a grant of a whole account to every account
+    /// refused `whole_account_to_everyone` without a dial (PUB-2853); for a
+    /// follower, the follow's answer ([`Shell::follow`]) — `not_followed`,
+    /// `no_such_burst`, `malformed_args` naming a place whose piece its burst
+    /// cannot name or `frame.doc` where a delete's anchors name words of a
+    /// burst on another document, or its own answer, the hold's below; else the
+    /// hold's answer ([`Holds::send`]) — a burst's door's refusals among it
+    /// (`Burst::admit`), `malformed_args` naming `frame.id` where the burst's
+    /// `id` begins `shell:`, the prefix of the `id`s the hold resends a held
+    /// line under (skep #971) — the anchors handed to it for a burst's line —
+    /// the identities on either side of the span the burst edits and, for a
+    /// delete or a rearrange, of the units it holds, by which the shell shifts
+    /// the burst where the board refuses it as typed against an older state
+    /// (skep #442, #751); absent, the burst is admitted as one the shell cannot
+    /// shift, held as a moved document there; a piece placed by the burst it
+    /// names, held on the document or kept there (`Holds::place_anchors`; skep
+    /// #969), and refused, nothing held or dialed, `malformed_args` naming
+    /// `anchors.before` or `anchors.after` where that burst is no insert or
+    /// `offset` is not below its positions, else `no_such_burst`
+    /// `{anchor, burst}` where no such burst is held or kept — an unholdable
+    /// write under a standing hold refused `stopped`, `poisoned` or `halted`
+    /// (§3c.4) — or for an `/op-at` frame the board's verdict or `unreachable`;
+    /// and `session_died` where a death signal met at the dial or at a read the
+    /// attest needed ends the session — save for a burst, which the hold holds
+    /// `session_died` before the end (§3c.4), the signal met at its dial or at
+    /// the read its shift or its moved hold makes, the call answering `held`
+    /// once its line carries the death's reason, or the hold's own refusal
+    /// (`held_full`, `store_halted`) where it could not hold it.
     fn op(&self, args: &Value) -> Result<Value, Refusal> {
         let (frame, at) = Self::frame_of(args)?;
         let op = frame["op"].as_str().unwrap_or("");
@@ -2118,10 +2121,13 @@ impl Shell {
     /// and a `publish` frame is refused: a publication crosses as
     /// `publication.confirm`, composed by the shell from the panel it holds,
     /// never as a frame the page composed (§4b.1's `op` row, decision 1 (b)).
+    /// A link that would open a whole account to every account is refused too
+    /// ([`whole_account_opened`]), as `skep share` refuses it.
     ///
     /// # Errors
     ///
-    /// Returns the write door's refusals, then `publish_is_a_call`.
+    /// Returns the write door's refusals, then `publish_is_a_call`, then
+    /// `whole_account_to_everyone`.
     fn admit_frame(&self, session: &SessionEntry, frame: &Value, follower: bool) -> Result<(), Refusal> {
         let op = frame["op"].as_str().unwrap_or("");
         if WRITE_KINDS.contains(&op) {
@@ -2139,6 +2145,9 @@ impl Shell {
         }
         if op == "publish" {
             return Err(Refusal::shell(Name::PUBLISH_IS_A_CALL, json!({"op": op})));
+        }
+        if let Some(account) = whole_account_opened(frame) {
+            return Err(Refusal::shell(Name::WHOLE_ACCOUNT_TO_EVERYONE, json!({"op": op, "account": account})));
         }
         Ok(())
     }
@@ -2777,6 +2786,30 @@ impl Drop for Shell {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// Returns the account a write would open whole to every account of the
+/// board, or `None` where it opens none (PUB-2853).
+///
+/// A write opens one where the link it deposits — a `make_link`'s or an
+/// `emit`'s own, an `edit_link`'s successor — is typed as a grant, its `from`
+/// names an account, whose prefix covers every document of the account, and
+/// its `to` names no one, which the board reads as every bound principal
+/// (wire.md §The read predicate). An empty `to` is one in either spelling of
+/// an end.
+fn whole_account_opened(frame: &Value) -> Option<String> {
+    let link = match frame["op"].as_str() {
+        Some("make_link" | "emit") => frame,
+        Some("edit_link") => &frame["successor"],
+        _ => return None,
+    };
+    let named = |end: &Value| -> Vec<String> { end["addrs"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(parse_address).map(|address| address.to_string()).collect() };
+    let to = &link["to"];
+    let nobody = [to, &to["addrs"], &to["spans"]].into_iter().any(|list| list.as_array().is_some_and(Vec::is_empty));
+    if !nobody || !named(&link["ty"]).iter().any(|ty| ty == T_GRANT) {
+        return None;
+    }
+    named(&link["from"]).into_iter().find(|from| account_of(from).as_deref() == Some(from))
 }
 
 /// Returns an `/op-at` refusal as the board's verdict.

@@ -70,7 +70,9 @@ use serde_json::{json, Value};
 use crate::address::document_of;
 use crate::board::answers::{self, ListFault};
 use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
-use crate::board::{answer_too_large, link_value_page_listed, link_values, read_list, sole_entry, Answer, Board, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token};
+use crate::board::{
+    answer_too_large, link_value_page_listed, link_values, read_list, sole_entry, Answer, Board, ChangesQuery, LinkSpan, LinkValue, LinkValuePage, ListAnswer, Rejection, Testimony, Token, Walked,
+};
 use crate::dial::DialError;
 use crate::halt::Halt;
 use crate::hex;
@@ -81,10 +83,11 @@ use crate::publication::StoredIspan;
 use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, Text, Tree};
 
 pub use bytes::{ExtentFault, FileBytes, FileCell};
-pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, Made, Name, NamesOf, Notice, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
+pub(in crate::tree) use find::{next_link, record_of};
+pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, Made, Name, NamesOf, Notice, Options, OutsideKey, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// The addresses a state's snapshot and pieces may name, each counted every
 /// time, where the caller gives no other budget (TREE-1041).
@@ -115,10 +118,12 @@ pub const MAX_WORDS: u64 = BUDGET * 64;
 /// board, the dialer's cap at most.
 pub const MAX_WORD_BYTES: u64 = MAX_WORDS;
 
-/// Which of a tree's own links or its files' words an import wrote last.
+/// Which of a tree's own links or its files' words an import wrote last, or
+/// that a private tree's owner took its snapshot back.
 ///
-/// It is how far an import came that stopped before its snapshot, read off
-/// the tree's links by type (TREE-1413).
+/// Read off the tree's links by type (TREE-1413), it is how far an import came
+/// that stopped before its snapshot; and of a private tree it is first asked
+/// whether there was one (TREE-1397).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reached {
     /// The tree alone: it holds no title link.
@@ -135,6 +140,32 @@ pub enum Reached {
     /// been taken back, and every later one then follows a snapshot no
     /// listing gives.
     Snapshots,
+    /// A snapshot, which the owner of a private tree took back. No import
+    /// stopped: the look was finished (TREE-1397).
+    TakenBack {
+        /// The position of the retraction, where the board gives one.
+        at: Option<u64>,
+    },
+}
+
+impl Reached {
+    /// Returns whether an import stopped there, to be gone on with or given
+    /// up: no snapshot of it stands or stood.
+    pub fn is_stopped(self) -> bool {
+        matches!(self, Reached::Tree | Reached::Label | Reached::Names | Reached::Pieces)
+    }
+
+    /// Returns where the import stopped, in the words an answer says it by
+    /// (SOURCE-CLIENT-1307), or `None` where none did.
+    pub fn stopped(self) -> Option<&'static str> {
+        match self {
+            Reached::Tree => Some("before its files came in"),
+            Reached::Label => Some("while its files came in"),
+            Reached::Names => Some("while its files were being named"),
+            Reached::Pieces => Some("while its state was being made"),
+            Reached::Snapshots | Reached::TakenBack { .. } => None,
+        }
+    }
 }
 
 /// Why a reader answers no state, no name and no bytes.
@@ -378,13 +409,19 @@ impl fmt::Display for Refusal {
             Refusal::TooHeavy { address, most } => write!(f, "the words of {address} hold more than {most} bytes, the most one answer keeps"),
             Refusal::NoWords { address } => write!(f, "a name's words cover {address}, where the board holds nothing"),
             Refusal::Broken { snapshot, fault } => write!(f, "the state {snapshot} is not well formed: {fault}"),
-            Refusal::NoState { tree, reached } => write!(f, "the tree {tree} has no state: {}", match reached {
-                Reached::Tree => "it holds no link yet",
-                Reached::Label => "it has a label and no name",
-                Reached::Names => "it has names and no piece",
-                Reached::Pieces => "it has pieces and no snapshot",
-                Reached::Snapshots => "none of its snapshots is honored",
-            }),
+            Refusal::NoState { tree, reached } => {
+                write!(f, "the tree {tree} has no state: ")?;
+                let give_up = format!("`skep import --abandon --tree {tree}`");
+                match (reached, reached.stopped()) {
+                    (Reached::TakenBack { at: Some(at) }, _) => write!(f, "its owner took its snapshot back, at position {at}"),
+                    (Reached::TakenBack { at: None }, _) => f.write_str("its owner took its snapshot back"),
+                    // Nothing of the tree says what it was made of, so no
+                    // import can go on with it (TREE-1190).
+                    (Reached::Tree, Some(stopped)) => write!(f, "its import stopped {stopped}. To give it up, {give_up}"),
+                    (_, Some(stopped)) => write!(f, "its import stopped {stopped}. To go on with it, the import's own line again with `--continue`; to give it up, {give_up}"),
+                    (_, None) => f.write_str("none of its snapshots is honored"),
+                }
+            }
             Refusal::NoStateAt { tree, position, first, first_at } => write!(f, "the tree {tree} has no state at {position}: its first is {first}, at {first_at}"),
             Refusal::Undated { snapshot } => write!(f, "the board gives no position for the state {snapshot}"),
             Refusal::NotACommitId { name } => write!(f, "`{name}` is no commit id: in the repository, `git rev-parse '{name}^{{commit}}'` answers the id it names"),
@@ -420,7 +457,7 @@ impl Refusal {
 
     /// Returns the refusal a board's rejection is, `about` the address the
     /// read was of where the rejection names none.
-    fn of(rejection: &Rejection, about: &str, answer: &Value) -> Refusal {
+    pub(in crate::tree) fn of(rejection: &Rejection, about: &str, answer: &Value) -> Refusal {
         if rejection.code() == "withheld" {
             return Refusal::Withheld { address: rejection.site().addr.clone().unwrap_or_else(|| about.to_string()) };
         }
@@ -428,7 +465,7 @@ impl Refusal {
     }
 
     /// Returns the refusal of an answer that is none the wire gives to `op`.
-    fn shape(op: &str) -> Refusal {
+    pub(in crate::tree) fn shape(op: &str) -> Refusal {
         Refusal::Halt(Halt::Dial(DialError::Response(format!("no answer to {op} the wire gives"))))
     }
 
@@ -457,7 +494,7 @@ impl From<ListFault<Refusal>> for Refusal {
 }
 
 /// Returns whether a refusal is the dialer's of an answer past its cap.
-fn too_large(refusal: &Refusal) -> bool {
+pub(in crate::tree) fn too_large(refusal: &Refusal) -> bool {
     matches!(refusal, Refusal::Halt(halt) if answer_too_large(halt))
 }
 
@@ -524,20 +561,45 @@ impl Chain {
 }
 
 /// The links of one kind a listing gave, and the ones among them that count.
-struct Folded {
+pub(in crate::tree) struct Folded {
     /// The honored ones, in order: the last is current.
-    honored: Vec<String>,
+    pub(in crate::tree) honored: Vec<String>,
     /// Every one, in address order, with its value.
-    links: Vec<(String, LinkValue)>,
+    pub(in crate::tree) links: Vec<(String, LinkValue)>,
+}
+
+impl Folded {
+    /// Folds `links`, all of one kind and one tree in address order, by
+    /// `follows`, the tree's `replaces` links (TREE-1093).
+    pub(in crate::tree) fn of(links: Vec<(String, LinkValue)>, follows: &[(String, LinkValue)]) -> Folded {
+        let listed: BTreeSet<&str> = links.iter().map(|(address, _)| address.as_str()).collect();
+        let mut replaces: BTreeMap<&str, &str> = BTreeMap::new();
+        for (_, value) in follows {
+            if let (Some(from), Some(to)) = (one_unit(&value.from), one_unit(&value.to)) {
+                if listed.contains(from) {
+                    replaces.entry(from).or_insert(to);
+                }
+            }
+        }
+        let chain = honored(links.iter().map(|(address, _)| (address.as_str(), replaces.get(address.as_str()).copied())));
+        let honored = chain.into_iter().map(str::to_string).collect();
+        Folded { honored, links }
+    }
+
+    /// Returns the current one, with its value.
+    pub(in crate::tree) fn current(&self) -> Option<&(String, LinkValue)> {
+        let last = self.honored.last()?;
+        self.links.iter().find(|(address, _)| address == last)
+    }
 }
 
 /// The four-set of a query, each slot one address or open.
 #[derive(Default, Clone, Copy)]
-struct Asked<'q> {
-    home: Option<&'q str>,
-    from: Option<&'q str>,
-    to: Option<&'q str>,
-    ty: &'q [&'q str],
+pub(in crate::tree) struct Asked<'q> {
+    pub(in crate::tree) home: Option<&'q str>,
+    pub(in crate::tree) from: Option<&'q str>,
+    pub(in crate::tree) to: Option<&'q str>,
+    pub(in crate::tree) ty: &'q [&'q str],
 }
 
 impl<'a> Reader<'a> {
@@ -572,7 +634,7 @@ impl<'a> Reader<'a> {
     // ── the dial ──────────────────────────────────────────────────────
 
     /// Sends one frame and answers its document.
-    fn op(&self, frame: &Value) -> Result<Value, Refusal> {
+    pub(in crate::tree) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
         match self.board.op(self.token, frame).map_err(Refusal::Halt)? {
             Answer::Document(answer) => Ok(answer),
             Answer::Closed => Err(Refusal::SessionEnded),
@@ -580,8 +642,38 @@ impl<'a> Reader<'a> {
     }
 
     /// Sends one frame and answers it as a list, its entries left as bytes.
-    fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
+    pub(in crate::tree) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
         self.board.op_list(self.token, frame).map_err(Refusal::Halt)?.ok_or(Refusal::SessionEnded)
+    }
+
+    /// Reads the change feed under this reader's session, handing each row to
+    /// `each` ([`Board::feed_after`]).
+    pub(in crate::tree) fn feed_after(&self, query: &ChangesQuery<'_>, mut each: impl FnMut(&Value)) -> Result<Walked<()>, Refusal> {
+        let row = |row: &Value| {
+            each(row);
+            None
+        };
+        match self.board.feed_after(self.token, query, row).map_err(Refusal::Halt)? {
+            Walked::Closed => Err(Refusal::SessionEnded),
+            walked => Ok(walked),
+        }
+    }
+
+    /// Returns the documents that hold a word of `document`, itself among
+    /// them, in address order: each its own address, and not a version's.
+    pub(in crate::tree) fn holding(&self, document: &str) -> Result<BTreeSet<String>, Refusal> {
+        let none = || Refusal::NoDocument { address: document.to_string() };
+        let entry = self.metadata(document)?.ok_or_else(none)?;
+        let count = answers::metadata(&entry).and_then(|meta| meta.own_count).ok_or_else(|| Refusal::shape("doc_metadata"))?;
+        if count == 0 {
+            return Ok(BTreeSet::new());
+        }
+        let answer = self.op(&frames::find_docs_containing(document, 1, count))?;
+        if let Some(rejection) = Rejection::of(&answer) {
+            return Err(Refusal::of(&rejection, document, &answer));
+        }
+        let holders = answers::addrs(&answer).ok_or_else(|| Refusal::shape("find_docs_containing"))?;
+        Ok(holders.into_iter().filter_map(document_of).collect())
     }
 
     /// Reads one page of the links `asked` matches, with their values: `n` at
@@ -594,9 +686,15 @@ impl<'a> Reader<'a> {
         let one = |address: Option<&str>| address.map(|address| spans(&[address]));
         let (home, from, to, ty) = (one(asked.home), one(asked.from), one(asked.to), spans(asked.ty));
         let frame = frames::window_four_values(slot(&home), slot(&from), slot(&to), Slot::Spans(&ty), cur, n);
-        let answer = self.list(&frame)?;
+        self.page_of(&frame, asked.home.or(asked.to).or(asked.from).unwrap_or_default(), cur)
+    }
+
+    /// Reads the page `frame` asks for, past `cur`, `about` the address a
+    /// refusal that names none is said of.
+    fn page_of(&self, frame: &Value, about: &str, cur: Option<&str>) -> Result<LinkValuePage, Refusal> {
+        let answer = self.list(frame)?;
         if let Some(rejection) = Rejection::of(answer.document()) {
-            return Err(Refusal::of(&rejection, asked.home.or(asked.to).or(asked.from).unwrap_or_default(), answer.document()));
+            return Err(Refusal::of(&rejection, about, answer.document()));
         }
         let page = link_value_page_listed(&answer).ok_or_else(|| Refusal::shape("window_ftt"))?;
         // A page that neither ends the read nor moves it on is no page.
@@ -607,8 +705,30 @@ impl<'a> Reader<'a> {
         Ok(page)
     }
 
+    /// Reads every link homed in one of `homes` and typed exactly as one of
+    /// `kinds`, in address order: the links of many trees by one query.
+    pub(in crate::tree) fn every_in(&self, homes: &[String], kinds: &[&str]) -> Result<Vec<(String, LinkValue)>, Refusal> {
+        let ty: Vec<Value> = kinds.iter().flat_map(|kind| unit_spans(kind)).collect();
+        let mut rows = Vec::new();
+        for homes in homes.chunks(MAX_WIRE_LIST) {
+            let spans: Vec<Value> = homes.iter().flat_map(|home| unit_spans(home)).collect();
+            let named: BTreeSet<&str> = homes.iter().map(String::as_str).collect();
+            let mut cur = None;
+            loop {
+                let frame = frames::window_four_values(Slot::Spans(&spans), Slot::Any, Slot::Any, Slot::Spans(&ty), cur.as_deref(), MAX_WIRE_LIST as u64);
+                let page = self.page_of(&frame, &homes[0], cur.as_deref())?;
+                rows.extend(page.links.into_iter().filter(|(address, value)| home_of(address).is_some_and(|home| named.contains(home)) && kinds.iter().any(|kind| value.typed_exactly(kind))));
+                if page.exhausted {
+                    break;
+                }
+                cur = page.next;
+            }
+        }
+        Ok(rows)
+    }
+
     /// Reads every link `asked` matches that `keep` keeps, in address order.
-    fn every(&self, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
+    pub(in crate::tree) fn every(&self, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
         let (mut rows, mut cur) = (Vec::new(), None);
         loop {
             let page = self.page(asked, cur.as_deref(), MAX_WIRE_LIST as u64)?;
@@ -638,7 +758,7 @@ impl<'a> Reader<'a> {
     ///
     /// A published tree is read once; a private one each time, since its
     /// owner may publish it.
-    fn tree(&mut self, address: &str) -> Result<Tree, Refusal> {
+    pub(in crate::tree) fn tree(&mut self, address: &str) -> Result<Tree, Refusal> {
         let none = || Refusal::NoTree { address: address.to_string() };
         let address = own_document(address).ok_or_else(none)?;
         if let Some(tree) = &self.kept(&address)?.tree {
@@ -655,7 +775,7 @@ impl<'a> Reader<'a> {
 
     /// Reads how the board describes the document or version at `address`:
     /// `None` where it holds none.
-    fn metadata(&self, address: &str) -> Result<Option<Value>, Refusal> {
+    pub(in crate::tree) fn metadata(&self, address: &str) -> Result<Option<Value>, Refusal> {
         let answer = self.op(&frames::doc_metadata(&[address]))?;
         match Rejection::of_one(&answer) {
             Some(rejection) if rejection.code() == "doc_not_registered" => Ok(None),
@@ -690,18 +810,7 @@ impl<'a> Reader<'a> {
         let of_kind = |ty: &'static str| move |address: &str, value: &LinkValue| home_of(address) == Some(home) && value.typed_exactly(ty);
         let links = self.every(Asked { home: Some(home), ty: &[kind], ..Asked::default() }, |address, value| home_of(address) == Some(home) && value.typed_exactly(kind) && keep(value))?;
         let follows = self.every(Asked { home: Some(home), ty: &[T_REPLACES], ..Asked::default() }, of_kind(T_REPLACES))?;
-        let listed: BTreeSet<&str> = links.iter().map(|(address, _)| address.as_str()).collect();
-        let mut replaces: BTreeMap<&str, &str> = BTreeMap::new();
-        for (_, value) in &follows {
-            if let (Some(from), Some(to)) = (one_unit(&value.from), one_unit(&value.to)) {
-                if listed.contains(from) {
-                    replaces.entry(from).or_insert(to);
-                }
-            }
-        }
-        let chain = honored(links.iter().map(|(address, _)| (address.as_str(), replaces.get(address.as_str()).copied())));
-        let honored = chain.into_iter().map(str::to_string).collect();
-        Ok(Folded { honored, links })
+        Ok(Folded::of(links, &follows))
     }
 
     /// Returns the tree's honored snapshots as they stand now.
@@ -738,7 +847,7 @@ impl<'a> Reader<'a> {
     ///
     /// `value` is the snapshot's own. What the state names is read by lists,
     /// a level of links at a time.
-    fn state(&mut self, tree: &Tree, snapshot: &str, value: &LinkValue) -> Result<State, Refusal> {
+    pub(in crate::tree) fn state(&mut self, tree: &Tree, snapshot: &str, value: &LinkValue) -> Result<State, Refusal> {
         let budget = self.budget;
         let walked = walk(tree, snapshot, value, budget, |addresses| self.links(&tree.address, addresses)).map_err(|stopped| match stopped {
             Stopped::Read(refusal) => refusal,
@@ -837,7 +946,7 @@ impl<'a> Reader<'a> {
     ///
     /// [`Refusal::PastWords`], before a read; [`Refusal::TooHeavy`], before a
     /// read where `held` alone passes the bound; then what fails of a read.
-    fn words(&self, about: &str, held: u64, slots: &[&[StoredIspan]]) -> Result<Vec<Vec<u8>>, Refusal> {
+    pub(in crate::tree) fn words(&self, about: &str, held: u64, slots: &[&[StoredIspan]]) -> Result<Vec<Vec<u8>>, Refusal> {
         let positions = slots.iter().flat_map(|slot| slot.iter()).fold(0u64, |sum, span| sum.saturating_add(span.width));
         if positions > MAX_WORDS {
             return Err(Refusal::PastWords { address: about.to_string(), positions });
@@ -900,7 +1009,7 @@ fn slot(spans: &Option<Vec<Value>>) -> Slot<'_> {
 
 /// Returns the home of the link at `address`, or `None` where it is no
 /// link's.
-fn home_of(address: &str) -> Option<&str> {
+pub(in crate::tree) fn home_of(address: &str) -> Option<&str> {
     address.rsplit_once(".0.2.").map(|(home, _)| home)
 }
 

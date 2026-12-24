@@ -87,7 +87,10 @@ fn the_frames_spell_the_wire() {
 /// (`own`; §Link discovery reads, §Content & provenance reads), byte for
 /// byte,
 /// `rearrange` (§Arrangement) over three cuts, byte for byte,
-/// `copy` (§Arrangement) of one source span, byte for byte, `make_link`
+/// `copy` (§Arrangement) of one source span, byte for byte, the `insert`
+/// that mixes text, bytes and an atom (§Arrangement), `nullify` (§Links
+/// (writes)), byte for byte, `find_docs_containing` (§Content & provenance
+/// reads) of one region, `make_link`
 /// (§Links (writes)) with its `from` in the V-spec form, byte for byte,
 /// and with an empty one, `retrieve_i` (§Content & provenance reads), byte
 /// for byte,
@@ -152,6 +155,18 @@ fn the_builders_spell_the_wires_own_examples() {
         frames::copy("1.0.1.0.1", 6, &[("1.0.1.0.64", 1, 5)], 7, None).to_string(),
         r#"{"as_of":7,"at":{"ordinal":"6","subspace":"1"},"doc":"1.0.1.0.1","op":"copy","specs":[{"source":"1.0.1.0.64","span":{"start":"1.1","width":"0.5"}}]}"#
     );
+    // One insert of the three kinds of content: the example's own line but
+    // for its last value, the atom spelled in hex, which this crate writes none
+    // of; and the retraction, the example's own line whole.
+    let mixed = [frames::Content::Text("per-byte text "), frames::Content::Atom("one indivisible value"), frames::Content::Bytes(&[0xc3, 0x28])];
+    assert_eq!(
+        frames::insert_values("1.0.1.0.1", 1, &mixed, 7, None).to_string(),
+        r#"{"as_of":7,"at":{"ordinal":"1","subspace":"1"},"doc":"1.0.1.0.1","op":"insert","values":["per-byte text ",{"atom":"one indivisible value"},{"hex":"c328"}]}"#
+    );
+    assert_eq!(frames::insert_values("1.0.1.0.1", 1, &mixed, 7, Some("x"))["id"], "x");
+    assert_eq!(frames::nullify("1.0.1.0.1", "1.0.1.0.1.0.2.1", None).to_string(), r#"{"home":"1.0.1.0.1","op":"nullify","target":"1.0.1.0.1.0.2.1"}"#);
+    assert_eq!(frames::nullify("1.0.1.0.1", "1.0.1.0.1.0.2.1", Some("x"))["id"], "x");
+    assert_eq!(frames::find_docs_containing("1.0.1.0.1", 1, 5).to_string(), r#"{"op":"find_docs_containing","regions":[{"doc":"1.0.1.0.1","spans":[{"start":"1.1","width":"0.5"}]}]}"#);
     assert_eq!(frames::copy("1.0.1.0.1", 6, &[("1.0.1.0.64", 1, 5), ("1.0.1.0.65", 3, 2)], 7, Some("x"))["specs"][1], json!({"source":"1.0.1.0.65","span":{"start":"1.3","width":"0.2"}}));
     assert_eq!(
         frames::make_link_spec("1.0.1.0.1", &[("1.0.1.0.1", 1, 5)], &["1.0.1.0.1.0.2.1"], "1.0.1.0.65.0.3.6.1", None).to_string(),
@@ -990,6 +1005,42 @@ fn an_end_a_more_or_a_head_that_is_not_said_is_no_answer_the_wire_gives() {
         assert_eq!(halt.exit_code(), 4, "{body}: {halt}");
         assert!(halt.to_string().contains("`/health`") && halt.to_string().contains("`log_position`"), "{body}: {halt}");
     }
+}
+
+/// The walk of the feed reads page after page, to a stop or to the feed's end,
+/// and never takes a page that did not answer for the end (SP-14).
+#[cfg(feature = "tree")]
+#[test]
+fn a_walk_of_the_feed_reads_page_after_page_and_takes_no_silence_for_its_end() {
+    let page = |from: u64, more: bool| json!({"changes": [{"at": from + 1, "op": "insert"}, {"at": from + 2, "op": "insert"}], "last": from + 2, "more": more, "head": 9});
+    let asked = |answer: Box<dyn Fn(u64) -> Result<Value, crate::dial::DialError> + Send + Sync>| {
+        let fake = fake::Fake::failing(move |req| {
+            let since: u64 = req.path.split("since=").nth(1).and_then(|rest| rest.split('&').next()).and_then(|n| n.parse().ok()).expect("a `since`");
+            answer(since).map(|body| fake::json(200, body))
+        });
+        let mut seen = Vec::new();
+        let walked = fake::board(&fake).feed_after(None, &ChangesQuery { since: 1, ..ChangesQuery::default() }, |row| {
+            seen.push(row["at"].as_u64().expect("a position"));
+            (row["at"] == 8).then_some("stopped")
+        });
+        (walked, seen, fake.log().len())
+    };
+    let (walked, seen, pages) = asked(Box::new(move |since| Ok(page(since, since < 5))));
+    assert_eq!((walked.unwrap(), seen, pages), (Walked::End { last: 7 }, vec![2, 3, 4, 5, 6, 7], 3));
+    // A row of the second page stops the walk, and no third is asked for.
+    let (walked, seen, pages) = asked(Box::new(move |since| Ok(page(if since == 1 { 1 } else { 6 }, true))));
+    assert_eq!((walked.unwrap(), seen, pages), (Walked::Stopped("stopped"), vec![2, 3, 7, 8], 2));
+    // A page with no word on whether more stands, and one that never came.
+    let (walked, seen, _) = asked(Box::new(move |since| {
+        let mut body = page(since, true);
+        if since > 1 {
+            body.as_object_mut().expect("an object").remove("more");
+        }
+        Ok(body)
+    }));
+    assert_eq!((walked.expect_err("no end").exit_code(), seen), (4, vec![2, 3]));
+    let (walked, seen, _) = asked(Box::new(move |since| if since == 1 { Ok(page(1, true)) } else { Err(crate::dial::DialError::Io("the line went".to_string())) }));
+    assert_eq!((walked.expect_err("no end").exit_code(), seen), (4, vec![2, 3]));
 }
 
 /// A board that says it takes uploads takes them; one that says it does not,

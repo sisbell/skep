@@ -79,6 +79,32 @@ pub struct Entry {
     pub id: String,
     /// What it is.
     pub content: Content,
+    /// What the disk said of it just before it was read; `None` of a
+    /// commit's, which stands on none.
+    pub seen: Option<Seen>,
+}
+
+/// What the disk says of a file or a symlink, by a look that opens nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    /// Its size and its times.
+    pub stat: Stat,
+    /// Which filesystem it stands on, by the system's number for it.
+    pub device: u64,
+}
+
+/// The three figures by which a later look tells whether a file moved: a
+/// record of the folder keeps them (SOURCE-CLIENT-1050).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stat {
+    /// Its size in bytes.
+    pub size: u64,
+    /// When it was last written, in seconds since the Unix epoch and
+    /// nanoseconds past them.
+    pub modified: (i64, i64),
+    /// When anything of it last changed, the same way: the filesystem sets
+    /// this at every change.
+    pub changed: (i64, i64),
 }
 
 /// What an entry is.
@@ -174,6 +200,22 @@ pub enum Refused {
         /// The root of the repository git answered for.
         root: PathBuf,
     },
+    /// The repository's `core.worktree` names another folder than the one it
+    /// stands in, so git answers for that folder's files (TREE-1472).
+    Elsewhere {
+        /// What was found.
+        found: PathBuf,
+        /// The folder the setting names.
+        root: PathBuf,
+    },
+    /// An ignore file above the folder leaves out the folder itself, so
+    /// nothing of it would come in (TREE-1471).
+    LeftOut {
+        /// The folder.
+        path: PathBuf,
+        /// The line that does.
+        line: class::IgnoredBy,
+    },
     /// The folder is a git directory, a bare repository or a `.git`
     /// (TREE-1121).
     GitDirectory {
@@ -237,6 +279,10 @@ impl fmt::Display for Refused {
             Refused::Other { found, root } => {
                 write!(f, "{} stands here, and git does not take it for a repository: it answers for the one at {}", found.display(), root.display())
             }
+            Refused::Elsewhere { found, root } => {
+                write!(f, "{} stands here, and its `core.worktree` says that its files stand in another folder, {}: which files it keeps out of this one is not known", found.display(), root.display())
+            }
+            Refused::LeftOut { path, line } => write!(f, "{} is itself left out of an import, by {}:{}: {}", path.display(), shown(&line.file), line.line, shown(&line.pattern)),
             Refused::GitDirectory { path } => {
                 write!(f, "{} is a git directory and no folder of files: `--git HEAD` brings in the commit it holds", path.display())
             }
@@ -360,15 +406,19 @@ pub fn place(folder: &Path) -> Result<Place, Refused> {
         let root = path_of(git.run(["rev-parse", "--absolute-git-dir"])?);
         return Ok(Place::GitDirectory { real, found, root, format });
     }
+    let root = path_of(git.run(["rev-parse", "--show-toplevel"])?);
+    let resolved = |path: &Path| std::fs::canonicalize(path).map_err(|e| Refused::Look { at: path.to_path_buf(), said: e.to_string() });
+    if !found.ends_with(".git") || found.parent() != Some(&resolved(&root)?) {
+        // Git passes over a `.git` that is no repository to it, and answers
+        // for one further up, by whose lists this one's files would come in;
+        // or it goes by the one found, whose own setting names that folder. It
+        // passes over no file called `.git`: one that leads nowhere fails.
+        let gits = path_of(git.run(["rev-parse", "--absolute-git-dir"])?);
+        let its_own = found.ends_with(".git") && (found.is_file() || resolved(&gits)? == resolved(&found)?);
+        return Err(if its_own { Refused::Elsewhere { found, root } } else { Refused::Other { found, root } });
+    }
     if *work_tree != b"true" {
         return Err(unread());
-    }
-    let root = path_of(git.run(["rev-parse", "--show-toplevel"])?);
-    // Git passes over a `.git` that is no repository to it, and answers for
-    // one further up, by whose lists this one's files would come in.
-    let resolved = std::fs::canonicalize(&root).map_err(|e| Refused::Look { at: root.clone(), said: e.to_string() })?;
-    if !found.ends_with(".git") || found.parent() != Some(&resolved) {
-        return Err(Refused::Other { found, root });
     }
     Ok(Place::WorkTree { real, found, root, prefix: prefix.strip_suffix(b"/").unwrap_or(&prefix).to_vec(), format })
 }
@@ -376,20 +426,32 @@ pub fn place(folder: &Path) -> Result<Place, Refused> {
 /// Returns what shows a git repository at `real` or in a folder above it: the
 /// nearest `.git`, a file or a folder, or a folder of a git directory's shape.
 fn repository_at_or_above(real: &Path) -> Result<Option<PathBuf>, Refused> {
-    let stands = |at: PathBuf| match std::fs::symlink_metadata(&at) {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(Refused::Look { at, said: e.to_string() }),
-    };
+    let not_looked = |(at, e): (PathBuf, io::Error)| Refused::Look { at, said: e.to_string() };
     for folder in real.ancestors() {
-        if stands(folder.join(".git"))? {
+        if stands(folder.join(".git")).map_err(not_looked)? {
             return Ok(Some(folder.join(".git")));
         }
-        if stands(folder.join("HEAD"))? && stands(folder.join("objects"))? && stands(folder.join("refs"))? {
+        if is_git_directory(folder).map_err(not_looked)? {
             return Ok(Some(folder.to_path_buf()));
         }
     }
     Ok(None)
+}
+
+/// Returns whether `folder` has a git directory's shape: `HEAD`, `objects` and
+/// `refs` side by side. A look that fails gives the path with the failure,
+/// and is no answer that nothing is there.
+pub(crate) fn is_git_directory(folder: &Path) -> Result<bool, (PathBuf, io::Error)> {
+    Ok(stands(folder.join("HEAD"))? && stands(folder.join("objects"))? && stands(folder.join("refs"))?)
+}
+
+/// Returns whether anything stands at `at`.
+fn stands(at: PathBuf) -> Result<bool, (PathBuf, io::Error)> {
+    match std::fs::symlink_metadata(&at) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err((at, e)),
+    }
 }
 
 /// Returns the path git answered, its line's break taken off.

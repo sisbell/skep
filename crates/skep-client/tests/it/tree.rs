@@ -5,12 +5,15 @@
 //! the forms of `skep_client::meta`, the pieces, and the snapshots, each
 //! naming the one before it.
 //!
-//! Nothing of the library writes a tree, so every helper that does is here.
-//! [`Rig`] sends one signed write of each kind; [`Project`] is the tree most
-//! tests read: three states of one folder, a file renamed and renamed back
-//! among them. `reading` reads it back. The test below holds what a reader
-//! rests on: that the board stores a name link's ends as the form wrote them,
-//! and takes the signature made over the form's body.
+//! The library's own import makes a private tree of one state, and no
+//! published one; so what a reader must read beside that, the versions, the
+//! chain of states and the links nobody's writer would make, is written here by
+//! hand. `import` drives the import itself. [`Rig`] sends one signed write of
+//! each kind; [`Project`] is the tree most tests read: three states of one
+//! folder, a file renamed and renamed back among them. `reading` reads it back.
+//! The test below holds what a reader rests on: that the board stores a name
+//! link's ends as the form wrote them, and takes the signature made over the
+//! form's body.
 
 use std::io::Cursor;
 
@@ -33,6 +36,7 @@ use tempfile::TempDir;
 
 use crate::common::{claimed_and_signed_in, mint, sole, typed_at};
 
+mod import;
 mod reading;
 
 const ACCOUNT: &str = "1.0.1";

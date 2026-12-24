@@ -127,7 +127,7 @@ use super::parts::{compose_part, Answer, OwedAnswer, PartComposition, PartKey};
 use super::landed::twin_precheck_with;
 use super::panel::{count, panel_with, Count, Destination, Panel, Removal, RowKind, Switches};
 use super::price::{self, Price, Shape};
-use super::{fresh_id, own_claim_names, shape, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
+use super::{fresh_id, no_tree_record, own_claim_names, shape, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// What the caller confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1112,7 +1112,9 @@ pub enum Built {
 /// selection held ispans and the draft arranges nothing of any of them
 /// (PUB-3.108): the re-read has re-stated each absent, and no request of an
 /// empty member is built, no read sent; then the reads' faults, the twin
-/// pre-check, the values, the base's image.
+/// pre-check, the values, the base's image; then, where a request stands,
+/// [`Fault::TreeRecord`] where a draft it names, or the document it adds a
+/// version to, is a file tree's record.
 pub fn build(p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     let door = Door::new(p.board, p.token);
     build_with(&door, p, inputs, e, panel, confirmed)
@@ -1126,7 +1128,7 @@ pub fn build(p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel,
 ///
 /// # Errors
 ///
-/// [`build`]'s, the price's aside.
+/// [`build`]'s, the price's and the file tree's record's aside.
 pub fn build_unpriced(p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     let door = Door::new(p.board, p.token);
     compose_with(&door, p, inputs, e, panel, confirmed)
@@ -1167,9 +1169,15 @@ pub(crate) fn price_with(door: &Door<'_>, request: &Request) -> Result<Price, Fa
 }
 
 /// Builds the request through `door`, and prices it.
+///
+/// Whether a document it draws on is a file tree's record is asked again
+/// here, once a request stands and before its price is, whatever the
+/// enumeration it is built over answered: this is the request that is sent.
 pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     Ok(match compose_with(door, p, inputs, e, panel, confirmed)? {
         Built::Request(mut request) => {
+            door.step("tree_record");
+            no_tree_record(door, inputs.named_drafts().chain(&inputs.doc))?;
             request.price = price_with(door, &request)?;
             request.as_of = request.as_of.max(door.as_of());
             Built::Request(request)

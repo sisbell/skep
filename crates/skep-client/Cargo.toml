@@ -74,15 +74,20 @@ merge = ["acting", "dep:sha2"]
 # labels are honored, a state found by an address, a position or a git
 # commit, a path at a state, a file's names and its bytes — and the `meta`
 # module beside it, the links that name a path, an executable file and a
-# symlink, with the read of many names' words. Neither writes anything.
+# symlink, with the read of many names' words.
 # And A PROJECT'S FILES, PLANNED: `tree::source` reads a folder or a git
 # commit into the files an import would take and those it would leave out,
 # and `tree::plan` works out from them the pieces, the record's statement,
-# its editions and what goes by upload. No board is written to there either.
+# its editions and what goes by upload.
+# And A PROJECT'S FILES, BROUGHT IN: `tree::import` makes a private tree of a
+# folder or a commit, reads it back against its source, and leaves a record in
+# the folder; it goes on with an import that stopped, or gives it up, and it
+# publishes nothing.
 # And A FILE THAT IS NOT TEXT, the `media` module: it sends one by the board's
 # media upload, hashed from the bytes this client holds, finds what was sent
 # and not placed, and fetches one back held to its cell. It stands here for
-# its first user, the tree's reader, and names nothing of the tree.
+# its first users, the import and the tree's reader, and names nothing of the
+# tree.
 # OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
 # default build of the library does not. The `skep` command turns it on, for
 # its import. Implies `acting`: a link's form gives the body a signer signs.
@@ -93,7 +98,7 @@ merge = ["acting", "dep:sha2"]
 # `unicode-normalization`, which tells a name that is not in NFC. It takes
 # `sha2` beside `merge`: git's id in its other object format, and the
 # fingerprint of a folder's path.
-tree = ["acting", "dep:skep-cell", "dep:blake3", "dep:skep-git", "dep:sha1", "dep:sha2", "dep:unicode-normalization"]
+tree = ["acting", "dep:skep-cell", "dep:blake3", "dep:skep-git", "dep:sha1", "dep:sha2", "dep:unicode-normalization", "dep:rustix"]
 
 [dependencies]
 # M1 — the address vocabulary the entry frame and the walks spell addresses
@@ -148,6 +153,11 @@ skep-git = { path = "../skep-git", optional = true }
 # Whether a file's name is in Unicode's NFC, which a plan says (TREE-1155).
 # Behind `tree`.
 unicode-normalization = { workspace = true, optional = true }
+# The exchange of two files under their names, which `std` does not have: the
+# folder's record is written by it, and an export moves a file into place by
+# it. Safe Rust, and in the graph already through the daemon's stores. Behind
+# `tree`.
+rustix = { version = "1", features = ["fs"], optional = true }
 # The cell a document holds in a stored file's place: its parser, its
 # encoder and the classification the tree's reader asks each value. Behind
 # `tree`.

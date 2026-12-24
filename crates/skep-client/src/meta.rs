@@ -72,6 +72,8 @@ pub enum FormFault {
     NoWords,
     /// No words were named for the symlink's target.
     NoTarget,
+    /// What stands in a list of addresses is no address.
+    Address(String),
 }
 
 /// Composes a path link: the file `document` of the tree `tree` is called
@@ -104,9 +106,8 @@ pub fn path(tree: &str, words: &[StoredIspan], document: &str, id: Option<&str>)
 /// In this order: [`FormFault::Home`], [`FormFault::Document`].
 pub fn executable(tree: &str, document: &str, id: Option<&str>) -> Result<Form, FormFault> {
     let home = own_document(tree).ok_or_else(|| FormFault::Home(tree.to_string()))?;
-    let from = End { wire: frames::addrs_end(&[]), spans: Vec::new() };
     let to = End::document(document)?;
-    Ok(form(&home, from, to, T_EXECUTABLE, id))
+    Ok(form(&home, End::empty(), to, T_EXECUTABLE, id))
 }
 
 /// Composes a symlink link: the tree `tree` holds, at the path `words` hold,
@@ -128,14 +129,31 @@ pub fn symlink(tree: &str, words: &[StoredIspan], target: &[StoredIspan], id: Op
 }
 
 /// One end of a link: as the frame spells it, and as the board stores it.
-struct End {
+///
+/// The three forms of this module are made of these, and so is every other
+/// link whose writer wants its frame and its signed body from one place.
+pub(crate) struct End {
     wire: Value,
     spans: Vec<Span>,
 }
 
 impl End {
+    /// Returns the end that names nothing.
+    pub(crate) fn empty() -> End {
+        End { wire: frames::addrs_end(&[]), spans: Vec::new() }
+    }
+
+    /// Returns the address end naming each of `addresses`, in their order:
+    /// documents, versions and links alike.
+    pub(crate) fn addresses(addresses: &[String]) -> Result<End, FormFault> {
+        let parsed = addresses.iter().map(|address| parse_address(address).ok_or_else(|| FormFault::Address(address.clone()))).collect::<Result<Vec<_>, _>>()?;
+        let spelled: Vec<String> = parsed.iter().map(ToString::to_string).collect();
+        let named: Vec<&str> = spelled.iter().map(String::as_str).collect();
+        Ok(End { wire: frames::addrs_end(&named), spans: parsed.iter().map(unit_span).collect() })
+    }
+
     /// Returns the I-span end over `words`, `none` where there are no words.
-    fn words(words: &[StoredIspan], none: FormFault) -> Result<End, FormFault> {
+    pub(crate) fn words(words: &[StoredIspan], none: FormFault) -> Result<End, FormFault> {
         if words.is_empty() {
             return Err(none);
         }
@@ -145,7 +163,7 @@ impl End {
     }
 
     /// Returns the address end naming `document`, a document's own address.
-    fn document(document: &str) -> Result<End, FormFault> {
+    pub(crate) fn document(document: &str) -> Result<End, FormFault> {
         let fault = || FormFault::Document(document.to_string());
         let own = own_document(document).ok_or_else(fault)?;
         let address = parse_address(&own).ok_or_else(fault)?;
@@ -153,9 +171,9 @@ impl End {
     }
 }
 
-/// Returns the form whose ends are `from` and `to`, typed `ty`, a constant of
-/// this module.
-fn form(home: &str, from: End, to: End, ty: &str, id: Option<&str>) -> Form {
+/// Returns the form whose ends are `from` and `to`, typed `ty`, a type
+/// address spelled as [`frames`] spells it.
+pub(crate) fn form(home: &str, from: End, to: End, ty: &str, id: Option<&str>) -> Form {
     let kind: Vec<Span> = parse_address(ty).iter().map(unit_span).collect();
     let body = entry_body_make_link(LinkSlots { from: EntrySlot(&from.spans), to: EntrySlot(&to.spans), ty: EntrySlot(&kind) });
     Form { frame: frames::make_link_ends(home, from.wire, to.wire, ty, id), body }

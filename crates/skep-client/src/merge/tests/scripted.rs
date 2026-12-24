@@ -1210,7 +1210,14 @@ impl World {
                         first.parse::<u64>().is_ok_and(|first| {
                             spans
                                 .iter()
-                                .any(|(c, f, w)| c == chain && first < f + w && *f < first + l.width)
+                                .any(|(c, f, w)| {
+                                    // A span over addresses above the link's
+                                    // words, a document's whole subtree, holds
+                                    // them where it holds the address they lie
+                                    // under.
+                                    let above = chain.strip_prefix(&format!("{c}.")).and_then(|rest| rest.split('.').next()?.parse::<u64>().ok());
+                                    (c == chain && first < f + w && *f < first + l.width) || above.is_some_and(|n| *f <= n && n < f + w)
+                                })
                         })
                     })
                 };
@@ -2390,6 +2397,19 @@ fn plant_record(w: &mut World, from: u64, to: u64, width: u64) -> String {
         at: None,
     });
     addr
+}
+
+/// Plants a private file tree of the merger's whose title link leads from the
+/// first words of `record`, making that document the tree's record: the tree.
+fn plant_tree(w: &mut World, record: &str) -> &'static str {
+    const TREE: &str = "1.0.1.0.76";
+    w.doc(TREE, false, ACCOUNT, Vec::new());
+    let mut link = |n: u32, from: String, ty: &str| {
+        w.links.push(LinkRow { addr: format!("{TREE}.0.2.{n}"), home: TREE.into(), from: vec![from], to: vec![TREE.into()], ty: ty.into(), width: 1, at: None });
+    };
+    link(1, "1.0.1.0.1".into(), frames::T_TREE_DESIGNATION);
+    link(2, i_addr(&a(record), 1), frames::T_TITLE);
+    TREE
 }
 
 /// Plants another account's publication of its draft's words.

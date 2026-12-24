@@ -236,6 +236,7 @@ use std::time::Instant;
 use parking_lot::Condvar;
 use parking_lot::Mutex;
 use skep_address::Address;
+use skep_cell::DESIGNATION;
 use skep_engine::{Engine, EngineError, HistoryError, Recovery, World, WORLD_FORMAT};
 use skep_febe::OperationSurface;
 use skep_identity::HasIdentity;
@@ -245,7 +246,6 @@ use skep_kernel::{
     Durability, InlineCheckpoint, KernelConfig, LandedStep, Reclaim, SaltSource, Seq,
     CHECKPOINT_FORMAT, JOURNAL_FORMAT,
 };
-use skep_media::cell::DESIGNATION;
 use skep_media::gate::{MediaGate, UnreadDeposit, STORE_DIR};
 use skep_media::index;
 use skep_media::limits::MAX_BLOB_BYTES;

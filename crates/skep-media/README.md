@@ -2,24 +2,16 @@
 
 The daemon's media resource: a picture is a document whose content is ONE
 REFERENCE CELL, and this crate holds every decision the daemon makes about
-one — the cell's one parser, the door the plain write sequence takes, the
-gate over the blob store, the cell index, the pruner's pass and the fetch's
-composed order. It transports nothing: the routes, the replies, the deposit
+one — the door the plain write sequence takes, the gate over the blob
+store, the cell index, the pruner's pass and the fetch's composed order. The
+cell itself, its one parser and the blind document's beside it, is
+`skep-cell`'s, the crate beneath this one. It transports nothing: the routes, the replies, the deposit
 read and the operator's tools are `skepd`'s, and so is the lock the pruner's
 pass is handed. Generic over the world M10 reads (`skep_febe::FebeWorld`),
 it names no engine; the daemon instantiates it at its `World`.
 
 Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
 
-- **The cells**, `cell` — the picture's reference cell: its kind's address
-  `KIND`, its hash function's name `DESIGNATION` and the set of the names
-  this build pins, `PINNED_DESIGNATIONS`, which the pruner halts outside
-  and the operator's inventory reads, the hash's width `HASH_BYTES`, and
-  `names_kind_by_prefix`, the cheap test the write path runs ahead of a
-  commit. The parser under the canonical rule, the encoder and the one
-  classification of every media kind are the crate's own, the blind
-  document's cell (`cell::blind`, the module's child) read through them
-  alone.
 - **The door**, `door` — `media_door(world, op, principal, &gate)`, the one
   step between the session layer's admission and the commit; `MediaRefusal`
   with its `token` and `disposition`, one variant per arm of the armed set.
@@ -98,8 +90,7 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `MAX_CONCURRENT_UPLOADS`, `MAX_STANDING_UPLOADS`, `DEFAULT_LIMIT_SHARE`
   and `DEFAULT_LIMIT_FLOOR_BYTES` the daemon's, `COMPACTION_TRIGGER` and
   `COMPACTION_MIN_LINES` its pruner suite's. The fetch's two re-check
-  intervals and the cell's cap are the crate's own, read through
-  `Progress` and the classification.
+  intervals are the crate's own, read through `Progress`.
 - **The root** — `MediaOptions`, the upload setting and, beside it, the
   source it was set from (`skep-util`'s `Source`: the default, the flag,
   the variable), which the daemon's open names.

@@ -21,11 +21,11 @@
 //!    nothing of a value the requester may not read is read on its behalf
 //!    (PATTERNS P31). The route holds no second reading of the predicate
 //!    (M-I2 (a): the fetch is gated by the same predicate as the read).
-//! 4. The classification — the value answered, read by `cell::classify`:
+//! 4. The classification — the value answered, read by `skep_cell::classify`:
 //!    no value at the address; a value naming no media kind; a value naming
 //!    a kind under no schema this build reads (D13's halt, the door's
 //!    `unknown_cell_schema` on this surface); a blind cell, whose picture
-//!    this board holds no byte of (`cell/blind.rs`: nothing the daemon does
+//!    this board holds no byte of (`skep_cell::blind`: nothing the daemon does
 //!    for one reads a file, a lease or an index entry — this arm reaches no
 //!    store); or the picture's cell, whose `hash` and `size` the file is
 //!    held to.
@@ -66,6 +66,7 @@ use std::io::{self, Read};
 
 use skep_address::{document_of, Address, Level, Nat};
 use skep_arrangement::M5Rec;
+use skep_cell::{Class, DESIGNATION};
 use skep_content::{ContentStretch, ContentWrite, Val};
 use skep_febe::{AskedIspan, FebeWorld, IValue, Op, OperationSurface, Rejection, Request, Response, SessionId};
 use skep_links::LinkRec;
@@ -73,7 +74,6 @@ use skep_namespace::M3Rec;
 use skep_util::json::hex_string;
 use skep_util::permits::Permit;
 
-use crate::cell::{self, Class, DESIGNATION};
 use crate::gate::MediaGate;
 use crate::limits::{FETCH_RECHECK_BYTES, FETCH_RECHECK_INTERVAL, MAX_BLOB_BYTES};
 use crate::pools::FetchPool;
@@ -213,7 +213,7 @@ where
         return Err(FetchRefusal::NoValue);
     };
     // 4 — the classification, one parse for both kinds.
-    let cell = match cell::classify(value.as_bytes()) {
+    let cell = match skep_cell::classify(value.as_bytes()) {
         Class::Picture(Ok(cell)) => cell,
         Class::Picture(Err(_)) | Class::Blind(Err(_)) => {
             return Err(FetchRefusal::UnknownCellSchema)
@@ -300,7 +300,7 @@ where
 /// cell names, or is longer than [`MAX_BLOB_BYTES`];
 /// [`FetchRefusal::BlobIo`] where opening, stating or reading the file
 /// fails, but for its absence.
-fn read_whole(media_gate: &MediaGate, cell: &cell::Cell) -> Result<Vec<u8>, FetchRefusal> {
+fn read_whole(media_gate: &MediaGate, cell: &skep_cell::Cell) -> Result<Vec<u8>, FetchRefusal> {
     let hex = hex_string(&cell.hash);
     let named = || NamedBlob { hash: hex.clone(), size: cell.size };
     let Some(path) = media_gate.store().blob_path(DESIGNATION, &hex) else {
@@ -459,7 +459,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let media_gate = MediaGate::open(dir.path()).expect("the store opens");
         let bytes = b"the picture's bytes";
-        let cell = cell::Cell { hash: *blake3::hash(bytes).as_bytes(), size: bytes.len() as u64 };
+        let cell = skep_cell::Cell { hash: *blake3::hash(bytes).as_bytes(), size: bytes.len() as u64 };
         let named = NamedBlob { hash: hex_string(&cell.hash), size: cell.size };
         assert!(
             matches!(
@@ -488,7 +488,7 @@ mod tests {
         );
         std::fs::write(&path, bytes).unwrap();
         assert_eq!(read_whole(&media_gate, &cell).expect("the deposit as written"), bytes);
-        let past = cell::Cell { hash: cell.hash, size: MAX_BLOB_BYTES + 1 };
+        let past = skep_cell::Cell { hash: cell.hash, size: MAX_BLOB_BYTES + 1 };
         assert!(
             matches!(read_whole(&media_gate, &past), Err(FetchRefusal::BlobDamaged(_))),
             "a size past the cap names no deposit"

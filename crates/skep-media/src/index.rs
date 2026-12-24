@@ -51,7 +51,7 @@
 //! lock's read arm, the PUT's scopes and the deposit read under no arm of
 //! it, the pruner under its write arm, the walk under neither — so the
 //! index sits behind a `parking_lot::RwLock` taken innermost and held across
-//! no other lock. The cheap prefix test (`cell::names_kind_by_prefix`, the
+//! no other lock. The cheap prefix test (`skep_cell::names_kind_by_prefix`, the
 //! picture kind's canonical opening) stands before every parse, and a
 //! stretch — one entry for a run of single-byte values, none of which can be
 //! a cell — is counted and skipped whole by its arm before the test, so a
@@ -83,6 +83,7 @@ use skep_address::{
     Tumbler,
 };
 use skep_arrangement::{trunk_of, MAX_REINSERTED_VALUES};
+use skep_cell::{names_kind_by_prefix, Cell, DESIGNATION};
 use skep_content::Piece;
 use skep_febe::FebeWorld;
 use skep_kernel::{Kernel, Snapshot};
@@ -91,7 +92,6 @@ use skep_util::caught::{self, Caught};
 use skep_util::json::hex_string;
 use skep_util::notice::{self, Class};
 
-use crate::cell::{self, names_kind_by_prefix, Cell, DESIGNATION};
 
 /// A hash as every sidecar keys it: its function's designation and its hex.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -329,7 +329,7 @@ impl CellIndex {
     /// Enters a halt mark at `at`.
     ///
     /// There the picture kind is named under no pinned schema; the mark's
-    /// fault is the verdict's own name ([`cell::UNKNOWN_SCHEMA_TOKEN`]).
+    /// fault is the verdict's own name ([`skep_cell::UNKNOWN_SCHEMA_TOKEN`]).
     /// Idempotent per address. Answers `true` where new.
     fn halt(&self, at: &Address) -> bool {
         let mut entries = self.entries.write();
@@ -338,8 +338,8 @@ impl CellIndex {
         }
         let mark = HaltMark {
             at: at.clone(),
-            kind: cell::KIND.to_string(),
-            fault: cell::UNKNOWN_SCHEMA_TOKEN.to_string(),
+            kind: skep_cell::KIND.to_string(),
+            fault: skep_cell::UNKNOWN_SCHEMA_TOKEN.to_string(),
         };
         entries.halts.insert(at.tumbler().clone(), mark);
         true
@@ -445,7 +445,7 @@ impl CellIndex {
     /// door. Generic over the world M10 reads ([`FebeWorld`]), as every entry
     /// and the walk are: the daemon instantiates them at its `World`.
     fn enter_value<W: FebeWorld>(&self, world: &W, at: &Address, bytes: &[u8]) -> Entered {
-        match cell::parse(bytes) {
+        match skep_cell::parse(bytes) {
             Ok(cell) => {
                 let owner = document_of(at)
                     .and_then(|doc| world.m3().effective_owner_pair(&doc).map(|(_, id)| id));

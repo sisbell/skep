@@ -2,7 +2,7 @@ use skep_address::{validate, Address, Nat, Tumbler};
 use skep_blobs::HashFunction;
 
 use super::*;
-use crate::cell::HASH_BYTES;
+use skep_cell::HASH_BYTES;
 
 /// A test address from its dotted form, T4-validated.
 fn addr(s: &str) -> Address {

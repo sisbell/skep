@@ -14,17 +14,17 @@
 //! nothing the daemon does for a blind cell reads a file, a lease or an
 //! index entry (the investigation §5). What the daemon learns about the
 //! bytes: nothing. It parses one JSON object and stores it, as it stores a
-//! sentence. A leaf, and `cell`'s child: the classification there is its one
-//! reader, and the kind's address and width are seen by `cell` alone.
+//! sentence. The classification at the crate's root is its one reader, and
+//! the kind's address and width are seen by the crate alone.
 //!
 //! **The schema, v1.** One JSON object of exactly two members, in this
-//! order: `type`, a string, the kind's address ([`KIND`]); `commitment`, a
+//! order: `type`, a string, the kind's address (`KIND`); `commitment`, a
 //! string, 32 bytes as 64 lowercase hexadecimal characters. The canonical
-//! rule is the picture's (`cell.rs`): `parse(b)` answers a blind cell only
+//! rule is the picture's (`lib.rs`): `parse(b)` answers a blind cell only
 //! where `b == encode(parse(b))`, so a `size` member, a `hash` member, a
 //! second `commitment`, the members reordered, uppercase hex, 63 or 65 hex
 //! characters, a space, a trailing byte — each is no cell at every parser,
-//! and a body past the cap, [`crate::limits::MAX_CELL_BYTES`], is parsed by
+//! and a body past the cap, [`MAX_CELL_BYTES`](crate::MAX_CELL_BYTES), is parsed by
 //! no reader of a cell at all: the cap is the kind's, one for every media
 //! cell kind. The agreement of the parsers that cannot share this code is
 //! held by the vector set, `skepd`'s
@@ -32,13 +32,13 @@
 //! `cells.json`, run against this parser by this file's test.
 //!
 //! **Naming the kind, and the classification.** A value whose `type` member
-//! is [`KIND`] names this kind whatever the rest of it holds, and one naming
+//! is `KIND` names this kind whatever the rest of it holds, and one naming
 //! it under no schema this build reads is [`CellRefusal::UnknownSchema`] —
 //! the door's `unknown_cell_schema`, the fetch route's halt face — never
 //! admitted as ordinary bytes (D13's carve-out, one strictness at every
-//! parser). The `type` is read once, by
-//! [`cell::classify`](crate::cell::classify), which hands this parser the
-//! object it built; [`parse_object`] is that classification's blind arm, and
+//! parser). The `type` is read once, by [`classify`](crate::classify), which
+//! hands this parser the object it built; `parse_object` is that
+//! classification's blind arm, and
 //! the kind's own `parse`, compiled for the tests, answers
 //! [`CellRefusal::NotTheKind`] for the picture kind's `type` as the
 //! picture's parser does for this kind's. A malformed blind body makes no
@@ -52,9 +52,7 @@
 use serde_json::{Map, Value};
 use skep_util::json::{hex_string, parse_lower_hex};
 
-#[cfg(test)]
-use crate::cell;
-use crate::cell::{CellRefusal, HASH_BYTES};
+use crate::{CellRefusal, HASH_BYTES};
 
 /// The blind kind's address, interim and test-only.
 ///
@@ -73,11 +71,12 @@ pub(super) const COMMITMENT_BYTES: usize = HASH_BYTES;
 /// A parsed blind cell: the commitment, and nothing else.
 ///
 /// Its `type` is no field — it is the schema's fixed value, which
-/// [`encode`] writes and [`parse_object`] demands — and it carries no size
+/// [`encode`] writes and `parse_object` demands — and it carries no size
 /// and no hash by design.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BlindCell {
-    pub(crate) commitment: [u8; COMMITMENT_BYTES],
+pub struct BlindCell {
+    /// The keyed hash the owner's client computed, which names no file.
+    pub commitment: [u8; COMMITMENT_BYTES],
 }
 
 /// Parses the blind cell `bytes` spell: the blind kind's parser alone.
@@ -87,7 +86,7 @@ pub(crate) struct BlindCell {
 /// of a value — the door, the fetch — classifies, and no shipped path reads
 /// this kind by itself (the cell index's entry path reads the picture's
 /// opening alone); the vector set runs against the kind's own verdict
-/// through this, as the picture's runs against [`cell::parse`].
+/// through this, as the picture's runs against [`crate::parse`].
 ///
 /// # Errors
 ///
@@ -95,13 +94,13 @@ pub(crate) struct BlindCell {
 /// [`CellRefusal::UnknownSchema`] for a value naming this kind under no
 /// schema this build reads; [`CellRefusal::NotTheKind`] for a value of any
 /// other `type`, the picture's included; and the cap's and no-JSON's
-/// refusals as [`cell::parse`] gives them.
+/// refusals as [`crate::parse`] gives them.
 #[cfg(test)]
 pub(super) fn parse(bytes: &[u8]) -> Result<BlindCell, CellRefusal> {
-    match cell::classify(bytes) {
-        cell::Class::Blind(verdict) => verdict,
-        cell::Class::Picture(_) => Err(CellRefusal::NotTheKind),
-        cell::Class::None(refusal) => Err(refusal),
+    match crate::classify(bytes) {
+        crate::Class::Blind(verdict) => verdict,
+        crate::Class::Picture(_) => Err(CellRefusal::NotTheKind),
+        crate::Class::None(refusal) => Err(refusal),
     }
 }
 
@@ -143,8 +142,8 @@ pub(super) fn parse_object(
 /// It is `{"type":"<KIND>","commitment":"<64 lowercase hex>"}`, no
 /// whitespace, the members in that order, nothing after the brace: what the
 /// owner's client composes and signs, what a reader re-spells, and what
-/// [`parse_object`] holds its input to.
-pub(crate) fn encode(blind: &BlindCell) -> String {
+/// `parse_object` holds its input to.
+pub fn encode(blind: &BlindCell) -> String {
     let mut out = String::with_capacity(120);
     out.push_str("{\"type\":\"");
     out.push_str(KIND);
@@ -161,7 +160,7 @@ mod tests {
     use skep_address::{validate, Nat, Tumbler};
 
     use super::*;
-    use crate::limits::MAX_CELL_BYTES;
+    use crate::MAX_CELL_BYTES;
 
     /// Returns the vector set, as the fixture carries it.
     ///
@@ -268,7 +267,7 @@ mod tests {
         assert_eq!(prefix, "1.1.0.1.0.1.0.3", "the ghost document's type subspace");
         let ordinal: u32 = ordinal.parse().unwrap();
         assert!((80..=89).contains(&ordinal), "under the media range 3.80–3.89: {ordinal}");
-        assert_ne!(KIND, cell::KIND, "a kind of its own");
+        assert_ne!(KIND, crate::KIND, "a kind of its own");
         assert_eq!(COMMITMENT_BYTES, 32);
     }
 

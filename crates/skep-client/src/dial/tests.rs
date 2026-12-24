@@ -187,6 +187,94 @@ fn the_streamed_form_waits_for_the_interim_head_before_the_body() {
     assert!(sent.contains("Expect: 100-continue\r\n"), "{sent}");
 }
 
+/// A connection that takes `room` bytes and then fails every write with
+/// `fault`, `answer` waiting to be read of it.
+struct Refusing {
+    room: usize,
+    fault: io::ErrorKind,
+    answer: &'static [u8],
+}
+
+impl Read for Refusing {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.answer.read(buf)
+    }
+}
+
+impl Write for Refusing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.room.min(buf.len());
+        self.room -= n;
+        if n == 0 { Err(self.fault.into()) } else { Ok(n) }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Conn for Refusing {}
+
+/// A head the board gives while the body is being written is the answer: the
+/// write that fails past it is followed by a read, and a whole head there is
+/// returned with its body behind it. Where none stands, or one cut short, the
+/// write's own fault is; and a write that ran out of time is that fault
+/// whatever stands, since the board may still be reading.
+#[test]
+fn an_answer_given_while_the_body_is_written_is_the_answer() {
+    const REFUSED: &[u8] = b"HTTP/1.1 507 Insufficient Storage\r\nContent-Length: 2\r\n\r\n{}";
+    let origin = Origin::parse("http://127.0.0.1:8642").unwrap();
+    let send = |fault: io::ErrorKind, answer: &'static [u8]| {
+        let mut reader = HeadReader::new(Box::new(Refusing { room: 100_000, fault, answer }));
+        let mut body = io::repeat(7).take(1 << 20);
+        let answered = reader.send_body(&origin, &mut body);
+        (answered.map(|(status, _)| (status, reader.into_body())), body.limit())
+    };
+    let (answered, unread) = send(io::ErrorKind::BrokenPipe, REFUSED);
+    let (status, mut rest) = answered.unwrap_or_else(|e| panic!("the answer was waiting: {e}"));
+    let mut text = String::new();
+    rest.read_to_string(&mut text).unwrap();
+    assert_eq!((status, text.as_str()), (507, "{}"));
+    assert!(unread > 0, "the rest of the body is not read off its source");
+    for (what, fault, answer) in [
+        ("no answer", io::ErrorKind::ConnectionReset, &b""[..]),
+        ("a head cut short", io::ErrorKind::BrokenPipe, &REFUSED[..30]),
+        ("a write past its bound", io::ErrorKind::TimedOut, REFUSED),
+    ] {
+        let fell = send(fault, answer).0.map(|(status, _)| status).unwrap_err();
+        assert!(fell.to_string().contains("write body"), "{what}: {fell}");
+        assert_eq!(matches!(fell, DialError::Timeout(_)), fault == io::ErrorKind::TimedOut, "{what}: {fell:?}");
+    }
+}
+
+/// A streamed request's body is called what its caller calls it: a
+/// `Content-Type` among the head's headers, in any case, is the one the
+/// request carries, and a caller that names none sends the dialer's own.
+#[test]
+fn a_streamed_body_carries_the_content_type_its_caller_names_and_no_other() {
+    for (named, carried) in [(Some("content-type"), "content-type: application/octet-stream"), (None, "Content-Type: application/json")] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+            while head_len(&got).is_none() {
+                let n = s.read(&mut buf).unwrap();
+                got.extend_from_slice(&buf[..n]);
+            }
+            s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n").unwrap();
+            String::from_utf8(got).unwrap()
+        });
+        let origin = Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let headers = named.map(|name| (name.to_string(), "application/octet-stream".to_string())).into_iter().collect();
+        let head = RequestHead { method: Method::Patch, path: "/blob/upload/x?offset=0".into(), headers, content_length: Some(5) };
+        PlainHttp::new().stream(&origin, &head, &mut &b"hello"[..], &mut |_: &Headers| {}).unwrap();
+        let sent = server.join().unwrap();
+        let types: Vec<&str> = sent.lines().filter(|line| line.to_ascii_lowercase().starts_with("content-type:")).collect();
+        assert_eq!(types, [carried], "{sent}");
+    }
+}
+
 /// The plaintext warning fires on a plaintext non-loopback origin alone.
 #[test]
 fn the_plaintext_warning_keys_on_scheme_and_host() {

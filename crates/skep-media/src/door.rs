@@ -10,7 +10,7 @@
 //! (`ReadableWorld::readable`) off the locked snapshot the commit will read
 //! (the serialization guard admits no commit between, so the check that
 //! passed and the commit it guards are one interval); the parse is
-//! `cell::classify`'s, the one classification.
+//! `skep_cell::classify`'s, the one classification.
 //!
 //! **The armed set**, in answer order (PATTERNS P6 — enumerated here, at the
 //! surface, and in `docs/wire.md` §Media, so no later change moves one
@@ -98,7 +98,7 @@
 //!
 //! **The kind column** (`media.md` item 4; the blind-document investigation
 //! §5 (i)). The arms above are read per kind. The picture's cell meets every
-//! arm. The blind document's cell (`cell/blind.rs`) meets arms 1, 2 and 4 as
+//! arm. The blind document's cell (`skep_cell::blind`) meets arms 1, 2 and 4 as
 //! the picture's does — `published_target` at a published target,
 //! `not_owner` at a reader's shot, the halt on a malformed body — and never
 //! arms 3, 5 and 6: it is admitted into a draft and at the owner's shot with
@@ -147,7 +147,6 @@ use skep_content::Val;
 use skep_febe::{Disposition, FebeWorld, Op, PublishTarget, ReadableWorld, RejectCode};
 use skep_namespace::PrincipalId;
 
-use crate::cell;
 use crate::gate::{Binding, MediaGate};
 
 /// The door's answer: one variant per arm of the armed set.
@@ -191,13 +190,13 @@ impl MediaRefusal {
     /// The four refusals that ride `credential_refused` carry one. Spelled
     /// here, but for arm 4's: `unknown_cell_schema` is the name of the cell's
     /// own verdict on a value naming a media kind under no pinned schema,
-    /// spelled with that verdict in `cell` (`UNKNOWN_SCHEMA_TOKEN`), where
+    /// spelled with that verdict in `skep-cell` (`UNKNOWN_SCHEMA_TOKEN`), where
     /// the index's halt marks record it too.
     pub fn token(&self) -> Option<&'static str> {
         match self {
             MediaRefusal::PublishedTarget => None,
             MediaRefusal::UnboundCell => Some("unbound_cell"),
-            MediaRefusal::UnknownCellSchema => Some(cell::UNKNOWN_SCHEMA_TOKEN),
+            MediaRefusal::UnknownCellSchema => Some(skep_cell::UNKNOWN_SCHEMA_TOKEN),
             MediaRefusal::LeaseLapsed => Some("lease_lapsed"),
             MediaRefusal::IndexRebuilding => Some("index_rebuilding"),
         }
@@ -234,11 +233,11 @@ impl MediaRefusal {
 /// about; the blind document's cell, which the target's and the owner's arms
 /// judge as the picture's and the binding never sees — the board holds no
 /// byte of its picture, so there is no deposit to bind and no media gate to
-/// ask (`cell/blind.rs`); a value naming either kind under no pinned schema;
+/// ask (`skep_cell::blind`); a value naming either kind under no pinned schema;
 /// or — `None` — nothing it answers.
 #[derive(Debug, Clone)]
 enum Named {
-    Cell(cell::Cell),
+    Cell(skep_cell::Cell),
     Blind,
     UnknownSchema,
 }
@@ -249,11 +248,11 @@ enum Named {
 /// borrowed piece both lend; a one-byte piece inside a stretch names no
 /// kind.
 fn names_the_kind(bytes: &[u8]) -> Option<Named> {
-    match cell::classify(bytes) {
-        cell::Class::Picture(Ok(c)) => Some(Named::Cell(c)),
-        cell::Class::Blind(Ok(_)) => Some(Named::Blind),
-        cell::Class::Picture(Err(_)) | cell::Class::Blind(Err(_)) => Some(Named::UnknownSchema),
-        cell::Class::None(_) => None,
+    match skep_cell::classify(bytes) {
+        skep_cell::Class::Picture(Ok(c)) => Some(Named::Cell(c)),
+        skep_cell::Class::Blind(Ok(_)) => Some(Named::Blind),
+        skep_cell::Class::Picture(Err(_)) | skep_cell::Class::Blind(Err(_)) => Some(Named::UnknownSchema),
+        skep_cell::Class::None(_) => None,
     }
 }
 

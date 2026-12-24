@@ -153,12 +153,12 @@ use serde_json::Value;
 use skep_blobs::{
     BlobError, Finished, HashFunction, Lease, LeaseState, Store, Stream, UploadId, UploadRecord,
 };
+use skep_cell::{Cell, DESIGNATION};
 use skep_kernel::MAX_SEGMENT_LEN;
 use skep_namespace::PrincipalId;
 use skep_util::json::{hex_string, obj};
 use skep_util::notice::{self, Class};
 
-use crate::cell::{Cell, DESIGNATION};
 use crate::index::CellIndex;
 use crate::limits::{
     DEFAULT_LIMIT_FLOOR_BYTES, DEFAULT_LIMIT_SHARE, MAX_BLOB_BYTES, MAX_STANDING_UPLOADS,

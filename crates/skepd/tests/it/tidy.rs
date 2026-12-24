@@ -6,10 +6,10 @@
 //! holds its three layers; two leaves — the permit pool and the operator's
 //! notice line — and the codec's determinism helpers live in `skep-util`, the
 //! support crate below both; the media resource, once rows beside the write
-//! path, and its two leaf cells are `skep-media`'s, whose own
-//! `tests/it/tidy.rs` holds its two layers. A path into any of the three is a
-//! path outside this crate, which this check reads as it reads any other
-//! crate's, and no row names them.
+//! path, is `skep-media`'s, whose own `tests/it/tidy.rs` holds its two
+//! layers, and the two cells it reads by are `skep-cell`'s, the leaf beneath
+//! it. A path into any of the four is a path outside this crate, which this
+//! check reads as it reads any other crate's, and no row names them.
 //!
 //! Every in-crate module a `src/` file names in code — the leading module
 //! segments of each `crate::…`, `super::…` and `self::…` path, a brace
@@ -59,7 +59,8 @@ const LAYERS: &[(&str, u8)] = &[
     // the panic hook's tally. The session layer, the write path (now the
     // commits), the codec, the serialization lock and the six bounds the core
     // reads, once rows here, are `skep-core`'s; `permits` and `notice` are
-    // `skep-util`'s; the media resource and the two cells `skep-media`'s.
+    // `skep-util`'s; the media resource is `skep-media`'s, the two
+    // cells `skep-cell`'s.
     ("history", 4),
     ("limits", 4),
     ("panics", 4),

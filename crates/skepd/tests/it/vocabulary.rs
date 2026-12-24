@@ -700,7 +700,7 @@ fn every_pin_the_workspace_holds_is_a_row_of_the_table() {
     assert_eq!(row(skep_links::replaces_type()), Some("replaces"), "the link store's own spelling");
     assert_eq!(row(skep_links::correspondence_type()), Some("correspondence"), "the link store's second own spelling");
     let address = |s: &str| skep_core::codec::wire_address(s).expect("an address");
-    assert_eq!(row(&address(skep_media::cell::KIND)), Some("picture-cell"), "the picture cell's kind");
+    assert_eq!(row(&address(skep_cell::KIND)), Some("picture-cell"), "the picture cell's kind");
     assert_eq!(row(&address(BLIND_KIND)), Some("blind-cell"), "the blind cell's kind, as the suites spell it");
 
     // Every literal in non-test source, workspace-wide.

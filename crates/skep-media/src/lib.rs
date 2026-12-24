@@ -1,18 +1,23 @@
-//! The media door and gate, the cell beneath them, the index and the pruner.
+//! The media door and gate, the index, the pruner and the fetch.
 //!
 //! Their rules are the media record's (`media.md` item 4, §The publication
 //! seam, Op inventory 1 and 2, §The media stores) and the register's (M-I1
 //! (a), (f), M-I2 (e), M-I3 (a), M-I5 (a)–(c), (f), M-I6 (a)–(c), (e)). The
-//! tree is a crate of its own, `skep-media`, the cell and the door with it.
+//! tree is a crate of its own, `skep-media`, the door with it.
 //!
 //! A picture is a document whose content is one reference cell — a composite
 //! value whose bytes are one JSON object naming its kind (DOCTRINE D13).
-//! This crate holds the daemon's media decisions: [`cell`], the cell's one
-//! parser under the one canonical rule; [`door`], the one step of the plain
-//! write sequence that acts on what that parser answers — `published_target`
-//! at a published target whatever the declaration, the shot's owner test,
-//! and the binding: a cell is admitted where its hash is one the requester's
-//! own cells already name, or one this principal deposited under its own
+//! The cell, with the blind document's beside it — a commitment and nothing
+//! the daemon can read a file by — is a crate beneath this one, `skep-cell`,
+//! which the client library reads a cell by too: its one parser under the one
+//! canonical rule, and the one classification ahead of both kinds.
+//!
+//! This crate holds the daemon's media decisions: [`door`], the one step of
+//! the plain write sequence that acts on what that parser answers —
+//! `published_target` at a published target whatever the declaration, the
+//! shot's owner test, and the binding: a cell is admitted where its hash is
+//! one the requester's own cells already name, or one this principal deposited
+//! under its own
 //! live lease, and its file is whole at the cell's size; [`gate`], the media
 //! gate, the daemon's media resource — the blob store (`skep-blobs`, the four
 //! stores under `blobs/`), the limits in force with their daemon default and
@@ -31,9 +36,6 @@
 //! takes the files no cell names and no live lease holds, one file per
 //! acquisition of the credential lock's exclusive arm — renamed aside under
 //! it, unlinked after it — halting on a schema it does not know;
-//! `cell::blind`, the blind document's cell, the second kind beside the
-//! picture's — a commitment and nothing the daemon can read a file by — a
-//! child of [`cell`], under the one classification it holds for both;
 //! [`limits`], the resource's own numbers, each `pub` where another crate
 //! reads it; and [`serve`], the fetch's composed order (Op inventory 3; the
 //! register M-I2 (a)–(d), (g), M-I3 (b), M-I5 (f), M-I7 (a), (b)): the shape,
@@ -68,7 +70,7 @@
 //! credential lock's read arm from the rename through the lease's sync, the
 //! pruner's rename-aside under its write arm; the serve reads a file through
 //! the media gate's store and consults nothing itself — the fetch's gate is
-//! M10's `execute`. The two cells are leaves.
+//! M10's `execute`. The limits are the leaf beneath them.
 //!
 //! The upload setting ([`MediaOptions`]; `media.md` Op inventory 1, "only on
 //! a board whose uploads are open"; the register M-I7 (e)) is a boundary
@@ -85,18 +87,13 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-// The cell: its schema, its one parser, its encoder, its designation and the
-// pinned set of them — and the one classification of every media kind, the
-// canonical opening read past the cap among it, with its child `blind`, the
-// blind document's cell, the second kind.
-pub mod cell;
 // The door: the one step, its armed set.
 pub mod door;
 // The media gate: the store, the limits, the hold, the scopes, the binding.
 pub mod gate;
 // The index: per hash the cells, per account the base; the walk at open.
 pub mod index;
-// The limits: the resource's eleven numbers, each `pub` where another crate
+// The limits: the resource's ten numbers, each `pub` where another crate
 // reads it.
 pub mod limits;
 // The pools: the fetch pool and its twin the upload pool, each saying its

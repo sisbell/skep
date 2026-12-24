@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
+use skep_cell::Cell;
 
 use super::find::StatementFault;
 use super::*;
@@ -61,6 +62,8 @@ struct World {
     /// page holds.
     most: Option<u64>,
     page: Option<usize>,
+    /// The files kept whole, each by the permanent address of its cell.
+    files: BTreeMap<String, Vec<u8>>,
 }
 
 /// Returns the numbers of a dotted address.
@@ -336,7 +339,13 @@ impl Scripted {
     fn over(world: World) -> Scripted {
         let world = Arc::new(Mutex::new(world));
         let answering = world.clone();
-        let fake = Fake::new(move |req| fake::json(200, answering.lock().unwrap().answer(&fake::frame(req))));
+        let fake = Fake::new(move |req| {
+            let world = answering.lock().unwrap();
+            match req.path.strip_prefix("/blob?i=") {
+                Some(at) => Response { status: 200, headers: Headers::default(), body: world.files[at].clone() },
+                None => fake::json(200, world.answer(&fake::frame(req))),
+            }
+        });
         let board = fake::board(&fake);
         Scripted { world, fake, board }
     }
@@ -350,11 +359,13 @@ impl Scripted {
         change(&mut self.world.lock().unwrap())
     }
 
-    /// Returns the requests sent since the last call, counted by operation.
+    /// Returns the requests sent since the last call, counted by operation, a
+    /// file's fetch as `/blob`.
     fn asked(&self) -> BTreeMap<String, usize> {
         let mut counts = BTreeMap::new();
         for line in self.fake.log() {
-            *counts.entry(line.rsplit_once(' ').unwrap().1.to_string()).or_default() += 1;
+            let op = line.rsplit_once(' ').unwrap().1;
+            *counts.entry(op.split('?').next().unwrap().to_string()).or_default() += 1;
         }
         self.fake.sent.lock().unwrap().clear();
         counts
@@ -1278,6 +1289,94 @@ fn a_file_longer_than_the_caller_takes_is_refused_before_its_bytes_are_read() {
 fn a_run_its_reader_may_not_read_refuses_the_file_and_names_where_it_was_written() {
     let (world, version) = one_version("hello", |doc| doc.arranged[3] = ("1.0.3.0.8".into(), None));
     assert_eq!(bytes_of(&Scripted::over(world)).0, Err(Refusal::WithheldRun { address: version, origin: "1.0.3.0.8".into() }));
+}
+
+// ── a file the board keeps whole ──────────────────────────────────────────
+
+/// Lands a tree of one file `a`, a version whose positions hold `values`.
+fn holding(values: &[&[u8]]) -> (World, String) {
+    one_version("", |doc_of| {
+        doc_of.placed = json!(values.len().to_string());
+        doc_of.arranged = values.iter().map(|value| (doc(1), Some(value.to_vec()))).collect();
+    })
+}
+
+fn cell_of(file: &[u8]) -> Cell {
+    Cell { hash: *blake3::hash(file).as_bytes(), size: file.len() as u64 }
+}
+
+/// A version whose one value is a cell is the file it names, and a cell beside
+/// anything else is no file: with text before it or after it, with a second
+/// cell, or with a value that names no kind. A blind document's cell, a value
+/// that names a media kind under no schema, and one past the cap that opens as
+/// the kind after a space are each refused by its own name. No file is fetched
+/// for any of them, nor the address of one asked.
+#[test]
+fn a_cell_stands_alone_or_its_version_is_no_file() {
+    let cell = skep_cell::encode(&cell_of(b"a picture"));
+    let blind = skep_cell::blind::encode(&skep_cell::blind::BlindCell { commitment: [7; 32] });
+    let unknown = cell.replace("\"size\"", "\"length\"");
+    let past = format!(" {}{}", &cell[..cell.len() - 1], format_args!(",\"pad\":\"{}\"}}", "x".repeat(skep_cell::MAX_CELL_BYTES)));
+    let not_alone = |address: String| Refusal::CellNotAlone { address };
+    let unknown_cell = |address: String| Refusal::UnknownCell { address };
+    /// The refusal of a version, by its address.
+    type Refused<'c> = &'c dyn Fn(String) -> Refusal;
+    let cases: [(&str, Vec<&[u8]>, Refused<'_>); 8] = [
+        ("a cell and text", vec![cell.as_bytes(), b"x"], &not_alone),
+        ("text and a cell", vec![b"x", cell.as_bytes()], &not_alone),
+        ("two cells", vec![cell.as_bytes(), cell.as_bytes()], &not_alone),
+        ("a long value and a cell", vec![b"a long value", cell.as_bytes()], &not_alone),
+        ("a blind cell", vec![blind.as_bytes()], &|address| Refusal::BlindCell { address }),
+        ("a kind under no schema", vec![unknown.as_bytes()], &unknown_cell),
+        ("a kind under no schema, beside text", vec![b"x", unknown.as_bytes()], &unknown_cell),
+        ("past the cap, opening as the kind", vec![past.as_bytes()], &unknown_cell),
+    ];
+    for (what, values, refusal) in cases {
+        let (world, version) = holding(&values);
+        assert_eq!(bytes_of(&Scripted::over(world)), (Err(refusal(version)), counts(&[("doc_metadata", 1), ("retrieve_v", 1)])), "{what}");
+    }
+}
+
+/// Two values that name no kind are joined, as a text's are.
+#[test]
+fn values_that_name_no_media_kind_are_a_files_bytes() {
+    let object = br#"{"type":"1.1.0.1.0.1.0.3.1"}"#;
+    let (world, _) = holding(&[b"one ", object, b"!"]);
+    assert_eq!(bytes_of(&Scripted::over(world)).0, Ok(format!("one {}!", String::from_utf8_lossy(object))));
+}
+
+/// How much a caller takes is held to the file, by the size its cell states:
+/// one past it is refused before its address is asked or a byte is fetched,
+/// and one within it is given though its cell is longer than the file. A cell
+/// asked for alone costs neither read, and a text has none.
+#[test]
+fn how_much_a_caller_takes_is_held_to_the_stored_file_and_not_to_its_cell() {
+    let file = b"ten bytes.";
+    let stated = cell_of(file);
+    let cell = skep_cell::encode(&stated);
+    assert!(cell.len() > 50 && file.len() == 10, "the premise");
+    let (mut world, version) = holding(&[cell.as_bytes()]);
+    world.files.insert(format!("{}.0.1.1", doc(1)), file.to_vec());
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let found = reader.current(TREE).unwrap();
+    scripted.asked();
+    let (read, placed) = (("doc_metadata", 1), ("retrieve_v", 1));
+    assert_eq!(reader.bytes(&found, "a", 9), Err(Refusal::StoredTooLong { address: version.clone(), size: 10, most: 9 }));
+    assert_eq!(scripted.asked(), counts(&[read, placed]));
+    assert_eq!(reader.bytes(&found, "a", 50).unwrap().bytes, file);
+    assert_eq!(scripted.asked(), counts(&[read, placed, ("image", 1), ("/blob", 1)]));
+    let alone = reader.cell(&found, "a").unwrap();
+    assert_eq!((alone.address, alone.cell), (version.as_str(), Some(stated)));
+    assert_eq!(scripted.asked(), counts(&[read, placed]));
+    // The board's copy is not the file: refused, and none of it given.
+    scripted.land(|world| world.files.values_mut().for_each(|kept| kept[0] = b'T'));
+    assert_eq!(reader.bytes(&found, "a", 50), Err(Refusal::Stored { address: version, fault: Box::new(FetchFault::OtherBytes) }));
+
+    let text = Scripted::over(one_version("x", |_| ()).0);
+    let mut reader = text.reader();
+    let found = reader.current(TREE).unwrap();
+    assert_eq!(reader.cell(&found, "a").unwrap().cell, None);
 }
 
 // ── a private tree ────────────────────────────────────────────────────────

@@ -1340,7 +1340,7 @@ fn doc_states_the_empty_body_and_the_stored_slot_row() {
 
 /// THE MEDIA CELL AND ITS DOOR: §Media states the cell's schema row by row,
 /// its canonical formula, the kind's address and the designation, each read
-/// through its constant in `skep_media::cell`, the vector set by path, and
+/// through its constant in `skep_cell`, the vector set by path, and
 /// the door's table rows for `published_target`, `unbound_cell` and
 /// `unknown_cell_schema`. The vector set the section names pins the same
 /// kind and designation, and the cell's cap. The daemon's answers are
@@ -1353,8 +1353,8 @@ fn doc_states_the_media_cell_and_its_door() {
         "| `hash` | string |".to_string(),
         "| `size` | number |".to_string(),
         "`b == encode(parse(b))`".to_string(),
-        format!("`{}`", skep_media::cell::DESIGNATION),
-        format!("`{}`", skep_media::cell::KIND),
+        format!("`{}`", skep_cell::DESIGNATION),
+        format!("`{}`", skep_cell::KIND),
         "crates/skepd/tests/it/fixtures/media/cells.json".to_string(),
         "| `published_target` | `insert` | permanent |".to_string(),
         "| `credential_refused`, `detail` `unbound_cell` |".to_string(),
@@ -1369,8 +1369,8 @@ fn doc_states_the_media_cell_and_its_door() {
         .expect("the vector set the section names exists"),
     )
     .expect("the vector set is JSON");
-    assert_eq!(fixture["kind"].as_str(), Some(skep_media::cell::KIND));
-    assert_eq!(fixture["designation"].as_str(), Some(skep_media::cell::DESIGNATION));
+    assert_eq!(fixture["kind"].as_str(), Some(skep_cell::KIND));
+    assert_eq!(fixture["designation"].as_str(), Some(skep_cell::DESIGNATION));
     assert_eq!(fixture["cap"].as_u64(), Some(1024));
 }
 
@@ -2111,7 +2111,7 @@ fn doc_states_the_readiness_token_the_aside_name_and_the_designation() {
     for form in [
         "`index_rebuilding`".to_string(),
         "`.retired-<hex>-<n>`".to_string(),
-        format!("`{}`", skep_media::cell::DESIGNATION),
+        format!("`{}`", skep_cell::DESIGNATION),
     ] {
         assert!(media.contains(&form), "§Media states {form:?}");
     }

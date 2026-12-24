@@ -214,8 +214,15 @@
 //!   and write; the command is skep-cli's `skep restore`.
 //!
 //! Behind the default-off `tree` feature — a project's files, read back off
-//! a board (`tree-record.md`):
+//! a board (`tree-record.md`), and a file that is not text, sent and fetched:
 //!
+//! * `media` — a file a board keeps whole beside its journal: `media::upload`
+//!   sends one by the board's media upload and answers its cell, the hash its
+//!   own and the board's only compared with it, takes up a send whose line
+//!   broke where the board says it stands, and reads what the account has
+//!   sent and may still send; `media::fetch` brings one back, every byte held
+//!   to its cell. It writes nothing into a document, and nothing calls the
+//!   sending yet.
 //! * `meta` — the links that say what a file is called and what it is, the
 //!   part of that family a file tree needs: the form of a path, an
 //!   executable and a symlink link, each its frame with the body a signer
@@ -236,9 +243,9 @@
 //! `Board::op` is a general frame pipe for its embedders. The fence is a
 //! statement about the default build: the `search` module, off by default,
 //! is §4e's consumer and makes its reads only where an embedder turns the
-//! feature on, as the frontend's shell does; and the `meta` and `tree`
-//! modules, off by default too, read a project's names and files only where
-//! an embedder turns theirs on.
+//! feature on, as the frontend's shell does; and the `media`, `meta` and
+//! `tree` modules, off by default too, read a project's names and files only
+//! where an embedder turns theirs on.
 
 #![forbid(unsafe_code)]
 
@@ -279,6 +286,8 @@ pub mod history;
 #[cfg(feature = "merge")]
 pub mod merge;
 
+#[cfg(feature = "tree")]
+pub mod media;
 #[cfg(feature = "tree")]
 pub mod meta;
 #[cfg(feature = "tree")]

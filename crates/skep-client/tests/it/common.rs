@@ -31,13 +31,19 @@ use tempfile::TempDir;
 /// (`skepd::embed`), the port bound first and named in the origin, then the
 /// wait for its cell index.
 pub fn spawn(dir: &Path, local_trust: bool) -> Skepd {
+    spawn_with(dir, local_trust, MediaOptions::default())
+}
+
+/// [`spawn`] under a media setting of the test's own: a board that takes no
+/// uploads among them.
+pub fn spawn_with(dir: &Path, local_trust: bool, media: MediaOptions) -> Skepd {
     let own = |port: u16| {
         let mut opts = AuthOptions::default();
         opts.local_trust = local_trust;
         opts.configured = vec![skepd::Origin::parse(&format!("http://127.0.0.1:{port}")).expect("a canonical loopback origin")];
         opts
     };
-    let sd = embed(dir, 0, own, MediaOptions::default(), DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
+    let sd = embed(dir, 0, own, media, DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
     sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     sd
 }
@@ -139,6 +145,100 @@ pub fn traced_board(origin: Origin) -> (Board, Arc<Mutex<Vec<Trace>>>) {
     let traces = Arc::new(Mutex::new(Vec::new()));
     let board = Board::new(origin, Traced { inner: PlainHttp::new(), traces: traces.clone() });
     (board, traces)
+}
+
+/// One request a [`Watched`] dialer served, with what the board answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchange {
+    /// `METHOD path`.
+    pub line: String,
+    /// The bytes of body it carried, or that its head declared.
+    pub body: u64,
+    /// The `Content-Type`s its caller named.
+    pub types: Vec<String>,
+    /// The status, or `None` where no answer reached the caller.
+    pub status: Option<u16>,
+    /// The answer, where it is a document.
+    pub answer: Value,
+}
+
+/// How a [`Watched`] dialer breaks the line under a streamed body.
+#[derive(Debug, Clone, Copy)]
+pub enum Cut {
+    /// In mid-body: `taken` bytes are read off the body's source, `passed` of
+    /// them reach the board, and the connection closes.
+    Body { taken: usize, passed: usize },
+    /// After the body: the whole request is made, and its answer dropped.
+    Answer,
+}
+
+/// THE WATCHING DIALER: every exchange kept with its body's length, the types
+/// its caller named and the board's answer, and the lines of its streamed
+/// bodies cut as the test has them, one cut a body from the next — so a suite
+/// pins what a send asks after a line that broke, against the running board.
+pub struct Watched {
+    inner: PlainHttp,
+    pub log: Shared<Exchange>,
+    pub cuts: Shared<Cut>,
+}
+
+impl Watched {
+    fn keep(&self, method: &str, path: &str, headers: &[(String, String)], body: u64, answer: Option<(u16, &[u8])>) {
+        let types = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone()).collect();
+        let document = answer.and_then(|(_, body)| serde_json::from_slice(body).ok()).unwrap_or(Value::Null);
+        self.log.lock().expect("log").push(Exchange { line: format!("{method} {path}"), body, types, status: answer.map(|(status, _)| status), answer: document });
+    }
+}
+
+impl Dialer for Watched {
+    fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
+        let answer = self.inner.exchange(origin, req);
+        self.keep(req.method.as_str(), &req.path, &req.headers, req.body.len() as u64, answer.as_ref().ok().map(|resp| (resp.status, resp.body.as_slice())));
+        answer
+    }
+
+    fn stream(&self, origin: &Origin, head: &RequestHead, body: &mut dyn Read, on_interim: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("the line was cut"))
+            }
+        }
+        let declared = head.content_length.unwrap_or(0);
+        let cut = head.content_length.and_then(|_| {
+            let mut cuts = self.cuts.lock().expect("cuts");
+            (!cuts.is_empty()).then(|| cuts.remove(0))
+        });
+        let answer = match cut {
+            Some(Cut::Body { taken, passed }) => {
+                let mut part = vec![0; taken];
+                body.read_exact(&mut part).expect("the source holds as much");
+                self.inner.stream(origin, head, &mut part[..passed].chain(Broken), on_interim)
+            }
+            _ => self.inner.stream(origin, head, body, on_interim),
+        };
+        let whole = match (answer, cut) {
+            (Ok(_), Some(_)) => Err(DialError::Io("the line was cut".into())),
+            // A refusal is read here, and handed on as it came.
+            (Ok(resp), None) if resp.status != 200 => resp.whole(1 << 20).map(|resp| {
+                let body = std::io::Cursor::new(resp.body.clone());
+                (StreamedResponse { status: resp.status, headers: resp.headers, body: Box::new(body) }, resp.body)
+            }),
+            (answer, _) => answer.map(|resp| (resp, Vec::new())),
+        };
+        self.keep(head.method.as_str(), &head.path, &head.headers, declared, whole.as_ref().ok().map(|(resp, said)| (resp.status, said.as_slice())));
+        whole.map(|(resp, _)| resp)
+    }
+}
+
+/// A list a dialer and the test that holds it share.
+pub type Shared<T> = Arc<Mutex<Vec<T>>>;
+
+/// A board over the watching dialer, with its log and the cuts to come.
+pub fn watched_board(origin: Origin) -> (Board, Shared<Exchange>, Shared<Cut>) {
+    let (log, cuts) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let board = Board::new(origin, Watched { inner: PlainHttp::new(), log: log.clone(), cuts: cuts.clone() });
+    (board, log, cuts)
 }
 
 /// THE REDIRECT: every request, in both forms, carried to the daemon at `to`

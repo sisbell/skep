@@ -1269,6 +1269,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "skep-cell"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "skep-address",
+ "skep-util",
+]
+
+[[package]]
 name = "skep-cli"
 version = "0.1.0"
 dependencies = [
@@ -1293,6 +1302,7 @@ dependencies = [
 name = "skep-client"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "getrandom 0.3.4",
  "rustls",
  "rustls-platform-verifier",
@@ -1300,6 +1310,8 @@ dependencies = [
  "sha2",
  "skep-address",
  "skep-arrangement",
+ "skep-blobs",
+ "skep-cell",
  "skep-client",
  "skep-febe",
  "skep-identity",
@@ -1370,6 +1382,7 @@ dependencies = [
  "serde_json",
  "skep-address",
  "skep-arrangement",
+ "skep-cell",
  "skep-content",
  "skep-core",
  "skep-discovery",
@@ -1538,6 +1551,7 @@ dependencies = [
  "skep-address",
  "skep-arrangement",
  "skep-blobs",
+ "skep-cell",
  "skep-content",
  "skep-engine",
  "skep-febe",
@@ -1683,6 +1697,7 @@ dependencies = [
  "skep-address",
  "skep-arrangement",
  "skep-blobs",
+ "skep-cell",
  "skep-client",
  "skep-content",
  "skep-core",

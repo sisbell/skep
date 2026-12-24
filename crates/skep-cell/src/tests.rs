@@ -64,7 +64,7 @@ fn the_vector_set_meets_one_verdict_at_this_parser() {
         }
     }
     assert!(admitted >= 3 && refused >= 20, "{admitted} admitted, {refused} refused");
-    // The refusals the lane's brief names, each present by name.
+    // The refusals the set must hold, each present by name.
     for required in [
         "two_hash_members",
         "size_as_string",
@@ -77,11 +77,27 @@ fn the_vector_set_meets_one_verdict_at_this_parser() {
         "second_designation",
         "past_the_cap",
         "past_the_cap_not_naming",
+        "past_the_cap_after_whitespace",
         "whitespace",
         "blind_kind",
     ] {
         assert!(vectors.iter().any(|v| v["name"] == required), "the set names {required}");
     }
+}
+
+/// The encoder writes the canonical body byte for byte: the set's canonical
+/// vector is what `encode` spells of the hash and the size it states, so a
+/// cell a client composes is the one form a board's door admits.
+#[test]
+fn the_encoder_writes_the_canonical_vector_byte_for_byte() {
+    let fixture = fixture();
+    let vectors = fixture["vectors"].as_array().expect("vectors");
+    let canonical = vectors.iter().find(|v| v["name"] == "canonical").expect("the canonical vector");
+    let body = canonical["body"].as_str().expect("a body");
+    let stated: Value = serde_json::from_str(body).expect("the body is JSON");
+    let hash = stated["hash"].as_str().and_then(parse_lower_hex::<HASH_BYTES>).expect("64 lowercase hex");
+    let size = stated["size"].as_u64().expect("a size");
+    assert_eq!(encode(&Cell { hash, size }), body);
 }
 
 /// THE PREFIX TEST reads the canonical opening alone — past JSON
@@ -174,7 +190,7 @@ fn the_classification_reads_either_kind_once_and_each_parser_refuses_the_other()
     assert!(!CellRefusal::NotTheKind.names_kind() && CellRefusal::UnknownSchema.names_kind());
 }
 
-/// The kind's interim address is a T4-valid address under the ghost
+/// The kind's address is a T4-valid address under the ghost
 /// document's type subspace, in the commons media range; the designation,
 /// the pinned set that holds it alone, and the width are the ruled ones.
 #[test]

@@ -103,12 +103,16 @@ skep-registry = { path = "../skep-registry" }
 # tools, whose inspection and install open it with no gate at all.
 skep-blobs = { path = "../skep-blobs" }
 # THE MEDIA RESOURCE (media lanes A and B), a crate of its own beside the
-# write path: the cell's one parser, the media door the plain sequence
-# runs, the gate over `skep-blobs` — the limits in force, the hold, the
-# scopes, the binding — the cell index and its walk at open, the pruner's
-# pass, the fetch's composed order, and the four limits this daemon reads
-# too. Generic over the world; this daemon instantiates it at `World`.
+# write path: the media door the plain sequence runs, the gate over
+# `skep-blobs` — the limits in force, the hold, the scopes, the binding —
+# the cell index and its walk at open, the pruner's pass, the fetch's
+# composed order, and the four limits this daemon reads too. Generic over
+# the world; this daemon instantiates it at `World`.
 skep-media = { path = "../skep-media" }
+# THE CELL, the crate beneath the media resource: the designation the store
+# files a deposit under, and the pinned set and the hash's width the
+# operator's tools read.
+skep-cell = { path = "../skep-cell" }
 # THE SUPPORT CRATE below this one and the media crate — the four utilities
 # both take and neither owns: the counting permit pool the four bounded
 # pools are built on (one `Permit` type, the one the pool hooks return), the

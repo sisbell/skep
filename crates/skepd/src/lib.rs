@@ -56,7 +56,7 @@
 //!   `serve.rs`): `GET /blob?i=<address>` serves a picture's whole file,
 //!   gated by M10's read by identity, checked against its cell before its
 //!   first byte, under a permit pool, the requester re-resolved mid-stream;
-//!   the blind document's cell (the crate's `cell/blind.rs`) is the second
+//!   the blind document's cell (`skep-cell`'s `blind.rs`) is the second
 //!   kind the door and the fetch classify beside the picture's, of which the
 //!   board holds no byte.
 //! * [`Daemon`] — the state and the socket-free router: `GET /challenge`,
@@ -143,10 +143,11 @@ pub mod tools;
 // media resource is `skep-media`'s — the media door, the one step the plain
 // write sequence takes for a value naming the picture cell's kind; the gate
 // the door and the PUT's routes read the blob store through; the index, the
-// pruner and the fetch; and, leaves beneath them, the two cells — generic
-// over the world; and two more leaves — the permit pool the five bounded
-// pools are built on and the operator's notice line — and the codec's
-// determinism helpers are `skep-util`'s, the support crate below all three.
+// pruner and the fetch — generic over the world; the two cells it reads by
+// are `skep-cell`'s, a leaf beneath it; and two more leaves — the permit pool
+// the five bounded pools are built on and the operator's notice line — and
+// the codec's determinism helpers are `skep-util`'s, the support crate below
+// all three.
 mod history;
 mod limits;
 mod panics;
@@ -276,14 +277,19 @@ pub use skep_media::MediaOptions;
 /// media crate to read them.
 pub use skep_media::limits::{DEFAULT_LIMIT_FLOOR_BYTES, DEFAULT_LIMIT_SHARE};
 
-/// The blob store's directory and the deposit's designation, `skep-media`'s.
+/// The deposit's designation, `skep-cell`'s.
 ///
-/// They are re-exported for the reason the default limit's two constants
-/// are: the binary's help names where the store stands in the data directory
-/// and where the pull installs a file from the names the gate opens the store
-/// at and files every deposit under (M-I5 (e)), so it cannot name a place the
-/// daemon does not use, and names no media crate to read them.
-pub use skep_media::{cell::DESIGNATION, gate::STORE_DIR};
+/// It is re-exported for [`STORE_DIR`]'s reason.
+pub use skep_cell::DESIGNATION;
+/// The blob store's directory, `skep-media`'s.
+///
+/// It is re-exported, with [`DESIGNATION`], for the reason the default
+/// limit's two constants are: the binary's help names where the store stands
+/// in the data directory and where the pull installs a file from the names the
+/// gate opens the store at and files every deposit under (M-I5 (e)), so it
+/// cannot name a place the daemon does not use, and names neither crate to
+/// read them.
+pub use skep_media::gate::STORE_DIR;
 
 /// The dump [`Daemon::dump_visible_to`] answers with.
 ///

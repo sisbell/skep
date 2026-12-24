@@ -95,11 +95,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use skep_blobs::{Inspection, Store};
+use skep_cell::{DESIGNATION, HASH_BYTES, PINNED_DESIGNATIONS};
 use skep_engine::{Engine, EngineError};
 use skep_kernel::{
     BurnedSeqPolicy, CheckpointPolicy, Durability, KernelConfig, OpenError, Reclaim, SaltSource,
 };
-use skep_media::cell::{DESIGNATION, HASH_BYTES, PINNED_DESIGNATIONS};
 use skep_media::gate::{wall_clock_ms, Counted, MediaGate, DEPOSIT_FUNCTION, STORE_DIR};
 use skep_media::index::{self, CellIndex};
 use skep_namespace::{HasM3, PrincipalId};

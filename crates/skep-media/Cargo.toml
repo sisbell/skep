@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
-description = "The daemon's media resource (media lane A and the policy of lane B): the reference cell's one parser and the blind cell beside it, the media door the plain write sequence takes, the media gate over the blob store — the limits in force, the hold, the three scopes, the deposit's terms, the floor, the binding — the cell index with its walk at open, the pruner and its pass, and the fetch's composed order. It transports nothing: the routes, the replies and the operator's tools are the daemon's."
+description = "The daemon's media resource (media lane A and the policy of lane B): the media door the plain write sequence takes, the media gate over the blob store — the limits in force, the hold, the three scopes, the deposit's terms, the floor, the binding — the cell index with its walk at open, the pruner and its pass, and the fetch's composed order. It transports nothing: the routes, the replies and the operator's tools are the daemon's."
 readme = "README.md"
 
 [features]
@@ -28,10 +28,13 @@ test-hooks = ["skep-blobs/test-hooks"]
 # the fetch and upload pools are built on (one `Permit` type, the one the
 # daemon's pool hooks return), the operator's notice line, the JSON
 # determinism helpers — the key-sorting `obj` of `/health`'s media object,
-# lowercase hex and its exact inverse, by which the cell's canonical rule
-# reads what the encoder wrote — and the caught panic the walk's catch says
-# at the site the daemon's hook noted.
+# and lowercase hex — and the caught panic the walk's catch says at the site
+# the daemon's hook noted.
 skep-util = { path = "../skep-util" }
+# THE CELL, the crate beneath this one and the client library: its one parser
+# and the classification the door and the fetch read a value by, the prefix
+# test the index runs, and the designation every sidecar key carries.
+skep-cell = { path = "../skep-cell" }
 # THE BLOB STORE (media lane B): Store, Lease, UploadRecord, UploadId —
 # opened under `blobs/` by the gate, which is what reads principal, lock
 # and limits; the pruner's acts, one method each.
@@ -64,7 +67,7 @@ skep-arrangement = { path = "../skep-arrangement" }
 # M10's own bound), which the fetch's three signatures repeat. A type-only
 # edge; nothing of the link store is read here.
 skep-links = { path = "../skep-links" }
-# `/health`'s media object, and the cells' one generic parse.
+# `/health`'s media object.
 serde_json.workspace = true
 # Non-poisoning locks, for the reason skepd's manifest gives: a panic under
 # one releases it with the data as it stands.

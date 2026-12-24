@@ -875,6 +875,17 @@ fn a_page_with_no_list_of_changes_is_no_page() {
     assert_eq!(answering(json!({"changes": []})).changes_key(6).unwrap(), ChangeKey::NoEntry);
 }
 
+/// A board that says it takes uploads takes them; one that says it does not,
+/// that says nothing of them, or whose word is no truth value takes none.
+#[test]
+fn a_board_takes_uploads_only_where_its_health_says_so() {
+    let takes = |body: Value| Health { raw: Vec::new(), body }.takes_uploads();
+    assert!(takes(json!({"media": {"uploads": true}})));
+    for silent in [json!({"media": {"uploads": false}}), json!({"auth": {}}), json!({"media": {}}), json!({"media": {"uploads": "true"}}), json!({"media": {"uploads": 1}})] {
+        assert!(!takes(silent.clone()), "{silent}");
+    }
+}
+
 /// The two origin lists of `/health` are read whole or not at all.
 #[test]
 fn the_origins_health_lists_are_read_whole_or_not_at_all() {

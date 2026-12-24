@@ -1,9 +1,14 @@
 //! The reference cell: the picture cell's v1 schema, its parser and encoder.
 //!
+//! A board keeps a picture, or any other file that is not text, whole in a
+//! store of files, and a document holds this cell in its place. The board
+//! and the client library read and write a cell by this one crate, which
+//! stands beneath both.
+//!
 //! Its rules are `media.md` item 4 — "one reference cell — three fields
 //! beside D13's `type` member", "the v1 cell carries no extent member", "the
 //! hash is BLAKE3"; §Open, one strictness at three parsers — and the
-//! register M-I3 (a). The module holds the picture cell's v1 schema, its one
+//! register M-I3 (a). The crate holds the picture cell's v1 schema, its one
 //! parser under the one canonical rule, its encoder, the designation its
 //! hash function carries, and the kind's address. A leaf: it knows nothing
 //! of the daemon and reads nothing but the bytes it is handed.
@@ -26,11 +31,10 @@
 //! has one form, the bytes a signed body carries are the bytes a reader
 //! parses, and a body with two `hash` members — which would let the daemon
 //! bind one and a reader check the other — is no cell at every parser. The
-//! agreement of the parsers that cannot share this code (the shell's, the
-//! browser page's) is held as PATTERNS P5 holds a reproduced grammar: by the
-//! vector set, `skepd`'s `tests/it/fixtures/media/cells.json`, run against
-//! each in its own gate — this module's test (`cell/tests.rs`) runs it
-//! against this parser.
+//! agreement of a parser that cannot share this code (the browser page's) is
+//! held as PATTERNS P5 holds a reproduced grammar: by the vector set,
+//! `skepd`'s `tests/it/fixtures/media/cells.json`, run against each in its
+//! own gate — this crate's test (`tests.rs`) runs it against this parser.
 //!
 //! **Naming the kind.** A value whose `type` member is [`KIND`] names the
 //! kind whatever the rest of it holds: the write path recognizes a cell by
@@ -45,19 +49,20 @@
 //!
 //! **Two kinds, one classification** (`media.md` item 4, "two schemas, two
 //! vector sets, one classification, one cap"; the blind-document
-//! investigation §5 (i)). The blind document's cell — this module's child
-//! `blind` (`cell/blind.rs`) — is a second kind beside the picture's, and
-//! `classify` reads either kind by its `type` with one generic parse — the
-//! cap, the `{` test, the JSON tree built once, the `type` member read once,
-//! then the kind's own canonical check — so two kinds cost one JSON tree.
-//! `parse` keeps its contract as the picture kind's parser: a value of any
-//! other `type`, the blind kind's included, is `CellRefusal::NotTheKind` to
-//! it, which is what keeps the cell index's one entry path reading the
-//! picture's opening alone; the door and the fetch route read `classify`.
+//! investigation §5 (i)). The blind document's cell — this crate's module
+//! [`blind`] — is a second kind beside the picture's, and [`classify`] reads
+//! either kind by its `type` with one generic parse — the cap, the `{` test,
+//! the JSON tree built once, the `type` member read once, then the kind's own
+//! canonical check — so two kinds cost one JSON tree. [`parse`] keeps its
+//! contract as the picture kind's parser: a value of any other `type`, the
+//! blind kind's included, is `CellRefusal::NotTheKind` to it, which is what
+//! keeps the cell index's one entry path reading the picture's opening alone;
+//! the door, the fetch route and the client's reader of a file read
+//! `classify`.
 //!
 //! **The cap bounds the parse and never the classification** (`media.md`
 //! item 4; the register M-I3 (a)). A body past the cap,
-//! `limits::MAX_CELL_BYTES`, is parsed by no reader of a cell: `serde_json`
+//! [`MAX_CELL_BYTES`], is parsed by no reader of a cell: `serde_json`
 //! builds its whole tree before the first schema check (the record cap's
 //! reason, `skep-identity`'s `payload.rs`), and a canonical cell is under
 //! 140 bytes, so the cap bounds the tree a hostile body can command. But a
@@ -70,14 +75,19 @@
 //! entered a halt mark by the index, whatever cap a later build pins; and
 //! one that opens as neither is `CellRefusal::PastCap`, no cell of any
 //! schema and no entry. The cap is the kind's, every schema's under it — a
-//! schema never raises it. Every pin here is interim; the kind's address is
-//! test-only under the commons media range 3.80–3.89, which no allocation
-//! has filled, and the allocation lands by this one constant and the
-//! fixture's `kind`.
+//! schema never raises it.
+//!
+//! **The pins.** The kind's address, the last of the commons media range
+//! 3.80–3.89, is permanent: it stands in the bytes of every cell a board
+//! keeps, so a cell kept could not be read after a change of it. The cap, the
+//! designation's name and the blind kind's address are interim.
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
 // The blind document's cell: the second kind, a commitment and nothing else,
-// read through this module's classification alone.
-pub(crate) mod blind;
+// read through this crate's classification alone.
+pub mod blind;
 
 use std::fmt::Write as _;
 
@@ -85,16 +95,14 @@ use serde_json::{Map, Value};
 use skep_util::json::{hex_string, parse_lower_hex};
 
 use self::blind::BlindCell;
-use crate::limits::MAX_CELL_BYTES;
 
-/// The cell kind's address, interim and test-only.
+/// The cell kind's address: what marks an uploaded file's cell, for good.
 ///
 /// It is the last ordinal of the commons media range 3.80–3.89 under the
 /// ghost document's type subspace (`1.1.0.1.0.1.0.3.N`, where the credential
 /// kinds sit at `3.1`–`3.3` and the grant at `3.90`), the range `media.md`
-/// names for media and no allocation has filled; taken at the range's top
-/// so the first natural allocations — the typing link's media types — meet
-/// no squatter.
+/// names for media; taken at the range's top so the first natural
+/// allocations — the typing link's media types — meet no squatter.
 pub const KIND: &str = "1.1.0.1.0.1.0.3.89";
 
 /// The designation: the name the cell's schema gives its hash function.
@@ -129,14 +137,33 @@ pub const HASH_BYTES: usize = 32;
 /// encodings), so a JavaScript-backed reader reads the count exactly.
 const MAX_SIZE: u64 = (1 << 53) - 1;
 
+/// The cell's cap: 1 KiB, interim (wire.md §Media).
+///
+/// It is the most bytes the picture cell's parser builds a JSON tree for. A canonical cell is under 140 bytes (the kind's address, 64
+/// hex characters of hash, a sixteen-digit count and the member names), so
+/// the cap is some eight times the largest cell that can parse; what it
+/// bounds is the tree `serde_json` builds before the first schema check for
+/// a body that names the kind and is no cell — which the daemon must parse
+/// to refuse by name (D13's carve-out) — at the record cap's ratio of close
+/// to a hundred times the body (`skep-identity`'s `payload.rs`), under the
+/// serialization lock, per value of an insert. The cap is the kind's and
+/// every schema's under it: a body past it parses as no cell of any schema,
+/// and names a kind only where it opens with that kind's canonical opening.
+/// Its own number and not the record grade's 128 KiB: a cell carries no
+/// entry array, and a cap sized for one would let a hostile insert command a
+/// tree of some twelve megabytes per value for nothing a cell can be.
+pub const MAX_CELL_BYTES: usize = 1024;
+
 /// A parsed cell: the file's hash and its byte count.
 ///
 /// Its `type` is no field — it is the schema's fixed value, which
 /// [`encode`] writes and `parse` demands.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Cell {
-    pub(crate) hash: [u8; HASH_BYTES],
-    pub(crate) size: u64,
+pub struct Cell {
+    /// The BLAKE3 default hash of the file's bytes.
+    pub hash: [u8; HASH_BYTES],
+    /// The file's byte count.
+    pub size: u64,
 }
 
 /// Why bytes are no cell: three classes.
@@ -146,7 +173,7 @@ pub(crate) struct Cell {
 /// one. The classes are every media kind's: a blind cell's parser answers
 /// the same three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CellRefusal {
+pub enum CellRefusal {
     /// Past [`MAX_CELL_BYTES`] and opening as no kind.
     ///
     /// Parsed by no reader of a cell, it names nothing. A past-cap body that
@@ -171,7 +198,7 @@ impl CellRefusal {
     ///
     /// It is the one fact a reader whose null permits a permanent act halts
     /// on.
-    pub(crate) fn names_kind(self) -> bool {
+    pub fn names_kind(self) -> bool {
         matches!(self, CellRefusal::UnknownSchema)
     }
 }
@@ -182,8 +209,8 @@ impl CellRefusal {
 /// §Media, interim in spelling): what the door answers a value naming a
 /// media kind under no pinned schema (its arm 4) and what the index's halt
 /// mark records as its fault. Spelled here, beside the verdict it names, and
-/// nowhere else in this crate but the tests that pin it.
-pub(crate) const UNKNOWN_SCHEMA_TOKEN: &str = "unknown_cell_schema";
+/// nowhere else in this crate.
+pub const UNKNOWN_SCHEMA_TOKEN: &str = "unknown_cell_schema";
 
 /// What a value is to the media kinds: `classify`'s answer.
 ///
@@ -192,7 +219,7 @@ pub(crate) const UNKNOWN_SCHEMA_TOKEN: &str = "unknown_cell_schema";
 /// kind and parsed under no schema this build reads), or neither kind named,
 /// with why.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Class {
+pub enum Class {
     /// The `type` member is the picture kind's: a cell, or the halt.
     Picture(Result<Cell, CellRefusal>),
     /// The `type` member is the blind kind's: a blind cell, or the halt.
@@ -214,7 +241,7 @@ pub(crate) enum Class {
 /// nothing. Total over any bytes, as `parse` is: no panic, no allocation
 /// past the cap's tree, and `serde_json` answers only "is this JSON, and
 /// which" (AUTH-2.1's discipline) — every verdict a schema's own.
-pub(crate) fn classify(bytes: &[u8]) -> Class {
+pub fn classify(bytes: &[u8]) -> Class {
     if bytes.len() > MAX_CELL_BYTES {
         if opens_as(KIND, bytes) {
             return Class::Picture(Err(CellRefusal::UnknownSchema));
@@ -264,7 +291,7 @@ pub(crate) fn classify(bytes: &[u8]) -> Class {
 /// for a value of any other `type`, the blind kind's included, and for bytes
 /// that name no kind within the cap; `CellRefusal::PastCap` for a body past
 /// the cap that opens as no kind.
-pub(crate) fn parse(bytes: &[u8]) -> Result<Cell, CellRefusal> {
+pub fn parse(bytes: &[u8]) -> Result<Cell, CellRefusal> {
     match classify(bytes) {
         Class::Picture(verdict) => verdict,
         Class::Blind(_) => Err(CellRefusal::NotTheKind),
@@ -313,8 +340,8 @@ fn parse_picture(object: &Map<String, Value>, bytes: &[u8]) -> Result<Cell, Cell
 
 /// Returns whether `bytes` open as the picture kind: the cheap prefix test.
 ///
-/// It runs ahead of every parse the cell index makes (`index.rs`'s walk and
-/// entries, the daemon's `commits.rs` prefix test ahead of a commit): past
+/// It runs ahead of every parse the cell index makes (`skep-media`'s walk and
+/// entries, `skep-core`'s prefix test ahead of a commit): past
 /// leading JSON whitespace, the bytes open `{"type":"<the kind's address>"`
 /// — the canonical spelling every pinned schema puts first (D13: one JSON
 /// object naming its kind), so a value that names the kind in that form
@@ -348,7 +375,7 @@ fn opens_as(kind: &str, bytes: &[u8]) -> bool {
 /// whitespace, the members in that order, nothing after the brace. What a
 /// signer composes, what a verifier re-spells, and what `parse` holds its
 /// input to.
-fn encode(cell: &Cell) -> String {
+pub fn encode(cell: &Cell) -> String {
     let mut out = String::with_capacity(160);
     out.push_str("{\"type\":\"");
     out.push_str(KIND);

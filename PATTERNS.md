@@ -398,7 +398,7 @@ its end.
   - `skep_shell::shell::merge`. Each gap and choice of the landing's resolutions (`merge.land`, `resolutions`) is checked against the composition the shell holds. The checks: a gap the rules left unsettled, named once, and no spine's gap of moves (`moves`); a side among its ispans; its own anchor. Each choice is read off the words the shot publishes, at every call while it stands, before any is recorded.
   - `skep_shell::wire` (a document address in one spelling)
   - `skep_cli::args`
-  - `skep_registry::body` and `skep_media::cell` (the canonical rule and the vector sets)
+  - `skep_registry::body` and `skep_cell` (the canonical rule and the vector sets)
   - `skep_identity` (the canonical record)
   - `skep_search::header`
 

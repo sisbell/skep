@@ -54,7 +54,7 @@ fn entries_are_idempotent_per_cell_and_the_base_counts_distinct_hashes_once() {
     assert!(!index.halt(&addr("1.0.1.0.68.0.1.1")));
     let mark = index.first_halt().expect("a halt mark");
     assert_eq!(mark.fault, "unknown_cell_schema");
-    assert_eq!(mark.kind, cell::KIND);
+    assert_eq!(mark.kind, skep_cell::KIND);
     assert_eq!(index.counts(), (6, 2, 1));
     assert_eq!(index.total_base(), 22, "a halt mark counts in no base");
     // The inventory's reads: every reference at the largest size named,
@@ -191,7 +191,7 @@ fn the_walks_landing_says_milliseconds_and_its_refused_thread_the_oss_words() {
 /// The picture cell's canonical form over the empty input's hash, at `size`.
 fn cell_of(size: u64) -> Vec<u8> {
     let hash = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
-    format!(r#"{{"type":"{}","hash":"{hash}","size":{size}}}"#, cell::KIND).into_bytes()
+    format!(r#"{{"type":"{}","hash":"{hash}","size":{size}}}"#, skep_cell::KIND).into_bytes()
 }
 
 /// Checks that the entry at a shot's commit reads the fresh identity by
@@ -228,7 +228,7 @@ fn a_shots_fresh_identity_is_entered_by_stored_piece_a_stretch_skipped_whole() {
     let positions = MAX_REINSERTED_VALUES;
     let (lead, middle) = (400_000usize, 300_000usize);
     let tail = positions - lead - middle - 4;
-    let unknown = format!(r#"{{"type":"{}","hash":"00","size":5,"hash_alg":"sha256-tree"}}"#, cell::KIND).into_bytes();
+    let unknown = format!(r#"{{"type":"{}","hash":"00","size":5,"hash_alg":"sha256-tree"}}"#, skep_cell::KIND).into_bytes();
     let typed = |count: usize| std::iter::repeat_n(Val::new(&b"x"[..]), count);
     let values: Vec<Val> = typed(lead)
         .chain([Val::new(cell_of(5))])

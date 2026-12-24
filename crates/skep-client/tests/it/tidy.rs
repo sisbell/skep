@@ -425,23 +425,23 @@ fn no_file_of_the_merge_names_the_history_module() {
     assert!(faults.is_empty(), "the restore rides the merge, never the merge the restore; these lines name `history`:\n{}", faults.join("\n"));
 }
 
-/// Checks that `meta` and `tree` compile only under the `tree` feature, which
-/// nothing turns on by default.
+/// Checks that `media`, `meta` and `tree` compile only under the `tree`
+/// feature, which nothing turns on by default.
 ///
 /// The library's default build reads no content but credential records
-/// (`src/lib.rs`), and these two read a project's names and its files. Each
+/// (`src/lib.rs`), and these three read a project's names and its files. Each
 /// stands behind the feature on its own `mod` line. The manifest leaves the
 /// feature out of `default` and out of every other feature, so an embedder
 /// gets them by its name alone; it implies `acting`, whose signed body a
 /// link's form gives. The gate's `--features tree` check proves that the
 /// library compiles with it alone; this one that a build without it holds
-/// neither.
+/// none of the three.
 #[test]
-fn the_tree_and_meta_modules_compile_only_under_the_tree_feature_which_is_off_by_default() {
+fn the_tree_meta_and_media_modules_compile_only_under_the_tree_feature_which_is_off_by_default() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    for module in ["meta", "tree"] {
+    for module in ["media", "meta", "tree"] {
         assert!(root.join(format!("src/{module}.rs")).is_file(), "src/{module}.rs: the module this check reads has moved");
         let declared = format!("pub mod {module};");
         let at = lines.iter().position(|l| l.trim() == declared).unwrap_or_else(|| panic!("src/lib.rs declares `{declared}`: the declaration this check reads has moved"));
@@ -457,15 +457,46 @@ fn the_tree_and_meta_modules_compile_only_under_the_tree_feature_which_is_off_by
     assert!(on.is_empty(), "Cargo.toml: another feature turns `tree` on: {on:?}");
 }
 
-/// Checks that no file of `meta` names `tree` in code.
+/// Checks that a client built without the `tree` feature links nothing of a
+/// stored file, and that no client links a crate of the daemon's.
 ///
-/// What a snapshot is, and that a state is made of links, is the tree's to
-/// know (LINK-TYPES-1290): an arrangement that holds the same links and no
-/// snapshot takes `meta` alone, and an import the other way would make the
-/// two one cycle. Comments are exempt, doc links included. The module's own
-/// tests are not: what they need of a tree is a tree's to test.
+/// `skep-cell`, the parser the daemon reads a cell by too, and `blake3` are
+/// optional, and the `tree` feature alone names them. None of the crates the
+/// daemon keeps its stores and its world in is a dependency at all: the
+/// parser stands beneath them, so taking it takes none of them.
 #[test]
-fn no_file_of_the_meta_module_names_the_tree_module() {
+fn a_client_without_the_tree_feature_links_no_cell_and_none_links_the_daemon() {
+    let manifest = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    let table = |name: &str| manifest.lines().skip_while(|l| l.trim() != name).skip(1).take_while(|l| !l.starts_with('[')).filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).collect::<Vec<_>>();
+    let named = |line: &str| line.split(['=', '.']).next().unwrap().trim().to_string();
+    let (features, dependencies) = (table("[features]"), table("[dependencies]"));
+    for own in ["skep-cell", "blake3"] {
+        let line = dependencies.iter().find(|line| named(line) == own).unwrap_or_else(|| panic!("Cargo.toml: no dependency on `{own}`: the line this check reads has moved"));
+        assert!(line.contains("optional = true"), "Cargo.toml: `{own}` is linked by every build: {line}");
+        let naming: Vec<String> = features.iter().filter(|line| line.contains(&format!("{own}\""))).map(|line| named(line)).collect();
+        assert_eq!(naming, ["tree"], "Cargo.toml: the features that turn `{own}` on");
+    }
+    let daemons = ["skepd", "skep-core", "skep-media", "skep-blobs", "skep-engine", "skep-febe", "skep-kernel", "skep-namespace", "skep-content", "skep-arrangement", "skep-links", "skep-retrieval", "skep-discovery", "skep-coordination"];
+    let linked: Vec<String> = dependencies.iter().map(|line| named(line)).filter(|name| daemons.contains(&name.as_str())).collect();
+    assert!(linked.is_empty(), "Cargo.toml: the client links the daemon's own: {linked:?}");
+}
+
+/// Checks that no file of `media` names `tree` in code.
+///
+/// A file a board keeps whole is no part of a file tree: a caller that places
+/// a picture takes `media` alone, and an import the other way would make the
+/// two one cycle, the tree's reader fetching by it. Comments are exempt, doc
+/// links included.
+#[test]
+fn no_file_of_the_media_module_names_the_tree_module() {
+    let (read, paths, faults) = naming_the_tree("media");
+    assert!(read > 0 && paths > 0, "src/media.rs and src/media/: the files this check reads have moved, or it no longer reads the paths they name");
+    assert!(faults.is_empty(), "a stored file knows nothing of a tree; these lines name `tree`:\n{}", faults.join("\n"));
+}
+
+/// Reads every file of the module `of`, and returns how many there are, how
+/// many in-crate paths their code names, and each line that names `tree`.
+fn naming_the_tree(of: &str) -> (usize, usize, Vec<String>) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     assert!(src.join("tree.rs").is_file(), "src/tree.rs: the module this check reads has moved");
     let mut files = Vec::new();
@@ -474,7 +505,7 @@ fn no_file_of_the_meta_module_names_the_tree_module() {
     let (mut read, mut paths, mut faults) = (0, 0, Vec::new());
     for file in &files {
         let module = module_of(&src, file);
-        if module != "meta" && !module.starts_with("meta::") {
+        if module != of && !module.starts_with(&format!("{of}::")) {
             continue;
         }
         read += 1;
@@ -489,6 +520,19 @@ fn no_file_of_the_meta_module_names_the_tree_module() {
             }
         }
     }
+    (read, paths, faults)
+}
+
+/// Checks that no file of `meta` names `tree` in code.
+///
+/// What a snapshot is, and that a state is made of links, is the tree's to
+/// know (LINK-TYPES-1290): an arrangement that holds the same links and no
+/// snapshot takes `meta` alone, and an import the other way would make the
+/// two one cycle. Comments are exempt, doc links included. The module's own
+/// tests are not: what they need of a tree is a tree's to test.
+#[test]
+fn no_file_of_the_meta_module_names_the_tree_module() {
+    let (read, paths, faults) = naming_the_tree("meta");
     assert!(read > 0 && paths > 0, "src/meta.rs and src/meta/: the files this check reads have moved, or it no longer reads the paths they name");
     assert!(faults.is_empty(), "the forms of the name links know nothing of a state; these lines name `tree`:\n{}", faults.join("\n"));
 }

@@ -14,10 +14,10 @@
 //! chunk, its two deadlines and the pruner's cadence — are `skepd`'s
 //! `limits.rs`; the media resource's own numbers — the per-file cap, the
 //! fetch pool and its two intervals, the upload pool, the default
-//! per-account limit's share and floor, the standing-uploads bound, the
-//! logs' compaction trigger and its minimum, and the picture cell's cap —
-//! are `skep_media::limits`'s, each `pub` there where another crate reads it
-//! and crate-private where none does.
+//! per-account limit's share and floor, the standing-uploads bound, and the
+//! logs' compaction trigger and its minimum — are `skep_media::limits`'s,
+//! each `pub` there where another crate reads it and crate-private where none
+//! does; and the picture cell's cap is `skep-cell`'s.
 
 use std::time::Duration;
 

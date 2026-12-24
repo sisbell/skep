@@ -13,7 +13,12 @@
 //! [`Authed::Closed`] for AUTH-5.66's `closed` arm — the one reader of the
 //! death signal beside [`Board::session_close`], which presents its token
 //! through [`Board::exchange`] and reads the signal as
-//! [`CloseAnswer::already_dead`] (wire.md §Sessions). A request that
+//! [`CloseAnswer::already_dead`] (wire.md §Sessions). A request whose body or
+//! whose answer streams rides that exchange's twin, [`Board::authed_stream`],
+//! which reads the signal off its head the same way, as
+//! [`AuthedStream::Closed`]; what sends a file and what fetches one, the
+//! `media` module behind the `tree` feature, read no header of the session
+//! for themselves. A request that
 //! presents no token cannot meet that signal, and the board settles it
 //! once: [`Board::guest`], the token-free answers of `op_at` and `changes`,
 //! and `changes_key`, which presents no token at all, halt on it as a fault
@@ -54,13 +59,14 @@
 //! `/changes` feed consumer" holds of that build as written.
 
 use std::fmt;
+use std::io::Read;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use skep_identity::{BoardTerm, Fingerprint, PublicKey};
 
-use crate::dial::{Dialer, Request, Response};
+use crate::dial::{Dialer, Request, RequestHead, Response, StreamedResponse};
 use crate::halt::{Halt, Refused};
 use crate::origin::Origin;
 
@@ -187,6 +193,15 @@ impl Health {
     /// `None` where the answer does not say it, as [`Health::origins`].
     pub fn signed_origins(&self) -> Option<Vec<&str>> {
         self.list("signed_origins")
+    }
+
+    /// Returns whether the board takes uploads: `media.uploads`.
+    ///
+    /// `false` where the member is absent or no truth value: a board that
+    /// does not say it takes them is asked for none, since the other guess
+    /// would send it bytes to refuse (MEDIA-1151).
+    pub fn takes_uploads(&self) -> bool {
+        self.body["media"]["uploads"].as_bool().unwrap_or(false)
     }
 
     /// Returns `log_position` — the committed head.
@@ -432,6 +447,17 @@ pub enum Authed {
     ///
     /// It is the death signal (wire.md §Sessions) — AUTH-5.66's `closed` arm.
     Closed(Response),
+}
+
+/// One authenticated exchange's two outcomes where its bodies stream.
+///
+/// It is [`Authed`]'s twin, the answer's body still to be read.
+#[derive(Debug)]
+pub enum AuthedStream {
+    /// The answer, with no death signal on its head.
+    Response(StreamedResponse),
+    /// The answer rode `Skepd-Session: closed`: the token is dead.
+    Closed(StreamedResponse),
 }
 
 /// `POST /op`'s answer.
@@ -798,7 +824,7 @@ impl Rejection {
 /// Returns a non-200 transport refusal as the family's `Refused` member.
 ///
 /// The refusal's body is `{"error": "<name>", "detail": …?}`.
-fn transport_refused(resp: &Response) -> Halt {
+pub(crate) fn transport_refused(resp: &Response) -> Halt {
     let body: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
     Halt::Refused(Refused {
         status: resp.status,
@@ -809,7 +835,7 @@ fn transport_refused(resp: &Response) -> Halt {
     })
 }
 
-fn json_of(resp: &Response) -> Result<Value, Halt> {
+pub(crate) fn json_of(resp: &Response) -> Result<Value, Halt> {
     json_of_body(&resp.body)
 }
 
@@ -937,6 +963,26 @@ impl Board {
         };
         let resp = self.exchange(&req)?;
         Ok(if resp.session_closed() { Authed::Closed(resp) } else { Authed::Response(resp) })
+    }
+
+    /// Makes one authenticated exchange whose bodies stream.
+    ///
+    /// It is the twin of [`Board::authed`].
+    ///
+    /// The token rides in `Skepd-Session` where one rides, `body` is written
+    /// where `head` declares one, and the death signal on the answer's head
+    /// is returned as [`AuthedStream::Closed`]. The headers of an interim
+    /// answer are passed over.
+    ///
+    /// # Errors
+    ///
+    /// [`Halt::Dial`] where the dialer fails.
+    pub fn authed_stream(&self, token: Option<&Token>, mut head: RequestHead, body: &mut dyn Read) -> Result<AuthedStream, Halt> {
+        if let Some(t) = token {
+            head.headers.push(("Skepd-Session".to_string(), t.as_str().to_string()));
+        }
+        let resp = self.dialer.stream(&self.dialed, &head, body, &mut |_| {})?;
+        Ok(if resp.session_closed() { AuthedStream::Closed(resp) } else { AuthedStream::Response(resp) })
     }
 
     /// Reads `GET /health` (AUTH-6.13), the body whole.

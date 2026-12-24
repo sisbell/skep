@@ -7,7 +7,8 @@ replies, the history service, the operator's tools and the process are
 `skepd`'s, the crate over this one. It depends on the engine — the daemon's
 two crates are what the Engine Composition Contract permits, the as-built
 list kept in `skep-engine`'s crate doc — on `skep-media` for the cell index
-the commits enter, and on `skep-util`.
+the commits enter, on `skep-cell` for the prefix test ahead of it, and on
+`skep-util`.
 
 Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
 

@@ -103,10 +103,10 @@ use std::time::Duration;
 
 use parking_lot::{Condvar, Mutex};
 use skep_blobs::{ExpiryFailed, LogSize, LogStop, Store};
+use skep_cell::PINNED_DESIGNATIONS;
 #[cfg(any(test, feature = "test-hooks"))]
 use skep_util::notice::{self, Class};
 
-use crate::cell::PINNED_DESIGNATIONS;
 use crate::gate::{MediaGate, STORE_DIR};
 use crate::limits::{COMPACTION_MIN_LINES, COMPACTION_TRIGGER};
 

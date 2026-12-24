@@ -31,6 +31,7 @@ in the list below: a crate may depend only on crates listed above it.
 - `skep-kernel` — transactions, the journal, checkpoints and recovery.
 - `skep-util` — the support crate: the utilities two or more crates take
   and none owns.
+- `skep-cell` — the reference cell a document holds for a stored file.
 - `skep-blobs` — the blob store: the deposited files, the partial uploads,
   the upload records and the leases.
 - `skep-git` — the one start of git, and the readers of its listings and

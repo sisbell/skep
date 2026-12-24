@@ -19,6 +19,7 @@ members = [
     "crates/skep-address",
     "crates/skep-blobs",
     "crates/skep-util",
+    "crates/skep-cell",
     "crates/skep-media",
     "crates/skep-core",
     "crates/skep-registry",

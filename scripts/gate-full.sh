@@ -154,6 +154,11 @@ RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" \
 # fails the gate before any test runs.
 cargo check -p skep-util || exit $?
 
+# skep-cell, the cell's one parser beneath the media crate and the client:
+# `serde_json` and skep-util alone, no feature. Checked alone here for the
+# same reason.
+cargo check -p skep-cell || exit $?
+
 # skep-resolve's library without the signer — every test build turns
 # skep-signature's `sign` on (the crate's own dev-dependency, and in the
 # workspace's builds skep-mcp's dependency, skep-client's default `acting`
@@ -209,8 +214,8 @@ cargo nextest run -p skepd --all-features --profile full \
     || exit $?
 
 # Every intra-doc link in skepd, skep-core, skep-media, skep-signature,
-# skep-resolve, skep-search, skep-blobs, skep-util, skep-registry and
-# skep-http resolves —
+# skep-resolve, skep-search, skep-blobs, skep-util, skep-cell,
+# skep-registry and skep-http resolves —
 # a private item's too, and a link resolves only where its module could
 # name the target in code, so a narrowing that strands a link fails here
 # rather than in a reader's hands. skep-search's docs link its three
@@ -220,7 +225,7 @@ cargo nextest run -p skepd --all-features --profile full \
 # rename strands without a word from the compiler; skep-http's map links
 # its two private modules' items through the root's re-exports the same way.
 RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" \
-    cargo doc -p skepd -p skep-core -p skep-media -p skep-signature -p skep-resolve -p skep-search -p skep-blobs -p skep-util -p skep-registry -p skep-http --lib --no-deps --document-private-items --all-features \
+    cargo doc -p skepd -p skep-core -p skep-media -p skep-signature -p skep-resolve -p skep-search -p skep-blobs -p skep-util -p skep-cell -p skep-registry -p skep-http --lib --no-deps --document-private-items --all-features \
     || exit $?
 
 # skep-provision's binary without `test-hooks` — every test build turns it on

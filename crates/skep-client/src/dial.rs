@@ -9,10 +9,12 @@
 //! so a client opens a fresh `TcpStream` per call (wire.md §Transport); the
 //! request head is written out — `Host: <authority>` (brackets kept for an
 //! IPv6 literal), `Connection: close`, `Content-Type: application/json`
-//! where a body follows, `Content-Length` as the body's length in ASCII
-//! decimal — the body follows, the answer is read to close and its
-//! `Content-Length` checked against what arrived: a short body is a broken
-//! connection, never an answer. So is a head cut short: in both forms of the
+//! where a body follows and the caller names no type of its own among its
+//! headers — a type the caller names stands in its place — `Content-Length`
+//! as the body's length in ASCII decimal — the body follows, the answer is
+//! read to close and its `Content-Length` checked against what arrived: a
+//! short body is a broken connection, never an answer. So is a head cut short:
+//! in both forms of the
 //! dial, an answer that closes before its head's blank line is
 //! [`DialError::Io`] where nothing arrived or what arrived opens as a status
 //! line does (`HTTP/1.`, or a prefix of it) — a board that hung up — and
@@ -24,6 +26,15 @@
 //! signature knows nothing about (§9 item 24). A `Dialer` never rewrites the
 //! origin string it is handed (§1.4): a transport that changed the origin
 //! under its caller would sign one string and dial another.
+//!
+//! **An answer given while a body is written.** A board may refuse a streamed
+//! body with part of it written: it answers, and closes with the rest unread.
+//! The next write then fails, and the answer is the one fact that says why. So
+//! a write of the body that fails, for any cause but a timeout, is followed by
+//! a read of the answer's head: a whole head is the answer, and where none
+//! stands the write's own fault is returned. A close with bytes unread may
+//! reset the connection and lose the answer on its way, so a caller that must
+//! know what became of its request asks the board.
 //!
 //! **Timeouts.** Connect 5 s, read/write 10 s a call for the frames
 //! (skep-mcp's constants — a skepd op is milliseconds even under fsync), and
@@ -219,6 +230,16 @@ impl Headers {
     pub fn get(&self, name: &str) -> Option<&str> {
         self.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
+
+    /// Returns whether the death signal is among them.
+    fn session_closed(&self) -> bool {
+        self.get("Skepd-Session").is_some_and(|v| v.trim() == "closed")
+    }
+
+    /// Returns the length they declare of the body, where they declare one.
+    fn body_length(&self) -> Option<u64> {
+        self.get("Content-Length").and_then(|v| v.trim().parse().ok())
+    }
 }
 
 /// One whole answer: the status, the headers and the body.
@@ -240,7 +261,7 @@ impl Response {
     /// The signal is wire.md §Sessions': the one fact the board's `authed`
     /// exchange reads off a response (P28).
     pub fn session_closed(&self) -> bool {
-        self.headers.get("Skepd-Session").is_some_and(|v| v.trim() == "closed")
+        self.headers.session_closed()
     }
 }
 
@@ -255,6 +276,47 @@ pub struct StreamedResponse {
     pub headers: Headers,
     /// A reader over the body, cut to a declared `Content-Length`.
     pub body: Box<dyn Read + Send>,
+}
+
+impl StreamedResponse {
+    /// Returns whether the death signal rides this answer's head.
+    ///
+    /// It is [`Response::session_closed`]'s, over a body still to be read.
+    pub fn session_closed(&self) -> bool {
+        self.headers.session_closed()
+    }
+
+    /// Returns the length the head declares of the body, if it does.
+    pub fn declared(&self) -> Option<u64> {
+        self.headers.body_length()
+    }
+
+    /// Reads the rest of the answer, of at most `most` bytes of body.
+    ///
+    /// It is for an answer that is a document and no file: a refusal, or what
+    /// a board says of a body it took.
+    ///
+    /// # Errors
+    ///
+    /// [`DialError::TooLarge`] where the body runs past `most`, read no
+    /// further; [`DialError::Timeout`] or [`DialError::Io`] where a read
+    /// fails; and [`DialError::Truncated`] where the body ends short of the
+    /// length its head declares, which is a broken connection and no answer.
+    pub fn whole(self, most: usize) -> Result<Response, DialError> {
+        let declared = self.declared();
+        let mut body = Vec::new();
+        self.body.take(most as u64 + 1).read_to_end(&mut body).map_err(|e| match e.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => DialError::Timeout(format!("read the answer's body: {e}")),
+            _ => DialError::Io(format!("read the answer's body: {e}")),
+        })?;
+        if body.len() > most {
+            return Err(DialError::TooLarge { cap: most });
+        }
+        match declared.and_then(|declared| usize::try_from(declared).ok()) {
+            Some(declared) if body.len() < declared => Err(DialError::Truncated { declared, got: body.len() }),
+            _ => Ok(Response { status: self.status, headers: self.headers, body }),
+        }
+    }
 }
 
 impl fmt::Debug for StreamedResponse {
@@ -417,7 +479,13 @@ pub trait Dialer: Send + Sync {
     /// over its body — read to close, or dropped by the caller — under a read
     /// timeout that scales with the declared size. Where the board answers a
     /// final status instead of the interim one, no body byte is written and
-    /// that head is the answer.
+    /// that head is the answer. A head the board gives while the body is
+    /// being written is the answer too, the rest of the body unsent; it can
+    /// be lost where the board closes with bytes unread, and the write's own
+    /// fault is then what is returned.
+    ///
+    /// A `Content-Type` among the head's headers stands in the place of the
+    /// dialer's own.
     ///
     /// # Errors
     ///
@@ -664,7 +732,8 @@ impl PlainHttp {
     /// Returns the request head's bytes.
     ///
     /// The daemon refuses a `Content-Length` with any non-digit, so the
-    /// length is ASCII decimal and nothing else.
+    /// length is ASCII decimal and nothing else. A body is called JSON where
+    /// the caller's `headers` name no `Content-Type` of its own.
     fn head_bytes(
         origin: &Origin,
         method: Method,
@@ -679,7 +748,7 @@ impl PlainHttp {
             method.as_str(),
             origin.authority()
         );
-        if has_body {
+        if has_body && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("Content-Type")) {
             head.push_str("Content-Type: application/json\r\n");
         }
         if let Some(n) = content_length {
@@ -809,23 +878,12 @@ impl Dialer for PlainHttp {
         if has_body {
             if status == 100 {
                 on_interim(&headers);
-                let mut buf = [0u8; 64 * 1024];
-                loop {
-                    let n = body.read(&mut buf).map_err(|e| io_fault(origin, "read body", e))?;
-                    if n == 0 {
-                        break;
-                    }
-                    reader.conn.write_all(&buf[..n]).map_err(|e| io_fault(origin, "write body", e))?;
-                }
-                let (s, h) = reader.head(origin)?;
-                status = s;
-                headers = h;
+                (status, headers) = reader.send_body(origin, body)?;
             }
             // A final status instead of the interim one: the body is not
             // sent, and that head is the answer.
         }
-        let content_length = headers.get("Content-Length").and_then(|v| v.trim().parse::<u64>().ok());
-        let body: Box<dyn Read + Send> = match content_length {
+        let body: Box<dyn Read + Send> = match headers.body_length() {
             Some(n) => Box::new(reader.into_body().take(n)),
             None => Box::new(reader.into_body()),
         };
@@ -977,6 +1035,34 @@ struct HeadReader {
 impl HeadReader {
     fn new(conn: Box<dyn Conn>) -> HeadReader {
         HeadReader { conn, buffered: Vec::new() }
+    }
+
+    /// Writes a request's body and reads the head that answers it.
+    ///
+    /// A write that fails for any cause but a timeout is followed by a read of
+    /// the head: a board that refuses a body part written answers and closes
+    /// with the rest unread, so the write fails with the answer waiting. A
+    /// whole head there is the answer, the rest of `body` left unread.
+    ///
+    /// # Errors
+    ///
+    /// `body`'s own fault, as `io_fault` names it; the write's, where it is a
+    /// timeout or no whole head follows it; and [`HeadReader::head`]'s, once
+    /// the whole body is written.
+    fn send_body(&mut self, origin: &Origin, body: &mut dyn Read) -> Result<(u16, Headers), DialError> {
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = body.read(&mut buf).map_err(|e| io_fault(origin, "read body", e))?;
+            if n == 0 {
+                return self.head(origin);
+            }
+            if let Err(e) = self.conn.write_all(&buf[..n]) {
+                return match io_fault(origin, "write body", e) {
+                    late @ DialError::Timeout(_) => Err(late),
+                    fault => self.head(origin).map_err(|_| fault),
+                };
+            }
+        }
     }
 
     /// Reads the next head off the connection.

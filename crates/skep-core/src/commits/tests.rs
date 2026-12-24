@@ -200,7 +200,7 @@ fn each_write_states_which_addresses_may_hold_a_cell() {
     let doc = crate::codec::wire_address("1.0.1.0.1").expect("a test address");
     let cell = format!(
         r#"{{"type":"{}","hash":"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262","size":5}}"#,
-        skep_media::cell::KIND
+        skep_cell::KIND
     );
     let insert = Op::Insert {
         doc: doc.clone(),
@@ -490,7 +490,7 @@ fn a_set_arrangement_row_names_its_draft_and_carries_the_base_and_merge_it_named
     // first, names the kind by its prefix.
     let cell = format!(
         r#"{{"type":"{}","hash":"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262","size":5}}"#,
-        skep_media::cell::KIND
+        skep_cell::KIND
     );
     let cell = skep_febe::Val::new(cell.as_bytes());
     let prose = |bytes: &[u8]| bytes.iter().map(|b| skep_febe::Val::new(vec![*b])).collect::<Vec<_>>();

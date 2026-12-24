@@ -2,15 +2,15 @@
 //!
 //! They are the per-file cap, the fetch pool and its two intervals, the
 //! upload pool, the default per-account limit's share and floor, the
-//! standing-uploads bound, the logs' compaction trigger and its minimum, and
-//! the picture cell's cap. A number is `pub` where another crate reads it
-//! and crate-private where none does. The daemon reads the per-file cap on
+//! standing-uploads bound, and the logs' compaction trigger and its minimum.
+//! A number is `pub` where another crate reads it and crate-private where
+//! none does. The daemon reads the per-file cap on
 //! the blob route's request body, the two pools' counts in its worker
 //! minimum, the standing-uploads bound in a refusal's face and the default
 //! limit's share and floor in its binary's help; its pruner suite reads the
 //! compaction trigger and its minimum. The fetch's two intervals are read
-//! through `serve::Progress` alone, and the cell's cap through the one
-//! classification. The daemon's own bounds (the request-body caps, the
+//! through `serve::Progress` alone. The cell's cap is `skep-cell`'s, beside
+//! the parser it bounds. The daemon's own bounds (the request-body caps, the
 //! change feed's page bounds, the streaming arm's chunk and its two
 //! deadlines, the pruner's cadence) stay the daemon's.
 
@@ -140,21 +140,3 @@ pub const COMPACTION_TRIGGER: usize = 4;
 /// whatever its ratio, so a small board's logs are not rewritten per pass
 /// for a handful of retirements.
 pub const COMPACTION_MIN_LINES: usize = 1024;
-
-/// The cell's cap: 1 KiB, interim (wire.md §Media).
-///
-/// It is the most bytes the picture cell's parser (`cell.rs`) builds a JSON
-/// tree for. A canonical cell is under 140 bytes (the kind's address, 64
-/// hex characters of hash, a sixteen-digit count and the member names), so
-/// the cap is some eight times the largest cell that can parse; what it
-/// bounds is the tree `serde_json` builds before the first schema check for
-/// a body that names the kind and is no cell — which the daemon must parse
-/// to refuse by name (D13's carve-out) — at the record cap's ratio of close
-/// to a hundred times the body (`skep-identity`'s `payload.rs`), under the
-/// serialization lock, per value of an insert. The cap is the kind's and
-/// every schema's under it: a body past it parses as no cell of any schema,
-/// and names a kind only where it opens with that kind's canonical opening.
-/// Its own number and not the record grade's 128 KiB: a cell carries no
-/// entry array, and a cap sized for one would let a hostile insert command a
-/// tree of some twelve megabytes per value for nothing a cell can be.
-pub(crate) const MAX_CELL_BYTES: usize = 1024;

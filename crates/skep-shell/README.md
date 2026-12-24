@@ -189,9 +189,10 @@ refuses each `no_own_node`.
 ## Where the library stops at this pin
 
 `upload` and `restore`, the media rows, answer `not_reached` (the past
-state's two `history` rows are others): the media walk (the PUT and
-its resume, the create, the cell's insert, the typing link) is the shell's
-lane's and `skep-client` holds no media module. `fetch` reaches the
+state's two `history` rows are others). Of the media walk, the sending (the
+PUT and its resume) and the fetch held to a cell are in `skep-client`, behind
+its `tree` feature, which this shell does not turn on; the create, the cell's
+insert and the typing link are not. `fetch` reaches the
 dialer's streamed form — the bytes the daemon checked against the cell —
 and runs none of the client-side recovery order. `bind` takes the hop's
 landing and compares no genesis whole (the anchor files' pick is a window's).

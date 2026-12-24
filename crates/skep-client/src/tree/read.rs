@@ -50,6 +50,11 @@
 //! again as its halves; a part of a file or of its names, for what the
 //! board's refusal says fits, and else as its halves
 //! ([`read_parts`](crate::board::parts::read_parts)).
+//!
+//! **A file that is not text** stands in its document as a cell, which the
+//! board keeps the file of ([`media`](crate::media)). A reader gives the file
+//! it names, fetched and held to the cell, and never the cell's own bytes;
+//! [`Reader::cell`] gives the cell alone.
 
 mod bytes;
 mod find;
@@ -69,12 +74,13 @@ use crate::board::{answer_too_large, link_value_page_listed, link_values, read_l
 use crate::dial::DialError;
 use crate::halt::Halt;
 use crate::hex;
+use crate::media::fetch::FetchFault;
 use crate::meta::{self, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
 
 use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, Text, Tree};
 
-pub use bytes::{ExtentFault, FileBytes};
+pub use bytes::{ExtentFault, FileBytes, FileCell};
 pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, Made, Name, NamesOf, Notice, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
 
 #[cfg(test)]
@@ -300,6 +306,47 @@ pub enum Refusal {
         /// The most the caller takes.
         most: u64,
     },
+    /// The file the board keeps whole is longer than the caller takes.
+    ///
+    /// It is so by the size its cell states, and nothing of it was fetched.
+    StoredTooLong {
+        /// The version, or the document in a private tree.
+        address: String,
+        /// The size its cell states.
+        size: u64,
+        /// The most the caller takes.
+        most: u64,
+    },
+    /// The version holds a cell and something else.
+    ///
+    /// A file kept whole is one position, its cell, so what this version says
+    /// is no one file (TREE-1377).
+    CellNotAlone {
+        /// The version, or the document in a private tree.
+        address: String,
+    },
+    /// The version holds a blind document's cell.
+    ///
+    /// Its owner keeps the file, and the board has none of it.
+    BlindCell {
+        /// The version, or the document in a private tree.
+        address: String,
+    },
+    /// The version holds a cell of no schema this build reads.
+    ///
+    /// Its value names a media kind, and is never taken for a file's bytes
+    /// (MEDIA-1093).
+    UnknownCell {
+        /// The version, or the document in a private tree.
+        address: String,
+    },
+    /// The file a cell names was not fetched, or is not that file.
+    Stored {
+        /// The version, or the document in a private tree.
+        address: String,
+        /// Why.
+        fault: Box<FetchFault>,
+    },
     /// The file holds a run of a document that is not the reader's to read,
     /// so none of it is answered (TREE-1050).
     WithheldRun {
@@ -350,6 +397,11 @@ impl fmt::Display for Refusal {
             Refusal::NotAFile { snapshot, path } => write!(f, "`{path}` is a symlink in the state {snapshot}"),
             Refusal::NoExtent { address, fault } => write!(f, "how long {address} is cannot be told: {fault}"),
             Refusal::TooLong { address, extent, most } => write!(f, "{address} holds {extent} positions, past the {most} asked for"),
+            Refusal::StoredTooLong { address, size, most } => write!(f, "the file at {address} is {size} bytes, past the {most} asked for"),
+            Refusal::CellNotAlone { address } => write!(f, "{address} holds a stored file and something else beside it, which is no one file"),
+            Refusal::BlindCell { address } => write!(f, "the file at {address} is kept by its owner, and the board has none of it"),
+            Refusal::UnknownCell { address } => write!(f, "{address} names a stored file in a form this build does not read"),
+            Refusal::Stored { address, fault } => write!(f, "the file at {address} was not read: {fault}"),
             Refusal::WithheldRun { address, origin } => write!(f, "{address} holds words of {origin}, which is not yours to read"),
             Refusal::Folder { path, error } => write!(f, "{}: {error}", path.display()),
         }

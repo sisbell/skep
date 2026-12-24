@@ -12,11 +12,11 @@ use super::*;
 const HASH: &str = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
 
 fn canonical() -> Vec<u8> {
-    format!(r#"{{"type":"{}","hash":"{HASH}","size":5}}"#, cell::KIND).into_bytes()
+    format!(r#"{{"type":"{}","hash":"{HASH}","size":5}}"#, skep_cell::KIND).into_bytes()
 }
 
 fn unknown_schema() -> Vec<u8> {
-    format!(r#"{{"type":"{}","hash":"{HASH}","size":5,"hash_alg":"sha256-tree"}}"#, cell::KIND)
+    format!(r#"{{"type":"{}","hash":"{HASH}","size":5,"hash_alg":"sha256-tree"}}"#, skep_cell::KIND)
         .into_bytes()
 }
 
@@ -103,7 +103,7 @@ fn the_insert_arms_and_the_owners_shot_over_the_genesis_world() {
     );
     let mut past_cap = canonical();
     past_cap.truncate(past_cap.len() - 1);
-    past_cap.extend_from_slice(format!(r#","pad":"{}"}}"#, "x".repeat(crate::limits::MAX_CELL_BYTES)).as_bytes());
+    past_cap.extend_from_slice(format!(r#","pad":"{}"}}"#, "x".repeat(skep_cell::MAX_CELL_BYTES)).as_bytes());
     assert_eq!(
         door(insert(&draft, past_cap), SYSTEM_PRINCIPAL),
         Some(MediaRefusal::UnknownCellSchema),
@@ -113,7 +113,7 @@ fn the_insert_arms_and_the_owners_shot_over_the_genesis_world() {
     assert_eq!(door(insert(&draft, vec![0x0b, 1, 0, 1, 2]), SYSTEM_PRINCIPAL), None, "a def");
     // THE BLIND KIND's column: admitted into a draft with no store
     // consulted, `published_target` into H, the halt on its malformed body.
-    let blind = crate::cell::blind::encode(&crate::cell::blind::BlindCell { commitment: [0xcd; 32] })
+    let blind = skep_cell::blind::encode(&skep_cell::blind::BlindCell { commitment: [0xcd; 32] })
         .into_bytes();
     let mut blind_sized = blind.clone();
     blind_sized.splice(blind.len() - 1.., br#","size":5}"#.iter().copied());
@@ -192,7 +192,7 @@ fn the_insert_arms_and_the_owners_shot_over_the_genesis_world() {
     let bytes = b"hello";
     let hex = blake3::hash(bytes).to_hex();
     let real =
-        || format!(r#"{{"type":"{}","hash":"{hex}","size":5}}"#, cell::KIND).into_bytes();
+        || format!(r#"{{"type":"{}","hash":"{hex}","size":5}}"#, skep_cell::KIND).into_bytes();
     let (draft2, _) = engine
         .namespace()
         .create_new_document(SYSTEM_PRINCIPAL, &system_account(), Some(false))
@@ -257,7 +257,7 @@ fn the_insert_arms_and_the_owners_shot_over_the_genesis_world() {
     );
     assert_eq!(door(shot2(), SYSTEM_PRINCIPAL), None, "the owner's shot too");
     let wrong_size =
-        format!(r#"{{"type":"{}","hash":"{hex}","size":4}}"#, cell::KIND).into_bytes();
+        format!(r#"{{"type":"{}","hash":"{hex}","size":4}}"#, skep_cell::KIND).into_bytes();
     assert_eq!(
         door(insert(&draft2, wrong_size), SYSTEM_PRINCIPAL),
         Some(MediaRefusal::UnboundCell),
@@ -342,7 +342,7 @@ fn an_edits_values_take_the_inserts_arms_whichever_change_holds_them() {
     // THE BINDING MADE REAL: five bytes under the principal's own lease.
     let bytes = b"hello";
     let hex = blake3::hash(bytes).to_hex();
-    let real = || format!(r#"{{"type":"{}","hash":"{hex}","size":5}}"#, cell::KIND).into_bytes();
+    let real = || format!(r#"{{"type":"{}","hash":"{hex}","size":5}}"#, skep_cell::KIND).into_bytes();
     assert_eq!(door(edit(&draft, real()), SYSTEM_PRINCIPAL), Some(MediaRefusal::UnboundCell));
     let key = MediaGate::key(SYSTEM_PRINCIPAL);
     let (now, store, interval) = (gate.now_ms(), gate.store(), Duration::from_millis(1_000_000));

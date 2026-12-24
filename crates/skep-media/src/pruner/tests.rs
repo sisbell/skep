@@ -95,7 +95,7 @@ fn an_expired_upload_a_stream_holds_is_left_to_that_streams_end() {
 fn a_failed_expiry_never_skips_the_unreferenced_files() {
     use skep_namespace::PrincipalId;
 
-    use crate::cell::DESIGNATION;
+    use skep_cell::DESIGNATION;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let gate = ready_gate(dir.path());
@@ -150,7 +150,7 @@ fn a_failed_expiry_never_skips_the_unreferenced_files() {
 fn a_failed_expiry_never_strands_the_uploads_after_it() {
     use skep_namespace::PrincipalId;
 
-    use crate::cell::DESIGNATION;
+    use skep_cell::DESIGNATION;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let gate = ready_gate(dir.path());
@@ -210,7 +210,7 @@ fn a_failed_expiry_never_strands_the_uploads_after_it() {
 fn a_file_step_c_cannot_take_never_strands_the_files_after_it() {
     use skep_namespace::PrincipalId;
 
-    use crate::cell::DESIGNATION;
+    use skep_cell::DESIGNATION;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let gate = ready_gate(dir.path());
@@ -304,7 +304,7 @@ impl Drop for Sabotage<'_> {
 fn a_file_whose_aside_will_not_unlink_is_left_to_the_aside_loop() {
     use skep_namespace::PrincipalId;
 
-    use crate::cell::DESIGNATION;
+    use skep_cell::DESIGNATION;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let gate = ready_gate(dir.path());

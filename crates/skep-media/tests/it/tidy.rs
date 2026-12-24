@@ -2,10 +2,10 @@
 //! crate for its own two layers, which `ARCHITECTURE.md` §Rules that hold
 //! across files names — THE RESOURCE: the door, the gate, the index, the pools,
 //! the pruner and the serve, which name one another sideways and the leaves
-//! below; over THE LEAVES: the cell with its child the blind cell, and the
-//! limits, which name nothing of the resource. The daemon, the stores, the blob
-//! store and `skep-util` are other crates: a path into one is a path outside
-//! this crate, which this check reads as it reads any other crate's.
+//! below; over THE LEAVES: the limits, which name nothing of the resource. The
+//! daemon, the stores, the blob store and `skep-util` are other crates: a path
+//! into one is a path outside this crate, which this check reads as it reads
+//! any other crate's.
 //!
 //! Every in-crate module a `src/` file names in code — the leading module
 //! segments of each `crate::…`, `super::…` and `self::…` path, a brace
@@ -46,9 +46,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("pools", 0),
     ("pruner", 0),
     ("serve", 0),
-    // 1 — the leaves: the cell — its child `cell::blind` takes this row —
-    // and the limits.
-    ("cell", 1),
+    // 1 — the leaves: the limits.
     ("limits", 1),
 ];
 

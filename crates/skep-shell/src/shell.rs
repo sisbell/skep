@@ -161,11 +161,13 @@
 //! is reissued within the call are the hold's to say — the standing hold's
 //! cause asked once more there as the door's check behind the shell's, for
 //! a follower write sent at its burst's ack — and what a signed
-//! session's attest signs is `SessionEntry::attest`'s. Where the library
-//! does not reach a row at this pin — `upload` and `restore`, the media rows,
-//! whose walk is not in `skep-client` (the past state's two `history` rows
-//! are others) — the call answers `not_reached` naming where it stops,
-//! never a silent stub; `fetch` reaches the dialer's streamed form and no
+//! session's attest signs is `SessionEntry::attest`'s. Where this shell does
+//! not reach a row — `upload` and `restore`, the media rows (the past state's
+//! two `history` rows are others) — the call answers `not_reached` naming
+//! where it stops, never a silent stub: `skep-client` sends a file and fetches
+//! one held to its cell, behind its `tree` feature, which this shell does not
+//! turn on, and holds nothing that makes a picture's document, inserts its
+//! cell or links its type; `fetch` reaches the dialer's streamed form and no
 //! further (the §Recovery order of the media design is not run here).
 
 use std::collections::HashMap;
@@ -2302,11 +2304,12 @@ impl Shell {
         }
     }
 
-    /// Answers `upload(session, target)`: not reached at this pin.
+    /// Answers `upload(session, target)`: not reached.
     ///
-    /// `skep-client` holds no media module for `media.md`'s walk (the PUT and
-    /// its resume, the create, the cell's insert, the typing link); the
-    /// provider would take a path.
+    /// Of `media.md`'s walk, `skep-client` holds the sending (the PUT and its
+    /// resume), behind its `tree` feature, which this shell does not turn on;
+    /// the rest (the create, the cell's insert, the typing link) it does not
+    /// hold. The provider would take a path.
     ///
     /// # Errors
     ///
@@ -2314,10 +2317,13 @@ impl Shell {
     /// the session does not stand, and `not_reached` where it does.
     fn upload(&self, args: &Value) -> Result<Value, Refusal> {
         self.session(&args["session"])?;
-        Err(Refusal::shell(Name::NOT_REACHED, json!({"call": "upload", "detail": "the media walk — the PUT and its resume, the create, the cell's insert, the typing link — is not in skep-client at this pin; the provider would take a path in `args`"})))
+        Err(Refusal::shell(Name::NOT_REACHED, json!({"call": "upload", "detail": "of the media walk, skep-client sends the file (the PUT and its resume) behind a feature this shell does not turn on; the create, the cell's insert and the typing link are not in it; the provider would take a path in `args`"})))
     }
 
-    /// Answers `restore(session, i)`: not reached at this pin, as `upload`.
+    /// Answers `restore(session, i)`: not reached, as `upload`.
+    ///
+    /// The sending it would be made of is in `skep-client`, behind the feature
+    /// this shell does not turn on.
     ///
     /// # Errors
     ///
@@ -2325,7 +2331,7 @@ impl Shell {
     /// the session does not stand, and `not_reached` where it does.
     fn restore(&self, args: &Value) -> Result<Value, Refusal> {
         self.session(&args["session"])?;
-        Err(Refusal::shell(Name::NOT_REACHED, json!({"call": "restore", "detail": "the repair is a plain upload matched by hash (media.md), and the media walk is not in skep-client at this pin"})))
+        Err(Refusal::shell(Name::NOT_REACHED, json!({"call": "restore", "detail": "the repair is a plain upload matched by hash (media.md), and the sending is in skep-client behind a feature this shell does not turn on"})))
     }
 
     /// Answers `fetch(session, i)` and its guest forms: a `/blob` read.

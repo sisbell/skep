@@ -62,9 +62,11 @@ skep-identity = { path = "../skep-identity" }
 # genesis.
 skep-registry = { path = "../skep-registry" }
 # THE MEDIA RESOURCE (media lanes A and B), the crate beside the commits:
-# the cell index the commits enter at every commit that mints a cell, and
-# the picture cell's cheap prefix test ahead of it.
+# the cell index the commits enter at every commit that mints a cell.
 skep-media = { path = "../skep-media" }
+# THE CELL, the crate beneath the media resource: the picture cell's cheap
+# prefix test, run ahead of that entry.
+skep-cell = { path = "../skep-cell" }
 # THE SUPPORT CRATE below this one and the daemon — the four utilities
 # both take and neither owns: the edge tracker the challenge store holds
 # (the counting permit pool's companion), the operator's notice line, the

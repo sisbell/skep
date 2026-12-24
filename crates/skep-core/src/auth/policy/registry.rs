@@ -698,14 +698,14 @@ mod tests {
     ///
     /// The engine ledger's pins outside the registry, the three credential
     /// pins, M5's deposit-class members that are no registry row and the
-    /// picture cell's kind (`skep_media::cell::KIND`) are each an entry of
+    /// picture cell's kind (`skep_cell::KIND`) are each an entry of
     /// the domain itself, not only a row of the table: a pin with no row
     /// fails here, and so does one moved onto a registry row's address,
     /// which the domain's filter sets apart (REG-1.30, REG-1.31).
     #[test]
     fn every_pin_spelled_outside_the_table_stands_in_the_domain() {
         let domain = seeding_domain();
-        let picture = crate::codec::wire_address(skep_media::cell::KIND).expect("an address");
+        let picture = crate::codec::wire_address(skep_cell::KIND).expect("an address");
         let mut pins: Vec<&Address> = pins_outside_the_registry().to_vec();
         pins.extend([t_enroll(), t_retire(), t_claim(), &picture]);
         pins.extend(deposit_class_types().iter().filter(|ty| skep_registry::row_at(ty).is_none()));

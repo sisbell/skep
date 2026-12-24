@@ -7,7 +7,7 @@ use skep_client::tree::names::Entry;
 use skep_client::tree::read::{Act, Found, Name, Notice, Reader, Refusal, Standing, Where, BUDGET};
 
 use super::*;
-use crate::common::wire_nullify;
+use crate::common::{recording_board, wire_nullify};
 
 /// The most bytes a test takes of a file.
 const MOST: u64 = 1 << 20;
@@ -150,6 +150,45 @@ fn a_deposit_in_a_files_head_is_no_part_of_its_bytes() {
     for (k, snapshot) in project.snapshots.iter().enumerate() {
         let found = reader.at_address(snapshot).expect("the state");
         assert_eq!(told(&reader, &found), holds(k), "state {k}");
+    }
+}
+
+/// A path kept by its cell reads as the file it names, in a published tree
+/// and in a private one, by its owner and, of the published one, by a guest:
+/// one image and one fetch past what a text of one position costs. Asked for
+/// the cell alone, a reader gives its hash and its size, and asks for neither.
+#[test]
+fn a_path_kept_by_its_cell_reads_as_the_file_it_names() {
+    let rig = Rig::new();
+    let picture: Vec<u8> = (0..200_000u32).map(|n| (n * 7 % 251) as u8).collect();
+    let said = Said { record: rig.record(&json!({statement::TYPE: statement::TYPE_SNAPSHOT}), "logo.png"), text: "logo.png".into() };
+    let (document, version, cell) = rig.stored(&picture);
+    assert_eq!(cell.size, picture.len() as u64);
+    let tree = rig.document();
+    let name = rig.name(meta::path(&tree, &[said.at("logo.png")], &document, None));
+    let published = rig.names(&tree, &[said.whole()], &[&version, &name], T_SNAPSHOT, None);
+
+    // The private tree names a draft that holds the same cell.
+    let private = || mint(rig.board, &rig.bare, ACCOUNT, false);
+    let (own, draft) = (private(), private());
+    rig.type_in(&draft, Some(&skep_cell::encode(&cell)), "");
+    let name = address_of(&rig.plain(&meta::path(&own, &[said.at("logo.png")], &draft, None).expect("a form").frame));
+    let kept = address_of(&rig.plain(&names_frame(&own, &[said.whole()], &[&draft, &name], T_SNAPSHOT, None)));
+
+    let (board, log) = recording_board(rig.board.dialed().clone());
+    for (what, snapshot, address, token) in [("published", &published, &version, Some(&rig.token)), ("published, to a guest", &published, &version, None), ("private", &kept, &draft, Some(&rig.token))] {
+        let mut reader = Reader::new(&board, token);
+        let found = reader.at_address(snapshot).unwrap_or_else(|refusal| panic!("{what}: {refusal}"));
+        log.lock().unwrap().clear();
+        let read = reader.bytes(&found, "logo.png", MOST).unwrap_or_else(|refusal| panic!("{what}: {refusal}"));
+        assert!(read.bytes == picture, "{what}: the file's own bytes, and never the cell's");
+        let asked = log.lock().unwrap().clone();
+        assert_eq!(asked[..3], ["POST /op doc_metadata", "POST /op retrieve_v", "POST /op image"], "{what}");
+        assert!(asked.len() == 4 && asked[3].starts_with("GET /blob?i=") && asked[3].ends_with("(stream)"), "{what}: {asked:?}");
+        log.lock().unwrap().clear();
+        let alone = reader.cell(&found, "logo.png").unwrap_or_else(|refusal| panic!("{what}: {refusal}"));
+        assert_eq!((alone.address, alone.cell.as_ref()), (address.as_str(), Some(&cell)), "{what}");
+        assert_eq!(*log.lock().unwrap(), ["POST /op doc_metadata", "POST /op retrieve_v"], "{what}: no image and no fetch");
     }
 }
 

@@ -74,12 +74,18 @@ merge = ["acting", "dep:sha2"]
 # labels are honored, a state found by an address, a position or a git
 # commit, a path at a state, a file's names and its bytes — and the `meta`
 # module beside it, the links that name a path, an executable file and a
-# symlink, with the read of many names' words. It writes nothing.
+# symlink, with the read of many names' words. Neither writes anything.
+# And A FILE THAT IS NOT TEXT, the `media` module: it sends one by the board's
+# media upload, hashed from the bytes this client holds, finds what was sent
+# and not placed, and fetches one back held to its cell. It stands here for
+# its first user, the tree's reader, and names nothing of the tree.
 # OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
 # default build of the library does not. Nothing turns it on yet but this
 # crate's own tests. Implies `acting`: a link's form gives the body a signer
-# signs. No dependency of its own.
-tree = ["acting"]
+# signs. Its two dependencies of its own are `skep-cell`, the one parser of a
+# cell, which the daemon reads by too and which links no crate of the
+# daemon's, and `blake3`, the hash a cell carries.
+tree = ["acting", "dep:skep-cell", "dep:blake3"]
 
 [dependencies]
 # M1 — the address vocabulary the entry frame and the walks spell addresses
@@ -123,6 +129,12 @@ serde_json.workspace = true
 # id cap however many sides the merge spells (`merge::land`). Behind
 # `merge`.
 sha2 = { workspace = true, optional = true }
+# The cell a document holds in a stored file's place: its parser, its
+# encoder and the classification the tree's reader asks each value. Behind
+# `tree`.
+skep-cell = { path = "../skep-cell", optional = true }
+# BLAKE3, the hash of a file sent and of one fetched. Behind `tree`.
+blake3 = { workspace = true, optional = true }
 # OS entropy: seeds, the backup moment's per-run token, `new_id`.
 getrandom = { workspace = true, optional = true }
 # The wipe of the seed and of the sheet's text of it: `Zeroize` and
@@ -144,8 +156,8 @@ rustls-platform-verifier = { workspace = true, optional = true }
 # false`, so this line adds `test-hooks` (and the `acting` it implies),
 # `search` — so the `search` module's suites compile and run under a plain
 # `cargo test` and the workspace gate, no flag added — `merge`, so the
-# `merge` module's suite does too, and `tree`, so the `tree` and `meta`
-# modules' suites do, and nothing else.
+# `merge` module's suite does too, and `tree`, so the `tree`, `meta` and
+# `media` modules' suites do, and nothing else.
 skep-client = { path = ".", features = ["test-hooks", "search", "merge", "tree"], default-features = false }
 # The index's own types, named by the search suites directly — the units
 # they feed, the pair's inputs they check — with no feature of its own.
@@ -153,6 +165,10 @@ skep-search = { path = "../skep-search" }
 # The real daemon, in-process on an ephemeral port over a temp data dir, as
 # skep-mcp's suite takes it: `test-hooks` is what that suite enables too.
 skepd = { path = "../skepd", features = ["test-hooks"] }
+# The step of a finish the upload's vectors fail one at (`Step`), which the
+# daemon's hook takes. Already in the graph through skepd; linked by no
+# shipped build.
+skep-blobs = { path = "../skep-blobs" }
 tempfile.workspace = true
 # The suite signs attests of its own to judge against the reader's verifier.
 skep-signature = { path = "../skep-signature", features = ["sign"] }

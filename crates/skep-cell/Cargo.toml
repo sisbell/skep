@@ -1,0 +1,21 @@
+[package]
+name = "skep-cell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "The reference cell a document holds in the place of a stored file: the picture kind's schema (a BLAKE3 hash and a size) and the blind kind's (a commitment), the one parser of both under one canonical rule with the one classification ahead of it, the two canonical encoders, the designation of the hash and the cap a parse is held to. The daemon and the client library read and write a cell by it. A leaf: it knows no store, no daemon and no engine."
+readme = "README.md"
+
+[dependencies]
+# The one question a value's bytes are asked of a JSON parser — which value
+# they are — with every verdict on it written here.
+serde_json.workspace = true
+# Lowercase hex and its exact inverse, by which the canonical rule reads what
+# the encoder wrote.
+skep-util = { path = "../skep-util" }
+
+[dev-dependencies]
+# The suite reads each kind's address as the address it is.
+skep-address = { path = "../skep-address" }

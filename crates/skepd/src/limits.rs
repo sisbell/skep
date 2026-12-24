@@ -12,9 +12,9 @@
 //! cadence and the feed's page byte budget. The media resource's own
 //! numbers — the per-file cap, the fetch pool and its two intervals, the
 //! upload pool, the default per-account limit's share and floor, the
-//! standing-uploads bound, the logs' compaction trigger and the picture
-//! cell's cap — are `skep_media::limits`'s, the daemon taking the ones it
-//! reads from there, each `pub` there for that reader.
+//! standing-uploads bound and the logs' compaction trigger — are
+//! `skep_media::limits`'s, the daemon taking the ones it reads from there,
+//! each `pub` there for that reader; the picture cell's cap is `skep-cell`'s.
 
 use std::num::NonZeroUsize;
 use std::time::Duration;

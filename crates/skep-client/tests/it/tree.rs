@@ -12,12 +12,16 @@
 //! rests on: that the board stores a name link's ends as the form wrote them,
 //! and takes the signature made over the form's body.
 
+use std::io::Cursor;
+
 use serde_json::{json, Value};
 use skep_address::{Address, Nat, Span, Tumbler};
+use skep_cell::Cell;
 use skep_client::address::parse_address;
 use skep_client::board::frames::{self, T_PIECE, T_SNAPSHOT, T_TREE_DESIGNATION};
 use skep_client::board::{acked_addr, link_value, Answer, Board, LinkValue, Token};
 use skep_client::ceremony::handshake::Session;
+use skep_client::media::upload::Sender;
 use skep_client::meta::{self, Form};
 use skep_client::publication::StoredIspan;
 use skep_client::sign::{sig_hex, Signer};
@@ -165,6 +169,16 @@ impl Rig {
         let runs = [Run::New { atom: None, text }];
         let version = self.version(&document, None, None, if text.is_empty() { &[] } else { &runs });
         (document, version)
+    }
+
+    /// Sends `file` to the board, which keeps it whole, and publishes a file
+    /// whose first version is its cell alone. Returns the document, the version
+    /// and the cell.
+    fn stored(&self, file: &[u8]) -> (String, String, Cell) {
+        let cell = Sender::new(self.board, &self.bare).and_then(|sender| sender.send(&mut Cursor::new(file), file.len() as u64)).expect("the file sent");
+        let document = self.document();
+        let version = self.version(&document, None, None, &[Run::New { atom: Some(&skep_cell::encode(&cell)), text: "" }]);
+        (document, version, cell)
     }
 
     /// Publishes a record: its statement at its first position, `text` after.

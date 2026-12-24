@@ -214,7 +214,8 @@
 //!   and write; the command is skep-cli's `skep restore`.
 //!
 //! Behind the default-off `tree` feature — a project's files, read back off
-//! a board (`tree-record.md`), and a file that is not text, sent and fetched:
+//! a board and planned for one (`tree-record.md`), and a file that is not
+//! text, sent and fetched:
 //!
 //! * `media` — a file a board keeps whole beside its journal: `media::upload`
 //!   sends one by the board's media upload and answers its cell, the hash its
@@ -229,11 +230,15 @@
 //!   signs, how a stored link is recognized as one of the three, and the
 //!   words of many names read together. It knows nothing of a snapshot.
 //! * `tree` — the reader of a file tree: `tree::state`, a state as a value,
-//!   whether it is well formed, which links of a chain are honored and how
-//!   two states differ, all of it pure; `tree::names`, a state's names; and
-//!   `tree::read`, the reader over a board, with the finds, a file's bytes
-//!   and what it keeps between reads. It writes nothing, and no command
-//!   reaches it yet.
+//!   whether it is well formed, which links of a chain are honored, how two
+//!   states differ and how one is cut into pieces, all of it pure;
+//!   `tree::names`, a state's names; and `tree::read`, the reader over a
+//!   board, with the finds, a file's bytes and what it keeps between reads.
+//!   And the plan of an import: `tree::source`, a folder or a git commit read
+//!   into the files that come in and the paths left out, each with why; and
+//!   `tree::plan`, what an import of them would make, printed by the `skep`
+//!   command's `import --dry-run`. It writes nothing, and no command reads a
+//!   tree back yet.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save
@@ -244,8 +249,8 @@
 //! statement about the default build: the `search` module, off by default,
 //! is §4e's consumer and makes its reads only where an embedder turns the
 //! feature on, as the frontend's shell does; and the `media`, `meta` and
-//! `tree` modules, off by default too, read a project's names and files only
-//! where an embedder turns theirs on.
+//! `tree` modules, off by default too, read a project's names and files, on a
+//! board or on the disk, only where an embedder turns theirs on.
 
 #![forbid(unsafe_code)]
 

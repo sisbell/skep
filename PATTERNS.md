@@ -200,7 +200,7 @@ its end.
   - `skep_blobs` (the open's account, each log's reading, the inspection)
   - `skep_util::file` (every append, removal and listing answered)
   - `skep_search` (every refusal a disposition)
-  - `skep_corpus` and `skep_resolve` (every outcome a named value)
+  - `skep_corpus`, `skep_git` and `skep_resolve` (every outcome a named value)
   - the sayers: `skepd::server`, `skep_shell::hold` and `skep_cli::terminal`
 
   **Checked by:** `crates/skep-blobs/tests/it/reopen.rs` (`the_inspection_reads_the_stores_as_they_stand_and_writes_nothing`, `what_the_open_found_absent_it_answers_made`); `crates/skep-kernel/tests/it/hazard.rs` (`a_torn_tails_cut_is_reported_as_the_bytes_above_the_last_committed_marker`); `crates/skepd/tests/it/open.rs` (`the_open_says_its_directory_first_and_its_recovery_with_the_kernels_figures`); `crates/skep-identity/tests/it/tidy.rs` (`src_reads_no_world_but_its_ctx`) for one crate.
@@ -280,7 +280,7 @@ its end.
   - `skep_media::gate` (a free-space read refused binds the floor)
   - `skep_kernel::checkpoint` (a base that cannot be read)
   - `skepd::tools`
-  - `skep_corpus` (an error per cause)
+  - `skep_corpus` and `skep_git` (an error per cause)
   - `skep_shell::sessions`. A death's listing of its key store may be refused, or a retirement's record or hand may go unread. Either way the fork is left unsaid. It is never read as a store holding no keys, or as another hand. A head record that stands and cannot be read refuses a signed write (`head_unreadable`). So does no head record, at a board that names a claimant. Neither is read as an unclaimed board.
   - `skep_shell::hold::labels`. A refused read of an account's key labels leaves standing what an earlier read named. The key is named by its fingerprint, and the session is untouched. It is never read as a key no record names.
   - `skep_client::board`. A head record that stands and cannot be read halts, and is never answered as no record. Every signed write of the crate makes one read of the head (`board_head`). That read answers none at a board that names a claimant as its owed head, never as an unclaimed board.
@@ -297,6 +297,9 @@ its end.
   - `skep_shell::hold`. A feed row whose documents do not all read may be the write that changed any of them. It marks every held line for a new look.
   - `skep_client::search::consumer`. A discovery read of the grants a session holds may be refused, run past what the client reads, or not read. It leaves standing the grants its last answer named. A feed row whose documents do not all read is counted as a change not placed. A refresh reads the feed again. It leaves the count at the rows that still do not read, and clears none where it does not end. A link that did not read is remembered as nothing, and asked for again.
   - `skep_client::merge::record`. A record lookup counts a record no candidate in two cases alone. Its journal is withheld, unregistered or past the image read's budget (`image`), or its atom is unarranged. The lookups are the current record's (`current`), the composition's prior records, and the read-first of the landing and of the take-backs. Every other refusal of a read is answered as itself, the session's end among them, never as no record standing.
+  - `skep_client::board::answers` (`shot_stretches`). The list of a version's changed stretches is read whole or said unread. An entry that does not read never makes a shorter list. The publication's walk, the merge's record and the merge's landing take it so.
+  - `skep_client::media::upload`. A deposit read with a member or an entry that does not read is said unread. It is never read as fewer deposits.
+  - `skep_client::tree::source`. A git that fails ends the read of a folder, and so does a look for a repository that fails. Neither is ever read as a folder of no repository, which would bring in what git keeps out. A file, a folder or an ignore file that cannot be read ends it too, and is never passed over.
 
   **Checked by:**
   - `crates/skep-blobs/tests/it/blobs.rs` (`an_unreadable_size_is_a_failure_never_an_absence`)
@@ -453,7 +456,7 @@ its end.
   - `skep_febe` (every failure a typed rejection)
   - `skep_core::codec` (any bytes, a documented shape)
   - `skep_blobs` (errors carry only answers; a precondition panics)
-  - `skep_corpus` (an error, never a panic)
+  - `skep_corpus` and `skep_git` (an error, never a panic)
   - `skep_cli::shared` (every stop a code; no print macro)
   - `skep_mcp` and `skep_shell` (page and board input)
   - `crates/skepd/src/main.rs` (the panic hook)
@@ -536,6 +539,7 @@ its end.
   - `skep_client::publication::enumerate` (`region_parts`, the cut where the image's ispans end; `joined`, the join)
   - `skep_client::publication` (`Door::region_addrs`, which sends the parts)
   - `skep_client::board::answers` (a refused list is read again as its halves)
+  - `skep_client::board::parts` (a content read refused for its size is asked again for what fits, else as its halves)
 
   **Checked by:** `crates/skep-client/src/publication/tests.rs` (`a_region_is_cut_into_parts_within_the_ispans_and_the_spans_a_board_answers`, `the_parts_answers_join_into_each_address_once_in_address_order`, `a_region_read_in_parts_answers_what_one_read_answers`); `crates/skep-client/tests/it/publication.rs` (`a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon`).
   **Closed:** none yet. From P86.

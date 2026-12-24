@@ -1128,6 +1128,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1307,6 +1318,7 @@ dependencies = [
  "rustls",
  "rustls-platform-verifier",
  "serde_json",
+ "sha1",
  "sha2",
  "skep-address",
  "skep-arrangement",
@@ -1314,6 +1326,7 @@ dependencies = [
  "skep-cell",
  "skep-client",
  "skep-febe",
+ "skep-git",
  "skep-identity",
  "skep-links",
  "skep-namespace",
@@ -1324,6 +1337,7 @@ dependencies = [
  "skep-util",
  "skepd",
  "tempfile",
+ "unicode-normalization",
  "zeroize",
 ]
 

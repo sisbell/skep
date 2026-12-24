@@ -383,7 +383,9 @@ impl Corpus {
             })
             .collect();
         let mut blobs = Vec::with_capacity(paths.len());
-        for answer in self.repository.objects(&asks).map_err(|e| refusal(e, None))? {
+        // A file of the pin is read whatever its size.
+        let answers = self.repository.objects(&asks, u64::MAX).map_err(|e| refusal(e, None))?;
+        for answer in answers {
             // One answer for each path, in order. Git may still fail once
             // the last is read, and that failure is no path's.
             let at = blobs.len();
@@ -395,6 +397,7 @@ impl Corpus {
                 Ok(Answer::Object(object)) => {
                     format!("{} {} {}", object.id, object.kind, object.bytes.len())
                 }
+                Ok(Answer::TooLong { id, kind, size }) => format!("{id} {kind} {size}"),
                 Ok(Answer::Missing { .. }) => format!("{} missing", asks[at]),
                 Err(e) => return Err(refusal(e, paths.get(at))),
             };
@@ -513,7 +516,7 @@ fn refusal(failed: skep_git::Error, path: Option<&String>) -> Error {
         }
         Failed::Unreadable { record } => Error::Unreadable { line: record },
         Failed::Header { ask, header } => Error::NotABlob { path: named(ask), header },
-        Failed::LineBreak { ref ask } => {
+        Failed::LineBreak { ref ask } | Failed::CarriageReturn { ref ask } => {
             Error::NotABlob { path: named(ask.clone()), header: failed.to_string() }
         }
         Failed::Ended { command, ask } => {

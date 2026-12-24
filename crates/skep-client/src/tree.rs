@@ -5,18 +5,25 @@
 //! state's files by version and its names by link, through piece links. Whoever
 //! holds a snapshot's address asks here which files it holds, what they are
 //! called, whether the state can be trusted, whether a newer one stands, and
-//! what a file's bytes are. Nothing here writes: no function of this module
-//! composes a snapshot or a piece, or sends a frame that changes a board.
+//! what a file's bytes are. Whoever has a project asks here what an import of
+//! it would bring in. Nothing here writes: no function of this module sends a
+//! frame that changes a board. An import is planned here, its state divided
+//! into pieces among it, and no piece or snapshot is composed as a link.
 //!
-//! Its three parts, each knowing the ones before it alone:
+//! Its five parts, each knowing the ones before it alone, but for one leaf of
+//! the last that the fourth uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
 //!   link, and which published words a later act may name again.
 //! - [`state`]: a state as a value: the walk from a snapshot through its
-//!   pieces, the check that it is well formed, the fold of a chain, and the
-//!   difference of two states. It reads nothing.
+//!   pieces, the check that it is well formed, the fold of a chain, the
+//!   difference of two states, and how a writer cuts one into pieces. It
+//!   reads nothing.
 //! - [`read`]: the reader over a board: the finds, a file's bytes, and what
 //!   is kept between reads.
+//! - [`source`]: a project's files, read from a folder or a git commit.
+//! - [`plan`]: what an import of a source would bring in, and make, as one
+//!   value.
 //!
 //! The forms of the name links themselves are [`meta`](crate::meta)'s, which
 //! knows nothing of a state.
@@ -36,16 +43,18 @@
 //! answer over one says so ([`read::Notice::PinsNothing`]).
 
 pub mod names;
+pub mod plan;
 pub mod read;
+pub mod source;
 pub mod state;
 
-/// The members of a record's statement that a reader reads, and their values.
+/// The members of a record's statement, and their values.
 ///
 /// A record's first position is one JSON object that says what the act did
-/// (TREE-1135). **None of these spellings is settled.** They are candidates,
-/// spelled here and nowhere else, so that what writes a statement and what
-/// reads one cannot differ; they must be settled before a record is
-/// published, since a published statement keeps its words for good.
+/// (TREE-1135). A published statement keeps its words for good, so they are
+/// spelled here and nowhere else: what writes a statement and what reads one
+/// cannot differ. All stand flat, but for [`START`](statement::START) and
+/// [`LEFT_OUT`](statement::LEFT_OUT), which are objects.
 pub mod statement {
     /// The member that names the kind of the snapshot naming the record.
     pub const TYPE: &str = "type";
@@ -57,12 +66,18 @@ pub mod statement {
     pub const ACT_FIRST_IMPORT: &str = "first_import";
     /// The [`ACT`] of one commit of a history or a sync.
     pub const ACT_COMMIT: &str = "commit";
-    /// The [`ACT`] of an import over a state that stands.
+    /// The [`ACT`] of an import that takes paths the tree holds already, its
+    /// lines matched by comparing the two texts.
     pub const ACT_REIMPORT: &str = "reimport";
     /// The [`ACT`] of an undo.
     pub const ACT_UNDO: &str = "undo";
     /// The [`ACT`] of any other write of an earlier state forward.
     pub const ACT_FORWARD_WRITE: &str = "forward_write";
+    /// The [`ACT`] of the landing of a change made in skep, a revert's among
+    /// them.
+    pub const ACT_LANDING: &str = "landing";
+    /// The [`ACT`] of an import that adds paths to a tree that stands.
+    pub const ACT_IMPORT: &str = "import";
     /// The member that holds the full id of the git commit the state came
     /// from (TREE-1097, TREE-1139).
     pub const COMMIT: &str = "commit";
@@ -76,4 +91,83 @@ pub mod statement {
     /// The member of [`START`] that holds the commit imported as a state,
     /// with nothing before it.
     pub const START_STATE: &str = "state";
+    /// The member that holds the full name of the ref the commit was named
+    /// through, which a sync follows (TREE-1139).
+    pub const REF: &str = "ref";
+    /// The member that says what was read, [`SOURCE_FOLDER`] or
+    /// [`SOURCE_GIT`].
+    pub const SOURCE: &str = "source";
+    /// The [`SOURCE`] that is a folder as it stood.
+    pub const SOURCE_FOLDER: &str = "folder";
+    /// The [`SOURCE`] that is a git commit.
+    pub const SOURCE_GIT: &str = "git";
+    /// The member that holds a folder's own name (TREE-1138).
+    pub const FOLDER_NAME: &str = "folder_name";
+    /// The member that holds the SHA-256 of a folder's path, in lowercase
+    /// hexadecimal, and never the path (TREE-1324).
+    pub const FOLDER_PATH_SHA256: &str = "folder_path_sha256";
+    /// The member that holds the address of the state the act was planned
+    /// over; null at a first import.
+    pub const BASE: &str = "base";
+    /// The member that says whether the tree is published.
+    pub const PUBLISHED: &str = "published";
+    /// The member that lists the patterns given to leave files out, in order
+    /// (TREE-1128).
+    pub const EXCLUDE: &str = "exclude";
+    /// The member that lists the binaries taken a byte a value.
+    pub const PER_BYTE: &str = "per_byte";
+    /// The member that gives how many of a file's first bytes a NUL makes it
+    /// a binary in (TREE-1131).
+    pub const BINARY_FIRST_BYTES: &str = "binary_first_bytes";
+    /// The member that says whether a UTF-16 mark makes a file text
+    /// (TREE-1132).
+    pub const UTF16_MARK_IS_TEXT: &str = "utf16_mark_is_text";
+    /// The member that gives the most bytes of one file by which the state's
+    /// files were left out (TREE-1436).
+    pub const PER_FILE_CAP: &str = "per_file_cap";
+    /// The member that says whether the state lacks its binaries because no
+    /// upload was used (TREE-1436).
+    pub const NO_UPLOADS: &str = "no_uploads";
+    /// The member that names what one value of a text holds.
+    pub const DEFAULT_GRAIN: &str = "default_grain";
+    /// The [`DEFAULT_GRAIN`] of a byte a value (TREE-1130).
+    pub const GRAIN_BYTE: &str = "byte";
+    /// The member that says how a change to bytes that are not UTF-8 is taken.
+    pub const NOT_UTF8_CHANGE: &str = "not_utf8_change";
+    /// The [`NOT_UTF8_CHANGE`] of one change for all of them.
+    pub const ONE_CHANGE: &str = "one_change";
+    /// The member that says how a change to a UTF-16 text is taken.
+    pub const UTF16_CHANGE: &str = "utf16_change";
+    /// The [`UTF16_CHANGE`] by whole units.
+    pub const WHOLE_UNITS: &str = "whole_units";
+    /// The member that counts what was left out, by its arms: an object of
+    /// the five counts below, and no name (TREE-1128, TREE-1129).
+    pub const LEFT_OUT: &str = "left_out";
+    /// The count of [`LEFT_OUT`] by a path's form.
+    pub const LEFT_OUT_PATH: &str = "path";
+    /// The count of [`LEFT_OUT`] by an entry's kind.
+    pub const LEFT_OUT_KIND: &str = "kind";
+    /// The count of [`LEFT_OUT`] by the patterns of [`EXCLUDE`].
+    pub const LEFT_OUT_EXCLUDE: &str = "exclude";
+    /// The count of [`LEFT_OUT`] by the ignore files.
+    pub const LEFT_OUT_IGNORE: &str = "ignore";
+    /// The count of [`LEFT_OUT`] of the binaries no upload took.
+    pub const LEFT_OUT_BINARY: &str = "binary";
+    /// The member that names the hash a repository's ids are by, `sha1` or
+    /// `sha256` (TREE-1139).
+    pub const OBJECT_FORMAT: &str = "object_format";
+    /// The member that holds the version of the git that was asked.
+    pub const GIT_VERSION: &str = "git_version";
+    /// The member that holds the most positions of an edition, as the board
+    /// answered it (TREE-1141).
+    pub const POSITION_BUDGET: &str = "position_budget";
+    /// The member that holds the most units of an edition.
+    pub const UNIT_BUDGET: &str = "unit_budget";
+    /// The member that says whether the record names authors.
+    pub const AUTHORS_RECORDED: &str = "authors_recorded";
+    /// The member that names the crate that wrote the record, and its version.
+    pub const BY: &str = "by";
+    /// What stands after a member's name where its value is not UTF-8, and is
+    /// given in hexadecimal (TREE-1148).
+    pub const HEX: &str = "_hex";
 }

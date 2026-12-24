@@ -123,12 +123,17 @@ pub enum Act {
     FirstImport,
     /// One commit of a history or a sync.
     Commit,
-    /// An import over a state that stands.
+    /// An import that takes paths the tree holds already, its lines matched
+    /// by comparing the two texts.
     Reimport,
     /// An undo.
     Undo,
     /// Another write of an earlier state forward.
     ForwardWrite,
+    /// The landing of a change made in skep, a revert's among them.
+    Landing,
+    /// An import that adds paths to a tree that stands.
+    Import,
     /// An act this reader does not know, as it is spelled.
     Other(String),
 }
@@ -142,6 +147,8 @@ impl Act {
             statement::ACT_REIMPORT => Act::Reimport,
             statement::ACT_UNDO => Act::Undo,
             statement::ACT_FORWARD_WRITE => Act::ForwardWrite,
+            statement::ACT_LANDING => Act::Landing,
+            statement::ACT_IMPORT => Act::Import,
             other => Act::Other(other.to_string()),
         }
     }
@@ -946,7 +953,7 @@ impl Reader<'_> {
 
     /// Returns how far an import came that left `tree` with no honored
     /// snapshot: the furthest of its steps a link of the tree shows, asked
-    /// from the last one back, a row each (TREE-1094).
+    /// from the last one back, a row each (TREE-1413).
     fn reached(&self, tree: &Tree, chain: &Chain) -> Result<Reached, Refusal> {
         if chain.listed.as_ref().is_some_and(|listed| !listed.is_empty()) {
             return Ok(Reached::Snapshots);

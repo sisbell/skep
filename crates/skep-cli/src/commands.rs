@@ -1,4 +1,4 @@
-//! The twenty-five commands, one file each beneath this one, and what they
+//! The twenty-six commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -15,7 +15,8 @@
 //! twenty-second, the queue read; `approve`, the twenty-third, the
 //! approval by an officer's hand or the unattended one; `deny`, the
 //! twenty-fourth, the denial under a clause; and `set-policy`, the
-//! twenty-fifth, the door's policy published — each a
+//! twenty-fifth, the door's policy published — and `import`, the
+//! twenty-sixth, the plan of an import (TREE-1157) — each a
 //! `pub fn` that `main` dispatches to and that answers
 //! `Ok` or the [`Stop`] it came to, every walk a library call. What they
 //! share among themselves alone is private here and so visible to each of
@@ -53,6 +54,7 @@ mod handoff;
 mod health;
 mod hint;
 mod hire;
+mod import;
 mod keygen;
 mod merge;
 mod recover;
@@ -79,6 +81,7 @@ pub use handoff::handoff;
 pub use health::health;
 pub use hint::hint;
 pub use hire::hire;
+pub use import::import;
 pub use keygen::keygen;
 pub use merge::merge;
 pub use recover::recover;

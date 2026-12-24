@@ -53,6 +53,10 @@
 //! code, so the links that say what a file is called stand without a
 //! snapshot, a piece or a state, for an arrangement that has none — the
 //! tenth test below.
+//!
+//! ONE START OF GIT: no code of the crate starts a process, so a project's
+//! files are read through `skep-git` alone, whose start is the one that lets
+//! no variable of the machine's change git's answer and fetches nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -460,21 +464,24 @@ fn the_tree_meta_and_media_modules_compile_only_under_the_tree_feature_which_is_
 /// Checks that a client built without the `tree` feature links nothing of a
 /// stored file, and that no client links a crate of the daemon's.
 ///
-/// `skep-cell`, the parser the daemon reads a cell by too, and `blake3` are
-/// optional, and the `tree` feature alone names them. None of the crates the
-/// daemon keeps its stores and its world in is a dependency at all: the
-/// parser stands beneath them, so taking it takes none of them.
+/// `skep-cell`, the parser the daemon reads a cell by too, `blake3`, and what
+/// reads a project's files, `skep-git`, `sha1` and `unicode-normalization`,
+/// are optional, and the `tree` feature alone names them; `sha2` is optional
+/// too, and `merge` names it beside `tree`. None of the crates the daemon
+/// keeps its stores and its world in is a dependency at all: the parser
+/// stands beneath them, so taking it takes none of them.
 #[test]
 fn a_client_without_the_tree_feature_links_no_cell_and_none_links_the_daemon() {
     let manifest = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let table = |name: &str| manifest.lines().skip_while(|l| l.trim() != name).skip(1).take_while(|l| !l.starts_with('[')).filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).collect::<Vec<_>>();
     let named = |line: &str| line.split(['=', '.']).next().unwrap().trim().to_string();
     let (features, dependencies) = (table("[features]"), table("[dependencies]"));
-    for own in ["skep-cell", "blake3"] {
+    let own = ["skep-cell", "blake3", "skep-git", "sha1", "unicode-normalization"].map(|own| (own, &["tree"][..]));
+    for (own, by) in own.into_iter().chain([("sha2", &["merge", "tree"][..])]) {
         let line = dependencies.iter().find(|line| named(line) == own).unwrap_or_else(|| panic!("Cargo.toml: no dependency on `{own}`: the line this check reads has moved"));
         assert!(line.contains("optional = true"), "Cargo.toml: `{own}` is linked by every build: {line}");
         let naming: Vec<String> = features.iter().filter(|line| line.contains(&format!("{own}\""))).map(|line| named(line)).collect();
-        assert_eq!(naming, ["tree"], "Cargo.toml: the features that turn `{own}` on");
+        assert_eq!(naming, by, "Cargo.toml: the features that turn `{own}` on");
     }
     let daemons = ["skepd", "skep-core", "skep-media", "skep-blobs", "skep-engine", "skep-febe", "skep-kernel", "skep-namespace", "skep-content", "skep-arrangement", "skep-links", "skep-retrieval", "skep-discovery", "skep-coordination"];
     let linked: Vec<String> = dependencies.iter().map(|line| named(line)).filter(|name| daemons.contains(&name.as_str())).collect();
@@ -535,6 +542,32 @@ fn no_file_of_the_meta_module_names_the_tree_module() {
     let (read, paths, faults) = naming_the_tree("meta");
     assert!(read > 0 && paths > 0, "src/meta.rs and src/meta/: the files this check reads have moved, or it no longer reads the paths they name");
     assert!(faults.is_empty(), "the forms of the name links know nothing of a state; these lines name `tree`:\n{}", faults.join("\n"));
+}
+
+/// Checks that no code of the crate starts a process of its own.
+///
+/// `skep-git` holds the one start of git (TREE-1369): it clears what the
+/// environment would change in an answer and lets git fetch nothing. A git
+/// started beside it would have neither, and its answers would look the same.
+/// The scan is shown to see a start: it is put to that crate's root, which
+/// holds the one there is. A `tests.rs` file is exempt, since a test starts
+/// git to make its repository and a child of its own to run in.
+#[test]
+fn no_code_of_the_crate_starts_a_git_of_its_own() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let starts = |file: &Path| -> Vec<usize> {
+        let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        code_lines(&text).filter(|(_, line)| line.contains("Command::new") || line.contains("process::Command")).map(|(n, _)| n).collect()
+    };
+    let runner = starts(&root.join("../skep-git/src/lib.rs"));
+    assert_eq!(runner.len(), 1, "crates/skep-git/src/lib.rs: the one start of git this scan must find, and no other: lines {runner:?}");
+    let src = root.join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    files.retain(|file| file.file_name().is_some_and(|name| name != "tests.rs"));
+    assert!(files.iter().any(|file| file.ends_with("tree/source/folder.rs")), "src/tree/source/folder.rs: the reader of a folder has moved");
+    let faults: Vec<String> = files.iter().flat_map(|file| starts(file).into_iter().map(|n| format!("src/{}:{n}", file.strip_prefix(&src).unwrap().display())).collect::<Vec<_>>()).collect();
+    assert!(faults.is_empty(), "git is started by `skep-git` alone; these lines start a process:\n{}", faults.join("\n"));
 }
 
 /// Where a module stands against the ceremony.

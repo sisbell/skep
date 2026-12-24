@@ -1,0 +1,518 @@
+//! What one reading of a file gives, and the arms that leave a path out.
+//!
+//! **One reading.** A file is read once, a buffer at a time, and that reading
+//! gives all that an import asks of its bytes ([`Reading`]): git's id of it
+//! (TREE-1114), the hash and the size its cell would carry, whether it is text
+//! or binary, where its lines end, and how many e-mail addresses stand in it.
+//! Nothing here holds a file whole, and nothing opens one a second time.
+//!
+//! **Text or binary.** A file with a NUL in its first 8,000 bytes is binary,
+//! as git has it (TREE-1131); one that opens with a UTF-16 byte-order mark is
+//! text all the same, though it holds a NUL (TREE-1132). A binary goes by the
+//! media upload whatever its size, but where the person names its path to be
+//! taken a byte a value (TREE-1378).
+//!
+//! **The arms.** What an import leaves out it leaves out by one of five arms,
+//! and a path that two of them take stands under the first (TREE-1401): its
+//! name, its kind, an `--exclude` pattern, an ignore file, and a binary past
+//! the board's cap. [`Why`] is the reason a person is told; the arm it counts
+//! under is all that a published record says of it (TREE-1129).
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::io::{self, Read};
+
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+use skep_cell::{Cell, HASH_BYTES};
+
+use super::ignore::{PatternFault, Patterns};
+use super::shown;
+use crate::hex;
+use crate::tree::plan::addresses::Addresses;
+use crate::tree::state::NameFault;
+
+/// How many of a file's first bytes the binary test looks for a NUL in.
+///
+/// It is git's own number.
+pub const BINARY_FIRST_BYTES: usize = 8000;
+
+/// The bytes read of a file at a time.
+const BUFFER: usize = 64 << 10;
+
+/// Which hash a repository names its objects by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// SHA-1, git's first; a folder with no repository goes by it too.
+    Sha1,
+    /// SHA-256.
+    Sha256,
+}
+
+impl Format {
+    /// Returns the format git calls `name`, where there is one.
+    pub fn of(name: &str) -> Option<Format> {
+        [Format::Sha1, Format::Sha256].into_iter().find(|format| format.name() == name)
+    }
+
+    /// Returns what git calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::Sha1 => "sha1",
+            Format::Sha256 => "sha256",
+        }
+    }
+}
+
+/// Git's id of a file, worked out as its bytes come.
+enum Id {
+    Sha1(Sha1),
+    Sha256(Sha256),
+}
+
+impl Id {
+    /// Begins the id of a file of `size` bytes: git's hash is over the word
+    /// `blob`, the size in decimal and a NUL, and then the file.
+    fn of(format: Format, size: u64) -> Id {
+        let mut id = match format {
+            Format::Sha1 => Id::Sha1(Sha1::new()),
+            Format::Sha256 => Id::Sha256(Sha256::new()),
+        };
+        id.update(format!("blob {size}\0").as_bytes());
+        id
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        match self {
+            Id::Sha1(hash) => hash.update(bytes),
+            Id::Sha256(hash) => hash.update(bytes),
+        }
+    }
+
+    /// Returns the id, in hexadecimal as git writes it.
+    fn end(self) -> String {
+        match self {
+            Id::Sha1(hash) => hex::encode(&hash.finalize()),
+            Id::Sha256(hash) => hex::encode(&hash.finalize()),
+        }
+    }
+}
+
+/// Returns git's id of a file that holds `bytes`.
+pub fn blob_id(format: Format, bytes: &[u8]) -> String {
+    let mut id = Id::of(format, bytes.len() as u64);
+    id.update(bytes);
+    id.end()
+}
+
+/// What a file's bytes are, by its first ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// Text, in no stated encoding.
+    Text,
+    /// Text that opens with a UTF-16 mark: `0A00` ends its lines, or `000A`.
+    Utf16,
+    /// A binary.
+    Binary,
+}
+
+/// The lengths of a text's lines, each with its break.
+///
+/// A plan cuts a record at a line's end, and holds no file to find one: this
+/// is what it keeps of each, about a byte a line.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Lines {
+    /// Each length in turn, seven bits a byte and the low ones first; every
+    /// byte but a length's last has its top bit set.
+    lengths: Vec<u8>,
+}
+
+impl Lines {
+    fn push(&mut self, mut length: u64) {
+        while length > 0x7f {
+            self.lengths.push(length as u8 | 0x80);
+            length >>= 7;
+        }
+        self.lengths.push(length as u8);
+    }
+
+    /// Returns the lengths in turn, whose sum is the file's size.
+    pub fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+        self.lengths.split_inclusive(|byte| byte & 0x80 == 0).map(|length| length.iter().rev().fold(0, |sum, byte| sum << 7 | u64::from(byte & 0x7f)))
+    }
+}
+
+/// What one reading of a file gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    /// Git's id of the file, in the format asked for.
+    pub id: String,
+    /// The file's hash and size, as a cell holds them.
+    pub cell: Cell,
+    /// What its bytes are.
+    pub form: Form,
+    /// Where its lines end; nothing for a binary read as one.
+    pub lines: Lines,
+    /// How many e-mail addresses stand in it; none are looked for in a binary
+    /// read as one.
+    pub addresses: u64,
+}
+
+impl Reading {
+    /// Returns the file's size in bytes.
+    pub fn size(&self) -> u64 {
+        self.cell.size
+    }
+
+    /// Reads a file of `size` bytes to its end, once.
+    ///
+    /// `by_byte` says that the person has the file taken a byte a value
+    /// whatever it is, so its lines and its addresses are looked for too. The
+    /// answer is `None` where the bytes are more or fewer than `size`: the
+    /// file was written between the look that gave its size and this.
+    ///
+    /// # Errors
+    ///
+    /// The source's own, where it cannot be read to its end.
+    pub fn of(mut source: impl Read, size: u64, format: Format, by_byte: bool) -> io::Result<Option<Reading>> {
+        let (mut id, mut hash) = (Id::of(format, size), blake3::Hasher::new());
+        let (mut form, mut breaks) = (Form::Text, Breaks::default());
+        let mut addresses = Addresses::default();
+        let mut read = 0u64;
+        let mut buffer = vec![0; BUFFER];
+        loop {
+            // Whole buffers, so that the opening bytes are judged together.
+            let taken = filled(&mut source, &mut buffer)?;
+            let bytes = &buffer[..taken];
+            if read == 0 {
+                form = form_of(bytes);
+                breaks.utf16 = (form == Form::Utf16).then(|| bytes[0] == 0xff);
+            }
+            read += taken as u64;
+            id.update(bytes);
+            hash.update(bytes);
+            if by_byte || form != Form::Binary {
+                breaks.take(bytes);
+                addresses.take(bytes);
+            }
+            if taken < BUFFER || read > size {
+                break;
+            }
+        }
+        if read != size {
+            return Ok(None);
+        }
+        let hash: [u8; HASH_BYTES] = *hash.finalize().as_bytes();
+        Ok(Some(Reading { id: id.end(), cell: Cell { hash, size }, form, lines: breaks.end(), addresses: addresses.count() }))
+    }
+}
+
+/// Reads `source` until `buffer` is full or the source ends; how much it read.
+fn filled(source: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut held = 0;
+    while held < buffer.len() {
+        match source.read(&mut buffer[held..]) {
+            Ok(0) => break,
+            Ok(read) => held += read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(held)
+}
+
+/// Returns what a file is by its opening bytes, a buffer of them.
+fn form_of(opening: &[u8]) -> Form {
+    if opening.starts_with(b"\xff\xfe") || opening.starts_with(b"\xfe\xff") {
+        Form::Utf16
+    } else if opening[..opening.len().min(BINARY_FIRST_BYTES)].contains(&0) {
+        Form::Binary
+    } else {
+        Form::Text
+    }
+}
+
+/// The lines of a text, found as its bytes come.
+#[derive(Default)]
+struct Breaks {
+    lines: Lines,
+    /// The bytes of the line under way.
+    open: u64,
+    /// For a text in UTF-16, whether the low byte of a unit comes first.
+    utf16: Option<bool>,
+    /// The first byte of a UTF-16 unit whose second has not come.
+    half: Option<u8>,
+}
+
+impl Breaks {
+    fn take(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.open += 1;
+            let ends = match self.utf16 {
+                None => *byte == b'\n',
+                Some(low_first) => match self.half.take() {
+                    None => {
+                        self.half = Some(*byte);
+                        false
+                    }
+                    Some(first) => [first, *byte] == if low_first { [b'\n', 0] } else { [0, b'\n'] },
+                },
+            };
+            if ends {
+                self.lines.push(std::mem::take(&mut self.open));
+            }
+        }
+    }
+
+    fn end(mut self) -> Lines {
+        if self.open > 0 {
+            self.lines.push(self.open);
+        }
+        self.lines
+    }
+}
+
+/// What a person says of what comes in: the options an act states and is held
+/// to (TREE-1140).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    /// The `--exclude` patterns as they were given, in order.
+    exclude: Vec<Vec<u8>>,
+    /// The same, read.
+    patterns: Patterns,
+    /// The paths `--per-byte` names, in order.
+    per_byte: BTreeSet<Vec<u8>>,
+    /// The most bytes one file may have to go by the upload.
+    per_file_cap: u64,
+}
+
+impl Rule {
+    /// Makes the rule of an act.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Patterns::given`], for a pattern that would leave out
+    /// nothing.
+    pub fn new(exclude: Vec<Vec<u8>>, per_byte: Vec<Vec<u8>>, per_file_cap: u64) -> Result<Rule, PatternFault> {
+        let patterns = Patterns::given(&exclude)?;
+        Ok(Rule { exclude, patterns, per_byte: per_byte.into_iter().collect(), per_file_cap })
+    }
+
+    /// Returns the `--exclude` patterns as they were given, in order.
+    pub fn exclude(&self) -> &[Vec<u8>] {
+        &self.exclude
+    }
+
+    /// Returns the paths taken a byte a value whatever they hold.
+    pub fn per_byte(&self) -> &BTreeSet<Vec<u8>> {
+        &self.per_byte
+    }
+
+    /// Returns the most bytes one file may have to go by the upload.
+    pub fn per_file_cap(&self) -> u64 {
+        self.per_file_cap
+    }
+
+    /// Returns the `--exclude` pattern that leaves `path` out, by its own
+    /// name and not by its folders'.
+    pub(super) fn excludes(&self, path: &[u8], folder: bool) -> Option<Why> {
+        let pattern = self.patterns.deciding(path, folder).filter(|pattern| !pattern.takes_back)?;
+        Some(Why::Excluded { pattern: self.exclude[pattern.line - 1].clone() })
+    }
+
+    /// Returns whether the file at `path` goes by the upload, and the reason
+    /// it is left out where its size bars it.
+    ///
+    /// A text goes by none, and is of any size.
+    pub(super) fn upload(&self, path: &[u8], reading: &Reading) -> Result<bool, Why> {
+        if reading.form != Form::Binary || self.per_byte.contains(path) {
+            Ok(false)
+        } else if reading.size() > self.per_file_cap {
+            Err(Why::PastCap { size: reading.size(), cap: self.per_file_cap })
+        } else {
+            Ok(true)
+        }
+    }
+}
+
+/// The arms that leave a path out, in the order they are asked (TREE-1401).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Arm {
+    /// Its name is one no state may hold.
+    Path,
+    /// It is of a kind no tree holds.
+    Kind,
+    /// An `--exclude` pattern takes it.
+    Exclude,
+    /// An ignore file leaves it out.
+    Ignore,
+    /// It is a binary the board would not take.
+    Binary,
+}
+
+/// What of a symlink's target no checkout can write (TREE-1127).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetFault {
+    /// It is empty.
+    Empty,
+    /// It holds a NUL.
+    Nul,
+    /// It is longer than 4,095 bytes, the most a system writes.
+    Long,
+}
+
+/// The most bytes of a symlink's target that a checkout can write.
+pub(super) const TARGET_BYTES: usize = 4095;
+
+impl TargetFault {
+    /// Returns what of `target` no checkout can write, where anything is.
+    pub(super) fn of(target: &[u8]) -> Option<TargetFault> {
+        if target.is_empty() {
+            Some(TargetFault::Empty)
+        } else if target.contains(&0) {
+            Some(TargetFault::Nul)
+        } else {
+            (target.len() > TARGET_BYTES).then_some(TargetFault::Long)
+        }
+    }
+}
+
+/// The line of an ignore file that left a path out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoredBy {
+    /// The file, from the top of the folder read, or as git names it.
+    pub file: Vec<u8>,
+    /// Its line, from 1.
+    pub line: usize,
+    /// The pattern on it.
+    pub pattern: Vec<u8>,
+}
+
+/// Why a path is left out.
+///
+/// It is told to the person alone: a record says how many paths each arm left
+/// out, and no name (TREE-1129).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// It is a `.skep` folder, which holds what skep itself put there
+    /// (TREE-1125). No arm counts it (TREE-1128).
+    Skeps,
+    /// Its name is one git would not check out.
+    Name(NameFault),
+    /// It is a gitlink: another repository's commit.
+    Gitlink,
+    /// It is a repository of its own, which this one does not track.
+    Nested,
+    /// It is a folder that holds nothing.
+    EmptyFolder,
+    /// It is neither a file, a symlink nor a folder, but this.
+    Special(&'static str),
+    /// It is a symlink whose target no checkout can write.
+    Target(TargetFault),
+    /// This `--exclude` pattern takes it.
+    Excluded {
+        /// The pattern, as given.
+        pattern: Vec<u8>,
+    },
+    /// This line of an ignore file takes it.
+    Ignored(IgnoredBy),
+    /// Git leaves it out, by its own ignore rules.
+    Git,
+    /// It is a binary longer than the board's cap for one file.
+    PastCap {
+        /// Its size in bytes.
+        size: u64,
+        /// The cap.
+        cap: u64,
+    },
+    /// It is a binary, and the board takes no uploads.
+    NoUploads {
+        /// Its size in bytes.
+        size: u64,
+    },
+}
+
+impl Why {
+    /// Returns the arm the path counts under; `None` for what no statement
+    /// counts.
+    pub fn arm(&self) -> Option<Arm> {
+        Some(match self {
+            Why::Skeps => return None,
+            Why::Name(_) => Arm::Path,
+            Why::Gitlink | Why::Nested | Why::EmptyFolder | Why::Special(_) | Why::Target(_) => Arm::Kind,
+            Why::Excluded { .. } => Arm::Exclude,
+            Why::Ignored(_) | Why::Git => Arm::Ignore,
+            Why::PastCap { .. } | Why::NoUploads { .. } => Arm::Binary,
+        })
+    }
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::Skeps => f.write_str("is skep's own folder"),
+            Why::Name(fault) => write!(f, "its name {fault}"),
+            Why::Gitlink => f.write_str("is a submodule, another repository's commit"),
+            Why::Nested => f.write_str("is a repository of its own, which this one does not track"),
+            Why::EmptyFolder => f.write_str("is a folder that holds nothing"),
+            Why::Special(kind) => write!(f, "is {kind}, and no file"),
+            Why::Target(TargetFault::Empty) => f.write_str("is a symlink with an empty target"),
+            Why::Target(TargetFault::Nul) => f.write_str("is a symlink whose target holds a NUL"),
+            Why::Target(TargetFault::Long) => write!(f, "is a symlink whose target is past {TARGET_BYTES} bytes"),
+            Why::Excluded { pattern } => write!(f, "--exclude {}", shown(pattern)),
+            Why::Ignored(IgnoredBy { file, line, pattern }) => write!(f, "{}:{line}: {}", shown(file), shown(pattern)),
+            Why::Git => f.write_str("git's own ignore rules leave it out"),
+            Why::PastCap { size, cap } => write!(f, "is a binary of {size} bytes, past the {cap} one file may have"),
+            Why::NoUploads { size } => write!(f, "is a binary of {size} bytes, and this board takes no uploads"),
+        }
+    }
+}
+
+/// A path that does not come in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// The path from the top of what was read, as its bytes.
+    pub path: Vec<u8>,
+    /// Whether a folder is left out here, whole: it counts as one
+    /// (TREE-1128).
+    pub folder: bool,
+    /// Why.
+    pub why: Why,
+}
+
+/// How many paths each arm left out: all that a record says of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counts {
+    /// Under [`Arm::Path`].
+    pub path: u64,
+    /// Under [`Arm::Kind`].
+    pub kind: u64,
+    /// Under [`Arm::Exclude`].
+    pub exclude: u64,
+    /// Under [`Arm::Ignore`].
+    pub ignore: u64,
+    /// Under [`Arm::Binary`].
+    pub binary: u64,
+}
+
+impl Counts {
+    /// Counts `left_out`, each path once under its arm.
+    pub fn of<'l>(left_out: impl IntoIterator<Item = &'l LeftOut>) -> Counts {
+        let mut counts = Counts::default();
+        for arm in left_out.into_iter().filter_map(|left| left.why.arm()) {
+            *match arm {
+                Arm::Path => &mut counts.path,
+                Arm::Kind => &mut counts.kind,
+                Arm::Exclude => &mut counts.exclude,
+                Arm::Ignore => &mut counts.ignore,
+                Arm::Binary => &mut counts.binary,
+            } += 1;
+        }
+        counts
+    }
+
+    /// Returns how many paths are left out in all.
+    pub fn sum(&self) -> u64 {
+        self.path + self.kind + self.exclude + self.ignore + self.binary
+    }
+}

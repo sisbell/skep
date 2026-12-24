@@ -52,7 +52,9 @@ are commands too: `skep enroll` adds a device from one already signed in,
 `skep retire` and `skep rotate` retire and replace a device key after a
 previewed, typed confirmation, `skep recover --anchor-lost` replaces a lost
 paper under the surviving one, and `skep handoff` with `skep accept` give a
-subdivision to another party.
+subdivision to another party. `skep import <folder> --dry-run` shows what an
+import of a project, a folder or a git commit, would bring in and what it
+would leave out, and writes nothing.
 
 ## Running a daemon for frontend development
 

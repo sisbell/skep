@@ -1,5 +1,5 @@
 //! THE SIX COMMANDS through the binary (`client.md` §2; the build brief §3):
-//! the help lists twenty-five and `--yes` at a retirement is exit 2; each person door refuses
+//! the help lists twenty-six and `--yes` at a retirement is exit 2; each person door refuses
 //! without a controlling terminal, and opens under a pseudo-terminal only
 //! where stdin and stderr are both one, while `accept --reprint`, `enroll
 //! --reply`, `handoff` without `--payload`, `merge` and `restore` run without one; a usage
@@ -32,7 +32,7 @@ use skep_identity::{entry_body_make_link, entry_frame, parse_enroll, unit_span, 
 
 use crate::common::{origin, s, skep, skep_os, spawn, spawn_keeping_no_past, tree, Run};
 
-const TWENTY_FIVE: [&str; 25] = [
+const TWENTY_SIX: [&str; 26] = [
     "keygen",
     "claim",
     "session",
@@ -58,12 +58,13 @@ const TWENTY_FIVE: [&str; 25] = [
     "approve",
     "deny",
     "set-policy",
+    "import",
 ];
 
 /// A claimed board through the LIBRARY (the notebook arm is a person door
 /// the binary refuses without a terminal): the store holds the device key,
 /// the account's line and the agent space's persist-first line.
-fn claim_board(board_origin: &str, store: &Path, anchors: &Path) {
+pub(crate) fn claim_board(board_origin: &str, store: &Path, anchors: &Path) {
     let board = Board::new(Origin::parse(board_origin).unwrap(), PlainHttp::new());
     let store = FileStore::open(store);
     store.generate(Some(Label::new("notebook").unwrap())).unwrap();
@@ -73,10 +74,10 @@ fn claim_board(board_origin: &str, store: &Path, anchors: &Path) {
 }
 
 #[test]
-fn help_lists_twenty_five_and_names_none_as_not_in_this_build_and_yes_at_a_retirement_is_exit_2() {
+fn help_lists_twenty_six_and_names_none_as_not_in_this_build_and_yes_at_a_retirement_is_exit_2() {
     let run = skep(&["--help"], &[], None);
     assert_eq!(run.code, 0, "{run:?}");
-    for c in TWENTY_FIVE {
+    for c in TWENTY_SIX {
         assert!(run.out.contains(&format!("\n  {c} ")), "{c} listed:\n{}", run.out);
     }
     assert!(!run.out.contains("not in this build"), "{}", run.out);

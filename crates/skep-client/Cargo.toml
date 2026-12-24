@@ -66,8 +66,8 @@ search = ["acting", "dep:skep-search"]
 # library holds no merge, so the thirteen content-free commands and the
 # fence stay true of it; the editor's shell, the `skep` command's merge and
 # restore and the attendant turn it on. Implies `acting`: the landing signs.
-# Its one dependency of its own, `sha2`, compiles no crate a build would
-# not: skep-identity links it in every build.
+# Its one dependency of its own, `sha2`, which `tree` takes too, compiles no
+# crate a build would not: skep-identity links it in every build.
 merge = ["acting", "dep:sha2"]
 # `tree` — A PROJECT'S FILES, READ BACK: the `tree` module, which reads a
 # file tree's record — a state from its snapshot, which snapshots and
@@ -75,17 +75,25 @@ merge = ["acting", "dep:sha2"]
 # commit, a path at a state, a file's names and its bytes — and the `meta`
 # module beside it, the links that name a path, an executable file and a
 # symlink, with the read of many names' words. Neither writes anything.
+# And A PROJECT'S FILES, PLANNED: `tree::source` reads a folder or a git
+# commit into the files an import would take and those it would leave out,
+# and `tree::plan` works out from them the pieces, the record's statement,
+# its editions and what goes by upload. No board is written to there either.
 # And A FILE THAT IS NOT TEXT, the `media` module: it sends one by the board's
 # media upload, hashed from the bytes this client holds, finds what was sent
 # and not placed, and fetches one back held to its cell. It stands here for
 # its first user, the tree's reader, and names nothing of the tree.
 # OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
-# default build of the library does not. Nothing turns it on yet but this
-# crate's own tests. Implies `acting`: a link's form gives the body a signer
-# signs. Its two dependencies of its own are `skep-cell`, the one parser of a
-# cell, which the daemon reads by too and which links no crate of the
-# daemon's, and `blake3`, the hash a cell carries.
-tree = ["acting", "dep:skep-cell", "dep:blake3"]
+# default build of the library does not. The `skep` command turns it on, for
+# its import. Implies `acting`: a link's form gives the body a signer signs.
+# Its dependencies of its own are `skep-cell`, the one parser of a cell,
+# which the daemon reads by too and which links no crate of the daemon's;
+# `blake3`, the hash a cell carries and a wide folder is cut by; `skep-git`,
+# the one start of git; `sha1`, git's id of a file; and
+# `unicode-normalization`, which tells a name that is not in NFC. It takes
+# `sha2` beside `merge`: git's id in its other object format, and the
+# fingerprint of a folder's path.
+tree = ["acting", "dep:skep-cell", "dep:blake3", "dep:skep-git", "dep:sha1", "dep:sha2", "dep:unicode-normalization"]
 
 [dependencies]
 # M1 — the address vocabulary the entry frame and the walks spell addresses
@@ -124,16 +132,28 @@ skep-search = { path = "../skep-search", optional = true }
 skep-util = { path = "../skep-util" }
 # The wire frames and the key file.
 serde_json.workspace = true
-# SHA-256, the merge landing's per-session ids: each is `merge:` and the
+# SHA-256. The merge landing's per-session ids: each is `merge:` and the
 # digest of the text naming its write, so it stays inside skepd's 256-byte
-# id cap however many sides the merge spells (`merge::land`). Behind
-# `merge`.
+# id cap however many sides the merge spells (`merge::land`). And, of a
+# project read for an import, a file's git id in a repository of SHA-256
+# ids, and the fingerprint of a folder's path (`tree::source`). Behind
+# `merge` and `tree`.
 sha2 = { workspace = true, optional = true }
+# SHA-1, a file's git id in a repository of SHA-1 ids, and in a folder that
+# has no repository (`tree::source`). Behind `tree`.
+sha1 = { workspace = true, optional = true }
+# The one start of git and the readers of its answers: no other code of this
+# crate starts a git (tests/it/tidy.rs). It links `std` alone. Behind `tree`.
+skep-git = { path = "../skep-git", optional = true }
+# Whether a file's name is in Unicode's NFC, which a plan says (TREE-1155).
+# Behind `tree`.
+unicode-normalization = { workspace = true, optional = true }
 # The cell a document holds in a stored file's place: its parser, its
 # encoder and the classification the tree's reader asks each value. Behind
 # `tree`.
 skep-cell = { path = "../skep-cell", optional = true }
-# BLAKE3, the hash of a file sent and of one fetched. Behind `tree`.
+# BLAKE3, the hash of a file sent and of one fetched, and of a name where a
+# wide folder is cut into pieces. Behind `tree`.
 blake3 = { workspace = true, optional = true }
 # OS entropy: seeds, the backup moment's per-run token, `new_id`.
 getrandom = { workspace = true, optional = true }

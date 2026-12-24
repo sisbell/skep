@@ -8,8 +8,8 @@
 //! (REG-3.7), `deposit`, the nineteenth (REG-1.9), `hire`, the
 //! twentieth (AUTH-5.58), `register`, the twenty-first (REG-4.67), or one
 //! of the registrar's four — `review`, `approve`, `deny` and `set-policy`,
-//! the twenty-second to the twenty-fifth (REG-4.107) — and
-//! is judged against
+//! the twenty-second to the twenty-fifth (REG-4.107) — or `import`, the
+//! twenty-sixth (TREE-1157), and is judged against
 //! `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
 //! row, a flag of another command's, a missing value, a value that is
@@ -109,9 +109,9 @@ fn version_line(program: &str) -> String {
     )
 }
 
-/// One of the twenty-five commands: the verb a command line opens with.
+/// One of the twenty-six commands: the verb a command line opens with.
 ///
-/// The twenty-five are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The twenty-six are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -127,7 +127,9 @@ fn version_line(program: &str) -> String {
 /// the twenty-third (a request approved, by an officer's hand or the
 /// unattended one), `deny`, the twenty-fourth (a request denied under a
 /// clause of the door's policy) and `set-policy`, the twenty-fifth (the
-/// door's policy published as its next version; REG-4.131). A command is
+/// door's policy published as its next version; REG-4.131), and `import`,
+/// the twenty-sixth (TREE-1157: the plan of an import of a folder or a
+/// commit, printed). A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -157,6 +159,7 @@ pub enum Command {
     Approve,
     Deny,
     SetPolicy,
+    Import,
 }
 
 impl Command {
@@ -188,6 +191,7 @@ impl Command {
             Command::Approve => "approve",
             Command::Deny => "deny",
             Command::SetPolicy => "set-policy",
+            Command::Import => "import",
         }
     }
 }
@@ -214,7 +218,7 @@ pub struct Line<C> {
     operand: Option<String>,
 }
 
-/// The `skep` command's line: one of the twenty-five, and its flags.
+/// The `skep` command's line: one of the twenty-six, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -279,12 +283,19 @@ enum Form {
     ///
     /// `approve --auto` answers the whole queue, and names no request.
     NoOperand(&'static str),
+    /// The flag is another command's, and no flag of this one: its refusal
+    /// says what does here what a person may have meant by it.
+    ///
+    /// `import` is given a revision of git's by `--git`, where the reads of a
+    /// state are given a point by `--at` (SOURCE-CLIENT-1227).
+    Instead(&'static str, &'static str),
 }
 
 impl Form {
     /// Returns the refusal `line` meets where it breaks this rule.
     ///
-    /// It answers `None` where the line keeps the rule.
+    /// It answers `None` where the line keeps the rule, and for
+    /// [`Form::Instead`], whose flag no line that is read whole holds.
     fn refusal<C: Copy + fmt::Display>(self, line: &Line<C>) -> Option<Usage> {
         let command = line.command;
         let text = match self {
@@ -304,11 +315,11 @@ impl Form {
     }
 }
 
-/// The grammar: the twenty-five commands, each with its flags and its forms.
+/// The grammar: the twenty-six commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
-/// `deny` and `set-policy`, each
+/// `deny`, `set-policy` and `import`, each
 /// with the flags §2.2 gives it and `HELP` documents, and the rules its
 /// forms hold them to — the forms the record's synopses draw:
 /// `keygen --anchors` (§2.2), `claim`'s notebook walk or `--hosted` (§4.5),
@@ -353,18 +364,23 @@ impl Form {
 /// its link's address, or `--auto`, the unattended hand, which answers the
 /// whole queue and takes no operand — two forms apart; `deny`'s is its
 /// operand, the request, and `--clause`, the ground's position, once; and
-/// `set-policy`'s is its operand, the policy's file. An operand is the one
+/// `set-policy`'s is its operand, the policy's file; `import`'s is its
+/// operand, the folder, `--git`, the revision whose commit comes in, once,
+/// `--exclude` and `--per-byte`, which repeat, each pattern and each path in
+/// the order given, `--published` and `--private`, two apart, and
+/// `--dry-run`, whose short form is `-n`. An operand is the one
 /// argument a command takes with no flag before it: the thing its verb
 /// acts on, read where a row names one and refused a second.
 /// That a side and `--doc` are required at `merge`, a reader at `share`,
 /// both flags at `restore`, the board at `hint`, the address and the
 /// root hint at `resolve`, the account and an origin at `deposit`, the
 /// payload at `hire`, the door at `register`, a request or `--auto` at
-/// `approve`, the request and the clause at `deny` and the file at
-/// `set-policy`, is
+/// `approve`, the request and the clause at `deny`, the file at
+/// `set-policy`, and the folder, `--dry-run` and one of `--published` and
+/// `--private` at `import`, is
 /// the command's
 /// judgment, as `retire` judges its `--fingerprint`: no form says "one of".
-const GRAMMAR: [Row<Command>; 25] = [
+const GRAMMAR: [Row<Command>; 26] = [
     Row {
         command: Command::Keygen,
         operand: None,
@@ -519,9 +535,17 @@ const GRAMMAR: [Row<Command>; 25] = [
     Row { command: Command::Approve, operand: Some("<request>"), once: &[], repeated: &[], switches: &["--auto"], forms: &[Form::NoOperand("--auto")] },
     Row { command: Command::Deny, operand: Some("<request>"), once: &["--clause"], repeated: &[], switches: &[], forms: &[] },
     Row { command: Command::SetPolicy, operand: Some("<file>"), once: &[], repeated: &[], switches: &[], forms: &[] },
+    Row {
+        command: Command::Import,
+        operand: Some("<folder>"),
+        once: &["--git"],
+        repeated: &["--exclude", "--per-byte"],
+        switches: &["--published", "--private", "--dry-run", "-n"],
+        forms: &[Form::Apart("--published", "--private"), Form::Instead("--at", "`--git <revision>` brings in a commit")],
+    },
 ];
 
-/// The help text: the twenty-five commands and the flags each takes.
+/// The help text: the twenty-six commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// above, documented beside it.
@@ -706,6 +730,21 @@ usage: skep <command> [flags]
                and the file is published as its next version, which you
                confirm by typing publish; where the version standing
                already holds the file, nothing is published
+  import       see what an import of a project would bring in: skep
+               import <folder> --dry-run, with --published or --private;
+               it prints the plan of a first import and makes none, the
+               import itself not standing yet: a row a file, a row a path
+               left out with the reason, what goes by upload, and what
+               the record would tell every reader; it writes nothing, on
+               a board or in the folder; in a git repository the files
+               are git's own set, a .skepignore read over it, and where
+               git fails the command stops; in a folder of no repository
+               the .gitignore and .skepignore files in it are gone by;
+               --git brings in a commit instead, whole, as git stores
+               it; a board that is named is asked, by reads alone,
+               whether it takes uploads and how it bounds an edition,
+               and with your key what your account has left; no check
+               for secrets is made; no person door
 
 flags (a flag beats its env variable; a variable set empty is unset):
   --board <origin>      the board, a canonical origin (env SKEP_BOARD)
@@ -713,8 +752,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
   --key <path>          one key file, bypassing the store's lookup (env
                         SKEP_KEY): read at session, verify, bind,
                         fingerprint, merge, share, restore, deposit,
-                        register, approve, deny, set-policy and accept
-                        --reprint, an anchor file
+                        register, approve, deny, set-policy, import and
+                        accept --reprint, an anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -723,10 +762,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         walks taking none yet; not consulted elsewhere
   --principal <n>       the principal (env SKEP_PRINCIPAL), read at
                         session, verify, enroll, recover, retire, rotate,
-                        handoff, hire, merge, share and restore — where
-                        omitted, the store's one binding at the board (a
-                        store that has hired holds its agents' lines too,
-                        and then names its own); at bind, the
+                        handoff, hire, merge, share, restore and import
+                        (there beside a board alone) — where omitted, the
+                        store's one binding at the board (a store that
+                        has hired holds its agents' lines too, and then
+                        names its own); at bind, the
                         reply's where omitted; at claim, the new account's
                         id, 1 where omitted; at deposit, the one the board
                         seats at --account where omitted; at approve, deny
@@ -737,7 +777,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         the device key it makes, refused where the store
                         already holds one)
   --json                one JSON document on stdout (verify, health,
-                        fingerprint, resolve; merge, share and restore
+                        fingerprint, resolve, import; merge, share and
+                        restore
                         print one always, so the flag changes nothing
                         there)
   --version             this program's version and the commit it was
@@ -852,6 +893,28 @@ flags (a flag beats its env variable; a variable set empty is unset):
   set-policy: <file> (the policy, one canonical JSON object of at most
             16384 bytes)  --board <origin>  [--principal <n>]
             [--key <path>]
+  import:   <folder> (or any folder of a repository, beside --git)
+            --published | --private (one is required)  --dry-run (or -n;
+            required)  [--git <revision>] (a branch, a tag, an id or HEAD,
+            whose commit comes in)  [--exclude <pattern>]... (one line of
+            an ignore file each, the last that matches deciding, and all
+            of them read after every ignore file)  [--per-byte <path>]...
+            (a file that is not text, taken a byte at a time and sent by
+            no upload)  [--board <origin>]  [--principal <n>]
+            [--key <path>]
+
+git's words beside skep's, at an import:
+  repository   the tree
+  commit       a snapshot and its record
+  tree object  a piece
+  checkout     export; it does not stand yet
+  pull         export and sync, the two acts it covers; neither stands yet
+  revert       revert, of one landed change, which keeps every later one,
+               and beside it undo, which takes back every later state too;
+               neither stands yet
+  HEAD         the current snapshot
+  a branch     the one ref a tree follows
+  a tag        a release
 
 exit codes: 0 done, 1 the board refused, 2 usage, 3 halt and surface,
 4 transport. stdout carries data; stderr carries talk. A retirement's
@@ -980,7 +1043,11 @@ fn parse_under<C: Copy + fmt::Display>(
             continue;
         }
         if grammar.rows_name(flag) {
-            return Err(Usage(format!("`{arg}` is not a flag of `{}`", row.command)));
+            let instead = row.forms.iter().find_map(|form| match *form {
+                Form::Instead(other, words) if other == flag => Some(format!(": {words}")),
+                _ => None,
+            });
+            return Err(Usage(format!("`{arg}` is not a flag of `{}`{}", row.command, instead.unwrap_or_default())));
         }
         // The operand: the one argument that opens with no dash, where the
         // command's row takes one.
@@ -1011,8 +1078,8 @@ impl<C> Line<C> {
     /// Returns the command's operand, where one was given.
     ///
     /// It is the one argument typed after the verb with no flag before it —
-    /// `approve`'s and `deny`'s request, `set-policy`'s file. That a command
-    /// requires it is the command's judgment.
+    /// `approve`'s and `deny`'s request, `set-policy`'s file, `import`'s
+    /// folder. That a command requires it is the command's judgment.
     pub fn operand(&self) -> Option<&str> {
         self.operand.as_deref()
     }

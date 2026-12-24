@@ -62,6 +62,12 @@ num-bigint = "0.4"
 num-traits = "0.2"
 # sha2 — credential fingerprint hashing in skep-identity (AUTH fold).
 sha2 = "0.10"
+# sha1 — git's id of a file, in a repository of git's first object format
+# (skep-client's `tree`; TREE-1114). It is `sha2`'s sister over the same
+# `digest` trait, so one function gives both formats, and it moves to
+# another line of `digest` with `sha2` or not at all. Nothing skep stores
+# rests on it. No default feature: `std` alone is what it would add.
+sha1 = { version = "0.10", default-features = false }
 # blake3 — the picture's file hash in skep-blobs (media lane B; Q-sm1: the
 # cell's schema pins BLAKE3-256, frozen as a tag is). A hash, not a format:
 # a 1.x range as sha2's, where bincode is pinned exact because it IS one.

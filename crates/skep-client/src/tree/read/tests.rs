@@ -1100,7 +1100,7 @@ fn who_made_a_state_and_when_are_read_off_its_link_and_the_act_off_its_statement
     let mut lying = stated("first_import", None);
     (lying["by"], lying["at"], lying["time"], lying["account"]) = (json!("someone else"), json!(1), json!(2), json!("1.0.2"));
     let first = land(&mut world, "1.0.1.0.30", lying);
-    let acts = [("commit", Act::Commit), ("reimport", Act::Reimport), ("undo", Act::Undo), ("forward_write", Act::ForwardWrite), ("later", Act::Other("later".into()))];
+    let acts = [("commit", Act::Commit), ("reimport", Act::Reimport), ("undo", Act::Undo), ("forward_write", Act::ForwardWrite), ("landing", Act::Landing), ("import", Act::Import), ("later", Act::Other("later".into()))];
     let told: Vec<(String, Act)> = acts.into_iter().enumerate().map(|(k, (act, is))| (land(&mut world, &format!("1.0.1.0.{}", 31 + k), stated(act, None)), is)).collect();
     let bad = [
         (json!({"type": "mail", "act": "commit"}), StatementFault::Type { says: Some("mail".into()) }),

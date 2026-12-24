@@ -6,7 +6,8 @@
 //! that whether it is well formed and is the one maker of a [`State`], so a
 //! state in hand is one no two readers read as two trees. [`honored`] folds a
 //! chain of links, a tree's snapshots or its labels, into the ones that
-//! count, and [`State::difference`] compares two states.
+//! count, and [`State::difference`] compares two states. How a writer cuts a
+//! state into pieces is [`divide`]'s, and nothing here depends on it.
 //!
 //! Nothing here reads a board. The walk is handed the links it asks for, by
 //! whatever its caller holds them in, so a reader asks a board and a writer
@@ -48,6 +49,7 @@ use crate::meta::Link;
 
 use super::names::{Entry, File, Names, Symlink};
 
+pub mod divide;
 #[cfg(test)]
 mod tests;
 

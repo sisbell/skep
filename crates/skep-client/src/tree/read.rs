@@ -118,7 +118,7 @@ pub const MAX_WORD_BYTES: u64 = MAX_WORDS;
 /// Which of a tree's own links or its files' words an import wrote last.
 ///
 /// It is how far an import came that stopped before its snapshot, read off
-/// the tree's links by type (TREE-1094).
+/// the tree's links by type (TREE-1413).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reached {
     /// The tree alone: it holds no title link.

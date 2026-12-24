@@ -40,7 +40,11 @@
 //! person doors refused on a pipe, the unattended hand on pipes from its
 //! refusal to start through its first pass to its stop between two requests
 //! and its stop with an approval under way, the policy's four acts and the
-//! files it refuses, and a door with no policy; `tidy` reads
+//! files it refuses, and a door with no policy; `import` drives the
+//! twenty-sixth, `skep import` — the usage forms at a folder that is not
+//! there, then the plan of a folder and of a commit with no board, over a
+//! claimed board by the requests it is sent, over one that nobody claimed and
+//! over one that takes no uploads, and how often it starts git; `tidy` reads
 //! the crate's own source for the arrangement `src/main.rs` states.
 
 mod ceremonies;
@@ -52,6 +56,7 @@ mod dev;
 mod hint;
 mod hire;
 mod hostile;
+mod import;
 mod merge;
 mod register;
 mod resolve;

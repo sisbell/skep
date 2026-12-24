@@ -80,7 +80,7 @@ fn commit(repo: &Path, entries: &[(&str, &str, &[u8])]) -> String {
 
 /// The answers to `asks`, each a success.
 fn answers(repo: &Path, asks: &[&str]) -> Vec<Answer> {
-    let objects = Repository::at(repo).objects(asks).expect("git starts");
+    let objects = Repository::at(repo).objects(asks, u64::MAX).expect("git starts");
     objects.collect::<Result<_, _>>().expect("every ask is answered")
 }
 
@@ -158,6 +158,8 @@ fn every_git_the_crate_runs_starts_without_the_repository_local_variables() {
     }
     assert!(cleared.contains("GIT_DIFF_OPTS"), "it changes the hunks of a diff that pins them");
     assert_eq!(cleared, BTreeSet::from(CLEARED_VARIABLES), "the one list, cleared whole");
+    let set: Vec<_> = cmd.get_envs().filter(|(_, value)| value.is_some()).collect();
+    assert_eq!(set, [("GIT_NO_LAZY_FETCH".as_ref(), Some("1".as_ref()))], "the one set");
 }
 
 /// What the repository answers of two commits: their difference with no
@@ -165,7 +167,7 @@ fn every_git_the_crate_runs_starts_without_the_repository_local_variables() {
 fn read_off(repository: &Repository, from: &str, to: &str) -> String {
     let diff = repository.run(["diff-tree", "-p", "--unified=0", from, to]).expect("the diff");
     let files = repository.listing_with_sizes(to).expect("the listing");
-    let object = repository.objects([format!("{to}:lines.txt")]).expect("git starts");
+    let object = repository.objects([format!("{to}:lines.txt")], u64::MAX).expect("git starts");
     let object: Vec<_> = object.collect();
     format!("{}{files:?}\n{object:?}\n", String::from_utf8_lossy(&diff.stdout))
 }
@@ -216,6 +218,68 @@ fn an_exported_variable_moves_no_answer() {
             ("GIT_DIFF_OPTS", "--unified=5".into()),
         ],
     );
+}
+
+/// Checks that an exported variable of path patterns moves no answer.
+///
+/// Each of the four that say what a pattern on git's command line means is
+/// exported alone, and the child asks whether the folder it names is
+/// ignored: it reads what its parent read without them.
+#[test]
+fn a_variable_of_path_patterns_moves_no_answer() {
+    let ignored = |folder: &str| {
+        let answer = Repository::at(folder).run(["check-ignore", "-v", "."]).expect("git answers");
+        String::from_utf8(answer.stdout).expect("the answer is text")
+    };
+    if let Some(given) = given() {
+        let [folder, read] = &given[..] else { panic!("two lines: {given:?}") };
+        assert_eq!(ignored(folder).trim_end(), read);
+        println!("{HELD}");
+        return;
+    }
+    let tmp = repository();
+    let folder = tmp.path().join("made");
+    std::fs::create_dir(&folder).expect("the folder");
+    std::fs::write(tmp.path().join(".gitignore"), "/made/\n").expect("the ignore file");
+    let folder = folder.to_str().expect("a path of text");
+    let read = ignored(folder);
+    assert!(read.starts_with(".gitignore:1:/made/\t"), "the line that ignores it: {read:?}");
+    for name in
+        ["GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"]
+    {
+        in_a_child(
+            "a_variable_of_path_patterns_moves_no_answer",
+            &[folder, read.trim_end()],
+            &[(name, "1".into())],
+        );
+    }
+}
+
+/// Checks that a read fetches no object a partial clone was made without.
+///
+/// The clone is made without its files' bytes, from a repository on the same
+/// disk that would hand one over: git left to itself fetches it there.
+#[test]
+fn an_object_a_partial_clone_lacks_is_missing_and_is_not_fetched() {
+    let source = repository();
+    let id = blob(source.path(), b"the bytes left behind\n");
+    let head = commit(source.path(), &[("100644", &id, b"a.md")]);
+    git(source.path(), &["update-ref", "HEAD", &head]);
+    git(source.path(), &["config", "uploadpack.allowFilter", "true"]);
+    git(source.path(), &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let into = tempfile::tempdir().expect("a temp dir");
+    let from = format!("file://{}", source.path().to_str().expect("a path of text"));
+    git(into.path(), &["clone", "-q", "--no-checkout", "--filter=blob:none", &from, "partial"]);
+    let partial = into.path().join("partial");
+    let missing = [Answer::Missing { ask: id.clone().into_bytes() }];
+    assert_eq!(answers(&partial, &[&id]), missing);
+    assert_eq!(answers(&partial, &[&id]), missing, "the first ask brought it in by no road");
+    assert_eq!(
+        git(&partial, &["cat-file", "blob", &id]),
+        "the bytes left behind",
+        "a git without the start's variable fetches it, so it was there to be fetched"
+    );
+    assert_eq!(answers(&partial, &[&id]), [held(&id, b"the bytes left behind\n")]);
 }
 
 #[test]
@@ -291,10 +355,10 @@ fn a_git_that_fails_is_named_with_its_command_and_its_own_words() {
     failed("ls-tree -r -z --full-tree HEAD", nowhere.listing("HEAD").map(drop));
     // The reader of objects says so at its first answer, and then no more:
     // the same where nothing was asked.
-    let mut objects = nowhere.objects(["HEAD:a", "HEAD:b"]).expect("git starts");
+    let mut objects = nowhere.objects(["HEAD:a", "HEAD:b"], u64::MAX).expect("git starts");
     failed("cat-file --batch", objects.next().expect("a failure").map(drop));
     assert_eq!(objects.next(), None);
-    let mut objects = nowhere.objects([""; 0]).expect("git starts");
+    let mut objects = nowhere.objects([""; 0], u64::MAX).expect("git starts");
     failed("cat-file --batch", objects.next().expect("a failure").map(drop));
     assert_eq!(objects.next(), None);
 
@@ -316,7 +380,7 @@ fn a_git_that_cannot_be_started_is_named() {
             }
             other => panic!("{other:?}"),
         }
-        assert!(matches!(nowhere.objects(["HEAD"]), Err(Error::NotRun { .. })));
+        assert!(matches!(nowhere.objects(["HEAD"], u64::MAX), Err(Error::NotRun { .. })));
         println!("{HELD}");
         return;
     }
@@ -513,7 +577,7 @@ fn each_object_is_handed_on_before_the_next_is_drawn() {
     let mut read = Answers::over(Counted { source: Cursor::new(stream), drawn: &drawn });
     for (n, (bytes, end)) in objects.iter().zip(ends).enumerate() {
         let id = format!("{n:040}");
-        assert_eq!(read.next(id.as_bytes()).expect("the object"), held(&id, bytes));
+        assert_eq!(read.next(id.as_bytes(), u64::MAX).expect("the object"), held(&id, bytes));
         assert!(
             (end..=end + BUFFER).contains(&drawn.get()),
             "object {n} ends at byte {end}, and {} are drawn: past it, the buffer's {BUFFER} alone",
@@ -525,7 +589,7 @@ fn each_object_is_handed_on_before_the_next_is_drawn() {
 #[test]
 fn an_answer_of_another_form_or_cut_short_is_a_named_fault() {
     let id = "a".repeat(40);
-    let read = |stream: &str| Answers::over(stream.as_bytes()).next(b"the ask");
+    let read = |stream: &str| Answers::over(stream.as_bytes()).next(b"the ask", u64::MAX);
     for header in [
         String::new(),
         "another ask missing".to_string(),
@@ -563,10 +627,71 @@ fn an_ask_that_holds_a_line_break_is_refused_and_the_last_answer() {
     let tmp = repository();
     let id = blob(tmp.path(), b"prose\n");
     let asks: [&[u8]; 3] = [id.as_bytes(), b"HEAD:a\nb\xff.md", id.as_bytes()];
-    let mut objects = Repository::at(tmp.path()).objects(asks).expect("git starts");
+    let mut objects = Repository::at(tmp.path()).objects(asks, u64::MAX).expect("git starts");
     assert_eq!(objects.next(), Some(Ok(held(&id, b"prose\n"))));
     assert_eq!(objects.next(), Some(Err(Error::LineBreak { ask: "HEAD:a\\nb\\xff.md".into() })));
     assert_eq!(objects.next(), None, "a failure is the last answer");
+}
+
+#[test]
+fn an_object_past_the_callers_most_is_told_by_its_size_and_the_next_still_answers() {
+    let tmp = repository();
+    let repo = tmp.path();
+    // The longer ones are past the buffer too, and hold what reads as an
+    // answer: bytes left unread would be taken for the next header.
+    let absent = "0123456789".repeat(4);
+    let whole = format!("{absent} missing\n").repeat(400).into_bytes();
+    let most = whole.len() as u64;
+    let past = [&whole[..], b"\n"].concat();
+    let (whole_id, past_id) = (blob(repo, &whole), blob(repo, &past));
+    let small = blob(repo, b"prose\n");
+    let asks = [&past_id, &small, &whole_id, &past_id, &absent, &small];
+    let objects = Repository::at(repo).objects(asks, most).expect("git starts");
+    let too_long =
+        Answer::TooLong { id: past_id.clone(), kind: Kind::Blob, size: past.len() as u64 };
+    assert_eq!(
+        objects.collect::<Result<Vec<_>, _>>().expect("every ask is answered"),
+        [
+            too_long.clone(),
+            held(&small, b"prose\n"),
+            held(&whole_id, &whole),
+            too_long,
+            Answer::Missing { ask: absent.into_bytes() },
+            held(&small, b"prose\n"),
+        ]
+    );
+    // An object told by its size alone is read to its end all the same.
+    let id = "a".repeat(40);
+    for short in ["", "hel", "hello"] {
+        let stream = format!("{id} blob 5\n{short}");
+        let read = Answers::over(stream.as_bytes()).next(b"the ask", 4);
+        assert!(matches!(read, Err(Fault::Ended)), "{short:?}: {read:?}");
+    }
+}
+
+/// Checks that an ask git would read as another is never sent.
+///
+/// Git takes a carriage return off an ask's end, so it would answer this one
+/// with the bytes of the file whose name lacks it, and the answer would not
+/// show it. One inside a name git leaves where it is.
+#[test]
+fn an_ask_that_ends_in_a_carriage_return_is_refused_and_the_last_answer() {
+    let tmp = repository();
+    let repo = tmp.path();
+    let (plain, inside) = (blob(repo, b"a's own bytes\n"), blob(repo, b"another's\n"));
+    let head = commit(repo, &[("100644", &plain, b"a"), ("100644", &inside, b"a\rb")]);
+    let asks = ["a", "a\rb", "a\r", "a"].map(|name| format!("{head}:{name}"));
+    let mut objects = Repository::at(repo).objects(asks, u64::MAX).expect("git starts");
+    assert_eq!(objects.next(), Some(Ok(held(&plain, b"a's own bytes\n"))));
+    assert_eq!(objects.next(), Some(Ok(held(&inside, b"another's\n"))), "asked as it is");
+    let refused = Error::CarriageReturn { ask: format!("{head}:a") };
+    assert_eq!(objects.next(), Some(Err(refused)), "and never with another file's bytes");
+    assert_eq!(objects.next(), None, "a failure is the last answer");
+    // With its input closed git answers all it was sent, which is no more.
+    drop(objects.child.stdin.take());
+    let mut left = Vec::new();
+    objects.answers.take().expect("the answers").source.read_to_end(&mut left).expect("the rest");
+    assert_eq!(left, b"", "none of the refused ask was sent");
 }
 
 /// Checks that a caller that stops early leaves no git running.
@@ -577,7 +702,7 @@ fn an_ask_that_holds_a_line_break_is_refused_and_the_last_answer() {
 fn a_caller_that_stops_early_leaves_nothing_running() {
     let tmp = repository();
     let id = blob(tmp.path(), &vec![b'x'; 1 << 20]);
-    let mut objects = Repository::at(tmp.path()).objects(vec![&id; 3]).expect("git starts");
+    let mut objects = Repository::at(tmp.path()).objects(vec![&id; 3], u64::MAX).expect("git starts");
     let child = objects.child.id().to_string();
     let alive = || Command::new("kill").args(["-0", &child]).output().expect("kill runs").status;
     assert!(matches!(objects.next(), Some(Ok(Answer::Object(_)))));
@@ -600,7 +725,7 @@ fn what_git_says_on_stderr_never_stops_the_read() {
             std::process::exit(1);
         });
         let [named, id] = &given[..] else { panic!("two lines: {given:?}") };
-        let objects = Repository::at(named).objects(vec![id; 2_000]).expect("git starts");
+        let objects = Repository::at(named).objects(vec![id; 2_000], u64::MAX).expect("git starts");
         assert_eq!(objects.filter(|answer| *answer == Ok(held(id, b"prose\n"))).count(), 2_000);
         println!("{HELD}");
         return;

@@ -3,9 +3,10 @@
 //! A git repository is asked through the `git` on the path. What git
 //! answers can be changed from outside the call: by a variable the
 //! environment exports, by a ref one machine alone holds, by the folder git
-//! is started in, by a setting that quotes a name. This crate starts git so
-//! that none of those moves an answer, and reads the two answers every
-//! caller needs: what a tree lists, and what an object holds.
+//! is started in, by a setting that quotes a name, by an object fetched
+//! while git answers. This crate starts git so that none of those moves an
+//! answer, and reads the two answers every caller needs: what a tree lists,
+//! and what an object holds.
 //!
 //! **The start**, [`Repository::git`], is `git --no-replace-objects -C
 //! <repository>` without the variables of [`CLEARED_VARIABLES`], and a
@@ -15,8 +16,18 @@
 //! same way. A hook runs with them exported, and githooks(5) tells a hook
 //! that runs git in another repository to clear them. A replace ref has one
 //! object's id read as another's, on the machine that holds the ref and on
-//! no other, so the start follows none. The settings a person gives by
-//! `git -c` still reach git. [`Repository::run`] runs a call to its end.
+//! no other, so the start follows none. A pattern of paths a caller gives
+//! means what git's own manual says it means, whatever an exported
+//! `GIT_LITERAL_PATHSPECS` or one of its three fellows asks. The settings a
+//! person gives by `git -c` still reach git. [`Repository::run`] runs a call
+//! to its end.
+//!
+//! The start sets one variable, `GIT_NO_LAZY_FETCH`. In a clone made without
+//! all its objects, git would else fetch the one it is asked for: a read
+//! would go to the network, and write to the repository it reads. With it
+//! set such an object is missing, and is answered so. Git knows the variable
+//! from its version 2.45.0; an older one reads past it, and a caller that
+//! may meet a partial clone asks git's version first.
 //!
 //! **The reader of a listing**, [`Repository::listing`], answers every file
 //! of a tree as an [`Entry`]. It asks for names ended by NUL, since git
@@ -29,8 +40,10 @@
 //! **The reader of objects**, [`Repository::objects`], reads each object by
 //! the size git states for it, whatever its bytes are, and hands it on
 //! before it asks for the next: one object is held at a time, beside a
-//! fixed buffer. An object the repository lacks is an answer,
-//! [`Answer::Missing`], and those after it are still read.
+//! fixed buffer. The caller says the most bytes it will hold. An object past
+//! that is an answer, [`Answer::TooLong`], its bytes read past and held
+//! nowhere; one the repository lacks is an answer too, [`Answer::Missing`];
+//! and those after either are still read.
 //!
 //! **What belongs here.** The start and the readers, and no other call of
 //! git by name: which commits, refs or differences a caller asks for is the
@@ -61,11 +74,15 @@ use std::thread::{self, JoinHandle};
 /// locate nothing; git keeps the same two when it runs a command in another
 /// repository (`prepare_other_repo_env`).
 ///
-/// The last, `GIT_DIFF_OPTS`, is no part of git's list. It is cleared too
+/// The last five are no part of git's list. `GIT_DIFF_OPTS` is cleared
 /// because git takes the number of context lines it holds over the
 /// `--unified` a call gives, so an exported one would change the hunks of a
-/// diff that pins them.
-pub const CLEARED_VARIABLES: [&str; 14] = [
+/// diff that pins them. The four that end in `PATHSPECS` say how every
+/// pattern of paths on a command line is read: letter for letter, by its
+/// wildcards, or whatever its case. An exported one would change which paths
+/// a call's own pattern takes, and `git check-ignore` refuses to run under
+/// any of them.
+pub const CLEARED_VARIABLES: [&str; 18] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
     "GIT_OBJECT_DIRECTORY",
@@ -80,7 +97,14 @@ pub const CLEARED_VARIABLES: [&str; 14] = [
     "GIT_SHALLOW_FILE",
     "GIT_COMMON_DIR",
     "GIT_DIFF_OPTS",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
 ];
+
+/// The variable the start sets, so that no read fetches an object.
+const NO_LAZY_FETCH: &str = "GIT_NO_LAZY_FETCH";
 
 /// The buffer git's answers are read through, in bytes.
 ///
@@ -174,6 +198,17 @@ pub enum Answer {
         /// The ask, as given.
         ask: Vec<u8>,
     },
+    /// The object is longer than the most the caller holds.
+    ///
+    /// Its bytes were read past, and are held nowhere.
+    TooLong {
+        /// The object's id, in hexadecimal.
+        id: String,
+        /// What it is.
+        kind: Kind,
+        /// Its size in bytes, as git stated it.
+        size: u64,
+    },
 }
 
 /// What git would not do, or answered in no form the crate reads.
@@ -207,6 +242,12 @@ pub enum Error {
         /// The ask.
         ask: String,
     },
+    /// An ask ends in a carriage return, which git would take off it, and so
+    /// answer for another name.
+    CarriageReturn {
+        /// The ask, without its carriage return.
+        ask: String,
+    },
     /// Git answered an ask with neither an object nor its absence.
     Header {
         /// The ask.
@@ -236,6 +277,11 @@ impl fmt::Display for Error {
             Error::LineBreak { ask } => {
                 write!(f, "no object is asked for by a name that holds a line break: `{ask}`")
             }
+            Error::CarriageReturn { ask } => write!(
+                f,
+                "no object is asked for by a name that ends in a carriage return: `{ask}`, and \
+                 then one"
+            ),
             Error::Header { ask, header } => {
                 write!(f, "git answered `{header}` when asked for the object `{ask}`")
             }
@@ -270,14 +316,16 @@ impl Repository {
     /// Returns the start of git, to be given its arguments.
     ///
     /// It is `git --no-replace-objects -C <path>`, without the variables of
-    /// [`CLEARED_VARIABLES`]. A variable of that list set on the command
-    /// afterwards reaches git.
+    /// [`CLEARED_VARIABLES`] and with `GIT_NO_LAZY_FETCH` set, whatever the
+    /// environment holds for it. A variable set on the command afterwards
+    /// reaches git.
     pub fn git(&self) -> Command {
         let mut command = Command::new("git");
         command.args(["--no-replace-objects", "-C"]).arg(&self.path);
         for name in CLEARED_VARIABLES {
             command.env_remove(name);
         }
+        command.env(NO_LAZY_FETCH, "1");
         command
     }
 
@@ -354,13 +402,15 @@ impl Repository {
     ///
     /// The answers come in the order of the asks, one for each, through one
     /// `git cat-file --batch`. An ask is taken and sent only as its answer
-    /// is wanted.
+    /// is wanted. An object of more than `most` bytes is told by its size and
+    /// not held ([`Answer::TooLong`]); a caller that will hold whatever the
+    /// repository holds says `u64::MAX`.
     ///
     /// # Errors
     ///
     /// [`Error::NotRun`] where git cannot be started. A repository git will
     /// not read is the first answer's failure ([`Objects`]).
-    pub fn objects<I>(&self, asks: I) -> Result<Objects<I::IntoIter>, Error>
+    pub fn objects<I>(&self, asks: I, most: u64) -> Result<Objects<I::IntoIter>, Error>
     where
         I: IntoIterator,
         I::Item: AsRef<[u8]>,
@@ -380,6 +430,7 @@ impl Repository {
         // ends the child.
         let mut objects = Objects {
             asks: asks.into_iter(),
+            most,
             command: command.clone(),
             child,
             answers,
@@ -405,8 +456,9 @@ impl Repository {
 ///
 /// An item is a failure, and the last, where:
 ///
-/// - the ask holds a line break ([`Error::LineBreak`]), judged before any
-///   of it is sent;
+/// - the ask holds a line break ([`Error::LineBreak`]) or ends in a
+///   carriage return ([`Error::CarriageReturn`]), each judged before any of
+///   it is sent;
 /// - git answers in another form ([`Error::Header`]), as it does for a name
 ///   that is ambiguous or a gitlink's;
 /// - git fails ([`Error::Failed`]), which may be known only after the last
@@ -414,6 +466,7 @@ impl Repository {
 #[derive(Debug)]
 pub struct Objects<I> {
     asks: I,
+    most: u64,
     command: String,
     child: Child,
     answers: Option<Answers<ChildStdout>>,
@@ -447,6 +500,9 @@ impl<I> Objects<I> {
         if ask.contains(&b'\n') {
             return Err(Error::LineBreak { ask: shown(ask) });
         }
+        if let Some(named) = ask.strip_suffix(b"\r") {
+            return Err(Error::CarriageReturn { ask: shown(named) });
+        }
         match self.exchange(ask) {
             Ok(answer) => Ok(answer),
             Err(Fault::Header(header)) => {
@@ -471,7 +527,7 @@ impl<I> Objects<I> {
         let mut line = ask.to_vec();
         line.push(b'\n');
         stdin.write_all(&line)?;
-        answers.next(ask)
+        answers.next(ask, self.most)
     }
 
     /// Closes git's input, waits for its end and judges it.
@@ -540,13 +596,14 @@ impl<R: Read> Answers<R> {
     ///
     /// A header line states the object's id, kind and size; that many bytes
     /// follow, whatever they are, and a line break ends them. For an object
-    /// the repository lacks, the line is the ask and `missing`.
-    fn next(&mut self, ask: &[u8]) -> Result<Answer, Fault> {
-        let most = ask.len() + HEADER_ROOM;
+    /// the repository lacks, the line is the ask and `missing`. The bytes of
+    /// an object of more than `most` are read past, a buffer at a time.
+    fn next(&mut self, ask: &[u8], most: u64) -> Result<Answer, Fault> {
+        let room = ask.len() + HEADER_ROOM;
         let mut line = Vec::new();
-        self.source.by_ref().take(most as u64).read_until(b'\n', &mut line)?;
+        self.source.by_ref().take(room as u64).read_until(b'\n', &mut line)?;
         let Some(header) = line.strip_suffix(b"\n") else {
-            return Err(if line.len() < most { Fault::Ended } else { Fault::Header(line) });
+            return Err(if line.len() < room { Fault::Ended } else { Fault::Header(line) });
         };
         if header.strip_suffix(b" missing") == Some(ask) {
             return Ok(Answer::Missing { ask: ask.to_vec() });
@@ -554,10 +611,18 @@ impl<R: Read> Answers<R> {
         let Some((id, kind, size)) = stated(header) else {
             return Err(Fault::Header(header.to_vec()));
         };
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(size).map_err(io::Error::from)?;
-        self.source.by_ref().take(size as u64).read_to_end(&mut bytes)?;
-        if bytes.len() < size {
+        let mut object = self.source.by_ref().take(size);
+        let (answer, read) = if size > most {
+            let read = io::copy(&mut object, &mut io::sink())?;
+            (Answer::TooLong { id, kind, size }, read)
+        } else {
+            let mut bytes = Vec::new();
+            let held = usize::try_from(size).map_err(|_| io::ErrorKind::OutOfMemory);
+            bytes.try_reserve_exact(held.map_err(io::Error::from)?).map_err(io::Error::from)?;
+            let read = object.read_to_end(&mut bytes)?;
+            (Answer::Object(Object { id, kind, bytes }), read as u64)
+        };
+        if read < size {
             return Err(Fault::Ended);
         }
         let mut end = [0];
@@ -565,12 +630,12 @@ impl<R: Read> Answers<R> {
         if end != *b"\n" {
             return Err(Fault::Header(header.to_vec()));
         }
-        Ok(Answer::Object(Object { id, kind, bytes }))
+        Ok(answer)
     }
 }
 
 /// Reads an object's header: its id, its kind and its size.
-fn stated(header: &[u8]) -> Option<(String, Kind, usize)> {
+fn stated(header: &[u8]) -> Option<(String, Kind, u64)> {
     let mut fields = header.split(|&b| b == b' ');
     let stated = (id(fields.next()?)?, Kind::named(fields.next()?)?, number(fields.next()?)?);
     fields.next().is_none().then_some(stated)

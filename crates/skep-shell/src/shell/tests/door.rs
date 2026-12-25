@@ -928,9 +928,6 @@ impl Relay {
                             Ok(read) if read > 0 => read,
                             _ => break,
                         };
-                        if std::io::Write::write_all(&mut daemon, &chunk[..read]).is_err() {
-                            break;
-                        }
                         seen.extend_from_slice(&chunk[..read]);
                         // Every request the bytes so far hold whole: its
                         // head through the blank line, its body as long as
@@ -946,6 +943,12 @@ impl Relay {
                             let body = serde_json::from_slice::<Value>(&seen[head_end..head_end + declared]).unwrap_or(Value::Null);
                             asked.lock().unwrap().push((path, body));
                             seen.drain(..head_end + declared);
+                        }
+                        // Passed on only once it is kept: an answer in the
+                        // caller's hands is then always one whose request
+                        // [`Relay::frames`] already holds.
+                        if std::io::Write::write_all(&mut daemon, &chunk[..read]).is_err() {
+                            break;
                         }
                     }
                     let _ = daemon.shutdown(std::net::Shutdown::Write);

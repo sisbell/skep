@@ -5,8 +5,8 @@
 //! [`Ground`] of what stands there): it reads no disk and no board, and writes
 //! nothing. It is the whole of a first import, made ahead
 //! of the first write, so that every fault that can be known by then is met
-//! then (TREE-1150). A later act on a tree that stands is planned over that
-//! tree, and is none of this.
+//! then (TREE-RECORD-1664, TREE-RECORD-1665). A later act on a tree that stands
+//! is planned over that tree, and is none of this.
 //!
 //! **What it holds**: the files that come in and those left out, each with its
 //! reason; the record's statement, which `statement` writes; its words and
@@ -29,9 +29,9 @@
 //! missing is never read as one that a board gave.
 //!
 //! **On a board that takes no uploads** the plan goes ahead without the files
-//! that would go by one, each told as left out (TREE-1382). The statement says
-//! so by what the state lacks: a source that holds no such file lacks nothing
-//! (TREE-1436).
+//! that would go by one, each told as left out (TREE-RECORD-1084). The
+//! statement says so by what the state lacks: a source that holds no such file
+//! lacks nothing (TREE-RECORD-1091).
 //!
 //! **What is refused** ([`Past`]): a state its own reader would not read back,
 //! by its two bounds; a version or a request past the runs either may have; a
@@ -92,14 +92,15 @@ pub struct Ground {
     /// The board; `None` where none was named.
     pub board: Option<Named>,
     /// Who holds a grant of the whole account, and so reads each document of
-    /// it that is yet to be made (TREE-1486).
+    /// it that is yet to be made (TREE-RECORD-1758).
     pub readers: Result<Vec<Grantee>, String>,
     /// The account's own trees that the act turns on: one that holds this
     /// source already, and one whose import stopped before its title, which
-    /// nothing on the board ties to what it was made of (TREE-1190).
+    /// nothing on the board ties to what it was made of (TREE-RECORD-1430,
+    /// TREE-RECORD-1431).
     pub trees: Result<Vec<Listed>, String>,
     /// The finished look of the same source that a second one would stand
-    /// beside (TREE-1493).
+    /// beside (TREE-RECORD-1768).
     pub older_look: Option<Listed>,
 }
 
@@ -162,9 +163,10 @@ pub struct Bounds {
     pub name_positions: u64,
     /// The most bytes they may take ([`read::MAX_WORD_BYTES`]).
     pub name_bytes: u64,
-    /// The most runs of positions one version may name (TREE-1084).
+    /// The most runs of positions one version may name (TREE-RECORD-1312).
     pub version_runs: u64,
-    /// The most that one request may place ([`MAX_WIRE_ISPANS`], TREE-1085).
+    /// The most that one request may place ([`MAX_WIRE_ISPANS`],
+    /// TREE-RECORD-1313).
     pub request_runs: u64,
     /// The most bytes of one request's body ([`REQUEST_BODY_BYTES`]).
     pub body: u64,
@@ -288,7 +290,7 @@ pub struct Plan {
     pub per_byte_unmet: Vec<Vec<u8>>,
     /// The names that come in and are not in Unicode's NFC form.
     pub not_nfc: Vec<String>,
-    /// How many e-mail addresses stand in the texts (TREE-1156).
+    /// How many e-mail addresses stand in the texts (TREE-RECORD-1697).
     pub addresses: u64,
     /// Each secret found in what would come in, in the order of the files, the
     /// names of the act last.

@@ -1,7 +1,7 @@
 //! A state of a file tree as a value: walked, checked, folded, compared.
 //!
 //! A state is what one snapshot names, through pieces cut however its writer
-//! cut them (`tree-record.md`, *Reading a state*). [`walk`] follows every
+//! cut them (`tree-and-states.md`, *Reading a state*). [`walk`] follows every
 //! piece from the snapshot down and answers what they name; [`check`] asks of
 //! that whether it is well formed and is the one maker of a [`State`], so a
 //! state in hand is one no two readers read as two trees. [`honored`] folds a
@@ -58,12 +58,12 @@ mod tests;
 /// A tree, as the board describes its document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tree {
-    /// The tree's address, which is its identity (TREE-1012).
+    /// The tree's address, which is its identity (TREE-RECORD-1195).
     pub address: String,
     /// The account that owns it.
     pub owner: String,
     /// Whether it is published. A private tree's state names documents and
-    /// pins nothing (TREE-1278).
+    /// pins nothing (TREE-RECORD-1755).
     pub published: bool,
 }
 
@@ -121,21 +121,23 @@ impl PartialOrd for InOrder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
     /// An address that is neither a version nor one of the four links a state
-    /// names, in its shape (TREE-1049): a bare document in a published tree or
-    /// a version in a private one, an address nothing is at, a link of
-    /// another type, typed wider than its kind, or with other ends.
+    /// names, in its shape (TREE-RECORD-1244 to TREE-RECORD-1246): a bare
+    /// document in a published tree or a version in a private one, an address
+    /// nothing is at, a link of another type, typed wider than its kind, or
+    /// with other ends.
     Stray {
         /// The address named.
         address: String,
     },
-    /// A link homed in another document than the tree (TREE-1044).
+    /// A link homed in another document than the tree (TREE-RECORD-1237).
     Elsewhere {
         /// The link named.
         address: String,
         /// The snapshot or piece that names it.
         named_by: String,
     },
-    /// A link that does not stand below the one that names it (TREE-1044).
+    /// A link that does not stand below the one that names it
+    /// (TREE-RECORD-1237).
     NotBelow {
         /// The link named.
         address: String,
@@ -143,12 +145,12 @@ pub enum Fault {
         named_by: String,
     },
     /// A version of a document that is not published, in a published tree
-    /// (TREE-1047).
+    /// (TREE-RECORD-1241).
     Private {
         /// The version named.
         address: String,
     },
-    /// A version minted after the snapshot (TREE-1045).
+    /// A version minted after the snapshot (TREE-RECORD-1238).
     Future {
         /// The version named.
         address: String,
@@ -164,26 +166,27 @@ pub enum Fault {
         /// snapshot's.
         address: String,
     },
-    /// Two versions of one document (TREE-1042).
+    /// Two versions of one document (TREE-RECORD-1234).
     TwoVersions {
         /// The document.
         document: String,
         /// The two versions, in address order.
         versions: [String; 2],
     },
-    /// Two path links to one document (TREE-1042, TREE-1066).
+    /// Two path links to one document (TREE-RECORD-1234, TREE-RECORD-1287).
     TwoPaths {
         /// The document.
         document: String,
         /// The two links, in address order.
         links: [String; 2],
     },
-    /// A version with no path link to its document (TREE-1042).
+    /// A version with no path link to its document (TREE-RECORD-1234).
     NoPath {
         /// The version named.
         address: String,
     },
-    /// A path link to a document of which no version is named (TREE-1042).
+    /// A path link to a document of which no version is named
+    /// (TREE-RECORD-1234).
     NoVersion {
         /// The path link.
         link: String,
@@ -191,21 +194,21 @@ pub enum Fault {
         document: String,
     },
     /// An executable link to a document of which no version is named
-    /// (TREE-1046).
+    /// (TREE-RECORD-1239).
     NoFile {
         /// The executable link.
         link: String,
         /// The document it names.
         document: String,
     },
-    /// Two executable links to one document (TREE-1046).
+    /// Two executable links to one document (TREE-RECORD-1240).
     TwoExecutables {
         /// The document.
         document: String,
         /// The two links, in address order.
         links: [String; 2],
     },
-    /// A name git would not check out (TREE-1048).
+    /// A name git would not check out (TREE-RECORD-1242).
     Name {
         /// The path or symlink link.
         link: String,
@@ -214,7 +217,7 @@ pub enum Fault {
         /// What of its form is refused.
         form: NameFault,
     },
-    /// Two names that are the same bytes (TREE-1043).
+    /// Two names that are the same bytes (TREE-RECORD-1235).
     Alike {
         /// The path.
         path: String,
@@ -222,7 +225,7 @@ pub enum Fault {
         links: [String; 2],
     },
     /// A name inside another, which would have to be a file and a folder
-    /// (TREE-1043).
+    /// (TREE-RECORD-1236).
     Inside {
         /// The path inside.
         path: String,
@@ -348,7 +351,7 @@ impl Walked {
     }
 }
 
-/// Walks everything the snapshot at `snapshot` names (TREE-1039).
+/// Walks everything the snapshot at `snapshot` names (TREE-RECORD-1230).
 ///
 /// It takes the addresses `value`, the snapshot, names, asks `read` for every
 /// link among them, and goes on through every one typed `piece` until none is
@@ -358,9 +361,10 @@ impl Walked {
 ///
 /// Each address is counted every time it is named, before what it names is
 /// read, and a walk past `budget` stops there: 4,096 pieces may each name
-/// 4,096 versions, so the number of links read bounds nothing (TREE-1041). A
-/// link is asked for only where it stands in the tree below the link that
-/// names it, so a walk ends whatever was written (TREE-1044).
+/// 4,096 versions, so the number of links read bounds nothing
+/// (TREE-RECORD-1232). A link is asked for only where it stands in the tree
+/// below the link that names it, so a walk ends whatever was written
+/// (TREE-RECORD-1237).
 ///
 /// # Errors
 ///
@@ -450,13 +454,14 @@ fn place_of(span: &LinkSpan) -> Option<Place> {
 /// `members` holds how the board describes each of [`Walked::documents`], an
 /// address it holds no document at left out; `texts` the words of each of
 /// [`Walked::links`] that has any. It is the one maker of a [`State`]: a
-/// state that breaks a condition is refused and never mended (TREE-1051).
+/// state that breaks a condition is refused and never mended
+/// (TREE-RECORD-1247).
 ///
 /// **What it does not promise.** A version may hold a window onto a document
-/// its reader may not read (TREE-1047). A writer asks that of every version
-/// before its snapshot; a reader meets it when it reads the file, and a file
-/// that holds such a window is refused there (TREE-1050). So a well-formed
-/// state may hold a file whose bytes cannot be read.
+/// its reader may not read (TREE-RECORD-1241). A writer asks that of every
+/// version before its snapshot; a reader meets it when it reads the file, and a
+/// file that holds such a window is refused there (TREE-RECORD-1251). So a
+/// well-formed state may hold a file whose bytes cannot be read.
 ///
 /// # Errors
 ///
@@ -566,7 +571,7 @@ fn link_of(entry: &Entry) -> String {
 // ── the form of a name ────────────────────────────────────────────────────
 
 /// Returns `name` as text where git would check a file out at it, else what
-/// of its form git refuses (TREE-1048).
+/// of its form git refuses (TREE-RECORD-1242).
 ///
 /// It is what git's `verify_path` refuses with the protections of both HFS+
 /// and NTFS on, whatever the machine: a relative path of parts joined by `/`,
@@ -675,14 +680,14 @@ fn ntfs_gitmodules(rest: &[u8]) -> bool {
 // ── a chain, folded ───────────────────────────────────────────────────────
 
 /// Returns the honored links of a chain, in order: the last is the current
-/// one (TREE-1054).
+/// one (TREE-RECORD-1256).
 ///
 /// `links` are one tree's links of one kind, its snapshots or its labels, in
 /// address order, each with the one it replaces. The first honored is the
 /// earliest that names none. A later one is honored only where it replaces
 /// the one honored just before it, so of two that follow one link the first by
 /// address stands, and the other's writer lost a race and changed nothing
-/// (TREE-1055).
+/// (TREE-RECORD-1258).
 ///
 /// **Precondition.** `links` stand in address order.
 pub fn honored<'a>(links: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Vec<&'a str> {
@@ -730,7 +735,7 @@ impl State {
 
     /// Returns whether the state stays what it is. A private tree's does not:
     /// its files are what their documents hold when they are read
-    /// (TREE-1278).
+    /// (TREE-RECORD-1755).
     pub fn pins(&self) -> bool {
         self.tree.published
     }
@@ -756,10 +761,10 @@ impl State {
     /// A piece both states name by one address is passed over, with all
     /// beneath it: a link never changes. What lies beneath two pieces of
     /// unequal addresses is compared by what it holds, since equal pieces that
-    /// two acts wrote have two addresses (TREE-1038). A file is one document
-    /// in both states, so a new path for it is a rename; a symlink is what
-    /// stands at its path. A private tree's states pin no version, so between
-    /// two of them no change of a file's words is told.
+    /// two acts wrote have two addresses (TREE-RECORD-1229). A file is one
+    /// document in both states, so a new path for it is a rename; a symlink is
+    /// what stands at its path. A private tree's states pin no version, so
+    /// between two of them no change of a file's words is told.
     ///
     /// **Precondition.** Both are states of one tree.
     pub fn difference(&self, later: &State) -> Difference {

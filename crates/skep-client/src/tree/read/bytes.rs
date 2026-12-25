@@ -3,21 +3,21 @@
 //! A file is a version of its document, and its bytes are the first X
 //! positions of what the version arranges. X is not the version's own count:
 //! a deposit made into a published document's head after the version was
-//! minted is arranged past them, and is no part of the file (TREE-1079). It is
-//! reckoned from the terms of the publication that minted the version, all of
-//! them in one `doc_metadata` answer. In a private tree the file is its
-//! document, whole, as it stands when it is read (TREE-1278).
+//! minted is arranged past them, and is no part of the file (TREE-RECORD-1306).
+//! It is reckoned from the terms of the publication that minted the version,
+//! all of them in one `doc_metadata` answer. In a private tree the file is its
+//! document, whole, as it stands when it is read (TREE-RECORD-1755).
 //!
 //! **A file the board keeps whole.** A picture, or any other file that is not
 //! text, stands in its version as one position, a cell: about a hundred bytes
 //! that give the file's hash and its size. The board answers a cell as it
 //! answers any value, so each value longer than one byte is asked what it is
 //! (`skep_cell::classify`, the write door's own test). A cell alone is the
-//! file it names, fetched and held to its size and its hash (TREE-1376); its
-//! own bytes are never given for the file. A cell beside anything else, a
-//! blind document's cell, and a value that names a media kind under no schema
-//! this build reads are each refused by name, and nothing of the version is
-//! read as the file (TREE-1377, MEDIA-1093).
+//! file it names, fetched and held to its size and its hash (TREE-RECORD-1314,
+//! TREE-RECORD-1315); its own bytes are never given for the file. A cell beside
+//! anything else, a blind document's cell, and a value that names a media kind
+//! under no schema this build reads are each refused by name, and nothing of
+//! the version is read as the file (TREE-RECORD-1316, MEDIA-1093).
 //!
 //! **What a stored file costs** past a text of one position: one `image`,
 //! which gives the cell's permanent address, and the one fetch at it. In a
@@ -44,7 +44,7 @@ use super::{too_large, Acted, Found, Reader, Refusal};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtentFault {
     /// The board gives no terms for the version: no publication minted it, or
-    /// one did before the board kept them (TREE-1083).
+    /// one did before the board kept them (TREE-RECORD-1311).
     NoTerms,
     /// The stretches of the publication do not all read.
     Unread,
@@ -108,10 +108,10 @@ impl Reader<'_> {
     /// before anything is fetched, and never to the length of the cell.
     ///
     /// **Cost.** One `doc_metadata`, and one `retrieve_v` for each 131,072
-    /// positions (TREE-1081). A part the board refuses for its size is asked
-    /// again for what the refusal says fits, and one whose answer passes the
-    /// dialer's cap as its halves ([`read_parts`]). An empty file costs no
-    /// `retrieve_v` (TREE-1082). A file the board keeps whole costs one
+    /// positions (TREE-RECORD-1308). A part the board refuses for its size is
+    /// asked again for what the refusal says fits, and one whose answer passes
+    /// the dialer's cap as its halves ([`read_parts`]). An empty file costs no
+    /// `retrieve_v` (TREE-RECORD-1310). A file the board keeps whole costs one
     /// `image` and one fetch more.
     ///
     /// # Errors
@@ -251,7 +251,7 @@ impl Reader<'_> {
 }
 
 /// Returns how many positions of a version are the file's, `entry` its
-/// `doc_metadata` (TREE-1079).
+/// `doc_metadata` (TREE-RECORD-1306).
 ///
 /// It is what the version's publication placed where that named no stretches
 /// of its base; else what it took of the base, with what each stretch placed

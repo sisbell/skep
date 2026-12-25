@@ -1,26 +1,26 @@
 //! The staging draft: the list of what the plan took, and the record's words.
 //!
-//! **One draft holds every word of an import** (TREE-1160, TREE-1277). Its
-//! positions are, in order: for a folder the list ([`list_of`]), an atom or a
-//! few; the record's statement, one atom; and the record's other words as
-//! [`editions`](crate::tree::plan::editions) lays them out, a byte a position,
-//! with a cell at one position in the place of each file that went by the
-//! upload.
+//! **One draft holds every word of an import** (TREE-RECORD-1364,
+//! TREE-RECORD-1752). Its positions are, in order: for a folder the list
+//! ([`list_of`]), an atom or a few; the record's statement, one atom; and the
+//! record's other words as [`editions`](crate::tree::plan::editions) lays them
+//! out, a byte a position, with a cell at one position in the place of each
+//! file that went by the upload.
 //!
-//! **The list is no part of the record** (TREE-1162, TREE-1469). It stands
-//! ahead of the statement, and the snapshot leads from the statement on. It
-//! gives each file by its path, its mode and git's id of its bytes, by which a
-//! stopped import that goes on, and a second look, tell without a second copy
-//! of anything whether the folder is as it was. A commit needs none: its id
-//! names every file of it.
+//! **The list is no part of the record** (TREE-RECORD-1377, TREE-RECORD-1025).
+//! It stands ahead of the statement, and the snapshot leads from the statement
+//! on. It gives each file by its path, its mode and git's id of its bytes, by
+//! which a stopped import that goes on, and a second look, tell without a
+//! second copy of anything whether the folder is as it was. A commit needs
+//! none: its id names every file of it.
 //!
-//! **Every write is typed against what stands** (TREE-1161 to 1164). An insert
-//! names the state of the draft it was composed over. Where the board says the
-//! draft has moved, it is read again: what came is held to the words that were
-//! to go there, value by value, and is passed over where it is the same, so
-//! that two runs that fill one draft leave one record; where it is another, the
-//! run stops. A run that goes on after a stop meets its own words in just that
-//! way.
+//! **Every write is typed against what stands** (TREE-RECORD-1374,
+//! TREE-RECORD-1376, TREE-RECORD-1379). An insert names the state of the draft
+//! it was composed over. Where the board says the draft has moved, it is read
+//! again: what came is held to the words that were to go there, value by value,
+//! and is passed over where it is the same, so that two runs that fill one
+//! draft leave one record; where it is another, the run stops. A run that goes
+//! on after a stop meets its own words in just that way.
 
 use std::collections::BTreeMap;
 

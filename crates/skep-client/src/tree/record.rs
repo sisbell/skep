@@ -41,7 +41,7 @@
 //! **The exchange** ([`Filesystem::exchange`]). A file enters a working folder
 //! and leaves it by an exchange of two files in one step, so that its path is
 //! at no moment without one. A filesystem that has none can hold no working
-//! folder (SOURCE-CLIENT-1089), and no file can be exchanged between two of
+//! folder (TREE-RECORD-1606), and no file can be exchanged between two of
 //! them (SOURCE-CLIENT-1090). [`Held::trial`] asks it of the folder itself,
 //! ahead of any write that would count on it.
 
@@ -116,7 +116,7 @@ pub struct Base {
 }
 
 /// Which act made a folder a working folder: no later act changes it
-/// (TREE-1448).
+/// (TREE-RECORD-1581).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MadeBy {
     /// An export.
@@ -260,7 +260,7 @@ pub enum Fault {
         version: u64,
     },
     /// The filesystem cannot exchange two files in one step
-    /// (SOURCE-CLIENT-1089).
+    /// (TREE-RECORD-1606).
     NoExchange {
         /// The folder that stands on it.
         folder: PathBuf,

@@ -511,7 +511,7 @@ pub enum Fault {
     },
     /// A document the publication draws on is the record of a file tree, which
     /// an import alone publishes, whole and after its own checks: nothing was
-    /// sent (`tree-record.md` TREE-1279; PUB-2914). `tree_records` says how
+    /// sent (TREE-RECORD-1372, TREE-RECORD-1756). `tree_records` says how
     /// one is told.
     TreeRecord {
         /// The document: the rendering draft, one `also` names, or the

@@ -1,26 +1,26 @@
 //! How a writer cuts a state into pieces.
 //!
 //! The cut is the writer's policy and no part of a tree's form: a reader goes
-//! by what is reachable from a snapshot, however it was cut (TREE-1059). It
-//! sets what a landing writes, since a piece that comes out as it stood is
-//! named again by its address and written no second time (TREE-1061). So two
-//! builds that write one tree must cut alike, or each writes the wide folders
-//! of the other again.
+//! by what is reachable from a snapshot, however it was cut (TREE-RECORD-1262).
+//! It sets what a landing writes, since a piece that comes out as it stood is
+//! named again by its address and written no second time (TREE-RECORD-1264). So
+//! two builds that write one tree must cut alike, or each writes the wide
+//! folders of the other again.
 //!
-//! **Two pieces a folder** (TREE-1060). The first names the versions of the
-//! folder's files and the pieces of its sub-folders; the second names the
+//! **Two pieces a folder** (TREE-RECORD-1263). The first names the versions of
+//! the folder's files and the pieces of its sub-folders; the second names the
 //! links that name its files, which change only with a name or a mode. A
 //! symlink has no version, and stands in the second alone. A piece that would
 //! name nothing is not written. The top folder's first piece is the snapshot
 //! itself, which names the top folder's second besides.
 //!
-//! **At most 64 addresses a piece** (TREE-1062). A piece past that is cut by
-//! its names: before the name whose hash is least, with 8 addresses left on
-//! each side at the least, and so again each part of more than 32. Over the
-//! parts stand index pieces, cut in the same way by the first name of each
-//! part, until one is left. A cut chosen by a name stays where it is when
-//! another name comes or goes; one chosen by a count would move, and so would
-//! every cut after it.
+//! **At most 64 addresses a piece** (TREE-RECORD-1265 to TREE-RECORD-1267). A
+//! piece past that is cut by its names: before the name whose hash is least,
+//! with 8 addresses left on each side at the least, and so again each part of
+//! more than 32. Over the parts stand index pieces, cut in the same way by the
+//! first name of each part, until one is left. A cut chosen by a name stays
+//! where it is when another name comes or goes; one chosen by a count would
+//! move, and so would every cut after it.
 //!
 //! What two builds must agree on, beside those numbers:
 //!

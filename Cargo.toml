@@ -63,7 +63,7 @@ num-traits = "0.2"
 # sha2 — credential fingerprint hashing in skep-identity (AUTH fold).
 sha2 = "0.10"
 # sha1 — git's id of a file, in a repository of git's first object format
-# (skep-client's `tree`; TREE-1114). It is `sha2`'s sister over the same
+# (skep-client's `tree`; TREE-RECORD-1022). It is `sha2`'s sister over the same
 # `digest` trait, so one function gives both formats, and it moves to
 # another line of `digest` with `sha2` or not at all. Nothing skep stores
 # rests on it. No default feature: `std` alone is what it would add.

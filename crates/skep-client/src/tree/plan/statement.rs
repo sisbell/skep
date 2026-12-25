@@ -1,28 +1,29 @@
 //! The writer of a record's statement.
 //!
 //! A statement is one JSON object at a record's first position, which says
-//! what the act did (TREE-1135). Once published it keeps its words for good,
-//! so its members are written by hand, one by one and in one order: no
+//! what the act did (TREE-RECORD-1720). Once published it keeps its words for
+//! good, so its members are written by hand, one by one and in one order: no
 //! library's choice of an order or of a spelling can change what a record
 //! says. The words are [`statement`](crate::tree::statement)'s, which a reader
 //! goes by too.
 //!
-//! **What it says** (TREE-1133, TREE-1138, TREE-1139): the act; the source and
-//! its outside key, a commit's id, or for a folder its own name and the
-//! SHA-256 of its path; the options and the rule by which files were left out
-//! and classed, whole, so that the same rule can be applied again from the
-//! statement alone; how many paths each arm left out; the board's bounds the
-//! record was cut by; and the crate that wrote it.
+//! **What it says** (TREE-RECORD-1089, TREE-RECORD-1726, TREE-RECORD-1727,
+//! TREE-RECORD-1735): the act; the source and its outside key, a commit's id,
+//! or for a folder its own name and the SHA-256 of its path; the options and
+//! the rule by which files were left out and classed, whole, so that the same
+//! rule can be applied again from the statement alone; how many paths each arm
+//! left out; the board's bounds the record was cut by; and the crate that wrote
+//! it.
 //!
 //! **What it never says**: a path of a machine, a remote's address, or a name
-//! that was left out (TREE-1129, TREE-1138).
+//! that was left out (TREE-RECORD-1075, TREE-RECORD-1728).
 //!
 //! **A value that is not UTF-8** stands in lowercase hexadecimal under its
 //! member's name with `_hex` after it; in a list, as an object of that one
-//! member (TREE-1148).
+//! member (TREE-RECORD-1733, TREE-RECORD-1734).
 //!
 //! **A folder that is a clean checkout** of a whole repository names the
-//! commit too, as a commit's own statement does (TREE-1271).
+//! commit too, as a commit's own statement does (TREE-RECORD-1037).
 
 use super::editions::EditionBound;
 use crate::hex;
@@ -62,7 +63,7 @@ pub(super) struct Commit<'c> {
 /// and the hand that wrote it.
 ///
 /// A member that is neither here nor told would be published for good unsaid
-/// (TREE-1155).
+/// (TREE-RECORD-1699 to TREE-RECORD-1702).
 #[cfg(test)]
 pub(super) const UNTOLD: [&str; 17] = [
     word::TYPE,

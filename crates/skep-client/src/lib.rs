@@ -222,7 +222,7 @@
 //!   and write; the command is skep-cli's `skep restore`.
 //!
 //! Behind the default-off `tree` feature — a project's files, read back off
-//! a board and planned for one (`tree-record.md`), and a file that is not
+//! a board and planned for one (`skep/tree-record/`), and a file that is not
 //! text, sent and fetched:
 //!
 //! * `media` — a file a board keeps whole beside its journal: `media::upload`

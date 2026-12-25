@@ -153,8 +153,8 @@ sha1 = { workspace = true, optional = true }
 # The one start of git and the readers of its answers: no other code of this
 # crate starts a git (tests/it/tidy.rs). It links `std` alone. Behind `tree`.
 skep-git = { path = "../skep-git", optional = true }
-# Whether a file's name is in Unicode's NFC, which a plan says (TREE-1155).
-# Behind `tree`.
+# Whether a file's name is in Unicode's NFC, which a plan says
+# (TREE-RECORD-1693). Behind `tree`.
 unicode-normalization = { workspace = true, optional = true }
 # The exchange of two files under their names, which `std` does not have: the
 # folder's record is written by it, and an export moves a file into place by

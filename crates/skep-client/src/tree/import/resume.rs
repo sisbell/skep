@@ -2,10 +2,10 @@
 //! and the giving up of one.
 //!
 //! **A run that goes on is told nothing** but the source and the options
-//! (TREE-1167). The tree is found by what its record says it was made of, the
-//! staging draft by the words the tree's title leads from, and the rest by
-//! what the run would write next: each kind by the read that shows it
-//! (TREE-1175).
+//! (TREE-RECORD-1380). The tree is found by what its record says it was made
+//! of, the staging draft by the words the tree's title leads from, and the rest
+//! by what the run would write next: each kind by the read that shows it
+//! (TREE-RECORD-1392).
 //!
 //! - *The words*: the draft is read from its start and held to the source, and
 //!   goes on where it ends.
@@ -22,14 +22,15 @@
 //!   apart stays as it is, empty.
 //! - *The names and the pieces*: by the tree's own links.
 //!
-//! **The source is held to what the first start took** (TREE-1187), before
-//! anything is sent: a file that is gone, changed or new since stops the run,
-//! and what it lacks cannot be brought in by it. At a look the two ways on are
-//! then to give the import up and to make it again (TREE-1276).
+//! **The source is held to what the first start took** (TREE-RECORD-1420,
+//! TREE-RECORD-1421), before anything is sent: a file that is gone, changed or
+//! new since stops the run, and what it lacks cannot be brought in by it. At a
+//! look the two ways on are then to give the import up and to make it again
+//! (TREE-RECORD-1422).
 //!
-//! **To give one up is to take its designation back** (TREE-1191). Nothing else
-//! is taken back, and nothing can be: what landed stays, private, and counts
-//! against the account.
+//! **To give one up is to take its designation back** (TREE-RECORD-1432).
+//! Nothing else is taken back, and nothing can be: what landed stays, private,
+//! and counts against the account.
 
 use std::collections::{BTreeMap, BTreeSet};
 

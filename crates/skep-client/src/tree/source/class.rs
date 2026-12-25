@@ -2,26 +2,26 @@
 //!
 //! **One reading.** A file is read once, a buffer at a time, and that reading
 //! gives all that an import asks of its bytes ([`Reading`]): git's id of it
-//! (TREE-1114), the hash and the size its cell would carry, whether it is text
-//! or binary, where its lines end, how many e-mail addresses stand in it, and
-//! what the check for secrets finds in it. Nothing here holds a file whole, and
-//! nothing opens one a second time.
+//! (TREE-RECORD-1021), the hash and the size its cell would carry, whether it
+//! is text or binary, where its lines end, how many e-mail addresses stand in
+//! it, and what the check for secrets finds in it. Nothing here holds a file
+//! whole, and nothing opens one a second time.
 //!
 //! **Every file is looked through for secrets**, a binary too, by its bytes as
 //! they stand (PUB-2850); a text in UTF-16 is read as the letters it is. The
 //! addresses and the lines are asked of a text alone.
 //!
 //! **Text or binary.** A file with a NUL in its first 8,000 bytes is binary,
-//! as git has it (TREE-1131); one that opens with a UTF-16 byte-order mark is
-//! text all the same, though it holds a NUL (TREE-1132). A binary goes by the
-//! media upload whatever its size, but where the person names its path to be
-//! taken a byte a value (TREE-1378).
+//! as git has it (TREE-RECORD-1077); one that opens with a UTF-16 byte-order
+//! mark is text all the same, though it holds a NUL (TREE-RECORD-1078). A
+//! binary goes by the media upload whatever its size, but where the person
+//! names its path to be taken a byte a value (TREE-RECORD-1081).
 //!
 //! **The arms.** What an import leaves out it leaves out by one of five arms,
-//! and a path that two of them take stands under the first (TREE-1401): its
-//! name, its kind, an `--exclude` pattern, an ignore file, and a binary past
-//! the board's cap. [`Why`] is the reason a person is told; the arm it counts
-//! under is all that a published record says of it (TREE-1129).
+//! and a path that two of them take stands under the first (TREE-RECORD-1068):
+//! its name, its kind, an `--exclude` pattern, an ignore file, and a binary
+//! past the board's cap. [`Why`] is the reason a person is told; the arm it
+//! counts under is all that a published record says of it (TREE-RECORD-1075).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -286,7 +286,7 @@ impl Breaks {
 }
 
 /// What a person says of what comes in: the options an act states and is held
-/// to (TREE-1140).
+/// to (TREE-RECORD-1738).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
     /// The `--exclude` patterns as they were given, in order.
@@ -372,7 +372,8 @@ impl Rule {
     }
 }
 
-/// The arms that leave a path out, in the order they are asked (TREE-1401).
+/// The arms that leave a path out, in the order they are asked
+/// (TREE-RECORD-1068).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Arm {
     /// Its name is one no state may hold.
@@ -387,7 +388,7 @@ pub enum Arm {
     Binary,
 }
 
-/// What of a symlink's target no checkout can write (TREE-1127).
+/// What of a symlink's target no checkout can write (TREE-RECORD-1063).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetFault {
     /// It is empty.
@@ -429,11 +430,11 @@ pub struct IgnoredBy {
 /// Why a path is left out.
 ///
 /// It is told to the person alone: a record says how many paths each arm left
-/// out, and no name (TREE-1129).
+/// out, and no name (TREE-RECORD-1075).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
     /// It is a `.skep` folder, which holds what skep itself put there
-    /// (TREE-1125). No arm counts it (TREE-1128).
+    /// (TREE-RECORD-1059). No arm counts it (TREE-RECORD-1070).
     Skeps,
     /// Its name is one git would not check out.
     Name(NameFault),
@@ -442,7 +443,7 @@ pub enum Why {
     /// It is a repository of its own, which this one does not track.
     Nested,
     /// It is a git directory under another name than `.git`, or stands in one
-    /// (TREE-1476).
+    /// (TREE-RECORD-1058).
     GitDirectory,
     /// It is a folder that holds nothing.
     EmptyFolder,
@@ -516,7 +517,7 @@ pub struct LeftOut {
     /// The path from the top of what was read, as its bytes.
     pub path: Vec<u8>,
     /// Whether a folder is left out here, whole: it counts as one
-    /// (TREE-1128).
+    /// (TREE-RECORD-1069).
     pub folder: bool,
     /// Why.
     pub why: Why,

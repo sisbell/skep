@@ -6,8 +6,8 @@
 //! back before its snapshot is written (`read_back`).
 //!
 //! **What a private tree's state names** is the files' documents and never a
-//! version of one (TREE-1278): a draft has no versions, and a state that named
-//! one would be refused by every reader. So an address that is neither a
+//! version of one (TREE-RECORD-1755): a draft has no versions, and a state that
+//! named one would be refused by every reader. So an address that is neither a
 //! document's own nor a link of the tree itself composes no link here.
 //!
 //! **Nothing is sent.** A form is a value, as the name links' are
@@ -16,9 +16,9 @@
 //! **The reading back** takes the snapshot that is about to be written as if it
 //! stood, and reads it as any reader would: the walk through its pieces, the
 //! check that the state is well formed, and the words of every name
-//! (TREE-1052, TREE-1228). So a state that a reader would refuse is never
-//! written, and a folder left out of its parent's piece, which a state without
-//! it would hide, is met by the comparison with the source.
+//! (TREE-RECORD-1249, TREE-RECORD-1135). So a state that a reader would refuse
+//! is never written, and a folder left out of its parent's piece, which a state
+//! without it would hide, is met by the comparison with the source.
 
 use crate::board::frames::{T_PIECE, T_SNAPSHOT};
 use crate::board::{LinkSpan, LinkValue};
@@ -43,9 +43,9 @@ pub fn piece(tree: &str, names: &[String], id: Option<&str>) -> Result<Form, For
 }
 
 /// Composes the snapshot of the private tree `tree`: from its record's
-/// `words`, the statement's position first, to `names` (TREE-1032).
+/// `words`, the statement's position first, to `names` (TREE-RECORD-1222).
 ///
-/// It follows no other: a look has one state (TREE-1276).
+/// It follows no other: a look has one state (TREE-RECORD-1749).
 ///
 /// # Errors
 ///
@@ -69,12 +69,12 @@ fn named(home: &str, names: &[String]) -> Result<End, FormFault> {
 }
 
 /// Reads the state that a snapshot over `words` and `names` would be, before
-/// it is written, as a reader reads one (TREE-1228).
+/// it is written, as a reader reads one (TREE-RECORD-1135).
 ///
 /// Every link and every word is read of the board, by a reader that has read
-/// nothing before, and judged by the reader's own walk and check (TREE-1052).
-/// The state's address is the least one the snapshot may yet take, above
-/// everything it names.
+/// nothing before, and judged by the reader's own walk and check
+/// (TREE-RECORD-1249). The state's address is the least one the snapshot may
+/// yet take, above everything it names.
 ///
 /// # Errors
 ///

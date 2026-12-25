@@ -15,8 +15,8 @@
 //!
 //! A tree that has no state is listed all the same, with how far its import
 //! came and, in the document, its newest write, by which a person tells a stop
-//! from an import that is still going on (TREE-1188). The feed is read for
-//! those alone.
+//! from an import that is still going on (TREE-RECORD-1425). The feed is read
+//! for those alone.
 //!
 //! It writes nothing. A read that fails ends it with no row, by the halt's own
 //! exit, so that no list stands which a failed read made short.

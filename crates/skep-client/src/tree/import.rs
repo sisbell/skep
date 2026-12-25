@@ -3,21 +3,22 @@
 //!
 //! [`import`] reads a folder or a git commit, checks everything that can be
 //! known before a write, shows the plan, and then makes the tree: a look, which
-//! its owner reads and nobody works in (TREE-1276). [`abandon`] gives up one
-//! that stopped. Neither publishes anything and neither signs anything.
+//! its owner reads and nobody works in (TREE-RECORD-1749). [`abandon`] gives up
+//! one that stopped. Neither publishes anything and neither signs anything.
 //!
 //! **A published import is refused**, here and whoever calls, before any
 //! request ([`PUBLISHES_NOTHING_YET`]): the act that publishes one is not built.
 //! Its plan is still shown, and judged as the act would be: where the check for
-//! secrets finds one in it, the run ends as a refusal (TREE-1158).
+//! secrets finds one in it, the run ends as a refusal (TREE-RECORD-1682,
+//! TREE-RECORD-1709).
 //!
 //! **Everything that would come in is looked through for secrets** as it is
 //! read. A private import is told what was found and goes on (PUB-2841): where
 //! its plan is shown, and in its answer however it ended, since a run that finds
 //! nothing changed shows no plan.
 //!
-//! **The order of the act** (TREE-1232). Each step stands on the one before it,
-//! and no write follows a failed one:
+//! **The order of the act** (TREE-RECORD-1655). Each step stands on the one
+//! before it, and no write follows a failed one:
 //!
 //! 1. each file that goes by the media upload is read a second time, held to
 //!    the plan's own reading, and sent (`uploads`);
@@ -36,8 +37,9 @@
 //! **A stop leaves what landed, and a second start goes on with nothing
 //! unasked** (`resume`). Each step first looks at what an earlier run left and
 //! writes what is missing, so a continue is the act itself over a board that
-//! holds a part of it (TREE-1167). A plain start that meets a stopped tree of
-//! the same source is refused and names the two ways on (TREE-1188).
+//! holds a part of it (TREE-RECORD-1380). A plain start that meets a stopped
+//! tree of the same source is refused and names the two ways on
+//! (TREE-RECORD-1424, TREE-RECORD-1425).
 //!
 //! **A write whose answer was lost is asked again once, under its `id`**, and
 //! never in another way: a read that finds nothing is no proof that nothing
@@ -172,7 +174,7 @@ pub struct Opened {
 /// shown and asked.
 ///
 /// Everything but the session and the client's own secrets has a silent answer:
-/// a program is asked nothing and ends no upload (TREE-1491).
+/// a program is asked nothing and ends no upload (TREE-RECORD-1676).
 pub trait Seat {
     /// Opens a session of the content scope for the import to write under, and
     /// keeps it. It is asked for once at the most, after the board has
@@ -225,7 +227,7 @@ pub trait Seat {
 
 // ── the answer ────────────────────────────────────────────────────────────
 
-/// How a run ended (TREE-1280).
+/// How a run ended (TREE-RECORD-1449).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     /// The tree stands, its state read back.
@@ -752,7 +754,7 @@ fn imported(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, seat: &mut
 ///
 /// It writes nothing yet, and says of what it met why. Where no folder's
 /// record names a tree it names the two kinds (SOURCE-CLIENT-1501); a look it
-/// refuses by the look's name (TREE-1276); and into a published tree it
+/// refuses by the look's name (TREE-RECORD-1749); and into a published tree it
 /// cannot bring anything until that act stands.
 ///
 /// Whether the tree is a look, the board alone says, and a guest is told it:
@@ -783,7 +785,7 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt) -> Answer {
 }
 
 /// Refuses where the tree that the folder at `at` is of is a look, in which
-/// no act writes (TREE-1276).
+/// no act writes (TREE-RECORD-1749).
 ///
 /// The refusal names the look, and the three ways on: another look, which
 /// shows the folder as it now is, a published tree, and a board of one's own.
@@ -1197,8 +1199,8 @@ impl Run<'_> {
         Ok(listed.into_iter().zip(stated.into_iter().map(|statement| statement.and_then(Result::ok))).collect())
     }
 
-    /// Makes every check there is before a write, in the order of TREE-1150,
-    /// and plans.
+    /// Makes every check there is before a write, in the order of
+    /// TREE-RECORD-1664 and TREE-RECORD-1665, and plans.
     fn checked(&mut self, health: &Health) -> Result<Checked, Stop> {
         let planning = self.wanted.act == Act::Plan;
         self.has_a_home()?;
@@ -1262,7 +1264,7 @@ impl Run<'_> {
                     self.answer.tree = Some(tree.tree.address.clone());
                     return Err(Stop::before(said, Next::Abandon { tree: None }));
                 }
-                // By the cap the stopped run read by (TREE-1141).
+                // By the cap the stopped run read by (TREE-RECORD-1741).
                 if let Some(cap) = statement.options.per_file_cap.filter(|cap| *cap != self.wanted.rule.per_file_cap()) {
                     rule = Rule::new(rule.exclude().to_vec(), rule.per_byte().iter().cloned().collect(), cap).map_err(|fault| Stop::Failed(fault.to_string()))?;
                     source = read_source(self.wanted, &rule, &recorded, own)?;
@@ -1336,7 +1338,7 @@ impl Run<'_> {
     }
 
     /// Refuses where the account has no home: a tree is never its first
-    /// document (TREE-1484).
+    /// document (TREE-RECORD-1192, TREE-RECORD-1193).
     fn has_a_home(&self) -> Result<(), Stop> {
         match self.reader().metadata(&doc_1_of(&self.account))? {
             Some(_) => Ok(()),
@@ -1379,7 +1381,7 @@ impl Run<'_> {
     }
 
     /// Returns the refusal of a plain start whose source is a stopped tree's
-    /// (TREE-1188).
+    /// (TREE-RECORD-1424 to TREE-RECORD-1426).
     fn stopped_already(&mut self, tree: &Listed, statement: &Statement, label: &[u8]) -> Stop {
         let address = &tree.tree.address;
         let Came::Short(reached) = tree.came else { return Stop::Failed(format!("{address} has a state")) };
@@ -1424,8 +1426,9 @@ impl Run<'_> {
     // ── a place for the uploads ───────────────────────────────────────
 
     /// Refuses where a file is still to be sent and the account has no place
-    /// left for an upload, unless a person's typed word makes one (TREE-1488
-    /// to 1491); returns what the board tells after it.
+    /// left for an upload, unless a person's typed word makes one
+    /// (TREE-RECORD-1669, TREE-RECORD-1671, TREE-RECORD-1676); returns what the
+    /// board tells after it.
     fn with_a_place(&mut self, told: Told, source: &Source, placed: &BTreeSet<uploads::Held>, planning: bool) -> Result<Told, Stop> {
         let open = match &told.deposits {
             Ok(deposits) if told.uploads == Ok(true) && wants_a_place(source, deposits, placed) => deposits.uploads.clone(),
@@ -1583,7 +1586,7 @@ impl Stop {
 }
 
 /// What a look is, said in every answer over one (SOURCE-CLIENT-1525,
-/// TREE-1278).
+/// TREE-RECORD-1755).
 const PINS_NOTHING: &str = "It is a look, for reading, and stays one: it pins nothing, so it shows what its files hold when it is read. A link you make on it stays on it, and a published tree is made of new words beside it.";
 
 /// Returns whether an account with these deposits has every place for an
@@ -1598,7 +1601,7 @@ fn goes_by_upload(source: &Source) -> bool {
     source.entries.iter().any(|entry| matches!(entry.content, Content::File { upload: true, .. }))
 }
 
-/// Returns what the board knows a source by (TREE-1323).
+/// Returns what the board knows a source by (TREE-RECORD-1769).
 fn key_of(source: &Source) -> OutsideKey {
     match &source.origin {
         Origin::Folder(folder) => OutsideKey::Folder { name: folder.key.name.clone(), path_sha256: folder.key.path_sha256.clone() },
@@ -1644,7 +1647,7 @@ fn of_trees(stated: &Stated, commit: Option<&str>) -> Vec<Listed> {
 }
 
 /// Returns the options of a person's in which a run differs from a record
-/// (TREE-1140), by the names they are given under.
+/// (TREE-RECORD-1738), by the names they are given under.
 fn differing(rule: &Rule, statement: &Statement, label: &[u8], stands: Option<&[u8]>) -> Vec<String> {
     let options = &statement.options;
     let mut differs = Vec::new();

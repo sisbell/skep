@@ -1815,7 +1815,7 @@ fn title_from(world: &mut World, record: &str) -> String {
     world.typed(TREE, vec![iextent(record, 1, 3)], vec![unit(TREE)], T_TITLE)
 }
 
-/// A file tree's record is published by no hand (TREE-1279; PUB-2914).
+/// A file tree's record is published by no hand (TREE-RECORD-1372).
 ///
 /// The draft that a tree's title link leads from is refused `TreeRecord`
 /// naming it and its tree: at the panel's opening, with nothing read past the

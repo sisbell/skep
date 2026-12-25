@@ -1,7 +1,8 @@
 //! The e-mail addresses in a run of bytes: what is taken for one, and where.
 //!
-//! The test reads bytes alone, whatever their encoding (TREE-1332). An `@`
-//! makes an address with the name before it and the host after it:
+//! The test reads bytes alone, whatever their encoding (TREE-RECORD-1704 to
+//! TREE-RECORD-1707). An `@` makes an address with the name before it and the
+//! host after it:
 //!
 //! - **The name** is one byte or more, as far back as they run, each an ASCII
 //!   letter or digit, one of `.!#$%&'*+/=?^_{|}~-`, or a byte of 0x80 or above.

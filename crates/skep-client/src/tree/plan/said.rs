@@ -207,7 +207,7 @@ impl Plan {
         lines.extend(self.unfinished());
         lines.push(format!("The tree will name {} addresses, and this board keeps each in memory for good.", self.division.addresses()));
         match (&self.editions, &self.told.bound) {
-            // No edition is made of a look's record (TREE-1277).
+            // No edition is made of a look's record (TREE-RECORD-1752).
             _ if !self.published => lines.push(format!("Its record is one private draft, of {}.", several(self.words.positions, "position", "positions"))),
             (Some(editions), _) => lines.push(format!("Its record has {}, in {}.", several(self.words.positions, "position", "positions"), several(editions.len() as u64, "edition", "editions"))),
             (None, Err(why)) => lines.push(format!("How many editions its record takes is not known: {why}.")),
@@ -236,14 +236,14 @@ impl Plan {
         )
     }
 
-    /// Says which board the act writes to, and as whom (TREE-1485).
+    /// Says which board the act writes to, and as whom (TREE-RECORD-1686).
     fn writes_to(&self) -> Option<String> {
         let board = self.ground.board.as_ref()?;
         Some(format!("This writes to {}, as {}.", board.origin, self.told.account.as_deref()?))
     }
 
     /// Says who reads each document of the account, those yet to be made
-    /// among them (TREE-1486).
+    /// among them (TREE-RECORD-1758).
     fn readers(&self) -> Option<String> {
         match &self.ground.readers {
             Err(why) => Some(format!("Who holds a grant of the whole account, and so can read the look from its first word, is not known: {why}.")),
@@ -291,7 +291,7 @@ impl Plan {
     }
 
     /// Says of each unfinished upload of the account, with the day it lapses
-    /// (TREE-1487).
+    /// (TREE-RECORD-1668).
     fn unfinished(&self) -> Vec<String> {
         let open = self.told.deposits.as_ref().map_or(&[][..], |deposits| &deposits.uploads);
         if open.is_empty() {
@@ -776,7 +776,7 @@ fn against(head: &Head, published: bool) -> Vec<String> {
 }
 
 /// Puts bytes of the source's under `name`, or, where they are no UTF-8, in
-/// hexadecimal under that name's twin (TREE-1148).
+/// hexadecimal under that name's twin (TREE-RECORD-1733).
 fn put(members: &mut Map<String, Value>, name: &str, value: &[u8]) {
     match std::str::from_utf8(value) {
         Ok(text) => members.insert(name.to_string(), json!(text)),

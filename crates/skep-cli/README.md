@@ -314,8 +314,8 @@ files into a tree that stands, which a look refuses by its name and which does n
 stand yet elsewhere.
 
 `--dry-run` (or `-n`) prints the plan with either kind and ends
-(TREE-1157). The command itself then writes nothing, on the board or in the
-folder; a filter of the person's own, which git runs over a file, may write
+(TREE-RECORD-1708). The command itself then writes nothing, on the board or in
+the folder; a filter of the person's own, which git runs over a file, may write
 in the repository. No board is needed. One that is named is asked, by reads
 alone, and what it did not tell is said with the reason, the command ending
 0 all the same. In a git repository the files are the set git itself keeps,

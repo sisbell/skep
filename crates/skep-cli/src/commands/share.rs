@@ -49,9 +49,9 @@
 //! command runs without a terminal under `--yes`.
 //!
 //! **One file's draft of a private tree** holds its words by reference, and a
-//! grant on it alone opens none of them (TREE-1277). Ahead of a share's or a
-//! privash's statement the command says so, and names the draft that holds
-//! them.
+//! grant on it alone opens none of them (TREE-RECORD-1753, TREE-RECORD-1754).
+//! Ahead of a share's or a privash's statement the command says so, and names
+//! the draft that holds them.
 //!
 //! **After.** One JSON document goes on stdout — the grant with its
 //! address, prefix, grantee (`privashed` for the any-principal grant) and
@@ -333,7 +333,7 @@ fn reach_named(reach: &Reach, prefix: &Address) -> String {
 }
 
 /// Says, of one file's draft in a private tree, which draft holds its words
-/// (TREE-1277); of any other document, nothing.
+/// (TREE-RECORD-1753); of any other document, nothing.
 ///
 /// # Errors
 ///

@@ -41,7 +41,7 @@
 //! policy; and `set-policy`, the door's policy published as the next
 //! version of its policy document — and, over `skep_client::tree`, `import`,
 //! a folder or a git commit brought in as a private tree, read back against
-//! its files, or its plan printed and nothing written (TREE-1157), and
+//! its files, or its plan printed and nothing written (TREE-RECORD-1708), and
 //! `trees`, the trees an account holds (SOURCE-CLIENT-1129).
 //!
 //! The modules are declared in dependency order, each naming only those

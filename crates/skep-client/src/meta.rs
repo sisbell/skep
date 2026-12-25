@@ -4,10 +4,10 @@
 //! link, from the path's words to the document. An executable file has a
 //! second link, from nothing to the document, and a symlink is one link from
 //! its own path's words to its target's. This module is those three forms
-//! (`tree-record.md`, *Names*; `file-metadata.md`, *The slots of a
-//! statement*): each composed as a frame with the body a signer signs, a
-//! stored link recognized as one of the three, and the words of many names
-//! read together.
+//! (`names-and-finds.md`, *Names* and *Executable files and symlinks*;
+//! `file-metadata.md`, *The slots of a statement*): each composed as a frame
+//! with the body a signer signs, a stored link recognized as one of the three,
+//! and the words of many names read together.
 //!
 //! It knows nothing of a snapshot, a piece or a state (LINK-TYPES-1290), so
 //! an arrangement that holds links alone may use it. It sends nothing: a form
@@ -19,7 +19,7 @@
 //! None is composed here (LINK-TYPES-1230), and one that is met is none of
 //! the three (LINK-TYPES-1231). There is no form for the mode `regular`
 //! either: a state that stops naming a file's executable link has already
-//! undone it (TREE-1072).
+//! undone it (TREE-RECORD-1296).
 //!
 //! **What the reads cost.** [`words`] sends one `retrieve_i` for every 4,096
 //! spans or 131,072 positions asked, or fewer where the room an item takes
@@ -77,7 +77,7 @@ pub enum FormFault {
 }
 
 /// Composes a path link: the file `document` of the tree `tree` is called
-/// the text `words` hold (TREE-1065).
+/// the text `words` hold (TREE-RECORD-1285).
 ///
 /// `words` are the path's own bytes where they were published, by address and
 /// not by where a document arranges them now. Nothing is read, so that they
@@ -96,7 +96,7 @@ pub fn path(tree: &str, words: &[StoredIspan], document: &str, id: Option<&str>)
 }
 
 /// Composes an executable link: the file `document` of the tree `tree` is run
-/// (TREE-1071).
+/// (TREE-RECORD-1295).
 ///
 /// It is written once a file. The file is executable at each state that names
 /// the link.
@@ -111,7 +111,7 @@ pub fn executable(tree: &str, document: &str, id: Option<&str>) -> Result<Form, 
 }
 
 /// Composes a symlink link: the tree `tree` holds, at the path `words` hold,
-/// a symlink to the text `target` holds (TREE-1073).
+/// a symlink to the text `target` holds (TREE-RECORD-1297).
 ///
 /// Both ends are words and neither names a document. A target is free text:
 /// it is held to none of the rules a name is.
@@ -235,13 +235,13 @@ impl Link {
     /// Returns what `link` says where it is one of the three, else `None`.
     ///
     /// A link is one of the three where its type slot is that kind's one unit
-    /// span and its other slots have that kind's shape (TREE-1049): a path's
-    /// `from` content spans and its `to` one document's own address; an
-    /// executable's `from` empty and its `to` the same; a symlink's `from`
-    /// content spans and its `to` content spans that are not none. A link
-    /// typed at a parent, or by two spans, answers a question about each kind
-    /// and is none of them (LINK-TYPES-1231). Whether the link stands or was
-    /// retracted is not asked.
+    /// span and its other slots have that kind's shape (TREE-RECORD-1245,
+    /// TREE-RECORD-1246): a path's `from` content spans and its `to` one
+    /// document's own address; an executable's `from` empty and its `to` the
+    /// same; a symlink's `from` content spans and its `to` content spans that
+    /// are not none. A link typed at a parent, or by two spans, answers a
+    /// question about each kind and is none of them (LINK-TYPES-1231). Whether
+    /// the link stands or was retracted is not asked.
     pub fn of(link: &LinkValue) -> Option<Link> {
         if link.typed_exactly(T_PATH) {
             return Some(Link::Path { words: content(&link.from)?, document: one_document(&link.to)? });
@@ -307,7 +307,7 @@ impl<E> From<ListFault<E>> for WordsFault<E> {
 }
 
 /// Reads the words of many names by identity, each name's bytes in the order
-/// asked (TREE-1106).
+/// asked (TREE-RECORD-1345).
 ///
 /// Each of `slots` is one name: the content spans of a link's end, which come
 /// back as one text in the slot's order. Two names are never joined, though

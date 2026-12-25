@@ -2,15 +2,15 @@
 //!
 //! Two readers make a [`Source`], [`folder::read`] and [`commit::read`]: the
 //! files that come in, each read once, and every path left out with the reason
-//! (TREE-1109). Neither writes anything, in the folder or on a board, and
-//! neither knows what is done with the answer.
+//! (TREE-RECORD-1001). Neither writes anything, in the folder or on a board,
+//! and neither knows what is done with the answer.
 //!
 //! **What a folder is, is settled first ([`place`]), and a failure settles
 //! nothing.** A folder that is git's is read by git's own set, since git keeps
 //! files out by lists that stand nowhere in the folder; read as a plain one it
 //! would give those files away, and a published import cannot be taken back
-//! (TREE-1116, TREE-1117). So it is judged in four steps, each on the path the
-//! system resolves and never on the one typed:
+//! (TREE-RECORD-1027, TREE-RECORD-1016). So it is judged in four steps, each on
+//! the path the system resolves and never on the one typed:
 //!
 //! 1. The folder and each one above it is looked at for a `.git`, and for a
 //!    git directory's own shape. A look that fails for any cause but that
@@ -20,7 +20,7 @@
 //!    with no git among them, and says what was found and git's own words; so
 //!    does a git that answers for another repository than the one found.
 //! 3. A git directory is no folder to import, and the refusal names the way
-//!    in that there is, `--git HEAD` (TREE-1121).
+//!    in that there is, `--git HEAD` (TREE-RECORD-1013).
 //! 4. The root is asked for by itself, once git has said that this is a
 //!    working tree: in a git directory that question alone fails.
 //!
@@ -112,7 +112,8 @@ pub struct Stat {
 pub enum Content {
     /// A file.
     File {
-        /// Whether it may be run: its owner's bit, git's rule (TREE-1115).
+        /// Whether it may be run: its owner's bit, git's rule
+        /// (TREE-RECORD-1019).
         executable: bool,
         /// Whether it goes by the media upload, or a byte a value.
         upload: bool,
@@ -201,7 +202,7 @@ pub enum Refused {
         root: PathBuf,
     },
     /// The repository's `core.worktree` names another folder than the one it
-    /// stands in, so git answers for that folder's files (TREE-1472).
+    /// stands in, so git answers for that folder's files (TREE-RECORD-1012).
     Elsewhere {
         /// What was found.
         found: PathBuf,
@@ -209,7 +210,7 @@ pub enum Refused {
         root: PathBuf,
     },
     /// An ignore file above the folder leaves out the folder itself, so
-    /// nothing of it would come in (TREE-1471).
+    /// nothing of it would come in (TREE-RECORD-1042).
     LeftOut {
         /// The folder.
         path: PathBuf,
@@ -217,7 +218,7 @@ pub enum Refused {
         line: class::IgnoredBy,
     },
     /// The folder is a git directory, a bare repository or a `.git`
-    /// (TREE-1121).
+    /// (TREE-RECORD-1013).
     GitDirectory {
         /// The folder.
         path: PathBuf,
@@ -235,30 +236,30 @@ pub enum Refused {
         said: String,
     },
     /// The repository is a partial clone, and this git may fetch what it
-    /// lacks (TREE-1398).
+    /// lacks (TREE-RECORD-1100).
     MayFetch {
         /// Git's version, where it reads.
         version: Option<String>,
     },
     /// A listing of git's ended well and warned: something in it was not read
-    /// (TREE-1113).
+    /// (TREE-RECORD-1002).
     Warned {
         /// What was found.
         found: PathBuf,
         /// Git's words.
         said: String,
     },
-    /// The index holds paths in the middle of a merge (TREE-1116).
+    /// The index holds paths in the middle of a merge (TREE-RECORD-1028).
     Unmerged {
         /// Each of them.
         paths: Vec<Vec<u8>>,
     },
-    /// Something could not be read (TREE-1113).
+    /// Something could not be read (TREE-RECORD-1002).
     Unread {
         /// Each path, with why.
         paths: Vec<(Vec<u8>, String)>,
     },
-    /// Files went on changing while they were read (TREE-1114).
+    /// Files went on changing while they were read (TREE-RECORD-1020).
     Changed {
         /// Each of them.
         paths: Vec<Vec<u8>>,
@@ -533,7 +534,7 @@ impl Git {
 
     /// Returns the full name of the ref that `revision` is, where a later act
     /// may follow it: a branch's or a remote's, and none for a tag, an id, an
-    /// expression or a HEAD that is on no branch (TREE-1139).
+    /// expression or a HEAD that is on no branch (TREE-RECORD-1736).
     fn reference(&self, revision: &str) -> Result<Option<Vec<u8>>, Refused> {
         let mut named = self.run(["rev-parse", "--verify", "--symbolic-full-name", "--end-of-options", revision])?;
         named.pop_if(|last| *last == b'\n');

@@ -3,10 +3,10 @@
 //!
 //! **The two links** ([`designation`], [`title`]). A private tree is
 //! designated in itself: the link stands in the tree's own list and leads from
-//! its owner's document 1 to it (TREE-1014). In that document, which is
+//! its owner's document 1 to it (TREE-RECORD-1198). In that document, which is
 //! published, it would tell everyone that the tree is there and whose it is. A
 //! title leads from the label's words, where the tree's record holds them, to
-//! the tree (TREE-1018).
+//! the tree (TREE-RECORD-1204).
 //!
 //! **The list** ([`trees`]). A tree of an account is one its designation
 //! names, and both kinds are answered by one query: every designation that
@@ -44,7 +44,8 @@ pub const FINISHED: &str = "finished";
 // ── the two links ─────────────────────────────────────────────────────────
 
 /// Composes the designation of the private tree `tree` of the account `owner`:
-/// homed in the tree, from the owner's document 1 to the tree (TREE-1014).
+/// homed in the tree, from the owner's document 1 to the tree
+/// (TREE-RECORD-1198).
 ///
 /// # Errors
 ///
@@ -58,7 +59,7 @@ pub fn designation(tree: &str, owner: &str, id: Option<&str>) -> Result<Form, Fo
 }
 
 /// Composes the title of the tree `tree`: homed in the tree, from the label's
-/// words, by address, to the tree (TREE-1018).
+/// words, by address, to the tree (TREE-RECORD-1204).
 ///
 /// # Errors
 ///
@@ -234,7 +235,8 @@ pub fn trees(reader: &Reader<'_>, account: &str) -> Result<Vec<Listed>, Refusal>
 impl Listed {
     /// Returns the address of the tree's statement, one position: the first
     /// that its current snapshot leads from, or, while it has none, the one
-    /// ahead of its label (TREE-1144). `None` where nothing leads to one.
+    /// ahead of its label (TREE-RECORD-1718). `None` where nothing leads to
+    /// one.
     fn statement(&self) -> Option<StoredIspan> {
         match self.from.first() {
             Some(first) => Some(StoredIspan { width: 1, ..first.clone() }),
@@ -257,8 +259,8 @@ pub struct Kept {
 }
 
 /// Returns where the words of the document at `document` stand, where it is
-/// one file's draft in a private tree of its own account (TREE-1277); `None`
-/// where it is none.
+/// one file's draft in a private tree of its own account (TREE-RECORD-1753);
+/// `None` where it is none.
 ///
 /// Such a draft holds its words by reference, so a grant on it alone opens
 /// nothing.
@@ -320,8 +322,8 @@ pub fn stated(reader: &Reader<'_>, listed: &[Listed]) -> Result<Vec<Option<Resul
 }
 
 /// Fills in the newest write of each of `listed` that the board's feed tells
-/// (TREE-1188): of the tree, of its record, and, while it has no state, of a
-/// document that holds words of its record.
+/// (TREE-RECORD-1425): of the tree, of its record, and, while it has no state,
+/// of a document that holds words of its record.
 ///
 /// It is for a person to judge by, whether an import that has no snapshot has
 /// stopped or is still going on, and says nothing of what counts.

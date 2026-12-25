@@ -1,8 +1,8 @@
 //! A project's files on a board, brought in and read back: the tree of a file
 //! tree.
 //!
-//! A tree is one document that holds links alone (`tree-record.md`, *A tree
-//! and its parts*). Each state of it is one snapshot link, which names the
+//! A tree is one document that holds links alone (`tree-and-states.md`, *The
+//! tree*). Each state of it is one snapshot link, which names the
 //! state's files by version and its names by link, through piece links. Whoever
 //! holds a snapshot's address asks here which files it holds, what they are
 //! called, whether the state can be trusted, whether a newer one stands, and
@@ -37,11 +37,11 @@
 //! knows nothing of a state.
 //!
 //! **Two words with other senses in skep.** A *snapshot* here is a link, typed
-//! `3.31.1`: one state of a file tree, written once (TREE-1004). It is not the
-//! kernel's `Snapshot`, a board's whole world held at one position, nor the
-//! copy of a document's arrangement a `version` call takes. A *piece* here is
-//! a link too, typed `3.31.2`: a part of a state, a folder's share of it
-//! (TREE-1006). It is not a publication's
+//! `3.31.1`: one state of a file tree, written once (TREE-RECORD-1184). It is
+//! not the kernel's `Snapshot`, a board's whole world held at one position, nor
+//! the copy of a document's arrangement a `version` call takes. A *piece* here
+//! is a link too, typed `3.31.2`: a part of a state, a folder's share of it
+//! (TREE-RECORD-1186). It is not a publication's
 //! [`Piece`](crate::publication::Piece), a run of positions of a shot, and no
 //! piece of a file.
 //!
@@ -63,16 +63,17 @@ pub mod state;
 /// The members of a record's statement, and their values.
 ///
 /// A record's first position is one JSON object that says what the act did
-/// (TREE-1135). A published statement keeps its words for good, so they are
-/// spelled here and nowhere else: what writes a statement and what reads one
-/// cannot differ. All stand flat, but for [`START`](statement::START) and
+/// (TREE-RECORD-1720). A published statement keeps its words for good, so they
+/// are spelled here and nowhere else: what writes a statement and what reads
+/// one cannot differ. All stand flat, but for [`START`](statement::START) and
 /// [`LEFT_OUT`](statement::LEFT_OUT), which are objects.
 pub mod statement {
     /// The member that names the kind of the snapshot naming the record.
     pub const TYPE: &str = "type";
-    /// The value of [`TYPE`] in every record a snapshot names (TREE-1136).
+    /// The value of [`TYPE`] in every record a snapshot names
+    /// (TREE-RECORD-1721).
     pub const TYPE_SNAPSHOT: &str = "snapshot";
-    /// The member that names the act that made the record (TREE-1137).
+    /// The member that names the act that made the record (TREE-RECORD-1724).
     pub const ACT: &str = "act";
     /// The [`ACT`] of a project's first import.
     pub const ACT_FIRST_IMPORT: &str = "first_import";
@@ -91,11 +92,11 @@ pub mod statement {
     /// The [`ACT`] of an import that adds paths to a tree that stands.
     pub const ACT_IMPORT: &str = "import";
     /// The member that holds the full id of the git commit the state came
-    /// from (TREE-1097, TREE-1139).
+    /// from (TREE-RECORD-1324, TREE-RECORD-1735).
     pub const COMMIT: &str = "commit";
     /// The member that says where the tree's line of commits begins: an
     /// object of one member, [`START_HISTORY`] or [`START_STATE`]
-    /// (TREE-1139).
+    /// (TREE-RECORD-1737).
     pub const START: &str = "start";
     /// The member of [`START`] that holds the root commit of a history
     /// imported from its beginning.
@@ -104,7 +105,7 @@ pub mod statement {
     /// with nothing before it.
     pub const START_STATE: &str = "state";
     /// The member that holds the full name of the ref the commit was named
-    /// through, which a sync follows (TREE-1139).
+    /// through, which a sync follows (TREE-RECORD-1736).
     pub const REF: &str = "ref";
     /// The member that says what was read, [`SOURCE_FOLDER`] or
     /// [`SOURCE_GIT`].
@@ -113,10 +114,10 @@ pub mod statement {
     pub const SOURCE_FOLDER: &str = "folder";
     /// The [`SOURCE`] that is a git commit.
     pub const SOURCE_GIT: &str = "git";
-    /// The member that holds a folder's own name (TREE-1138).
+    /// The member that holds a folder's own name (TREE-RECORD-1727).
     pub const FOLDER_NAME: &str = "folder_name";
     /// The member that holds the SHA-256 of a folder's path, in lowercase
-    /// hexadecimal, and never the path (TREE-1324).
+    /// hexadecimal, and never the path (TREE-RECORD-1770, TREE-RECORD-1771).
     pub const FOLDER_PATH_SHA256: &str = "folder_path_sha256";
     /// The member that holds the address of the state the act was planned
     /// over; null at a first import.
@@ -124,25 +125,25 @@ pub mod statement {
     /// The member that says whether the tree is published.
     pub const PUBLISHED: &str = "published";
     /// The member that lists the patterns given to leave files out, in order
-    /// (TREE-1128).
+    /// (TREE-RECORD-1071).
     pub const EXCLUDE: &str = "exclude";
     /// The member that lists the binaries taken a byte a value.
     pub const PER_BYTE: &str = "per_byte";
     /// The member that gives how many of a file's first bytes a NUL makes it
-    /// a binary in (TREE-1131).
+    /// a binary in (TREE-RECORD-1077).
     pub const BINARY_FIRST_BYTES: &str = "binary_first_bytes";
     /// The member that says whether a UTF-16 mark makes a file text
-    /// (TREE-1132).
+    /// (TREE-RECORD-1078).
     pub const UTF16_MARK_IS_TEXT: &str = "utf16_mark_is_text";
     /// The member that gives the most bytes of one file by which the state's
-    /// files were left out (TREE-1436).
+    /// files were left out (TREE-RECORD-1091).
     pub const PER_FILE_CAP: &str = "per_file_cap";
     /// The member that says whether the state lacks its binaries because no
-    /// upload was used (TREE-1436).
+    /// upload was used (TREE-RECORD-1091).
     pub const NO_UPLOADS: &str = "no_uploads";
     /// The member that names what one value of a text holds.
     pub const DEFAULT_GRAIN: &str = "default_grain";
-    /// The [`DEFAULT_GRAIN`] of a byte a value (TREE-1130).
+    /// The [`DEFAULT_GRAIN`] of a byte a value (TREE-RECORD-1076).
     pub const GRAIN_BYTE: &str = "byte";
     /// The member that says how a change to bytes that are not UTF-8 is taken.
     pub const NOT_UTF8_CHANGE: &str = "not_utf8_change";
@@ -153,7 +154,7 @@ pub mod statement {
     /// The [`UTF16_CHANGE`] by whole units.
     pub const WHOLE_UNITS: &str = "whole_units";
     /// The member that counts what was left out, by its arms: an object of
-    /// the five counts below, and no name (TREE-1128, TREE-1129).
+    /// the five counts below, and no name (TREE-RECORD-1072, TREE-RECORD-1075).
     pub const LEFT_OUT: &str = "left_out";
     /// The count of [`LEFT_OUT`] by a path's form.
     pub const LEFT_OUT_PATH: &str = "path";
@@ -166,12 +167,12 @@ pub mod statement {
     /// The count of [`LEFT_OUT`] of the binaries no upload took.
     pub const LEFT_OUT_BINARY: &str = "binary";
     /// The member that names the hash a repository's ids are by, `sha1` or
-    /// `sha256` (TREE-1139).
+    /// `sha256` (TREE-RECORD-1735).
     pub const OBJECT_FORMAT: &str = "object_format";
     /// The member that holds the version of the git that was asked.
     pub const GIT_VERSION: &str = "git_version";
     /// The member that holds the most positions of an edition, as the board
-    /// answered it (TREE-1141).
+    /// answered it (TREE-RECORD-1741).
     pub const POSITION_BUDGET: &str = "position_budget";
     /// The member that holds the most units of an edition.
     pub const UNIT_BUDGET: &str = "unit_budget";
@@ -180,6 +181,6 @@ pub mod statement {
     /// The member that names the crate that wrote the record, and its version.
     pub const BY: &str = "by";
     /// What stands after a member's name where its value is not UTF-8, and is
-    /// given in hexadecimal (TREE-1148).
+    /// given in hexadecimal (TREE-RECORD-1733).
     pub const HEX: &str = "_hex";
 }

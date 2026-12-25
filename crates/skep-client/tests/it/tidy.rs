@@ -600,7 +600,7 @@ fn no_file_of_the_meta_module_names_the_tree_module() {
 
 /// Checks that no code of the crate starts a process of its own.
 ///
-/// `skep-git` holds the one start of git (TREE-1369): it clears what the
+/// `skep-git` holds the one start of git (TREE-RECORD-1094): it clears what the
 /// environment would change in an answer and lets git fetch nothing. A git
 /// started beside it would have neither, and its answers would look the same.
 /// The scan is shown to see a start: it is put to that crate's root, which

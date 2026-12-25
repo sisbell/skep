@@ -5,7 +5,7 @@
 //! answer takes its address and its [`Notice`]s, so a state says the same of
 //! itself however it was asked for. A row the board answers is kept only
 //! where its stored slots are what was asked, since the board matches by
-//! overlap (TREE-1104), and a snapshot, a name or an author counts only
+//! overlap (TREE-RECORD-1323), and a snapshot, a name or an author counts only
 //! where an honored snapshot stands behind it.
 
 use std::cmp::Reverse;
@@ -28,7 +28,7 @@ use crate::tree::statement;
 use super::{bytes, home_of, one_unit, too_large, Asked, Chain, Folded, Reached, Reader, Refusal, Stated};
 
 /// The links one page of a walk up asks for. The least address is walked
-/// first, so most of what names a version is never read (TREE-1103).
+/// first, so most of what names a version is never read (TREE-RECORD-1350).
 const UP: u64 = 64;
 
 // ── what an answer says of itself ─────────────────────────────────────────
@@ -37,13 +37,13 @@ const UP: u64 = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Notice {
-    /// The snapshot is not the tree's current one (TREE-1091).
+    /// The snapshot is not the tree's current one (TREE-RECORD-1331).
     NotCurrent {
         /// The current one; `None` where the tree has none.
         current: Option<String>,
     },
     /// The snapshot never was current: its writer lost a race, or it follows
-    /// a snapshot that is none of the honored ones (TREE-1055).
+    /// a snapshot that is none of the honored ones (TREE-RECORD-1258).
     NeverCurrent,
     /// The owner of a private tree took the snapshot back. Whether it was
     /// current before is not told.
@@ -52,10 +52,10 @@ pub enum Notice {
         at: Option<u64>,
     },
     /// The owner of a published tree has taken it off their listing: no
-    /// designation of theirs names it (TREE-1092).
+    /// designation of theirs names it (TREE-RECORD-1335).
     OffTheListing,
     /// The tree is private, so its state pins nothing: its files are what
-    /// their documents hold when they are read (TREE-1278).
+    /// their documents hold when they are read (TREE-RECORD-1755).
     PinsNothing,
     /// The statements of these honored snapshots do not read, so a commit
     /// one of them names was not found by it.
@@ -65,7 +65,7 @@ pub enum Notice {
     },
 }
 
-/// What an answer acted on (TREE-1105).
+/// What an answer acted on (TREE-RECORD-1330).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Acted {
     /// The tree.
@@ -85,7 +85,7 @@ pub struct Found {
     /// The state, whole and well formed.
     pub state: State,
     /// The older honored states of the same commit, where the ask was by a
-    /// commit and several states are of it; none otherwise (TREE-1097).
+    /// commit and several states are of it; none otherwise (TREE-RECORD-1325).
     pub others: Vec<String>,
 }
 
@@ -100,7 +100,7 @@ pub struct PathAt<'f> {
 }
 
 impl Found {
-    /// Returns what stands at `path` in this state (TREE-1100).
+    /// Returns what stands at `path` in this state (TREE-RECORD-1341).
     ///
     /// **Cost.** It reads nothing.
     ///
@@ -117,7 +117,7 @@ impl Found {
 
 // ── a record's statement ──────────────────────────────────────────────────
 
-/// The act that made a record, as its statement names it (TREE-1137).
+/// The act that made a record, as its statement names it (TREE-RECORD-1724).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
     /// A project's first import.
@@ -155,7 +155,7 @@ impl Act {
     }
 }
 
-/// Where a tree's line of commits begins (TREE-1139).
+/// Where a tree's line of commits begins (TREE-RECORD-1737).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
     /// At the root commit, whose id this is.
@@ -165,7 +165,8 @@ pub enum Start {
 }
 
 /// What an act took its files from, by the name it has outside any board
-/// (TREE-1323): the same thing is found by it again, and never by an address.
+/// (TREE-RECORD-1769): the same thing is found by it again, and never by an
+/// address.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OutsideKey {
     /// A git commit.
@@ -183,7 +184,7 @@ pub enum OutsideKey {
 }
 
 /// What the person who made a record asked for, and what the board then took
-/// (TREE-1140, TREE-1436).
+/// (TREE-RECORD-1738, TREE-RECORD-1091).
 ///
 /// `None` says that the record does not say, which is no value of an option.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -236,7 +237,7 @@ pub enum StatementFault {
     },
     /// The first value the snapshot's `from` names is no JSON object.
     NotAnObject,
-    /// Its `type` is not a snapshot's, or it has none (TREE-1136).
+    /// Its `type` is not a snapshot's, or it has none (TREE-RECORD-1722).
     Type {
         /// What it says; `None` where the member is missing.
         says: Option<String>,
@@ -310,7 +311,7 @@ impl Statement {
     }
 }
 
-/// Returns the bytes a `_hex` twin gives (TREE-1148).
+/// Returns the bytes a `_hex` twin gives (TREE-RECORD-1733).
 fn twin_of(value: &Value) -> Option<Vec<u8>> {
     hex::decode(value.as_str()?)
 }
@@ -346,7 +347,7 @@ fn commit_id(id: &str) -> Option<String> {
     (matches!(id.len(), 40 | 64) && digits).then(|| id.to_string())
 }
 
-/// What a tree says of a commit it holds no state of (TREE-1099).
+/// What a tree says of a commit it holds no state of (TREE-RECORD-1328).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unheld {
     /// The tree.
@@ -392,7 +393,7 @@ pub enum Where<'w> {
     Everywhere,
 }
 
-/// What a document is called (TREE-1101).
+/// What a document is called (TREE-RECORD-1342).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NamesOf {
     /// The document.
@@ -454,7 +455,7 @@ pub enum Standing {
     },
 }
 
-/// Who made a state, when, and by what act (TREE-1034).
+/// Who made a state, when, and by what act (TREE-RECORD-1224).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     /// What the answer acted on.
@@ -473,7 +474,7 @@ pub struct Made {
     pub statement: Option<Statement>,
 }
 
-/// Who a record names as the authors of its words (TREE-1352).
+/// Who a record names as the authors of its words (TREE-RECORD-1550).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authors {
     /// What the answer acted on: the honored snapshot that names the record.
@@ -496,7 +497,7 @@ pub struct Author {
     pub link: String,
 }
 
-/// What a tree is called (TREE-1095).
+/// What a tree is called (TREE-RECORD-1346).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
     /// The label's bytes.
@@ -510,7 +511,8 @@ pub struct Label {
 // ── the finds ─────────────────────────────────────────────────────────────
 
 impl Reader<'_> {
-    /// Returns the state named by the snapshot at `snapshot` (TREE-1090).
+    /// Returns the state named by the snapshot at `snapshot`
+    /// (TREE-RECORD-1318).
     ///
     /// It answers any snapshot of a tree, the current one, an older one or one
     /// that never was current, and says which.
@@ -533,7 +535,7 @@ impl Reader<'_> {
         self.found(&tree, &chain, snapshot, &value, Vec::new())
     }
 
-    /// Returns the current state of the tree at `tree` (TREE-1093).
+    /// Returns the current state of the tree at `tree` (TREE-RECORD-1319).
     ///
     /// **Cost.** The module's. Of a published tree this reader has read
     /// before, on which nothing has landed, it is two requests: the query for
@@ -554,7 +556,7 @@ impl Reader<'_> {
     }
 
     /// Returns the state the tree at `tree` had at `position`: the honored
-    /// snapshot with the greatest position at or below it (TREE-1096).
+    /// snapshot with the greatest position at or below it (TREE-RECORD-1322).
     ///
     /// **Cost.** [`Reader::current`]'s: the search is over the chain, and
     /// reads nothing.
@@ -587,7 +589,7 @@ impl Reader<'_> {
 
     /// Returns the state of the git commit `name` in the tree at `tree`:
     /// `name` a full commit id, or the first four digits or more of one no
-    /// other commit of the tree shares (TREE-1097, TREE-1098).
+    /// other commit of the tree shares (TREE-RECORD-1324 to TREE-RECORD-1326).
     ///
     /// Where several honored states are of the commit the newest answers and
     /// [`Found::others`] names the rest. A state whose statement does not read
@@ -646,7 +648,8 @@ impl Reader<'_> {
     }
 
     /// Returns what the document at `document` is called, now and before, in
-    /// the tree or the trees `asked` names (TREE-1101).
+    /// the tree or the trees `asked` names (TREE-RECORD-1342 to
+    /// TREE-RECORD-1344).
     ///
     /// A path link counts where its `to` is the document's own span: one to a
     /// version of it, which the board answers too, is dropped. Each that
@@ -727,7 +730,7 @@ impl Reader<'_> {
 
     /// Returns the state the record at `record` made: the honored snapshot
     /// that names the record's first position first, in a tree of the
-    /// record's own account (TREE-1102).
+    /// record's own account (TREE-RECORD-1348).
     ///
     /// **Cost.** One query; then the tree and its chain for each tree of that
     /// account whose snapshot names the record; and, of a published tree, one
@@ -758,7 +761,7 @@ impl Reader<'_> {
     }
 
     /// Returns the snapshot that made the version at `version` in the tree at
-    /// `tree`: the first honored one that reaches it (TREE-1103).
+    /// `tree`: the first honored one that reaches it (TREE-RECORD-1350).
     ///
     /// In a private tree `version` is the document itself. The links that
     /// name it are walked up from, always the least address not yet walked,
@@ -798,8 +801,8 @@ impl Reader<'_> {
     /// Returns who made the state at `snapshot`, when, and by what act.
     ///
     /// Who and when are read off the snapshot link itself and its home,
-    /// whatever the record's statement says of them (TREE-1034); the act is
-    /// the statement's.
+    /// whatever the record's statement says of them (TREE-RECORD-1224); the act
+    /// is the statement's.
     ///
     /// **Cost.** The tree and its chain, one `read_link`, one `retrieve_i`
     /// where the reader does not hold the statement, and the owner's listing.
@@ -809,7 +812,7 @@ impl Reader<'_> {
     ///
     /// [`Reader::at_address`]'s for the address; [`Refusal::Statement`] where
     /// the record's statement does not read or is of another type
-    /// (TREE-1136).
+    /// (TREE-RECORD-1722).
     pub fn made(&mut self, snapshot: &str) -> Result<Made, Refusal> {
         let tree = self.tree_of(snapshot)?;
         let (mut value, mut time) = (None, None);
@@ -829,7 +832,7 @@ impl Reader<'_> {
     }
 
     /// Returns the authors the record at `record` names in the tree at `tree`
-    /// (TREE-1352).
+    /// (TREE-RECORD-1550, TREE-RECORD-1551).
     ///
     /// They count where an honored snapshot's `from` names the record: a
     /// stopped or a lost run's record stays in the tree with its author links,
@@ -870,7 +873,7 @@ impl Reader<'_> {
 
     /// Returns, for each of `texts`, the published words a later act of the
     /// tree at `tree` may name again as a path, or `None` where it must
-    /// publish them (TREE-1069).
+    /// publish them (TREE-RECORD-1292).
     ///
     /// Words count where an honored snapshot's `from` names their record.
     ///
@@ -898,7 +901,7 @@ impl Reader<'_> {
     }
 
     /// Returns the current label of the tree at `tree`, or `None` where it has
-    /// none (TREE-1095).
+    /// none (TREE-RECORD-1346).
     ///
     /// The tree's title links are folded as its snapshots are. A label can be
     /// retracted, and the one before it then stands again, so nothing kept of
@@ -1016,7 +1019,7 @@ impl Reader<'_> {
     }
 
     /// Asks whether the owner of `tree` designates it: whether an active
-    /// designation in their doc 1 names it (TREE-1092).
+    /// designation in their doc 1 names it (TREE-RECORD-1335).
     fn designated(&self, tree: &Tree) -> Result<bool, Refusal> {
         let listing = doc_1_of(&tree.owner);
         let asked = Asked { home: Some(&listing), to: Some(&tree.address), ty: &[T_TREE_DESIGNATION], ..Asked::default() };
@@ -1041,11 +1044,11 @@ impl Reader<'_> {
 
     /// Returns how far an import came that left `tree` with no honored
     /// snapshot: the furthest of its steps a link of the tree shows, asked
-    /// from the last one back, a row each (TREE-1413).
+    /// from the last one back, a row each (TREE-RECORD-1337).
     ///
     /// Of a private tree it is first asked whether its owner took a snapshot
     /// back, which makes it a look that was finished and no import that
-    /// stopped (TREE-1397).
+    /// stopped (TREE-RECORD-1339).
     fn reached(&self, tree: &Tree, chain: &Chain) -> Result<Reached, Refusal> {
         if chain.listed.as_ref().is_some_and(|listed| !listed.is_empty()) {
             return Ok(Reached::Snapshots);
@@ -1086,7 +1089,7 @@ impl Reader<'_> {
 
     /// Returns the honored snapshot that follows `last`, a published tree's
     /// honored one: the earliest snapshot whose `replaces` names it, by one
-    /// query (TREE-1093).
+    /// query (TREE-RECORD-1320).
     ///
     /// `None` says that nothing has landed since. Of two that follow it the
     /// first by address is honored, and the other's writer lost the race.
@@ -1102,7 +1105,8 @@ impl Reader<'_> {
     }
 
     /// Returns the first snapshot of `honored` that reaches `address`, itself
-    /// or through the pieces of `tree`: `None` where none does (TREE-1103).
+    /// or through the pieces of `tree`: `None` where none does
+    /// (TREE-RECORD-1350).
     ///
     /// A link is named only from above its own address, so from the least
     /// address not yet walked nothing leads back to an earlier snapshot. The
@@ -1144,12 +1148,13 @@ impl Reader<'_> {
 
     /// Reads what the record of each of `snapshots` states, those not kept by
     /// lists: `None` where the snapshot's `from` is empty, since then there is
-    /// no record (TREE-1032).
+    /// no record (TREE-RECORD-1222).
     ///
-    /// The statement is the first value the `from` names (TREE-1135). One the
-    /// reader may not read, or that is not there, is a fault of that snapshot
-    /// and not kept; the board refuses a list whole for one withheld record,
-    /// so the records are then asked about and the rest read without them.
+    /// The statement is the first value the `from` names (TREE-RECORD-1720).
+    /// One the reader may not read, or that is not there, is a fault of that
+    /// snapshot and not kept; the board refuses a list whole for one withheld
+    /// record, so the records are then asked about and the rest read without
+    /// them.
     ///
     /// Many snapshots may name one record, so the statements of one ask are
     /// held to one answer's bytes in all, those kept already counted with
@@ -1272,13 +1277,13 @@ pub(in crate::tree) fn next_link(link: &str) -> Option<String> {
 }
 
 /// Returns whether `value` is a path link of `document`: its `to` that
-/// document's own span, and not one beneath it (TREE-1104).
+/// document's own span, and not one beneath it (TREE-RECORD-1323).
 fn names_document(value: &LinkValue, document: &str) -> bool {
     matches!(Link::of(value), Some(Link::Path { document: named, .. }) if named == document)
 }
 
 /// Returns whether a slot holds `address`'s own unit span, among others or
-/// alone (TREE-1104).
+/// alone (TREE-RECORD-1323).
 fn names_exactly(slot: &[LinkSpan], address: &str) -> bool {
     slot.iter().any(|span| span.start == address && span.is_unit())
 }

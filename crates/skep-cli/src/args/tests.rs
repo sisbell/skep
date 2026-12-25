@@ -102,13 +102,13 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     }
 }
 
-/// `import`'s row (TREE-1153; SOURCE-CLIENT-1224 to SOURCE-CLIENT-1235): its
-/// folder, the revision once, its patterns and its paths in the order given,
-/// published and private apart, and `-n` beside `--dry-run`. A point to read
-/// at is another command's, refused with the flag that names a commit here;
-/// and a byline, which every other command takes, with the one that names a
-/// tree. Going on takes the options of the start, giving up takes none, and an
-/// address stands in the place of a source.
+/// `import`'s row (TREE-RECORD-1661; SOURCE-CLIENT-1224 to SOURCE-CLIENT-1235):
+/// its folder, the revision once, its patterns and its paths in the order
+/// given, published and private apart, and `-n` beside `--dry-run`. A point to
+/// read at is another command's, refused with the flag that names a commit
+/// here; and a byline, which every other command takes, with the one that names
+/// a tree. Going on takes the options of the start, giving up takes none, and
+/// an address stands in the place of a source.
 #[test]
 fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
     let line = ["import", "--published", "folder", "--exclude", "*.log", "--exclude", "!keep.log", "--per-byte", "a.bin", "--git", "HEAD", "-n"];
@@ -157,7 +157,7 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
 }
 
 /// The help holds git's words beside skep's, each row by its text, and a verb
-/// that does not stand is said not to (TREE-1316).
+/// that does not stand is said not to (TREE-RECORD-1284).
 #[test]
 fn the_help_sets_gits_words_beside_skeps() {
     let table = HELP.split_once("\ngit's words beside skep's, at an import:\n").expect("the table").1.split_once("\n\n").expect("its end").0;

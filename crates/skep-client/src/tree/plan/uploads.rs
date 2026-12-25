@@ -3,7 +3,7 @@
 //!
 //! Each distinct content is sent once and counted once, whatever paths hold
 //! it, and one the board holds already under a lease is not sent again
-//! (TREE-1150, TREE-1384).
+//! (TREE-RECORD-1694).
 //!
 //! **The sum is the most it can come to.** A file that the account's own cells
 //! name adds nothing to what it uses, and no read says which files those are.

@@ -15,23 +15,24 @@
 //!
 //! **A board is needed for all but a plan.** A dry run asks one by reads alone,
 //! where it is named, and says each thing it could not ask, ending 0 all the
-//! same (TREE-1461).
+//! same (TREE-RECORD-1710).
 //!
 //! **What comes in is looked through for secrets**, the keys of this machine's
 //! store among them, with a board or without one. A private import tells each
-//! match and goes on. A published dry run ends as the act would (TREE-1158): at
-//! a match, 3, with its rows and every line of the plan printed all the same.
-//! Each match is a line of its own on stderr, by its place and its kind.
+//! match and goes on. A published dry run ends as the act would
+//! (TREE-RECORD-1682, TREE-RECORD-1709): at a match, 3, with its rows and every
+//! line of the plan printed all the same. Each match is a line of its own on
+//! stderr, by its place and its kind.
 //!
 //! **What it prints.** On stdout one line, the ending's word first and the
 //! state's address after it (SOURCE-CLIENT-1284), and beneath it, at a dry run,
 //! the plan's rows; or with `--json` the one document. On stderr what is said:
 //! the plan before the act, a count while it runs at a terminal alone
 //! (SOURCE-CLIENT-1581), and the answer, whose last line repeats the import
-//! (TREE-1497).
+//! (TREE-RECORD-1780).
 //!
 //! **The word that ends uploads** is typed at a terminal and nowhere else
-//! (TREE-1491): off one the refusal says when a place is free.
+//! (TREE-RECORD-1676): off one the refusal says when a place is free.
 //!
 //! **The exits** are the library's ([`Answer::exit_code`]): 3 for a refusal of
 //! its own and for a stop after a write, 1 for the board's refusal and 4 for a

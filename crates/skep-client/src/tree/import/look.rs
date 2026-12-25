@@ -1,21 +1,23 @@
 //! The files' drafts, their names and the pieces; the reading back; and what a
 //! second look is held against.
 //!
-//! **A look's words stand once, in the staging draft** (TREE-1277). Each file
-//! has a private draft of its own that windows its stretch of the record and
-//! holds no word itself; an empty file's holds nothing. So who may read a file
-//! needs the staging draft too, and a piece names documents and no version.
+//! **A look's words stand once, in the staging draft** (TREE-RECORD-1752 to
+//! TREE-RECORD-1754). Each file has a private draft of its own that windows its
+//! stretch of the record and holds no word itself; an empty file's holds
+//! nothing. So who may read a file needs the staging draft too, and a piece
+//! names documents and no version.
 //!
-//! **What is written is read back before the tree has a state** (TREE-1225 to
-//! 1231), as a reader reads it: through the pieces to the names, through each
-//! file's draft to its bytes, and through each cell to the stored file, which
-//! is fetched once a content whoever sent it (TREE-1388). Nothing the plan
+//! **What is written is read back before the tree has a state**
+//! (TREE-RECORD-1128, TREE-RECORD-1135, TREE-RECORD-1136, TREE-RECORD-1138), as
+//! a reader reads it: through the pieces to the names, through each file's
+//! draft to its bytes, and through each cell to the stored file, which is
+//! fetched once a content whoever sent it (TREE-RECORD-1132). Nothing the plan
 //! holds stands in for an answer: what comes back is held to it. A state whose
 //! links no reader would take is met here, before its snapshot is sent.
 //!
-//! **A second look** (TREE-1492 to 1495). What the source holds now is held to
-//! the list of what the look took, and to the options its record states. The
-//! same of both, and there is nothing to make.
+//! **A second look** (TREE-RECORD-1763 to TREE-RECORD-1765). What the source
+//! holds now is held to the list of what the look took, and to the options its
+//! record states. The same of both, and there is nothing to make.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -178,7 +180,7 @@ impl Run<'_> {
         let mut pieces: Vec<String> = Vec::with_capacity(plan.division.pieces.len());
         let addresses = |names: &[Named], pieces: &[String]| -> Result<Vec<String>, Stop> {
             let address = |name: &Named| match name {
-                // A private tree names the files' documents (TREE-1278).
+                // A private tree names the files' documents (TREE-RECORD-1755).
                 Named::Version(k) => documents[*k].clone(),
                 Named::Path(k) | Named::Symlink(k) => links.path[*k].clone(),
                 Named::Executable(k) => links.executable[*k].clone(),
@@ -208,7 +210,7 @@ impl Run<'_> {
     // ── the reading back ──────────────────────────────────────────────
 
     /// Reads the whole state back as a reader would, and holds it to the
-    /// source: every path, mode, target and byte (TREE-1228).
+    /// source: every path, mode, target and byte (TREE-RECORD-1135).
     ///
     /// # Errors
     ///
@@ -364,10 +366,11 @@ impl Run<'_> {
     }
 
     /// Writes the record of the folder: what stood at each path just before it
-    /// was read, and the snapshot it is a copy of (TREE-1440).
+    /// was read, and the snapshot it is a copy of (TREE-RECORD-1622).
     pub(super) fn write_record(&self, tree: &str, base: &Base, plan: &Plan, documents: &[Option<String>], standing: &Standing, held: &Held) -> Result<(), Stop> {
         let made_by = match standing {
-            // No later act changes which one made the folder (TREE-1448).
+            // No later act changes which one made the folder
+            // (TREE-RECORD-1581).
             Standing::Record(record) => record.config.made_by,
             _ => MadeBy::Import,
         };

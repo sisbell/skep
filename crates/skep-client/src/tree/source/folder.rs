@@ -5,42 +5,46 @@
 //!
 //! **Which files.** A plain folder is listed from the top down, its `.git`
 //! folders passed over and its `.gitignore` and `.skepignore` files read
-//! together (TREE-1122). In a git working tree git says which files there are,
-//! the tracked and the untracked, and `.skepignore` alone is read over that
-//! set (TREE-1116). In either, each `.skepignore` between the repository's
-//! root and the folder is read as well: it was written to keep something out
-//! of this very act (TREE-1471). A `!` line there takes back in what a
-//! `.gitignore` leaves out, and nothing that `info/exclude` or the person's own
-//! list of excludes does: git is asked for what it would leave out with every
-//! `.gitignore` out of account. A folder the repository ignores has nothing in
-//! git's set, and is read as a plain one, with the line that ignores it told
-//! (TREE-1117).
+//! together (TREE-RECORD-1057, TREE-RECORD-1038). In a git working tree git
+//! says which files there are, the tracked and the untracked, and `.skepignore`
+//! alone is read over that set (TREE-RECORD-1027). In either, each
+//! `.skepignore` between the repository's root and the folder is read as well:
+//! it was written to keep something out of this very act (TREE-RECORD-1041). A
+//! `!` line there takes back in what a `.gitignore` leaves out, and nothing
+//! that `info/exclude` or the person's own list of excludes does: git is asked
+//! for what it would leave out with every `.gitignore` out of account. A folder
+//! the repository ignores has nothing in git's set, and is read as a plain one,
+//! with the line that ignores it told (TREE-RECORD-1358).
 //!
 //! **What the folder's own record names stays** ([`Recorded`]). Such a path
 //! came from the tree itself, so a `.gitignore` or git's own set leaves it out
 //! no more, and one beneath a folder that either leaves out is looked at by
-//! its own name, the folder not being entered (TREE-1453). A `.skepignore` and
-//! an `--exclude` speak of this very act, and still leave it out.
+//! its own name, the folder not being entered (TREE-RECORD-1045). A
+//! `.skepignore` and an `--exclude` speak of this very act, and still leave it
+//! out.
 //!
 //! **What is left out.** Each entry is judged once, its folders before it, by
 //! the arms in their order ([`Why`]). A folder left out is left out whole: it
 //! is one path, and nothing beneath it is looked at or taken back. So is a
 //! folder of a git directory's shape, whatever it is called: its settings may
-//! hold a token (TREE-1476). What git tracks in one comes in as git holds it.
+//! hold a token (TREE-RECORD-1058). What git tracks in one comes in as git
+//! holds it.
 //!
 //! **Before any open.** Every entry is classed by `lstat`; a symlink is taken
 //! as one and never followed, and a tracked path that stands beneath one is
-//! absent (TREE-1112). A file is opened once, and only where the handle is the
-//! file the look saw.
+//! absent (TREE-RECORD-1017, TREE-RECORD-1359, TREE-RECORD-1018). A file is
+//! opened once, and only where the handle is the file the look saw.
 //!
 //! **Two looks.** Everything is listed and looked at before the first file is
 //! read and again after the last. What came, went or changed between the two
-//! is read once more; what changes again refuses (TREE-1114). So does anything
-//! that cannot be read, git's own warnings among them (TREE-1113).
+//! is read once more; what changes again refuses (TREE-RECORD-1020). So does
+//! anything that cannot be read, git's own warnings among them
+//! (TREE-RECORD-1002).
 //!
 //! **Against HEAD.** In a working tree the answer says what of it the commit
 //! does not hold, by the walk's own ids and modes and not by git's status,
-//! which passes over an edit it was told not to show (TREE-1118, TREE-1120).
+//! which passes over an edit it was told not to show (TREE-RECORD-1031,
+//! TREE-RECORD-1032, TREE-RECORD-1034).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -65,7 +69,7 @@ use crate::tree::state::name_form;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     /// The folder, as the system resolves it. It is for the person's screen
-    /// alone: no record holds a path of a machine (TREE-1138).
+    /// alone: no record holds a path of a machine (TREE-RECORD-1728).
     pub real: PathBuf,
     /// What a record knows the folder by.
     pub key: Key,
@@ -88,7 +92,7 @@ pub struct Folder {
 #[allow(clippy::large_enum_variant)]
 pub enum By {
     /// By the ignore files in it: no repository stands at it or above it, or
-    /// an export made the folder (TREE-1117).
+    /// an export made the folder (TREE-RECORD-1015).
     ItsFiles,
     /// By the same, since the repository it stands in ignores it, by this
     /// line.
@@ -97,7 +101,7 @@ pub enum By {
     Git(WorkTree),
 }
 
-/// What a record knows a folder by, across acts (TREE-1138).
+/// What a record knows a folder by, across acts (TREE-RECORD-1727).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     /// The folder's own name, as its bytes.
@@ -133,7 +137,7 @@ pub struct WorkTree {
     pub prefix: Vec<u8>,
     /// The version of the git that listed it, where it says one that reads.
     pub git_version: Option<String>,
-    /// The paths git tracks that are not in the folder (TREE-1119).
+    /// The paths git tracks that are not in the folder (TREE-RECORD-1035).
     pub absent: Vec<Vec<u8>>,
     /// The paths git tracks and has not checked out, which a sparse checkout
     /// leaves out by design.
@@ -151,7 +155,7 @@ pub struct Head {
     pub reference: Option<Vec<u8>>,
     /// Whether what comes in is the commit's whole tree, less what a rule
     /// leaves out of the commit too: a record then names the commit
-    /// (TREE-1271).
+    /// (TREE-RECORD-1037).
     pub whole: bool,
     /// The files both hold that differ, by their ids or their modes.
     pub changed: Vec<Vec<u8>>,
@@ -179,7 +183,8 @@ pub struct Recorded {
     /// The paths it names.
     pub paths: BTreeSet<Vec<u8>>,
     /// Whether an export made the folder a working folder: git then lists
-    /// nothing of its new files, and it is read as a plain one (TREE-1117).
+    /// nothing of its new files, and it is read as a plain one
+    /// (TREE-RECORD-1015).
     pub by_export: bool,
 }
 
@@ -343,7 +348,7 @@ impl Listed {
 /// The readings of the files, by path, each with the look it was read at.
 type Read = BTreeMap<Vec<u8>, (Look, Option<Reading>)>;
 
-/// How a working tree's modes are taken (TREE-1115).
+/// How a working tree's modes are taken (TREE-RECORD-1029, TREE-RECORD-1030).
 #[derive(Debug, Clone, Copy)]
 struct Modes {
     /// Whether the disk's own bit is trusted, `core.fileMode`.
@@ -650,7 +655,7 @@ impl Looking<'_> {
     }
 
     /// Looks by its own name at each path the folder's record names that
-    /// something of git's left out (TREE-1453).
+    /// something of git's left out (TREE-RECORD-1045).
     ///
     /// The folders above it are judged by what may still leave it out, and
     /// none of them is entered.

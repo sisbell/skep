@@ -9,7 +9,7 @@
 //! twentieth (AUTH-5.58), `register`, the twenty-first (REG-4.67), or one
 //! of the registrar's four — `review`, `approve`, `deny` and `set-policy`,
 //! the twenty-second to the twenty-fifth (REG-4.107) — or `import`, the
-//! twenty-sixth (TREE-1157), or `trees`, the twenty-seventh
+//! twenty-sixth (TREE-RECORD-1708), or `trees`, the twenty-seventh
 //! (SOURCE-CLIENT-1129), and is judged against
 //! `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
@@ -92,7 +92,7 @@ pub enum Parsed<C = Command> {
 }
 
 /// Returns this build as an answer names it beside a line that repeats an act
-/// (TREE-1497): the version, and the commit where the build named one.
+/// (TREE-RECORD-1780): the version, and the commit where the build named one.
 pub fn build() -> String {
     let commit = option_env!("SKEP_GIT_SHA").map_or_else(String::new, |commit| format!(" at {commit}"));
     format!("{}{commit}", env!("CARGO_PKG_VERSION"))

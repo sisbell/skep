@@ -1,15 +1,15 @@
 //! The second read of a source, and the sending of what goes by the upload.
 //!
-//! **Why each file is read again** (TREE-1399). A plan keeps no file: it holds
-//! what one reading of each gave. So whatever is written on a board is read a
-//! second time, and held to git's id of it that the plan has. A file that is
-//! another by then is named, and nothing of it is sent: what a person was shown
-//! is what is brought in, or nothing is.
+//! **Why each file is read again** (TREE-RECORD-1023). A plan keeps no file: it
+//! holds what one reading of each gave. So whatever is written on a board is
+//! read a second time, and held to git's id of it that the plan has. A file
+//! that is another by then is named, and nothing of it is sent: what a person
+//! was shown is what is brought in, or nothing is.
 //!
-//! **Nothing of a tree stands while files are sent** (TREE-1385). A send that
-//! is refused leaves the files sent before it, under a lease of the board's,
-//! and no more: a second start finds them by its deposit read and sends what is
-//! left.
+//! **Nothing of a tree stands while files are sent** (TREE-RECORD-1367). A send
+//! that is refused leaves the files sent before it, under a lease of the
+//! board's, and no more: a second start finds them by its deposit read and
+//! sends what is left.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};

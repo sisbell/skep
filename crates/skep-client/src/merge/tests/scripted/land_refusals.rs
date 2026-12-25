@@ -463,7 +463,7 @@ fn a_member_found_after_already_published_is_the_landing_with_no_second_shot() {
 }
 
 /// No merge lands in a file tree's record, nor publishes one's words
-/// (TREE-1279).
+/// (TREE-RECORD-1372).
 ///
 /// A tree's title link leads from the words of `S`, the staging draft, or of
 /// `D`, the trunk: a shot that publishes `S`'s side, a shot onto `D`, and a

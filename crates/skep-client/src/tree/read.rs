@@ -9,23 +9,24 @@
 //! **What is refused.** A state is answered whole and well formed or not at
 //! all: one past the reader's budget, or whose names pass a bound of their
 //! own, or broken in any way its check names, is a [`Refusal`], and no part of
-//! it is handed back (TREE-1041, TREE-1051).
+//! it is handed back (TREE-RECORD-1232, TREE-RECORD-1247).
 //! A read the board refuses or that fails is a refusal of its own and never an
 //! absence (SP-14); a question that finds nothing says why.
 //!
 //! **What every answer says of itself.** The address of the snapshot it acted
-//! on (TREE-1105), and the [`Notice`]s: that a newer state stands, that this
-//! one never was current, that its owner took it back or took the tree off
+//! on (TREE-RECORD-1330), and the [`Notice`]s: that a newer state stands, that
+//! this one never was current, that its owner took it back or took the tree off
 //! their listing, and that a private tree's state pins nothing. They are
 //! facts; the words are the caller's (SP-10).
 //!
 //! **What is kept.** A reader reads each snapshot, piece and name link once
 //! and keeps it by address, with a published tree's current snapshot, which it
-//! asks the board for a successor of before each answer (TREE-1107). A
-//! private tree's snapshots can be taken back, so its chain is walked afresh
-//! each time. Where the caller names a folder ([`Reader::keeping`]) the links
-//! outlive the reader, in one file a tree under the board's chain; no answer
-//! rests on that file, and with it removed every answer is the same.
+//! asks the board for a successor of before each answer (TREE-RECORD-1352,
+//! TREE-RECORD-1353). A private tree's snapshots can be taken back, so its
+//! chain is walked afresh each time. Where the caller names a folder
+//! ([`Reader::keeping`]) the links outlive the reader, in one file a tree under
+//! the board's chain; no answer rests on that file, and with it removed every
+//! answer is the same.
 //!
 //! **What an answer may keep.** What a tree holds is its writer's to say, and
 //! anyone may write one. So the words of a state's names are held to two
@@ -90,7 +91,7 @@ pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, Made, Name, Na
 pub(super) mod tests;
 
 /// The addresses a state's snapshot and pieces may name, each counted every
-/// time, where the caller gives no other budget (TREE-1041).
+/// time, where the caller gives no other budget (TREE-RECORD-1232).
 pub const BUDGET: u64 = 1 << 20;
 
 /// The positions the words one answer reads may cover in all: a state's
@@ -121,9 +122,9 @@ pub const MAX_WORD_BYTES: u64 = MAX_WORDS;
 /// Which of a tree's own links or its files' words an import wrote last, or
 /// that a private tree's owner took its snapshot back.
 ///
-/// Read off the tree's links by type (TREE-1413), it is how far an import came
-/// that stopped before its snapshot; and of a private tree it is first asked
-/// whether there was one (TREE-1397).
+/// Read off the tree's links by type (TREE-RECORD-1337), it is how far an
+/// import came that stopped before its snapshot; and of a private tree it is
+/// first asked whether there was one (TREE-RECORD-1339).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reached {
     /// The tree alone: it holds no title link.
@@ -141,7 +142,7 @@ pub enum Reached {
     /// listing gives.
     Snapshots,
     /// A snapshot, which the owner of a private tree took back. No import
-    /// stopped: the look was finished (TREE-1397).
+    /// stopped: the look was finished (TREE-RECORD-1339).
     TakenBack {
         /// The position of the retraction, where the board gives one.
         at: Option<u64>,
@@ -198,7 +199,8 @@ pub enum Refusal {
         /// The address asked.
         address: String,
     },
-    /// The state names more addresses than the reader's budget (TREE-1041).
+    /// The state names more addresses than the reader's budget
+    /// (TREE-RECORD-1232).
     PastBudget {
         /// The snapshot.
         snapshot: String,
@@ -230,14 +232,14 @@ pub enum Refusal {
         /// The address.
         address: String,
     },
-    /// The state is not well formed (TREE-1051).
+    /// The state is not well formed (TREE-RECORD-1247).
     Broken {
         /// The snapshot.
         snapshot: String,
         /// The first condition it breaks.
         fault: Fault,
     },
-    /// The tree has no honored snapshot, so it has no state (TREE-1094).
+    /// The tree has no honored snapshot, so it has no state (TREE-RECORD-1336).
     NoState {
         /// The tree.
         tree: String,
@@ -262,7 +264,7 @@ pub enum Refusal {
         snapshot: String,
     },
     /// The name is no commit id: not 4 to 64 hexadecimal digits. A branch, a
-    /// tag or an expression is a repository's to resolve (TREE-1098).
+    /// tag or an expression is a repository's to resolve (TREE-RECORD-1327).
     NotACommitId {
         /// The name asked.
         name: String,
@@ -274,17 +276,17 @@ pub enum Refusal {
         /// Every commit it begins.
         commits: Vec<String>,
     },
-    /// The tree holds no state of the commit (TREE-1099).
+    /// The tree holds no state of the commit (TREE-RECORD-1328).
     NoCommit(Box<Unheld>),
     /// The statement of the snapshot's record does not read, or is none of a
-    /// snapshot's (TREE-1136).
+    /// snapshot's (TREE-RECORD-1722).
     Statement {
         /// The snapshot.
         snapshot: String,
         /// What is wrong with it.
         fault: StatementFault,
     },
-    /// No state names the record (TREE-1102).
+    /// No state names the record (TREE-RECORD-1348).
     NoStateOfRecord {
         /// The record.
         record: String,
@@ -292,7 +294,7 @@ pub enum Refusal {
         /// another account, or honored in none.
         snapshots: Vec<String>,
     },
-    /// No honored state of the tree names the version (TREE-1103).
+    /// No honored state of the tree names the version (TREE-RECORD-1351).
     NoStateOfVersion {
         /// The version asked.
         version: String,
@@ -321,7 +323,7 @@ pub enum Refusal {
         /// The path asked.
         path: String,
     },
-    /// How long the file is cannot be told (TREE-1083).
+    /// How long the file is cannot be told (TREE-RECORD-1311).
     NoExtent {
         /// The version, or the document in a private tree.
         address: String,
@@ -351,7 +353,7 @@ pub enum Refusal {
     /// The version holds a cell and something else.
     ///
     /// A file kept whole is one position, its cell, so what this version says
-    /// is no one file (TREE-1377).
+    /// is no one file (TREE-RECORD-1316).
     CellNotAlone {
         /// The version, or the document in a private tree.
         address: String,
@@ -379,7 +381,7 @@ pub enum Refusal {
         fault: Box<FetchFault>,
     },
     /// The file holds a run of a document that is not the reader's to read,
-    /// so none of it is answered (TREE-1050).
+    /// so none of it is answered (TREE-RECORD-1251).
     WithheldRun {
         /// The version, or the document in a private tree.
         address: String,
@@ -416,7 +418,7 @@ impl fmt::Display for Refusal {
                     (Reached::TakenBack { at: Some(at) }, _) => write!(f, "its owner took its snapshot back, at position {at}"),
                     (Reached::TakenBack { at: None }, _) => f.write_str("its owner took its snapshot back"),
                     // Nothing of the tree says what it was made of, so no
-                    // import can go on with it (TREE-1190).
+                    // import can go on with it (TREE-RECORD-1430).
                     (Reached::Tree, Some(stopped)) => write!(f, "its import stopped {stopped}. To give it up, {give_up}"),
                     (_, Some(stopped)) => write!(f, "its import stopped {stopped}. To go on with it, the import's own line again with `--continue`; to give it up, {give_up}"),
                     (_, None) => f.write_str("none of its snapshots is honored"),
@@ -570,7 +572,7 @@ pub(in crate::tree) struct Folded {
 
 impl Folded {
     /// Folds `links`, all of one kind and one tree in address order, by
-    /// `follows`, the tree's `replaces` links (TREE-1093).
+    /// `follows`, the tree's `replaces` links (TREE-RECORD-1319).
     pub(in crate::tree) fn of(links: Vec<(String, LinkValue)>, follows: &[(String, LinkValue)]) -> Folded {
         let listed: BTreeSet<&str> = links.iter().map(|(address, _)| address.as_str()).collect();
         let mut replaces: BTreeMap<&str, &str> = BTreeMap::new();
@@ -621,10 +623,10 @@ impl<'a> Reader<'a> {
     /// A tree's file is read the first time the tree is asked about and
     /// written by [`Reader::save`] alone. It stands at
     /// `<folder>/<chain>/<tree>.json`, `<chain>` the hexadecimal chain of the
-    /// board's first head record, and names both inside (TREE-1108). It holds
-    /// public facts alone: the links and versions of a published tree, and
-    /// nothing of a private one. A file of another board or another tree, or
-    /// one that does not read, is never used and is set aside beside its
+    /// board's first head record, and names both inside (TREE-RECORD-1357). It
+    /// holds public facts alone: the links and versions of a published tree,
+    /// and nothing of a private one. A file of another board or another tree,
+    /// or one that does not read, is never used and is set aside beside its
     /// name; a board that serves no chain keeps nothing here.
     pub fn keeping(mut self, folder: impl Into<PathBuf>) -> Reader<'a> {
         self.folder = Some(folder.into());
@@ -680,7 +682,7 @@ impl<'a> Reader<'a> {
     /// most, past `cur`.
     ///
     /// The board matches by overlap and answers active links alone, so each
-    /// row is still the caller's to hold to what it asked (TREE-1104).
+    /// row is still the caller's to hold to what it asked (TREE-RECORD-1323).
     fn page(&self, asked: Asked<'_>, cur: Option<&str>, n: u64) -> Result<LinkValuePage, Refusal> {
         let spans = |addresses: &[&str]| addresses.iter().flat_map(|address| unit_spans(address)).collect::<Vec<Value>>();
         let one = |address: Option<&str>| address.map(|address| spans(&[address]));
@@ -799,7 +801,7 @@ impl<'a> Reader<'a> {
 
     /// Reads a chain of the tree cold: every link of the type `kind` that
     /// `keep` keeps, in address order, and the honored ones among them
-    /// (TREE-1093, TREE-1095).
+    /// (TREE-RECORD-1321, TREE-RECORD-1346).
     ///
     /// It is two listings, the links and then the tree's `replaces` links. A
     /// link and its companion are one commit, so a link that lands between
@@ -817,9 +819,9 @@ impl<'a> Reader<'a> {
     ///
     /// A published tree's are gone on with from the last one kept, by one
     /// query for each that landed since and one that finds none: a snapshot
-    /// once read never leaves the chain (TREE-1107). A private tree's may, its
-    /// last one included, so nothing kept of its chain is asked: it is walked
-    /// afresh.
+    /// once read never leaves the chain (TREE-RECORD-1353). A private tree's
+    /// may, its last one included, so nothing kept of its chain is asked: it is
+    /// walked afresh.
     fn chain(&mut self, tree: &Tree) -> Result<Chain, Refusal> {
         let keeps = tree.published;
         let mut chain = if keeps { self.kept(&tree.address)?.chain.clone() } else { Vec::new() };

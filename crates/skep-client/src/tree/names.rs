@@ -8,7 +8,7 @@
 //! its names are alike and each of its files has one document.
 //!
 //! [`reusable`] is the one rule here about words rather than names: which
-//! published words of a text a later act may name again (TREE-1069).
+//! published words of a text a later act may name again (TREE-RECORD-1292).
 //!
 //! Nothing here reads a board.
 
@@ -32,7 +32,7 @@ pub struct File {
     pub document: String,
     /// The version of the document the state holds. `None` in a private tree,
     /// whose state names the document itself and pins no version of it
-    /// (TREE-1278).
+    /// (TREE-RECORD-1755).
     pub version: Option<String>,
     /// The executable link the state names for the document; `None` where the
     /// file is not executable at this state.
@@ -47,7 +47,7 @@ pub struct Symlink {
     /// The symlink link.
     pub link: String,
     /// The target's bytes, as they were published. They are held to no form:
-    /// git leaves a target free (TREE-1048).
+    /// git leaves a target free (TREE-RECORD-1243).
     pub target: Vec<u8>,
 }
 
@@ -158,10 +158,11 @@ pub struct Reusable {
 /// `links` are name links of the tree, each with its address, its value and
 /// the text its `from` holds, in address order. The first whose text is
 /// `text` and whose words lie in a record of `honored` is taken, its `from`
-/// whole and never a part of it (TREE-1068). `honored` holds the records an
-/// honored snapshot's `from` names, and a link whose words lie in any other
+/// whole and never a part of it (TREE-RECORD-1291). `honored` holds the records
+/// an honored snapshot's `from` names, and a link whose words lie in any other
 /// is passed over: a stopped run's record, or a lost race's, would become the
-/// home of the tree's words while no state of the tree names it (TREE-1069).
+/// home of the tree's words while no state of the tree names it
+/// (TREE-RECORD-1292).
 pub fn reusable<'a>(text: &[u8], links: impl IntoIterator<Item = (&'a str, &'a LinkValue, &'a [u8])>, honored: &BTreeSet<String>) -> Option<Reusable> {
     links.into_iter().filter(|(_, _, held)| *held == text).find_map(|(link, value, _)| {
         let (Link::Path { words, .. } | Link::Symlink { words, .. }) = Link::of(value)? else { return None };

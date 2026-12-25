@@ -1,13 +1,14 @@
-//! THE TWENTY-SIXTH COMMAND through the binary (`skep import`; TREE-1155,
-//! TREE-1157, SOURCE-CLIENT-1126): THE USAGE FORMS refused before a file or a
-//! board is read, exit 2; THE PLAN of a folder and of a commit, its word and
-//! its rows on stdout and one sentence on stderr, or the one document; WHAT A
-//! BOARD IS ASKED, each request by its route and its `op`, none of which
-//! writes; what the plan says where there is no board, no key, no claim, no
-//! upload taken and no answer; and THE ACT: each ending by its word, its exit
-//! and the line that comes next, the members of its document, the last line
-//! run again on another board, the tree's name, the word that ends uploads,
-//! typed at a terminal, and the published import that is refused.
+//! THE TWENTY-SIXTH COMMAND through the binary (`skep import`;
+//! TREE-RECORD-1685, TREE-RECORD-1708, SOURCE-CLIENT-1126): THE USAGE FORMS
+//! refused before a file or a board is read, exit 2; THE PLAN of a folder and
+//! of a commit, its word and its rows on stdout and one sentence on stderr, or
+//! the one document; WHAT A BOARD IS ASKED, each request by its route and its
+//! `op`, none of which writes; what the plan says where there is no board, no
+//! key, no claim, no upload taken and no answer; and THE ACT: each ending by
+//! its word, its exit and the line that comes next, the members of its
+//! document, the last line run again on another board, the tree's name, the
+//! word that ends uploads, typed at a terminal, and the published import that
+//! is refused.
 
 use std::fs;
 use std::io::Cursor;

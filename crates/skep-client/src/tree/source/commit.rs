@@ -1,16 +1,17 @@
 //! A git commit, read by its committed objects.
 //!
 //! The commit comes in whole and as git stores it, from whichever folder of
-//! its repository is named, a bare one among them (TREE-1110, TREE-1111).
-//! Nothing of a working tree is read and no ignore file is gone by: where the
-//! tree holds a `.skepignore` the answer says so, since a person who wrote one
-//! may think it was read (TREE-1122).
+//! its repository is named, a bare one among them (TREE-RECORD-1003,
+//! TREE-RECORD-1004, TREE-RECORD-1007). Nothing of a working tree is read and
+//! no ignore file is gone by: where the tree holds a `.skepignore` the answer
+//! says so, since a person who wrote one may think it was read
+//! (TREE-RECORD-1008).
 //!
 //! The paths are git's listing, ended by NUL and never quoted, and each object
 //! is asked for by the id that listing gives and never by a name. Its id is
 //! worked out again from the bytes that came. An object past [`HELD`] is read
 //! as a stream, so a long file is held no more than a short one is; an object
-//! the repository lacks refuses, and is not fetched (TREE-1398).
+//! the repository lacks refuses, and is not fetched (TREE-RECORD-1099).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use crate::tree::state::name_form;
 pub const HELD: u64 = 8 << 20;
 
 /// The name of a folder that holds what skep itself puts in a project
-/// (TREE-1125).
+/// (TREE-RECORD-1059).
 pub(super) const SKEPS_FOLDER: &[u8] = b".skep";
 
 /// A commit, as a source.
@@ -41,7 +42,7 @@ pub struct Committed {
     pub commit: String,
     /// The full name of the ref the revision came through, where it is one a
     /// later act may follow: a branch's, and none for a tag, an id, an
-    /// expression or a HEAD on no branch (TREE-1139).
+    /// expression or a HEAD on no branch (TREE-RECORD-1736).
     pub reference: Option<Vec<u8>>,
     /// The version of the git that read it, where it says one that reads.
     pub git_version: Option<String>,

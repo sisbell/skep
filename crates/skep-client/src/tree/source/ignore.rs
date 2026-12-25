@@ -2,10 +2,10 @@
 //!
 //! A line of an ignore file is a pattern, and a pattern takes paths: it leaves
 //! them out, or, where the line opens with `!`, it takes them back in
-//! (TREE-1122, TREE-1416). [`Patterns`] is one file's lines, read, and
-//! [`Ignores`] every file of one name in a folder, each over the folder it
-//! stands in. Both answer about bytes and read no disk: what a file holds,
-//! and which path is asked, is the caller's to give.
+//! (TREE-RECORD-1038, TREE-RECORD-1053). [`Patterns`] is one file's lines,
+//! read, and [`Ignores`] every file of one name in a folder, each over the
+//! folder it stands in. Both answer about bytes and read no disk: what a file
+//! holds, and which path is asked, is the caller's to give.
 //!
 //! **The last line that matches decides**, and of two files the deeper one
 //! does. An answer names that line ([`Decision`]), so a person can be told why
@@ -26,7 +26,7 @@
 //! own answer.
 //!
 //! **Where it parts from git.** A letter's case counts on every machine, and
-//! an accent is the bytes it is written in (TREE-1400): git goes by two
+//! an accent is the bytes it is written in (TREE-RECORD-1044): git goes by two
 //! settings there, which `git init` sets by the machine, so one ignore file
 //! would leave out different files on two machines.
 //!
@@ -366,7 +366,7 @@ impl Patterns {
     }
 
     /// Reads patterns given one by one, each as one line of an ignore file
-    /// (TREE-1416).
+    /// (TREE-RECORD-1053).
     ///
     /// # Errors
     ///
@@ -410,7 +410,7 @@ impl Patterns {
 ///
 /// The folder may be a part of a repository, and then a file of any folder
 /// between the root and it may be among them: it reads the path from its own
-/// folder, as git reads one (TREE-1471).
+/// folder, as git reads one (TREE-RECORD-1041).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Ignores {
     /// The folder's path from the root, empty where no file above it is read.
@@ -524,7 +524,7 @@ impl Name {
 /// The ignore files of a folder, of both names.
 ///
 /// Every `.skepignore` stands over every `.gitignore`, wherever the two are:
-/// it is written for the act (TREE-1122).
+/// it is written for the act (TREE-RECORD-1039).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Rules {
     /// The files named `.gitignore`.

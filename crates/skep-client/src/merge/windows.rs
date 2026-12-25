@@ -771,7 +771,8 @@ fn read_windows(door: &Door<'_>, account: &str, merged: &Merged, draft: Option<&
 }
 
 /// Refuses a landing that would write into a file tree's record, or publish
-/// the words of one: a tree's record is an import's alone (TREE-1279).
+/// the words of one: a tree's record is an import's alone (TREE-RECORD-1372,
+/// TREE-RECORD-1756).
 ///
 /// One search over `documents`, made before the landing's own write.
 ///

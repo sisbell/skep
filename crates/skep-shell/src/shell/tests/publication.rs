@@ -1203,7 +1203,7 @@ fn the_lineage_re_statement_names_the_entry_its_original_and_cause() {
     assert!(quiet.get("race").is_none() && quiet.get("parts").is_none() && quiet["left_out"][0]["cause"] == "retracted", "no race behind it, no part moved: {quiet}");
 }
 
-/// Checks that a tree's record is published by no hand (TREE-1279).
+/// Checks that a tree's record is published by no hand (TREE-RECORD-1372).
 ///
 /// A private tree stands beside its staging draft: an empty document that
 /// designates itself and holds the title link leading from the draft's first

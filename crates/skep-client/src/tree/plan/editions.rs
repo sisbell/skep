@@ -1,23 +1,23 @@
 //! A record's words, in their order, and where they are cut into editions.
 //!
-//! **The order** (TREE-1144, TREE-1145). The statement is the first position,
-//! one atom. After it, a byte a position, stand the texts that links name: the
-//! source's label, each path, each symlink's target, every one ended by a line
-//! break that no link names. Then every file's words in the order of the
-//! paths, and in the place of a file that went by the upload its cell, one
-//! position. A path that a record of the tree has published before is not
-//! written again: the plan names the words that stand.
+//! **The order** (TREE-RECORD-1718, TREE-RECORD-1719). The statement is the
+//! first position, one atom. After it, a byte a position, stand the texts that
+//! links name: the source's label, each path, each symlink's target, every one
+//! ended by a line break that no link names. Then every file's words in the
+//! order of the paths, and in the place of a file that went by the upload its
+//! cell, one position. A path that a record of the tree has published before is
+//! not written again: the plan names the words that stand.
 //!
-//! **The cut** (TREE-1146, TREE-1147). An edition ends at the last file or
-//! line that fits, and is held to three bounds at once: the positions and the
-//! units the board answers, and the bytes of a signed body, five for a
-//! single-byte value and an atom's length and four. A unit is an atom or a
-//! whole run of single bytes. A line that no edition could hold begins one and
-//! is cut at the bound, the one cut inside a line there is. The texts after
-//! the statement are cut as the words are (TREE-1418).
+//! **The cut** (TREE-RECORD-1745 to TREE-RECORD-1747). An edition ends at the
+//! last file or line that fits, and is held to three bounds at once: the
+//! positions and the units the board answers, and the bytes of a signed body,
+//! five for a single-byte value and an atom's length and four. A unit is an
+//! atom or a whole run of single bytes. A line that no edition could hold
+//! begins one and is cut at the bound, the one cut inside a line there is. The
+//! texts after the statement are cut as the words are (TREE-RECORD-1745).
 //!
 //! No bound of the board's stands here: with none in hand there is no telling
-//! how many editions a record would take (TREE-1417).
+//! how many editions a record would take (TREE-RECORD-1746).
 
 use std::collections::BTreeMap;
 use std::ops::Range;

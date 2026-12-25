@@ -1489,6 +1489,32 @@ pub(crate) fn delivery_values(v: &Value) -> Option<Vec<Vec<u8>>> {
     Some(out)
 }
 
+/// Returns a `delivery`'s items as the value at each position, in order, and
+/// `None` at each position the board withholds from the reader.
+///
+/// It is [`delivery_values`] for a read that lets a withheld passage stand.
+/// `None` for a document that is no delivery, for one that does not hold
+/// exactly `positions` positions, and for an item that is neither a value nor
+/// withheld.
+#[cfg(feature = "acting")]
+pub(crate) fn delivery_readable(v: &Value, positions: u64) -> Option<Vec<Option<Vec<u8>>>> {
+    let mut out: Vec<Option<Vec<u8>>> = Vec::new();
+    for item in v["items"].as_array().filter(|_| v["resp"].as_str() == Some("delivery"))? {
+        match item.get("withheld") {
+            Some(withheld) => {
+                let width: u64 = withheld["width"].as_str()?.parse().ok()?;
+                // Held to the positions asked before a width is taken at its word.
+                if width > positions.saturating_sub(out.len() as u64) {
+                    return None;
+                }
+                out.extend(std::iter::repeat_n(None, width as usize));
+            }
+            None => out.extend(delivery_values(&serde_json::json!({"resp": "delivery", "items": [item]}))?.into_iter().map(Some)),
+        }
+    }
+    (out.len() as u64 == positions).then_some(out)
+}
+
 /// Returns an `i_delivery`'s items as the value at each position, in order.
 ///
 /// The answer is `retrieve_i`'s, the read by identity: one item a stretch

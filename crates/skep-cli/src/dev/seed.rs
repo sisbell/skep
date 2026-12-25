@@ -280,7 +280,7 @@ pub fn seed(c: &DevLine) -> Result<(), Stop> {
     let before = health.log_position();
     // The session, then the shapes — the session's line naming what the
     // board's record joins this seed's writes to.
-    let mut w = Writer::open(&board, signer, principal)?;
+    let mut w = Writer::open(&board, signer, store.own_secrets(), principal)?;
     talk(format!(
         "session: CONTENT scope for principal {principal} at account {account}, opened by key {} — the board testifies each write \
          of this seed by that fingerprint (AUTH-4.48), and the second account's, from bare sessions, as `bare`",

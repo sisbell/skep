@@ -48,7 +48,7 @@ use skep_client::sign::signer_from_seed;
 use skep_identity::{entry_body_empty, entry_body_insert, entry_body_publish, ContentFreeOp, ShotSegmentPiece};
 use skep_signature::HybridSigner;
 
-use crate::common::{insert_text, keyed_sub_account, mint, origin_of, recording_board, typed_at};
+use crate::common::{insert_text, judged, keyed_sub_account, mint, origin_of, recording_board, typed_at};
 use crate::merge::{acked, addr, as_image, attest, image, m_of, mark, merger, publish_with_place, publish_with_place_as, published_document, read, shot, text_of, Rig, Staged};
 
 /// The claimant's account on a notebook.
@@ -497,7 +497,7 @@ fn drafted_with_records(rig: &Rig, session: &Session<'_>, n: u64) -> Address {
     let ispans: Vec<Value> = (1..=n).rev().map(|k| frames::shot_ispan(&d_s, &format!("{d}.0.1.{k}"), 1)).collect();
     let pieces: Vec<[u8; 1]> = (0..n).map(|_| *b"x").collect();
     let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&d_s), ispans: &ispans, ..frames::PublishFrame::default() });
+    let mut frame = frames::publication(&frames::PublishFrame { judged: &judged("x".repeat(n as usize).as_bytes(), ispans.to_vec()), members: frames::PublishMembers { doc: Some(&e_s), draft: Some(&d_s), ..frames::PublishMembers::default() }, attest: None, id: None });
     frame["attest"] = attest(&rig.board, &rig.device, &addr(ACCOUNT), &e, &body);
     acked(session.op(&frame));
     d

@@ -534,10 +534,12 @@ impl Name {
     /// `head_holds {head}` (the library's own shot would mint the head again:
     /// it holds the merged list whole and no daughter is left to supersede;
     /// nothing sent), `body_over_budget {bytes, budget}` (that shot's signed
-    /// body would pass `budget`, `bytes` what it takes at least; nothing sent)
-    /// — with `supersede_refused` and `already_published`, the four a merge
-    /// published by the library's own shot meets, which `merge.land` never
-    /// sends —
+    /// body would pass `budget`, `bytes` what it takes at least; nothing sent),
+    /// `leak_gate {matches, not_judged, not_looked_into, list, version, acts}`
+    /// (the check for secrets stopped that shot, nothing sent: each match by
+    /// its kind and its place, and no word of it) — with `supersede_refused`
+    /// and `already_published`, the five a merge published by the library's own
+    /// shot meets, which `merge.land` never sends —
     /// `landing_begun {draft, position}` (`merge.compose` with no `into`
     /// found the merge landed in a draft of the person's that no record of
     /// theirs names; nothing staged or written). `merge.land`'s own
@@ -552,7 +554,7 @@ impl Name {
     /// `member_differs {member, at}`, only as the merged report's
     /// `unrecorded` (the member holds otherwise than the record the
     /// composition would write, first at the V-ordinal `at`; no record
-    /// written). The page reads the twenty-one with their members off one
+    /// written). The page reads the twenty-two with their members off one
     /// declaration (`shapes`' `MergeRefusal`).
     pub const MERGE_REFUSED: Name = Name("merge_refused");
 

@@ -105,7 +105,7 @@ use skep_signature::HybridSigner;
 
 use crate::common::{
     bare, board, claim, claimed_and_signed_in, insert_text, keyed_sub_account, keygen, mint,
-    recording_board, sole, spawn, typed_at, wire_delegate, wire_session,
+    judged, recording_board, sole, spawn, typed_at, wire_delegate, wire_session, NO_KEYS,
 };
 
 // The binary's counting allocator, which the heap cells measure a
@@ -299,13 +299,7 @@ pub(crate) fn shot(
     let base_text = base.map(|(m, e)| (m.to_string(), e));
     let draft_text = draft.as_ref().map(ToString::to_string);
     let doc_text = doc.to_string();
-    let mut frame = frames::publication(&frames::PublishFrame {
-        doc: Some(&doc_text),
-        base: base_text.as_ref().map(|(m, e)| (m.as_str(), *e)),
-        draft: draft_text.as_deref(),
-        ispans: &ispans,
-        ..frames::PublishFrame::default()
-    });
+    let mut frame = frames::publication(&frames::PublishFrame { judged: &judged(&values, ispans.to_vec()), members: frames::PublishMembers { doc: Some(&doc_text), base: base_text.as_ref().map(|(m, e)| (m.as_str(), *e)), draft: draft_text.as_deref(), ..frames::PublishMembers::default() }, attest: None, id: None });
     frame["attest"] = attest(board, signer, &account, doc, &body);
     addr(acked_addr(&acked(session.op(&frame))).expect("the member's address"))
 }
@@ -519,7 +513,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     assert_eq!(board.health().unwrap().log_position(), before, "compose writes nothing");
 
     // LAND as a shot, the merger the session's facts and the device key.
-    let merger = Merger { token: session.token(), account: session.account(), signer: &device };
+    let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
     let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
         .expect("landed");
     let Landed::Member { address: member, position, claims, record: link, retries, .. } =
@@ -735,7 +729,7 @@ fn a_cross_account_fork_of_a_published_version_merges_from_its_served_source() {
     // its ancestor and does not own, a halt naming the check; and the trunk,
     // published, the typed refusal naming it — a merge record is kept only
     // in a private document.
-    let merger = Merger { token: session.token(), account: session.account(), signer: &device };
+    let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
     let forker_home = addr(&format!("{FORKER_ACCOUNT}.0.1"));
     for journal in [&forker_home, &d] {
         let before = board.health().unwrap().log_position();
@@ -819,7 +813,7 @@ fn a_fork_edited_since_its_draft_landing_lands_again_with_a_record_of_its_own() 
     let deleted_at = deleted["at"].as_u64().expect("the delete's position");
     let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
     let inputs = merge_of(&d, &head, vec![Side::Fork(fork.clone())], &kind);
-    let merger = Merger { token: session.token(), account: session.account(), signer: &device };
+    let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
 
     // The first landing, in a fresh draft `L`.
     let merged = compose(board, Some(&token), &inputs).expect("composed");
@@ -938,7 +932,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
     // LAND as the shot: the draft's text re-minted under the document at its
     // next fresh ordinals, the trunk's next member holding M, the record
     // found FROM the draft by the kind.
-    let merger = Merger { token: session.token(), account: session.account(), signer: &device };
+    let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
     let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
         .expect("landed");
     let Landed::Member { address: member, record: link, .. } = landed.clone() else {
@@ -1194,7 +1188,7 @@ impl DraftShot {
             handshake(&self.board, Scope::Content, &self.device, PRINCIPAL, Site::Session)
                 .expect("a content session");
         let merger =
-            Merger { token: session.token(), account: session.account(), signer: &self.device };
+            Merger::new(session.token(), session.account(), &self.device, &NO_KEYS);
         land(
             &self.board,
             merged,
@@ -1319,7 +1313,7 @@ fn words_published_into_another_edition_land_by_reference_and_are_found_from_a_n
     let also = [s_s.as_str()];
     let values: Vec<[u8; 1]> = b"abc!!!".iter().map(|b| [*b]).collect();
     let body = entry_body_publish(values.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&r_s), also: &also, ispans: &ispans, places: &places, ..frames::PublishFrame::default() });
+    let mut frame = frames::publication(&frames::PublishFrame { judged: &judged(b"abc!!!", ispans.to_vec()), members: frames::PublishMembers { doc: Some(&e_s), draft: Some(&r_s), also: &also, places: &places, ..frames::PublishMembers::default() }, attest: None, id: None });
     frame["attest"] = attest(&rig.board, &rig.device, &addr(ACCOUNT), &e, &body);
     let e1 = addr(acked_addr(&acked(session.op(&frame))).expect("the member"));
     assert_eq!(e1.to_string(), format!("{e}.1"));
@@ -1424,7 +1418,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     let draft = addr(acked_addr(&staged).expect("the staged draft's address"));
     insert_text(board, &bare_token, &draft.to_string(), 12, "!!!");
     let kind = addr(&mint(board, &bare_token, ACCOUNT, false));
-    let merger = Merger { token: session.token(), account: session.account(), signer: &device };
+    let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
     let into = |draft: &Address| Landing::Draft { merger, into: Some(draft.clone()), journal: None };
 
     // COMPOSE at one position: the head when it began.
@@ -1483,7 +1477,7 @@ fn a_draft_landing_is_one_write_refused_whole_where_the_draft_changed_and_tells_
     // record and `resume` — which answers the landing, nothing written.
     let other = handshake(board, Scope::Content, &device, PRINCIPAL, Site::Session)
         .expect("a second content session");
-    let other_merger = Merger { token: other.token(), account: other.account(), signer: &device };
+    let other_merger = Merger::new(other.token(), other.account(), &device, &NO_KEYS);
     let into_other =
         || Landing::Draft { merger: other_merger, into: Some(draft.clone()), journal: None };
     let standing = position();
@@ -1659,7 +1653,7 @@ impl Rig {
 
 /// The merger's facts off a session, with the rig's device key as its hand.
 pub(crate) fn merger<'s>(rig: &'s Rig, session: &'s Session<'_>) -> Merger<'s> {
-    Merger { token: session.token(), account: session.account(), signer: &rig.device }
+    Merger::new(session.token(), session.account(), &rig.device, &NO_KEYS)
 }
 
 /// M's ispans off a composition.
@@ -1772,7 +1766,7 @@ pub(crate) fn publish_with_place_as(board: &Board, session: &Session<'_>, signer
     let places = [frames::place(1)];
     let pieces: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
     let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&d_s), ispans: &ispans, places: &places, ..frames::PublishFrame::default() });
+    let mut frame = frames::publication(&frames::PublishFrame { judged: &judged(text.as_bytes(), ispans.to_vec()), members: frames::PublishMembers { doc: Some(&e_s), draft: Some(&d_s), places: &places, ..frames::PublishMembers::default() }, attest: None, id: None });
     frame["attest"] = attest(board, signer, account, e, &body);
     addr(acked_addr(&acked(session.op(&frame))).expect("the member"))
 }
@@ -2363,7 +2357,7 @@ fn a_landing_into_a_free_standing_draft_is_admitted_with_nothing_recorded_and_un
     session.close().expect("close");
     // In a fresh session, which holds no memo of the undo's write: the same.
     let fresh = rig.session();
-    let again = Merger { token: fresh.token(), account: fresh.account(), signer: &rig.device };
+    let again = Merger::new(fresh.token(), fresh.account(), &rig.device, &NO_KEYS);
     assert_eq!(undo(&rig.board, again, &plain, &kind, None, None), taken_back, "the undo's own row, in a fresh session");
     assert_eq!(rig.position(), standing, "nothing written");
     assert_eq!(image(&rig.board, fresh.token(), &plain, 5), c, "C stands");
@@ -2428,7 +2422,7 @@ fn a_landing_into_a_fork_whose_source_is_not_the_head_is_refused_with_nothing_co
     // the fork it owns.
     let kind = addr(&mint(&rig.board, &forker_bare, FORKER_ACCOUNT, false));
     let forker = handshake(&rig.board, Scope::Content, &forker_key, FORKER, Site::Session).expect("the forker's content session");
-    let merger = Merger { token: forker.token(), account: forker.account(), signer: &forker_key };
+    let merger = Merger::new(forker.token(), forker.account(), &forker_key, &NO_KEYS);
     assert_eq!(forker.account(), FORKER_ACCOUNT, "the merger is the fork's owner");
     let inputs = merge_of(&d, &head, vec![Side::Fork(fork.clone())], &kind);
     let merged = compose(&rig.board, Some(forker.token()), &inputs).expect("composed");
@@ -2533,7 +2527,7 @@ fn the_record_call_after_a_publication_through_the_publication_library_writes_it
     assert_eq!(image_now[..3], as_image(&m)[..], "the draft holds M then the edit: {image_now:?}");
     let selection: Vec<publication::Ispan> = image_now.iter().map(|(start, width)| publication::Ispan::new(addr(&document_of(start).expect("a document")), start.rsplit('.').next().unwrap().parse().unwrap(), *width)).collect();
     // THE PUBLICATION through the library, the daughter in `supersede`.
-    let p = publication::Publisher { board: &rig.board, token: &token, account: session.account(), signer: &rig.device };
+    let p = publication::Publisher::new(&rig.board, &token, session.account(), &rig.device, &NO_KEYS);
     let pub_inputs = publication::Inputs {
         doc: Some(d.clone()),
         mint: None,
@@ -2666,7 +2660,7 @@ fn a_version_begun_before_version_1_merges_over_the_documents_own_arrangement() 
     assert_eq!(merged.composed.gaps.iter().map(|g| (g.kind, g.settled)).collect::<Vec<_>>(), vec![(GapKind::Order, false)]);
     let drafted = compose(board, Some(&token), &inputs(Side::Draft { at: c.clone(), position: None })).expect("composed");
     assert_eq!(drafted.key.base, x, "C's base moved to X.1.1, which the board recorded against X");
-    let merger = Merger { token: session.token(), account: session.account(), signer: &device };
+    let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
     let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
     let Landed::Member { address: member, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(member.to_string(), format!("{x}.2"), "the trunk's next member");
@@ -2710,7 +2704,7 @@ fn a_documents_own_arrangement_is_read_with_own_and_merged_over() {
     let merged = compose(board, Some(&token), &inputs).expect("composed");
     assert_eq!(merged.key.base, y);
     assert_eq!(merged.composed.gaps.iter().map(|g| (g.kind, g.settled)).collect::<Vec<_>>(), vec![(GapKind::Anchor, true)], "the daughter's `w` beside the surviving `c`");
-    let merger = Merger { token: session.token(), account: session.account(), signer: &device };
+    let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
     let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
     let Landed::Member { address: member, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(read(board, Some(&token), &frames::retrieve_v(&member.to_string(), 1, 4))["items"][0]["content"], "abcw", "the head's removal of `z` stands");
@@ -2739,7 +2733,7 @@ fn a_composition_and_its_landings_dial_no_op_at() {
     let (rb, log) = recording_board(w.board.dialed().clone());
     let session = handshake(&rb, Scope::Content, &w.device, PRINCIPAL, Site::Session).expect("a content session");
     let token = session.token().clone();
-    let merger = Merger { token: session.token(), account: session.account(), signer: &w.device };
+    let merger = Merger::new(session.token(), session.account(), &w.device, &NO_KEYS);
     log.lock().expect("log").clear();
     let merged = compose(&rb, Some(&token), &w.inputs()).expect("composed");
     let landed = land(&rb, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })

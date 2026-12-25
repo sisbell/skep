@@ -1008,6 +1008,17 @@ impl Mcp {
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("tool result's text is not JSON ({e}): {text}"))
     }
 
+    /// tools/call of a publication that the check for secrets stops: what the
+    /// agent is told first, in a block of its own, and the answer's JSON, in
+    /// the one after it. It is data, as every refusal of a publication is.
+    pub fn call_stopped(&mut self, tool: &str, args: Value) -> (String, Value) {
+        let v = self.request("tools/call", json!({"name": tool, "arguments": args}));
+        let result = &v["result"];
+        assert_eq!((result["isError"].as_bool(), result["content"].as_array().map(Vec::len)), (Some(false), Some(2)), "{tool}: data, in two blocks: {v}");
+        let text = |k: usize| result["content"][k]["text"].as_str().unwrap_or_else(|| panic!("a text block: {result}"));
+        (text(0).to_string(), serde_json::from_str(text(1)).unwrap_or_else(|e| panic!("the answer's JSON ({e}): {}", text(1))))
+    }
+
     /// tools/call that must be `isError`: its text, parsed as JSON — the
     /// refusal's value.
     pub fn call_error(&mut self, tool: &str, args: Value) -> Value {

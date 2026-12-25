@@ -202,6 +202,17 @@ fn the_usage_forms_are_refused_before_any_socket() {
     assert!(!store.exists(), "nothing written");
 }
 
+/// What each statement before a grant says of secrets: nothing was looked
+/// through, neither the draft nor its past.
+const UNSEARCHED: &str = "skep has not looked through this draft for secrets, nor through its past";
+
+/// Asserts that `sentence` opens the line right under the one on the history.
+fn assert_right_after_the_history(seen: &str, sentence: &str) {
+    let lines: Vec<&str> = seen.lines().collect();
+    let history = lines.iter().position(|line| line.contains("retained history")).unwrap_or_else(|| panic!("the history's line: {seen}"));
+    assert!(lines[history + 1].contains(sentence), "`{sentence}` right after the history: {seen}");
+}
+
 /// THE SHARE through the binary: the statement ahead of the JSON on one
 /// stream; every clause on stderr; the grant on stdout; the lists; a second
 /// share refused with nothing written; the revoke with its keep-clause, and
@@ -216,10 +227,11 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     let (code, seen) = rig.combined(&["--doc", &d, "--to", READER, "--yes"]);
     assert_eq!(code, 0, "{seen}");
     let json_at = seen.find("{\"at\":").or_else(|| seen.find("{\"grantee\"")).or_else(|| seen.find("{\"kind\":\"grant\"")).unwrap_or_else(|| panic!("the JSON on the stream: {seen}"));
-    for clause in ["sharing with 1.0.1.2", "this share goes on the public record, permanently", "retained history", "revoking withdraws future delivery alone", "can publish what they read", "is not notified", "only you can revoke this share, and only while you hold a key", "a grant to an agent is a grant to whoever controls it"] {
+    for clause in ["sharing with 1.0.1.2", "this share goes on the public record, permanently", "retained history", UNSEARCHED, "revoking withdraws future delivery alone", "can publish what they read", "is not notified", "only you can revoke this share, and only while you hold a key", "a grant to an agent is a grant to whoever controls it"] {
         let at = seen.find(clause).unwrap_or_else(|| panic!("`{clause}` on the stream: {seen}"));
         assert!(at < json_at, "`{clause}` precedes the JSON: {seen}");
     }
+    assert_right_after_the_history(&seen, UNSEARCHED);
     let last = seen.lines().last().unwrap();
     let g1: Value = serde_json::from_str(last).unwrap_or_else(|e| panic!("the last line is the JSON: {e}: {last}"));
     assert_eq!((g1["kind"].as_str(), g1["prefix"].as_str(), g1["grantee"].as_str(), g1["issuer"].as_str()), (Some("grant"), Some(d.as_str()), Some(READER), Some(ACCOUNT)));
@@ -281,6 +293,7 @@ fn a_share_states_before_it_writes_and_the_revoke_reshare_and_lists_follow() {
     assert_eq!(g3["prefix"].as_str(), Some(ACCOUNT));
     assert!(r.err.contains("1.0.1.2 may read everything under 1.0.1 that is yours — every draft you have there now, every draft you write there later"), "{}", r.err);
     assert!(r.err.contains("only you can revoke this share"), "{}", r.err);
+    assert_right_after_the_history(&r.err, "skep has looked through none of these drafts for secrets, nor through their past, and will look through none you write there later");
     // AN AGENT GRANTEE: the custody note names its owner's agent space.
     let d2 = rig.draft();
     let r = rig.share(&["--doc", &d2, "--to", AGENT, "--yes"]);
@@ -322,6 +335,7 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
         opening.as_str(),
         "it stays a draft you may keep changing, and readers see your changes as yours",
         "everything this board retains, never forever",
+        UNSEARCHED,
         "revoking stops future reads and takes back nothing already fetched",
         "shows a dead reference in its place",
         "a matter for private recourse",
@@ -334,6 +348,7 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
         let at = seen.find(clause).unwrap_or_else(|| panic!("`{clause}` on the stream: {seen}"));
         assert!(at < json_at, "`{clause}` precedes the JSON: {seen}");
     }
+    assert_right_after_the_history(&seen, UNSEARCHED);
     assert!(!seen.contains("anyone"), "the talk says every account on this board, never anyone: {seen}");
     let g_at = g["at"].as_str().unwrap().to_string();
     let v = document(&rig.share(&["--list"]));
@@ -346,7 +361,9 @@ fn a_privash_states_in_the_tiers_own_words_and_lists_as_privashed() {
     let before = rig.position();
     let r = rig.share(&["--doc", &d, "--privash", "--yes"]);
     assert_eq!(r.code, 1, "{r:?}");
-    assert!(r.err.contains(&format!("already_shared:{d} is already shared with privashed")), "{}", r.err);
+    let refused = format!("already_shared:{d} is open already to every account on this board: the grant at {g_at} opened it, and a second one would open nothing more; nothing was written — to withdraw it, revoke that grant");
+    assert!(r.err.contains(&refused), "{}", r.err);
+    assert!(!r.err.contains("privashed"), "no reader is named, since there is no one reader: {}", r.err);
     let r = rig.share(&["--doc", "1.0.1.0.1", "--privash", "--yes"]);
     assert_eq!(r.code, 1, "{r:?}");
     assert!(r.err.contains("not_a_draft:1.0.1.0.1 is published already"), "{}", r.err);

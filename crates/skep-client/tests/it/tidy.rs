@@ -461,24 +461,29 @@ fn the_tree_meta_and_media_modules_compile_only_under_the_tree_feature_which_is_
     assert!(on.is_empty(), "Cargo.toml: another feature turns `tree` on: {on:?}");
 }
 
-/// Checks that a client built without the `tree` feature links nothing of a
-/// stored file, and that no client links a crate of the daemon's.
+/// Checks that every client that publishes links the parser of a cell and the
+/// matcher of the check for secrets, that one built without the `tree` feature
+/// links nothing else of a stored file, and that no client links a crate of
+/// the daemon's.
 ///
-/// `skep-cell`, the parser the daemon reads a cell by too, `blake3`, and what
-/// reads and keeps a project's files, `skep-git`, `sha1`,
-/// `unicode-normalization` and `rustix`, are optional, and the `tree` feature
-/// alone names them; `sha2` is optional
-/// too, and `merge` names it beside `tree`. None of the crates the daemon
+/// `skep-cell`, the parser the daemon reads a cell by too, and `regex` are
+/// optional, and `acting` alone names them: what publishes asks the check
+/// first, which has to know a cell, and a build that only reads links neither.
+/// `blake3`, and what reads and keeps a project's files, `skep-git`, `sha1`,
+/// `unicode-normalization` and `rustix`, are optional too, and the `tree`
+/// feature alone names them; `sha2` is as well, and `merge` names it beside
+/// `tree`. None of the crates the daemon
 /// keeps its stores and its world in is a dependency at all: the parser
 /// stands beneath them, so taking it takes none of them.
 #[test]
-fn a_client_without_the_tree_feature_links_no_cell_and_none_links_the_daemon() {
+fn every_client_that_publishes_links_the_cells_parser_and_none_links_the_daemon() {
     let manifest = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let table = |name: &str| manifest.lines().skip_while(|l| l.trim() != name).skip(1).take_while(|l| !l.starts_with('[')).filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).collect::<Vec<_>>();
     let named = |line: &str| line.split(['=', '.']).next().unwrap().trim().to_string();
     let (features, dependencies) = (table("[features]"), table("[dependencies]"));
-    let own = ["skep-cell", "blake3", "skep-git", "sha1", "unicode-normalization", "rustix"].map(|own| (own, &["tree"][..]));
-    for (own, by) in own.into_iter().chain([("sha2", &["merge", "tree"][..])]) {
+    let acting = ["skep-cell", "regex"].map(|own| (own, &["acting"][..]));
+    let tree = ["blake3", "skep-git", "sha1", "unicode-normalization", "rustix"].map(|own| (own, &["tree"][..]));
+    for (own, by) in acting.into_iter().chain(tree).chain([("sha2", &["merge", "tree"][..])]) {
         let line = dependencies.iter().find(|line| named(line) == own).unwrap_or_else(|| panic!("Cargo.toml: no dependency on `{own}`: the line this check reads has moved"));
         assert!(line.contains("optional = true"), "Cargo.toml: `{own}` is linked by every build: {line}");
         let naming: Vec<String> = features.iter().filter(|line| line.contains(&format!("{own}\""))).map(|line| named(line)).collect();
@@ -487,6 +492,54 @@ fn a_client_without_the_tree_feature_links_no_cell_and_none_links_the_daemon() {
     let daemons = ["skepd", "skep-core", "skep-media", "skep-blobs", "skep-engine", "skep-febe", "skep-kernel", "skep-namespace", "skep-content", "skep-arrangement", "skep-links", "skep-retrieval", "skep-discovery", "skep-coordination"];
     let linked: Vec<String> = dependencies.iter().map(|line| named(line)).filter(|name| daemons.contains(&name.as_str())).collect();
     assert!(linked.is_empty(), "Cargo.toml: the client links the daemon's own: {linked:?}");
+}
+
+/// Checks that no build of the daemon holds the check for secrets.
+///
+/// It judges on the machine an act is made from, and the board asks nothing of
+/// it. The library that holds it is reached from no crate the daemon links:
+/// each manifest is read, the daemon's first and then each crate of the
+/// workspace that one names in turn, and none has the library among its
+/// `[dependencies]`. The daemon's own suite takes it, which shows that the
+/// reader finds it where it stands.
+#[test]
+fn no_crate_that_the_daemon_links_holds_the_check_for_secrets() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates' folder").to_path_buf();
+    let named_in = |name: &str, table: &str| -> Vec<String> {
+        let manifest = std::fs::read_to_string(crates.join(name).join("Cargo.toml")).unwrap();
+        let lines = manifest.lines().skip_while(|l| l.trim() != table).skip(1).take_while(|l| !l.starts_with('['));
+        lines.filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).map(|l| l.split(['=', '.']).next().unwrap().trim().to_string()).collect()
+    };
+    assert!(named_in("skepd", "[dev-dependencies]").iter().any(|name| name == "skep-client"), "crates/skepd/Cargo.toml: the daemon's suite takes the client: the line this check reads has moved");
+    let (mut linked, mut to_read) = (Vec::new(), vec!["skepd".to_string()]);
+    while let Some(name) = to_read.pop() {
+        for named in named_in(&name, "[dependencies]") {
+            assert_ne!(named, "skep-client", "crates/{name}/Cargo.toml: the daemon would link the check for secrets");
+            if named.starts_with("skep-") && !linked.contains(&named) {
+                linked.push(named.clone());
+                to_read.push(named);
+            }
+        }
+    }
+    assert!(linked.len() > 5, "the daemon links crates of this workspace, and this check read none: {linked:?}");
+}
+
+/// Checks that the notice of what is taken from others goes out with the
+/// binaries.
+///
+/// The forms of the services' tokens are another project's work, and its
+/// license asks that its copyright line and its permission notice stand in
+/// every copy. The archive a person downloads is one.
+#[test]
+fn the_notice_of_what_is_taken_from_others_goes_out_beside_the_binaries() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let notice = std::fs::read_to_string(root.join("THIRD-PARTY.md")).unwrap();
+    for held in ["gitleaks", "v8.30.1", "112", "Copyright (c) 2019 Zachary Rice", "The above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.", "WITHOUT WARRANTY OF ANY KIND"] {
+        assert!(notice.contains(held), "THIRD-PARTY.md holds no {held:?}");
+    }
+    let script = std::fs::read_to_string(root.join("../../scripts/release-pack.sh")).unwrap();
+    let copied = script.lines().find(|l| l.starts_with("cp LICENSE-MIT ")).expect("scripts/release-pack.sh copies the licences: the line this check reads has moved");
+    assert!(copied.contains("crates/skep-client/THIRD-PARTY.md"), "scripts/release-pack.sh packs the licences without the notice: {copied}");
 }
 
 /// Checks that no file of `media` names `tree` in code.

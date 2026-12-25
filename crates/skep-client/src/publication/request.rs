@@ -118,15 +118,18 @@ use skep_identity::{entry_body_publication, unit_span, DepositHome, DepositKind,
 
 use crate::address::parse_address;
 use crate::board::answers::{self, ImageIspan, LinkSpan, MergeMarker};
-use crate::board::frames::{self, AlsoPlacesFrame, PublishFrame, T_EDITION, T_READ_WITH};
+use crate::board::frames::{self, AlsoPlacesFrame, PriceFrame, PublishFrame, PublishMembers, T_EDITION, T_READ_WITH};
 use crate::board::{Rejection, T_RETRACTION, T_SUPERSEDES};
+use crate::leak_gate::{self, Judged, Matter, Unanswered};
 
+use super::around;
 use super::base::Standing;
 use super::enumerate::{disjoint_places, enumerate_with, is_formatting, place_selection, Enumeration, Placement, Record, RecordWalk, Via};
 use super::parts::{compose_part, Answer, OwedAnswer, PartComposition, PartKey};
 use super::landed::twin_precheck_with;
 use super::panel::{count, panel_with, Count, Destination, Panel, Removal, RowKind, Switches};
 use super::price::{self, Price, Shape};
+use super::send::Refusal;
 use super::{fresh_id, no_tree_record, own_claim_names, shape, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// What the caller confirmed.
@@ -364,7 +367,7 @@ pub enum Unspellable {
 }
 
 /// One piece of the shot's signed body.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Piece {
     /// Positions the commit copies in, one value each.
     Values(Vec<Vec<u8>>),
@@ -375,6 +378,17 @@ pub enum Piece {
         /// The ispan's width.
         width: u64,
     },
+}
+
+/// It prints how many values it holds and none of them: they are not public
+/// yet, and one may be a secret (`PATTERNS.md`, SP-15).
+impl std::fmt::Debug for Piece {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Piece::Values(values) => write!(f, "Values({} of them)", values.len()),
+            Piece::Window { start, width } => f.debug_struct("Window").field("start", start).field("width", width).finish(),
+        }
+    }
 }
 
 /// The kept places of one draft `also` names (the wire's `also_places`
@@ -655,6 +669,14 @@ pub struct Request {
     pub stray_records: Vec<usize>,
     /// The signed body's pieces, parallel to the ispans.
     pub pieces: Vec<Piece>,
+    /// The version whole as it will stand, whatever of it the ispans carry:
+    /// what stands beside its new words is part of what the check for secrets
+    /// judged.
+    pub version: Vec<Ispan>,
+    /// The check's answer for this version; `None` at a request that was only
+    /// composed to be priced ([`build_unpriced`]), which no frame of a
+    /// publication is made of.
+    pub answer: Option<leak_gate::Answer>,
     /// The `links` entries.
     pub entries: Vec<Entry>,
     /// The `retract` entries.
@@ -738,10 +760,37 @@ impl Request {
         entry_body_publication(self.shot_body(), &borrowed)
     }
 
+    /// Returns the ispans of the frame as the check for secrets judged them:
+    /// its answer compared with the pieces the request sends, in their order,
+    /// with what stands beside them in the version, and with the files of the
+    /// new cells among them.
+    ///
+    /// # Errors
+    ///
+    /// [`Unanswered`] where the answer is for any other words, or the request
+    /// holds none.
+    fn judged(&self) -> Result<Judged, Unanswered> {
+        if self.pieces.len() != self.ispans.len() {
+            return Err(Unanswered);
+        }
+        self.answer.as_ref().ok_or(Unanswered)?.over_version(&self.version, self.doc.as_ref(), self.ispans.iter().zip(&self.pieces))
+    }
+
     /// Returns the frame, with `attest` where one is composed, under the
     /// request's `id`.
-    pub fn frame(&self, attest: Option<Value>) -> Value {
-        let ispans: Vec<Value> = self.ispans.iter().map(|r| frames::shot_ispan(&r.origin.to_string(), &r.i_start_text(), r.width)).collect();
+    ///
+    /// # Errors
+    ///
+    /// [`Unanswered`] where the check for secrets gave no answer for exactly
+    /// the words, their order and their neighbours that the request sends.
+    pub fn frame(&self, attest: Option<Value>) -> Result<Value, Unanswered> {
+        let judged = self.judged()?;
+        Ok(self.with_members(|members| frames::publication(&PublishFrame { judged: &judged, members, attest, id: Some(&self.id) })))
+    }
+
+    /// Hands `make` the members a frame of this request spells beside its
+    /// ispans: the publication's and its price's alike.
+    fn with_members<T>(&self, make: impl FnOnce(PublishMembers<'_>) -> T) -> T {
         let places: Vec<Value> = self.places.iter().map(|p| p.map_or(Value::Null, frames::place)).collect();
         let links: Vec<Value> = self.entries.iter().map(|e| frames::link_entry(&home_text(&e.home), e.from.wire(), e.to.wire(), e.ty.wire(), e.old.as_ref().map(ToString::to_string).as_deref())).collect();
         let retract: Vec<String> = self.retract.iter().map(ToString::to_string).collect();
@@ -757,7 +806,7 @@ impl Request {
         let also_places: Vec<(String, Vec<Value>)> = self.also_places.iter().map(|a| (a.draft.to_string(), a.places.iter().map(|p| p.map_or(Value::Null, frames::place)).collect())).collect();
         let also_entries: Vec<AlsoPlacesFrame<'_>> = also_places.iter().map(|(draft, places)| AlsoPlacesFrame { draft, places }).collect();
         let stretches: Vec<(u64, u64, usize)> = self.stretches.iter().map(|s| (s.start, s.width, s.count)).collect();
-        frames::publication(&PublishFrame {
+        make(PublishMembers {
             doc: doc.as_deref(),
             account: account.as_deref(),
             mint: self.mint.is_some(),
@@ -768,7 +817,6 @@ impl Request {
             draft: draft.as_deref(),
             also: &also.iter().map(String::as_str).collect::<Vec<_>>(),
             keep_base: self.keep_base,
-            ispans: &ispans,
             places: &places,
             also_places: &also_entries,
             links: &links,
@@ -776,8 +824,6 @@ impl Request {
             originals: &originals,
             read_with: &read_with.iter().map(String::as_str).collect::<Vec<_>>(),
             supersede: &supersede.iter().map(String::as_str).collect::<Vec<_>>(),
-            attest,
-            id: Some(&self.id),
         })
     }
 
@@ -871,6 +917,8 @@ impl Request {
             // Never sent as they stand: the pieces are signed, and counted as
             // the body's bytes, and the rest are the library's own.
             pieces: _,
+            version: _,
+            answer: _,
             stray_records: _,
             unspellable: _,
             count: _,
@@ -899,9 +947,11 @@ impl Request {
 
     /// Returns the frame that asks the board this request's price: its
     /// members as the publication's own frame spells them, under
-    /// `publish_cost`, with no `id` and no `attest`.
+    /// `publish_cost`, with no `id` and no `attest`. It asks for no answer of
+    /// the check for secrets: a price publishes nothing.
     pub fn price_frame(&self) -> Value {
-        frames::publish_cost(self.frame(None))
+        let ispans: Vec<Value> = self.ispans.iter().map(|r| frames::shot_ispan(&r.origin.to_string(), &r.i_start_text(), r.width)).collect();
+        self.with_members(|members| frames::price(&PriceFrame { ispans: &ispans, members }))
     }
 
     /// Returns the request with the lists its switches decide taken again
@@ -1096,6 +1146,16 @@ pub enum Built {
     Request(Box<Request>),
     /// No request: why.
     Inert(Inert),
+    /// No request, nothing priced and nothing sent: the check for secrets
+    /// stopped the publication, [`Refusal::LeakGate`].
+    Refused(Box<Refusal>),
+}
+
+/// A request as it is composed, ahead of the check and the price.
+enum Composed {
+    /// The request, and where the draft holds each ispan of its version.
+    Request(Box<Request>, Vec<Option<u64>>),
+    Inert(Inert),
 }
 
 /// Builds the request from the confirmed rows over the re-read's answer.
@@ -1114,7 +1174,8 @@ pub enum Built {
 /// empty member is built, no read sent; then the reads' faults, the twin
 /// pre-check, the values, the base's image; then, where a request stands,
 /// [`Fault::TreeRecord`] where a draft it names, or the document it adds a
-/// version to, is a file tree's record.
+/// version to, is a file tree's record; then those of the read of the lines
+/// its new words stand on.
 pub fn build(p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     let door = Door::new(p.board, p.token);
     build_with(&door, p, inputs, e, panel, confirmed)
@@ -1122,16 +1183,21 @@ pub fn build(p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel,
 
 /// Builds the request as [`build`] builds it, and asks no price: the
 /// request's [`Request::price`] is the default, which admits and says
-/// nothing of the board. For a caller that holds the request to take its
-/// switched lists again and price what it then is ([`Request::switched`],
-/// [`price()`]) — the panel's count — and never sends it as built.
+/// nothing of the board. Nor does it ask the check for secrets, so no frame of
+/// a publication is made of it ([`Request::frame`]). For a caller that holds
+/// the request to take its switched lists again and price what it then is
+/// ([`Request::switched`], [`price()`]) — the panel's count — and never sends
+/// it as built.
 ///
 /// # Errors
 ///
 /// [`build`]'s, the price's and the file tree's record's aside.
 pub fn build_unpriced(p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     let door = Door::new(p.board, p.token);
-    compose_with(&door, p, inputs, e, panel, confirmed)
+    Ok(match compose_with(&door, p, inputs, e, panel, confirmed)? {
+        Composed::Request(request, _) => Built::Request(request),
+        Composed::Inert(inert) => Built::Inert(inert),
+    })
 }
 
 /// Prices `request`: its own shape judged here, and the board asked what it
@@ -1168,26 +1234,86 @@ pub(crate) fn price_with(door: &Door<'_>, request: &Request) -> Result<Price, Fa
     Ok(Price::of(&shape_of, Some(&cost)))
 }
 
-/// Builds the request through `door`, and prices it.
+/// Builds the request through `door`, asks the check for secrets, and prices
+/// it.
+///
+/// **The one place a publication is judged**, whoever asks for it (PUB-2840):
+/// once all of it is settled, before its price is asked and before any write.
+/// Where the check stops it nothing is priced and no request is handed out.
 ///
 /// Whether a document it draws on is a file tree's record is asked again
 /// here, once a request stands and before its price is, whatever the
 /// enumeration it is built over answered: this is the request that is sent.
 pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     Ok(match compose_with(door, p, inputs, e, panel, confirmed)? {
-        Built::Request(mut request) => {
+        Composed::Request(mut request, at) => {
             door.step("tree_record");
             no_tree_record(door, inputs.named_drafts().chain(&inputs.doc))?;
+            door.step("lines");
+            match judge(door, p, inputs, &request, &at)? {
+                Ok(answer) => request.answer = Some(answer),
+                Err(stopped) => return Ok(Built::Refused(Box::new(Refusal::LeakGate(stopped)))),
+            }
             request.price = price_with(door, &request)?;
             request.as_of = request.as_of.max(door.as_of());
             Built::Request(request)
         }
-        inert => inert,
+        Composed::Inert(inert) => Built::Inert(inert),
     })
 }
 
-/// Builds the request through `door`, every member but its price.
-fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
+/// Asks the check for secrets of the version `request` would leave standing,
+/// each ispan of it at its place in the draft, `at`.
+///
+/// New are the words of a draft the publication names; the trunk's own are
+/// public already, and a window is either onto published words or kept private,
+/// and makes nothing public. What stands on the lines of the new ones is read
+/// through the rendering draft, which holds the whole version.
+///
+/// # Errors
+///
+/// The reads' faults; [`Fault::Shape`] for a line that does not read whole.
+fn judge(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, request: &Request, at: &[Option<u64>]) -> Result<Result<leak_gate::Answer, leak_gate::Stopped>, Fault> {
+    let is_new = |ispan: &Ispan| inputs.is_named_draft(&ispan.origin);
+    let mut words = request.ispans.iter().zip(&request.pieces).filter(|(ispan, _)| is_new(ispan)).map(|(_, piece)| piece);
+    let version: Vec<around::Standing<'_>> = request
+        .version
+        .iter()
+        .zip(at)
+        .map(|(ispan, at)| {
+            let new = is_new(ispan).then(|| words.next()).flatten();
+            around::Standing { ispan, at: *at, new: new.map(|piece| if let Piece::Values(values) = piece { values.as_slice() } else { &[] }) }
+        })
+        .collect();
+    let draft = inputs.draft.to_string();
+    let unread = || Fault::Shape { op: "retrieve_v".to_string(), body: "the line around new words does not read whole".to_string() };
+    let passages = around::passages(&version, unread, |parts| {
+        let places = parts.iter().map(|part| version[part.ispan].at.map(|at| (at + part.from, part.width)));
+        match places.collect::<Option<Vec<_>>>() {
+            Some(spans) => door.readable(&draft, &spans),
+            // One the draft holds nowhere is read where it was minted.
+            None => {
+                let mut values = Vec::new();
+                for part in parts {
+                    let standing = &version[part.ispan];
+                    values.extend(match standing.at {
+                        Some(at) => door.readable(&draft, &[(at + part.from, part.width)])?,
+                        None => door.readable(&standing.ispan.origin.to_string(), &[(standing.ispan.i_start + part.from, part.width)])?,
+                    });
+                }
+                Ok(values)
+            }
+        }
+    })?;
+    Ok(leak_gate::look(Matter::of_version(&inputs.draft, passages, p.own, p.token)).map_err(|mut stopped| {
+        door.on_lines(&draft, &mut stopped);
+        stopped
+    }))
+}
+
+/// Builds the request through `door`, every member but its price and the
+/// check's answer.
+fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Composed, Fault> {
     // The one composition the request is taken from: the answers decide
     // the selection, every offer and the formatting line before any member
     // is composed (B3-S11 P2 (i)).
@@ -1259,10 +1385,10 @@ fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumera
         }
     }
     if !unanswered.is_empty() {
-        return Ok(Built::Inert(Inert::Unanswered(unanswered)));
+        return Ok(Composed::Inert(Inert::Unanswered(unanswered)));
     }
     if !publish_first.is_empty() {
-        return Ok(Built::Inert(Inert::PublishFirst(publish_first)));
+        return Ok(Composed::Inert(Inert::PublishFirst(publish_first)));
     }
 
     // The ispans in the draft's order, occurrence by occurrence, as the
@@ -1319,7 +1445,7 @@ fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumera
         if let Some(image) = &base_image {
             let same = image.len() == ispans.len() && image.iter().zip(&ispans).all(|(a, r)| a.prefix == r.chain() && a.first == r.i_start && a.width == r.width);
             if same {
-                return Ok(Built::Inert(Inert::Unchanged));
+                return Ok(Composed::Inert(Inert::Unchanged));
             }
         }
     }
@@ -1369,6 +1495,9 @@ fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumera
         }
         _ => None,
     };
+    // The version whole, and where the draft holds it: what the check for
+    // secrets judges, whatever of it the request carries.
+    let (version, at) = (ispans.clone(), draft_places.clone());
     let (ispans, places, draft_places, stray_records, also_places, stretches, lists) = match cut {
         Some(cut) => {
             let ispans = cut.of(&ispans);
@@ -1414,6 +1543,8 @@ fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumera
         also_places,
         stray_records,
         pieces,
+        version,
+        answer: None,
         entries,
         retract,
         originals,
@@ -1425,7 +1556,7 @@ fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumera
         price: Price::default(),
         as_of: door.as_of().max(e.as_of),
     };
-    Ok(Built::Request(Box::new(request)))
+    Ok(Composed::Request(Box::new(request), at))
 }
 
 /// Returns the ispans of `ispans` a member-position end of `entries` counts a

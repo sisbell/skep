@@ -7,8 +7,8 @@
 //!
 //! **The forms.** With `--private` a folder, or with `--git` a commit, comes in
 //! as a look; `--dry-run` prints the plan and ends. With `--published` the plan
-//! alone is made: the library refuses the act until the check for secrets
-//! stands. `--continue` goes on with an import that stopped, and `--abandon`
+//! alone is made: the library refuses the act, which is not built yet.
+//! `--continue` goes on with an import that stopped, and `--abandon`
 //! gives one up; each takes the folder it is run in where none is given. With
 //! neither kind an import is into a tree that stands (SOURCE-CLIENT-1500),
 //! which a look refuses by its name and which does not stand yet elsewhere.
@@ -16,6 +16,12 @@
 //! **A board is needed for all but a plan.** A dry run asks one by reads alone,
 //! where it is named, and says each thing it could not ask, ending 0 all the
 //! same (TREE-1461).
+//!
+//! **What comes in is looked through for secrets**, the keys of this machine's
+//! store among them, with a board or without one. A private import tells each
+//! match and goes on. A published dry run ends as the act would (TREE-1158): at
+//! a match, 3, with its rows and every line of the plan printed all the same.
+//! Each match is a line of its own on stderr, by its place and its kind.
 //!
 //! **What it prints.** On stdout one line, the ending's word first and the
 //! state's address after it (SOURCE-CLIENT-1284), and beneath it, at a dry run,
@@ -38,6 +44,7 @@ use skep_client::board::{Board, Scope};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
+use skep_client::leak_gate::OwnSecrets;
 use skep_client::media::upload::Upload;
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sheet::render_inert;
@@ -75,6 +82,8 @@ struct Asked {
     json: bool,
     /// The board, where one is named, and the key.
     board: Option<Asking>,
+    /// The key store whose keys what comes in is compared with.
+    store: Option<FileStore>,
 }
 
 /// A board, and by which key a session is opened there.
@@ -135,7 +144,8 @@ impl Asked {
             Does::GivesUp(_) => true,
         };
         let board = if needs_a_board || c.origin_given()?.is_some() { Some(Asking::of(c)?) } else { None };
-        Ok(Asked { does, json: c.switch("--json"), board })
+        let store = c.store_dir_if_any()?.map(FileStore::open);
+        Ok(Asked { does, json: c.switch("--json"), board, store })
     }
 }
 
@@ -152,7 +162,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
         talk(warning);
     }
     let board = asked.board.as_ref().map(|asking| &asking.board);
-    let mut hand = Hand { asking: asked.board.as_ref(), session: None, said: None };
+    let mut hand = Hand { asking: asked.board.as_ref(), store: asked.store.as_ref(), session: None, said: None };
     let answer = match &asked.does {
         Does::BringsIn(wanted) => bring_in(board, wanted, &mut hand, &System),
         Does::WithNoKind(source) => without_a_kind(board, source),
@@ -160,13 +170,15 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
     };
     let closed = hand.close();
     let line = Written { c };
-    let next = answer.next.as_ref().map(|next| line.next(next));
-    let repeat = matches!((&asked.does, answer.ending), (Does::BringsIn(_), Ending::Landed | Ending::Unchanged)).then(|| line.repeat());
+    // A name on the line can hold a secret, as a name of the plan's can.
+    let next = answer.next.as_ref().map(|next| answer.without_secrets(&line.next(next)));
+    let repeat = matches!((&asked.does, answer.ending), (Does::BringsIn(_), Ending::Landed | Ending::Unchanged)).then(|| answer.without_secrets(&line.repeat()));
     if asked.json {
         data_verbatim(answer.document(repeat.as_deref(), next.as_deref()).to_string().as_bytes())?;
     } else {
         data(opening(&answer))?;
-        if let (Does::BringsIn(Wanted { act: Act::Plan, .. }), Ending::Done | Ending::Unchanged, Some(plan)) = (&asked.does, answer.ending, &answer.plan) {
+        // The whole plan, however a run that ends at it ended.
+        if let (Does::BringsIn(Wanted { act: Act::Plan, .. }), Some(plan)) = (&asked.does, &answer.plan) {
             for row in plan.rows() {
                 data(row)?;
             }
@@ -213,6 +225,7 @@ fn stopped(answer: &Answer, closed: Option<String>, next: Option<&str>) -> Stop 
 /// Whoever runs the command: their key, and what they are shown and asked.
 struct Hand<'c> {
     asking: Option<&'c Asking>,
+    store: Option<&'c FileStore>,
     session: Option<Session<'c>>,
     /// When a count was last said.
     said: Option<Instant>,
@@ -242,6 +255,10 @@ impl Seat for Hand<'_> {
         let Some(asking) = self.asking else { return Err(Halt::face("no session was opened", "no board was named", "name one with --board, or SKEP_BOARD")) };
         let session = self.session.insert(asking.session()?);
         Ok(Opened { token: session.token().clone(), principal: session.principal(), account: session.account().to_string() })
+    }
+
+    fn own_secrets(&self) -> OwnSecrets {
+        self.store.map_or_else(OwnSecrets::none, FileStore::own_secrets)
     }
 
     fn shown(&mut self, plan: &Plan) {

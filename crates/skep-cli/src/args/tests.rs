@@ -357,6 +357,15 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
     }
 }
 
+/// Checks that the help says what a run that the check for secrets stopped
+/// ends with, beside the exits every run has.
+#[test]
+fn the_help_says_that_three_is_also_the_end_of_an_act_a_secret_stopped() {
+    let exits = HELP.split_once("\nexit codes: ").expect("the exits").1.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(exits.starts_with("0 done, 1 the board refused, 2 usage, 3 halt and surface, 4 transport."), "{exits}");
+    assert!(exits.contains("3 is also the end of an act that the check for secrets stopped: it found one in what the act would publish, or could not judge all of it, and nothing was published."), "{exits}");
+}
+
 /// THE GRAMMAR from `HELP`'s side: every flag `HELP` shows at a command
 /// — in its description or its flags line — is one that command's parser
 /// takes, in the form it belongs to, and every flag it lists for all

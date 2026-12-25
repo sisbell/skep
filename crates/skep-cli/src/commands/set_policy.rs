@@ -13,7 +13,11 @@
 //! the door and of any socket, so a file that would stand as no policy —
 //! too long, or one the shared parser refuses, a trailing newline among its
 //! causes — is refused naming its cause and nothing is written: a door
-//! whose standing version does not parse is shut.
+//! whose standing version does not parse is shut. The check for secrets looks
+//! through it in the same place, before the officer is asked anything, and
+//! compares it with the keys of this machine's store; the library looks
+//! through it once more under the session, whose token no one could know
+//! before. A match at either ends the command with 3 and nothing is written.
 //!
 //! A person door: the officer is told what the version says — the admission
 //! mode, the approval's hand, the intake homes, the intervals and the
@@ -33,7 +37,7 @@ use std::io::Read;
 
 use skep_client::board::Scope;
 use skep_client::ceremony::handshake::{handshake, Site};
-use skep_client::ceremony::policy::{check_policy, policy_document, read_policy, set_policy as publish, MAX_POLICY_BYTES};
+use skep_client::ceremony::policy::{check_policy, look_through, policy_document, read_policy, set_policy as publish, PolicyRefusal, MAX_POLICY_BYTES};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::person::{Confirmation, Consent, Person};
@@ -41,7 +45,7 @@ use skep_client::sheet::render_inert;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_registry::{AdmissionPolicy, ApprovalHand};
 
-use super::{board_of, data, key_named, registrar_principal, require_terminal, select_key, store_of, talk, Door, Stop};
+use super::{board_of, data, key_named, registrar_principal, require_terminal, select_key, stopped_at_secrets, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -64,6 +68,8 @@ pub fn set_policy(c: &CommandLine) -> Result<(), Stop> {
         Halt::face(format!("the policy file {path} could not be read: {e}"), "a mis-pathed file is a halt naming the path, never a fallback", "check the path; nothing was written")
     })?;
     let policy = check_policy(&text)?;
+    let own = store.own_secrets();
+    look_through(&text, &own, None).map_err(|stopped| stopped_at_secrets(&stopped))?;
     require_terminal(Door { form: "set-policy", moments: "the policy's statement and its typed confirmation" })?;
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
@@ -89,7 +95,10 @@ pub fn set_policy(c: &CommandLine) -> Result<(), Stop> {
                 return Err(Halt::face("the policy was not published: the confirmation was declined", format!("the typed answer was not `{CONFIRMATION}`"), "nothing was written").into());
             }
         }
-        let set = publish(&board, &session, &*signer, &text)?;
+        let set = publish(&board, &session, &*signer, &text, &own).map_err(|refused| match refused {
+            PolicyRefusal::LeakGate(stopped) => stopped_at_secrets(&stopped),
+            PolicyRefusal::Halt(halt) => halt.into(),
+        })?;
         if set.created {
             talk(format!("the door's policy document {} is created: published, and found by its number (REG-4.131)", set.document));
         }

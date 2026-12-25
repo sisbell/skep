@@ -579,6 +579,11 @@ impl KeyFile {
         signer_from_seed_under(self.public.sig_alg_row().tag, self.seed.bytes()).expect("the file's alg is a row this build holds")
     }
 
+    /// Returns the seed, which wipes itself, and lets the rest of the file go.
+    pub(crate) fn into_seed(self) -> Seed {
+        self.seed
+    }
+
     /// Returns the seed's 64 hex in a plain `String` that no drop wipes.
     ///
     /// It is the key file's `seed` member, as [`Seed::to_hex`] spells it.

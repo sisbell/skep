@@ -1,6 +1,15 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use crate::leak_gate::{look, Judged, Matter, OwnSecrets};
+
+/// Returns `ispans` as the check for secrets judged them, over a word in which
+/// it finds nothing.
+fn judged(ispans: Vec<Value>) -> Judged {
+    let own = OwnSecrets::none();
+    let answer = look(Matter::of_text("a word", b"word", &own)).expect("no secret in it");
+    answer.over_text(b"word", ispans).expect("the word looked through")
+}
 
 #[test]
 fn a_token_is_thirty_two_lowercase_hex() {
@@ -200,40 +209,61 @@ fn the_builders_spell_the_wires_own_examples() {
     // dropped, as a `places` list of nulls is.
     let also_places = [frames::AlsoPlacesFrame { draft: "1.0.1.0.70", places: &[Value::Null, frames::place(9)] }, frames::AlsoPlacesFrame { draft: "1.0.1.0.71", places: &[Value::Null, Value::Null] }];
     let links = [frames::link_entry("member", frames::member_end(&[(4, 2)]), frames::addrs_end(&["1.0.1.0.64"]), frames::addrs_end(&["1.1.0.1.0.1.0.3.13"]), Some("1.0.1.0.69.0.2.1"))];
-    let frame = frames::publication(&frames::PublishFrame {
-        doc: Some("1.0.1.0.1"),
-        base: Some(("1.0.1.0.1.2", 3)),
-        require_head: true,
-        draft: Some("1.0.1.0.69"),
-        also: &["1.0.1.0.70", "1.0.1.0.71"],
-        ispans: &ispans,
-        places: &places,
-        also_places: &also_places,
-        links: &links,
-        retract: &["1.0.1.0.1.0.2.1"],
-        read_with: &["1.0.1.0.64"],
-        ..frames::PublishFrame::default()
-    });
+    let frame = frames::publication(&frames::PublishFrame { judged: &judged(ispans.to_vec()), members: frames::PublishMembers { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), require_head: true, draft: Some("1.0.1.0.69"), also: &["1.0.1.0.70", "1.0.1.0.71"], places: &places, also_places: &also_places, links: &links, retract: &["1.0.1.0.1.0.2.1"], read_with: &["1.0.1.0.64"], ..frames::PublishMembers::default() }, attest: None, id: None });
     assert_eq!(
         frame,
         json!({"also":["1.0.1.0.70","1.0.1.0.71"],"also_places":[{"draft":"1.0.1.0.70","places":[null,{"ordinal":"9","subspace":"1"}]}],"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","links":[{"from":{"member":[{"ordinal":"4","width":"2"}]},"home":"member","old":"1.0.1.0.69.0.2.1","to":{"addrs":["1.0.1.0.64"]},"ty":{"addrs":["1.1.0.1.0.1.0.3.13"]}}],"op":"publish","places":[null,{"ordinal":"4","subspace":"1"}],"read_with":["1.0.1.0.64"],"require_head":true,"retract":["1.0.1.0.1.0.2.1"],"ispans":[{"i_start":"1.0.1.0.1.0.1.1","origin":"1.0.1.0.1","width":"3"},{"i_start":"1.0.1.0.69.0.1.1","origin":"1.0.1.0.69","width":"2"}]})
     );
     // A frame carrying no optional member is the bare shot — byte for byte.
-    let bare = frames::publication(&frames::PublishFrame { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), draft: Some("1.0.1.0.69"), ispans: &ispans, id: Some("k"), ..frames::PublishFrame::default() });
+    let bare = frames::publication(&frames::PublishFrame { judged: &judged(ispans.to_vec()), members: frames::PublishMembers { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), draft: Some("1.0.1.0.69"), ..frames::PublishMembers::default() }, attest: None, id: Some("k") });
     assert_eq!(bare, json!({"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","draft":"1.0.1.0.69","id":"k","op":"publish","ispans":ispans}));
     // The mint form: `account` with `mint` and `claim`, no `doc`; a list of
     // nulls is no `places` member, and `also_places` entries all null are
     // no member either.
-    let mint = frames::publication(&frames::PublishFrame { account: Some("1.0.1"), mint: true, claim: true, draft: Some("1.0.1.0.69"), also: &["1.0.1.0.71"], ispans: &ispans[1..], places: &[Value::Null], also_places: &also_places[1..], ..frames::PublishFrame::default() });
+    let mint = frames::publication(&frames::PublishFrame { judged: &judged(ispans[1..].to_vec()), members: frames::PublishMembers { account: Some("1.0.1"), mint: true, claim: true, draft: Some("1.0.1.0.69"), also: &["1.0.1.0.71"], places: &[Value::Null], also_places: &also_places[1..], ..frames::PublishMembers::default() }, attest: None, id: None });
     assert_eq!(mint, json!({"account":"1.0.1","also":["1.0.1.0.71"],"claim":true,"draft":"1.0.1.0.69","mint":true,"op":"publish","ispans":ispans[1..]}));
     // `require_head` is written only where the caller asks: beside the base
     // it is judged by, no member where it is false, and the price's frame
     // carries it as given.
-    let off = |require_head| frames::publication(&frames::PublishFrame { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), require_head, ispans: &ispans[..1], ..frames::PublishFrame::default() });
+    let off = |require_head| frames::publication(&frames::PublishFrame { judged: &judged(ispans[..1].to_vec()), members: frames::PublishMembers { doc: Some("1.0.1.0.1"), base: Some(("1.0.1.0.1.2", 3)), require_head, ..frames::PublishMembers::default() }, attest: None, id: None });
     let asked = json!({"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","op":"publish","require_head":true,"ispans":ispans[..1]});
     assert_eq!(off(true), asked);
     assert_eq!(off(false), json!({"base":"1.0.1.0.1.2","base_extent":"3","doc":"1.0.1.0.1","op":"publish","ispans":ispans[..1]}), "false: no member");
     assert_eq!(frames::publish_cost(off(true))["require_head"], true, "the price's frame is the publication's");
+}
+
+/// THE PRICE ASKS FOR NO ANSWER OF THE CHECK'S AND PRICES WHAT IS SENT: for
+/// each shape a publication takes, the price's frame has the publication's
+/// members, every one, but for the op's name, the `id` and the `attest`; and a
+/// member the price's frame is made with is one the publication's has too.
+#[test]
+fn the_prices_frame_has_every_member_of_the_publications() {
+    let ispans = vec![frames::shot_ispan("1.0.1.0.1", "1.0.1.0.1.0.1.1", 3), frames::shot_ispan("1.0.1.0.69", "1.0.1.0.69.0.1.1", 2)];
+    let places = [Value::Null, frames::place(4)];
+    let also_places = [frames::AlsoPlacesFrame { draft: "1.0.1.0.70", places: &places }];
+    let links = [frames::link_entry("member", frames::member_end(&[(4, 2)]), frames::addrs_end(&["1.0.1.0.64"]), frames::addrs_end(&["1.1.0.1.0.1.0.3.13"]), Some("1.0.1.0.69.0.2.1"))];
+    let originals = [frames::original_entry("1.0.1.0.69.0.2.1", &[])];
+    let bare = || frames::PublishMembers { doc: Some("1.0.1.0.1"), draft: Some("1.0.1.0.69"), ..frames::PublishMembers::default() };
+    let based = || frames::PublishMembers { base: Some(("1.0.1.0.1.2", 3)), ..bare() };
+    let shapes: [(&str, frames::PublishMembers<'_>, &[&str]); 6] = [
+        ("the bare shot", bare(), &["doc", "draft"]),
+        ("the change against a base", frames::PublishMembers { stretches: &[(1, 2, 1)], require_head: true, ..based() }, &["base", "base_extent", "stretches", "require_head"]),
+        ("the mint", frames::PublishMembers { doc: None, account: Some("1.0.1"), mint: true, claim: true, ..bare() }, &["account", "mint", "claim"]),
+        ("a family", frames::PublishMembers { also: &["1.0.1.0.70"], places: &places, also_places: &also_places, ..based() }, &["also", "places", "also_places"]),
+        ("the lists of links", frames::PublishMembers { links: &links, retract: &["1.0.1.0.1.0.2.1"], originals: &originals, read_with: &["1.0.1.0.64"], ..based() }, &["links", "retract", "originals", "read_with"]),
+        ("a merge's shot", frames::PublishMembers { supersede: &["1.0.1.0.1.1.1"], keep_base: true, ..based() }, &["supersede", "keep_base"]),
+    ];
+    for (shape, members, held) in shapes {
+        let price = frames::price(&frames::PriceFrame { ispans: &ispans, members: members.clone() });
+        let mut sent = frames::publication(&frames::PublishFrame { judged: &judged(ispans.clone()), members, attest: Some(json!({"alg": "a", "sig": "b"})), id: Some("k") });
+        assert_eq!((sent["op"].take(), price["op"].as_str()), (json!("publish"), Some("publish_cost")), "{shape}");
+        sent["op"] = json!("publish_cost");
+        for apart in ["id", "attest"] {
+            assert!(sent.as_object_mut().unwrap().remove(apart).is_some() && price.get(apart).is_none(), "{shape}: `{apart}` is the publication's alone");
+        }
+        assert_eq!(price, sent, "{shape}");
+        assert!(held.iter().all(|member| price.get(*member).is_some()), "{shape}: {held:?} in {price}");
+    }
 }
 
 /// The merge marker read (the merge bridge lane): `merge_marker` decodes

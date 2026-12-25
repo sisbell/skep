@@ -762,8 +762,9 @@ usage: skep <command> [flags]
   set-policy   publish your registry's door policy (a person door): skep
                set-policy <file>, the policy as one canonical JSON
                object; the file is checked first — at most 16384 bytes,
-               and an admission policy as every reader parses one — and
-               a file that fails is refused before anything is written;
+               an admission policy as every reader parses one, and no
+               secret in it that skep knows — and a file that fails is
+               refused before anything is asked or written;
                the door's policy document is made where it is missing,
                and the file is published as its next version, which you
                confirm by typing publish; where the version standing
@@ -780,9 +781,9 @@ usage: skep <command> [flags]
                an import that stopped is gone on with by --continue, under
                the options it was started with, and given up by --abandon;
                with --published, a tree that everyone reads for good, the
-               plan alone is made until a check for secrets stands; with
-               neither it would bring files into a tree that stands, which
-               does not stand yet; --dry-run prints the plan and ends: a
+               plan alone is made, since this build does not have the act
+               yet; with neither it would bring files into a tree that
+               stands, which does not stand yet; --dry-run prints the plan and ends: a
                row a file, a row a path left out with the reason, what
                goes by upload, and what the record would tell every
                reader; the command itself then writes nothing, on a board
@@ -792,7 +793,10 @@ usage: skep <command> [flags]
                over it, and where git fails the command stops; in a folder
                of no repository the .gitignore and .skepignore files in it
                are gone by; --git brings in a commit instead, whole, as
-               git stores it; no check for secrets is made; no person door
+               git stores it; all that would come in is looked through for
+               secrets, and each one found is told by its place and its
+               kind: a private import goes on, and a --dry-run with
+               --published ends 3 as the act would; no person door
   trees        list the trees of your account, or of the one given: a row
                a tree, its address, whether it is published, how far it
                came, the day it was made and its label; a private tree is
@@ -978,9 +982,12 @@ git's words beside skep's, at an import:
   a tag        a release
 
 exit codes: 0 done, 1 the board refused, 2 usage, 3 halt and surface,
-4 transport. stdout carries data; stderr carries talk. A retirement's
-confirmation is typed at the terminal, and no --yes stands for it; only
-share takes --yes, for a share, a privash or a revoke off a terminal.
+4 transport. 3 is also the end of an act that the check for secrets
+stopped: it found one in what the act would publish, or could not judge
+all of it, and nothing was published. stdout carries data; stderr carries
+talk. A retirement's confirmation is typed at the terminal, and no --yes
+stands for it; only share takes --yes, for a share, a privash or a revoke
+off a terminal.
 ";
 
 /// One program's grammar: its name, its rows, its global flags and switches.
@@ -1221,12 +1228,23 @@ impl<C> Line<C> {
     /// stands to default `~/.skep` from, and where the variable's value is
     /// not UTF-8 text.
     pub fn store_dir(&self) -> Result<PathBuf, Usage> {
-        match self.setting("--dir", "SKEP_KEYSTORE")? {
-            Some(d) => Ok(PathBuf::from(d)),
-            None => skep_client::store::default_store_dir()
-                .filter(|d| d.is_absolute())
-                .ok_or_else(|| Usage("--dir (or SKEP_KEYSTORE) is required: no home directory to default ~/.skep from".into())),
-        }
+        self.store_dir_if_any()?.ok_or_else(|| Usage("--dir (or SKEP_KEYSTORE) is required: no home directory to default ~/.skep from".into()))
+    }
+
+    /// Returns the key store's directory as [`Line::store_dir`] does, and
+    /// `None` where none is named and no absolute home stands to have one in.
+    ///
+    /// It is for a command that signs nothing and only compares: with no store
+    /// there is no key to compare with.
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage refusal where the variable's value is not UTF-8 text.
+    pub fn store_dir_if_any(&self) -> Result<Option<PathBuf>, Usage> {
+        Ok(match self.setting("--dir", "SKEP_KEYSTORE")? {
+            Some(d) => Some(PathBuf::from(d)),
+            None => skep_client::store::default_store_dir().filter(|d| d.is_absolute()),
+        })
     }
 
     /// Returns the path of one key file: `--key` / `SKEP_KEY` (AUTH-5.67 (1)).

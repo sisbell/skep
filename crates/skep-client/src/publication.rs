@@ -140,8 +140,10 @@ use crate::board::frames::{Slot, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::answers::{self, ImageIspan, LinkValue, ListAnswer, ListFault, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::halt::Halt;
+use crate::leak_gate::{OwnSecrets, Stopped, Unanswered};
 use crate::sign::Signer;
 
+pub(crate) mod around;
 pub mod base;
 pub mod enumerate;
 pub mod landed;
@@ -354,6 +356,16 @@ pub struct Publisher<'a> {
     pub account: &'a str,
     /// The signer the session was opened with — the request's hand.
     pub signer: &'a dyn Signer,
+    /// The secrets this client itself holds, which no publication carries.
+    pub own: &'a OwnSecrets,
+}
+
+impl<'a> Publisher<'a> {
+    /// Returns the person who acts as `account` at `board`, in the session
+    /// `token` names and by the hand of `signer`.
+    pub fn new(board: &'a Board, token: &'a Token, account: &'a str, signer: &'a dyn Signer, own: &'a OwnSecrets) -> Publisher<'a> {
+        Publisher { board, token, account, signer, own }
+    }
 }
 
 /// What the caller holds for one publication.
@@ -517,8 +529,17 @@ pub enum Fault {
         /// The answer, clipped, or what of it does not read.
         body: String,
     },
+    /// A request that no answer of the check for secrets is one for: its words
+    /// were never judged, or are not the ones that were. Nothing was sent.
+    Unanswered(Unanswered),
     /// Every other halt: the board's refusals verbatim, transport faults.
     Halt(Halt),
+}
+
+impl From<Unanswered> for Fault {
+    fn from(unanswered: Unanswered) -> Fault {
+        Fault::Unanswered(unanswered)
+    }
 }
 
 impl From<Halt> for Fault {
@@ -538,6 +559,7 @@ impl fmt::Display for Fault {
             Fault::OnlyMergeRecords { draft } => write!(f, "{draft} holds only merge records, and they stay private — there is nothing in it to publish"),
             Fault::TreeRecord { draft, tree } => write!(f, "{draft} is the record of the file tree {tree}, which only an import publishes; nothing was published"),
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
+            Fault::Unanswered(unanswered) => write!(f, "{unanswered}; nothing was published"),
             Fault::Halt(h) => h.fmt(f),
         }
     }
@@ -1112,6 +1134,75 @@ impl<'a> Door<'a> {
         }
         out.extend(items);
         Ok(())
+    }
+
+    /// Reads the values at each of `spans` of `doc`, each `(from, width)`, in
+    /// as few frames as carry them, and lets what the board withholds from the
+    /// reader stand: the answer is a value a position, span after span, `None`
+    /// at a withheld one.
+    ///
+    /// # Errors
+    ///
+    /// [`Door::values`]'s. A delivery with an item that is neither a value nor
+    /// withheld is [`Fault::Shape`]: it is never read as words that hold
+    /// nothing (SP-14).
+    pub(crate) fn readable(&self, doc: &str, spans: &[(u64, u64)]) -> Result<Vec<Option<Vec<u8>>>, Fault> {
+        let mut out = Vec::new();
+        let (mut list, mut items) = (Vec::new(), 0);
+        for &(from, width) in spans {
+            let (mut from, mut left) = (from, width);
+            while left > 0 {
+                let part = left.min(frames::MAX_DELIVERY_ITEMS - items);
+                list.push((from, part));
+                (from, left, items) = (from + part, left - part, items + part);
+                if items == frames::MAX_DELIVERY_ITEMS || list.len() == frames::MAX_WIRE_LIST {
+                    self.readable_into(doc, &std::mem::take(&mut list), &mut out)?;
+                    items = 0;
+                }
+            }
+        }
+        self.readable_into(doc, &list, &mut out)?;
+        Ok(out)
+    }
+
+    fn readable_into(&self, doc: &str, spans: &[(u64, u64)], out: &mut Vec<Option<Vec<u8>>>) -> Result<(), Fault> {
+        if spans.is_empty() {
+            return Ok(());
+        }
+        let positions: u64 = spans.iter().map(|(_, width)| width).sum();
+        let frame = frames::retrieve_v_of(doc, spans);
+        let v = self.read(&frame)?;
+        if let Some(r) = Rejection::of(&v) {
+            if r.key() != "too_many_items" || positions == 1 {
+                return Err(self.refuse(doc, &r, &v));
+            }
+            if let [(from, width)] = spans {
+                let left = width / 2;
+                self.readable_into(doc, &[(*from, left)], out)?;
+                return self.readable_into(doc, &[(from + left, width - left)], out);
+            }
+            let (first, rest) = spans.split_at(spans.len() / 2);
+            self.readable_into(doc, first, out)?;
+            return self.readable_into(doc, rest, out);
+        }
+        out.extend(answers::delivery_readable(&v, positions).ok_or_else(|| shape(&frame, &v))?);
+        Ok(())
+    }
+
+    /// Fills in the lines that what stopped an act stands on in `draft`.
+    ///
+    /// The board counts them in one read, made only where something stopped
+    /// the act. Where it answers none, a place is told by its position alone:
+    /// a match is never kept back for want of its line.
+    pub(crate) fn on_lines(&self, draft: &str, stopped: &mut Stopped) {
+        let positions = stopped.positions();
+        let mut lines = BTreeMap::new();
+        for asked in positions.chunks(frames::MAX_WIRE_LIST) {
+            let answer = self.read(&frames::line_numbers(draft, asked, &[])).ok().and_then(|v| answers::line_numbers(&v));
+            let Some(answer) = answer.filter(|answer| answer.positions.len() == asked.len()) else { return };
+            lines.extend(asked.iter().copied().zip(answer.positions.iter().map(|line| line.number)));
+        }
+        stopped.on_lines(|position| lines.get(&position).copied());
     }
 
     /// Reads the atoms at content ordinals `from ..` of `doc`, `width` of

@@ -14,6 +14,7 @@ use crate::board::fake::{self, Fake};
 use crate::board::frames::T_TREE_DESIGNATION;
 use crate::board::HEAD_MEMBER_1;
 use crate::dial::DialError;
+use crate::leak_gate::NO_SECRETS;
 use crate::publication::StoredIspan;
 use crate::tree::read::tests::{rejected, span, World};
 use crate::tree::source::class::Format;
@@ -32,6 +33,10 @@ struct Nobody;
 impl Seat for Nobody {
     fn session(&mut self) -> Result<Opened, Halt> {
         Err(Halt::face("no session", "none is wanted here", ""))
+    }
+
+    fn own_secrets(&self) -> OwnSecrets {
+        OwnSecrets::none()
     }
 }
 
@@ -123,16 +128,46 @@ fn no_snapshot_is_sent_that_a_reader_would_refuse() {
         let folder = Folder { real: "/somewhere/made".into(), key: Key::of(b"/somewhere/made"), nested: Vec::new(), taken_back: Vec::new(), unreached: Vec::new(), by: By::ItsFiles };
         let source = Source { entries: Vec::new(), left_out: Vec::new(), format: Format::Sha1, origin: Origin::Folder(folder) };
         let ground = Ground::nothing("no board was asked");
-        let terms = Terms { published: false, rule: &wanted.rule, label: b"made", ground: &ground };
+        let terms = Terms { published: false, rule: &wanted.rule, label: b"made", ground: &ground, own: NO_SECRETS.beside(None) };
         let plan = plan(source, &terms, Told::nothing("no board was asked"), &BTreeMap::new(), &Bounds::default()).expect("no bound is passed");
 
         let mut seat = Nobody;
-        let mut run = Run::new(&board, &opened, &wanted, &mut seat, &record::System);
+        let mut run = Run::new(&board, &opened, &wanted, &NO_SECRETS, &mut seat, &record::System);
         run.bounds.addresses = most.unwrap_or(run.bounds.addresses);
         let words = Stood { spans: vec![StoredIspan { chain: format!("{RECORD}.0.1"), first: 1, width: 1 }] };
         let sealed = run.seal(TREE, &designation, &plan, &words, &[], &[root]);
         assert!(matches!(&sealed, Err(Stop::Failed(said)) if said.contains(why)), "{sealed:?}");
         assert!(!fake.log().iter().any(|line| line.ends_with(" make_link")), "{:?}", fake.log());
+    }
+}
+
+// ── WHAT A BOARD SAYS OF ITSELF ───────────────────────────────────────────
+
+/// A board whose health says of its machine what it does, with no session
+/// opened there and with one: a plan has the board's own word, and a board
+/// that did not say is told as one that did not, never as one that said no.
+#[test]
+fn a_plan_has_the_boards_own_word_on_its_machine_or_that_it_gave_none() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    std::fs::write(tmp.path().join("a.txt"), b"one\n").expect("a file");
+    for (auth, word) in [(json!({"claimant": ACCOUNT, "local_trust": true}), Ok(true)), (json!({"claimant": ACCOUNT, "local_trust": false}), Ok(false)), (json!({"claimant": ACCOUNT}), Err("the board does not say".to_string()))] {
+        let fake = Fake::new(move |req| {
+            if req.path == "/health" {
+                return fake::json(200, json!({"ok": true, "log_position": 9, "auth": auth}));
+            }
+            let op = fake::frame(req)["op"].as_str().unwrap_or("?").to_string();
+            fake::json(200, rejected(&op, "doc_not_registered", None))
+        });
+        let board = fake::board(&fake);
+        let asked = Wanted { act: Act::Plan, ..wanted(tmp.path()) };
+        let plan = import(Some(&board), &asked, &mut Nobody, &record::System).plan.expect("a plan with no session");
+        assert_eq!(plan.told.trusts_its_machine, word);
+        assert_eq!(plan.said().iter().any(|line| line.contains("anything running on the machine this board runs on")), word == Ok(true), "{word:?}");
+
+        let opened = Opened { token: Token::parse(&"a".repeat(32)).expect("a token"), principal: 3, account: ACCOUNT.into() };
+        let mut seat = Nobody;
+        let run = Run::new(&board, &opened, &asked, &NO_SECRETS, &mut seat, &record::System);
+        assert_eq!(run.told(&board.health().expect("its health"), false).trusts_its_machine, word, "under a session");
     }
 }
 
@@ -193,6 +228,7 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
                 assert!(answer.said[0].contains(part), "{what}: {part} of {:?}", answer.said);
             }
             assert!(!answer.said[0].contains("becom"), "{what}: {:?}", answer.said);
+            assert!(answer.said[0].contains("which this build does not have yet") && !answer.said[0].contains("secrets"), "{what}: a published import waits for its own building: {:?}", answer.said);
         }
     }
 

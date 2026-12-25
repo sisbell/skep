@@ -37,6 +37,10 @@
 //! same commit, so it reads them as published, words a record already names
 //! as published sent by reference to them, and a draft changed since the
 //! composition refused with nothing published (the library's `land` doc) —
+//! and that side's words looked through for secrets first, the keys of this
+//! machine's store and the session's token among what is looked for: a match,
+//! or a thing that could not be judged, ends the command with 3 and publishes
+//! nothing (`stopped_at_secrets`) —
 //! and where the head already holds the merged list and the daughter a claim
 //! of the merger's own already names, as at a run made again with no
 //! `--head` after the version landed, it publishes nothing and refuses
@@ -229,6 +233,7 @@ use skep_client::board::{Board, MergeMarker, Scope};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::{Halt, Refused};
+use skep_client::leak_gate::OwnSecrets;
 use skep_client::merge::{
     baseless_landing, compose, head_of, journal, land, landed_draft, replaced, standing_landing,
     undo, unwithdraw, withdraw, Answers, Choice, Family, Flag, Gap, GapId, GapKind, Inputs, Landed,
@@ -331,7 +336,8 @@ pub fn merge(c: &CommandLine) -> Result<(), Stop> {
         session.account(),
         key_named(&key)
     ));
-    let outcome = run(&board, &session, &*signer, &asked);
+    let own = store.own_secrets();
+    let outcome = run(&board, &session, &*signer, &own, &asked);
     // The session is closed on every exit (`skep session` alone leaves its
     // open, on purpose); a close the board refuses speaks only where the
     // run itself passed — the run's own stop is the one that matters.
@@ -358,10 +364,11 @@ fn run(
     board: &Board,
     session: &Session<'_>,
     signer: &dyn Signer,
+    own: &OwnSecrets,
     asked: &Asked,
 ) -> Result<(), Stop> {
     let token = session.token();
-    let merger = Merger { token, account: session.account(), signer };
+    let merger = Merger::new(token, session.account(), signer, own);
     let Act::Merge { doc, side, base, head, options, landing } = &asked.act else {
         let report = match &asked.act {
             Act::Undo(draft) => {

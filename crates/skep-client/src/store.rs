@@ -18,7 +18,9 @@
 //! `KeyStore`"): a lookup answers a key's public facts, [`KeyFacts`], and
 //! the seed leaves a lookup only as the signer [`KeyStore::signer`] derives
 //! from it — [`FileStore::load`], the store's own reader, hands a file out
-//! with its seed — so a later custody rung is a different signer behind
+//! with its seed, and [`FileStore::own_secrets`] hands the seeds to the check
+//! for secrets, which compares them and gives none out — so a later custody
+//! rung is a different signer behind
 //! that one method, never a rewrite of a walk (§1.4). The refusals are the
 //! store's own faces ([`StoreError`], [`KeyFileError`]), never wire tokens,
 //! each converted into AUTH-5.67's halt naming the state and what failed —
@@ -41,6 +43,7 @@ use skep_util::file::{self, Appender, Fsync, OnStale, OnTail};
 use crate::address::first_child;
 use crate::derive::Mode;
 use crate::halt::Halt;
+use crate::leak_gate::OwnSecrets;
 use crate::origin::Origin;
 use crate::sheet::{read_key_file, render_inert, KeyFile, KeyFileError, Label, Seed};
 use crate::sign::Signer;
@@ -679,18 +682,7 @@ impl FileStore {
     /// it — one such file stops the whole listing, and its face names the act
     /// that clears it, the file's path beside it.
     pub fn list(&self) -> Result<Vec<KeyFacts>, StoreError> {
-        let dir = self.keys_dir();
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(StoreError::KeysUnreadable { path: dir, error }),
-        };
-        let mut paths: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "key"))
-            .collect();
-        paths.sort();
+        let paths: Vec<PathBuf> = self.key_files()?.into_iter().filter_map(Result::ok).collect();
         paths
             .iter()
             .map(|p| {
@@ -700,6 +692,59 @@ impl FileStore {
                 })
             })
             .collect()
+    }
+
+    /// Returns the store's `*.key` files in name order, and beside them each
+    /// entry of `keys/` that could not be read, whose name is not known.
+    ///
+    /// It is the one walk of the folder, and leaves to its caller what an
+    /// entry it could not read is: [`FileStore::list`] passes over one, and
+    /// [`FileStore::own_secrets`] stops an act for it. A store that does not
+    /// stand, or that holds no `keys/` yet, holds no file.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::KeysUnreadable`] where the keys directory stands and
+    /// cannot be read.
+    fn key_files(&self) -> Result<Vec<Result<PathBuf, StoreError>>, StoreError> {
+        let dir = self.keys_dir();
+        let unreadable = |error| StoreError::KeysUnreadable { path: dir.clone(), error };
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(unreadable(error)),
+        };
+        let (mut paths, mut unread) = (Vec::new(), Vec::new());
+        for entry in entries {
+            match entry {
+                Ok(entry) => paths.push(entry.path()),
+                Err(error) => unread.push(Err(unreadable(error))),
+            }
+        }
+        paths.retain(|path| path.extension().is_some_and(|x| x == "key"));
+        paths.sort();
+        Ok(paths.into_iter().map(Ok).chain(unread).collect())
+    }
+
+    /// Returns the seeds this store holds, for the check for secrets to
+    /// compare with what is to be published.
+    ///
+    /// It opens no file: they are read when the first act is judged, and a
+    /// file that cannot be read stops that act and no other caller
+    /// ([`OwnSecrets::unread`]).
+    pub fn own_secrets(&self) -> OwnSecrets {
+        OwnSecrets::of(self.clone())
+    }
+
+    /// Returns the seed of each key file, a device key's and an anchor's
+    /// alike, or why that file gave none.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::KeysUnreadable`] where the keys directory stands and
+    /// cannot be read.
+    pub(crate) fn seeds(&self) -> Result<Vec<Result<Seed, StoreError>>, StoreError> {
+        Ok(self.key_files()?.into_iter().map(|file| Ok(self.load(&file?)?.into_seed())).collect())
     }
 
     /// Returns this store's device keys.

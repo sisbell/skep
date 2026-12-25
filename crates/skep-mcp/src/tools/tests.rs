@@ -1216,6 +1216,28 @@ fn a_card_with_a_reference_points_to_it() {
     assert_eq!(referenced, BTreeSet::from(REFERENCED), "the tools with a reference");
 }
 
+/// Checks that an agent meets the same order wherever it reads of a secret in
+/// its words: it reports to its person first.
+///
+/// The two cards that publish say it in the one line their cap leaves, their
+/// references with the arm's members as skep-shell declares them, and
+/// PUBLISHING and MERGING too.
+#[test]
+fn a_secret_in_the_words_is_reported_first_in_the_cards_the_references_and_the_help() {
+    let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
+    let declared = skep_shell::shapes::shape("PublicationRefused").expect("skep-shell declares the refusal").doc;
+    let arm = format!("leak_gate {{{}}}", declared.split_once("`leak_gate {").expect("the arm").1.split_once('}').expect("its members").0);
+    for tool in ["publication_confirm", "merge_land"] {
+        let card = card(&catalog, tool);
+        assert!(card.contains("leak_gate, a secret found in the words: tell your person first"), "{tool}: {card}");
+        let said = reference(&catalog, tool);
+        assert!(said.contains(arm.split_once(' ').expect("its members").1) && said.contains("eport it FIRST to the person who answers for you"), "{tool}: {said}");
+    }
+    let (publishing, merging) = (topic(&catalog, "PUBLISHING"), topic(&catalog, "MERGING"));
+    assert!(publishing.contains("At arm leak_gate") && publishing.contains("you report it first to the person who answers for you"), "{publishing}");
+    assert!(merging.contains("report it first to the person who answers for you (PUBLISHING)") && merging.contains(&arm), "{merging}");
+}
+
 /// Each short card says what an agent needs first.
 ///
 /// Each card holds, itself, the tokens an agent acts on before it reads any
@@ -1236,7 +1258,7 @@ fn each_short_card_says_what_an_agent_needs_first() {
     let pairs = format!("at most {MAX_WIRE_LIST} pairs");
     let said: [(&str, &[&str]); 25] = [
         ("merge_compose", &["MERGING", "alternative", "draft", "fork", "into", "\"landed\"", "\"reopened\"", "\"merged\"", "EDITING", "merge_land", "base_unknown", "held_lines", "isError"]),
-        ("merge_land", &["resolutions", "\"ispan.part\"", "\"landed\"", "\"restated\"", "supersede_refused", "head_moved", "window_parts_owed", "no_merge", "isError", "not undone"]),
+        ("merge_land", &["resolutions", "\"ispan.part\"", "\"landed\"", "\"restated\"", "leak_gate", "supersede_refused", "head_moved", "window_parts_owed", "no_merge", "isError", "not undone"]),
         (
             "merge_undo",
             &[
@@ -1347,7 +1369,7 @@ fn each_short_card_says_what_an_agent_needs_first() {
             ],
         ),
         ("publication_open", &["mint", "PANEL", "publication_count", "publication_confirm", "publication_cancel", "base_unrecorded"]),
-        ("publication_confirm", &["\"acknowledged\"", "\"restated\"", "\"refused\"", "no_panel"]),
+        ("publication_confirm", &["\"acknowledged\"", "\"restated\"", "\"refused\"", "leak_gate", "no_panel"]),
         ("publication_count", &["no_panel"]),
         ("publication_standing", &["at_head", "behind", "base_unrecorded"]),
         (
@@ -1841,7 +1863,7 @@ fn the_merge_references_state_the_shells_shapes() {
         assert!(list.contains(&said), "MERGING names the arm as {said:?}: {list}");
         named += 1;
     }
-    assert_eq!(named, 21, "every arm the shell declares");
+    assert_eq!(named, 22, "every arm the shell declares");
     assert!(reference(&catalog, "merge_compose").contains("MERGING names every arm"), "the compose reference sends its reader to the list");
     let publishing = topic(&catalog, "PUBLISHING");
     assert!(

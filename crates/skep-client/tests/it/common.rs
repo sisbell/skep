@@ -17,6 +17,7 @@ use skep_client::board::{sole_entry, Board};
 use skep_client::ceremony::claim::{self, ClaimOutcome, Claimed, NotebookOptions};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
+use skep_client::leak_gate::{look, Judged, Matter, OwnSecrets};
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::sheet::Label;
 use skep_client::store::{FileStore, KeyStore};
@@ -46,6 +47,21 @@ pub fn spawn_with(dir: &Path, local_trust: bool, media: MediaOptions) -> Skepd {
     let sd = embed(dir, 0, own, media, DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
     sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     sd
+}
+
+/// The secrets of an actor with no key store.
+pub static NO_KEYS: OwnSecrets = OwnSecrets::none();
+
+/// Returns `ispans` as the check for secrets judged them: over `words`, the
+/// new ones they place, in which it finds nothing.
+pub fn judged(words: &[u8], ispans: Vec<Value>) -> Judged {
+    judged_values(&words.chunks(1).collect::<Vec<_>>(), ispans)
+}
+
+/// [`judged`] over values, one a position.
+pub fn judged_values(values: &[&[u8]], ispans: Vec<Value>) -> Judged {
+    let answer = look(Matter::of_values("words typed by a test", values.iter().copied(), &NO_KEYS)).expect("no secret in them");
+    answer.over_values(values.iter().copied(), ispans).expect("the words looked through")
 }
 
 /// The daemon's own origin.
@@ -811,14 +827,17 @@ pub fn wire_policy_version(board: &Board, token: &Token, signer: &HybridSigner, 
     let base_address = base.as_deref().map(address);
     let shot_base = base_address.as_ref().map(|member| ShotBase { member, extent: copied });
     let body = entry_body_publication(entry_body_publish(values.iter().map(|value| ShotSegmentPiece::Value(value)), shot_base), &[]);
-    let ispans = [frames::shot_ispan(&draft, &first, values.len() as u64)];
+    let judged = judged_values(&values, vec![frames::shot_ispan(&draft, &first, values.len() as u64)]);
     let frame = frames::publication(&frames::PublishFrame {
-        doc: Some(&document),
-        draft: Some(&draft),
-        base: base.as_deref().map(|member| (member, copied)),
-        ispans: &ispans,
+        judged: &judged,
+        members: frames::PublishMembers {
+            doc: Some(&document),
+            draft: Some(&draft),
+            base: base.as_deref().map(|member| (member, copied)),
+            ..frames::PublishMembers::default()
+        },
         attest: Some(attest(&document, &body)),
-        ..frames::PublishFrame::default()
+        id: None,
     });
     acked(sent(&frame)?)
 }

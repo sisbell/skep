@@ -16,8 +16,9 @@
 //! journal the act cannot write into leaving the act standing, checked
 //! before the act's first write where named, `journal::check` the
 //! landing's check alone; and a landing write's id, its stem the digest of
-//! its text, admitted by the wire however many sides; and a file tree's
-//! record, into which nothing is landed and whose words no landing publishes.
+//! its text, admitted by the wire however many sides; a file tree's record,
+//! into which nothing is landed and whose words no landing publishes; and a
+//! shot that the check for secrets stops, with nothing written.
 
 use super::*;
 
@@ -1467,6 +1468,86 @@ fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
             fixed_width(&dialer, "fresh again");
         }
     }
+}
+
+/// Returns a token of a service's, put together as the test runs, in two
+/// halves, neither of which is one.
+fn a_token_in_halves() -> (String, String) {
+    (["gh", "p_", &"a1B2c3".repeat(3)].concat(), "d4E5f6".repeat(3))
+}
+
+/// A document of another account's.
+const THEIRS: &str = "1.0.2.0.65";
+
+/// The window-and-draft shape over other words: `D.1` holds `base`, the head
+/// `D.2` the base with "hello" of another account's document `THEIRS` placed
+/// after its fourth position and `more` after its last, and the draft `S` the
+/// base with `typed` after it.
+fn over_words(base: &str, more: &str, typed: &str) -> World {
+    let (n, m, t) = (base.len() as u64, more.len() as u64, typed.len() as u64);
+    let mut w = World::new();
+    w.text(D, 1, &format!("{base}{more}"));
+    w.text(THEIRS, 1, "hello");
+    w.text(S, 1, typed);
+    w.doc(THEIRS, true, "1.0.2", vec![ispan(THEIRS, 1, 5)]);
+    let head = vec![ispan(D, 1, 4), ispan(THEIRS, 1, 5), ispan(D, 5, n - 4 + m)];
+    w.doc(D, true, ACCOUNT, head.clone());
+    w.member(&format!("{D}.1"), vec![ispan(D, 1, n)], None);
+    w.member(&format!("{D}.2"), head, Some(n));
+    w.trunk_head.insert(D.to_string(), format!("{D}.2"));
+    w.doc(S, false, ACCOUNT, vec![ispan(D, 1, n), ispan(S, 1, t)]);
+    w.staged(S, &format!("{D}.1"), n);
+    w
+}
+
+/// A SHOT THE CHECK FOR SECRETS STOPS WRITES NOTHING. The words a shot makes
+/// public are the draft side's, looked through on the lines they will stand
+/// on in the merged list: a token typed there refuses the shot, told by its
+/// place in the draft; so does one whose first half the head holds already,
+/// though the shot sends its second half alone. Words the board withholds
+/// beside them are let stand and named. No publication, no record and no link
+/// goes out. The same token on the head's side is public already and stops
+/// nothing.
+#[test]
+fn a_shot_the_check_for_secrets_stops_writes_nothing() {
+    let (first, rest) = a_token_in_halves();
+    let token = format!("{first}{rest}");
+    let inputs = Inputs { sides: vec![Side::Draft { at: a(S), position: None }], ..race_inputs() };
+    let landed = |w: World, changed: &dyn Fn(&mut World)| {
+        let (dialer, board, signer, session) = signed_in(w);
+        let merged = compose(board, Some(session.token()), &inputs).expect("composed");
+        changed(&mut dialer.world());
+        dialer.clear();
+        // The window kept private, where the merger may not read it.
+        let answers = Answers { keep_private: dialer.world().withheld.iter().map(|doc| a(doc)).collect(), ..Answers::default() };
+        let landed = land(board, &merged, Landing::Shot { merger: merger(&session, &signer), draft: None, answers, journal: None });
+        if landed.is_err() {
+            assert!(["publish", "insert", "make_link"].iter().all(|op| dialer.frames(op).is_empty()), "nothing written: {:?}", dialer.ops());
+        }
+        landed
+    };
+    let stopped = |landed: Result<Landed, Refusal>| match landed {
+        Err(Refusal::LeakGate(stopped)) => stopped,
+        other => panic!("the check stops it: {other:?}"),
+    };
+    let told = |stopped: &crate::leak_gate::Stopped| stopped.matches.iter().map(ToString::to_string).collect::<Vec<_>>();
+    // Typed whole, on the draft's second line.
+    let whole = stopped(landed(over_words("the cat sat", "", &format!("\nkey {token}")), &|_| {}));
+    assert_eq!(told(&whole), [format!("draft {S}, line 2, position 17: a token of GitHub's")]);
+    assert!(whole.unjudged.is_empty() && whole.unlooked.is_empty(), "{whole:?}");
+    // Its first half in the words both sides hold, the rest typed after it.
+    let base = format!("the cat {first}");
+    let joined = stopped(landed(over_words(&base, "", &rest), &|_| {}));
+    assert_eq!(told(&joined), [format!("draft {S}, line 1, position 9: a token of GitHub's")]);
+    // The window withheld from the merger since the merge was composed.
+    let beside = stopped(landed(over_words(&base, "", &rest), &|w| {
+        w.withheld.insert(THEIRS.to_string());
+    }));
+    assert_eq!(told(&beside), told(&joined));
+    assert_eq!(beside.unlooked, [crate::leak_gate::Unlooked::Withheld(a(THEIRS))]);
+    // The head's own words, in the merge and on the line of the new ones.
+    let published = landed(over_words("the cat sat", &format!(" {token}"), "!!!"), &|_| {});
+    assert!(matches!(published, Ok(Landed::Member { .. })), "{published:?}");
 }
 
 /// EVERY CODE OF THE WIRE'S TABLE OF THE SHOT'S REFUSALS HAS ITS ARM IN THE

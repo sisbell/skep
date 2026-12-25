@@ -663,12 +663,22 @@ fn a_shots_body_is_composed_from_the_values_it_copies_in() {
 /// compose, which it refuses `attestation_invalid`.
 #[test]
 fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_builder() {
+    use skep_client::leak_gate::{look, Matter, OwnSecrets, Passage};
     use skep_client::publication::{Count, Piece, Price, Request, Ispan, Stretch};
     let g = Ground::over(Fake::default().text("1.0.1.0.64", "1.0.1.0.64.0.1", 1, "abcd"));
     let address = |text: &str| -> Address { parse_address(text).unwrap() };
     let (trunk, draft, other, member) = (address("1.0.1.0.1"), address("1.0.1.0.64"), address("1.0.9.0.1"), address("1.0.1.0.1.1"));
     let window = |first: u64, width: u64| Piece::Window { start: address(&format!("1.0.9.0.1.0.1.{first}")), width };
     let values = |text: &str| Piece::Values(text.bytes().map(|b| vec![b]).collect());
+    let ispans = vec![Ispan::new(draft.clone(), 1, 2), Ispan::new(other.clone(), 5, 1), Ispan::new(other.clone(), 6, 2), Ispan::new(draft.clone(), 3, 2)];
+    let pieces = vec![values("ab"), window(5, 1), window(6, 2), values("cd")];
+    // The check for secrets asked, as the library's own builder asks it.
+    let passages = ispans.iter().zip(&pieces).map(|(ispan, piece)| match piece {
+        Piece::Values(values) => Passage::new_words(ispan.clone(), None, values),
+        Piece::Window { .. } => Passage::apart(ispan.clone()),
+    });
+    let (own, token) = (OwnSecrets::none(), Token::parse(&"5a".repeat(16)).unwrap());
+    let answer = look(Matter::of_version(&draft, passages.collect(), &own, &token)).expect("no secret in them");
     let request = Request {
         doc: Some(trunk.clone()),
         mint: None,
@@ -683,11 +693,13 @@ fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_bu
         draft: Some(draft.clone()),
         also: Vec::new(),
         keep_base: false,
-        ispans: vec![Ispan::new(draft.clone(), 1, 2), Ispan::new(other.clone(), 5, 1), Ispan::new(other.clone(), 6, 2), Ispan::new(draft.clone(), 3, 2)],
+        version: ispans.clone(),
+        answer: Some(answer),
+        ispans,
         places: vec![None; 4],
         also_places: Vec::new(),
         stray_records: vec![0; 4],
-        pieces: vec![values("ab"), window(5, 1), window(6, 2), values("cd")],
+        pieces,
         entries: Vec::new(),
         retract: Vec::new(),
         originals: Vec::new(),
@@ -700,7 +712,7 @@ fn a_shot_naming_its_stretches_is_one_body_from_the_request_the_frame_and_the_bu
         as_of: 0,
     };
     // The client's body, and the composer's from the frame the client sends.
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     assert_eq!(frame["stretches"].as_array().map(Vec::len), Some(4), "{frame}");
     let by_request = request.shot_body();
     let by_frame = g.composer().publish_body(&frame, "1.0.1.0.1").unwrap();

@@ -23,6 +23,20 @@ const DAYS_TO_2100: u64 = 130 * 365 + 32;
 /// less the 60 century years no 400 divides.
 const DAYS_TO_10000: u64 = 8_030 * 365 + 1_947;
 
+/// Checks the line of a publication that the check for secrets stopped.
+///
+/// It is one line: the tool, each secret by its kind and its place, and what
+/// could not be judged by its place alone. No hash of a file is in it, and no
+/// name of one, no list and no act.
+#[test]
+fn a_secret_in_the_words_is_one_line_by_its_kind_and_its_place() {
+    let (_, line) = crate::server::stopped_at_secrets("publication_confirm", &crate::server::tests::an_answer_the_check_stopped()).expect("the check's own answer");
+    assert_eq!(
+        logged(UNIX_EPOCH, line).trim_end(),
+        format!("{EPOCH}`publication_confirm` published nothing: the check for secrets found a token of GitHub's in draft 1.0.1.0.64, line 3, position 41; a private key in draft 1.0.1.0.64, position 90; something it could not judge in draft 1.0.1.0.64, line 7, position 120; something it could not judge")
+    );
+}
+
 /// A flag a thread raises once and another waits on.
 type Flag = Arc<(Mutex<bool>, Condvar)>;
 

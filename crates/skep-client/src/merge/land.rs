@@ -48,6 +48,11 @@
 //! refused [`Refusal::HeadHolds`] before its values are read, nothing sent:
 //! it would mint a version identical to the head for good, as a merge
 //! composed again on the head its own lost-acknowledged shot minted would.
+//! The draft side's words, which the shot makes public, are looked through for
+//! secrets on the lines they will stand on, before the request is written out:
+//! at a match, and at anything the check could not judge, the shot is refused
+//! [`Refusal::LeakGate`] with nothing sent, so no claim, no record and no
+//! journal of the merge is written.
 //! The frame and
 //! its body go through the publication composition's request builder
 //! (`crate::publication::Request`) with one deposit list — `supersede`, the
@@ -508,6 +513,8 @@ pub const SHOT_BODY_BUDGET: usize = 8 * 1024 * 1024;
 ///   answered list whole, nothing sent, then the value
 ///   reads', [`Refusal::BodyOverBudget`] where the body their bytes compose
 ///   passes [`SHOT_BODY_BUDGET`], nothing sent,
+///   [`Refusal::LeakGate`] where the check for secrets stops the draft side's
+///   words, nothing sent,
 ///   [`Refusal::WindowPartsOwed`] naming a part a record names
 ///   since its answer was given (the re-read just before the send),
 ///   [`Refusal::WindowWithheld`],

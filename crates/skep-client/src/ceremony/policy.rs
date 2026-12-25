@@ -38,9 +38,12 @@
 //!
 //! The file is judged before any write ([`check_policy`]): its size against
 //! the cap and its bytes by the shared parser, so a file that would stand
-//! as no policy is never published. The write resumes by reading: where the
-//! standing version already holds the file's bytes, nothing is published
-//! and the answer says so.
+//! as no policy is never published. The check for secrets then looks through
+//! it whole ([`look_through`]), ahead of the first of the four acts, which is
+//! public itself; so a file whose bytes stand published already is looked
+//! through too. The write resumes by reading: where the standing version
+//! already holds the file's bytes, nothing is published and the answer says
+//! so.
 
 use std::fmt;
 
@@ -54,6 +57,7 @@ use crate::board::{acked_addr, acked_at, frames, Answer, Board, Rejection, Token
 use crate::ceremony::deposit::{closed_face, next_content_ordinal, shape_face};
 use crate::ceremony::handshake::Session;
 use crate::halt::Halt;
+use crate::leak_gate::{look, Answer as Looked, Matter, OwnSecrets, Stopped, Unanswered};
 use crate::sign::{fresh_bytes, Signer};
 
 /// The most bytes a door's policy document carries: 16 KiB.
@@ -304,6 +308,55 @@ pub fn check_policy(text: &[u8]) -> Result<AdmissionPolicy, Halt> {
     })
 }
 
+/// Looks a policy file through for secrets: the whole of it, all of it new.
+///
+/// `own` are this machine's own secrets, and `token` the session's that
+/// publishes it, where one is open.
+///
+/// # Errors
+///
+/// [`Stopped`], as [`look`]'s.
+pub fn look_through(text: &[u8], own: &OwnSecrets, token: Option<&Token>) -> Result<Looked, Stopped> {
+    let matter = Matter::of_text("the policy", text, own);
+    look(match token {
+        Some(token) => matter.under(token),
+        None => matter,
+    })
+}
+
+/// Why [`set_policy`] published nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyRefusal {
+    /// The check for secrets stopped it, before any write.
+    LeakGate(Stopped),
+    /// Any other halt.
+    Halt(Halt),
+}
+
+impl From<Halt> for PolicyRefusal {
+    fn from(halt: Halt) -> PolicyRefusal {
+        PolicyRefusal::Halt(halt)
+    }
+}
+
+impl From<Stopped> for PolicyRefusal {
+    fn from(stopped: Stopped) -> PolicyRefusal {
+        PolicyRefusal::LeakGate(stopped)
+    }
+}
+
+/// The halt's own words, or the check's lines.
+impl fmt::Display for PolicyRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PolicyRefusal::LeakGate(stopped) => stopped.fmt(f),
+            PolicyRefusal::Halt(halt) => halt.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for PolicyRefusal {}
+
 /// What [`set_policy`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicySet {
@@ -327,7 +380,9 @@ pub struct PolicySet {
 /// It is the module's four acts, in order, from `session`, the door
 /// account's own signed session, each attested where the board owes it
 /// under `signer`, the session's key. The file is judged first
-/// ([`check_policy`]). The document is then created where it is absent;
+/// ([`check_policy`]) and looked through for secrets ([`look_through`]),
+/// `own` and the session's token among them. The document is then created
+/// where it is absent;
 /// where the version standing already holds exactly these bytes nothing
 /// more is written, and the answer says so
 /// ([`PolicySet::published`]). Otherwise a draft is staged from the
@@ -337,15 +392,18 @@ pub struct PolicySet {
 ///
 /// # Errors
 ///
-/// In order: [`check_policy`]'s halts, before any write; the creation's
+/// In order: [`check_policy`]'s halts and the check for secrets'
+/// ([`PolicyRefusal::LeakGate`]), before any write; the creation's
 /// (`create_well_known_document`); [`read_policy`]'s; the session closed at
 /// any act; a board with no `H.1`; an `attestation_*` refusal faced as this
 /// client's own frame; a publication that landed beside the chain, another
 /// version having been published first; any other refusal, the board's;
 /// and an answer of a shape this client does not know.
-pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, text: &[u8]) -> Result<PolicySet, Halt> {
-    // Judged before any write (REG-4.139).
+pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, text: &[u8], own: &OwnSecrets) -> Result<PolicySet, PolicyRefusal> {
+    // Judged before any write (REG-4.139), the creation's among them, which is
+    // public (PUB-2831).
     let policy = check_policy(text)?;
+    let looked = look_through(text, own, Some(session.token()))?;
     let words = std::str::from_utf8(text).map_err(|_| Halt::face("the policy file is not UTF-8", "the parser admitted bytes that are no text", "this is a fault in this client; nothing was written"))?;
     let door = session.account().to_string();
     // Each act its own id: the board answers a repeated id its first
@@ -381,7 +439,8 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
         return Err(match Rejection::of_one(&staged) {
             Some(r) => r.refused_one(&staged),
             None => shape_face(&staged),
-        });
+        }
+        .into());
     };
     // The base the board records for the draft: the head member and the
     // count the copy took of it, or the memberless document.
@@ -398,10 +457,11 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
             "this board has no H.1 yet, so the policy cannot be published from this session",
             "a publication carries an `attest` naming `H.1`'s pair as its board term, and the board answers no head",
             "retry once the board has written its head; the draft this run staged is private and is never read",
-        ));
+        )
+        .into());
     };
     let frame_fault = || Halt::face("the publication's frame could not be composed", "an address of the publication did not parse", "this is this client's frame; nothing was published");
-    let (own, trunk) = (parse_address(&door).ok_or_else(frame_fault)?, parse_address(&document).ok_or_else(frame_fault)?);
+    let (account, trunk) = (parse_address(&door).ok_or_else(frame_fault)?, parse_address(&document).ok_or_else(frame_fault)?);
     let base_address = match &shot_base {
         Some((member, _)) => Some(parse_address(member).ok_or_else(frame_fault)?),
         None => None,
@@ -412,16 +472,19 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
     };
     let pieces = text.iter().map(|byte| ShotSegmentPiece::Value(std::slice::from_ref(byte)));
     let body = entry_body_publication(entry_body_publish(pieces, signed_base), &[]);
-    let ispans = [frames::shot_ispan(&draft, &first, text.len() as u64)];
+    // The words the board was handed are the ones looked through.
+    let judged = looked.over_text(text, vec![frames::shot_ispan(&draft, &first, text.len() as u64)]).map_err(unanswered_face)?;
     let publish_id = id("publish");
     let frame = frames::publication(&frames::PublishFrame {
-        doc: Some(&document),
-        draft: Some(&draft),
-        base: shot_base.as_ref().map(|(member, extent)| (member.as_str(), *extent)),
-        ispans: &ispans,
-        attest: Some(attest_member(term, &own, DocTerm::One(&trunk), &body, signer)),
+        judged: &judged,
+        members: frames::PublishMembers {
+            doc: Some(&document),
+            draft: Some(&draft),
+            base: shot_base.as_ref().map(|(member, extent)| (member.as_str(), *extent)),
+            ..frames::PublishMembers::default()
+        },
+        attest: Some(attest_member(term, &account, DocTerm::One(&trunk), &body, signer)),
         id: Some(&publish_id),
-        ..frames::PublishFrame::default()
     });
     let v = op(&frame, "publishing the policy")?;
     let version = match (acked_addr(&v), Rejection::of(&v)) {
@@ -431,10 +494,11 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
                 "the board judged the publication's attest and refused",
                 format!("{}: the frame this client composed did not verify under the set that opens the account as of the base, or the board had no head", r.token()),
                 "this is this client's frame and never your act; `board_unavailable` is a reorder — retry once the head is written. Nothing was published",
-            ))
+            )
+            .into())
         }
-        (None, Some(r)) => return Err(r.refused(&v)),
-        (None, None) => return Err(shape_face(&v)),
+        (None, Some(r)) => return Err(r.refused(&v).into()),
+        (None, None) => return Err(shape_face(&v).into()),
     };
     let next = format!("{document}.{}", chain.versions.len() + 1);
     if version != next {
@@ -442,9 +506,15 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
             format!("the policy was published beside the chain, as {version}, and the door's standing policy did not move"),
             format!("another version was published while this run staged its own, so this one landed off the version it was staged from and not as {next}"),
             "run it again: it reads the version standing now and publishes after it",
-        ));
+        )
+        .into());
     }
     Ok(PolicySet { document, created: created.created, version, published: true, at: acked_at(&v), policy })
+}
+
+/// The words to publish are not the ones looked through.
+fn unanswered_face(unanswered: Unanswered) -> Halt {
+    Halt::face("the policy was not published", unanswered.to_string(), "this is a fault in this client; nothing was published")
 }
 
 #[cfg(test)]

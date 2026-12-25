@@ -15,8 +15,15 @@
 //! stop would leave, what is for good, how the folder stands to its commit,
 //! and what is not known.
 //!
+//! **What the check for secrets found** stands last, at every plan: each match
+//! a line of its own, by its place and its kind (SOURCE-CLIENT-1250), with what
+//! it could not judge and what it did not look into; and where nothing was
+//! found, the kinds that were looked for.
+//!
 //! **A name is shown as its text**, or, where it is no text a terminal may
-//! carry, with each byte escaped ([`shown`]).
+//! carry, with each byte escaped ([`shown`]); and a secret that stands in a
+//! name is struck out of all that is said here, its rows and its document
+//! among them (`Struck`).
 
 use std::fmt::Write;
 
@@ -26,6 +33,7 @@ use super::statement::commit_of;
 use super::uploads::Room;
 use super::Plan;
 use crate::hex;
+use crate::leak_gate::{judged_by, none_found, Match, Place, Stopped, Unjudged, Unlooked, LIST, NONE_LET_BY, VERSION};
 use crate::media::upload::Upload;
 use crate::share::Grantee;
 use crate::tree::home::{Came, Listed, Moment};
@@ -78,7 +86,63 @@ impl Plan {
 
     /// Says what the act would do, in one sentence.
     pub fn sentence(&self) -> String {
-        format!("Nothing was written: this import would {}.", self.brings(["bring in", "leave out"]))
+        self.struck().over(&format!("Nothing was written: this import would {}.", self.brings(["bring in", "leave out"])))
+    }
+
+    /// Returns what strikes out each secret that a name of this plan holds.
+    pub(in crate::tree) fn struck(&self) -> Struck {
+        Struck::of(&self.matches)
+    }
+
+    /// Returns whether the check for secrets stops the act that this plan is
+    /// of: a published import at a match, and at anything it could not judge.
+    /// A private one it never stops (PUB-2841).
+    pub fn stops(&self) -> bool {
+        self.published && !(self.matches.is_empty() && self.not_judged.is_empty())
+    }
+
+    /// Says what the check for secrets found and what it could not judge, a
+    /// line each, with what can be done; nothing where there is neither.
+    pub fn found(&self) -> Vec<String> {
+        if self.matches.is_empty() && self.not_judged.is_empty() {
+            return Vec::new();
+        }
+        let mut lines = vec![match self.matches.len() as u64 {
+            0 => "The check for secrets could not judge all of what would come in:".to_string(),
+            n => format!("The check for secrets found {} in what would come in:", several(n, "secret", "secrets")),
+        }];
+        lines.extend(self.matches.iter().map(|one| format!("  {one}")));
+        lines.extend(self.not_judged.iter().map(|one| format!("  not judged: {one}")));
+        lines.push(sentence(&judged_by()));
+        if self.published {
+            lines.push("A published import is stopped by this, and nothing of it is published.".to_string());
+            lines.push("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and that it has not gone out. What is done next is that person's to say.".to_string());
+        } else {
+            lines.push("A private import is told this and goes on: what it brings in stays on this board for good, for whoever can read the tree.".to_string());
+            lines.push("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and that the import is a private one. What is done next is that person's to say.".to_string());
+        }
+        let stopped = Stopped { matches: self.matches.clone(), unjudged: self.not_judged.clone(), unlooked: Vec::new() };
+        lines.extend(stopped.acts_on_files().iter().enumerate().map(|(n, act)| format!("  {}. {act}", n + 1)));
+        if self.published && !self.matches.is_empty() {
+            lines.push(sentence(NONE_LET_BY));
+        }
+        lines
+    }
+
+    /// Says all that the check for secrets has to say of the plan.
+    fn secrets(&self) -> Vec<String> {
+        let mut lines = self.found();
+        if lines.is_empty() {
+            lines.push(sentence(&none_found()));
+            if self.published {
+                lines.push("That is no promise for the act: the files, and what is looked for, can change before it.".to_string());
+            }
+        }
+        let packed: Vec<&str> = self.not_looked_into.iter().filter_map(|one| if let Unlooked::Packed(path) = one { Some(path.as_str()) } else { None }).collect();
+        if !packed.is_empty() {
+            lines.push(format!("Not looked into, since {} not text: {}. {} bytes were looked through as they stand, and nothing that is packed in {} was.", told(packed.len() as u64, "it is", "they are"), packed.join(", "), told(packed.len() as u64, "Its", "Their"), told(packed.len() as u64, "it", "them")));
+        }
+        lines
     }
 
     /// Says what comes in, as what, and how much does not.
@@ -100,7 +164,7 @@ impl Plan {
         lines.extend(self.opening());
         lines.extend(self.left_out());
         lines.extend(self.closing());
-        lines
+        self.struck().over_all(lines)
     }
 
     /// Returns a row for each path left out.
@@ -134,7 +198,7 @@ impl Plan {
             lines.extend(self.followed());
             lines.push(self.emails());
         } else {
-            lines.push(PRIVATE.to_string());
+            lines.push(self.private());
             lines.extend(self.readers());
             lines.push(STOPPED.to_string());
         }
@@ -154,8 +218,22 @@ impl Plan {
             Origin::Folder(folder) => lines.extend(self.folder(folder)),
         }
         lines.extend(self.names());
-        lines.push("No check for secrets was made: look through the files above for a key or a password.".to_string());
+        lines.extend(self.secrets());
         lines
+    }
+
+    /// Returns the line of a private import: who reads it, and what it is.
+    ///
+    /// Anything running on the board's machine reads it while the board trusts
+    /// that machine (PUB-1953). Where whether it does is not known, the line
+    /// names no machine, and does not say that none reads.
+    fn private(&self) -> String {
+        let machine = if self.told.trusts_its_machine == Ok(true) { ", anything running on the machine this board runs on" } else { "" };
+        format!(
+            "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever grant it{machine} and whoever runs this board can read it. \
+             Everyone else can see how many documents it makes and that they are yours, and nothing of their words. What it brings in stays on this board for good. It keeps no history: \
+             an older state shows what its files hold now. A dry run shows first what would come in."
+        )
     }
 
     /// Says which board the act writes to, and as whom (TREE-1485).
@@ -268,7 +346,7 @@ impl Plan {
         let n = self.addresses;
         let mut line = format!("{} {} in these files, and will be published as {}.", several(n, "e-mail address", "e-mail addresses"), told(n, "stands", "stand"), told(n, "it stands", "they stand"));
         if self.uploads.files > 0 {
-            line += " The files sent by upload were not searched.";
+            line += " The files sent by upload were not searched for addresses.";
         }
         line
     }
@@ -389,7 +467,7 @@ impl Plan {
     pub fn said(&self) -> Vec<String> {
         let mut lines = self.opening();
         lines.extend(self.closing());
-        lines
+        self.struck().over_all(lines)
     }
 
     /// Returns the plan as rows, each one line of text.
@@ -409,7 +487,7 @@ impl Plan {
         }));
         rows.extend(self.left_out());
         rows.extend(self.closing());
-        rows
+        self.struck().over_all(rows)
     }
 
     /// Returns the whole plan as one JSON document.
@@ -446,6 +524,12 @@ impl Plan {
             "positions": self.words.positions,
             "editions": self.editions.as_ref().filter(|_| self.published).map(Vec::len),
             "e_mail_addresses": self.addresses,
+            "matches": self.matches.iter().map(found).collect::<Vec<Value>>(),
+            "not_judged": self.not_judged.iter().map(not_judged).collect::<Vec<Value>>(),
+            "not_looked_into": self.not_looked_into.iter().map(|one| match one {
+                Unlooked::Packed(path) => path.clone(),
+                Unlooked::Withheld(document) => document.to_string(),
+            }).collect::<Vec<String>>(),
             "uploads": {
                 "files": uploads.files,
                 "bytes": uploads.sum,
@@ -467,6 +551,7 @@ impl Plan {
                 members.insert("git".to_string(), git);
             }
         }
+        self.struck().over_value(&mut document);
         document
     }
 
@@ -505,15 +590,86 @@ impl Plan {
     }
 }
 
-/// The line of a private import.
-const PRIVATE: &str = "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever \
-     grant it and whoever runs this board can read it. What it brings in stays on this board for good. It keeps no history: an older state \
-     shows what its files hold now. A dry run shows first what would come in.";
-
 /// What a private import that stops leaves, said while it can still be left
 /// undone.
 const STOPPED: &str = "If it stops after its first write, a private tree with no state stays on this board, with what came in until then: \
      `skep import --continue` goes on with it, and `skep import --abandon` gives it up.";
+
+/// Returns `text` as a sentence: a capital first, and a stop at its end.
+pub(in crate::tree) fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut said: String = chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default();
+    if !said.ends_with('.') {
+        said.push('.');
+    }
+    said
+}
+
+/// The check for secrets, as the document of a run that it stopped names it.
+pub(in crate::tree) fn the_check() -> Value {
+    json!({"check": "leak_gate", "list": LIST, "version": VERSION})
+}
+
+/// Strikes out of what is said each secret that a name holds.
+///
+/// A path, a label or a pattern is told by its own text all through a plan;
+/// one that holds a secret is told with that part of it gone, in each spelling
+/// a name is given in: as its text, with its bytes escaped, and in hexadecimal.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub(in crate::tree) struct Struck {
+    spellings: Vec<String>,
+}
+
+/// What stands in the place of a secret that was struck out.
+const STRUCK: &str = "(a secret)";
+
+impl Struck {
+    fn of(matches: &[Match]) -> Struck {
+        let mut spellings: Vec<String> = matches
+            .iter()
+            .filter_map(Match::in_a_name)
+            .flat_map(|secret| [String::from_utf8_lossy(secret).into_owned(), secret.escape_ascii().to_string(), hex::encode(secret)])
+            .filter(|spelling| !spelling.is_empty())
+            .collect();
+        // The longest first: one spelling may stand in another.
+        spellings.sort_by_key(|spelling| std::cmp::Reverse(spelling.len()));
+        spellings.dedup();
+        Struck { spellings }
+    }
+
+    /// Returns `text` with every spelling struck out.
+    pub(in crate::tree) fn over(&self, text: &str) -> String {
+        self.spellings.iter().fold(text.to_string(), |text, spelling| text.replace(spelling, STRUCK))
+    }
+
+    /// Returns each of `lines` so.
+    pub(in crate::tree) fn over_all(&self, lines: Vec<String>) -> Vec<String> {
+        if self.spellings.is_empty() {
+            return lines;
+        }
+        lines.iter().map(|line| self.over(line)).collect()
+    }
+
+    /// Strikes them out of every text in `value`.
+    pub(in crate::tree) fn over_value(&self, value: &mut Value) {
+        if self.spellings.is_empty() {
+            return;
+        }
+        match value {
+            Value::String(text) => *text = self.over(text),
+            Value::Array(values) => values.iter_mut().for_each(|value| self.over_value(value)),
+            Value::Object(members) => members.values_mut().for_each(|value| self.over_value(value)),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+}
+
+/// It prints how many it holds, and none of them.
+impl std::fmt::Debug for Struck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Struck({})", self.spellings.len())
+    }
+}
 
 /// Returns who a grant is to, as a person reads it.
 fn reader(grantee: &Grantee) -> String {
@@ -653,6 +809,31 @@ fn entry(entry: &Entry) -> Value {
         }
         Content::Symlink { target } => put(&mut members, "target", target),
     }
+    Value::Object(members)
+}
+
+/// Returns a place as the members of a document, `null` for each that is not
+/// known; a name that holds a secret, by what it is, in the place of its path.
+fn at(place: Option<&Place>) -> [(&'static str, Value); 3] {
+    let (path, line, commit) = match place {
+        Some(Place::File { path, line, commit }) => (Some(path.clone()), *line, commit.clone()),
+        Some(place) => (Some(place.to_string()), None, None),
+        None => (None, None, None),
+    };
+    [("path", json!(path)), ("line", json!(line)), ("commit", json!(commit))]
+}
+
+/// Returns a match as the document gives it: its kind and its place.
+fn found(one: &Match) -> Value {
+    let mut members: Map<String, Value> = at(Some(&one.place)).into_iter().map(|(name, value)| (name.to_string(), value)).collect();
+    members.insert("kind".to_string(), json!(one.kind.told()));
+    Value::Object(members)
+}
+
+/// Returns a thing that was not judged so: what it is, and its place.
+fn not_judged(one: &Unjudged) -> Value {
+    let mut members: Map<String, Value> = at(one.place()).into_iter().map(|(name, value)| (name.to_string(), value)).collect();
+    members.insert("what".to_string(), json!(one.to_string()));
     Value::Object(members)
 }
 

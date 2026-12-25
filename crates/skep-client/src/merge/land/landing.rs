@@ -7,6 +7,7 @@
 use skep_address::Address;
 
 use crate::board::Token;
+use crate::leak_gate::OwnSecrets;
 use crate::merge::windows::{Answers, WindowPart};
 use crate::sign::Signer;
 
@@ -17,7 +18,7 @@ use crate::sign::Signer;
 /// through"). They are taken as facts, never as the ceremony's own session
 /// type, which this module does not name: the embedder opens the session
 /// with a content scope through the handshake and lends its token, its
-/// account and its signer here.
+/// account and its signer here, with the secrets its key store holds.
 #[derive(Clone, Copy)]
 pub struct Merger<'a> {
     /// The signed session's token — what every write presents.
@@ -31,6 +32,16 @@ pub struct Merger<'a> {
     ///
     /// It is the shot's hand.
     pub signer: &'a dyn Signer,
+    /// The secrets this client itself holds, which no shot carries.
+    pub own: &'a OwnSecrets,
+}
+
+impl<'a> Merger<'a> {
+    /// Returns the merger who acts as `account` in the session `token` names,
+    /// by the hand of `signer`.
+    pub fn new(token: &'a Token, account: &'a str, signer: &'a dyn Signer, own: &'a OwnSecrets) -> Merger<'a> {
+        Merger { token, account, signer, own }
+    }
 }
 
 /// How a merge lands (the merge record's §7, `Landing`).

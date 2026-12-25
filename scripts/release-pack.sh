@@ -3,7 +3,8 @@
 # in: the four binaries a person downloads — `skepd`, `skep`, `skep-mcp` and
 # `skep-provision` (the development tools ship to no one, so `skep-dev` stays
 # out) — each answering `--version` with the crate version and the commit
-# built from, stripped, beside a README and the two license texts, in
+# built from, stripped, beside a README, the two license texts and the notice
+# of what is taken from others, in
 # `skep-<version>-<triple>.tar.gz`; the archive's SHA-256 line appended to
 # `SHA256SUMS` beside it; and the archive then checked as a download is
 # checked (release-check.sh), which is this script's last step. The release
@@ -84,11 +85,11 @@ rm -rf "$OUT/$NAME" && mkdir -p "$OUT/$NAME" || exit 1
 for b in skepd skep skep-mcp skep-provision; do
   cp "$BIN/$b" "$OUT/$NAME/$b" || { echo "release-pack: no $BIN/$b" >&2; exit 1; }
 done
-cp LICENSE-MIT LICENSE-APACHE "$OUT/$NAME/" || exit 1
+cp LICENSE-MIT LICENSE-APACHE crates/skep-client/THIRD-PARTY.md "$OUT/$NAME/" || exit 1
 
 # THE ARCHIVE's README: what the four are, the kept notebook's recipe
 # cited to the RUNBOOK and not restated, the Windows sentence, where the
-# checksums are, the license line.
+# checksums are, the license line and the third-party notice.
 cat > "$OUT/$NAME/README" <<EOF
 skep $VERSION for $TRIPLE, built from commit $SKEP_GIT_SHA
 https://github.com/sisbell/skep
@@ -127,7 +128,9 @@ browser downloaded is quarantined and refused at launch — download with
 curl, or clear the attribute (xattr -d com.apple.quarantine <file>).
 
 License: MIT OR Apache-2.0, at your option; the texts are LICENSE-MIT and
-LICENSE-APACHE beside this file.
+LICENSE-APACHE beside this file. The forms by which skep tells the tokens of
+known services before it publishes are taken from gitleaks, under the MIT
+license: THIRD-PARTY.md beside this file holds its notice.
 EOF
 
 # One tar.gz named for the directory it holds. COPYFILE_DISABLE keeps

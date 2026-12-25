@@ -49,7 +49,9 @@
 //! whole vector set by the module's own acts — over a claimed permissive board;
 //! `heavy_links` runs each walk that reads an account's credential records, and
 //! the two that read a supersession trail, beside links another account wrote
-//! too heavy for any answer.
+//! too heavy for any answer; `leak_gate` drives the check for secrets — a
+//! policy it stops, with not one request sent, and every source and test file
+//! of the four crates that carry it to a person, which hold no whole secret.
 
 mod backup;
 mod claim;
@@ -62,6 +64,7 @@ mod handshake;
 mod heavy_links;
 mod hire;
 mod hosted;
+mod leak_gate;
 mod lists;
 mod loss;
 mod media;

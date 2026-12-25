@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::board::frames::{self, PublishFrame};
+use crate::board::frames::{self, PriceFrame, PublishMembers};
 use crate::board::{answers, off_the_wire, Board, LinkSpan, Rejection};
 use crate::halt::Halt;
 use crate::tree::source::{Content, Entry};
@@ -54,8 +54,8 @@ impl EditionBound {
     /// Those of [`Board::guest`]; the board's refusal; and an answer that is
     /// no price.
     pub fn read(board: &Board, account: &str) -> Result<EditionBound, Halt> {
-        let mint = PublishFrame { account: Some(account), mint: true, ..PublishFrame::default() };
-        let answer = board.guest(&frames::publish_cost(frames::publication(&mint)))?;
+        let mint = PublishMembers { account: Some(account), mint: true, ..PublishMembers::default() };
+        let answer = board.guest(&frames::price(&PriceFrame { ispans: &[], members: mint }))?;
         if let Some(refused) = Rejection::of(&answer) {
             return Err(refused.refused(&answer));
         }

@@ -72,10 +72,11 @@ pub enum Stop {
     /// and no halt's face of its own: the first line is what the person
     /// reads.
     Refusal(String),
-    /// An act on a tree that did not end well: what the library says of it,
-    /// its lines as written, and the exit status it gives that ending
-    /// (SOURCE-CLIENT-1273 to 1290). A refusal of the client's own is 3 there,
-    /// the board having refused nothing.
+    /// An act that the client itself ended: what the library says of it, its
+    /// lines as written, and the exit status of that ending. It is an act on a
+    /// tree that did not end well (SOURCE-CLIENT-1273 to 1290), or one that the
+    /// check for secrets stopped. A refusal of the client's own is 3, the board
+    /// having refused nothing.
     Ended {
         said: String,
         code: i32,

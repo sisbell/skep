@@ -97,6 +97,27 @@ fn a_published_journal_is_the_boards_refusal_in_the_commands_words() {
     }
 }
 
+/// Checks that a shot the check for secrets stopped ends 3, and that a moved
+/// head ends 1 as every verdict of the board's does.
+///
+/// The lines are the library's, each match by its kind and its place, and no
+/// code of the board's among them: it was sent nothing.
+#[test]
+fn a_shot_the_check_for_secrets_stops_ends_three() {
+    use skep_client::leak_gate::{look, Matter, OwnSecrets};
+    let secret = ["gh", "p_", &"a1B2c3".repeat(6)].concat();
+    let stopped = look(Matter::of_text("the policy", secret.as_bytes(), &OwnSecrets::none())).expect_err("a secret in it");
+    for step in [Step::Publish, Step::Draft, Step::Restore] {
+        let Stop::Ended { said, code } = refused(Refusal::LeakGate(stopped.clone()), step) else { panic!("an ending of the client's own") };
+        assert_eq!(code, 3);
+        assert_eq!(said.lines().map(str::trim).collect::<Vec<_>>(), stopped.lines(Paths::Told).iter().map(|line| line.trim()).collect::<Vec<_>>());
+        assert!(said.contains("the policy, line 1: a token of GitHub's") && !said.contains(&secret), "{said}");
+    }
+    assert_eq!(finish(Err(refused(Refusal::LeakGate(stopped), Step::Publish))), 3);
+    let moved = Refusal::SupersedeRefused { index: 0, cause: SupersedeCause::HeadMoved { head: None } };
+    assert_eq!(finish(Err(refused(moved, Step::Publish))), 1);
+}
+
 /// Checks that a shot too large for one request is the board's refusal
 /// `payload_too_large`, exit 1, its detail the library's words naming
 /// the body's size and the most — never a halt of this library's own.

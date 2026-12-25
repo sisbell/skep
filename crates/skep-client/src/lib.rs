@@ -171,6 +171,14 @@
 //!   key's for a grant, the grant's for a revocation — and sends no
 //!   duplicate; a lost acknowledgement is read back, never re-sent. Beside
 //!   the ceremonies and naming none: a grant is no credential.
+//! * [`leak_gate`] — the check for secrets that every act which publishes
+//!   asks first, on the person's own machine (PUB-2831, PUB-2976): `look`,
+//!   over the words an act would make public and the lines they will stand
+//!   on, by a short list of six kinds, `leak_gate::kinds`, and by the keys
+//!   and the session of this very client, `leak_gate::own_keys`. It takes no
+//!   board. Its answer is a value that nothing else makes, and the frame of a
+//!   publication asks for it (`PATTERNS.md`, SP-41); what stops an act is
+//!   told by kind and place, never by the secret.
 //!
 //! Behind the default-off `search` feature — the shell's half of search
 //! (`client.md` §4e; the index itself is `skep-search`'s):
@@ -269,6 +277,8 @@ mod hex;
 
 #[cfg(feature = "acting")]
 pub mod ceremony;
+#[cfg(feature = "acting")]
+pub mod leak_gate;
 #[cfg(feature = "acting")]
 pub mod person;
 #[cfg(feature = "acting")]

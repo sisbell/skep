@@ -40,6 +40,7 @@ use super::{ended, first_line, key_of_source, listed_with, open, shown_all, Act,
 use crate::address::account_of;
 use crate::board::frames::{T_EXECUTABLE, T_PATH, T_PIECE, T_SYMLINK};
 use crate::board::{frames, Board, ChangesQuery, Walked};
+use crate::leak_gate::NO_SECRETS;
 use crate::meta::Link;
 use crate::publication::StoredIspan;
 use crate::tree::home::{designated_by, Came, Listed};
@@ -305,7 +306,8 @@ pub fn abandon(board: &Board, which: &Stopped, seat: &mut dyn Seat) -> Answer {
         Ok(opened) => opened,
         Err(none) => return ended(Answer::new(), wanted.act, none.stop),
     };
-    let mut run = Run::new(board, &session, &wanted, seat, &super::record::System);
+    // It brings nothing in, so nothing is compared with a secret.
+    let mut run = Run::new(board, &session, &wanted, &NO_SECRETS, seat, &super::record::System);
     let given_up = run.given_up(which);
     let Run { answer, .. } = run;
     match given_up {

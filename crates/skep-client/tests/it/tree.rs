@@ -24,6 +24,7 @@ use skep_client::address::parse_address;
 use skep_client::board::frames::{self, T_PIECE, T_SNAPSHOT, T_TREE_DESIGNATION};
 use skep_client::board::{acked_addr, link_value, Answer, Board, LinkValue, Token};
 use skep_client::ceremony::handshake::Session;
+use skep_client::leak_gate::{look, File, Matter};
 use skep_client::media::upload::Sender;
 use skep_client::meta::{self, Form};
 use skep_client::publication::StoredIspan;
@@ -34,7 +35,7 @@ use skep_signature::HybridSigner;
 use skepd::Skepd;
 use tempfile::TempDir;
 
-use crate::common::{claimed_and_signed_in, mint, sole, typed_at};
+use crate::common::{claimed_and_signed_in, mint, sole, typed_at, NO_KEYS};
 
 mod import;
 mod reading;
@@ -128,7 +129,14 @@ impl Rig {
     /// Publishes a version of `doc`: `runs` its whole arrangement, or, with
     /// `change`, what replaces that many positions of the base from that one.
     fn version(&self, doc: &str, base: Option<(&str, u64)>, change: Option<(u64, u64)>, runs: &[Run<'_>]) -> String {
+        self.version_with(doc, base, change, runs, &[])
+    }
+
+    /// Publishes a version as [`Rig::version`] does, `files` the stored files
+    /// that the new cells among its runs name.
+    fn version_with(&self, doc: &str, base: Option<(&str, u64)>, change: Option<(u64, u64)>, runs: &[Run<'_>], files: &[File<'_>]) -> String {
         let (mut ispans, mut values, mut draft): (Vec<Value>, Vec<Vec<u8>>, Option<String>) = Default::default();
+        let mut new: Vec<Vec<u8>> = Vec::new();
         for run in runs {
             match run {
                 Run::New { atom, text } => {
@@ -137,8 +145,9 @@ impl Rig {
                     let count = atom.iter().len() + text.len();
                     let image = read(self.board, Some(&self.bare), &frames::image(&staged, 1, count as u64));
                     ispans.extend(image["ispans"].as_array().unwrap().iter().map(|run| frames::shot_ispan(&staged, run["i_start"].as_str().unwrap(), run["width"].as_str().unwrap().parse().unwrap())));
-                    values.extend(atom.iter().map(|atom| atom.as_bytes().to_vec()));
-                    values.extend(text.bytes().map(|b| vec![b]));
+                    new.extend(atom.iter().map(|atom| atom.as_bytes().to_vec()));
+                    new.extend(text.bytes().map(|b| vec![b]));
+                    values.extend(new.iter().cloned());
                     assert!(draft.replace(staged).is_none(), "one draft a version");
                 }
                 Run::Own { first, values: own } => {
@@ -152,7 +161,11 @@ impl Rig {
         let change_piece = change.map(|(start, width)| ShotSegmentPiece::Stretch { start, width });
         let body = entry_body_publish(values.iter().map(|value| ShotSegmentPiece::Value(value)).chain(change_piece), shot_base);
         let stretches: Vec<(u64, u64, usize)> = change.iter().map(|(start, width)| (*start, *width, ispans.len())).collect();
-        let frame = frames::publication(&frames::PublishFrame { doc: Some(doc), base, stretches: &stretches, draft: draft.as_deref(), ispans: &ispans, ..frames::PublishFrame::default() });
+        let words = || new.iter().map(Vec::as_slice);
+        let answer = look(Matter::of_values("a version", words(), &NO_KEYS).with_files(files)).expect("no secret in it");
+        let judged = answer.over_values(words(), ispans).expect("the words looked through");
+        let members = frames::PublishMembers { doc: Some(doc), base, stretches: &stretches, draft: draft.as_deref(), ..frames::PublishMembers::default() };
+        let frame = frames::publication(&frames::PublishFrame { judged: &judged, members, attest: None, id: None });
         address_of(&self.signed(frame, doc, &body))
     }
 
@@ -181,7 +194,8 @@ impl Rig {
     fn stored(&self, file: &[u8]) -> (String, String, Cell) {
         let cell = Sender::new(self.board, &self.bare).and_then(|sender| sender.send(&mut Cursor::new(file), file.len() as u64)).expect("the file sent");
         let document = self.document();
-        let version = self.version(&document, None, None, &[Run::New { atom: Some(&skep_cell::encode(&cell)), text: "" }]);
+        let runs = [Run::New { atom: Some(&skep_cell::encode(&cell)), text: "" }];
+        let version = self.version_with(&document, None, None, &runs, &[File::of(file)]);
         (document, version, cell)
     }
 

@@ -23,7 +23,7 @@ use skep_client::address::doc_1_of;
 use skep_client::board::{frames, Answer, Board, Scope, Token};
 use skep_client::ceremony::console::{approve, auto_round, deny, read_queue, unattended_withheld, Console, Door, Hand, Outcome, Queue, State, Verdict};
 use skep_client::ceremony::handshake::{handshake, Site};
-use skep_client::ceremony::policy::{check_policy, read_policy, set_policy, NoPolicy, MAX_POLICY_BYTES};
+use skep_client::ceremony::policy::{check_policy, read_policy, set_policy, NoPolicy, PolicyRefusal, MAX_POLICY_BYTES};
 use skep_client::ceremony::registration::{registration_request, RegistrationOptions};
 use skep_client::ceremony::registry_record::{binding_history, registration_at, stored_link, Atoms};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
@@ -37,7 +37,7 @@ use skep_registry::{
 };
 use skep_signature::HybridSigner;
 
-use crate::common::{board, claim, entry_of, key_file, keyed_sub_account, keygen, origin_of, spawn, wire_binding, wire_delegate, wire_enroll, wire_home, wire_policy_version, wire_registration, wire_session};
+use crate::common::{board, claim, entry_of, key_file, keyed_sub_account, keygen, origin_of, spawn, wire_binding, wire_delegate, wire_enroll, wire_home, wire_policy_version, wire_registration, wire_session, NO_KEYS};
 use crate::common::sole;
 
 const T_REQUEST_FRESH: &str = "1.1.0.1.0.1.0.3.54.1.1";
@@ -202,7 +202,7 @@ impl Rig {
     /// half: the version it stands as.
     fn policy(&self, text: &str) -> String {
         let session = handshake(&self.board, Scope::Content, &self.device, 1, Site::Console).expect("the registrar's session");
-        let set = set_policy(&self.board, &session, &self.device, text.as_bytes()).unwrap_or_else(|h| panic!("set-policy: {h}"));
+        let set = set_policy(&self.board, &session, &self.device, text.as_bytes(), &NO_KEYS).unwrap_or_else(|h| panic!("set-policy: {h}"));
         session.close().unwrap();
         set.version
     }
@@ -1157,7 +1157,8 @@ fn text_read(board: &Board, member: &str) -> Vec<Value> {
 }
 
 /// FENCE 17 (call 1 item 3; WELL-KNOWN CALL 5) — THE POLICY's FOUR ACTS. A
-/// file past 16 KiB and a file the shared parser refuses are refused before
+/// file past 16 KiB, a file the shared parser refuses and one that holds a
+/// secret, the session's own token among them, are refused before
 /// any write: document 5 is not created. The first policy creates document
 /// 5 and publishes `.0.5.1`; the next, on the same session, publishes
 /// `.0.5.2` and creates nothing; the same file again publishes nothing and
@@ -1182,20 +1183,35 @@ fn set_policy_creates_document_5_once_and_publishes_each_file_as_the_next_versio
         (good.replace("\"open\"", "\"closed\""), "the file is no admission policy: unknown_value:admission"),
         (String::new(), "the file is no admission policy: not_json"),
     ] {
-        let refusal = halted(set_policy(&rig.board, &session, &rig.device, bad.as_bytes()));
+        let refusal = halted(set_policy(&rig.board, &session, &rig.device, bad.as_bytes(), &NO_KEYS).map_err(|refused| match refused {
+            PolicyRefusal::Halt(halt) => halt,
+            PolicyRefusal::LeakGate(stopped) => panic!("{stopped}"),
+        }));
         assert!(refusal.contains(why) && refusal.contains("nothing was written"), "{refusal}");
         assert_eq!(halted(check_policy(bad.as_bytes())), refusal, "the file is judged by the same check");
     }
     assert!(rig.head() == before && absent(&rig.board), "document 5 is not created by a refused file");
+    // Nor by one that holds a secret: a service's token, put together here,
+    // or the token of this very session, which only the library can know.
+    let service = ["gh", "p_", &"a1B2c3".repeat(6)].concat();
+    for (secret, kind) in [(service.as_str(), "a token of GitHub's"), (session.token().as_str(), "the token of a session of yours")] {
+        let held = good.replace("registrar@registry.example", &format!("registrar {secret}"));
+        assert!(check_policy(held.as_bytes()).is_ok(), "{kind}: the premise: a policy as every reader parses one");
+        match set_policy(&rig.board, &session, &rig.device, held.as_bytes(), &NO_KEYS) {
+            Err(PolicyRefusal::LeakGate(stopped)) => assert_eq!(stopped.matches.iter().map(ToString::to_string).collect::<Vec<_>>(), [format!("the policy, line 1: {kind}")]),
+            other => panic!("{kind}: the check for secrets stops it: {other:?}"),
+        }
+        assert!(rig.head() == before && absent(&rig.board), "{kind}: document 5 is not created by a file that holds a secret");
+    }
 
     // The first policy and the next, on ONE session.
-    let first = set_policy(&rig.board, &session, &rig.device, good.as_bytes()).unwrap_or_else(|h| panic!("{h}"));
+    let first = set_policy(&rig.board, &session, &rig.device, good.as_bytes(), &NO_KEYS).unwrap_or_else(|h| panic!("{h}"));
     assert_eq!((first.document.as_str(), first.created, first.version.clone(), first.published), (document.as_str(), true, format!("{document}.1"), true));
     let next_text = policy_text(Admission::Open, "auto", &["1.0.1.2", "1.0.1.3"]);
-    let next = set_policy(&rig.board, &session, &rig.device, next_text.as_bytes()).unwrap_or_else(|h| panic!("{h}"));
+    let next = set_policy(&rig.board, &session, &rig.device, next_text.as_bytes(), &NO_KEYS).unwrap_or_else(|h| panic!("{h}"));
     assert_eq!((next.created, next.version.clone(), next.published), (false, format!("{document}.2"), true), "the next version, nothing created again");
     let before = rig.head();
-    let same = set_policy(&rig.board, &session, &rig.device, next_text.as_bytes()).unwrap_or_else(|h| panic!("{h}"));
+    let same = set_policy(&rig.board, &session, &rig.device, next_text.as_bytes(), &NO_KEYS).unwrap_or_else(|h| panic!("{h}"));
     assert_eq!((same.created, same.version.clone(), same.published, same.at), (false, format!("{document}.2"), false, None), "the standing version already holds the file");
     assert_eq!(rig.head(), before, "and nothing was published");
     session.close().unwrap();

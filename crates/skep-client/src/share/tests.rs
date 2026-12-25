@@ -175,6 +175,13 @@ fn a_refusal_names_the_act_and_a_grantee_spells_itself() {
     let standing = Grant { at: at(1), issuer: a(ISSUER), prefix: a(DOC), grantee: grantee(), replaces: None };
     let text = Refusal::AlreadyShared(Box::new(standing)).to_string();
     assert!(text.contains("already shared with 1.0.7") && text.contains("revoke that grant") && text.contains("nothing was written"), "{text}");
+    // Open to every account: no reader is named, since there is no one reader.
+    let to_all = Grant { at: at(2), issuer: a(ISSUER), prefix: a(DOC), grantee: Grantee::Privashed, replaces: None };
+    let text = Refusal::AlreadyShared(Box::new(to_all)).to_string();
+    for said in [&format!("{DOC} is open already to every account on this board"), &at(2).to_string(), "nothing was written", "to withdraw it, revoke that grant"] {
+        assert!(text.contains(said), "`{said}`: {text}");
+    }
+    assert!(!text.contains("shared with") && !text.contains("privashed"), "{text}");
     let text = Refusal::NotADocument(a(ISSUER)).to_string();
     assert!(text.contains("privashing a whole account is not available") && text.contains("PUB-5.108"), "{text}");
     let text = Refusal::NotOwner { prefix: a(DOC), owner: Some(a("1.0.2")) }.to_string();

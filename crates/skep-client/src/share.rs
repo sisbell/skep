@@ -327,6 +327,9 @@ impl From<Halt> for Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            // Open to every account: no reader is named, since there is no one
+            // reader to name.
+            Refusal::AlreadyShared(g) if g.grantee == Grantee::Privashed => write!(f, "{} is open already to every account on this board: the grant at {} opened it, and a second one would open nothing more; nothing was written — to withdraw it, revoke that grant", g.prefix, g.at),
             Refusal::AlreadyShared(g) => write!(f, "{} is already shared with {}: the grant at {} stands, and a second record would open nothing; nothing was written — to withdraw the share, revoke that grant", g.prefix, g.grantee.text(), g.at),
             Refusal::NotAPrefix(a) => write!(f, "{a} is neither a document nor an account: a share covers one document, or one account with every document you own under it (PUB-5.10)"),
             Refusal::NotADocument(a) => write!(f, "privashing a whole account is not available: privashing opens ONE draft to every account on this board (PUB-5.108), and {a} is an account — name a document, or share the account with one account"),

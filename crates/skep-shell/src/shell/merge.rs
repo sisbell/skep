@@ -481,7 +481,7 @@ use skep_client::publication::{Ispan as SelectionIspan, Standing};
 use skep_client::sheet::render_inert;
 
 use super::history::marker_json;
-use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, left_private_json, via_name, Confirmation, OpenArgs, Signed};
+use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, via_name, Confirmation, OpenArgs, Signed};
 use super::{optional, Shell, Write, Writer};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
@@ -1272,6 +1272,7 @@ impl Shell {
             R::PublishedJournal { journal } => other("published_journal", json!({"journal": s(&journal)})),
             R::AlreadyPublished { draft, member } => other("already_published", json!({"draft": s(&draft), "member": s(&member)})),
             R::HeadHolds { head } => other("head_holds", json!({"head": s(&head)})),
+            R::LeakGate(stopped) => other("leak_gate", leak_gate_json(&stopped)),
             R::BodyOverBudget { bytes, budget } => other("body_over_budget", json!({"bytes": bytes, "budget": budget})),
             R::LandingBegun { draft, position } => other("landing_begun", json!({"draft": s(&draft), "position": position})),
             R::NothingToUndo { draft, why } => {
@@ -1596,7 +1597,7 @@ impl Shell {
             None => self.trunk_head(&session, &signed, &doc, &start, &form.library_side())?,
         };
         let mut merged = self.composed(&session, &doc, &form, head, reopen.as_ref(), &kind)?;
-        let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
+        let merger = signed.merger(&session.token);
         // What a landing over an earlier landing of the merge replaces, where
         // a fork moved since it (the owner's ruling of 2026-11-20).
         let mut replaced = None;
@@ -1958,7 +1959,7 @@ impl Shell {
                 testimony.landed = Some(lib::RecordLanding::Member { member: member.clone(), position });
                 match lib::verify(&session.board, Some(&session.token), &testimony).map_err(|r| self.merge_refusal(session, r))? {
                     lib::Verdict::Equal => {
-                        let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
+                        let merger = signed.merger(&session.token);
                         // The answers the shot was given are not known here,
                         // so none are recorded: a member holding answered
                         // window parts verifies against none and is never
@@ -2167,7 +2168,7 @@ impl Shell {
         // The caller's answers, in the panel's form. The landing composes no
         // answer of its own at any window part (the module doc).
         answers.extend(Self::bound_answers(&state, &raw_answers)?);
-        let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
+        let merger = signed.merger(&session.token);
         let given = lib::given_parts(&session.board, &composition.merged, merger, &into, &state.enumeration.windows, &answers).map_err(|r| self.merge_refusal(&session, r))?;
         let part_answers = lib::part_answers(&state.enumeration.windows, &answers);
         let left_private = left_private_json(&state, &answers, &switches);
@@ -2179,7 +2180,7 @@ impl Shell {
                 // nothing, so the call's own hand, taken at its door, serves:
                 // nothing is read past the acknowledgment that could answer
                 // the landing as an error.
-                let merger = lib::Merger { token: &current.token, account: &signed.account, signer: &*signed.signer };
+                let merger = signed.merger(&current.token);
                 let recorded = lib::record_published(&current.board, &composition.merged, merger, &ack.member, ack.at, None, &part_answers);
                 self.merges.take(&key);
                 self.acknowledged(&current, &key, &into, &ack);
@@ -2214,7 +2215,7 @@ impl Shell {
             // The parts that need an answer: the same refusal, every part
             // named, as `skep merge --publish` makes — no panel or page reading of its own.
             Confirmation::Owed(owed) => {
-                let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
+                let merger = signed.merger(&session.token);
                 let parts = lib::owed_parts(&session.board, &composition.merged, merger, &into, &state.enumeration.windows, &owed).map_err(|r| self.merge_refusal(&session, r))?;
                 Err(Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &[], left_private, Value::Array(defaults))))
             }
@@ -2305,7 +2306,7 @@ impl Shell {
         })?;
         // The one write door, over the draft the undo sets whole.
         let signed = self.signed(&session, Write::call("merge.undo", "set_arrangement").over([composition.into.to_string()]))?;
-        let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
+        let merger = signed.merger(&session.token);
         let kind = merge_kind(&signed.account).ok_or_else(|| Refusal::shell(Name::NO_ACCOUNT, json!({})))?;
         // The composition's own landing alone is taken back (skep #1050):
         // the one the library's undo takes back — the draft's marker where
@@ -2369,7 +2370,7 @@ impl Shell {
         let key = self.family_key(&session);
         // The one write door, over the draft the withdrawal sets whole.
         let signed = self.signed(&session, Write::call("merge.withdraw", "set_arrangement").over([draft.to_string()]))?;
-        let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
+        let merger = signed.merger(&session.token);
         let kind = merge_kind(&signed.account).ok_or_else(|| Refusal::shell(Name::NO_ACCOUNT, json!({})))?;
         let out = self.holds.write_out(&session);
         let withdrawn = out.noted(lib::withdraw(&session.board, merger, &draft, &kind, None), |withdrawn| self.holds.note_arranged(&session, &draft.to_string(), withdrawn.position));
@@ -2420,7 +2421,7 @@ impl Shell {
         let key = self.family_key(session);
         // The one write door, over the draft the undo sets whole.
         let signed = self.signed(session, Write::call("merge.undo", "set_arrangement").over([draft.to_string()]))?;
-        let merger = lib::Merger { token: &session.token, account: &signed.account, signer: &*signed.signer };
+        let merger = signed.merger(&session.token);
         let kind = merge_kind(&signed.account).ok_or_else(|| Refusal::shell(Name::NO_ACCOUNT, json!({})))?;
         // The editor's own last ack on the draft, an agent's none (P3).
         let own_ack = self.own_ack(session, &draft);

@@ -9,9 +9,13 @@ touches content: it composes the merge and prints the report as one JSON
 document, `--publish` lands it as the next version with its record, every
 window part of the merged text answered by name first (`--window`,
 `--leave-out`, `--keep-private` — it answers none for you, and refuses,
-exit 1, naming every part where one is owed, publishing nothing), a
-`--draft` side's own words taken from the draft in the same commit so it
-reads them as published, its base unchanged, so a later merge from it
+exit 1, naming every part where one is owed, publishing nothing), the
+draft side's words looked through first for secrets, on this machine: at a
+match, or where something could not be judged, a damaged file among the keys
+of the store among such things, it ends with exit 3 and publishes nothing,
+each match a line on stderr by its place and its kind and never the secret,
+with what can be done, a `--draft` side's own words taken from the draft in
+the same commit so it reads them as published, its base unchanged, so a later merge from it
 composes against the base it was staged from (a draft changed since the
 composition refused with nothing published), `--into` sets a draft's whole
 text to it in one write, what the draft held replaced, `--new` lands it in
@@ -48,8 +52,9 @@ revoked); a share revoked (`--revoke`, the reader keeping what it
 fetched); a share made again after a revoke, naming the revocation it
 follows; and `--list`, what you shared, what is shared with you and what
 is privashed on the board. The share gesture's statement is said on stderr
-before the act — what the grant reaches, its history, what revoking will
-not take back, what the reader can disclose, that only you can revoke it
+before the act — what the grant reaches, its history, that skep has not
+looked through the draft for secrets, nor through its past, what revoking
+will not take back, what the reader can disclose, that only you can revoke it
 and a lost key leaves it standing, the custody note for an agent — then a
 typed confirmation at a terminal, or `--yes` off one, required there; the
 grant, the revocation or the lists come back as one JSON document on
@@ -263,9 +268,13 @@ as every reader parses it, one JSON object in its canonical form of at
 most 16 KiB (16,384 bytes); it is read and judged first, ahead of the door
 and of any socket, so a file that would stand as no policy — too long, or
 one the parser refuses, a trailing newline among its causes — is refused
-naming its cause, and nothing is written. The officer is told what the
-version says and that a published version is permanent and public, and
-types `publish`; the document is created where the door has none, and the
+naming its cause, and nothing is written. The check for secrets looks
+through it in the same place, the keys of the store among what it looks for,
+and once more under the session, whose token it could not know before: a
+match at either ends the command with exit 3 and nothing written, told by
+its line and its kind, and at the first the officer is asked nothing. The
+officer is told what the version says and that a published version is
+permanent and public, and types `publish`; the document is created where the door has none, and the
 file is published as its next version, its text the file's bytes. Where
 the version standing already holds exactly those bytes nothing is
 published and nothing is asked, so a run cut after its publication is
@@ -299,9 +308,9 @@ it: `--continue`, with the options it was started with, reads what landed and
 writes what is missing, and `--abandon` takes the tree off the account's
 list, by the folder it was made of or by `--tree <address>`. What had landed
 stays on the board, private. `--published`, which would make a tree that
-everyone reads for good, is refused until a check for secrets stands, with
-nothing asked of the board; a line with neither kind would bring files into
-a tree that stands, which a look refuses by its name and which does not
+everyone reads for good, is refused, since this build does not have that act
+yet, with nothing asked of the board; a line with neither kind would bring
+files into a tree that stands, which a look refuses by its name and which does not
 stand yet elsewhere.
 
 `--dry-run` (or `-n`) prints the plan with either kind and ends
@@ -316,7 +325,19 @@ has none, since the files git keeps out would then come in. In a folder of
 no repository its `.gitignore` and `.skepignore` files are gone by, and git
 is not started. `--exclude` leaves out what one line of an ignore file would,
 and `--per-byte` names a file that is not text to be taken a byte at a time,
-which goes by no upload. No check for secrets is made, which the plan says.
+which goes by no upload.
+
+What would come in is looked through for secrets as it is read, on this
+machine and with a board or without one: each file, one that is not text by
+its bytes as they stand, and each name, the paths, a symlink's target, the
+tree's name, the branch's and the patterns among them. Each match is a line of
+its own on stderr and in the plan, by its path, its line and, for `--git`, the
+commit, with its kind and never the secret; a name that holds one is told by
+what it is. A private import tells them and goes on, and tells them again in
+its answer however it ended. A published dry run ends as the act would: at a
+match, or where something could not be judged, `refused` and exit 3, its whole
+plan printed all the same. Where nothing was found the plan says which kinds
+were looked for, and never that there is none.
 
 Stdout opens with the word the import ended by: `landed` or `unchanged`, each
 with the state's address, and `done`, exit 0; `refused`, `stopped`,

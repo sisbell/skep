@@ -695,7 +695,7 @@ pub fn part_answers(windows: &[Window], answers: &BTreeMap<PartKey, Answer>) -> 
 /// Returns the publication family's hand for the merger, for the reads the
 /// step shares with it.
 fn publisher<'a>(writer: &Writer<'a>) -> Publisher<'a> {
-    Publisher { board: writer.board, token: writer.merger.token, account: writer.merger.account, signer: writer.merger.signer }
+    Publisher::new(writer.board, writer.merger.token, writer.merger.account, writer.merger.signer, writer.merger.own)
 }
 
 /// Reads M's windows through `door` — the one read the step and the

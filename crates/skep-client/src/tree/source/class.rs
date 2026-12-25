@@ -3,8 +3,13 @@
 //! **One reading.** A file is read once, a buffer at a time, and that reading
 //! gives all that an import asks of its bytes ([`Reading`]): git's id of it
 //! (TREE-1114), the hash and the size its cell would carry, whether it is text
-//! or binary, where its lines end, and how many e-mail addresses stand in it.
-//! Nothing here holds a file whole, and nothing opens one a second time.
+//! or binary, where its lines end, how many e-mail addresses stand in it, and
+//! what the check for secrets finds in it. Nothing here holds a file whole, and
+//! nothing opens one a second time.
+//!
+//! **Every file is looked through for secrets**, a binary too, by its bytes as
+//! they stand (PUB-2850); a text in UTF-16 is read as the letters it is. The
+//! addresses and the lines are asked of a text alone.
 //!
 //! **Text or binary.** A file with a NUL in its first 8,000 bytes is binary,
 //! as git has it (TREE-1131); one that opens with a UTF-16 byte-order mark is
@@ -29,6 +34,7 @@ use skep_cell::{Cell, HASH_BYTES};
 use super::ignore::{folders_above, PatternFault, Patterns};
 use super::shown;
 use crate::hex;
+use crate::leak_gate::{FileLook, Finds, Own};
 use crate::media::MAX_FILE_BYTES;
 use crate::tree::plan::addresses::Addresses;
 use crate::tree::state::NameFault;
@@ -39,7 +45,7 @@ use crate::tree::state::NameFault;
 pub const BINARY_FIRST_BYTES: usize = 8000;
 
 /// The bytes read of a file at a time.
-const BUFFER: usize = 64 << 10;
+pub(super) const BUFFER: usize = 64 << 10;
 
 /// Which hash a repository names its objects by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +163,8 @@ pub struct Reading {
     /// How many e-mail addresses stand in it; none are looked for in a binary
     /// read as one.
     pub addresses: u64,
+    /// What the check for secrets found in it.
+    pub finds: Finds,
 }
 
 impl Reading {
@@ -168,17 +176,19 @@ impl Reading {
     /// Reads a file of `size` bytes to its end, once.
     ///
     /// `by_byte` says that the person has the file taken a byte a value
-    /// whatever it is, so its lines and its addresses are looked for too. The
-    /// answer is `None` where the bytes are more or fewer than `size`: the
-    /// file was written between the look that gave its size and this.
+    /// whatever it is, so its lines and its addresses are looked for too. `own`
+    /// is what the check for secrets compares its bytes with. The answer is
+    /// `None` where the bytes are more or fewer than `size`: the file was
+    /// written between the look that gave its size and this.
     ///
     /// # Errors
     ///
     /// The source's own, where it cannot be read to its end.
-    pub fn of(mut source: impl Read, size: u64, format: Format, by_byte: bool) -> io::Result<Option<Reading>> {
+    pub fn of(mut source: impl Read, size: u64, format: Format, by_byte: bool, own: Own<'_>) -> io::Result<Option<Reading>> {
         let (mut id, mut hash) = (Id::of(format, size), blake3::Hasher::new());
         let (mut form, mut breaks) = (Form::Text, Breaks::default());
         let mut addresses = Addresses::default();
+        let mut secrets = FileLook::new(own);
         let mut read = 0u64;
         let mut buffer = vec![0; BUFFER];
         loop {
@@ -192,6 +202,8 @@ impl Reading {
             read += taken as u64;
             id.update(bytes);
             hash.update(bytes);
+            // Whatever the file is: what is published of a binary is its bytes.
+            secrets.part(bytes);
             if by_byte || form != Form::Binary {
                 breaks.take(bytes);
                 addresses.take(bytes);
@@ -204,7 +216,7 @@ impl Reading {
             return Ok(None);
         }
         let hash: [u8; HASH_BYTES] = *hash.finalize().as_bytes();
-        Ok(Some(Reading { id: id.end(), cell: Cell { hash, size }, form, lines: breaks.end(), addresses: addresses.count() }))
+        Ok(Some(Reading { id: id.end(), cell: Cell { hash, size }, form, lines: breaks.end(), addresses: addresses.count(), finds: secrets.end() }))
     }
 }
 

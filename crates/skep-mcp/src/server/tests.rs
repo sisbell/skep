@@ -149,6 +149,69 @@ fn an_answer_and_the_boards_verdict_are_data_and_every_other_refusal_is_an_error
     }
 }
 
+/// Returns the shell's answer to a confirm that the check for secrets stopped:
+/// two secrets, a stored file it was not handed and a key file it could not
+/// read.
+pub(crate) fn an_answer_the_check_stopped() -> Value {
+    json!({
+        "outcome": "refused",
+        "arm": "leak_gate",
+        "matches": [
+            {"kind": "a token of GitHub's", "draft": "1.0.1.0.64", "line": 3, "position": 41},
+            {"kind": "a private key", "draft": "1.0.1.0.64", "line": null, "position": 90},
+        ],
+        "not_judged": [
+            {"what": "draft 1.0.1.0.64, line 7, position 120: a stored file that skep was not handed and so has not looked through, blake3:5a5a of 12 bytes", "draft": "1.0.1.0.64", "line": 7, "position": 120},
+            {"what": "`old.key` in this machine's key store: it holds no key that skep can read", "draft": null, "line": null, "position": null},
+        ],
+        "not_looked_into": [],
+        "list": "a list",
+        "version": "0.1.0",
+        "acts": ["make the secret useless where it was issued"],
+    })
+}
+
+/// Checks that an answer the check for secrets stopped a publication by says
+/// first that it is to be reported, and that every other answer is one block
+/// as it was.
+///
+/// The first block is plain text: each secret by its kind and its place, what
+/// could not be judged, that nothing was published, and whose the next act is.
+/// The second is the shell's answer whole, and the result is data. The arm is
+/// the one skep-shell declares.
+#[test]
+fn an_answer_stopped_at_a_secret_opens_with_what_the_agent_reports() {
+    let answer = an_answer_the_check_stopped();
+    let (result, _) = stopped_at_secrets("publication_confirm", &answer).expect("the check's own answer");
+    let blocks = result["content"].as_array().expect("blocks");
+    assert_eq!((blocks.len(), result["isError"].as_bool()), (2, Some(false)), "data, in two blocks");
+    let texts: Vec<&str> = blocks.iter().map(|block| block["text"].as_str().expect("a text block")).collect();
+    assert!(texts[0].starts_with("REPORT THIS FIRST, to the person who answers for you: nothing was published"), "{}", texts[0]);
+    for said in [
+        "\n- a token of GitHub's in draft 1.0.1.0.64, line 3, position 41\n",
+        "\n- a private key in draft 1.0.1.0.64, position 90\n",
+        "\n- not judged: draft 1.0.1.0.64, line 7, position 120: a stored file that skep was not handed",
+        "\n- not judged: `old.key` in this machine's key store: it holds no key that skep can read\n",
+        "with nothing else of the secret, and that it has not gone out",
+        "What is done next is that person's to say",
+    ] {
+        assert!(texts[0].contains(said), "{said:?}: {}", texts[0]);
+    }
+    assert_eq!(serde_json::from_str::<Value>(texts[1]).expect("JSON"), answer, "the shell's answer, whole");
+    let declared = skep_shell::shapes::shape("PublicationRefused").expect("skep-shell declares the refusal").doc;
+    let members: Vec<&str> = declared.split_once(&format!("`{LEAK_GATE} {{")).expect("the arm").1.split_once('}').expect("its members").0.split(", ").collect();
+    let held = answer.as_object().unwrap().keys().filter(|member| !["outcome", "arm"].contains(&member.as_str())).count();
+    assert!(members.len() == held && members.iter().all(|member| answer.get(*member).is_some()), "the arm as skep-shell declares it: {members:?}");
+    for other in [
+        json!({"outcome": "refused", "arm": "over_cap", "over": []}),
+        json!({"outcome": "acknowledged", "member": "1.0.1.0.64.1"}),
+        json!({"kind": "shell", "name": "merge_refused", "arm": "leak_gate"}),
+        json!("leak_gate"),
+    ] {
+        assert!(stopped_at_secrets("publication_confirm", &other).is_none(), "{other}");
+    }
+}
+
 /// Checks that the text edit's error member is its `isError`, and is taken
 /// off.
 ///

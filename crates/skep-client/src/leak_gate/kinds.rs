@@ -1,0 +1,542 @@
+//! The kinds of secret the check looks for, and the search for them.
+//!
+//! There are six kinds ([`Kind`]), and the list of them stands in the program
+//! alone: no document and no setting takes one out (PUB-2833). Four are told by
+//! a form: a private key, skep's own key file, the token of a known service and
+//! an address with a password in it. One, a secret this client itself holds, is
+//! compared exactly ([`super::own_keys`]). The last, a file made to hold keys,
+//! is told by its opening bytes and by its name.
+//!
+//! **Where the forms are from.** Those of the known services are taken from
+//! gitleaks, 112 of them, and many were changed: `THIRD-PARTY.md` at this
+//! crate's root holds its notice and says what was changed. A form here ends
+//! where a value ends in prose, before a full stop, a comma or a bracket, and
+//! opens at a word's edge or right after a line break written as `\n`, as a
+//! string of code writes it.
+//!
+//! **What a form is never told by.** A match is told by its kind in plain words
+//! ([`Kind::told`]), and never by a form's name or by how it is recognized
+//! (PUB-2847).
+//!
+//! **A text in parts** is searched as one (`Scan`): the end of each part is
+//! kept for the next, so a value that lies over two parts is one match, told
+//! once.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::OnceLock;
+
+use regex::bytes::{Regex, RegexBuilder};
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+use super::own_keys::Own;
+
+/// The name of the list: the day its kinds and forms were last changed.
+///
+/// It is said beside the program's version wherever the check answers, so that
+/// two answers can be told apart by what they were judged by.
+pub const LIST: &str = "secrets-2026-12-24";
+
+/// What the check looks for, each kind in the words it is told by where
+/// nothing of it was found (PUB-2838).
+pub const LOOKED_FOR: [&str; 6] = [
+    "a private key",
+    "a key file of skep's",
+    "a token of a known service",
+    "an address with a password in it",
+    "a key or a session's token that this machine's skep holds",
+    "a file made to hold keys",
+];
+
+/// A kind of secret, as a match of it is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// A private key, by its opening line and the key after it.
+    PrivateKey,
+    /// A key file of skep's, an anchor's exported file among them.
+    KeyFile,
+    /// A token, a key or a password that a known service issued, in the words
+    /// it is told by.
+    Service(&'static str),
+    /// An address with a password in it.
+    Address,
+    /// The seed of a key that this machine's key store holds.
+    OwnKey,
+    /// The token of the session the act is made under.
+    OwnSession,
+    /// A file made to hold keys.
+    KeyStore,
+}
+
+impl Kind {
+    /// Returns the kind in plain words.
+    pub fn told(self) -> &'static str {
+        match self {
+            Kind::PrivateKey => "a private key",
+            Kind::KeyFile => "a key file of skep's",
+            Kind::Service(told) => told,
+            Kind::Address => "an address with a password in it",
+            Kind::OwnKey => "a key that this machine's skep holds",
+            Kind::OwnSession => "the token of a session of yours",
+            Kind::KeyStore => "a file made to hold keys",
+        }
+    }
+}
+
+/// Which bytes of a form's match are the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Value {
+    /// The whole match.
+    Whole,
+    /// The first group: what stands beside it says only where it begins or
+    /// ends.
+    Group,
+}
+
+/// A form of a known service's tokens.
+pub(super) struct Form {
+    /// The form's name in the list it was taken from, which is told to nobody.
+    pub(super) name: &'static str,
+    /// The kind, as a match is told.
+    pub(super) told: &'static str,
+    /// Which bytes are the value.
+    pub(super) value: Value,
+    /// The form.
+    pub(super) pattern: &'static str,
+}
+
+/// The forms of the known services.
+///
+/// One of them is itself a value of its form, since that form may end right
+/// after its opening: it is written in two parts, so that this file holds no
+/// match.
+#[rustfmt::skip]
+pub(super) const SERVICES: [Form; 112] = [
+    Form { name: "1password-secret-key", told: "a secret key of 1Password's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(A3-[A-Z0-9]{6}-(?:(?:[A-Z0-9]{11})|(?:[A-Z0-9]{6}-[A-Z0-9]{5}))-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5})\b" },
+    Form { name: "1password-service-account-token", told: "a token of 1Password's", value: Value::Whole, pattern: r"ops_eyJ[a-zA-Z0-9+/]{250,}={0,3}" },
+    Form { name: "adobe-client-secret", told: "a client's secret of Adobe's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(p8e-(?i)[a-z0-9]{32})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "age-secret-key", told: "a secret key of age's", value: Value::Whole, pattern: r"AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}" },
+    Form { name: "airtable-personnal-access-token", told: "a token of Airtable's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pat[[:alnum:]]{14}\.[a-f0-9]{64})\b" },
+    Form { name: "alibaba-access-key-id", told: "an access key of Alibaba Cloud's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(LTAI(?i)[a-z0-9]{20})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "anthropic-admin-api-key", told: "a key of Anthropic's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-ant-admin01-[a-zA-Z0-9_\-]{93}AA)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "anthropic-api-key", told: "a key of Anthropic's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-ant-api03-[a-zA-Z0-9_\-]{93}AA)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "artifactory-api-key", told: "a key of Artifactory's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(AKCp[A-Za-z0-9]{69})\b" },
+    Form { name: "artifactory-reference-token", told: "a token of Artifactory's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(cmVmd[A-Za-z0-9]{59})\b" },
+    Form { name: "authress-service-client-access-key", told: "an access key of Authress's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:sc|ext|scauth|authress)_(?i)[a-z0-9]{5,30}\.[a-z0-9]{4,6}\.(?-i:acc)[_-][a-z0-9-]{10,32}\.[a-z0-9+/_=-]{30,120})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "aws-access-token", told: "an access key of AWS's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b" },
+    Form { name: "aws-amazon-bedrock-api-key-long-lived", told: "a key of Amazon Bedrock's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(ABSK[A-Za-z0-9+/]{109,269}={0,2})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "aws-amazon-bedrock-api-key-short-lived", told: "a key of Amazon Bedrock's", value: Value::Whole, pattern: concat!(r"bedrock-api-key-", r"YmVkcm9jay5hbWF6b25hd3MuY29t[A-Za-z0-9+/]*={0,2}") },
+    Form { name: "azure-ad-client-secret", told: "a client's secret of Azure's", value: Value::Group, pattern: r"(?:^|[^0-9A-Za-z_~.-])([a-zA-Z0-9_~.]{3}\dQ~[a-zA-Z0-9_~.-]{31,34})(?:$|[^0-9A-Za-z_~-])" },
+    Form { name: "clickhouse-cloud-api-secret-key", told: "a secret key of ClickHouse Cloud's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(4b1d[A-Za-z0-9]{38})\b" },
+    Form { name: "clojars-api-token", told: "a token of Clojars's", value: Value::Whole, pattern: r"(?i)CLOJARS_[a-z0-9]{60}" },
+    Form { name: "cloudflare-origin-ca-key", told: "a key of Cloudflare's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(v1\.0-[a-f0-9]{24}-[a-f0-9]{146})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "databricks-api-token", told: "a token of Databricks's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(dapi[a-f0-9]{32}(?:-\d)?)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "digitalocean-access-token", told: "a token of DigitalOcean's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(doo_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "digitalocean-pat", told: "a token of DigitalOcean's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(dop_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "digitalocean-refresh-token", told: "a token of DigitalOcean's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(dor_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "doppler-api-token", told: "a token of Doppler's", value: Value::Whole, pattern: r"dp\.pt\.(?i)[a-z0-9]{43}" },
+    Form { name: "duffel-api-token", told: "a token of Duffel's", value: Value::Whole, pattern: r"duffel_(?:test|live)_(?i)[a-z0-9_\-=]{43}" },
+    Form { name: "dynatrace-api-token", told: "a token of Dynatrace's", value: Value::Whole, pattern: r"dt0c01\.(?i)[a-z0-9]{24}\.[a-z0-9]{64}" },
+    Form { name: "easypost-api-token", told: "a key of EasyPost's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(EZAK(?i)[a-z0-9]{54})\b" },
+    Form { name: "easypost-test-api-token", told: "a key of EasyPost's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(EZTK(?i)[a-z0-9]{54})\b" },
+    Form { name: "facebook-access-token", told: "a token of Facebook's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(\d{15,16}(\||%)[0-9a-z\-_]{27,40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "facebook-page-access-token", told: "a token of Facebook's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(EAA[MC](?i)[a-z0-9]{100,})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "flutterwave-encryption-key", told: "a key of Flutterwave's", value: Value::Whole, pattern: r"FLWSECK_TEST-(?i)[a-h0-9]{12}" },
+    Form { name: "flutterwave-public-key", told: "a key of Flutterwave's", value: Value::Whole, pattern: r"FLWPUBK_TEST-(?i)[a-h0-9]{32}-X" },
+    Form { name: "flutterwave-secret-key", told: "a key of Flutterwave's", value: Value::Whole, pattern: r"FLWSECK_TEST-(?i)[a-h0-9]{32}-X" },
+    Form { name: "flyio-access-token", told: "a token of Fly.io's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:fo1_[\w-]{43}|fm1[ar]_[a-zA-Z0-9+\/]{100,}={0,3}|fm2_[a-zA-Z0-9+\/]{100,}={0,3}))(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "frameio-api-token", told: "a token of Frame.io's", value: Value::Whole, pattern: r"fio-u-(?i)[a-z0-9\-_=]{64}" },
+    Form { name: "gcp-api-key", told: "a key of Google Cloud's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(AIza[\w-]{35})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "github-app-token", told: "a token of GitHub's", value: Value::Whole, pattern: r"(?:ghu|ghs)_[0-9a-zA-Z]{36}" },
+    Form { name: "github-fine-grained-pat", told: "a token of GitHub's", value: Value::Whole, pattern: r"github_pat_\w{82}" },
+    Form { name: "github-oauth", told: "a token of GitHub's", value: Value::Whole, pattern: r"gho_[0-9a-zA-Z]{36}" },
+    Form { name: "github-pat", told: "a token of GitHub's", value: Value::Whole, pattern: r"ghp_[0-9a-zA-Z]{36}" },
+    Form { name: "github-refresh-token", told: "a token of GitHub's", value: Value::Whole, pattern: r"ghr_[0-9a-zA-Z]{36}" },
+    Form { name: "gitlab-cicd-job-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glcbt-[0-9a-zA-Z]{1,5}_[0-9a-zA-Z_-]{20}" },
+    Form { name: "gitlab-deploy-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"gldt-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-feature-flag-client-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glffct-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-feed-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glft-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-incoming-mail-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glimt-[0-9a-zA-Z_\-]{25}" },
+    Form { name: "gitlab-kubernetes-agent-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glagent-[0-9a-zA-Z_\-]{50}" },
+    Form { name: "gitlab-oauth-app-secret", told: "a secret of GitLab's", value: Value::Whole, pattern: r"gloas-[0-9a-zA-Z_\-]{64}" },
+    Form { name: "gitlab-pat", told: "a token of GitLab's", value: Value::Whole, pattern: r"glpat-[\w-]{20}" },
+    Form { name: "gitlab-pat-routable", told: "a token of GitLab's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(glpat-[0-9a-zA-Z_-]{27,300}\.[0-9a-z]{2}[0-9a-z]{7})\b" },
+    Form { name: "gitlab-ptt", told: "a token of GitLab's", value: Value::Whole, pattern: r"glptt-[0-9a-f]{40}" },
+    Form { name: "gitlab-rrt", told: "a token of GitLab's", value: Value::Whole, pattern: r"GR1348941[\w-]{20}" },
+    Form { name: "gitlab-runner-authentication-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glrt-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-runner-authentication-token-routable", told: "a token of GitLab's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(glrt-t\d_[0-9a-zA-Z_\-]{27,300}\.[0-9a-z]{2}[0-9a-z]{7})\b" },
+    Form { name: "gitlab-scim-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glsoat-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-session-cookie", told: "a session of GitLab's", value: Value::Whole, pattern: r"_gitlab_session=[0-9a-z]{32}" },
+    Form { name: "grafana-api-key", told: "a key of Grafana's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(eyJrIjoi[A-Za-z0-9]{70,400}={0,3})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "grafana-cloud-api-token", told: "a token of Grafana Cloud's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(glc_[A-Za-z0-9+/]{32,400}={0,3})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "grafana-service-account-token", told: "a token of Grafana's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(glsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "harness-api-key", told: "a key of Harness's", value: Value::Whole, pattern: r"(?:pat|sat)\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9]{24}\.[a-zA-Z0-9]{20}" },
+    Form { name: "hashicorp-tf-api-token", told: "a token of Terraform's", value: Value::Whole, pattern: r"(?i)[a-z0-9]{14}\.(?-i:atlasv1)\.[a-z0-9\-_=]{60,70}" },
+    Form { name: "heroku-api-key-v2", told: "a key of Heroku's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(HRKU-AA[0-9a-zA-Z_-]{58})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "huggingface-access-token", told: "a token of Hugging Face's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(hf_(?i:[a-z]{34}))(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "huggingface-organization-api-token", told: "a token of Hugging Face's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(api_org_(?i:[a-z]{34}))(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "infracost-api-token", told: "a token of Infracost's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(ico-[a-zA-Z0-9]{32})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "intra42-client-secret", told: "a client's secret of 42's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(s-s4t2(?:ud|af)-(?i)[abcdef0123456789]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "linear-api-key", told: "a key of Linear's", value: Value::Whole, pattern: r"lin_api_(?i)[a-z0-9]{40}" },
+    Form { name: "maxmind-license-key", told: "a licence key of MaxMind's", value: Value::Group, pattern: r"(?:\b|\\[nrt])([A-Za-z0-9]{6}_[A-Za-z0-9]{29}_mmk)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "microsoft-teams-webhook", told: "an address that posts to Microsoft Teams", value: Value::Whole, pattern: r"https://[a-z0-9]+\.webhook\.office\.com/webhookb2/[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}@[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}/IncomingWebhook/[a-z0-9]{32}/[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}" },
+    Form { name: "notion-api-token", told: "a token of Notion's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(ntn_[0-9]{11}[A-Za-z0-9]{32}[A-Za-z0-9]{3})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "npm-access-token", told: "a token of npm's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(npm_[a-z0-9]{36})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "octopus-deploy-api-key", told: "a key of Octopus Deploy's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(API-[A-Z0-9]{26})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "openai-api-key", told: "a key of OpenAI's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})\b|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "openshift-user-token", told: "a token of OpenShift's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sha256~[\w-]{43})(?:[^\w-]|\z)" },
+    Form { name: "perplexity-api-key", told: "a key of Perplexity's", value: Value::Group, pattern: r#"(?:\b|\\[nrt])(pplx-[a-zA-Z0-9]{48})(?:[\x60'"\s;]|\\[nr]|$|\b)"# },
+    Form { name: "planetscale-api-token", told: "a token of PlanetScale's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pscale_tkn_(?i)[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "planetscale-oauth-token", told: "a token of PlanetScale's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pscale_oauth_[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "planetscale-password", told: "a password of PlanetScale's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(pscale_pw_(?i)[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "postman-api-token", told: "a key of Postman's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(PMAK-(?i)[a-f0-9]{24}\-[a-f0-9]{34})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "prefect-api-token", told: "a token of Prefect's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pnu_[a-zA-Z0-9]{36})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "pulumi-api-token", told: "a token of Pulumi's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pul-[a-f0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "pypi-upload-token", told: "a token of PyPI's", value: Value::Whole, pattern: r"pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}" },
+    Form { name: "readme-api-token", told: "a key of ReadMe's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(rdme_[a-z0-9]{70})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "rubygems-api-token", told: "a key of RubyGems's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(rubygems_[a-f0-9]{48})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "scalingo-api-token", told: "a token of Scalingo's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(tk-us-[\w-]{48})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "sendgrid-api-token", told: "a key of SendGrid's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(SG\.(?i)[a-z0-9=_\-\.]{66})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "sendinblue-api-token", told: "a key of Brevo's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(xkeysib-[a-f0-9]{64}\-(?i)[a-z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "sentry-org-token", told: "a token of Sentry's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sntrys_eyJpYXQiO[a-zA-Z0-9+/]{10,200}(?:LCJyZWdpb25fdXJs|InJlZ2lvbl91cmwi|cmVnaW9uX3VybCI6)[a-zA-Z0-9+/]{10,200}={0,2}_[a-zA-Z0-9+/]{43})(?:[^a-zA-Z0-9+/]|\z)" },
+    Form { name: "sentry-user-token", told: "a token of Sentry's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sntryu_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "settlemint-application-access-token", told: "a token of SettleMint's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_aat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "settlemint-personal-access-token", told: "a token of SettleMint's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_pat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "settlemint-service-access-token", told: "a token of SettleMint's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_sat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "shippo-api-token", told: "a token of Shippo's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(shippo_(?:live|test)_[a-fA-F0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "shopify-access-token", told: "a token of Shopify's", value: Value::Whole, pattern: r"shpat_[a-fA-F0-9]{32}" },
+    Form { name: "shopify-custom-access-token", told: "a token of Shopify's", value: Value::Whole, pattern: r"shpca_[a-fA-F0-9]{32}" },
+    Form { name: "shopify-private-app-access-token", told: "a token of Shopify's", value: Value::Whole, pattern: r"shppa_[a-fA-F0-9]{32}" },
+    Form { name: "shopify-shared-secret", told: "a secret of Shopify's", value: Value::Whole, pattern: r"shpss_[a-fA-F0-9]{32}" },
+    Form { name: "sidekiq-sensitive-url", told: "a name and password of Sidekiq's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])https?://([a-f0-9]{8}:[a-f0-9]{8})@(?:gems.contribsys.com|enterprise.contribsys.com)(?:[\/|\#|\?|:]|$)" },
+    Form { name: "slack-app-token", told: "a token of Slack's", value: Value::Whole, pattern: r"(?i)xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+" },
+    Form { name: "slack-bot-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*" },
+    Form { name: "slack-config-access-token", told: "a token of Slack's", value: Value::Whole, pattern: r"(?i)xoxe.xox[bp]-\d-[A-Z0-9]{163,166}" },
+    Form { name: "slack-config-refresh-token", told: "a token of Slack's", value: Value::Whole, pattern: r"(?i)xoxe-\d-[A-Z0-9]{146}" },
+    Form { name: "slack-legacy-bot-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xoxb-[0-9]{8,14}-[a-zA-Z0-9]{18,26}" },
+    Form { name: "slack-legacy-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xox[os]-\d+-\d+-\d+-[a-fA-F\d]+" },
+    Form { name: "slack-legacy-workspace-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xox[ar]-(?:\d-)?[0-9a-zA-Z]{8,48}" },
+    Form { name: "slack-user-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34}" },
+    Form { name: "slack-webhook-url", told: "an address that posts to Slack", value: Value::Whole, pattern: r"(?:https?://)?hooks.slack.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}" },
+    Form { name: "sourcegraph-access-token", told: "a token of Sourcegraph's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(sgp_(?:(?:[a-f0-9]{16}|local)_)?[a-f0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "square-access-token", told: "a token of Square's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:EAAA|sq0atp-)[\w-]{22,60})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "stripe-access-token", told: "a key of Stripe's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "twilio-api-key", told: "a key of Twilio's", value: Value::Whole, pattern: r"SK[0-9a-fA-F]{32}" },
+    Form { name: "vault-batch-token", told: "a token of Vault's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(hvb\.[\w-]{138,300})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "vault-service-token", told: "a token of Vault's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:hvs\.[\w-]{90,120}|s\.(?i:[a-z0-9]{24})))(?:[^0-9A-Za-z_-]|$)" },
+];
+
+/// A private key: its opening line and, within 300 characters, a run of key.
+const PRIVATE_KEY: &str = r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?s-u:.){0,300}?[A-Za-z0-9+/]{60,}";
+
+/// A key file of skep's: its type and its seed in either order, in any white
+/// space and escaped or not, as the file's own reader takes it.
+const KEY_FILE: &str = r#"\\?"type\\?"\s*:\s*\\?"skep-key\\?"[^}]{0,400}\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}|\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}\\?"[^}]{0,2000}\\?"type\\?"\s*:\s*\\?"skep-key"#;
+
+/// An address with a password in it, the password in the group.
+const ADDRESS: &str = r#"(?i)\b[a-z][a-z0-9+.-]{1,15}://[^\s/:@"'<>{}$]{1,64}:([^\s/@"'<>{}$]{3,100})@[a-z0-9.-]+"#;
+
+/// How a file made to hold keys opens: PKCS #12, the two Java stores, KeePass
+/// and PuTTY. Each is asked of a file's first bytes alone.
+const OPENINGS: [&str; 4] = [
+    r"(?s-u)^\x30[\x80-\x84].{0,4}\x02\x01\x03\x30",
+    r"(?-u)^(?:\xFE\xED\xFE\xED|\xCE\xCE\xCE\xCE)\x00\x00\x00[\x01\x02]",
+    r"(?-u)^\x03\xD9\xA2\x9A[\x65-\x67]\xFB\x4B\xB5",
+    r"^PuTTY-User-Key-File-[0-9]+: ",
+];
+
+/// How a file made to hold keys is called: by what its name ends in.
+#[cfg(any(feature = "tree", test))]
+const ENDINGS: [&str; 6] = [".p12", ".pfx", ".jks", ".keystore", ".ppk", ".kdbx"];
+
+/// The names under which a program keeps its secrets in a working folder.
+#[cfg(any(feature = "tree", test))]
+const IN_A_FOLDER: [&str; 4] = [".env", ".netrc", ".npmrc", ".pypirc"];
+
+/// Returns whether a file called `path` is by its name one made to hold keys,
+/// letters read in either case; one of a working folder, which
+/// `in_a_folder` says it stands in, by a program's own name for such a file
+/// too.
+#[cfg(any(feature = "tree", test))]
+pub(crate) fn holds_keys_by_name(path: &[u8], in_a_folder: bool) -> bool {
+    let name = path.rsplit(|b| *b == b'/').next().unwrap_or(path).to_ascii_lowercase();
+    ENDINGS.iter().any(|end| name.ends_with(end.as_bytes())) || in_a_folder && IN_A_FOLDER.iter().any(|known| name == known.as_bytes())
+}
+
+/// One form, ready to search by.
+struct Ready {
+    kind: Kind,
+    value: Value,
+    regex: Regex,
+    /// Whether a value of the form is one that is let by.
+    lets_by: fn(&[u8]) -> bool,
+}
+
+/// The whole list, ready to search by.
+struct List {
+    /// The forms asked of a whole text.
+    forms: Vec<Ready>,
+    /// The openings asked of a file's first bytes.
+    openings: Vec<Regex>,
+}
+
+/// Returns whether a password is one that everyone writes in an example.
+fn a_placeholder(password: &[u8]) -> bool {
+    let all = |of: u8| password.iter().all(|b| b.eq_ignore_ascii_case(&of));
+    password.eq_ignore_ascii_case(b"pass") || password.eq_ignore_ascii_case(b"password") || all(b'*') || all(b'x')
+}
+
+/// Returns whether an access key is one of AWS's own samples, which all end
+/// so and stand in every manual of it.
+fn a_sample(key: &[u8]) -> bool {
+    key.ends_with(b"EXAMPLE")
+}
+
+/// Returns the form `pattern` ready, over bytes and with no letter outside
+/// ASCII.
+///
+/// So a value right after an accented letter is found, and one in a file that
+/// is no text.
+fn ready(pattern: &str) -> Result<Regex, regex::Error> {
+    RegexBuilder::new(pattern).unicode(false).build()
+}
+
+/// Returns the list, made once in a process, or `None` where a form of it does
+/// not compile and so nothing can be judged by it.
+fn list() -> Option<&'static List> {
+    static LIST: OnceLock<Option<List>> = OnceLock::new();
+    LIST.get_or_init(|| compiled().ok()).as_ref()
+}
+
+fn compiled() -> Result<List, regex::Error> {
+    let never: fn(&[u8]) -> bool = |_| false;
+    let mut forms = vec![
+        Ready { kind: Kind::PrivateKey, value: Value::Whole, regex: ready(PRIVATE_KEY)?, lets_by: never },
+        Ready { kind: Kind::KeyFile, value: Value::Whole, regex: ready(KEY_FILE)?, lets_by: never },
+        Ready { kind: Kind::Address, value: Value::Group, regex: ready(ADDRESS)?, lets_by: a_placeholder },
+    ];
+    for form in &SERVICES {
+        let lets_by = if form.name == "aws-access-token" { a_sample } else { never };
+        forms.push(Ready { kind: Kind::Service(form.told), value: form.value, regex: ready(form.pattern)?, lets_by });
+    }
+    Ok(List { forms, openings: OPENINGS.iter().map(|opening| ready(opening)).collect::<Result<_, _>>()? })
+}
+
+/// The exact bytes of a match.
+///
+/// They are a secret: they print as none of themselves and are wiped as the
+/// match is dropped.
+#[derive(Clone, Default, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    /// Returns the bytes.
+    #[cfg(any(feature = "tree", test))]
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// A value found in a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Found {
+    /// The offset of its first byte in the text.
+    pub(crate) at: u64,
+    /// The line that byte stands on, the first being 1.
+    pub(crate) line: u64,
+    /// Its kind.
+    pub(crate) kind: Kind,
+    /// Its bytes.
+    pub(crate) secret: Secret,
+}
+
+impl Found {
+    /// Returns the offset one past its last byte.
+    pub(crate) fn end(&self) -> u64 {
+        self.at + self.secret.0.len() as u64
+    }
+}
+
+/// The check failed on a text, and did not judge it.
+///
+/// It holds nothing of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Failed;
+
+/// How many bytes of a part are kept for the next.
+///
+/// The widest a form reaches before it is a match is 2,089 bytes, a key file
+/// whose seed stands before its type, before any white space or escaped
+/// quotation mark in it: this is about twice that.
+const KEPT: usize = 4096;
+
+/// How far back a value that still runs on at the end of a part is kept whole.
+///
+/// A longer one is told as it stands there. No service issues one of a tenth
+/// of this.
+const LONGEST: usize = 1 << 16;
+
+/// The most bytes searched at a time.
+///
+/// A part is copied to stand beside what is kept of the last, so this is what
+/// the search of a large one costs in memory.
+const PART: usize = 1 << 20;
+
+/// How many new bytes are gathered before they are searched.
+///
+/// Each search goes over what is kept of the last part again, so a text that
+/// comes in thousands of small parts is not searched at every one.
+const GATHERED: usize = 1 << 15;
+
+/// The search of one text, which may come in parts.
+pub(crate) struct Scan<'o> {
+    own: Own<'o>,
+    /// The end of the parts read, kept for the next, and its offset.
+    held: Vec<u8>,
+    base: u64,
+    /// How many bytes of `held` were not searched yet, and how many are
+    /// gathered first.
+    fresh: usize,
+    gather: usize,
+    /// The line breaks before `held`.
+    breaks: u64,
+    /// Whether the text is a file whose opening was not looked at yet.
+    opening: bool,
+    /// Where each form goes on, and last the compare with the own secrets.
+    on: Vec<u64>,
+    found: Vec<Found>,
+}
+
+impl<'o> Scan<'o> {
+    /// Returns the search of a text, the client's own secrets among what is
+    /// looked for.
+    pub(crate) fn of_text(own: Own<'o>) -> Scan<'o> {
+        Scan { own, held: Vec::new(), base: 0, fresh: 0, gather: GATHERED, breaks: 0, opening: false, on: Vec::new(), found: Vec::new() }
+    }
+
+    /// Returns the search of a file, whose opening bytes are looked at too.
+    pub(crate) fn of_file(own: Own<'o>) -> Scan<'o> {
+        Scan { opening: true, ..Scan::of_text(own) }
+    }
+
+    /// Searches the next part.
+    ///
+    /// # Errors
+    ///
+    /// [`Failed`] where the list cannot be searched by.
+    pub(crate) fn part(&mut self, bytes: &[u8]) -> Result<(), Failed> {
+        for piece in bytes.chunks(PART) {
+            self.held.extend_from_slice(piece);
+            self.fresh += piece.len();
+            if self.fresh >= self.gather {
+                self.over(false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Searches at every part, however small, so that a test can lay the edge
+    /// of two anywhere.
+    #[cfg(test)]
+    pub(super) fn at_every_part(self) -> Scan<'o> {
+        Scan { gather: 0, ..self }
+    }
+
+    /// Ends the text, and returns every value found in it, in order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Scan::part`]'s.
+    pub(crate) fn end(mut self) -> Result<Vec<Found>, Failed> {
+        self.over(true)?;
+        Ok(told_once(self.found))
+    }
+
+    /// Searches what is held: the last part where `last` says that nothing
+    /// follows.
+    fn over(&mut self, last: bool) -> Result<(), Failed> {
+        let list = list().ok_or(Failed)?;
+        self.fresh = 0;
+        self.on.resize(list.forms.len() + 1, 0);
+        // A byte before the first that a value may begin at is held too, so
+        // that a form sees what stands ahead of it.
+        let first = self.base + u64::from(self.base > 0);
+        let mut keep = self.held.len().saturating_sub(KEPT);
+        let mut met: Vec<(Range<usize>, Kind)> = Vec::new();
+        // ONE SEARCH A FORM, AND NEVER ONE OF ALL. The crate's own advice is to
+        // join them, into one pattern or a `RegexSet`, and on a page that is
+        // the faster way. On long prose it is 35 to 230 times as slow, since the
+        // joined tables fill and are thrown away again and again, and no test
+        // over a page would ever show it.
+        for (form, on) in list.forms.iter().zip(&mut self.on) {
+            let mut at = ((*on).max(first) - self.base) as usize;
+            while let Some(found) = (at <= self.held.len()).then(|| form.regex.captures_at(&self.held, at)).flatten() {
+                let whole = found.get(0).expect("a match has its whole");
+                // It may run on into the next part, or be shut there.
+                if !last && whole.end() == self.held.len() && whole.len() < LONGEST {
+                    keep = keep.min(whole.start());
+                    break;
+                }
+                let value = match form.value {
+                    Value::Whole => whole,
+                    Value::Group => found.get(1).unwrap_or(whole),
+                };
+                if !(form.lets_by)(value.as_bytes()) {
+                    met.push((value.range(), form.kind));
+                }
+                // From where the value ends, not the match: the mark that shut
+                // it may open the next one.
+                at = value.end().max(at + 1);
+                *on = self.base + at as u64;
+            }
+        }
+        let on = &mut self.on[list.forms.len()];
+        for (range, kind) in self.own.among(&self.held, ((*on).max(self.base) - self.base) as usize) {
+            *on = self.base + range.end as u64;
+            met.push((range, kind));
+        }
+        if self.opening && (last || self.held.len() >= KEPT) {
+            self.opening = false;
+            met.extend(list.openings.iter().find_map(|opening| opening.find(&self.held)).map(|opening| (opening.range(), Kind::KeyStore)));
+        }
+        met.sort_by_key(|(range, _)| range.start);
+        let (mut line, mut counted) = (self.breaks + 1, 0);
+        for (range, kind) in met {
+            line += line_breaks(&self.held[counted..range.start]);
+            counted = range.start;
+            self.found.push(Found { at: self.base + range.start as u64, line, kind, secret: Secret(self.held[range].to_vec()) });
+        }
+        // Until its opening was looked at, a file is held from its start.
+        let cut = if self.opening { 0 } else { keep.saturating_sub(1) };
+        self.breaks += line_breaks(&self.held[..cut]);
+        self.base += cut as u64;
+        self.held.drain(..cut);
+        Ok(())
+    }
+}
+
+/// Returns how many line breaks stand in `bytes`.
+pub(crate) fn line_breaks(bytes: &[u8]) -> u64 {
+    bytes.iter().filter(|b| **b == b'\n').count() as u64
+}
+
+/// Returns `found` in the order it stands in, less each value that another of
+/// the same kind holds: two forms of one service can both know a token.
+fn told_once(mut found: Vec<Found>) -> Vec<Found> {
+    found.sort_by_key(|one| (one.at, Reverse(one.end())));
+    let mut reach: HashMap<Kind, u64> = HashMap::new();
+    found.retain(|one| {
+        let reach = reach.entry(one.kind).or_default();
+        let held = one.end() <= *reach;
+        *reach = one.end().max(*reach);
+        !held
+    });
+    found
+}

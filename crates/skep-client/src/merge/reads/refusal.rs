@@ -11,6 +11,7 @@ use std::fmt;
 use skep_address::Address;
 
 use crate::halt::Halt;
+use crate::leak_gate::Stopped;
 use crate::merge::windows::{Misfit, WindowPart};
 use crate::publication::SupersedeCause;
 
@@ -400,6 +401,11 @@ pub enum Refusal {
         /// [`SHOT_BODY_BUDGET`](crate::merge::SHOT_BODY_BUDGET).
         budget: usize,
     },
+    /// The check for secrets stopped the shot, nothing sent (PUB-2832).
+    ///
+    /// It found a secret in the words the shot would make public, or could
+    /// not judge something it was to read.
+    LeakGate(Stopped),
     /// `signed_session_required`: the landing's session is bare.
     NeedsSignedSession,
     /// `not_owner` naming the DRAFT side: the draft the merge stages its fresh
@@ -770,6 +776,7 @@ impl fmt::Display for Refusal {
             }
             Refusal::OverCap { ispans, cap } => write!(f, "the list is in more pieces than one write can carry — {ispans}, where {cap} is the most; nothing was sent"),
             Refusal::BodyOverBudget { bytes, budget } => write!(f, "the merged list is more than one publication can carry — its signed body would hold at least {bytes} bytes, where {budget} is the most; nothing was published"),
+            Refusal::LeakGate(stopped) => write!(f, "{stopped}"),
             Refusal::NeedsSignedSession => f.write_str("a signed session is needed to land a merge on a claimed board (signed_session_required)"),
             Refusal::UnownedDraft { draft } => write!(f, "the draft {draft} is another account's (not_owner): a publication keeps its records in the draft it was staged in, so the shot is refused; nothing was published"),
             Refusal::NotOwner { draft } => write!(f, "{draft} is another account's draft (not_owner): a merge is taken out of a draft by its owner alone; nothing was changed"),

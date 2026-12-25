@@ -40,6 +40,7 @@ use crate::dial::{
     DialError, Dialer, Headers, Request, RequestHead, Response, StreamedResponse,
 };
 use crate::halt::Halt;
+use crate::leak_gate::{look, Judged, Matter, OwnSecrets};
 use crate::merge::land::Stem;
 use crate::merge::reads::{session_ended, LostTakeBack, OnEnd, Reader, MAX_SIDES};
 use crate::merge::*;
@@ -1027,6 +1028,14 @@ impl World {
                 }
                 let items = self.items(&clipped);
                 Ok(reply(200, json!({"resp": "delivery", "as_of": position, "items": items})))
+            }
+            "line_numbers" => {
+                let Some(ispans) = self.arrangement(frame["doc"].as_str().unwrap(), at) else { return Ok(rejected("doc_not_registered")) };
+                let words: Vec<(String, u64)> = ispans.iter().flat_map(|r| (r.i_start..r.reach()).map(|n| (r.origin.to_string(), n))).collect();
+                let line = |upto: usize| words[..upto].iter().filter(|at| matches!(self.values.get(*at), Some(Val::Byte(b'\n')))).count() + 1;
+                let flagged = |n: usize| json!({"line": n.to_string(), "masked": false});
+                let lines: Vec<Value> = frame["positions"].as_array().unwrap().iter().map(|place| flagged(line(place["ordinal"].as_str().unwrap().parse::<usize>().unwrap() - 1))).collect();
+                Ok(reply(200, json!({"resp": "line_numbers", "as_of": position, "positions": lines, "lines": [], "count": {"n": line(words.len()).to_string(), "masked": false}})))
             }
             "retrieve_i" => {
                 // THE READ BY IDENTITY (wire.md §Content & provenance
@@ -2207,9 +2216,19 @@ fn m_ispans(merged: &Merged) -> Vec<Ispan> {
     merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect()
 }
 
+/// The secrets of a merger with no key store.
+static NO_KEYS: OwnSecrets = OwnSecrets::none();
+
+/// Returns `ispans` as the check for secrets judged them: over `words`, the
+/// new ones they place, in which it finds nothing.
+fn judged(words: &[u8], ispans: Vec<Value>) -> Judged {
+    let answer = look(Matter::of_text("words typed by a test", words, &NO_KEYS)).expect("no secret in them");
+    answer.over_text(words, ispans).expect("the words looked through")
+}
+
 /// The merger's facts off the session it opened, with its hand.
 fn merger<'s>(session: &'s Session<'_>, signer: &'s HybridSigner) -> Merger<'s> {
-    Merger { token: session.token(), account: session.account(), signer }
+    Merger::new(session.token(), session.account(), signer, &NO_KEYS)
 }
 
 fn shot<'s>(session: &'s Session<'_>, signer: &'s HybridSigner) -> Landing<'s> {

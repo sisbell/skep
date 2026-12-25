@@ -72,6 +72,7 @@ use skep_client::board::{
 };
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::DialError;
+use skep_client::leak_gate::{look, Matter, OwnSecrets, Paths, Unanswered};
 use skep_client::sign::{sig_hex, Signer};
 use skep_client::Halt;
 use skep_identity::{
@@ -254,6 +255,9 @@ pub struct Writer<'b> {
     board: &'b Board,
     session: Session<'b>,
     signer: Box<dyn Signer>,
+    /// The secrets the key store holds, which no document of the tool's
+    /// carries.
+    own: OwnSecrets,
     account: String,
     term: BoardTerm,
     pub retries: Retries,
@@ -296,6 +300,7 @@ impl<'b> Writer<'b> {
     pub fn open(
         board: &'b Board,
         signer: Box<dyn Signer>,
+        own: OwnSecrets,
         principal: u64,
     ) -> Result<Writer<'b>, Halt> {
         let term = board.board_term()?.ok_or_else(|| {
@@ -311,6 +316,7 @@ impl<'b> Writer<'b> {
             board,
             session,
             signer,
+            own,
             account,
             term,
             retries: Retries::default(),
@@ -699,8 +705,9 @@ impl<'b> Writer<'b> {
     ///
     /// Returns a halt for a window of width 0 or one whose I-start is no
     /// address — the tool's fault, nothing written — and for a `base` member
-    /// that is no address; the halt the attest or the write comes to; and
-    /// one where its ack names no address.
+    /// that is no address; one where the check for secrets stops the shot,
+    /// nothing written; the halt the attest or the write comes to; and one
+    /// where its ack names no address.
     pub fn shot_by_stretches(
         &mut self,
         doc: &str,
@@ -757,13 +764,16 @@ impl<'b> Writer<'b> {
         let body = entry_body_publication(entry_body_publish(pieces, shot_base), &[]);
         let ispans: Vec<Value> =
             placed.iter().map(|p| frames::shot_ispan(&p.ispan.origin, &p.ispan.i_start, p.ispan.width)).collect();
+        // The words copied in, looked through before the frame is written.
+        let words: Vec<u8> = placed.iter().filter_map(|p| p.bytes.as_deref()).flatten().copied().collect();
+        let matter = Matter::of_text("the document's words", &words, &self.own).under(self.session.token());
+        let answer = look(matter).map_err(|stopped| Halt::face(format!("the shot of {doc} was not written"), stopped.lines(Paths::Told).join("\n"), "nothing was written"))?;
+        let judged = answer.over_text(&words, ispans).map_err(|e: Unanswered| Halt::face("the shot was not written", e.to_string(), "this is the tool's fault; nothing was written"))?;
         let mut frame = frames::publication(&frames::PublishFrame {
-            doc: Some(doc),
-            draft: Some(draft),
-            base,
-            stretches,
-            ispans: &ispans,
-            ..frames::PublishFrame::default()
+            judged: &judged,
+            members: frames::PublishMembers { doc: Some(doc), draft: Some(draft), base, stretches, ..frames::PublishMembers::default() },
+            attest: None,
+            id: None,
         });
         frame["attest"] = self.attest(doc, &body)?;
         let v = self.write(frame, id)?;

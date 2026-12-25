@@ -101,3 +101,20 @@ unicode-segmentation = "1.13.3"
 # pulling tinyvec alone. 0.1.25 carries Unicode 17.0's tables, the
 # segmenter's; skep-search's `token` suite asserts the pair agrees.
 unicode-normalization = "0.1.25"
+# regex — the check for secrets in skep-client, a search a form over bytes:
+# its bounded repeats, its groups and its word's edge are what the forms are
+# written in. The whole crate and not `regex-lite`, which has none of the
+# engines `perf` turns on and takes many times as long over a project's files.
+# No Unicode table: every form is ASCII, and is built with `unicode(false)`.
+regex = { version = "1.13.1", default-features = false, features = ["std", "perf"] }
+
+# The search engine behind `regex` is built optimized in a test's build too.
+# The check for secrets goes over every byte of a file an import reads, a
+# search a form, and left as a debug build it goes at about a megabyte a second:
+# a test that reads a large file would take minutes over it.
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3

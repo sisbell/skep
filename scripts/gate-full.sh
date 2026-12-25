@@ -50,19 +50,18 @@ cargo check -p skep-arrangement --lib || exit $?
 RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links" \
     cargo doc -p skep-arrangement --lib --no-deps --document-private-items || exit $?
 
-# …and its doctests, which no nextest run reaches: the `compile_fail` pairs
-# on `Ispan` and `M5Rec` pin the seals a foreign crate meets, and a doctest the
-# gate never runs pins nothing.
-cargo test -p skep-arrangement --doc || exit $?
+# Every crate's doctests, which no nextest run reaches, and a doctest the gate
+# never runs pins nothing. Most are `compile_fail` pairs that pin the seals a
+# foreign crate meets: on skep-arrangement's `Ispan` and `M5Rec`, on
+# skep-namespace's `M3Rec` — `Allocation`'s private fields against a write
+# (E0616) and a literal (E0451), `Principal`'s against a write (E0616), the
+# node variant's (E0639) and the type's (E0004) — and on skep-client's answer
+# of the check for secrets, which only that check makes. One run of the whole
+# workspace, so a crate that gains its first doctest is in it with no line
+# added here.
+cargo test --workspace --doc || exit $?
 
-# …and skep-namespace's doctests, which no nextest run reaches either: the
-# five `compile_fail` pairs on `M3Rec` pin the seals a foreign crate meets —
-# `Allocation`'s private fields against a write (E0616) and a literal
-# (E0451), `Principal`'s against a write (E0616), the node variant's (E0639)
-# and the type's (E0004) — and a doctest the gate never runs pins nothing.
-cargo test -p skep-namespace --doc || exit $?
-
-# …and its fail-stops in release, which no debug run can tell from a
+# skep-namespace's fail-stops in release, which no debug run can tell from a
 # `debug_assert`: M3's fold holds every allocation to its chain's next
 # ordinal on every build, and its range mint refuses a range of nothing on
 # every build, so a check that turned debug-only would pass every debug test

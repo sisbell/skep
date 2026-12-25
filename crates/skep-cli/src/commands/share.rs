@@ -25,20 +25,22 @@
 //! PUB-5.108–5.111 at the privash): before a share the command says on
 //! stderr what the grant reaches — the document, or every draft under the
 //! account including those written later — its history (every revision,
-//! removed text included, from before the share), what revoking will not
-//! take back (future delivery alone, never the record, never what the
-//! grantee's client fetched — PUB-5.110), what it discloses beyond what it
-//! reaches (a published fork or a copy by the grantee, permanently), that
-//! the grantee is not notified, and the key-loss clause — only the issuer
-//! can revoke, so a share outlives the loss of its keys (AUTH-5.72;
-//! PUB-5.13, PUB-5.14); the custody note on every surface that shows a
+//! removed text included, from before the share), that skep has looked for
+//! secrets neither in what it opens nor in its past (PUB-2972), what
+//! revoking will not take back (future delivery alone, never the record,
+//! never what the grantee's client fetched — PUB-5.110), what it discloses
+//! beyond what it reaches (a published fork or a copy by the grantee,
+//! permanently), that the grantee is not notified, and the key-loss clause —
+//! only the issuer can revoke, so a share outlives the loss of its keys
+//! (AUTH-5.72; PUB-5.13, PUB-5.14); the custody note on every surface that shows a
 //! grant (PUB-5.4); and, where the key's latest record is a revocation,
 //! that this shares it again. A privash's statement is in the future tense
 //! and in the tier's own words: every account on this board including
 //! those that join later, never a guest; still a draft, changes
 //! attributed; revoking stops future reads and takes back nothing fetched,
 //! a document that links to or quotes it then showing a dead reference
-//! (R59); history "everything this board retains", never "forever". Where
+//! (R59); history "everything this board retains", never "forever"; and that
+//! nothing was looked through for secrets, as at a share. Where
 //! `--yes` does not stand for it, the command then asks a typed
 //! confirmation at the terminal — the address the act names, or `no` —
 //! through the terminal's `confirm_typed`, as the ceremonies do; off a
@@ -350,12 +352,20 @@ fn say_where_its_words_stand(board: &Board, token: &Token, document: &Address) -
     Ok(())
 }
 
+/// What is said of secrets before one draft is opened, to one account or to
+/// every account: that nothing looked for one (PUB-2842, PUB-2972).
+const UNSEARCHED: &str = "skep has not looked through this draft for secrets, nor through its past";
+
+/// The same, before a whole account is opened to one account.
+const UNSEARCHED_ACCOUNT: &str = "skep has looked through none of these drafts for secrets, nor through their past, and will look through none you write there later";
+
 /// Says the share gesture's statement (PUB-5.29) before the act.
 ///
-/// It is in plain talk: the record at its rung, the history, the
-/// revocation, the act with its repeated form, the arrival, the key-loss
-/// clause, the custody note, and the re-share where the key's latest record
-/// is a revocation. The grantee is echoed by address alone.
+/// It is in plain talk: the record at its rung, the history, that nothing
+/// was looked through for secrets, the revocation, the act with its repeated
+/// form, the arrival, the key-loss clause, the custody note, and the re-share
+/// where the key's latest record is a revocation. The grantee is echoed by
+/// address alone.
 fn say_share(reach: &Reach, prefix: &Address, grantee: &Address, before: &KeyState) {
     let who = grantee.to_string();
     talk(format!("sharing with {who}"));
@@ -366,6 +376,10 @@ fn say_share(reach: &Reach, prefix: &Address, grantee: &Address, before: &KeySta
         )),
     }
     talk("sharing a document shares its retained history: every revision, removed text included, with each commit's time and device, back to this board's floor — history from before this share included");
+    talk(match reach {
+        Reach::Document(_) => UNSEARCHED,
+        Reach::WholeAccount => UNSEARCHED_ACCOUNT,
+    });
     talk(format!("revoking withdraws future delivery alone: it never removes the record, and it never takes back what {who}'s client has already fetched"));
     talk(format!(
         "{who} can publish what they read: a published fork discloses this draft's arrangement permanently, and revoking does not reach it; they need not publish — a private copy of their own, shared with every account, discloses the same, and only they can withdraw that; they can re-create the links homed in this document on a page of their own, which makes its link structure public at the documents those links name, permanently; and they can do that repeatedly, for as long as they hold access, the series showing how this draft was shaped"
@@ -389,14 +403,16 @@ fn say_share(reach: &Reach, prefix: &Address, grantee: &Address, before: &KeySta
 /// It is in the future tense, with PUB-5.29's clauses at any-principal:
 /// every account on this board and never a guest, still a draft with
 /// changes attributed, the record, the history as everything this board
-/// retains, revoking and the dead reference (R59), the act, the arrival,
-/// the key-loss clause, the custody note, and the re-privash where the
-/// key's latest record is a revocation.
+/// retains, that nothing was looked through for secrets, revoking and the
+/// dead reference (R59), the act, the arrival, the key-loss clause, the
+/// custody note, and the re-privash where the key's latest record is a
+/// revocation.
 fn say_privash(document: &Address, before: &KeyState) {
     talk(format!("{document} will be privashed: every account on this board can read it, including accounts that join later — never a guest"));
     talk("it stays a draft you may keep changing, and readers see your changes as yours; to change it past recognition without that, privash a new draft and revoke this one");
     talk(format!("this goes on the public record, permanently: every account on this board, {document} — and your name is on it where theirs is not"));
     talk("sharing it shares its retained history: every revision, removed text included, with each commit's time and device — everything this board retains, never forever");
+    talk(UNSEARCHED);
     talk("revoking stops future reads and takes back nothing already fetched; any document that links to or quotes it then shows a dead reference in its place — those who linked to it may complain to you, and that is a matter for private recourse");
     talk(
         "any account on this board can publish what it reads: a published fork discloses this draft's arrangement permanently, and revoking does not reach it; a private copy of their own shared with every account discloses the same, and only that account can withdraw it; any of them can re-create the links homed in this document on a page of their own, which makes its link structure public at the documents those links name, permanently; and any of them can do that repeatedly, for as long as this stands",

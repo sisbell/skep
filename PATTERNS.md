@@ -780,6 +780,19 @@ its end.
   **Holds it:** the held store's class cells in `crates/skep-shell/src/hold/tests/classes.rs` and `crates/skep-shell/src/shell/tests/classes.rs`.
   **Checked by:** the full gate, `scripts/gate-full.sh` (a marked cell that stops failing fails the gate).
   **Closed:** #874, #856, #857, #858, #873, #849, #854.
+- **SP-41 A check that no caller may skip is a value only the check can
+  make.** Some acts may not go out before a check has passed them. The check
+  answers such an act with a value, and no other code can make one. The one
+  builder of the act's frame asks for that value, and compares it with what the
+  frame sends. Nothing gives one by default, and no test seam makes one. So a
+  caller that left the check out does not compile, or builds no frame. A read
+  that sends nothing of the act, such as its price, asks for none.
+  **Holds it:** `skep_client::leak_gate`, which makes the answer; `skep_client::board::frames` (`publication`), which asks for it; `skep_client::publication::request` (`Request::frame`), which compares it with what is sent.
+  **Checked by:**
+  - the documentation tests of `crates/skep-client/src/leak_gate.rs` (`Answer`, `Judged`) and `crates/skep-client/src/board/frames.rs` (`PublishFrame`): a block that must not compile, and beside it a twin that does
+  - `crates/skep-client/src/publication/tests.rs` (`an_answer_makes_no_frame_for_other_words_another_order_or_other_neighbours`)
+
+  **Closed:** none yet.
 
 ## Renames and restatements
 

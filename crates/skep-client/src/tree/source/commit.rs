@@ -21,6 +21,7 @@ use skep_git::{Answer, Kind, Repository};
 use super::class::{Format, LeftOut, Reading, Rule, TargetFault, Why, blob_id};
 use super::ignore::{Name, folders_above};
 use super::{Content, Entry, Git, Origin, Place, Refused, Source, place};
+use crate::leak_gate::{Own, NO_SECRETS};
 use crate::tree::state::name_form;
 
 /// The most bytes of one object that are held at a time.
@@ -63,6 +64,16 @@ pub struct Committed {
 /// - [`Refused::Unread`] where the repository lacks objects, each named by
 ///   its path.
 pub fn read(folder: &Path, revision: &str, rule: &Rule) -> Result<Source, Refused> {
+    read_beside(folder, revision, rule, NO_SECRETS.beside(None))
+}
+
+/// Reads the commit as [`read`] does, its files compared with `own`, the
+/// secrets that the person's own client holds.
+///
+/// # Errors
+///
+/// [`read`]'s.
+pub fn read_beside(folder: &Path, revision: &str, rule: &Rule, own: Own<'_>) -> Result<Source, Refused> {
     let (real, found, root, format) = match place(folder)? {
         Place::Plain { real } => return Err(Refused::NoRepository { path: real }),
         Place::WorkTree { real, found, root, format, .. } | Place::GitDirectory { real, found, root, format } => (real, found, root, format),
@@ -102,7 +113,7 @@ pub fn read(folder: &Path, revision: &str, rule: &Rule) -> Result<Source, Refuse
     let ids: Vec<String> = asked.iter().map(|(entry, _)| entry.id.clone()).collect();
     let mut answers = git.repository.objects(ids, HELD).map_err(|failure| git.refusal(failure))?;
     for ((entry, excluded), answer) in asked.into_iter().zip(answers.by_ref()) {
-        let content = match content_of(&git, &entry, answer.map_err(|failure| git.refusal(failure))?, rule, format)? {
+        let content = match content_of(&git, &entry, answer.map_err(|failure| git.refusal(failure))?, rule, format, own)? {
             Ok(content) => content,
             Err(why @ Why::Target(_)) => {
                 leave(entry.path, false, why);
@@ -155,7 +166,7 @@ fn id_of(git: &Git, revision: &str) -> Result<String, Refused> {
 
 /// Returns what `entry` is by git's `answer`: why it is left out, or its
 /// content, which is `None` where the repository lacks it.
-fn content_of(git: &Git, entry: &skep_git::Entry, answer: Answer, rule: &Rule, format: Format) -> Result<Result<Option<Content>, Why>, Refused> {
+fn content_of(git: &Git, entry: &skep_git::Entry, answer: Answer, rule: &Rule, format: Format, own: Own<'_>) -> Result<Result<Option<Content>, Why>, Refused> {
     if is_symlink(entry) {
         let target = match answer {
             Answer::Missing { .. } => return Ok(Ok(None)),
@@ -173,10 +184,10 @@ fn content_of(git: &Git, entry: &skep_git::Entry, answer: Answer, rule: &Rule, f
     let by_byte = rule.per_byte().contains(&entry.path);
     let reading = match answer {
         Answer::Missing { .. } => return Ok(Ok(None)),
-        Answer::TooLong { size, .. } => streamed(git, entry, size, format, by_byte)?,
+        Answer::TooLong { size, .. } => streamed(git, entry, size, format, by_byte, own)?,
         Answer::Object(object) => {
             let size = object.bytes.len() as u64;
-            Reading::of(&object.bytes[..], size, format, by_byte).ok().flatten()
+            Reading::of(&object.bytes[..], size, format, by_byte, own).ok().flatten()
         }
     };
     let Some(reading) = reading else {
@@ -187,11 +198,11 @@ fn content_of(git: &Git, entry: &skep_git::Entry, answer: Answer, rule: &Rule, f
 }
 
 /// Reads an object of `size` bytes as git writes it, holding a buffer of it.
-fn streamed(git: &Git, entry: &skep_git::Entry, size: u64, format: Format, by_byte: bool) -> Result<Option<Reading>, Refused> {
+fn streamed(git: &Git, entry: &skep_git::Entry, size: u64, format: Format, by_byte: bool, own: Own<'_>) -> Result<Option<Reading>, Refused> {
     let command = format!("git cat-file blob {}", entry.id);
     let failed = |said: String| git.refusal(skep_git::Error::Failed { command: command.clone(), said });
     let mut child = git.repository.git().args(["cat-file", "blob", &entry.id]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| failed(e.to_string()))?;
-    let reading = child.stdout.take().map(|bytes| Reading::of(bytes, size, format, by_byte));
+    let reading = child.stdout.take().map(|bytes| Reading::of(bytes, size, format, by_byte, own));
     // The reader's end is dropped by now, so a git that still writes ends.
     let ended = child.wait().map_err(|e| failed(e.to_string()))?;
     match reading {

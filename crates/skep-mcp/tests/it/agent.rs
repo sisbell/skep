@@ -11,8 +11,9 @@
 //! merged through the merge tools — landed and taken back, withdrawn and
 //! put back, its undo refused past the agent's own edit, settled by that
 //! edit and landed with its claim and the agent's record — and another
-//! account's draft side refused, and `fetch`'s image block, resource blob,
-//! cap and cut stream; A4 `changes_since`
+//! account's draft side refused, a publication and a merge's landing over a
+//! secret stopped, reported first and logged, and `fetch`'s image block,
+//! resource blob, cap and cut stream; A4 `changes_since`
 //! answering a published write after a position, `next` advancing; A5
 //! `SKEP_BOARD` read and `SKEPD_URL` alone refused; A6 the session's life —
 //! the key retired stops the process, and a relaunch refuses before serving,
@@ -552,6 +553,61 @@ fn a3_a_merge_lands_settles_by_the_agents_edit_and_publishes_with_its_claim() {
     let refused = mcp.call_error("merge_compose", json!({"doc": edition, "draft": theirs}));
     assert_eq!((refused["name"].as_str(), refused["side"].as_str()), (Some("base_unknown"), Some(theirs.as_str())), "{refused}");
     assert_eq!(mcp.position(), before, "nothing written");
+    assert!(mcp.finish().success());
+}
+
+/// A3 A SECRET IN THE WORDS: an agent's confirm, and its landing of a merge,
+/// over a draft that holds a service's token publish nothing, and tell the
+/// agent first to report it.
+///
+/// The answer opens with a block of plain text, the token by its kind and its
+/// place and whose the next act is; the JSON after it is the shell's, arm
+/// `leak_gate`; and the board stands where it stood. The adapter's log has one
+/// line for each, by kind and place. No answer and no line holds a word of the
+/// token.
+#[test]
+fn a3_a_publication_over_a_secret_publishes_nothing_and_is_reported_first() {
+    let fixture = Fixture::new("a3-secret");
+    let mut mcp = Launch::over(&fixture, 1).logged().spawn();
+    mcp.initialize();
+    let token = ["gh", "p_", &"a1B2c3".repeat(6)].concat();
+    let edition = mcp.acked("create_new_document", json!({"account": CLAIMANT_ACCOUNT, "published": true}))["addr"].as_str().expect("the edition").to_string();
+    let insert = |mcp: &mut Mcp, doc: &str, ordinal: usize, text: &str| {
+        let typed = mcp.position();
+        mcp.acked("insert", json!({"as_of": typed, "doc": doc, "at": {"subspace": "1", "ordinal": ordinal.to_string()}, "values": [text]}));
+    };
+    let open = |mcp: &mut Mcp, draft: &str| mcp.call_json("publication_open", json!({"draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]}));
+    // E.1 and E.2, and a draft S of E.1's own that holds the token.
+    let d = stage_of(&mut mcp, &edition);
+    insert(&mut mcp, &d, 1, "the fox");
+    open(&mut mcp, &d);
+    assert_eq!(mcp.call_json("publication_confirm", json!({}))["outcome"], "acknowledged");
+    let s = stage_of(&mut mcp, &format!("{edition}.1"));
+    insert(&mut mcp, &s, 8, &format!("\nkey {token}"));
+    insert(&mut mcp, &d, 1, "see ");
+    open(&mut mcp, &d);
+    assert_eq!(mcp.call_json("publication_confirm", json!({}))["outcome"], "acknowledged");
+    // The confirm, and the landing of the merge that holds S's words.
+    let refused = |mcp: &mut Mcp, tool: &str, draft: &str| {
+        let before = mcp.position();
+        let (report, answer) = mcp.call_stopped(tool, json!({}));
+        let one = &answer["matches"][0];
+        assert_eq!((answer["outcome"].as_str(), answer["arm"].as_str(), answer["matches"].as_array().map(Vec::len)), (Some("refused"), Some("leak_gate"), Some(1)), "{answer}");
+        assert_eq!((one["kind"].as_str(), one["draft"].as_str(), one["line"].as_u64()), (Some("a token of GitHub's"), Some(draft), Some(2)), "{answer}");
+        let place = format!("a token of GitHub's in draft {draft}, line 2, position {}", one["position"]);
+        assert!(report.starts_with("REPORT THIS FIRST, to the person who answers for you: nothing was published") && report.contains(&format!("\n- {place}\n")), "{report}");
+        assert_eq!(mcp.position(), before, "{tool}: nothing written at the board");
+        assert!(!report.contains(&token) && !answer.to_string().contains(&token), "{tool}: no word of the token");
+        mcp.log_holding(&[&format!("`{tool}` published nothing: the check for secrets found {place}")], Duration::from_secs(10))
+    };
+    open(&mut mcp, &s);
+    refused(&mut mcp, "publication_confirm", &s);
+    mcp.call_json("publication_cancel", json!({}));
+    let landed = mcp.call_json("merge_compose", json!({"doc": edition, "draft": s}));
+    let into = landed["into"].as_str().unwrap_or_else(|| panic!("landed: {landed}")).to_string();
+    let log = refused(&mut mcp, "merge_land", &into);
+    assert_eq!(log.lines().filter(|line| line.contains("published nothing")).count(), 2, "one line for each: {log}");
+    assert!(!log.contains(&token), "no word of the token in the log: {log}");
     assert!(mcp.finish().success());
 }
 

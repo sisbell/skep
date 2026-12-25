@@ -93,8 +93,9 @@ fn the_shot_frame_and_its_body_are_byte_checked() {
     signs_the_cat_sat(board, &signer, frame);
     // The values were read at the head through the sides that hold them:
     // D's through the head by its V-ordinals, both stretches in one read;
-    // the draft's by the I-addresses its image served.
-    assert_eq!(value_reads(&dialer), [vec![(format!("{D}.2"), 1, 4), (format!("{D}.2"), 10, 7)]]);
+    // the draft's by the I-addresses its image served. Then the line the
+    // draft's words will stand on, for the check for secrets.
+    assert_eq!(value_reads(&dialer), [vec![(format!("{D}.2"), 1, 4), (format!("{D}.2"), 10, 7)], line_before_the_drafts_words()]);
     assert_eq!(dialer.frames("retrieve_i"), [crate::board::frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])]);
     assert!(dialer.ops().iter().all(|o| !o.starts_with("at:")), "nothing read at a position: {:?}", dialer.ops());
     assert_eq!(
@@ -144,6 +145,14 @@ fn signs_the_cat_sat(board: &Board, signer: &HybridSigner, frame: &Value) {
         .chain(values[4..].iter().map(|v| ShotSegmentPiece::Value(v)))
         .collect();
     signs(board, signer, frame, pieces, 16);
+}
+
+/// The one read of the line before the draft's words in the window-and-draft
+/// shape, from its end back: the head's sixteen positions, in which there is no
+/// line break.
+fn line_before_the_drafts_words() -> Vec<(String, u64, u64)> {
+    let head = format!("{D}.2");
+    vec![(head.clone(), 10, 7), (head.clone(), 5, 5), (head, 1, 4)]
 }
 
 /// The specs of each `retrieve_v` a dialer served but `H.1`'s, as `(doc,
@@ -240,15 +249,26 @@ fn a_value_read_too_large_is_asked_again_in_halves() {
         signs_the_cat_sat(board, &signer, &dialer.frames("publish")[0]);
         value_reads(&dialer)
     };
-    let (first_four, last_seven) = (vec![(head.clone(), 1, 4)], vec![(head.clone(), 10, 7)]);
+    let at = |from: u64, width: u64| vec![(head.clone(), from, width)];
+    let (first_four, last_seven, line) = (at(1, 4), at(10, 7), line_before_the_drafts_words());
+    let in_halves = [at(10, 3), at(13, 4)];
     assert_eq!(
         landed(&|w| w.delivery_cap = 4),
-        [whole.clone(), first_four.clone(), last_seven.clone(), vec![(head.clone(), 10, 3)], vec![(head.clone(), 13, 4)]],
+        [
+            // The shot's own words.
+            vec![whole.clone(), first_four.clone(), last_seven.clone()],
+            in_halves.to_vec(),
+            // The line around the draft's.
+            vec![line.clone(), last_seven.clone()],
+            in_halves.to_vec(),
+            vec![line[1..].to_vec(), at(5, 5), at(5, 2), at(7, 3), first_four.clone()],
+        ]
+        .concat(),
         "too_many_items: one read a stretch, then a stretch in halves"
     );
     assert_eq!(
         landed(&move |w| w.value_answer_cap = Some(both - 1)),
-        [whole, first_four, last_seven],
+        [whole, first_four, last_seven.clone(), line.clone(), last_seven, line[1..].to_vec()],
         "past the dialer's cap: one read a stretch"
     );
 }
@@ -1482,8 +1502,9 @@ fn the_shot_names_its_change_against_the_head_and_signs_it_with_the_stretch_row(
     let pieces: Vec<ShotSegmentPiece<'_>> =
         values.iter().map(|v| ShotSegmentPiece::Value(v)).chain(std::iter::once(ShotSegmentPiece::Stretch { start: 17, width: 0 })).collect();
     signs(board, &signer, frame, pieces, 16);
-    // No word of the head is read: the draft's three alone, by address.
-    assert!(value_reads(&dialer).is_empty(), "no value of the head read: {:?}", value_reads(&dialer));
+    // No word of the head is read to be sent: the draft's three alone, by
+    // address. The head's are read once, as the line the draft's will stand on.
+    assert_eq!(value_reads(&dialer), [line_before_the_drafts_words()]);
     assert_eq!(dialer.frames("retrieve_i"), [crate::board::frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])]);
     // The member, born from the head with the stretch replaced.
     let member = dialer.world().docs.get(&address.to_string()).unwrap().clone();

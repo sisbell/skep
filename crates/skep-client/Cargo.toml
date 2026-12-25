@@ -11,7 +11,11 @@ readme = "README.md"
 [features]
 # `acting` — the ACTING half (client.md §1.1's graph): `sign`, `store`,
 # `ceremony`, `person`, `sheet`, the reader's `verify`, `share` — the grant
-# composed and read, which signs — `publication`, a draft's one `publish`
+# composed and read, which signs — `leak_gate`, the check for secrets that an
+# act which publishes asks first, over `regex` for its forms and `skep-cell`,
+# the one parser of a cell, which the daemon reads by too and which links no
+# crate of the daemon's: a publication has to know a cell to judge the file it
+# names — `publication`, a draft's one `publish`
 # request composed, `resolve`, the registry walk over the `skep-resolve` edge,
 # the `skep-registry` edge the registry record's composition takes its canonical
 # encoder by, and the wipe of the seed and of the sheet's text of it. DEFAULT
@@ -19,7 +23,7 @@ readme = "README.md"
 # crate's dialer takes it with `default-features = false`, so its build graph
 # holds no signer (AUTH-2.2 under feature unification).
 default = ["acting"]
-acting = ["skep-signature/sign", "dep:skep-resolve", "dep:skep-registry", "dep:getrandom", "dep:zeroize"]
+acting = ["skep-signature/sign", "dep:skep-resolve", "dep:skep-registry", "dep:skep-cell", "dep:regex", "dep:getrandom", "dep:zeroize"]
 # `tls` — `https://` through rustls and the platform verifier (§9 item 12).
 # OFF here; the `skep` binary and the frontend's shell turn it on. The
 # sidecar image builds the binary `--no-default-features`.
@@ -91,14 +95,13 @@ merge = ["acting", "dep:sha2"]
 # OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
 # default build of the library does not. The `skep` command turns it on, for
 # its import. Implies `acting`: a link's form gives the body a signer signs.
-# Its dependencies of its own are `skep-cell`, the one parser of a cell,
-# which the daemon reads by too and which links no crate of the daemon's;
-# `blake3`, the hash a cell carries and a wide folder is cut by; `skep-git`,
-# the one start of git; `sha1`, git's id of a file; and
-# `unicode-normalization`, which tells a name that is not in NFC. It takes
+# Its dependencies of its own are `blake3`, the hash a cell carries and a wide
+# folder is cut by; `skep-git`, the one start of git; `sha1`, git's id of a
+# file; and `unicode-normalization`, which tells a name that is not in NFC.
+# The parser of a cell it takes through `acting`. It takes
 # `sha2` beside `merge`: git's id in its other object format, and the
 # fingerprint of a folder's path.
-tree = ["acting", "dep:skep-cell", "dep:blake3", "dep:skep-git", "dep:sha1", "dep:sha2", "dep:unicode-normalization", "dep:rustix"]
+tree = ["acting", "dep:blake3", "dep:skep-git", "dep:sha1", "dep:sha2", "dep:unicode-normalization", "dep:rustix"]
 
 [dependencies]
 # M1 — the address vocabulary the entry frame and the walks spell addresses
@@ -159,9 +162,12 @@ unicode-normalization = { workspace = true, optional = true }
 # `tree`.
 rustix = { version = "1", features = ["fs"], optional = true }
 # The cell a document holds in a stored file's place: its parser, its
-# encoder and the classification the tree's reader asks each value. Behind
-# `tree`.
+# encoder and the classification that the check for secrets asks each new
+# value of a publication, and the tree's reader each value. Behind `acting`.
 skep-cell = { path = "../skep-cell", optional = true }
+# The forms of the secrets that are looked for before anything is published
+# (`leak_gate`). Behind `acting`.
+regex = { workspace = true, optional = true }
 # BLAKE3, the hash of a file sent and of one fetched, and of a name where a
 # wide folder is cut into pieces. Behind `tree`.
 blake3 = { workspace = true, optional = true }

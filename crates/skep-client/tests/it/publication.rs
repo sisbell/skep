@@ -40,7 +40,7 @@ use skep_client::sign::{sig_hex, Signer};
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_body_publish, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots, ShotSegmentPiece};
 use skep_signature::HybridSigner;
 
-use crate::common::{bare, board, claim, claimed_and_signed_in, insert_text, keygen, mint, sole, spawn, wire_delegate, wire_session};
+use crate::common::{bare, board, claim, claimed_and_signed_in, insert_text, judged, keygen, mint, sole, spawn, wire_delegate, wire_session, NO_KEYS};
 
 const ACCOUNT: &str = "1.0.1";
 const PRINCIPAL: u64 = 1;
@@ -162,7 +162,7 @@ fn first_shot(board: &Board, session: &Session<'_>, signer: &HybridSigner, bare_
     let ispans = [frames::shot_ispan(&d, &im[0].0, im[0].1)];
     let pieces: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
     let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-    let mut frame = frames::publication(&frames::PublishFrame { doc: Some(doc), draft: Some(&d), ispans: &ispans, ..frames::PublishFrame::default() });
+    let mut frame = frames::publication(&frames::PublishFrame { judged: &judged(text.as_bytes(), ispans.to_vec()), members: frames::PublishMembers { doc: Some(doc), draft: Some(&d), ..frames::PublishMembers::default() }, attest: None, id: None });
     frame["attest"] = attest(board, signer, &addr(doc), &body);
     acked_addr(&acked(session.op(&frame))).expect("the member").to_string()
 }
@@ -388,7 +388,7 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     let (dir, sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
     let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
     let Seeded { e, e1, s, s2, d, n, o, .. } = &seeded;
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let inputs = inputs(&seeded);
 
     // THE FIRST GATE.
@@ -461,7 +461,7 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     assert_eq!(request.originals.iter().map(|o| (o.old.to_string(), o.rest.clone(), o.marks.clone())).collect::<Vec<_>>(), vec![(seeded.orig_d.clone(), vec![], vec![addr(&seeded.mpub)])], "the rider: the held mark's original, found from the copy, every word covered");
     assert_eq!(request.read_with, vec![addr(s2)]);
     assert_eq!(request.entries.len(), 4, "the line's two marks, the citation, the note");
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     assert_eq!(frame["originals"], json!([{"old": seeded.orig_d}]), "the rider on the wire, no rest");
     assert_eq!(frame["stretches"], json!([{"start": "20", "width": "0", "count": "2"}]), "the stretch list on the wire");
     assert_eq!(frame["links"][0]["to"], json!({"member": [{"ordinal": "2", "width": "3"}]}), "the bold's end in the member-position form, canonical — its ordinals counted over the request's own ispans, the new words the first of them");
@@ -474,7 +474,7 @@ fn the_composition_enumerates_as_the_daemon_filters_and_its_one_request_lands() 
     let term = board.board_term().unwrap().unwrap();
     let alg = Signer::public_key(&device).alg();
     let bytes = entry_frame(alg, term, &addr(ACCOUNT), DocTerm::One(request.term()), &request.body());
-    let signed = request.frame(Some(json!({"alg": alg, "sig": sig_hex(&Signer::sign(&device, &bytes))})));
+    let signed = request.frame(Some(json!({"alg": alg, "sig": sig_hex(&Signer::sign(&device, &bytes))}))).expect("the words looked through");
     send_and_drop(sd.port(), &token, &signed);
     std::thread::sleep(std::time::Duration::from_millis(400));
     let verdict = landed(&p, &inputs, &request, Base::Records).expect("the landed test");
@@ -549,7 +549,7 @@ fn a_cut_copys_rest_keeps_a_fresh_mark_and_a_citations_original_stands() {
     let cpub = make_link(board, &session, &bare_token, &device, e1, true, spec(e1, 1, 3, e, 1), spec(n, 1, 2, n, 1), T_CITATION);
     make_link(board, &session, &bare_token, &device, d, false, End::Addrs(vec![]), End::Addrs(vec![&cpub]), T_HELD_REMOVAL);
     acked(board.op(Some(&bare_token), &frames::assert_sup(n, &cite_n, &cpub, None, None)));
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let mut inputs = inputs(&seeded);
     inputs.selection = vec![ispan(e, 1, 12), ispan(d, 1, 10), ispan(&seeded.o, 1, 5)];
     let en = enumerate(&p, &inputs).expect("enumerated");
@@ -595,7 +595,7 @@ fn a_link_retyped_before_the_shot_is_offered_in_its_originals_place_until_the_re
     let Answer::Document(edited) = board.op(Some(&bare_token), &edit).expect("the edit") else { panic!("closed") };
     assert_eq!(edited["resp"].as_str(), Some("ack_edit"), "{edited}");
     let retyped = edited["successor"].as_str().expect("the successor").to_string();
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let inputs = inputs(&seeded);
     let in_notes = |en: &publication::Enumeration| -> Vec<String> {
         en.offered_by_home().into_iter().filter(|(h, _)| h.to_string() == *n).flat_map(|(_, links)| links.iter().map(ToString::to_string).collect::<Vec<_>>()).collect()
@@ -629,7 +629,7 @@ fn a_second_publication_offers_nothing_the_first_accepted_on_the_words_it_re_min
     let (dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
     let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
     let Seeded { e, s, s2, d, o, .. } = &seeded;
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let first = inputs(&seeded);
     let (en, pn) = enumeration_and_panel(&p, &first);
     let Built::Request(mut request) = build(&p, &first, &en, &pn, &confirmed(&seeded)).expect("built") else { panic!("inert") };
@@ -682,7 +682,7 @@ fn the_panel_and_the_board_agree_on_a_cut_copys_original_before_and_after_its_re
     let (dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
     let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
     let Seeded { e, d, n, o, .. } = &seeded;
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     // The note on the draft's new words 3..8, its positions 22..27.
     let cut_n = make_link(board, &session, &bare_token, &device, n, false, spec(d, 22, 6, d, 3), spec(n, 1, 2, n, 1), T_CITATION);
     let answered = |notes: bool| -> Confirmed {
@@ -758,7 +758,7 @@ fn a_draft_showing_its_published_words_as_its_own_again_offers_nothing_and_lands
     let (dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
     let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
     let Seeded { e, d, o, .. } = &seeded;
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let first = inputs(&seeded);
     let (en, pn) = enumeration_and_panel(&p, &first);
     let Built::Request(mut request) = build(&p, &first, &en, &pn, &confirmed(&seeded)).expect("built") else { panic!("inert") };
@@ -814,7 +814,7 @@ fn the_board_accepts_the_request_each_answer_composes() {
     let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
     let Seeded { e, s, s2, d, n, o, .. } = &seeded;
     let note_o = make_link(board, &session, &bare_token, &device, n, false, spec(d, 31, 2, o, 2), spec(n, 1, 2, n, 1), T_CITATION);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let names = |request: &publication::Request, link: &str| request.entries.iter().any(|entry| entry.old.as_ref().map(ToString::to_string).as_deref() == Some(link));
     // Version 2: the window kept private, the note into S2 on O's own words.
     let first = inputs(&seeded);
@@ -888,7 +888,7 @@ fn a_far_end_original_is_offered_and_lands_at_the_shot_that_publishes_its_words(
     let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
     let Seeded { e, e1, s2, d, n, o, .. } = &seeded;
     let note = make_link(board, &session, &bare_token, &device, n, false, spec(e1, 5, 5, e, 5), spec(d, 22, 2, d, 3), T_CITATION);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let claims = |link: &str| read(board, &token, &frames::in_claims(link))["claims"].as_array().cloned().unwrap_or_default();
     let to_of = |claim: &Value| sole(&read(board, &token, &frames::read_link(&[claim["new"].as_str().unwrap()])))["link"]["slots"][1].clone();
     // The draft's words left out: the window, now the second ispan, kept
@@ -940,7 +940,7 @@ fn a_word_deleted_since_the_panel_drops_its_original_and_the_request_confirmed_a
     let seeded = seed(board, &session, &device, &bare_token, &dir.path().join("anchors"));
     let Seeded { e, e1, d, n, o, .. } = &seeded;
     let note = make_link(board, &session, &bare_token, &device, n, false, spec(e1, 5, 5, e, 5), spec(d, 22, 2, d, 3), T_CITATION);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let claims = |link: &str| read(board, &token, &frames::in_claims(link))["claims"].as_array().map_or(0, Vec::len);
     // The note accepted by a shot that leaves the draft's words out.
     let first = Inputs { selection: vec![ispan(e, 1, 19), ispan(o, 1, 5)], ..inputs(&seeded) };
@@ -983,7 +983,7 @@ fn a_moved_place_is_refused_with_its_entry_and_the_reread_restates_the_selection
     let d = mint(board, &bare_token, ACCOUNT, false);
     insert_text(board, &bare_token, &d, 1, "xyz");
     let y = format!("{d}.0.1.2");
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let inputs = Inputs { doc: Some(addr(&e)), mint: None, claim: false, base: Some((addr(&e1), 19)), draft: addr(&d), also: vec![], selection: vec![ispan(&d, 2, 2)], notes: vec![], readable_drafts: vec![addr(&d)], published: vec![addr(&e)], supersede: vec![], merge_landing: false };
     let en = enumerate(&p, &inputs).unwrap();
     assert_eq!(en.placed, vec![publication::Placement::Whole { ordinal: 2 }]);
@@ -1051,7 +1051,7 @@ fn cost_of_the_enumeration_and_the_panel_over_many_links() {
         make_link(&board, &session, &bare_token, &device, &n, false, spec(&e1, at, 2, &e, at), End::Addrs(vec![]), T_CITATION);
         make_link(&board, &session, &bare_token, &device, &s, true, spec(&e1, at, 2, &e, at), End::Addrs(vec![]), T_CITATION);
     }
-    let p = Publisher { board: &board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(&board, &token, ACCOUNT, &device, &NO_KEYS);
     let inputs = Inputs { doc: Some(addr(&e)), mint: None, claim: false, base: Some((addr(&e1), 1000)), draft: addr(&d), also: vec![], selection: vec![ispan(&e, 1, 1000), ispan(&d, 1, 4)], notes: vec![addr(&n)], readable_drafts: vec![addr(&d), addr(&n)], published: vec![addr(&e), addr(&s)], supersede: vec![], merge_landing: false };
     let mut enumerate_ms = Vec::new();
     let mut panel_ms = Vec::new();
@@ -1101,7 +1101,7 @@ fn a_family_publication_re_mints_two_drafts_words_and_homes_a_record_in_each() {
     copy(board, &bare_token, &a_draft, 20, d, 20, 10);
     insert_text(board, &bare_token, &a_draft, 30, " extra");
     assert_eq!(image(board, &bare_token, &a_draft, 1, 35), vec![(format!("{e}.0.1.1"), 19), (format!("{d}.0.1.1"), 10), (format!("{a_draft}.0.1.1"), 6)], "the premise: A holds E's identity, D's by identity, and its own");
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let inputs = Inputs {
         draft: addr(&a_draft),
         also: vec![addr(d)],
@@ -1172,7 +1172,7 @@ fn a_moved_also_draft_is_refused_naming_it_and_left_as_it_stands_once_its_place_
     copy(board, &bare_token, &a_draft, 1, e1, 1, 19);
     copy(board, &bare_token, &a_draft, 20, d, 20, 10);
     insert_text(board, &bare_token, &a_draft, 30, " extra");
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let inputs = Inputs { draft: addr(&a_draft), also: vec![addr(d)], selection: vec![ispan(e, 1, 19), ispan(d, 1, 10), ispan(&a_draft, 1, 6)], readable_drafts: vec![addr(&a_draft), addr(d), addr(n)], ..inputs(&seeded) };
     let (en, pn) = enumeration_and_panel(&p, &inputs);
     let Built::Request(mut request) = build(&p, &inputs, &en, &pn, &Confirmed::default()).expect("built") else { panic!("inert") };
@@ -1191,7 +1191,7 @@ fn a_moved_also_draft_is_refused_naming_it_and_left_as_it_stands_once_its_place_
     let Built::Request(mut again) = build(&p, &inputs, &rr.enumeration, &rr.panel, &Confirmed::default()).expect("built") else { panic!("inert") };
     assert_eq!(again.places, vec![Some(20), Some(30)]);
     assert_eq!(again.also_places, vec![AlsoPlaces { draft: addr(d), places: vec![None; 2] }], "D no longer arranges its ispan whole: no place for it");
-    assert!(again.frame(None).get("also_places").is_none(), "an all-None entry is not sent");
+    assert!(again.frame(None).expect("the words looked through").get("also_places").is_none(), "an all-None entry is not sent");
     let Sent::Acknowledged(ack) = send(&p, &inputs, &mut again).expect("sent") else { panic!("refused") };
     let e2 = format!("{e}.2");
     assert_eq!((ack.member.to_string(), ack.via), (e2.clone(), AckVia::Answer));
@@ -1225,7 +1225,7 @@ fn a_base_under_a_trunk_member_stands_behind_and_its_next_shot_lands_its_daughte
         d
     };
     let (b, c) = (staged("ab"), staged("wxyz"));
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     // One shot of the draft's first `width` positions off `base`: its
     // inputs, its request and the acknowledgment.
     let shot = |draft: &str, base: (Address, u64), width: u64| -> (Inputs, publication::Request, publication::Ack) {
@@ -1327,7 +1327,7 @@ fn delete(board: &Board, token: &Token, doc: &str, at: u64, width: u64) {
 #[test]
 fn a_nested_held_ispan_takes_its_own_place_and_lands() {
     let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let ground = || nesting_ground(board, &session, &device, &bare_token);
 
     // `D` 1..10 at 20, `D` 5..10 at 30.
@@ -1405,7 +1405,7 @@ fn a_nested_held_ispan_takes_its_own_place_and_lands() {
 #[test]
 fn a_held_ispan_arranged_at_a_second_place_lands_at_both() {
     let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let (e, e1, d) = nesting_ground(board, &session, &device, &bare_token);
     let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 1, 10)]);
     let (en, pn) = enumeration_and_panel(&p, &inputs);
@@ -1435,7 +1435,7 @@ fn a_held_ispan_arranged_at_a_second_place_lands_at_both() {
 #[test]
 fn a_nested_ispan_with_no_place_of_its_own_is_covered_by_the_ispan_enclosing_it() {
     let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let (e, e1, d) = nesting_ground(board, &session, &device, &bare_token);
     let inputs = nesting_inputs(&e, &e1, &d, vec![ispan(&e, 1, 19), ispan(&d, 1, 10), ispan(&d, 5, 6)]);
     let mut request = confirmed_request(&p, &inputs);
@@ -1459,7 +1459,7 @@ fn a_nested_ispan_with_no_place_of_its_own_is_covered_by_the_ispan_enclosing_it(
 #[test]
 fn an_also_drafts_nested_ispans_take_their_own_places() {
     let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     for (what, nested_in_d, d_places, d_after) in [("D arranges the nested ispan too", true, vec![Some(20), Some(30)], 35), ("D arranges the ten alone", false, vec![Some(20), None], 29)] {
         let (e, e1, d) = nesting_ground(board, &session, &device, &bare_token);
         if nested_in_d {
@@ -1497,7 +1497,7 @@ fn an_also_drafts_nested_ispans_take_their_own_places() {
 #[test]
 fn a_split_ispan_takes_no_place_inside_another_held_ispans() {
     let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let e = published_document(board, &session, &device);
     let e1 = first_shot(board, &session, &device, &bare_token, &e, P);
     let d = mint(board, &bare_token, ACCOUNT, false);
@@ -1592,7 +1592,7 @@ fn in_address_order(addrs: impl IntoIterator<Item = String>) -> Vec<String> {
 fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
     use publication::{region_links, region_parts, RegionBound};
     let (_dir, _sd, board, device, session, token, bare_token) = claimed_and_signed_in(PRINCIPAL);
-    let p = Publisher { board, token: &token, account: ACCOUNT, signer: &device };
+    let p = Publisher::new(board, &token, ACCOUNT, &device, &NO_KEYS);
     let budget = RegionBound::BOARD.ispans as u64;
     let longest = 1u64 << 16;
     // The second reader, a sub-account, and its sibling: each reads the
@@ -1607,7 +1607,7 @@ fn a_region_read_in_parts_answers_the_one_reads_links_at_the_daemon() {
     let (sub, sibling) = (bare(board, SUB), bare(board, SIBLING));
     mint(board, &sub, SUB_ACCOUNT, false);
     mint(board, &sibling, SIBLING_ACCOUNT, false);
-    let sub_reader = Publisher { board, token: &sub, account: SUB_ACCOUNT, signer: &device };
+    let sub_reader = Publisher::new(board, &sub, SUB_ACCOUNT, &device, &NO_KEYS);
     let Words { e, e1, standing } = words(board, &session, &device, &bare_token, 2 * longest as usize);
     let standing_for_sub = links_at(board, &sub, &e1, &[(1, 1)]);
     // The links, each on words of `E` by their number among a draft's: a

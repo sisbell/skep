@@ -629,7 +629,7 @@ fn undo_after_a_publication_answers_nothing_to_undo_with_p4s_words_and_sends_not
     // board commits one it admitted.
     let ispans = shot_ispans(&draft_m());
     let head = format!("{D}.2");
-    let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), ispans: &ispans, ..frames::PublishFrame::default() });
+    let frame = frames::publication(&frames::PublishFrame { judged: &judged(b"the big cat sat!!!", ispans.to_vec()), members: frames::PublishMembers { doc: Some(D), base: Some((&head, 15)), draft: Some(S), ..frames::PublishMembers::default() }, attest: None, id: None });
     let ack = dialer.world().apply(&frame);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.3").as_str()), "{ack}");
     assert_eq!(dialer.world().standing(S), (Some((format!("{D}.3"), 18)), None), "the premise: the base moved, the marker cleared");
@@ -656,7 +656,7 @@ fn undo_after_a_merge_shot_naming_the_draft_names_the_merges_version_not_the_bas
     let (dialer, board, signer, session) = signed_in(draft_landing_world());
     let ispans = shot_ispans(&draft_m());
     let head = format!("{D}.2");
-    let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), keep_base: true, ispans: &ispans, ..frames::PublishFrame::default() });
+    let frame = frames::publication(&frames::PublishFrame { judged: &judged(b"the big cat sat!!!", ispans.to_vec()), members: frames::PublishMembers { doc: Some(D), base: Some((&head, 15)), draft: Some(S), keep_base: true, ..frames::PublishMembers::default() }, attest: None, id: None });
     let ack = dialer.world().apply(&frame);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.3").as_str()), "{ack}");
     assert_eq!(dialer.world().standing(S), (Some((format!("{D}.1"), 11)), None), "the premise: the base kept, no marker");

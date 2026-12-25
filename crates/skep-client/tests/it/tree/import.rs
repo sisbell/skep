@@ -18,6 +18,7 @@ use skep_client::board::frames::{T_EXECUTABLE, T_PATH, T_SYMLINK, T_TITLE};
 use skep_client::board::Scope;
 use skep_client::ceremony::handshake::{handshake, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
+use skep_client::leak_gate::OwnSecrets;
 use skep_client::media::fetch::{FetchFault, Fetcher};
 use skep_client::media::upload::{self, Upload};
 use skep_client::share::{share, Issuer};
@@ -297,6 +298,8 @@ type AtThePlan<'h> = Box<dyn FnMut() + 'h>;
 struct Hand<'h> {
     device: &'h HybridSigner,
     principal: u64,
+    /// The key store whose keys what comes in is compared with.
+    store: Option<FileStore>,
     /// The plans shown.
     plans: Vec<Plan>,
     at_the_plan: Option<AtThePlan<'h>>,
@@ -316,7 +319,7 @@ impl<'h> Hand<'h> {
     }
 
     fn holding(device: &'h HybridSigner, principal: u64) -> Hand<'h> {
-        Hand { device, principal, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, told: Vec::new(), sent: Vec::new(), came: Vec::new() }
+        Hand { device, principal, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, told: Vec::new(), sent: Vec::new(), came: Vec::new() }
     }
 
     fn at<'b>(&'b mut self, board: &'b Board) -> At<'b, 'h> {
@@ -340,6 +343,10 @@ impl Seat for At<'_, '_> {
     fn session(&mut self) -> Result<Opened, Halt> {
         let session = handshake(self.board, Scope::Content, self.hand.device, self.hand.principal, Site::Session)?;
         Ok(opened(self.session.insert(session)))
+    }
+
+    fn own_secrets(&self) -> OwnSecrets {
+        self.hand.store.as_ref().map_or_else(OwnSecrets::none, FileStore::own_secrets)
     }
 
     fn shown(&mut self, plan: &Plan) {
@@ -887,7 +894,7 @@ fn a_second_run_in_a_folder_waits_for_the_first_and_writes_nothing_till_then() {
             let went: Shared<Went> = Shared::default();
             let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()) });
             let go_on = go_on.0;
-            let mut waited = Waits { hand: Hand::holding(device, 1), go_on: Some(go_on), went: went.clone(), then: 0 };
+            let mut waited = Waits { hand: Hand::holding(device, 1), go_on: Some(go_on), went: went.clone(), then: 0, meanwhile: None };
             let second = import(Some(&two), &wanted, &mut WaitsAt { waits: &mut waited, board: &two, session: None }, &System);
             drop(waited.go_on.take());
             let first = first.join().expect("the first run");
@@ -906,6 +913,8 @@ struct Waits<'h> {
     went: Shared<Went>,
     /// How many requests had gone when it waited.
     then: usize,
+    /// What is done while it waits, once the first run goes on.
+    meanwhile: Option<Box<dyn FnOnce() + 'h>>,
 }
 
 struct WaitsAt<'b, 'h> {
@@ -920,9 +929,20 @@ impl Seat for WaitsAt<'_, '_> {
         Ok(opened(self.session.insert(session)))
     }
 
+    fn own_secrets(&self) -> OwnSecrets {
+        OwnSecrets::none()
+    }
+
+    fn shown(&mut self, plan: &Plan) {
+        self.waits.hand.plans.push(plan.clone());
+    }
+
     fn waiting(&mut self) {
         self.waits.then = self.waits.went.lock().unwrap().len();
         drop(self.waits.go_on.take());
+        if let Some(meanwhile) = self.waits.meanwhile.take() {
+            meanwhile();
+        }
     }
 }
 
@@ -937,7 +957,7 @@ fn a_published_import_is_refused_before_any_request() {
     for wanted in [wanted.clone(), going_on(&wanted)] {
         let (answer, went) = bench.made(&wanted);
         assert_eq!((answer.ending, answer.exit_code(), went.len(), answer.next.as_ref()), (Ending::Refused, 3, 0, None), "{:?}", answer.said);
-        assert!(answer.said[0].contains("waits for the check for secrets"), "{:?}", answer.said);
+        assert!(answer.said[0].contains("does not have the published import yet") && !answer.said[0].contains("the check"), "{:?}", answer.said);
         assert!(!folder.join(".skep").exists());
     }
     let (answer, went) = bench.made(&Wanted { act: Act::Plan, ..wanted });
@@ -945,6 +965,118 @@ fn a_published_import_is_refused_before_any_request() {
     sent_nothing(&answer, &went);
     let said = answer.plan.expect("a plan").said().join("\n");
     assert!(said.contains("Published: anyone can read it") && said.contains(&format!("This writes to {}, as {ACCOUNT}.", bench.origin())), "{said}");
+}
+
+// ── WHAT THE CHECK FOR SECRETS FINDS ──────────────────────────────────────
+
+/// A token of a service's, put together as the test runs.
+fn a_token() -> String {
+    ["gh", "p_", &"a1B2c3".repeat(6)].concat()
+}
+
+/// A PRIVATE IMPORT IS TOLD WHAT WAS FOUND AND GOES ON. A token in a file and a
+/// key file of the person's own store that does not read are shown in the plan,
+/// ahead of the first write, and stand in the answer, and the tree lands whole.
+/// Run again with nothing changed the import shows no plan, and tells them all
+/// the same.
+#[test]
+fn a_private_import_tells_each_secret_and_goes_on_and_no_ending_is_silent() {
+    let bench = Bench::new();
+    let token = a_token();
+    let text = format!("one\nkey {token}\n");
+    let folder = bench.folder("made", &[("a.txt", text.as_bytes())]);
+    let store = FileStore::open(bench.dir.path().join("store"));
+    fs::write(bench.dir.path().join("store/keys/old.key"), "{\"type\":").expect("a key file cut short");
+    let hand = || Hand { store: Some(FileStore::open(bench.dir.path().join("store"))), ..Hand::of(&bench) };
+    assert_eq!(store.own_secrets().unread().len(), 1, "the premise: one key file does not read");
+
+    let mut first = hand();
+    let went: Shared<String> = Shared::default();
+    let noted = went.clone();
+    let judge: Judge = Box::new(move |line, _| {
+        noted.lock().unwrap().push(line.to_string());
+        Fate::Passes
+    });
+    // Which writes had gone when the plan was shown.
+    first.at_the_plan = Some(Box::new(move || {
+        let went = went.lock().unwrap();
+        assert!(!went.iter().any(|line| line.ends_with(" create_new_document") || line.ends_with(" insert")), "shown before a write: {went:?}");
+    }));
+    let (answer, _) = bench.made_as(&look_at(&folder), judge, &mut first);
+    assert_eq!((answer.ending, answer.exit_code(), first.plans.len()), (Ending::Landed, 0, 1), "{:?}", answer.said);
+    let told = |lines: &[String]| {
+        for line in ["  a.txt, line 2: a token of GitHub's", "  not judged: `old.key` in this machine's key store: it holds no key that skep can read"] {
+            assert!(lines.iter().any(|said| said.starts_with(line)), "{line}: {lines:?}");
+        }
+        assert!(!lines.join("\n").contains(&token), "no word of it: {lines:?}");
+    };
+    told(&first.plans[0].before_the_act());
+    told(&answer.said);
+    let tree = answer.tree.as_deref().expect("a tree");
+    assert_eq!(bench.holds(tree), BTreeMap::from([("a.txt".to_string(), ("100644".to_string(), text.clone().into_bytes()))]), "it came in whole");
+
+    let mut second = hand();
+    let (answer, went) = bench.made_as(&look_at(&folder), passes(), &mut second);
+    assert_eq!((answer.ending, answer.exit_code(), second.plans.len()), (Ending::Unchanged, 0, 0), "{:?}", answer.said);
+    sent_nothing(&answer, &went);
+    told(&answer.said);
+    let document = answer.document(None, None);
+    assert_eq!((&document["matches"][0]["path"], &document["matches"][0]["line"], &document["stopped_by"]), (&"a.txt".into(), &2.into(), &Value::Null), "{document}");
+}
+
+/// A PLAN MADE AGAIN IS SHOWN AGAIN WHERE IT IS ANOTHER ONE. The second of two
+/// runs in one folder waits for the first. A token put in a file meanwhile
+/// makes its plan another, which is shown, the token in it, before anything of
+/// it is written; where nothing changed but the first run's own look, nothing
+/// is shown twice.
+#[test]
+fn a_plan_made_again_after_a_wait_is_shown_again_where_it_differs() {
+    let bench = Bench::new();
+    let token = a_token();
+    for (name, changes) in [("changed", true), ("as-it-was", false)] {
+        let folder = bench.folder(name, &[("a.txt", b"one\n")]);
+        let (at_work_tx, at_work_rx) = std::sync::mpsc::channel();
+        let (go_on_tx, go_on_rx) = std::sync::mpsc::channel::<()>();
+        let mut held = false;
+        let judge: Judge = Box::new(move |line, _| {
+            if line.starts_with("POST /op create_new_document") && !std::mem::replace(&mut held, true) {
+                at_work_tx.send(()).expect("the test listens");
+                let _ = go_on_rx.recv();
+            }
+            Fate::Passes
+        });
+        let (origin, device, wanted) = (bench.origin(), &bench.device, look_at(&folder));
+        std::thread::scope(|scope| {
+            let (one, _) = bench.wired(judge);
+            let first = scope.spawn({
+                let wanted = wanted.clone();
+                move || import(Some(&one), &wanted, &mut Hand::holding(device, 1).at(&one), &System)
+            });
+            at_work_rx.recv().expect("the first run writes");
+            let went: Shared<Went> = Shared::default();
+            let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()) });
+            let at = folder.join("a.txt");
+            let text = format!("one\n{token}\n");
+            // The first run ends, and only then is the file another one.
+            let meanwhile = move || {
+                let first = first.join().expect("the first run");
+                assert_eq!(first.ending, Ending::Landed, "{name}: {:?}", first.said);
+                if changes {
+                    put(&at, text.as_bytes());
+                }
+            };
+            let mut waited = Waits { hand: Hand::holding(device, 1), go_on: Some(go_on_tx), went, then: 0, meanwhile: Some(Box::new(meanwhile)) };
+            let second = import(Some(&two), &wanted, &mut WaitsAt { waits: &mut waited, board: &two, session: None }, &System);
+            drop(waited.go_on.take());
+            assert!(waited.then > 0, "{name}: it waited");
+            let plans: Vec<bool> = waited.hand.plans.iter().map(|plan| plan.before_the_act().iter().any(|line| line == "  a.txt, line 2: a token of GitHub's")).collect();
+            if changes {
+                assert_eq!((second.ending, plans), (Ending::Landed, vec![false, true]), "{name}: {:?}", second.said);
+            } else {
+                assert_eq!((second.ending, plans), (Ending::Unchanged, vec![false]), "{name}: {:?}", second.said);
+            }
+        });
+    }
 }
 
 // ── THE FILES THAT GO BY THE UPLOAD ───────────────────────────────────────

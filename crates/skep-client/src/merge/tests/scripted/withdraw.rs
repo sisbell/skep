@@ -504,7 +504,7 @@ fn a_withdrawals_undo_finds_nothing_to_undo_past_a_landing_or_a_publication() {
     assert!(dialer.frames("set_arrangement").is_empty(), "nothing sent: {:?}", dialer.ops());
     let again = withdraw(board, m, &a(S), &a(K), None).expect("withdrawn again");
     let ispans = shot_ispans(&draft_m());
-    let frame = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 15)), draft: Some(S), ispans: &ispans, ..frames::PublishFrame::default() });
+    let frame = frames::publication(&frames::PublishFrame { judged: &judged(b"the big cat sat!!!", ispans.to_vec()), members: frames::PublishMembers { doc: Some(D), base: Some((&head, 15)), draft: Some(S), ..frames::PublishMembers::default() }, attest: None, id: None });
     let ack = dialer.world().apply(&frame);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.3").as_str()), "{ack}");
     dialer.clear();

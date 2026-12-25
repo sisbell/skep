@@ -50,7 +50,10 @@
 //! the landed test, and answers ONCE with the acknowledgment, the
 //! re-statement — a moved base, standing or merge marker, a window part
 //! named since, an entry the board refused by its lineage among what it
-//! states — or a typed refusal;
+//! states — or a typed refusal. The build asks the check for secrets, over the
+//! keys this shell's store holds and the session's token beside the list: where
+//! that stops it the confirm answers the arm `leak_gate`, the event says
+//! `refused` and never `sent`, and nothing was signed or sent;
 //! `cancel` drops the standing panel, idempotent.
 //!
 //! **The panels** ([`Publications`]). One family per (board, principal): the
@@ -294,8 +297,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 use skep_address::Address;
 use skep_client::address::{account_of, is_address_text};
-use skep_client::board::{frames, merge_marker, publish_cost, sole_entry, whole_image_read, Answer, LinkSpan, LinkValue, MergeMarker, Rejection};
+use skep_client::board::{frames, merge_marker, publish_cost, sole_entry, whole_image_read, Answer, LinkSpan, LinkValue, MergeMarker, Rejection, Token};
 use skep_client::halt::Halt;
+use skep_client::leak_gate::{self, OwnSecrets, Place, Stopped};
+use skep_client::merge::Merger;
 use skep_client::publication::{self as lib, Ack, AckVia, Base, Built, Confirmed, Destination, Fault, Inert, LineageCause, Missing, OriginAnswer, OwedAnswer, OwnFault, PartKey, Placement, Publisher, RaceKey, Refusal as PubRefusal, Restatement, RowKind, Sent, Standing, SupersedeCause, Switches, Term, Unrecorded, Verdict};
 use skep_client::sheet::render_inert;
 use skep_client::sign::Signer;
@@ -550,11 +555,19 @@ impl Publications {
 pub(super) struct Signed {
     pub(super) signer: Box<dyn Signer>,
     pub(super) account: String,
+    /// The secrets the store holds, which nothing the session publishes
+    /// carries. It is read at the first act judged, and dropped with the call.
+    own: OwnSecrets,
 }
 
 impl Signed {
     pub(super) fn publisher<'a>(&'a self, session: &'a SessionEntry) -> Publisher<'a> {
-        Publisher { board: &session.board, token: &session.token, account: &self.account, signer: &*self.signer }
+        Publisher::new(&session.board, &session.token, &self.account, &*self.signer, &self.own)
+    }
+
+    /// Returns the merger who acts under `token`.
+    pub(super) fn merger<'a>(&'a self, token: &'a Token) -> Merger<'a> {
+        Merger::new(token, &self.account, &*self.signer, &self.own)
     }
 }
 
@@ -649,7 +662,7 @@ impl Shell {
         };
         let signer = sessions::signer(&self.store, &self.store.key_path(fingerprint))?;
         let account = session.facts.account.clone().ok_or_else(|| Refusal::shell(Name::NO_ACCOUNT, json!({})))?;
-        Ok(Signed { signer, account })
+        Ok(Signed { signer, account, own: self.store.own_secrets() })
     }
 
     /// Returns a session's family key, what dead sessions left dropped first.
@@ -776,6 +789,8 @@ impl Shell {
             Fault::TreeRecord { draft, tree } => Refusal::shell(Name::TREE_RECORD, json!({"draft": draft.to_string(), "tree": tree.to_string()})),
             Fault::Shape { op, body } => Refusal::shell(Name::SHAPE, json!({"op": op, "body": body})),
             Fault::Halt(h) => Refusal::from(h),
+            // A request that is not the one judged is the library's own fault.
+            Fault::Unanswered(unanswered) => Refusal::from(Halt::face("the publication was not sent", unanswered.to_string(), "this is a fault in this client; nothing was published")),
         }
     }
 
@@ -1789,6 +1804,9 @@ impl Shell {
                     other => Confirmation::Answered(refused_json("inert", json!({"inert": inert_json(&other)}))),
                 });
             }
+            // Stopped before anything was signed or sent, so the panel says
+            // `refused` and never `sent`.
+            Built::Refused(refusal) => return Ok(Confirmation::Answered(self.refused(session, &draft, *refusal))),
         };
         if !request.price.admits() {
             self.publication_event(session, &draft, "refused", json!({"arm": "over_cap"}));
@@ -1885,6 +1903,10 @@ impl Shell {
                     let Some(next) = died["reason"]["session"].as_str().and_then(|r| self.sessions.get(r)) else {
                         return Ok(Confirmation::Answered(refused_json("session_ended", json!({"reason": died["reason"]}))));
                     };
+                    // The new session's token is compared with nothing: the
+                    // request was looked through before this session was
+                    // opened, so no word of it can hold a token nobody had in
+                    // hand, and the request sent again is the one judged.
                     let dialed = std::mem::replace(&mut current, next);
                     signed = self.signed_within_call(&current, call)?;
                     let p = signed.publisher(&current);
@@ -2027,7 +2049,8 @@ pub(super) fn pricing_confirmed(e: &lib::Enumeration) -> Confirmed {
 fn widest(p: &Publisher<'_>, inputs: &lib::Inputs, e: &lib::Enumeration, panel: &lib::Panel) -> Result<Option<lib::Request>, Fault> {
     Ok(match lib::build_unpriced(p, inputs, e, panel, &pricing_confirmed(e))? {
         Built::Request(request) => Some(*request),
-        Built::Inert(_) => None,
+        // Unpriced and unsent, it is not looked through, so none is refused.
+        Built::Inert(_) | Built::Refused(_) => None,
     })
 }
 
@@ -2415,6 +2438,34 @@ fn own_fault_json(f: &OwnFault) -> Value {
     }
 }
 
+/// Returns what the check for secrets stopped a publication by, as the
+/// members of the `leak_gate` arm: every match and everything not judged at
+/// its place, and no word of a secret (`PATTERNS.md`, SP-15).
+pub(super) fn leak_gate_json(stopped: &Stopped) -> Value {
+    let at = |place: Option<&Place>| match place {
+        Some(Place::Draft { draft, line, position }) => (Some(draft.to_string()), *line, *position),
+        Some(Place::File { line, .. }) => (None, *line, None),
+        Some(Place::Text { line, .. }) => (None, Some(*line), None),
+        Some(Place::Thing(_)) | None => (None, None, None),
+    };
+    let matches = stopped.matches.iter().map(|one| {
+        let (draft, line, position) = at(Some(&one.place));
+        json!({"kind": one.kind.told(), "draft": draft, "line": line, "position": position})
+    });
+    let not_judged = stopped.unjudged.iter().map(|one| {
+        let (draft, line, position) = at(one.place());
+        json!({"what": one.to_string(), "draft": draft, "line": line, "position": position})
+    });
+    json!({
+        "matches": matches.collect::<Vec<_>>(),
+        "not_judged": not_judged.collect::<Vec<_>>(),
+        "not_looked_into": stopped.unlooked.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "list": leak_gate::LIST,
+        "version": leak_gate::VERSION,
+        "acts": stopped.acts(),
+    })
+}
+
 /// Returns a refusal's arm as the page faces it, and the arm's members.
 pub(super) fn refusal_arm(refusal: &PubRefusal) -> (&'static str, Value) {
     match refusal {
@@ -2430,6 +2481,7 @@ pub(super) fn refusal_arm(refusal: &PubRefusal) -> (&'static str, Value) {
             };
             ("supersede_refused", json!({"index": index, "detail": cause.token(), "head": head}))
         }
+        PubRefusal::LeakGate(stopped) => ("leak_gate", leak_gate_json(stopped)),
         PubRefusal::WindowWithheld { origin } => ("window_withheld", json!({"origin": origin.as_ref().map(ToString::to_string)})),
         PubRefusal::NeedsSignedSession => ("needs_signed_session", json!({})),
         PubRefusal::NoSuchDocument => ("no_such_document", json!({})),

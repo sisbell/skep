@@ -12,8 +12,17 @@
 //! reason; the record's statement, which `statement` writes; its words and
 //! where they are cut into editions ([`editions`]); what goes by the media
 //! upload ([`uploads`]); how many e-mail addresses stand in the texts
-//! ([`addresses`]); and the pieces of the tree
-//! ([`divide`]). [`said`] puts it in words.
+//! ([`addresses`]); what the check for secrets found; and the pieces of the
+//! tree ([`divide`]). [`said`] puts it in words.
+//!
+//! **What is looked through for secrets** is what would come in and nothing
+//! else (PUB-2843): each file, in the reading that gave its hash; its path;
+//! a symlink's target; the tree's name; and what the statement holds of the
+//! person's, which is the folder's or the branch's name, the `--exclude`
+//! patterns and the `--per-byte` paths. A name that holds a secret is told by
+//! what it is and never spelled. A private import is told what was found and
+//! goes on; a plan of a published one is judged as the act would be, and ends
+//! as a refusal of it ([`Plan::stops`]).
 //!
 //! **What a board alone knows is said as not known** where no board answered:
 //! no number of editions, and nothing of an account's room. An answer that is
@@ -43,6 +52,8 @@ use std::fmt;
 use unicode_normalization::is_nfc;
 
 use crate::board::LinkSpan;
+use crate::leak_gate::kinds::holds_keys_by_name;
+use crate::leak_gate::{look_at_name, Kind, Match, Own, Place, Unjudged, Unlooked};
 use crate::media::upload::Deposits;
 use crate::share::Grantee;
 use crate::publication::enumerate::MAX_WIRE_ISPANS;
@@ -50,8 +61,8 @@ use crate::publication::price::REQUEST_BODY_BYTES;
 
 use super::home::Listed;
 use super::read;
-use super::source::class::{Counts, LeftOut, Rule, Why};
-use super::source::{Content, Source};
+use super::source::class::{Counts, Form, LeftOut, Rule, Why};
+use super::source::{shown, Content, Origin, Source};
 use super::state::divide::{divide, Division, Placed, PlacedKind};
 use editions::{runs_in, Edition, EditionBound, Record, Words};
 use uploads::{PastLimit, Uploads};
@@ -67,6 +78,9 @@ pub struct Terms<'t> {
     pub label: &'t [u8],
     /// Where it would be written, and what stands there.
     pub ground: &'t Ground,
+    /// The secrets the person's own client holds, which its names are compared
+    /// with as its files were.
+    pub own: Own<'t>,
 }
 
 /// The board an import would write to, and what stands there that bears on it.
@@ -121,13 +135,17 @@ pub struct Told {
     pub deposits: Result<Deposits, String>,
     /// The account the import would be made by, where it is known.
     pub account: Option<String>,
+    /// Whether it trusts the machine it runs on, so that anything running there
+    /// reads what the account reads.
+    pub trusts_its_machine: Result<bool, String>,
 }
 
 impl Told {
     /// Returns what is known where the board was asked nothing, for the reason
     /// `why`.
     pub fn nothing(why: &str) -> Told {
-        Told { uploads: Err(why.to_string()), bound: Err(why.to_string()), deposits: Err(why.to_string()), account: None }
+        let not_known = || why.to_string();
+        Told { uploads: Err(not_known()), bound: Err(not_known()), deposits: Err(not_known()), account: None, trusts_its_machine: Err(not_known()) }
     }
 }
 
@@ -272,6 +290,13 @@ pub struct Plan {
     pub not_nfc: Vec<String>,
     /// How many e-mail addresses stand in the texts (TREE-1156).
     pub addresses: u64,
+    /// Each secret found in what would come in, in the order of the files, the
+    /// names of the act last.
+    pub matches: Vec<Match>,
+    /// What the check for secrets could not judge.
+    pub not_judged: Vec<Unjudged>,
+    /// What it did not look into: each file that is no text.
+    pub not_looked_into: Vec<Unlooked>,
     /// What the board told, and why not what it did not.
     pub told: Told,
     /// Where it would be written, and what stands there.
@@ -344,6 +369,7 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
     }
     let uploads = Uploads::of(entries, told.deposits.as_ref().ok()).map_err(Past::Limit)?;
 
+    let Secrets { matches, not_judged, not_looked_into } = Secrets::of(&source, terms);
     let paths: BTreeSet<&[u8]> = entries.iter().filter(|entry| matches!(entry.content, Content::File { .. })).map(|entry| entry.path.as_bytes()).collect();
     Ok(Plan {
         published: terms.published,
@@ -354,6 +380,9 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         per_byte_unmet: terms.rule.per_byte().iter().filter(|path| !paths.contains(&path[..])).cloned().collect(),
         not_nfc: entries.iter().filter(|entry| !is_nfc(&entry.path)).map(|entry| entry.path.clone()).collect(),
         addresses: entries.iter().map(|entry| if let Content::File { upload: false, reading, .. } = &entry.content { reading.addresses } else { 0 }).sum(),
+        matches,
+        not_judged,
+        not_looked_into,
         told,
         ground: terms.ground.clone(),
         uploads,
@@ -363,6 +392,81 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         division,
         source,
     })
+}
+
+/// What the check for secrets says of a source and of what a person said of it.
+#[derive(Default)]
+struct Secrets {
+    matches: Vec<Match>,
+    not_judged: Vec<Unjudged>,
+    not_looked_into: Vec<Unlooked>,
+}
+
+impl Secrets {
+    /// Gathers what was found in the files of `source` as they were read, and
+    /// looks through what stands in none of them.
+    ///
+    /// A path left out is no entry, so it is read by nobody and told by
+    /// nothing.
+    fn of(source: &Source, terms: &Terms<'_>) -> Secrets {
+        let mut secrets = Secrets::default();
+        let commit = if let Origin::Commit(read) = &source.origin { Some(read.commit.clone()) } else { None };
+        let in_a_folder = commit.is_none();
+        for (n, entry) in source.entries.iter().enumerate() {
+            let of_it = format!("file {} of those that come in", n + 1);
+            // A path that holds a secret is not spelled, wherever it is told.
+            let named = if secrets.name(terms.own, entry.path.as_bytes(), format!("the path of {of_it}")) { shown(entry.path.as_bytes()) } else { format!("{of_it}, whose path is not spelled here") };
+            let place = |line: Option<u64>| Place::File { path: named.clone(), line, commit: commit.clone() };
+            match &entry.content {
+                Content::Symlink { target } => {
+                    secrets.name(terms.own, target, format!("the target of the symlink {named}"));
+                }
+                Content::File { reading, .. } => {
+                    let made_for_keys = reading.finds.found.iter().any(|found| found.kind == Kind::KeyStore);
+                    if holds_keys_by_name(entry.path.as_bytes(), in_a_folder) && !made_for_keys {
+                        secrets.matches.push(Match::by_its_name(Kind::KeyStore, place(None)));
+                    }
+                    secrets.matches.extend(reading.finds.found.iter().map(|found| Match::of(found.clone(), place(Some(found.line)))));
+                    if reading.finds.failed {
+                        secrets.not_judged.push(Unjudged::Failed(place(None)));
+                    }
+                    if reading.form == Form::Binary {
+                        secrets.not_looked_into.push(Unlooked::Packed(named));
+                    }
+                }
+            }
+        }
+        let folder = if let Origin::Folder(folder) = &source.origin { Some(&folder.key.name) } else { None };
+        // A tree that was given no name has the folder's, told once.
+        if folder.is_none_or(|name| name != terms.label) {
+            secrets.name(terms.own, terms.label, "the tree's name".to_string());
+        }
+        if let Some(name) = folder {
+            secrets.name(terms.own, name, "the folder's name".to_string());
+        }
+        if let Some(reference) = statement::commit_of(&source.origin).and_then(|commit| commit.reference) {
+            secrets.name(terms.own, reference, "the branch's name".to_string());
+        }
+        for (n, pattern) in terms.rule.exclude().iter().enumerate() {
+            secrets.name(terms.own, pattern, format!("`--exclude` pattern {}", n + 1));
+        }
+        for (n, path) in terms.rule.per_byte().iter().enumerate() {
+            secrets.name(terms.own, path, format!("path {} that `--per-byte` names", n + 1));
+        }
+        secrets.not_judged.extend(terms.own.unread().iter().cloned().map(Unjudged::Key));
+        secrets
+    }
+
+    /// Looks through a name, which is told as `what`, and returns whether it
+    /// was judged and holds nothing.
+    fn name(&mut self, own: Own<'_>, name: &[u8], what: String) -> bool {
+        match look_at_name(own, name) {
+            Ok(found) if found.is_empty() => return true,
+            Ok(found) => self.matches.extend(found.into_iter().map(|found| Match::of(found, Place::Thing(what.clone())))),
+            Err(_) => self.not_judged.push(Unjudged::Failed(Place::Thing(what))),
+        }
+        false
+    }
 }
 
 /// Returns `source` less the binaries that would go by an upload, each told as

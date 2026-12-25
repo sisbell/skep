@@ -479,7 +479,8 @@ fn next_refusal(refusal: Option<&Library>) -> Option<Library> {
         Some(R::BaseNotInChain { .. }) => R::WindowWithheld { origin: fork, positions: vec![(1, 5)] },
         Some(R::WindowWithheld { .. }) => R::OverCap { ispans: 70_000, cap: 65_536 },
         Some(R::OverCap { .. }) => R::BodyOverBudget { bytes: 9, budget: 8 },
-        Some(R::BodyOverBudget { .. }) => R::NeedsSignedSession,
+        Some(R::BodyOverBudget { .. }) => R::LeakGate(super::publication::stopped()),
+        Some(R::LeakGate(_)) => R::NeedsSignedSession,
         Some(R::NeedsSignedSession) => R::UnownedDraft { draft },
         Some(R::UnownedDraft { .. }) => R::NotOwner { draft },
         Some(R::NotOwner { .. }) => R::Published { doc: draft },
@@ -520,7 +521,7 @@ fn the_declaration_of_a_merges_refusal_names_every_arm_and_its_members() {
         }
         last = Some(refusal);
     }
-    assert_eq!(refused.len(), 18, "the library's refusals with no name of their own: {refused:?}");
+    assert_eq!(refused.len(), 19, "the library's refusals with no name of their own: {refused:?}");
     for own in [json!({"arm": "claim_names_no_member", "member": "1.0.1.0.64.1"}), json!({"arm": "member_differs", "member": "1.0.1.0.64.2", "at": 5}), json!({"arm": "gap_edited", "gap": 1})] {
         refused.push(Refusal::shell(Name::MERGE_REFUSED, own).to_value());
     }

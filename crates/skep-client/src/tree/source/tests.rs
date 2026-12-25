@@ -14,10 +14,11 @@ use tempfile::TempDir;
 
 use skep_cell::Cell;
 
-use super::class::{Arm, Counts, Form, Format, IgnoredBy, LeftOut, Reading, Rule, TargetFault, Why, blob_id};
+use super::class::{Arm, BUFFER, Counts, Form, Format, IgnoredBy, LeftOut, Reading, Rule, TargetFault, Why, blob_id};
 use super::folder::{By, Disk, Folder, Head, Recorded, Unreached, WorkTree};
 use super::ignore::{Ignores, Name, PatternFault, Patterns, Rules};
 use super::{Content, Entry, Origin, Refused, Source, commit, folder, may_fetch, version_in};
+use crate::leak_gate::NO_SECRETS;
 
 // ── THE SUITE'S OWN GIT ───────────────────────────────────────────────────
 
@@ -554,7 +555,7 @@ fn a_pattern_given_that_would_leave_out_nothing_is_refused() {
 
 /// Reads `bytes` as a file of its own size.
 fn reading(bytes: &[u8], format: Format, by_byte: bool) -> Reading {
-    Reading::of(bytes, bytes.len() as u64, format, by_byte).expect("bytes in hand are read").expect("the size is its own")
+    Reading::of(bytes, bytes.len() as u64, format, by_byte, NO_SECRETS.beside(None)).expect("bytes in hand are read").expect("the size is its own")
 }
 
 #[test]
@@ -603,7 +604,65 @@ fn one_reading_gives_the_id_and_the_hash_of_the_cell() {
 #[test]
 fn a_file_longer_or_shorter_than_it_was_is_not_read() {
     for size in [0, 4, 6, 1 << 20] {
-        assert_eq!(Reading::of(&b"12345"[..], size, Format::Sha1, false).expect("bytes in hand are read"), None, "{size}");
+        assert_eq!(Reading::of(&b"12345"[..], size, Format::Sha1, false, NO_SECRETS.beside(None)).expect("bytes in hand are read"), None, "{size}");
+    }
+}
+
+/// A token of a service's, put together as the test runs.
+fn a_token() -> String {
+    ["gh", "p_", &"a1B2c3".repeat(6)].concat()
+}
+
+/// What the check for secrets found in a file of `bytes`: each value's line
+/// and kind.
+fn found_in(bytes: &[u8]) -> Vec<(u64, &'static str)> {
+    let finds = reading(bytes, Format::Sha1, false).finds;
+    assert!(!finds.failed, "the file was judged");
+    finds.found.iter().map(|found| (found.line, found.kind.told())).collect()
+}
+
+/// EVERY FILE IS LOOKED THROUGH FOR SECRETS, whatever it is, in the one reading
+/// that gives its hash: a binary by its bytes as they stand, though no address
+/// and no line is looked for in one; and a file made to hold keys is known by
+/// how it opens.
+#[test]
+fn a_binary_is_looked_through_for_secrets_as_it_stands() {
+    let token = a_token();
+    let binary = [b"\x89PNG\0\0", token.as_bytes(), b"\0ann@example.org"].concat();
+    let read = reading(&binary, Format::Sha1, false);
+    assert_eq!((read.form, read.addresses, read.lines.iter().count()), (Form::Binary, 0, 0));
+    assert_eq!(found_in(&binary), [(1, "a token of GitHub's")]);
+    assert_eq!(found_in(b"\x89PNG\0\0nothing of the kind"), []);
+    assert_eq!(found_in(&[&[0xfe, 0xed, 0xfe, 0xed, 0, 0, 0, 2][..], &[0; 40]].concat()), [(1, "a file made to hold keys")]);
+}
+
+/// A TEXT IN UTF-16 IS READ AS ITS LETTERS, in either order of its bytes, and
+/// a secret in it is told by its line; a unit whose two bytes lie in two
+/// buffers of the reading is one all the same.
+#[test]
+fn a_secret_in_a_text_of_utf_16_is_found_with_its_line() {
+    let token = a_token();
+    for low_first in [true, false] {
+        let of = |text: &str| -> Vec<u8> { std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(|unit| if low_first { unit.to_le_bytes() } else { unit.to_be_bytes() }).collect() };
+        assert_eq!(found_in(&of(&format!("one\ntwo\n\u{1f511} {token}\n"))), [(3, "a token of GitHub's")], "{low_first}");
+        // A letter of two units across the edge of the first buffer, and then
+        // the token across it.
+        for before in [BUFFER / 2 - 2, BUFFER / 2 - 2 - token.len() / 2] {
+            let text = of(&format!("{}\u{1f511}{token}", "x".repeat(before)));
+            assert!(text.len() > BUFFER, "the premise: past one buffer");
+            assert_eq!(found_in(&text), [(1, "a token of GitHub's")], "{low_first}, {before} letters before it");
+        }
+    }
+}
+
+/// A SECRET OVER THE EDGE OF TWO BUFFERS IS ONE MATCH, wherever in it the edge
+/// lies; and one that ends right at the edge, or begins there, is told once.
+#[test]
+fn a_secret_over_the_edge_of_two_buffers_is_told_once() {
+    let token = a_token();
+    for before in BUFFER - token.len() - 1..=BUFFER + 1 {
+        let text = [b"\n".repeat(2), vec![b' '; before - 2], token.clone().into_bytes(), b" and more\n".to_vec()].concat();
+        assert_eq!(found_in(&text), [(3, "a token of GitHub's")], "{before} bytes before it");
     }
 }
 
@@ -735,13 +794,13 @@ fn a_file_that_changes_between_two_looks_is_read_again_and_then_refused() {
             fs::remove_file(tmp.path().join("goes")).expect("a file goes");
         }
     });
-    let source = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), &once).expect("the second look is the first's again");
+    let source = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), NO_SECRETS.beside(None), &once).expect("the second look is the first's again");
     assert_eq!(paths(&source), ["a", "b", "came"]);
     assert_eq!(id_at(&source, "a"), blob_id(Format::Sha1, b"z"));
     assert_eq!(once.opened.borrow()["b"], 1, "what did not change is not read again");
 
     let ever = Watched::new(|look| put(tmp.path(), "a", format!("the look {look}")));
-    let refused = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), &ever).expect_err("it changes again");
+    let refused = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), NO_SECRETS.beside(None), &ever).expect_err("it changes again");
     assert_eq!(refused, Refused::Changed { paths: bytes(&["a"]) });
 }
 
@@ -754,7 +813,7 @@ fn one_open_of_a_file_gives_its_id_and_the_hash_of_its_cell() {
             put(tmp.path(), "film", &film);
             put(tmp.path(), "text", "t\n");
             let watched = Watched::new(|_| {});
-            let source = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), &watched).expect("the working tree is read");
+            let source = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), NO_SECRETS.beside(None), &watched).expect("the working tree is read");
             assert_eq!(*watched.opened.borrow(), BTreeMap::from([("film".to_string(), 1), ("text".to_string(), 1)]));
             assert_eq!(id_at(&source, "film"), git(tmp.path(), &["hash-object", "--no-filters", "film"]));
             let Content::File { upload: true, reading, .. } = &source.entries[0].content else { panic!("a binary goes by the upload") };
@@ -1541,7 +1600,7 @@ fn a_path_the_folders_record_names_stays_though_an_ignore_file_leaves_it_out() {
         let plain = tempfile::tempdir().expect("a temp dir");
         for tmp in [&in_git, &plain] {
             made(tmp.path());
-            let source = folder::read_recorded(tmp.path(), &no_rule(), &recorded).expect("the folder is read");
+            let source = folder::read_recorded(tmp.path(), &no_rule(), &recorded, NO_SECRETS.beside(None)).expect("the folder is read");
             // What a line written for this very act leaves out stays out, in
             // a folder of its own among them, and so does a file the record
             // does not name.
@@ -1554,11 +1613,11 @@ fn a_path_the_folders_record_names_stays_though_an_ignore_file_leaves_it_out() {
 
         // An `--exclude` speaks of this act too, and a symlink is followed for
         // no path.
-        let excluded = folder::read_recorded(plain.path(), &excluding(&["out"]), &recorded).expect("the folder is read");
+        let excluded = folder::read_recorded(plain.path(), &excluding(&["out"]), &recorded, NO_SECRETS.beside(None)).expect("the folder is read");
         assert!(excluded.entries.iter().all(|entry| !entry.path.starts_with("out/")));
         fs::rename(plain.path().join("out"), plain.path().join("moved")).expect("the folder is moved");
         symlink("moved", plain.path().join("out")).expect("a symlink");
-        let through = folder::read_recorded(plain.path(), &no_rule(), &recorded).expect("the folder is read");
+        let through = folder::read_recorded(plain.path(), &no_rule(), &recorded, NO_SECRETS.beside(None)).expect("the folder is read");
         assert!(through.entries.iter().all(|entry| !entry.path.starts_with("out/")));
     });
 }
@@ -1573,7 +1632,7 @@ fn a_folder_an_export_made_is_read_as_a_plain_one_in_a_repository_too() {
         put(tmp.path(), ".git/info/exclude", "new\n");
         put(tmp.path(), "sub/new", "n\n");
         let sub = tmp.path().join("sub");
-        let exported = folder::read_recorded(&sub, &no_rule(), &Recorded { paths: BTreeSet::new(), by_export: true }).expect("the folder is read");
+        let exported = folder::read_recorded(&sub, &no_rule(), &Recorded { paths: BTreeSet::new(), by_export: true }, NO_SECRETS.beside(None)).expect("the folder is read");
         assert_eq!(folder_of(&exported).by, By::ItsFiles);
         assert_eq!(paths(&exported), ["a", "new"]);
         assert_eq!(paths(&folder::read(&sub, &no_rule()).expect("the folder is read")), ["a"]);

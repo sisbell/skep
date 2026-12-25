@@ -103,6 +103,7 @@ use skep_client::ceremony::claim::{self, ClaimOutcome, NotebookOptions};
 use skep_client::ceremony::deposit::{deposit, Deposit, DepositKind};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::PlainHttp;
+use skep_client::leak_gate::{look, Judged, Matter, OwnSecrets};
 use skep_client::merge::Refusal;
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::sheet::Label;
@@ -122,6 +123,14 @@ use crate::common::{origin, s, skep, spawn, Run};
 /// `doc_metadata`'s — as the read of the one address answers it.
 fn sole(v: &Value) -> Value {
     skep_client::board::sole_entry(v).cloned().unwrap_or_else(|| panic!("a list answer of one: {v}"))
+}
+
+/// Returns `ispans` as the check for secrets judged them: over `words`, the
+/// new ones they place, in which it finds nothing.
+fn judged(words: &[u8], ispans: Vec<Value>) -> Judged {
+    let own = OwnSecrets::none();
+    let answer = look(Matter::of_text("words typed by a test", words, &own)).expect("no secret in them");
+    answer.over_text(words, ispans).expect("the words looked through")
 }
 
 /// The claimant's account and principal on a notebook.
@@ -458,7 +467,7 @@ impl Rig {
         let base_text = base.map(|(m, e)| (m.to_string(), e));
         let draft_text = draft.as_ref().map(ToString::to_string);
         let doc_text = doc.to_string();
-        let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&doc_text), base: base_text.as_ref().map(|(m, e)| (m.as_str(), *e)), draft: draft_text.as_deref(), ispans: &ispans, ..frames::PublishFrame::default() });
+        let mut frame = frames::publication(&frames::PublishFrame { judged: &judged(&values, ispans.to_vec()), members: frames::PublishMembers { doc: Some(&doc_text), base: base_text.as_ref().map(|(m, e)| (m.as_str(), *e)), draft: draft_text.as_deref(), ..frames::PublishMembers::default() }, attest: None, id: None });
         frame["attest"] = self.attest(doc, &body);
         addr(acked_addr(&Rig::acked(session.op(&frame))).expect("the member's address"))
     }
@@ -482,7 +491,7 @@ impl Rig {
         let places = [frames::place(1)];
         let pieces: Vec<[u8; 1]> = text.bytes().map(|b| [b]).collect();
         let body = entry_body_publish(pieces.iter().map(|b| ShotSegmentPiece::Value(b)), None);
-        let mut frame = frames::publication(&frames::PublishFrame { doc: Some(&e_s), draft: Some(&o_s), ispans: &ispans, places: &places, ..frames::PublishFrame::default() });
+        let mut frame = frames::publication(&frames::PublishFrame { judged: &judged(text.as_bytes(), ispans.to_vec()), members: frames::PublishMembers { doc: Some(&e_s), draft: Some(&o_s), places: &places, ..frames::PublishMembers::default() }, attest: None, id: None });
         frame["attest"] = self.attest(e, &body);
         addr(acked_addr(&Rig::acked(session.op(&frame))).expect("the member's address"))
     }
@@ -1927,6 +1936,90 @@ fn a_draft_whose_words_are_already_published_merges_them_by_reference() {
     let published = rig.image(&token, &raw, 18);
     assert_eq!(rig.image(&token, &addr(&member), 18), published, "the version holds the published words by reference");
     assert_eq!(rig.image(&token, &s, 18), published, "the draft reads them by identity");
+    session.close().expect("close");
+}
+
+/// Returns a token of a service's, put together as the test runs.
+fn a_token() -> String {
+    ["gh", "p_", &"a1B2c3".repeat(6)].concat()
+}
+
+/// Checks that a merge whose words hold a secret publishes nothing and ends 3.
+///
+/// The draft's second line holds a token. `--publish` ends 3 with nothing on
+/// stdout: the match is a line of its own, by its place in the draft and its
+/// kind, with what can be done and that an agent reports it first, and no
+/// word of it; the board stands where it stood. With the token taken out the
+/// same command lands.
+#[test]
+fn a_merge_whose_words_hold_a_secret_publishes_nothing_and_ends_three() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let session = rig.session();
+    let kind = rig.draft().to_string();
+    let (d, base, _head, _daughter) = rig.race(&session);
+    let s = rig.stage(&base).to_string();
+    let position = || rig.board.health().unwrap().log_position();
+    let edit = |frame: &Value| Rig::acked(rig.board.op(Some(&rig.bare), frame));
+    let token = a_token();
+    edit(&json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": "12"}, "values": [format!("\nkey {token}")], "as_of": position()}));
+    let d = d.to_string();
+    let publish = || rig.merge(&["--doc", &d, "--draft", &s, "--kind", &kind, "--publish"]);
+    let before = position();
+    let r = publish();
+    assert_eq!((r.code, r.out.as_str()), (3, ""), "{}", r.err);
+    assert_eq!(position(), before, "nothing written at the board");
+    let lines: Vec<&str> = r.err.lines().map(str::trim).collect();
+    let at = lines.iter().position(|line| *line == "skep: nothing was published: the check for secrets found one in it").unwrap_or_else(|| panic!("{}", r.err));
+    assert_eq!(lines[at + 1], format!("draft {s}, line 2, position 17: a token of GitHub's"));
+    assert!(lines[at + 2].starts_with("judged by the list secrets-"), "{}", r.err);
+    assert!(lines[at + 3].starts_with("an agent first reports this to the person who answers for it"), "{}", r.err);
+    assert!(lines[at + 4].starts_with("1. make the secret useless") && lines[at + 5].starts_with("2. take the secret out"), "{}", r.err);
+    assert_eq!(lines[at + 6..], ["skep has no way yet to let one such value through"], "two acts and no third");
+    assert!(!r.err.contains(&token) && !r.err.contains(&token[4..]), "no word of the secret: {}", r.err);
+    edit(&json!({"op": "delete", "doc": s, "p": {"subspace": "1", "ordinal": "17"}, "width": token.len().to_string(), "as_of": position()}));
+    let landed = report(&publish());
+    assert!(landed["landed"]["member"].is_string(), "{}", landed["landed"]);
+    session.close().expect("close");
+}
+
+/// Checks that a key file of the store that cannot be read stops a merge, as
+/// a match does, though the merge is signed by another key.
+///
+/// Beside the key in use, which `--key` names, stands a key file cut short:
+/// `--publish` ends 3 naming that file by its path, why it matters and the way
+/// on, nothing published. One that a newer skep wrote is told to upgrade, and
+/// never to be moved. With no such file the merge lands.
+#[test]
+fn a_key_file_that_cannot_be_read_stops_a_merge_signed_by_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let session = rig.session();
+    let kind = rig.draft().to_string();
+    let (d, _base, _head, daughter) = rig.race(&session);
+    let (d, daughter) = (d.to_string(), daughter.to_string());
+    let own = FileStore::open(&rig.store).key_path(&Signer::fingerprint(&rig.device));
+    let publish = || rig.merge(&["--doc", &d, "--alternative", &daughter, "--kind", &kind, "--key", s(&own), "--publish"]);
+    let text = std::fs::read_to_string(&own).unwrap();
+    let beside = own.with_file_name("another.key");
+    let before = rig.board.health().unwrap().log_position();
+    for (written, way_on, never) in [
+        (text[..text.len() / 2].to_string(), "aside, not deleted", "upgrade"),
+        (text.replacen("\"v\":1", "\"v\":2", 1), "upgrade skep: a newer skep wrote this key", "move that file"),
+    ] {
+        assert_ne!(written, text, "the premise: another file");
+        std::fs::write(&beside, written).unwrap();
+        let r = publish();
+        assert_eq!((r.code, r.out.as_str()), (3, ""), "{}", r.err);
+        for word in ["there is something the check for secrets could not judge", "`another.key` in this machine's key store", s(&beside), "skep compares what goes out with every key this machine holds, the ones not in use too", way_on] {
+            assert!(r.err.contains(word), "{word}: {}", r.err);
+        }
+        assert!(!r.err.contains(never), "{never}: {}", r.err);
+        assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written at the board");
+    }
+    std::fs::remove_file(&beside).unwrap();
+    let landed = report(&publish());
+    assert!(landed["landed"]["member"].is_string(), "{}", landed["landed"]);
     session.close().expect("close");
 }
 

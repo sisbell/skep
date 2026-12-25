@@ -89,6 +89,7 @@ use crate::address::parse_address;
 use crate::board::frames;
 use crate::board::{acked_addr, acked_at, Answer, BoardHead, ChangesAnswer, ChangesQuery, Rejection, Site, T_RETRACTION};
 use crate::halt::Halt;
+use crate::leak_gate::Stopped;
 use crate::sign::sig_hex;
 
 use super::landed::{landed_with, Base, Missing, Verdict};
@@ -437,6 +438,12 @@ pub enum Refusal {
         /// the most it holds.
         detail: Option<String>,
     },
+    /// The check for secrets stopped the publication: a match in words that
+    /// would go public for the first time, or something it could not judge.
+    ///
+    /// It answers the build, before a price is asked and before any frame is
+    /// sent, so nothing was published (`leak_gate`).
+    LeakGate(Stopped),
     /// This library's own fault.
     OwnFault(OwnFault),
     /// The board's refusal, verbatim.
@@ -509,7 +516,9 @@ pub(crate) fn wire_shot_codes() -> Vec<String> {
 ///
 /// The reads' faults; the `H.1` and `/health` reads' halts — the read
 /// before the frame and the one after a claim — a head record that stands
-/// and cannot be read among them, which sends nothing (SP-14); and a
+/// and cannot be read among them, which sends nothing (SP-14);
+/// [`Fault::Unanswered`], nothing sent, for a request the check for secrets
+/// gave no answer for; and a
 /// transport fault the landed test could not read past.
 pub fn send(p: &Publisher<'_>, inputs: &Inputs, request: &mut Request) -> Result<Sent, Fault> {
     let door = Door::new(p.board, p.token);
@@ -535,7 +544,7 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
     };
     let mut resigned = false;
     loop {
-        let frame = request.frame(attest(request, term));
+        let frame = request.frame(attest(request, term))?;
         let answer = match p.board.op(Some(p.token), &frame) {
             // One re-ask under the same id on the same session.
             Err(Halt::Dial(_)) => match p.board.op(Some(p.token), &frame) {
@@ -690,6 +699,8 @@ fn carries_members(request: &Request) -> bool {
         ispans: _,
         id: _,
         // Never sent as they stand.
+        version: _,
+        answer: _,
         stray_records: _,
         pieces: _,
         unspellable: _,

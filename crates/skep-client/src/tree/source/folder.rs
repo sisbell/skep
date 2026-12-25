@@ -58,6 +58,7 @@ use super::commit::SKEPS_FOLDER;
 use super::ignore::{Decision, Name, Rules, folders_above, joined as within};
 use super::{Content, Entry, Git, Origin, Place, Refused, Seen, Source, Stat, is_git_directory, place};
 use crate::hex;
+use crate::leak_gate::{Own, NO_SECRETS};
 use crate::tree::state::name_form;
 
 /// A folder, as a source.
@@ -182,16 +183,18 @@ pub struct Recorded {
     pub by_export: bool,
 }
 
-/// Reads `folder` by `rule`, a folder with no record of its own.
+/// Reads `folder` by `rule`, a folder with no record of its own, its files
+/// compared with no secret of a client's.
 ///
 /// # Errors
 ///
 /// Those of [`read_recorded`].
 pub fn read(folder: &Path, rule: &Rule) -> Result<Source, Refused> {
-    read_recorded(folder, rule, &Recorded::default())
+    read_recorded(folder, rule, &Recorded::default(), NO_SECRETS.beside(None))
 }
 
-/// Reads `folder` by `rule` and by what its own record says.
+/// Reads `folder` by `rule` and by what its own record says, its files
+/// compared with `own`, the secrets that the person's own client holds.
 ///
 /// # Errors
 ///
@@ -204,8 +207,8 @@ pub fn read(folder: &Path, rule: &Rule) -> Result<Source, Refused> {
 /// - [`Refused::Unread`] where a folder, a file or an ignore file cannot be
 ///   read, each named.
 /// - [`Refused::Changed`] where files went on changing.
-pub fn read_recorded(folder: &Path, rule: &Rule, recorded: &Recorded) -> Result<Source, Refused> {
-    read_by(folder, rule, recorded, &System)
+pub fn read_recorded(folder: &Path, rule: &Rule, recorded: &Recorded, own: Own<'_>) -> Result<Source, Refused> {
+    read_by(folder, rule, recorded, own, &System)
 }
 
 /// The doors of the disk that a walk reads through.
@@ -229,9 +232,9 @@ struct System;
 impl Disk for System {}
 
 /// Reads `folder` as [`read_recorded`] does, through `disk`.
-pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded, disk: &dyn Disk) -> Result<Source, Refused> {
+pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded, own: Own<'_>, disk: &dyn Disk) -> Result<Source, Refused> {
     let plain = |real: PathBuf, above: Option<(PathBuf, Vec<u8>)>, by: By| {
-        let walk = Walk { top: real, above, rule, recorded, disk, tree: None };
+        let walk = Walk { top: real, above, rule, recorded, own, disk, tree: None };
         let (listed, read) = walk.settled(Format::Sha1)?;
         Ok(walk.source(listed, read, Format::Sha1, by))
     };
@@ -252,7 +255,7 @@ pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded, disk: &dy
             let head = tree.head()?;
             let modes = tree.modes()?;
             let above = Some((root.clone(), tree.prefix.clone()));
-            let walk = Walk { top: real, above, rule, recorded, disk, tree: Some((&tree, modes)) };
+            let walk = Walk { top: real, above, rule, recorded, own, disk, tree: Some((&tree, modes)) };
             let (mut listed, read) = walk.settled(format)?;
             tree.name_the_lines(&mut listed);
             let (head, gone) = match head {
@@ -357,6 +360,7 @@ struct Walk<'w> {
     above: Option<(PathBuf, Vec<u8>)>,
     rule: &'w Rule,
     recorded: &'w Recorded,
+    own: Own<'w>,
     disk: &'w dyn Disk,
     /// The working tree it is a folder of, where git says what it holds.
     tree: Option<(&'w Tree, Modes)>,
@@ -413,7 +417,7 @@ impl Walk<'_> {
         if Look::of(&file.metadata()?) != *look {
             return Ok(None);
         }
-        Reading::of(file, look.size, format, self.rule.per_byte().contains(path))
+        Reading::of(file, look.size, format, self.rule.per_byte().contains(path), self.own)
     }
 
     /// Lists the folder and looks at all of it once.

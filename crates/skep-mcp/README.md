@@ -222,6 +222,17 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `supersede_refused` race — are data; the shell's own refusals,
   `base_unknown`, `no_merge`, `nothing_to_undo`, `window_parts_owed`,
   `other_panel` and `held_lines` among them, are `isError`.
+- **A secret in the words is reported, not published.** What
+  `publication_confirm` and `merge_land` would publish is looked through on
+  this machine first. Where it holds a private key, a service's token, an
+  address with a password or a key of this store's, or something in it could
+  not be judged, nothing is signed or sent: the answer is `refused`, arm
+  `leak_gate`, `isError: false`, each match by its kind and its place and
+  never the secret. That answer alone opens with a block of plain text ahead
+  of its JSON, which tells the agent to report it first to the person who
+  answers for it, and that what is done next is that person's to say. The log
+  gets one line for it, the tool with each kind and place, and no word of the
+  secret, no hash and nothing of how it was known.
 - **A refusal as a result.** The board's verdict on a frame comes back as
   data, `isError: false`; `isError` means the shell could not get the
   board's verdict — among the causes, a board not answering and a frame the
@@ -344,7 +355,8 @@ a harness's timeout counts both, from the moment it sent the request — and
 a stop with its own wait; the clean stop's line says what the loop answered,
 how much of the run it was busy and the longest a request waited, and the
 next line how long the shell's stop took, its save of the index growing
-with the index. No line quotes an answer's text — the client's refusal of
+with the index. A publication that the check for secrets stopped is one line,
+by each match's kind and place. No line quotes an answer's text — the client's refusal of
 an answer it cannot parse names the parse error and the answer's length, and
 the line is cut there — and none runs past four kilobytes. A harness may read the log or leave it: a reader that stops
 reading never holds the adapter up — the lines it leaves are dropped, and

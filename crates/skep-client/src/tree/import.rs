@@ -7,9 +7,14 @@
 //! that stopped. Neither publishes anything and neither signs anything.
 //!
 //! **A published import is refused**, here and whoever calls, before any
-//! request ([`UNCHECKED`]): what is published cannot be taken back, and the
-//! check for secrets that is to stand before it does not stand yet. Its plan is
-//! still shown.
+//! request ([`PUBLISHES_NOTHING_YET`]): the act that publishes one is not built.
+//! Its plan is still shown, and judged as the act would be: where the check for
+//! secrets finds one in it, the run ends as a refusal (TREE-1158).
+//!
+//! **Everything that would come in is looked through for secrets** as it is
+//! read. A private import is told what was found and goes on (PUB-2841): where
+//! its plan is shown, and in its answer however it ended, since a run that finds
+//! nothing changed shows no plan.
 //!
 //! **The order of the act** (TREE-1232). Each step stands on the one before it,
 //! and no write follows a failed one:
@@ -44,7 +49,7 @@
 //!
 //! **The lock.** A run over a folder holds the folder's lock from before its
 //! first upload or write to its end, and one that had to wait for it makes
-//! every check again.
+//! every check again, and shows its plan again where it is another one.
 
 mod look;
 mod resume;
@@ -66,13 +71,14 @@ use crate::address::{account_of, doc_1_of};
 use crate::board::{frames, off_the_wire, send_write, Answer as Answered, Asked, Board, Health, Rejection, Token};
 use crate::halt::Halt;
 use crate::hex;
+use crate::leak_gate::{Own, OwnSecrets};
 use crate::media::upload::{deposits, end, ActFault, Deposits, Upload, Why as UploadWhy};
 use crate::media::MAX_FILE_BYTES;
 use crate::share::{issued, GrantState, Grantee};
 
 use super::home::{self, newest_writes, stated, trees, Came, Listed};
 use super::plan::editions::EditionBound;
-use super::plan::said::{clock, day, row, unfinished};
+use super::plan::said::{clock, day, row, sentence, the_check, unfinished, Struck};
 use super::plan::{plan, Bounds, Ground, Named, Past, Plan, Terms, Told};
 use super::read::{OutsideKey, Reached, Reader, Refusal, Statement};
 use super::record::{self, Base, Config, Filesystem, Held, Record, Standing};
@@ -86,8 +92,8 @@ use uploads::Again;
 
 pub use resume::abandon;
 
-/// What a published import waits for.
-pub const UNCHECKED: &str = "A published import waits for the check for secrets, which does not stand yet: what is published can never be taken back, so nothing is published before it. `--dry-run` shows its plan, and `--private` brings the same files in for you alone.";
+/// Why a published import is refused: the act is not built.
+pub const PUBLISHES_NOTHING_YET: &str = "This build does not have the published import yet, so nothing was published. `--dry-run` shows its plan, with each secret found in what it would publish, and `--private` brings the same files in for you alone.";
 
 /// The most unfinished uploads a board keeps of one principal (wire.md
 /// §Media, the standing bound). No answer states it.
@@ -165,8 +171,8 @@ pub struct Opened {
 /// What an import has of whoever makes it: a session, and what a person is
 /// shown and asked.
 ///
-/// Everything but the session has a silent answer: a program is asked nothing
-/// and ends no upload (TREE-1491).
+/// Everything but the session and the client's own secrets has a silent answer:
+/// a program is asked nothing and ends no upload (TREE-1491).
 pub trait Seat {
     /// Opens a session of the content scope for the import to write under, and
     /// keeps it. It is asked for once at the most, after the board has
@@ -177,7 +183,14 @@ pub trait Seat {
     /// The halt that kept one from being opened.
     fn session(&mut self) -> Result<Opened, Halt>;
 
-    /// Is shown the plan, before anything of the act is sent.
+    /// Returns the secrets that the key store of whoever imports holds, with a
+    /// board or without one, which what comes in is compared with
+    /// ([`FileStore::own_secrets`](crate::store::FileStore::own_secrets)); and
+    /// [`OwnSecrets::none`] where there is no store.
+    fn own_secrets(&self) -> OwnSecrets;
+
+    /// Is shown the plan, before anything of the act is sent, and again where
+    /// the checks were made again and came to another.
     fn shown(&mut self, plan: &Plan) {
         let _ = plan;
     }
@@ -344,6 +357,10 @@ pub struct Answer {
     /// Whether the title link stands, by which the board alone tells what the
     /// tree is of: an import that stopped before it cannot go on.
     titled: bool,
+    /// What the check for secrets found in the newest plan, as it is said.
+    found: Vec<String>,
+    /// What strikes a secret out of a name of that plan.
+    struck: Struck,
 }
 
 impl Answer {
@@ -368,7 +385,35 @@ impl Answer {
             halt: None,
             designated: false,
             titled: false,
+            found: Vec::new(),
+            struck: Struck::default(),
         }
+    }
+
+    /// Returns whether the run ended at its plan, which is then what it says:
+    /// one that was asked for alone, stopped by the check for secrets or not.
+    fn ends_at_its_plan(&self) -> bool {
+        self.plan.is_some() && matches!(self.ending, Ending::Done | Ending::Refused)
+    }
+
+    /// Returns `text`, which a caller says of the act, with each secret struck
+    /// out that a name in the plan holds.
+    pub fn without_secrets(&self, text: &str) -> String {
+        self.struck.over(text)
+    }
+
+    /// Returns the answer as it is told: what the check for secrets found said
+    /// last, however the run ended, and no secret in a name.
+    fn told(mut self) -> Answer {
+        self.said.append(&mut self.found);
+        self.said = self.struck.over_all(self.said);
+        for files in [&mut self.kept_files, &mut self.differing_files] {
+            *files = self.struck.over_all(std::mem::take(files));
+        }
+        for sent in &mut self.sent {
+            sent.path = self.struck.over(&sent.path);
+        }
+        self
     }
 
     /// Returns the exit status it ends a command with (SOURCE-CLIENT-1273 to
@@ -388,7 +433,10 @@ impl Answer {
     /// Returns the whole answer as one document, `repeat` the line that makes
     /// the import again and `next` the line that comes next.
     ///
-    /// It holds every member of the plan's own document, where there is a plan.
+    /// It holds every member of the plan's own document, where there is a plan;
+    /// `said` is the plan's where the run ended at it, and else the ending's.
+    /// `stopped_by` names the check for secrets where that ended the run
+    /// (SOURCE-CLIENT-1287).
     pub fn document(&self, repeat: Option<&str>, next: Option<&str>) -> Value {
         let mut members = match self.plan.as_ref().map(|plan| plan.document()) {
             Some(Value::Object(members)) => members,
@@ -415,7 +463,8 @@ impl Answer {
         put("next", json!(next.map(|command| json!({"command": command, "same": self.next == Some(Next::Same)}))));
         put("by", json!(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"))));
         put("git_version", json!(self.git_version()));
-        if self.ending != Ending::Done || self.plan.is_none() {
+        put("stopped_by", if self.ending == Ending::Refused && self.ends_at_its_plan() { the_check() } else { Value::Null });
+        if !self.ends_at_its_plan() {
             put("said", json!(self.said));
         }
         let sent: Vec<Value> = self.sent.iter().map(|sent| json!({"path": sent.path, "size": sent.size, "expires": sent.expires})).collect();
@@ -427,7 +476,9 @@ impl Answer {
                 members.insert("uploads".to_string(), json!({"sent": sent}));
             }
         }
-        Value::Object(members)
+        let mut document = Value::Object(members);
+        self.struck.over_value(&mut document);
+        document
     }
 
     /// Returns the version of the git that read the source, where git did.
@@ -526,6 +577,8 @@ struct Run<'r> {
     account: String,
     principal: u64,
     wanted: &'r Wanted,
+    /// The secrets the client itself holds.
+    own: &'r OwnSecrets,
     seat: &'r mut dyn Seat,
     filesystem: &'r dyn Filesystem,
     bounds: Bounds,
@@ -546,11 +599,11 @@ struct Run<'r> {
 static RUNS: AtomicU64 = AtomicU64::new(0);
 
 impl<'r> Run<'r> {
-    fn new(board: &'r Board, opened: &'r Opened, wanted: &'r Wanted, seat: &'r mut dyn Seat, filesystem: &'r dyn Filesystem) -> Run<'r> {
+    fn new(board: &'r Board, opened: &'r Opened, wanted: &'r Wanted, own: &'r OwnSecrets, seat: &'r mut dyn Seat, filesystem: &'r dyn Filesystem) -> Run<'r> {
         let Opened { token, principal, account } = opened;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
         let stem = format!("import-{}-{now}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
-        Run { board, token, account: account.clone(), principal: *principal, wanted, seat, filesystem, bounds: Bounds::default(), looked: (0, 0), kept: Made::default(), made: Made::default(), stem, sent: 0, answer: Answer::new() }
+        Run { board, token, account: account.clone(), principal: *principal, wanted, own, seat, filesystem, bounds: Bounds::default(), looked: (0, 0), kept: Made::default(), made: Made::default(), stem, sent: 0, answer: Answer::new() }
     }
 
     fn reader(&self) -> Reader<'r> {
@@ -635,15 +688,22 @@ fn refusal_of(rejection: &Rejection) -> String {
 /// would bring in.
 ///
 /// Every ending is an answer, the refusals among them, and no part of one is
-/// told by a panic or an error.
+/// told by a panic or an error. What the check for secrets found in what comes
+/// in is told in each, once a plan was made.
 ///
 /// **Cost.** Beside the uploads: a health read, the reads of the checks, one
 /// write a file's mint, one that fills it, one a name link and one a piece,
 /// one insert for each 262,144 positions of the record, and the reading back.
 pub fn import(board: Option<&Board>, wanted: &Wanted, seat: &mut dyn Seat, filesystem: &dyn Filesystem) -> Answer {
+    let own = seat.own_secrets();
+    imported(board, wanted, &own, seat, filesystem).told()
+}
+
+/// Imports as [`import`] does; its answer is not yet told.
+fn imported(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, seat: &mut dyn Seat, filesystem: &dyn Filesystem) -> Answer {
     let planned = wanted.act == Act::Plan;
     if wanted.published && !planned {
-        return ended(Answer::new(), wanted.act, Stop::refused(UNCHECKED));
+        return ended(Answer::new(), wanted.act, Stop::refused(PUBLISHES_NOTHING_YET));
     }
     let done = |answer: Answer, stop: Result<(), Stop>| match stop {
         Ok(()) => answer,
@@ -660,7 +720,7 @@ pub fn import(board: Option<&Board>, wanted: &Wanted, seat: &mut dyn Seat, files
             return ended(Answer::new(), wanted.act, Stop::refused(format!("An import writes to a board, and {NONE}.")));
         }
         let mut answer = Answer::new();
-        let made = plain_plan(wanted, Told::nothing(NONE), Ground::nothing(NONE), &mut answer);
+        let made = plain_plan(wanted, own, Told::nothing(NONE), Ground::nothing(NONE), &mut answer);
         return done(answer, made);
     };
 
@@ -669,19 +729,19 @@ pub fn import(board: Option<&Board>, wanted: &Wanted, seat: &mut dyn Seat, files
     let (health, session) = match opened {
         Ok(opened) => opened,
         Err(none) if planned => {
-            let NoSession { uploads, claimant, why, .. } = *none;
+            let NoSession { uploads, trusts_its_machine, claimant, why, .. } = *none;
             let bound = match claimant {
                 Some(claimant) => EditionBound::read(board, &claimant).map_err(|halt| no_bound(&halt)),
                 None => Err(why.clone()),
             };
             let named = Named { origin: board.dialed().to_string(), chain: None };
-            let told = Told { uploads, bound, deposits: Err(why.clone()), account: None };
-            let made = plain_plan(wanted, told, Ground { board: Some(named), ..Ground::nothing(&why) }, &mut answer);
+            let told = Told { uploads, bound, deposits: Err(why.clone()), account: None, trusts_its_machine };
+            let made = plain_plan(wanted, own, told, Ground { board: Some(named), ..Ground::nothing(&why) }, &mut answer);
             return done(answer, made);
         }
         Err(none) => return ended(answer, wanted.act, none.stop),
     };
-    let mut run = Run::new(board, &session, wanted, seat, filesystem);
+    let mut run = Run::new(board, &session, wanted, own, seat, filesystem);
     let made = if wanted.published { run.planned_published(&health) } else { run.made(&health) };
     let Run { answer, .. } = run;
     done(answer, made)
@@ -738,7 +798,7 @@ fn writes_in(board: &Board, at: &Path, config: &Config) -> Result<(), Stop> {
     let folder = shown(at.as_os_str().as_encoded_bytes());
     Err(Stop::before(
         format!(
-            "{folder} is the folder of {tree}, a private look: it is for reading, and no act writes in it. To see the folder as it now is, make another look beside it with `skep import --private`; to have a tree that is worked in, make a published one of the same files with `skep import --published`, once the check for secrets stands; or work on a board of your own."
+            "{folder} is the folder of {tree}, a private look: it is for reading, and no act writes in it. To see the folder as it now is, make another look beside it with `skep import --private`; to have a tree that is worked in, make a published one of the same files with `skep import --published`, which this build does not have yet; or work on a board of your own."
         ),
         Next::Look(at.to_path_buf()),
     ))
@@ -773,6 +833,8 @@ fn published(reader: &Reader<'_>, at: &Path, tree: &str) -> Result<bool, Stop> {
 struct NoSession {
     /// Whether the board takes uploads.
     uploads: Result<bool, String>,
+    /// Whether it trusts the machine it runs on.
+    trusts_its_machine: Result<bool, String>,
     /// The account that claimed it.
     claimant: Option<String>,
     /// The reason, for a plan.
@@ -785,22 +847,31 @@ struct NoSession {
 fn open(board: &Board, seat: &mut dyn Seat) -> Result<(Health, Opened), Box<NoSession>> {
     let health = board.health().map_err(|halt| {
         let why = format!("the board gave no answer that reads ({})", first_line(&halt));
-        Box::new(NoSession { uploads: Err(why.clone()), claimant: None, why, stop: Stop::halt(halt) })
+        Box::new(NoSession { uploads: Err(why.clone()), trusts_its_machine: Err(why.clone()), claimant: None, why, stop: Stop::halt(halt) })
     })?;
-    // Whether it said, and not `false` where it did not.
-    let uploads = health.body["media"]["uploads"].as_bool().ok_or_else(|| "the board does not say".to_string());
+    let (uploads, trusts_its_machine) = said_of_itself(&health);
     let Some(claimant) = health.claimant().map(str::to_string) else {
         let why = "this board has not been claimed, so no account can import into it yet".to_string();
         let stop = Stop::refused("This board has not been claimed, so no account can import into it yet.");
-        return Err(Box::new(NoSession { uploads, claimant: None, why, stop }));
+        return Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: None, why, stop }));
     };
     match seat.session() {
         Ok(session) => Ok((health, session)),
         Err(halt) => {
             let why = format!("no session of an account's was opened ({})", first_line(&halt));
-            Err(Box::new(NoSession { uploads, claimant: Some(claimant), why, stop: Stop::halt(halt) }))
+            Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: Some(claimant), why, stop: Stop::halt(halt) }))
         }
     }
+}
+
+/// Returns what a board's health says of the board: whether it takes uploads,
+/// and whether it trusts the machine it runs on.
+///
+/// Each is read off the answer's own member, so that a board that did not say
+/// is never taken for one that said no (SP-14).
+fn said_of_itself(health: &Health) -> (Result<bool, String>, Result<bool, String>) {
+    let said = |of: &str, member: &str| health.body[of][member].as_bool().ok_or_else(|| "the board does not say".to_string());
+    (said("media", "uploads"), said("auth", "local_trust"))
 }
 
 fn no_bound(halt: &Halt) -> String {
@@ -808,11 +879,12 @@ fn no_bound(halt: &Halt) -> String {
 }
 
 /// Reads the source of `wanted` by its rule, and by what the folder's own
-/// record says.
-fn read_source(wanted: &Wanted, rule: &Rule, recorded: &Recorded) -> Result<Source, Stop> {
+/// record says, and looks through each file as it is read, `own` among what is
+/// looked for.
+fn read_source(wanted: &Wanted, rule: &Rule, recorded: &Recorded, own: Own<'_>) -> Result<Source, Stop> {
     match &wanted.source {
-        SourceAt::Folder(folder) => folder::read_recorded(folder, rule, recorded),
-        SourceAt::Commit { folder, revision } => commit::read(folder, revision, rule),
+        SourceAt::Folder(folder) => folder::read_recorded(folder, rule, recorded, own),
+        SourceAt::Commit { folder, revision } => commit::read_beside(folder, revision, rule, own),
     }
     .map_err(|refused| Stop::refused(refused.to_string()))
 }
@@ -828,10 +900,11 @@ fn label_of(wanted: &Wanted, source: &Source) -> Vec<u8> {
 
 /// Makes the plan where no session is there to judge the act by, and puts it
 /// in `answer`.
-fn plain_plan(wanted: &Wanted, told: Told, ground: Ground, answer: &mut Answer) -> Result<(), Stop> {
-    let source = read_source(wanted, &wanted.rule, &Recorded::default())?;
+fn plain_plan(wanted: &Wanted, own: &OwnSecrets, told: Told, ground: Ground, answer: &mut Answer) -> Result<(), Stop> {
+    let own = own.beside(None);
+    let source = read_source(wanted, &wanted.rule, &Recorded::default(), own)?;
     let label = label_of(wanted, &source);
-    let terms = Terms { published: wanted.published, rule: &wanted.rule, label: &label, ground: &ground };
+    let terms = Terms { published: wanted.published, rule: &wanted.rule, label: &label, ground: &ground, own };
     let plan = plan(source, &terms, told, &BTreeMap::new(), &Bounds::default()).map_err(past)?;
     planned(answer, plan);
     Ok(())
@@ -841,10 +914,12 @@ fn past(past: Past) -> Stop {
     Stop::refused(past.to_string())
 }
 
-/// Ends a run at its plan.
+/// Ends a run at its plan, as the act would end that the plan is of: one that
+/// the check for secrets would stop is a refusal, and shows its whole plan.
 fn planned(answer: &mut Answer, plan: Plan) {
-    answer.ending = Ending::Done;
+    answer.ending = if plan.stops() { Ending::Refused } else { Ending::Done };
     answer.said = vec![plan.sentence()];
+    answer.found_in(&plan);
     answer.plan = Some(Box::new(plan));
 }
 
@@ -900,22 +975,19 @@ fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
     answer
 }
 
-/// Returns `text` as a sentence: a capital first, and a stop at its end.
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    let mut said: String = chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default();
-    if !said.ends_with('.') {
-        said.push('.');
-    }
-    said
-}
-
 /// Returns paths, joined for a person.
 fn shown_all(paths: &[String]) -> String {
     paths.iter().map(|path| shown(path.as_bytes())).collect::<Vec<String>>().join(", ")
 }
 
 impl Answer {
+    /// Keeps what the check for secrets found in `plan`, the newest one, for the
+    /// answer to say however the run ends.
+    fn found_in(&mut self, plan: &Plan) {
+        self.found = plan.found();
+        self.struck = plan.struck();
+    }
+
     /// Says what a run that stopped after a write left on the board.
     fn leavings(&self) -> Vec<String> {
         let Some(tree) = &self.tree else {
@@ -999,9 +1071,14 @@ impl Run<'_> {
 
     /// Makes the import under the folder's lock, which stands in `held` from
     /// the moment it is taken. `Some` where the folder's record was written.
+    ///
+    /// The plan is shown before anything is sent, and again where checks made
+    /// again came to another: a file can change while this run waits.
     fn under_a_lock(&mut self, health: &Health, held: &mut Option<Held>) -> Result<Option<()>, Stop> {
+        let mut shown: Option<Plan> = None;
         loop {
             let Checked { plan, folder, way } = self.checked(health)?;
+            self.answer.found_in(&plan);
             if self.wanted.act == Act::Plan {
                 match way {
                     Way::Unchanged(look) => self.unchanged(&look, plan),
@@ -1015,7 +1092,7 @@ impl Run<'_> {
                 (Way::Unchanged(_), None) => false,
                 _ => true,
             };
-            if !matches!(way, Way::Unchanged(_)) && held.is_none() {
+            if !matches!(way, Way::Unchanged(_)) && shown.as_ref() != Some(&plan) {
                 self.seat.shown(&plan);
             }
             if let (Some((at, standing)), None, true) = (&folder, &held, owed) {
@@ -1028,6 +1105,7 @@ impl Run<'_> {
                 // What another run did while this one waited, or between its
                 // checks and the lock, is met by the checks made again.
                 if waited || !same(standing, &record::look(at)?) {
+                    shown = Some(plan);
                     continue;
                 }
             }
@@ -1073,12 +1151,13 @@ impl Run<'_> {
     /// Shows the plan of a published import, over what the board tells. The
     /// act itself is refused, so nothing but the plan is judged.
     fn planned_published(&mut self, health: &Health) -> Result<(), Stop> {
-        let source = read_source(self.wanted, &self.wanted.rule, &Recorded::default())?;
+        let own = self.own.beside(Some(self.token));
+        let source = read_source(self.wanted, &self.wanted.rule, &Recorded::default(), own)?;
         let near = self.trees().map(|stated| of_trees(&stated, commit_id(&source))).map_err(|stop| stop.said());
         let ground = self.ground(Err("only a private import's plan says it".to_string()), near, None);
         let told = self.told(health, goes_by_upload(&source));
         let label = label_of(self.wanted, &source);
-        let terms = Terms { published: true, rule: &self.wanted.rule, label: &label, ground: &ground };
+        let terms = Terms { published: true, rule: &self.wanted.rule, label: &label, ground: &ground, own };
         let plan = plan(source, &terms, told, &BTreeMap::new(), &self.bounds).map_err(past)?;
         planned(&mut self.answer, plan);
         Ok(())
@@ -1087,7 +1166,7 @@ impl Run<'_> {
     /// Reads what the board tells of itself and of the account, each thing it
     /// does not with the reason.
     fn told(&self, health: &Health, goes: bool) -> Told {
-        let uploads = health.body["media"]["uploads"].as_bool().ok_or_else(|| "the board does not say".to_string());
+        let (uploads, trusts_its_machine) = said_of_itself(health);
         // What was sent is asked for only where a file is to go the same way.
         let deposits = match (goes, &uploads) {
             (false, _) => Err("no file goes by the upload".to_string()),
@@ -1099,6 +1178,7 @@ impl Run<'_> {
             bound: EditionBound::read(self.board, &self.account).map_err(|halt| no_bound(&halt)),
             deposits,
             account: Some(self.account.clone()),
+            trusts_its_machine,
         }
     }
 
@@ -1144,7 +1224,8 @@ impl Run<'_> {
             _ => {}
         }
 
-        let mut source = read_source(self.wanted, &self.wanted.rule, &recorded)?;
+        let own = self.own.beside(Some(self.token));
+        let mut source = read_source(self.wanted, &self.wanted.rule, &recorded, own)?;
         let key = key_of(&source);
         let stated = self.trees()?;
         let of_it: Vec<(Listed, Statement)> = listed_with(&stated, &key).filter_map(|(listed, statement)| Some((listed.clone(), statement.clone()?))).collect();
@@ -1184,7 +1265,7 @@ impl Run<'_> {
                 // By the cap the stopped run read by (TREE-1141).
                 if let Some(cap) = statement.options.per_file_cap.filter(|cap| *cap != self.wanted.rule.per_file_cap()) {
                     rule = Rule::new(rule.exclude().to_vec(), rule.per_byte().iter().cloned().collect(), cap).map_err(|fault| Stop::Failed(fault.to_string()))?;
-                    source = read_source(self.wanted, &rule, &recorded)?;
+                    source = read_source(self.wanted, &rule, &recorded, own)?;
                 }
             }
             (None, false) => {}
@@ -1215,7 +1296,7 @@ impl Run<'_> {
         let label = label_of(self.wanted, &source);
         let bounds = self.bounds;
         let make = |source: Source, told: Told| {
-            let terms = Terms { published: false, rule: &rule, label: &label, ground: &ground };
+            let terms = Terms { published: false, rule: &rule, label: &label, ground: &ground, own };
             plan(source, &terms, told, &BTreeMap::new(), &bounds).map_err(past)
         };
         if let (Some((look, _)), Some(Compared::Same)) = (newest, compared) {

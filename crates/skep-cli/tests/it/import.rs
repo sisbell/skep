@@ -63,6 +63,11 @@ fn printed(run: &Run, row: &str) {
 /// The document of a run given `--json`.
 fn document(run: &Run) -> Value {
     assert_eq!(run.code, 0, "{run:?}");
+    document_of(run)
+}
+
+/// The one document a run printed, however it ended.
+fn document_of(run: &Run) -> Value {
     serde_json::from_str(&run.out).unwrap_or_else(|e| panic!("{e}: {}", run.out))
 }
 
@@ -173,10 +178,11 @@ fn a_dry_run_with_no_board_prints_the_plan_and_what_it_could_not_ask() {
     for line in [
         "Published: anyone can read it, and it can never be taken back.",
         "The record will say, to every reader and for good: the patterns you left files out by, *.tmp, and a pattern can itself give a file's name; this folder's name, project, and a fingerprint of its path; and that 1 path was left out, without its name.",
-        "1 e-mail address stands in these files, and will be published as it stands. The files sent by upload were not searched.",
+        "1 e-mail address stands in these files, and will be published as it stands. The files sent by upload were not searched for addresses.",
         "Whether this board takes uploads is not known: no board was named (`--board`, or SKEP_BOARD). On one that takes none, the files that go by upload are left out.",
         "How many editions its record takes is not known: no board was named (`--board`, or SKEP_BOARD).",
-        "No check for secrets was made: look through the files above for a key or a password.",
+        "That is no promise for the act: the files, and what is looked for, can change before it.",
+        "Not looked into, since it is not text: logo.png. Its bytes were looked through as they stand, and nothing that is packed in it was.",
     ] {
         printed(&run, line);
     }
@@ -687,7 +693,7 @@ fn a_tree_is_named_by_the_line_or_by_its_folder() {
     }
 }
 
-/// A PUBLISHED IMPORT is refused with what it waits for, and nothing is asked
+/// A PUBLISHED IMPORT is refused, since it is not built, and nothing is asked
 /// of the board: not at a start, and not at one gone on with. Its plan is
 /// still made.
 #[test]
@@ -698,11 +704,70 @@ fn a_published_import_is_refused_with_nothing_asked_of_the_board() {
     for extra in [&["--published"][..], &["--published", "--continue"], &["--published", "--json"]] {
         let run = skep(&[&["import", s(&folder), "--board", &tap.origin, "--dir", s(&dir.path().join("store"))], extra].concat(), &NO_GIT_SETTINGS, None);
         assert_eq!(run.code, 3, "{run:?}");
-        assert!(run.out.starts_with(if extra.contains(&"--json") { "{" } else { "refused\n" }) && run.err.contains("check for secrets"), "{run:?}");
+        assert!(run.out.starts_with(if extra.contains(&"--json") { "{" } else { "refused\n" }) && run.err.contains("does not have the published import yet") && !run.err.contains("waits for"), "{run:?}");
     }
     assert_eq!(tap.requests(), []);
     assert!(!folder.join(".skep").exists() && !dir.path().join("store").exists());
     rows(&dry_run(&folder, &["--published"]));
+}
+
+/// A token of a service's, put together as the test runs.
+fn a_token() -> String {
+    ["gh", "p_", &"a1B2c3".repeat(6)].concat()
+}
+
+/// A PUBLISHED DRY RUN ENDS AS THE ACT WOULD. Over a folder with a token in it,
+/// and at a commit of the same files, it ends `refused` and 3, and prints its
+/// whole plan all the same; the match is a line on stderr by its path and its
+/// line, and at a commit by the commit too, and stands in the document, which
+/// names the check that stopped the run and holds the plan's own lines. No word
+/// of the token is on either stream. It is so with a board and with none.
+/// Without the token the run ends 0.
+#[test]
+fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
+    let stand = Stand::new();
+    let token = a_token();
+    let folder = stand.folder("project", &[("a.txt", b"one\n"), ("src/key.txt", format!("one\nkey {token}\n").as_bytes())]);
+    let commit = committed(&folder);
+    let board = ["--board", &stand.at, "--dir", s(&stand.store)];
+    let of_a_folder = "src/key.txt, line 2: a token of GitHub's".to_string();
+    let of_a_commit = format!("src/key.txt, line 2, at commit {commit}: a token of GitHub's");
+    for (extra, line) in [(vec![], &of_a_folder), (vec!["--git", "HEAD"], &of_a_commit)] {
+        for at in [&[][..], &board] {
+            let run = dry_run(&folder, &[&["--published"], &extra[..], at].concat());
+            assert_eq!((run.code, run.lines()[0]), (3, "refused"), "{run:?}");
+            for row in ["text      100644             4  a.txt", "Published: anyone can read it, and it can never be taken back.", "The check for secrets found 1 secret in what would come in:"] {
+                assert!(run.lines().contains(&row), "`{row}` is printed: {}", run.out);
+            }
+            assert!(run.lines().contains(&format!("  {line}").as_str()), "{line}: {}", run.out);
+            assert!(run.err.contains("Nothing was written: this import would bring in 2 files") && run.err.lines().any(|said| said.trim() == line), "{line}: {}", run.err);
+            let document = document_of(&dry_run(&folder, &[&["--published", "--json"], &extra[..], at].concat()));
+            let at_commit = if extra.is_empty() { json!(null) } else { json!(commit) };
+            assert_eq!(document["matches"], json!([{"path": "src/key.txt", "line": 2, "commit": at_commit, "kind": "a token of GitHub's"}]));
+            assert_eq!((&document["outcome"], &document["ending"], &document["stopped_by"]["check"]), (&json!("refused"), &json!("refused"), &json!("leak_gate")));
+            assert!(["list", "version"].iter().all(|member| document["stopped_by"][member].is_string()), "{document}");
+            let said: Vec<&str> = document["said"].as_array().expect("the plan's lines").iter().filter_map(Value::as_str).collect();
+            assert!(said.contains(&"Published: anyone can read it, and it can never be taken back.") && said.contains(&format!("  {line}").as_str()), "{said:?}");
+            assert!(![&run.out, &run.err, &document.to_string()].iter().any(|told| told.contains(&token)), "no word of it");
+        }
+    }
+    // A private one is told the same and goes on, and one without it ends 0.
+    let private = dry_run(&folder, &["--private"]);
+    assert_eq!((private.code, private.lines()[0]), (0, "done"), "{private:?}");
+    assert!(private.err.lines().any(|said| said.trim() == of_a_folder), "{}", private.err);
+    put(&folder, "src/key.txt", b"one\n");
+    rows(&dry_run(&folder, &["--published"]));
+}
+
+/// NO TEXT SAYS THAT A CHECK FOR SECRETS IS STILL TO COME: the help of
+/// `import` says that what comes in is looked through, and how it ends.
+#[test]
+fn the_help_of_an_import_says_that_what_comes_in_is_looked_through() {
+    let help = skep(&["--help"], &[], None).out.split_whitespace().collect::<Vec<&str>>().join(" ");
+    assert!(help.contains("all that would come in is looked through for secrets, and each one found is told by its place and its kind: a private import goes on, and a --dry-run with --published ends 3 as the act would"), "{help}");
+    for gone in ["until a check for secrets stands", "no check for secrets is made"] {
+        assert!(!help.contains(gone), "{gone}");
+    }
 }
 
 /// A LINE WITH NO KIND brings files into a tree that stands. A look refuses it
@@ -759,11 +824,11 @@ fn a_person_at_a_terminal_ends_the_uploads_that_take_every_place() {
 /// act ended, and those of a plan stand in it wherever a plan was made.
 #[test]
 fn the_document_of_an_act_holds_these_members_and_no_others() {
-    const OF_A_PLAN: [&str; 19] = [
-        "account", "addresses", "board", "bytes", "e_mail_addresses", "editions", "files", "label", "left_out_paths", "not_asked", "older_look", "positions", "readers", "said", "sentence", "statement", "trees", "uploads", "git",
+    const OF_A_PLAN: [&str; 22] = [
+        "account", "addresses", "board", "bytes", "e_mail_addresses", "editions", "files", "label", "left_out_paths", "matches", "not_asked", "not_judged", "not_looked_into", "older_look", "positions", "readers", "said", "sentence", "statement", "trees", "uploads", "git",
     ];
-    const OF_AN_ACT: [&str; 17] = [
-        "adopted", "by", "differing_files", "differing_options", "ending", "git_version", "kept_files", "landed", "next", "outcome", "record", "repeat", "said", "snapshot", "tree", "uploads", "trees",
+    const OF_AN_ACT: [&str; 18] = [
+        "adopted", "by", "differing_files", "differing_options", "ending", "git_version", "kept_files", "landed", "next", "outcome", "record", "repeat", "said", "snapshot", "stopped_by", "tree", "uploads", "trees",
     ];
     let members = |document: &Value| document.as_object().expect("an object").keys().cloned().collect::<std::collections::BTreeSet<String>>();
     let these = |of: &[&[&str]], but: &[&str]| of.concat().into_iter().filter(|name| !but.contains(name)).map(str::to_string).collect::<std::collections::BTreeSet<String>>();
@@ -775,6 +840,7 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     let answer = read(&landed);
     assert_eq!(members(&answer), these(&[&OF_A_PLAN, &OF_AN_ACT], &["git"]));
     assert_eq!((&answer["outcome"], &answer["ending"], &answer["next"], &answer["older_look"], &answer["trees"]), (&json!("done"), &json!("landed"), &json!(null), &json!(null), &json!([])));
+    assert_eq!((&answer["matches"], &answer["not_judged"], &answer["not_looked_into"], &answer["stopped_by"]), (&json!([]), &json!([]), &json!(["logo.png"]), &json!(null)));
     assert_eq!(answer["repeat"], json!(repeated(&landed).0));
     assert_eq!(answer["board"]["origin"], json!(stand.at));
     assert_eq!((&answer["account"], &answer["readers"], &answer["editions"]), (&json!("1.0.1"), &json!([]), &json!(null)));
@@ -802,6 +868,16 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     assert_eq!(members(&given_up), these(&[&OF_AN_ACT], &[]));
     assert_eq!((given_up["trees"].as_array().map(Vec::len), &given_up["trees"][0]["tree"]), (Some(1), &json!(tree)));
     assert_eq!((&given_up["outcome"], &given_up["ending"], &given_up["tree"], &given_up["next"]), (&json!("done"), &json!("done"), &json!(tree), &json!(null)));
+
+    // What the check for secrets found is told at an act that goes on, and at
+    // one that finds nothing changed; it stopped neither.
+    let told = stand.folder("told", &[("a.txt", format!("{}\n", a_token()).as_bytes())]);
+    for ending in ["landed", "unchanged"] {
+        let answer = read(&stand.import(&[s(&told), "--private", "--json"]));
+        assert_eq!(members(&answer), these(&[&OF_A_PLAN, &OF_AN_ACT], &["git"]), "{ending}");
+        assert_eq!((&answer["ending"], &answer["matches"][0]["path"], &answer["stopped_by"]), (&json!(ending), &json!("a.txt"), &json!(null)));
+        assert_eq!(members(&answer["matches"][0]), these(&[&["commit", "kind", "line", "path"]], &[]));
+    }
 
     // Of a repository, what git says of it; a file it does not have yet is no
     // file of the commit's.

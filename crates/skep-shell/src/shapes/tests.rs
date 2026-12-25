@@ -77,7 +77,7 @@ fn samples() -> Vec<(&'static str, Value)> {
             "MergeRefusal",
             Refusal::shell(
                 Name::MERGE_REFUSED,
-                json!({"arm": "side_moved", "at": 13, "floor": null, "head": "1.0.1.0.64.2", "nearest": 12, "draft": "1.0.1.0.67", "current": 14, "side": "1.0.1.0.66", "before": 13, "after": null, "fork": "1.0.2.0.69", "source": "1.0.1.0.64.1", "base": "1.0.1.0.64.1", "into": "1.0.1.0.67", "origin": "1.0.2.0.65", "positions": [{"ordinal": 1, "width": 5}], "doc": "1.0.2.0.65", "index": 0, "detail": "head_moved", "member": "1.0.1.0.64.2", "bytes": 9, "budget": 8, "journal": "1.0.1.0.1", "position": 13, "gap": 1}),
+                json!({"arm": "side_moved", "at": 13, "floor": null, "head": "1.0.1.0.64.2", "nearest": 12, "draft": "1.0.1.0.67", "current": 14, "side": "1.0.1.0.66", "before": 13, "after": null, "fork": "1.0.2.0.69", "source": "1.0.1.0.64.1", "base": "1.0.1.0.64.1", "into": "1.0.1.0.67", "origin": "1.0.2.0.65", "positions": [{"ordinal": 1, "width": 5}], "doc": "1.0.2.0.65", "index": 0, "detail": "head_moved", "member": "1.0.1.0.64.2", "bytes": 9, "budget": 8, "matches": [{"kind": "a private key", "draft": "1.0.1.0.67", "line": 3, "position": 41}], "not_judged": [{"what": "a thing the check could not judge", "draft": null, "line": null, "position": null}], "not_looked_into": ["words of another's"], "list": "a list", "version": "0.1.0", "acts": ["take it out"], "journal": "1.0.1.0.1", "position": 13, "gap": 1}),
             )
             .to_value(),
         ),

@@ -1334,7 +1334,7 @@ fn a_draft_sides_record_names_the_position_read_and_verifies_as_of_it() {
     // committed as the board commits one it admitted.
     let ispans = [frames::shot_ispan(D, &format!("{D}.0.1.1"), 11), frames::shot_ispan(S, &format!("{S}.0.1.1"), 3)];
     let head = format!("{D}.3");
-    let own = frames::publication(&frames::PublishFrame { doc: Some(D), base: Some((&head, 18)), draft: Some(S), ispans: &ispans, ..frames::PublishFrame::default() });
+    let own = frames::publication(&frames::PublishFrame { judged: &judged(b"the cat sat!!!", ispans.to_vec()), members: frames::PublishMembers { doc: Some(D), base: Some((&head, 18)), draft: Some(S), ..frames::PublishMembers::default() }, attest: None, id: None });
     let ack = dialer.world().apply(&own);
     assert_eq!(acked_addr(&ack), Some(format!("{D}.4").as_str()), "{ack}");
     assert_eq!(base_as_of(None), Some(format!("{D}.4")), "the base moved with the draft's own publication");

@@ -960,12 +960,13 @@ pub fn shot_ispan(origin: &str, i_start: &str, width: u64) -> Value {
     json!({"origin": origin, "i_start": i_start, "width": width.to_string()})
 }
 
-/// Every member of a `publish` request (wire.md §Arrangement, `publish`;
-/// §The publish shot and head-float): `doc`, `draft`, `also`, `ispans`,
-/// `stretches`, `places`, `also_places`, `keep_base`, `base`,
-/// `base_extent`, `require_head`, `account`, `mint`, `claim`, `links`,
-/// `retract`, `originals`, `read_with`, `supersede`; beside them `attest`
-/// and `id`.
+/// The members that a `publish` request and the read of its price share
+/// (wire.md §Arrangement, `publish`; §The publish shot and head-float): `doc`,
+/// `draft`, `also`, `stretches`, `places`, `also_places`, `keep_base`,
+/// `base`, `base_extent`, `require_head`, `account`, `mint`, `claim`,
+/// `links`, `retract`, `originals`, `read_with`, `supersede`. The `ispans`
+/// stand beside them in each frame, [`PublishFrame`] and [`PriceFrame`]: a
+/// publication's are the ones the check for secrets answered for.
 ///
 /// The two forms the link-sets design §5.7 draws: the DOCUMENT form, `doc`
 /// present and `account` absent; THE MINT FORM, `account` present with
@@ -985,7 +986,7 @@ pub fn shot_ispan(origin: &str, i_start: &str, width: u64) -> Value {
 /// builder every shot goes through, the merge landing's and the dev board's
 /// included.
 #[derive(Debug, Clone, Default)]
-pub struct PublishFrame<'a> {
+pub struct PublishMembers<'a> {
     /// The published document, the trunk — the document form.
     pub doc: Option<&'a str>,
     /// The parent account the edition is minted under — the mint form.
@@ -1023,8 +1024,6 @@ pub struct PublishFrame<'a> {
     /// It is the merge's shot from the head (wire.md §Arrangement,
     /// `publish`; skep #944); sent only where true, beside `draft`.
     pub keep_base: bool,
-    /// The ispans in V-order, each as [`shot_ispan`] spells it.
-    pub ispans: &'a [Value],
     /// The kept places, parallel to `ispans` — each a [`place`] or `null`;
     /// sent only where some entry is a place.
     pub places: &'a [Value],
@@ -1050,10 +1049,69 @@ pub struct PublishFrame<'a> {
     /// claim in the trunk; sent only where non-empty, the document form's
     /// alone.
     pub supersede: &'a [&'a str],
+}
+
+/// A `publish` request: its ispans as the check for secrets judged them, the
+/// members beside them, and its `attest` and `id`.
+///
+/// It has no default, and what holds its ispans is made by one comparison
+/// alone, of the check's answer with the words the frame sends
+/// ([`Judged`](crate::leak_gate::Judged)). So no publication is built that no
+/// check answered for (`PATTERNS.md`, SP-41):
+///
+/// ```compile_fail,E0277
+/// fn by_default<T: Default>() -> T {
+///     T::default()
+/// }
+/// let frame: skep_client::board::frames::PublishFrame<'_> = by_default();
+/// ```
+///
+/// ```compile_fail,E0063
+/// use skep_client::board::frames::{PublishFrame, PublishMembers};
+///
+/// let frame = PublishFrame { members: PublishMembers::default(), attest: None, id: None };
+/// ```
+///
+/// With an answer the check gave, it is one:
+///
+/// ```
+/// use skep_client::board::frames::{publication, shot_ispan, PublishFrame, PublishMembers};
+/// use skep_client::leak_gate::{look, Matter, OwnSecrets};
+///
+/// let words = b"plain words";
+/// let own = OwnSecrets::none();
+/// let answer = look(Matter::of_text("a page", words, &own)).expect("nothing stops it");
+/// let judged = answer.over_text(words, vec![shot_ispan("1.1.0.1.0.3", "1.1.0.1.0.3.0.1.1", 11)]).expect("the words judged");
+/// let members = PublishMembers { doc: Some("1.1.0.1.0.3"), ..PublishMembers::default() };
+/// let frame = publication(&PublishFrame { judged: &judged, members, attest: None, id: None });
+/// assert_eq!(frame["op"], "publish");
+/// ```
+#[cfg(feature = "acting")]
+#[derive(Debug, Clone)]
+pub struct PublishFrame<'a> {
+    /// The ispans in V-order, each as [`shot_ispan`] spells it, whose words
+    /// the check answered for.
+    pub judged: &'a crate::leak_gate::Judged,
+    /// The members beside them.
+    pub members: PublishMembers<'a>,
     /// The `attest` member where the caller composed one.
     pub attest: Option<Value>,
     /// The per-session idempotency key.
     pub id: Option<&'a str>,
+}
+
+/// The read of a publication's price: `publish_cost`, over the members a
+/// `publish` of them carries (wire.md §Arrangement).
+///
+/// It publishes nothing and asks for no answer of the check for secrets. It
+/// has no `id`, a read being memoized under no key, and no `attest`, which the
+/// board refuses on one.
+#[derive(Debug, Clone, Default)]
+pub struct PriceFrame<'a> {
+    /// The ispans in V-order, each as [`shot_ispan`] spells it.
+    pub ispans: &'a [Value],
+    /// The members beside them.
+    pub members: PublishMembers<'a>,
 }
 
 /// One `also_places` entry of a `publish` request: a draft `also` names and
@@ -1066,7 +1124,26 @@ pub struct AlsoPlacesFrame<'a> {
     pub places: &'a [Value],
 }
 
-/// Builds a `publish` request with every member [`PublishFrame`] names.
+/// Builds a `publish` request.
+#[cfg(feature = "acting")]
+pub fn publication(p: &PublishFrame<'_>) -> Value {
+    let PublishFrame { judged, members, attest, id } = p;
+    let mut frame = with_id(shot("publish", judged.ispans(), members), *id);
+    if let Some(attest) = attest {
+        frame["attest"] = attest.clone();
+    }
+    frame
+}
+
+/// Builds the read that asks the board what a publication of `p`'s members is
+/// priced at.
+pub fn price(p: &PriceFrame<'_>) -> Value {
+    shot("publish_cost", p.ispans, &p.members)
+}
+
+/// Builds the frame `op` over `ispans` and every member of `members`: the one
+/// spelling of a publication's members, so that its frame and its price's
+/// carry the same.
 ///
 /// The members are spelled as wire.md §Arrangement spells them; `places` is
 /// sent only where an entry is a place (a list of `null`s is the shot as
@@ -1076,10 +1153,10 @@ pub struct AlsoPlacesFrame<'a> {
 /// `retract`, `originals`, `read_with` and `supersede` only where non-empty,
 /// `mint`, `claim`, `require_head` and `keep_base` only where true.
 ///
-/// Every field of the frame is named, with no `..`, so a field added to it
-/// fails to compile here until it is spelled.
-pub fn publication(p: &PublishFrame<'_>) -> Value {
-    let PublishFrame {
+/// Every field of them is named, with no `..`, so a field added fails to
+/// compile here until it is spelled.
+fn shot(op: &str, ispans: &[Value], members: &PublishMembers<'_>) -> Value {
+    let PublishMembers {
         doc,
         account,
         mint,
@@ -1090,7 +1167,6 @@ pub fn publication(p: &PublishFrame<'_>) -> Value {
         draft,
         also,
         keep_base,
-        ispans,
         places,
         also_places,
         links,
@@ -1098,10 +1174,8 @@ pub fn publication(p: &PublishFrame<'_>) -> Value {
         originals,
         read_with,
         supersede,
-        attest,
-        id,
-    } = p;
-    let mut frame = with_id(json!({"op": "publish", "ispans": ispans}), *id);
+    } = members;
+    let mut frame = json!({"op": op, "ispans": ispans});
     if let Some(doc) = doc {
         frame["doc"] = Value::String(doc.to_string());
     }
@@ -1158,19 +1232,17 @@ pub fn publication(p: &PublishFrame<'_>) -> Value {
     if !supersede.is_empty() {
         frame["supersede"] = json!(supersede);
     }
-    if let Some(attest) = attest {
-        frame["attest"] = attest.clone();
-    }
     frame
 }
 
-/// Builds the request that asks the board what `publication` is priced at:
-/// `publish_cost` (wire.md §Arrangement).
+/// Builds the request that asks the board what `publication` is priced at,
+/// out of a `publish` request that a caller holds whole: `publish_cost`
+/// (wire.md §Arrangement).
 ///
-/// `publication` is a `publish` request as [`publication`] builds one. The
-/// price read carries the same members under its own name, so the frame
+/// The price read carries the same members under its own name, so the frame
 /// priced is the frame sent; its `id` and its `attest` are left out — a
 /// read is memoized under no key, and the board refuses a signature on one.
+/// A caller that holds the members builds it by [`price`].
 pub fn publish_cost(mut publication: Value) -> Value {
     if let Some(members) = publication.as_object_mut() {
         members.insert("op".to_string(), Value::from("publish_cost"));

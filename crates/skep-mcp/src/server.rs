@@ -21,6 +21,14 @@
 //! `respond` answers -32602 a call `call_params` or `Tool::admit` refuses,
 //! which is no tool result at all.
 //!
+//! **A secret in the words to be published** is reported first. An answer of
+//! a publication that the check for secrets stopped is data as every refusal
+//! of one is, and opens with a block of plain text ahead of its JSON: that the
+//! agent is to tell the person who answers for it, by kind and place and with
+//! nothing else of the secret, that nothing went out, and that what is done
+//! next is that person's to say (`stopped_at_secrets`). `Server::call` adds the
+//! block, and says the one line of the log beside it, by kind and place alone.
+//!
 //! `handle_line` answers the same -32602 a request whose line holds a lone
 //! surrogate escape, which JSON's grammar writes and no UTF-8 string holds:
 //! the line is read with a stand-in at each for whose request it is
@@ -383,6 +391,9 @@ impl Server {
     /// outcome, and whose `base_unknown`, `no_merge`, `nothing_to_undo`,
     /// `window_parts_owed`, `other_panel` and `held_lines` are the shell's
     /// own;
+    /// an answer that the check for secrets stopped a publication by opens
+    /// with a block of its own, and is a line of the log
+    /// (`stopped_at_secrets`);
     /// `fetch` answers a content block of its own (`Server::fetch`), `help`
     /// the catalog's help store with no call of the backend (`help_result`),
     /// and `replace_text`, `edit_text`, `move_lines`, `mark_text` and
@@ -433,6 +444,10 @@ impl Server {
             Tool::DiffText => return Ok(edit_result(self.backend.session_call("text.diff", args))),
             Tool::Help => return Ok(help_result(&self.catalog, args.get("topic"))),
         };
+        if let Some((report, line)) = answer.as_ref().ok().and_then(|answer| stopped_at_secrets(name, answer)) {
+            crate::log(line);
+            return Ok(report);
+        }
         Ok(tool_result(answer))
     }
 
@@ -666,6 +681,45 @@ fn tool_result(answer: Result<Value, Refusal>) -> Value {
     }
 }
 
+/// The arm of a publication that the check for secrets stopped.
+///
+/// skep-shell's `PublicationRefused` declares it with its members, which the
+/// suite holds this spelling to.
+pub(crate) const LEAK_GATE: &str = "leak_gate";
+
+/// Returns the tool result of an answer that the check for secrets gave, and
+/// the log's line of it; `None` for any other answer.
+///
+/// The result opens with a block of text of its own, then holds the answer's
+/// JSON as every answer does, `isError` false. An agent reads the first block
+/// first, and it says what the JSON leaves to its reader: that this is reported
+/// to a person ahead of any act (PUB-2952). The log's line names the tool, and
+/// each match by its kind and its place (PUB-2980): no word of a secret, no
+/// hash, and nothing of how one is recognized, so what could not be judged is
+/// told there by its place alone.
+pub(crate) fn stopped_at_secrets(tool: &str, answer: &Value) -> Option<(Value, String)> {
+    if answer["outcome"] != "refused" || answer["arm"] != LEAK_GATE {
+        return None;
+    }
+    let listed = |member: &str| answer[member].as_array().map(Vec::as_slice).unwrap_or_default();
+    let place = |one: &Value| {
+        let at = |member: &str| one[member].as_u64().map(|n| format!(", {member} {n}")).unwrap_or_default();
+        one["draft"].as_str().map(|draft| format!(" in draft {draft}{}{}", at("line"), at("position"))).unwrap_or_default()
+    };
+    let matches: Vec<String> = listed("matches").iter().map(|one| format!("{}{}", one["kind"].as_str().unwrap_or("a secret"), place(one))).collect();
+    let not_judged = |said: &dyn Fn(&Value) -> String| listed("not_judged").iter().map(said).collect::<Vec<_>>();
+    let told = [matches.clone(), not_judged(&|one| format!("not judged: {}", one["what"].as_str().unwrap_or("something")))].concat();
+    let report = format!(
+        "REPORT THIS FIRST, to the person who answers for you: nothing was published, because the check for secrets stopped it. Tell them each of these by its kind and its place, with nothing else of the secret, and that it has not gone out.\n- {}\nWhat is done next is that person's to say: `acts`, below, lists it. Until they have said, publish nothing, take nothing out, and write no part of the secret anywhere.",
+        told.join("\n- ")
+    );
+    let logged = [matches, not_judged(&|one| format!("something it could not judge{}", place(one)))].concat();
+    let line = format!("`{tool}` published nothing: the check for secrets found {}", logged.join("; "));
+    let text = |text: String| Value::from_iter([("type", Value::from("text")), ("text", Value::String(text))]);
+    let content = Value::Array(vec![text(report), text(answer.to_string())]);
+    Some((Value::from_iter([("content", content), ("isError", Value::Bool(false))]), line))
+}
+
 /// Answers `help(topic?)` from the catalog's help store.
 ///
 /// No topic, or a null one, answers the topics one a line, as
@@ -747,4 +801,4 @@ fn edit_result(answer: Result<Value, Refusal>) -> Value {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -17,6 +17,7 @@ use super::{plan, Bounds, Ground, Named, Past, Plan, Terms, Told, BESIDE};
 use crate::board::LinkSpan;
 use crate::hex;
 use crate::address::parse_address;
+use crate::leak_gate::{none_found, LIST, LOOKED_FOR, NO_SECRETS, VERSION};
 use crate::media::upload::{Deposit, Deposits, LimitSource, Upload, UploadId};
 use crate::share::Grantee;
 use crate::tree::home::{Came, Listed, Moment};
@@ -38,7 +39,7 @@ const NO_BOARD: &str = "no board was named";
 
 /// A file that holds `bytes`, going by the upload where they are a binary's.
 fn file(path: &str, bytes: &[u8]) -> Entry {
-    let reading = Reading::of(bytes, bytes.len() as u64, Format::Sha1, false).expect("bytes are read").expect("whole");
+    let reading = Reading::of(bytes, bytes.len() as u64, Format::Sha1, false, NO_SECRETS.beside(None)).expect("bytes are read").expect("whole");
     Entry { path: path.to_string(), id: reading.id.clone(), content: Content::File { executable: false, upload: reading.form == Form::Binary, reading }, seen: None }
 }
 
@@ -104,6 +105,7 @@ fn of_a_folder(entries: Vec<Entry>) -> Source {
 struct Asked {
     published: bool,
     rule: Rule,
+    label: Vec<u8>,
     told: Told,
     ground: Ground,
     before: BTreeMap<String, LinkSpan>,
@@ -112,14 +114,14 @@ struct Asked {
 
 impl Default for Asked {
     fn default() -> Asked {
-        Asked { published: true, rule: no_rule(), told: Told::nothing(NO_BOARD), ground: Ground::nothing(NO_BOARD), before: BTreeMap::new(), bounds: Bounds::default() }
+        Asked { published: true, rule: no_rule(), label: b"made".to_vec(), told: Told::nothing(NO_BOARD), ground: Ground::nothing(NO_BOARD), before: BTreeMap::new(), bounds: Bounds::default() }
     }
 }
 
 impl Asked {
-    /// Plans `source`, called `made`.
+    /// Plans `source`.
     fn of(&self, source: Source) -> Result<Plan, Past> {
-        plan(source, &Terms { published: self.published, rule: &self.rule, label: b"made", ground: &self.ground }, self.told.clone(), &self.before, &self.bounds)
+        plan(source, &Terms { published: self.published, rule: &self.rule, label: &self.label, ground: &self.ground, own: NO_SECRETS.beside(None) }, self.told.clone(), &self.before, &self.bounds)
     }
 
     /// Plans `source`, which passes no bound.
@@ -496,6 +498,141 @@ fn on_a_board_that_takes_no_uploads_each_binary_is_left_out_and_named() {
     }
 }
 
+// ── the check for secrets ─────────────────────────────────────────────────
+
+/// A token of a service's, put together as the test runs.
+fn a_token() -> String {
+    ["gh", "p_", &"a1B2c3".repeat(6)].concat()
+}
+
+/// What a plan tells of the check, with the lines ahead of it left out.
+fn of_the_check(plan: &Plan) -> Vec<String> {
+    let said = plan.said();
+    let from = said.iter().position(|line| line.starts_with("The check for secrets") || line.starts_with("None of the kinds of secret")).unwrap_or_else(|| panic!("the check is told: {said:?}"));
+    said[from..].to_vec()
+}
+
+/// EACH SECRET IS A LINE OF ITS OWN, by its place and its kind, at a private
+/// import and at a published one; the first goes on, and the second is one the
+/// check stops. A file that is no text is looked through by its bytes as they
+/// stand, one that goes by the upload too, and is named as not looked into; a
+/// file made to hold keys is known by its name. What is taken for no secret is
+/// told by nothing.
+#[test]
+fn each_secret_found_is_a_line_by_its_place_and_its_kind() {
+    let token = a_token();
+    let packed = |inside: &str| [b"\x89PNG\0\0", inside.as_bytes()].concat();
+    let files = || of_a_folder(vec![file("a.txt", format!("one\ntwo {token}\n").as_bytes()), file("key.p12", b"a word\n"), file("logo.png", &packed("nothing")), file("shot.png", &packed(&token)), file("z.txt", b"one\n")]);
+    let found = [
+        "The check for secrets found 3 secrets in what would come in:".to_string(),
+        "  a.txt, line 2: a token of GitHub's".to_string(),
+        "  key.p12: a file made to hold keys".to_string(),
+        "  shot.png, line 1: a token of GitHub's".to_string(),
+        format!("Judged by the list {LIST} of skep {VERSION}."),
+    ];
+    let packed = "Not looked into, since they are not text: logo.png, shot.png. Their bytes were looked through as they stand, and nothing that is packed in them was.";
+    for published in [true, false] {
+        let plan = Asked { published, ..Asked::default() }.plan(files());
+        let said = of_the_check(&plan);
+        assert_eq!(said[..5], found, "{said:?}");
+        assert_eq!(said.last().map(String::as_str), Some(packed));
+        assert_eq!((plan.stops(), said.iter().any(|line| line.contains("goes on"))), (published, !published), "{said:?}");
+        for first in ["  1. make the secret useless where it was issued", "  2. take the secret out of the files, or leave the file out with `--exclude`"] {
+            assert!(said.iter().any(|line| line.starts_with(first)), "{first}: {said:?}");
+        }
+        assert!(!said.iter().any(|line| line.starts_with("  3. ")), "two acts, and no third: {said:?}");
+        // The document has the same, a member for each.
+        let document = plan.document();
+        assert_eq!(
+            document["matches"],
+            json!([
+                {"path": "a.txt", "line": 2, "commit": null, "kind": "a token of GitHub's"},
+                {"path": "key.p12", "line": null, "commit": null, "kind": "a file made to hold keys"},
+                {"path": "shot.png", "line": 1, "commit": null, "kind": "a token of GitHub's"},
+            ])
+        );
+        assert_eq!((&document["not_judged"], &document["not_looked_into"]), (&json!([]), &json!(["logo.png", "shot.png"])));
+        for told in [plan.rows().join("\n"), plan.before_the_act().join("\n"), document.to_string(), format!("{plan:?}")] {
+            assert!(!told.contains(&token), "no word of it: {told}");
+        }
+    }
+
+    // With none: the kinds that were looked for, and never that there is none.
+    let plan = Asked::default().plan(of_a_folder(vec![file("a.txt", b"one\n")]));
+    let said = of_the_check(&plan);
+    assert!(!plan.stops() && LOOKED_FOR.iter().all(|kind| said[0].contains(kind)) && said[0].contains(LIST), "{said:?}");
+    let told = said.join(" ").to_lowercase();
+    assert!(["no secret", "is clean", "are clean", "is safe"].iter().all(|claim| !told.contains(claim)), "{said:?}");
+}
+
+/// WHAT IS NO TEXT OF A FILE IS LOOKED THROUGH TOO: a path, a symlink's
+/// target, the tree's name, the branch's, a pattern of `--exclude` and a path
+/// of `--per-byte`. Each is told by what it is, since to spell it would tell
+/// the secret; and it is struck out of every line, row and member that names
+/// it. A path left out is told by nothing.
+#[test]
+fn a_secret_in_a_name_is_told_by_what_the_name_is_and_spelled_nowhere() {
+    let token = a_token();
+    let on = |origin: Origin, entries: Vec<Entry>, asked: Asked| {
+        let plan = asked.plan(source(origin, entries));
+        for told in [plan.rows().join("\n"), plan.said().join("\n"), plan.before_the_act().join("\n"), plan.sentence(), plan.document().to_string()] {
+            assert!(!told.contains(&token), "no word of it: {told}");
+        }
+        plan.matches.iter().map(ToString::to_string).collect::<Vec<String>>()
+    };
+    let folder = || Origin::Folder(plain());
+    let text = |path: &str| file(path, b"one\n");
+    let kind = "a token of GitHub's";
+    let whole = format!("src/{token}/b.txt");
+    assert_eq!(on(folder(), vec![text("a.txt"), text(&whole)], Asked::default()), [format!("the path of file 2 of those that come in: {kind}")]);
+    // What such a file holds is told by its place in the list too.
+    let twice = file(&whole, format!("{token}\n").as_bytes());
+    assert_eq!(on(folder(), vec![twice], Asked::default()), [format!("the path of file 1 of those that come in: {kind}"), format!("file 1 of those that come in, whose path is not spelled here, line 1: {kind}")]);
+    assert_eq!(on(folder(), vec![link("here", format!("/x/{token}").as_bytes())], Asked::default()), [format!("the target of the symlink here: {kind}")]);
+    assert_eq!(on(folder(), vec![text("a.txt")], Asked { label: token.clone().into_bytes(), ..Asked::default() }), [format!("the tree's name: {kind}")]);
+    let branch = Committed { reference: Some(format!("refs/heads/{token}").into_bytes()), ..committed() };
+    assert_eq!(on(Origin::Commit(branch), vec![text("a.txt")], Asked::default()), [format!("the branch's name: {kind}")]);
+    let named = Folder { key: Key { name: token.clone().into_bytes(), ..plain().key }, ..plain() };
+    assert_eq!(on(Origin::Folder(named), vec![text("a.txt")], Asked { label: token.clone().into_bytes(), ..Asked::default() }), [format!("the folder's name: {kind}")], "told once where the tree has the folder's name");
+    assert_eq!(on(folder(), vec![text("a.txt")], Asked { rule: excluding(&["*.log", &token]), ..Asked::default() }), [format!("`--exclude` pattern 2: {kind}")]);
+    let per_byte = Rule::new(Vec::new(), vec![token.clone().into_bytes()], 80).expect("no pattern");
+    assert_eq!(on(folder(), vec![text("a.txt")], Asked { rule: per_byte, ..Asked::default() }), [format!("path 1 that `--per-byte` names: {kind}")]);
+
+    // A path left out, by a pattern that holds nothing.
+    let mut left_a_file_out = of_a_folder(vec![text("a.txt")]);
+    left_a_file_out.left_out = vec![left(b"key.p12", Why::Excluded { pattern: b"*.p12".to_vec() })];
+    let plan = Asked { rule: excluding(&["*.p12"]), ..Asked::default() }.plan(left_a_file_out);
+    assert_eq!((plan.matches.len(), plan.stops()), (0, false), "{:?}", plan.matches);
+
+    // At a commit each file's match names it; and a working folder's own
+    // files of settings are known by their names there alone.
+    let of = |origin: Origin| Asked::default().plan(source(origin, vec![file(".env", format!("A={token}\n").as_bytes())])).matches.iter().map(ToString::to_string).collect::<Vec<String>>();
+    assert_eq!(of(Origin::Commit(committed())), [format!(".env, line 1, at commit {COMMIT}: {kind}")]);
+    assert_eq!(of(folder()), [".env: a file made to hold keys".to_string(), format!(".env, line 1: {kind}")]);
+}
+
+/// WHO CAN READ A PRIVATE LOOK is told by what the board says of itself: while
+/// it trusts its machine, anything running there is named among the readers,
+/// ahead of whoever runs the board. Where it does not, or did not say, no
+/// machine is named, and it is not said that none reads.
+#[test]
+fn the_line_of_a_private_import_names_the_boards_machine_only_where_the_board_says_so() {
+    for (says_so, readers) in [
+        (Ok(true), "anyone you ever grant it, anything running on the machine this board runs on and whoever runs this board can read it."),
+        (Ok(false), "anyone you ever grant it and whoever runs this board can read it."),
+        (Err("the board does not say".to_string()), "anyone you ever grant it and whoever runs this board can read it."),
+    ] {
+        let named = says_so == Ok(true);
+        let told = Told { trusts_its_machine: says_so.clone(), ..Told::nothing(NO_BOARD) };
+        let plan = Asked { published: false, told, ..Asked::default() }.plan(of_a_folder(vec![file("a.txt", b"one\n")]));
+        let said = plan.said();
+        let line = said.iter().find(|line| line.starts_with("A private look")).expect("the line");
+        assert!(line.contains(&format!("the accounts above and beneath yours, {readers} Everyone else can see how many documents it makes and that they are yours, and nothing of their words. What it brings in")), "{says_so:?}: {line}");
+        assert!(["this machine", "this device", "trust"].iter().all(|word| !line.contains(word)), "{says_so:?}: {line}");
+        assert_eq!(line.contains("machine"), named, "{says_so:?}: {line}");
+    }
+}
+
 // ── the addresses ─────────────────────────────────────────────────────────
 
 #[test]
@@ -547,7 +684,7 @@ fn addresses_are_counted_over_the_texts_alone() {
     let files = || of_a_folder(vec![file("a.txt", b"ann@example.org and bob@example.org\n"), file("b.bin", &held)]);
     let plan = Asked::default().plan(files());
     assert_eq!(plan.addresses, 2);
-    says(&plan, "2 e-mail addresses stand in these files, and will be published as they stand. The files sent by upload were not searched.");
+    says(&plan, "2 e-mail addresses stand in these files, and will be published as they stand. The files sent by upload were not searched for addresses.");
     let private = Asked { published: false, ..Asked::default() }.plan(files());
     assert!(!private.rows().join("\n").contains("e-mail"), "a private tree publishes none");
 }
@@ -567,12 +704,12 @@ fn the_lines_said_before_an_import_are_these() {
     );
     says(&published, "2 files, 50 bytes, go by upload. They are kept for as long as this board stands, and counted as long against 1.1.0.7, which has at least 950 bytes left after them.");
     says(&published, &format!("The tree will name {} addresses, and this board keeps each in memory for good.", published.division.addresses()));
-    says(&published, "2 e-mail addresses stand in these files, and will be published as they stand. The files sent by upload were not searched.");
+    says(&published, "2 e-mail addresses stand in these files, and will be published as they stand. The files sent by upload were not searched for addresses.");
 
     let private = Asked { published: false, ..Asked::default() }.plan(of_folder);
     says(
         &private,
-        "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever grant it and whoever runs this board can read it. What it brings in stays on this board for good. It keeps no history: an older state shows what its files hold now. A dry run shows first what would come in.",
+        "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever grant it and whoever runs this board can read it. Everyone else can see how many documents it makes and that they are yours, and nothing of their words. What it brings in stays on this board for good. It keeps no history: an older state shows what its files hold now. A dry run shows first what would come in.",
     );
     assert!(!private.rows().join("\n").contains("every reader"), "a private record tells no reader but these");
 
@@ -711,7 +848,8 @@ fn a_plan_tells_each_thing_a_person_may_not_expect() {
         "`--per-byte` names gone.bin, and no such file comes in. The record will hold that name all the same.",
         "How many editions its record takes is not known: no board was named.",
         "Whether a tree of yours holds these files already is not known: no board was named.",
-        "No check for secrets was made: look through the files above for a key or a password.",
+        &super::said::sentence(&none_found()),
+        "That is no promise for the act: the files, and what is looked for, can change before it.",
     ] {
         says(&plan, line);
     }

@@ -72,6 +72,17 @@ pub(super) fn register(shell: &Shell, token: &str, facts: Facts) -> String {
     shell.sessions.register(&shell.boards[0], open, &mut shell.feed(&board)).reference.clone()
 }
 
+/// Returns a made-up token of a service's, put together as the test runs.
+pub(super) fn a_token() -> String {
+    ["gh", "p_", &"a1B2c3D4e5F6".repeat(3)].concat()
+}
+
+/// Returns what the check for secrets says of a text that holds one.
+pub(super) fn stopped() -> skep_client::leak_gate::Stopped {
+    use skep_client::leak_gate::{look, Matter, OwnSecrets};
+    look(Matter::of_text("a page", a_token().as_bytes(), &OwnSecrets::none())).expect_err("a secret in it")
+}
+
 /// Checks that a `publish` frame through `op` is refused as a call (§4b.1).
 ///
 /// Under a signed session the frame is refused `publish_is_a_call` naming
@@ -1261,7 +1272,8 @@ fn next_refusal(refusal: Option<&skep_client::publication::Refusal>) -> Option<s
         Some(R::UnownedDraft { .. }) => R::NotOwner { addr: Some(address("1.0.1.0.64")) },
         Some(R::NotOwner { .. }) => R::ClaimRefused { edition: Some(address("1.0.1.0.64")) },
         Some(R::ClaimRefused { .. }) => R::SupersedeRefused { index: 0, cause: SupersedeCause::HeadMoved { head: Some(address("1.0.1.0.64.3")) } },
-        Some(R::SupersedeRefused { .. }) => R::WindowWithheld { origin: Some(address("1.0.1.0.69")) },
+        Some(R::SupersedeRefused { .. }) => R::LeakGate(stopped()),
+        Some(R::LeakGate(_)) => R::WindowWithheld { origin: Some(address("1.0.1.0.69")) },
         Some(R::WindowWithheld { .. }) => R::NeedsSignedSession,
         Some(R::NeedsSignedSession) => R::NoSuchDocument,
         Some(R::NoSuchDocument) => R::OlderBoard { detail: Some("unknown field `also`".into()) },
@@ -1306,7 +1318,80 @@ fn the_declaration_of_a_refused_publication_names_every_arm_and_its_members() {
         assert!(arms.insert(arm), "`{arm}` is one refusal's arm");
         last = Some(refusal);
     }
-    assert_eq!(arms.len(), 19, "every refusal of the library's: {arms:?}");
+    assert_eq!(arms.len(), 20, "every refusal of the library's: {arms:?}");
+}
+
+/// Checks that a confirm the check for secrets stops publishes nothing and is
+/// never said to be sent.
+///
+/// The draft's third line holds a token. The confirm answers the refusal as
+/// data, each match by its kind, its line and its position and no word of it;
+/// the board stands where it stood, and the one event is `refused`. A second
+/// confirm answers the same, the panel standing. With the token taken out the
+/// same draft lands.
+#[test]
+fn a_confirm_over_a_secret_publishes_nothing_and_never_says_sent() {
+    let token = a_token();
+    let before = "the quick\nbrown fox\nkey = ";
+    let (g, edition, draft) = staged_ground(&format!("{before}{token}, and more"));
+    g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
+    let position = g.position();
+    let refused = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(
+        refused,
+        json!({
+            "outcome": "refused",
+            "arm": "leak_gate",
+            "matches": [{"kind": "a token of GitHub's", "draft": draft, "line": 3, "position": before.len() + 1}],
+            "not_judged": [],
+            "not_looked_into": [],
+            "list": skep_client::leak_gate::LIST,
+            "version": env!("CARGO_PKG_VERSION"),
+            "acts": [
+                "make the secret useless where it was issued: revoke it there, or change it",
+                "take the secret out of what is to be published; what is taken out still stands in the draft's past, so do this after it is useless",
+            ],
+        })
+    );
+    crate::shapes::assert_declared("PublicationRefused", &refused);
+    assert_eq!(g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}")), refused, "the panel stands, and is judged again");
+    assert_eq!(g.position(), position, "nothing written at the board");
+    assert_eq!(g.states_once(2), ["refused", "refused"], "never sent");
+    let said: Vec<Value> = g.seen.lock().unwrap().iter().map(|e| e.data.clone()).collect();
+    assert!(!json!(said).to_string().contains(&token), "no event holds a word of it");
+    // The token out, from the position the refusal named.
+    g.op(json!({"op": "delete", "doc": draft, "p": {"subspace": "1", "ordinal": (before.len() + 1).to_string()}, "width": token.len().to_string(), "as_of": g.position()}));
+    let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"))["outcome"].clone();
+    assert_eq!(confirm(), "restated", "the draft as it stands now, said first");
+    assert_eq!(confirm(), "acknowledged", "and then published");
+}
+
+/// Checks that a key file of the store that cannot be read stops a confirm,
+/// and neither the panel nor its count and its price.
+///
+/// The file stands beside the key the session is signed by. The confirm names
+/// it by its name alone, with the way on, and no path of the store; with the
+/// file moved out the same confirm lands.
+#[test]
+fn a_key_file_that_cannot_be_read_stops_a_confirm_and_no_panel() {
+    let (g, edition, draft) = staged_ground("the quick brown fox");
+    let stray = g.dir.path().join("store/keys/old.key");
+    std::fs::write(&stray, "{\"type\":").expect("a key file cut short");
+    g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
+    let counted = g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(counted["price"]["over"], json!([]), "counted and priced: {counted}");
+    let position = g.position();
+    let refused = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let not_judged = &refused["not_judged"][0];
+    assert_eq!((&refused["arm"], &refused["matches"], &not_judged["draft"]), (&json!("leak_gate"), &json!([]), &Value::Null), "{refused}");
+    let what = not_judged["what"].as_str().expect("what was not judged");
+    assert!(what.starts_with("`old.key` in this machine's key store: it holds no key that skep can read"), "{what}");
+    assert!(refused["acts"][0].as_str().is_some_and(|act| act.contains("aside, not deleted")), "{refused}");
+    assert!(!refused.to_string().contains(&*g.dir.path().to_string_lossy()), "no path of the store: {refused}");
+    assert_eq!((g.position(), g.states_once(1)), (position, vec!["refused".to_string()]), "nothing sent");
+    std::fs::remove_file(&stray).expect("moved out");
+    let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(acked["outcome"], "acknowledged", "{acked}");
 }
 
 /// Checks that a publication that only removes published words leaves the

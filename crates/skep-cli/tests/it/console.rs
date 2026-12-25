@@ -319,6 +319,36 @@ fn the_four_verbs_answer_a_door_end_to_end() {
     rig.sd.shutdown();
 }
 
+/// THE OFFICER IS ASKED NOTHING OVER A FILE THAT HOLDS A SECRET. A policy
+/// whose contact holds a service's token, or the seed of the registrar's own
+/// key, ends `skep set-policy` with 3 and nothing on stdout, on pipes and at a
+/// terminal alike: no terminal is asked for and no word to type, and no session
+/// is opened. The match is told by its line and its kind, and no word of it.
+#[test]
+fn a_policy_that_holds_a_secret_ends_three_with_the_officer_asked_nothing() {
+    let rig = rig();
+    let service = ["gh", "p_", &"a1B2c3".repeat(6)].concat();
+    let key = FileStore::open(&rig.store).key_path(&Signer::fingerprint(&rig.device));
+    let key: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(key).unwrap()).expect("a key file");
+    let seed: String = key["seed"].as_str().expect("its seed").split_whitespace().collect();
+    let file = rig.dir.path().join("policy.json");
+    let before = rig.head();
+    for (secret, kind) in [(&service, "a token of GitHub's"), (&seed, "a key that this machine's skep holds")] {
+        std::fs::write(&file, rig.policy(Admission::Open, "officer").replace("registrar@registry.example", &format!("registrar {secret}"))).unwrap();
+        let run = rig.piped(&["set-policy", s(&file)]);
+        let (exit, out, seen) = rig.at_a_terminal(&["set-policy", s(&file)], "publish\n");
+        for (exit, out, said) in [(run.code, run.out, run.err), (exit, out, seen)] {
+            assert_eq!((exit, out.as_str()), (3, ""), "{kind}: {said}");
+            assert!(said.contains("nothing was published: the check for secrets found one in it") && said.contains(&format!("the policy, line 1: {kind}")), "{said}");
+            for word in ["type `", "terminal", "acting as principal", secret.as_str()] {
+                assert!(!said.contains(word), "{kind}: `{word}` is not said: {said}");
+            }
+        }
+    }
+    assert_eq!(rig.head(), before, "nothing written at the board");
+    rig.sd.shutdown();
+}
+
 /// The lines `skep approve` printed for `request`, re-read off the board:
 /// its account, as the queue holds the approved answer.
 fn out_of(rig: &Rig, request: &str) -> String {

@@ -43,6 +43,7 @@ use crate::board::answers::LinkSpan;
 use crate::board::frames::{T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_READ_WITH, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{Board, Token, HEAD_MEMBER_1, T_RETRACTION, T_SUPERSEDES};
 use crate::dial::{DialError, Dialer, Headers, Request as DialRequest, RequestHead, Response, StreamedResponse};
+use crate::leak_gate::{look, Matter, OwnSecrets, Passage, Place, Stopped, Unanswered, Unjudged, Unlooked};
 use crate::origin::Origin;
 use crate::sign::Signer;
 
@@ -213,6 +214,17 @@ struct World {
     /// Every `publish_cost` answers `503 history_busy`, past every reissue:
     /// a board that cannot be asked.
     cost_unanswered: bool,
+    /// What a delivery holds in place of the words of an origin.
+    masked: BTreeMap<String, Mask>,
+}
+
+/// What stands in a delivery for words that it does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mask {
+    /// They are withheld from the reader.
+    Withheld,
+    /// An item of a kind no client knows.
+    Unknown,
 }
 
 impl World {
@@ -634,14 +646,31 @@ impl World {
                     };
                     return Ok(reply(200, json!({"resp": "delivery", "as_of": position, "items": items})));
                 }
-                let (from, width) = span_of(&spec["span"]);
-                let Some(ispans) = self.arrangement(doc) else { return Ok(rejected("doc_not_registered", json!({}))) };
-                let positions = Self::expand(&ispans);
+                // Each spec's positions, one spec's after another's.
+                let mut positions: Vec<(Address, u64)> = Vec::new();
+                let mut asked = 0u64;
+                for spec in frame["specs"].as_array().unwrap() {
+                    let (from, width) = span_of(&spec["span"]);
+                    let Some(ispans) = self.arrangement(spec["doc"].as_str().unwrap()) else { return Ok(rejected("doc_not_registered", json!({}))) };
+                    positions.extend(Self::expand(&ispans).into_iter().skip(from as usize - 1).take(width as usize));
+                    asked += width;
+                }
+                assert_eq!(positions.len() as u64, asked, "the spans asked lie within the arrangement");
                 // A run of bytes is one `content` item, an atom an item of
-                // its own (wire.md §Value encodings).
-                let (mut items, mut text, mut covered) = (Vec::new(), String::new(), 0u64);
-                for (o, n) in positions.iter().skip(from as usize - 1).take(width as usize) {
-                    covered += 1;
+                // its own, and a word withheld one too (wire.md §Value
+                // encodings).
+                let (mut items, mut text) = (Vec::new(), String::new());
+                for (o, n) in &positions {
+                    if let Some(mask) = self.masked.get(&o.to_string()) {
+                        if !text.is_empty() {
+                            items.push(json!({"content": std::mem::take(&mut text)}));
+                        }
+                        items.push(match mask {
+                            Mask::Withheld => json!({"withheld": {"origin": o.to_string(), "width": "1"}}),
+                            Mask::Unknown => json!({"riddle": "?"}),
+                        });
+                        continue;
+                    }
                     match self.atoms.get(&(o.to_string(), *n)) {
                         Some(atom) => {
                             if !text.is_empty() {
@@ -655,8 +684,24 @@ impl World {
                 if !text.is_empty() {
                     items.push(json!({"content": text}));
                 }
-                assert_eq!(covered, width, "the span asked lies within the arrangement");
                 Ok(reply(200, json!({"resp": "delivery", "as_of": position, "items": items})))
+            }
+            "line_numbers" => {
+                let Some(ispans) = self.arrangement(frame["doc"].as_str().unwrap()) else { return Ok(rejected("doc_not_registered", json!({}))) };
+                let positions = Self::expand(&ispans);
+                let breaks = |upto: u64| positions.iter().take(upto as usize).filter(|(o, n)| self.values.get(&(o.to_string(), *n)) == Some(&b'\n')).count();
+                assert_eq!(frame["lines"], json!([]), "no line is asked by its number here");
+                let lines: Vec<Value> = frame["positions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|place| {
+                        let ordinal: u64 = place["ordinal"].as_str().unwrap().parse().unwrap();
+                        json!({"line": (breaks(ordinal - 1) + 1).to_string(), "masked": false})
+                    })
+                    .collect();
+                let count = json!({"n": (breaks(positions.len() as u64) + 1).to_string(), "masked": false});
+                Ok(reply(200, json!({"resp": "line_numbers", "as_of": position, "positions": lines, "lines": [], "count": count})))
             }
             "find_links_v" => {
                 if self.busy > 0 {
@@ -1427,8 +1472,11 @@ fn inputs() -> Inputs {
     }
 }
 
+/// The secrets of a publisher with no key store.
+static NO_KEYS: OwnSecrets = OwnSecrets::none();
+
 fn publisher<'a>(board: &'a Board, token: &'a Token, signer: &'a HybridSigner) -> Publisher<'a> {
-    Publisher { board, token, account: ACCOUNT, signer }
+    Publisher::new(board, token, ACCOUNT, signer, &NO_KEYS)
 }
 
 /// A board over `world`, the person's key enrolled, and the publisher over
@@ -2430,7 +2478,7 @@ fn the_document_form_sends_the_claim_homed_in_the_trunk_and_maps_its_refusal() {
     let asked = Inputs { claim: true, ..inputs() };
     let (e, panel) = enumeration_and_panel(&p, &asked);
     let Built::Request(mut request) = build(&p, &asked, &e, &panel, &switched(None)).unwrap() else { panic!() };
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     assert_eq!((frame["doc"].as_str(), frame["claim"].as_bool(), frame.get("mint"), frame.get("account")), (Some(E), Some(true), None, None));
     assert!(request.count.claim);
     let rows = request.rows();
@@ -2508,7 +2556,7 @@ fn the_daughters_ride_the_frame_and_sign_as_the_board_composes_them() {
         let (e, panel) = enumeration_and_panel(&p, &asked);
         let Built::Request(mut request) = build(&p, &asked, &e, &panel, &switched(None)).unwrap() else { panic!("{n}") };
         let named: Vec<String> = daughters.iter().map(ToString::to_string).collect();
-        assert_eq!(request.frame(None)["supersede"], json!(named), "{n}: the frame's list as named");
+        assert_eq!(request.frame(None).expect("the words looked through")["supersede"], json!(named), "{n}: the frame's list as named");
         assert_eq!((&request.supersede, &request.count.supersede), (&daughters, &daughters), "{n}: the request's list and the count's clause");
         // The body: the member's rows, one group per daughter — the trunk's
         // group, which holds nothing else here — then every later home's.
@@ -2536,7 +2584,7 @@ fn the_daughters_ride_the_frame_and_sign_as_the_board_composes_them() {
     let (dialer, board, signer) = open(world);
     let tok = token();
     let (_, _, request) = built(&dialer, &board, &tok, &signer, &switched(None));
-    assert!(request.frame(None).get("supersede").is_none(), "no member where none is named");
+    assert!(request.frame(None).expect("the words looked through").get("supersede").is_none(), "no member where none is named");
     assert!(request.rows().iter().all(|r| r.borrow().kind != DepositKind::Supersede), "no group");
     assert!(request.count.supersede.is_empty() && request.supersede.is_empty());
 }
@@ -2571,7 +2619,7 @@ fn an_own_claim_already_naming_a_daughter_drops_its_group_and_its_entry_together
     let reads: Vec<String> = dialer.frames("in_claims").iter().filter_map(|f| f["y"].as_str().map(str::to_string)).filter(|y| [&e11, &e12, &e13].contains(&y)).collect();
     assert_eq!(reads, vec![e11.clone(), e12.clone(), e13.clone()], "one in_claims per daughter, in order");
     assert_eq!(request.supersede, vec![a(&e12), a(&e13)], "the own-claimed daughter dropped; another's claim and a retracted one drop nothing");
-    assert_eq!(request.frame(None)["supersede"], json!([e12, e13]), "the frame's list agrees");
+    assert_eq!(request.frame(None).expect("the words looked through")["supersede"], json!([e12, e13]), "the frame's list agrees");
     assert_eq!(request.rows().iter().filter(|r| r.borrow().kind == DepositKind::Supersede).count(), 2, "and the groups");
     assert_eq!(request.count.supersede, asked.supersede, "the count's clause carries the daughters as asked");
     dialer.clear();
@@ -2720,7 +2768,7 @@ fn the_build_asks_the_board_its_price_once_and_takes_the_answers_figures() {
     let (_, _, request) = built(&dialer, board, tok, signer, &switched(None));
     let asked = dialer.frames("publish_cost");
     assert_eq!(asked.len(), 1, "one price read a build: {:?}", dialer.ops());
-    let mut sent = request.frame(None);
+    let mut sent = request.frame(None).expect("the words looked through");
     sent["op"] = json!("publish_cost");
     sent.as_object_mut().unwrap().remove("id");
     assert_eq!(asked[0], sent, "the publication's own members, under the read's name, with no id");
@@ -2864,6 +2912,18 @@ fn bare(request: &Request) -> Request {
         supersede: vec![],
         ..request.clone()
     }
+}
+
+/// Returns `request`, its ispans changed by a test, with the check's answer
+/// for them: the version is those ispans, and each value among them a new one.
+fn judged_anew(request: Request) -> Request {
+    let token = Token::parse(TOKEN).expect("a token");
+    let passages = request.ispans.iter().zip(&request.pieces).map(|(ispan, piece)| match piece {
+        Piece::Values(values) => Passage::new_words(ispan.clone(), None, values),
+        Piece::Window { .. } => Passage::apart(ispan.clone()),
+    });
+    let answer = look(Matter::of_version(&a(D), passages.collect(), &NO_KEYS, &token)).expect("no secret in them");
+    Request { version: request.ispans.clone(), answer: Some(answer), ..request }
 }
 
 /// Returns `bare` with `n` entries in the list `term` names, each entry of
@@ -3132,7 +3192,7 @@ fn the_request_spells_every_member_and_the_canonical_member_end() {
     assert_eq!(entry(&named.l1_n).old, Some(a(&named.l1_n)));
     assert_eq!(request.entries.len(), 8);
     assert!(request.unspellable.is_empty(), "{:?}", request.unspellable);
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     assert_eq!(frame["doc"], E);
     assert_eq!(frame["places"], json!([null, {"subspace": "1", "ordinal": "20"}, null]));
     assert_eq!(frame["links"].as_array().map(Vec::len), Some(8));
@@ -3410,7 +3470,7 @@ fn the_counterpart_arm_sends_the_covered_pieces_place_in_this_document_or_anothe
         // The frame the board prices carries the part's kept place, as the
         // publication's own frame does: the board counts its records.
         let priced = taken.price_frame();
-        assert_eq!((priced["places"].clone(), priced["ispans"].clone()), (taken.frame(None)["places"].clone(), taken.frame(None)["ispans"].clone()), "{what}: the kept place beside the part rides the price's frame");
+        assert_eq!((priced["places"].clone(), priced["ispans"].clone()), (taken.frame(None).expect("the words looked through")["places"].clone(), taken.frame(None).expect("the words looked through")["ispans"].clone()), "{what}: the kept place beside the part rides the price's frame");
         assert!(!priced["places"][2].is_null(), "{what}: {priced}");
         assert!(taken.price.admits(), "{what}: {:?}", taken.price);
         // Sent: the board finds the record in O by its `to`, checks D
@@ -4473,7 +4533,7 @@ fn an_older_boards_refusal_is_known_by_each_optional_member_alone() {
     };
     assert_eq!(refused(bare.clone()), Refusal::OwnFault(OwnFault::Shot { code: "malformed".into() }), "no optional member");
     let older = Refusal::OlderBoard { detail: Some("unknown field".into()) };
-    assert_eq!(refused(Request { doc: None, mint: Some(a(ACCOUNT)), ..bare.clone() }), older, "mint");
+    assert_eq!(refused(judged_anew(Request { doc: None, mint: Some(a(ACCOUNT)), ..bare.clone() })), older, "mint");
     assert_eq!(refused(Request { claim: true, ..bare.clone() }), older, "claim");
     assert_eq!(refused(Request { keep_base: true, ..bare.clone() }), older, "keep_base");
     for (term, _) in price::LISTS.into_iter().filter(|(term, _)| *term != Term::Ispans) {
@@ -4854,7 +4914,7 @@ fn the_mint_form_mints_the_edition_and_its_lost_answer_is_read_through_the_claim
     let inputs = Inputs { doc: None, mint: Some(a(ACCOUNT)), claim: true, base: None, selection: vec![ispan(D, 1, 10)], published: vec![a(S), a(S2)], ..inputs() };
     let (e, panel) = enumeration_and_panel(&p, &inputs);
     let Built::Request(mut request) = build(&p, &inputs, &e, &panel, &Confirmed::default()).unwrap() else { panic!() };
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     assert_eq!((frame["account"].as_str(), frame["mint"].as_bool(), frame["claim"].as_bool(), frame.get("doc")), (Some(ACCOUNT), Some(true), Some(true), None));
     assert!(request.count.claim);
     dialer.clear();
@@ -4869,6 +4929,7 @@ fn the_mint_form_mints_the_edition_and_its_lost_answer_is_read_through_the_claim
     records_less.pieces = vec![Piece::Window { start: a(&format!("{S}.0.1.1")), width: 7 }];
     records_less.places = vec![None];
     records_less.stray_records = vec![0];
+    let mut records_less = judged_anew(*records_less);
     records_less.entries.clear();
     records_less.retract.clear();
     records_less.read_with.clear();
@@ -4949,7 +5010,7 @@ fn a_family_publication_re_mints_the_also_drafts_words_counts_its_passages_and_h
     assert_eq!(request.places, vec![None, Some(20), Some(30), None], "the rendering draft's kept place for every ispan of a named draft's identity — its own and A's — none for the trunk's words or the window");
     assert_eq!(request.also_places, vec![AlsoPlaces { draft: a(A), places: vec![None, None, Some(1), None] }], "A's own place for its ispan, off A's image; none at every other ispan");
     assert!(matches!(&request.pieces[2], Piece::Values(v) if v.len() == 5), "A's ispan signed by value: {:?}", request.pieces[2]);
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     assert_eq!(frame["also"], json!([A]), "the frame carries `also`");
     assert_eq!(frame["also_places"], json!([{"draft": A, "places": [null, null, {"subspace": "1", "ordinal": "1"}, null]}]), "and A's entry, in also's order");
     assert_eq!(request.price.values, 15, "both drafts' distinct positions");
@@ -5100,7 +5161,7 @@ fn an_also_draft_that_moved_its_ispan_since_the_panel_takes_no_place_and_is_left
     let Built::Request(mut request) = build(&p, &inputs, &rr.enumeration, &rr.panel, &family_confirmed()).unwrap() else { panic!("inert") };
     assert_eq!(request.places, vec![None, Some(20), Some(30), None], "D's places as before, A's ispan among them");
     assert_eq!(request.also_places, vec![AlsoPlaces { draft: a(A), places: vec![None; 4] }], "no place A is sure of: None at its ispan");
-    assert!(request.frame(None).get("also_places").is_none(), "an all-None entry is not sent");
+    assert!(request.frame(None).expect("the words looked through").get("also_places").is_none(), "an all-None entry is not sent");
     dialer.clear();
     let Sent::Acknowledged(ack) = send(&p, &inputs, &mut request).unwrap() else { panic!("refused") };
     let frames = dialer.frames("publish");
@@ -6186,7 +6247,7 @@ fn a_held_removals_original_rides_the_rider_and_ends_with_its_copy() {
     assert_eq!(request.retract.len(), 3, "mpub, cpub and mpub3: {:?}", request.retract);
     assert_eq!(request.originals.len(), 1);
     assert_eq!((request.originals[0].old.to_string(), request.originals[0].rest.clone(), request.originals[0].marks.clone()), (orig.clone(), vec![], vec![a(&named.mpub)]));
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     assert_eq!(frame["originals"], json!([{"old": orig}]), "the rider, no rest spelled");
     assert_eq!(request.price.lists[5], 1, "the rider's list counted");
     let sent = send(&p, &inputs(), &mut request).unwrap();
@@ -6238,7 +6299,7 @@ fn a_cut_copys_rest_is_composed_by_identity_through_the_records_and_kept_by_a_fr
     let entry = |old: &str| request.originals.iter().find(|o| o.old.to_string() == old).unwrap_or_else(|| panic!("{old}'s entry: {:?}", request.originals));
     assert_eq!(entry(&heading).rest, vec![StoredIspan { chain: format!("{E}.0.1"), first: 15, width: 1 }], "the word the copy left out");
     assert_eq!(entry(&emph).rest, vec![StoredIspan { chain: format!("{D}.0.1"), first: 22, width: 2 }], "on the draft's chain, through the record");
-    let frame = request.frame(None);
+    let frame = request.frame(None).expect("the words looked through");
     let originals = frame["originals"].as_array().unwrap();
     let spelled = |old: &str| originals.iter().find(|o| o["old"] == old).unwrap()["rest"].clone();
     assert_eq!(spelled(&heading), json!([{"start": format!("{E}.0.1.15"), "width": "1"}]));
@@ -7078,7 +7139,7 @@ fn a_publication_names_its_change_against_its_base_and_sends_the_whole_once_in_e
         let (dialer, board, tok, signer, p) = publisher_over(world);
         let (e, _, mut request) = built(&dialer, board, tok, signer, &switched(None));
         let bold = request.entries.iter().find(|entry| e.candidates[entry.candidate].link.to_string() == named.mark_d).expect("the bold's entry").to.clone();
-        let frame = request.frame(None);
+        let frame = request.frame(None).expect("the words looked through");
         if depth == WHOLE_FORM_EVERY - 1 {
             assert!(request.stretches.is_empty() && frame.get("stretches").is_none(), "one short of the bound: the whole form");
             assert_eq!(request.ispans, vec![ispan(E, 1, 19), ispan(D, 1, 10), ispan(O, 1, 5)]);
@@ -7893,4 +7954,289 @@ fn the_opens_walks_judge_by_search_at_the_ispan_count_one_request_carries() {
         }
     }
     assert!(touched > 1_000 && touched < asked - 1_000 && met_several > 1_000 && repeated > 10, "the shapes reach every answer: of {asked} asks {touched} touching, {met_several} meeting more ispans than spans, {repeated} a range read twice over");
+}
+
+// ── THE CHECK FOR SECRETS ────────────────────────────────────────────────
+
+/// Returns a token of a service's, put together as the test runs, in two
+/// halves, neither of which is one.
+fn a_token_in_halves() -> (String, String) {
+    (["gh", "p_", &"a1B2c3".repeat(3)].concat(), "d4E5f6".repeat(3))
+}
+
+/// The world in which `E` and its version 1 hold `published`, and the plain
+/// draft `P9`, staged from that version, arranges `list`, `typed` its own
+/// words; and the inputs of its publication.
+fn typed_over(published: &str, typed: &str, list: Vec<Ispan>) -> (World, Inputs) {
+    let (mut world, _) = base_at_depth(0);
+    let width = published.len() as u64;
+    world.text(E, 1, published);
+    for doc in [E.to_string(), format!("{E}.1")] {
+        world.docs.get_mut(&doc).unwrap().ispans = vec![ispan(E, 1, width)];
+    }
+    world.docs.get_mut(&format!("{E}.1")).unwrap().placed = Some(width);
+    world.text(P9, 1, typed);
+    world.doc(P9, false, ACCOUNT, list.clone());
+    (world, plain_inputs((&format!("{E}.1"), width), list))
+}
+
+/// What `build` answers over `world` as it stands after `changed`, the panel
+/// drawn before it, every window kept private but those `left_out` drops.
+fn looked_through(world: World, inputs: &Inputs, left_out: &[usize], changed: impl FnOnce(&mut World)) -> (Arc<Scripted>, Result<Built, Fault>) {
+    let (dialer, _, _, _, p) = publisher_over(world);
+    let (e, panel) = enumeration_and_panel(&p, inputs);
+    let mut confirmed = Confirmed::default();
+    for window in &e.windows {
+        confirmed.answers.insert(part(window.ispan, 0), if left_out.contains(&window.ispan) { OriginAnswer::Drop } else { OriginAnswer::KeepPrivate });
+    }
+    changed(&mut dialer.world());
+    dialer.clear();
+    let built = build(&p, inputs, &e, &panel, &confirmed);
+    (dialer, built)
+}
+
+/// What the check stopped a build by.
+///
+/// # Panics
+///
+/// Where it did not stop it.
+fn stopped(built: Result<Built, Fault>) -> Stopped {
+    match built {
+        Ok(Built::Refused(refusal)) => match *refusal {
+            Refusal::LeakGate(stopped) => stopped,
+            other => panic!("another refusal: {other:?}"),
+        },
+        other => panic!("the check stops it: {other:?}"),
+    }
+}
+
+/// The matches of `stopped`, as they are told.
+fn told(stopped: &Stopped) -> Vec<String> {
+    stopped.matches.iter().map(ToString::to_string).collect()
+}
+
+/// THE BUILDER ITSELF JUDGES, whoever calls it: a build over a draft that
+/// holds a token hands no request out and asks no price, and tells the match
+/// by its line and its place. The build that is only priced, and never sent,
+/// is not judged: its request holds no answer, so no frame of a publication
+/// can be made of it.
+#[test]
+fn a_build_over_a_secret_hands_out_no_request_and_asks_no_price() {
+    let (first, rest) = a_token_in_halves();
+    let typed = format!("a line\nkey {first}{rest}\n");
+    let (world, inputs) = typed_over("the page\n", &typed, vec![ispan(E, 1, 9), ispan(P9, 1, typed.len() as u64)]);
+    let (dialer, built) = looked_through(world, &inputs, &[], |_| {});
+    let stopped = stopped(built);
+    assert_eq!(told(&stopped), [format!("draft {P9}, line 3, position 21: a token of GitHub's")]);
+    assert!(stopped.unjudged.is_empty() && stopped.unlooked.is_empty(), "{stopped:?}");
+    assert!(dialer.frames("publish_cost").is_empty() && dialer.frames("publish").is_empty(), "no price asked and nothing sent: {:?}", dialer.ops());
+    // Built to be priced alone.
+    let (world, inputs) = typed_over("the page\n", &typed, vec![ispan(E, 1, 9), ispan(P9, 1, typed.len() as u64)]);
+    let (_, _, _, _, p) = publisher_over(world);
+    let (e, panel) = enumeration_and_panel(&p, &inputs);
+    let Built::Request(request) = build_unpriced(&p, &inputs, &e, &panel, &Confirmed::default()).expect("built") else { panic!("inert") };
+    assert!(request.answer.is_none() && price(&p, &request).expect("priced").admits());
+    assert!(request.frame(None).is_err(), "no frame of a request that was not looked through");
+}
+
+/// THE WHOLE LINE IS READ, AND ONLY NEW WORDS COUNT. A token whose first half
+/// stands in published words and whose rest is typed after it is met; one that
+/// stands whole in published words, on the line of new ones, is not; one that
+/// an answer brings together, leaving out the window that stood between its
+/// halves, is met, where the draft itself still parts them.
+#[test]
+fn a_secret_is_met_on_the_line_it_will_stand_on_where_a_word_of_it_is_new() {
+    let (first, rest) = a_token_in_halves();
+    let (half, whole) = (first.len() as u64, (first.len() + rest.len()) as u64);
+    // The rest of it typed after its first half.
+    let published = format!("one line\nkey {first}");
+    let (world, inputs) = typed_over(&published, &rest, vec![ispan(E, 1, 13 + half), ispan(P9, 1, rest.len() as u64)]);
+    let (_, built) = looked_through(world, &inputs, &[], |_| {});
+    assert_eq!(told(&stopped(built)), [format!("draft {P9}, line 2, position 14: a token of GitHub's")]);
+    // Whole in published words, new ones on its line.
+    let published = format!("key {first}{rest}");
+    let (world, inputs) = typed_over(&published, " new", vec![ispan(E, 1, 4 + whole), ispan(P9, 1, 4)]);
+    let (_, built) = looked_through(world, &inputs, &[], |_| {});
+    let Ok(Built::Request(request)) = built else { panic!("let by: {built:?}") };
+    assert!(request.frame(None).is_ok());
+    // Its halves on either side of a window, kept and left out.
+    let list = vec![ispan(E, 1, 9), ispan(P9, 1, half), ispan(O, 1, 5), ispan(P9, half + 1, rest.len() as u64)];
+    let parted = || {
+        let (mut world, inputs) = typed_over("the page\n", &format!("{first}{rest}"), list.clone());
+        world.text(O, 1, "a - b");
+        (world, inputs)
+    };
+    let (world, inputs) = parted();
+    let (_, kept) = looked_through(world, &inputs, &[], |_| {});
+    assert!(matches!(kept, Ok(Built::Request(_))), "parted by the window: {kept:?}");
+    let (world, inputs) = parted();
+    let (_, left_out) = looked_through(world, &inputs, &[2], |_| {});
+    assert_eq!(told(&stopped(left_out)), [format!("draft {P9}, line 2, position 10: a token of GitHub's")]);
+}
+
+/// A LINE IS READ WHOLE, HOWEVER LONG. The line holds more positions than one
+/// read carries and no break; new words stand at its end, and with the last
+/// tens of thousands of the ones before them they are one value.
+#[test]
+fn a_line_longer_than_one_read_carries_is_read_whole() {
+    let value = ["fm", "2_", &"a".repeat(20_000)].concat();
+    let before = "word ".repeat(frames::MAX_DELIVERY_ITEMS as usize / 5 + 1);
+    let published = format!("{before}{value}");
+    let width = published.len() as u64;
+    let (world, inputs) = typed_over(&published, "zz", vec![ispan(E, 1, width), ispan(P9, 1, 2)]);
+    let (dialer, built) = looked_through(world, &inputs, &[], |_| {});
+    let stopped = stopped(built);
+    assert_eq!(told(&stopped), [format!("draft {P9}, line 1, position {}: a token of Fly.io's", before.len() + 1)]);
+    let read: u64 = dialer.frames("retrieve_v").iter().filter(|f| f["specs"][0]["doc"] == P9).flat_map(|f| f["specs"].as_array().unwrap().clone()).map(|spec| span_of(&spec["span"]).1).sum();
+    assert_eq!(read, width + 2, "the new words and every position before them, each once");
+}
+
+/// A NEIGHBOUR THE BOARD WITHHOLDS IS LET STAND AND NAMED; a neighbour that
+/// does not read stops the build. The window is another account's, which the
+/// publisher may not read, between new words and on their line: the line goes
+/// on past it, and a stop names its document. Where nothing stops the act the
+/// request's answer holds the name.
+#[test]
+fn a_neighbour_withheld_is_named_and_one_that_does_not_read_stops_the_build() {
+    let (first, rest) = a_token_in_halves();
+    let token = format!("{first}{rest}");
+    let over = |typed: &str| typed_over("the page", typed, vec![ispan(E, 1, 8), ispan(OTHER, 1, 5), ispan(P9, 1, typed.len() as u64)]);
+    let withheld = |w: &mut World| {
+        w.masked.insert(OTHER.to_string(), Mask::Withheld);
+    };
+    let (world, inputs) = over(" new words");
+    let (dialer, built) = looked_through(world, &inputs, &[], withheld);
+    let Ok(Built::Request(request)) = built else { panic!("let stand: {built:?}") };
+    assert_eq!(request.answer.as_ref().expect("judged").unlooked(), [Unlooked::Withheld(a(OTHER))]);
+    assert!(request.frame(None).is_ok());
+    let line = &dialer.frames("retrieve_v")[1];
+    assert_eq!(line["specs"].as_array().map(Vec::len), Some(2), "the window and the words before it: {line}");
+    let (world, inputs) = over(&format!(" {token}"));
+    let (_, built) = looked_through(world, &inputs, &[], withheld);
+    let stopped = stopped(built);
+    assert_eq!(told(&stopped), [format!("draft {P9}, line 1, position 15: a token of GitHub's")]);
+    assert_eq!(stopped.unlooked, [Unlooked::Withheld(a(OTHER))]);
+    // An item of a kind that is no value: never read as a line that ended.
+    let (world, inputs) = over(" new words");
+    let (dialer, built) = looked_through(world, &inputs, &[], |w| {
+        w.masked.insert(OTHER.to_string(), Mask::Unknown);
+    });
+    assert!(matches!(&built, Err(Fault::Shape { op, .. }) if op == "retrieve_v"), "{built:?}");
+    assert!(dialer.frames("publish_cost").is_empty(), "nothing priced: {:?}", dialer.ops());
+}
+
+/// AN ANSWER HOLDS FOR ITS WORDS, THEIR ORDER AND THEIR NEIGHBOURS ALONE. The
+/// request as built makes its frame. With its two new stretches in the other
+/// order, with another ispan beside them, with one byte more, with one byte
+/// changed, and with no answer, none is made.
+#[test]
+fn an_answer_makes_no_frame_for_other_words_another_order_or_other_neighbours() {
+    let (world, inputs) = typed_over("one two\n", "abcd", vec![ispan(P9, 1, 2), ispan(E, 1, 8), ispan(P9, 3, 2)]);
+    let (_, built) = looked_through(world, &inputs, &[], |_| {});
+    let Ok(Built::Request(request)) = built else { panic!("{built:?}") };
+    assert_eq!(request.ispans, [ispan(P9, 1, 2), ispan(P9, 3, 2)], "the change alone is sent");
+    assert!(request.frame(None).is_ok(), "the premise: as built");
+    let framed = |change: &dyn Fn(&mut Request)| {
+        let mut changed = (*request).clone();
+        change(&mut changed);
+        changed.frame(None)
+    };
+    let values = |piece: &mut Piece| match piece {
+        Piece::Values(values) => std::mem::take(values),
+        Piece::Window { .. } => panic!("new words"),
+    };
+    assert_eq!(
+        framed(&|r| {
+            r.ispans.reverse();
+            r.pieces.reverse();
+            r.version.swap(0, 2);
+        }),
+        Err(Unanswered),
+        "the same pieces in another order"
+    );
+    assert_eq!(framed(&|r| r.version[1] = ispan(E, 1, 7)), Err(Unanswered), "beside another neighbour");
+    assert_eq!(framed(&|r| r.version[1] = ispan(Z, 1, 8)), Err(Unanswered), "beside another document's words");
+    assert_eq!(
+        framed(&|r| {
+            let mut more = values(&mut r.pieces[1]);
+            more.push(b"e".to_vec());
+            r.pieces[1] = Piece::Values(more);
+            r.ispans[1].width += 1;
+            r.version[2].width += 1;
+        }),
+        Err(Unanswered),
+        "one byte more"
+    );
+    assert_eq!(
+        framed(&|r| {
+            let mut other = values(&mut r.pieces[1]);
+            other[1] = b"e".to_vec();
+            r.pieces[1] = Piece::Values(other);
+        }),
+        Err(Unanswered),
+        "another byte"
+    );
+    assert_eq!(framed(&|r| r.answer = None), Err(Unanswered), "no answer");
+}
+
+/// NO NEW CELL GOES WITHOUT ITS FILE IN THE ANSWER. A draft that holds a new
+/// cell is stopped, the file told by its hash, the function that made it, its
+/// size and its place, with what can be done; so is a value that names a
+/// cell's kind and reads as no cell of it. A cell in published words, placed
+/// again, passes, and so does the cell of a file its owner keeps.
+#[test]
+fn a_new_cell_whose_file_was_not_looked_through_stops_the_build() {
+    let cell = skep_cell::Cell { hash: [0x5a; 32], size: 1_234 };
+    let text = skep_cell::encode(&cell);
+    let list = || vec![ispan(E, 1, 9), ispan(P9, 1, 5)];
+    // " a b" typed around the value that stands third.
+    let holding = |atom: &str| {
+        let (mut world, inputs) = typed_over("the page\n", "a xb\n", list());
+        world.values.remove(&(P9.to_string(), 3));
+        world.atom(P9, 3, atom);
+        looked_through(world, &inputs, &[], |_| {}).1
+    };
+    let new = stopped(holding(&text));
+    assert!(new.matches.is_empty(), "{new:?}");
+    let place = Place::Draft { draft: a(P9), line: Some(2), position: Some(12) };
+    assert_eq!(new.unjudged, [Unjudged::File { place: place.clone(), cell: cell.clone() }]);
+    let said = new.to_string();
+    for word in [format!("blake3:{}", "5a".repeat(32)), "1234 bytes".to_string(), "line 2, position 12".to_string(), "leave the cell of the file that was not looked through out of what is published".to_string()] {
+        assert!(said.contains(&word), "{word}: {said}");
+    }
+    // One of the same kind under no schema that is known.
+    let odd = text.replacen(&cell.size.to_string(), "\"x\"", 1);
+    assert_ne!(odd, text, "the premise: another value");
+    assert!(matches!(skep_cell::classify(odd.as_bytes()), skep_cell::Class::Picture(Err(_))), "the premise: it names the kind");
+    assert_eq!(stopped(holding(&odd)).unjudged, [Unjudged::Cell(place)]);
+    // Published already, new words beside it.
+    let (mut world, inputs) = typed_over("the xage\n", "new", vec![ispan(E, 1, 9), ispan(P9, 1, 3)]);
+    world.values.remove(&(E.to_string(), 5));
+    world.atom(E, 5, &text);
+    let (_, public) = looked_through(world, &inputs, &[], |_| {});
+    assert!(matches!(public, Ok(Built::Request(_))), "{public:?}");
+}
+
+/// THE READS A CONFIRM MAKES, by step, for one new stretch and for ten on ten
+/// lines of their own: the lines around new words cost one read, however many
+/// they are.
+#[test]
+fn the_lines_around_new_words_cost_a_build_one_read() {
+    let text: String = (0..10).map(|k| format!("line {k:02} of it.\n")).collect();
+    let width = text.len() as u64;
+    for n in [1u64, 10] {
+        let (mut list, mut at) = (Vec::new(), 1u64);
+        for k in 0..n {
+            let cut = k * 15 + 8;
+            list.extend([ispan(E, at, cut - at), ispan(P9, k * 4 + 1, 4)]);
+            at = cut;
+        }
+        list.push(ispan(E, at, width + 1 - at));
+        let (world, inputs) = typed_over(&text, &"new ".repeat(n as usize), list);
+        let (_, _, _, _, p) = publisher_over(world);
+        let (e, panel) = enumeration_and_panel(&p, &inputs);
+        let door = Door::new(p.board, p.token);
+        let Built::Request(_) = request::build_with(&door, &p, &inputs, &e, &panel, &Confirmed::default()).expect("built") else { panic!("built") };
+        assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 1), ("lines", 1), ("price", 1)], "{n} new stretches");
+    }
 }

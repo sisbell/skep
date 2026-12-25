@@ -110,6 +110,7 @@ use skep_client::board::Board;
 use skep_client::derive::records::{compare_whole_set, credential_records, Difference, Held};
 use skep_client::derive::{principal_of, Walk};
 use skep_client::halt::{Halt, Refused};
+use skep_client::leak_gate::{Paths, Stopped};
 use skep_client::merge::{Refusal, SupersedeCause};
 use skep_client::sheet::{render_inert, Facts};
 use skep_client::store::{Binding, FileStore, KeyFacts, KeySelector, Purpose};
@@ -572,6 +573,16 @@ fn journal_published(journal: &Address) -> String {
     format!("{journal} is published, and a merge record is kept only in a private document")
 }
 
+/// Returns the stop an act comes to that the check for secrets stopped.
+///
+/// The board refused nothing and was sent nothing, so it ends 3
+/// (SOURCE-CLIENT-1273). Each match is a line, by its kind and its place, and
+/// a key file that could not be read is told with its path: these lines go to
+/// whoever ran the command.
+fn stopped_at_secrets(stopped: &Stopped) -> Stop {
+    Stop::Ended { said: stopped.lines(Paths::Told).join("\n  "), code: 3 }
+}
+
 /// Returns the stop a merge library refusal comes to (§2.3's exit 1).
 ///
 /// The exit is "the board refused": a halt the library faced keeps its own
@@ -623,9 +634,12 @@ fn journal_published(journal: &Address) -> String {
 /// not do ([`Step::outcome`]). The session's end keeps its own
 /// face and code too, exit 3: the face names the step the death signal met
 /// and the way on, and `step`'s words, which say what was not done, would
-/// be false where a landing or a take-back's write stands.
+/// be false where a landing or a take-back's write stands. And a shot that the
+/// check for secrets stopped is no verdict of the board's: it ends 3
+/// ([`stopped_at_secrets`]).
 fn refused(r: Refusal, step: Step) -> Stop {
     let code = match &r {
+        Refusal::LeakGate(stopped) => return stopped_at_secrets(stopped),
         Refusal::Halt(_) | Refusal::SessionEnded(_) => "",
         Refusal::BaseUnknown(_) => "base_unknown",
         Refusal::ForkOfOwner { .. } => "fork_of_owner",

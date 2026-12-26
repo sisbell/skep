@@ -396,6 +396,11 @@ impl Plan {
         let mut lines = Vec::new();
         match &folder.by {
             By::ItsFiles => lines.push(format!("{} is in no git repository, and was read by the `.gitignore` and `.skepignore` files in it.", shown(folder.real.as_os_str().as_encoded_bytes()))),
+            By::ItsFilesExported(root) => lines.push(format!(
+                "{} stands in the git repository at {}, and was read by the `.gitignore` and `.skepignore` files in it and each `.skepignore` above it in the repository, since an export made it.",
+                shown(folder.real.as_os_str().as_encoded_bytes()),
+                shown(root.as_os_str().as_encoded_bytes())
+            )),
             By::ItsFilesIgnored(line) => lines.push(format!(
                 "Git ignores {}, by {}:{}: {}, so it was read as a folder in no repository, by the `.gitignore` and `.skepignore` files in it and each `.skepignore` above it in the repository.",
                 shown(folder.real.as_os_str().as_encoded_bytes()),

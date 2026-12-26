@@ -219,6 +219,13 @@ pub struct RequestHead {
     pub headers: Vec<(String, String)>,
     /// The body's length where a body follows; `None` for a bodiless head.
     pub content_length: Option<u64>,
+    /// How many bytes the board reads for itself before the first byte of its
+    /// answer; 0 where the caller knows of none.
+    ///
+    /// A board hashes a stored file whole before it answers with it
+    /// (MEDIA-1433), so the wait for its head grows with the file. The body
+    /// that follows waits as any read does.
+    pub awaited: u64,
 }
 
 /// A response's headers, whole, looked up case-insensitively.
@@ -491,7 +498,9 @@ pub trait Dialer: Send + Sync {
     /// interim answer's headers handed to `on_interim` before any body byte,
     /// the body written from `body`, the answer's head returned with a reader
     /// over its body — read to close, or dropped by the caller — under a read
-    /// timeout that scales with the declared size. Where the board answers a
+    /// timeout that scales with the declared size, and up to the answer's head
+    /// with what the board reads first ([`RequestHead::awaited`]). Where the
+    /// board answers a
     /// final status instead of the interim one, no body byte is written and
     /// that head is the answer. A head the board gives while the body is
     /// being written is the answer too, the rest of the body unsent; it can
@@ -782,8 +791,21 @@ impl PlainHttp {
 /// A connection the dialer writes a request to and reads an answer from.
 ///
 /// It is a [`Socket`], or a TLS stream over one.
-trait Conn: Read + Write + Send {}
-impl Conn for Socket {}
+trait Conn: Read + Write + Send {
+    /// Holds each read from now on to `bound`.
+    ///
+    /// # Errors
+    ///
+    /// The system's, where the timeout cannot be set.
+    fn bound_reads(&mut self, bound: Duration) -> io::Result<()>;
+}
+
+impl Conn for Socket {
+    fn bound_reads(&mut self, bound: Duration) -> io::Result<()> {
+        self.read_bound = bound;
+        self.tcp.set_read_timeout(Some(bound))
+    }
+}
 
 /// A TCP connection under the dialer's bounds.
 ///
@@ -881,7 +903,8 @@ impl Dialer for PlainHttp {
         Self::well_formed(&head.path, &head.headers)?;
         let declared = head.content_length.unwrap_or(0);
         let read_timeout = self.io_timeout + Duration::from_secs(declared / STREAM_BYTES_PER_SECOND);
-        let mut conn = self.connect(origin, read_timeout, None)?;
+        let first = read_timeout + Duration::from_secs(head.awaited / STREAM_BYTES_PER_SECOND);
+        let mut conn = self.connect(origin, first, None)?;
         let has_body = head.content_length.is_some();
         let bytes = Self::head_bytes(origin, head.method, &head.path, &head.headers, head.content_length, has_body, has_body);
         conn.write_all(&bytes).map_err(|e| io_fault(origin, "write", e))?;
@@ -896,6 +919,10 @@ impl Dialer for PlainHttp {
             }
             // A final status instead of the interim one: the body is not
             // sent, and that head is the answer.
+        }
+        if first != read_timeout {
+            // What the board read first, it has read.
+            reader.conn.bound_reads(read_timeout).map_err(|e| io_fault(origin, "socket", e))?;
         }
         let body: Box<dyn Read + Send> = match headers.body_length() {
             Some(n) => Box::new(reader.into_body().take(n)),
@@ -1136,7 +1163,11 @@ mod tls {
 
     use super::{Conn, DialError, Origin, PlainHttp, Socket};
 
-    impl Conn for StreamOwned<ClientConnection, Socket> {}
+    impl Conn for StreamOwned<ClientConnection, Socket> {
+        fn bound_reads(&mut self, bound: Duration) -> io::Result<()> {
+            self.sock.bound_reads(bound)
+        }
+    }
 
     /// Returns the configuration every shipped dial handshakes under.
     ///

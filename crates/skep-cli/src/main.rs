@@ -6,7 +6,7 @@
 //! library walk with the terminal as its `Person`; `bind` and `keygen`
 //! sequence the library's compositions themselves.
 //!
-//! **The twenty-seven commands.** `keygen`, `claim`, `session`, `fingerprint`,
+//! **The twenty-eight commands.** `keygen`, `claim`, `session`, `fingerprint`,
 //! `verify`, `health`, `bind` — the ceremonies over the library's seams:
 //! `enroll`, `recover`, `retire`, `rotate`, `handoff`, `accept` — `merge`,
 //! the editor's act on a daughter over `skep_client::merge` (the merge
@@ -41,8 +41,10 @@
 //! policy; and `set-policy`, the door's policy published as the next
 //! version of its policy document — and, over `skep_client::tree`, `import`,
 //! a folder or a git commit brought in as a private tree, read back against
-//! its files, or its plan printed and nothing written (TREE-RECORD-1708), and
-//! `trees`, the trees an account holds (SOURCE-CLIENT-1129).
+//! its files, or its plan printed and nothing written (TREE-RECORD-1708),
+//! `trees`, the trees an account holds (SOURCE-CLIENT-1129), and `export`, a
+//! tree written into a folder and the folder brought up to date
+//! (SOURCE-CLIENT-1127).
 //!
 //! The modules are declared in dependency order, each naming only those
 //! above it (`tests/it/tidy.rs`). The crate's second binary, `skep-dev`
@@ -51,7 +53,7 @@
 
 #![forbid(unsafe_code)]
 
-// The twenty-seven `Command`s and the grammar — each command's flags and
+// The twenty-eight `Command`s and the grammar — each command's flags and
 // switches and the rules its forms hold them to, one row per command —
 // beside `HELP`, and the settings, each flag beating its environment
 // variable; and, in its `dev` module, the dev binary's grammar over the
@@ -66,7 +68,7 @@ mod terminal;
 // `finish`), data's two writers, and the plumbing from the flags to a
 // board, a store, a principal and a key.
 mod shared;
-// The twenty-seven commands, one file each beneath it, and what they share
+// The twenty-eight commands, one file each beneath it, and what they share
 // among themselves alone: the person doors' check, the payload's read, the
 // anchor boxes' default, the three facts' spelling, the whole-set compare,
 // the registrar's principal.
@@ -111,6 +113,7 @@ fn main() {
         Command::SetPolicy => commands::set_policy(&line),
         Command::Import => commands::import(&line),
         Command::Trees => commands::trees(&line),
+        Command::Export => commands::export(&line),
     };
     exit(commands::finish(outcome));
 }

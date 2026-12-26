@@ -8,7 +8,8 @@
 //! The library's own import makes a private tree of one state, and no
 //! published one; so what a reader must read beside that, the versions, the
 //! chain of states and the links nobody's writer would make, is written here by
-//! hand. `import` drives the import itself. [`Rig`] sends one signed write of
+//! hand. `import` drives the import itself, and `export` writes both kinds of tree
+//! out. [`Rig`] sends one signed write of
 //! each kind; [`Project`] is the tree most tests read: three states of one
 //! folder, a file renamed and renamed back among them. `reading` reads it back.
 //! The test below holds what a reader rests on: that the board stores a name
@@ -37,6 +38,7 @@ use tempfile::TempDir;
 
 use crate::common::{claimed_and_signed_in, mint, sole, typed_at, NO_KEYS};
 
+mod export;
 mod import;
 mod reading;
 

@@ -91,9 +91,11 @@ pub struct Folder {
 // A source holds one, so the room the larger takes is of no weight.
 #[allow(clippy::large_enum_variant)]
 pub enum By {
-    /// By the ignore files in it: no repository stands at it or above it, or
-    /// an export made the folder (TREE-RECORD-1015).
+    /// By the ignore files in it: no repository stands at it or above it.
     ItsFiles,
+    /// By the same, though it stands beneath the root of the repository at this
+    /// path, since an export made the folder (TREE-RECORD-1015).
+    ItsFilesExported(PathBuf),
     /// By the same, since the repository it stands in ignores it, by this
     /// line.
     ItsFilesIgnored(IgnoredBy),
@@ -182,9 +184,11 @@ pub type Unfiltered = Vec<(Vec<u8>, String)>;
 pub struct Recorded {
     /// The paths it names.
     pub paths: BTreeSet<Vec<u8>>,
-    /// Whether an export made the folder a working folder: git then lists
-    /// nothing of its new files, and it is read as a plain one
-    /// (TREE-RECORD-1015).
+    /// Whether an export made the folder a working folder: beneath a
+    /// repository's root it is then read as a plain one (TREE-RECORD-1015),
+    /// since the repository's own lists would keep files of it out. At a
+    /// repository's own root git's set is taken whoever made the folder
+    /// (TREE-RECORD-1016).
     pub by_export: bool,
 }
 
@@ -254,8 +258,8 @@ pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded, own: Own<
             if let Some(line) = tree.ignores_it()? {
                 return plain(real, Some((root, tree.prefix)), By::ItsFilesIgnored(line));
             }
-            if recorded.by_export {
-                return plain(real, Some((root, tree.prefix)), By::ItsFiles);
+            if recorded.by_export && !tree.prefix.is_empty() {
+                return plain(real, Some((root.clone(), tree.prefix)), By::ItsFilesExported(root));
             }
             let head = tree.head()?;
             let modes = tree.modes()?;

@@ -1515,6 +1515,69 @@ pub(crate) fn delivery_readable(v: &Value, positions: u64) -> Option<Vec<Option<
     (out.len() as u64 == positions).then_some(out)
 }
 
+/// One item of a `delivery`, as a reader that goes past what it cannot use
+/// counts it: with its value where [`Delivered`] tells only that one stands
+/// there, and with its kind.
+#[cfg(feature = "tree")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Counted<'v> {
+    /// Values of a byte each, one a position.
+    Bytes(Vec<u8>),
+    /// One value, at its one position.
+    Value(Vec<u8>),
+    /// Positions the reader may not read.
+    Withheld {
+        /// The document they were written in.
+        origin: &'v str,
+        /// How many they are.
+        width: u64,
+    },
+    /// Positions whose item holds no value, though the wire gives its kind: a
+    /// link's, or a value told by its length.
+    NoValue {
+        /// The item's kind.
+        kind: &'v str,
+        /// How many positions it holds.
+        width: u64,
+    },
+    /// Positions whose item is of a kind the wire gives no reader yet.
+    Unknown {
+        /// The item's kind.
+        kind: &'v str,
+        /// How many positions it holds.
+        width: u64,
+    },
+}
+
+/// Returns a `delivery`'s items, each with the positions it holds.
+///
+/// An item of a kind this crate does not know is told by its kind and counted
+/// by the `width` inside it, one position where it carries none (wire.md §Value
+/// encodings). `None` for a document that is no delivery, and for an item whose
+/// positions cannot be counted: every one past it would be a guess.
+#[cfg(feature = "tree")]
+pub(crate) fn counted(v: &Value) -> Option<Vec<Counted<'_>>> {
+    let items = v["items"].as_array().filter(|_| v["resp"].as_str() == Some("delivery"))?;
+    let one = |item| -> Option<Counted<'_>> {
+        let members: &serde_json::Map<String, Value> = Value::as_object(item)?;
+        let (kind, held) = members.iter().next().filter(|_| members.len() == 1)?;
+        let width = || match held.get("width") {
+            None => Some(1),
+            Some(width) => width.as_str().and_then(natural).or_else(|| width.as_u64()),
+        };
+        Some(match kind.as_str() {
+            "content" => Counted::Bytes(held.as_str()?.as_bytes().to_vec()),
+            "hex" => Counted::Bytes(crate::hex::decode(held.as_str()?)?),
+            "atom" => Counted::Value(held.as_str()?.as_bytes().to_vec()),
+            "atom_hex" => Counted::Value(crate::hex::decode(held.as_str()?)?),
+            "withheld" => Counted::Withheld { origin: held["origin"].as_str()?, width: held["width"].as_str().and_then(natural)? },
+            "ref" | "long_value" => Counted::NoValue { kind, width: width()? },
+            _ => Counted::Unknown { kind, width: width()? },
+        })
+    };
+    items.iter().map(one).collect()
+}
+
 /// Returns an `i_delivery`'s items as the value at each position, in order.
 ///
 /// The answer is `retrieve_i`'s, the read by identity: one item a stretch

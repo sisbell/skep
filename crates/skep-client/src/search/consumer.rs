@@ -2632,7 +2632,7 @@ impl Events<'_> {
     }
 
     fn connect(&mut self) -> Result<(), Halt> {
-        let head = RequestHead { method: Method::Get, path: "/events".to_string(), headers: Vec::new(), content_length: None };
+        let head = RequestHead { method: Method::Get, path: "/events".to_string(), headers: Vec::new(), content_length: None, awaited: 0 };
         let mut empty = io::empty();
         let resp = self.board.dialer().stream(self.board.dialed(), &head, &mut empty, &mut |_| {})?;
         if resp.status != 200 {

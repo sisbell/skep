@@ -126,6 +126,43 @@ pub fn render_inert(label: &str) -> String {
     out
 }
 
+/// Returns `text` as one word of a shell's line.
+///
+/// What a terminal would be shown another way than it stands is written by its
+/// bytes, so the line a person copies is the one that was meant.
+pub fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.to_string();
+    }
+    if render_inert(text) == text {
+        return format!("'{}'", text.replace('\'', r"'\''"));
+    }
+    by_its_bytes(text.as_bytes())
+}
+
+/// Returns a path as one word of a shell's line, as [`shell_word`] does a text.
+///
+/// One that is no text is written by its bytes, and never as the text nearest
+/// to it, which would name another file.
+pub fn shell_path(path: &std::path::Path) -> String {
+    path.to_str().map_or_else(|| by_its_bytes(path.as_os_str().as_encoded_bytes()), shell_word)
+}
+
+/// Returns `bytes` as a word that a shell reads back byte for byte.
+fn by_its_bytes(bytes: &[u8]) -> String {
+    let mut word = "$'".to_string();
+    for &byte in bytes {
+        match byte {
+            b'\'' | b'\\' => word.extend(['\\', byte as char]),
+            b' '..=b'~' => word.push(byte as char),
+            _ => word.push_str(&format!("\\{byte:03o}")),
+        }
+    }
+    word.push('\'');
+    word
+}
+
 /// The 32-byte seed — the paper backup's 64 hex — wiped on drop.
 ///
 /// The wipe is derived, `Zeroize` and `ZeroizeOnDrop` together, as

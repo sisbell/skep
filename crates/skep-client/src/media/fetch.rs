@@ -134,7 +134,10 @@ impl<'a> Fetcher<'a> {
     /// byte past the cell's size.
     ///
     /// **Cost.** One request, and one more for each time the board is asked
-    /// again. The file is never held in memory here.
+    /// again. The file is never held in memory here. The wait for the first
+    /// byte grows with the cell's size, since the board hashes the file whole
+    /// before it answers; the whole fetch has no deadline, so a slow line that
+    /// goes on bringing bytes brings the file.
     ///
     /// # Errors
     ///
@@ -142,7 +145,7 @@ impl<'a> Fetcher<'a> {
     pub fn fetch(&self, at: &Address, cell: &Cell, into: &mut (impl Write + ?Sized)) -> Result<(), FetchFault> {
         let mut wait = Wait::new(self.patience);
         loop {
-            let head = RequestHead { method: Method::Get, path: format!("/blob?i={}", at.tumbler()), headers: Vec::new(), content_length: None };
+            let head = RequestHead { method: Method::Get, path: format!("/blob?i={}", at.tumbler()), headers: Vec::new(), content_length: None, awaited: cell.size };
             let answer = match self.board.authed_stream(self.token, head, &mut io::empty())? {
                 AuthedStream::Response(resp) if resp.status == 200 => return receive(resp, cell, into),
                 refused => word(self.token, refused)?,

@@ -55,7 +55,9 @@ paper under the surviving one, and `skep handoff` with `skep accept` give a
 subdivision to another party. `skep import <folder> --private` brings a
 project's files, from a folder or a git commit, onto a board as a tree that
 its owner alone reads, and `--dry-run` shows first what would come in and
-what would be left out; `skep trees` lists the trees an account holds.
+what would be left out; `skep trees` lists the trees an account holds; and
+`skep export <tree> <folder>` writes a tree's files out again, for a build or
+a test, and later brings the folder up to date.
 
 ## Running a daemon for frontend development
 

@@ -23,12 +23,12 @@ use skep_client::media::fetch::{FetchFault, Fetcher};
 use skep_client::media::upload::{self, Upload};
 use skep_client::share::{share, Issuer};
 use skep_client::store::FileStore;
-use skep_client::tree::import::{abandon, import, Act, Answer as Ended, Ending, Next, Opened, Seat, SourceAt, Stopped, Wanted};
+use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Ending, Next, Opened, Seat, SourceAt, Stopped, Wanted};
 use skep_client::tree::names::Entry;
 use skep_client::tree::home::trees;
 use skep_client::tree::plan::Plan;
 use skep_client::tree::read::{Notice, Reader, Refusal};
-use skep_client::tree::record::{self, Filesystem, System};
+use skep_client::tree::record::{self, Filesystem, Spot, System};
 use skep_client::tree::source::class::Rule;
 use skep_client::{Halt, Origin};
 use skep_client::sign::signer_from_seed;
@@ -43,10 +43,10 @@ use crate::common::{bare, board, claim, keyed_sub_account, keygen, origin_of, sp
 
 /// A request that was made, with what the caller was answered.
 #[derive(Debug, Clone)]
-struct Went {
+pub(super) struct Went {
     /// `METHOD path`, and the frame's operation.
-    line: String,
-    frame: Value,
+    pub(super) line: String,
+    pub(super) frame: Value,
     /// The answer's document, a null where none came.
     answer: Value,
 }
@@ -68,7 +68,7 @@ impl Went {
 
 /// What becomes of a request.
 #[derive(Debug, Clone, PartialEq)]
-enum Fate {
+pub(super) enum Fate {
     Passes,
     /// The board takes it, and what it says is lost.
     AnswerLost,
@@ -79,7 +79,7 @@ enum Fate {
 }
 
 /// Judges a request by its line and its frame.
-type Judge = Box<dyn FnMut(&str, &Value) -> Fate + Send>;
+pub(super) type Judge = Box<dyn FnMut(&str, &Value) -> Fate + Send>;
 
 struct Wire {
     inner: PlainHttp,
@@ -135,28 +135,28 @@ impl Dialer for Wire {
 }
 
 /// A judge that lets every request pass.
-fn passes() -> Judge {
+pub(super) fn passes() -> Judge {
     Box::new(|_, _| Fate::Passes)
 }
 
 // ── THE BENCH ─────────────────────────────────────────────────────────────
 
 /// A claimed board, the owner's key, and a place for folders beside it.
-struct Bench {
-    device: HybridSigner,
-    fp: Fingerprint,
+pub(super) struct Bench {
+    pub(super) device: HybridSigner,
+    pub(super) fp: Fingerprint,
     /// The owner's bare session, by which a test reads as they do.
-    bare: Token,
-    daemon: Option<Skepd>,
-    dir: TempDir,
+    pub(super) bare: Token,
+    pub(super) daemon: Option<Skepd>,
+    pub(super) dir: TempDir,
 }
 
 impl Bench {
-    fn new() -> Bench {
+    pub(super) fn new() -> Bench {
         Bench::taking(MediaOptions::default())
     }
 
-    fn taking(media: MediaOptions) -> Bench {
+    pub(super) fn taking(media: MediaOptions) -> Bench {
         let dir = tempfile::tempdir().expect("a temp dir");
         let daemon = spawn_with(&dir.path().join("board"), true, media);
         let plain = board(daemon.port());
@@ -169,34 +169,34 @@ impl Bench {
     }
 
     /// Loads the owner's key a second time.
-    fn device_again(&self) -> HybridSigner {
+    pub(super) fn device_again(&self) -> HybridSigner {
         let store = FileStore::open(self.dir.path().join("store"));
         store.load(&store.key_path(&self.fp)).expect("the device key").signer()
     }
 
     /// Ends the daemon and starts another over the same board.
-    fn again(&mut self, media: MediaOptions) {
+    pub(super) fn again(&mut self, media: MediaOptions) {
         drop(self.daemon.take());
         self.daemon = Some(spawn_with(&self.dir.path().join("board"), true, media));
         self.bare = bare(&self.board(), 1);
     }
 
-    fn origin(&self) -> Origin {
+    pub(super) fn origin(&self) -> Origin {
         origin_of(self.daemon.as_ref().expect("a daemon").port())
     }
 
-    fn board(&self) -> Board {
+    pub(super) fn board(&self) -> Board {
         Board::new(self.origin(), PlainHttp::new())
     }
 
     /// Returns a board over a wire that `judge` judges, with what goes over it.
-    fn wired(&self, judge: Judge) -> (Board, Shared<Went>) {
+    pub(super) fn wired(&self, judge: Judge) -> (Board, Shared<Went>) {
         let went: Shared<Went> = Shared::default();
         (Board::new(self.origin(), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(judge) }), went)
     }
 
     /// Makes a folder of these files beside the board.
-    fn folder(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    pub(super) fn folder(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let at = self.dir.path().join(name);
         fs::create_dir_all(&at).expect("a folder");
         let at = fs::canonicalize(at).expect("it stands");
@@ -207,12 +207,12 @@ impl Bench {
     }
 
     /// Makes the import `wanted` over a wire that loses nothing.
-    fn made(&self, wanted: &Wanted) -> (Ended, Vec<Went>) {
+    pub(super) fn made(&self, wanted: &Wanted) -> (Ended, Vec<Went>) {
         self.made_as(wanted, passes(), &mut Hand::of(self))
     }
 
     /// Makes it over a wire that `judge` judges.
-    fn made_as(&self, wanted: &Wanted, judge: Judge, hand: &mut Hand<'_>) -> (Ended, Vec<Went>) {
+    pub(super) fn made_as(&self, wanted: &Wanted, judge: Judge, hand: &mut Hand<'_>) -> (Ended, Vec<Went>) {
         let (board, went) = self.wired(judge);
         let answer = import(Some(&board), wanted, &mut hand.at(&board), &System);
         let went = std::mem::take(&mut *went.lock().expect("the log"));
@@ -220,7 +220,7 @@ impl Bench {
     }
 
     /// Makes the import, and asks that it landed.
-    fn landed(&self, wanted: &Wanted) -> (Ended, Vec<Went>) {
+    pub(super) fn landed(&self, wanted: &Wanted) -> (Ended, Vec<Went>) {
         let (answer, went) = self.made(wanted);
         assert_eq!(answer.ending, Ending::Landed, "{:?}", answer.said);
         (answer, went)
@@ -228,13 +228,13 @@ impl Bench {
 
     /// Reads the current state of `tree` as its owner does: what stands at each
     /// path, with its mode.
-    fn holds(&self, tree: &str) -> BTreeMap<String, (String, Vec<u8>)> {
+    pub(super) fn holds(&self, tree: &str) -> BTreeMap<String, (String, Vec<u8>)> {
         held(&self.board(), &self.bare, tree)
     }
 
     /// Makes another account on the board, the `n`th beneath the owner's, with
     /// its home where `home` says so.
-    fn another(&self, n: u64, home: bool) -> Another {
+    pub(super) fn another(&self, n: u64, home: bool) -> Another {
         let (board, device, principal) = (self.board(), signer_from_seed(&[50 + n as u8; 32]), 700 + n);
         let account = keyed_sub_account(&board, &self.dir.path().join("anchors"), &self.device, n, principal, &device, "another");
         if home {
@@ -245,37 +245,37 @@ impl Bench {
         Another { account, principal, device }
     }
 
-    fn deposits(&self) -> upload::Deposits {
+    pub(super) fn deposits(&self) -> upload::Deposits {
         upload::deposits(&self.board(), Some(&self.bare)).expect("the deposit read")
     }
 }
 
 /// Another account of a board, and its key.
-struct Another {
-    account: String,
-    principal: u64,
-    device: HybridSigner,
+pub(super) struct Another {
+    pub(super) account: String,
+    pub(super) principal: u64,
+    pub(super) device: HybridSigner,
 }
 
 /// The setting of a board that takes no uploads.
-fn no_uploads() -> MediaOptions {
+pub(super) fn no_uploads() -> MediaOptions {
     let mut media = MediaOptions::default();
     media.uploads = false;
     media
 }
 
 /// Puts a file there, with the folders above it.
-fn put(at: &Path, bytes: &[u8]) {
+pub(super) fn put(at: &Path, bytes: &[u8]) {
     fs::create_dir_all(at.parent().expect("a folder")).expect("the folders above it");
     fs::write(at, bytes).expect("it is written");
 }
 
-fn may_run(at: &Path) {
+pub(super) fn may_run(at: &Path) {
     fs::set_permissions(at, fs::Permissions::from_mode(0o755)).expect("its mode");
 }
 
 /// Reads the current state of `tree` under `token`.
-fn held(board: &Board, token: &Token, tree: &str) -> BTreeMap<String, (String, Vec<u8>)> {
+pub(super) fn held(board: &Board, token: &Token, tree: &str) -> BTreeMap<String, (String, Vec<u8>)> {
     let mut reader = Reader::new(board, Some(token));
     let found = reader.current(tree).unwrap_or_else(|refusal| panic!("the state of {tree}: {refusal}"));
     let row = |entry: &Entry| match entry {
@@ -291,11 +291,11 @@ fn held(board: &Board, token: &Token, tree: &str) -> BTreeMap<String, (String, V
 // ── WHOEVER MAKES THE IMPORT ──────────────────────────────────────────────
 
 /// What is done once the plan is shown.
-type AtThePlan<'h> = Box<dyn FnMut() + 'h>;
+pub(super) type AtThePlan<'h> = Box<dyn FnMut() + 'h>;
 
 /// Whoever makes an import: what they sign in with, what they were shown and
 /// told, and what they answer.
-struct Hand<'h> {
+pub(super) struct Hand<'h> {
     device: &'h HybridSigner,
     principal: u64,
     /// The key store whose keys what comes in is compared with.
@@ -314,26 +314,26 @@ struct Hand<'h> {
 }
 
 impl<'h> Hand<'h> {
-    fn of(bench: &'h Bench) -> Hand<'h> {
+    pub(super) fn of(bench: &'h Bench) -> Hand<'h> {
         Hand::holding(&bench.device, 1)
     }
 
-    fn holding(device: &'h HybridSigner, principal: u64) -> Hand<'h> {
+    pub(super) fn holding(device: &'h HybridSigner, principal: u64) -> Hand<'h> {
         Hand { device, principal, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, told: Vec::new(), sent: Vec::new(), came: Vec::new() }
     }
 
-    fn at<'b>(&'b mut self, board: &'b Board) -> At<'b, 'h> {
+    pub(super) fn at<'b>(&'b mut self, board: &'b Board) -> At<'b, 'h> {
         At { hand: self, board, session: None }
     }
 }
 
 /// What an import is told of a session.
-fn opened(session: &Session<'_>) -> Opened {
+pub(super) fn opened(session: &Session<'_>) -> Opened {
     Opened { token: session.token().clone(), principal: session.principal(), account: session.account().to_string() }
 }
 
 /// A hand at one board, with its session, which ends where this does.
-struct At<'b, 'h> {
+pub(super) struct At<'b, 'h> {
     hand: &'b mut Hand<'h>,
     board: &'b Board,
     session: Option<Session<'b>>,
@@ -380,7 +380,7 @@ impl Seat for At<'_, '_> {
 }
 
 /// A private import of the folder at `folder`, under no option.
-fn look_at(folder: &Path) -> Wanted {
+pub(super) fn look_at(folder: &Path) -> Wanted {
     Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: Rule::default(), name: None, act: Act::Make }
 }
 
@@ -388,20 +388,20 @@ fn going_on(wanted: &Wanted) -> Wanted {
     Wanted { act: Act::Continue, ..wanted.clone() }
 }
 
-fn excluding(wanted: &Wanted, patterns: &[&str]) -> Wanted {
+pub(super) fn excluding(wanted: &Wanted, patterns: &[&str]) -> Wanted {
     let patterns = patterns.iter().map(|pattern| pattern.as_bytes().to_vec()).collect();
     Wanted { rule: Rule::new(patterns, Vec::new(), wanted.rule.per_file_cap()).expect("patterns"), ..wanted.clone() }
 }
 
 /// `n` bytes that are no text, told apart by `seed`.
-fn binary(n: usize, seed: u8) -> Vec<u8> {
+pub(super) fn binary(n: usize, seed: u8) -> Vec<u8> {
     (0..n).map(|k| if k == 0 { 0 } else { (k as u8).wrapping_mul(31).wrapping_add(seed) }).collect()
 }
 
 /// The folder most tests bring in: a text, one that runs, one in a folder
 /// whose name is not ASCII, one that holds nothing, one that goes by the
 /// upload, and a symlink.
-fn project(bench: &Bench) -> PathBuf {
+pub(super) fn project(bench: &Bench) -> PathBuf {
     let at = bench.folder("project", &[("a.txt", b"one\n"), ("run.sh", b"#!/bin/sh\nexec true\n"), ("s\u{e9}/main.rs", "fn main() { \u{e9} }\n".as_bytes()), ("docs/empty", b""), ("logo.png", &binary(300, 7))]);
     may_run(&at.join("run.sh"));
     symlink("run.sh", at.join("latest")).expect("a symlink");
@@ -409,7 +409,7 @@ fn project(bench: &Bench) -> PathBuf {
 }
 
 /// What a look at [`project`] holds.
-fn of_the_project() -> BTreeMap<String, (String, Vec<u8>)> {
+pub(super) fn of_the_project() -> BTreeMap<String, (String, Vec<u8>)> {
     let rows: [(&str, &str, Vec<u8>); 6] = [
         ("a.txt", "100644", b"one\n".to_vec()),
         ("docs/empty", "100644", Vec::new()),
@@ -438,10 +438,10 @@ type Change = fn(&Path);
 
 /// A place in a folder: its mode, its size, when it was written and when it
 /// was changed, and its bytes.
-type Place = (u32, u64, (i64, i64), (i64, i64), Vec<u8>);
+pub(super) type Place = (u32, u64, (i64, i64), (i64, i64), Vec<u8>);
 
 /// Returns every place in the folder at `at` but skep's own.
-fn all_of(at: &Path) -> BTreeMap<PathBuf, Place> {
+pub(super) fn all_of(at: &Path) -> BTreeMap<PathBuf, Place> {
     let mut all = BTreeMap::new();
     let mut folders = vec![at.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -462,7 +462,7 @@ fn all_of(at: &Path) -> BTreeMap<PathBuf, Place> {
 }
 
 /// Reads the folder's record at `at`.
-fn recorded(at: &Path) -> record::Record {
+pub(super) fn recorded(at: &Path) -> record::Record {
     match record::look(at).expect("it reads") {
         record::Standing::Record(record) => record,
         other => panic!("no record stands: {other:?}"),
@@ -613,7 +613,7 @@ fn a_snapshot_that_is_not_read_back_is_not_said_to_have_landed() {
     let (again, went) = bench.made(&look_at(&folder));
     assert_eq!((again.ending, writes(&went).len()), (Ending::Unchanged, 0), "{:?}", again.said);
     let config = recorded(&folder).config;
-    assert_eq!((Some(config.tree), config.base.snapshot, config.made_by), (again.tree, snapshot, record::MadeBy::Import));
+    assert_eq!((Some(config.tree), config.base.map(|base| base.snapshot), config.made_by), (again.tree, Some(snapshot), record::MadeBy::Import));
 }
 
 /// The folder's record is written last and says what stood at each path just
@@ -632,12 +632,14 @@ fn a_folders_record_says_what_was_read_and_nothing_else_of_the_folder_moves() {
     let chain = bench.board().board_term().expect("the term").expect("H.1 stands").chain;
     let config = record::Config {
         origin: bench.origin().to_string(),
-        chain: Some(chain.iter().map(|b| format!("{b:02x}")).collect()),
+        chain: chain.iter().map(|b| format!("{b:02x}")).collect(),
         tree: answer.tree.clone().expect("a tree"),
-        principal: 1,
+        principal: Some(1),
         change: None,
         sealed: None,
-        base: record::Base { snapshot: snapshot.snapshot.clone(), position: snapshot.position },
+        base: Some(record::Base { snapshot: snapshot.snapshot.clone(), position: snapshot.position }),
+        going: None,
+        passed: Vec::new(),
         made_by: record::MadeBy::Import,
     };
     assert_eq!(record.config, config);
@@ -684,9 +686,10 @@ fn a_folders_record_says_what_was_read_and_nothing_else_of_the_folder_moves() {
 
 /// A record of a working folder, written there by hand.
 fn put_config(folder: &Path, bench: &Bench, tree: &str, principal: u64) {
+    let chain: String = bench.board().board_term().expect("the term").expect("H.1 stands").chain.iter().map(|b| format!("{b:02x}")).collect();
     let config = json!({
-        "version": 1, "origin": bench.origin().to_string(), "chain": null, "tree": tree, "principal": principal, "change": null,
-        "sealed": null, "snapshot": format!("{tree}.0.2.9"), "position": 9, "made_by": "export",
+        "version": 1, "origin": bench.origin().to_string(), "chain": chain, "tree": tree, "principal": principal, "change": null,
+        "sealed": null, "base": {"address": format!("{tree}.0.2.9"), "position": 9}, "going": null, "passed": [], "made_by": "export",
     });
     put(&folder.join(".skep/config"), config.to_string().as_bytes());
 }
@@ -774,6 +777,10 @@ fn whose_a_folders_own_record_is_decides_what_an_import_may_do_there() {
     assert!(answer.said[0].contains("holds notebook.key, as the one that holds a person's keys does") && answer.said[0].contains("A folder beneath this one can be imported"), "{:?}", answer.said);
     sent_nothing(&answer, &went);
     assert_eq!(all_of(&keys.join(".skep")), before);
+    let other = folder("other");
+    put(&other.join(".skep/notes"), b"somebody's");
+    let (answer, _) = bench.made(&look_at(&other));
+    assert!(answer.said[0].contains("it holds notes. It is left as it is") && !answer.said[0].contains("keys"), "only where it holds some: {:?}", answer.said);
 
     // The account's document 1 is a published document, as a published tree is.
     let published = folder("published");
@@ -808,13 +815,79 @@ fn whose_a_folders_own_record_is_decides_what_an_import_may_do_there() {
     assert_eq!((&second.kept_files[..], fs::read(own.join(".skep/aside/kept.txt")).expect("it stays")), (&["kept.txt".to_string()][..], b"kept".to_vec()));
 
     // A record that this build does not read stops the act with its path.
-    for (config, says) in [("{\"version\":2}", "newer build"), ("{\"version\":1}", "does not read")] {
+    for (config, says) in [("{\"version\":2}", "newer build"), ("{\"version\":1}", "older form, which this build does not read"), ("{", "does not read")] {
         let odd = folder("odd");
         put(&odd.join(".skep/config"), config.as_bytes());
         let (answer, went) = bench.made(&look_at(&odd));
         assert!(answer.ending == Ending::Refused && answer.said[0].contains(says) && answer.said[0].contains(".skep/config"), "{:?}", answer.said);
+        assert_eq!(answer.said[0].contains(&format!("Move {} out of the folder, and run the same line again.", odd.join(".skep").display())), says.contains("older"), "{:?}", answer.said);
         sent_nothing(&answer, &went);
     }
+}
+
+/// An import says nothing of a folder's record that it could not stand behind:
+/// a board whose chain was not read and one that gives none each stop it before
+/// a write, each by its own words; and the record of an export that has not
+/// ended stops a look, a plan and a line with neither kind alike.
+#[test]
+fn an_import_stops_where_the_folders_record_could_not_be_told_or_is_half_written() {
+    let bench = Bench::new();
+    let folder = bench.folder("project", &[("a.txt", b"one\n")]);
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let kept = read.clone();
+    // Which read gives the chain, by a run that loses nothing.
+    let (plain, went) = bench.wired(Box::new(move |_, frame| {
+        kept.lock().unwrap().push(frame.clone());
+        Fate::Passes
+    }));
+    plain.board_term().expect("the term").expect("it stands");
+    assert!(!went.lock().unwrap().is_empty());
+    let term = read.lock().unwrap().iter().find(|frame| frame["op"] == "retrieve_v").cloned().expect("one read gives it");
+
+    let lost = term.clone();
+    let (answer, went) = bench.made_as(&look_at(&folder), Box::new(move |_, frame| if *frame == lost { Fate::NotSent } else { Fate::Passes }), &mut Hand::of(&bench));
+    assert_eq!((answer.ending, answer.exit_code()), (Ending::Stopped, 4), "{:?}", answer.said);
+    sent_nothing(&answer, &went);
+    // The board says that no document is there, as one with no head does.
+    let mut none = term.clone();
+    none["specs"][0]["doc"] = json!("1.0.1.0.999");
+    let (answer, went) = bench.made_as(&look_at(&folder), Box::new(move |_, frame| if *frame == term { Fate::Becomes(none.clone()) } else { Fate::Passes }), &mut Hand::of(&bench));
+    assert_eq!((answer.ending, answer.exit_code()), (Ending::Refused, 3), "{:?}", answer.said);
+    assert!(answer.said[0].contains("gives no chain"), "{:?}", answer.said);
+    sent_nothing(&answer, &went);
+    assert!(!folder.join(".skep").exists());
+
+    // A record that an export is still behind.
+    put_config(&folder, &bench, LISTING, 1);
+    let config = folder.join(".skep/config");
+    let going = fs::read_to_string(&config).expect("it reads").replace("\"going\":null", "\"going\":{\"address\":\"1.0.1.0.1.0.2.12\",\"position\":12}");
+    fs::write(&config, going).expect("it is written");
+    // A copy that the stopped export set aside is told of by whoever comes next.
+    put(&folder.join(".skep/aside/1/a.txt"), b"mine\n");
+    let next = Some(Next::Export { tree: LISTING.to_string(), folder: folder.clone(), at: "1.0.1.0.1.0.2.12".to_string() });
+    for act in [Act::Make, Act::Plan] {
+        let (answer, went) = bench.made(&Wanted { act, ..look_at(&folder) });
+        assert_eq!((answer.ending, &answer.next), (Ending::Refused, &next), "{act:?}: {:?}", answer.said);
+        assert!(answer.said[0].contains("1.0.1.0.1.0.2.12 has not ended"), "{:?}", answer.said);
+        assert_eq!((&answer.kept_files[..], answer.said.last().map(String::as_str)), (&["1/a.txt".to_string()][..], Some("Set aside in `.skep/aside` before, and left there: 1/a.txt.")), "{act:?}");
+        sent_nothing(&answer, &went);
+    }
+    let answer = without_a_kind(Some(&bench.board()), &SourceAt::Folder(folder.clone()));
+    assert_eq!((answer.ending, &answer.next, &answer.kept_files[..]), (Ending::Refused, &next, &["1/a.txt".to_string()][..]), "{:?}", answer.said);
+
+    // Files staged with no record yet are an export's, and no import's.
+    fs::remove_file(&config).expect("the test's own");
+    put(&folder.join(".skep/staging/1"), b"one\n");
+    let (answer, went) = bench.made(&look_at(&folder));
+    assert!(answer.ending == Ending::Refused && answer.said[0].contains("an export that stopped before it wrote the folder's record"), "{:?}", answer.said);
+    sent_nothing(&answer, &went);
+    // An import's own trial of the disk, left by a kill, is no sign of one;
+    // and what was set aside there is named.
+    fs::remove_file(folder.join(".skep/staging/1")).expect("the test's own");
+    put(&folder.join(".skep/staging/trial-one"), b"one");
+    put(&folder.join(".skep/aside/2/b.txt"), b"kept");
+    let (answer, _) = bench.landed(&look_at(&folder));
+    assert_eq!(answer.kept_files, ["1/a.txt", "2/b.txt"]);
 }
 
 /// A filesystem of a test's own: one that exchanges no two files, or one that
@@ -825,7 +898,7 @@ struct Odd {
 }
 
 impl Filesystem for Odd {
-    fn exchange(&self, one: &Path, other: &Path) -> io::Result<()> {
+    fn exchange(&self, one: Spot<'_>, other: Spot<'_>) -> io::Result<()> {
         if self.exchanges { System.exchange(one, other) } else { Err(io::ErrorKind::Unsupported.into()) }
     }
 
@@ -840,7 +913,8 @@ impl Filesystem for Odd {
 fn a_folder_whose_files_cannot_be_exchanged_is_refused_before_anything_is_sent() {
     let bench = Bench::new();
     let folder = project(&bench);
-    let far = folder.join("s\u{e9}/main.rs");
+    // Told by the folder that a file stands in, and never by the file.
+    let far = folder.join("s\u{e9}");
     for (odd, says) in [(Odd { exchanges: false, apart: None }, "cannot exchange two files in one step"), (Odd { exchanges: true, apart: Some(far) }, "on another filesystem than the folder itself, where no file can be put in its place in one step: s\u{e9}/main.rs")] {
         for act in [Act::Make, Act::Plan] {
             let (board, went) = bench.wired(passes());
@@ -1082,7 +1156,7 @@ fn a_plan_made_again_after_a_wait_is_shown_again_where_it_differs() {
 // ── THE FILES THAT GO BY THE UPLOAD ───────────────────────────────────────
 
 /// Where the board keeps the file of these bytes.
-fn kept(bench: &Bench, bytes: &[u8]) -> PathBuf {
+pub(super) fn kept(bench: &Bench, bytes: &[u8]) -> PathBuf {
     bench.dir.path().join("board/blobs/blake3").join(blake3::hash(bytes).to_hex().as_str())
 }
 

@@ -245,6 +245,12 @@ fn form_of(opening: &[u8]) -> Form {
     }
 }
 
+/// Returns whether a file whose first bytes are `opening` is a text, by the test
+/// an import classes one by (TREE-RECORD-1077, TREE-RECORD-1078).
+pub(in crate::tree) fn is_text(opening: &[u8]) -> bool {
+    form_of(opening) != Form::Binary
+}
+
 /// The lines of a text, found as its bytes come.
 #[derive(Default)]
 struct Breaks {

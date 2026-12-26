@@ -486,6 +486,71 @@ fn publish_by_puts_the_file_through_the_temp_the_caller_names() {
 /// file is new, removes it there (the mutant that removes the file in
 /// `publish_by` destroys a log at its name).
 #[cfg(unix)]
+/// A directory by its path, which notes what is done in it and fails at one
+/// step.
+struct Noted<'d>(&'d Path, std::cell::RefCell<Vec<String>>, &'static str);
+
+impl Noted<'_> {
+    fn does(&self, what: String) -> io::Result<()> {
+        let fails = what.starts_with(self.2) && !self.2.is_empty();
+        self.1.borrow_mut().push(what);
+        if fails { Err(io::Error::other("the test's own")) } else { Ok(()) }
+    }
+}
+
+impl OpenDir for Noted<'_> {
+    fn create_new(&self, name: &str, mode: u32) -> io::Result<File> {
+        self.does(format!("make {name}"))?;
+        create_new(&self.0.join(name), mode)
+    }
+    fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        self.does(format!("rename {from} {to}"))?;
+        fs::rename(self.0.join(from), self.0.join(to))
+    }
+    fn remove(&self, name: &str) -> io::Result<()> {
+        self.does(format!("remove {name}"))?;
+        fs::remove_file(self.0.join(name))
+    }
+    fn sync(&self) -> io::Result<()> {
+        self.does("sync".to_string())
+    }
+}
+
+/// In a directory held open a file is put at its name as by a path: whole, by a
+/// temp and a rename, the directory synced last; a temp of a dead run goes
+/// first, and one that a failure leaves goes too.
+#[test]
+fn publish_in_puts_the_file_whole_in_the_directory_it_is_given() {
+    let tmp = TempDir::new().unwrap();
+    let at = tmp.path().join("listed");
+    let noted = |fails| Noted(tmp.path(), std::cell::RefCell::default(), fails);
+    let dir = noted("");
+    publish_in(&dir, "listed", b"one\n", 0o600).unwrap();
+    assert_eq!((fs::read(&at).unwrap(), mode(&at)), (b"one\n".to_vec(), 0o600));
+    assert_eq!(dir.1.into_inner(), ["make listed.tmp", "rename listed.tmp listed", "sync"]);
+
+    fs::write(tmp.path().join("listed.tmp"), b"torn").unwrap();
+    publish_in(&noted(""), "listed", b"two\n", 0o600).unwrap();
+    assert_eq!(fs::read(&at).unwrap(), b"two\n");
+    assert!(publish_in(&noted("rename"), "listed", b"three\n", 0o600).is_err());
+    assert_eq!((fs::read(&at).unwrap(), fs::read_dir(tmp.path()).unwrap().count()), (b"two\n".to_vec(), 1), "the name as it was, and no temp");
+    assert!(publish_in(&noted("sync"), "listed", b"four\n", 0o600).is_err());
+    assert_eq!(fs::read(&at).unwrap(), b"four\n", "past the rename it stands");
+}
+
+/// A file that its caller opened is read and appended to as one opened by its
+/// path is, a torn tail told and cut.
+#[test]
+fn a_file_the_caller_opened_is_read_and_appended_to() {
+    let tmp = TempDir::new().unwrap();
+    let at = tmp.path().join("listed");
+    fs::write(&at, b"one\ntw").unwrap();
+    let open = || OpenOptions::new().read(true).append(true).open(&at).unwrap();
+    assert_eq!(Some(read_lines_from(&mut open()).unwrap()), read_lines(&at).unwrap());
+    let appended = Appender::over(open()).unwrap().append(b"two", OnTail::Cut, Fsync::None).unwrap();
+    assert_eq!((appended.tail, fs::read(&at).unwrap()), (Some(Tail { at: 4, len: 6 }), b"one\ntwo\n".to_vec()));
+}
+
 #[test]
 fn a_publish_that_fails_past_its_rename_leaves_the_file_standing() {
     let tmp = TempDir::new().unwrap();

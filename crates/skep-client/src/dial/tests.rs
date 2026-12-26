@@ -173,7 +173,7 @@ fn the_streamed_form_waits_for_the_interim_head_before_the_body() {
         head
     });
     let origin = Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-    let head = RequestHead { method: Method::Post, path: "/blob/upload?length=5".into(), headers: vec![], content_length: Some(5) };
+    let head = RequestHead { method: Method::Post, path: "/blob/upload?length=5".into(), headers: vec![], content_length: Some(5), awaited: 0 };
     let mut interim = Vec::new();
     let mut body = &b"hello"[..];
     let resp = PlainHttp::new().stream(&origin, &head, &mut body, &mut |h: &Headers| interim.push(h.get("Upload-Id").map(str::to_string))).unwrap();
@@ -213,7 +213,11 @@ impl Write for Refusing {
     }
 }
 
-impl Conn for Refusing {}
+impl Conn for Refusing {
+    fn bound_reads(&mut self, _bound: Duration) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// A head the board gives while the body is being written is the answer: the
 /// write that fails past it is followed by a read, and a whole head there is
@@ -267,7 +271,7 @@ fn a_streamed_body_carries_the_content_type_its_caller_names_and_no_other() {
         });
         let origin = Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap();
         let headers = named.map(|name| (name.to_string(), "application/octet-stream".to_string())).into_iter().collect();
-        let head = RequestHead { method: Method::Patch, path: "/blob/upload/x?offset=0".into(), headers, content_length: Some(5) };
+        let head = RequestHead { method: Method::Patch, path: "/blob/upload/x?offset=0".into(), headers, content_length: Some(5), awaited: 0 };
         PlainHttp::new().stream(&origin, &head, &mut &b"hello"[..], &mut |_: &Headers| {}).unwrap();
         let sent = server.join().unwrap();
         let types: Vec<&str> = sent.lines().filter(|line| line.to_ascii_lowercase().starts_with("content-type:")).collect();
@@ -298,7 +302,7 @@ fn an_https_origin_without_the_tls_arm_is_refused_before_any_connection() {
     for port in [open, closed] {
         assert_eq!(PlainHttp::new().exchange(&https(port), &Request::get("/health")).unwrap_err(), not_held, "port {port}");
     }
-    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None };
+    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None, awaited: 0 };
     assert_eq!(PlainHttp::new().stream(&https(open), &head, &mut io::empty(), &mut |_: &Headers| {}).unwrap_err(), not_held);
     let deadline = std::time::Instant::now() + Duration::from_millis(200);
     while std::time::Instant::now() < deadline {
@@ -375,7 +379,7 @@ fn a_tls_handshake_that_does_not_finish_is_a_connection_never_made() {
                 dialer.exchange(&origin, &Request::post("/op", b"{}".to_vec()).header("Skepd-Session", token)).unwrap_err()
             } else {
                 let headers = vec![("Skepd-Session".to_string(), token.to_string())];
-                let head = RequestHead { method: Method::Get, path: "/events".into(), headers, content_length: None };
+                let head = RequestHead { method: Method::Get, path: "/events".into(), headers, content_length: None, awaited: 0 };
                 dialer.stream(&origin, &head, &mut io::empty(), &mut |_: &Headers| {}).unwrap_err()
             };
             let got = server.join().unwrap();
@@ -462,7 +466,7 @@ fn a_board_that_hangs_up_is_a_broken_connection_and_bytes_that_are_no_http_are_g
         server.join().unwrap();
         judged("exchange", answer, hung_up, err);
     }
-    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None };
+    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None, awaited: 0 };
     for (answer, hung_up) in [(&b""[..], true), (cut, true), (ssh, false)] {
         let (origin, server) = hanging_up(answer);
         let err = PlainHttp::new().stream(&origin, &head, &mut io::empty(), &mut |_: &Headers| {}).unwrap_err();
@@ -487,9 +491,43 @@ fn a_streamed_head_that_waits_past_its_bound_is_a_timeout() {
         let _ = s.read(&mut [0u8; 1]);
     });
     let dialer = PlainHttp { io_timeout: Duration::from_millis(300), ..PlainHttp::new() };
-    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None };
+    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None, awaited: 0 };
     let err = dialer.stream(&origin, &head, &mut io::empty(), &mut |_: &Headers| {}).unwrap_err();
     assert!(matches!(err, DialError::Timeout(_)), "{err}");
+    server.join().unwrap();
+}
+
+/// The wait for a streamed head grows with what the board reads before it
+/// answers, and the body's reads wait no longer for that: a board that is
+/// silent past the per-call bound while it reads a file is heard, and one that
+/// falls silent inside the body is given up at the per-call bound.
+#[test]
+fn a_streamed_head_is_waited_for_by_what_the_board_reads_first() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = Origin::parse(&format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())).unwrap();
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut s, _) = listener.accept().unwrap();
+            read_request(&mut s);
+            thread::sleep(Duration::from_millis(900));
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel");
+            // Silent until the client gives up and closes.
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let _ = s.read(&mut [0u8; 1]);
+        }
+    });
+    let dialer = PlainHttp { io_timeout: Duration::from_millis(300), ..PlainHttp::new() };
+    let asked = |awaited: u64| {
+        let head = RequestHead { method: Method::Get, path: "/blob?i=1".into(), headers: Vec::new(), content_length: None, awaited };
+        dialer.stream(&origin, &head, &mut io::empty(), &mut |_: &Headers| {})
+    };
+    assert!(matches!(asked(0), Err(DialError::Timeout(_))), "nothing says that the board has a file to read");
+    let mut answer = asked(4 * STREAM_BYTES_PER_SECOND).expect("the head is waited for");
+    let mut came = Vec::new();
+    let began = std::time::Instant::now();
+    answer.body.read_to_end(&mut came).expect_err("the body falls silent");
+    assert!(came == b"hel" && began.elapsed() < Duration::from_secs(3), "{came:?} after {:?}", began.elapsed());
+    drop(answer);
     server.join().unwrap();
 }
 
@@ -568,7 +606,7 @@ fn a_connect_past_its_bound_is_a_connection_never_made() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = Origin::parse(&format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())).unwrap();
     let dialer = PlainHttp { connect_timeout: Duration::from_nanos(1), io_timeout: Duration::from_millis(50), ..PlainHttp::new() };
-    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None };
+    let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None, awaited: 0 };
     let mut past_the_bound = 0;
     for n in 0..32 {
         let err = if n % 2 == 0 {
@@ -679,7 +717,7 @@ fn a_target_or_header_that_would_end_its_line_is_refused_before_any_connection()
     assert!(refused(dialer.exchange(&origin, &Request::get("/health").header("Skepd-Session", "abc\r\nInjected: yes"))));
     assert!(refused(dialer.exchange(&origin, &Request::get("/health").header("Bad Name", "v"))));
     assert!(refused(dialer.exchange(&origin, &Request::get("/health").header("", "v"))));
-    let head = RequestHead { method: Method::Get, path: "/events\n".into(), headers: Vec::new(), content_length: None };
+    let head = RequestHead { method: Method::Get, path: "/events\n".into(), headers: Vec::new(), content_length: None, awaited: 0 };
     assert!(matches!(dialer.stream(&origin, &head, &mut io::empty(), &mut |_: &Headers| {}), Err(DialError::Request(_))));
     let deadline = std::time::Instant::now() + Duration::from_millis(200);
     while std::time::Instant::now() < deadline {

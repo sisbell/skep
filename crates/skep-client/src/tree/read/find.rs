@@ -22,6 +22,7 @@ use crate::hex;
 use crate::meta::{self, content, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
 use crate::tree::names::{reusable, Entry, Reusable};
+use crate::tree::source::class::Counts;
 use crate::tree::state::{InOrder, State, Text, Tree};
 use crate::tree::statement;
 
@@ -201,6 +202,29 @@ pub struct Options {
     pub no_uploads: Option<bool>,
 }
 
+/// What a state leaves out, by what one record states of it (TREE-RECORD-1615).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOutBy {
+    /// The honored snapshot whose record it is.
+    pub snapshot: String,
+    /// How many paths each arm of the rule left out.
+    pub counts: Counts,
+    /// The rule: what the person asked for and what the board took, with the
+    /// classification that is read beside it.
+    pub options: Options,
+}
+
+/// What the records behind a state say that it leaves out.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LeftOutOf {
+    /// One for each record whose counts stand for the state, the state's own
+    /// first.
+    pub records: Vec<LeftOutBy>,
+    /// The snapshot whose record does not say, or does not read, and why: what
+    /// it leaves out is then not known.
+    pub unsaid: Option<(String, String)>,
+}
+
 /// What a record's statement says, of what this reader reads in it. A member
 /// it does not know is passed over, and `None` says that a member is missing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -209,6 +233,9 @@ pub struct Statement {
     pub act: Option<Act>,
     /// The full id of the commit the state came from.
     pub commit: Option<String>,
+    /// Whether it names the ref that the commit was named through: the tree then
+    /// follows a repository.
+    pub reference: bool,
     /// Where the tree's line of commits begins.
     pub start: Option<Start>,
     /// What the act took its files from; `None` where it took none, does not
@@ -216,6 +243,8 @@ pub struct Statement {
     pub key: Option<OutsideKey>,
     /// What the person asked for.
     pub options: Options,
+    /// How many paths each arm of the rule left out (TREE-RECORD-1072).
+    pub left_out: Option<Counts>,
     /// The snapshot the act was planned over; `None` at a first import, whose
     /// statement says `null`.
     pub base: Option<String>,
@@ -307,8 +336,16 @@ impl Statement {
             no_uploads: flag(statement::NO_UPLOADS)?,
         };
         let base = text(statement::BASE)?.map(str::to_string);
-        Ok(Statement { act, commit, start, key, options, base })
+        let left_out = held(statement::LEFT_OUT).map(|value| counts_of(value).ok_or(StatementFault::Member { name: statement::LEFT_OUT })).transpose()?;
+        let reference = held(statement::REF).or_else(|| held(&format!("{}{}", statement::REF, statement::HEX))).is_some();
+        Ok(Statement { act, commit, reference, start, key, options, left_out, base })
     }
+}
+
+/// Returns the five counts of what was left out.
+fn counts_of(value: &Value) -> Option<Counts> {
+    let of = |name: &str| value.get(name)?.as_u64();
+    Some(Counts { path: of(statement::LEFT_OUT_PATH)?, kind: of(statement::LEFT_OUT_KIND)?, exclude: of(statement::LEFT_OUT_EXCLUDE)?, ignore: of(statement::LEFT_OUT_IGNORE)?, binary: of(statement::LEFT_OUT_BINARY)? })
 }
 
 /// Returns the bytes a `_hex` twin gives (TREE-RECORD-1733).
@@ -831,6 +868,54 @@ impl Reader<'_> {
         Ok(Made { acted, at: value.at, time, account, record: record_of(&value), statement })
     }
 
+    /// Returns what the state `found` leaves out, by the records that say it,
+    /// and what its own record states.
+    ///
+    /// An act that brought in the whole tree counts for all of it. One that
+    /// brought in a part, an import into a tree that stands, a re-import or a
+    /// landing, counts for its own part, and the counts of the state it was
+    /// planned over stand beside it and are never added to it
+    /// (TREE-RECORD-1074).
+    ///
+    /// **Cost.** One `retrieve_i` for each 4,096 honored snapshots whose
+    /// statements the reader does not hold; one more where the state was never
+    /// current.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::TooHeavy`] naming the tree; what fails of a read. A
+    /// statement that does not read is no error: the answer says so.
+    pub fn left_out(&mut self, found: &Found) -> Result<(LeftOutOf, Option<Statement>), Refusal> {
+        let tree = &found.acted.tree;
+        let chain = self.chain(tree)?;
+        let upto = chain.honored.iter().position(|snapshot| *snapshot == found.acted.snapshot);
+        let snapshots = upto.map_or_else(|| vec![found.acted.snapshot.clone()], |at| chain.honored[..=at].to_vec());
+        let stated: BTreeMap<String, Option<Result<Statement, StatementFault>>> = snapshots.iter().cloned().zip(self.statements(&tree.address, &snapshots)?).collect();
+        let own = stated.get(&found.acted.snapshot).cloned().flatten().and_then(Result::ok);
+        let mut left = LeftOutOf::default();
+        let mut at = Some(found.acted.snapshot.clone());
+        let mut met: BTreeSet<String> = BTreeSet::new();
+        while let Some(snapshot) = at.take().filter(|snapshot| met.insert(snapshot.clone())) {
+            let unsaid = |why: String| Some((snapshot.clone(), why));
+            match stated.get(&snapshot) {
+                Some(Some(Ok(statement))) => {
+                    let part = matches!(statement.act, Some(Act::Import | Act::Reimport | Act::Landing));
+                    match statement.left_out {
+                        Some(counts) => left.records.push(LeftOutBy { snapshot: snapshot.clone(), counts, options: statement.options.clone() }),
+                        // A landing leaves nothing out of its own.
+                        None if part => {}
+                        None => left.unsaid = unsaid("its record does not say".to_string()),
+                    }
+                    at = statement.base.clone().filter(|_| part);
+                }
+                Some(Some(Err(fault))) => left.unsaid = unsaid(format!("the statement of its record {fault}")),
+                Some(None) => left.unsaid = unsaid("it has no record".to_string()),
+                None => left.unsaid = unsaid("it is none of the tree's earlier states".to_string()),
+            }
+        }
+        Ok((left, own))
+    }
+
     /// Returns the authors the record at `record` names in the tree at `tree`
     /// (TREE-RECORD-1550, TREE-RECORD-1551).
     ///
@@ -1053,7 +1138,22 @@ impl Reader<'_> {
         if chain.listed.as_ref().is_some_and(|listed| !listed.is_empty()) {
             return Ok(Reached::Snapshots);
         }
-        self.stopped_at(tree)
+        match self.stopped_at(tree)? {
+            // Nothing in it says that it is one, and nothing names it one: it is
+            // a document like any other, and there is no import to give up.
+            Reached::Tree if !self.is_named_a_tree(tree)? => Err(Refusal::NoTree { address: tree.address.clone() }),
+            reached => Ok(reached),
+        }
+    }
+
+    /// Asks whether a designation names `tree`: one in its owner's doc 1, or, of
+    /// a private one, in itself.
+    fn is_named_a_tree(&self, tree: &Tree) -> Result<bool, Refusal> {
+        if self.designated(tree)? {
+            return Ok(true);
+        }
+        let own = Asked { home: Some(&tree.address), ty: &[T_TREE_DESIGNATION], ..Asked::default() };
+        self.any(own, |link, value| home_of(link) == Some(tree.address.as_str()) && value.typed_exactly(T_TREE_DESIGNATION) && names_exactly(&value.to, &tree.address))
     }
 
     /// Returns how far the import of `tree` came, of which no snapshot is

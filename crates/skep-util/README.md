@@ -56,7 +56,10 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `publish`, a file put at its name whole or not at all by a locked temp,
   a rename and the directory's sync, and `publish_by`, the same through a
   temp the caller names and a write it streams, each failure by its step
-  (`PublishStep`), the file left standing past the rename; `keep_beside`,
+  (`PublishStep`), the file left standing past the rename; for a caller
+  that holds its directory open, where a path to it could lead elsewhere,
+  `publish_in` over its `OpenDir`, `Appender::over` and `read_lines_from`
+  a file it opened there; `keep_beside`,
   the bytes a cut drops kept beside the file at the first free
   `.cut-<byte>` name (`KeptName`), durably, a half-kept file left standing
   (`KeepStep`); `remove`, answering `Gone` or `Absent` or the failure; and

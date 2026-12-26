@@ -291,6 +291,16 @@ pub enum Next {
     Bind,
     /// `import --private` of this folder, whose look stays as it is.
     Look(PathBuf),
+    /// `export` of this tree into this folder, which an export did not finish.
+    Export {
+        /// The tree.
+        tree: String,
+        /// The folder.
+        folder: PathBuf,
+        /// The state that it was bringing the folder to, which need not be the
+        /// current one.
+        at: String,
+    },
 }
 
 /// How many of each kind of thing a run counts.
@@ -489,7 +499,7 @@ impl Answer {
             Origin::Commit(read) => read.git_version.as_deref(),
             Origin::Folder(folder) => match &folder.by {
                 folder::By::Git(tree) => tree.git_version.as_deref(),
-                folder::By::ItsFiles | folder::By::ItsFilesIgnored(_) => None,
+                folder::By::ItsFiles | folder::By::ItsFilesExported(_) | folder::By::ItsFilesIgnored(_) => None,
             },
         }
     }
@@ -549,7 +559,15 @@ impl From<Refusal> for Stop {
 
 impl From<record::Fault> for Stop {
     fn from(fault: record::Fault) -> Stop {
-        Stop::refused(format!("{fault}."))
+        match &fault {
+            // With that record gone the import finds the folder's look by the
+            // folder's own name, and writes the record anew.
+            record::Fault::Older { path, .. } => {
+                let skeps = path.parent().unwrap_or(path);
+                Stop::refused(format!("{fault}. Move {} out of the folder, and run the same line again.", skeps.display()))
+            }
+            _ => Stop::refused(format!("{fault}.")),
+        }
     }
 }
 
@@ -584,8 +602,11 @@ struct Run<'r> {
     seat: &'r mut dyn Seat,
     filesystem: &'r dyn Filesystem,
     bounds: Bounds,
-    /// When the folder was looked at, by the machine's clock.
+    /// When the folder was looked at, by the clock of its own filesystem.
     looked: record::Time,
+    /// The first value of the board's chain, where a folder is read whose
+    /// record is to name the board by it.
+    chain: Option<String>,
     /// What an earlier run made, and this one keeps.
     kept: Made,
     /// What this run made.
@@ -605,7 +626,7 @@ impl<'r> Run<'r> {
         let Opened { token, principal, account } = opened;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
         let stem = format!("import-{}-{now}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
-        Run { board, token, account: account.clone(), principal: *principal, wanted, own, seat, filesystem, bounds: Bounds::default(), looked: (0, 0), kept: Made::default(), made: Made::default(), stem, sent: 0, answer: Answer::new() }
+        Run { board, token, account: account.clone(), principal: *principal, wanted, own, seat, filesystem, bounds: Bounds::default(), looked: (0, 0), chain: None, kept: Made::default(), made: Made::default(), stem, sent: 0, answer: Answer::new() }
     }
 
     fn reader(&self) -> Reader<'r> {
@@ -698,7 +719,9 @@ fn refusal_of(rejection: &Rejection) -> String {
 /// one insert for each 262,144 positions of the record, and the reading back.
 pub fn import(board: Option<&Board>, wanted: &Wanted, seat: &mut dyn Seat, filesystem: &dyn Filesystem) -> Answer {
     let own = seat.own_secrets();
-    imported(board, wanted, &own, seat, filesystem).told()
+    let mut answer = imported(board, wanted, &own, seat, filesystem);
+    answer.names_the_copies();
+    answer.told()
 }
 
 /// Imports as [`import`] does; its answer is not yet told.
@@ -771,6 +794,8 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt) -> Answer {
         };
         let tree = &config.tree;
         answer.tree = Some(tree.clone());
+        answer.kept_files = kept_in(&at);
+        finished(&at, &config)?;
         let Some(board) = board else {
             return Err(Stop::refused(format!("{} is the folder of the tree {tree}, and whether that is a look was not asked: no board was named (`--board`, or SKEP_BOARD).", at.display())));
         };
@@ -778,10 +803,12 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt) -> Answer {
         Err(Stop::refused(format!("{} An import into a tree that stands does not stand yet.", is_published(&at, tree))))
     })();
     let stop: Result<(), Stop> = stop;
-    match stop {
+    let mut answer = match stop {
         Ok(()) => answer,
         Err(stop) => ended(answer, Act::Make, stop),
-    }
+    };
+    answer.names_the_copies();
+    answer
 }
 
 /// Refuses where the tree that the folder at `at` is of is a look, in which
@@ -806,14 +833,37 @@ fn writes_in(board: &Board, at: &Path, config: &Config) -> Result<(), Stop> {
     ))
 }
 
-/// Returns whether the board is the one that a folder's record names: by the
-/// first value of its chain, or by its origin where either side has none.
+/// Refuses where the record of the folder at `at` names a state that an export
+/// was still going to: the files there are of two states, or not all there
+/// (TREE-RECORD-1809).
+fn finished(at: &Path, config: &Config) -> Result<(), Stop> {
+    let Some(going) = &config.going else { return Ok(()) };
+    let (tree, folder) = (&config.tree, at.display());
+    Err(Stop::before(
+        format!("{folder} is the folder of {tree}, and an export that was bringing it to {} has not ended: its files may be of two states, or not all there. That export is to be finished first.", going.snapshot),
+        Next::Export { tree: tree.clone(), folder: at.to_path_buf(), at: going.snapshot.clone() },
+    ))
+}
+
+/// Why nothing that keeps a folder's record goes on at a board with no chain
+/// (SOURCE-CLIENT-1678).
+pub(in crate::tree) const NO_CHAIN: &str = "This board gives no chain, the value by which a folder's record tells one board from another made at the same address. No record is written without it.";
+
+/// Reads the first value of the board's chain, in hexadecimal.
+///
+/// # Errors
+///
+/// A read that failed, as itself; and [`NO_CHAIN`] where the board answered
+/// that it has none.
+fn chain_of(board: &Board) -> Result<String, Stop> {
+    let term = board.board_term().map_err(Stop::halt)?;
+    term.map(|term| hex::encode(&term.chain)).ok_or_else(|| Stop::refused(NO_CHAIN))
+}
+
+/// Returns whether the board is the one that a folder's record names, by the
+/// first value of its chain.
 fn of_this_board(board: &Board, config: &Config) -> Result<bool, Stop> {
-    let own = board.board_term().map_err(Stop::halt)?.map(|term| hex::encode(&term.chain));
-    Ok(match (&config.chain, &own) {
-        (Some(chain), Some(own)) => chain == own,
-        _ => config.origin == board.dialed().to_string(),
-    })
+    Ok(chain_of(board)? == config.chain)
 }
 
 fn another_boards(at: &Path, config: &Config) -> String {
@@ -1111,7 +1161,9 @@ impl Run<'_> {
                     continue;
                 }
             }
-            self.looked = self.now();
+            if let Some(held) = &held {
+                self.looked = held.moment()?;
+            }
             match way {
                 Way::Unchanged(look) => {
                     let written = match (&folder, held.as_ref(), owed) {
@@ -1124,18 +1176,13 @@ impl Run<'_> {
                 Way::Make | Way::GoOn(_) => {
                     let landed = if let Way::GoOn(landed) = way { *landed } else { Landed::default() };
                     if let (Some(held), Some(_)) = (held.as_ref(), &folder) {
-                        held.trial(self.filesystem, plan.source.entries.iter().filter_map(|entry| Some((entry.path.as_str(), entry.seen?.device))))?;
+                        held.trial(self.filesystem, plan.source.entries.iter().map(|entry| entry.path.as_str()))?;
                     }
                     self.act(plan, landed, folder.as_ref().map(|(_, standing)| standing).zip(held.as_ref()))?;
                     return Ok(folder.map(drop));
                 }
             }
         }
-    }
-
-    /// Returns the machine's time, as a folder's record holds one.
-    fn now(&self) -> record::Time {
-        SystemTime::now().duration_since(UNIX_EPOCH).map_or((0, 0), |since| (since.as_secs() as i64, i64::from(since.subsec_nanos())))
     }
 
     /// Ends the run where nothing has changed since `look`.
@@ -1185,7 +1232,8 @@ impl Run<'_> {
     }
 
     fn ground(&self, readers: Result<Vec<Grantee>, String>, trees: Result<Vec<Listed>, String>, older_look: Option<Listed>) -> Ground {
-        let chain = self.board.board_term().ok().flatten().map(|term| hex::encode(&term.chain));
+        // Of a commit no record is written, and a plan may lack it.
+        let chain = self.chain.clone().or_else(|| self.board.board_term().ok().flatten().map(|term| hex::encode(&term.chain)));
         Ground { board: Some(Named { origin: self.board.dialed().to_string(), chain }), readers, trees, older_look }
     }
 
@@ -1214,14 +1262,33 @@ impl Run<'_> {
                 Some((at, standing))
             }
         };
+        if folder.is_some() {
+            // The act ends by writing the folder's record, which names the
+            // board by it; a plan writes none, and only a read that failed
+            // fails nothing there (TREE-RECORD-1710).
+            self.chain = match chain_of(self.board) {
+                Err(Stop::Refused { said, next }) => return Err(Stop::Refused { said, next }),
+                Err(_) if planning => None,
+                chain => Some(chain?),
+            };
+        }
         let mut recorded = Recorded::default();
         match folder.as_ref().map(|(at, standing)| (at, standing)) {
             Some((at, Standing::Others { holds })) => return Err(others(at, holds)),
+            Some((at, Standing::Exporting)) => {
+                self.answer.kept_files = kept_in(at);
+                return Err(Stop::refused(format!(
+                    "The `.skep` in {} is of an export that stopped before it wrote the folder's record. Run that export again, or, where it is not wanted, take `.skep` out of the folder and run the same line again.",
+                    at.display()
+                )))
+            }
+            Some((at, Standing::Unfinished)) => self.answer.kept_files = kept_in(at),
             Some((at, Standing::Record(record))) => {
+                self.answer.kept_files = kept_in(at);
+                finished(at, &record.config)?;
                 self.gives_way(at, record)?;
                 recorded.paths = record.files.iter().flatten().map(|file| file.path.as_bytes().to_vec()).collect();
                 recorded.by_export = record.config.made_by == record::MadeBy::Export;
-                self.answer.kept_files = kept_in(at);
             }
             _ => {}
         }
@@ -1334,7 +1401,7 @@ impl Run<'_> {
         use std::os::unix::fs::MetadataExt;
         let own = std::fs::metadata(at).map_err(|e| Stop::Failed(format!("{}: {e}", at.display())))?.dev();
         let own = self.filesystem.device(at, own);
-        Ok(record::apart(at, own, self.filesystem, plan.source.entries.iter().filter_map(|entry| Some((entry.path.as_str(), entry.seen?.device))))?)
+        Ok(record::apart(at, own, self.filesystem, plan.source.entries.iter().map(|entry| entry.path.as_str()))?)
     }
 
     /// Refuses where the account has no home: a tree is never its first
@@ -1361,12 +1428,17 @@ impl Run<'_> {
         let at = at.display();
         let account = account_of(tree).unwrap_or_default();
         if account != self.account {
-            return Err(Stop::before(
-                format!(
-                    "{at} is the folder of a look of another account, {account}. Whoever holds that account's key can go on as principal {principal}; anyone else can import a copy of the folder, without its `.skep`, under their own account."
-                ),
-                Next::As(*principal),
-            ));
+            // An export into the folder may have been made by a third.
+            let (whose, next) = match principal.filter(|principal| *principal != self.principal) {
+                Some(principal) => (format!(" as principal {principal}"), Some(Next::As(principal))),
+                None => (String::new(), None),
+            };
+            return Err(Stop::Refused {
+                said: vec![format!(
+                    "{at} is the folder of a look of another account, {account}. Whoever holds that account's key can go on{whose}; anyone else can import a copy of the folder, without its `.skep`, under their own account."
+                )],
+                next,
+            });
         }
         self.answer.tree = None;
         Ok(())
@@ -1557,10 +1629,18 @@ impl Run<'_> {
         if let Some(older) = &plan.ground.older_look {
             said.push(format!("Your older look {} stays beside it.", older.tree.address));
         }
-        if !self.answer.kept_files.is_empty() {
-            said.push(format!("Set aside in `{}/{}` before, and left there: {}.", record::FOLDER, record::ASIDE, self.answer.kept_files.join(", ")));
-        }
         said
+    }
+}
+
+impl Answer {
+    /// Says which files stand set aside in the folder, however the run ended:
+    /// each is the only copy of what somebody wrote, and the export that set it
+    /// aside may have been stopped before it said so.
+    fn names_the_copies(&mut self) {
+        if !self.kept_files.is_empty() {
+            self.said.push(format!("Set aside in `{}/{}` before, and left there: {}.", record::FOLDER, record::ASIDE, self.kept_files.join(", ")));
+        }
     }
 }
 
@@ -1671,11 +1751,12 @@ fn named_options(differs: &[String]) -> String {
 }
 
 /// Returns the refusal over a `.skep` that is not a folder's record.
+///
+/// It is said to hold a person's keys where it does, and only there
+/// (SOURCE-CLIENT-1638).
 fn others(at: &Path, holds: &str) -> Stop {
-    Stop::refused(format!(
-        "The `.skep` in {} is no record of a working folder: it holds {holds}, as the one that holds a person's keys does. It is left as it is. A folder beneath this one can be imported.",
-        at.display()
-    ))
+    let keys = if record::holds_keys(at) { ", as the one that holds a person's keys does" } else { "" };
+    Stop::refused(format!("The `.skep` in {} is no record of a working folder: it holds {holds}{keys}. It is left as it is. A folder beneath this one can be imported.", at.display()))
 }
 
 /// Says that a folder is a published tree's, which an import with a kind does
@@ -1695,17 +1776,16 @@ fn names(standing: &Standing, look: &Listed) -> bool {
 
 /// Returns whether nothing of the folder's record moved between two looks: an
 /// unfinished one holds no more than none does.
-fn same(before: &Standing, now: &Standing) -> bool {
+pub(in crate::tree) fn same(before: &Standing, now: &Standing) -> bool {
     let nothing = |standing: &Standing| matches!(standing, Standing::Nothing | Standing::Unfinished);
     before == now || nothing(before) && nothing(now)
 }
 
-/// Lists the files set aside in the folder at `at`, by their names there.
+/// Lists the files set aside in the folder at `at`, by their places in the
+/// folder that holds them.
 fn kept_in(at: &Path) -> Vec<String> {
-    let aside = at.join(record::FOLDER).join(record::ASIDE);
-    let mut names: Vec<String> = std::fs::read_dir(aside).into_iter().flatten().flatten().map(|entry| shown(entry.file_name().as_encoded_bytes())).collect();
-    names.sort();
-    names
+    let aside = format!("{}/{}/", record::FOLDER, record::ASIDE);
+    super::export::kept_in(at).iter().map(|kept| shown(kept.strip_prefix(&aside).unwrap_or(kept).as_bytes())).collect()
 }
 
 /// The most bytes a file may have to go by the upload, where no board says

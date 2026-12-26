@@ -1,4 +1,4 @@
-//! The twenty-seven commands, one file each beneath this one, and what they
+//! The twenty-eight commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -17,8 +17,9 @@
 //! twenty-fourth, the denial under a clause; and `set-policy`, the
 //! twenty-fifth, the door's policy published — `import`, the
 //! twenty-sixth, a project brought in as a private tree or its plan
-//! (SOURCE-CLIENT-1126), and `trees`, the twenty-seventh, the trees an
-//! account holds (SOURCE-CLIENT-1129) — each a
+//! (SOURCE-CLIENT-1126), `trees`, the twenty-seventh, the trees an
+//! account holds (SOURCE-CLIENT-1129), and `export`, the twenty-eighth, a
+//! tree written into a folder (SOURCE-CLIENT-1127) — each a
 //! `pub fn` that `main` dispatches to and that answers
 //! `Ok` or the [`Stop`] it came to, every walk a library call. What they
 //! share among themselves alone is private here and so visible to each of
@@ -51,6 +52,7 @@ mod claim;
 mod deny;
 mod deposit;
 mod enroll;
+mod export;
 mod fingerprint;
 mod handoff;
 mod health;
@@ -79,6 +81,7 @@ pub use claim::claim;
 pub use deny::deny;
 pub use deposit::deposit;
 pub use enroll::enroll;
+pub use export::export;
 pub use fingerprint::fingerprint;
 pub use handoff::handoff;
 pub use health::health;

@@ -72,7 +72,7 @@
 //!
 //! **The text** ([`Text`]). The draft's content subspace is read whole, in
 //! parts by the library's one reader of them (`board::parts::read_parts`):
-//! each asks the delivery budget's positions ([`READ_POSITIONS`]), and one
+//! each asks the delivery budget's positions (`MAX_DELIVERY_ITEMS`), and one
 //! the board refuses for its size, or answers past what the client reads, is
 //! asked again as fewer. An atom is no text, so no part asks an atom's bytes
 //! ([`content`]): the board gives each by its length, a mark that weighs the
@@ -145,7 +145,6 @@ use skep_client::board::parts::{self, cut, positions, read_parts};
 use skep_client::board::{frames, sole_entry, Image, ListFault, Rejection};
 use skep_client::dial::DialError;
 use skep_client::history;
-use skep_client::search::MAX_DELIVERY_ITEMS;
 use skep_client::text::shared;
 
 use super::{Shell, Write, Writer};
@@ -163,22 +162,16 @@ mod rows;
 
 pub use rows::{ROWS_CONTEXT_LINES, ROWS_MAX_BYTES, ROWS_MAX_LINE_CHARS, ROWS_MAX_RUN, ROWS_RUN_HEAD, ROWS_RUN_TAIL};
 
-/// The most content positions one read of a draft's text asks.
-///
-/// It is the board's delivery budget in positions (`MAX_DELIVERY_ITEMS`,
-/// wire.md §Content & provenance reads): a draft past it is read in
-/// consecutive parts, and a part past the budget in bytes in smaller ones.
-const READ_POSITIONS: u64 = MAX_DELIVERY_ITEMS;
-
 /// The most content positions of a draft an edit reads.
 ///
 /// An edit reads the draft's whole text before it writes and holds it for
 /// the call: a draft past the cap is refused `too_large` before any of its
-/// text is read (SP-17). It is sixty-four times the delivery budget, and
+/// text is read (SP-17). It is the library's figure, sixty-four times the
+/// delivery budget, and
 /// it bounds one call's text: a transport holds one such text for each call
 /// it serves at once — one serving a call at a time holds one, one serving
 /// a call per connection one per connection.
-pub const MAX_DRAFT_POSITIONS: u64 = 64 * READ_POSITIONS;
+pub const MAX_DRAFT_POSITIONS: u64 = skep_client::text::MAX_DRAFT_POSITIONS;
 
 /// The most bytes of new text one call inserts, every change of it counted.
 ///

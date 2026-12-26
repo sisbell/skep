@@ -376,12 +376,14 @@ impl Run<'_> {
         };
         let config = Config {
             origin: self.board.dialed().to_string(),
-            chain: plan.ground.board.as_ref().and_then(|board| board.chain.clone()),
+            chain: self.chain.clone().ok_or_else(|| Stop::Failed("the board's chain was not read".to_string()))?,
             tree: tree.to_string(),
-            principal: self.principal,
+            principal: Some(self.principal),
             change: None,
             sealed: None,
-            base: base.clone(),
+            base: Some(base.clone()),
+            going: None,
+            passed: Vec::new(),
             made_by,
         };
         let files: Vec<record::File> = plan
@@ -403,6 +405,7 @@ impl Run<'_> {
                     Content::File { reading, .. } => record::Hash::blake3(&reading.cell.hash),
                     Content::Symlink { target } => record::Hash::of(target),
                 },
+                unknown: false,
             })
             .collect();
         held.write(&config, &files).map_err(|fault| Stop::Failed(format!("the state stands, and the folder's record was not written: {fault}")))

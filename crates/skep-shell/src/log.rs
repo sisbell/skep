@@ -370,7 +370,7 @@ mod tests {
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         let origin = Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap();
         let token = "9f".repeat(16);
-        let head = RequestHead { method: Method::Get, path: "/blob?i=1.0.1.0.1.0.1.1".into(), headers: vec![("Skepd-Session".into(), token.clone())], content_length: Some(7) };
+        let head = RequestHead { method: Method::Get, path: "/blob?i=1.0.1.0.1.0.1.1".into(), headers: vec![("Skepd-Session".into(), token.clone())], content_length: Some(7), awaited: 0 };
         let streamed = ShellDialer::new(Arc::clone(&log)).stream(&origin, &head, &mut std::io::empty(), &mut |_| {});
         assert!(streamed.is_err(), "no board answers at a released port");
         let entries = log.entries();
@@ -405,7 +405,7 @@ mod tests {
         let log = Arc::new(Log::new());
         let dialer = ShellDialer::new(Arc::clone(&log));
         assert_eq!(dialer.exchange(&origin, &Request::get("/health")).unwrap().body, b"hello");
-        let head = RequestHead { method: Method::Get, path: "/blob?i=1.0.1.0.1.0.1.1".into(), headers: Vec::new(), content_length: None };
+        let head = RequestHead { method: Method::Get, path: "/blob?i=1.0.1.0.1.0.1.1".into(), headers: Vec::new(), content_length: None, awaited: 0 };
         drop(dialer.stream(&origin, &head, &mut std::io::empty(), &mut |_| {}).unwrap());
         board.join().unwrap();
         let records: Vec<(String, Option<u64>, Option<u64>)> =
@@ -433,7 +433,7 @@ mod tests {
         dialer.clone().stop();
         let started = Instant::now();
         assert!(matches!(dialer.exchange(&origin, &Request::get("/health")), Err(DialError::Connect(_))));
-        let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None };
+        let head = RequestHead { method: Method::Get, path: "/events".into(), headers: Vec::new(), content_length: None, awaited: 0 };
         assert!(matches!(dialer.stream(&origin, &head, &mut std::io::empty(), &mut |_| {}), Err(DialError::Connect(_))));
         assert!(started.elapsed() < Duration::from_secs(1), "refused at once, not after {:?}", started.elapsed());
         assert!(log.entries().is_empty(), "no dial was made, so none is recorded: {:?}", log.entries());

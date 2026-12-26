@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!(GRAMMAR.len(), 27, "the twenty-seven commands, one row each");
+    assert_eq!(GRAMMAR.len(), 28, "the twenty-eight commands, one row each");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -93,13 +93,30 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(row.operand.is_some(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import), "`{}`", row.command);
-        if let Some(name) = row.operand {
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Export), "`{}`", row.command);
+        if let Some(name) = row.operands.first() {
             let opening = format!("  {}:", row.command);
             let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));
             assert!(line[opening.len()..].trim_start().starts_with(name), "`{}`'s flags line opens with its operand {name}: {line}", row.command);
         }
     }
+}
+
+/// `export`'s row (SOURCE-CLIENT-1127, SOURCE-CLIENT-1224,
+/// SOURCE-CLIENT-1226): the tree and then the folder, with no flag before
+/// either and none beyond them, and one of the two flags that say which state;
+/// what another command says by a flag is refused with what says it here.
+#[test]
+fn export_takes_its_tree_and_its_folder_and_one_state() {
+    let Parsed::CommandLine(c) = parse(argv(&["export", "1.0.1.0.7", "--at", "1.0.1.0.7.0.2.9", "out", "--json"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.command.verb(), c.operands(), c.value("--at"), c.switch("--json")), (Command::Export, "export", &["1.0.1.0.7".to_string(), "out".into()][..], Some("1.0.1.0.7.0.2.9"), true));
+    let Parsed::CommandLine(c) = parse(argv(&["export"])).unwrap() else { panic!() };
+    assert_eq!((c.operand(), c.operands().len()), (None, 0), "a working folder names both");
+    assert_eq!(refusal(&["export", "1.0.1.0.7", "out", "more"]), "`export` takes <tree> and <folder> and no more: `more` is one too many");
+    assert_eq!(refusal(&["export", "1.0.1.0.7", ""]), "<folder>: an empty value names nothing");
+    assert_eq!(refusal(&["export", "--at", "9", "--commit", "abcd"]), "`--at` and `--commit` belong to two forms of `export`: give one");
+    assert_eq!(refusal(&["export", "--git", "HEAD"]), "`--git` is not a flag of `export`: `--commit <id>` names a state by the commit it came from");
+    assert_eq!(refusal(&["export", "--tree", "1.0.1.0.7"]), "`--tree` is not a flag of `export`: the tree is typed as the first argument");
 }
 
 /// `import`'s row (TREE-RECORD-1661; SOURCE-CLIENT-1224 to SOURCE-CLIENT-1235):
@@ -160,7 +177,7 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
 /// that does not stand is said not to (TREE-RECORD-1284).
 #[test]
 fn the_help_sets_gits_words_beside_skeps() {
-    let table = HELP.split_once("\ngit's words beside skep's, at an import:\n").expect("the table").1.split_once("\n\n").expect("its end").0;
+    let table = HELP.split_once("\ngit's words beside skep's, at an import and at an export:\n").expect("the table").1.split_once("\n\n").expect("its end").0;
     let mut rows: Vec<String> = Vec::new();
     for line in table.lines() {
         match line.strip_prefix("               ") {
@@ -174,8 +191,8 @@ fn the_help_sets_gits_words_beside_skeps() {
             "repository the tree",
             "commit a snapshot and its record",
             "tree object a piece",
-            "checkout export; it does not stand yet",
-            "pull export and sync, the two acts it covers; neither stands yet",
+            "checkout export",
+            "pull export and sync, the two acts it covers; sync does not stand yet",
             "revert revert, of one landed change, which keeps every later one, and beside it undo, which takes back every later state too; neither stands yet",
             "HEAD the current snapshot",
             "a branch the one ref a tree follows",
@@ -183,7 +200,7 @@ fn the_help_sets_gits_words_beside_skeps() {
         ]
     );
     // What the table says of a verb is so.
-    for verb in ["export", "sync", "revert", "undo"] {
+    for verb in ["sync", "revert", "undo"] {
         assert!(!GRAMMAR.iter().any(|row| row.command.verb() == verb), "`{verb}` stands, and the help says it does not");
     }
 }
@@ -339,7 +356,7 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
                 Form::AtMost(a, _) => (vec![a], Some(a)),
                 Form::AtMostWithin(a, b, _) => (vec![a, b], Some(a)),
                 Form::NoOperand(a) => {
-                    assert!(row.operand.is_some(), "{form:?} names the operand of `{}`, a command that takes one", row.command);
+                    assert!(!row.operands.is_empty(), "{form:?} names the operand of `{}`, a command that takes one", row.command);
                     (vec![a], None)
                 }
                 Form::Instead(other, _) => {

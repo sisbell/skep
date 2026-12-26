@@ -50,6 +50,15 @@ use std::ops::Range;
 
 pub mod diff;
 
+/// The most content positions of a draft that an edit of its text reads.
+///
+/// An edit reads the draft's whole text before it writes and holds it for the
+/// call, so a draft past the cap is refused before any of its text is read
+/// (SP-17). It is sixty-four times the delivery budget. The shell's edits
+/// refuse by it, and an export names by it each file that no edit will take
+/// (SOURCE-CLIENT-1335).
+pub const MAX_DRAFT_POSITIONS: u64 = 64 * crate::board::frames::MAX_DELIVERY_ITEMS;
+
 /// The fewest characters that are no whitespace a kept stretch holds.
 ///
 /// A stretch between two changes that holds fewer is written again with

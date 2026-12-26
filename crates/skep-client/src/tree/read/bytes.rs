@@ -194,7 +194,7 @@ impl Reader<'_> {
     }
 
     /// Returns the permanent address of the first value `address` arranges.
-    fn only_position(&self, address: &str) -> Result<Address, Refusal> {
+    pub(super) fn only_position(&self, address: &str) -> Result<Address, Refusal> {
         let answer = self.op(&frames::image(address, 1, 1))?;
         if let Some(rejection) = Rejection::of(&answer) {
             return Err(Refusal::of(&rejection, address, &answer));

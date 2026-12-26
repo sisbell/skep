@@ -388,7 +388,7 @@ pub fn resume(board: &Board, token: Option<&Token>, upload: &UploadId, offset: u
     let resp = if bytes == 0 {
         ask(board, token, Method::Patch, path)?
     } else {
-        let head = RequestHead { method: Method::Patch, path, headers: vec![("Content-Type".to_string(), "application/octet-stream".to_string())], content_length: Some(bytes) };
+        let head = RequestHead { method: Method::Patch, path, headers: vec![("Content-Type".to_string(), "application/octet-stream".to_string())], content_length: Some(bytes), awaited: 0 };
         match word(token, board.authed_stream(token, head, body)?)? {
             Word::SessionEnded => return Err(ActFault::SessionEnded),
             Word::Said(resp) => served(resp)?,

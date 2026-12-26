@@ -11,7 +11,7 @@
 //! own, or broken in any way its check names, is a [`Refusal`], and no part of
 //! it is handed back (TREE-RECORD-1232, TREE-RECORD-1247).
 //! A read the board refuses or that fails is a refusal of its own and never an
-//! absence (SP-14); a question that finds nothing says why.
+//! absence (SP-14), a busy board asked again three times first; a question that finds nothing says why.
 //!
 //! **What every answer says of itself.** The address of the snapshot it acted
 //! on (TREE-RECORD-1330), and the [`Notice`]s: that a newer state stands, that
@@ -56,15 +56,21 @@
 //! board keeps the file of ([`media`](crate::media)). A reader gives the file
 //! it names, fetched and held to the cell, and never the cell's own bytes;
 //! [`Reader::cell`] gives the cell alone.
+//!
+//! **Many files at once** are read by [`Reader::each_file`], a request for as
+//! many as a delivery holds, each answered by itself: whole, or with every
+//! stretch of it that did not come.
 
 mod bytes;
 mod find;
+mod many;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -84,8 +90,9 @@ use crate::publication::StoredIspan;
 use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, Text, Tree};
 
 pub use bytes::{ExtentFault, FileBytes, FileCell};
+pub use many::{Came, FileRead, Lacks, Short};
 pub(in crate::tree) use find::{next_link, record_of};
-pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, Made, Name, NamesOf, Notice, Options, OutsideKey, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
+pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, LeftOutBy, LeftOutOf, Made, Name, NamesOf, Notice, Options, OutsideKey, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -388,6 +395,12 @@ pub enum Refusal {
         /// The document the run was written in.
         origin: String,
     },
+    /// The file is a draft that was written again each time it was read, so
+    /// no reading of it is of one state (TREE-RECORD-1570).
+    Moving {
+        /// The document.
+        address: String,
+    },
     /// The folder the reader keeps links in could not be written.
     Folder {
         /// The file or folder.
@@ -442,6 +455,7 @@ impl fmt::Display for Refusal {
             Refusal::UnknownCell { address } => write!(f, "{address} names a stored file in a form this build does not read"),
             Refusal::Stored { address, fault } => write!(f, "the file at {address} was not read: {fault}"),
             Refusal::WithheldRun { address, origin } => write!(f, "{address} holds words of {origin}, which is not yours to read"),
+            Refusal::Moving { address } => write!(f, "{address} was changed again each time it was read"),
             Refusal::Folder { path, error } => write!(f, "{}: {error}", path.display()),
         }
     }
@@ -637,7 +651,7 @@ impl<'a> Reader<'a> {
 
     /// Sends one frame and answers its document.
     pub(in crate::tree) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
-        match self.board.op(self.token, frame).map_err(Refusal::Halt)? {
+        match patiently(|| self.board.op(self.token, frame))? {
             Answer::Document(answer) => Ok(answer),
             Answer::Closed => Err(Refusal::SessionEnded),
         }
@@ -645,7 +659,7 @@ impl<'a> Reader<'a> {
 
     /// Sends one frame and answers it as a list, its entries left as bytes.
     pub(in crate::tree) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
-        self.board.op_list(self.token, frame).map_err(Refusal::Halt)?.ok_or(Refusal::SessionEnded)
+        patiently(|| self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)
     }
 
     /// Reads the change feed under this reader's session, handing each row to
@@ -994,6 +1008,22 @@ impl<'a> Reader<'a> {
         }
         Ok(saved)
     }
+}
+
+/// How long a busy board is waited for before each time it is asked again
+/// (SOURCE-CLIENT-1387, SOURCE-CLIENT-1640).
+const PAUSES: [Duration; 3] = [Duration::from_millis(200), Duration::from_millis(500), Duration::from_millis(1000)];
+
+/// Asks by `ask`, and again after each of [`PAUSES`] where the board answers
+/// that it is busy and took nothing of the request.
+fn patiently<T>(ask: impl Fn() -> Result<T, Halt>) -> Result<T, Refusal> {
+    for pause in PAUSES {
+        match ask() {
+            Err(Halt::Refused(refused)) if refused.is_busy() => std::thread::sleep(pause),
+            asked => return asked.map_err(Refusal::Halt),
+        }
+    }
+    ask().map_err(Refusal::Halt)
 }
 
 /// Returns the unit span at `address`, as a slot of a query takes it.

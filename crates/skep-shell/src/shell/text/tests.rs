@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use skep_client::dial::{DialError, MAX_ANSWER_BYTES};
 use skep_client::halt::Refused;
+use skep_client::search::MAX_DELIVERY_ITEMS;
 
 use super::*;
 
@@ -764,7 +765,7 @@ fn an_answer_the_adapter_does_not_read_is_never_taken_for_a_drafts() {
 /// and a draft past the cap is refused before any part is read.
 #[test]
 fn a_draft_past_one_delivery_is_read_in_parts_typed_against_the_first_read() {
-    let budget = READ_POSITIONS as usize;
+    let budget = MAX_DELIVERY_ITEMS as usize;
     let text = format!("{}é\nlet word = 1;\n", "a".repeat(budget - 1));
     let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let extent = |n: u64| Ok(json!({"resp": "span_set", "as_of": READ_AT, "set": [{"start": "1.1", "width": format!("0.{n}")}]}));
@@ -779,9 +780,9 @@ fn a_draft_past_one_delivery_is_read_in_parts_typed_against_the_first_read() {
     let answer = replace_text(&script, &json!({"doc": DOC, "old": "let word", "new": "let name"})).expect("an answer");
     let word = ordinal_of(&text, "word");
     assert_eq!(answer.value, json!({"outcome": "replaced", "doc": DOC, "ordinal": word.to_string(), "removed": "4", "inserted": "4", "addr": MINTED, "at": 60}));
-    let rest = text.len() as u64 - READ_POSITIONS;
+    let rest = text.len() as u64 - MAX_DELIVERY_ITEMS;
     let sent = script.sent_past(2);
-    assert_eq!(sent[..2], [text_read(1, READ_POSITIONS), text_read(READ_POSITIONS + 1, rest)]);
+    assert_eq!(sent[..2], [text_read(1, MAX_DELIVERY_ITEMS), text_read(MAX_DELIVERY_ITEMS + 1, rest)]);
     assert_eq!(sent[2..].iter().map(less_id).collect::<Vec<_>>(), [edit_frame(&[frames::minted(word, 4, "name")])]);
     let script = Script::of([vec![draft(), extent(text.len() as u64 + 1)], parts()].concat());
     let answer = replace_text(&script, &json!({"doc": DOC, "old": "let word", "new": "let name"})).expect("an answer");
@@ -1045,7 +1046,7 @@ fn measure_the_find_and_the_trim() {
             text.push_str(&format!("    let value_{line:06} = compute({line:06});\n"));
             line += 1;
         }
-        let parts: Vec<Value> = text.as_bytes().chunks(READ_POSITIONS as usize).map(|part| json!({"content": String::from_utf8_lossy(part)})).collect();
+        let parts: Vec<Value> = text.as_bytes().chunks(MAX_DELIVERY_ITEMS as usize).map(|part| json!({"content": String::from_utf8_lossy(part)})).collect();
         let (old, new) = (format!("compute({:06})", line / 2), format!("combine({:06})", line / 2));
         let (mut reading, mut finding) = (Vec::new(), Vec::new());
         for _ in 0..runs {

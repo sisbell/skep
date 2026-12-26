@@ -50,7 +50,10 @@
 //! that ends uploads typed at a pseudo-terminal; `trees` drives the
 //! twenty-seventh, `skep trees` — the list of an account that holds none, and
 //! of one with a finished tree and two whose import stopped, to its owner and
-//! to a guest; `tidy` reads
+//! to a guest; `export` drives the twenty-eighth, `skep export` — a commit
+//! written out and held to git's own tree of it, a working folder that names
+//! its own settings, each ending by its exit and its document, and the folder
+//! that an export did not finish; `tidy` reads
 //! the crate's own source for the arrangement `src/main.rs` states.
 
 mod ceremonies;
@@ -59,6 +62,7 @@ mod common;
 mod console;
 mod deposit;
 mod dev;
+mod export;
 mod hint;
 mod hire;
 mod hostile;

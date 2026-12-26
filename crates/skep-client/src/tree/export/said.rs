@@ -1,0 +1,631 @@
+//! What an export says: its sentences, its rows and its document.
+//!
+//! What was set aside and what was left stand first, since a person can lose
+//! sight of nothing else (TREE-RECORD-1592, TREE-RECORD-1593); then the state
+//! the folder holds; then what a build may miss in it. What the state leaves
+//! out, and that no `.gitattributes` was applied, are said whole at a first
+//! export and in a few words after it (TREE-RECORD-1615, TREE-RECORD-1616); the
+//! document has them whole each time.
+//!
+//! **The act for a copy.** Each copy set aside is named with what brings it in:
+//! the labelled re-import from where it stands, by its own base; or an import
+//! under another path, where the state has no place for it
+//! (TREE-RECORD-1594 to TREE-RECORD-1598, TREE-RECORD-1804). An act that this
+//! build lacks is named all the same, and said to be lacking
+//! (TREE-RECORD-1811). In a look no act that writes is named
+//! (TREE-RECORD-1805).
+
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+
+use serde_json::{json, Map, Value};
+
+use super::aside::Kept;
+use super::disk::{self as looks, above, cut, place, Seen, Way};
+use super::plan::{Plan, Recorded};
+use super::{Answer, Ending, Left, Next, NotRendered, RefusedPath};
+use crate::hex;
+use crate::sheet::shell_word;
+use crate::text::MAX_DRAFT_POSITIONS;
+use crate::tree::names::{Entry, Names};
+use crate::tree::plan::said::{bytes, sentence};
+use crate::tree::read::{Found, LeftOutBy, Notice};
+use crate::tree::record::{Base, Fault, Hash, Held, Kind, CONFIG, FOLDER};
+use crate::tree::source::class::{is_text, BINARY_FIRST_BYTES};
+use crate::tree::source::shown;
+
+/// A line that a person can run in the folder's root, and whether this build
+/// has the act.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Act {
+    /// The line.
+    pub command: String,
+    /// Whether this build of skep has it.
+    pub stands: bool,
+}
+
+impl Act {
+    /// Returns a line of an act that this build does not have yet.
+    fn lacking(command: String) -> Act {
+        Act { command, stands: false }
+    }
+
+    fn value(&self) -> Value {
+        json!({"command": self.command, "in_this_build": self.stands})
+    }
+}
+
+/// A copy set aside, with the acts that bring it in, the first one first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// The copy.
+    pub copy: Kept,
+    /// The acts.
+    pub acts: Vec<Act>,
+    /// What is to be known before one of them: that a target is relative, or
+    /// which two targets there are.
+    pub note: Option<String>,
+    /// Whether an earlier run set it aside, and it stands since.
+    pub earlier: bool,
+}
+
+/// A new file that holds the bytes of a file that was gone here
+/// (SOURCE-CLIENT-1562).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    /// The path that was gone.
+    pub gone: String,
+    /// The new file's.
+    pub new: String,
+}
+
+// ── the acts for a copy ───────────────────────────────────────────────────
+
+/// Returns whether the state has a file or a symlink above `path`.
+fn stands_beneath_a_name(names: &Names, path: &str) -> bool {
+    above(path).any(|name| names.at(name).is_some())
+}
+
+/// Returns whether the state has a folder at `path`.
+fn is_a_folder(names: &Names, path: &str) -> bool {
+    names.iter().any(|entry| entry.path().strip_prefix(path).is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// Returns a name near `path` that neither the state nor the folder has: in the
+/// same folder, or in the nearest above it that is one, which `beside` forbids.
+fn another_path(names: &Names, folder: &Path, path: &str, beside: bool) -> Option<String> {
+    let (own, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let mut within = own;
+    while !within.is_empty() && (names.at(within).is_some() || stands_beneath_a_name(names, within)) {
+        if beside {
+            return None;
+        }
+        within = within.rsplit_once('/').map_or("", |(above, _)| above);
+    }
+    // The part after a dot that opens the name is no ending.
+    let (stem, ending) = match name.rfind('.').filter(|at| *at > 0) {
+        Some(at) => name.split_at(at),
+        None => (name, ""),
+    };
+    (2u32..).map(|n| if within.is_empty() { format!("{stem}-{n}{ending}") } else { format!("{within}/{stem}-{n}{ending}") }).find(|path| {
+        names.at(path).is_none() && !is_a_folder(names, path) && fs::symlink_metadata(place(folder, path)).is_err()
+    })
+}
+
+impl Row {
+    /// Returns the row of a copy, over the state that the folder now holds.
+    pub(super) fn of(copy: &Kept, names: &Names, folder: &Path, look: bool) -> Row {
+        let mut row = Row { copy: copy.clone(), acts: Vec::new(), note: None, earlier: false };
+        if !look {
+            row.fill(names, folder);
+        }
+        row
+    }
+
+    /// Returns the row of a copy where no state was read: which act brings it in
+    /// goes by what the state has at its path.
+    pub(super) fn with_no_state(copy: Kept) -> Row {
+        Row { copy, acts: Vec::new(), note: None, earlier: true }
+    }
+
+    fn fill(&mut self, names: &Names, folder: &Path) {
+        let copy = &self.copy.clone();
+        let replace = |at: &str| Act::lacking(format!("skep import --replace {}", shell_word(at)));
+        let (Some(path), target) = (copy.path.as_deref(), copy.base.as_ref().and_then(|made| match &made.entry.kind {
+            Kind::Symlink { target } => Some(target),
+            Kind::File { .. } => None,
+        })) else {
+            // A file that nothing says the path of: the person names one.
+            self.acts = vec![Act::lacking(format!("skep import {}", shell_word(&copy.at)))];
+            return;
+        };
+        let held = names.at(path);
+        let no_place = held.is_none() && (is_a_folder(names, path) || stands_beneath_a_name(names, path));
+        let elsewhere = match (&copy.base, target) {
+            (Some(_), Some(base)) => match (held, &copy.kind) {
+                (Some(Entry::File(_)), _) => true,
+                (None, _) => no_place,
+                (Some(Entry::Symlink(now)), _) if now.target == *base => false,
+                // The tree has pointed it elsewhere since.
+                (Some(Entry::Symlink(now)), Kind::Symlink { target }) => {
+                    self.note = Some(format!("The tree has pointed {} at {} since it was {}, so the copy itself is not taken back in. To mean the copy's target all the same, point the new symlink there and bring that in", shown(path.as_bytes()), shown(&now.target), shown(base)));
+                    let (to, at) = (String::from_utf8_lossy(target), shell_word(path));
+                    self.acts = vec![Act::lacking(format!("ln -sfn {} {at} && skep import --replace {at}", shell_word(&to)))];
+                    return;
+                }
+                (Some(Entry::Symlink(_)), Kind::File { .. }) => true,
+            },
+            (Some(made), None) => made.entry.document.as_ref().is_none_or(|document| names.of(document).is_none()),
+            (None, _) => no_place,
+        };
+        if elsewhere || (copy.base.is_none() && held.is_some()) {
+            self.under_another_path(names, folder, path);
+        }
+        if !elsewhere {
+            self.acts.push(replace(&self.copy.at));
+        }
+    }
+
+    /// Names the import of the copy under another path, as the person's own new
+    /// file (TREE-RECORD-1597, TREE-RECORD-1598, TREE-RECORD-1801).
+    fn under_another_path(&mut self, names: &Names, folder: &Path, path: &str) {
+        let at = shell_word(&self.copy.at);
+        let relative = matches!(&self.copy.kind, Kind::Symlink { target } if !target.starts_with(b"/"));
+        let Some(other) = another_path(names, folder, path, relative) else {
+            self.note = Some("Its target is relative, and leads elsewhere from another folder, so no other name is offered for it".to_string());
+            return;
+        };
+        let to = shell_word(&other);
+        let runs = matches!(self.copy.kind, Kind::File { executable: true });
+        let text = matches!(self.copy.kind, Kind::File { .. }) && opens_as_text(&place(folder, &self.copy.at));
+        self.acts.push(Act::lacking(if text && !runs { format!("skep import --path {to} - < {at}") } else { format!("mv {at} {to} && skep import {to}") }));
+    }
+
+    /// Says where the copy stands, what it was made from, that it is the only
+    /// one, and what brings it in (SOURCE-CLIENT-1097).
+    fn line(&self) -> String {
+        let copy = &self.copy;
+        let at = shown(copy.at.as_bytes());
+        let mut line = match (&copy.path, self.earlier) {
+            (Some(path), false) => format!("Set aside: {}, which somebody wrote, now stands at {at}", shown(path.as_bytes())),
+            (Some(path), true) => format!("Set aside before: {}, which somebody wrote, still stands at {at}", shown(path.as_bytes())),
+            (None, false) => format!("Set aside: a file that stood among skep's own, and that nothing there named, now stands at {at}"),
+            (None, true) => format!("Set aside before: a file of which nothing says where it stood still stands at {at}"),
+        };
+        line += &match &copy.base {
+            Some(made) => match (&made.entry.kind, made.entry.version.as_ref(), made.entry.document.as_ref()) {
+                (Kind::Symlink { target }, ..) => format!(". It stood in the place of a symlink to {}", shown(target)),
+                (_, Some(version), _) => format!(". It was made from {version}"),
+                (_, None, Some(document)) => format!(". It was made from {document}{}", made.entry.at.map_or_else(String::new, |at| format!(" as it was at position {at}"))),
+                (_, None, None) => String::new(),
+            },
+            None if copy.unknown && copy.path.is_some() => ". Whether it was an edit of the tree's file is not known, since the folder's list had been lost".to_string(),
+            None if copy.unknown => ". What it was made from is not known".to_string(),
+            None => ". It is a new file, made from nothing of the tree's".to_string(),
+        };
+        line += ". It is the only copy there is: deleting this folder takes it away, and so do `git clean -fdx` and `git clean -fdX`, and `git stash -a` until `git stash pop`.";
+        if let Some(note) = &self.note {
+            line += &format!(" {note}{}", if self.acts.is_empty() { "." } else { ":" });
+        }
+        line + &named(&self.acts, if self.note.is_some() { "" } else { "To bring it in: " })
+    }
+
+    fn value(&self) -> Value {
+        let copy = &self.copy;
+        let base = copy.base.as_ref().map(|made| {
+            let target = match &made.entry.kind {
+                Kind::Symlink { target } => text_or_hex(target),
+                Kind::File { .. } => Value::Null,
+            };
+            json!({"document": made.entry.document, "version": made.entry.version, "position": made.entry.at, "target": target, "origin": made.board.0, "chain": made.board.1})
+        });
+        json!({"path": copy.path, "copy": copy.at, "base": base, "unknown": copy.unknown, "earlier": self.earlier, "acts": self.acts.iter().map(Act::value).collect::<Vec<Value>>(), "note": self.note})
+    }
+}
+
+/// Returns ` To bring it in: a, or b.`, with the word that this build has none
+/// of them yet; nothing where there is none.
+fn named(acts: &[Act], opens: &str) -> String {
+    if acts.is_empty() {
+        return String::new();
+    }
+    let commands: Vec<String> = acts.iter().map(|act| format!("`{}`", act.command)).collect();
+    let lacks = match acts {
+        _ if acts.iter().all(|act| act.stands) => "",
+        [_] => ", which this build of skep does not have yet",
+        _ => ", neither of which this build of skep has yet",
+    };
+    format!(" {opens}{}{lacks}.", commands.join(", or "))
+}
+
+/// Returns whether the file at `at` opens as a text (TREE-RECORD-1077).
+fn opens_as_text(at: &Path) -> bool {
+    let mut opening = Vec::new();
+    fs::File::open(at).and_then(|file| file.take(BINARY_FIRST_BYTES as u64).read_to_end(&mut opening)).is_ok() && is_text(&opening)
+}
+
+/// Returns bytes as a document gives them: their text, or an object of their
+/// hexadecimal where they are none.
+fn text_or_hex(bytes: &[u8]) -> Value {
+    std::str::from_utf8(bytes).map_or_else(|_| json!({"hex": hex::encode(bytes)}), |text| json!(text))
+}
+
+// ── a rename made by hand ─────────────────────────────────────────────────
+
+/// Pairs each file that is written again, since the folder lacks it, with every
+/// new file here that holds its bytes, where they are not empty
+/// (SOURCE-CLIENT-1562, SOURCE-CLIENT-1359).
+///
+/// The folder is walked only where a file is gone, and a file read only where
+/// it has the size of one. What cannot be looked at is paired with nothing: it
+/// is the person's, and no reason to stop.
+pub(super) fn renamed(held: &Held, recorded: &Recorded, plan: &Plan<'_>, names: &Names) -> Result<Vec<Pair>, Fault> {
+    let gone: Vec<(&str, u64, &Hash)> = plan
+        .wants
+        .iter()
+        .filter(|want| want.again)
+        .filter_map(|want| {
+            let entry = want.takes.as_ref().filter(|entry| matches!(entry.kind, Kind::File { .. }))?;
+            Some((entry.path.as_str(), entry.stat?.0.size, &entry.hash))
+        })
+        .filter(|(_, size, _)| *size > 0)
+        .collect();
+    if gone.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut pairs = Vec::new();
+    let mut folders = vec![String::new()];
+    while let Some(within) = folders.pop() {
+        let Ok(Way::To(dir)) = looks::folder(held, &within) else { continue };
+        for name in dir.names().unwrap_or_default() {
+            let Some(name) = name.to_str().filter(|name| ![FOLDER, ".git"].contains(name)) else { continue };
+            let path = if within.is_empty() { name.to_string() } else { format!("{within}/{name}") };
+            let own = OsStr::new(cut(&path).1);
+            match looks::look_in(&dir, own).unwrap_or(Seen::Nothing) {
+                // One with a record of its own is another's.
+                Seen::Folder if dir.enter(own).and_then(|inner| inner.enter(OsStr::new(FOLDER))).is_ok_and(|skeps| skeps.look(OsStr::new(CONFIG)).is_ok()) => {}
+                Seen::Folder => folders.push(path),
+                Seen::One(one) if !recorded.entries.contains_key(&path) && names.at(&path).is_none() && gone.iter().any(|(_, size, _)| *size == one.stat.size) => {
+                    let Some(reading) = looks::read_in(&dir, own)? else { continue };
+                    pairs.extend(gone.iter().filter(|(_, _, hash)| **hash == reading.hash).map(|(gone, ..)| Pair { gone: gone.to_string(), new: path.clone() }));
+                }
+                _ => {}
+            }
+        }
+    }
+    pairs.sort_by(|a, b| (&a.gone, &a.new).cmp(&(&b.gone, &b.new)));
+    Ok(pairs)
+}
+
+// ── the words ─────────────────────────────────────────────────────────────
+
+fn several(n: usize, one: &str, more: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { more })
+}
+
+/// Returns the rule by which a record says its paths were left out
+/// (TREE-RECORD-1071, TREE-RECORD-1632).
+fn rule_of(left: &LeftOutBy) -> String {
+    let (counts, options) = (&left.counts, &left.options);
+    let mut rule = Vec::new();
+    if counts.path > 0 {
+        rule.push(format!("{} whose names git would not check out", counts.path));
+    }
+    if counts.kind > 0 {
+        rule.push(format!("{} of a kind that no tree holds, a submodule, a pipe or an empty folder among them", counts.kind));
+    }
+    if counts.exclude > 0 {
+        let patterns = options.exclude.iter().flatten().map(|pattern| shown(pattern)).collect::<Vec<String>>().join(", ");
+        rule.push(format!("{} by the patterns given, {patterns}", counts.exclude));
+    }
+    if counts.ignore > 0 {
+        rule.push(format!("{} by the ignore files", counts.ignore));
+    }
+    if counts.binary > 0 {
+        let why = match (options.no_uploads, options.per_file_cap) {
+            (Some(true), _) => "for want of an upload, on a board that took none".to_string(),
+            (_, Some(cap)) => format!("past the {} that one file might have", bytes(cap)),
+            _ => "by their size".to_string(),
+        };
+        rule.push(format!("{} that are no text, {why}", counts.binary));
+    }
+    rule.join("; ")
+}
+
+impl Answer {
+    /// Returns a line for each path that a refusal concerns.
+    pub(super) fn refused_lines(&self) -> Vec<String> {
+        self.refused_paths.iter().map(RefusedPath::line).collect()
+    }
+
+    /// Returns a line for each file set aside.
+    pub(super) fn kept_lines(&self) -> Vec<String> {
+        self.kept_files.iter().map(Row::line).collect()
+    }
+
+    fn left_lines(&self) -> Vec<String> {
+        let line = |left: &Left| {
+            let what = if left.unknown { "is not as the state has it, and whether it was edited here is not known, since the folder's list had been lost" } else { "was edited here, and is left as it stands: skep does not hold the edit" };
+            let acts = self.acts_of(left);
+            let opens = if acts.len() == 1 { "To take it back: " } else { "To take it back, or to bring it in: " };
+            format!("{} {what}.{}", shown(left.path.as_bytes()), named(&acts, opens))
+        };
+        self.left.iter().map(line).collect()
+    }
+
+    /// Returns the acts there are for an edited file: the take-back first, and
+    /// then, but in a look, the labelled re-import (SOURCE-CLIENT-1352).
+    fn acts_of(&self, left: &Left) -> Vec<Act> {
+        let path = shell_word(&left.path);
+        let mut acts = vec![Act::lacking(format!("skep export --discard {path}"))];
+        if self.published == Some(true) {
+            acts.push(Act::lacking(format!("skep import --replace {path}")));
+        }
+        acts
+    }
+
+    /// Fills in what a run that ended well says.
+    pub(super) fn say(&mut self, found: &Found, first: bool, follows: bool) {
+        let mut said = self.kept_lines();
+        said.extend(self.left_lines());
+        let look = !found.acted.tree.published;
+        for Pair { gone, new } in &self.renamed {
+            let (gone, new) = (shown(gone.as_bytes()), shown(new.as_bytes()));
+            let act = if look { String::new() } else { format!(" Where it is that file renamed, `skep mv {} {}` gives the file its new name, which this build of skep does not have yet.", shell_word(&gone), shell_word(&new)) };
+            said.push(format!("{new} holds what {gone} held, and {gone} was gone here and stands again.{act}"));
+        }
+        // A first export opens with what the folder is (SOURCE-CLIENT-1334).
+        let what_it_is = self.what_it_is(look, first, follows);
+        if first {
+            said.extend(what_it_is.iter().cloned());
+        }
+        said.push(self.state_line(first));
+        for (was, is) in &self.respelled {
+            said.push(format!("{} is spelled {} now, as the state has it.", shown(was.as_bytes()), shown(is.as_bytes())));
+        }
+        for path in &self.emptied {
+            said.push(format!("The folder {} held nothing, and stood where the state has a file: it was taken away.", shown(path.as_bytes())));
+        }
+        for file in &self.not_rendered {
+            said.push(format!("Left out: {} holds {}, which this build of skep does not know, so it is not written here. A newer build can write it.", shown(file.path.as_bytes()), kinds_of(file)));
+        }
+        said.extend(found.acted.notices.iter().filter_map(|notice| notice_line(notice, &found.acted.tree.address)));
+        if !found.others.is_empty() {
+            said.push(format!("Other states of the same commit: {}.", found.others.join(", ")));
+        }
+        if !first {
+            said.extend(what_it_is);
+        }
+        said.extend(self.left_out_lines(first));
+        if !self.not_applied.is_empty() {
+            let n = several(self.not_applied.len(), "`.gitattributes` file", "`.gitattributes` files");
+            said.push(if first {
+                format!(
+                    "Not applied: {}. Every file stands here as it is stored, where a `git checkout` converts line ends and runs filters by {}.",
+                    self.not_applied.iter().map(|path| shown(path.as_bytes())).collect::<Vec<String>>().join(", "),
+                    if self.not_applied.len() == 1 { "it" } else { "them" }
+                )
+            } else {
+                format!("{n} not applied.")
+            });
+        }
+        if first && !look {
+            let files = found.state.names().iter().filter(|entry| matches!(entry, Entry::File(_)));
+            said.extend(self.too_large(files.map(Entry::path)));
+        }
+        self.said = said;
+    }
+
+    /// Says which state the folder holds, what was done for it, and what of the
+    /// folder is not that state.
+    fn state_line(&self, first: bool) -> String {
+        let folder = self.folder.as_ref().map_or_else(String::new, |folder| shown(folder.as_os_str().as_encoded_bytes()));
+        let state = self.snapshot.as_ref().map_or("", |state| state.snapshot.as_str());
+        let tree = self.tree.as_deref().unwrap_or_default();
+        let kind = if self.published == Some(true) { "the published tree" } else { "the private tree" };
+        let but = match self.left.len() {
+            0 => String::new(),
+            1 => ", but for the one file named above".to_string(),
+            n => format!(", but for the {n} files named above"),
+        };
+        let mut line = format!("{folder} holds the state {state} of {kind} {tree}{but}.");
+        if self.ending == Ending::Unchanged {
+            return line + " Nothing was to be written.";
+        }
+        let again = self.again.len();
+        line += &format!(" Written: {}", several(self.written.len(), "path", "paths"));
+        if again > 0 {
+            line += &format!(", {again} of them again, since {} gone here", if again == 1 { "it was" } else { "they were" });
+        }
+        line += &format!(". Removed: {}.", several(self.removed.len(), "path", "paths"));
+        match &self.before {
+            Some(before) if before.snapshot != state => line += &format!(" It was at {} before; to go back: `skep export --at {}` in this folder.", before.snapshot, before.snapshot),
+            None if !first => line += " It was at no state before: its first export had not ended.",
+            _ => {}
+        }
+        line
+    }
+
+    /// Says what the folder is, and what changes the tree
+    /// (SOURCE-CLIENT-1262, SOURCE-CLIENT-1334, TREE-RECORD-1802).
+    fn what_it_is(&self, look: bool, first: bool, follows: bool) -> Vec<String> {
+        const OUTPUT: &str = "The folder is output, for a build or a test to run on: an edit made in it is not kept in skep.";
+        if !first {
+            return vec![OUTPUT.to_string()];
+        }
+        let mut lines = vec![OUTPUT.to_string()];
+        if look {
+            lines.push("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files with `skep import --published`, which this build of skep does not have yet.".to_string());
+            lines.push("The tree is private, and this folder is not kept so by skep: whoever may read the folder can read the tree's files here.".to_string());
+        } else if follows {
+            lines.push("The tree is published, and follows a git repository: it is changed there.".to_string());
+        } else {
+            lines.push("The tree is published. It is changed through skep: by `skep edit-text`, on the page, and with a new file by `skep import <path>`; of these this build of skep has the page alone.".to_string());
+        }
+        lines
+    }
+
+    /// Says what the state leaves out, a line for each record that says it
+    /// (TREE-RECORD-1615).
+    fn left_out_lines(&self, first: bool) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for left in self.left_out.records.iter().filter(|left| left.counts.sum() > 0) {
+            let n = left.counts.sum() as usize;
+            lines.push(if first { format!("This state leaves out {}, by the rule its record states: {}.", several(n, "path", "paths"), rule_of(left)) } else { format!("This state leaves out {}.", several(n, "path", "paths")) });
+        }
+        if let Some((snapshot, why)) = &self.left_out.unsaid {
+            lines.push(format!("What the state {snapshot} leaves out is not known: {why}."));
+        }
+        lines
+    }
+
+    /// Names each of the files at `paths` that is too long to be edited, with the
+    /// act that is left for it (SOURCE-CLIENT-1335).
+    pub(super) fn too_large<'p>(&self, paths: impl Iterator<Item = &'p str>) -> Vec<String> {
+        let Some(folder) = &self.folder else { return Vec::new() };
+        let mut lines = Vec::new();
+        for path in paths {
+            let at = place(folder, path);
+            let size = fs::symlink_metadata(&at).map_or(0, |seen| seen.len());
+            if size > MAX_DRAFT_POSITIONS && opens_as_text(&at) {
+                lines.push(format!(
+                    "{} is {}, past the {} that a verb that edits takes. What is left for it is to edit it here and bring it in by `skep import --replace {}`, which this build of skep does not have yet.",
+                    shown(path.as_bytes()),
+                    bytes(size),
+                    bytes(MAX_DRAFT_POSITIONS),
+                    shell_word(path)
+                ));
+            }
+        }
+        lines
+    }
+
+    /// Returns what changed as rows of text, a path to each, the files set
+    /// aside and left first. `from_here` spells a path of the folder's as the
+    /// reader would type it (SOURCE-CLIENT-1590).
+    pub fn rows(&self, from_here: impl Fn(&str) -> String) -> Vec<String> {
+        let path = |path: &str| shown(from_here(path).as_bytes());
+        let row = |what: &str, of: &str| format!("{what:<9}  {}", path(of));
+        let again: BTreeSet<&String> = self.again.iter().collect();
+        let mut rows: Vec<String> = self.kept_files.iter().map(|kept| format!("{:<9}  {}  {}", "set aside", kept.copy.path.as_deref().map_or_else(|| "-".to_string(), path), path(&kept.copy.at))).collect();
+        rows.extend(self.left.iter().map(|left| row("left", &left.path)));
+        rows.extend(self.not_rendered.iter().map(|file| row("left out", &file.path)));
+        rows.extend(self.removed.iter().map(|removed| row("removed", removed)));
+        rows.extend(self.written.iter().map(|written| row(if again.contains(written) { "again" } else { "written" }, written)));
+        rows
+    }
+
+    /// Returns the whole answer as one document, `next` the line that comes
+    /// next (SOURCE-CLIENT-1680 to SOURCE-CLIENT-1685).
+    ///
+    /// Each path is from the folder's root.
+    pub fn document(&self, next: Option<&str>) -> Value {
+        let left_out: Vec<Value> = self
+            .left_out
+            .records
+            .iter()
+            .map(|left| {
+                let counts = &left.counts;
+                json!({
+                    "state": left.snapshot,
+                    "paths": counts.sum(),
+                    "rule": rule_of(left),
+                    "counts": {"path": counts.path, "kind": counts.kind, "exclude": counts.exclude, "ignore": counts.ignore, "binary": counts.binary},
+                    "exclude": left.options.exclude.as_ref().map(|patterns| patterns.iter().map(|pattern| text_or_hex(pattern)).collect::<Vec<Value>>()),
+                    "per_file_cap": left.options.per_file_cap,
+                    "no_uploads": left.options.no_uploads,
+                })
+            })
+            .collect();
+        let not_known = self.left_out.unsaid.as_ref().map(|(snapshot, why)| json!({"state": snapshot, "why": why}));
+        json!({
+            "outcome": self.ending.word(),
+            "ending": self.ending.word(),
+            "next": next.map(|command| json!({"command": command, "same": self.next == Some(Next::Same)})),
+            "tree": self.tree,
+            "published": self.published,
+            "folder": self.folder.as_ref().map(|folder| text_or_hex(folder.as_os_str().as_encoded_bytes())),
+            "snapshot": self.snapshot.as_ref().map(Base::value),
+            "before": self.before.as_ref().map(Base::value),
+            "written": self.written,
+            "removed": self.removed,
+            "again": self.again,
+            "left": self.left.iter().map(|left| json!({"path": left.path, "unknown": left.unknown, "acts": self.acts_of(left).iter().map(Act::value).collect::<Vec<Value>>()})).collect::<Vec<Value>>(),
+            "respelled": self.respelled.iter().map(|(was, is)| json!({"was": was, "is": is})).collect::<Vec<Value>>(),
+            "emptied": self.emptied,
+            "kept_files": self.kept_files.iter().map(Row::value).collect::<Vec<Value>>(),
+            "renamed": self.renamed.iter().map(|pair| json!({"gone": pair.gone, "new": pair.new})).collect::<Vec<Value>>(),
+            "left_out": left_out,
+            "left_out_not_known": not_known,
+            "not_applied": self.not_applied,
+            "not_rendered": self.not_rendered.iter().map(|file| json!({"path": file.path, "kinds": file.kinds})).collect::<Vec<Value>>(),
+            "refused_paths": self.refused_paths.iter().map(RefusedPath::value).collect::<Vec<Value>>(),
+            "said": self.said,
+        })
+    }
+}
+
+impl RefusedPath {
+    fn line(&self) -> String {
+        let mut line = shown(self.path.as_bytes());
+        if let Some(positions) = &self.positions {
+            line += &match positions.end - positions.start {
+                1 => format!(", at position {}", positions.start),
+                _ => format!(", at positions {} to {}", positions.start, positions.end - 1),
+            };
+        }
+        line += &format!(": {}", self.why);
+        if let Some(cell) = &self.file {
+            line += &format!(". It is {}, blake3 {}: a copy with that hash is the file", bytes(cell.size), hex::encode(&cell.hash));
+            if let Some(commit) = &self.commit {
+                line += &format!(", and the git commit {commit} holds one");
+            }
+        }
+        line + "."
+    }
+
+    fn value(&self) -> Value {
+        let mut members = Map::new();
+        let mut put = |name: &str, value: Value| drop(members.insert(name.to_string(), value));
+        put("path", json!(self.path));
+        put("why", json!(self.why));
+        if let Some(positions) = &self.positions {
+            put("from", json!(positions.start));
+            put("to", json!(positions.end - 1));
+        }
+        if let Some((document, owner)) = &self.withheld {
+            put("document", json!(document));
+            put("owner", json!(owner));
+        }
+        if let Some(cell) = &self.file {
+            put("blake3", json!(hex::encode(&cell.hash)));
+            put("size", json!(cell.size));
+            put("commit", json!(self.commit));
+        }
+        Value::Object(members)
+    }
+}
+
+fn kinds_of(file: &NotRendered) -> String {
+    file.kinds.join(" and ")
+}
+
+/// Returns the words of a fact about the state (SOURCE-CLIENT-1303 to
+/// SOURCE-CLIENT-1306).
+fn notice_line(notice: &Notice, tree: &str) -> Option<String> {
+    Some(match notice {
+        Notice::NotCurrent { current: Some(current) } => format!("This is an older state of {tree}. The current one is {current}."),
+        Notice::NotCurrent { current: None } => format!("The tree {tree} has no current state."),
+        Notice::NeverCurrent => "This state was never the current one.".to_string(),
+        Notice::TakenBack { at } => format!("The tree's owner took this state back{}.", at.map_or_else(String::new, |at| format!(", at position {at}"))),
+        Notice::OffTheListing => "This tree's owner has taken it off their list.".to_string(),
+        Notice::PinsNothing => return None,
+        Notice::StatementsRefused { snapshots } => {
+            let named: Vec<String> = snapshots.iter().map(|(snapshot, fault)| format!("{snapshot}, whose statement {fault}")).collect();
+            sentence(&format!("what these states are of was not read, and the commit may be one of theirs too: {}", named.join("; ")))
+        }
+    })
+}

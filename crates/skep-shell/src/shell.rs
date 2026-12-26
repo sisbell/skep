@@ -2393,7 +2393,7 @@ impl Shell {
             (Arc::clone(&session.board), Some(session))
         };
         let headers = session.iter().map(|s| ("Skepd-Session".to_string(), s.token.as_str().to_string())).collect();
-        let head = RequestHead { method: Method::Get, path: format!("/blob?i={i}"), headers, content_length: None };
+        let head = RequestHead { method: Method::Get, path: format!("/blob?i={i}"), headers, content_length: None, awaited: 0 };
         let mut empty = std::io::empty();
         let resp = board.dialer().stream(board.dialed(), &head, &mut empty, &mut |_| {}).map_err(Refusal::Unreachable)?;
         if resp.headers.get("Skepd-Session").is_some_and(|v| v.trim() == "closed") {

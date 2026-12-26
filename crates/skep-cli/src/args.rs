@@ -10,7 +10,8 @@
 //! of the registrar's four — `review`, `approve`, `deny` and `set-policy`,
 //! the twenty-second to the twenty-fifth (REG-4.107) — or `import`, the
 //! twenty-sixth (TREE-RECORD-1708), or `trees`, the twenty-seventh
-//! (SOURCE-CLIENT-1129), and is judged against
+//! (SOURCE-CLIENT-1129), or `export`, the twenty-eighth
+//! (SOURCE-CLIENT-1127), and is judged against
 //! `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
 //! row, a flag of another command's, a missing value, a value that is
@@ -35,7 +36,8 @@
 //! `SKEP_KEY`, `SKEP_PRINCIPAL`, `SKEP_SESSION` — read here and nowhere
 //! else in the crate, `SKEP_SESSION` by `session_env` alone, the one
 //! setting no flag carries (`tests/it/tidy.rs`) — and beside them
-//! `merge`'s `SKEP_MERGE_KIND` (`Line::merge_kind`), `resolve`'s
+//! `merge`'s `SKEP_MERGE_KIND` (`Line::merge_kind`), `export`'s
+//! `SKEP_TREE` (`Line::tree_named`), `resolve`'s
 //! `SKEP_ROOT_HINT` (`Line::root_hint`) and the dev binary's
 //! `SKEP_SEARCH_CORPUS`, each read here by the same rule ([`dev`]). The
 //! crate's README tables every setting both programs read — its flag, its
@@ -60,6 +62,15 @@ use std::path::PathBuf;
 use skep_client::board::Token;
 use skep_client::resolve::RootHint;
 use skep_client::Origin;
+
+/// The variable that names the board where `--board` does not.
+pub const BOARD_VARIABLE: &str = "SKEP_BOARD";
+
+/// The variable that names the principal where `--principal` does not.
+pub const PRINCIPAL_VARIABLE: &str = "SKEP_PRINCIPAL";
+
+/// The variable that names the tree where the line and the folder do not.
+pub const TREE_VARIABLE: &str = "SKEP_TREE";
 
 /// A usage refusal: what is wrong with the command line.
 ///
@@ -117,9 +128,9 @@ fn version_line(program: &str) -> String {
     )
 }
 
-/// One of the twenty-seven commands: the verb a command line opens with.
+/// One of the twenty-eight commands: the verb a command line opens with.
 ///
-/// The twenty-seven are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The twenty-eight are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -137,8 +148,9 @@ fn version_line(program: &str) -> String {
 /// clause of the door's policy) and `set-policy`, the twenty-fifth (the
 /// door's policy published as its next version; REG-4.131), `import`, the
 /// twenty-sixth (SOURCE-CLIENT-1126: a folder or a commit brought in as a
-/// private tree, or the plan of it), and `trees`, the twenty-seventh
-/// (SOURCE-CLIENT-1129: the trees an account holds). A command is
+/// private tree, or the plan of it), `trees`, the twenty-seventh
+/// (SOURCE-CLIENT-1129: the trees an account holds), and `export`, the
+/// twenty-eighth (SOURCE-CLIENT-1127: a tree written into a folder). A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -170,6 +182,7 @@ pub enum Command {
     SetPolicy,
     Import,
     Trees,
+    Export,
 }
 
 impl Command {
@@ -203,6 +216,7 @@ impl Command {
             Command::SetPolicy => "set-policy",
             Command::Import => "import",
             Command::Trees => "trees",
+            Command::Export => "export",
         }
     }
 }
@@ -225,11 +239,11 @@ pub struct Line<C> {
     pub command: C,
     values: HashMap<String, Vec<String>>,
     switches: Vec<String>,
-    /// The command's one operand, where its row takes one and it was given.
-    operand: Option<String>,
+    /// The command's operands, those its row takes that were given, in order.
+    operands: Vec<String>,
 }
 
-/// The `skep` command's line: one of the twenty-seven, and its flags.
+/// The `skep` command's line: one of the twenty-eight, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -244,12 +258,14 @@ const GLOBAL: [&str; 5] = ["--board", "--dir", "--key", "--principal", "--label"
 /// The flags are those beyond the program's global ones.
 struct Row<C> {
     command: C,
-    /// The one argument the command takes with no flag before it, as its
-    /// refusals and the help name it; `None` where it takes none.
+    /// The arguments the command takes with no flag before them, in their
+    /// order, each as its refusals and the help name it; empty where it takes
+    /// none.
     ///
-    /// It is the thing the command acts on — a request, a file — where a
-    /// person types the verb and then its object.
-    operand: Option<&'static str>,
+    /// The first is the thing the command acts on — a request, a file, a tree
+    /// — where a person types the verb and then its object; `export` alone
+    /// takes a second, the folder the tree is written to.
+    operands: &'static [&'static str],
     /// The flags that take one value.
     once: &'static [&'static str],
     /// The flags that take a value and repeat, every value kept in order.
@@ -320,8 +336,8 @@ impl Form {
             Form::AtMostWithin(flag, opener, most) if line.values(flag).len() > most && line.given(opener) => {
                 format!("`{flag}` is given at most {most} times at `{command} {opener}`")
             }
-            Form::NoOperand(flag) if line.given(flag) && line.operand.is_some() => {
-                format!("`{flag}` and `{}` belong to two forms of `{command}`: give one", line.operand.as_deref().unwrap_or_default())
+            Form::NoOperand(flag) if line.given(flag) && !line.operands.is_empty() => {
+                format!("`{flag}` and `{}` belong to two forms of `{command}`: give one", line.operand().unwrap_or_default())
             }
             Form::Instead(flag, words) if line.given(flag) => format!("`{flag}` is not read by `{command}`: {words}"),
             _ => return None,
@@ -330,11 +346,11 @@ impl Form {
     }
 }
 
-/// The grammar: the twenty-seven commands, each with its flags and its forms.
+/// The grammar: the twenty-eight commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
-/// `deny`, `set-policy`, `import` and `trees`, each
+/// `deny`, `set-policy`, `import`, `trees` and `export`, each
 /// with the flags §2.2 gives it and `HELP` documents, and the rules its
 /// forms hold them to — the forms the record's synopses draw:
 /// `keygen --anchors` (§2.2), `claim`'s notebook walk or `--hosted` (§4.5),
@@ -387,7 +403,9 @@ impl Form {
 /// and the two ways out of an import that stopped, apart: `--continue`,
 /// which takes the options it was started with, and `--abandon`, which takes
 /// none of them and, inside it, `--tree`, an address in the place of the
-/// folder; `trees`' is `--account`, once. An operand is the one
+/// folder; `trees`' is `--account`, once; `export`'s is its two operands,
+/// the tree and the folder, and `--at` and `--commit`, once each and apart:
+/// which state is written. An operand is the one
 /// argument a command takes with no flag before it: the thing its verb
 /// acts on, read where a row names one and refused a second.
 /// That a side and `--doc` are required at `merge`, a reader at `share`,
@@ -398,10 +416,10 @@ impl Form {
 /// `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's
 /// judgment, as `retire` judges its `--fingerprint`: no form says "one of".
-const GRAMMAR: [Row<Command>; 27] = [
+const GRAMMAR: [Row<Command>; 28] = [
     Row {
         command: Command::Keygen,
-        operand: None,
+        operands: &[],
         once: &[],
         repeated: &["--anchor-label", "--anchor-out"],
         switches: &["--payload", "--anchors", "--paper"],
@@ -415,21 +433,21 @@ const GRAMMAR: [Row<Command>; 27] = [
     },
     Row {
         command: Command::Claim,
-        operand: None,
+        operands: &[],
         once: &["--name", "--hosted"],
         repeated: &["--anchor-out"],
         switches: &["--paper"],
         forms: &[Form::Apart("--hosted", "--name"), Form::Apart("--hosted", "--anchor-out"), Form::Apart("--hosted", "--paper"), Form::AtMost("--anchor-out", 2)],
     },
-    Row { command: Command::Session, operand: None, once: &["--close"], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::Fingerprint, operand: None, once: &["--select"], repeated: &[], switches: &["--payload"], forms: &[] },
-    Row { command: Command::Verify, operand: None, once: &["--payload"], repeated: &["--anchor"], switches: &[], forms: &[] },
-    Row { command: Command::Health, operand: None, once: &[], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::Bind, operand: None, once: &["--account", "--payload"], repeated: &["--anchor"], switches: &[], forms: &[] },
-    Row { command: Command::Enroll, operand: None, once: &["--payload", "--reply"], repeated: &[], switches: &[], forms: &[Form::Apart("--reply", "--payload")] },
+    Row { command: Command::Session, operands: &[], once: &["--close"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Fingerprint, operands: &[], once: &["--select"], repeated: &[], switches: &["--payload"], forms: &[] },
+    Row { command: Command::Verify, operands: &[], once: &["--payload"], repeated: &["--anchor"], switches: &[], forms: &[] },
+    Row { command: Command::Health, operands: &[], once: &[], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Bind, operands: &[], once: &["--account", "--payload"], repeated: &["--anchor"], switches: &[], forms: &[] },
+    Row { command: Command::Enroll, operands: &[], once: &["--payload", "--reply"], repeated: &[], switches: &[], forms: &[Form::Apart("--reply", "--payload")] },
     Row {
         command: Command::Recover,
-        operand: None,
+        operands: &[],
         once: &["--anchor"],
         repeated: &["--lost", "--anchor-out"],
         switches: &["--stolen", "--anchor-lost", "--paper"],
@@ -441,12 +459,12 @@ const GRAMMAR: [Row<Command>; 27] = [
             Form::AtMost("--anchor-out", 2),
         ],
     },
-    Row { command: Command::Retire, operand: None, once: &["--fingerprint"], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::Rotate, operand: None, once: &["--payload"], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::Handoff, operand: None, once: &["--account", "--payload", "--anchor"], repeated: &[], switches: &[], forms: &[Form::Within("--anchor", "--payload")] },
+    Row { command: Command::Retire, operands: &[], once: &["--fingerprint"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Rotate, operands: &[], once: &["--payload"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Handoff, operands: &[], once: &["--account", "--payload", "--anchor"], repeated: &[], switches: &[], forms: &[Form::Within("--anchor", "--payload")] },
     Row {
         command: Command::Accept,
-        operand: None,
+        operands: &[],
         once: &["--account"],
         repeated: &["--anchor-out", "--anchor"],
         switches: &["--paper", "--no-anchors", "--reprint"],
@@ -462,7 +480,7 @@ const GRAMMAR: [Row<Command>; 27] = [
     },
     Row {
         command: Command::Merge,
-        operand: None,
+        operands: &[],
         once: &["--doc", "--alternative", "--draft", "--base", "--fork", "--head", "--kind", "--journal", "--into", "--retries", "--undo", "--withdraw", "--withdrawal"],
         repeated: &["--resolve", "--window", "--leave-out", "--keep-private"],
         switches: &["--publish", "--new", "--no-dedup", "--retype"],
@@ -505,7 +523,7 @@ const GRAMMAR: [Row<Command>; 27] = [
     },
     Row {
         command: Command::Share,
-        operand: None,
+        operands: &[],
         once: &["--doc", "--to", "--revoke"],
         repeated: &[],
         switches: &["--whole-account", "--privash", "--list", "--yes"],
@@ -524,13 +542,13 @@ const GRAMMAR: [Row<Command>; 27] = [
             Form::Apart("--yes", "--list"),
         ],
     },
-    Row { command: Command::Restore, operand: None, once: &["--draft", "--at"], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::Hint, operand: None, once: &["--fork"], repeated: &["--also"], switches: &[], forms: &[] },
-    Row { command: Command::Resolve, operand: None, once: &["--address", "--root-hint"], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::Deposit, operand: None, once: &["--account"], repeated: &["--origin"], switches: &[], forms: &[] },
+    Row { command: Command::Restore, operands: &[], once: &["--draft", "--at"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Hint, operands: &[], once: &["--fork"], repeated: &["--also"], switches: &[], forms: &[] },
+    Row { command: Command::Resolve, operands: &[], once: &["--address", "--root-hint"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Deposit, operands: &[], once: &["--account"], repeated: &["--origin"], switches: &[], forms: &[] },
     Row {
         command: Command::Hire,
-        operand: None,
+        operands: &[],
         once: &["--payload", "--replaces"],
         repeated: &["--anchor-out"],
         switches: &["--anchorless", "--paper"],
@@ -538,7 +556,7 @@ const GRAMMAR: [Row<Command>; 27] = [
     },
     Row {
         command: Command::Register,
-        operand: None,
+        operands: &[],
         once: &["--door"],
         repeated: &["--anchor-label", "--anchor-out"],
         switches: &["--existing-board", "--paper"],
@@ -549,13 +567,13 @@ const GRAMMAR: [Row<Command>; 27] = [
             Form::AtMost("--anchor-out", 4),
         ],
     },
-    Row { command: Command::Review, operand: None, once: &[], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::Approve, operand: Some("<request>"), once: &[], repeated: &[], switches: &["--auto"], forms: &[Form::NoOperand("--auto")] },
-    Row { command: Command::Deny, operand: Some("<request>"), once: &["--clause"], repeated: &[], switches: &[], forms: &[] },
-    Row { command: Command::SetPolicy, operand: Some("<file>"), once: &[], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Review, operands: &[], once: &[], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Approve, operands: &["<request>"], once: &[], repeated: &[], switches: &["--auto"], forms: &[Form::NoOperand("--auto")] },
+    Row { command: Command::Deny, operands: &["<request>"], once: &["--clause"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::SetPolicy, operands: &["<file>"], once: &[], repeated: &[], switches: &[], forms: &[] },
     Row {
         command: Command::Import,
-        operand: Some("<folder>"),
+        operands: &["<folder>"],
         once: &["--git", "--name", "--tree"],
         repeated: &["--exclude", "--per-byte"],
         switches: &["--published", "--private", "--dry-run", "-n", "--continue", "--abandon"],
@@ -580,10 +598,23 @@ const GRAMMAR: [Row<Command>; 27] = [
             Form::Instead("--label", "a label is a key's byline, and `--name <words>` names the tree"),
         ],
     },
-    Row { command: Command::Trees, operand: None, once: &["--account"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Trees, operands: &[], once: &["--account"], repeated: &[], switches: &[], forms: &[] },
+    Row {
+        command: Command::Export,
+        operands: &["<tree>", "<folder>"],
+        once: &["--at", "--commit"],
+        repeated: &[],
+        switches: &[],
+        forms: &[
+            Form::Apart("--at", "--commit"),
+            Form::Instead("--git", "`--commit <id>` names a state by the commit it came from"),
+            Form::Instead("--tree", "the tree is typed as the first argument"),
+            Form::Instead("--label", "a label is a key's byline, and the folder's name is typed as the second argument"),
+        ],
+    },
 ];
 
-/// The help text: the twenty-seven commands and the flags each takes.
+/// The help text: the twenty-eight commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// above, documented beside it.
@@ -802,6 +833,25 @@ usage: skep <command> [flags]
                came, the day it was made and its label; a private tree is
                listed to whoever may read it, and a tree whose import
                stopped with where it stopped; no person door
+  export       write a tree out into a folder: skep export <tree>
+               [<folder>], every file of its current state byte for byte as
+               the board stores it, in a new or an empty folder, or in a new
+               one here called what the tree is; the folder is output, for a
+               build or a test to run on, and an edit made there is not kept
+               in skep; a .skep in it says what it is a copy of, so typed in
+               that folder, or beneath it, skep export alone brings it up to
+               date: only what differs is written, a file the tree no longer
+               has is removed, one deleted there is written again; a file
+               that somebody edited or made there is never deleted: in the
+               way of the tree's it is moved whole under .skep/aside with the
+               version it was made from, and named first, and out of its way
+               it is left and named; whatever keeps the folder from being
+               brought to the state whole is found and said before any of it
+               is touched; a run that was stopped is finished by the same
+               line; a published tree is read with no key; which kind the
+               tree is it says, and what changes it: a published one is
+               changed through skep, and a private one is a look, in which
+               nothing is; it writes nothing on the board; no person door
 
 flags (a flag beats its env variable; a variable set empty is unset):
   --board <origin>      the board, a canonical origin (env SKEP_BOARD)
@@ -810,7 +860,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         SKEP_KEY): read at session, verify, bind,
                         fingerprint, merge, share, restore, deposit,
                         register, approve, deny, set-policy, import,
-                        trees and accept --reprint, an anchor file
+                        trees, export and accept --reprint, an anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -819,9 +869,10 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         walks taking none yet; not consulted elsewhere
   --principal <n>       the principal (env SKEP_PRINCIPAL), read at
                         session, verify, enroll, recover, retire, rotate,
-                        handoff, hire, merge, share, restore, import and
-                        trees (at an import's plan beside a board alone) —
-                        where omitted, the store's one binding at the
+                        handoff, hire, merge, share, restore, import,
+                        trees and export (at an import's plan beside a board
+                        alone; at export in a working folder, the one its
+                        record names where omitted) — where omitted, the store's one binding at the
                         board (a store that has hired holds its agents'
                         lines too, and then names its own); at bind, the
                         reply's where omitted; at claim, the new account's
@@ -833,9 +884,10 @@ flags (a flag beats its env variable; a variable set empty is unset):
   --label <text>        a byline (keygen, rotate, accept; at register, of
                         the device key it makes, refused where the store
                         already holds one; refused at import, where --name
-                        names the tree)
+                        names the tree, and refused at export, whose folder
+                        is typed)
   --json                one JSON document on stdout (verify, health,
-                        fingerprint, resolve, import, trees; merge, share
+                        fingerprint, resolve, import, trees, export; merge, share
                         and restore print one always, so the flag changes
                         nothing there)
   --version             this program's version and the commit it was
@@ -967,13 +1019,22 @@ flags (a flag beats its env variable; a variable set empty is unset):
             its files)
   trees:    [--account <address>] (else your own)  --board <origin>
             [--principal <n>]  [--key <path>]
+  export:   <tree> (its address, as trees lists it; in a working folder the
+            folder's own; else env SKEP_TREE)  [<folder>] (in a working
+            folder that one, else a new one here)  [--at <state>] (a state's
+            address, or a position of the board, whose state then it was), or
+            [--commit <id>] (the state that came from that git commit, by its
+            id or the first digits of it)  [--board <origin>] (in a working
+            folder the board its record names)  [--principal <n>]  [--key
+            <path>]
 
-git's words beside skep's, at an import:
+git's words beside skep's, at an import and at an export:
   repository   the tree
   commit       a snapshot and its record
   tree object  a piece
-  checkout     export; it does not stand yet
-  pull         export and sync, the two acts it covers; neither stands yet
+  checkout     export
+  pull         export and sync, the two acts it covers; sync does not
+               stand yet
   revert       revert, of one landed change, which keeps every later one,
                and beside it undo, which takes back every later state too;
                neither stands yet
@@ -1080,7 +1141,7 @@ fn parse_under<C: Copy + fmt::Display>(
     let Some(row) = grammar.rows.iter().find(|r| r.command.to_string() == first) else {
         return Err(Usage(format!("unknown command `{first}`")));
     };
-    let mut line = Line { command: row.command, values: HashMap::new(), switches: Vec::new(), operand: None };
+    let mut line = Line { command: row.command, values: HashMap::new(), switches: Vec::new(), operands: Vec::new() };
     while let Some(arg) = argv.next().transpose()? {
         let flag = arg.as_str();
         if flag == "--help" || flag == "-h" {
@@ -1117,16 +1178,20 @@ fn parse_under<C: Copy + fmt::Display>(
             });
             return Err(Usage(format!("`{arg}` is not a flag of `{}`{}", row.command, instead.unwrap_or_default())));
         }
-        // The operand: the one argument that opens with no dash, where the
-        // command's row takes one.
-        if let Some(name) = row.operand.filter(|_| !flag.starts_with('-')) {
+        // An operand: an argument that opens with no dash, where the
+        // command's row takes one more.
+        if let Some(last) = row.operands.last().filter(|_| !flag.starts_with('-')) {
+            let name = row.operands.get(line.operands.len()).unwrap_or(last);
             if flag.is_empty() {
                 return Err(Usage(format!("{name}: an empty value names nothing")));
             }
-            if let Some(first) = &line.operand {
-                return Err(Usage(format!("`{}` takes one {name}: `{first}` is given, and `{arg}` is a second", row.command)));
+            if line.operands.len() == row.operands.len() {
+                return Err(Usage(match &line.operands[..] {
+                    [first] => format!("`{}` takes one {name}: `{first}` is given, and `{arg}` is a second", row.command),
+                    _ => format!("`{}` takes {} and no more: `{arg}` is one too many", row.command, row.operands.join(" and ")),
+                }));
             }
-            line.operand = Some(arg);
+            line.operands.push(arg);
             continue;
         }
         return Err(Usage(format!("unknown argument `{arg}`")));
@@ -1143,13 +1208,20 @@ impl<C> Line<C> {
         self.switches.iter().any(|s| s == flag)
     }
 
-    /// Returns the command's operand, where one was given.
+    /// Returns the command's operand, the first where it takes two, where one
+    /// was given.
     ///
-    /// It is the one argument typed after the verb with no flag before it —
+    /// It is the argument typed after the verb with no flag before it —
     /// `approve`'s and `deny`'s request, `set-policy`'s file, `import`'s
     /// folder. That a command requires it is the command's judgment.
     pub fn operand(&self) -> Option<&str> {
-        self.operand.as_deref()
+        self.operands.first().map(String::as_str)
+    }
+
+    /// Returns every operand that was given, in the order of the command's
+    /// row: `export`'s tree and folder.
+    pub fn operands(&self) -> &[String] {
+        &self.operands
     }
 
     /// Returns whether a flag was given: a switch, or a flag with its value.
@@ -1199,7 +1271,7 @@ impl<C> Line<C> {
     /// before any socket opens (§7; the daemon's `NotCanonical` phrase), as
     /// is a variable whose value is not UTF-8 text.
     pub fn origin_given(&self) -> Result<Option<Origin>, Usage> {
-        let Some(text) = self.setting("--board", "SKEP_BOARD")? else { return Ok(None) };
+        let Some(text) = self.setting("--board", BOARD_VARIABLE)? else { return Ok(None) };
         text.parse::<Origin>().map(Some).map_err(|e| Usage(format!("--board: '{text}' is {e}")))
     }
 
@@ -1269,7 +1341,7 @@ impl<C> Line<C> {
     /// non-negative integer no greater than [`MAX_PRINCIPAL`]), or the
     /// variable's is not UTF-8 text.
     pub fn principal(&self) -> Result<Option<u64>, Usage> {
-        match self.setting("--principal", "SKEP_PRINCIPAL")? {
+        match self.setting("--principal", PRINCIPAL_VARIABLE)? {
             None => Ok(None),
             Some(v) => {
                 parse_principal(&v).map(Some).ok_or_else(|| Usage(format!("--principal: '{v}' is not a principal (a non-negative integer no greater than {MAX_PRINCIPAL})")))
@@ -1279,6 +1351,17 @@ impl<C> Line<C> {
 }
 
 impl Line<Command> {
+    /// Returns the tree that `SKEP_TREE` names, as text: what a verb on a tree
+    /// is on where neither its line nor a working folder names one
+    /// (SOURCE-CLIENT-1001, SOURCE-CLIENT-1003).
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage refusal where the variable's value is not UTF-8 text.
+    pub fn tree_named(&self) -> Result<Option<String>, Usage> {
+        self.setting("--tree", TREE_VARIABLE)
+    }
+
     /// Returns the merge record kind's type address, as text (`merge`).
     ///
     /// It is `--kind` / `SKEP_MERGE_KIND`, the command's to parse; `None`
@@ -1487,7 +1570,7 @@ pub mod dev {
     pub(super) const GRAMMAR: [Row<DevCommand>; 2] = [
         Row {
             command: DevCommand::Seed,
-            operand: None,
+            operands: &[],
             once: &["--repo", "--pin", "--from", "--documents", "--versions", "--drafts"],
             repeated: &[],
             switches: &[],
@@ -1495,7 +1578,7 @@ pub mod dev {
         },
         Row {
             command: DevCommand::Serve,
-            operand: None,
+            operands: &[],
             once: &["--page-origin", "--listen", "--secret", "--session", "--script", "--data-dir", "--port"],
             repeated: &[],
             switches: &["--own", "--no-local-trust", "--unstarted"],

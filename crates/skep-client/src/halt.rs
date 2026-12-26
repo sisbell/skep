@@ -98,6 +98,13 @@ pub struct Refused {
 }
 
 impl Refused {
+    /// Returns whether the board was busy and took nothing of the request: a
+    /// retry-class refusal, a `503` other than `index_failed`, which the same
+    /// request may pass in a while (wire.md §HTTP status codes).
+    pub fn is_busy(&self) -> bool {
+        self.status == 503 && self.code != "index_failed"
+    }
+
     /// Returns the token in the `code:detail` convention.
     ///
     /// The token is `code` alone where no detail rode.
@@ -267,6 +274,15 @@ mod tests {
         let blocked = Blocked { record: "1.0.1.0.69.1".into(), named_by: "http://x".into(), ground: None };
         assert_eq!(Halt::Blocked(blocked).exit_code(), 3);
         assert_eq!(Halt::Dial(DialError::Connect("refused".into())).exit_code(), 4);
+    }
+
+    /// A 503 says that a board is busy, but for an index whose build failed:
+    /// waiting brings that one back to nobody.
+    #[test]
+    fn a_busy_board_is_told_from_one_whose_index_failed() {
+        let refused = |status, code: &str| Refused { status, code: code.into(), detail: None, op: None, body: Value::Null };
+        assert!(refused(503, "fetch_busy").is_busy() && refused(503, "index_rebuilding").is_busy());
+        assert!(!refused(503, "index_failed").is_busy() && !refused(410, "blob_missing").is_busy());
     }
 
     /// A face's path rides beside its three words, never inside them.

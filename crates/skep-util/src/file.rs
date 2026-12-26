@@ -36,7 +36,9 @@
 //!   not at all — a temp beside the name, held by an advisory lock for the
 //!   write's life, synced, renamed, the directory synced — and
 //!   [`publish_by`], the same through a temp the caller names and a write
-//!   it streams, each failure named by its step ([`PublishStep`]); and
+//!   it streams, each failure named by its step ([`PublishStep`]);
+//!   [`publish_in`], the same in a directory the caller holds open
+//!   ([`OpenDir`]), where a path to it could lead elsewhere; and
 //!   [`keep_beside`], the bytes a cut drops kept beside the file at the
 //!   first free `.cut-<byte>` name ([`KeptName`]), durably, before they go.
 //! * The removals: [`remove`], answering whether a file went or none stood;
@@ -115,6 +117,25 @@ pub fn read_lines(path: &Path) -> io::Result<Option<Lines>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
+    Ok(Some(lines_of(&bytes)))
+}
+
+/// Reads `file` whole as its lines, from where it stands to its end.
+///
+/// It is [`read_lines`] for a caller that opened the file itself, in a
+/// directory it holds open ([`OpenDir`]).
+///
+/// # Errors
+///
+/// The read's I/O error.
+pub fn read_lines_from(file: &mut File) -> io::Result<Lines> {
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(lines_of(&bytes))
+}
+
+/// Cuts `bytes`, a line file's, into its whole lines and its tail.
+fn lines_of(bytes: &[u8]) -> Lines {
     let mut lines = Vec::new();
     let mut whole = 0usize;
     for piece in bytes.split_inclusive(|&b| b == b'\n') {
@@ -123,7 +144,7 @@ pub fn read_lines(path: &Path) -> io::Result<Option<Lines>> {
         whole += piece.len();
     }
     let tail = (whole < bytes.len()).then_some(Tail { at: whole as u64, len: bytes.len() as u64 });
-    Ok(Some(Lines { lines, whole: whole as u64, tail }))
+    Lines { lines, whole: whole as u64, tail }
 }
 
 /// A file read one line at a time, within a bound, never held whole.
@@ -302,6 +323,20 @@ impl Appender {
         #[cfg(not(unix))]
         let _ = mode;
         let mut file = opts.open(path)?;
+        let whole = last_newline_end(&mut file)?;
+        Ok(Appender { file, whole })
+    }
+
+    /// Takes a file its caller opened for reading and appending.
+    ///
+    /// It is [`Appender::open`] for a caller that opens the file itself, in a
+    /// directory it holds open ([`OpenDir`]), and that has judged what it
+    /// opened.
+    ///
+    /// # Errors
+    ///
+    /// The scan's I/O error.
+    pub fn over(mut file: File) -> io::Result<Appender> {
         let whole = last_newline_end(&mut file)?;
         Ok(Appender { file, whole })
     }
@@ -707,6 +742,73 @@ pub fn publish_by(path: &Path, temp: &Path, mode: u32, stale: OnStale, write: im
     }
     drop(file);
     Ok(())
+}
+
+/// A directory its caller holds open, as [`publish_in`] acts in it.
+///
+/// Each name is looked up in the open directory itself. A path to it is
+/// looked up again at every use, and may lead elsewhere by then: a caller
+/// whose directory is somebody else's to move hands in this instead.
+pub trait OpenDir {
+    /// Opens a new file at `name` for writing, at `mode`; `AlreadyExists`
+    /// where anything stands there, a link among them.
+    ///
+    /// # Errors
+    ///
+    /// The open's I/O error.
+    fn create_new(&self, name: &str, mode: u32) -> io::Result<File>;
+
+    /// Renames `from` onto `to`, over what stands there.
+    ///
+    /// # Errors
+    ///
+    /// The rename's I/O error.
+    fn rename(&self, from: &str, to: &str) -> io::Result<()>;
+
+    /// Removes the file, or the link, at `name`.
+    ///
+    /// # Errors
+    ///
+    /// The unlink's I/O error.
+    fn remove(&self, name: &str) -> io::Result<()>;
+
+    /// Syncs the directory, so that a rename in it is durable.
+    ///
+    /// # Errors
+    ///
+    /// The sync's I/O error.
+    fn sync(&self) -> io::Result<()>;
+}
+
+/// Puts `bytes` at `name` in `dir` whole or not at all, over what stands there.
+///
+/// It is [`publish`] for one writer in a directory it holds open: the bytes
+/// go to [`temp_of`]'s name, written and synced, then renamed, and the
+/// directory synced. A temp that stands there is that writer's own leftover,
+/// and is removed.
+///
+/// **Precondition.** No other writer writes `name` at the same time: the
+/// caller holds the directory's lock.
+///
+/// # Errors
+///
+/// The first step's that fails, the temp then removed. Past the rename, the
+/// directory's sync, the file stands at `name`, whole.
+pub fn publish_in(dir: &impl OpenDir, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
+    let temp = format!("{name}.tmp");
+    let mut file = match dir.create_new(&temp, mode) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => dir.remove(&temp).and_then(|()| dir.create_new(&temp, mode))?,
+        made => made?,
+    };
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| dir.rename(&temp, name)) {
+        drop(file);
+        return Err(match dir.remove(&temp) {
+            Ok(()) => e,
+            Err(rm) if rm.kind() == io::ErrorKind::NotFound => e,
+            Err(rm) => io::Error::new(e.kind(), format!("{e}; and the temp could not be removed after it: {rm}")),
+        });
+    }
+    dir.sync()
 }
 
 /// Removes the temp at `tmp` where no live writer holds it.

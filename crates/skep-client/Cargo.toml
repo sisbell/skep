@@ -87,6 +87,9 @@ merge = ["acting", "dep:sha2"]
 # folder or a commit, reads it back against its source, and leaves a record in
 # the folder; it goes on with an import that stopped, or gives it up, and it
 # publishes nothing.
+# And A STATE, WRITTEN OUT: `tree::export` writes a state of a tree into a
+# folder and brings that folder up to date, setting aside what somebody else
+# wrote in its way, and writes nothing on a board.
 # And A FILE THAT IS NOT TEXT, the `media` module: it sends one by the board's
 # media upload, hashed from the bytes this client holds, finds what was sent
 # and not placed, and fetches one back held to its cell. It stands here for
@@ -94,7 +97,7 @@ merge = ["acting", "dep:sha2"]
 # tree.
 # OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
 # default build of the library does not. The `skep` command turns it on, for
-# its import. Implies `acting`: a link's form gives the body a signer signs.
+# its import and its export. Implies `acting`: a link's form gives the body a signer signs.
 # Its dependencies of its own are `blake3`, the hash a cell carries and a wide
 # folder is cut by; `skep-git`, the one start of git; `sha1`, git's id of a
 # file; and `unicode-normalization`, which tells a name that is not in NFC.
@@ -156,10 +159,10 @@ skep-git = { path = "../skep-git", optional = true }
 # Whether a file's name is in Unicode's NFC, which a plan says
 # (TREE-RECORD-1693). Behind `tree`.
 unicode-normalization = { workspace = true, optional = true }
-# The exchange of two files under their names, which `std` does not have: the
-# folder's record is written by it, and an export moves a file into place by
-# it. Safe Rust, and in the graph already through the daemon's stores. Behind
-# `tree`.
+# The exchange of two files under their names, and each step made in a folder
+# by its handle and not by a path, which `std` does not have: the folder's
+# record is written so, and an export moves a file into place so. Safe Rust, and
+# in the graph already through the daemon's stores. Behind `tree`.
 rustix = { version = "1", features = ["fs"], optional = true }
 # The cell a document holds in a stored file's place: its parser, its
 # encoder and the classification that the check for secrets asks each new

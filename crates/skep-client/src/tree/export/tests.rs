@@ -1,0 +1,126 @@
+//! What a look at a file says of it, and the acts that are named for a copy: the
+//! parts of an export that read no board. The act over a board is in
+//! `tests/it/tree/export.rs`.
+
+use super::disk::{One, Seen};
+use super::said::Row;
+use super::*;
+use crate::tree::names::Symlink;
+use crate::tree::source::Stat;
+
+/// A look believes an entry whose figures are the file's own and older than the
+/// moment they were looked at, and no other: a file may be written again within
+/// one tick of the filesystem's clock with nothing of its figures moved.
+#[test]
+fn a_file_too_new_to_be_believed_is_read_again() {
+    let stat = |modified, changed| Stat { size: 4, modified, changed };
+    let entry = |stat, looked| File { path: "a".into(), document: None, version: None, at: None, kind: Kind::File { executable: false }, stat: Some((stat, looked)), hash: Hash::of(b"text"), unknown: false };
+    let one = |stat| One { kind: Kind::File { executable: false }, stat, id: (1, 1) };
+    let old = stat((100, 5), (100, 7));
+    assert!(one(old).is_believed(&entry(old, (100, 8))));
+    for (what, now, then, looked) in [
+        ("written in the tick it was looked at", stat((100, 8), (100, 7)), stat((100, 8), (100, 7)), (100, 8)),
+        ("changed in that tick", old, old, (100, 7)),
+        ("another size", Stat { size: 5, ..old }, old, (200, 0)),
+        ("another time", stat((101, 5), (100, 7)), old, (200, 0)),
+        ("another time of its change", stat((100, 5), (101, 7)), old, (200, 0)),
+        ("no time of its change", stat((100, 5), (0, 0)), stat((100, 5), (0, 0)), (200, 0)),
+    ] {
+        assert!(!one(now).is_believed(&entry(then, looked)), "{what}");
+    }
+    let runs = One { kind: Kind::File { executable: true }, ..one(old) };
+    assert!(!runs.is_believed(&entry(old, (200, 0))), "it may be run now");
+    assert!(!one(old).is_believed(&File { stat: None, ..entry(old, (200, 0)) }), "it was saved over");
+}
+
+/// Nothing is looked at through a symlink, whether it stands last in a path or
+/// above it.
+#[test]
+fn a_look_goes_through_no_symlink() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    fs::create_dir(tmp.path().join("real")).expect("a folder");
+    fs::write(tmp.path().join("real/file"), b"x").expect("a file");
+    std::os::unix::fs::symlink("real", tmp.path().join("leads")).expect("a symlink");
+    std::os::unix::fs::symlink("real/file", tmp.path().join("last")).expect("a symlink");
+    let held = take(tmp.path(), &mut || {}).expect("the lock");
+    let look = |path: &str| disk::look(&held, path);
+    assert_eq!(look("leads/file"), Ok(Seen::Under("leads".into())));
+    assert!(matches!(look("real/file"), Ok(Seen::One(One { kind: Kind::File { .. }, .. }))));
+    assert!(matches!(look("last"), Ok(Seen::One(One { kind: Kind::Symlink { .. }, .. }))));
+    assert_eq!(look("real/file/more"), Ok(Seen::Under("real/file".into())));
+    assert_eq!((look("nothing"), look("no/thing")), (Ok(Seen::Nothing), Ok(Seen::Nothing)));
+    // Skep's own folder is none that a path leads into.
+    assert_eq!(look(".skep/lock"), Ok(Seen::Under(".skep".into())));
+}
+
+/// A text past what a verb that edits takes is named with the act that is left
+/// for it; one at the bound is not, nor a file of that size that is no text.
+#[test]
+fn a_text_too_large_to_edit_is_named_with_what_is_left_for_it() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    let most = crate::text::MAX_DRAFT_POSITIONS;
+    for (path, opens, size) in [("fits.txt", b'a', most), ("long one.txt", b'a', most + 1), ("long.bin", 0, most + 1)] {
+        // Its opening alone is read.
+        let file = fs::File::create(tmp.path().join(path)).expect("a file");
+        std::io::Write::write_all(&mut &file, &[opens; 16 * 1024]).and_then(|()| file.set_len(size)).expect("it is written");
+    }
+    let answer = Answer { folder: Some(tmp.path().to_path_buf()), ..Answer::new() };
+    let [line] = &answer.too_large(["fits.txt", "gone.txt", "long one.txt", "long.bin"].into_iter())[..] else { panic!("one of them") };
+    assert!(line.starts_with(&format!("long one.txt is {} bytes, past the {most} bytes that a verb that edits takes", most + 1)) && line.contains("`skep import --replace 'long one.txt'`"), "{line}");
+}
+
+/// Each copy is named with the act that brings it in where the state has a place
+/// for it, and else with an import under another path; and a symlink whose
+/// target is relative is offered a name beside its own, or none.
+#[test]
+fn a_copy_is_named_with_the_act_that_brings_it_in() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    let folder = tmp.path();
+    let file = |path: &str, document: &str| Entry::File(Named { path: path.into(), link: String::new(), document: document.into(), version: Some(format!("{document}.2")), executable: None });
+    let link = |path: &str, target: &str| Entry::Symlink(Symlink { path: path.into(), link: String::new(), target: target.into() });
+    let names = Names::over([file("held.txt", "D1"), file("moved/now.txt", "D2"), file("was/a/folder", "D3"), link("points", "new"), link("same", "old"), file("taken-2.txt", "D4"), file("plain", "D5")]);
+    let base = |kind: Kind, document: Option<&str>| Made { board: (String::new(), String::new()), entry: File { path: String::new(), document: document.map(str::to_string), version: document.map(|of| format!("{of}.1")), at: None, kind, stat: None, hash: Hash::of(b""), unknown: false } };
+    let text = || Kind::File { executable: false };
+    let to = |target: &str| Kind::Symlink { target: target.into() };
+    let mut n = 0;
+    let mut acts = |path: &str, kind: Kind, bytes: &[u8], base: Option<Made>| {
+        n += 1;
+        let at = format!(".skep/aside/{n}/copy");
+        fs::create_dir_all(folder.join(&at).parent().expect("above it")).expect("folders");
+        fs::write(folder.join(&at), bytes).expect("a file");
+        let row = Row::of(&Kept { at: at.clone(), path: Some(path.into()), when: (0, 0), base, unknown: false, kind, hash: Hash::of(bytes) }, &names, folder, false);
+        assert!(row.acts.iter().all(|act| !act.stands), "this build has none of them");
+        (row.acts.iter().map(|act| act.command.replace(&at, "COPY")).collect::<Vec<String>>(), row.note)
+    };
+    let replace = "skep import --replace COPY";
+    let one = |acts: &str| (vec![acts.to_string()], None::<String>);
+    // Its document stands, wherever it is now.
+    assert_eq!(acts("held.txt", text(), b"mine", Some(base(text(), Some("D1")))), one(replace));
+    assert_eq!(acts("was.txt", text(), b"mine", Some(base(text(), Some("D2")))), one(replace));
+    // It does not: a text by standard input, any other moved first.
+    let gone = || Some(base(text(), Some("D9")));
+    assert_eq!(acts("gone.txt", text(), b"mine", gone()), one("skep import --path gone-2.txt - < COPY"));
+    assert_eq!(acts("gone.sh", Kind::File { executable: true }, b"mine", gone()), one("mv COPY gone-2.sh && skep import gone-2.sh"));
+    assert_eq!(acts("gone.png", text(), b"\0", gone()), one("mv COPY gone-2.png && skep import gone-2.png"));
+    assert_eq!(acts("taken.txt", text(), b"mine", gone()), one("skep import --path taken-3.txt - < COPY"), "a name the state has is not offered");
+    // With no base: another path first where the state has a file, and alone
+    // where it has a folder there or a file above.
+    assert_eq!(acts("held.txt", text(), b"mine", None), (vec!["skep import --path held-2.txt - < COPY".to_string(), replace.to_string()], None));
+    assert_eq!(acts("was", text(), b"mine", None), one("skep import --path was-2 - < COPY"));
+    assert_eq!(acts("plain/deep/b.txt", text(), b"mine", None), one("skep import --path b-2.txt - < COPY"));
+    assert_eq!(acts("free.txt", text(), b"mine", None), one(replace));
+    // A symlink by the target its entry held.
+    let was = || Some(base(to("old"), None));
+    assert_eq!(acts("same", to("mine"), b"", was()), one(replace));
+    assert_eq!(acts("none", to("mine"), b"", was()), one(replace), "it goes back to its own path");
+    let (elsewhere, note) = acts("points", to("mine"), b"", was());
+    assert_eq!(elsewhere, ["ln -sfn mine points && skep import --replace points"]);
+    assert!(note.is_some_and(|note| note.contains("at new since it was old")), "both targets are named");
+    assert_eq!(acts("held.txt", to("../v2"), b"", was()), one("mv COPY held-2.txt && skep import held-2.txt"));
+    let (none, note) = acts("plain/deep/link", to("../v2"), b"", was());
+    assert!(none.is_empty() && note.is_some_and(|note| note.contains("Its target is relative")));
+    assert_eq!(acts("plain/deep/link", to("/v2"), b"", was()).0, ["mv COPY link-2 && skep import link-2"], "a whole path leads there from anywhere");
+    // A file that was put in a symlink's place.
+    assert_eq!(acts("same", text(), b"mine", was()), one(replace));
+    assert_eq!(acts("points", text(), b"mine", was()), one("skep import --path points-2 - < COPY"));
+}

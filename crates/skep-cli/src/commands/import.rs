@@ -48,7 +48,7 @@ use skep_client::halt::Halt;
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::media::upload::Upload;
 use skep_client::media::MAX_FILE_BYTES;
-use skep_client::sheet::render_inert;
+use skep_client::sheet::{shell_path, shell_word};
 use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
 use skep_client::tree::import::{abandon, import as bring_in, without_a_kind, Act, Answer, Ending, Next, Opened, Seat, SourceAt, Stopped, Wanted};
 use skep_client::tree::plan::Plan;
@@ -64,7 +64,7 @@ use crate::terminal::Terminal;
 const END: &str = "end";
 
 /// How often a count is said while the files come in.
-const EVERY: Duration = Duration::from_secs(1);
+pub(super) const EVERY: Duration = Duration::from_secs(1);
 
 /// What a line does.
 enum Does {
@@ -98,7 +98,12 @@ pub(super) struct Asking {
 impl Asking {
     /// Reads the settings, the board among them.
     pub(super) fn of(c: &CommandLine) -> Result<Asking, Usage> {
-        Ok(Asking { board: board_of(c)?, store: store_of(c)?, principal: c.principal()?, key_file: c.key_file()? })
+        Asking::at(c, board_of(c)?, c.principal()?)
+    }
+
+    /// Reads the key's settings for `board`, as `principal` where one is named.
+    pub(super) fn at(c: &CommandLine, board: Board, principal: Option<u64>) -> Result<Asking, Usage> {
+        Ok(Asking { board, store: store_of(c)?, principal, key_file: c.key_file()? })
     }
 }
 
@@ -303,6 +308,16 @@ impl Asking {
         Ok(self.principal.is_some() || self.key_file.is_some() || !self.store.principals_at(self.board.dialed())?.is_empty())
     }
 
+    /// Returns whether a key stands here that the line, or the store, selects
+    /// for the principal: none is asked of the board.
+    pub(super) fn has_a_key(&self) -> bool {
+        let selected = match (&self.key_file, self.principal) {
+            (Some(path), _) => self.store.select(&KeySelector::Path(path), Purpose::Sign),
+            (None, principal) => self.store.select(&KeySelector::Board { origin: self.board.dialed(), principal }, Purpose::Sign),
+        };
+        selected.is_ok()
+    }
+
     /// Opens a session by the key the line or the store names.
     ///
     /// # Errors
@@ -349,6 +364,7 @@ impl Written<'_> {
             Next::Abandon { tree: Some(tree) } => joined([vec!["--abandon".into(), "--tree".into(), tree.clone()], self.settings(None)].concat()),
             Next::Look(folder) => joined([vec![folder.display().to_string(), "--private".into()], self.settings(None)].concat()),
             Next::Bind => "skep bind".to_string(),
+            Next::Export { tree, folder, at } => format!("{} {}", line_of("export", vec![tree.clone()]), [shell_path(folder), line_of_words([vec!["--at".into(), at.clone()], self.settings(None)].concat())].join(" ")),
         }
     }
 
@@ -397,41 +413,22 @@ impl Written<'_> {
 
 /// Returns an import's line of these parts, each as a shell reads it back.
 fn joined(parts: Vec<String>) -> String {
-    let mut line = "skep import".to_string();
-    for part in parts {
-        line.push(' ');
-        line.push_str(&quoted(&part));
-    }
-    line
+    line_of("import", parts)
 }
 
-/// Returns `text` as one word of a shell's line.
-///
-/// What a terminal would be shown another way than it stands is written by its
-/// bytes, so the line a person copies is the one that was meant.
-fn quoted(text: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
-    if !text.is_empty() && text.chars().all(plain) {
-        return text.to_string();
-    }
-    if render_inert(text) == text {
-        return format!("'{}'", text.replace('\'', r"'\''"));
-    }
-    let mut word = "$'".to_string();
-    for byte in text.bytes() {
-        match byte {
-            b'\'' | b'\\' => word.extend(['\\', byte as char]),
-            b' '..=b'~' => word.push(byte as char),
-            _ => word.push_str(&format!("\\{byte:03o}")),
-        }
-    }
-    word.push('\'');
-    word
+/// Returns a line of the command `verb` of these parts, each as a shell reads
+/// it back.
+fn line_of(verb: &str, parts: Vec<String>) -> String {
+    format!("skep {verb} {}", line_of_words(parts))
+}
+
+fn line_of_words(parts: Vec<String>) -> String {
+    parts.iter().map(|part| shell_word(part)).collect::<Vec<String>>().join(" ")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::quoted;
+    use skep_client::sheet::shell_word as quoted;
 
     /// Each word comes back from a shell as it went in, whatever is in it, and
     /// none holds what a terminal would act on.

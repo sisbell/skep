@@ -1,0 +1,513 @@
+//! The one way a file enters a working folder or leaves it.
+//!
+//! **Nothing is decided before the step about what stands at the path**
+//! (SOURCE-CLIENT-1085). A new file is exchanged with it in one step, or put
+//! where nothing stands by a step that fails where something has come to stand
+//! (SOURCE-CLIENT-1087); one that is to go is moved into the staging folder.
+//! What came out is judged there, by its bytes and never by its figures
+//! (SOURCE-CLIENT-1058): it is skep's own where it holds its entry's text or the
+//! text just put in, and else someone's, and set aside (SOURCE-CLIENT-1086). So
+//! a save made at any moment ends in a file.
+//!
+//! **Each step is made in the folder that was opened for it**, reached from the
+//! working folder's own root through no symlink ([`way`]). That folder can be
+//! moved away between the opening and the step, out of the working folder too;
+//! so it is asked after the step whether it stands where it did, and where it
+//! does not the step is undone, and the path gone about anew
+//! (TREE-RECORD-1575, TREE-RECORD-1576).
+//!
+//! **A batch at a time.** The files of a batch are put in their places, each
+//! under its own spelling (`spell`); the disk is waited for; then each is looked
+//! at and hashed where it stands, and the batch is entered in one write
+//! (SOURCE-CLIENT-1053, SOURCE-CLIENT-1054, SOURCE-CLIENT-1061,
+//! SOURCE-CLIENT-1062).
+//!
+//! **A last look** goes over every path of the state before the folder is said
+//! to hold it: a person may have changed one that this run had no cause to
+//! touch.
+//!
+//! **Skep's own old files go last** (SOURCE-CLIENT-1088), after the folder's
+//! record says what the folder now is, and each only where it is still as it was
+//! judged: a program that held it open may have written on into it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::io;
+
+use super::aside::{Aside, Kept, Someones};
+use super::disk::{self as looks, above, cut, entry_of, look_in, names_in, place, read_in, way, Reading, Seen, Way};
+use super::spell::Spelling;
+use super::stage::{at_number, rid_of, rid_of_empty, still, Staged, Staging, BATCH};
+use super::Stop;
+use crate::tree::dir::Dir;
+use crate::tree::record::{disk, Config, Doing, Entered, Fault, File, Filesystem, Held};
+use crate::tree::source::shown;
+
+/// How many times one path is tried where something goes on changing there.
+const TRIES: usize = 16;
+
+/// An old file of skep's own, as it was judged.
+struct Old {
+    number: u64,
+    path: String,
+    reading: Reading,
+    entry: Option<File>,
+}
+
+/// What puts files in their places, in one folder, for one run.
+pub(super) struct Installer<'i> {
+    held: &'i Held,
+    /// The entries that the folder's list gave as the run began.
+    before: &'i BTreeMap<String, File>,
+    filesystem: &'i dyn Filesystem,
+    pub staging: Staging<'i>,
+    pub aside: Aside,
+    /// What the folder's record says of the folder now; `None` where the run
+    /// leaves none.
+    config: Option<Config>,
+    /// The files set aside.
+    pub kept: Vec<Kept>,
+    /// Every path that a file was put at.
+    pub written: Vec<String>,
+    /// Every path that something of skep's own was taken from.
+    pub removed: Vec<String>,
+    /// The files that were saved over while the run was at work, and stay.
+    pub edited: BTreeSet<String>,
+    /// The files and folders given another spelling of their names, each as it
+    /// was and as it is.
+    pub respelled: Vec<(String, String)>,
+    /// The folders that held nothing and stood where a file was to come.
+    pub emptied: Vec<String>,
+    /// Whether anything of the folder was touched.
+    pub touched: bool,
+    old: Vec<Old>,
+    spelling: Spelling,
+    /// The folders whose names changed since the disk was last waited for.
+    changed: BTreeSet<String>,
+    /// The folders told of as about to be made.
+    told: BTreeSet<String>,
+    /// What stands at each path that this run entered.
+    entered: BTreeMap<String, File>,
+}
+
+/// What a step came to.
+enum Step {
+    /// It is made.
+    Made,
+    /// It is undone: the folder it was made in is no longer the one at its path.
+    Undone,
+}
+
+impl<'i> Installer<'i> {
+    pub fn new(held: &'i Held, before: &'i BTreeMap<String, File>, filesystem: &'i dyn Filesystem, staging: Staging<'i>, aside: Aside, config: Option<Config>) -> Installer<'i> {
+        Installer {
+            held,
+            before,
+            filesystem,
+            staging,
+            aside,
+            config,
+            kept: Vec::new(),
+            written: Vec::new(),
+            removed: Vec::new(),
+            edited: BTreeSet::new(),
+            respelled: Vec::new(),
+            emptied: Vec::new(),
+            touched: false,
+            old: Vec::new(),
+            spelling: Spelling::default(),
+            changed: BTreeSet::new(),
+            told: BTreeSet::new(),
+            entered: BTreeMap::new(),
+        }
+    }
+
+    fn before(&self, doing: Doing, path: &str) -> Result<(), Fault> {
+        let at = place(self.held.folder(), path);
+        self.filesystem.before(doing, &at).map_err(disk(&at, "changed"))
+    }
+
+    /// Notes that the name of `path` changed in its folder.
+    fn touch(&mut self, path: &str) {
+        self.touched = true;
+        self.changed.insert(cut(path).0.to_string());
+    }
+
+    /// Asks whether `dir` is the folder that `path` stands in still, and the
+    /// staging folder this one's, after a step; undoes it by `undo` where not.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Failed`] where the step could not be undone, or skep's own folder
+    /// was taken away.
+    fn stands(&self, path: &str, dir: &Dir, undo: impl FnOnce() -> io::Result<()>) -> Result<Step, Stop> {
+        let own = self.staging.is_here();
+        if own && still(self.held, cut(path).0, dir)? {
+            return Ok(Step::Made);
+        }
+        let at = shown(path.as_bytes());
+        undo().map_err(|e| Stop::Failed(format!("the folder of {at} was moved away while it was written, and what was done there could not be undone: {e}")))?;
+        if own { Ok(Step::Undone) } else { Err(self.held.is_here().err().map_or_else(|| Stop::Failed("the staging folder was taken away while this run was at work".to_string()), Stop::from)) }
+    }
+
+    /// Takes out each of `out`, the deepest first; those at which something of
+    /// skep's own stood are in [`Installer::removed`]. `needed` holds the folders
+    /// that the state has files in.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Disk`], [`Stop::Failed`].
+    pub fn take_out(&mut self, out: &[Staged], needed: &BTreeSet<&str>) -> Result<(), Stop> {
+        for batch in out.chunks(BATCH) {
+            let mut entered = Vec::new();
+            for staged in batch {
+                let own = self.kept.len();
+                if self.out_of(staged)? && self.kept.len() == own {
+                    self.removed.push(staged.path.clone());
+                }
+                if staged.takes.is_some() {
+                    entered.push(Entered::Gone(staged.path.clone()));
+                }
+            }
+            for staged in batch {
+                if above(&staged.path).next_back().is_some_and(|folder| !needed.contains(folder)) {
+                    self.rid_of_empty(&staged.path)?;
+                }
+            }
+            self.enter(entered)?;
+        }
+        Ok(())
+    }
+
+    /// Takes away each folder above `path` that holds nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Disk`].
+    pub fn rid_of_empty(&mut self, path: &str) -> Result<(), Stop> {
+        if rid_of_empty(self.held, self.filesystem, path)? {
+            for name in above(path) {
+                self.touch(name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves what stands at a path into the staging folder and judges it;
+    /// whether anything stood there.
+    fn out_of(&mut self, staged: &Staged) -> Result<bool, Stop> {
+        let path = staged.path.as_str();
+        let at = place(self.held.folder(), path);
+        for _ in 0..TRIES {
+            if !looks::look(self.held, path)?.stands() {
+                return Ok(false);
+            }
+            self.before(Doing::TakeOut, path)?;
+            let Way::To(dir) = way(self.held, path)? else { return Ok(false) };
+            let (own, (number, _)) = (OsStr::new(cut(path).1), at_number(&self.staging, staged.number));
+            let (here, there) = (dir.spot(own), self.staging.dir().spot(&number));
+            match self.filesystem.place(here, there) {
+                Ok(()) => {}
+                // It went by itself.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(disk(&at, "moved out")(e).into()),
+            }
+            // A folder came to stand there between the look and the step, with
+            // whatever it holds: it goes back.
+            let back = || self.filesystem.place(there, here);
+            if matches!(look_in(self.staging.dir(), &number)?, Seen::Folder) && back().is_ok() {
+                return Ok(false);
+            }
+            if let Step::Made = self.stands(path, &dir, back)? {
+                self.touch(path);
+                self.judge(staged)?;
+                return Ok(true);
+            }
+        }
+        Err(goes_on(path))
+    }
+
+    /// Judges the file that came out under `staged`'s number.
+    fn judge(&mut self, staged: &Staged) -> Result<(), Stop> {
+        let (name, _) = at_number(&self.staging, staged.number);
+        let reading = read_in(self.staging.dir(), &name)?;
+        let own = reading.clone().filter(|reading| staged.takes.iter().chain(&staged.brings).any(|text| reading.is(text)));
+        match own {
+            Some(reading) => self.old.push(Old { number: staged.number, path: staged.path.clone(), reading, entry: staged.takes.clone() }),
+            None => self.set_aside(staged.number, &staged.path, reading, staged.takes.as_ref())?,
+        }
+        Ok(())
+    }
+
+    fn set_aside(&mut self, number: u64, path: &str, reading: Option<Reading>, entry: Option<&File>) -> Result<(), Stop> {
+        let when = self.held.moment()?;
+        let (name, _) = at_number(&self.staging, number);
+        let someones = Someones { from: self.staging.dir(), name: &name, path: Some(path), reading, entry };
+        let kept = self.aside.set(self.held, self.filesystem, self.config.as_ref(), someones, when)?;
+        self.kept.push(kept);
+        Ok(())
+    }
+
+    /// Puts each of `staged` in its place, the shallowest first, and enters
+    /// them batch by batch. `done` is told of each batch.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Disk`]; [`Stop::Failed`] where a folder of somebody's has come
+    /// to stand at a path since the plan was made.
+    pub fn put_in(&mut self, staged: &[Staged], mut done: impl FnMut(usize)) -> Result<(), Stop> {
+        for (k, batch) in staged.chunks(BATCH).enumerate() {
+            self.tells_of_the_folders(batch.iter().map(|staged| staged.path.as_str()))?;
+            for staged in batch {
+                self.into(staged)?;
+                self.written.push(staged.path.clone());
+                self.spell(&staged.path)?;
+            }
+            self.settle()?;
+            let looked = self.held.moment()?;
+            let mut entered = Vec::new();
+            for brings in batch.iter().filter_map(|staged| staged.brings.as_ref()) {
+                let (entry, holds) = entry_of(self.held, brings, looked)?;
+                if !holds {
+                    self.edited.insert(brings.path.clone());
+                }
+                entered.push(Entered::Stands(entry));
+            }
+            self.enter(entered)?;
+            done((k * BATCH + batch.len()).min(staged.len()));
+        }
+        Ok(())
+    }
+
+    /// Tells of the folders above `paths` that are not there, ahead of making
+    /// them: a run that is killed before it puts a file in one leaves it empty,
+    /// and the next then knows it from a person's own.
+    fn tells_of_the_folders<'p>(&mut self, paths: impl Iterator<Item = &'p str>) -> Result<(), Fault> {
+        let mut asked: BTreeSet<&str> = BTreeSet::new();
+        let mut makes: BTreeSet<String> = BTreeSet::new();
+        for name in paths.flat_map(above) {
+            if asked.insert(name) && !self.told.contains(name) && !matches!(looks::look(self.held, name)?, Seen::Folder) {
+                makes.insert(name.to_string());
+            }
+        }
+        self.staging.makes(&makes)?;
+        self.told.extend(makes);
+        Ok(())
+    }
+
+    /// Gives `path`, and each folder above it, the spelling the state has.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Disk`].
+    pub fn spell(&mut self, path: &str) -> Result<(), Stop> {
+        let changed = self.spelling.spell(self.held, self.filesystem, path, &mut self.respelled)?;
+        self.touched |= !changed.is_empty();
+        self.changed.extend(changed);
+        Ok(())
+    }
+
+    /// Makes the folders above `path`, and takes out what stands where one is to
+    /// be. Where one goes again meanwhile it ends with less than all of them.
+    fn way_to(&mut self, path: &str) -> Result<(), Stop> {
+        self.tells_of_the_folders([path].into_iter())?;
+        for name in above(path) {
+            for tried in 0.. {
+                match looks::look(self.held, name)? {
+                    Seen::Folder => break,
+                    _ if tried >= TRIES => return Err(goes_on(name)),
+                    Seen::Nothing => {
+                        self.before(Doing::MakeFolder, name)?;
+                        let Way::To(dir) = way(self.held, name)? else { continue };
+                        let (at, own) = (place(self.held.folder(), name), OsStr::new(cut(name).1));
+                        // What the person's umask leaves of it
+                        // (TREE-RECORD-1796).
+                        match dir.new_folder(own, 0o777) {
+                            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                            Err(e) => return Err(disk(&at, "made")(e).into()),
+                            Ok(()) => {
+                                if let Step::Made = self.stands(name, &dir, || dir.remove_folder(own))? {
+                                    self.spelling.made(name);
+                                    self.touch(name);
+                                }
+                            }
+                        }
+                    }
+                    // A folder above it went since: the caller begins again.
+                    Seen::Under(_) => return Ok(()),
+                    // Something was put there since the plan.
+                    Seen::One(_) | Seen::Other => {
+                        let entry = self.before.get(name).cloned();
+                        let out = self.staging.numbers([(name.to_string(), entry)].into_iter())?;
+                        self.out_of(&out[0])?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts one staged file at its path.
+    fn into(&mut self, staged: &Staged) -> Result<(), Stop> {
+        let path = staged.path.as_str();
+        let (at, own) = (place(self.held.folder(), path), OsStr::new(cut(path).1));
+        let (number, _) = at_number(&self.staging, staged.number);
+        for _ in 0..TRIES {
+            self.way_to(path)?;
+            match looks::look(self.held, path)? {
+                // A folder above it went again.
+                Seen::Under(_) => {}
+                Seen::Nothing => {
+                    self.before(Doing::Place, path)?;
+                    let Way::To(dir) = way(self.held, path)? else { continue };
+                    let (here, there) = (self.staging.dir().spot(&number), dir.spot(own));
+                    match self.filesystem.place(here, there) {
+                        Ok(()) => {
+                            if let Step::Made = self.stands(path, &dir, || self.filesystem.place(there, here))? {
+                                self.spelling.made(path);
+                                self.touch(path);
+                                return Ok(());
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(disk(&at, "written")(e).into()),
+                    }
+                }
+                Seen::Folder => {
+                    // Its files came out before, or it held none.
+                    if !self.rid_of(path)? {
+                        return Err(Stop::Failed(format!("a folder that holds files has come to stand at {}, where a file is to be written", shown(path.as_bytes()))));
+                    }
+                    self.emptied.push(path.to_string());
+                }
+                Seen::One(_) | Seen::Other => {
+                    self.before(Doing::Exchange, path)?;
+                    let Way::To(dir) = way(self.held, path)? else { continue };
+                    let (here, there) = (self.staging.dir().spot(&number), dir.spot(own));
+                    let exchange = || self.filesystem.exchange(here, there);
+                    match exchange() {
+                        Ok(()) => {
+                            // A folder came to stand there between the look and
+                            // the step: it goes back.
+                            if matches!(look_in(self.staging.dir(), &number)?, Seen::Folder) {
+                                exchange().map_err(disk(&at, "written"))?;
+                                continue;
+                            }
+                            if let Step::Made = self.stands(path, &dir, exchange)? {
+                                self.touch(path);
+                                return self.judge(staged);
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(disk(&at, "written")(e).into()),
+                    }
+                }
+            }
+        }
+        Err(goes_on(path))
+    }
+
+    /// Takes away the folder at `path` with the folders in it, where none holds
+    /// anything else; whether it did.
+    fn rid_of(&mut self, path: &str) -> Result<bool, Stop> {
+        let Way::To(dir) = looks::folder(self.held, path)? else { return Ok(true) };
+        for name in names_in(&dir)? {
+            let Some(name) = name.to_str().filter(|_| matches!(look_in(&dir, &name), Ok(Seen::Folder))) else { return Ok(false) };
+            if !self.rid_of(&format!("{path}/{name}"))? {
+                return Ok(false);
+            }
+        }
+        self.touch(path);
+        Ok(rid_of(self.held, self.filesystem, path)?.is_some())
+    }
+
+    /// Waits until the disk holds each folder whose names changed.
+    fn settle(&mut self) -> Result<(), Fault> {
+        for path in std::mem::take(&mut self.changed) {
+            // One that has gone since has nothing to be waited for.
+            if let Way::To(dir) = looks::folder(self.held, &path)? {
+                looks::sync(self.filesystem, &dir)?;
+            }
+        }
+        looks::sync(self.filesystem, self.staging.dir())
+    }
+
+    /// Enters what was done, once the disk holds it (SOURCE-CLIENT-1053). A run
+    /// that leaves no record enters nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Disk`].
+    pub fn enter(&mut self, entered: Vec<Entered>) -> Result<(), Fault> {
+        self.settle()?;
+        if entered.is_empty() {
+            return Ok(());
+        }
+        if self.config.is_some() {
+            self.before(Doing::Enter, "")?;
+            self.held.enter(&entered)?;
+        }
+        for entered in entered {
+            match entered {
+                Entered::Stands(file) => drop(self.entered.insert(file.path.clone(), file)),
+                Entered::Gone(path) => drop(self.entered.remove(&path)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Looks once more at each of `paths`, the state's, by the entries that this
+    /// run made or else found; the edited ones among them are noted.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Failed`] where the folder lacks one, or is itself no longer at its
+    /// path; [`Stop::Disk`].
+    pub fn last_look<'p>(&mut self, paths: impl Iterator<Item = &'p str>) -> Result<(), Stop> {
+        let mut lacks: Vec<String> = Vec::new();
+        for path in paths {
+            let Some(entry) = self.entered.get(path).or_else(|| self.before.get(path)) else { continue };
+            match looks::look(self.held, path)? {
+                Seen::One(one) if one.kind == entry.kind && entry.stat.is_some_and(|(stat, _)| stat == one.stat) => {}
+                Seen::One(_) | Seen::Other => {
+                    if !looks::read(self.held, path)?.is_some_and(|reading| reading.is(entry)) {
+                        self.edited.insert(path.to_string());
+                    }
+                }
+                Seen::Nothing | Seen::Under(_) | Seen::Folder => lacks.push(shown(path.as_bytes())),
+            }
+        }
+        let folder = self.held.folder();
+        if !Dir::open(folder).is_ok_and(|dir| dir.id() == self.held.top().id()) {
+            return Err(Stop::Failed(format!("while this run was at work the folder {} was moved, or another put in its place", folder.display())));
+        }
+        match lacks.len() {
+            0 => Ok(()),
+            n => Err(Stop::Failed(format!("while this run was at work somebody took away {}", if n > 3 { format!("{} and {} more", lacks[..3].join(", "), n - 3) } else { lacks.join(", ") }))),
+        }
+    }
+
+    /// Deletes what came out as skep's own, each where it is still as it was
+    /// judged, and sets aside each that is not.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Disk`].
+    pub fn delete_old(&mut self) -> Result<(), Stop> {
+        self.staging.over()?;
+        for Old { number, path, reading, entry } in std::mem::take(&mut self.old) {
+            let (name, at) = at_number(&self.staging, number);
+            match read_in(self.staging.dir(), &name)? {
+                Some(now) if now == reading => {
+                    self.filesystem.before(Doing::Remove, &at).and_then(|()| self.staging.dir().remove_file(&name)).map_err(disk(&at, "taken away"))?;
+                }
+                now => self.set_aside(number, &path, now, entry.as_ref())?,
+            }
+        }
+        Ok(())
+    }
+}
+
+fn goes_on(path: &str) -> Stop {
+    Stop::Failed(format!("something goes on changing at {} while it is written", shown(path.as_bytes())))
+}

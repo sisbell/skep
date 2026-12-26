@@ -38,7 +38,7 @@ use crate::common::{canned, on_a_terminal_typing, origin, s, shell_word, skep, s
 const DEAD: &str = "http://127.0.0.1:1";
 
 /// The settings of git's a run is given: none of the machine's own.
-const NO_GIT_SETTINGS: [(&str, &str); 2] = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+pub const NO_GIT_SETTINGS: [(&str, &str); 2] = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
 
 /// `skep import` of `folder` as a dry run, with `extra`.
 fn dry_run(folder: &Path, extra: &[&str]) -> Run {
@@ -68,12 +68,12 @@ fn document(run: &Run) -> Value {
 }
 
 /// The one document a run printed, however it ended.
-fn document_of(run: &Run) -> Value {
+pub fn document_of(run: &Run) -> Value {
     serde_json::from_str(&run.out).unwrap_or_else(|e| panic!("{e}: {}", run.out))
 }
 
 /// Writes `bytes` at `path` in `folder`, the folders above it made.
-fn put(folder: &Path, path: &str, bytes: &[u8]) {
+pub fn put(folder: &Path, path: &str, bytes: &[u8]) {
     let at = folder.join(path);
     fs::create_dir_all(at.parent().expect("a folder above")).unwrap();
     fs::write(at, bytes).unwrap();
@@ -98,7 +98,7 @@ const PROJECT: [&str; 5] = [
 ];
 
 /// Runs the suite's own git over `folder`, under no setting of the machine's.
-fn git(folder: &Path, args: &[&str]) -> String {
+pub fn git(folder: &Path, args: &[&str]) -> String {
     let mut git = Command::new("git");
     git.arg("-C").arg(folder).args(args).envs(NO_GIT_SETTINGS);
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_CEILING_DIRECTORIES"] {
@@ -111,7 +111,7 @@ fn git(folder: &Path, args: &[&str]) -> String {
 
 /// Makes `folder` a repository, each setting of its own stated, and commits
 /// what git takes of it.
-fn committed(folder: &Path) -> String {
+pub fn committed(folder: &Path) -> String {
     git(folder, &["init", "-q", "-b", "main"]);
     for (name, value) in [
         ("core.ignorecase", "false"),
@@ -455,16 +455,16 @@ fn a_dry_run_starts_git_as_often_for_many_files_as_for_few() {
 type Judge = Box<dyn FnMut(&str, &[u8]) -> Passing + Send>;
 
 /// A board that a key has claimed, behind a door, and the store of that key.
-struct Stand {
-    dir: tempfile::TempDir,
+pub struct Stand {
+    pub dir: tempfile::TempDir,
     _daemon: Skepd,
-    at: String,
-    store: PathBuf,
+    pub at: String,
+    pub store: PathBuf,
     judge: Arc<Mutex<Judge>>,
 }
 
 impl Stand {
-    fn new() -> Stand {
+    pub fn new() -> Stand {
         let dir = tempfile::tempdir().unwrap();
         let judge: Arc<Mutex<Judge>> = Arc::new(Mutex::new(Box::new(|_, _| Passing::On)));
         let (_daemon, at) = spawn_behind_a_door(&dir.path().join("board"), {
@@ -477,17 +477,22 @@ impl Stand {
     }
 
     /// Has the door judge by `judge` from here on.
-    fn under(&self, judge: impl FnMut(&str, &[u8]) -> Passing + Send + 'static) {
+    pub fn under(&self, judge: impl FnMut(&str, &[u8]) -> Passing + Send + 'static) {
         *self.judge.lock().unwrap() = Box::new(judge);
     }
 
     /// Runs `skep import` with `args`, the board and the store named by flags.
-    fn import(&self, args: &[&str]) -> Run {
+    pub fn import(&self, args: &[&str]) -> Run {
         skep(&[&["import"], args, &["--board", &self.at, "--dir", s(&self.store)]].concat(), &NO_GIT_SETTINGS, None)
     }
 
+    /// Runs `skep export` with `args`, the board and the store named by flags.
+    pub fn export(&self, args: &[&str]) -> Run {
+        skep(&[&["export"], args, &["--board", &self.at, "--dir", s(&self.store)]].concat(), &[], None)
+    }
+
     /// A folder of the files given.
-    fn folder(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    pub fn folder(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let folder = self.dir.path().join(name);
         fs::create_dir_all(&folder).unwrap();
         for (path, bytes) in files {
@@ -498,7 +503,7 @@ impl Stand {
     }
 
     /// The board, and a session under the key that claimed it, for `read`.
-    fn asked<T>(&self, read: impl FnOnce(&Board, &Token) -> T) -> T {
+    pub fn asked<T>(&self, read: impl FnOnce(&Board, &Token) -> T) -> T {
         let board = Board::new(Origin::parse(&self.at).unwrap(), PlainHttp::new());
         let files = FileStore::open(&self.store);
         let bindings = files.all_bindings().unwrap();
@@ -517,7 +522,7 @@ impl Stand {
 
     /// Every path of the tree `tree`, with whether it may be run, its bytes,
     /// and the document that holds them; and the tree's label.
-    fn holds(&self, tree: &str) -> (Vec<(String, bool, Vec<u8>)>, String) {
+    pub fn holds(&self, tree: &str) -> (Vec<(String, bool, Vec<u8>)>, String) {
         self.asked(|board, token| {
             let mut reader = Reader::new(board, Some(token));
             let found = reader.current(tree).unwrap_or_else(|refusal| panic!("{tree}: {refusal}"));

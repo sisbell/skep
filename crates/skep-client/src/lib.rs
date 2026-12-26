@@ -231,7 +231,7 @@
 //!   broke where the board says it stands, and reads what the account has
 //!   sent and may still send; `media::fetch` brings one back, every byte held
 //!   to its cell. It writes nothing into a document: `tree::import` sends by
-//!   it, and places what it sent.
+//!   it, and places what it sent, and `tree::export` fetches by it.
 //! * `meta` — the links that say what a file is called and what it is, the
 //!   part of that family a file tree needs: the form of a path, an
 //!   executable and a symlink link, each its frame with the body a signer
@@ -248,8 +248,10 @@
 //!   `tree::import` makes a private tree of a source, goes on with one that
 //!   stopped or gives it up, over `tree::home` and `tree::snapshot`, which
 //!   compose a tree's own links, and `tree::record`, what a working folder
-//!   keeps of the tree it is a copy of. The `skep` command's `import` and
-//!   `trees` run them. Nothing of it publishes a tree.
+//!   keeps of the tree it is a copy of. And the export: `tree::export` writes
+//!   a state into a folder and brings that folder up to date, and sets aside
+//!   what somebody else wrote in its way. The `skep` command's `import`,
+//!   `trees` and `export` run them. Nothing of it publishes a tree.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save

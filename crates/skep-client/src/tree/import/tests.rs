@@ -12,7 +12,6 @@ use super::staging::{part_of, Stood, Took};
 use super::*;
 use crate::board::fake::{self, Fake};
 use crate::board::frames::T_TREE_DESIGNATION;
-use crate::board::HEAD_MEMBER_1;
 use crate::dial::DialError;
 use crate::leak_gate::NO_SECRETS;
 use crate::publication::StoredIspan;
@@ -184,7 +183,7 @@ fn asked_of_the_tree(answer: Value) -> (Arc<Fake>, Board) {
     let fake = Fake::new(move |req| {
         let frame = fake::frame(req);
         assert!(!req.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("skepd-session")), "a guest asks");
-        fake::json(200, if frame["op"] == "doc_metadata" { json!({"resp": "doc_metadata", "as_of": 9, "docs": [answer]}) } else { rejected("retrieve_v", "doc_not_registered", Some(HEAD_MEMBER_1)) })
+        fake::json(200, if frame["op"] == "doc_metadata" { json!({"resp": "doc_metadata", "as_of": 9, "docs": [answer]}) } else { json!({"resp": "delivery", "items": [{"atom": json!({"type": "skep-head", "position": 1, "chain": "ab".repeat(32)}).to_string()}]}) })
     });
     let board = fake::board(&fake);
     (fake, board)
@@ -195,19 +194,21 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
     let tmp = tempfile::tempdir().expect("a temp dir");
     let folder = std::fs::canonicalize(tmp.path()).expect("its own path").join("project");
     std::fs::create_dir_all(folder.join("src/deep")).expect("folders");
-    let config = |origin: &str| Config {
-        origin: origin.into(),
-        chain: None,
+    // Which board it is, the chain says and the address does not.
+    let config = |chain: &str| Config {
+        origin: fake::origin().to_string(),
+        chain: chain.repeat(32),
         tree: TREE.into(),
-        principal: 3,
+        principal: Some(3),
         change: None,
         sealed: None,
-        base: Base { snapshot: format!("{TREE}.0.2.7"), position: Some(7) },
+        base: Some(Base { snapshot: format!("{TREE}.0.2.7"), position: Some(7) }),
+        going: None,
+        passed: Vec::new(),
         made_by: record::MadeBy::Import,
     };
-    let write = |origin: &str| record::take(&folder, &mut || {}).and_then(|held| held.write(&config(origin), &[])).expect("the record is written");
+    let write = |chain: &str| record::take(&folder, &mut || {}).and_then(|held| held.write(&config(chain), &[])).expect("the record is written");
     let withheld = json!({"code": "withheld", "disposition": "reorder", "site": {"addr": TREE}});
-    let here = fake::origin().to_string();
 
     // With no record there is no tree, and both kinds are named.
     let (fake, board) = asked_of_the_tree(withheld.clone());
@@ -218,7 +219,7 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
         assert_eq!(fake.log(), [""; 0], "{what}");
     }
 
-    write(&here);
+    write("ab");
     for (what, act) in WRITING {
         for at in [folder.clone(), folder.join("src/deep")] {
             let answer = act(&board, &at);
@@ -238,7 +239,7 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
     let (_, board) = asked_of_the_tree(published);
     let answer = without_a_kind(Some(&board), &SourceAt::Folder(folder.clone()));
     assert!(answer.exit_code() == 3 && answer.said[0].contains("which is published") && answer.said[0].contains("does not stand yet"), "{:?}", answer.said);
-    write("http://127.0.0.1:9");
+    write("cd");
     let (fake, board) = asked_of_the_tree(withheld);
     let answer = without_a_kind(Some(&board), &SourceAt::Folder(folder.clone()));
     assert!(answer.exit_code() == 3 && answer.said[0].contains("on another board"), "{:?}", answer.said);

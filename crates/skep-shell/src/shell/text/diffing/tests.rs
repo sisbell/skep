@@ -15,9 +15,9 @@ use std::collections::HashMap;
 use skep_client::board::frames::MAX_WIRE_LIST;
 use skep_client::dial::MAX_ANSWER_BYTES;
 use skep_client::halt::Refused;
+use skep_client::search::MAX_DELIVERY_ITEMS;
 
 use super::super::tests::{past_the_budget, DOC};
-use super::super::READ_POSITIONS;
 use super::*;
 
 /// The document every modelled diff compares the draft with.
@@ -521,21 +521,21 @@ fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
     let budget = (MAX_ANSWER_BYTES - frames::I_DELIVERY_ENVELOPE) as u64;
     // One long span under a short address: the answer cap bounds a part, a
     // little under the delivery budget's positions.
-    let long = [span(short, 3 * READ_POSITIONS + 5)];
+    let long = [span(short, 3 * MAX_DELIVERY_ITEMS + 5)];
     let asked = parts(&long, &[0], &[false]);
     let fits = budget / room(&long[0]);
-    assert!(fits < READ_POSITIONS && 10 * fits >= 8 * READ_POSITIONS, "premise: at the most room a position takes, the cap holds a little under the budget's positions: {fits}");
+    assert!(fits < MAX_DELIVERY_ITEMS && 10 * fits >= 8 * MAX_DELIVERY_ITEMS, "premise: at the most room a position takes, the cap holds a little under the budget's positions: {fits}");
     assert_eq!(
         asked.iter().map(|part| (part.len(), part[0].into, part[0].width)).collect::<Vec<_>>(),
-        [(1, 0, fits), (1, fits, fits), (1, 2 * fits, fits), (1, 3 * fits, 3 * READ_POSITIONS + 5 - 3 * fits)]
+        [(1, 0, fits), (1, fits, fits), (1, 2 * fits, fits), (1, 3 * fits, 3 * MAX_DELIVERY_ITEMS + 5 - 3 * fits)]
     );
-    assert_eq!(parts(&long, &[READ_POSITIONS + 7], &[false])[0][0], Stretch { span: 0, into: READ_POSITIONS + 7, width: fits }, "from where the last read left it");
+    assert_eq!(parts(&long, &[MAX_DELIVERY_ITEMS + 7], &[false])[0][0], Stretch { span: 0, into: MAX_DELIVERY_ITEMS + 7, width: fits }, "from where the last read left it");
     // Under a long address the answer cap bounds a part first.
     let deep = format!("1.0.1{}.0.1", ".1".repeat(60));
-    let fits = budget / room(&span(&deep, READ_POSITIONS));
-    assert!(fits < READ_POSITIONS, "premise: at this room the cap holds fewer positions than the budget");
-    let asked = parts(&[span(&deep, READ_POSITIONS)], &[0], &[false]);
-    assert_eq!(asked.iter().map(|part| (part[0].into, part[0].width)).collect::<Vec<_>>(), [(0, fits), (fits, fits), (2 * fits, READ_POSITIONS - 2 * fits)], "each part within the cap");
+    let fits = budget / room(&span(&deep, MAX_DELIVERY_ITEMS));
+    assert!(fits < MAX_DELIVERY_ITEMS, "premise: at this room the cap holds fewer positions than the budget");
+    let asked = parts(&[span(&deep, MAX_DELIVERY_ITEMS)], &[0], &[false]);
+    assert_eq!(asked.iter().map(|part| (part[0].into, part[0].width)).collect::<Vec<_>>(), [(0, fits), (fits, fits), (2 * fits, MAX_DELIVERY_ITEMS - 2 * fits)], "each part within the cap");
     // Many short spans: a wire list's spans bound a part, and every bound holds.
     let many: Vec<Gone> = (0..2 * MAX_WIRE_LIST as u64 + 3).map(|k| Gone { before: k + 1, prefix: short.to_string(), first: 2 * k + 1, width: 1 }).collect();
     let asked = parts(&many, &vec![0; many.len()], &vec![false; many.len()]);
@@ -544,7 +544,7 @@ fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
     for part in parts(&mixed, &[0, 0, 0], &[false, false, false]) {
         let positions: u64 = part.iter().map(|asked| asked.width).sum();
         let bytes: u64 = part.iter().map(|asked| asked.width * room(&mixed[asked.span])).sum();
-        assert!(positions <= READ_POSITIONS && bytes <= budget && part.len() <= MAX_WIRE_LIST, "{part:?}");
+        assert!(positions <= MAX_DELIVERY_ITEMS && bytes <= budget && part.len() <= MAX_WIRE_LIST, "{part:?}");
     }
     assert_eq!(parts(&mixed, &[100_000, 0, 90_000], &[false, true, false]), Vec::<Vec<Stretch>>::new(), "read to its end, or withheld: in no part");
 }
@@ -552,7 +552,7 @@ fn the_gone_spans_are_read_in_parts_no_larger_than_their_bounds() {
 /// A gone stretch wider than one part is read in two, and drawn whole.
 #[test]
 fn a_gone_stretch_wider_than_one_part_is_read_in_two_and_drawn_whole() {
-    let lines = (READ_POSITIONS as usize + 10) / 2;
+    let lines = (MAX_DELIVERY_ITEMS as usize + 10) / 2;
     let since = Doc::typed(SINCE, 1, &"x\n".repeat(lines)).then(&Doc::typed(SINCE, 900_000, "the last line\n"));
     let draft = since.pick(&[lines + 1]);
     let board = Board::of(&since, &draft);
@@ -560,7 +560,7 @@ fn a_gone_stretch_wider_than_one_part_is_read_in_two_and_drawn_whole() {
     assert_eq!(board.ops()[5..], ["retrieve_i", "retrieve_i"]);
     // The first part: as many positions as the answer cap holds at the most
     // room one takes under the span's last address.
-    let fits = (MAX_ANSWER_BYTES - frames::I_DELIVERY_ENVELOPE) as u64 / (frames::I_ITEM_ROOM + format!("{SINCE}.0.1.{}", READ_POSITIONS + 11).len()) as u64;
+    let fits = (MAX_ANSWER_BYTES - frames::I_DELIVERY_ENVELOPE) as u64 / (frames::I_ITEM_ROOM + format!("{SINCE}.0.1.{}", MAX_DELIVERY_ITEMS + 11).len()) as u64;
     assert_eq!(last(&board.sent.borrow()[6]["spans"][0]["start"]), fits + 1, "the second part goes on where the first ended");
     let rows = answer["rows"].as_array().expect("rows");
     assert_eq!(

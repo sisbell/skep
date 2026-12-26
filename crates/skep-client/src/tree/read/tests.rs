@@ -65,6 +65,9 @@ pub(in crate::tree) struct World {
     page: Option<usize>,
     /// The files kept whole, each by the permanent address of its cell.
     files: BTreeMap<String, Vec<u8>>,
+    /// Items a delivery holds in the place of a value's own, each by the
+    /// version and the position it stands at: `None` for one that is lacking.
+    odd: BTreeMap<(String, u64), Option<Value>>,
 }
 
 /// Returns the numbers of a dotted address.
@@ -293,26 +296,45 @@ impl World {
 
     fn positions(&self, frame: &Value) -> Value {
         let spec = &frame["specs"][0];
-        let (address, span) = (spec["doc"].as_str().unwrap(), &spec["span"]);
+        let address = spec["doc"].as_str().unwrap();
         if address == crate::board::HEAD_MEMBER_1 {
             return match self.chain {
                 Some(chain) => json!({"resp": "delivery", "items": [{"atom": json!({"type": "skep-head", "position": 1, "chain": crate::hex::encode(&chain)}).to_string()}]}),
                 None => rejected("retrieve_v", "doc_not_registered", Some(address)),
             };
         }
-        let (first, width) = (numbers(span["start"].as_str().unwrap())[1], numbers(span["width"].as_str().unwrap())[1]);
-        if width > self.most.unwrap_or(131_072) {
+        let specs: Vec<(&str, u64, u64)> = frame["specs"].as_array().unwrap().iter().map(|spec| (spec["doc"].as_str().unwrap(), numbers(spec["span"]["start"].as_str().unwrap())[1], numbers(spec["span"]["width"].as_str().unwrap())[1])).collect();
+        if specs.iter().map(|(_, _, width)| width).sum::<u64>() > self.most.unwrap_or(131_072) {
             return rejected("retrieve_v", "too_many_items", None);
         }
-        let arranged = &self.docs[address].arranged[first as usize - 1..(first - 1 + width) as usize];
         let mut items: Vec<Value> = Vec::new();
-        for (origin, value) in arranged {
-            items.push(match value.as_deref() {
-                None => json!({"withheld": {"origin": origin, "width": "1"}}),
-                Some([byte]) => json!({"hex": crate::hex::encode(&[*byte])}),
-                Some(atom) => json!({"atom_hex": crate::hex::encode(atom)}),
-            });
+        // Bytes that follow one another are one item, across two documents too.
+        let mut run: Vec<u8> = Vec::new();
+        let close = |run: &mut Vec<u8>, items: &mut Vec<Value>| {
+            if !run.is_empty() {
+                items.push(json!({"hex": crate::hex::encode(&std::mem::take(run))}));
+            }
+        };
+        for (address, first, width) in specs {
+            for (k, (origin, value)) in self.docs[address].arranged[first as usize - 1..(first - 1 + width) as usize].iter().enumerate() {
+                if let Some(odd) = self.odd.get(&(address.to_string(), first + k as u64)) {
+                    close(&mut run, &mut items);
+                    items.extend(odd.clone());
+                    continue;
+                }
+                match value.as_deref() {
+                    Some([byte]) => run.push(*byte),
+                    value => {
+                        close(&mut run, &mut items);
+                        items.push(match value {
+                            None => json!({"withheld": {"origin": origin, "width": "1"}}),
+                            Some(atom) => json!({"atom_hex": crate::hex::encode(atom)}),
+                        });
+                    }
+                }
+            }
         }
+        close(&mut run, &mut items);
         json!({"resp": "delivery", "as_of": self.position, "items": items})
     }
 
@@ -1020,6 +1042,13 @@ fn a_question_that_finds_nothing_says_why() {
     let scripted = Scripted::over(world);
     let mut reader = scripted.reader();
     assert_eq!(reader.current(TREE), stopped(Reached::Tree));
+    // A document that nothing names a tree is none, whatever the account's own
+    // page among them; a private one is named one in itself.
+    scripted.land(|world| world.doc(OTHER, true).doc(&doc(3), false).doc(&doc(4), false).typed(&doc(4), vec![span(LISTING, 1)], vec![span(&doc(4), 1)], T_TREE_DESIGNATION));
+    for address in [LISTING, OTHER, &doc(3)] {
+        assert_eq!(reader.current(address), Err(Refusal::NoTree { address: address.into() }));
+    }
+    assert_eq!(reader.current(&doc(4)), Err(Refusal::NoState { tree: doc(4), reached: Reached::Tree }));
     // Before its title nothing says what the tree was made of, so the one act
     // on it is the giving up.
     let give_up = format!("`skep import --abandon --tree {TREE}`");
@@ -1344,6 +1373,170 @@ fn a_cell_stands_alone_or_its_version_is_no_file() {
         let (world, version) = holding(&values);
         assert_eq!(bytes_of(&Scripted::over(world)), (Err(refusal(version)), counts(&[("doc_metadata", 1), ("retrieve_v", 1)])), "{what}");
     }
+}
+
+// ── many files at once ────────────────────────────────────────────────────
+
+/// Lands a tree of one version a text of `texts`, each a document of its own
+/// called `f1`, `f2` and so on, and returns the versions.
+fn many(texts: &[&str]) -> (World, Vec<String>) {
+    let mut world = World::new();
+    let record = world.record("1.0.1.0.20", stated("first_import", None));
+    let mut names = Vec::new();
+    let mut versions = Vec::new();
+    for (k, text) in texts.iter().enumerate() {
+        let document = doc(k as u32 + 1);
+        let version = world.version(&document, 1, text);
+        names.push(version.clone());
+        names.push(world.path(TREE, &record, &format!("f{}", k + 1), &document));
+        versions.push(version);
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    world.snapshot(TREE, Some(&record), &names, None);
+    (world, versions)
+}
+
+/// Reads every file of the current state at once, each as it came, by its
+/// place, with what was asked.
+fn each_of(scripted: &Scripted, most: u64) -> (Vec<FileRead>, BTreeMap<String, usize>) {
+    let mut reader = scripted.reader();
+    let found = reader.current(TREE).unwrap();
+    let files: Vec<&crate::tree::names::File> = found.state.names().iter().filter_map(|entry| if let Entry::File(file) = entry { Some(file) } else { None }).collect();
+    scripted.asked();
+    let mut read: BTreeMap<usize, FileRead> = BTreeMap::new();
+    reader.each_file(&files, most, |k, came| -> Result<(), Refusal> {
+        assert!(came.at.is_none() && read.insert(k, came.read).is_none(), "each once, and a version is of no position");
+        Ok(())
+    }).unwrap();
+    (read.into_values().collect(), scripted.asked())
+}
+
+/// Many files are one list and one part, and come back each its own, a run of
+/// bytes that goes on from one into the next cut where the one ends; an empty
+/// one costs nothing, and a part refused for its size is asked in smaller ones.
+#[test]
+fn many_files_are_read_by_one_part_and_told_apart() {
+    let (mut world, _) = many(&["one", "", "two", "three"]);
+    let whole: Vec<FileRead> = ["one", "", "two", "three"].map(|text| FileRead::Whole(text.into())).into();
+    assert_eq!(each_of(&Scripted::over(world), 100), (whole.clone(), counts(&[("doc_metadata", 1), ("retrieve_v", 1)])));
+    world = many(&["one", "", "two", "three"]).0;
+    world.most = Some(4);
+    assert_eq!(each_of(&Scripted::over(world), 100).0, whole);
+    // One longer than the caller takes is refused by itself, and unread.
+    let (world, _) = many(&["longer"]);
+    assert_eq!(each_of(&Scripted::over(world), 3).1, counts(&[("doc_metadata", 1)]));
+    let (world, versions) = many(&["one", "longer"]);
+    assert_eq!(each_of(&Scripted::over(world), 3).0, [FileRead::Whole("one".into()), FileRead::Refused(Refusal::TooLong { address: versions[1].clone(), extent: 6, most: 3 })]);
+}
+
+/// What does not come is told of the file it is in, by its positions there: a
+/// stretch the reader may not read, an item that holds no value, positions the
+/// board leaves out; and the files beside it come whole. An item of a kind that
+/// is not known counts by the width it carries, and only a file with nothing
+/// else amiss is told by it.
+#[test]
+fn a_file_that_comes_short_is_told_by_its_stretches_and_no_other_is() {
+    let (mut world, versions) = many(&["whole", "hidden", "linked", "newer", "both", "last"]);
+    let odd = |world: &mut World, k: usize, position: u64, item: Option<Value>| drop(world.odd.insert((versions[k].clone(), position), item));
+    for position in 2..=4 {
+        // One item for the three, as a board gives a withheld stretch.
+        odd(&mut world, 1, position, (position == 2).then(|| json!({"withheld": {"origin": "1.0.3.0.8", "width": "3"}})));
+    }
+    odd(&mut world, 2, 6, Some(json!({"ref": "1.0.1.0.1.0.2.1"})));
+    for position in 1..=3 {
+        odd(&mut world, 3, position, (position == 1).then(|| json!({"ink": {"width": "3", "of": "a newer board"}})));
+    }
+    odd(&mut world, 3, 5, Some(json!({"ink": 7})));
+    odd(&mut world, 4, 1, Some(json!({"ink": {"width": "1"}})));
+    odd(&mut world, 4, 2, Some(json!({"withheld": {"origin": "1.0.3.0.8", "width": "1"}})));
+    // The last of what was asked is not answered at all.
+    odd(&mut world, 5, 3, None);
+    odd(&mut world, 5, 4, None);
+    let hidden = || Lacks::Withheld { origin: "1.0.3.0.8".into() };
+    let short = |positions, lacks| FileRead::Short(vec![Short { positions, lacks }]);
+    let (read, asked) = each_of(&Scripted::over(world), 100);
+    assert_eq!(
+        read,
+        [
+            FileRead::Whole("whole".into()),
+            short(2..5, hidden()),
+            short(6..7, Lacks::NoValue { kind: "ref".into() }),
+            FileRead::Unknown(vec!["ink".into()]),
+            short(2..3, hidden()),
+            short(3..5, Lacks::Nothing),
+        ]
+    );
+    // The one answer fell short, so each of the six was asked alone.
+    assert_eq!(asked, counts(&[("doc_metadata", 1), ("retrieve_v", 7)]));
+    // The file that falls short is told, and not the last that was asked.
+    let (mut world, versions) = many(&["one", "two", "three"]);
+    world.odd.insert((versions[0].clone(), 3), None);
+    assert_eq!(each_of(&Scripted::over(world), 100).0, [short(3..4, Lacks::Nothing), FileRead::Whole("two".into()), FileRead::Whole("three".into())]);
+
+    // An answer that holds more than was asked, or an item that cannot be
+    // counted, is no answer to any of them.
+    for item in [json!({"withheld": {"origin": "1.0.3.0.8", "width": "9000"}}), json!({"withheld": {"origin": "1.0.3.0.8"}}), json!({"ink": 1, "well": 2})] {
+        let (mut world, versions) = many(&["one"]);
+        world.odd.insert((versions[0].clone(), 1), Some(item.clone()));
+        let scripted = Scripted::over(world);
+        let mut reader = scripted.reader();
+        let found = reader.current(TREE).unwrap();
+        let Entry::File(file) = found.at("f1").unwrap().entry else { panic!("a file") };
+        assert!(matches!(reader.each_file(&[file], 100, |_, _| -> Result<(), Refusal> { panic!("nothing came") }), Err(Refusal::Halt(_))), "{item}");
+    }
+}
+
+/// A cell alone is told with its own address, and is not fetched; what is no
+/// file of its own is refused by the same names as where one file is read.
+#[test]
+fn a_stored_file_among_many_is_told_by_its_cell_and_not_fetched() {
+    let (mut world, versions) = many(&["one", "x", "xy"]);
+    let cell = cell_of(b"a picture");
+    for (k, at) in [(1, 0), (2, 1)] {
+        world.docs.get_mut(&versions[k]).unwrap().arranged[at].1 = Some(skep_cell::encode(&cell).into_bytes());
+    }
+    let (read, asked) = each_of(&Scripted::over(world), 100);
+    let at = crate::address::parse_address(&format!("{}.0.1.1", doc(2))).unwrap();
+    assert_eq!(read, [FileRead::Whole("one".into()), FileRead::Stored { cell, at }, FileRead::Refused(Refusal::CellNotAlone { address: versions[2].clone() })]);
+    assert_eq!(asked, counts(&[("doc_metadata", 1), ("retrieve_v", 1), ("image", 1)]));
+}
+
+/// What a state leaves out is what its own record states; where the act brought
+/// in a part, the counts of the state it was planned over stand beside its own,
+/// each with its own rule, and are not added to them. A record that says
+/// nothing of it is told as one.
+#[test]
+fn what_a_state_leaves_out_is_told_by_each_record_that_counts_for_it() {
+    let mut world = World::new();
+    let counted = |exclude: u64| json!({"path": 0, "kind": 0, "exclude": exclude, "ignore": 0, "binary": 0});
+    let said = |act: &str, base: Option<&String>, left_out: Option<Value>| {
+        let mut statement = stated(act, None);
+        statement["base"] = json!(base);
+        statement["left_out"] = left_out.unwrap_or(Value::Null);
+        statement
+    };
+    let first = world.record("1.0.1.0.20", said("first_import", None, Some(counted(3))));
+    let one = world.snapshot(TREE, Some(&first), &[], None);
+    let second = world.record("1.0.1.0.21", said("import", Some(&one), Some(counted(1))));
+    let two = world.snapshot(TREE, Some(&second), &[], Some(&one));
+    let third = world.record("1.0.1.0.22", said("landing", Some(&two), None));
+    let three = world.snapshot(TREE, Some(&third), &[], Some(&two));
+    let fourth = world.record("1.0.1.0.23", said("commit", Some(&three), Some(counted(7))));
+    let four = world.snapshot(TREE, Some(&fourth), &[], Some(&three));
+    let fifth = world.record("1.0.1.0.24", said("undo", Some(&four), None));
+    let five = world.snapshot(TREE, Some(&fifth), &[], Some(&four));
+    let scripted = Scripted::over(world);
+    let mut reader = scripted.reader();
+    let mut of = |snapshot: &str| {
+        let found = reader.at_address(snapshot).unwrap();
+        let (left, _) = reader.left_out(&found).unwrap();
+        (left.records.iter().map(|left| (left.snapshot.clone(), left.counts.exclude)).collect::<Vec<_>>(), left.unsaid.map(|(snapshot, _)| snapshot))
+    };
+    assert_eq!(of(&one), (vec![(one.clone(), 3)], None));
+    assert_eq!(of(&two), (vec![(two.clone(), 1), (one.clone(), 3)], None));
+    assert_eq!(of(&three), (vec![(two.clone(), 1), (one.clone(), 3)], None));
+    assert_eq!(of(&four), (vec![(four.clone(), 7)], None), "a commit's rule is the whole tree's");
+    assert_eq!(of(&five), (vec![], Some(five.clone())));
 }
 
 /// Two values that name no kind are joined, as a text's are.

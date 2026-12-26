@@ -1633,9 +1633,15 @@ fn a_folder_an_export_made_is_read_as_a_plain_one_in_a_repository_too() {
         put(tmp.path(), "sub/new", "n\n");
         let sub = tmp.path().join("sub");
         let exported = folder::read_recorded(&sub, &no_rule(), &Recorded { paths: BTreeSet::new(), by_export: true }, NO_SECRETS.beside(None)).expect("the folder is read");
-        assert_eq!(folder_of(&exported).by, By::ItsFiles);
+        assert_eq!(folder_of(&exported).by, By::ItsFilesExported(fs::canonicalize(tmp.path()).expect("the root")));
         assert_eq!(paths(&exported), ["a", "new"]);
         assert_eq!(paths(&folder::read(&sub, &no_rule()).expect("the folder is read")), ["a"]);
+        // At the repository's own root its maker's lists hold, whoever made
+        // the folder.
+        put(tmp.path(), "new", "n\n");
+        let root = folder::read_recorded(tmp.path(), &no_rule(), &Recorded { paths: BTreeSet::new(), by_export: true }, NO_SECRETS.beside(None)).expect("the folder is read");
+        assert!(matches!(folder_of(&root).by, By::Git(_)), "{:?}", folder_of(&root).by);
+        assert_eq!(paths(&root), [".skepignore", "sub/a"]);
     });
 }
 

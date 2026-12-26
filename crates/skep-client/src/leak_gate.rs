@@ -15,12 +15,21 @@
 //! publication is built that was not judged, and none whose words, their
 //! order or what stands beside them have changed since (PUB-2840, PUB-2920).
 //!
-//! **What is judged.** Each new stretch, and with it the whole line around it:
-//! a secret typed over part of a line could go unseen in the new words alone
-//! (PUB-2843). A match counts where it touches a new word. A new cell is no
-//! text: the file it names is what readers are served, so its file is judged,
-//! and a cell whose file was not handed in is refused (PUB-2928). Beside those
-//! an act's own secrets are compared exactly ([`own_keys`]).
+//! **What is judged.** New words as they will stand together with the old words
+//! around them (`crate::publication::around`), in two looks:
+//!
+//! 1. The lines that new words stand on, each whole, by the whole list: a
+//!    secret typed over part of a line could go unseen in the new words alone
+//!    (PUB-2843). Words that are all new are judged so from end to end.
+//! 2. All that was read around them, for the kinds that run over more than one
+//!    line (`over_lines`): the body of a private key set under an opening line
+//!    that is public already is met (PUB-2831).
+//!
+//! The second only adds to the first. A match counts where a new word is a part
+//! of it, and one that lies in public words alone stops nothing. A new cell is
+//! no text: the file it names is what readers are served, so its file is
+//! judged, and a cell whose file was not handed in is refused (PUB-2928).
+//! Beside those an act's own secrets are compared exactly ([`own_keys`]).
 //!
 //! **What is told** (PUB-2836, PUB-2847): every match at once, by its kind and
 //! its place; what the check could not judge, and what it did not look into;
@@ -28,14 +37,63 @@
 //! of it, or how its kind is recognized. The words stand here once, and each
 //! surface says them in its own frame (`PATTERNS.md`, SP-10).
 //!
-//! **What goes by unseen:** a secret of a kind that is not on the list, one
-//! split in two or written in another code, and a private key whose opening
-//! line is old and public already and whose body is new. So where nothing was
-//! found the check says which kinds it looked for, and never that there is no
-//! secret (PUB-2838).
+//! **What goes by unseen**, beside a secret of a kind that is not on the list,
+//! and one split in two or written in another code, such as a private key in
+//! .NET's XML, in a JWK or, with no opening line before it, in base64 once more:
+//!
+//! - a private key in lines shorter than 40 characters, or with no opening line
+//!   before it, or put more than some 4,000 characters below an opening line
+//!   that is public already. In a file, which the list alone is asked of, also one in lines
+//!   shorter than 60 characters, or whose body begins more than 300 characters
+//!   after the opening line. A key file of PuTTY's is known by a file's first
+//!   bytes; in a page it is met as a private key, under an opening line alone;
+//! - a private key that does not begin as one, by its first bytes or by the
+//!   header right above it, and is put among old words: under the closing line
+//!   of a template, where there is no closing line, or with more than 300
+//!   characters between the opening line and it, long runs not counted;
+//! - one new line of a key whose other lines are old: the last, shorter than 40
+//!   characters, where no closing line follows or the key does not begin as
+//!   one; one that stands more than 80 characters after the line before it,
+//!   where the same is so; and one more than 65,536 characters into the key;
+//! - a secret parted by a passage that the board withholds or by a value that
+//!   is no text. The passage is named in the answer ([`Unlooked`]), but no
+//!   surface says so where nothing stops the act;
+//! - one that old words alone make up: what stood between them was taken out,
+//!   they were moved, or a merge brought two halves together;
+//! - a token that something runs into, where its form asks for a word's edge,
+//!   but for the `x`s or noughts that are left of a placeholder behind it.
+//!   Before the token such a rest hides it too, right behind the form's opening
+//!   as well, and so does any rest one of OpenAI's project keys. A token without
+//!   its opening typed right against a filler that is public already is none of
+//!   that filler's words, and is not met either;
+//! - a key file of skep's with more than some thousand characters of white
+//!   space in it;
+//! - what a board that lies keeps back: where it withholds a published page of
+//!   another document that is quoted beside new words, that is let stand; and
+//!   words that another hand writes over in the draft while it is published,
+//!   since the neighbours of new words are read there.
+//!
+//! So where nothing was found the check says which kinds it looked for, and
+//! never that there is no secret (PUB-2838).
+//!
+//! **What is stopped and is no secret**, since it cannot be told from one or
+//! may hide one:
+//!
+//! - in words that are all new, a file, and the lines of new words: a run of 60
+//!   letters and digits within 300 characters after the opening line of a
+//!   private key, be it a public key, a certificate, a hash or a path;
+//! - among old words: such a run put between the opening and the closing line of
+//!   a template, and an edit between the first line of a public sample key and
+//!   its closing line;
+//! - a filler that is not plain: of two characters, with a word right against
+//!   it, or as the password in an address; and the address that posts to
+//!   Microsoft Teams with the name of a tenant in it;
+//! - text in base64, or any other, that has a token's form by chance: of pieces
+//!   of 10 KB of a compiled program some one in a hundred.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::ops::Range;
 
 use serde_json::Value;
 use skep_address::Address;
@@ -44,10 +102,12 @@ use skep_cell::{classify, Cell, Class};
 use crate::board::Token;
 use crate::publication::{Ispan, Piece};
 
+mod filler;
 pub mod kinds;
+pub(crate) mod over_lines;
 pub mod own_keys;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use kinds::{Kind, LIST, LOOKED_FOR};
 #[cfg(any(feature = "tree", test))]
@@ -190,7 +250,8 @@ impl Unjudged {
     }
 }
 
-/// What was not judged, and why; a key file by its name alone.
+/// What was not judged, and why; a key file by its name alone, where that is
+/// no secret.
 impl fmt::Display for Unjudged {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -211,8 +272,8 @@ impl fmt::Display for Unjudged {
 /// A thing the check did not look into, which stops no act.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unlooked {
-    /// Words on a line of new ones, in a document that the board does not let
-    /// the publisher read.
+    /// Words near new ones, on their line or close past it, in a document that
+    /// the board does not let the publisher read.
     Withheld(Address),
     /// A file that is no text, by its path as it is shown. Its bytes were
     /// looked through as they stand, and nothing packed in it was (PUB-2850).
@@ -222,7 +283,7 @@ pub enum Unlooked {
 impl fmt::Display for Unlooked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Unlooked::Withheld(document) => write!(f, "words of document {document} beside new ones, which the board does not let you read; the act makes none of them public"),
+            Unlooked::Withheld(document) => write!(f, "words of document {document} near new ones, which the board does not let you read; the act makes none of them public"),
             Unlooked::Packed(path) => write!(f, "{path}: it is not text, so its bytes were looked through as they stand and nothing that is packed in it was"),
         }
     }
@@ -299,7 +360,7 @@ impl Stopped {
             acts.push("leave what could not be judged out of what is published".to_string());
         }
         for key in self.unread_keys() {
-            acts.push(format!("for `{}`: {}", key.name, key.way_on()));
+            acts.push(format!("for {}: {}", key.told().trim_end_matches(','), key.way_on()));
         }
         acts
     }
@@ -424,13 +485,13 @@ impl Stretch {
 enum Words {
     /// They go public for the first time.
     New(Values),
-    /// They are public already, and stand on a line of new ones.
+    /// They are public already, and stand near new ones.
     Beside(Values),
-    /// They stand on a line of new ones, and the board does not let the
-    /// publisher read them.
+    /// They stand near new ones, and the board does not let the publisher read
+    /// them.
     Withheld,
-    /// They are public already or stay private, and stand on no line of new
-    /// ones: no one read them.
+    /// They are public already or stay private, and stand too far from new ones
+    /// to matter: no one read them.
     Apart,
 }
 
@@ -450,19 +511,18 @@ impl Passage {
         Passage { ispan: Some(ispan), at, words: Words::New(Values::of(values.iter().map(Vec::as_slice))) }
     }
 
-    /// Returns a passage of words that are public already and stand on a line
-    /// of new ones.
+    /// Returns a passage of words that are public already and stand near new
+    /// ones.
     pub fn beside(ispan: Ispan, at: Option<u64>, values: &[Vec<u8>]) -> Passage {
         Passage { ispan: Some(ispan), at, words: Words::Beside(Values::of(values.iter().map(Vec::as_slice))) }
     }
 
-    /// Returns a passage on a line of new words that the publisher may not
-    /// read.
+    /// Returns a passage near new words that the publisher may not read.
     pub fn withheld(ispan: Ispan) -> Passage {
         Passage { ispan: Some(ispan), at: None, words: Words::Withheld }
     }
 
-    /// Returns a passage that no new word stands on a line with.
+    /// Returns a passage that no new word stands near.
     pub fn apart(ispan: Ispan) -> Passage {
         Passage { ispan: Some(ispan), at: None, words: Words::Apart }
     }
@@ -578,7 +638,11 @@ fn look_by(matter: Matter<'_>, judge: Judge<'_>) -> Result<Answer, Stopped> {
         seen.file(file);
     }
     let mut stopped = seen.stopped;
-    stopped.unjudged.extend(own.unread().iter().cloned().map(Unjudged::Key));
+    // The session's token is known here alone, and may be a file's name too.
+    stopped.unjudged.extend(own.unread().iter().cloned().map(|mut key| {
+        key.unnamed_if_secret(own.beside(token));
+        Unjudged::Key(key)
+    }));
     if !stopped.matches.is_empty() || !stopped.unjudged.is_empty() {
         return Err(stopped);
     }
@@ -587,35 +651,71 @@ fn look_by(matter: Matter<'_>, judge: Judge<'_>) -> Result<Answer, Stopped> {
 
 /// A text under way: passages that stand side by side, with nothing between.
 #[derive(Default)]
-struct Run<'p> {
-    parts: Vec<Part<'p>>,
-    width: u64,
+struct Run {
+    text: Vec<u8>,
+    parts: Vec<Part>,
 }
 
 /// One part of a [`Run`].
-struct Part<'p> {
-    text: &'p [u8],
-    /// The offset of its first byte in the run.
-    from: u64,
-    /// Where that byte stands, as its passage counts.
+struct Part {
+    /// Where it stands in the run.
+    stands: Range<usize>,
+    /// Where its first byte stands, as its passage counts.
     at: Option<u64>,
     new: bool,
 }
 
+impl Run {
+    /// Returns the parts that a stretch of the text lies over.
+    fn under(&self, stretch: &Range<usize>) -> impl Iterator<Item = &Part> {
+        let (first, end) = (self.parts.partition_point(|part| part.stands.end <= stretch.start), stretch.end);
+        self.parts[first..].iter().take_while(move |part| part.stands.start < end)
+    }
+
+    /// Returns whether a new word is a part of a stretch of the text.
+    fn is_new(&self, stretch: &Range<usize>) -> bool {
+        self.under(stretch).any(|part| part.new)
+    }
+
+    /// Returns the lines that new words stand on, each whole; those that stand
+    /// right under one another, or with one empty line between them, are one
+    /// stretch, since a form that runs over lines may reach from one to the
+    /// other.
+    ///
+    /// A new line break stands on two lines, the one it ends and the one after.
+    fn new_lines(&self) -> Vec<Range<usize>> {
+        let is_break = |byte: &u8| *byte == b'\n';
+        let mut lines: Vec<Range<usize>> = Vec::new();
+        for Part { stands, .. } in self.parts.iter().filter(|part| part.new) {
+            let read = lines.last().map_or(0, |line| line.end);
+            if stands.end < read {
+                continue;
+            }
+            let from = self.text[read.min(stands.start)..stands.start].iter().rposition(is_break).map_or(read, |at| read + at + 1);
+            let upto = self.text[stands.end..].iter().position(is_break).map_or(self.text.len(), |at| stands.end + at + 1);
+            match lines.last_mut() {
+                Some(line) if from <= read + 1 => line.end = upto,
+                _ => lines.push(from..upto),
+            }
+        }
+        lines
+    }
+}
+
 /// One look, under way.
-struct Seen<'p, 'a> {
+struct Seen<'a> {
     of: Of<'a>,
     own: Own<'a>,
     judge: Judge<'a>,
     files: &'a [File<'a>],
-    run: Run<'p>,
+    run: Run,
     /// The line breaks of the texts ended already.
     breaks: u64,
     stopped: Stopped,
 }
 
-impl<'p> Seen<'p, '_> {
-    fn passage(&mut self, passage: &'p Passage) {
+impl Seen<'_> {
+    fn passage(&mut self, passage: &Passage) {
         let (values, new) = match &passage.words {
             Words::New(values) => (values, true),
             Words::Beside(values) => (values, false),
@@ -633,8 +733,9 @@ impl<'p> Seen<'p, '_> {
         for stretch in &values.0 {
             match stretch {
                 Stretch::Text(text) => {
-                    self.run.parts.push(Part { text, from: self.run.width, at, new });
-                    self.run.width += text.len() as u64;
+                    let from = self.run.text.len();
+                    self.run.text.extend_from_slice(text);
+                    self.run.parts.push(Part { stands: from..self.run.text.len(), at, new });
                 }
                 Stretch::Composite(value) => {
                     self.close();
@@ -648,28 +749,53 @@ impl<'p> Seen<'p, '_> {
     }
 
     /// Ends the text under way, and judges it where a word of it is new.
+    ///
+    /// The lines that new words stand on are judged by the whole list, each
+    /// stretch of them as a text by itself; and the text whole for the secrets
+    /// that run over more lines than those ([`over_lines`]). Of either a match
+    /// counts where a new word is a part of it, and of those of one kind that
+    /// lie over one another the first is told.
     fn close(&mut self) {
         let run = std::mem::take(&mut self.run);
-        let texts: Vec<&[u8]> = run.parts.iter().map(|part| part.text).collect();
-        let before = self.breaks;
-        self.breaks += texts.iter().map(|text| line_breaks(text)).sum::<u64>();
-        let Some(first) = run.parts.iter().find(|part| part.new) else { return };
-        match (self.judge)(self.own, &texts) {
-            Err(Failed) => {
-                let place = self.place(first.at, before + 1);
-                self.stopped.unjudged.push(Unjudged::Failed(place));
-            }
-            Ok(all) => {
-                for found in all {
-                    let touches = |part: &&Part<'_>| found.at < part.from + part.text.len() as u64 && part.from < found.end();
-                    if run.parts.iter().filter(touches).any(|part| part.new) {
-                        let at = run.parts.iter().filter(touches).find_map(|part| part.at.map(|at| at + found.at.saturating_sub(part.from)));
-                        let place = self.place(at, before + found.line);
-                        self.stopped.matches.push(Match::of(found, place));
-                    }
-                }
+        let (before, mut met) = (self.breaks, Vec::new());
+        self.breaks += line_breaks(&run.text);
+        let lines = run.new_lines();
+        let Some(first) = lines.first().cloned() else { return };
+        let (mut line, mut counted) = (0, 0);
+        for lines in lines {
+            line += line_breaks(&run.text[counted..lines.start]);
+            counted = lines.start;
+            match (self.judge)(self.own, &[&run.text[lines.clone()]]) {
+                Ok(all) => met.extend(all.into_iter().map(|found| Found { at: found.at + lines.start as u64, line: found.line + line, ..found }).filter(|found| run.is_new(&found.stands()))),
+                Err(Failed) => self.failed(&run, &lines, before + line + 1),
             }
         }
+        match over_lines::search(self.own, &run.text, |stretch| run.is_new(stretch)) {
+            Ok(all) => met.extend(all),
+            Err(Failed) => self.failed(&run, &first, before + 1),
+        }
+        let mut told: HashMap<Kind, u64> = HashMap::new();
+        met.sort_by_key(|found| found.at);
+        met.retain(|found| {
+            let upto = told.entry(found.kind).or_default();
+            let apart = found.at >= *upto;
+            *upto = found.end().max(*upto);
+            apart
+        });
+        for found in met {
+            let stands = found.stands();
+            let at = run.under(&stands).find_map(|part| part.at.map(|at| at + stands.start.saturating_sub(part.stands.start) as u64));
+            let place = self.place(at, before + found.line);
+            self.stopped.matches.push(Match::of(found, place));
+        }
+    }
+
+    /// Notes that the check failed on `lines` of `run`, whose first new word
+    /// they are told by.
+    fn failed(&mut self, run: &Run, lines: &Range<usize>, line: u64) {
+        let at = run.under(lines).find(|part| part.new).and_then(|part| part.at);
+        let place = self.place(at, line);
+        self.stopped.unjudged.push(Unjudged::Failed(place));
     }
 
     /// Judges a new composite value that stands at `at`: a cell by its file,
@@ -812,7 +938,7 @@ pub(crate) fn look_at_name(own: Own<'_>, name: &[u8]) -> Result<Vec<Found>, Fail
 /// The check's answer for the words of one act: nothing in them stops it.
 ///
 /// Only the check makes one ([`look`]). It holds the words it judged in their
-/// order, what stood beside them on their lines, and each cell's file by its
+/// order, what stood around them, and each cell's file by its
 /// hash, the function that made it and its size, so that it answers for those
 /// words, in that order and beside those neighbours, and for no others
 /// (PUB-2920). It is no answer for any other act.

@@ -23,10 +23,36 @@ fn charset(name: &str) -> &'static [u8] {
     }
 }
 
+/// Returns a private key that `openssl` makes for this run alone, by the words
+/// `args` say, its lines ended by `\n`.
+///
+/// # Panics
+///
+/// Where the machine has no `openssl`, or it makes none.
+pub(crate) fn throwaway_key(args: &str) -> String {
+    throwaway_key_of(&args.split(' ').collect::<Vec<_>>())
+}
+
+fn throwaway_key_of(args: &[&str]) -> String {
+    let made = std::process::Command::new("openssl").args(args).output().expect("openssl runs");
+    let key = String::from_utf8(made.stdout).expect("text");
+    assert!(made.status.success() && key.starts_with("-----BEGIN") && key.trim_end().ends_with("-----"), "openssl {args:?} makes a key");
+    key
+}
+
+/// What makes an RSA key and an EC one, each in the two forms it is written in,
+/// for [`throwaway_key`].
+pub(crate) const KEYS: [&str; 4] = [
+    "genrsa 2048",
+    "genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072",
+    "ecparam -name prime256v1 -genkey -noout",
+    "genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256",
+];
+
 /// Puts a value together from its shape: letters as they stand, and `{an:36}`
 /// for 36 characters of the set `an`. `{}` parts a shape whose letters alone
 /// would be a value.
-fn made(shape: &str) -> Vec<u8> {
+pub(super) fn made(shape: &str) -> Vec<u8> {
     let (mut value, mut rest, mut n) = (Vec::new(), shape, 5usize);
     while let Some((letters, fill)) = rest.split_once('{') {
         value.extend_from_slice(letters.as_bytes());
@@ -170,7 +196,7 @@ fn around(name: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn own() -> OwnSecrets {
+pub(super) fn own() -> OwnSecrets {
     OwnSecrets::none()
 }
 
@@ -301,6 +327,207 @@ fn a_private_key_is_met_by_its_opening_and_the_key_after_it() {
     }
 }
 
+/// The two lines that a private key stands between.
+pub(super) fn key_lines() -> (String, String) {
+    let line = |word: &str| format!("-----{word} PRIV{}-----", "ATE KEY");
+    (line("BEGIN"), line("END"))
+}
+
+/// What a page on keys prints that is long and no secret, each with the words
+/// before it on its line: the public half of a key that `openssl` makes, in the
+/// block it prints and in a DKIM record, as one string and as two; OpenSSH's
+/// public keys; and the hashes of a script and of a package.
+pub(crate) fn harmless_runs() -> Vec<(&'static str, String)> {
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("key.pem");
+    std::fs::write(&file, throwaway_key(KEYS[0])).expect("written");
+    let public = throwaway_key_of(&["pkey", "-pubout", "-in", file.to_str().expect("a path")]);
+    let one_line: String = public.lines().filter(|line| !line.starts_with('-')).collect();
+    let body = |set: &str| String::from_utf8(made(set)).expect("letters");
+    vec![
+        ("a public key", public.clone()),
+        ("a certificate", public.replace("PUBLIC KEY", "CERTIFICATE")),
+        ("an armoured public key", public.replace("PUBLIC KEY", "PGP PUBLIC KEY BLOCK").replace("MII", "mQE").replace("AQAB", "zz")),
+        ("a DKIM record", format!("mail._domainkey IN TXT \"v=DKIM1; k=rsa; p={one_line}\"")),
+        ("a DKIM record in two strings", format!("mail._domainkey IN TXT ( \"v=DKIM1; k=rsa; p={}\"\n  \"{}\" )", &one_line[..200], &one_line[200..])),
+        ("an ssh public key", format!("ssh-ed25519 {}{} me@example.org", "AAAAC3NzaC1lZDI1NTE5AAAAI", body("{an:43}"))),
+        ("an RSA ssh public key", format!("ssh-rsa {}{}= me@example.org", "AAAAB3NzaC1yc2EAAAADAQABAAAB", body("{an:340}"))),
+        ("a script's hash", format!("<script src=\"/app.js\" integrity=\"sha384-{}\"></script>", body("{an:64}"))),
+        ("a package's hash", format!("    \"integrity\": \"sha512-{}==\",", body("{an:86}"))),
+    ]
+}
+
+/// The kinds met in a page that is new as a whole.
+fn kinds_in(page: &str) -> Vec<Kind> {
+    values(page.as_bytes()).into_iter().map(|(kind, _)| kind).collect()
+}
+
+/// A KEY IS MET WHATEVER A HINT ABOVE IT SAYS: words of its lines, a line with
+/// its dashes cut, a certificate's own line, or something public printed whole
+/// between the two.
+#[test]
+fn a_key_is_met_under_any_hint() {
+    let (opening, closing) = key_lines();
+    let mut hints: Vec<String> = [
+        "",
+        "Paste here all that stands between -----BEGIN and -----END\n",
+        "(paste the whole key here, -----BEGIN… and -----END… lines too)\n",
+        "It starts with -----BEGIN PRIVATE KEY\n",
+        "-----BEGIN CERTIFICATE-----\n",
+        "-----BEGIN\n",
+        "-----END\n",
+        "----------------------------------------\n",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    hints.extend([format!("Include the lines `{opening}` and `{closing}` too.\n"), format!("{closing}\n"), format!("{}\n", &opening[..opening.len() - 1])]);
+    hints.extend(harmless_runs().into_iter().map(|(_, run)| format!("Not {run}\n\n")));
+    for made in KEYS {
+        let key = throwaway_key(made);
+        let (first, rest) = key.split_once('\n').expect("lines");
+        for hint in &hints {
+            assert!(kinds_in(&format!("Set up\n{first}\n{hint}{rest}\nEnd\n")).contains(&Kind::PrivateKey), "{made}, under {hint:?}");
+        }
+    }
+}
+
+/// A PAGE THAT IS NEW AS A WHOLE IS JUDGED BY THE LIST'S FORM ALONE: an opening
+/// line with a long run close behind it is a key whatever that run seems to be.
+/// What looks harmless there may be the line a key stands behind.
+#[test]
+fn a_long_run_close_behind_an_opening_line_is_a_key_whatever_it_looks_like() {
+    let (opening, closing) = key_lines();
+    let template = format!("{opening}\n...\n{closing}\n");
+    for (what, run) in harmless_runs() {
+        assert_eq!(kinds_in(&format!("{template}\nThe other:\n\n{run}\n")), [Kind::PrivateKey], "{what}");
+    }
+    assert_eq!(kinds_in(&template), [], "a template alone holds none");
+    assert_eq!(kinds_in(&format!("{template}{}{}", "a word ".repeat(50), "x".repeat(70))), [], "nor does one with nothing long close behind it");
+}
+
+/// Returns `bytes` in base64, those of the last three that are not all there
+/// left out.
+pub(super) fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let four = |three: &[u8; 3]| (0..4).map(|n| char::from(DIGITS[(u32::from_be_bytes([0, three[0], three[1], three[2]]) >> (18 - 6 * n) & 63) as usize])).collect::<String>();
+    bytes.as_chunks().0.iter().map(four).collect()
+}
+
+/// Returns the plain filler of a form's shape: `one` in every place that a
+/// service fills.
+fn filled(shape: &str, one: &str) -> String {
+    let mut text = String::new();
+    for (n, piece) in shape.split('{').enumerate() {
+        let (fill, letters) = if n == 0 { ("", piece) } else { piece.split_once('}').expect("a fill is closed") };
+        text.push_str(&one.repeat(fill.split_once(':').map_or(0, |(_, count)| count.parse().expect("a count"))));
+        text.push_str(letters);
+    }
+    text
+}
+
+/// What a page tells of a service's: an address may be told by its password
+/// too, and a password of noughts is judged as one.
+fn services_in(text: &str) -> Vec<Kind> {
+    kinds_in(text).into_iter().filter(|kind| *kind != Kind::Address).collect()
+}
+
+#[test]
+fn a_plain_filler_in_a_services_form_is_no_secret() {
+    let (mut fillers, mut told) = (0, Vec::new());
+    for (name, shape) in SHAPES {
+        let (before, after) = around(name);
+        for one in ["x", "X", "0", "9", "a", "A", "z"] {
+            let filler = filled(shape, one);
+            for page in ["{}", "T={}\n", "\"k\": \"{}\",", "Use `{}`.", "| {} |", "\\n{}\\n", "{}…", "<!-- {}-->"] {
+                let text = page.replace("{}", &format!("{before}{filler}{after}"));
+                if !services_in(&text).is_empty() {
+                    told.push(format!("{name} filled with {one}, in {page}"));
+                }
+                fillers += 1;
+            }
+        }
+    }
+    assert!(told.is_empty(), "{} of {fillers} told:\n{}", told.len(), told.join("\n"));
+    assert_eq!(fillers, 112 * 7 * 8);
+    assert_eq!(kinds_in(&format!("{}{}", "ghp_", "x".repeat(300))), [], "one longer than the form");
+    let readme = format!("export GITHUB_TOKEN={}{}\n", "ghp_", "x".repeat(36));
+    assert!(look(Matter::of_text("the page", readme.as_bytes(), &own())).is_ok());
+}
+
+/// NOTHING BUT A PLAIN FILLER IS LET BY FOR HOW IT LOOKS: not a value of two
+/// characters nor one that lies under its form's floor, as one token in some
+/// thousands does; not a filler that a token or a word stands right against;
+/// and not a value over the floor whose places are too short to be filled over
+/// and over.
+#[test]
+fn a_value_that_is_no_plain_filler_by_itself_is_met() {
+    let (filler, token) = (format!("{}{}", "ghp_", "x".repeat(36)), String::from_utf8(made("{an:36}")).expect("letters"));
+    for (what, value) in [
+        ("two characters in turn", format!("{}{}", "ghp_", "12".repeat(18))),
+        ("two rows", format!("{}{}{}", "ghp_", "x".repeat(18), "0".repeat(18))),
+        ("a pattern", format!("{}{}", "SK", "deadbeef".repeat(4))),
+        ("one under the floor", format!("{}{}", "AKIA", "BBBBBBCCCDDEFGHI")),
+        ("four places of one character", format!("{}{}", "xoxo-", "1-2-3-4")),
+        ("a token behind the filler", format!("{filler}{token}")),
+        ("a token behind a filler that is too long", format!("{filler}xxxxxxxx{token}")),
+        ("a token behind the signs that fill one up", format!("{}{}=={token}", "glc_", "x".repeat(40))),
+        ("a token behind one of two halves", format!("{}{}.01xxxxxxx{token}", "glpat-", "x".repeat(44))),
+        ("a token before the filler", format!("{token}{filler}")),
+        ("a token before what is left of the filler", format!("{}{token}{}", "sk_live_", "x".repeat(24))),
+        ("words behind the filler", format!("{filler}_replace_me")),
+    ] {
+        assert_eq!(services_in(&format!("T={value}\n")).len(), 1, "{what}");
+    }
+}
+
+/// A FILLER THAT LIES OVER TWO PARTS OF A TEXT is judged by its whole word.
+#[test]
+fn a_filler_is_told_from_a_token_wherever_the_text_is_cut() {
+    let filler = format!("{}{}", "ghp_", "x".repeat(40));
+    for (word, told) in [(filler.clone(), 0), (format!("{filler}{}", "Q7kd2xW9"), 1), (format!("Q7kd2xW9{filler}"), 1)] {
+        let text = format!("{}T={word}\n", "words of a line\n".repeat(300));
+        for cut in text.len() - 70..=text.len() {
+            assert_eq!(in_parts(&own(), &[&text.as_bytes()[..cut], &text.as_bytes()[cut..]]).len(), told, "cut {} from the end", text.len() - cut);
+        }
+    }
+}
+
+/// A TOKEN IS MET BEFORE WHAT IS LEFT OF ITS PLACEHOLDER, one `x` of it or
+/// hundreds: whoever types it in front of them and forgets them sends it whole.
+#[test]
+fn a_token_is_met_before_what_is_left_of_its_placeholder() {
+    let mut missed = Vec::new();
+    for (name, shape) in SHAPES {
+        let (before, after) = around(name);
+        for one in ["x", "X", "0"] {
+            for count in [1usize, 3, 12, 40, 300] {
+                // The one ends where its address goes on, and the other asks for
+                // a word's edge within its own form too.
+                if after.is_empty() && name != "openai-api-key" {
+                    let text = text_of(&[b"T=", before.as_bytes(), &made(shape), one.repeat(count).as_bytes(), b"\n"]);
+                    if !values(&text).iter().any(|(kind, _)| matches!(kind, Kind::Service(_))) {
+                        missed.push(format!("{name}: {count} of {one}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{} missed:\n{}", missed.len(), missed.join("\n"));
+}
+
+/// WHAT A NOTEBOOK, A STYLE SHEET AND A PAGE HOLD IN BASE64 IS NO TOKEN, though
+/// the noughts of small numbers spell the letters that one form opens with.
+#[test]
+fn numbers_in_base64_are_no_token() {
+    for first in 1..400u32 {
+        let figures: Vec<u8> = (first..first + 12).flat_map(|n| f64::from(n).to_le_bytes()).collect();
+        let counts: Vec<u8> = (first..first + 60).flat_map(u32::to_be_bytes).collect();
+        for bytes in [figures, counts] {
+            assert_eq!(kinds_in(&format!("{{\"dtype\":\"f8\",\"bdata\":\"{}\"}}", base64(&bytes))), [], "from {first} on");
+        }
+    }
+}
+
 #[test]
 fn a_key_file_of_skeps_is_met_in_either_order_escaped_or_not() {
     let facts = Facts { account: "1.1.0.1".to_string(), principal: 7, origin: crate::Origin::parse("https://board.example").expect("an origin") };
@@ -428,10 +655,32 @@ fn a_value_longer_than_what_is_kept_of_a_part_is_one_match_all_the_same() {
     }
 }
 
+/// A FILE THAT COMES IN AND A POLICY ARE JUDGED BY THE SAME LIST AS A PAGE.
+#[test]
+fn a_file_and_a_policy_are_judged_as_a_page_is() {
+    let key = throwaway_key(KEYS[2]);
+    let (first, rest) = key.split_once('\n').expect("lines");
+    let (opening, closing) = key_lines();
+    let mut texts = vec![
+        (format!("{first}\n# All between -----BEGIN and -----END\n{rest}").into_bytes(), true),
+        (text_of(&[&made("KEY=sk_live_{an:24}"), "x".repeat(24).as_bytes(), b"\n"]), true),
+        (format!("KEY=ghp_{}\n", "x".repeat(36)).into_bytes(), false),
+        (format!("{opening}\n...\n{closing}\n").into_bytes(), false),
+    ];
+    texts.extend(harmless_runs().into_iter().map(|(_, run)| (format!("{opening}\n# Not {run}\n{rest}").into_bytes(), true)));
+    for (n, (text, met)) in texts.iter().enumerate() {
+        let own = own();
+        let mut look = FileLook::new(own.beside(None));
+        text.chunks(100).for_each(|part| look.part(part));
+        assert_eq!(!look.end().is_empty(), *met, "file {n}");
+        assert_eq!(crate::ceremony::policy::look_through(text, &own, None).is_err(), *met, "policy {n}");
+    }
+}
+
 // The client's own secrets.
 
 /// A store with one device key in it, and its seed in digits.
-fn store_with_a_key(dir: &std::path::Path) -> (FileStore, String) {
+pub(super) fn store_with_a_key(dir: &std::path::Path) -> (FileStore, String) {
     let store = FileStore::open(dir.join("store"));
     let id = store.generate(None).expect("a key");
     let seed = store.load(&store.key_path(&id.0)).expect("the key's file").seed_hex();
@@ -498,6 +747,28 @@ fn a_key_file_that_cannot_be_read_stops_an_act_and_is_named_with_the_way_on() {
     assert!(judged(&store).is_ok());
 }
 
+#[test]
+fn a_key_file_whose_name_holds_a_secret_is_not_told_by_it() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (store, seed) = store_with_a_key(dir.path());
+    let keys = store.root().join("keys");
+    let session = crate::Token::parse(&String::from_utf8(made("{hx:32}")).expect("digits")).expect("a token");
+    let service = String::from_utf8(token()).expect("letters");
+    for secret in [service.as_str(), seed.as_str(), session.as_str()] {
+        let path = keys.join(format!("{secret}.key"));
+        std::fs::write(&path, "no key").expect("written");
+        let own = store.own_secrets();
+        let told = look(Matter::of_text("the page", b"plain words", &own).under(&session)).expect_err("it cannot be compared");
+        assert_eq!(told.unjudged.len(), 1);
+        for words in [told.to_string(), told.lines(Paths::Told).join("\n"), format!("{told:?}"), told.acts().join("\n")] {
+            assert!(!words.contains(secret) && !words.contains(&secret[4..20]), "its name is told");
+        }
+        let words = told.lines(Paths::Told).join("\n");
+        assert!(words.contains("whose name is not spelled here") && words.contains(&keys.display().to_string()), "{words}");
+        std::fs::remove_file(path).expect("gone");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_folder_of_keys_that_refuses_the_read_stops_an_act() {
@@ -507,7 +778,7 @@ fn a_folder_of_keys_that_refuses_the_read_stops_an_act() {
     let keys = store.root().join("keys");
     std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o000)).expect("shut");
     let own = store.own_secrets();
-    let unread: Vec<&str> = own.unread().iter().map(|key| key.name.as_str()).collect();
+    let unread: Vec<&str> = own.unread().iter().map(|key| key.name.as_deref().expect("a name that is no secret")).collect();
     let shut = std::fs::read_dir(&keys).is_err();
     std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o700)).expect("opened");
     // A run as root reads it all the same.
@@ -517,7 +788,7 @@ fn a_folder_of_keys_that_refuses_the_read_stops_an_act() {
 // What is judged, and what the answer holds for.
 
 /// An ispan of a draft, one of its trunk, and the draft's address.
-fn draft() -> Address {
+pub(super) fn draft() -> Address {
     crate::address::parse_address("1.1.0.1.0.3").expect("an address")
 }
 
@@ -530,7 +801,7 @@ fn bytes(text: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// A version of `parts`, each new or old text, as passages in their order.
-fn version(parts: &[(bool, &[u8])]) -> Vec<Passage> {
+pub(super) fn version(parts: &[(bool, &[u8])]) -> Vec<Passage> {
     let (mut at, mut passages) = (1, Vec::new());
     for (new, text) in parts {
         let width = text.len() as u64;
@@ -542,7 +813,7 @@ fn version(parts: &[(bool, &[u8])]) -> Vec<Passage> {
 }
 
 /// A session's token, which nothing in these texts is.
-fn session() -> crate::Token {
+pub(super) fn session() -> crate::Token {
     crate::Token::parse(&"0".repeat(32)).expect("a token")
 }
 
@@ -559,6 +830,41 @@ fn a_match_counts_where_it_touches_a_new_word() {
     parted[1] = Passage::withheld(Ispan::new(trunk(), 21, 1));
     let answer = look(Matter::of_version(&draft(), parted, &own(), &session())).expect("no text lies over what cannot be read");
     assert_eq!(answer.unlooked(), [Unlooked::Withheld(trunk())]);
+}
+
+/// TWO NEW STRETCHES WITH ONE EMPTY OLD LINE BETWEEN THEM ARE READ AS ONE: a
+/// template typed above it and a long run typed below it make a key together,
+/// be the run in a writing that begins as no key does. Farther apart they are
+/// two, and a run that begins as no key is let by.
+#[test]
+fn new_words_on_both_sides_of_an_empty_line_are_judged_together() {
+    let judged = |between: &[u8]| {
+        let template = b"-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----";
+        let run = format!("<Modulus>{}</Modulus>", "q7Zt".repeat(43));
+        look(Matter::of_version(&draft(), version(&[(false, b"Set it up\n\n"), (true, template), (false, between), (true, run.as_bytes()), (false, b"\n")]), &own(), &session()))
+            .map_or_else(|stopped| stopped.matches.into_iter().map(|one| one.kind).collect(), |_| Vec::new())
+    };
+    assert_eq!(judged(b"\n\n"), [Kind::PrivateKey]);
+    assert_eq!(judged(b"\n"), [Kind::PrivateKey]);
+    assert!(judged(b"\n\nand then\n\n").is_empty());
+}
+
+/// A HARMLESS EDIT BESIDE WHAT ONLY LOOKS LIKE A TOKEN GOES OUT: words put
+/// against a filler that is public already, and one figure of a chart whose
+/// numbers a notebook wrote in base64.
+#[test]
+fn an_edit_beside_a_public_filler_or_in_a_chart_stops_nothing() {
+    let judged = |parts: &[(bool, &[u8])]| look(Matter::of_version(&draft(), version(parts), &own(), &session()));
+    let filler = format!("export T={}{}", "ghp_", "x".repeat(36));
+    for words in ["_replace_me", "-your-token", " # from the dashboard", "xxxx", "0"] {
+        assert!(judged(&[(false, filler.as_bytes()), (true, words.as_bytes()), (false, b"\n")]).is_ok(), "{words}");
+    }
+    let typed = judged(&[(false, filler.as_bytes()), (true, &token()), (false, b"\n")]).expect_err("a token put there is met");
+    assert_eq!(typed.matches.len(), 1);
+    let chart = |last: u32| format!("{{\"dtype\":\"f8\",\"bdata\":\"{}\"}}\n", base64(&[12, 40, 33, 51, 47, 60, 72, 64, 58, 80, 91, last].into_iter().flat_map(|n: u32| f64::from(n).to_le_bytes()).collect::<Vec<u8>>()));
+    let (was, is) = (chart(100), chart(104));
+    let from = was.bytes().zip(is.bytes()).position(|(a, b)| a != b).expect("they differ");
+    assert!(judged(&[(false, &is.as_bytes()[..from]), (true, &is.as_bytes()[from..from + 4]), (false, &is.as_bytes()[from + 4..])]).is_ok());
 }
 
 #[test]

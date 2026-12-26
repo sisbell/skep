@@ -21,6 +21,7 @@
 //! shot that the check for secrets stops, with nothing written.
 
 use super::*;
+use crate::leak_gate::tests::{throwaway_key, KEYS};
 
 /// Every refusal the shot can answer, each mapped: `withheld` naming the
 /// origin and its words the head does not carry — none of an ispan of the
@@ -1548,6 +1549,49 @@ fn a_shot_the_check_for_secrets_stops_writes_nothing() {
     // The head's own words, in the merge and on the line of the new ones.
     let published = landed(over_words("the cat sat", &format!(" {token}"), "!!!"), &|_| {});
     assert!(matches!(published, Ok(Landed::Member { .. })), "{published:?}");
+}
+
+/// A SHOT THAT MAKES A KEY OF A PUBLIC OPENING LINE WRITES NOTHING. Both sides
+/// hold a key's opening line, or with it the first half of its body; the draft
+/// alone holds the rest, on lines of its own, and the merge would publish it.
+#[test]
+fn a_shot_that_would_complete_a_key_writes_nothing() {
+    for made in KEYS {
+        let key = throwaway_key(made);
+        let lines: Vec<&str> = key.lines().collect();
+        for public in [1, lines.len() / 2] {
+            let base = format!("Set it up\n\n{}\n", lines[..public].join("\n"));
+            let (dialer, landed) = land_typed(over_words(&base, "", &lines[public..].join("\n")), &|_| {});
+            let Err(Refusal::LeakGate(stopped)) = landed else { panic!("{made}, {public} lines public: the check stops it") };
+            assert_eq!(stopped.matches.iter().map(ToString::to_string).collect::<Vec<_>>(), [format!("draft {S}, line 3, position 12: a private key")], "{made}, {public} lines public");
+            assert!(["publish", "insert", "make_link"].iter().all(|op| dialer.frames(op).is_empty()), "nothing written: {:?}", dialer.ops());
+        }
+    }
+}
+
+/// A BOARD THAT WITHHOLDS PUBLIC WORDS IS NOT PASSED OVER. The document's own
+/// words stand around the draft's, and are public: where the board answers that
+/// they are withheld, what the new words would stand among is not known, so the
+/// merge is refused, the document named, and nothing is written.
+#[test]
+fn a_shot_among_public_words_that_the_board_withholds_is_refused() {
+    let (dialer, landed) = land_typed(over_words("the cat sat", "", "!!!"), &|w| {
+        w.masked_items.insert(D.to_string());
+    });
+    assert!(matches!(&landed, Err(Refusal::Unreadable(doc)) if *doc == a(D)), "{landed:?}");
+    assert!(["publish", "insert", "make_link"].iter().all(|op| dialer.frames(op).is_empty()), "nothing written: {:?}", dialer.ops());
+}
+
+/// Composes the merge of the draft `S` over `w` and lands it by a shot, the
+/// board `changed` between the two.
+fn land_typed(w: World, changed: &dyn Fn(&mut World)) -> (Arc<Scripted>, Result<Landed, Refusal>) {
+    let inputs = Inputs { sides: vec![Side::Draft { at: a(S), position: None }], ..race_inputs() };
+    let (dialer, board, signer, session) = signed_in(w);
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
+    changed(&mut dialer.world());
+    dialer.clear();
+    let landed = land(board, &merged, Landing::Shot { merger: merger(&session, &signer), draft: None, answers: Answers::default(), journal: None });
+    (dialer, landed)
 }
 
 /// EVERY CODE OF THE WIRE'S TABLE OF THE SHOT'S REFUSALS HAS ITS ARM IN THE

@@ -14,8 +14,15 @@ They are not as gitleaks has them:
   without it.
 - One is written in two parts, so that the file holds no match of its own.
 
-gitleaks' key words and its floors of randomness were not taken. Every other
-kind of secret on the list is this project's own.
+They are searched for with one thing added, as the list is made ready: where a
+form asks for a word's edge behind its value, an `x` or a nought that is left of
+a placeholder may stand before that edge.
+
+gitleaks' floors of randomness are taken, form by form, but none lets a value by
+alone: what lies under its floor is let by only where it is a plain filler, one
+character over and over in each place that the service fills. How a filler of
+each form is written is this project's own. gitleaks' key words were not taken.
+Every other kind of secret on the list is this project's own.
 
 gitleaks is distributed under the MIT license:
 

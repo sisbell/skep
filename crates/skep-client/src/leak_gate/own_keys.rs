@@ -18,6 +18,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use super::by_the_list;
 use super::kinds::Kind;
 use crate::board::Token;
 use crate::sheet::{KeyFileError, Seed};
@@ -46,9 +47,11 @@ struct Keys {
 /// A key file, or the folder of them, that could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadKey {
-    /// Its name in the store, which holds no path of this machine.
-    pub name: String,
-    /// Its path, for whoever may be shown one.
+    /// Its name in the store, which holds no path of this machine; nothing
+    /// where the name is itself a secret, or could not be judged.
+    pub name: Option<String>,
+    /// Its path, for whoever may be shown one; the folder it lies in where it
+    /// is not named.
     pub path: PathBuf,
     /// Why it was not read.
     pub why: Unread,
@@ -73,7 +76,22 @@ impl UnreadKey {
             StoreError::Io { path, .. } | StoreError::KeysUnreadable { path, .. } => (path, Unread::Refused),
             _ => (PathBuf::new(), Unread::Refused),
         };
-        UnreadKey { name: path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(), path, why }
+        UnreadKey { name: path.file_name().map(|name| name.to_string_lossy().into_owned()), path, why }
+    }
+
+    /// Takes the name out where it holds one of the kinds the check looks for,
+    /// `own` among them.
+    pub(super) fn unnamed_if_secret(&mut self, own: Own<'_>) {
+        let judged = self.path.file_name().map(|name| by_the_list(own, &[name.as_encoded_bytes()]));
+        if judged.is_some_and(|judged| judged.map_or(true, |found| !found.is_empty())) {
+            self.name = None;
+            self.path.pop();
+        }
+    }
+
+    /// Returns what it is told by: its name, or that it has none to tell.
+    pub(super) fn told(&self) -> String {
+        self.name.as_ref().map_or_else(|| "a file whose name is not spelled here, since a secret stands in it,".to_string(), |name| format!("`{name}`"))
     }
 
     /// Returns what can be done, in the words of the store's own refusal.
@@ -86,7 +104,7 @@ impl UnreadKey {
     }
 }
 
-/// The name alone, and why.
+/// The name alone, where it is no secret, and why.
 impl fmt::Display for UnreadKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let why = match self.why {
@@ -94,7 +112,7 @@ impl fmt::Display for UnreadKey {
             Unread::Newer => "a newer skep than this one wrote it",
             Unread::Refused => "it could not be read",
         };
-        write!(f, "`{}` in this machine's key store: {why}", self.name)
+        write!(f, "{} in this machine's key store: {why}", self.told())
     }
 }
 
@@ -123,7 +141,11 @@ impl OwnSecrets {
                     }
                 }
             }
-            keys
+            // A name is compared with the seeds too, once every one is read.
+            let mut unread = std::mem::take(&mut keys.unread);
+            let read = OwnSecrets { store: None, keys: OnceLock::from(keys) };
+            unread.iter_mut().for_each(|key| key.unnamed_if_secret(read.beside(None)));
+            Keys { unread, ..read.keys.into_inner().unwrap_or_default() }
         })
     }
 

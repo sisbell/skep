@@ -8,8 +8,8 @@
 //! no daughter whose list the head already holds is refused before its
 //! values are read, so no version identical to the head is minted
 //! ([`Refusal::HeadHolds`]). The words the shot would make public are looked
-//! through for secrets before its request is written out, with the lines they
-//! will stand on ([`Refusal::LeakGate`]).
+//! through for secrets before its request is written out, with the words they
+//! will stand among ([`Refusal::LeakGate`]).
 
 use serde_json::Value;
 use skep_address::Address;
@@ -22,7 +22,7 @@ use crate::halt::{Halt, Refused};
 use crate::leak_gate::{self, Matter, Unanswered};
 use crate::merge::compose::{Ispan, Item};
 use crate::merge::reads::{
-    comps, content_prefix, first_difference, is_trunk_member, ispans_of, stretches, values_of,
+    comps, content_prefix, first_difference, is_trunk_member, ispans_of, readable_of, stretches, values_of,
     Family, Merged, Refusal, Side,
 };
 use crate::merge::windows::{self, AnsweredIspan, ShotParts};
@@ -255,7 +255,7 @@ impl Writer<'_> {
         // The form: the change against the head, or the whole list. What
         // one write sends is held to the cap, never the merged list's count.
         let form = self.form_of(merged, &sent)?;
-        // The version as it will stand, which the lines around its new words
+        // The version as it will stand, which the words around its new ones
         // are read from.
         let whole = sent;
         let (sent, stretches) = match form {
@@ -380,15 +380,16 @@ impl Writer<'_> {
     ///
     /// New are the draft side's words, whose values are among `pieces`, the
     /// pieces of `sent`. The head's own words are public already, and so is
-    /// what a window shows, or its owner keeps it private. The lines around the
-    /// new words are those of the whole list, before it is cut against the
-    /// head, each read through the side that holds it.
+    /// what a window shows, or its owner keeps it private. What stands around
+    /// the new words is taken from the whole list, before it is cut against the
+    /// head, each ispan read through an image that holds it.
     ///
     /// # Errors
     ///
     /// [`Refusal::LeakGate`] where something stops the shot; the reads'
-    /// refusals, but for words the board withholds, which are let stand and
-    /// named ([`Writer::readable`]).
+    /// refusals, but for a window's words the board withholds, which are let
+    /// stand and named; [`Refusal::Unreadable`] where it withholds the
+    /// document's own, which are public.
     fn look_through(
         &self,
         merged: &Merged,
@@ -410,10 +411,14 @@ impl Writer<'_> {
                     ispan,
                     at: place.or_else(|| held_at(image?, &placed.through)),
                     new: new.map(|piece| if let Piece::Values(values) = piece { values.as_slice() } else { &[] }),
+                    public: ispan.origin == merged.inputs.doc,
                 }
             })
             .collect();
-        let unread = || own_fault_face("a line around the merge's new words does not read whole", "a value read answered another count of positions than was asked".to_string());
+        let unread = |why| match why {
+            around::Unread::Withheld(document) => Refusal::Unreadable(document),
+            around::Unread::Count => own_fault_face("the words around the merge's new ones do not read whole", "a value read answered another count of positions than was asked".to_string()),
+        };
         let passages = around::passages(&standing, unread, |parts| self.readable(merged, whole, parts))?;
         // With no draft there is no new word, and nothing is told by its place.
         let draft = draft.unwrap_or(&merged.inputs.doc);
@@ -425,45 +430,22 @@ impl Writer<'_> {
     }
 
     /// Reads the values of `parts` of the merged list, one a position, part
-    /// after part, and `None` at a word of a document the board withholds from
-    /// the merger.
+    /// after part, and `None` at a word the board withholds from the merger.
     ///
     /// The words of the shot itself are read by [`values_of`], which such a
-    /// word refuses. Here it only stands on a line beside them, and the shot
-    /// makes none of it public.
+    /// word refuses. Here it only stands beside them, and the shot makes none
+    /// of it public.
     ///
     /// # Errors
     ///
-    /// [`values_of`]'s, but for the refusal that names the document of a part.
+    /// [`readable_of`]'s.
     fn readable(&self, merged: &Merged, whole: &[(AnsweredIspan, Option<u64>)], parts: &[Part]) -> Result<Vec<Option<Item>>, Refusal> {
-        let through: Vec<(Option<usize>, Ispan)> = parts
-            .iter()
-            .map(|part| {
-                let placed = &whole[part.ispan].0;
-                let ispan = Ispan::new(placed.through.origin.clone(), placed.through.i_start + part.from, part.width);
-                (placed.side.map(|side| side.0 as usize), ispan)
-            })
-            .collect();
-        let mut withheld: Vec<Address> = Vec::new();
-        loop {
-            let asked: Vec<(Option<usize>, &Ispan)> = through.iter().filter(|(_, ispan)| !withheld.contains(&ispan.origin)).map(|(side, ispan)| (*side, ispan)).collect();
-            match values_of(&self.reader, &merged.inputs.doc, &merged.maps, &asked) {
-                Ok(values) => {
-                    let mut values = values.into_iter();
-                    let mut out = Vec::new();
-                    for (_, ispan) in &through {
-                        if withheld.contains(&ispan.origin) {
-                            out.extend((0..ispan.width).map(|_| None));
-                        } else {
-                            out.extend(values.next().unwrap_or_default().into_iter().map(Some));
-                        }
-                    }
-                    return Ok(out);
-                }
-                Err(Refusal::Unreadable(origin)) if asked.iter().any(|(_, ispan)| ispan.origin == origin) => withheld.push(origin),
-                Err(refusal) => return Err(refusal),
-            }
-        }
+        let through = |part: &Part| {
+            let through = &whole[part.ispan].0.through;
+            Ispan::new(through.origin.clone(), through.i_start + part.from, part.width)
+        };
+        let ispans: Vec<Ispan> = parts.iter().map(through).collect();
+        Ok(readable_of(&self.reader, &merged.inputs.doc, &merged.maps, &ispans)?.concat())
     }
 
     /// Returns the cut of `sent`, the list a shot would send whole, against

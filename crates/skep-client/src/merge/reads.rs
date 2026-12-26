@@ -192,7 +192,7 @@ pub use inputs::{Family, Inputs, Merged, Role, Side};
 pub(super) use join::{check_join, first_difference, first_word_difference};
 pub(crate) use reader::{session_ended, LostTakeBack, OnEnd, Reader};
 use reader::unread_row;
-pub(super) use readings::{check_shape, fence, read_shape, values_for, values_of, Reading};
+pub(super) use readings::{check_shape, fence, read_shape, readable_of, values_for, values_of, Reading};
 pub(super) use refusal::stretches;
 pub use refusal::{NoUndo, Refusal};
 

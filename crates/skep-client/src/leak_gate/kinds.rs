@@ -18,6 +18,16 @@
 //! ([`Kind::told`]), and never by a form's name or by how it is recognized
 //! (PUB-2847).
 //!
+//! **What is let by though it has a form.** Three values that are written to be
+//! read and not to be used: a plain filler of a service's form where it is a
+//! word by itself (`filler`), the sample keys of AWS's manuals, and a password
+//! that everyone writes in an example. Nothing else is let by for looking
+//! harmless.
+//!
+//! **A private key** is an opening line with a long run of letters close behind
+//! it, whatever that run is. What this lets by where the opening line is old
+//! and the key new, `over_lines` looks for.
+//!
 //! **A text in parts** is searched as one (`Scan`): the end of each part is
 //! kept for the next, so a value that lies over two parts is one match, told
 //! once.
@@ -30,13 +40,14 @@ use std::sync::OnceLock;
 use regex::bytes::{Regex, RegexBuilder};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+use super::filler;
 use super::own_keys::Own;
 
 /// The name of the list: the day its kinds and forms were last changed.
 ///
 /// It is said beside the program's version wherever the check answers, so that
 /// two answers can be told apart by what they were judged by.
-pub const LIST: &str = "secrets-2026-12-24";
+pub const LIST: &str = "secrets-2026-12-25";
 
 /// What the check looks for, each kind in the words it is told by where
 /// nothing of it was found (PUB-2838).
@@ -100,6 +111,12 @@ pub(super) struct Form {
     pub(super) name: &'static str,
     /// The kind, as a match is told.
     pub(super) told: &'static str,
+    /// The floor the list sets: how evenly spread the characters of a value
+    /// are at the least, in bits a character; 0 where it sets none.
+    pub(super) floor: f64,
+    /// Each way a plain filler of the form is written: the form's own letters,
+    /// `*` where one character stands over and over, and `?` for any one.
+    pub(super) filled: &'static [&'static str],
     /// Which bytes are the value.
     pub(super) value: Value,
     /// The form.
@@ -113,118 +130,118 @@ pub(super) struct Form {
 /// match.
 #[rustfmt::skip]
 pub(super) const SERVICES: [Form; 112] = [
-    Form { name: "1password-secret-key", told: "a secret key of 1Password's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(A3-[A-Z0-9]{6}-(?:(?:[A-Z0-9]{11})|(?:[A-Z0-9]{6}-[A-Z0-9]{5}))-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5})\b" },
-    Form { name: "1password-service-account-token", told: "a token of 1Password's", value: Value::Whole, pattern: r"ops_eyJ[a-zA-Z0-9+/]{250,}={0,3}" },
-    Form { name: "adobe-client-secret", told: "a client's secret of Adobe's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(p8e-(?i)[a-z0-9]{32})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "age-secret-key", told: "a secret key of age's", value: Value::Whole, pattern: r"AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}" },
-    Form { name: "airtable-personnal-access-token", told: "a token of Airtable's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pat[[:alnum:]]{14}\.[a-f0-9]{64})\b" },
-    Form { name: "alibaba-access-key-id", told: "an access key of Alibaba Cloud's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(LTAI(?i)[a-z0-9]{20})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "anthropic-admin-api-key", told: "a key of Anthropic's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-ant-admin01-[a-zA-Z0-9_\-]{93}AA)(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "anthropic-api-key", told: "a key of Anthropic's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-ant-api03-[a-zA-Z0-9_\-]{93}AA)(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "artifactory-api-key", told: "a key of Artifactory's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(AKCp[A-Za-z0-9]{69})\b" },
-    Form { name: "artifactory-reference-token", told: "a token of Artifactory's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(cmVmd[A-Za-z0-9]{59})\b" },
-    Form { name: "authress-service-client-access-key", told: "an access key of Authress's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:sc|ext|scauth|authress)_(?i)[a-z0-9]{5,30}\.[a-z0-9]{4,6}\.(?-i:acc)[_-][a-z0-9-]{10,32}\.[a-z0-9+/_=-]{30,120})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "aws-access-token", told: "an access key of AWS's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b" },
-    Form { name: "aws-amazon-bedrock-api-key-long-lived", told: "a key of Amazon Bedrock's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(ABSK[A-Za-z0-9+/]{109,269}={0,2})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "aws-amazon-bedrock-api-key-short-lived", told: "a key of Amazon Bedrock's", value: Value::Whole, pattern: concat!(r"bedrock-api-key-", r"YmVkcm9jay5hbWF6b25hd3MuY29t[A-Za-z0-9+/]*={0,2}") },
-    Form { name: "azure-ad-client-secret", told: "a client's secret of Azure's", value: Value::Group, pattern: r"(?:^|[^0-9A-Za-z_~.-])([a-zA-Z0-9_~.]{3}\dQ~[a-zA-Z0-9_~.-]{31,34})(?:$|[^0-9A-Za-z_~-])" },
-    Form { name: "clickhouse-cloud-api-secret-key", told: "a secret key of ClickHouse Cloud's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(4b1d[A-Za-z0-9]{38})\b" },
-    Form { name: "clojars-api-token", told: "a token of Clojars's", value: Value::Whole, pattern: r"(?i)CLOJARS_[a-z0-9]{60}" },
-    Form { name: "cloudflare-origin-ca-key", told: "a key of Cloudflare's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(v1\.0-[a-f0-9]{24}-[a-f0-9]{146})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "databricks-api-token", told: "a token of Databricks's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(dapi[a-f0-9]{32}(?:-\d)?)(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "digitalocean-access-token", told: "a token of DigitalOcean's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(doo_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "digitalocean-pat", told: "a token of DigitalOcean's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(dop_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "digitalocean-refresh-token", told: "a token of DigitalOcean's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(dor_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "doppler-api-token", told: "a token of Doppler's", value: Value::Whole, pattern: r"dp\.pt\.(?i)[a-z0-9]{43}" },
-    Form { name: "duffel-api-token", told: "a token of Duffel's", value: Value::Whole, pattern: r"duffel_(?:test|live)_(?i)[a-z0-9_\-=]{43}" },
-    Form { name: "dynatrace-api-token", told: "a token of Dynatrace's", value: Value::Whole, pattern: r"dt0c01\.(?i)[a-z0-9]{24}\.[a-z0-9]{64}" },
-    Form { name: "easypost-api-token", told: "a key of EasyPost's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(EZAK(?i)[a-z0-9]{54})\b" },
-    Form { name: "easypost-test-api-token", told: "a key of EasyPost's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(EZTK(?i)[a-z0-9]{54})\b" },
-    Form { name: "facebook-access-token", told: "a token of Facebook's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(\d{15,16}(\||%)[0-9a-z\-_]{27,40})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "facebook-page-access-token", told: "a token of Facebook's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(EAA[MC](?i)[a-z0-9]{100,})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "flutterwave-encryption-key", told: "a key of Flutterwave's", value: Value::Whole, pattern: r"FLWSECK_TEST-(?i)[a-h0-9]{12}" },
-    Form { name: "flutterwave-public-key", told: "a key of Flutterwave's", value: Value::Whole, pattern: r"FLWPUBK_TEST-(?i)[a-h0-9]{32}-X" },
-    Form { name: "flutterwave-secret-key", told: "a key of Flutterwave's", value: Value::Whole, pattern: r"FLWSECK_TEST-(?i)[a-h0-9]{32}-X" },
-    Form { name: "flyio-access-token", told: "a token of Fly.io's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:fo1_[\w-]{43}|fm1[ar]_[a-zA-Z0-9+\/]{100,}={0,3}|fm2_[a-zA-Z0-9+\/]{100,}={0,3}))(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "frameio-api-token", told: "a token of Frame.io's", value: Value::Whole, pattern: r"fio-u-(?i)[a-z0-9\-_=]{64}" },
-    Form { name: "gcp-api-key", told: "a key of Google Cloud's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(AIza[\w-]{35})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "github-app-token", told: "a token of GitHub's", value: Value::Whole, pattern: r"(?:ghu|ghs)_[0-9a-zA-Z]{36}" },
-    Form { name: "github-fine-grained-pat", told: "a token of GitHub's", value: Value::Whole, pattern: r"github_pat_\w{82}" },
-    Form { name: "github-oauth", told: "a token of GitHub's", value: Value::Whole, pattern: r"gho_[0-9a-zA-Z]{36}" },
-    Form { name: "github-pat", told: "a token of GitHub's", value: Value::Whole, pattern: r"ghp_[0-9a-zA-Z]{36}" },
-    Form { name: "github-refresh-token", told: "a token of GitHub's", value: Value::Whole, pattern: r"ghr_[0-9a-zA-Z]{36}" },
-    Form { name: "gitlab-cicd-job-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glcbt-[0-9a-zA-Z]{1,5}_[0-9a-zA-Z_-]{20}" },
-    Form { name: "gitlab-deploy-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"gldt-[0-9a-zA-Z_\-]{20}" },
-    Form { name: "gitlab-feature-flag-client-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glffct-[0-9a-zA-Z_\-]{20}" },
-    Form { name: "gitlab-feed-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glft-[0-9a-zA-Z_\-]{20}" },
-    Form { name: "gitlab-incoming-mail-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glimt-[0-9a-zA-Z_\-]{25}" },
-    Form { name: "gitlab-kubernetes-agent-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glagent-[0-9a-zA-Z_\-]{50}" },
-    Form { name: "gitlab-oauth-app-secret", told: "a secret of GitLab's", value: Value::Whole, pattern: r"gloas-[0-9a-zA-Z_\-]{64}" },
-    Form { name: "gitlab-pat", told: "a token of GitLab's", value: Value::Whole, pattern: r"glpat-[\w-]{20}" },
-    Form { name: "gitlab-pat-routable", told: "a token of GitLab's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(glpat-[0-9a-zA-Z_-]{27,300}\.[0-9a-z]{2}[0-9a-z]{7})\b" },
-    Form { name: "gitlab-ptt", told: "a token of GitLab's", value: Value::Whole, pattern: r"glptt-[0-9a-f]{40}" },
-    Form { name: "gitlab-rrt", told: "a token of GitLab's", value: Value::Whole, pattern: r"GR1348941[\w-]{20}" },
-    Form { name: "gitlab-runner-authentication-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glrt-[0-9a-zA-Z_\-]{20}" },
-    Form { name: "gitlab-runner-authentication-token-routable", told: "a token of GitLab's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(glrt-t\d_[0-9a-zA-Z_\-]{27,300}\.[0-9a-z]{2}[0-9a-z]{7})\b" },
-    Form { name: "gitlab-scim-token", told: "a token of GitLab's", value: Value::Whole, pattern: r"glsoat-[0-9a-zA-Z_\-]{20}" },
-    Form { name: "gitlab-session-cookie", told: "a session of GitLab's", value: Value::Whole, pattern: r"_gitlab_session=[0-9a-z]{32}" },
-    Form { name: "grafana-api-key", told: "a key of Grafana's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(eyJrIjoi[A-Za-z0-9]{70,400}={0,3})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "grafana-cloud-api-token", told: "a token of Grafana Cloud's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(glc_[A-Za-z0-9+/]{32,400}={0,3})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "grafana-service-account-token", told: "a token of Grafana's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(glsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "harness-api-key", told: "a key of Harness's", value: Value::Whole, pattern: r"(?:pat|sat)\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9]{24}\.[a-zA-Z0-9]{20}" },
-    Form { name: "hashicorp-tf-api-token", told: "a token of Terraform's", value: Value::Whole, pattern: r"(?i)[a-z0-9]{14}\.(?-i:atlasv1)\.[a-z0-9\-_=]{60,70}" },
-    Form { name: "heroku-api-key-v2", told: "a key of Heroku's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(HRKU-AA[0-9a-zA-Z_-]{58})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "huggingface-access-token", told: "a token of Hugging Face's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(hf_(?i:[a-z]{34}))(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "huggingface-organization-api-token", told: "a token of Hugging Face's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(api_org_(?i:[a-z]{34}))(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "infracost-api-token", told: "a token of Infracost's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(ico-[a-zA-Z0-9]{32})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "intra42-client-secret", told: "a client's secret of 42's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(s-s4t2(?:ud|af)-(?i)[abcdef0123456789]{64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "linear-api-key", told: "a key of Linear's", value: Value::Whole, pattern: r"lin_api_(?i)[a-z0-9]{40}" },
-    Form { name: "maxmind-license-key", told: "a licence key of MaxMind's", value: Value::Group, pattern: r"(?:\b|\\[nrt])([A-Za-z0-9]{6}_[A-Za-z0-9]{29}_mmk)(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "microsoft-teams-webhook", told: "an address that posts to Microsoft Teams", value: Value::Whole, pattern: r"https://[a-z0-9]+\.webhook\.office\.com/webhookb2/[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}@[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}/IncomingWebhook/[a-z0-9]{32}/[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}" },
-    Form { name: "notion-api-token", told: "a token of Notion's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(ntn_[0-9]{11}[A-Za-z0-9]{32}[A-Za-z0-9]{3})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "npm-access-token", told: "a token of npm's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(npm_[a-z0-9]{36})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "octopus-deploy-api-key", told: "a key of Octopus Deploy's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(API-[A-Z0-9]{26})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "openai-api-key", told: "a key of OpenAI's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})\b|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "openshift-user-token", told: "a token of OpenShift's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sha256~[\w-]{43})(?:[^\w-]|\z)" },
-    Form { name: "perplexity-api-key", told: "a key of Perplexity's", value: Value::Group, pattern: r#"(?:\b|\\[nrt])(pplx-[a-zA-Z0-9]{48})(?:[\x60'"\s;]|\\[nr]|$|\b)"# },
-    Form { name: "planetscale-api-token", told: "a token of PlanetScale's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pscale_tkn_(?i)[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "planetscale-oauth-token", told: "a token of PlanetScale's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pscale_oauth_[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "planetscale-password", told: "a password of PlanetScale's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(pscale_pw_(?i)[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "postman-api-token", told: "a key of Postman's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(PMAK-(?i)[a-f0-9]{24}\-[a-f0-9]{34})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "prefect-api-token", told: "a token of Prefect's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pnu_[a-zA-Z0-9]{36})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "pulumi-api-token", told: "a token of Pulumi's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(pul-[a-f0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "pypi-upload-token", told: "a token of PyPI's", value: Value::Whole, pattern: r"pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}" },
-    Form { name: "readme-api-token", told: "a key of ReadMe's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(rdme_[a-z0-9]{70})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "rubygems-api-token", told: "a key of RubyGems's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(rubygems_[a-f0-9]{48})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "scalingo-api-token", told: "a token of Scalingo's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(tk-us-[\w-]{48})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "sendgrid-api-token", told: "a key of SendGrid's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(SG\.(?i)[a-z0-9=_\-\.]{66})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "sendinblue-api-token", told: "a key of Brevo's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(xkeysib-[a-f0-9]{64}\-(?i)[a-z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "sentry-org-token", told: "a token of Sentry's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sntrys_eyJpYXQiO[a-zA-Z0-9+/]{10,200}(?:LCJyZWdpb25fdXJs|InJlZ2lvbl91cmwi|cmVnaW9uX3VybCI6)[a-zA-Z0-9+/]{10,200}={0,2}_[a-zA-Z0-9+/]{43})(?:[^a-zA-Z0-9+/]|\z)" },
-    Form { name: "sentry-user-token", told: "a token of Sentry's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sntryu_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "settlemint-application-access-token", told: "a token of SettleMint's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_aat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "settlemint-personal-access-token", told: "a token of SettleMint's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_pat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "settlemint-service-access-token", told: "a token of SettleMint's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_sat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "shippo-api-token", told: "a token of Shippo's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(shippo_(?:live|test)_[a-fA-F0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "shopify-access-token", told: "a token of Shopify's", value: Value::Whole, pattern: r"shpat_[a-fA-F0-9]{32}" },
-    Form { name: "shopify-custom-access-token", told: "a token of Shopify's", value: Value::Whole, pattern: r"shpca_[a-fA-F0-9]{32}" },
-    Form { name: "shopify-private-app-access-token", told: "a token of Shopify's", value: Value::Whole, pattern: r"shppa_[a-fA-F0-9]{32}" },
-    Form { name: "shopify-shared-secret", told: "a secret of Shopify's", value: Value::Whole, pattern: r"shpss_[a-fA-F0-9]{32}" },
-    Form { name: "sidekiq-sensitive-url", told: "a name and password of Sidekiq's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])https?://([a-f0-9]{8}:[a-f0-9]{8})@(?:gems.contribsys.com|enterprise.contribsys.com)(?:[\/|\#|\?|:]|$)" },
-    Form { name: "slack-app-token", told: "a token of Slack's", value: Value::Whole, pattern: r"(?i)xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+" },
-    Form { name: "slack-bot-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*" },
-    Form { name: "slack-config-access-token", told: "a token of Slack's", value: Value::Whole, pattern: r"(?i)xoxe.xox[bp]-\d-[A-Z0-9]{163,166}" },
-    Form { name: "slack-config-refresh-token", told: "a token of Slack's", value: Value::Whole, pattern: r"(?i)xoxe-\d-[A-Z0-9]{146}" },
-    Form { name: "slack-legacy-bot-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xoxb-[0-9]{8,14}-[a-zA-Z0-9]{18,26}" },
-    Form { name: "slack-legacy-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xox[os]-\d+-\d+-\d+-[a-fA-F\d]+" },
-    Form { name: "slack-legacy-workspace-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xox[ar]-(?:\d-)?[0-9a-zA-Z]{8,48}" },
-    Form { name: "slack-user-token", told: "a token of Slack's", value: Value::Whole, pattern: r"xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34}" },
-    Form { name: "slack-webhook-url", told: "an address that posts to Slack", value: Value::Whole, pattern: r"(?:https?://)?hooks.slack.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}" },
-    Form { name: "sourcegraph-access-token", told: "a token of Sourcegraph's", value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(sgp_(?:(?:[a-f0-9]{16}|local)_)?[a-f0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "square-access-token", told: "a token of Square's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:EAAA|sq0atp-)[\w-]{22,60})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "stripe-access-token", told: "a key of Stripe's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "twilio-api-key", told: "a key of Twilio's", value: Value::Whole, pattern: r"SK[0-9a-fA-F]{32}" },
-    Form { name: "vault-batch-token", told: "a token of Vault's", value: Value::Group, pattern: r"(?:\b|\\[nrt])(hvb\.[\w-]{138,300})(?:[^0-9A-Za-z_-]|$)" },
-    Form { name: "vault-service-token", told: "a token of Vault's", value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:hvs\.[\w-]{90,120}|s\.(?i:[a-z0-9]{24})))(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "1password-secret-key", told: "a secret key of 1Password's", floor: 3.8, filled: &["A3-*-*-*-*-*-*", "A3-*-*-*-*-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(A3-[A-Z0-9]{6}-(?:(?:[A-Z0-9]{11})|(?:[A-Z0-9]{6}-[A-Z0-9]{5}))-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5})\b" },
+    Form { name: "1password-service-account-token", told: "a token of 1Password's", floor: 4.0, filled: &["ops_eyJ*"], value: Value::Whole, pattern: r"ops_eyJ[a-zA-Z0-9+/]{250,}={0,3}" },
+    Form { name: "adobe-client-secret", told: "a client's secret of Adobe's", floor: 2.0, filled: &["p8e-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(p8e-(?i)[a-z0-9]{32})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "age-secret-key", told: "a secret key of age's", floor: 0.0, filled: &["AGE-SECRET-KEY-1*"], value: Value::Whole, pattern: r"AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}" },
+    Form { name: "airtable-personnal-access-token", told: "a token of Airtable's", floor: 0.0, filled: &["pat*.*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(pat[[:alnum:]]{14}\.[a-f0-9]{64})\b" },
+    Form { name: "alibaba-access-key-id", told: "an access key of Alibaba Cloud's", floor: 2.0, filled: &["LTAI*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(LTAI(?i)[a-z0-9]{20})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "anthropic-admin-api-key", told: "a key of Anthropic's", floor: 0.0, filled: &["sk-ant-admin01-*AA", "sk-ant-admin01-*-*AA"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-ant-admin01-[a-zA-Z0-9_\-]{93}AA)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "anthropic-api-key", told: "a key of Anthropic's", floor: 0.0, filled: &["sk-ant-api03-*AA", "sk-ant-api03-*-*AA"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-ant-api03-[a-zA-Z0-9_\-]{93}AA)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "artifactory-api-key", told: "a key of Artifactory's", floor: 4.5, filled: &["AKCp*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(AKCp[A-Za-z0-9]{69})\b" },
+    Form { name: "artifactory-reference-token", told: "a token of Artifactory's", floor: 4.5, filled: &["cmVmd*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(cmVmd[A-Za-z0-9]{59})\b" },
+    Form { name: "authress-service-client-access-key", told: "an access key of Authress's", floor: 2.0, filled: &["sc_*.*.acc-*.*", "ext_*.*.acc-*.*", "scauth_*.*.acc-*.*", "authress_*.*.acc-*.*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:sc|ext|scauth|authress)_(?i)[a-z0-9]{5,30}\.[a-z0-9]{4,6}\.(?-i:acc)[_-][a-z0-9-]{10,32}\.[a-z0-9+/_=-]{30,120})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "aws-access-token", told: "an access key of AWS's", floor: 3.0, filled: &["AKIA*", "ASIA*", "ABIA*", "ACCA*", "A3T*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b" },
+    Form { name: "aws-amazon-bedrock-api-key-long-lived", told: "a key of Amazon Bedrock's", floor: 3.0, filled: &["ABSK*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(ABSK[A-Za-z0-9+/]{109,269}={0,2})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "aws-amazon-bedrock-api-key-short-lived", told: "a key of Amazon Bedrock's", floor: 3.0, filled: &[concat!("bedrock-api-key-", "YmVkcm9jay5hbWF6b25hd3MuY29t*")], value: Value::Whole, pattern: concat!(r"bedrock-api-key-", r"YmVkcm9jay5hbWF6b25hd3MuY29t[A-Za-z0-9+/]*={0,2}") },
+    Form { name: "azure-ad-client-secret", told: "a client's secret of Azure's", floor: 3.0, filled: &["*?Q~*"], value: Value::Group, pattern: r"(?:^|[^0-9A-Za-z_~.-])([a-zA-Z0-9_~.]{3}\dQ~[a-zA-Z0-9_~.-]{31,34})(?:$|[^0-9A-Za-z_~-])" },
+    Form { name: "clickhouse-cloud-api-secret-key", told: "a secret key of ClickHouse Cloud's", floor: 3.0, filled: &["4b1d*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(4b1d[A-Za-z0-9]{38})\b" },
+    Form { name: "clojars-api-token", told: "a token of Clojars's", floor: 2.0, filled: &["CLOJARS_*"], value: Value::Whole, pattern: r"(?i)CLOJARS_[a-z0-9]{60}" },
+    Form { name: "cloudflare-origin-ca-key", told: "a key of Cloudflare's", floor: 2.0, filled: &["v1.0-*-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(v1\.0-[a-f0-9]{24}-[a-f0-9]{146})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "databricks-api-token", told: "a token of Databricks's", floor: 3.0, filled: &["dapi*", "dapi*-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(dapi[a-f0-9]{32}(?:-\d)?)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "digitalocean-access-token", told: "a token of DigitalOcean's", floor: 3.0, filled: &["doo_v1_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(doo_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "digitalocean-pat", told: "a token of DigitalOcean's", floor: 3.0, filled: &["dop_v1_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(dop_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "digitalocean-refresh-token", told: "a token of DigitalOcean's", floor: 0.0, filled: &["dor_v1_*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(dor_v1_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "doppler-api-token", told: "a token of Doppler's", floor: 2.0, filled: &["dp.pt.*"], value: Value::Whole, pattern: r"dp\.pt\.(?i)[a-z0-9]{43}" },
+    Form { name: "duffel-api-token", told: "a token of Duffel's", floor: 2.0, filled: &["duffel_live_*", "duffel_test_*"], value: Value::Whole, pattern: r"duffel_(?:test|live)_(?i)[a-z0-9_\-=]{43}" },
+    Form { name: "dynatrace-api-token", told: "a token of Dynatrace's", floor: 4.0, filled: &["dt0c01.*.*"], value: Value::Whole, pattern: r"dt0c01\.(?i)[a-z0-9]{24}\.[a-z0-9]{64}" },
+    Form { name: "easypost-api-token", told: "a key of EasyPost's", floor: 2.0, filled: &["EZAK*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(EZAK(?i)[a-z0-9]{54})\b" },
+    Form { name: "easypost-test-api-token", told: "a key of EasyPost's", floor: 2.0, filled: &["EZTK*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(EZTK(?i)[a-z0-9]{54})\b" },
+    Form { name: "facebook-access-token", told: "a token of Facebook's", floor: 3.0, filled: &["*|*", "*%*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(\d{15,16}(\||%)[0-9a-z\-_]{27,40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "facebook-page-access-token", told: "a token of Facebook's", floor: 4.0, filled: &["EAAC*", "EAAM*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(EAA[MC](?i)[a-z0-9]{100,})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "flutterwave-encryption-key", told: "a key of Flutterwave's", floor: 2.0, filled: &["FLWSECK_TEST-*"], value: Value::Whole, pattern: r"FLWSECK_TEST-(?i)[a-h0-9]{12}" },
+    Form { name: "flutterwave-public-key", told: "a key of Flutterwave's", floor: 2.0, filled: &["FLWPUBK_TEST-*-X"], value: Value::Whole, pattern: r"FLWPUBK_TEST-(?i)[a-h0-9]{32}-X" },
+    Form { name: "flutterwave-secret-key", told: "a key of Flutterwave's", floor: 2.0, filled: &["FLWSECK_TEST-*-X"], value: Value::Whole, pattern: r"FLWSECK_TEST-(?i)[a-h0-9]{32}-X" },
+    Form { name: "flyio-access-token", told: "a token of Fly.io's", floor: 4.0, filled: &["fo1_*", "fm1a_*", "fm1r_*", "fm2_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:fo1_[\w-]{43}|fm1[ar]_[a-zA-Z0-9+\/]{100,}={0,3}|fm2_[a-zA-Z0-9+\/]{100,}={0,3}))(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "frameio-api-token", told: "a token of Frame.io's", floor: 0.0, filled: &["fio-u-*"], value: Value::Whole, pattern: r"fio-u-(?i)[a-z0-9\-_=]{64}" },
+    Form { name: "gcp-api-key", told: "a key of Google Cloud's", floor: 4.0, filled: &["AIza*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(AIza[\w-]{35})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "github-app-token", told: "a token of GitHub's", floor: 3.0, filled: &["ghu_*", "ghs_*"], value: Value::Whole, pattern: r"(?:ghu|ghs)_[0-9a-zA-Z]{36}" },
+    Form { name: "github-fine-grained-pat", told: "a token of GitHub's", floor: 3.0, filled: &["github_pat_*_*"], value: Value::Whole, pattern: r"github_pat_\w{82}" },
+    Form { name: "github-oauth", told: "a token of GitHub's", floor: 3.0, filled: &["gho_*"], value: Value::Whole, pattern: r"gho_[0-9a-zA-Z]{36}" },
+    Form { name: "github-pat", told: "a token of GitHub's", floor: 3.0, filled: &["ghp_*"], value: Value::Whole, pattern: r"ghp_[0-9a-zA-Z]{36}" },
+    Form { name: "github-refresh-token", told: "a token of GitHub's", floor: 3.0, filled: &["ghr_*"], value: Value::Whole, pattern: r"ghr_[0-9a-zA-Z]{36}" },
+    Form { name: "gitlab-cicd-job-token", told: "a token of GitLab's", floor: 3.0, filled: &["glcbt-*_*"], value: Value::Whole, pattern: r"glcbt-[0-9a-zA-Z]{1,5}_[0-9a-zA-Z_-]{20}" },
+    Form { name: "gitlab-deploy-token", told: "a token of GitLab's", floor: 3.0, filled: &["gldt-*"], value: Value::Whole, pattern: r"gldt-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-feature-flag-client-token", told: "a token of GitLab's", floor: 3.0, filled: &["glffct-*"], value: Value::Whole, pattern: r"glffct-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-feed-token", told: "a token of GitLab's", floor: 3.0, filled: &["glft-*"], value: Value::Whole, pattern: r"glft-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-incoming-mail-token", told: "a token of GitLab's", floor: 3.0, filled: &["glimt-*"], value: Value::Whole, pattern: r"glimt-[0-9a-zA-Z_\-]{25}" },
+    Form { name: "gitlab-kubernetes-agent-token", told: "a token of GitLab's", floor: 3.0, filled: &["glagent-*"], value: Value::Whole, pattern: r"glagent-[0-9a-zA-Z_\-]{50}" },
+    Form { name: "gitlab-oauth-app-secret", told: "a secret of GitLab's", floor: 3.0, filled: &["gloas-*"], value: Value::Whole, pattern: r"gloas-[0-9a-zA-Z_\-]{64}" },
+    Form { name: "gitlab-pat", told: "a token of GitLab's", floor: 3.0, filled: &["glpat-*"], value: Value::Whole, pattern: r"glpat-[\w-]{20}" },
+    Form { name: "gitlab-pat-routable", told: "a token of GitLab's", floor: 4.0, filled: &["glpat-*.*", "glpat-*.??*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(glpat-[0-9a-zA-Z_-]{27,300}\.[0-9a-z]{2}[0-9a-z]{7})\b" },
+    Form { name: "gitlab-ptt", told: "a token of GitLab's", floor: 3.0, filled: &["glptt-*"], value: Value::Whole, pattern: r"glptt-[0-9a-f]{40}" },
+    Form { name: "gitlab-rrt", told: "a token of GitLab's", floor: 3.0, filled: &["GR1348941*"], value: Value::Whole, pattern: r"GR1348941[\w-]{20}" },
+    Form { name: "gitlab-runner-authentication-token", told: "a token of GitLab's", floor: 3.0, filled: &["glrt-*", "glrt-t?_*"], value: Value::Whole, pattern: r"glrt-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-runner-authentication-token-routable", told: "a token of GitLab's", floor: 4.0, filled: &["glrt-t?_*.*", "glrt-t?_*.??*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(glrt-t\d_[0-9a-zA-Z_\-]{27,300}\.[0-9a-z]{2}[0-9a-z]{7})\b" },
+    Form { name: "gitlab-scim-token", told: "a token of GitLab's", floor: 3.0, filled: &["glsoat-*"], value: Value::Whole, pattern: r"glsoat-[0-9a-zA-Z_\-]{20}" },
+    Form { name: "gitlab-session-cookie", told: "a session of GitLab's", floor: 3.0, filled: &["_gitlab_session=*"], value: Value::Whole, pattern: r"_gitlab_session=[0-9a-z]{32}" },
+    Form { name: "grafana-api-key", told: "a key of Grafana's", floor: 3.0, filled: &["eyJrIjoi*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(eyJrIjoi[A-Za-z0-9]{70,400}={0,3})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "grafana-cloud-api-token", told: "a token of Grafana Cloud's", floor: 3.0, filled: &["glc_*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(glc_[A-Za-z0-9+/]{32,400}={0,3})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "grafana-service-account-token", told: "a token of Grafana's", floor: 3.0, filled: &["glsa_*_*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(glsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "harness-api-key", told: "a key of Harness's", floor: 0.0, filled: &["pat.*.*.*", "sat.*.*.*"], value: Value::Whole, pattern: r"(?:pat|sat)\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9]{24}\.[a-zA-Z0-9]{20}" },
+    Form { name: "hashicorp-tf-api-token", told: "a token of Terraform's", floor: 3.5, filled: &["*.atlasv1.*"], value: Value::Whole, pattern: r"(?i)[a-z0-9]{14}\.(?-i:atlasv1)\.[a-z0-9\-_=]{60,70}" },
+    Form { name: "heroku-api-key-v2", told: "a key of Heroku's", floor: 4.0, filled: &["HRKU-AA*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(HRKU-AA[0-9a-zA-Z_-]{58})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "huggingface-access-token", told: "a token of Hugging Face's", floor: 2.0, filled: &["hf_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(hf_(?i:[a-z]{34}))(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "huggingface-organization-api-token", told: "a token of Hugging Face's", floor: 2.0, filled: &["api_org_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(api_org_(?i:[a-z]{34}))(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "infracost-api-token", told: "a token of Infracost's", floor: 3.0, filled: &["ico-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(ico-[a-zA-Z0-9]{32})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "intra42-client-secret", told: "a client's secret of 42's", floor: 3.0, filled: &["s-s4t2ud-*", "s-s4t2af-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(s-s4t2(?:ud|af)-(?i)[abcdef0123456789]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "linear-api-key", told: "a key of Linear's", floor: 2.0, filled: &["lin_api_*"], value: Value::Whole, pattern: r"lin_api_(?i)[a-z0-9]{40}" },
+    Form { name: "maxmind-license-key", told: "a licence key of MaxMind's", floor: 4.0, filled: &["*_*_mmk"], value: Value::Group, pattern: r"(?:\b|\\[nrt])([A-Za-z0-9]{6}_[A-Za-z0-9]{29}_mmk)(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "microsoft-teams-webhook", told: "an address that posts to Microsoft Teams", floor: 0.0, filled: &["https://*.webhook.office.com/webhookb2/*-*-*-*-*@*-*-*-*-*/IncomingWebhook/*/*-*-*-*-*"], value: Value::Whole, pattern: r"https://[a-z0-9]+\.webhook\.office\.com/webhookb2/[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}@[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}/IncomingWebhook/[a-z0-9]{32}/[a-z0-9]{8}-([a-z0-9]{4}-){3}[a-z0-9]{12}" },
+    Form { name: "notion-api-token", told: "a token of Notion's", floor: 4.0, filled: &["ntn_**"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(ntn_[0-9]{11}[A-Za-z0-9]{32}[A-Za-z0-9]{3})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "npm-access-token", told: "a token of npm's", floor: 2.0, filled: &["npm_*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(npm_[a-z0-9]{36})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "octopus-deploy-api-key", told: "a key of Octopus Deploy's", floor: 3.0, filled: &["API-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(API-[A-Z0-9]{26})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "openai-api-key", told: "a key of OpenAI's", floor: 3.0, filled: &["sk-proj-*T3BlbkFJ*", "sk-svcacct-*T3BlbkFJ*", "sk-admin-*T3BlbkFJ*", "sk-*T3BlbkFJ*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})\b|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "openshift-user-token", told: "a token of OpenShift's", floor: 3.5, filled: &["sha256~*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sha256~[\w-]{43})(?:[^\w-]|\z)" },
+    Form { name: "perplexity-api-key", told: "a key of Perplexity's", floor: 4.0, filled: &["pplx-*"], value: Value::Group, pattern: r#"(?:\b|\\[nrt])(pplx-[a-zA-Z0-9]{48})(?:[\x60'"\s;]|\\[nr]|$|\b)"# },
+    Form { name: "planetscale-api-token", told: "a token of PlanetScale's", floor: 3.0, filled: &["pscale_tkn_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(pscale_tkn_(?i)[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "planetscale-oauth-token", told: "a token of PlanetScale's", floor: 3.0, filled: &["pscale_oauth_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(pscale_oauth_[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "planetscale-password", told: "a password of PlanetScale's", floor: 3.0, filled: &["pscale_pw_*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(pscale_pw_(?i)[\w=\.-]{32,64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "postman-api-token", told: "a key of Postman's", floor: 3.0, filled: &["PMAK-*-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(PMAK-(?i)[a-f0-9]{24}\-[a-f0-9]{34})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "prefect-api-token", told: "a token of Prefect's", floor: 2.0, filled: &["pnu_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(pnu_[a-zA-Z0-9]{36})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "pulumi-api-token", told: "a token of Pulumi's", floor: 2.0, filled: &["pul-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(pul-[a-f0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "pypi-upload-token", told: "a token of PyPI's", floor: 3.0, filled: &["pypi-AgEIcHlwaS5vcmc*"], value: Value::Whole, pattern: r"pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}" },
+    Form { name: "readme-api-token", told: "a key of ReadMe's", floor: 2.0, filled: &["rdme_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(rdme_[a-z0-9]{70})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "rubygems-api-token", told: "a key of RubyGems's", floor: 2.0, filled: &["rubygems_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(rubygems_[a-f0-9]{48})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "scalingo-api-token", told: "a token of Scalingo's", floor: 2.0, filled: &["tk-us-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(tk-us-[\w-]{48})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "sendgrid-api-token", told: "a key of SendGrid's", floor: 2.0, filled: &["SG.*", "SG.*.*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(SG\.(?i)[a-z0-9=_\-\.]{66})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "sendinblue-api-token", told: "a key of Brevo's", floor: 2.0, filled: &["xkeysib-*-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(xkeysib-[a-f0-9]{64}\-(?i)[a-z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "sentry-org-token", told: "a token of Sentry's", floor: 4.5, filled: &["sntrys_eyJpYXQiO*LCJyZWdpb25fdXJs*_*", "sntrys_eyJpYXQiO*InJlZ2lvbl91cmwi*_*", "sntrys_eyJpYXQiO*cmVnaW9uX3VybCI6*_*", "sntrys_eyJpYXQiO*LCJyZWdpb25fdXJs*=_*", "sntrys_eyJpYXQiO*InJlZ2lvbl91cmwi*=_*", "sntrys_eyJpYXQiO*cmVnaW9uX3VybCI6*=_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sntrys_eyJpYXQiO[a-zA-Z0-9+/]{10,200}(?:LCJyZWdpb25fdXJs|InJlZ2lvbl91cmwi|cmVnaW9uX3VybCI6)[a-zA-Z0-9+/]{10,200}={0,2}_[a-zA-Z0-9+/]{43})(?:[^a-zA-Z0-9+/]|\z)" },
+    Form { name: "sentry-user-token", told: "a token of Sentry's", floor: 3.5, filled: &["sntryu_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sntryu_[a-f0-9]{64})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "settlemint-application-access-token", told: "a token of SettleMint's", floor: 3.0, filled: &["sm_aat_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_aat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "settlemint-personal-access-token", told: "a token of SettleMint's", floor: 3.0, filled: &["sm_pat_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_pat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "settlemint-service-access-token", told: "a token of SettleMint's", floor: 3.0, filled: &["sm_sat_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(sm_sat_[a-zA-Z0-9]{16})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "shippo-api-token", told: "a token of Shippo's", floor: 2.0, filled: &["shippo_live_*", "shippo_test_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(shippo_(?:live|test)_[a-fA-F0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "shopify-access-token", told: "a token of Shopify's", floor: 2.0, filled: &["shpat_*"], value: Value::Whole, pattern: r"shpat_[a-fA-F0-9]{32}" },
+    Form { name: "shopify-custom-access-token", told: "a token of Shopify's", floor: 2.0, filled: &["shpca_*"], value: Value::Whole, pattern: r"shpca_[a-fA-F0-9]{32}" },
+    Form { name: "shopify-private-app-access-token", told: "a token of Shopify's", floor: 2.0, filled: &["shppa_*"], value: Value::Whole, pattern: r"shppa_[a-fA-F0-9]{32}" },
+    Form { name: "shopify-shared-secret", told: "a secret of Shopify's", floor: 2.0, filled: &["shpss_*"], value: Value::Whole, pattern: r"shpss_[a-fA-F0-9]{32}" },
+    Form { name: "sidekiq-sensitive-url", told: "a name and password of Sidekiq's", floor: 0.0, filled: &["*:*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])https?://([a-f0-9]{8}:[a-f0-9]{8})@(?:gems.contribsys.com|enterprise.contribsys.com)(?:[\/|\#|\?|:]|$)" },
+    Form { name: "slack-app-token", told: "a token of Slack's", floor: 2.0, filled: &["xapp-?-*-*-*", "xapp-?-A*-*-*"], value: Value::Whole, pattern: r"(?i)xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+" },
+    Form { name: "slack-bot-token", told: "a token of Slack's", floor: 3.0, filled: &["xoxb-*-*", "xoxb-*-*-*"], value: Value::Whole, pattern: r"xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*" },
+    Form { name: "slack-config-access-token", told: "a token of Slack's", floor: 2.0, filled: &["xoxe.xoxb-?-*", "xoxe.xoxp-?-*"], value: Value::Whole, pattern: r"(?i)xoxe.xox[bp]-\d-[A-Z0-9]{163,166}" },
+    Form { name: "slack-config-refresh-token", told: "a token of Slack's", floor: 2.0, filled: &["xoxe-?-*"], value: Value::Whole, pattern: r"(?i)xoxe-\d-[A-Z0-9]{146}" },
+    Form { name: "slack-legacy-bot-token", told: "a token of Slack's", floor: 2.0, filled: &["xoxb-*-*"], value: Value::Whole, pattern: r"xoxb-[0-9]{8,14}-[a-zA-Z0-9]{18,26}" },
+    Form { name: "slack-legacy-token", told: "a token of Slack's", floor: 2.0, filled: &["xoxo-*-*-*-*", "xoxs-*-*-*-*"], value: Value::Whole, pattern: r"xox[os]-\d+-\d+-\d+-[a-fA-F\d]+" },
+    Form { name: "slack-legacy-workspace-token", told: "a token of Slack's", floor: 2.0, filled: &["xoxa-*", "xoxr-*", "xoxa-?-*", "xoxr-?-*"], value: Value::Whole, pattern: r"xox[ar]-(?:\d-)?[0-9a-zA-Z]{8,48}" },
+    Form { name: "slack-user-token", told: "a token of Slack's", floor: 2.0, filled: &["xoxp-*-*-*-*", "xoxe-*-*-*-*"], value: Value::Whole, pattern: r"xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34}" },
+    Form { name: "slack-webhook-url", told: "an address that posts to Slack", floor: 0.0, filled: &["https://hooks.slack.com/services/*", "https://hooks.slack.com/workflows/*", "https://hooks.slack.com/triggers/*", "https://hooks.slack.com/services/T*/B*/*", "http://hooks.slack.com/services/*", "http://hooks.slack.com/workflows/*", "http://hooks.slack.com/triggers/*", "http://hooks.slack.com/services/T*/B*/*", "hooks.slack.com/services/*", "hooks.slack.com/workflows/*", "hooks.slack.com/triggers/*", "hooks.slack.com/services/T*/B*/*"], value: Value::Whole, pattern: r"(?:https?://)?hooks.slack.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}" },
+    Form { name: "sourcegraph-access-token", told: "a token of Sourcegraph's", floor: 3.0, filled: &["sgp_*", "sgp_*_*", "sgp_local_*"], value: Value::Group, pattern: r"(?i)(?:\b|\\[nrt])(sgp_(?:(?:[a-f0-9]{16}|local)_)?[a-f0-9]{40})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "square-access-token", told: "a token of Square's", floor: 2.0, filled: &["EAAA*", "sq0atp-*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:EAAA|sq0atp-)[\w-]{22,60})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "stripe-access-token", told: "a key of Stripe's", floor: 2.0, filled: &["sk_live_*", "sk_test_*", "sk_prod_*", "rk_live_*", "rk_test_*", "rk_prod_*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "twilio-api-key", told: "a key of Twilio's", floor: 3.0, filled: &["SK*"], value: Value::Whole, pattern: r"SK[0-9a-fA-F]{32}" },
+    Form { name: "vault-batch-token", told: "a token of Vault's", floor: 4.0, filled: &["hvb.*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])(hvb\.[\w-]{138,300})(?:[^0-9A-Za-z_-]|$)" },
+    Form { name: "vault-service-token", told: "a token of Vault's", floor: 3.5, filled: &["hvs.*", "s.*"], value: Value::Group, pattern: r"(?:\b|\\[nrt])((?:hvs\.[\w-]{90,120}|s\.(?i:[a-z0-9]{24})))(?:[^0-9A-Za-z_-]|$)" },
 ];
 
 /// A private key: its opening line and, within 300 characters, a run of key.
@@ -232,7 +249,7 @@ const PRIVATE_KEY: &str = r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?--
 
 /// A key file of skep's: its type and its seed in either order, in any white
 /// space and escaped or not, as the file's own reader takes it.
-const KEY_FILE: &str = r#"\\?"type\\?"\s*:\s*\\?"skep-key\\?"[^}]{0,400}\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}|\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}\\?"[^}]{0,2000}\\?"type\\?"\s*:\s*\\?"skep-key"#;
+pub(super) const KEY_FILE: &str = r#"\\?"type\\?"\s*:\s*\\?"skep-key\\?"[^}]{0,400}\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}|\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}\\?"[^}]{0,2000}\\?"type\\?"\s*:\s*\\?"skep-key"#;
 
 /// An address with a password in it, the password in the group.
 const ADDRESS: &str = r#"(?i)\b[a-z][a-z0-9+.-]{1,15}://[^\s/:@"'<>{}$]{1,64}:([^\s/@"'<>{}$]{3,100})@[a-z0-9.-]+"#;
@@ -298,8 +315,22 @@ fn a_sample(key: &[u8]) -> bool {
 ///
 /// So a value right after an accented letter is found, and one in a file that
 /// is no text.
-fn ready(pattern: &str) -> Result<Regex, regex::Error> {
+pub(super) fn ready(pattern: &str) -> Result<Regex, regex::Error> {
     RegexBuilder::new(pattern).unicode(false).build()
+}
+
+/// What may be left of a placeholder behind a token that was typed before it.
+const LEFT: &str = "(?:x+|X+|0+)?";
+
+/// Returns the pattern of a service's form, with [`LEFT`] let in before the
+/// word's edge where it asks for one behind its value.
+///
+/// Such a form knows a token by its length, and an `x` left there would hide
+/// it.
+fn before_what_is_left(pattern: &str) -> String {
+    let edge = if pattern.ends_with(r"\b") { pattern.rfind(r"\b") } else { pattern.rfind("(?:").filter(|_| pattern.ends_with(')')) };
+    let (value, edge) = pattern.split_at(edge.unwrap_or(pattern.len()));
+    if edge.is_empty() { value.to_string() } else { [value, LEFT, edge].concat() }
 }
 
 /// Returns the list, made once in a process, or `None` where a form of it does
@@ -318,7 +349,7 @@ fn compiled() -> Result<List, regex::Error> {
     ];
     for form in &SERVICES {
         let lets_by = if form.name == "aws-access-token" { a_sample } else { never };
-        forms.push(Ready { kind: Kind::Service(form.told), value: form.value, regex: ready(form.pattern)?, lets_by });
+        forms.push(Ready { kind: Kind::Service(form.told), value: form.value, regex: ready(&before_what_is_left(form.pattern))?, lets_by });
     }
     Ok(List { forms, openings: OPENINGS.iter().map(|opening| ready(opening)).collect::<Result<_, _>>()? })
 }
@@ -362,6 +393,11 @@ impl Found {
     pub(crate) fn end(&self) -> u64 {
         self.at + self.secret.0.len() as u64
     }
+
+    /// Returns where it stands in the text.
+    pub(super) fn stands(&self) -> Range<usize> {
+        self.at as usize..self.end() as usize
+    }
 }
 
 /// The check failed on a text, and did not judge it.
@@ -370,18 +406,20 @@ impl Found {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Failed;
 
-/// How many bytes of a part are kept for the next.
+/// How many bytes of a part are kept for the next, and how far around new words
+/// the ones already public are read with them.
 ///
 /// The widest a form reaches before it is a match is 2,089 bytes, a key file
 /// whose seed stands before its type, before any white space or escaped
 /// quotation mark in it: this is about twice that.
-const KEPT: usize = 4096;
+pub(crate) const KEPT: usize = 4096;
 
-/// How far back a value that still runs on at the end of a part is kept whole.
+/// How far back a value that still runs on at the end of a part is kept whole,
+/// and how far from a new word the two lines of a private key are read for.
 ///
 /// A longer one is told as it stands there. No service issues one of a tenth
-/// of this.
-const LONGEST: usize = 1 << 16;
+/// of this, and an RSA key of 16,384 bits takes a fifth of it.
+pub(crate) const LONGEST: usize = 1 << 16;
 
 /// The most bytes searched at a time.
 ///
@@ -465,9 +503,9 @@ impl<'o> Scan<'o> {
         let list = list().ok_or(Failed)?;
         self.fresh = 0;
         self.on.resize(list.forms.len() + 1, 0);
-        // A byte before the first that a value may begin at is held too, so
-        // that a form sees what stands ahead of it.
-        let first = self.base + u64::from(self.base > 0);
+        // What stands before the first byte that a value may begin at is held
+        // too, so that the word it stands in is seen.
+        let first = self.base + if self.base > 0 { filler::BESIDE as u64 } else { 0 };
         let mut keep = self.held.len().saturating_sub(KEPT);
         let mut met: Vec<(Range<usize>, Kind)> = Vec::new();
         // ONE SEARCH A FORM, AND NEVER ONE OF ALL. The crate's own advice is to
@@ -488,7 +526,13 @@ impl<'o> Scan<'o> {
                     Value::Whole => whole,
                     Value::Group => found.get(1).unwrap_or(whole),
                 };
-                if !(form.lets_by)(value.as_bytes()) {
+                let filler = matches!(form.kind, Kind::Service(_)) && filler::is_one(&self.held, &value.range());
+                // The word it is may run on into the next part too.
+                if filler && !last && filler::word_end(&self.held, value.end()) == self.held.len() && self.held.len() - whole.start() < LONGEST {
+                    keep = keep.min(whole.start());
+                    break;
+                }
+                if !filler && !(form.lets_by)(value.as_bytes()) {
                     met.push((value.range(), form.kind));
                 }
                 // From where the value ends, not the match: the mark that shut
@@ -506,20 +550,27 @@ impl<'o> Scan<'o> {
             self.opening = false;
             met.extend(list.openings.iter().find_map(|opening| opening.find(&self.held)).map(|opening| (opening.range(), Kind::KeyStore)));
         }
-        met.sort_by_key(|(range, _)| range.start);
-        let (mut line, mut counted) = (self.breaks + 1, 0);
-        for (range, kind) in met {
-            line += line_breaks(&self.held[counted..range.start]);
-            counted = range.start;
-            self.found.push(Found { at: self.base + range.start as u64, line, kind, secret: Secret(self.held[range].to_vec()) });
-        }
+        self.found.extend(placed(&self.held, met).into_iter().map(|found| Found { at: self.base + found.at, line: self.breaks + found.line, ..found }));
         // Until its opening was looked at, a file is held from its start.
-        let cut = if self.opening { 0 } else { keep.saturating_sub(1) };
+        let cut = if self.opening { 0 } else { keep.saturating_sub(filler::BESIDE) };
         self.breaks += line_breaks(&self.held[..cut]);
         self.base += cut as u64;
         self.held.drain(..cut);
         Ok(())
     }
+}
+
+/// Returns the values of `text` that were `met` in it, in order and each on its
+/// line.
+pub(super) fn placed(text: &[u8], mut met: Vec<(Range<usize>, Kind)>) -> Vec<Found> {
+    met.sort_by_key(|(range, _)| range.start);
+    let (mut line, mut counted) = (1, 0);
+    let place = |(range, kind): (Range<usize>, Kind)| {
+        line += line_breaks(&text[counted..range.start]);
+        counted = range.start;
+        Found { at: range.start as u64, line, kind, secret: Secret(text[range].to_vec()) }
+    };
+    met.into_iter().map(place).collect()
 }
 
 /// Returns how many line breaks stand in `bytes`.

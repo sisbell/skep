@@ -12,6 +12,7 @@
 //! position, is the `reads` module's doc.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::thread;
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ use crate::merge::compose::Item;
 use crate::publication::MAX_WIRE_LIST;
 
 use super::refusal::Refusal;
-use super::{HISTORY_BUSY_RETRIES, MAX_DELIVERY_ITEMS};
+use super::{content_prefix, HISTORY_BUSY_RETRIES, MAX_DELIVERY_ITEMS};
 
 // ── the reader ────────────────────────────────────────────────────────────
 
@@ -525,6 +526,24 @@ impl<'a> Reader<'a> {
     /// the dialer's halt; another refusal is mapped by [`Reader::refuse`];
     /// otherwise [`Reader::read`]'s errors.
     pub(in crate::merge) fn values_by_ordinal(&self, doc: &Address, spans: &[(u64, u64)]) -> Result<Vec<Vec<Item>>, Refusal> {
+        self.by_ordinal(doc, spans, |v, _| answers::delivery_values(v))
+    }
+
+    /// Reads the values of `doc`'s V-spans as [`Reader::values_by_ordinal`]
+    /// does, and lets a passage the board withholds from the reader stand,
+    /// `None` at each of its positions.
+    ///
+    /// # Errors
+    ///
+    /// [`Reader::values_by_ordinal`]'s, but for that of a `withheld` item. A
+    /// board that refuses the read whole is still [`Refusal::Unreadable`].
+    pub(in crate::merge) fn readable_by_ordinal(&self, doc: &Address, spans: &[(u64, u64)]) -> Result<Vec<Vec<Option<Item>>>, Refusal> {
+        self.by_ordinal(doc, spans, answers::delivery_readable)
+    }
+
+    /// Reads `doc`'s V-spans, the items of each delivery, of as many positions
+    /// as it is told, spelled by `spelled`.
+    fn by_ordinal<T>(&self, doc: &Address, spans: &[(u64, u64)], spelled: impl Fn(&Value, u64) -> Option<Vec<T>>) -> Result<Vec<Vec<T>>, Refusal> {
         let text = doc.to_string();
         let widths: Vec<u64> = spans.iter().map(|s| s.1).collect();
         self.read_values(&widths, |_| 0, |part| {
@@ -538,7 +557,7 @@ impl<'a> Reader<'a> {
                 let refusal = self.refuse(Some(doc), &r, &v);
                 return if r.key() == "too_many_items" { Ok(Delivered::TooLarge(refusal)) } else { Err(refusal) };
             }
-            let Some(items) = answers::delivery_values(&v) else {
+            let Some(items) = spelled(&v, part.iter().map(|a| a.width).sum()) else {
                 // An ispan of `doc` whose origin the reader may not read, masked
                 // at its own position: `doc` stays readable, its origin does
                 // not.
@@ -624,6 +643,39 @@ impl<'a> Reader<'a> {
         .map_err(|fault| fault.faced(holder))
     }
 
+    /// Reads the values at the I-addresses spans name as
+    /// [`Reader::values_by_identity`] does, and lets the spans of a document
+    /// that the board withholds from the reader stand, `None` at each of their
+    /// positions.
+    ///
+    /// The board refuses such a read whole and names one document, so it is
+    /// asked again without that one: a read more for each document withheld.
+    ///
+    /// # Errors
+    ///
+    /// [`Reader::values_by_identity`]'s, but for the refusal that names the
+    /// document of a span.
+    pub(in crate::merge) fn readable_by_identity(&self, holder: &Address, spans: &[(&str, u64, u64)]) -> Result<Vec<Vec<Option<Item>>>, Refusal> {
+        let mut withheld: BTreeSet<String> = BTreeSet::new();
+        loop {
+            let asked: Vec<(&str, u64, u64)> = spans.iter().filter(|(prefix, ..)| !withheld.contains(*prefix)).copied().collect();
+            match self.values_by_identity(holder, &asked) {
+                Ok(values) => {
+                    let mut values = values.into_iter();
+                    let of = |&(prefix, _, width): &(&str, u64, u64)| match withheld.contains(prefix) {
+                        true => vec![None; width as usize],
+                        false => values.next().unwrap_or_default().into_iter().map(Some).collect(),
+                    };
+                    return Ok(spans.iter().map(of).collect());
+                }
+                Err(Refusal::Unreadable(origin)) if asked.iter().any(|(prefix, ..)| *prefix == content_prefix(&origin)) => {
+                    withheld.insert(content_prefix(&origin));
+                }
+                Err(refusal) => return Err(refusal),
+            }
+        }
+    }
+
     /// Reads the values of spans of `widths`, one list a span.
     ///
     /// They are read in the parts [`parts`] plans at `room` bytes a position
@@ -636,13 +688,13 @@ impl<'a> Reader<'a> {
     ///
     /// `read`'s; a part whose values are not as many as its positions, as
     /// [`ValueFault::Count`].
-    fn read_values(
+    fn read_values<T>(
         &self,
         widths: &[u64],
         room: impl Fn(usize) -> u64,
-        read: impl Fn(&[Asking]) -> Result<Delivered, Refusal>,
-    ) -> Result<Vec<Vec<Item>>, ValueFault> {
-        let mut out: Vec<Vec<Item>> = widths.iter().map(|w| Vec::with_capacity(*w as usize)).collect();
+        read: impl Fn(&[Asking]) -> Result<Delivered<T>, Refusal>,
+    ) -> Result<Vec<Vec<T>>, ValueFault> {
+        let mut out: Vec<Vec<T>> = widths.iter().map(|w| Vec::with_capacity(*w as usize)).collect();
         for part in parts(widths, room) {
             ask(&part, &read, &mut out)?;
         }
@@ -654,9 +706,9 @@ impl<'a> Reader<'a> {
 ///
 /// It is its values in order, or a part too large to be read whole, with
 /// the refusal a part of one position answers.
-enum Delivered {
+enum Delivered<T> {
     /// One value a position, in the order asked.
-    Values(Vec<Item>),
+    Values(Vec<T>),
     /// `too_many_items`, or an answer past the dialer's cap.
     TooLarge(Refusal),
 }
@@ -742,7 +794,7 @@ fn parts(widths: &[u64], room: impl Fn(usize) -> u64) -> Vec<Vec<Asking>> {
 /// Reads one part, halving it where it is too large.
 ///
 /// Each stretch's values are appended to its span's list in `out`.
-fn ask(part: &[Asking], read: &impl Fn(&[Asking]) -> Result<Delivered, Refusal>, out: &mut [Vec<Item>]) -> Result<(), ValueFault> {
+fn ask<T>(part: &[Asking], read: &impl Fn(&[Asking]) -> Result<Delivered<T>, Refusal>, out: &mut [Vec<T>]) -> Result<(), ValueFault> {
     match read(part)? {
         Delivered::Values(items) => {
             let asked: u64 = part.iter().map(|a| a.width).sum();

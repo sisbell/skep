@@ -1267,12 +1267,16 @@ pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
 ///
 /// New are the words of a draft the publication names; the trunk's own are
 /// public already, and a window is either onto published words or kept private,
-/// and makes nothing public. What stands on the lines of the new ones is read
-/// through the rendering draft, which holds the whole version.
+/// and makes nothing public. What stands around the new ones is read in the
+/// rendering draft, which holds the whole version, at the places the version
+/// was composed from: where another hand writes in the draft in between, what
+/// is read is what it wrote.
 ///
 /// # Errors
 ///
-/// The reads' faults; [`Fault::Shape`] for a line that does not read whole.
+/// The reads' faults; [`Fault::Unreadable`] where the board withholds the
+/// trunk's own words, which are public; [`Fault::Shape`] for words that do not
+/// read whole.
 fn judge(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, request: &Request, at: &[Option<u64>]) -> Result<Result<leak_gate::Answer, leak_gate::Stopped>, Fault> {
     let is_new = |ispan: &Ispan| inputs.is_named_draft(&ispan.origin);
     let mut words = request.ispans.iter().zip(&request.pieces).filter(|(ispan, _)| is_new(ispan)).map(|(_, piece)| piece);
@@ -1282,28 +1286,18 @@ fn judge(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, request: &Request,
         .zip(at)
         .map(|(ispan, at)| {
             let new = is_new(ispan).then(|| words.next()).flatten();
-            around::Standing { ispan, at: *at, new: new.map(|piece| if let Piece::Values(values) = piece { values.as_slice() } else { &[] }) }
+            around::Standing { ispan, at: *at, new: new.map(|piece| if let Piece::Values(values) = piece { values.as_slice() } else { &[] }), public: inputs.doc.as_ref() == Some(&ispan.origin) }
         })
         .collect();
     let draft = inputs.draft.to_string();
-    let unread = || Fault::Shape { op: "retrieve_v".to_string(), body: "the line around new words does not read whole".to_string() };
+    let unread = |why| match why {
+        around::Unread::Withheld(document) => Fault::Unreadable(document),
+        around::Unread::Count => Fault::Shape { op: "retrieve_v".to_string(), body: "the words around new ones do not read whole".to_string() },
+    };
     let passages = around::passages(&version, unread, |parts| {
-        let places = parts.iter().map(|part| version[part.ispan].at.map(|at| (at + part.from, part.width)));
-        match places.collect::<Option<Vec<_>>>() {
-            Some(spans) => door.readable(&draft, &spans),
-            // One the draft holds nowhere is read where it was minted.
-            None => {
-                let mut values = Vec::new();
-                for part in parts {
-                    let standing = &version[part.ispan];
-                    values.extend(match standing.at {
-                        Some(at) => door.readable(&draft, &[(at + part.from, part.width)])?,
-                        None => door.readable(&standing.ispan.origin.to_string(), &[(standing.ispan.i_start + part.from, part.width)])?,
-                    });
-                }
-                Ok(values)
-            }
-        }
+        let place = |part: &around::Part| version[part.ispan].at.map(|at| (at + part.from, part.width));
+        let spans = parts.iter().map(place).collect::<Option<Vec<_>>>().ok_or_else(|| unread(around::Unread::Count))?;
+        door.readable(&draft, &spans)
     })?;
     Ok(leak_gate::look(Matter::of_version(&inputs.draft, passages, p.own, p.token)).map_err(|mut stopped| {
         door.on_lines(&draft, &mut stopped);

@@ -43,6 +43,7 @@ use crate::board::answers::LinkSpan;
 use crate::board::frames::{T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_READ_WITH, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{Board, Token, HEAD_MEMBER_1, T_RETRACTION, T_SUPERSEDES};
 use crate::dial::{DialError, Dialer, Headers, Request as DialRequest, RequestHead, Response, StreamedResponse};
+use crate::leak_gate::tests::{harmless_runs, throwaway_key, KEYS};
 use crate::leak_gate::{look, Matter, OwnSecrets, Passage, Place, Stopped, Unanswered, Unjudged, Unlooked};
 use crate::origin::Origin;
 use crate::sign::Signer;
@@ -8079,7 +8080,7 @@ fn a_secret_is_met_on_the_line_it_will_stand_on_where_a_word_of_it_is_new() {
 /// tens of thousands of the ones before them they are one value.
 #[test]
 fn a_line_longer_than_one_read_carries_is_read_whole() {
-    let value = ["fm", "2_", &"a".repeat(20_000)].concat();
+    let value = ["fm", "2_", &"a1B2c3d4".repeat(2_500)].concat();
     let before = "word ".repeat(frames::MAX_DELIVERY_ITEMS as usize / 5 + 1);
     let published = format!("{before}{value}");
     let width = published.len() as u64;
@@ -8238,5 +8239,180 @@ fn the_lines_around_new_words_cost_a_build_one_read() {
         let door = Door::new(p.board, p.token);
         let Built::Request(_) = request::build_with(&door, &p, &inputs, &e, &panel, &Confirmed::default()).expect("built") else { panic!("built") };
         assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 1), ("lines", 1), ("price", 1)], "{n} new stretches");
+    }
+}
+
+/// The world in which `E` and its version 1 hold `published`, and the draft
+/// `P9` has `typed` in place of each stretch of it, from and upto; and the
+/// inputs of its publication.
+fn typed_in(published: &str, typed: &[(usize, usize, &str)]) -> (World, Inputs) {
+    let (mut list, mut at, mut own) = (Vec::new(), 0, 0);
+    let old = |from: usize, upto: usize, list: &mut Vec<Ispan>| {
+        if from < upto {
+            list.push(ispan(E, from as u64 + 1, (upto - from) as u64));
+        }
+    };
+    for (from, upto, words) in typed {
+        old(at, *from, &mut list);
+        list.push(ispan(P9, own + 1, words.len() as u64));
+        (at, own) = (*upto, own + words.len() as u64);
+    }
+    old(at, published.len(), &mut list);
+    typed_over(published, &typed.iter().map(|(.., words)| *words).collect::<String>(), list)
+}
+
+/// `page` with `words` of it published as a placeholder, and typed over it.
+fn typed_for_a_placeholder(page: &str, words: &str) -> (World, Inputs) {
+    const PLACEHOLDER: &str = "<here>";
+    let at = page.find(words).expect("words of the page");
+    typed_in(&page.replacen(words, PLACEHOLDER, 1), &[(at, at + PLACEHOLDER.len(), words)])
+}
+
+/// The page `key` stands in, under two lines and with one after it.
+fn page_of(key: &str) -> String {
+    format!("Set it up\n\n{key}\nThen start it.\n")
+}
+
+/// A PRIVATE KEY IS MET WHEREVER IN IT THE NEW WORDS STAND. Each key is made
+/// for this run. Of the page that holds it one part is new and all the rest
+/// public already: its body, its first line, one line in its middle, its last
+/// line, or its opening line alone. Each time the build is stopped, the key
+/// told by the line it opens on, and nothing is sent.
+#[test]
+fn a_private_key_is_met_wherever_in_it_the_new_words_stand() {
+    for made in KEYS {
+        let key = throwaway_key(made);
+        let page = page_of(&key);
+        let lines: Vec<&str> = key.trim_end().lines().collect();
+        let body = lines[1..lines.len() - 1].join("\n");
+        for (part, words) in [("its body", body.as_str()), ("its first line", lines[1]), ("a line in its middle", lines[lines.len() / 2]), ("its last line", lines[lines.len() - 2]), ("its opening line", lines[0])] {
+            let (world, inputs) = typed_for_a_placeholder(&page, words);
+            let (dialer, built) = looked_through(world, &inputs, &[], |_| {});
+            assert_eq!(told(&stopped(built)), [format!("draft {P9}, line 3, position 12: a private key")], "{made}: {part}");
+            assert!(dialer.frames("publish").is_empty() && dialer.frames("publish_cost").is_empty(), "{made}: {part}: nothing is sent");
+        }
+    }
+}
+
+/// A KEY PUT UNDER A PUBLIC HINT IS MET, whether that names the key's lines or
+/// shows its public half, and so is a token typed in front of the placeholder
+/// it was to take the place of.
+#[test]
+fn a_key_under_a_public_hint_and_a_token_beside_its_placeholder_are_met() {
+    let key = throwaway_key(KEYS[0]);
+    let body = key.lines().filter(|line| !line.starts_with('-')).collect::<Vec<_>>().join("\n");
+    let public = harmless_runs().into_iter().map(|(_, run)| format!("Not {run}"));
+    for hint in public.chain(["Paste here all that stands between -----BEGIN and -----END".to_string()]) {
+        let page = page_of(&key.replacen('\n', &format!("\n{hint}\n\n"), 1));
+        let (world, inputs) = typed_for_a_placeholder(&page, &body);
+        let (_, built) = looked_through(world, &inputs, &[], |_| {});
+        assert_eq!(told(&stopped(built)), [format!("draft {P9}, line 3, position 12: a private key")], "{hint}");
+    }
+    for (opening, token, kind) in [("sk_live_", "a1B2c3d4".repeat(3), "a key of Stripe's"), ("npm_", "a1B2c3".repeat(6), "a token of npm's")] {
+        let left = "x".repeat(24);
+        let page = format!("TOKEN={opening}{left}\n");
+        let at = 6 + opening.len();
+        let (world, inputs) = typed_in(&page, &[(at, at, &token)]);
+        let (_, built) = looked_through(world, &inputs, &[], |_| {});
+        assert_eq!(told(&stopped(built)), [format!("draft {P9}, line 1, position 7: {kind}")], "{opening}");
+    }
+}
+
+/// A HARMLESS EDIT TO A PAGE ON KEYS GOES OUT: a word typed on any line of one
+/// that shows a template and, close under it, what is public by its nature.
+#[test]
+fn harmless_edits_to_a_page_on_keys_go_out() {
+    let template = format!("-----BEGIN PRIV{0}-----\n...\n-----END PRIV{0}-----\n", "ATE KEY");
+    for (what, run) in harmless_runs() {
+        let page = format!("Keep it.\n\n{template}\nThe other is no secret:\n\n{run}\n\nThat is all.\n");
+        for (at, _) in page.match_indices('\n') {
+            let (world, inputs) = typed_in(&page, &[(at, at, " again")]);
+            let (_, built) = looked_through(world, &inputs, &[], |_| {});
+            assert!(matches!(&built, Ok(Built::Request(_))), "{what}, at {at}: {built:?}");
+        }
+    }
+}
+
+/// A KEY LONGER THAN WHAT IS READ FIRST IS READ ON TO ITS TWO LINES, where one
+/// line of it alone is new: its last one or one in its middle. Its body begins
+/// as no key that is known here, so that it takes both lines to know it.
+#[test]
+fn a_long_key_is_read_on_to_its_opening_and_its_closing_line() {
+    let line = |n: usize| format!("{n:04}{}", &"Q7Kd2Xw9RbTn".repeat(6)[..60]);
+    let body: String = (0..180).map(|n| line(n) + "\n").collect();
+    let page = page_of(&format!("-----BEGIN PRIV{0}-----\n{body}-----END PRIV{0}-----\n", "ATE KEY"));
+    for new in [179, 90, 1] {
+        let (world, inputs) = typed_for_a_placeholder(&page, &line(new));
+        let (dialer, built) = looked_through(world, &inputs, &[], |_| {});
+        assert_eq!(told(&stopped(built)), [format!("draft {P9}, line 3, position 12: a private key")], "line {new}");
+        let reads = dialer.frames("retrieve_v").iter().filter(|f| f["specs"][0]["doc"] == P9).count();
+        assert_eq!(reads, 3, "line {new}: the new words, what stands around them, and more of the key");
+    }
+}
+
+/// A KEY FILE OF SKEP'S OVER SEVERAL LINES IS MET BY ITS SEED ALONE.
+#[test]
+fn a_key_file_whose_seed_alone_is_new_is_met() {
+    let seed = "7d29b46e83c5f1a0".repeat(4);
+    let page = page_of(&format!("{{\n  \"type\": \"skep{}\",\n  \"label\": \"of the desk\",\n  \"seed\": \"{seed}\"\n}}\n", "-key"));
+    let (world, inputs) = typed_for_a_placeholder(&page, &seed);
+    let (_, built) = looked_through(world, &inputs, &[], |_| {});
+    let stopped = stopped(built);
+    assert_eq!(stopped.matches.iter().map(|one| one.kind.told()).collect::<Vec<_>>(), ["a key file of skep's"]);
+}
+
+/// A KEY THAT IS PUBLIC ALREADY STOPS NOTHING, whichever line beside it the new
+/// words stand on, or right against it.
+#[test]
+fn a_public_key_that_no_new_word_touches_stops_nothing() {
+    let page = page_of(&throwaway_key(KEYS[2]));
+    let (opens, closes) = (page.find("-----").expect("its first line"), page.rfind("-----").expect("its last line") + 5);
+    for (at, words) in [(0, "First. "), (opens - 1, "on the line above it"), (opens, "against it: "), (closes, " and against its end"), (closes + 1, "under it\n"), (page.len(), "Last.\n")] {
+        let (world, inputs) = typed_in(&page, &[(at, at, words)]);
+        let (_, built) = looked_through(world, &inputs, &[], |_| {});
+        assert!(matches!(&built, Ok(Built::Request(request)) if request.frame(None).is_ok()), "{words:?}: {built:?}");
+    }
+}
+
+/// A PASSAGE WITHHELD PAST THE LINE IS NAMED AND STOPS NOTHING, though it may
+/// stand between an opening line and a body; the trunk's own words withheld
+/// stop the build, since they are public and what stands there is not known.
+#[test]
+fn a_passage_withheld_past_the_line_is_named_and_the_trunks_own_is_not_let_by() {
+    let typed = "new words";
+    let over = || typed_over("the page\nend\n", typed, vec![ispan(E, 1, 9), ispan(OTHER, 1, 5), ispan(E, 10, 4), ispan(P9, 1, typed.len() as u64)]);
+    let withheld = |doc: &'static str| {
+        move |w: &mut World| {
+            w.masked.insert(doc.to_string(), Mask::Withheld);
+        }
+    };
+    let (world, inputs) = over();
+    let (_, built) = looked_through(world, &inputs, &[], withheld(OTHER));
+    let Ok(Built::Request(request)) = built else { panic!("let stand: {built:?}") };
+    assert_eq!(request.answer.as_ref().expect("judged").unlooked(), [Unlooked::Withheld(a(OTHER))]);
+    assert!(request.frame(None).is_ok());
+    let (world, inputs) = over();
+    let (dialer, built) = looked_through(world, &inputs, &[], withheld(E));
+    assert!(matches!(&built, Err(Fault::Unreadable(doc)) if *doc == a(E)), "{built:?}");
+    assert!(dialer.frames("publish_cost").is_empty(), "nothing priced: {:?}", dialer.ops());
+}
+
+/// THE READS AROUND NEW WORDS DO NOT FOLLOW HOW MANY PLACES CHANGED: one read
+/// for ten changed words of a page, and one for two hundred.
+#[test]
+fn one_read_carries_what_stands_around_new_words_at_every_place_of_a_page() {
+    let page = "a line of twenty ch\n".repeat(500);
+    for places in [10usize, 200] {
+        let apart = page.len() / places;
+        let typed: Vec<(usize, usize, &str)> = (0..places).map(|n| (n * apart + 2, n * apart + 6, "word")).collect();
+        let (world, inputs) = typed_in(&page, &typed);
+        let (_, _, _, _, p) = publisher_over(world);
+        let (e, panel) = enumeration_and_panel(&p, &inputs);
+        let door = Door::new(p.board, p.token);
+        let Built::Request(request) = request::build_with(&door, &p, &inputs, &e, &panel, &Confirmed::default()).expect("built") else { panic!("built") };
+        let lines = door.counts().into_iter().find(|(step, _)| *step == "lines").expect("the step").1;
+        assert_eq!(lines, 1, "{places} places");
+        let read = format!("{:?}", request.answer.expect("judged"));
+        assert!(read.contains(&format!("{places} of new words")), "{read}");
     }
 }

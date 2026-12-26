@@ -133,6 +133,34 @@ pub(in crate::merge) fn values_of(
     maps: &[Imaged],
     ispans: &[(Option<usize>, &Ispan)],
 ) -> Result<Vec<Vec<Item>>, Refusal> {
+    through_holders(doc, maps, ispans, |holder, spans| reader.values_by_ordinal(holder, spans), |holder, spans| reader.values_by_identity(holder, spans))
+}
+
+/// Reads the values of several ispans as [`values_of`] does, and lets what the
+/// board withholds from the reader stand, `None` at each such position.
+///
+/// The images are asked in their order, the head first: a member's own read
+/// answers with every withheld passage in its place, where one by identity is
+/// refused once for each document.
+///
+/// # Errors
+///
+/// [`values_of`]'s, but for words of another document that are withheld.
+pub(in crate::merge) fn readable_of(reader: &Reader<'_>, doc: &Address, maps: &[Imaged], ispans: &[Ispan]) -> Result<Vec<Vec<Option<Item>>>, Refusal> {
+    let ispans: Vec<(Option<usize>, &Ispan)> = ispans.iter().map(|ispan| (None, ispan)).collect();
+    through_holders(doc, maps, &ispans, |holder, spans| reader.readable_by_ordinal(holder, spans), |holder, spans| reader.readable_by_identity(holder, spans))
+}
+
+/// Reads several ispans, one list an ispan, each stretch through the image that
+/// holds it: a member of `doc`'s chain by `by_ordinal`, any other by
+/// `by_identity`.
+fn through_holders<T: Clone>(
+    doc: &Address,
+    maps: &[Imaged],
+    ispans: &[(Option<usize>, &Ispan)],
+    by_ordinal: impl Fn(&Address, &[(u64, u64)]) -> Result<Vec<Vec<T>>, Refusal>,
+    by_identity: impl Fn(&Address, &[(&str, u64, u64)]) -> Result<Vec<Vec<T>>, Refusal>,
+) -> Result<Vec<Vec<T>>, Refusal> {
     let located: Vec<Vec<Stretch<'_>>> =
         ispans.iter().map(|(prefer, ispan)| locate(maps, *prefer, ispan)).collect::<Result<_, _>>()?;
     // Each holder's stretches, as (the ispan's place, the stretch's place).
@@ -142,20 +170,20 @@ pub(in crate::merge) fn values_of(
             holders.entry(s.image).or_default().push((k, j));
         }
     }
-    let mut values: Vec<Vec<Vec<Item>>> =
+    let mut values: Vec<Vec<Vec<T>>> =
         located.iter().map(|stretches| vec![Vec::new(); stretches.len()]).collect();
     for (image, held) in &holders {
         let holder = &maps[*image].doc;
         let read = if in_chain(doc, holder) {
             let spans: Vec<(u64, u64)> =
                 held.iter().map(|&(k, j)| (located[k][j].ordinal, located[k][j].width)).collect();
-            reader.values_by_ordinal(holder, &spans)?
+            by_ordinal(holder, &spans)?
         } else {
             let spans: Vec<(&str, u64, u64)> = held
                 .iter()
                 .map(|&(k, j)| (located[k][j].prefix, located[k][j].first, located[k][j].width))
                 .collect();
-            reader.values_by_identity(holder, &spans)?
+            by_identity(holder, &spans)?
         };
         for (&(k, j), items) in held.iter().zip(read) {
             values[k][j] = items;

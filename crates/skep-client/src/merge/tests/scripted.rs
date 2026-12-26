@@ -391,6 +391,9 @@ struct World {
     /// `withheld` item at its own position (wire.md §Value encodings),
     /// the one predicate asked of both (wire.md §The read predicate).
     withheld: BTreeSet<String>,
+    /// The documents whose words a delivery masks, each a `withheld` item, and
+    /// nothing else is refused.
+    masked_items: BTreeSet<String>,
     /// The `site` a read's `withheld` carries in place of the document's.
     ///
     /// A cell sets one, `null` none, for a board off the wire, which names
@@ -787,7 +790,7 @@ impl World {
         let mut text = String::new();
         for (_, r) in clipped {
             let origin = r.origin.to_string();
-            if self.withheld.contains(&origin) {
+            if self.withheld.contains(&origin) || self.masked_items.contains(&origin) {
                 flush(&mut out, &mut text);
                 out.push(json!({"withheld": {"origin": origin, "width": r.width.to_string()}}));
                 continue;

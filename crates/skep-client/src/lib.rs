@@ -173,8 +173,8 @@
 //!   the ceremonies and naming none: a grant is no credential.
 //! * [`leak_gate`] — the check for secrets that every act which publishes
 //!   asks first, on the person's own machine (PUB-2831, PUB-2976): `look`,
-//!   over the words an act would make public and the lines they will stand
-//!   on, by a short list of six kinds, `leak_gate::kinds`, and by the keys
+//!   over the words an act would make public and the words they will stand
+//!   among, by a short list of six kinds, `leak_gate::kinds`, and by the keys
 //!   and the session of this very client, `leak_gate::own_keys`. It takes no
 //!   board. Its answer is a value that nothing else makes, and the frame of a
 //!   publication asks for it (`PATTERNS.md`, SP-41); what stops an act is

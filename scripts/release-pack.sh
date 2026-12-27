@@ -44,13 +44,16 @@ fi
 # variable the four parsers read at build time (`option_env!`): the short
 # hash of the tree built. A developer's own build sets none and prints
 # `unknown`; a release names its commit. A tree with uncommitted changes is
-# still named by its commit, without them — said, never refused, so a
+# named by its commit with `+changes` behind it, since no commit holds what
+# is built: `skep` writes the commit it is built from into each record it
+# makes, and takes a name of that form for none. Said, never refused, so a
 # rehearsal on a working tree runs.
 SKEP_GIT_SHA=$(git rev-parse --short=12 HEAD) || { echo "release-pack: not a git tree" >&2; exit 1; }
-export SKEP_GIT_SHA
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-  echo "release-pack: NOTE the tree has uncommitted changes; commit $SKEP_GIT_SHA names it without them" >&2
+  SKEP_GIT_SHA="$SKEP_GIT_SHA+changes"
+  echo "release-pack: NOTE the tree has uncommitted changes, so no commit holds what is built: the binaries name $SKEP_GIT_SHA" >&2
 fi
+export SKEP_GIT_SHA
 
 # STRIPPED by the release profile's own `strip`, set from the environment
 # rather than by a line in Cargo.toml: a developer's `cargo build --release`

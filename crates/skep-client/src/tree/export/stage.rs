@@ -12,9 +12,15 @@
 //! number, and lasts until the path is entered and no file stands under the
 //! number (SOURCE-CLIENT-1651). A file still being written has its number and
 //! `.part` after it: no exchange ever brings one of those out, so it is skep's
-//! own and nobody else's. The folders that a run is about to make, or to leave
-//! empty, are told of in the same list, so that one it made and put nothing in,
-//! or emptied, is known from a person's own.
+//! own and nobody else's.
+//!
+//! **What a run takes away is told of in a list of its own** ([`Staging::goes`]):
+//! each file that is to go, with its entry, and the folders that it is about to
+//! make or to leave empty, so that one it made and put nothing in, or emptied, is
+//! known from a person's own. That list outlasts the staged files and every run
+//! that stops. Any of it may be away for as long: a folder, or a file of skep's
+//! that somebody had put another in the place of. Only a run that ends well is
+//! done with it ([`Staging::forget_what_goes`]).
 //!
 //! **What is not there says something too, and only for a time.** A number told
 //! of, with no file under it, went into the folder, so long as no run has taken
@@ -35,7 +41,9 @@
 //! **A path that was to go, and at which nothing stood, keeps its entry.** The
 //! folder it is in may have been moved away for the while, and come back: only
 //! what is known to have come out is entered as gone, and the run that ends well
-//! looks for the rest once more ([`install`](super::install)).
+//! looks for the rest once more ([`install`](super::install)). So with a file
+//! that a stopped run had put in: where its path lacks it now it is entered all
+//! the same, and is known for skep's own when it comes back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -51,7 +59,7 @@ use super::keeps::{clear, TRIAL};
 use super::spell::Spelling;
 use super::Stop;
 use crate::tree::dir::Dir;
-use crate::tree::record::{disk, is_a_trees, is_a_trials, Config, Doing, Entered, Fault, File, Filesystem, Held, Kind, CLEARED, STAGED, STAGING, TRIALS};
+use crate::tree::record::{disk, is_a_trees, is_a_trials, Config, Doing, Entered, Fault, File, Filesystem, Held, Kind, CLEARED, GOES, STAGED, STAGING, TRIALS};
 
 /// How many files are told of, entered or waited for together.
 pub(super) const BATCH: usize = 256;
@@ -69,14 +77,6 @@ pub(super) struct Staged {
     pub takes: Option<File>,
 }
 
-/// What a line of the list says.
-enum Told {
-    /// What the file under a number is.
-    Staged(Box<Staged>),
-    /// These folders were about to be made, or to be left empty.
-    Folders(Vec<String>),
-}
-
 impl Staged {
     fn written(&self) -> String {
         json!({"number": self.number, "path": self.path, "brings": self.brings.as_ref().map(File::value), "takes": self.takes.as_ref().map(File::value)}).to_string()
@@ -86,17 +86,50 @@ impl Staged {
     fn is_skeps(&self, reading: &Reading) -> bool {
         self.brings.iter().chain(&self.takes).any(|text| reading.is(text))
     }
+
+    /// Reads what [`Staged::written`] gave.
+    fn read(line: &[u8]) -> Option<Staged> {
+        let value: Value = serde_json::from_slice(line).ok()?;
+        let file = |value: &Value| if value.is_null() { Some(None) } else { File::of(value).map(Some) };
+        Some(Staged { number: value["number"].as_u64()?, path: a_trees(&value["path"])?, brings: file(&value["brings"])?, takes: file(&value["takes"])? })
+    }
 }
 
-impl Told {
-    fn read(line: &[u8]) -> Option<Told> {
-        let value: Value = serde_json::from_slice(line).ok()?;
-        let path = |value: &Value| value.as_str().filter(|path| is_a_trees(path)).map(str::to_string);
-        if let Some(folders) = value["folders"].as_array() {
-            return folders.iter().map(path).collect::<Option<Vec<String>>>().map(Told::Folders);
+/// Returns the path that `value` gives, where it is one that a tree can have.
+fn a_trees(value: &Value) -> Option<String> {
+    value.as_str().filter(|path| is_a_trees(path)).map(str::to_string)
+}
+
+/// What the runs since the last that ended well were to take away.
+#[derive(Debug, Default)]
+pub(super) struct Goes {
+    /// The folders, each where it holds nothing.
+    pub folders: BTreeSet<String>,
+    /// The texts of skep's own at each path that was to go, the latest last: one
+    /// may be away while another is written in its place.
+    pub files: Texts,
+}
+
+/// What skep had written at a path, each text by the entry it had.
+pub(super) type Texts = BTreeMap<String, Vec<File>>;
+
+impl Goes {
+    /// Reads the list; what does not read tells nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Own`]; [`Fault::Disk`].
+    pub fn read(held: &Held) -> Result<Goes, Fault> {
+        let mut goes = Goes::default();
+        for line in held.lines(GOES)? {
+            let Ok(value) = serde_json::from_slice::<Value>(&line) else { continue };
+            if let Some(folders) = value["folders"].as_array().and_then(|folders| folders.iter().map(a_trees).collect::<Option<Vec<String>>>()) {
+                goes.folders.extend(folders);
+            } else if let Some(file) = File::of(&value["file"]) {
+                goes.files.entry(file.path.clone()).or_default().push(file);
+            }
         }
-        let file = |value: &Value| if value.is_null() { Some(None) } else { File::of(value).map(Some) };
-        Some(Told::Staged(Box::new(Staged { number: value["number"].as_u64()?, path: path(&value["path"])?, brings: file(&value["brings"])?, takes: file(&value["takes"])? })))
+        Ok(goes)
     }
 }
 
@@ -183,26 +216,42 @@ impl<'h> Staging<'h> {
     /// [`Fault::Disk`].
     pub fn numbers(&mut self, paths: impl Iterator<Item = (String, Option<File>)>) -> Result<Vec<Staged>, Fault> {
         let out: Vec<Staged> = paths.map(|(path, takes)| Staged { number: self.number(), path, brings: None, takes }).collect();
-        self.told(out.iter().map(Staged::written).collect())?;
+        self.told(STAGED, out.iter().map(Staged::written).collect())?;
         Ok(out)
     }
 
-    /// Tells of the folders at `paths`, which are about to be made or to be
-    /// left empty.
+    /// Tells of `folders`, which are about to be made or to be left empty, and of
+    /// `files`, which are to go. It is remembered until a run has ended well.
     ///
     /// # Errors
     ///
     /// [`Fault::Disk`].
-    pub fn makes(&self, paths: &BTreeSet<String>) -> Result<(), Fault> {
-        if paths.is_empty() { Ok(()) } else { self.told(vec![json!({"folders": paths}).to_string()]) }
+    pub fn goes<'f>(&self, folders: &BTreeSet<String>, files: impl Iterator<Item = &'f File>) -> Result<(), Fault> {
+        told_goes(self.held, self.filesystem, folders, files)
     }
 
-    fn told(&self, lines: Vec<String>) -> Result<(), Fault> {
-        if !lines.is_empty() {
-            let path = self.held.skeps().at().join(STAGED);
-            self.filesystem.before(Doing::Tell, &path).map_err(disk(&path, "written"))?;
+    /// Returns whether anything is told of so, by this run or an earlier.
+    pub fn tells_what_goes(&self) -> bool {
+        self.held.skeps().look(OsStr::new(GOES)).is_ok()
+    }
+
+    /// Takes away what was told so, once a run that ends well has looked for it
+    /// the last time.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Disk`].
+    pub fn forget_what_goes(&self) -> Result<(), Fault> {
+        self.held.is_here()?;
+        let skeps = self.held.skeps();
+        match skeps.remove_file(OsStr::new(GOES)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(disk(&skeps.at().join(GOES), "taken away")(e)),
+            _ => Ok(()),
         }
-        self.held.add_lines(STAGED, lines.into_iter())
+    }
+
+    fn told(&self, list: &str, lines: Vec<String>) -> Result<(), Fault> {
+        told(self.held, self.filesystem, list, lines)
     }
 
     /// Tells what each file written since the last call is, and then gives it
@@ -213,7 +262,7 @@ impl<'h> Staging<'h> {
     /// [`Fault::Disk`].
     pub fn tell(&mut self) -> Result<(), Fault> {
         let parts = std::mem::take(&mut self.parts);
-        self.told(parts.iter().map(Staged::written).collect())?;
+        self.told(STAGED, parts.iter().map(Staged::written).collect())?;
         for Staged { number, .. } in &parts {
             let at = self.dir.at().join(name_of(*number));
             self.filesystem.before(Doing::Stage, &at).and_then(|()| self.dir.renamed(&part_of(*number), &name_of(*number))).map_err(disk(&at, "written"))?;
@@ -246,9 +295,14 @@ impl<'h> Staging<'h> {
             let at = self.dir.at().join(name);
             self.filesystem.before(Doing::Remove, &at).and_then(|()| self.dir.remove_file(name)).map_err(disk(&at, "taken away"))
         };
-        // Nothing was told of these, and their room is what a full disk lacks.
+        // Where the list was written and a file it tells of is a part still, the
+        // part says that it went nowhere: the list goes first. On a disk so full
+        // that it cannot, the room of the parts is what is lacking.
+        let over = self.over();
         parts.iter().try_for_each(gone)?;
-        self.over()?;
+        if over.is_err() {
+            self.over()?;
+        }
         numbers.iter().filter(|name| name.to_str().and_then(number_of).is_some()).try_for_each(gone)?;
         self.finish()
     }
@@ -266,6 +320,20 @@ impl<'h> Staging<'h> {
         clear(&self.dir)?;
         finish(self.held, self.filesystem)
     }
+}
+
+/// Adds `lines` to the end of one of the lists.
+fn told(held: &Held, filesystem: &dyn Filesystem, list: &str, lines: Vec<String>) -> Result<(), Fault> {
+    if !lines.is_empty() {
+        let path = held.skeps().at().join(list);
+        filesystem.before(Doing::Tell, &path).map_err(disk(&path, "written"))?;
+    }
+    held.add_lines(list, lines.into_iter())
+}
+
+fn told_goes<'f>(held: &Held, filesystem: &dyn Filesystem, folders: &BTreeSet<String>, files: impl Iterator<Item = &'f File>) -> Result<(), Fault> {
+    let folders = (!folders.is_empty()).then(|| json!({"folders": folders}).to_string());
+    told(held, filesystem, GOES, folders.into_iter().chain(files.map(|file| json!({"file": file.value()}).to_string())).collect())
 }
 
 /// Gives the list of what is staged its other name ([`Staging::over`]), where
@@ -318,6 +386,8 @@ pub(super) struct Judged {
     /// The folders that a stopped run was about to make, and those it was to
     /// leave empty: whichever holds nothing when this run ends goes too.
     pub folders: BTreeSet<String>,
+    /// What stopped runs were to take away of skep's own files.
+    pub files: Texts,
 }
 
 /// Something in the staging folder that is not skep's.
@@ -337,7 +407,8 @@ struct Strangers<'t> {
 /// 1. Each path that the stopped run reached is given its spelling and entered,
 ///    where the folder has a record to enter it in, and each folder that it left
 ///    empty goes. One that the system will not let go stays, and what was in it
-///    keeps its entry, so that the plan meets it by name (TREE-RECORD-1603).
+///    keeps its entry, so that the plan meets it by name (TREE-RECORD-1603). A
+///    file that it had put in, and that is not there now, is entered too.
 /// 2. What is someone's is set aside, with its base.
 /// 3. The list is said to tell of the folder no more ([`Staging::over`]).
 /// 4. Skep's own files go, and then the list.
@@ -350,10 +421,9 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
     let dir = held.staging()?;
     // A line that does not read tells nothing, and its file is then nobody's
     // that can be named: it is set aside.
-    let told = |name: &str| Ok(held.lines(name)?.iter().filter_map(|line| Told::read(line)).collect::<Vec<Told>>());
-    let (now, before): (Vec<Told>, Vec<Told>) = (told(STAGED)?, told(CLEARED)?);
-    let staged = |told: &[Told]| told.iter().filter_map(|told| if let Told::Staged(staged) = told { Some((staged.number, (**staged).clone())) } else { None }).collect::<BTreeMap<u64, Staged>>();
-    let (tells, over_told) = (staged(&now), staged(&before));
+    let staged = |name: &str| Ok::<_, Fault>(held.lines(name)?.iter().filter_map(|line| Staged::read(line)).map(|staged| (staged.number, staged)).collect::<BTreeMap<u64, Staged>>());
+    let (tells, over_told) = (staged(STAGED)?, staged(CLEARED)?);
+    let Goes { folders, files } = Goes::read(held)?;
 
     let mut own: Vec<(OsString, Option<Reading>)> = Vec::new();
     let mut someones: Vec<Strangers<'_>> = Vec::new();
@@ -384,14 +454,14 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
             brings.insert(number, false);
         }
         let of = |list| number.and_then(|number| BTreeMap::get(list, &number));
-        let is_skeps = |staged: &&Staged| reading.as_ref().is_some_and(|reading| staged.is_skeps(reading));
+        let is_skeps = |staged: &&Staged| reading.as_ref().is_some_and(|reading| staged.is_skeps(reading) || files.get(&staged.path).is_some_and(|texts| texts.iter().any(|text| reading.is(text))));
         if of(&tells).into_iter().chain(of(&over_told)).any(|staged| is_skeps(&staged)) {
             own.push((name, reading));
         } else {
             someones.push(Strangers { name, staged: of(&tells).or(of(&over_told)), reading });
         }
     }
-    judged.met |= !now.is_empty() || !before.is_empty();
+    judged.met |= !(tells.is_empty() && over_told.is_empty() && folders.is_empty() && files.is_empty());
 
     // What the stopped run reached of the folder.
     let when = held.moment()?;
@@ -415,8 +485,11 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
                 // something else stands at the path since, it was written over
                 // the text that went in.
                 let went_in = under.map_or_else(|| !parts.contains(&staged.number), |brings| !brings);
-                if holds || (stands && went_in) {
+                if stands && (holds || went_in) {
                     spelling.spell(held, filesystem, &staged.path, &mut judged.respelled)?;
+                }
+                // Its folder may be away for the while, and come back with it.
+                if holds || went_in {
                     entered.push(Entered::Stands(entry));
                 }
             }
@@ -434,12 +507,15 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
             None => {}
         }
     }
-    let mut folders: Vec<&String> = now.iter().filter_map(|told| if let Told::Folders(folders) = told { Some(folders) } else { None }).flatten().collect();
-    folders.sort_by_key(|path| std::cmp::Reverse(path.matches('/').count()));
-    for path in folders {
+    // The list that tells of the paths is about to go, and a folder above one of
+    // them may be away still.
+    told_goes(held, filesystem, &judged.folders.difference(&folders).cloned().collect(), std::iter::empty())?;
+    let mut deepest: Vec<&String> = folders.iter().collect();
+    deepest.sort_by_key(|path| std::cmp::Reverse(path.matches('/').count()));
+    for path in deepest {
         judged.changed |= unless_kept(rid_of(held, filesystem, path))? == Some(true);
-        judged.folders.insert(path.clone());
     }
+    judged.folders.extend(folders);
     if config.is_some() && !entered.is_empty() {
         let mut synced: BTreeSet<&str> = BTreeSet::new();
         for entered in &entered {
@@ -456,7 +532,7 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
     }
 
     let mut set_aside = |Strangers { name, staged, reading }: Strangers<'_>| -> Result<(), Fault> {
-        let someones = Someones { from: &dir, name: &name, path: staged.map(|staged| staged.path.as_str()), reading, entry: staged.and_then(|staged| staged.takes.as_ref()) };
+        let someones = Someones { from: &dir, name: &name, path: staged.map(|staged| staged.path.as_str()), reading, entry: staged.and_then(|staged| staged.takes.as_ref().or_else(|| files.get(&staged.path)?.last())) };
         judged.kept.push(aside.set(held, filesystem, config, someones, when)?);
         judged.changed = true;
         Ok(())
@@ -483,6 +559,7 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
         }
     }
     finish(held, filesystem)?;
+    judged.files = files;
     Ok(judged)
 }
 

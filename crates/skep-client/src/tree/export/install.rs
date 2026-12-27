@@ -30,8 +30,17 @@
 //! away and back while a run is at work. So a path that was to go, and at which
 //! nothing stood, keeps its entry, whatever stops the run; what has come back
 //! there goes as it would have gone ([`Installer::come_back`]); and only when
-//! all else is done is it entered that nothing of skep's stands there. From then
+//! all else is done is it entered that nothing of skep's stands there. A path
+//! that something came out of is looked at till then too: that was somebody's, or
+//! a second copy of skep's own, and the first can come back yet. From then
 //! on what comes to stand there is somebody's own.
+//!
+//! **What the run wrote has not come back.** Where the filesystem takes two
+//! spellings for one name, a path that was to go can find the file that was put
+//! at the state's own spelling of it. So what is found at such a path is held to
+//! the files that stand at the state's paths, by the folder and the name that
+//! each is listed under, and one of those stays (`looks::standing_apart`). A file put
+//! back beside them under a folder's older spelling is none of them, and goes.
 //!
 //! **Skep's own old files go last** (SOURCE-CLIENT-1088), after the folder's
 //! record says what the folder now is, and each only where it is still as it was
@@ -44,7 +53,7 @@ use std::io;
 use super::aside::{Aside, Kept, Someones};
 use super::disk::{self as looks, above, cut, entry_of, look_in, names_in, place, read_in, way, Reading, Seen, Way};
 use super::spell::Spelling;
-use super::stage::{at_number, rid_of, rid_of_empty, still, Staged, Staging, BATCH};
+use super::stage::{at_number, rid_of, rid_of_empty, still, Staged, Staging, Texts, BATCH};
 use super::Stop;
 use crate::tree::dir::Dir;
 use crate::tree::record::{disk, Config, Doing, Entered, Fault, File, Filesystem, Held};
@@ -66,6 +75,8 @@ pub(super) struct Installer<'i> {
     held: &'i Held,
     /// The entries that the folder's list gave as the run began.
     before: &'i BTreeMap<String, File>,
+    /// The paths of the state, without those that are left out.
+    state: BTreeSet<&'i str>,
     filesystem: &'i dyn Filesystem,
     pub staging: Staging<'i>,
     pub aside: Aside,
@@ -98,6 +109,13 @@ pub(super) struct Installer<'i> {
     /// The recorded paths that are to go, and at which nothing stood when they
     /// were looked at.
     absent: BTreeSet<String>,
+    /// The recorded paths that something was taken out of. Skep's own file may
+    /// stand elsewhere all the same: somebody had put another in its place, or it
+    /// was written again while it was away.
+    taken: BTreeSet<String>,
+    /// What skep had written at the paths that earlier runs were to take it from,
+    /// and at those where this one writes since it was gone.
+    watched: Texts,
     /// The folders that go where they hold nothing: those that this run took
     /// something out of, or would have, and that the state has nothing in.
     empties: BTreeSet<String>,
@@ -112,10 +130,11 @@ enum Step {
 }
 
 impl<'i> Installer<'i> {
-    pub fn new(held: &'i Held, before: &'i BTreeMap<String, File>, filesystem: &'i dyn Filesystem, staging: Staging<'i>, aside: Aside, config: Option<Config>) -> Installer<'i> {
+    pub fn new(held: &'i Held, before: &'i BTreeMap<String, File>, state: BTreeSet<&'i str>, filesystem: &'i dyn Filesystem, staging: Staging<'i>, aside: Aside, config: Option<Config>) -> Installer<'i> {
         Installer {
             held,
             before,
+            state,
             filesystem,
             staging,
             aside,
@@ -133,6 +152,8 @@ impl<'i> Installer<'i> {
             told: BTreeSet::new(),
             entered: BTreeMap::new(),
             absent: BTreeSet::new(),
+            taken: BTreeSet::new(),
+            watched: Texts::new(),
             empties: BTreeSet::new(),
         }
     }
@@ -141,6 +162,11 @@ impl<'i> Installer<'i> {
     /// the plan was made.
     pub fn were_absent(&mut self, paths: &[String]) {
         self.absent.extend(paths.iter().cloned());
+    }
+
+    /// Notes what of skep's own may come back yet, by what earlier runs told.
+    pub fn watches(&mut self, watched: Texts) {
+        self.watched = watched;
     }
 
     /// Notes folders that go where they hold nothing.
@@ -176,15 +202,47 @@ impl<'i> Installer<'i> {
         if own { Ok(Step::Undone) } else { Err(self.held.is_here().err().map_or_else(|| Stop::Failed("the staging folder was taken away while this run was at work".to_string()), Stop::from)) }
     }
 
-    /// Tells of the folders that go where they hold nothing, ahead of taking
-    /// anything out: a run that is killed once it emptied one leaves it to the
-    /// next.
+    /// Tells of what goes, ahead of taking anything out: each of `out`, the
+    /// folders that go where they hold nothing, and `gone`, the entries of what is
+    /// written again since it was not there. A run that is killed leaves to the
+    /// next what comes back later, and what it emptied.
     ///
     /// # Errors
     ///
     /// [`Stop::Disk`].
-    pub fn tell_of_the_empties(&mut self) -> Result<(), Stop> {
-        Ok(self.staging.makes(&self.empties)?)
+    pub fn tell_what_goes(&mut self, out: &[Staged], gone: &[File]) -> Result<(), Stop> {
+        self.staging.goes(&self.empties, out.iter().filter_map(|staged| staged.takes.as_ref()).chain(gone))?;
+        for entry in gone {
+            self.watched.entry(entry.path.clone()).or_default().push(entry.clone());
+        }
+        Ok(())
+    }
+
+    /// Tells that skep's own text `entry` may stand elsewhere, and come to stand
+    /// at its path in a later run; once.
+    fn tell_of(&mut self, entry: &File) -> Result<(), Fault> {
+        let texts = self.watched.entry(entry.path.clone()).or_default();
+        if !texts.contains(entry) {
+            self.staging.goes(&BTreeSet::new(), std::iter::once(entry))?;
+            texts.push(entry.clone());
+        }
+        Ok(())
+    }
+
+    /// Returns the text of skep's that stands at `path` where the file there is
+    /// one that came back under another spelling since the plan was made; and
+    /// tells of it for this path too, since it comes out here.
+    fn another_name(&mut self, path: &str) -> Result<Option<File>, Fault> {
+        let Seen::One(one) = looks::look(self.held, path)? else { return Ok(None) };
+        // As its own entry has it, it is none.
+        if self.entry(path).is_some_and(|entry| one.kind == entry.kind && entry.stat.is_some_and(|(stat, _)| stat == one.stat)) {
+            return Ok(None);
+        }
+        let others = self.absent.iter().chain(&self.taken).chain(self.watched.keys()).map(String::as_str);
+        let other = looks::found_as(self.held, path, others)?.and_then(|other| self.entry(other));
+        let Some(entry) = other.map(|entry| File { path: path.to_string(), stat: None, ..entry.clone() }) else { return Ok(None) };
+        self.tell_of(&entry)?;
+        Ok(Some(entry))
     }
 
     /// Takes out each of `out`, the deepest first; those at which something of
@@ -208,6 +266,7 @@ impl<'i> Installer<'i> {
                 }
                 if out {
                     entered.push(Entered::Gone(staged.path.clone()));
+                    self.taken.insert(staged.path.clone());
                 } else {
                     self.absent.insert(staged.path.clone());
                 }
@@ -222,33 +281,61 @@ impl<'i> Installer<'i> {
         Ok(())
     }
 
-    /// Takes away each folder that is to go where it holds nothing.
+    /// Takes away each folder that is to go where it holds nothing, until a look
+    /// at all of them finds none to take.
     fn rid_of_the_empties(&mut self, needed: &BTreeSet<&str>) -> Result<(), Stop> {
         let mut empties: Vec<String> = self.empties.iter().filter(|name| !needed.contains(name.as_str())).cloned().collect();
         empties.sort_by_key(|name| std::cmp::Reverse(name.matches('/').count()));
-        for name in empties {
-            if rid_of(self.held, self.filesystem, &name)? == Some(true) {
-                self.touch(&name);
+        for _ in 0..TRIES {
+            let mut any = false;
+            for name in &empties {
+                if rid_of(self.held, self.filesystem, name)? == Some(true) {
+                    self.touch(name);
+                    any = true;
+                }
+            }
+            if !any {
+                return Ok(());
             }
         }
-        Ok(())
+        Err(Stop::Failed("folders that this state does not have go on coming back".to_string()))
+    }
+
+    /// Returns the entry that `path` had, by the folder's list or by what an
+    /// earlier run told of it.
+    fn entry(&self, path: &str) -> Option<&File> {
+        self.before.get(path).or_else(|| self.watched.get(path)?.last())
+    }
+
+    /// Returns the paths that were to go at which something stands by now: a file
+    /// or a symlink, since a folder or a pipe there is somebody's own. One that
+    /// is a file of the state's under another spelling is none of it.
+    fn back(&self) -> Result<BTreeSet<String>, Fault> {
+        let paths: BTreeSet<&str> = self.absent.iter().chain(&self.taken).chain(self.watched.keys()).map(String::as_str).filter(|path| !self.state.contains(path)).collect();
+        looks::standing_apart(self.held, paths.into_iter().map(|path| (path, self.entry(path))), self.state.iter().copied())
     }
 
     /// Returns whether something of what was not there stands at its path by
-    /// now: a file or a symlink, since a folder or a pipe there is somebody's
-    /// own. A folder that has come back holding nothing goes at once.
+    /// now. A folder that has come back holding nothing goes at once.
     ///
     /// # Errors
     ///
     /// [`Stop::Disk`].
     pub fn has_come_back(&mut self, needed: &BTreeSet<&str>) -> Result<bool, Stop> {
         self.rid_of_the_empties(needed)?;
-        for path in &self.absent {
-            if matches!(looks::look(self.held, path)?, Seen::One(_)) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(!self.back()?.is_empty())
+    }
+
+    /// Returns whether nothing of what this run was to take away stands in the
+    /// folder, for what is said of a run that stopped. It changes nothing; where
+    /// it cannot be told, something may.
+    pub fn is_rid_of_all(&self, needed: &BTreeSet<&str>) -> bool {
+        let stands_empty = |name: &String| match looks::folder(self.held, name) {
+            Ok(Way::To(dir)) => dir.names().is_ok_and(|names| names.is_empty()),
+            Ok(_) => false,
+            Err(_) => true,
+        };
+        self.back().is_ok_and(|back| back.is_empty()) && !self.empties.iter().filter(|name| !needed.contains(name.as_str())).any(stands_empty)
     }
 
     /// Takes out what has come back at the paths where nothing stood, until a
@@ -260,17 +347,14 @@ impl<'i> Installer<'i> {
     /// coming back.
     pub fn come_back(&mut self, needed: &BTreeSet<&str>) -> Result<(), Stop> {
         for _ in 0..TRIES {
-            let mut back: Vec<(String, Option<File>)> = Vec::new();
-            for path in &self.absent {
-                if matches!(looks::look(self.held, path)?, Seen::One(_)) {
-                    back.push((path.clone(), self.before.get(path).cloned()));
-                }
-            }
+            let back = self.back()?;
             if back.is_empty() {
                 return self.rid_of_the_empties(needed);
             }
-            self.absent.retain(|path| !back.iter().any(|(gone, _)| gone == path));
+            self.absent.retain(|path| !back.contains(path));
+            let back: Vec<(String, Option<File>)> = back.into_iter().map(|path| (path.clone(), self.entry(&path).cloned())).collect();
             let out = self.staging.numbers(back.into_iter())?;
+            self.staging.goes(&BTreeSet::new(), out.iter().filter_map(|staged| staged.takes.as_ref()))?;
             self.take_out(&out, needed)?;
         }
         Err(Stop::Failed("files that this state does not have go on coming back to the folder".to_string()))
@@ -281,10 +365,16 @@ impl<'i> Installer<'i> {
         !self.absent.is_empty()
     }
 
-    /// Returns what says that nothing of skep's stands at the paths where
-    /// nothing did, for the run's last entry.
-    pub fn stayed_away(&mut self) -> Vec<Entered> {
-        std::mem::take(&mut self.absent).into_iter().map(Entered::Gone).collect()
+    /// Enters that nothing of skep's stands at the paths where nothing did, as
+    /// the run's last entry.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Disk`].
+    pub fn stayed_away(&mut self) -> Result<(), Fault> {
+        self.held.enter(&self.absent.iter().cloned().map(Entered::Gone).collect::<Vec<Entered>>())?;
+        self.absent.clear();
+        Ok(())
     }
 
     /// Takes away each folder above `path` that holds nothing.
@@ -328,21 +418,29 @@ impl<'i> Installer<'i> {
             }
             if let Step::Made = self.stands(path, &dir, back)? {
                 self.touch(path);
-                self.judge(staged)?;
+                self.judge(staged, None)?;
                 return Ok(true);
             }
         }
         Err(goes_on(path))
     }
 
-    /// Judges the file that came out under `staged`'s number.
-    fn judge(&mut self, staged: &Staged) -> Result<(), Stop> {
+    /// Judges the file that came out under `staged`'s number; `other` is the text
+    /// that it was made from where it was one of another spelling.
+    fn judge(&mut self, staged: &Staged, other: Option<File>) -> Result<(), Stop> {
         let (name, _) = at_number(&self.staging, staged.number);
         let reading = read_in(self.staging.dir(), &name)?;
-        let own = reading.clone().filter(|reading| staged.takes.iter().chain(&staged.brings).any(|text| reading.is(text)));
+        let own = reading.clone().filter(|reading| staged.takes.iter().chain(&staged.brings).chain(self.watched.get(&staged.path).into_iter().flatten()).any(|text| reading.is(text)));
         match own {
             Some(reading) => self.old.push(Old { number: staged.number, path: staged.path.clone(), reading, entry: staged.takes.clone() }),
-            None => self.set_aside(staged.number, &staged.path, reading, staged.takes.as_ref())?,
+            None => {
+                // Its own may be away, and this another that was put there.
+                if let Some(entry) = &staged.takes {
+                    self.tell_of(entry)?;
+                }
+                let entry = other.or(staged.takes.clone()).or_else(|| self.entry(&staged.path).cloned());
+                self.set_aside(staged.number, &staged.path, reading, entry.as_ref())?;
+            }
         }
         Ok(())
     }
@@ -398,7 +496,7 @@ impl<'i> Installer<'i> {
                 makes.insert(name.to_string());
             }
         }
-        self.staging.makes(&makes)?;
+        self.staging.goes(&makes, std::iter::empty())?;
         self.told.extend(makes);
         Ok(())
     }
@@ -445,7 +543,10 @@ impl<'i> Installer<'i> {
                     Seen::Under(_) => return Ok(()),
                     // Something was put there since the plan.
                     Seen::One(_) | Seen::Other => {
-                        let entry = self.before.get(name).cloned();
+                        let entry = self.another_name(name)?.or_else(|| self.entry(name).cloned());
+                        if let Some(entry) = &entry {
+                            self.tell_of(entry)?;
+                        }
                         let out = self.staging.numbers([(name.to_string(), entry)].into_iter())?;
                         self.out_of(&out[0])?;
                     }
@@ -466,6 +567,9 @@ impl<'i> Installer<'i> {
                 // A folder above it went again.
                 Seen::Under(_) => {}
                 Seen::Nothing => {
+                    if let Some(entry) = &staged.takes {
+                        self.tell_of(entry)?;
+                    }
                     self.before(Doing::Place, path)?;
                     let Way::To(dir) = way(self.held, path)? else { continue };
                     let (here, there) = (self.staging.dir().spot(&number), dir.spot(own));
@@ -489,6 +593,7 @@ impl<'i> Installer<'i> {
                     self.emptied.push(path.to_string());
                 }
                 Seen::One(_) | Seen::Other => {
+                    let other = self.another_name(path)?;
                     self.before(Doing::Exchange, path)?;
                     let Way::To(dir) = way(self.held, path)? else { continue };
                     let (here, there) = (self.staging.dir().spot(&number), dir.spot(own));
@@ -503,7 +608,7 @@ impl<'i> Installer<'i> {
                             }
                             if let Step::Made = self.stands(path, &dir, exchange)? {
                                 self.touch(path);
-                                return self.judge(staged);
+                                return self.judge(staged, other);
                             }
                         }
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {}

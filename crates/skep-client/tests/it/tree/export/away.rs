@@ -12,6 +12,9 @@ const ELSEWHERE: State<'static> = &[("keep", Is::Text("k\n")), ("new/a.txt", Is:
 /// The same with a file in the folder that goes.
 const BESIDE: State<'static> = &[("keep", Is::Text("k\n")), ("new/a.txt", Is::Text("new a\n")), ("old/new.txt", Is::Text("in the old folder\n"))];
 
+/// A folder that goes with folders in it, each left empty in its turn.
+const DEEP: State<'static> = &[("keep", Is::Text("k\n")), ("old/a.txt", Is::Text("old a\n")), ("old/deep/b.txt", Is::Text("old b\n")), ("old/deep/er/c.txt", Is::Text("old c\n"))];
+
 /// Runs `rounds` of `round`, by their numbers, several side by side: most of a
 /// run is waiting for the disk.
 fn side_by_side(rounds: usize, round: impl Fn(usize) + Sync) {
@@ -228,6 +231,237 @@ fn a_file_put_later_where_one_was_gone_is_left_alone() {
     assert_eq!((answer.kept_files.len(), fs::read(folder.join("alone.txt")).ok(), fs::read(folder.join("old/a.txt")).ok()), (0, Some(b"mine\n".to_vec()), Some(b"mine\n".to_vec())), "{:?}", answer.said);
 }
 
+/// A run is killed at any of its steps, the folder away since any earlier one,
+/// and put back only then: the same line leaves neither a file of skep's nor a
+/// folder that it emptied, however far the killed run had come with clearing up.
+#[test]
+fn what_went_away_before_a_kill_leaves_no_empty_folder() {
+    let states = States::of(&[DEEP, ELSEWHERE]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    let steps = steps_of(&states, 1, &from);
+    let pairs: Vec<(usize, usize)> = (0..steps).flat_map(|away| (away..steps).map(move |at| (away, at))).filter(|(away, at)| (away + at) % 2 == 0).collect();
+    side_by_side(pairs.len(), |round| {
+        let (away_at, at) = pairs[round];
+        let (folder, elsewhere) = (states.folder(&format!("out-{round}")), states.folder(&format!("away-{round}")));
+        copied(&from, &folder);
+        let kills = Hooked::by(|step, _, _: &Path| {
+            if step == away_at {
+                let _ = fs::rename(folder.join("old"), &elsewhere);
+            }
+            if step == at { resume_unwind(Box::new(Killed)) } else { Ok(()) }
+        });
+        let killed = catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &kills)));
+        drop(kills);
+        if elsewhere.exists() {
+            fs::rename(&elsewhere, folder.join("old")).expect("back");
+        }
+        if killed.is_err() {
+            let answer = states.exported(1, &folder);
+            let told = format!("away before step {away_at} and killed before {at} of {steps}: {:?}", answer.said);
+            assert_eq!((on_disk(&folder), empty_folders(&folder), aside(&folder).len()), (of_state(ELSEWHERE), Vec::new(), 0), "{told}");
+            assert_eq!((states.exported(1, &folder).ending, folder.join(".skep/goes").exists()), (Ending::Unchanged, false), "{told}");
+        }
+        fs::remove_dir_all(&folder).expect("the test's own");
+    });
+}
+
+/// The same where the run after the killed one is killed too, with the folder
+/// away till then: the folders that the first one emptied are still known.
+#[test]
+fn a_folder_emptied_two_kills_ago_goes() {
+    let states = States::of(&[DEEP, ELSEWHERE]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    // Killed as it takes away the first folder that it emptied.
+    let kills = Hooked::by(|_, doing, _: &Path| if doing == Doing::RemoveFolder { resume_unwind(Box::new(Killed)) } else { Ok(()) });
+    assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &from), &mut Unattended, &kills))).is_err());
+    drop(kills);
+    let away = states.folder("away");
+    fs::rename(from.join("old"), &away).expect("away");
+    let steps = steps_of(&states, 1, &from);
+    side_by_side(steps, |at| {
+        let folder = states.folder(&format!("out-{at}"));
+        copied(&from, &folder);
+        let second = killed_at(at, states.rig.board, None, &states.at(1, &folder));
+        copied(&away, &folder.join("old"));
+        let answer = states.exported(1, &folder);
+        if second.is_some() {
+            assert_eq!((on_disk(&folder), empty_folders(&folder)), (of_state(ELSEWHERE), Vec::new()), "killed at {second:?}: {:?}", answer.said);
+        }
+        fs::remove_dir_all(&folder).expect("the test's own");
+    });
+}
+
+/// What a killed run had put in is skep's as much as what stood there before:
+/// where its folder is away as the next run begins, which goes to a state
+/// without it, and comes back while that one is at work or once it was killed
+/// too, none of it stays.
+#[test]
+fn what_a_killed_run_had_put_in_goes_when_it_comes_back() {
+    let states = States::of(&[&[("keep", Is::Text("k\n"))], &[("keep", Is::Text("k one\n")), ("src/a.txt", Is::Text("put a\n")), ("src/deep/b.txt", Is::Text("put b\n")), ("zz/z.txt", Is::Text("z\n"))], ELSEWHERE]);
+    for first in [false, true] {
+        let from = states.folder(&format!("from-{first}"));
+        if !first {
+            states.exported(0, &from);
+        }
+        // Killed once all is in its place and nothing of it entered.
+        let mut placed = 0;
+        let kills = Hooked::by(|_, doing, path: &Path| {
+            placed += usize::from(doing == Doing::Place && !path.starts_with(from.join(".skep")));
+            if placed >= 3 && doing == Doing::Enter { resume_unwind(Box::new(Killed)) } else { Ok(()) }
+        });
+        assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &from), &mut Unattended, &kills))).is_err());
+        drop(kills);
+        let away = states.folder(&format!("away-{first}"));
+        fs::rename(from.join("src"), &away).expect("it was put in");
+        let steps = steps_of(&states, 2, &from);
+        side_by_side(steps * 2, |round| {
+            let (at, kill) = (round / 2, round % 2 == 0);
+            let folder = states.folder(&format!("out-{first}-{round}"));
+            copied(&from, &folder);
+            let hook = Hooked::by(|step, _, _: &Path| {
+                if step == at && kill {
+                    resume_unwind(Box::new(Killed));
+                }
+                if step == at {
+                    copied(&away, &folder.join("src"));
+                }
+                Ok(())
+            });
+            let second = catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(2, &folder), &mut Unattended, &hook)));
+            drop(hook);
+            let told = format!("the second run {} before step {at} of {steps}", if kill { "killed" } else { "met it" });
+            match &second {
+                Err(_) => copied(&away, &folder.join("src")),
+                Ok(answer) => assert_eq!((answer.ending, on_disk(&folder), empty_folders(&folder)), (Ending::Done, of_state(ELSEWHERE), Vec::new()), "{told}: {:?}", answer.said),
+            }
+            let answer = states.exported(2, &folder);
+            assert_eq!((on_disk(&folder), empty_folders(&folder), aside(&folder).len()), (of_state(ELSEWHERE), Vec::new(), 0), "{told}: {:?}", answer.said);
+            fs::remove_dir_all(&folder).expect("the test's own");
+        });
+    }
+}
+
+/// Skep's own file is away with its folder, and what a run takes out at its path
+/// is another: a file of somebody's, put there meanwhile, or one that a run wrote
+/// before it was killed, with the same text or a newer one. The first comes back at any later step of
+/// that run, or once it was killed there: it goes all the same, and what
+/// somebody wrote is kept, once and named.
+#[test]
+fn the_first_of_two_files_at_a_path_goes_when_it_comes_back() {
+    let changed: State<'_> = &[("keep", Is::Text("k\n")), ("old/a.txt", Is::Text("a changed\n")), ("old/deep/b.txt", Is::Text("b changed\n"))];
+    let states = States::of(&[HERE, ELSEWHERE, changed]);
+    let first = states.folder("first");
+    states.exported(0, &first);
+    for (theirs, to) in [(true, 0), (false, 0), (false, 2)] {
+        let (from, away) = (states.folder(&format!("from-{theirs}-{to}")), states.folder(&format!("away-{theirs}-{to}")));
+        copied(&first, &from);
+        fs::rename(from.join("old"), &away).expect("away");
+        if theirs {
+            put(&from.join("old/a.txt"), b"mine\n");
+        } else {
+            // Killed once each is written again, ahead of its end.
+            let kills = Hooked::by(|_, doing, _: &Path| if doing == Doing::Configure && from.join("old/deep/b.txt").exists() { resume_unwind(Box::new(Killed)) } else { Ok(()) });
+            assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(to, &from), &mut Unattended, &kills))).is_err());
+        }
+        let steps = steps_of(&states, 1, &from);
+        side_by_side(steps * 2, |round| {
+            let (at, kill) = (round / 2, round % 2 == 0);
+            let folder = states.folder(&format!("out-{theirs}-{to}-{round}"));
+            copied(&from, &folder);
+            // Only where nothing stands in its place.
+            let back = || {
+                let stands = folder.join("old").exists();
+                if !stands {
+                    copied(&away, &folder.join("old"));
+                }
+                !stands
+            };
+            let hook = Hooked::by(|step, _, _: &Path| {
+                if step == at && kill {
+                    resume_unwind(Box::new(Killed));
+                }
+                if step == at {
+                    back();
+                }
+                Ok(())
+            });
+            let ended = catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &hook)));
+            drop(hook);
+            let told = format!("{} before step {at} of {steps}, another {}", if kill { "killed" } else { "back" }, if theirs { "of theirs".to_string() } else { format!("of skep's, of state {to}") });
+            match &ended {
+                Err(_) => drop(back()),
+                Ok(answer) => assert_eq!((on_disk(&folder), empty_folders(&folder)), (of_state(ELSEWHERE), Vec::new()), "{told}: {:?}", answer.said),
+            }
+            let answer = states.exported(1, &folder);
+            assert_eq!((on_disk(&folder), empty_folders(&folder)), (of_state(ELSEWHERE), Vec::new()), "{told}: {:?}", answer.said);
+            let mine: Vec<Vec<u8>> = theirs.then(|| b"mine\n".to_vec()).into_iter().collect();
+            assert_eq!((aside(&folder), answer.kept_files.len()), (mine.clone(), mine.len()), "{told}: {:?}", answer.said);
+            fs::remove_dir_all(&folder).expect("the test's own");
+        });
+    }
+}
+
+/// An older text of skep's own that comes back in the place of a newer one, after
+/// a run that was killed, is no edit of anybody's: the state's text is written.
+#[test]
+fn an_older_text_that_comes_back_is_nobodys_edit() {
+    let changed: State<'_> = &[("alone.txt", Is::Text("changed\n")), ("keep", Is::Text("k\n")), ("old/a.txt", Is::Text("a changed\n"))];
+    let states = States::of(&[HERE, changed]);
+    let folder = states.folder("out");
+    states.exported(0, &folder);
+    let away = states.folder("away");
+    fs::rename(folder.join("alone.txt"), &away).expect("away");
+    // Killed once the newer is entered.
+    let kills = Hooked::by(|_, doing, _: &Path| if doing == Doing::Configure && folder.join("alone.txt").exists() { resume_unwind(Box::new(Killed)) } else { Ok(()) });
+    assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &kills))).is_err());
+    drop(kills);
+    fs::rename(&away, folder.join("alone.txt")).expect("back, over the newer");
+    let answer = states.exported(1, &folder);
+    assert_eq!((on_disk(&folder), aside(&folder).len(), answer.left.len()), (of_state(changed), 0, 0), "{:?}", answer.said);
+}
+
+/// A run fails at the disk at any of its steps while a folder is away and comes
+/// back: that the folder holds the state is said only where it does.
+#[test]
+fn a_run_that_stops_at_its_end_says_what_the_folder_holds() {
+    let states = States::of(&[DEEP, ELSEWHERE]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    let steps = steps_of(&states, 1, &from);
+    let holds = Mutex::new((0, 0));
+    side_by_side(steps * 12, |round| {
+        let (fails_at, away_at) = (round / 12, (round % 12) * steps / 12);
+        let (folder, elsewhere) = (states.folder(&format!("out-{round}")), states.folder(&format!("away-{round}")));
+        copied(&from, &folder);
+        let hook = Hooked::by(|step, _, _: &Path| {
+            if step == away_at {
+                let _ = fs::rename(folder.join("old"), &elsewhere);
+            }
+            // It comes back just as the disk fails.
+            if step == fails_at && elsewhere.exists() {
+                fs::rename(&elsewhere, folder.join("old")).expect("back");
+            }
+            if step == fails_at { Err(io::Error::from(io::ErrorKind::StorageFull)) } else { Ok(()) }
+        });
+        let answer = export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &hook);
+        drop(hook);
+        let told = format!("away before step {away_at}, failed before {fails_at} of {steps}: {:?}", answer.said);
+        let is_whole = (on_disk(&folder), empty_folders(&folder)) == (of_state(ELSEWHERE), Vec::new());
+        if answer.said.last().is_some_and(|line| line.starts_with("The folder holds the state")) {
+            assert!(is_whole && !answer.halfway, "{told}: {:?}", on_disk(&folder));
+            holds.lock().expect("no hand failed").0 += 1;
+        } else if answer.halfway && fails_at > away_at {
+            holds.lock().expect("no hand failed").1 += 1;
+        }
+        fs::remove_dir_all(&folder).expect("the test's own");
+        let _ = fs::remove_dir_all(&elsewhere);
+    });
+    let (whole, halfway) = *holds.lock().expect("they ended");
+    assert!(whole > 0 && halfway > 0, "both are said: {whole} {halfway}");
+}
+
 // ── two names for one ─────────────────────────────────────────────────────
 
 /// Two states whose files and folders are called otherwise in case alone, and in
@@ -284,4 +518,108 @@ fn names_that_this_disk_takes_for_one_are_the_older_states_after_a_turn_back() {
 #[test]
 fn names_that_this_disk_takes_for_one_are_the_states_after_a_turn_back_that_was_killed() {
     names_after_kills([1, 0, 0]);
+}
+
+/// A person deletes a file or a folder of the tree's, and the tree has since
+/// come to call it otherwise in case alone, or in how an accent is written: the
+/// one run that follows, which nobody disturbs, takes nothing of what it writes
+/// for the old one come back.
+#[test]
+fn what_a_person_deleted_is_not_found_again_under_the_states_new_spelling() {
+    let states = States::of(&[SAID_ONE_WAY, SAID_ANOTHER]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    for gone in ["Lib", "Lib/One.txt", "Lib/two.txt", "Read.me", "caf\u{e9}", "caf\u{e9}/x"] {
+        let folder = states.folder("out");
+        copied(&from, &folder);
+        let at = folder.join(gone);
+        if at.is_dir() { fs::remove_dir_all(&at) } else { fs::remove_file(&at) }.expect("deleted by hand");
+        let answer = states.exported(1, &folder);
+        assert_eq!((on_disk(&folder), empty_folders(&folder)), (of_state(SAID_ANOTHER), Vec::new()), "{gone}: {:?}", answer.said);
+        assert_eq!((answer.kept_files.len(), recorded(&folder).files.expect("a list").len()), (0, SAID_ANOTHER.len()), "{gone}: {:?}", answer.said);
+        assert_eq!(states.exported(1, &folder).ending, Ending::Unchanged, "{gone}");
+        fs::remove_dir_all(&folder).expect("the test's own");
+    }
+}
+
+/// A folder of the older state that is put back into one which the state spells
+/// otherwise is none of the state's, whatever the disk takes for one, and goes.
+#[test]
+fn what_comes_back_under_a_folders_new_spelling_goes() {
+    let wants: State<'_> = &[("keep", Is::Text("k\n")), ("lib/a.txt", Is::Was("Lib/a.txt", "a two\n")), ("lib/z.txt", Is::Text("z\n"))];
+    let states = States::of(&[&[("Lib/a.txt", Is::Text("a\n")), ("Lib/deep/b.txt", Is::Text("b\n")), ("keep", Is::Text("k\n"))], wants]);
+    let folder = states.folder("out");
+    states.exported(0, &folder);
+    let away = states.folder("away");
+    fs::rename(folder.join("Lib/deep"), &away).expect("away");
+    let back = Hooked::by(|_, doing, _: &Path| {
+        if doing == Doing::Configure && folder.join("lib/z.txt").exists() && away.exists() {
+            // Where the disk tells the two apart, the older one is made again.
+            fs::create_dir_all(folder.join("Lib")).expect("it stands, or is made");
+            fs::rename(&away, folder.join("Lib/deep")).expect("back");
+        }
+        Ok(())
+    });
+    let answer = export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &back);
+    drop(back);
+    assert!(!away.exists(), "it came back");
+    assert_eq!((answer.ending, on_disk(&folder), empty_folders(&folder), aside(&folder).len()), (Ending::Done, of_state(wants), Vec::new(), 0), "{:?}", answer.said);
+}
+
+/// A name that was deleted by hand, and one that a killed run had put in under
+/// another spelling: on the way to a state that has neither, the file goes as
+/// skep's own, whichever of the two finds it.
+#[test]
+fn two_names_for_one_file_that_both_go_are_nobodys_edit() {
+    let states = States::of(&[SAID_ONE_WAY, SAID_ANOTHER, &[("keep", Is::Text("k\n"))]]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    for gone in ["Lib", "Read.me", "caf\u{e9}"] {
+        let at = from.join(gone);
+        if at.is_dir() { fs::remove_dir_all(&at) } else { fs::remove_file(&at) }.expect("deleted by hand");
+    }
+    let steps = steps_of(&states, 1, &from);
+    side_by_side(steps, |at| {
+        let folder = states.folder(&format!("out-{at}"));
+        copied(&from, &folder);
+        let killed = killed_at(at, states.rig.board, None, &states.at(1, &folder));
+        let answer = states.exported(2, &folder);
+        assert_eq!((on_disk(&folder), empty_folders(&folder)), (of_state(&[("keep", Is::Text("k\n"))]), Vec::new()), "killed at {killed:?}: {:?}", answer.said);
+        assert_eq!((aside(&folder).len(), answer.left.len()), (0, 0), "killed at {killed:?}: {:?}", answer.said);
+        fs::remove_dir_all(&folder).expect("the test's own");
+    });
+}
+
+/// A folder comes back after the plan was made, into one that the state spells
+/// otherwise: what stands in the way of the state's file is then skep's own older
+/// one, and nobody's; and an edit made in it meanwhile is kept with its base.
+#[test]
+fn what_comes_back_in_the_way_of_a_new_spelling_is_skeps_own() {
+    let states = States::of(&[SAID_ONE_WAY, SAID_ANOTHER]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    let away = states.folder("away");
+    fs::rename(from.join("Lib"), &away).expect("away");
+    let steps = steps_of(&states, 1, &from);
+    side_by_side(steps * 2, |round| {
+        let (at, edited) = (round / 2, round % 2 == 0);
+        let folder = states.folder(&format!("out-{round}"));
+        copied(&from, &folder);
+        let back = Hooked::by(|step, _, _: &Path| {
+            if step == at && !folder.join("Lib").exists() {
+                copied(&away, &folder.join("Lib"));
+                if edited {
+                    fs::write(folder.join("Lib/two.txt"), b"mine\n").expect("theirs");
+                }
+            }
+            Ok(())
+        });
+        let answer = export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &back);
+        drop(back);
+        let told = format!("back before step {at} of {steps}: {:?}", answer.said);
+        assert_eq!((answer.ending, on_disk(&folder), empty_folders(&folder)), (Ending::Done, of_state(SAID_ANOTHER), Vec::new()), "{told}");
+        assert!(aside(&folder).iter().all(|bytes| edited && bytes == b"mine\n"), "{told}");
+        assert!(answer.kept_files.iter().all(|row| row.copy.base.is_some()), "{told}");
+        fs::remove_dir_all(&folder).expect("the test's own");
+    });
 }

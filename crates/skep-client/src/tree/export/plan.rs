@@ -155,7 +155,8 @@ pub(super) struct Plan<'s> {
     /// state does not name either.
     pub gone: Vec<String>,
     /// The recorded paths that the state does not name, each another spelling of
-    /// a name it has, whose file is that one's: the entry goes, and no file.
+    /// a name it has, or of another that goes, whose file is that one's: the
+    /// entry goes, and no file.
     pub alias: Vec<String>,
     /// The folders that hold skep's own files or did, and that go where they
     /// come to hold nothing: what a stopped run says of its own among them.
@@ -190,11 +191,14 @@ pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameTex
     // The names of the state whose entry speaks of a file that is leaving under
     // another spelling: it is none of theirs.
     let mut shadowed: BTreeSet<&String> = BTreeSet::new();
+    let leave = recorded.entries.values().filter(|entry| state.at(&entry.path).is_none());
+    let doubles = looks::doubles(held, leave.filter_map(|entry| if let Seen::One(one) = &recorded.seen[&entry.path] { Some((entry, one.id)) } else { None }))?;
     for (path, entry) in &recorded.entries {
         if state.at(path).is_some() {
             continue;
         }
         match &recorded.seen[path] {
+            Seen::One(_) if doubles.contains(path) => plan.alias.push(path.clone()),
             Seen::One(one) => {
                 let mut twin = None;
                 for name in named.get(&one.id).into_iter().flatten() {

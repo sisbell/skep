@@ -19,6 +19,10 @@
 //! - [`STAGING`], for files on their way in or out, with [`STAGED`], which says
 //!   what each of them is, and [`CLEARED`], the same once none of them tells of
 //!   the folder any more; and [`ASIDE`], for files set aside;
+//! - [`GOES`], which names what a run was to take away: each file that was to
+//!   go, and the folders that it was about to make or to leave empty. It lasts
+//!   until a run has ended well, since any of them may be away till then, and
+//!   come back;
 //! - [`LOCK`]; and an ignore file that keeps git away from all of it
 //!   (SOURCE-CLIENT-1047).
 //!
@@ -97,6 +101,8 @@ pub const STAGED: &str = "staged";
 /// What [`STAGED`] is called once every path it tells of is entered: it says
 /// then what each file still in [`STAGING`] is, and nothing of the folder.
 pub const CLEARED: &str = "cleared";
+/// The file that names what a run was to take away, until one has ended well.
+pub const GOES: &str = "goes";
 /// The folder of the files set aside.
 pub const ASIDE: &str = "aside";
 /// The file that is locked.
@@ -569,7 +575,7 @@ pub fn look(folder: &Path) -> Result<Standing, Fault> {
             names.any(|name| !TRIALS.iter().any(|trial| first(name.as_encoded_bytes()) == trial.as_bytes()))
         }
     };
-    let told = names.iter().any(|name| [STAGED, CLEARED].iter().any(|told| name == told.as_bytes()));
+    let told = names.iter().any(|name| [STAGED, CLEARED, GOES].iter().any(|told| name == told.as_bytes()));
     Ok(if staged || told { Standing::Exporting } else { Standing::Unfinished })
 }
 
@@ -583,12 +589,12 @@ pub(in crate::tree) fn holds_keys(folder: &Path) -> bool {
 
 /// Every name that a first import or a first export puts under [`FOLDER`]
 /// before `config` stands there.
-const AHEAD_OF_CONFIG: [&str; 10] = [LOCK, IGNORE, ".gitignore.tmp", STAGING, STAGED, CLEARED, ASIDE, FILES, "files.tmp", "config.tmp"];
+const AHEAD_OF_CONFIG: [&str; 11] = [LOCK, IGNORE, ".gitignore.tmp", STAGING, STAGED, CLEARED, GOES, ASIDE, FILES, "files.tmp", "config.tmp"];
 
 /// Which of skep's own names are folders, and which files that are written in
 /// place. The others are put at their names whole, over whatever stands there.
 const OWN_FOLDERS: [&str; 2] = [STAGING, ASIDE];
-const OWN_FILES: [&str; 4] = [LOCK, FILES, STAGED, CLEARED];
+const OWN_FILES: [&str; 5] = [LOCK, FILES, STAGED, CLEARED, GOES];
 
 /// Says what stands at a name.
 fn what_is(symlink: bool, folder: bool, file: bool) -> &'static str {
@@ -1234,7 +1240,7 @@ impl Held {
         // Each goes only where it is as this run made it: a folder that holds
         // something stays, and with it the one around it.
         let _ = skeps.remove_folder(OsStr::new(STAGING));
-        if [STAGING, STAGED, CLEARED, ASIDE, CONFIG].iter().any(|kept| skeps.look(OsStr::new(kept)).is_ok()) {
+        if [STAGING, STAGED, CLEARED, GOES, ASIDE, CONFIG].iter().any(|kept| skeps.look(OsStr::new(kept)).is_ok()) {
             return;
         }
         for name in [IGNORE, LOCK] {

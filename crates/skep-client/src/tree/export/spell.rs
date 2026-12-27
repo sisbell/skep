@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 
-use super::disk::{self as looks, above, cut, names_in, place, Way};
+use super::disk::{self as looks, above, cut, names_in, place, Listing, Way};
 use crate::tree::record::{disk, Doing, Fault, Filesystem, Held};
 use crate::tree::source::shown;
 
@@ -53,14 +53,10 @@ impl Spelling {
             let Way::To(dir) = looks::folder(held, folder)? else { return Ok(changed) };
             let mut names = names_in(&dir)?;
             // Nothing stands there, or something under its own name.
-            let seen = dir.look(own).ok();
-            let another = seen.filter(|_| !names.iter().any(|name| name == own)).and_then(|seen| {
-                // A file can have two names here that are links to it, and one
-                // of them alone is this one's.
-                let of_it: Vec<&OsString> = names.iter().filter(|name| dir.look(name).is_ok_and(|other| other.id == seen.id)).collect();
-                let folded = |other: &&&OsString| other.to_str().is_some_and(|other| other.to_lowercase() == name.to_lowercase());
-                of_it.iter().find(folded).or(of_it.first()).map(|other| (*other).clone())
-            });
+            let another = match dir.look(own) {
+                Ok(seen) if !names.iter().any(|name| name == own) => Listing::of(&dir)?.name_of(seen.id, own).cloned(),
+                _ => None,
+            };
             if let Some(other) = another {
                 let at = place(held.folder(), whole);
                 filesystem.before(Doing::Respell, &at).map_err(disk(&at, "renamed"))?;

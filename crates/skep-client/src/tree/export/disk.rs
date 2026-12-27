@@ -11,7 +11,9 @@
 //! before, and gives the last of them held open, in which whoever changes
 //! something then does so.
 
-use std::ffi::OsStr;
+use std::collections::btree_map::{BTreeMap, Entry};
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -281,8 +283,164 @@ pub(super) fn is_listed(held: &Held, path: &str) -> Result<bool, Fault> {
 /// # Errors
 ///
 /// [`Fault::Disk`].
-pub(super) fn names_in(dir: &Dir) -> Result<Vec<std::ffi::OsString>, Fault> {
+pub(super) fn names_in(dir: &Dir) -> Result<Vec<OsString>, Fault> {
     dir.names().map_err(disk(dir.at(), "listed"))
+}
+
+/// The names in one folder, by the file that each is of.
+pub(super) struct Listing(BTreeMap<Id, Vec<OsString>>);
+
+impl Listing {
+    /// Lists the folder `dir`, and asks which file each name there is of. A name
+    /// that goes meanwhile is in it no more.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Disk`].
+    pub fn of(dir: &Dir) -> Result<Listing, Fault> {
+        let mut names: BTreeMap<Id, Vec<OsString>> = BTreeMap::new();
+        for name in names_in(dir)? {
+            if let Ok(seen) = dir.look(&name) {
+                names.entry(seen.id).or_default().push(name);
+            }
+        }
+        Ok(Listing(names))
+    }
+
+    /// Returns the name under which the file `id`, found here by `name`, is
+    /// listed: that one, or the one that the filesystem takes for it. A file can
+    /// have two names here that are links to it, and one of them alone is it.
+    pub fn name_of(&self, id: Id, name: &OsStr) -> Option<&OsString> {
+        let of_it = self.0.get(&id)?;
+        let folded = |other: &&OsString| other.to_str().zip(name.to_str()).is_some_and(|(other, name)| other.to_lowercase() == name.to_lowercase());
+        of_it.iter().find(|other| *other == name).or_else(|| of_it.iter().find(folded)).or(of_it.first())
+    }
+}
+
+/// Returns those of `watched` at which a file or a symlink stands that is at
+/// none of `others`' paths: a filesystem that takes two spellings for one name
+/// finds one file by both. Each comes with the entry it had; of two that find one
+/// file it is the one whose entry has it as it is.
+///
+/// # Errors
+///
+/// [`Fault::Disk`].
+pub(super) fn standing_apart<'p>(held: &Held, watched: impl Iterator<Item = (&'p str, Option<&'p File>)>, others: impl Iterator<Item = &'p str>) -> Result<BTreeSet<String>, Fault> {
+    let mut found: Vec<(&str, Option<&File>, Id)> = Vec::new();
+    for (path, entry) in watched {
+        if let Seen::One(one) = look(held, path)? {
+            found.push((path, entry, one.id));
+        }
+    }
+    if found.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let ids: BTreeSet<Id> = found.iter().map(|(.., id)| *id).collect();
+    let mut places = Places::default();
+    let mut taken: BTreeMap<Spelled, BTreeSet<&str>> = BTreeMap::new();
+    for path in others {
+        if let Seen::One(one) = look(held, path)? {
+            if ids.contains(&one.id) {
+                if let Some(at) = places.of(held, path, one.id)? {
+                    taken.entry(at).or_default().insert(path);
+                }
+            }
+        }
+    }
+    let mut apart: BTreeMap<Spelled, Vec<(&str, Option<&File>)>> = BTreeMap::new();
+    for (path, entry, id) in found {
+        // One that went since is met by whoever looks next.
+        let Some(at) = places.of(held, path, id)? else { continue };
+        if taken.get(&at).is_none_or(|others| others.iter().all(|other| *other == path)) {
+            apart.entry(at).or_default().push((path, entry));
+        }
+    }
+    let mut stand = BTreeSet::new();
+    for (at, paths) in apart {
+        stand.insert(truest(held, &at, &paths)?.to_string());
+    }
+    Ok(stand)
+}
+
+/// Returns which of `others` finds, under another spelling, the file that stands
+/// at `path`.
+///
+/// # Errors
+///
+/// [`Fault::Disk`].
+pub(super) fn found_as<'p>(held: &Held, path: &str, others: impl Iterator<Item = &'p str>) -> Result<Option<&'p str>, Fault> {
+    let Seen::One(one) = look(held, path)? else { return Ok(None) };
+    let mut places = Places::default();
+    // Only a difference in case, or in what is not plain, can be dropped.
+    let lower = path.to_lowercase();
+    for other in others.filter(|other| *other != path && (!other.is_ascii() || other.to_lowercase() == lower)) {
+        if matches!(look(held, other)?, Seen::One(found) if found.id == one.id) && places.of(held, other, one.id)? == places.of(held, path, one.id)? {
+            return Ok(Some(other));
+        }
+    }
+    Ok(None)
+}
+
+/// Returns which of `paths`, all of which find the file at `at`, speaks of it:
+/// the one whose entry has it as it is, or else the one that is spelled so.
+fn truest<'p>(held: &Held, at: &Spelled, paths: &[(&'p str, Option<&File>)]) -> Result<&'p str, Fault> {
+    if let [(path, _)] = paths {
+        return Ok(path);
+    }
+    for (path, entry) in paths {
+        if let Some(entry) = entry {
+            if read(held, path)?.is_some_and(|reading| reading.is(entry)) {
+                return Ok(path);
+            }
+        }
+    }
+    Ok(paths.iter().find(|(path, _)| at.1 == cut(path).1).unwrap_or(&paths[0]).0)
+}
+
+/// Returns those of `paths` that find a file which another of them speaks of
+/// ([`truest`]).
+///
+/// # Errors
+///
+/// [`Fault::Disk`].
+pub(super) fn doubles<'p>(held: &Held, paths: impl Iterator<Item = (&'p File, Id)>) -> Result<BTreeSet<String>, Fault> {
+    let mut by_id: BTreeMap<Id, Vec<&File>> = BTreeMap::new();
+    for (entry, id) in paths {
+        by_id.entry(id).or_default().push(entry);
+    }
+    let (mut places, mut doubles) = (Places::default(), BTreeSet::new());
+    for (id, entries) in by_id.into_iter().filter(|(_, entries)| entries.len() > 1) {
+        let mut same: BTreeMap<Spelled, Vec<(&str, Option<&File>)>> = BTreeMap::new();
+        for entry in entries {
+            if let Some(at) = places.of(held, &entry.path, id)? {
+                same.entry(at).or_default().push((&entry.path, Some(entry)));
+            }
+        }
+        for (at, paths) in same {
+            let own = truest(held, &at, &paths)?;
+            doubles.extend(paths.iter().map(|(path, _)| *path).filter(|path| *path != own).map(str::to_string));
+        }
+    }
+    Ok(doubles)
+}
+
+/// Where a file is listed: in which folder, and by which name.
+type Spelled = (Id, OsString);
+
+/// The folders that were listed to tell where a file is, each once.
+#[derive(Default)]
+struct Places(BTreeMap<Id, Listing>);
+
+impl Places {
+    /// Returns where the file `id`, found by `path`, is listed.
+    fn of(&mut self, held: &Held, path: &str, id: Id) -> Result<Option<Spelled>, Fault> {
+        let Way::To(dir) = way(held, path)? else { return Ok(None) };
+        let listing = match self.0.entry(dir.id()) {
+            Entry::Occupied(listed) => listed.into_mut(),
+            Entry::Vacant(new) => new.insert(Listing::of(&dir)?),
+        };
+        Ok(listing.name_of(id, OsStr::new(cut(path).1)).map(|name| (dir.id(), name.clone())))
+    }
 }
 
 /// Waits until the disk holds the folder `dir` as it is.

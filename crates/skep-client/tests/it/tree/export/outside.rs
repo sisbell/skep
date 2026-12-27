@@ -101,7 +101,7 @@ fn a_record_that_names_a_path_elsewhere_leads_nowhere() {
             (bad["path"], bad["hash"], bad["size"], bad["modified"], bad["changed"], bad["looked"]) = (json!(path), json!({"blake3": hash}), Value::Null, Value::Null, Value::Null, Value::Null);
             let staged = json!({"number": 1, "path": path, "brings": null, "takes": bad});
             let gone = json!({"path": path, "gone": true});
-            for (what, name, added) in [("a file", "files", bad.to_string()), ("one gone", "files", gone.to_string()), ("one staged", "staged", staged.to_string()), ("folders", "staged", json!({"folders": [path]}).to_string())] {
+            for (what, name, added) in [("a file", "files", bad.to_string()), ("one gone", "files", gone.to_string()), ("one staged", "staged", staged.to_string()), ("folders", "goes", json!({"folders": [path]}).to_string())] {
                 fs::write(&list, &text).expect("as it was");
                 let at = folder.join(".skep").join(name);
                 let before_it = fs::read_to_string(&at).unwrap_or_default();
@@ -152,7 +152,7 @@ fn a_record_whose_names_are_none_is_refused() {
 #[test]
 fn a_symlink_at_a_name_of_skeps_own_is_written_through_by_nobody() {
     let states = States::of(&[HERE, THERE]);
-    for (k, name) in ["staging", "aside", "files", "staged", "cleared", "lock", "staging/trial-one", "staging/trial-other"].into_iter().enumerate() {
+    for (k, name) in ["staging", "aside", "files", "staged", "cleared", "goes", "lock", "staging/trial-one", "staging/trial-other"].into_iter().enumerate() {
         let (folder, beyond) = (states.folder(&format!("out-{k}")), beyond(&states, &format!("beyond-{k}")));
         states.exported(0, &folder);
         fs::write(folder.join("text.txt"), b"mine\n").expect("an edit");

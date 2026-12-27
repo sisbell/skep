@@ -45,9 +45,9 @@
 //! 7. what goes is taken out, the deepest first; what comes is put in its place,
 //!    the shallowest first and under the state's own spelling (`spell`), a batch
 //!    at a time, each batch entered (`install`);
-//! 8. every path of the state is looked at once more, and what has come back at
-//!    a path that was to go is taken out too; the state becomes the folder's
-//!    base; what came out as skep's own is deleted; and last, after one look
+//! 8. every path of the state is looked at once more, and what of skep's has come
+//!    back at a path that was to go is taken out too; the state becomes the
+//!    folder's base; what came out as skep's own is deleted; and last, after one look
 //!    more at the paths that were to go, it is entered that nothing stands there.
 //!
 //! **A run that was killed is gone on with by the next one**, which plans from
@@ -261,14 +261,17 @@ pub struct NotRendered {
     pub kinds: Vec<String>,
 }
 
-/// An edited file that was left as it stands.
+/// A file that was left as it stands: an edited one, or one that may be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Left {
     /// Its path.
     pub path: String,
     /// Whether it may be no edit: the folder's list had been lost
-    /// (SOURCE-CLIENT-1067).
+    /// (SOURCE-CLIENT-1067), or the state has no file there.
     pub unknown: bool,
+    /// Whether the state has no file there: it came to stand, while the run was
+    /// at work, where a file of the tree's was to go and was gone.
+    pub apart: bool,
 }
 
 /// What a run did, and what stands after it.
@@ -297,7 +300,7 @@ pub struct Answer {
     pub removed: Vec<String>,
     /// Every path written again because the folder lacked it.
     pub again: Vec<String>,
-    /// The edited files left as they stand.
+    /// The files left as they stand that are edited, or may be.
     pub left: Vec<Left>,
     /// The files set aside, each with the acts that bring it in: those of this
     /// run, and then every one that stands since an earlier.
@@ -907,9 +910,10 @@ impl Run<'_> {
             Some(entries) => entries,
             None => self.listed_again(own, taken, reader, now)?,
         };
-        // What a stopped run took out, and what stands at its path all the same:
-        // it came back since, and is planned for as any other. So is an older
-        // text of skep's that stands where the list has a newer.
+        // What a stopped run took out, and what of skep's stands at its path all
+        // the same: it came back since, and is planned for as any other. So is an
+        // older text of skep's that stands where the list has a newer. Another
+        // file there is left, and named at the run's end.
         let watched = judged.files;
         let known: BTreeMap<&str, &File> = entries.iter().map(|entry| (entry.path.as_str(), entry)).collect();
         let others = known.keys().copied().chain(names.iter().map(Entry::path));
@@ -919,8 +923,7 @@ impl Run<'_> {
             let holds = |text: &&File| reading.as_ref().is_some_and(|reading| reading.is(text));
             let own = match known.get(path.as_str()) {
                 Some(entry) if holds(entry) => None,
-                Some(_) => texts.iter().find(holds),
-                None => texts.iter().find(holds).or(texts.last()),
+                _ => texts.iter().find(holds),
             };
             came.extend(own.map(|entry| File { stat: None, ..entry.clone() }));
         }
@@ -993,7 +996,7 @@ impl Run<'_> {
         }
         self.answer.renamed = said::renamed(held, &recorded, &plan, names)?;
         self.answer.not_applied = names.iter().filter(|entry| matches!(entry, Entry::File(_)) && entry.path().rsplit('/').next() == Some(".gitattributes")).map(|entry| entry.path().to_string()).collect();
-        self.answer.left = plan.left.iter().map(|path| Left { path: path.clone(), unknown: recorded.is_unknown(path) }).collect();
+        self.answer.left = plan.left.iter().map(|path| Left { path: path.clone(), unknown: recorded.is_unknown(path), apart: false }).collect();
         self.write(taken, config, plan, &recorded, staged, &mut held_already, watched, staging, aside, finishes, names, look)
     }
 
@@ -1423,7 +1426,7 @@ impl Run<'_> {
         let left_out: BTreeSet<&str> = self.answer.not_rendered.iter().map(|file| file.path.as_str()).collect();
         let paths = || names.iter().map(Entry::path).filter(|path| !left_out.contains(path));
         let needed: BTreeSet<&str> = paths().flat_map(disk::above).collect();
-        let mut installer = Installer::new(held, &recorded.entries, paths().collect(), self.filesystem, staging, aside, config.cloned());
+        let mut installer = Installer::new(held, &recorded.entries, paths().collect(), self.filesystem, staging, aside, config.cloned())?;
         installer.watches(watched);
         installer.were_absent(&plan.gone);
         installer.go_if_empty(plan.empties.iter().filter(|name| !needed.contains(name.as_str())).cloned());
@@ -1469,9 +1472,10 @@ impl Run<'_> {
         self.answer.kept_files.extend(installer.kept.iter().map(|kept| Row::of(kept, names, held.folder(), look, chain.as_deref())));
         for path in std::mem::take(&mut installer.edited) {
             if !self.answer.left.iter().any(|left| left.path == path) {
-                self.answer.left.push(Left { path, unknown: false });
+                self.answer.left.push(Left { path, unknown: false, apart: false });
             }
         }
+        self.answer.left.extend(std::mem::take(&mut installer.strays).into_iter().map(|path| Left { path, unknown: true, apart: true }));
         self.answer.respelled.append(&mut installer.respelled);
         self.answer.emptied = std::mem::take(&mut installer.emptied);
         self.answer.removed = std::mem::take(&mut installer.removed);

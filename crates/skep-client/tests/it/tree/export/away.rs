@@ -50,9 +50,23 @@ fn steps_of(states: &States, k: usize, from: &Path) -> usize {
     counts.steps()
 }
 
+/// The paths at which a file was left that the state has none at.
+fn apart(answer: &Ended) -> BTreeSet<String> {
+    answer.left.iter().filter(|left| left.apart).map(|left| left.path.clone()).collect()
+}
+
+/// What stands in `folder` beside the files at `left`, each of which is theirs.
+fn beside(folder: &Path, left: &BTreeSet<String>) -> BTreeMap<String, (String, Vec<u8>)> {
+    let mut stands = on_disk(folder);
+    for path in left {
+        assert_eq!(stands.remove(path).map(|(_, bytes)| bytes), Some(b"mine\n".to_vec()), "{path}");
+    }
+    stands
+}
+
 /// Moves `what` away at one step of a run and back at a later one, at every pair
 /// of them. A run that ends well leaves nothing of the older state, no folder
-/// that it emptied, and an edit made meanwhile set aside and named; one that
+/// that it emptied, and an edit made meanwhile set aside or left, and named; one that
 /// stops, since the state lacks a file then, is finished by the same line, and
 /// that by nothing more.
 fn away_and_back(k: usize, wants: State<'_>, what: &str, edited: Option<&str>) {
@@ -85,10 +99,12 @@ fn away_and_back(k: usize, wants: State<'_>, what: &str, edited: Option<&str>) {
         drop(moves);
         let told = format!("{what} away before step {away_at} of {steps} and back before {back_at}: {:?}", answer.said);
         let mut kept: Vec<String> = answer.kept_files.iter().filter_map(|row| row.copy.path.clone()).collect();
+        // An edit that came back while the run was at work stays, and is named.
+        let mut left: BTreeSet<String> = apart(&answer);
         if matches!(answer.ending, Ending::Done | Ending::Unchanged) {
             *well.lock().expect("no hand failed") += 1;
             // One that is still away was taken after the run had looked last.
-            assert!(moved || (on_disk(&folder), empty_folders(&folder)) == (of_state(wants), Vec::new()), "{told}: {:?} {:?}", on_disk(&folder), empty_folders(&folder));
+            assert!(moved || (beside(&folder, &left), empty_folders(&folder)) == (of_state(wants), Vec::new()), "{told}: {:?} {:?}", on_disk(&folder), empty_folders(&folder));
         }
         for line in ["the same line", "once more"] {
             // What came back only once the run had ended is somebody's own.
@@ -96,7 +112,9 @@ fn away_and_back(k: usize, wants: State<'_>, what: &str, edited: Option<&str>) {
                 break;
             }
             let answer = states.exported(k, &folder);
-            assert_eq!((on_disk(&folder), empty_folders(&folder)), (of_state(wants), Vec::new()), "{line}, {told}: {:?}", answer.said);
+            left.retain(|path| folder.join(path).exists());
+            left.extend(apart(&answer));
+            assert_eq!((beside(&folder, &left), empty_folders(&folder)), (of_state(wants), Vec::new()), "{line}, {told}: {:?}", answer.said);
             kept.extend(answer.kept_files.iter().filter_map(|row| row.copy.path.clone()));
         }
         let mine = aside(&folder);
@@ -462,6 +480,100 @@ fn a_run_that_stops_at_its_end_says_what_the_folder_holds() {
     assert!(whole > 0 && halfway > 0, "both are said: {whole} {halfway}");
 }
 
+/// A run has taken a file out, and at any later step somebody writes one of
+/// their own there, once or whenever none stands, with other text or with the
+/// very same: it stays, the run ends well and says nothing of it, and so does
+/// the same line.
+#[test]
+fn a_file_written_where_the_run_took_one_out_stays() {
+    let states = States::of(&[HERE, ELSEWHERE]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    let steps = steps_of(&states, 1, &from);
+    for (text, always) in [("mine\n", false), ("alone\n", false), ("mine\n", true), ("alone\n", true)] {
+        let wrote = Mutex::new(0);
+        side_by_side(steps, |at| {
+            let folder = states.folder(&format!("out-{}-{always}-{at}", text.trim()));
+            copied(&from, &folder);
+            let mut writes = 0;
+            let hook = Hooked::by(|step, _, _: &Path| {
+                if (step == at || always && step > at) && !folder.join("alone.txt").exists() {
+                    put(&folder.join("alone.txt"), text.as_bytes());
+                    writes += 1;
+                }
+                Ok(())
+            });
+            let answer = export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &hook);
+            drop(hook);
+            let told = format!("{text:?} before step {at} of {steps}: {:?}", answer.said);
+            assert_eq!((answer.ending, answer.kept_files.len(), answer.left.len(), aside(&folder).len()), (Ending::Done, 0, 0, 0), "{told}");
+            if writes > 0 {
+                assert_eq!((writes, fs::read(folder.join("alone.txt")).ok()), (1, Some(text.as_bytes().to_vec())), "{told}");
+                *wrote.lock().expect("no hand failed") += 1;
+            }
+            let again = states.exported(1, &folder);
+            assert_eq!((again.ending, again.left.len(), folder.join("alone.txt").exists()), (Ending::Unchanged, 0, writes > 0), "{told}");
+            fs::remove_dir_all(&folder).expect("the test's own");
+        });
+        assert!(*wrote.lock().expect("they ended") > steps / 4, "it was written at many steps");
+    }
+}
+
+/// A file was deleted by hand before the run, and one stands there by its end: it
+/// may be the first with an edit, or another. It stays, and is named once.
+#[test]
+fn a_file_written_where_one_had_been_deleted_stays_and_is_named() {
+    let states = States::of(&[HERE, ELSEWHERE]);
+    let from = states.folder("from");
+    states.exported(0, &from);
+    fs::remove_file(from.join("alone.txt")).expect("deleted by hand");
+    fs::remove_dir_all(from.join("old")).expect("deleted by hand");
+    let steps = steps_of(&states, 1, &from);
+    side_by_side(steps * 2, |round| {
+        let (at, text) = (round / 2, ["mine\n", "old a\n"][round % 2]);
+        let folder = states.folder(&format!("out-{round}"));
+        copied(&from, &folder);
+        // Ahead of the plan it stands there as any file that was edited does.
+        let mut begun = false;
+        let mut wrote = false;
+        let hook = Hooked::by(|step, doing, _: &Path| {
+            begun |= doing == Doing::Place;
+            if begun && step >= at && !wrote {
+                put(&folder.join("old/a.txt"), text.as_bytes());
+                wrote = true;
+            }
+            Ok(())
+        });
+        let answer = export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &hook);
+        drop(hook);
+        let told = format!("{text:?} before step {at} of {steps}: {:?}", answer.said);
+        assert_eq!((answer.ending, aside(&folder).len(), fs::read(folder.join("old/a.txt")).ok()), (Ending::Done, 0, Some(text.as_bytes().to_vec())), "{told}");
+        // The last steps come after the run has looked.
+        assert!(apart(&answer).len() == 1 || at + 4 > steps, "{told}");
+        assert_eq!(answer.said.iter().filter(|line| line.starts_with("old/a.txt is left as it stands.")).count(), apart(&answer).len(), "{told}");
+        assert!(answer.said.iter().any(|line| line.contains(" holds the state ") && !line.contains("but for")), "{told}");
+        let again = states.exported(1, &folder);
+        assert_eq!((again.ending, again.left.len(), folder.join("old/a.txt").exists()), (Ending::Unchanged, 0, true), "{told}");
+        fs::remove_dir_all(&folder).expect("the test's own");
+    });
+}
+
+/// The same where the run that took the file out was killed, and somebody writes
+/// theirs ahead of the next.
+#[test]
+fn a_file_written_after_a_killed_run_took_one_out_stays_and_is_named() {
+    let states = States::of(&[HERE, ELSEWHERE]);
+    let folder = states.folder("out");
+    states.exported(0, &folder);
+    let kills = Hooked::by(|_, doing, _: &Path| if doing == Doing::Place { resume_unwind(Box::new(Killed)) } else { Ok(()) });
+    assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &kills))).is_err());
+    drop(kills);
+    assert!(!folder.join("alone.txt").exists(), "it was taken out");
+    put(&folder.join("alone.txt"), b"mine\n");
+    let answer = states.exported(1, &folder);
+    assert_eq!((apart(&answer), aside(&folder).len(), fs::read(folder.join("alone.txt")).ok()), (BTreeSet::from(["alone.txt".to_string()]), 0, Some(b"mine\n".to_vec())), "{:?}", answer.said);
+}
+
 // ── two names for one ─────────────────────────────────────────────────────
 
 /// Two states whose files and folders are called otherwise in case alone, and in
@@ -592,7 +704,8 @@ fn two_names_for_one_file_that_both_go_are_nobodys_edit() {
 
 /// A folder comes back after the plan was made, into one that the state spells
 /// otherwise: what stands in the way of the state's file is then skep's own older
-/// one, and nobody's; and an edit made in it meanwhile is kept with its base.
+/// one, and nobody's; and an edit made in it meanwhile is kept with its base, or left and
+/// named where nothing of the state's stands at its path.
 #[test]
 fn what_comes_back_in_the_way_of_a_new_spelling_is_skeps_own() {
     let states = States::of(&[SAID_ONE_WAY, SAID_ANOTHER]);
@@ -617,7 +730,7 @@ fn what_comes_back_in_the_way_of_a_new_spelling_is_skeps_own() {
         let answer = export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &back);
         drop(back);
         let told = format!("back before step {at} of {steps}: {:?}", answer.said);
-        assert_eq!((answer.ending, on_disk(&folder), empty_folders(&folder)), (Ending::Done, of_state(SAID_ANOTHER), Vec::new()), "{told}");
+        assert_eq!((answer.ending, beside(&folder, &apart(&answer)), empty_folders(&folder)), (Ending::Done, of_state(SAID_ANOTHER), Vec::new()), "{told}");
         assert!(aside(&folder).iter().all(|bytes| edited && bytes == b"mine\n"), "{told}");
         assert!(answer.kept_files.iter().all(|row| row.copy.base.is_some()), "{told}");
         fs::remove_dir_all(&folder).expect("the test's own");

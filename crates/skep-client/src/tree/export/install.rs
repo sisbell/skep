@@ -35,6 +35,14 @@
 //! a second copy of skep's own, and the first can come back yet. From then
 //! on what comes to stand there is somebody's own.
 //!
+//! **What somebody writes there meanwhile stays.** A build may write its output
+//! at a path that the state has just dropped, and nothing is removed that no
+//! export wrote (TREE-RECORD-1588). So only what holds a text of skep's own, and
+//! was last written before this run began, has come back. Anything else is left
+//! where it is. It is named, since it may be an edit of the file that was gone;
+//! but not where this run itself took the one file of skep's from there, since
+//! what stands there now is then a new one.
+//!
 //! **What the run wrote has not come back.** Where the filesystem takes two
 //! spellings for one name, a path that was to go can find the file that was put
 //! at the state's own spelling of it. So what is found at such a path is held to
@@ -56,7 +64,7 @@ use super::spell::Spelling;
 use super::stage::{at_number, rid_of, rid_of_empty, still, Staged, Staging, Texts, BATCH};
 use super::Stop;
 use crate::tree::dir::Dir;
-use crate::tree::record::{disk, Config, Doing, Entered, Fault, File, Filesystem, Held};
+use crate::tree::record::{disk, Config, Doing, Entered, Fault, File, Filesystem, Held, Time};
 use crate::tree::source::shown;
 
 /// How many times one path is tried where something goes on changing there.
@@ -119,6 +127,19 @@ pub(super) struct Installer<'i> {
     /// The folders that go where they hold nothing: those that this run took
     /// something out of, or would have, and that the state has nothing in.
     empties: BTreeSet<String>,
+    /// When the run began to change the folder, by the folder's own clock.
+    began: Time,
+    /// The files that stand at paths that were to go, and that are left there:
+    /// each may be an edit of skep's or somebody's own.
+    pub strays: BTreeSet<String>,
+}
+
+/// What stands at the paths that were to go, once the run has been there.
+struct Back {
+    /// Where a file of skep's own has come back.
+    own: BTreeSet<String>,
+    /// Where somebody's file stands that may be an edit of skep's.
+    strays: BTreeSet<String>,
 }
 
 /// What a step came to.
@@ -130,8 +151,13 @@ enum Step {
 }
 
 impl<'i> Installer<'i> {
-    pub fn new(held: &'i Held, before: &'i BTreeMap<String, File>, state: BTreeSet<&'i str>, filesystem: &'i dyn Filesystem, staging: Staging<'i>, aside: Aside, config: Option<Config>) -> Installer<'i> {
-        Installer {
+    /// Returns what puts files in their places, for a run that begins now.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Disk`].
+    pub fn new(held: &'i Held, before: &'i BTreeMap<String, File>, state: BTreeSet<&'i str>, filesystem: &'i dyn Filesystem, staging: Staging<'i>, aside: Aside, config: Option<Config>) -> Result<Installer<'i>, Fault> {
+        Ok(Installer {
             held,
             before,
             state,
@@ -155,7 +181,9 @@ impl<'i> Installer<'i> {
             taken: BTreeSet::new(),
             watched: Texts::new(),
             empties: BTreeSet::new(),
-        }
+            began: held.moment()?,
+            strays: BTreeSet::new(),
+        })
     }
 
     /// Notes the paths that are to go, and at which nothing of skep's stood when
@@ -307,23 +335,41 @@ impl<'i> Installer<'i> {
         self.before.get(path).or_else(|| self.watched.get(path)?.last())
     }
 
-    /// Returns the paths that were to go at which something stands by now: a file
-    /// or a symlink, since a folder or a pipe there is somebody's own. One that
-    /// is a file of the state's under another spelling is none of it.
-    fn back(&self) -> Result<BTreeSet<String>, Fault> {
+    /// Returns what stands by now at the paths that were to go: a file or a
+    /// symlink, since a folder or a pipe there is somebody's own. One that is a
+    /// file of the state's under another spelling is none of it.
+    fn back(&self) -> Result<Back, Fault> {
         let paths: BTreeSet<&str> = self.absent.iter().chain(&self.taken).chain(self.watched.keys()).map(String::as_str).filter(|path| !self.state.contains(path)).collect();
-        looks::standing_apart(self.held, paths.into_iter().map(|path| (path, self.entry(path))), self.state.iter().copied())
+        let mut back = Back { own: BTreeSet::new(), strays: BTreeSet::new() };
+        for path in looks::standing_apart(self.held, paths.into_iter().map(|path| (path, self.entry(path))), self.state.iter().copied())? {
+            let watched = self.watched.get(&path);
+            let is_own = |reading: Reading| reading.stat.modified < self.began && self.before.get(&path).into_iter().chain(watched.into_iter().flatten()).any(|text| reading.is(text));
+            if looks::read(self.held, &path)?.is_some_and(is_own) {
+                back.own.insert(path);
+            } else if watched.is_some() || !self.taken.contains(&path) {
+                back.strays.insert(path);
+            }
+        }
+        Ok(back)
     }
 
-    /// Returns whether something of what was not there stands at its path by
-    /// now. A folder that has come back holding nothing goes at once.
+    /// Returns where a file of skep's own has come back, and notes the others
+    /// that stand at such paths.
+    fn come_by_now(&mut self) -> Result<BTreeSet<String>, Fault> {
+        let Back { own, strays } = self.back()?;
+        self.strays = strays;
+        Ok(own)
+    }
+
+    /// Returns whether something of skep's that was not there stands at its path
+    /// by now. A folder that has come back holding nothing goes at once.
     ///
     /// # Errors
     ///
     /// [`Stop::Disk`].
     pub fn has_come_back(&mut self, needed: &BTreeSet<&str>) -> Result<bool, Stop> {
         self.rid_of_the_empties(needed)?;
-        Ok(!self.back()?.is_empty())
+        Ok(!self.come_by_now()?.is_empty())
     }
 
     /// Returns whether nothing of what this run was to take away stands in the
@@ -335,11 +381,12 @@ impl<'i> Installer<'i> {
             Ok(_) => false,
             Err(_) => true,
         };
-        self.back().is_ok_and(|back| back.is_empty()) && !self.empties.iter().filter(|name| !needed.contains(name.as_str())).any(stands_empty)
+        self.back().is_ok_and(|back| back.own.is_empty()) && !self.empties.iter().filter(|name| !needed.contains(name.as_str())).any(stands_empty)
     }
 
-    /// Takes out what has come back at the paths where nothing stood, until a
-    /// look at all of them finds none, and each folder that then holds nothing.
+    /// Takes out what of skep's has come back at the paths where nothing stood,
+    /// until a look at all of them finds none, and each folder that then holds
+    /// nothing.
     ///
     /// # Errors
     ///
@@ -347,7 +394,7 @@ impl<'i> Installer<'i> {
     /// coming back.
     pub fn come_back(&mut self, needed: &BTreeSet<&str>) -> Result<(), Stop> {
         for _ in 0..TRIES {
-            let back = self.back()?;
+            let back = self.come_by_now()?;
             if back.is_empty() {
                 return self.rid_of_the_empties(needed);
             }

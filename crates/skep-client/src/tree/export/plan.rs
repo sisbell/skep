@@ -13,7 +13,7 @@
 //! | another text, or a new path | any, or none | that text already | enters it |
 //! | another text, or a new path | any, or none | anything else | writes it; what stood there is skep's own, or is set aside |
 //! | nothing | one | a file or a symlink | takes it out; the same is judged of it |
-//! | nothing | one | nothing, a folder, a pipe | takes out nothing; what comes back there while it runs goes as a file does |
+//! | nothing | one | nothing, a folder, a pipe | takes out nothing; what of skep's comes back there while it runs goes; another file stays |
 //! | nothing | none | anything | touches nothing |
 //!
 //! Where the filesystem takes two names for one, two entries can speak of one

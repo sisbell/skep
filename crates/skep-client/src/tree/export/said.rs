@@ -387,6 +387,9 @@ impl Answer {
 
     fn left_lines(&self) -> Vec<String> {
         let line = |left: &Left| {
+            if left.apart {
+                return format!("{} is left as it stands. This state has no file there, and whether it is an edit of the tree's older one or another file is not known.", shown(left.path.as_bytes()));
+            }
             let what = if left.unknown { "is not as the state has it, and whether it was edited here is not known, since the folder's list had been lost" } else { "was edited here, and is left as it stands: skep does not hold the edit" };
             let acts = self.acts_of(left);
             let opens = if acts.len() == 1 { "To take it back: " } else { "To take it back, or to bring it in: " };
@@ -396,8 +399,12 @@ impl Answer {
     }
 
     /// Returns the acts there are for an edited file: the take-back first, and
-    /// then, but in a look, the labelled re-import (SOURCE-CLIENT-1352).
+    /// then, but in a look, the labelled re-import (SOURCE-CLIENT-1352). There is
+    /// none where the state has no file to take back or to bring it in for.
     fn acts_of(&self, left: &Left) -> Vec<Act> {
+        if left.apart {
+            return Vec::new();
+        }
         let path = shell_word(&left.path);
         let mut acts = vec![Act::lacking(format!("skep export --discard {path}"))];
         if self.published == Some(true) {
@@ -465,7 +472,7 @@ impl Answer {
         let state = self.snapshot.as_ref().map_or("", |state| state.snapshot.as_str());
         let tree = self.tree.as_deref().unwrap_or_default();
         let kind = if self.published == Some(true) { "the published tree" } else { "the private tree" };
-        let but = match self.left.len() {
+        let but = match self.left.iter().filter(|left| !left.apart).count() {
             0 => String::new(),
             1 => ", but for the one file named above".to_string(),
             n => format!(", but for the {n} files named above"),

@@ -319,9 +319,8 @@ download with `curl -LO`, or clear the attribute after checking
 store reads the volume's free space through `statvfs`, which rustix
 leaves out of its Windows build. To run a notebook you keep from these
 binaries, see RUNBOOK.md: Start, step 2, and §9, Running it as a
-service. The archives are what `scripts/release-pack.sh` builds, one
-platform per run, which `.github/workflows/release.yml` runs on each
-pushed `v*` tag.
+service. The archives are what `scripts/release-pack.sh` builds, run by
+hand on a machine of each platform, one platform per run.
 
 ---
 

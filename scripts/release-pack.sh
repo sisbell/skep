@@ -7,9 +7,8 @@
 # of what is taken from others, in
 # `skep-<version>-<triple>.tar.gz`; the archive's SHA-256 line appended to
 # `SHA256SUMS` beside it; and the archive then checked as a download is
-# checked (release-check.sh), which is this script's last step. The release
-# workflow runs it once per platform on a pushed tag; a person runs it by
-# hand for the host.
+# checked (release-check.sh), which is this script's last step. A person runs
+# it by hand, once on a machine of each platform.
 #
 #   scripts/release-pack.sh [TRIPLE] VERSION
 #

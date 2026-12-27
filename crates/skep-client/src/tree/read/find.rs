@@ -23,6 +23,7 @@ use crate::meta::{self, content, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
 use crate::tree::names::{reusable, Entry, Reusable};
 use crate::tree::source::class::Counts;
+use crate::tree::source::shown;
 use crate::tree::state::{InOrder, State, Text, Tree};
 use crate::tree::statement;
 
@@ -284,7 +285,7 @@ impl fmt::Display for StatementFault {
             StatementFault::Withheld { record } => write!(f, "stands in {record}, which is not yours to read"),
             StatementFault::Nothing { address } => write!(f, "is missing: nothing is at {address}"),
             StatementFault::NotAnObject => f.write_str("is no JSON object"),
-            StatementFault::Type { says: Some(says) } => write!(f, "is of the type `{says}`, and no snapshot's"),
+            StatementFault::Type { says: Some(says) } => write!(f, "is of the type `{}`, and no snapshot's", shown(says.as_bytes())),
             StatementFault::Type { says: None } => f.write_str("names no type"),
             StatementFault::Member { name } => write!(f, "holds a `{name}` that does not read"),
         }
@@ -405,16 +406,29 @@ pub struct Unheld {
 
 impl fmt::Display for Unheld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the tree {} holds no state of the commit {}: ", self.tree, self.commit)?;
+        write!(f, "the tree {} holds no state of the commit {}. ", self.tree, self.commit)?;
+        // What is said of the line is true of any commit that is not on it: one
+        // before its first, one of a side branch, one made since its newest.
+        const LINE: &str = "The line follows first parents alone, so a commit of a side branch is not on it, nor one made since its newest state";
+        let unread = self.refused.iter().any(|(snapshot, _)| *snapshot == self.first);
         match &self.start {
-            Some(Start::History(root)) => write!(f, "its line begins at the root commit {root}")?,
-            Some(Start::State(commit)) => write!(f, "its line begins at {commit}, imported as a state")?,
-            None => f.write_str("its first state names no commit its line begins at")?,
+            Some(Start::History(root)) => write!(f, "Its line of commits begins at the root commit {root}. {LINE}. ")?,
+            Some(Start::State(commit)) => write!(f, "Its line of commits begins at {commit}, which was imported as a state, with no commit before it. {LINE}. ")?,
+            None if unread && self.held > 0 => write!(f, "Where its line of commits begins is not known, since the statement of its first state does not read. {LINE}. ")?,
+            None if unread => f.write_str("Whether it has a line of commits is not known, since the statement of its first state does not read. ")?,
+            None if self.held > 0 => write!(f, "Its first state does not say where its line of commits begins. {LINE}. ")?,
+            None if self.refused.is_empty() => f.write_str("No state of it names a commit. ")?,
+            None => f.write_str("No state of it whose statement reads names a commit. ")?,
         }
-        match self.refused.len() {
-            0 => Ok(()),
-            refused => write!(f, "; the statements of {refused} of its states do not read"),
+        if !self.refused.is_empty() {
+            let named: Vec<String> = self.refused.iter().map(|(snapshot, fault)| format!("{snapshot}, whose statement {fault}")).collect();
+            write!(f, "What {} of was not read, and the commit may be one of theirs: {}. ", if named.len() == 1 { "this state is" } else { "these states are" }, named.join("; "))?;
         }
+        write!(
+            f,
+            "Where a repository has the commit, `git checkout {}` in it brings its files, and an import of the history that leads to it into a new tree would hold it as a state, which this build of skep does not have yet",
+            self.commit
+        )
     }
 }
 
@@ -871,11 +885,17 @@ impl Reader<'_> {
     /// Returns what the state `found` leaves out, by the records that say it,
     /// and what its own record states.
     ///
-    /// An act that brought in the whole tree counts for all of it. One that
-    /// brought in a part, an import into a tree that stands, a re-import or a
-    /// landing, counts for its own part, and the counts of the state it was
-    /// planned over stand beside it and are never added to it
-    /// (TREE-RECORD-1074).
+    /// An act that brought in the whole tree speaks for all of it, a commit that
+    /// was brought in again among them. One that brought in a part, an import
+    /// into a tree that stands or a landing, speaks for its own part, and what
+    /// is said of the state it was planned over stands beside it and is never
+    /// joined with it (TREE-RECORD-1074).
+    ///
+    /// An undo and any other forward write restored an older state, and what is
+    /// left out is what that one's records say (TREE-RECORD-1878). Its `base`
+    /// is the state it was written over and not that one, and no member names
+    /// it yet, so what is left out is said not to be known. So it is at an act
+    /// this reader does not know, beside what that act's own record says.
     ///
     /// **Cost.** One `retrieve_i` for each 4,096 honored snapshots whose
     /// statements the reader does not hold; one more where the state was never
@@ -899,12 +919,18 @@ impl Reader<'_> {
             let unsaid = |why: String| Some((snapshot.clone(), why));
             match stated.get(&snapshot) {
                 Some(Some(Ok(statement))) => {
-                    let part = matches!(statement.act, Some(Act::Import | Act::Reimport | Act::Landing));
-                    match statement.left_out {
-                        Some(counts) => left.records.push(LeftOutBy { snapshot: snapshot.clone(), counts, options: statement.options.clone() }),
+                    let part = matches!(statement.act, Some(Act::Import | Act::Landing));
+                    if let Some(counts) = statement.left_out {
+                        left.records.push(LeftOutBy { snapshot: snapshot.clone(), counts, options: statement.options.clone() });
+                    }
+                    match &statement.act {
                         // A landing leaves nothing out of its own.
-                        None if part => {}
-                        None => left.unsaid = unsaid("its record does not say".to_string()),
+                        Some(Act::Import | Act::Landing) => {}
+                        Some(Act::Undo | Act::ForwardWrite) => left.unsaid = unsaid("it restored an earlier state, and its record does not say which".to_string()),
+                        Some(Act::Other(act)) => left.unsaid = unsaid(format!("its record names an act that this build of skep does not know, `{}`, and what that did to the rest is not told", shown(act.as_bytes()))),
+                        None => left.unsaid = unsaid("its record does not name the act that made it".to_string()),
+                        Some(Act::FirstImport | Act::Commit | Act::Reimport) if statement.left_out.is_none() => left.unsaid = unsaid("its record does not say".to_string()),
+                        Some(Act::FirstImport | Act::Commit | Act::Reimport) => {}
                     }
                     at = statement.base.clone().filter(|_| part);
                 }

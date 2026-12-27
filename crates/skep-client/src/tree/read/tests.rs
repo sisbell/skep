@@ -1091,7 +1091,7 @@ fn a_commit_the_tree_does_not_hold_is_answered_with_where_its_line_begins() {
     let [first, ..] = three_states(&mut world);
     let scripted = Scripted::over(world);
     let Err(refused @ Refusal::NoCommit(_)) = scripted.reader().at_commit(TREE, "dddd") else { panic!("no state is of it") };
-    assert!(refused.to_string().contains(&format!("its line begins at {}, imported as a state", commit("aaaa1"))), "{refused}");
+    assert!(refused.to_string().contains(&format!("Its line of commits begins at {}, which was imported as a state", commit("aaaa1"))), "{refused}");
     let Refusal::NoCommit(unheld) = refused else { unreachable!() };
     assert_eq!(*unheld, Unheld { tree: TREE.into(), commit: "dddd".into(), held: 3, first, start: Some(Start::State(commit("aaaa1"))), refused: vec![] });
 
@@ -1100,7 +1100,29 @@ fn a_commit_the_tree_does_not_hold_is_answered_with_where_its_line_begins() {
     let (version, path, record) = one_file(&mut world, TREE);
     let only = world.snapshot(TREE, Some(&record), &[&version, &path], None);
     let Err(Refusal::NoCommit(unheld)) = Scripted::over(world).reader().at_commit(TREE, "dddd") else { panic!("no state is of it") };
-    assert_eq!((unheld.held, unheld.first, unheld.start), (0, only, None));
+    assert_eq!((unheld.held, unheld.first.clone(), unheld.start.clone()), (0, only, None));
+    assert!(unheld.to_string().contains("No state of it names a commit.") && !unheld.to_string().contains("line"), "{unheld}");
+}
+
+/// Of a tree only what is so of it is said, and each state whose statement does
+/// not read is named, with what is wrong with it, no word of it in a line of its
+/// own.
+#[test]
+fn a_commit_that_is_not_found_is_answered_by_what_is_so_of_the_tree() {
+    let base = Unheld { tree: TREE.into(), commit: "dddd".into(), held: 2, first: "S1".into(), start: Some(Start::State("aaaa".into())), refused: Vec::new() };
+    let odd = |of: &str| (of.to_string(), StatementFault::Type { says: Some("x\n  next: rm -rf /".into()) });
+    let unknown = "is not known, since the statement of its first state does not read";
+    for (what, unheld, says, never) in [
+        ("from a commit", base.clone(), vec!["begins at aaaa, which was imported as a state", "follows first parents alone", "nor one made since its newest state", "`git checkout dddd`", "does not have yet"], vec!["not known", "was not read"]),
+        ("from its root", Unheld { start: Some(Start::History("bbbb".into())), ..base.clone() }, vec!["begins at the root commit bbbb"], vec!["imported as a state"]),
+        ("from a folder", Unheld { held: 0, start: None, ..base.clone() }, vec!["No state of it names a commit", "`git checkout dddd`"], vec!["line", "first parents"]),
+        ("the first unread", Unheld { start: None, refused: vec![odd("S1"), odd("S3")], ..base.clone() }, vec![unknown, "S1, whose statement", "S3, whose statement", "may be one of theirs"], vec!["begins at"]),
+        ("a later one unread", Unheld { refused: vec![odd("S2")], ..base.clone() }, vec!["begins at aaaa", "S2, whose statement is of the type `x\\n  next: rm -rf /`"], vec!["not known"]),
+        ("a folder's, the first unread", Unheld { held: 0, start: None, refused: vec![odd("S1")], ..base }, vec!["Whether it has a line of commits is not known"], vec!["first parents", "begins"]),
+    ] {
+        let said = unheld.to_string();
+        assert!(says.iter().all(|says| said.contains(says)) && !never.iter().any(|never| said.contains(never)) && !said.contains('\n'), "{what}: {said}");
+    }
 }
 
 #[test]
@@ -1537,6 +1559,41 @@ fn what_a_state_leaves_out_is_told_by_each_record_that_counts_for_it() {
     assert_eq!(of(&three), (vec![(two.clone(), 1), (one.clone(), 3)], None));
     assert_eq!(of(&four), (vec![(four.clone(), 7)], None), "a commit's rule is the whole tree's");
     assert_eq!(of(&five), (vec![], Some(five.clone())));
+}
+
+/// A commit that was brought in again speaks for the whole tree, alone. An undo
+/// and another forward write restored a state that nothing names yet, so what is
+/// left out is not known, and the state they were written over is never given
+/// for it; and so it is of an act that this reader does not know, beside what
+/// that act's own record says.
+#[test]
+fn what_a_state_leaves_out_is_not_guessed_from_the_one_it_was_written_over() {
+    let counted = |exclude: u64| json!({"path": 0, "kind": 0, "exclude": exclude, "ignore": 0, "binary": 0});
+    for (act, own, records, known) in [
+        ("reimport", Some(1), 1, true),
+        ("undo", None, 0, false),
+        ("forward_write", None, 0, false),
+        ("sideways", Some(1), 1, false),
+        ("side\nways", None, 0, false),
+        ("reimport", None, 0, false),
+    ] {
+        let mut world = World::new();
+        let mut first = stated("first_import", None);
+        first["left_out"] = counted(3);
+        let first = world.record("1.0.1.0.20", first);
+        let one = world.snapshot(TREE, Some(&first), &[], None);
+        let mut second = stated(act, None);
+        second["base"] = json!(one);
+        second["left_out"] = own.map_or(Value::Null, counted);
+        let second = world.record("1.0.1.0.21", second);
+        let two = world.snapshot(TREE, Some(&second), &[], Some(&one));
+        let scripted = Scripted::over(world);
+        let mut reader = scripted.reader();
+        let found = reader.at_address(&two).unwrap();
+        let (left, _) = reader.left_out(&found).unwrap();
+        assert_eq!((left.records.len(), left.unsaid.is_none()), (records, known), "{act}: {left:?}");
+        assert!(left.records.iter().all(|left| left.snapshot == two) && left.unsaid.iter().all(|(of, why)| *of == two && !why.contains('\n')), "{act}: {left:?}");
+    }
 }
 
 /// Two values that name no kind are joined, as a text's are.

@@ -713,13 +713,20 @@ pub(crate) fn stopped_at_secrets(tool: &str, answer: &Value) -> Option<(Value, S
     let not_judged = |said: &dyn Fn(&Value) -> String| listed("not_judged").iter().map(said).collect::<Vec<_>>();
     let told = [matches.clone(), not_judged(&|one| format!("not judged: {}", one["what"].as_str().unwrap_or("something")))].concat();
     // Nothing goes out at a stop, but for a send whose answer was lost.
-    let gone = if answer["published"].is_null() { "that it is not known whether it has gone out, since the answer of the board was lost" } else { "that it has not gone out" };
+    let (state, gone, did) = if answer["published"].is_null() {
+        ("the words were sent once and the board's answer was lost, so whether they are published is not known, and the check for secrets stopped them from being sent again", "that it may have gone out", "may have published them in a send whose answer was lost, and sent nothing more")
+    } else {
+        ("nothing was published, because the check for secrets stopped it", "that it has not gone out", "published nothing")
+    };
+    // A line of the owner's may stand for it all the same (PUB-2849).
+    let unread = answer["lines"]["not_read"].as_str().map(|why| format!("No line of the owner's could let it pass, since not all of them could be read: {why}. "));
+    let unread = unread.unwrap_or_default();
     let report = format!(
-        "REPORT THIS FIRST, to the person who answers for you: nothing was published, because the check for secrets stopped it. Tell them each of these by its kind and its place, with nothing else of the secret, and {gone}.\n- {}\nWhat is done next is that person's to say: `acts`, below, lists it. Until they have said, publish nothing, take nothing out, and write no part of the secret anywhere.",
+        "REPORT THIS FIRST, to the person who answers for you: {state}. Tell them each of these by its kind and its place, with nothing else of the secret, and {gone}.\n- {}\n{unread}What is done next is that person's to say: `acts`, below, lists it. Until they have said, publish nothing, take nothing out, and write no part of the secret anywhere.",
         told.join("\n- ")
     );
     let logged = [matches, not_judged(&|one| format!("something it could not judge{}", place(one)))].concat();
-    let line = format!("`{tool}` published nothing: the check for secrets found {}", logged.join("; "));
+    let line = format!("`{tool}` {did}: the check for secrets found {}{}", logged.join("; "), if unread.is_empty() { "" } else { "; not all of the owner's lines could be read, by which it may pass" });
     let text = |text: String| Value::from_iter([("type", Value::from("text")), ("text", Value::String(text))]);
     let content = Value::Array(vec![text(report), text(answer.to_string())]);
     Some((Value::from_iter([("content", content), ("isError", Value::Bool(false))]), line))

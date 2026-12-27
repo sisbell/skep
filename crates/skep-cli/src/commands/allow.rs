@@ -7,7 +7,9 @@
 //! from the repository's root. Its bytes are looked through as an act over them
 //! would be, and each value found is told by its kind and every place it stands
 //! at. `--lines` leaves the ones that start on those lines. An operand that is an
-//! address and the name of a file here is refused, naming both.
+//! address and the name of a file here is refused, naming both. What a folder or a
+//! commit leaves out, as an import would, is named with the rest, since nothing in
+//! it was looked through.
 //!
 //! **Writing a line is a person's door** (SOURCE-CLIENT-1689). The terminal is
 //! asked for before anything is read. The owner picks a value by its number, is
@@ -16,11 +18,12 @@
 //! secret was made useless, and since which day.
 //!
 //! **`--undo` is no door** (SOURCE-CLIENT-1697). It asks for no yes. Given a line's
-//! own address it takes that line back; given a thing, the line of the one value
-//! let pass there. Where there are several, a person is asked which; with no
-//! terminal none is taken back, and each one's own command is given
-//! (SOURCE-CLIENT-1694). Where there is none, nothing is written, and the line's
-//! address is asked for, since it may stand still.
+//! own address it stops the value again that the line is for: where a newer line
+//! took its place, that one counts, and is taken back and named. Given a thing, it
+//! takes back the line of the one value let pass there. Where there are several, a
+//! person is asked which; with no terminal none is taken back, and each one's own
+//! command is given (SOURCE-CLIENT-1694). Where there is none, nothing is written,
+//! and the line's address is asked for, since it may stand still.
 //!
 //! One JSON document goes on stdout. A line that stands already is `unchanged`
 //! and ends 0, as is one that was taken back before; a refusal of this command's
@@ -32,10 +35,10 @@ use std::path::Path;
 use serde_json::{json, Value as Json};
 use skep_address::Address;
 use skep_client::address::{document_of, parse_address};
-use skep_client::allow::values::{self, Value, Values};
+use skep_client::allow::values::{self, Spot, Value, Values};
 use skep_client::allow::Lines;
 use skep_client::board::{Board, Scope};
-use skep_client::ceremony::allow_line::{a_line_of, take_back, write, Before, NoPlace, NotALine, Place, TakenBack, Unfinished, Written};
+use skep_client::ceremony::allow_line::{a_line_of, take_back, write, Before, Named, NoPlace, NotALine, Place, Readers, TakenBack, Unfinished, Written};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::leak_gate::{none_found, OwnSecrets};
@@ -46,12 +49,19 @@ use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree;
 use skep_registry::Day;
 
-use super::{board_of, civil_date, data_verbatim, has_terminal, key_named, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
+use super::{board_of, civil_date, clipped, data_verbatim, has_terminal, key_named, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::{answer, Terminal};
 
 /// The word the owner types to have the line written (PUB-3000).
 const CONFIRMATION: &str = "allow";
+
+/// Why there is no whole value to make a line over.
+const NO_WHOLE: &str = "its end was not seen or it is longer than 1 MiB";
+
+/// How many of the paths that were left out are named, one a line; the rest are
+/// counted.
+const NAMED_LEFT_OUT: usize = 40;
 
 /// What the command line names.
 enum Thing {
@@ -198,8 +208,7 @@ fn no_place(why: NoPlace, asked: &Asked) -> Stop {
 ///
 /// A board that refused, or that was out of reach, keeps its own exit code where
 /// nothing was written; after a write either is a stop like any other.
-fn unfinished(Unfinished { halt, stands }: Unfinished) -> Stop {
-    let wrote = !stands.first().is_some_and(|first| first.starts_with("Nothing was written"));
+fn unfinished(Unfinished { halt, stands, wrote }: Unfinished) -> Stop {
     let said = std::iter::once(halt.to_string()).chain(stands).collect::<Vec<_>>().join("\n  ");
     Stop::Ended { said, code: if wrote { 3 } else { halt.exit_code() } }
 }
@@ -244,12 +253,18 @@ impl Act<'_> {
     /// Has the owner pick a value, tells them what follows, and writes the line.
     fn allow(&self, key: &str) -> Result<(), Stop> {
         let place = Place::of(self.board, self.session.account()).map_err(|why| no_place(why, self.asked))?;
+        if !place.has_a_home(self.board, self.session.token())? {
+            return Err(refused(format!(
+                "account {} has no first document yet, which is where its owner's lines stand: run `skep bind` first; it makes one. Nothing was written",
+                place.account()
+            )));
+        }
         let lines = place.lines(self.board, self.session.token())?;
         let found = self.look(&lines)?;
-        say_not_judged(&found);
+        say_not_looked_through(&found);
         if found.values.is_empty() {
             let there = if self.asked.lines.is_some() { "on those lines of what you named" } else { "in what you named" };
-            return Err(refused(format!("nothing to let pass was found {there}: {}. Nothing was written", none_found())));
+            return Err(refused(format!("nothing to let pass was found {there}: {}{}. Nothing was written", none_found(), but_left_out(&found))));
         }
         talk(match found.values.len() {
             1 => "The check for secrets finds one value there:".to_string(),
@@ -258,7 +273,7 @@ impl Act<'_> {
         say_list(&found.values, true);
         let picked = &found.values[pick(found.values.len(), "Which one may pass?")?];
         if !picked.can_pass() {
-            return Err(refused("no line can let that one pass: a line is made over a whole value, and this one's end was not seen or it is longer than 1 MiB. Take it out, or leave its file out. Nothing was written"));
+            return Err(refused(format!("no line can let that one pass: a line is made over a whole value, and {NO_WHOLE}. Take it out, or leave its file out. Nothing was written")));
         }
         if self.asked.dead_since.is_some() && !picked.can_be_dead() {
             return Err(refused("`--dead-since` says that a secret was made useless, and nothing makes that one so. Nothing was written"));
@@ -268,7 +283,9 @@ impl Act<'_> {
             talk(format!("The line {line} lets it pass already. Nothing was written."));
             return unchanged(line);
         }
-        say_what_follows(picked, &place, &place.before(&lines, picked), self.asked.dead_since.as_ref(), key);
+        let before = place.before(&lines, picked);
+        let readers = place.readers(self.board, self.session.token(), before.key.as_deref());
+        say_what_follows(picked, &place, &before, &readers.map_err(|halt| clipped(&halt.to_string())), self.asked.dead_since.as_ref(), key);
         let text = format!("Let this one value pass, for you and every agent of yours? Type `{CONFIRMATION}` to write the line; any other answer writes nothing.");
         let typed = Terminal.confirm_typed(Consent(Confirmation { text, expected: CONFIRMATION.to_string() })).map_err(|_| refused("no answer was typed. Nothing was written"))?;
         if typed != CONFIRMATION {
@@ -292,7 +309,7 @@ impl Act<'_> {
         let account = self.session.account();
         if let Thing::Line(line) = &self.asked.thing {
             match a_line_of(self.board, self.session.token(), account, line)? {
-                Ok(()) => return self.take_back(line, None),
+                Ok(()) => {}
                 Err(NotALine::None) => return Err(refused(format!("no owner's line stands at {line}. Nothing was written"))),
                 Err(NotALine::Anothers { owner }) => {
                     return Err(refused(format!(
@@ -301,16 +318,26 @@ impl Act<'_> {
                 }
             }
         }
-        let place = Place::of(self.board, account).map_err(|why| no_place(why, self.asked))?;
+        let place = Place::of(self.board, account).map_err(|why| match (why, &self.asked.thing) {
+            (NoPlace::Anothers { owner, .. }, Thing::Line(line)) => refused(format!(
+                "the line {line} lets nothing pass, so there is nothing to take back: the lines that count for account {account} are those of account {owner}. Nothing was written"
+            )),
+            (why, _) => no_place(why, self.asked),
+        })?;
+        if let Thing::Line(line) = &self.asked.thing {
+            return self.take_back(&place, Named::Line(line));
+        }
         let lines = place.lines(self.board, self.session.token())?;
         let mut found = self.look(&lines)?;
+        say_not_looked_through(&found);
         found.values.retain(|value| value.by.is_some());
         let picked = match found.values.as_slice() {
             [] => {
-                return Err(refused(
-                    "no value that a line of yours lets pass was found in what you named, so nothing was taken back and nothing was written. The line may stand all the same, and lets its value pass \
+                return Err(refused(format!(
+                    "no value that a line of yours lets pass was found in what you named, so nothing was taken back and nothing was written{}. The line may stand all the same, and lets its value pass \
                      wherever else it is: `skep allow --undo` takes the line's own address too, which `skep allow` gave when it wrote it and which every act that gives the value out names",
-                ))
+                    but_left_out(&found)
+                )))
             }
             [one] => one,
             several => {
@@ -325,28 +352,55 @@ impl Act<'_> {
                 &several[pick(several.len(), "Which one is to be stopped again?")?]
             }
         };
-        let line = picked.by.clone().ok_or_else(|| refused("that value is let pass by no line. Nothing was written"))?;
-        self.take_back(&line, Some(picked))
+        self.take_back(&place, Named::Value(picked))
     }
 
-    /// Takes the line at `line` back, and names it with the value it was for,
-    /// where that was found (SOURCE-CLIENT-1708).
-    fn take_back(&self, line: &Address, value: Option<&Value>) -> Result<(), Stop> {
-        let done = take_back(self.board, self.session, self.signer, line).map_err(unfinished)?;
-        let of = value.map_or_else(String::new, |value| format!(", which let pass {} at {}", value.told(), places(value).join(" and at ")));
-        let outcome = match done {
-            TakenBack::Now => {
-                talk(format!("The line {line}{of} is taken back: that value is stopped again from now on. What was published while it stood stays public."));
-                "done"
-            }
-            TakenBack::Already => {
-                talk(format!("The line {line}{of} was taken back before. Nothing was written."));
-                "unchanged"
-            }
+    /// Has the value stopped again that `named` leads to, and names the line that was
+    /// taken back, with the value it was for where that was found
+    /// (SOURCE-CLIENT-1708).
+    fn take_back(&self, place: &Place, named: Named<'_>) -> Result<(), Stop> {
+        let taken = take_back(self.board, self.session, self.signer, place, named).map_err(unfinished)?;
+        let (value, asked) = match named {
+            Named::Value(value) => (Some(value), None),
+            // The one named counts no more: a newer line took its place.
+            Named::Line(asked) => (None, Some(asked).filter(|asked| **asked != taken.line)),
         };
-        data_verbatim(json!({"outcome": outcome, "taken_back": line.to_string(), "kind": value.map(Value::told), "places": value.map(places).unwrap_or_default(), "next": null}).to_string().as_bytes())?;
+        if let Some(asked) = asked {
+            talk(format!("The line {asked} counts no more: your line {} is the one that counts for its value.", taken.line));
+        }
+        talk(taken_back_said(&taken, value));
+        let document = json!({
+            "outcome": if taken.now { "done" } else { "unchanged" },
+            "taken_back": taken.line.to_string(),
+            "named": asked.map(ToString::to_string),
+            "kind": value.map(Value::told),
+            "places": value.map(places).unwrap_or_default(),
+            "stopped": taken.unlike.is_empty().then_some(true),
+            "not_compared": taken.unlike.iter().map(ToString::to_string).collect::<Vec<String>>(),
+            "next": null,
+        });
+        data_verbatim(document.to_string().as_bytes())?;
         Ok(())
     }
+}
+
+/// Returns what is said once a line stands no more, with the value it was for where
+/// that was found. That the value is stopped is said only where it is known: a line
+/// under another key may be for it too.
+fn taken_back_said(TakenBack { line, now, unlike }: &TakenBack, value: Option<&Value>) -> String {
+    let of = value.map_or_else(String::new, |value| format!(", which let pass {} at {}", value.told(), places(value).join(" and at ")));
+    let done = if *now { "is taken back" } else { "was taken back before" };
+    let stays = if *now { "What was published while it stood stays public." } else { "Nothing was written." };
+    if unlike.is_empty() {
+        let since = if *now { "that value is stopped again from now on" } else { "that value is stopped" };
+        return format!("The line {line}{of} {done}: {since}. {stays}");
+    }
+    let others: Vec<String> = unlike.iter().map(ToString::to_string).collect();
+    format!(
+        "The line {line} {done}, and lets nothing pass. Whether its value is stopped is not known: {} of yours may let the same one pass, and is made under another key, so only the value itself would tell. \
+         `skep allow --undo` and a file or a draft that holds the value takes back whichever line counts for it. {stays}",
+        others.join(" or ")
+    )
 }
 
 /// Prints the answer of an act that ended with a line standing.
@@ -375,34 +429,51 @@ fn undo_line(value: &Value) -> String {
     format!("skep allow --undo {}", by(value).unwrap_or_default())
 }
 
-/// Says each text that could not be judged, by its place, and what was not looked
-/// into (PUB-2999).
-fn say_not_judged(found: &Values) {
+/// Says each text that could not be judged, by its place, what was not looked into
+/// (PUB-2999), and each path that was left out.
+fn say_not_looked_through(found: &Values) {
     for one in &found.not_judged {
         talk(format!("not judged — {one}"));
     }
     for one in &found.not_looked_into {
         talk(format!("not looked into — {one}"));
     }
+    for one in found.left_out.iter().take(NAMED_LEFT_OUT) {
+        talk(format!("left out, as an import would — {one}"));
+    }
+    if let Some(more @ 1..) = found.left_out.len().checked_sub(NAMED_LEFT_OUT) {
+        talk(format!("left out, as an import would — and {more} more"));
+    }
+}
+
+/// Returns what is said, where nothing was found, of the paths that were left out.
+fn but_left_out(found: &Values) -> String {
+    match found.left_out.len() {
+        0 => String::new(),
+        1 => "; the path that was left out, named above, was not looked through, and is where you name it by itself".to_string(),
+        n => format!("; the {n} paths that were left out, named above, were not looked through, and a file of them is where you name it by itself"),
+    }
 }
 
 /// Says each value by its number, its kind and every place it stands at, and
-/// never a part of it. Of several of one kind that stand at one and the same
-/// place each is told by which it is there, from the left.
+/// never a part of it. Where several of one kind stand at one and the same place,
+/// each says which of them it is there.
 fn say_list(values: &[Value], all: bool) {
     for (n, value) in values.iter().enumerate() {
-        let alike = |other: &&Value| other.told() == value.told() && other.places == value.places;
-        let there = values.iter().filter(alike).count();
-        let which = if there > 1 { format!(" (number {} of {there} there, from the left)", values[..=n].iter().filter(alike).count()) } else { String::new() };
+        // At one place alone it is said with the kind, where the eye goes first.
+        let which = match value.places.as_slice() {
+            [Spot { nth: Some((n, of)), .. }] => format!(" (number {n} of {of} there, from the left)"),
+            _ => String::new(),
+        };
         let passes = match (&value.by, value.can_pass()) {
             (Some(line), _) if all => format!(" — let pass already, by the line {line}"),
             (Some(line), _) => format!(" — by the line {line}"),
-            (None, false) => " — its end was not seen or it is longer than 1 MiB, so no line can let it pass".to_string(),
+            (None, false) => format!(" — {NO_WHOLE}, so no line can let it pass"),
             (None, true) => String::new(),
         };
         talk(format!("  {}. {}{which}{passes}", n + 1, value.told()));
-        for place in &value.places {
-            talk(format!("       at {place}"));
+        for spot in &value.places {
+            talk(if which.is_empty() { format!("       at {spot}") } else { format!("       at {}", spot.place) });
         }
     }
 }
@@ -420,7 +491,7 @@ fn pick(n: usize, question: &str) -> Result<usize, Stop> {
 }
 
 /// Says all that follows for good, before the word is typed (PUB-2889).
-fn say_what_follows(value: &Value, place: &Place, before: &Before, dead_since: Option<&Day>, key: &str) {
+fn say_what_follows(value: &Value, place: &Place, before: &Before, readers: &Result<Readers, String>, dead_since: Option<&Day>, key: &str) {
     talk(format!("This lets one exact value past skep's check for secrets: {}, at {}.", value.told(), places(value).join(" and at ")));
     talk("From then on you, and every agent of yours, can publish that value for good, wherever it stands, or open it to every account on this board. No other value passes by it.");
     talk(format!("It is a public record, signed by you with key {key}, in your document {}, and it stands there for good.", place.document()));
@@ -431,7 +502,8 @@ fn say_what_follows(value: &Value, place: &Place, before: &Before, dead_since: O
     });
     tells.extend(before.replaces.as_ref().map(|line| format!("that it takes the place of your line {line}")));
     tells.extend(dead_since.map(|day| format!("that the secret is dead, and since when: {day}. That is your word, and skep cannot check it")));
-    talk(format!("It tells every reader {}. It never spells the value; whoever can read that draft can try guesses against it: you, your agents and whoever runs this board.", tells.join(", ")));
+    talk(format!("It tells every reader {}. It never spells the value.", tells.join(", ")));
+    say_who_can_guess(readers);
     talk(
         "You take it back by `skep allow --undo` and the line's address, which you are given once it stands. That stops only what comes after: what was published stays public. It needs a key of yours, so \
          once your last one is gone the line lets the value through for good. The line counts as long as the key that signs it opens your account: retire that key, and the value is stopped again until you \
@@ -439,5 +511,41 @@ fn say_what_follows(value: &Value, place: &Place, before: &Before, dead_since: O
     );
     if dead_since.is_none() {
         talk("If this is a secret that still opens something, answer `no`, and make it useless where it was issued first.");
+    }
+}
+
+/// Says who can read the draft of the key, and so try guesses against the line for
+/// good: the readers of a private draft, those that a grant names among them.
+fn say_who_can_guess(readers: &Result<Readers, String>) {
+    let machine = if readers.as_ref().is_ok_and(|readers| readers.machine) { ", anything running on the machine this board runs on" } else { "" };
+    talk(format!(
+        "Whoever can read that draft can try guesses against it, for good: you, your agents, whoever holds an account above or beneath yours, one that you gave away among them, anyone you ever share that draft with{machine} and whoever runs this board."
+    ));
+    match readers {
+        Ok(readers) if readers.granted.is_empty() => {}
+        Ok(readers) => {
+            let named: Vec<String> = readers.granted.iter().map(|grantee| grantee.account().map_or_else(|| "every account on this board".to_string(), |account| format!("account {account}"))).collect();
+            talk(format!("A grant of yours opens it already to {}.", named.join(", ")));
+        }
+        Err(why) => talk(format!("Whom a grant of yours opens it to already is not known: {why}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// THAT A VALUE IS STOPPED IS SAID ONLY WHERE IT IS SO: with a line under
+    /// another key standing nobody can tell, and nothing says that it is.
+    #[test]
+    fn a_value_is_said_to_be_stopped_only_where_that_is_known() {
+        let at = |n: u64| parse_address(&format!("1.0.1.0.1.0.2.{n}")).expect("an address");
+        for (now, done, stays) in [(true, "is taken back", "stays public"), (false, "was taken back before", "Nothing was written")] {
+            let known = taken_back_said(&TakenBack { line: at(3), now, unlike: Vec::new() }, None);
+            assert!(known.contains(&format!("The line 1.0.1.0.1.0.2.3 {done}: that value is stopped")) && known.contains(stays), "{known}");
+            let unknown = taken_back_said(&TakenBack { line: at(3), now, unlike: vec![at(4), at(5)] }, None);
+            assert!(unknown.contains("Whether its value is stopped is not known: 1.0.1.0.1.0.2.4 or 1.0.1.0.1.0.2.5 of yours"), "{unknown}");
+            assert!(!unknown.contains("that value is stopped") && unknown.contains(done) && unknown.contains(stays), "{unknown}");
+        }
     }
 }

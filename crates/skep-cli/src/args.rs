@@ -875,10 +875,11 @@ usage: skep <command> [flags]
                signed by you that names the value by a fingerprint and
                never spells it, and every act that gives the value out
                names that line; it counts for you and every agent of
-               yours, so an agent's account writes none; --undo takes the
-               line back, and the value is stopped again: named by the
-               line's address or by what holds the value, it asks no yes
-               and needs no terminal but where it finds several
+               yours, so an agent's account writes none; --undo stops the
+               value again, by the address of any line for it, or by what
+               holds the value: the line that counts for it is taken back
+               and named; it asks no yes and needs no terminal but where
+               it finds several
 
 flags (a flag beats its env variable; a variable set empty is unset):
   --board <origin>      the board, a canonical origin (env SKEP_BOARD)

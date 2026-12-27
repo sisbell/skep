@@ -185,6 +185,19 @@ pub(crate) fn an_answer_the_check_stopped() -> Value {
 #[test]
 fn an_answer_stopped_at_a_secret_opens_with_what_the_agent_reports() {
     let answer = an_answer_the_check_stopped();
+    // After a send whose answer was lost nobody says that nothing went out.
+    let mut lost = answer.clone();
+    lost["published"] = Value::Null;
+    let (result, line) = stopped_at_secrets("publication_confirm", &lost).expect("the check's own answer");
+    let first = result["content"][0]["text"].as_str().expect("a block of text");
+    assert!(first.starts_with("REPORT THIS FIRST") && first.contains("whether they are published is not known") && first.contains("that it may have gone out") && !first.contains("nothing was published"), "{first}");
+    assert!(line.contains("may have published them in a send whose answer was lost") && !line.contains("published nothing"), "{line}");
+    // Nor is it kept back that a line may stand for it which nobody could read.
+    let mut unread = answer.clone();
+    unread["lines"]["not_read"] = json!("the board does not answer");
+    let (result, line) = stopped_at_secrets("publication_confirm", &unread).expect("the check's own answer");
+    let first = result["content"][0]["text"].as_str().expect("a block of text");
+    assert!(first.contains("since not all of them could be read: the board does not answer") && line.contains("not all of the owner's lines could be read"), "{first}: {line}");
     let (result, _) = stopped_at_secrets("publication_confirm", &answer).expect("the check's own answer");
     let blocks = result["content"].as_array().expect("blocks");
     assert_eq!((blocks.len(), result["isError"].as_bool()), (2, Some(false)), "data, in two blocks");

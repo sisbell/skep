@@ -76,8 +76,8 @@ use skep_registry::{
 
 use super::attest_member;
 use crate::address::{document_of, parse_address};
-use crate::board::{acked_addr, acked_at, answers, frames, value_read, Answer, Board, HistoryRow, LinkValue, ListFault, Rejection, Token, ValueRead};
-use crate::ceremony::deposit::{closed_face, shape_face, verified_atom};
+use crate::board::{acked_addr, acked_at, answers, frames, send_write, value_read, Answer, Board, HistoryRow, LinkValue, ListFault, Rejection, Token, ValueRead};
+use crate::ceremony::deposit::{closed_face, shape_face, verified_atom, verified_atom_by};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, RecordFrame, Signer};
 
@@ -451,7 +451,7 @@ fn deposit_record(board: &Board, token: &Token, home: &str, to: Option<&str>, bo
         ),
         halt => halt,
     })?;
-    let (link, at) = linked(board, token, home, &atom, &to, &ty, id)?;
+    let (link, at) = linked(home, &atom, &to, &ty, id, &|frame| board.op(Some(token), frame))?;
     Ok(Deposited { atom, link, at, replaces: body.replaces() })
 }
 
@@ -460,7 +460,7 @@ fn deposit_record(board: &Board, token: &Token, home: &str, to: Option<&str>, bo
 /// # Errors
 ///
 /// A board with no `H.1`, nothing written; and the read's.
-fn signing_term(board: &Board) -> Result<BoardTerm, Halt> {
+pub(super) fn signing_term(board: &Board) -> Result<BoardTerm, Halt> {
     board.board_term()?.ok_or_else(|| {
         Halt::face(
             "this board has no H.1 yet",
@@ -471,14 +471,14 @@ fn signing_term(board: &Board) -> Result<BoardTerm, Halt> {
 }
 
 /// Links the record at `atom` to `to` under `ty`, answering the link and its
-/// position.
+/// position; `send` sends the frame.
 ///
 /// # Errors
 ///
 /// The link closed, an answer of a shape this client does not know, and the
 /// registry sequence's refusals, faced ([`link_face`]).
-fn linked(board: &Board, token: &Token, home: &str, atom: &str, to: &[&str], ty: &str, id: &str) -> Result<(String, u64), Halt> {
-    let v = match board.op(Some(token), &frames::make_link(home, &[atom], to, ty, Some(&format!("{id}.link"))))? {
+fn linked(home: &str, atom: &str, to: &[&str], ty: &str, id: &str, send: &dyn Fn(&Value) -> Result<Answer, Halt>) -> Result<(String, u64), Halt> {
+    let v = match send(&frames::make_link(home, &[atom], to, ty, Some(&format!("{id}.link"))))? {
         Answer::Closed => return Err(closed_face("linking the record")),
         Answer::Document(v) => v,
     };
@@ -490,13 +490,14 @@ fn linked(board: &Board, token: &Token, home: &str, atom: &str, to: &[&str], ty:
 }
 
 /// Returns the signed text of an owner's line, homed in `home`, the first
-/// document of `account`. The same line signed by the same key is the same text.
+/// document of `account`, over `term`, the board's `H.1` pair ([`signing_term`]).
+/// The same line signed by the same key is the same text.
 ///
 /// # Errors
 ///
-/// A board with no `H.1`, and [`compose`]'s; nothing is written.
-pub(super) fn allow_line_text(board: &Board, account: &str, home: &str, line: &AllowLine, hand: &dyn Signer) -> Result<String, Halt> {
-    compose(signing_term(board)?, account, home, &[], Composed::AllowLine(line), hand)
+/// [`compose`]'s; nothing is written.
+pub(super) fn allow_line_text(term: BoardTerm, account: &str, home: &str, line: &AllowLine, hand: &dyn Signer) -> Result<String, Halt> {
+    compose(term, account, home, &[], Composed::AllowLine(line), hand)
 }
 
 /// How many of a document's last positions are looked at for a record that a
@@ -534,18 +535,20 @@ pub(super) fn unlinked_atom(board: &Board, token: &Token, home: &str, text: &str
 
 /// Deposits the owner's line that `text` spells, signed ([`allow_line_text`]):
 /// the record, unless `left` is one that spells it already, and then its link,
-/// whose address is answered.
+/// whose address is answered. Each is asked for once more, under its own id, where
+/// its answer was lost.
 ///
 /// # Errors
 ///
 /// The verified atom's, and [`linked`]'s.
 pub(super) fn deposit_allow_line(board: &Board, token: &Token, home: &str, text: &str, left: Option<&str>, id: &str) -> Result<String, Halt> {
     let ty = t_allow_line().to_string();
+    let send = |frame: &Value| send_write(board, token, frame).answer;
     let atom = match left {
         Some(atom) => atom.to_string(),
-        None => verified_atom(board, token, home, text, &ty, &format!("{id}.insert"))?,
+        None => verified_atom_by(board, token, home, text, &ty, &format!("{id}.insert"), &send)?,
     };
-    linked(board, token, home, &atom, &[], &ty, id).map(|(link, _)| link)
+    linked(home, &atom, &[], &ty, id, &send).map(|(link, _)| link)
 }
 
 /// Faces the registry sequence's refusals at the link (wire.md §Registry).

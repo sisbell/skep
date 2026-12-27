@@ -49,7 +49,7 @@ use crate::origin::Origin;
 use crate::sign::Signer;
 
 use super::base::Base as DraftBase;
-use super::enumerate::{disjoint_places, joined, merged, place_selection, RecordWalk};
+use super::enumerate::{disjoint_places, joined, merged, place_selection, RecordWalk, T_ALLOW_LINE};
 use super::panel::Destination;
 use super::request::{Confirmed, Inert, OwnedRow, Piece};
 use super::send::{AckVia, OwnFault, Refusal, Sent};
@@ -1775,6 +1775,25 @@ fn an_issues_records_are_no_candidates_and_its_authored_links_are_offered() {
     let row = drawn.rows.iter().find(|row| row.home.to_string() == I).expect("I's row");
     let folds: Vec<(&str, usize)> = row.types.iter().map(|fold| (fold.ty.as_str(), fold.n)).collect();
     assert_eq!(folds, [(T_TESTS, 1), (T_EXPLAINS, 1), (T_GUIDES, 1)], "the row folds the authored types alone");
+}
+
+/// An owner's line past the check for secrets is no candidate, whatever it joins.
+///
+/// One typed so and a citation stand in a private document of the person's, `I`,
+/// each `from` `I`'s own words and `to` the same new words of `D`'s: the citation
+/// alone is offered. A line that went public with a draft would be homed in the page
+/// it became, and let nothing pass there (PUB-2989).
+#[test]
+fn an_owners_line_is_never_offered_to_a_publisher() {
+    const I: &str = "1.0.1.0.74";
+    let (mut world, _) = World::base();
+    world.text(I, 1, "a record");
+    world.doc(I, false, ACCOUNT, vec![ispan(I, 1, 8)]);
+    let [line, citation] = [T_ALLOW_LINE, T_CITATION].map(|ty| world.typed(I, vec![iextent(I, 1, 8)], vec![iextent(D, 2, 3)], ty));
+    let (_, _, _, _, p) = publisher_over(world);
+    let e = enumerate(&p, &inputs()).expect("enumerated");
+    let all: Vec<String> = e.candidates.iter().map(|c| c.link.to_string()).collect();
+    assert!(all.contains(&citation) && !all.contains(&line), "{all:?}");
 }
 
 /// A tree's links are no candidates, and an authored link beside them is.

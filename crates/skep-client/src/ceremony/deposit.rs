@@ -413,11 +413,21 @@ pub fn deposit(board: &Board, token: &Token, d: &Deposit<'_>) -> Result<DepositO
 /// the read-back's halts, and a record that does not read back, which is
 /// never linked.
 pub(crate) fn verified_atom(board: &Board, token: &Token, home: &str, record: &str, ty: &str, insert_id: &str) -> Result<String, DepositHalt> {
+    verified_atom_by(board, token, home, record, ty, insert_id, &|frame| board.op(Some(token), frame))
+}
+
+/// Does as [`verified_atom`], sending the insert by `send`: a composition that
+/// asks once more for a lost answer hands its own.
+///
+/// # Errors
+///
+/// [`verified_atom`]'s.
+pub(super) fn verified_atom_by(board: &Board, token: &Token, home: &str, record: &str, ty: &str, insert_id: &str, send: &dyn Fn(&Value) -> Result<Answer, Halt>) -> Result<String, DepositHalt> {
     let mut atom = None;
     for _ in 0..2 {
         let (ordinal, as_of) = ordinal_at(board, Some(token), home)?;
         let frame = frames::insert_atom(home, ordinal, record, ty, as_of, Some(insert_id));
-        let v = match board.op(Some(token), &frame)? {
+        let v = match send(&frame)? {
             Answer::Closed => return Err(DepositHalt::SessionClosed(closed_face("inserting the record"))),
             Answer::Document(v) => v,
         };

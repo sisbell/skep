@@ -263,7 +263,7 @@ const T_CONSUMPTION_MARKER: &str = "1.1.0.1.0.1.0.3.91";
 
 /// The owner's line, `3.64` (the registry's vocabulary): a record, never a
 /// candidate.
-const T_ALLOW_LINE: &str = "1.1.0.1.0.1.0.3.64";
+pub(super) const T_ALLOW_LINE: &str = "1.1.0.1.0.1.0.3.64";
 
 /// The merge record kind's `type` member, `merge` (the merge record's §4).
 ///

@@ -163,7 +163,8 @@ fn an_owner_who_was_stopped_lets_one_value_pass_and_takes_it_back() {
         "in your document 1.0.1.0.1, and it stands there for good",
         "that you let a value pass",
         "in which private draft of yours the key of its fingerprint stands",
-        "you, your agents and whoever runs this board",
+        "Whoever can read that draft can try guesses against it, for good: you, your agents, whoever holds an account above or beneath yours, one that you gave away among them",
+        "anything running on the machine this board runs on and whoever runs this board",
         "That stops only what comes after: what was published stays public",
         "once your last one is gone the line lets the value through for good",
         "retire that key, and the value is stopped again until you write another line",
@@ -186,13 +187,22 @@ fn an_owner_who_was_stopped_lets_one_value_pass_and_takes_it_back() {
     assert!(seen.contains("that the secret is dead, and since when: 2026-11-02") && seen.contains(&format!("takes the place of your line {line}")), "{seen}");
     let line = dead["line"].as_str().expect("a line").to_string();
 
-    // Taken back off a terminal, by what holds it, and by its address after.
+    // Taken back off a terminal, by what holds it, and by its address after; and by
+    // the address of the line it took the place of, which counts no more.
     let undone = rig.piped(&[&draft, "--undo"]);
     assert_eq!(undone.code, 0, "{undone:?}");
     let answer = document(&undone.out);
-    assert_eq!((&answer["taken_back"], &answer["kind"], &answer["places"][0]), (&json!(line), &json!("a token of GitHub's"), &json!(format!("draft {draft}, line 2, position 9"))));
+    assert_eq!((&answer["taken_back"], &answer["stopped"], &answer["kind"], &answer["places"][0]), (&json!(line), &json!(true), &json!("a token of GitHub's"), &json!(format!("draft {draft}, line 2, position 9"))));
     let again = rig.piped(&["--undo", &line]);
     assert_eq!((again.code, &document(&again.out)["outcome"]), (0, &json!("unchanged")), "{again:?}");
+    let kept = answer_of(&rig, &draft);
+    let (exit, out, _) = rig.allow(&[&draft, "--dead-since", "2026-11-03"], "allow\n");
+    let newer = document(&out)["line"].as_str().expect("a line").to_string();
+    let by_the_older = rig.piped(&["--undo", &kept]);
+    let answer = document(&by_the_older.out);
+    assert_eq!((exit, by_the_older.code, &answer["outcome"], &answer["taken_back"], &answer["named"]), (0, 0, &json!("done"), &json!(newer), &json!(kept)), "{by_the_older:?}");
+    assert!(by_the_older.err.contains(&format!("The line {kept} counts no more: your line {newer} is the one that counts for its value")), "{}", by_the_older.err);
+    assert_eq!(rig.lines().iter().find(|(line, _)| *line == newer), Some(&(newer.clone(), false)));
     let gone = rig.piped(&["--undo", &draft]);
     assert_eq!((gone.code, gone.out.as_str()), (3, ""), "{gone:?}");
     assert!(gone.err.contains("takes the line's own address too") && gone.err.contains("nothing was written"), "{}", gone.err);
@@ -200,10 +210,66 @@ fn an_owner_who_was_stopped_lets_one_value_pass_and_takes_it_back() {
     assert!(none.code == 3 && none.err.contains("no owner's line stands at"), "{none:?}");
     let nowhere = rig.piped(&["--undo", "1.0.1.0.999"]);
     assert!(nowhere.code == 3 && nowhere.err.contains("check the address") && !nowhere.err.contains("run the same line again"), "{nowhere:?}");
-    assert_eq!(rig.lines().iter().filter(|(_, stands)| *stands).count(), 1, "the first stands as a link and counts for nothing");
-    for said in [&seen, &undone.err, &undone.out, &gone.err, &again.err] {
+    assert_eq!(rig.lines().iter().filter(|(_, stands)| *stands).count(), 2, "the older ones stand as links and count for nothing");
+    for said in [&seen, &undone.err, &undone.out, &gone.err, &again.err, &by_the_older.err] {
         rig.keeps(said, &secret);
     }
+}
+
+/// Lets the one value of `draft` pass, and answers the line.
+fn answer_of(rig: &Rig, draft: &str) -> String {
+    let (exit, out, seen) = rig.allow(&[draft], "allow\n");
+    assert_eq!(exit, 0, "{seen}");
+    document(&out)["line"].as_str().expect("a line").to_string()
+}
+
+/// SEVERAL ON ONE LINE are told by where each stands there, from the left, after one
+/// of them was let pass as before it; and the one that is picked by that number is
+/// the one that passes. What git leaves out of the folder is named, since nobody
+/// looked through it; and one that is named by itself is.
+#[test]
+fn the_number_on_the_list_is_the_value_that_stands_there() {
+    let rig = Rig::new();
+    let secrets: Vec<String> = (60..64).map(token).collect();
+    let folder = rig.dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let row = |of: [usize; 4]| format!("[{}]", of.map(|n| format!("\"{}\"", secrets[n])).join(","));
+    std::fs::write(folder.join("conf.json"), format!("{}\n\n{}\n", row([0, 1, 2, 3]), row([3, 2, 1, 0]))).unwrap();
+    let pick = |of_the_line: &str, n: usize| {
+        let (exit, _, list) = rig.at_a_terminal(&folder, "allow", &["conf.json", "--lines", of_the_line], "no\n");
+        assert_eq!(exit, 3, "{list}");
+        // The number of the entry whose place on that line says it is the `n`th there.
+        let there = format!("at conf.json, line {of_the_line} (number {n} of 4 there, from the left)");
+        let before = &list[..list.find(&there).unwrap_or_else(|| panic!("{there}: {list}"))];
+        let entry = before.lines().rev().find_map(|line| line.trim().split_once(". a token of GitHub's").map(|(n, _)| n.to_string())).expect("its entry");
+        let (exit, out, seen) = rig.at_a_terminal(&folder, "allow", &["conf.json", "--lines", of_the_line], &format!("{entry}\nallow\n"));
+        assert_eq!(exit, 0, "{seen}");
+        rig.keeps(&seen, &secrets);
+        document(&out)["line"].as_str().expect("a line").to_string()
+    };
+    let passes = |n: usize| {
+        let file = folder.join("one.txt");
+        std::fs::write(&file, &secrets[n]).unwrap();
+        let undone = rig.at_a_terminal(&folder, "allow", &["one.txt"], "no\n").2;
+        std::fs::remove_file(&file).unwrap();
+        undone.contains("let pass already, by the line")
+    };
+    pick("1", 1);
+    assert_eq!([0, 1, 2, 3].map(passes), [true, false, false, false]);
+    pick("1", 3);
+    assert_eq!([0, 1, 2, 3].map(passes), [true, false, true, false]);
+    pick("3", 1);
+    assert_eq!([0, 1, 2, 3].map(passes), [true, false, true, true]);
+
+    std::fs::write(folder.join(".skepignore"), "local.env\n").unwrap();
+    std::fs::write(folder.join("conf.json"), "{}\n").unwrap();
+    std::fs::write(folder.join("local.env"), format!("K={}\n", secrets[1])).unwrap();
+    let (exit, _, none) = rig.at_a_terminal(&folder, "allow", &["."], "");
+    assert!(exit == 3 && none.contains("left out, as an import would — local.env: .skepignore:1: local.env") && none.contains("was not looked through"), "{none}");
+    let undone = rig.piped(&["--undo", s(&folder)]);
+    assert!(undone.code == 3 && undone.err.contains("local.env") && undone.err.contains("was not looked through"), "{undone:?}");
+    let (exit, _, found) = rig.at_a_terminal(&folder, "allow", &["local.env"], "no\n");
+    assert!(exit == 3 && found.contains("finds one value there"), "{found}");
 }
 
 /// TWELVE OF ONE KIND: each is listed once, by every place it stands at; two on
@@ -312,7 +378,11 @@ fn an_import_and_its_plan_say_what_is_let_pass() {
     assert!(!plan["said"].to_string().to_lowercase().contains("was found: "), "{}", plan["said"]);
     let landed = import(&[]);
     assert_eq!(landed.code, 0, "{landed:?}");
-    assert!(landed.err.contains(&format!("a.txt, line 1: a token of GitHub's, let pass by the owner's line {}", line.as_str().unwrap())), "{}", landed.err);
+    let named = format!("a.txt, line 1: a token of GitHub's, let pass by the owner's line {}", line.as_str().unwrap());
+    assert_eq!(landed.err.matches(&named).count(), 2, "ahead of the act, and in its answer: {}", landed.err);
+    assert!(landed.err.contains("this import gives it to nobody but whoever can read the tree") && !landed.err.contains("goes out all the same"), "a private one publishes nothing: {}", landed.err);
+    let looked = import(&["--dry-run"]);
+    assert_eq!([&looked.out, &looked.err].map(|said| said.matches(&named).count()).iter().sum::<usize>(), 1, "and a plan says it once: {looked:?}");
     for said in [&stopped.err, &stopped.out, &landed.err, &plan.to_string()] {
         rig.keeps(said, &secret);
     }

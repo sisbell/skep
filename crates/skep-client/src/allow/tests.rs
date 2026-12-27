@@ -99,6 +99,105 @@ fn the_latest_line_for_a_value_counts_where_it_stands_and_no_older_one_does() {
     assert_eq!((by(&crossed, a), by(&crossed, b)), (None, None));
 }
 
+/// WHICH LINE COUNTS FOR THE VALUE OF ANOTHER is told by the lines alone: the
+/// latest that took its place, from an older one, from a copy of one, and from a
+/// second one written at the same moment, whose fingerprint is the same. Under
+/// another key that cannot be told, so the line is named and not taken for it.
+#[test]
+fn the_line_that_counts_is_found_from_one_that_does_not() {
+    let (a, b): (&[u8], &[u8]) = (b"one value", b"another one");
+    let of = |lines: &Lines, named: u64| {
+        let same = lines.of_the_value_of(&addr(&format!("1.0.1.0.1.0.2.{named}")))?;
+        let last = |link: &Address| link.to_string().rsplit('.').next().and_then(|n| n.parse::<u64>().ok()).expect("a number");
+        Some((last(&same.latest.link), same.unlike.iter().map(last).collect::<Vec<_>>()))
+    };
+    let first = || line(3, a, Some(key(1)), None);
+    let held = lines(vec![first(), line(4, b, Some(key(1)), None), line(5, a, Some(key(1)), Some(3)), line(7, a, Some(key(1)), None), line(8, a, Some(key(1)), Some(3))]);
+    for named in [3, 5, 7, 8] {
+        assert_eq!(of(&held, named), Some((5, vec![])), "from {named}");
+    }
+    assert_eq!((of(&held, 4), of(&held, 9)), (Some((4, vec![])), None));
+    assert_eq!(by(&held, a), Some(5), "which is the one that lets it pass");
+
+    let two_keys = || vec![first(), line(6, a, Some(key(2)), None)];
+    assert_eq!(of(&lines(two_keys()), 3), Some((3, vec![6])));
+    assert_eq!(of(&lines(two_keys()), 6), Some((6, vec![3])));
+    let gone = |n: usize| lines(two_keys().into_iter().enumerate().map(|(at, line)| Line { taken_back: at == n, ..line }).collect());
+    assert_eq!(of(&gone(1), 3), Some((3, vec![])), "one that is taken back lets nothing pass");
+    let unread = lines(vec![Line { key: None, ..first() }, line(4, b, Some(key(1)), None)]);
+    assert_eq!(of(&unread, 3), Some((3, vec![4])), "with its own key unread, any other may be its value's");
+}
+
+/// AN ANSWER THAT NO LONGER STANDS KEEPS WHAT IT LET PASS: a send before the look
+/// that failed may have given the value out, and then the answer is what says so.
+#[test]
+fn an_answer_whose_line_is_gone_still_names_what_it_let_out() {
+    let token = ["gh", "p_", "a1B2c3d4E5f6g7H8i9J0k1L2m3N4o5P6q7R8"].concat();
+    let own = OwnSecrets::none();
+    let held = lines(vec![line(3, token.as_bytes(), Some(key(1)), None)]);
+    let mut answer = crate::leak_gate::look_past(Matter::of_text("the page", format!("x {token} y").as_bytes(), &own), || held).expect("let pass");
+    let before = answer.said();
+    for gone in [Lines::none(), Lines::not_read("the board does not answer")] {
+        let stopped = answer.still(&gone).expect_err("no line lets it pass");
+        assert_eq!((stopped.matches.len(), stopped.lines.unread.is_some()), (1, gone.read().unread.is_some()));
+        assert_eq!(answer.said(), before);
+        assert!(answer.said().none_found().is_none() && answer.said().told()[1].contains("let pass by the owner's line 1.0.1.0.1.0.2.3"));
+    }
+    let newer = lines(vec![line(3, token.as_bytes(), Some(key(1)), None), line(5, token.as_bytes(), Some(key(1)), Some(3))]);
+    assert!(answer.still(&newer).is_ok());
+    assert_eq!(answer.let_pass()[0].by, addr("1.0.1.0.1.0.2.5"), "told by the line that lets it pass by then");
+}
+
+/// WHAT COULD NOT BE LOOKED INTO IS NAMED BESIDE WHAT IS LET PASS, in an answer that
+/// lets the act go on as in one that stops it.
+#[test]
+fn words_the_board_withholds_are_named_beside_a_value_let_pass() {
+    use crate::leak_gate::{Passage, Unlooked};
+    use crate::publication::Ispan;
+    let token = |end: &str| ["gh", "p_", &"a1B2c3d4E5f6g7H8i9J0k1L2m3N4o5P6q7R8"[..36 - end.len()], end].concat();
+    let (draft, theirs, own) = (addr("1.0.1.0.70"), addr("1.0.2.0.64"), OwnSecrets::none());
+    let session = Token::parse(&"5e".repeat(16)).expect("a token");
+    let judged = |text: &str| {
+        let words: Vec<Vec<u8>> = text.bytes().map(|byte| vec![byte]).collect();
+        let passages = vec![Passage::new_words(Ispan::new(draft.clone(), 1, words.len() as u64), Some(1), &words), Passage::withheld(Ispan::new(theirs.clone(), 1, 9))];
+        let held = lines(vec![line(3, token("one").as_bytes(), Some(key(1)), None)]);
+        crate::leak_gate::look_past(Matter::of_version(&draft, passages, &own, &session), || held)
+    };
+    let said = judged(&format!("x {} y ", token("one"))).expect("let pass").said();
+    assert_eq!((said.let_pass.len(), &said.unlooked[..], said.none_found()), (1, &[Unlooked::Withheld(theirs.clone())][..], None));
+    assert!(said.told().iter().any(|line| line.contains("words of document 1.0.2.0.64")), "{:?}", said.told());
+    let stopped = judged(&format!("x {} {} ", token("one"), token("two"))).expect_err("another stops it");
+    assert_eq!((stopped.matches.len(), stopped.let_pass.len(), stopped.unlooked.len()), (1, 1, 1));
+}
+
+/// THE NUMBER OF ONE AMONG SEVERAL IS WHERE IT STANDS, from the left on its own
+/// line: whatever is let pass already, whichever order another line has them in,
+/// and though one of them stands there twice.
+#[test]
+fn values_on_one_line_are_numbered_as_they_stand_there() {
+    let token = |end: &str| ["gh", "p_", &"a1B2c3d4E5f6g7H8i9J0k1L2m3N4o5P6q7R8"[..36 - end.len()], end].concat();
+    let own = OwnSecrets::none();
+    let (a, b, c) = (token("aaa"), token("bbb"), token("ccc"));
+    let page = format!("{a} {b} {c}\nplain\n{c} {a} {c} {b}\n{b}\n");
+    let listed = |passes: &[&String]| {
+        let held = lines(passes.iter().zip(3..).map(|(value, n)| line(n, value.as_bytes(), Some(key(1)), None)).collect());
+        Values::of(values_in(Matter::of_text("t", page.as_bytes(), &own), &held), &held)
+    };
+    let told = |found: &Values, value: &str| found.values.iter().find(|one| one.whole() == Some(value.as_bytes())).expect("listed").places.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let nth = |line: u64, n: usize, of: usize| format!("t, line {line} (number {n} of {of} there, from the left)");
+    for passes in [vec![], vec![&a], vec![&b], vec![&c, &a], vec![&a, &b, &c]] {
+        let found = listed(&passes);
+        assert_eq!(told(&found, &a), [nth(1, 1, 3), nth(3, 2, 4)]);
+        assert_eq!(told(&found, &b), [nth(1, 2, 3), nth(3, 4, 4), "t, line 4".to_string()]);
+        assert_eq!(told(&found, &c), [nth(1, 3, 3), nth(3, 1, 4), nth(3, 3, 4)]);
+        let order = |found: &Values| found.values.iter().map(|one| one.whole().expect("whole").to_vec()).collect::<Vec<_>>();
+        assert_eq!(order(&found), [a.as_bytes(), b.as_bytes(), c.as_bytes()], "in the order of the text, whatever passes");
+        let mut third = listed(&passes);
+        third.on_lines(3, 3);
+        assert_eq!(order(&third), [c.as_bytes(), a.as_bytes(), b.as_bytes()], "and of the lines asked for");
+    }
+}
+
 /// ONE VALUE IS LISTED ONCE, by every place it stands at, whichever lines were
 /// asked for; and one whose end was not seen has no line to be made.
 #[test]
@@ -111,7 +210,8 @@ fn a_value_is_listed_once_with_every_place() {
     let listed = |page: &str| Values::of(values_in(Matter::of_text("the page", page.as_bytes(), &own), &held), &held);
     let mut found = listed(&page);
     let told = |found: &Values| found.values.iter().map(|value| (value.places.iter().map(ToString::to_string).collect::<Vec<_>>(), value.by.is_some())).collect::<Vec<_>>();
-    let first = (vec!["the page, line 1".to_string(), "the page, line 3".to_string()], false);
+    let twice = |n: usize| format!("the page, line 3 (number {n} of 2 there, from the left)");
+    let first = (vec!["the page, line 1".to_string(), twice(1), twice(2)], false);
     assert_eq!(told(&found), [first.clone(), (vec!["the page, line 2".to_string()], true)]);
     found.on_lines(3, 9);
     assert_eq!(told(&found), [first], "the other places are told all the same");

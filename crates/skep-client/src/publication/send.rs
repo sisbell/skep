@@ -558,7 +558,7 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
             Err(Halt::Dial(_)) => {
                 if let Err(stopped) = still_let_pass(p, request) {
                     return Ok(match lost(door, p, inputs, request)? {
-                        Sent::NotLanded => Sent::Refused(Refusal::LeakGate(Stopped { out: Out::NotKnown("the answer to the first send was lost, and the board does not show the publication".to_string()), ..stopped })),
+                        Sent::NotLanded => Sent::Refused(Refusal::LeakGate(Stopped { out: Out::Sent("the board does not show the publication".to_string()), ..stopped })),
                         landed => landed,
                     });
                 }

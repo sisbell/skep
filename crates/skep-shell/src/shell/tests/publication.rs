@@ -1409,7 +1409,7 @@ fn a_value_let_pass_is_said_ahead_of_the_send_and_in_its_answer() {
     let restated = confirm();
     crate::shapes::assert_declared("Restated", &restated);
     let said = json!([{"kind": "a token of GitHub's", "draft": draft, "line": 2, "position": 14, "by": line}]);
-    assert_eq!((&restated["outcome"], &restated["let_pass"], g.position()), (&json!("restated"), &said, position), "said, and nothing sent: {restated}");
+    assert_eq!((&restated["outcome"], &restated["let_pass"], &restated["not_looked_into"], g.position()), (&json!("restated"), &said, &json!([]), position), "said, and nothing sent: {restated}");
     let acked = confirm();
     crate::shapes::assert_declared("Acknowledged", &acked);
     assert_eq!((&acked["outcome"], &acked["let_pass"], &acked["not_looked_into"], &acked["none_found"]), (&json!("acknowledged"), &said, &json!([]), &Value::Null), "{acked}");

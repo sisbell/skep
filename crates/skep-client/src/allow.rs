@@ -33,15 +33,23 @@
 //!   line that a thief's key wrote ends with that key, and so does one that was
 //!   left in an account before it was given away.
 //!
-//! **What cannot be read lets nothing pass** (PUB-2849): a read that fails gives
-//! no line at all, with the reason, and never an error of its own, since an act
-//! with no match goes on without it.
+//! **What cannot be read lets nothing pass** (PUB-2849): a read that fails, a
+//! key's among them, gives no line at all, with the reason, and never an error of
+//! its own, since an act with no match goes on without it. An address that the
+//! board answers, and that holds no key, is no failed read: that one line lets
+//! nothing pass, and is named ([`LinesRead::without_key`]).
+//!
+//! **Whether a line stands is read last** (PUB-2917), after its words and its key,
+//! in one read that asks too for the address behind the document's last link: so a
+//! line taken back while the rest was read lets nothing pass, and one written
+//! meanwhile has all of it read again. An act reads the lines right before it
+//! sends, and nothing stands between the two.
 //!
 //! **What it costs.** Where no line stands, the key set and one search in that
 //! one document. Else every link of that document is read by its address, some
-//! thousand a request, then the lines' own words, their keys and the head the
-//! signatures name. A link that anybody else makes to the document is homed in a
-//! document of theirs and is never read.
+//! thousand a request, then the lines' own words, their keys, the head the
+//! signatures name, and the lines once more. A link that anybody else makes to the
+//! document is homed in a document of theirs and is never read.
 
 use std::collections::BTreeMap;
 
@@ -66,6 +74,9 @@ mod tests;
 
 /// How many links of a document are read at a time.
 const LINKS: u64 = 1024;
+
+/// How often the lines are read anew where one was written while they were read.
+const ROUNDS: usize = 4;
 
 /// How many positions a written key takes, a byte each.
 pub(crate) const KEY_WIDTH: u64 = (LINES_KEY.len() + LINES_KEY_DIGITS) as u64;
@@ -165,11 +176,16 @@ impl Lines {
 
     /// Reads the lines of the account that `whose` names.
     pub(crate) fn of(board: &Board, token: &Token, whose: &Whose) -> Lines {
-        let read = LinesRead { owner: parse_address(&whose.account), document: parse_address(&doc_1_of(&whose.account)), unread: None };
-        match read_lines(board, token, whose) {
-            Ok(lines) => Lines { read, lines },
-            Err(halt) => Lines { read: LinesRead { unread: Some(reason(&halt)), ..read }, lines: Vec::new() },
+        match read_lines(board, token, whose, false) {
+            Ok(lines) => Lines::made(whose, lines),
+            Err(halt) => Lines { read: LinesRead { unread: Some(reason(&halt)), ..Lines::made(whose, Vec::new()).read }, lines: Vec::new() },
         }
+    }
+
+    /// Returns `lines`, as those of the account that `whose` names.
+    fn made(whose: &Whose, lines: Vec<Line>) -> Lines {
+        let without_key = lines.iter().filter(|line| line.key.is_none() && !line.taken_back && line.signed).map(|line| line.link.clone()).collect();
+        Lines { read: LinesRead { owner: parse_address(&whose.account), document: parse_address(&doc_1_of(&whose.account)), unread: None, without_key }, lines }
     }
 
     /// Reads the lines of the account that `whose` names, those taken back too
@@ -181,10 +197,7 @@ impl Lines {
     /// What cannot be read, since a line written over what is not known could
     /// count for nothing.
     pub(crate) fn all_of(board: &Board, token: &Token, whose: &Whose) -> Result<Lines, Halt> {
-        let (home, ty) = (doc_1_of(&whose.account), t_allow_line().to_string());
-        let standing = standing(board, token, &home, &ty)?;
-        let read = LinesRead { owner: parse_address(&whose.account), document: parse_address(&home), unread: None };
-        Ok(Lines { read, lines: every_line(board, token, whose, &home, &ty, &standing)? })
+        Ok(Lines::made(whose, read_lines(board, token, whose, true)?))
     }
 
     /// Returns whose lines they are, and why they were not read where they were
@@ -219,6 +232,46 @@ impl Lines {
         latest
     }
 
+    /// Returns the lines that took one another's place, the latest of each last:
+    /// all but those that count for nothing, whatever becomes of the others.
+    ///
+    /// It asks for no value, so it takes two lines for the same one's only where
+    /// one key made both: under two keys, one value has two fingerprints.
+    fn successions(&self) -> Vec<Vec<&Line>> {
+        let mut all: Vec<Vec<&Line>> = Vec::new();
+        for line in &self.lines {
+            match &line.says.replaces {
+                Some(older) => all.iter_mut().filter(|one| one.last().is_some_and(|latest| latest.link == *older)).for_each(|one| one.push(line)),
+                None if all.iter().any(|one| one[0].is_like(line)) => {}
+                None => all.push(vec![line]),
+            }
+        }
+        all
+    }
+
+    /// Returns what stands of the value that the line at `named` was written for,
+    /// as far as it can be told with no value at hand; nothing where no such line
+    /// reads.
+    pub(crate) fn of_the_value_of(&self, named: &Address) -> Option<SameValue<'_>> {
+        let line = self.lines.iter().find(|line| line.link == *named)?;
+        let successions = self.successions();
+        let of_it = successions.iter().find(|one| one.iter().any(|other| other.link == *named) || one[0].is_like(line));
+        let latest = of_it.and_then(|one| one.last().copied()).unwrap_or(line);
+        let passes = |other: &&Line| !other.taken_back && other.signed && other.key.is_some();
+        let others = successions.iter().filter_map(|one| one.last().copied()).filter(passes).filter(|other| other.link != latest.link && (line.key.is_none() || other.key != line.key));
+        Some(SameValue { latest, unlike: others.map(|other| other.link.clone()).collect() })
+    }
+
+    /// Returns the line at `link`, whether it counts or not.
+    pub(crate) fn at(&self, link: &Address) -> Option<&Line> {
+        self.lines.iter().find(|line| line.link == *link)
+    }
+
+    /// Returns the line that says exactly `says`, where one stands.
+    pub(crate) fn saying(&self, says: &AllowLine) -> Option<&Line> {
+        self.lines.iter().find(|line| line.says == *says && !line.taken_back)
+    }
+
     /// Returns a key that a line of theirs names and that could be read, with
     /// the address it was written at.
     pub(crate) fn a_key(&self) -> Option<(&Address, &Key)> {
@@ -226,7 +279,22 @@ impl Lines {
     }
 }
 
+/// The lines for one value, as one of them leads to them.
+pub(crate) struct SameValue<'l> {
+    /// The one that counts for it, where any does.
+    pub(crate) latest: &'l Line,
+    /// Those that let a value pass and are made under another key: whether it is
+    /// this one, only the value would tell.
+    pub(crate) unlike: Vec<Address>,
+}
+
 impl Line {
+    /// Returns whether both are for one value, as two lines under one key tell by
+    /// their fingerprints.
+    fn is_like(&self, other: &Line) -> bool {
+        self.key.is_some() && self.key == other.key && self.says.fingerprint == other.says.fingerprint
+    }
+
     fn is_for(&self, value: &[u8]) -> bool {
         let print = |key: &Key| crate::hex::encode(&key.fingerprint(value)) == self.says.fingerprint.as_str();
         self.key.as_ref().is_some_and(print)
@@ -292,48 +360,69 @@ fn shape(v: &serde_json::Value) -> Halt {
 }
 
 /// Reads every line of an account's first document, in the order they were
-/// written.
-fn read_lines(board: &Board, token: &Token, whose: &Whose) -> Result<Vec<Line>, Halt> {
+/// written; none where none stands, unless `all` asks for those taken back too.
+fn read_lines(board: &Board, token: &Token, whose: &Whose, all: bool) -> Result<Vec<Line>, Halt> {
     let (home, ty) = (doc_1_of(&whose.account), t_allow_line().to_string());
     // Without one that stands there is nothing to weigh.
-    let standing = standing(board, token, &home, &ty)?;
-    if standing.is_empty() {
+    if !all && !one_stands(board, token, &home, &ty)? {
         return Ok(Vec::new());
     }
-    every_line(board, token, whose, &home, &ty, &standing)
+    for _ in 0..ROUNDS {
+        let (mut lines, last) = every_line(board, token, whose, &home, &ty)?;
+        // The last read of all: which of them stand, and whether one came since.
+        let mut addresses: Vec<String> = lines.iter().map(|line| line.link.to_string()).collect();
+        addresses.push(format!("{home}.0.2.{}", last + 1));
+        let mut now = links_at(board, token, &addresses)?;
+        if now.pop().flatten().is_some() {
+            continue;
+        }
+        for (line, now) in lines.iter_mut().zip(now) {
+            line.taken_back |= now.is_none_or(|link| link.retracted_at.is_some());
+        }
+        return Ok(lines);
+    }
+    Err(Halt::face("the owner's lines change faster than they are read", format!("a link was written in {home} each time they were read"), "do it again in a moment"))
 }
 
-/// Reads which lines of `home` nobody took back.
-fn standing(board: &Board, token: &Token, home: &str, ty: &str) -> Result<Vec<String>, Halt> {
+/// Returns whether a line of `home` stands that nobody took back.
+fn one_stands(board: &Board, token: &Token, home: &str, ty: &str) -> Result<bool, Halt> {
     let v = match board.op(Some(token), &frames::find_links_ftt_home(ty, home))? {
         Answer::Closed => return Err(ended()),
         Answer::Document(v) => v,
     };
     match Rejection::of(&v) {
-        Some(rejection) if rejection.key() == "doc_not_registered" => Ok(Vec::new()),
+        Some(rejection) if rejection.key() == "doc_not_registered" => Ok(false),
         Some(rejection) => Err(rejection.refused(&v)),
-        None => Ok(answers::addrs(&v).ok_or_else(|| shape(&v))?.into_iter().map(str::to_string).collect()),
+        None => Ok(!answers::addrs(&v).ok_or_else(|| shape(&v))?.is_empty()),
     }
 }
 
-/// Reads every line of `home`, those taken back among them, of which `standing`
-/// are the links a search answered as not taken back.
-fn every_line(board: &Board, token: &Token, whose: &Whose, home: &str, ty: &str, standing: &[String]) -> Result<Vec<Line>, Halt> {
+/// Reads the links at `addresses`, and nothing at one where none stands.
+fn links_at(board: &Board, token: &Token, addresses: &[String]) -> Result<Vec<Option<LinkValue>>, Halt> {
+    answers::link_values(addresses, |frame| board.op_list(Some(token), frame)?.ok_or_else(ended), answers::answer_too_large).map_err(|fault| match fault {
+        ListFault::Read(halt) => halt,
+        ListFault::Refused { rejection, answer, .. } => rejection.refused(&answer),
+        ListFault::Shape { answer, .. } => shape(&answer),
+    })
+}
+
+/// Reads every line of `home`, those taken back among them, and the number of the
+/// document's last link.
+fn every_line(board: &Board, token: &Token, whose: &Whose, home: &str, ty: &str) -> Result<(Vec<Line>, u64), Halt> {
     let is_one = |value: &LinkValue| {
         let [from] = value.from.as_slice() else { return None };
         (value.typed_exactly(ty) && value.to.is_empty() && from.is_unit() && document_of(&from.start).as_deref() == Some(home)).then(|| from.start.clone())
     };
     let mut links: Vec<(String, LinkValue, String)> = Vec::new();
+    let mut last = 0;
     for from in (1..).step_by(LINKS as usize) {
         let addresses: Vec<String> = (from..from + LINKS).map(|n| format!("{home}.0.2.{n}")).collect();
-        let read = answers::link_values(&addresses, |frame| board.op_list(Some(token), frame)?.ok_or_else(ended), answers::answer_too_large).map_err(|fault| match fault {
-            ListFault::Read(halt) => halt,
-            ListFault::Refused { rejection, answer, .. } => rejection.refused(&answer),
-            ListFault::Shape { answer, .. } => shape(&answer),
-        })?;
+        let read = links_at(board, token, &addresses)?;
         // The links of a document are numbered with no gap, and this one is
         // published: an address that no link stands at is past the last.
-        let ends = read.last().is_none_or(Option::is_none);
+        let stand = read.iter().take_while(|link| link.is_some()).count();
+        last = from - 1 + stand as u64;
+        let ends = stand < read.len();
         links.extend(addresses.into_iter().zip(read).filter_map(|(link, value)| {
             let value = value?;
             let atom = is_one(&value)?;
@@ -351,37 +440,48 @@ fn every_line(board: &Board, token: &Token, whose: &Whose, home: &str, ty: &str,
         records.extend(part.iter().zip(atoms).filter_map(|((link, value, _), atom)| {
             let record = parse_allow_line(&atom?).ok()?;
             let sig = record.sig.clone()?;
-            Some((parse_address(link)?, value.retracted_at.is_some() || !standing.contains(link), record, sig))
+            Some((parse_address(link)?, value.retracted_at.is_some(), record, sig))
         }));
     }
-    let keys = keys_at(board, token, records.iter().map(|(_, _, record, _)| &record.line.key));
+    let keys = keys_at(board, token, records.iter().map(|(_, _, record, _)| &record.line.key))?;
     let mut lines = Vec::with_capacity(records.len());
     for (link, taken_back, record, sig) in records {
         let signed = !taken_back && signed_now(board, whose, home, ty, &record.canonical_sigless(), &sig)?;
         lines.push(Line { link, key: keys.get(&record.line.key).cloned(), says: record.line, taken_back, signed });
     }
-    Ok(lines)
+    Ok((lines, last))
 }
 
-/// Reads the keys written at `addresses`: those that the board gives and that
-/// read as one. Each address is asked of alone, since a read of several is
+/// Reads the keys written at `addresses`: those where the board gives a text that
+/// reads as one. Each address is asked of alone, since a read of several is
 /// refused whole where one is withheld.
-pub(crate) fn keys_at<'k>(board: &Board, token: &Token, addresses: impl IntoIterator<Item = &'k Address>) -> BTreeMap<Address, Key> {
+///
+/// # Errors
+///
+/// A read that the board gave no verdict on: what was not read is never taken for
+/// a text that is no key.
+pub(crate) fn keys_at<'k>(board: &Board, token: &Token, addresses: impl IntoIterator<Item = &'k Address>) -> Result<BTreeMap<Address, Key>, Halt> {
     let mut keys: BTreeMap<Address, Option<Key>> = BTreeMap::new();
     for address in addresses {
-        if !keys.contains_key(address) {
-            let text = asked(board, token, &frames::retrieve_i(&[(&address.to_string(), KEY_WIDTH)])).ok().and_then(|v| text_of(&v));
-            keys.insert(address.clone(), text.and_then(|text| Key::parse(&text)));
+        if keys.contains_key(address) {
+            continue;
         }
+        let key = match board.op(Some(token), &frames::retrieve_i(&[(&address.to_string(), KEY_WIDTH)]))? {
+            Answer::Closed => return Err(ended()),
+            Answer::Document(v) if Rejection::of(&v).is_some() => None,
+            Answer::Document(v) => text_of(&v).ok_or_else(|| shape(&v))?.and_then(|text| Key::parse(&text)),
+        };
+        keys.insert(address.clone(), key);
     }
-    keys.into_iter().filter_map(|(address, key)| Some((address, key?))).collect()
+    Ok(keys.into_iter().filter_map(|(address, key)| Some((address, key?))).collect())
 }
 
-/// Returns the text that a read by identity answers, and nothing where a position
-/// of it holds none or a value of more bytes than one.
-fn text_of(v: &serde_json::Value) -> Option<Vec<u8>> {
+/// Returns the text that a read by identity answers: no text where a position of
+/// it holds none or a value of more bytes than one, and nothing for a document that
+/// is no such answer.
+fn text_of(v: &serde_json::Value) -> Option<Option<Vec<u8>>> {
     let one = |value: Option<Vec<u8>>| value.filter(|value| value.len() == 1).map(|value| value[0]);
-    answers::i_delivery_values(v)?.into_iter().map(one).collect()
+    Some(answers::i_delivery_values(v)?.into_iter().map(one).collect())
 }
 
 /// Returns whether `sig` is one of a key that opens the account now, over the

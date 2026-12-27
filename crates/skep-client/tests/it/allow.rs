@@ -3,10 +3,13 @@
 //! The suite holds what no unit test can: that a line lets one exact value out
 //! and no other; that nobody but the owner lets one pass, whatever they write
 //! and wherever; that a line taken back stops the value, in an act that is under
-//! way too, a publication or a merge; what stands after an act that was stopped at each of its writes, and
-//! that a second run writes no second line and no second key; and what a clean
-//! publication asks the board, and how many requests the lines take whoever has
-//! linked to the owner's document.
+//! way too, a publication or a merge, up to the last request before the send; that
+//! the value is stopped whichever of its lines is named; what an act says whose
+//! first send went out and whose answer was lost; that a key which could not be read
+//! is never taken for none; what stands after an act that was stopped at each of its
+//! writes, that it says no more and no less, and that a second run writes no second
+//! line and no second key; and what a clean publication asks the board, and how many
+//! requests the lines take whoever has linked to the owner's document.
 
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -18,7 +21,8 @@ use skep_client::address::parse_address;
 use skep_client::allow::values::{in_document, Values};
 use skep_client::allow::Lines;
 use skep_client::board::{acked_addr, frames, Answer, Board, Scope, Token};
-use skep_client::ceremony::allow_line::{take_back, write, NoPlace, Place, TakenBack, Unfinished, Written};
+use skep_client::ceremony::allow_line::{take_back, write, Named, NoPlace, Place, TakenBack, Unfinished, Written};
+use skep_client::ceremony::policy::{set_policy, PolicyRefusal};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::ceremony::hire::{hire, HireOptions};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
@@ -104,6 +108,16 @@ fn let_pass(board: &Board, session: &Session<'_>, signer: &dyn Signer, document:
     let place = Place::of(board, session.account()).expect("the owner's own place");
     let found = values(board, session.token(), &place, document);
     write(board, session, signer, &place, &found.values[n], None)
+}
+
+/// Takes back what counts for the value of the line at `line`.
+fn stopped_by(board: &Board, session: &Session<'_>, signer: &dyn Signer, line: &Address) -> Result<TakenBack, Unfinished> {
+    take_back(board, session, signer, &Place::of(board, session.account()).expect("the owner's own place"), Named::Line(line))
+}
+
+/// What a take-back answers that this run made, or that was made before.
+fn back(line: &Address, now: bool) -> Result<TakenBack, Unfinished> {
+    Ok(TakenBack { line: line.clone(), now, unlike: Vec::new() })
 }
 
 fn line_of(written: Written) -> Address {
@@ -295,8 +309,8 @@ fn an_older_line_and_a_copy_of_one_count_no_more() {
     let one = wire_line(board, &signed, &device, HOME, &first).unwrap_or_else(|e| panic!("{e}"));
     let two = wire_line(board, &signed, &device, HOME, &a_line(&value, key, &at, Some(&addr(&one)))).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(now(), Some(two.clone()), "the newer one counts");
-    assert_eq!(take_back(board, &session, &device, &addr(&two)), Ok(TakenBack::Now));
-    assert_eq!(take_back(board, &session, &device, &addr(&two)), Ok(TakenBack::Already));
+    assert_eq!(stopped_by(board, &session, &device, &addr(&two)), back(&addr(&two), true));
+    assert_eq!(stopped_by(board, &session, &device, &addr(&two)), back(&addr(&two), false));
     assert_eq!(now(), None, "taken back, and the older one stays away");
     let copy = wire_line(board, &signed, &device, HOME, &first).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(now(), None, "a copy of the first, {copy}, names nothing it replaces");
@@ -310,6 +324,35 @@ fn an_older_line_and_a_copy_of_one_count_no_more() {
     let found = values(board, &signed, &place, &draft);
     let dead = write(board, &session, &device, &place, &found.values[0], Day::new("2026-01-02").as_ref()).unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(&dead, Written::Line { replaces: Some(old), .. } if *old == line), "{dead:?}");
+    // The value is stopped by any address of its lines, the first one kept too: it
+    // is the one that counts that is taken back, and named.
+    let dead = line_of(dead);
+    assert_eq!(now(), Some(dead.to_string()));
+    for (named, first) in [(addr(&one), true), (addr(&copy), false), (line.clone(), false), (dead.clone(), false)] {
+        assert_eq!(stopped_by(board, &session, &device, &named), back(&dead, first), "by {named}");
+        assert_eq!(now(), None, "by {named}");
+    }
+    session.close().expect("closed");
+}
+
+/// TWO KEYS FOR ONE VALUE, as two runs at one moment leave them: the line that is
+/// taken back by its address leaves the other named, since nothing tells without the
+/// value that both are for it; and by the value itself it is stopped, and no more is
+/// named.
+#[test]
+fn a_line_under_another_key_is_named_where_the_value_is_not_at_hand() {
+    let (_dir, _sd, board, device, session, signed, _bare) = claimed_and_signed_in(1);
+    let (value, other) = (token("D1K2"), token("D1K3"));
+    let mut written = |value: &str, key: [u8; 32]| addr(&wire_line(board, &signed, &device, HOME, &a_line(value, key, &key_draft(board, &signed, ACCOUNT, key), None)).unwrap_or_else(|e| panic!("{e}")));
+    let (one, two, third) = (written(&value, [1; 32]), written(&value, [2; 32]), written(&other, [2; 32]));
+    assert_eq!(by(board, &signed, ACCOUNT, &value), Some(one.to_string()), "the first counts");
+    assert_eq!(stopped_by(board, &session, &device, &one), Ok(TakenBack { line: one.clone(), now: true, unlike: vec![two.clone(), third.clone()] }));
+    assert_eq!(by(board, &signed, ACCOUNT, &value), None, "a second first line counts for nothing");
+    let place = Place::of(board, ACCOUNT).expect("the owner's");
+    let draft = draft_of(board, &signed, &format!("a page {other} \n"));
+    let found = values(board, &signed, &place, &draft);
+    assert_eq!(take_back(board, &session, &device, &place, Named::Value(&found.values[0])), back(&third, true));
+    assert_eq!(by(board, &signed, ACCOUNT, &other), None);
     session.close().expect("closed");
 }
 
@@ -392,13 +435,13 @@ fn a_line_taken_back_stops_a_publication_that_is_under_way() {
                 Meddle::Refuse
             });
         } else {
-            assert_eq!(take_back(board, &session, &device, &line), Ok(TakenBack::Now));
+            assert_eq!(stopped_by(board, &session, &device, &line), back(&line, true));
         }
         let before = board.health().expect("health").log_position();
         let Sent::Refused(Refusal::LeakGate(stopped)) = publication::send(&p, &inputs, &mut request).expect("answered") else { panic!("stopped") };
         assert_eq!((stopped.matches.len(), stopped.let_pass.len()), (1, 0));
         assert_eq!(*sent.lock().expect("a count"), usize::from(lose_the_first), "no second send");
-        assert_eq!(matches!(stopped.out, Out::NotKnown(_)), lose_the_first, "{:?}", stopped.out);
+        assert_eq!(matches!(stopped.out, Out::Sent(_)), lose_the_first, "{:?}", stopped.out);
         let Answer::Document(v) = board.op(None, &frames::doc_metadata(&[format!("{draft}")])).expect("read") else { panic!("closed") };
         assert_eq!(sole(&v)["code"], "withheld", "the draft is no stranger's to read");
         if !lose_the_first {
@@ -406,6 +449,185 @@ fn a_line_taken_back_stops_a_publication_that_is_under_way() {
         }
         assert!(!stopped.to_string().contains(&value), "and no word of it is told");
     }
+    session.close().expect("closed");
+}
+
+/// EACH READ OF THE LINES ENDS WITH WHETHER THEY STAND: a line taken back ahead of
+/// any of its requests, the last among them, lets nothing pass; and a line written
+/// ahead of one is among those that were read.
+#[test]
+fn a_line_taken_back_while_the_lines_are_read_lets_nothing_pass() {
+    let (dir, sd, board, device, session, signed, bare) = claimed_and_signed_in(1);
+    let value = token("L4R5");
+    let draft = draft_of(board, &bare, &format!("a page {value} \n"));
+    let hand = || key_file(&FileStore::open(dir.path().join("store")), &Signer::fingerprint(&device)).signer();
+    let (cut, says) = meddled(origin_of(sd.port()), |_| Meddle::Pass);
+    cut.board_term().expect("the head, once");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    // What a read of the lines answers, where `act` is done ahead of its `n`th request.
+    let read = |n: usize, act: Box<dyn Fn() + Send>| {
+        asked.lock().expect("the log").clear();
+        let log = asked.clone();
+        *says.lock().expect("the word") = Box::new(move |frame| {
+            let mut log = log.lock().expect("the log");
+            log.push(frame["op"].as_str().unwrap_or("-").to_string());
+            if log.len() == n + 1 {
+                act();
+            }
+            Meddle::Pass
+        });
+        by(&cut, &signed, ACCOUNT, &value)
+    };
+    let mut line = line_of(let_pass(board, &session, &device, &draft, 0).unwrap_or_else(|e| panic!("{e}")));
+    assert_eq!(read(99, Box::new(|| ())), Some(line.to_string()));
+    let requests = asked.lock().expect("the log").clone();
+    assert_eq!(requests.last().map(String::as_str), Some("read_link"), "{requests:?}");
+    for n in 0..requests.len() {
+        let (origin, token, hand, gone) = (origin_of(sd.port()), signed.clone(), hand(), line.to_string());
+        let taken = move || drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &token, &hand, ACCOUNT, HOME, &gone).expect("taken back"));
+        assert_eq!(read(n, Box::new(taken)), None, "ahead of request {n} of {requests:?}");
+        line = line_of(let_pass(board, &session, &device, &draft, 0).unwrap_or_else(|e| panic!("{e}")));
+    }
+    // One that takes its place meanwhile, and is taken back: the older one stands,
+    // and counts no more.
+    let last = requests.len() - 1;
+    let key = [5u8; 32];
+    let newer = a_line(&value, key, &key_draft(board, &signed, ACCOUNT, key), Some(&line));
+    let (origin, token, hand) = (origin_of(sd.port()), signed.clone(), hand());
+    let replaced = move || {
+        let board = Board::new(origin.clone(), PlainHttp::new());
+        let newer = wire_line(&board, &token, &hand, HOME, &newer).expect("written");
+        wire_nullify(&board, &token, &hand, ACCOUNT, HOME, &newer).expect("taken back");
+    };
+    assert_eq!(read(last, Box::new(replaced)), None, "the lines were read again");
+    session.close().expect("closed");
+}
+
+/// WHAT WENT OUT IS SAID THOUGH ITS ANSWER WAS LOST: the send landed, and the next
+/// look at the lines finds none, since the line was taken back or since nothing
+/// answers for a moment. The act is told as done, with the value, its place and the
+/// line that let it out, and nobody hears that nothing was found.
+#[test]
+fn a_publication_whose_answer_was_lost_says_what_it_gave_out() {
+    let (dir, sd, board, device, session, signed, bare) = claimed_and_signed_in(1);
+    for taken_back in [false, true] {
+        let value = token(if taken_back { "S1T2" } else { "S1T3" });
+        let page = format!("a page {value} \n");
+        let draft = draft_of(board, &bare, &page);
+        let line = line_of(let_pass(board, &session, &device, &draft, 0).unwrap_or_else(|e| panic!("{e}")));
+        let (cut, says) = meddled(origin_of(sd.port()), |_| Meddle::Pass);
+        let p = Publisher::new(&cut, &signed, ACCOUNT, &device, &NO_KEYS);
+        let (inputs, request) = built(&p, &draft, page.len() as u64);
+        let mut request = request.expect("let pass, and built");
+        let hand = key_file(&FileStore::open(dir.path().join("store")), &Signer::fingerprint(&device)).signer();
+        let (origin, session_token, gone) = (origin_of(sd.port()), signed.clone(), line.to_string());
+        let mut since = None;
+        *says.lock().expect("the word") = Box::new(move |frame| {
+            if frame["op"] == "publish" && since.is_none() {
+                since = Some(0);
+                return Meddle::Lose;
+            }
+            let Some(n) = &mut since else { return Meddle::Pass };
+            *n += 1;
+            match (*n, taken_back) {
+                (1, true) => drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &session_token, &hand, ACCOUNT, HOME, &gone).expect("taken back")),
+                (1, false) => return Meddle::Refuse,
+                _ => {}
+            }
+            Meddle::Pass
+        });
+        let Sent::Acknowledged(ack) = publication::send(&p, &inputs, &mut request).expect("answered") else { panic!("it stands") };
+        let said = request.answer.as_ref().expect("judged").said();
+        assert_eq!((said.let_pass.len(), said.let_pass[0].by.clone(), said.none_found()), (1, line, None), "taken back: {taken_back}");
+        let Answer::Document(v) = board.op(None, &frames::retrieve_v(&ack.member.to_string(), 1, page.len() as u64)).expect("read") else { panic!("closed") };
+        assert!(v.to_string().contains(&value), "which a stranger reads: {v}");
+    }
+    session.close().expect("closed");
+}
+
+/// A KEY THAT COULD NOT BE READ IS NOT NONE. While the read of it fails no line lets
+/// anything pass, and why is said; the owner's act writes nothing, where it would
+/// else write a second key or a line that names nothing; and nothing is taken back
+/// on the word that nothing was found. An address that holds no key is told apart:
+/// its line lets nothing pass, by name, and every other one counts.
+#[test]
+fn a_key_that_could_not_be_read_is_never_taken_for_none() {
+    let (_dir, sd, board, device, session, signed, bare) = claimed_and_signed_in(1);
+    let value = token("K7E8");
+    let draft = draft_of(board, &bare, &format!("a page {value} \n"));
+    let line = line_of(let_pass(board, &session, &device, &draft, 0).unwrap_or_else(|e| panic!("{e}")));
+    let (cut, _) = meddled(origin_of(sd.port()), |frame| if frame["op"] == "retrieve_i" && frame["spans"][0]["width"] == "0.82" || frame["spans"][0]["width"] == "82" { Meddle::Refuse } else { Meddle::Pass });
+    let lines = Lines::read_for(&cut, &signed, ACCOUNT);
+    assert!(lines.by(value.as_bytes()).is_none() && lines.read().unread.is_some_and(|why| why.contains("the line is down")), "{lines:?}");
+    let place = Place::of(board, ACCOUNT).expect("the owner's");
+    let before = (lines_and_keys(board, &signed), board.health().expect("health").log_position());
+    let found = values(board, &signed, &place, &draft);
+    let dead = Day::new("2026-01-02");
+    let stopped = write(&cut, &session, &device, &place, &found.values[0], dead.as_ref()).expect_err("nothing to write on");
+    assert!(!stopped.wrote && stopped.to_string().contains("Nothing was written."), "{stopped}");
+    let stopped = take_back(&cut, &session, &device, &place, Named::Value(&found.values[0])).expect_err("nothing to go by");
+    assert!(!stopped.wrote && stopped.to_string().contains("could not be read"), "{stopped}");
+    assert_eq!((lines_and_keys(board, &signed), board.health().expect("health").log_position()), before, "nothing was written");
+
+    let junk = wire_line(board, &signed, &device, HOME, &a_line(&token("N0N0"), [3; 32], &format!("{HOME}.0.1.1"), None)).unwrap_or_else(|e| panic!("{e}"));
+    let lines = Lines::read_for(board, &signed, ACCOUNT);
+    assert_eq!((lines.by(value.as_bytes()), lines.read().unread, lines.read().without_key), (Some(line), None, vec![addr(&junk)]));
+    assert!(lines.read().told().is_some_and(|told| told.contains(&junk) && told.contains("lets nothing pass")), "{:?}", lines.read().told());
+    session.close().expect("closed");
+}
+
+/// A POLICY WHOSE ANSWER WAS LOST is asked for once more, and says what it gave
+/// out; and one whose line was taken back meanwhile goes out no second time.
+#[test]
+fn a_policy_whose_answer_was_lost_says_what_it_gave_out() {
+    let (dir, sd, board, device, session, signed, bare) = claimed_and_signed_in(1);
+    let digits = |text: &str| skep_registry::Digits::new(text).expect("digits");
+    let policy = |contact: &str| {
+        skep_registry::encode_policy(&skep_registry::AdmissionPolicy {
+            admission: skep_registry::Admission::Open,
+            approval: "officer".into(),
+            intake: Vec::new(),
+            intake_rate: digits("60"),
+            intake_window: digits("3600"),
+            intake_per_device: digits("3"),
+            collection_interval: digits("1209600"),
+            stale_request_interval: digits("2592000"),
+            transcription_interval: digits("3600"),
+            contact: contact.into(),
+            sponsors: None,
+            grounds: vec!["One.".into()],
+        })
+    };
+    let (cut, says) = meddled(origin_of(sd.port()), |_| Meddle::Pass);
+    let as_door = handshake(&cut, Scope::Content, &device, 1, Site::Console).expect("a session");
+    for (n, (lands, taken_back)) in [(true, false), (true, true), (false, true)].into_iter().enumerate() {
+        let value = token(&format!("P{n}Q{n}"));
+        let line = line_of(let_pass(board, &session, &device, &draft_of(board, &bare, &format!("{value}\n")), 0).unwrap_or_else(|e| panic!("{e}")));
+        let hand = key_file(&FileStore::open(dir.path().join("store")), &Signer::fingerprint(&device)).signer();
+        let (origin, token, gone) = (origin_of(sd.port()), signed.clone(), line.to_string());
+        let mut lost = false;
+        *says.lock().expect("the word") = Box::new(move |frame| {
+            if frame["op"] != "publish" || std::mem::replace(&mut lost, true) {
+                return Meddle::Pass;
+            }
+            if taken_back && !lands {
+                wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &token, &hand, ACCOUNT, HOME, &gone).expect("taken back");
+            }
+            if lands { Meddle::Lose } else { Meddle::Refuse }
+        });
+        let set = set_policy(&cut, &as_door, &device, policy(&format!("me {value}")).as_bytes(), &NO_KEYS);
+        let what = format!("lands: {lands}, taken back: {taken_back}");
+        if lands {
+            let set = set.unwrap_or_else(|e| panic!("{what}: {e}"));
+            let said = set.said.expect("what went out");
+            assert_eq!((set.published, said.let_pass.len(), said.let_pass[0].by.clone()), (true, 1, line), "{what}");
+        } else {
+            let Err(PolicyRefusal::LeakGate(stopped)) = set else { panic!("{what}: {set:?}") };
+            assert!(matches!(stopped.out, Out::Sent(_)) && stopped.matches.len() == 1, "{what}: {stopped}");
+        }
+    }
+    *says.lock().expect("the word") = Box::new(|_| Meddle::Pass);
+    as_door.close().expect("closed");
     session.close().expect("closed");
 }
 
@@ -420,8 +642,9 @@ fn a_line_taken_back_stops_a_merge_that_is_under_way() {
         Never,
         Composed,
         FirstSendLost,
+        FirstAnswerLost,
     }
-    for when in [When::Never, When::Composed, When::FirstSendLost] {
+    for when in [When::Never, When::Composed, When::FirstSendLost, When::FirstAnswerLost] {
         let dir = tempfile::tempdir().expect("a folder");
         let shot = draft_shot(dir.path(), "the cat sat", &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "big " }, Staged::Own { from: 5, text: "cat sat" }]);
         let (board, device) = (&shot.board, &shot.device);
@@ -435,19 +658,30 @@ fn a_line_taken_back_stops_a_merge_that_is_under_way() {
         let (count, origin, token) = (sent.clone(), board.dialed().clone(), session.token().clone());
         let hand = key_file(&FileStore::open(dir.path().join("store")), &Signer::fingerprint(device)).signer();
         let taken = line.to_string();
+        let mut answer_lost = false;
         *says.lock().expect("the word") = Box::new(move |frame| {
+            let taken_back = || drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &token, &hand, ACCOUNT, HOME, &taken).expect("taken back"));
+            if std::mem::take(&mut answer_lost) {
+                taken_back();
+            }
             if frame["op"] != "publish" {
                 return Meddle::Pass;
             }
             *count.lock().expect("a count") += 1;
-            if when != When::FirstSendLost {
-                return Meddle::Pass;
+            match when {
+                When::FirstSendLost => {
+                    taken_back();
+                    Meddle::Refuse
+                }
+                When::FirstAnswerLost => {
+                    answer_lost = true;
+                    Meddle::Lose
+                }
+                _ => Meddle::Pass,
             }
-            wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &token, &hand, ACCOUNT, HOME, &taken).expect("taken back");
-            Meddle::Refuse
         });
         if when == When::Composed {
-            assert_eq!(take_back(board, &session, device, &line), Ok(TakenBack::Now));
+            assert_eq!(stopped_by(board, &session, device, &line), back(&line, true));
         }
         let land = || merge::land(&cut, &merged, Landing::Shot { merger: Merger::new(session.token(), session.account(), device, &NO_KEYS), draft: None, answers: Answers::default(), journal: None });
         let landed = land();
@@ -465,11 +699,16 @@ fn a_line_taken_back_stops_a_merge_that_is_under_way() {
                 let Ok(Landed::Member { said: None, .. }) = land() else { panic!("found standing") };
                 assert_eq!(*sent.lock().expect("a count"), 1);
             }
+            When::FirstAnswerLost => {
+                let Ok(Landed::Member { address, said: Some(said), .. }) = &landed else { panic!("{landed:?}") };
+                assert_eq!((address.to_string(), said.let_pass.len(), said.none_found()), (member.clone(), 1, None), "what stands is said, with what it gave out");
+                assert!(public(&value) && *sent.lock().expect("a count") == 1, "and it was sent once");
+            }
             _ => {
                 let Err(merge::Refusal::LeakGate(stopped)) = landed else { panic!("{when:?}: {landed:?}") };
                 assert_eq!((stopped.matches.len(), stopped.let_pass.len()), (1, 0));
                 assert_eq!(*sent.lock().expect("a count"), usize::from(when == When::FirstSendLost), "{when:?}: no second send");
-                assert_eq!(matches!(stopped.out, Out::NotKnown(_)), when == When::FirstSendLost, "{when:?}: {:?}", stopped.out);
+                assert_eq!(matches!(stopped.out, Out::Sent(_)), when == When::FirstSendLost, "{when:?}: {:?}", stopped.out);
                 assert!(!public(&value) && !stopped.to_string().contains(&value), "{when:?}");
             }
         }
@@ -477,80 +716,113 @@ fn a_line_taken_back_stops_a_merge_that_is_under_way() {
     }
 }
 
-/// STOPPED AT EACH OF ITS WRITES, whether the board never saw the write or its
-/// answer was lost, `allow` says what stands, and the same act again ends with one
-/// line and one key; and so does `--undo`.
+/// How the line to the board fails at one write of an act.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Fails {
+    /// The write never arrives.
+    Once,
+    /// It is done, and its answer is lost.
+    AnswerOnce,
+    /// Neither it nor anything after it arrives.
+    FromThenOn,
+    /// It is done, its answer is lost, and nothing after it arrives.
+    AnswerAndFromThenOn,
+}
+
+/// Has the `n`th write that `dialer` is given fail so, and lets all else by.
+fn fails_at(says: &Mutex<Says>, n: usize, how: Fails) {
+    let (mut writes, mut down) = (0, false);
+    *says.lock().expect("the word") = Box::new(move |frame| {
+        if down {
+            return Meddle::Refuse;
+        }
+        writes += usize::from(is_write(frame));
+        if !is_write(frame) || writes != n + 1 {
+            return Meddle::Pass;
+        }
+        down = matches!(how, Fails::FromThenOn | Fails::AnswerAndFromThenOn);
+        if matches!(how, Fails::AnswerOnce | Fails::AnswerAndFromThenOn) { Meddle::Lose } else { Meddle::Refuse }
+    });
+}
+
+/// STOPPED AT EACH OF ITS WRITES, `allow` SAYS WHAT STANDS: one that fails for a
+/// moment is asked for once more and the act is done; where nothing answers from
+/// then on it says what it knows to stand, and of the rest that nobody knows; and that
+/// nothing was written only where that is so. The same act again ends with one line,
+/// one record and one key; and so does `--undo`. This is a first line, whose key is
+/// made on the way.
 #[test]
-fn an_act_stopped_at_any_of_its_writes_is_gone_on_with_and_leaves_nothing_twice() {
-    for lose in [false, true] {
-        for at in 0..4 {
-            let dir = tempfile::tempdir().expect("a folder");
-            let sd = spawn(&dir.path().join("board"), true);
-            let store = FileStore::open(dir.path().join("store"));
-            let device = keygen(&store, "a laptop");
-            let plain = Board::new(origin_of(sd.port()), PlainHttp::new());
-            claim(&plain, &store, &dir.path().join("anchors"));
-            let device = key_file(&store, &device).signer();
+fn a_first_line_stopped_at_any_write_says_what_stands_and_leaves_nothing_twice() {
+    stopped_at_each_write(false);
+}
+
+/// The same of a later line, whose key stands already.
+#[test]
+fn a_later_line_stopped_at_any_write_says_what_stands_and_leaves_nothing_twice() {
+    stopped_at_each_write(true);
+}
+
+fn stopped_at_each_write(later: bool) {
+    for how in [Fails::Once, Fails::AnswerOnce, Fails::FromThenOn, Fails::AnswerAndFromThenOn] {
+        for at in 0..(if later { 2 } else { 4 }) {
+            let (_dir, sd, plain, device, session, signed, bare) = claimed_and_signed_in(1);
             let value = token("V7W8");
-            let bare = crate::common::bare(&plain, 1);
-            let draft = draft_of(&plain, &bare, &format!("a page {value} \n"));
-            let writes = Arc::new(Mutex::new(0));
-            let count = writes.clone();
-            let (cut, says) = meddled(origin_of(sd.port()), |_| Meddle::Pass);
-            let session = handshake(&cut, Scope::Content, &device, 1, Site::Session).expect("a session");
-            *says.lock().expect("the word") = Box::new(move |frame| {
-                if !is_write(frame) {
-                    return Meddle::Pass;
-                }
-                let mut n = count.lock().expect("a count");
-                *n += 1;
-                match (*n - 1 == at, lose) {
-                    (true, true) => Meddle::Lose,
-                    (true, false) => Meddle::Refuse,
-                    _ => Meddle::Pass,
-                }
-            });
-            let first = let_pass(&cut, &session, &device, &draft, 0);
-            let stopped_at = format!("write {at}, lost: {lose}");
-            match &first {
-                Err(stop) => {
-                    let said = stop.to_string();
-                    assert!(!said.contains(&value) && !said.contains("skep-allow-key-v1:"), "{stopped_at}: {said}");
-                    let stands = lines_and_keys(&plain, session.token());
-                    assert_eq!(said.contains("Nothing was written."), stands == (0, 0) && at == 0, "{stopped_at}: {stands:?}: {said}");
-                    assert_eq!(stands.0, 0, "{stopped_at}: a stop says that no line was written, and none was: {said}");
-                }
-                Ok(Written::Line { .. }) => assert!(lose, "{stopped_at}: a lost answer is read back"),
-                other => panic!("{stopped_at}: {other:?}"),
+            if later {
+                let other = draft_of(plain, &bare, &format!("a page {} \n", token("V7W9")));
+                line_of(let_pass(plain, &session, &device, &other, 0).unwrap_or_else(|e| panic!("{e}")));
             }
-            let again = let_pass(&cut, &session, &device, &draft, 0).unwrap_or_else(|e| panic!("{stopped_at}: {e}"));
-            assert_eq!(lines_and_keys(&plain, session.token()), (1, 1), "{stopped_at}: one line and one key");
+            let draft = draft_of(plain, &bare, &format!("a page {value} \n"));
+            let (cut, says) = meddled(origin_of(sd.port()), |_| Meddle::Pass);
+            let through = handshake(&cut, Scope::Content, &device, 1, Site::Session).expect("a session");
+            let place = Place::of(plain, ACCOUNT).expect("the owner's");
+            let found = values(plain, &signed, &place, &draft);
+            let head = || plain.health().expect("health").log_position();
+            let before = (lines_and_keys(plain, &signed), head());
+            fails_at(&says, at, how);
+            let first = write(&cut, &through, &device, &place, &found.values[0], None);
+            let stopped_at = format!("later: {later}, write {at}, {how:?}");
+            *says.lock().expect("the word") = Box::new(|_| Meddle::Pass);
+            match &first {
+                Ok(Written::Line { .. }) => assert!(matches!(how, Fails::Once | Fails::AnswerOnce), "{stopped_at}"),
+                Ok(other) => panic!("{stopped_at}: {other:?}"),
+                // It never reached the board, which is known.
+                Err(stop) if stop.to_string().contains("Nothing was written") => assert!(!stop.wrote && head() == before.1 && at == 0 && !later && how == Fails::FromThenOn, "{stopped_at}: {stop}"),
+                Err(stop) => {
+                    assert!(matches!(how, Fails::FromThenOn | Fails::AnswerAndFromThenOn), "{stopped_at}: {stop}");
+                    let (said, now) = (stop.to_string(), lines_and_keys(plain, &signed));
+                    assert!(!said.contains(&value) && !said.contains("skep-allow-key-v1:"), "{stopped_at}: {said}");
+                    assert!(stop.wrote && said.contains("Run the same line again"), "{stopped_at}: {said}");
+                    assert_eq!(said.contains("the private draft") || said.contains("The private draft"), !later, "{stopped_at}: the draft is named: {said}");
+                    assert_eq!(said.contains("Whether the line was written is not known"), at + 2 >= if later { 2 } else { 4 }, "{stopped_at}: {said}");
+                    assert!(now.0 == before.0 .0 || !said.contains("No line was written"), "{stopped_at}: {said}");
+                    assert!(now.1 == before.0 .1 || !said.contains("is empty") && !said.contains("makes its own"), "{stopped_at}: {said}");
+                }
+            }
+            let again = let_pass(&cut, &through, &device, &draft, 0).unwrap_or_else(|e| panic!("{stopped_at}: {e}"));
+            assert_eq!(lines_and_keys(plain, &signed), (before.0 .0 + 1, 1), "{stopped_at}: one line more, and one key");
             let line = match again {
                 Written::Line { line, .. } | Written::Unchanged { line } => line,
             };
-            let records = |board: &Board| {
-                let Answer::Document(v) = board.op(None, &frames::span_set(HOME)).expect("read") else { panic!("closed") };
-                v["set"][0]["width"].clone()
+            let records = || {
+                let Answer::Document(v) = plain.op(None, &frames::retrieve_v(HOME, 1, 60)).expect("read") else { panic!("closed") };
+                v.to_string().matches("allow-line").count()
             };
-            let held = records(&plain);
-            // And taken back, stopped the same two ways.
-            let cut_once = Arc::new(Mutex::new(false));
-            *says.lock().expect("the word") = Box::new(move |frame| {
-                let mut done = cut_once.lock().expect("a flag");
-                if frame["op"] != "nullify" || std::mem::replace(&mut *done, true) {
-                    return Meddle::Pass;
+            assert_eq!(records(), before.0 .0 + 1, "{stopped_at}: and one record");
+            // And taken back, stopped in the same ways.
+            fails_at(&says, 0, how);
+            let first = stopped_by(&cut, &through, &device, &line);
+            *says.lock().expect("the word") = Box::new(|_| Meddle::Pass);
+            match how {
+                Fails::Once | Fails::AnswerOnce => assert_eq!(first, back(&line, true), "{stopped_at}"),
+                Fails::FromThenOn | Fails::AnswerAndFromThenOn => {
+                    let said = first.expect_err("stopped").to_string();
+                    assert!(said.contains("was taken back is not known") && said.contains(&format!("`skep allow --undo {line}`")), "{stopped_at}: {said}");
                 }
-                if lose { Meddle::Lose } else { Meddle::Refuse }
-            });
-            let first = take_back(&cut, &session, &device, &line);
-            assert_eq!(first.is_ok(), lose, "{stopped_at}: {first:?}");
-            if let Err(stop) = first {
-                assert!(stop.to_string().contains("was not taken back, and lets its value pass still"), "{stop}");
-                assert!(by(&plain, session.token(), ACCOUNT, &value).is_some(), "as it says");
             }
-            assert!(take_back(&cut, &session, &device, &line).is_ok());
-            assert_eq!(by(&plain, session.token(), ACCOUNT, &value), None);
-            assert_eq!(records(&plain), held, "no record written twice");
+            assert!(stopped_by(&cut, &through, &device, &line).is_ok());
+            assert_eq!(by(plain, &signed, ACCOUNT, &value), None);
+            assert_eq!(records(), before.0 .0 + 1, "no record written twice");
+            through.close().expect("closed");
             session.close().expect("closed");
         }
     }
@@ -596,7 +868,7 @@ fn a_clean_act_asks_nothing_of_lines_and_strangers_links_cost_nothing() {
         wire_link(board, &as_stranger, &stranger, &theirs, &home, &[home.clone()], &[to], &[ty.to_string()]).unwrap_or_else(|e| panic!("{e}"));
     }
     assert_eq!(read(&signed), before, "as many requests as before");
-    assert!(before <= 8, "{before} requests");
+    assert!(before <= 9, "{before} requests");
     session.close().expect("closed");
 }
 

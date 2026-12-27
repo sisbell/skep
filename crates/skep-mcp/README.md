@@ -238,11 +238,13 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   own, which `skep allow` writes at a terminal; no tool here writes one, or takes
   one back. The first `publication_confirm` or `merge_land` that meets such a
   value sends nothing and answers `restated` with `let_pass`: each value's kind,
-  its place and `by`, the line's address. The next one sends, and its answer has
-  `let_pass` again, `not_looked_into`, and `none_found`, the sentence where
-  nothing was found and `null` where something was let pass. The agent is asked
-  no report of it; the log gets one line, for the person. A line that was taken
-  back stops the value again, in a call under way too.
+  its place and `by`, the line's address, and beside it `not_looked_into`, the
+  words the board withholds. The next one sends, and its answer has both again,
+  and `none_found`, the sentence where nothing was found and `null` where
+  something was let pass. A send whose answer was lost says the same once it is
+  found to have landed. The agent is asked no report of it; the log gets one line,
+  for the person. A line that was taken back stops the value again, in a call
+  under way too.
 - **A refusal as a result.** The board's verdict on a frame comes back as
   data, `isError: false`; `isError` means the shell could not get the
   board's verdict — among the causes, a board not answering and a frame the

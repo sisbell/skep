@@ -31,9 +31,9 @@ use serde_json::{json, Map, Value};
 
 use super::statement::commit_of;
 use super::uploads::Room;
-use super::Plan;
+use super::{Plan, THE_PATH, THE_TARGET};
 use crate::hex;
-use crate::leak_gate::{judged_by, lines_read, none_found, LetPass, Match, Out, Place, Stopped, Unjudged, Unlooked, LET_PASS, LIST, UNSPELLED, VERSION};
+use crate::leak_gate::{judged_by, lines_read, none_found, LetPass, Match, Out, Place, Stopped, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
 use crate::media::upload::Upload;
 use crate::share::Grantee;
 use crate::sheet::shell_word;
@@ -108,11 +108,24 @@ impl Plan {
     /// What a line of the owner's lets pass is said here too, apart from the
     /// rest (PUB-2951).
     pub fn found(&self) -> Vec<String> {
+        let mut lines = self.passes();
+        lines.extend(self.met());
+        lines
+    }
+
+    /// Says what a line of the owner's lets pass.
+    fn passes(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if !self.let_pass.is_empty() {
-            lines.push(sentence_of(LET_PASS) + ":");
+            lines.push(if self.published { WOULD_GO_OUT } else { STAYS_PRIVATE }.to_string());
             lines.extend(self.let_pass.iter().map(|one| format!("  {one}")));
         }
+        lines
+    }
+
+    /// Says what was found that no line lets pass, and what could not be judged.
+    pub(in crate::tree) fn met(&self) -> Vec<String> {
+        let mut lines = Vec::new();
         if self.matches.is_empty() && self.not_judged.is_empty() {
             return lines;
         }
@@ -131,7 +144,7 @@ impl Plan {
             lines.push("A private import is told this and goes on: what it brings in stays on this board for good, for whoever can read the tree.".to_string());
             lines.push("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and that the import is a private one. What is done next is that person's to say.".to_string());
         }
-        let stopped = Stopped { matches: self.matches.clone(), unjudged: self.not_judged.clone(), unlooked: Vec::new(), let_pass: Vec::new(), lines: self.lines.clone(), out: Out::Nothing };
+        let stopped = Stopped { matches: self.matches.clone(), unjudged: self.not_judged.clone(), unlooked: Vec::new(), let_pass: Vec::new(), lines: self.lines.clone(), out: Out::Nothing, only_merged: false };
         lines.extend(stopped.acts_on_files(&|place| self.to_allow(place)).iter().enumerate().map(|(n, act)| format!("  {}. {act}", n + 1)));
         lines
     }
@@ -139,10 +152,15 @@ impl Plan {
     /// Returns the line by which `skep allow` finds what stands at `place`, to be
     /// typed anywhere on this machine: the file by its whole path, or by its path
     /// in the commit from the repository's root; and all that was read where the
-    /// path is not spelled as it stands. Nothing where a name in it is a secret.
+    /// path is not spelled as it stands, or where the match stands in a path or in
+    /// what a symlink points to. Nothing for any other name, which `skep allow` looks
+    /// through no thing for, and nothing where a name in the line is a secret.
     fn to_allow(&self, place: &Place) -> Option<String> {
-        let Place::File { path, .. } = place else { return None };
-        let spelled = !path.ends_with(UNSPELLED) && !path.contains('\\');
+        let (path, spelled) = match place {
+            Place::File { path, .. } => (path.as_str(), !path.ends_with(UNSPELLED) && !path.contains('\\')),
+            Place::Thing(what) if what.starts_with(THE_PATH) || what.starts_with(THE_TARGET) => ("", false),
+            _ => return None,
+        };
         let line = match &self.source.origin {
             Origin::Folder(folder) => {
                 let at = if spelled { folder.real.join(path) } else { folder.real.clone() };
@@ -631,15 +649,20 @@ const STOPPED: &str = "If it stops after its first write, a private tree with no
 
 /// Returns `text` as a sentence: a capital first, and a stop at its end.
 pub(in crate::tree) fn sentence(text: &str) -> String {
-    let said = sentence_of(text);
-    if said.ends_with('.') { said } else { said + "." }
+    let mut chars = text.chars();
+    let mut said: String = chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default();
+    if !said.ends_with('.') {
+        said.push('.');
+    }
+    said
 }
 
-/// Returns `text` with a capital, and no stop.
-fn sentence_of(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
+/// What is said of matches that a line lets pass, ahead of them, where the import
+/// would publish them.
+const WOULD_GO_OUT: &str = "What follows looks like a secret, and a published import would give it out for good all the same, since the owner let it pass; the line named takes that back, with `skep allow --undo` and its address:";
+
+/// The same where the import is a private one, which publishes nothing.
+const STAYS_PRIVATE: &str = "What follows looks like a secret, and the owner let it pass: this import gives it to nobody but whoever can read the tree, and an act that publishes it is not stopped for it. The line named takes that back, with `skep allow --undo` and its address:";
 
 /// The check for secrets, as the document of a run that it stopped names it.
 pub(in crate::tree) fn the_check() -> Value {

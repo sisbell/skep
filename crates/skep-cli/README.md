@@ -404,9 +404,11 @@ or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's
 address, or `skep allow <path>`, a file or a folder here, or with `--git
 <revision>` a path as that commit stores it, from the repository's root, looks
 through what is named and lists each value that the check finds in it: by its
-kind and every place it stands at, never by itself, two of a kind at one place
-by which it is there from the left, and each text that could not be judged by
-its place. `--lines 12` or `12-14` leaves the values that start there. The owner
+kind and every place it stands at, never by itself, several of a kind on one
+line each by its number there from the left, and each text that could not be
+judged by its place. What a folder or a commit leaves out, as an import would, is
+named and not looked through. `--lines 12` or `12-14` leaves the values that start
+there. The owner
 picks one by its number, is told all that follows for good, and types `allow`;
 any other answer writes nothing, and no flag stands for the word. A person door.
 What is written is a record in the owner's first document, public and signed by
@@ -418,17 +420,23 @@ under their account, each of which says so, and no other value. `--dead-since
 long as it stands, is the latest for its value and is signed by a key that opens
 the account still: a key that is retired ends the lines it signed. An account
 whose lines would not count, an agent's or one that another account's keys open,
-is refused, naming the account whose act it is.
+is refused, naming the account whose act it is; so is one that has no first
+document yet, naming what makes it. A run that stops says what stands of it, and
+the same line again goes on from there.
 
-`skep allow --undo <line>`, by the line's address, takes it back, and the value
-is stopped again at every act after it and in one under way. It asks no yes and
-needs no terminal. With what holds the value in the line's place it takes back
-the line of the one value let pass there and names it; where there are several a
-person picks one, and with no terminal none is taken back, exit 3, and each
-one's own command is given. Stdout carries one JSON document: `outcome` `done` or
-`unchanged`, the `line` with its `kind`, `places`, `replaces` and `undo`, or
-`taken_back` with `kind` and `places`; and at several with no terminal
-`refused`, with `let_pass` and `next` null.
+`skep allow --undo <line>`, by the address of any line for the value, stops the
+value again at every act after it and in one under way: it takes back the line
+that counts for it now, a newer one where one took the place of the line named,
+and names it. It asks no yes and needs no terminal. With what holds the value in
+the line's place it takes back the line of the one value let pass there and names
+it; where there are several a person picks one, and with no terminal none is taken
+back, exit 3, and each one's own command is given. Stdout carries one JSON
+document: `outcome` `done` or `unchanged`, the `line` with its `kind`, `places`,
+`replaces` and `undo`; or `taken_back` with `kind` and `places`, `named` the line
+asked for where another was taken back, and `stopped`, true, or null where lines
+made under another key stand, `not_compared`, of which only the value would tell
+whether they let it pass too; and at several with no terminal `refused`, with
+`let_pass` and `next` null.
 
 Flag parsing by hand, one file
 per command, a `Person` over the terminal, stdout DATA and stderr TALK,

@@ -1832,6 +1832,8 @@ impl Shell {
             self.publication_event(session, &draft, "restated", json!({}));
             let mut answer = restated_json(&Restatement::default(), None, None);
             answer["let_pass"] = let_pass_json(&said.let_pass);
+            // What nobody could look into is said with it, while it can be acted on.
+            answer["not_looked_into"] = said.unlooked.iter().map(ToString::to_string).collect();
             return Ok(Confirmation::Answered(answer));
         }
         if !request.price.admits() {
@@ -2517,7 +2519,7 @@ pub(super) fn leak_gate_json(stopped: &Stopped) -> Value {
         "published": match &stopped.out {
             Out::Nothing | Out::Made(_) => json!(false),
             Out::Published(_) => json!(true),
-            Out::NotKnown(_) => Value::Null,
+            Out::NotKnown(_) | Out::Sent(_) => Value::Null,
         },
         "list": leak_gate::LIST,
         "version": leak_gate::VERSION,

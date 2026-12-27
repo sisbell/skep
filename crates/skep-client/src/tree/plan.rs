@@ -471,11 +471,11 @@ impl Secrets {
         for (n, entry) in source.entries.iter().enumerate() {
             let of_it = format!("file {} of those that come in", n + 1);
             // A path that holds a secret is not spelled, wherever it is told.
-            let named = if secrets.name(own, entry.path.as_bytes(), format!("the path of {of_it}")) { shown(entry.path.as_bytes()) } else { format!("{of_it}{UNSPELLED}") };
+            let named = if secrets.name(own, entry.path.as_bytes(), format!("{THE_PATH}{of_it}")) { shown(entry.path.as_bytes()) } else { format!("{of_it}{UNSPELLED}") };
             let place = |line: Option<u64>| Place::File { path: named.clone(), line, commit: commit.clone() };
             match &entry.content {
                 Content::Symlink { target } => {
-                    secrets.name(own, target, format!("the target of the symlink {named}"));
+                    secrets.name(own, target, format!("{THE_TARGET}{named}"));
                 }
                 Content::File { reading, .. } => {
                     let made_for_keys = reading.finds.found.iter().any(|found| found.kind == Kind::KeyStore);
@@ -506,6 +506,13 @@ impl Secrets {
         false
     }
 }
+
+/// What a match in the path of a file that comes in is told by, ahead of which file
+/// it is.
+const THE_PATH: &str = "the path of ";
+
+/// The same of what a symlink that comes in points to.
+const THE_TARGET: &str = "the target of the symlink ";
 
 /// Returns the values that stand in the files of `source` and in their paths, for
 /// the account's owner to pick from.

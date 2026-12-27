@@ -4,11 +4,22 @@
 //! and never a value (PUB-2847). Each is looked through whole, old words and new
 //! (PUB-2999), by the very search that would stop an act over it, so that a value
 //! picked here is the one that the check meets there. What is found is brought
-//! together: one exact value is told once, with every place it stands at, and
-//! two that look alike by their kind are told apart by where they stand.
+//! together: one exact value is told once, with every place it stands at.
+//!
+//! **Two that look alike are told apart by where they stand** ([`Spot`]). A place
+//! names a line and no more, so where several of one kind stand on one line each
+//! says which of them it is, from the left. They are counted as they stand in the
+//! text, line by line, whatever was let pass already and whichever lines or values
+//! are listed: a number that stood for another one would have its owner let the
+//! wrong secret out for good.
+//!
+//! What was left out, and so not looked through, is named too ([`Values::left_out`]).
 //!
 //! A value whose end was not seen has none to make a line over. It is told with
 //! the rest, and that no line can let it pass ([`Value::can_pass`]).
+
+use std::collections::HashMap;
+use std::fmt;
 
 use skep_address::Address;
 use skep_registry::Day;
@@ -21,6 +32,26 @@ use crate::leak_gate::kinds::Secret;
 use crate::leak_gate::{values_in, InThing, Kind, LinesRead, Matter, OwnSecrets, Passage, Place, Unjudged, Unlooked};
 use crate::publication::{Door, Fault, Ispan};
 
+/// One place that a value stands at, and which one it is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    /// The place.
+    pub place: Place,
+    /// Which of those of its kind at that very place it is, from the left, and how
+    /// many they are; nothing where it is the only one.
+    pub nth: Option<(usize, usize)>,
+    /// How far into the text it stands.
+    at: u64,
+}
+
+/// The place, and which one it is there.
+impl fmt::Display for Spot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.place)?;
+        self.nth.map_or(Ok(()), |(n, of)| write!(f, " (number {n} of {of} there, from the left)"))
+    }
+}
+
 /// One value that was found, wherever it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Value {
@@ -29,7 +60,7 @@ pub struct Value {
     /// (PUB-2837).
     pub kinds: Vec<Kind>,
     /// Every place it stands at, in order.
-    pub places: Vec<Place>,
+    pub places: Vec<Spot>,
     /// The line that lets it pass, where one does.
     pub by: Option<Address>,
     /// Since when its owner says that it is dead, where that line does.
@@ -66,7 +97,7 @@ impl Value {
 
     /// Returns the line numbers it starts on.
     fn starts_on(&self) -> impl Iterator<Item = u64> + '_ {
-        self.places.iter().filter_map(line_of)
+        self.places.iter().filter_map(|spot| line_of(&spot.place))
     }
 }
 
@@ -88,6 +119,9 @@ pub struct Values {
     pub not_judged: Vec<Unjudged>,
     /// What was not looked into.
     pub not_looked_into: Vec<Unlooked>,
+    /// Each path that was left out of a folder or a commit, and why: an import
+    /// would leave it out too. Nothing in one was looked through.
+    pub left_out: Vec<String>,
     /// Whose lines they were held against.
     pub lines: LinesRead,
 }
@@ -96,44 +130,70 @@ impl Values {
     /// Brings together what was found: one entry a value, whatever its places.
     pub(crate) fn of(found: InThing, lines: &Lines) -> Values {
         let mut all = Values { not_judged: found.unjudged, not_looked_into: found.unlooked, lines: lines.read(), ..Values::default() };
-        let matches = found.matches.into_iter().map(|one| (Some(one.kind), one.whole().cloned(), one.place));
-        let let_pass = found.let_pass.into_iter().map(|one| (one.kind, Some(one.whole().clone()), one.place));
-        let failed = found.failed.into_iter().map(|(place, text)| (None, text, place));
-        for (kind, secret, place) in matches.chain(let_pass).chain(failed) {
+        let matches = found.matches.into_iter().map(|one| (Some(one.kind), one.whole().cloned(), one.at(), one.place));
+        let let_pass = found.let_pass.into_iter().map(|one| (one.kind, Some(one.whole().clone()), one.at(), one.place));
+        let failed = found.failed.into_iter().map(|(place, text)| (None, text, 0, place));
+        for (kind, secret, at, place) in matches.chain(let_pass).chain(failed) {
+            let spot = Spot { place, nth: None, at };
             let known = all.values.iter_mut().find(|value| secret.is_some() && value.secret == secret);
             match known {
                 Some(value) => {
-                    if !value.places.contains(&place) {
-                        value.places.push(place);
+                    if !value.places.contains(&spot) {
+                        value.places.push(spot);
                     }
                     value.kinds.extend(kind.filter(|kind| !value.kinds.contains(kind)));
                 }
                 None => {
                     let line = secret.as_ref().and_then(|secret| lines.standing(secret.bytes()));
-                    all.values.push(Value { kinds: kind.into_iter().collect(), places: vec![place], by: line.map(|line| line.link.clone()), dead_since: line.and_then(|line| line.dead_since().cloned()), secret });
+                    all.values.push(Value { kinds: kind.into_iter().collect(), places: vec![spot], by: line.map(|line| line.link.clone()), dead_since: line.and_then(|line| line.dead_since().cloned()), secret });
                 }
             }
         }
         all.values.iter_mut().for_each(|value| value.places.sort_by_key(order));
+        all.numbered();
         all.values.sort_by_key(|value| value.places.first().map(order));
         all
     }
 
+    /// Numbers those that look alike at one and the same place, as they stand there
+    /// from the left.
+    fn numbered(&mut self) {
+        let mut alike: HashMap<(String, String), Vec<u64>> = HashMap::new();
+        for value in &self.values {
+            for spot in &value.places {
+                alike.entry((value.told(), spot.place.to_string())).or_default().push(spot.at);
+            }
+        }
+        alike.values_mut().for_each(|there| {
+            there.sort_unstable();
+            there.dedup();
+        });
+        for value in &mut self.values {
+            let told = value.told();
+            for spot in &mut value.places {
+                let there = &alike[&(told.clone(), spot.place.to_string())];
+                spot.nth = there.binary_search(&spot.at).ok().filter(|_| there.len() > 1).map(|n| (n + 1, there.len()));
+            }
+        }
+    }
+
     /// Keeps the values that start on one of the lines `from` to `upto`
-    /// (SOURCE-CLIENT-1691), each with every place it stands at: a line lets it
-    /// pass at the others too.
+    /// (SOURCE-CLIENT-1691), in the order they stand in there, each with every place
+    /// it stands at: a line lets it pass at the others too.
     pub fn on_lines(&mut self, from: u64, upto: u64) {
-        self.values.retain(|value| value.starts_on().any(|line| (from..=upto).contains(&line)));
+        let asked = |line: u64| (from..=upto).contains(&line);
+        self.values.retain(|value| value.starts_on().any(asked));
+        self.values.sort_by_key(|value| value.places.iter().find(|spot| line_of(&spot.place).is_some_and(asked)).map(order));
     }
 }
 
-/// Where a place stands among the others of one thing.
-fn order(place: &Place) -> (String, u64, u64) {
-    match place {
-        Place::Draft { line, position, .. } => (String::new(), line.unwrap_or(0), position.unwrap_or(0)),
-        Place::File { path, line, .. } => (path.clone(), line.unwrap_or(0), 0),
-        Place::Text { what, line } => (what.clone(), *line, 0),
-        Place::Thing(what) => (what.clone(), 0, 0),
+/// Where a spot stands among the others of one thing.
+fn order(spot: &Spot) -> (String, u64, u64) {
+    match &spot.place {
+        Place::Draft { position, .. } => (String::new(), 0, position.unwrap_or(0)),
+        Place::File { path, line, .. } => (path.clone(), line.unwrap_or(0), spot.at),
+        Place::Text { what, line } => (what.clone(), *line, spot.at),
+        Place::Thing(what) => (what.clone(), 0, spot.at),
     }
 }
 

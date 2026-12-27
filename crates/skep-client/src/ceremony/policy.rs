@@ -518,7 +518,31 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
         let made = |stopped| Stopped { out: Out::Made(format!("the policy document {document} stands without them; the draft {draft} that holds them is private")), ..stopped };
         looked.still(&lines()).map_err(made)?;
     }
-    let v = op(&frame, "publishing the policy")?;
+    let v = match op(&frame, "publishing the policy") {
+        // The answer was lost: the same frame is asked for once more under its id,
+        // and gives nothing out by a line that was taken back meanwhile.
+        Err(Halt::Dial(_)) => {
+            let still = if looked.let_pass().is_empty() { Ok(()) } else { looked.still(&lines()) };
+            let again = still.map_err(PolicyRefusal::from).and_then(|()| Ok(op(&frame, "publishing the policy")?));
+            match again {
+                Ok(v) => v,
+                // What stands is read, whatever the second ask came to.
+                Err(refusal) => {
+                    let now = read_policy(board, Some(session.token()), &door);
+                    let shows = if now.is_ok() { "the board does not show the version" } else { "the board does not answer" };
+                    let ours = now.ok().and_then(|now| now.versions.into_iter().skip(chain.versions.len()).find(|version| version.text.as_deref() == Some(text)));
+                    if let Some(stands) = ours {
+                        return Ok(PolicySet { document, created: created.created, version: stands.address, published: true, at: Some(stands.at), policy, said: Some(looked.said()) });
+                    }
+                    return Err(match refusal {
+                        PolicyRefusal::LeakGate(stopped) => Stopped { out: Out::Sent(shows.to_string()), ..stopped }.into(),
+                        refusal => refusal,
+                    });
+                }
+            }
+        }
+        sent => sent?,
+    };
     let version = match (acked_addr(&v), Rejection::of(&v)) {
         (Some(addr), _) => addr.to_string(),
         (None, Some(r)) if r.key().starts_with("attestation_") => {

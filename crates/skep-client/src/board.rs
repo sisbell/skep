@@ -884,7 +884,7 @@ pub(crate) fn transport_refused(resp: &Response) -> Halt {
 /// write's acknowledgment where the first ask applied it, and applies it
 /// where the first ask never reached the board. A frame naming no id is
 /// sent once. The answer says whether it is the re-ask's ([`Asked`]).
-#[cfg(any(feature = "merge", feature = "tree"))]
+#[cfg(feature = "acting")]
 pub(crate) fn send_write(board: &Board, token: &Token, frame: &Value) -> Asked {
     match board.op(Some(token), frame) {
         Err(Halt::Dial(first)) if frame.get("id").is_some() => {
@@ -895,7 +895,7 @@ pub(crate) fn send_write(board: &Board, token: &Token, frame: &Value) -> Asked {
 }
 
 /// What [`send_write`] answered.
-#[cfg(any(feature = "merge", feature = "tree"))]
+#[cfg(feature = "acting")]
 pub(crate) struct Asked {
     /// The last ask's answer, or the halt it met: [`Board::op`]'s, a dial
     /// fault past the one re-ask among them.
@@ -912,8 +912,22 @@ pub(crate) struct Asked {
     pub(crate) again: bool,
     /// Whether that first ask may have reached the board: `false` where no
     /// connection stood to carry it, and where there was one ask alone.
-    #[cfg_attr(not(feature = "tree"), allow(dead_code))]
     pub(crate) taken: bool,
+}
+
+#[cfg(feature = "acting")]
+impl Asked {
+    /// Returns whether the board may have done the write though no verdict of its
+    /// own says so: a request reached it, and what it answered was lost or was no
+    /// verdict.
+    pub(crate) fn may_stand(&self) -> bool {
+        self.taken
+            || match &self.answer {
+                Err(Halt::Dial(fault)) => fault.reached(),
+                Err(Halt::Refused(refused)) => refused.status >= 500 && !refused.is_busy(),
+                _ => false,
+            }
+    }
 }
 
 pub(crate) fn json_of(resp: &Response) -> Result<Value, Halt> {

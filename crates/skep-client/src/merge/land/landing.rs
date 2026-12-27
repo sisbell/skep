@@ -144,8 +144,9 @@ pub enum Landed {
         /// Each window part as answered, in M's order (the merge record's
         /// §1.5: the acknowledgment names every answer given).
         answers: Vec<WindowPart>,
-        /// What the check for secrets says of what this call published; `None`
-        /// where the member stood already and nothing was published.
+        /// What the check for secrets says of the version's words, where this call
+        /// looked them through; `None` where the member was found standing first,
+        /// and this call published nothing.
         said: Option<Said>,
     },
     /// The head moved under the merge; the shot landed as its daughter.

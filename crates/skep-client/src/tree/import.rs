@@ -976,6 +976,9 @@ fn planned(answer: &mut Answer, plan: Plan) {
     answer.ending = if plan.stops() { Ending::Refused } else { Ending::Done };
     answer.said = vec![plan.sentence()];
     answer.found_in(&plan);
+    // The plan is what the run says, and names what the owner let pass, once; what
+    // stops the act, or would, is said again behind it.
+    answer.found = plan.met();
     answer.plan = Some(Box::new(plan));
 }
 
@@ -1136,6 +1139,8 @@ impl Run<'_> {
             let Checked { plan, folder, way } = self.checked(health)?;
             self.answer.found_in(&plan);
             if self.wanted.act == Act::Plan {
+                // The plan names what the owner let pass, once.
+                self.answer.found = plan.met();
                 match way {
                     Way::Unchanged(look) => self.unchanged(&look, plan),
                     Way::Make | Way::GoOn(_) => planned(&mut self.answer, plan),

@@ -260,6 +260,22 @@ pub(super) fn entry_of(held: &Held, file: &File, looked: Time) -> Result<(File, 
     Ok((File { stat, ..file.clone() }, same.is_some()))
 }
 
+/// Returns whether `path` is listed under that very spelling, each folder above
+/// it among it, and not found under one that the filesystem takes for the same.
+///
+/// # Errors
+///
+/// [`Fault::Disk`].
+pub(super) fn is_listed(held: &Held, path: &str) -> Result<bool, Fault> {
+    for whole in above(path).chain([path]) {
+        let Way::To(dir) = way(held, whole)? else { return Ok(false) };
+        if !names_in(&dir)?.iter().any(|name| name == cut(whole).1) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Lists every name in the folder `dir`, as the filesystem gives it.
 ///
 /// # Errors

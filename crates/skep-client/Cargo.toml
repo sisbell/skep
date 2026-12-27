@@ -163,8 +163,9 @@ unicode-normalization = { workspace = true, optional = true }
 # The exchange of two files under their names, and each step made in a folder
 # by its handle and not by a path, which `std` does not have: the folder's
 # record is written so, and an export moves a file into place so. Safe Rust, and
-# in the graph already through the daemon's stores. Behind `tree`.
-rustix = { version = "1", features = ["fs"], optional = true }
+# in the graph already through the daemon's stores. By `process` and `thread` it
+# tells who runs this and what they may do to another's file. Behind `tree`.
+rustix = { version = "1", features = ["fs", "process", "thread"], optional = true }
 # The cell a document holds in a stored file's place: its parser, its
 # encoder and the classification that the check for secrets asks each new
 # value of a publication, and the tree's reader each value. Behind `acting`.

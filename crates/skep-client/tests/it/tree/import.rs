@@ -1653,6 +1653,70 @@ fn a_state_that_reads_back_as_another_is_never_made() {
     }
 }
 
+/// A stored file that does not come back in time, or under which the line breaks
+/// each time, says nothing of what the board holds: the import stops, and the
+/// line it names goes on with it, at the first start and at each later one. One
+/// under which the line broke once comes back.
+#[test]
+fn a_file_that_is_not_read_back_in_time_stops_the_import_to_be_gone_on_with() {
+    /// What a fetch comes to, by its number: the board's own where it is none.
+    type Gives = Box<dyn Fn(usize) -> Option<Result<&'static [u8], DialError>> + Send + Sync>;
+    /// A board whose fetches come to what its [`Gives`] has.
+    struct Reads(PlainHttp, Gives, Mutex<usize>);
+    impl Dialer for Reads {
+        fn exchange(&self, origin: &Origin, req: &Request) -> Result<Response, DialError> {
+            self.0.exchange(origin, req)
+        }
+        fn stream(&self, origin: &Origin, head: &RequestHead, body: &mut dyn Read, on_interim: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+            if head.path.starts_with("/blob?i=") {
+                let mut met = self.2.lock().expect("one run");
+                *met += 1;
+                if let Some(given) = (self.1)(*met) {
+                    return given.map(|bytes| StreamedResponse { status: 200, headers: Headers::default(), body: Box::new(std::io::Cursor::new(bytes)) });
+                }
+            }
+            self.0.stream(origin, head, body, on_interim)
+        }
+    }
+    let bench = Bench::new();
+    let folder = bench.folder("slow", &[("a.txt", b"one\n"), ("x.bin", &binary(300, 7))]);
+    let runs = |wanted: &Wanted, gives: Gives| {
+        let board = Board::new(bench.origin(), Reads(PlainHttp::new(), gives, Mutex::new(0)));
+        let mut hand = Hand::of(&bench);
+        let answer = import(Some(&board), wanted, &mut hand.at(&board), &System);
+        answer
+    };
+    let late = || Box::new(|_: usize| Some(Err(DialError::Timeout("read: too long".into()))));
+    let broken = || Box::new(|_: usize| Some(Ok(&b"\0"[..])));
+    let going = going_on(&look_at(&folder));
+    let first = runs(&look_at(&folder), late());
+    assert_eq!((first.ending, first.exit_code(), &first.next), (Ending::Stopped, 3, &Some(Next::Continue)), "{:?}", first.said);
+    assert!(first.said[0].starts_with("The file x.bin, 300 bytes, was not read back after") && first.differing_files.is_empty(), "{:?}", first.said);
+    for gives in [late() as Gives, broken()] {
+        // It is the line that goes on with it, once more.
+        let again = runs(&going, gives);
+        assert_eq!((again.ending, &again.next, again.differing_files.len()), (Ending::Stopped, &Some(Next::Same), 0), "{:?}", again.said);
+        assert!(!again.said.iter().any(|line| line.contains("--abandon") || line.contains("not what was read")), "{:?}", again.said);
+    }
+    let done = runs(&going, Box::new(|n| (n == 1).then_some(Ok(&b"\0"[..]))));
+    assert_eq!(done.ending, Ending::Landed, "{:?}", done.said);
+}
+
+/// The moment of each entry is the folder's own filesystem's, as its lock file
+/// was given it, and never the machine's clock (SOURCE-CLIENT-1653).
+#[test]
+fn an_imports_entries_take_their_moment_from_the_folders_own_filesystem() {
+    use std::os::unix::fs::MetadataExt;
+    let bench = Bench::new();
+    let folder = bench.folder("moment", &[("a.txt", b"one\n"), ("b.txt", b"two\n")]);
+    bench.landed(&look_at(&folder));
+    let lock = fs::metadata(folder.join(".skep/lock")).expect("the lock's file");
+    for entry in recorded(&folder).files.expect("a list") {
+        let (_, looked) = entry.stat.expect("its figures");
+        assert_eq!(looked, (lock.mtime(), lock.mtime_nsec()), "{}", entry.path);
+    }
+}
+
 /// Another write into the staging draft while an import fills it: the draft is
 /// read again before anything more goes into it, so the same words of another
 /// run leave one record, and other words stop the import.

@@ -26,6 +26,7 @@
 //! among them (`Struck`).
 
 use std::fmt::Write;
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
@@ -61,6 +62,16 @@ fn files(n: u64) -> String {
 /// Returns a number of bytes, as `3 bytes`.
 pub(in crate::tree) fn bytes(n: u64) -> String {
     several(n, "byte", "bytes")
+}
+
+/// Returns how long something lasted, as `3 minutes and 1 second`.
+pub(in crate::tree) fn lasted(time: Duration) -> String {
+    let seconds = |n| several(n, "second", "seconds");
+    match (time.as_secs() / 60, time.as_secs() % 60) {
+        (0, rest) => seconds(rest),
+        (minutes, 0) => several(minutes, "minute", "minutes"),
+        (minutes, rest) => format!("{} and {}", several(minutes, "minute", "minutes"), seconds(rest)),
+    }
 }
 
 /// Returns paths, joined for a person.

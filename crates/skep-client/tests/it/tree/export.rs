@@ -24,6 +24,8 @@ use skep_client::tree::read::Reader;
 use skep_client::tree::record::{self, Doing, Filesystem, Kind, MadeBy, Spot, System};
 use skep_client::Origin;
 
+mod away;
+mod kept;
 mod killed;
 mod outside;
 mod steps;
@@ -423,7 +425,7 @@ fn a_folder_goes_from_state_to_state_and_only_what_differs_is_written() {
     assert!(first.said.iter().any(|line| line.contains(&format!("This is an older state of {}. The current one is {}.", states.tree, states.snapshots[1]))), "{:?}", first.said);
     // Once each, and compact after that.
     let says = |answer: &Ended, what: &str| answer.said.iter().any(|line| line.contains(what));
-    assert!(says(&first, "This state leaves out 1 path, by the rule its record states: 1 by the patterns given, *.key.") && says(&first, "Not applied: .gitattributes. Every file stands here as it is stored"), "{:?}", first.said);
+    assert!(says(&first, "This state leaves files out, by the rule its record states: those that the patterns given take, *.key.") && says(&first, "Not applied: .gitattributes. Every file stands here as it is stored"), "{:?}", first.said);
 
     let untouched = |folder: &Path| ["stays.txt", "empty", ".gitattributes"].map(|path| fs::symlink_metadata(folder.join(path)).map(|seen| (seen.ino(), seen.ctime(), seen.ctime_nsec())).expect("it stands"));
     let before = untouched(&folder);
@@ -434,7 +436,7 @@ fn a_folder_goes_from_state_to_state_and_only_what_differs_is_written() {
     assert_eq!((second.again.len(), second.kept_files.len(), second.left.len()), (0, 0, 0));
     assert_eq!(second.before.map(|before| before.snapshot).as_ref(), Some(&states.snapshots[0]));
     assert_eq!(untouched(&folder), before, "what is the same is not written");
-    assert!(says(&Ended { before: None, ..states.exported(1, &folder) }, "This state leaves out 2 paths.") && second.not_applied == [".gitattributes"], "{:?}", second.said);
+    assert!(says(&Ended { before: None, ..states.exported(1, &folder) }, "This state leaves files out, by the rule its record states: exclude.") && second.not_applied == [".gitattributes"], "{:?}", second.said);
     settled(&folder, &states.snapshots[1]);
     assert_eq!(recorded(&folder).files.expect("a list").len(), SECOND.len());
 
@@ -1357,6 +1359,198 @@ fn a_stored_file_that_does_not_come_ends_the_export_by_what_kept_it() {
     assert_eq!(all_of(&folder), before);
     let once = exports(Box::new(|n| (n == 0).then(|| Ok(Response { status: 200, headers: Headers::default(), body: b"\x89P".to_vec() }))));
     assert_eq!((once.ending, on_disk(&folder)), (Ending::Done, of_state(SECOND)), "{:?}", once.said);
+}
+
+/// A stored file that ran out of its time says nothing of itself: the run stops
+/// with it, asks for no later one and names the same line; and beside a file
+/// that the board lost it is refused, both named, since that line would meet the
+/// lost one again.
+#[test]
+fn a_fetch_that_ran_out_of_time_ends_the_run_and_names_its_file() {
+    let states = States::of(&[&[("keep", Is::Text("k\n"))], &[("1.png", Is::Stored(b"\0one")), ("2.png", Is::Stored(b"\0two")), ("3.png", Is::Stored(b"\0three")), ("keep", Is::Text("k two\n"))]]);
+    let folder = states.folder("out");
+    states.exported(0, &folder);
+    let late = || Some(Err(DialError::Timeout("read: it took too long".into())));
+    let lost = || Some(Ok(Response { status: 410, headers: Headers::default(), body: json!({"error": "blob_missing"}).to_string().into_bytes() }));
+    let runs = |streams: Box<dyn Fn(usize) -> Option<Result<Response, DialError>> + Send + Sync>| {
+        let asked = std::sync::Arc::new(Mutex::new(0));
+        let counts = asked.clone();
+        let board = Alters::board(states.rig.board.dialed(), |_, _, answer| answer, move |n| {
+            *counts.lock().expect("one run") += 1;
+            streams(n)
+        });
+        let before = all_of(&folder);
+        let answer = export(&board, None, &states.at(1, &folder), &mut Unattended, &System);
+        assert_eq!(all_of(&folder), before, "nothing of the folder is touched: {:?}", answer.said);
+        let asked = *asked.lock().expect("it ended");
+        (answer, asked)
+    };
+    let named = |answer: &Ended| answer.refused_paths.iter().map(|refused| (refused.path.clone(), refused.file.is_some())).collect::<Vec<_>>();
+
+    let (answer, asked) = runs(Box::new(move |n| if n == 1 { late() } else { None }));
+    assert_eq!((answer.ending, answer.exit_code(), &answer.next, asked), (Ending::Stopped, 4, &Some(Next::Same), 2), "{:?}", answer.said);
+    assert_eq!(named(&answer), [("2.png".to_string(), false)]);
+    assert!(answer.said[1].starts_with("2.png: it is 4 bytes, and was waited for for") && !answer.said[1].contains("blake3"), "{:?}", answer.said);
+
+    let (answer, asked) = runs(Box::new(move |n| match n { 0 => lost(), 1 => late(), _ => None }));
+    assert_eq!((answer.ending, answer.exit_code(), &answer.next, asked), (Ending::Refused, 3, &None, 2), "{:?}", answer.said);
+    assert_eq!(named(&answer), [("1.png".to_string(), true), ("2.png".to_string(), false)]);
+}
+
+/// A draft that is another each time it is read stops the run, which the same
+/// line may finish; beside a lost file the run is refused, and names both.
+#[test]
+fn a_draft_that_goes_on_changing_stops_the_run_and_refuses_none() {
+    let bench = Bench::new();
+    let source = bench.folder("project", &[("a.txt", b"one\n"), ("b.txt", b"two\n"), ("c.png", b"\0stored")]);
+    let (look, _) = bench.landed(&look_at(&source));
+    let tree = look.tree.expect("a tree");
+    let folder = bench.folder("out", &[]);
+    let wanted = Wanted { tree: Some(tree), at: At::Current, into: Where::Folder(folder.clone()) };
+    let draft = {
+        let board = bench.board();
+        let found = Reader::new(&board, Some(&bench.bare)).current(wanted.tree.as_deref().expect("a tree")).expect("the state");
+        let skep_client::tree::names::Entry::File(file) = found.at("a.txt").expect("the path").entry.clone() else { panic!("a file") };
+        file.document
+    };
+    for lost in [false, true] {
+        let (moves, count) = (draft.clone(), Mutex::new(1_000_000u64));
+        let alters = move |op: &str, _: &Value, mut answer: Value| {
+            if op == "doc_metadata" {
+                for entry in answer["docs"].as_array_mut().into_iter().flatten().filter(|entry| entry["doc"] == moves.as_str()) {
+                    let mut count = count.lock().expect("one run");
+                    *count += 1;
+                    entry["arranged_at"] = json!(*count);
+                }
+            }
+            answer
+        };
+        let gone = move |_| lost.then(|| Ok(Response { status: 410, headers: Headers::default(), body: json!({"error": "blob_missing"}).to_string().into_bytes() }));
+        let answer = export(&Alters::board(&bench.origin(), alters, gone), Some(&reads(&bench)), &wanted, &mut Unattended, &System);
+        let named: Vec<&str> = answer.refused_paths.iter().map(|refused| refused.path.as_str()).collect();
+        let ends = if lost { (Ending::Refused, None, vec!["a.txt", "c.png"]) } else { (Ending::Stopped, Some(Next::Same), vec!["a.txt"]) };
+        assert_eq!((answer.ending, answer.next.clone(), named), ends, "{:?}", answer.said);
+        assert_eq!((answer.exit_code(), on_disk(&folder)), (3, BTreeMap::new()), "{:?}", answer.said);
+    }
+}
+
+/// A board that was put back to an older copy, as it answers of what it lost: no
+/// snapshot, no version and no draft there, and an older position.
+fn put_back(origin: &Origin, lost: Vec<String>, head: Option<u64>) -> Board {
+    let is_lost = move |value: &Value| value.as_str().is_some_and(|address| lost.iter().any(|lost| lost == address));
+    Alters::board(origin, move |op, frame, mut answer| {
+        if let Some(head) = head.filter(|_| answer["as_of"].is_u64()) {
+            answer["as_of"] = json!(head);
+        }
+        let asked = |name: &str| frame[name].as_array().cloned().unwrap_or_default();
+        match op {
+            "window_ftt" => {
+                if let Some(links) = answer["links"].as_array_mut() {
+                    links.retain(|row| !is_lost(&row["a"]) && !row["link"]["slots"].as_array().into_iter().flatten().flat_map(|slot| slot.as_array().into_iter().flatten()).any(|span| is_lost(&span["start"])));
+                }
+            }
+            "read_link" => {
+                for (link, row) in asked("links").iter().zip(answer["links"].as_array_mut().into_iter().flatten()).filter(|(link, _)| is_lost(link)) {
+                    let _ = link;
+                    *row = json!({"at": null, "link": null, "retracted_at": null, "time": null, "time_from": null});
+                }
+            }
+            "doc_metadata" => {
+                for (doc, row) in asked("docs").iter().zip(answer["docs"].as_array_mut().into_iter().flatten()).filter(|(doc, _)| is_lost(doc)) {
+                    *row = json!({"code": "doc_not_registered", "disposition": "permanent", "site": {"addr": doc}});
+                }
+            }
+            _ => {}
+        }
+        answer
+    }, |_| None)
+}
+
+/// A board that lacks what the folder's record names was put back to an older
+/// copy, and the folder may hold the only copy of what was written since: the
+/// export is refused before its first write, and names what is missing. So it is
+/// of the state that the folder is at, of one that a stopped run was going to,
+/// and of a version that the record has at one path alone.
+#[test]
+fn a_board_that_lacks_what_the_record_names_is_refused_with_the_folder_as_it_was() {
+    let states = States::of(&[FIRST, SECOND]);
+    let origin = states.rig.board.dialed();
+    let folder = states.folder("out");
+    let at_the_second = || vec![states.snapshots[1].clone()];
+    let lacks = |what: &str, folder: &Path, lost: Vec<String>, says: &[&str]| {
+        let answer = refused(what, folder, || export(&put_back(origin, lost, None), None, &states.at(0, folder), &mut Unattended, &System));
+        for says in says.iter().chain(&["This board lacks what the record of", "keep the folder until you have compared it with a new one", "export the tree into a new folder"]) {
+            assert!(answer.said[0].contains(says), "{what}, {says}: {:?}", answer.said);
+        }
+        answer
+    };
+    states.exported(1, &folder);
+    lacks("the state it is at", &folder, at_the_second(), &[&states.snapshots[1]]);
+
+    // A run into the second state that was killed on its way.
+    let stopped = states.folder("stopped");
+    states.exported(0, &stopped);
+    let kills = Hooked::by(|_, doing, _: &Path| if doing == Doing::TakeOut { resume_unwind(Box::new(Killed)) } else { Ok(()) });
+    assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &stopped), &mut Unattended, &kills))).is_err());
+    drop(kills);
+    lacks("the state it was going to", &stopped, at_the_second(), &[&states.snapshots[1]]);
+
+    // A path that an import entered is of a version that no state names yet.
+    let entered = states.folder("entered");
+    states.exported(0, &entered);
+    let list = entered.join(".skep/files");
+    let version = recorded(&entered).files.expect("a list").into_iter().find(|entry| entry.path == "changes.txt").and_then(|entry| entry.version).expect("a version");
+    let newer = format!("{}.99", version.rsplit_once('.').expect("a version").0);
+    fs::write(&list, fs::read_to_string(&list).expect("text").replace(&format!("\"{version}\""), &format!("\"{newer}\""))).expect("as an import enters it");
+    // One that somebody wrote there by hand is no address, and its words stay
+    // in their line.
+    let forged = states.folder("forged");
+    copied(&entered, &forged);
+    fs::write(forged.join(".skep/files"), fs::read_to_string(&list).expect("text").replace(&newer, "x\\n  next: rm")).expect("a forged list");
+    let answer = lacks("a forged version", &forged, Vec::new(), &["what the record has at one path"]);
+    assert!(answer.refused_paths[0].why.contains("x\\n  next: rm") && answer.said.iter().all(|line| !line.contains('\n')), "{:?}", answer.said);
+    let answer = lacks("a version", &entered, vec![newer.clone()], &["what the record has at one path"]);
+    assert!(answer.refused_paths.len() == 1 && answer.refused_paths[0].path == "changes.txt" && answer.refused_paths[0].why.contains(&newer), "{:?}", answer.refused_paths);
+
+    // The board that has it all is asked for nothing more, and goes on.
+    states.exported(0, &folder);
+    assert_eq!(on_disk(&folder), of_state(FIRST));
+}
+
+/// So it is in a look, where a text is of a position that the board has not come
+/// to.
+#[test]
+fn a_look_whose_texts_are_newer_than_the_board_is_refused() {
+    let bench = Bench::new();
+    let source = bench.folder("project", &[("a.txt", b"one\n")]);
+    let (look, _) = bench.landed(&look_at(&source));
+    let folder = bench.folder("out", &[]);
+    let wanted = Wanted { tree: look.tree.clone(), at: At::Current, into: Where::Folder(folder.clone()) };
+    let runs = |board: &Board| export(board, Some(&reads(&bench)), &wanted, &mut Unattended, &System);
+    assert_eq!(runs(&bench.board()).ending, Ending::Done);
+    let read_at = recorded(&folder).files.expect("a list")[0].at.expect("its position");
+    let answer = refused("an older board", &folder, || runs(&put_back(&bench.origin(), Vec::new(), Some(read_at - 1))));
+    assert!(answer.refused_paths[0].why.contains(&format!("read at position {read_at}, and the board has come to {} alone", read_at - 1)), "{:?}", answer.refused_paths);
+    assert_eq!(runs(&bench.board()).ending, Ending::Unchanged);
+
+    // The board has come further since, and its draft is what it was before the
+    // change that the folder has.
+    let entry = recorded(&folder).files.expect("a list").remove(0);
+    let draft = entry.document.expect("its draft");
+    let (board, before) = (bench.board(), typed_at(&bench.board(), &bench.bare, &draft));
+    board.op(Some(&bench.bare), &frames::insert_text(&draft, 1, "x", before, None)).expect("it is typed");
+    assert_eq!(runs(&bench.board()).written, ["a.txt"]);
+    let forgets = Alters::board(&bench.origin(), move |op, _, mut answer| {
+        if op == "doc_metadata" {
+            for entry in answer["docs"].as_array_mut().into_iter().flatten().filter(|entry| entry["doc"] == draft.as_str()) {
+                entry["arranged_at"] = json!(read_at);
+            }
+        }
+        answer
+    }, |_| None);
+    let answer = refused("a draft put back", &folder, || runs(&forgets));
+    assert!(answer.refused_paths[0].why.contains(&format!("the board says that it last changed at {read_at}")), "{:?}", answer.refused_paths);
+    assert_eq!(runs(&bench.board()).ending, Ending::Unchanged);
 }
 
 /// A board that is busy is asked again, and one that stays so ends the export

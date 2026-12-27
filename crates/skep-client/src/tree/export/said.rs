@@ -14,6 +14,13 @@
 //! build lacks is named all the same, and said to be lacking
 //! (TREE-RECORD-1811). In a look no act that writes is named
 //! (TREE-RECORD-1805).
+//!
+//! **A base of another board is none here.** What a copy was made from is told
+//! by an address, which can name another thing on each board
+//! (SOURCE-CLIENT-1655). So the base is held to the first value of the board's
+//! chain, whatever address the board is reached at: where it is another's, the
+//! copy is told of as one with no base, and it is said whose the base is
+//! (TREE-RECORD-1153, TREE-RECORD-1594 to TREE-RECORD-1596).
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -23,7 +30,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use super::aside::Kept;
+use super::aside::{Kept, Made};
 use super::disk::{self as looks, above, cut, place, Seen, Way};
 use super::plan::{Plan, Recorded};
 use super::{Answer, Ending, Left, Next, NotRendered, RefusedPath};
@@ -70,6 +77,9 @@ pub struct Row {
     pub note: Option<String>,
     /// Whether an earlier run set it aside, and it stands since.
     pub earlier: bool,
+    /// Whether what it was made from is of this board, by the chain; `None`
+    /// where it has no base, or where nothing says which board this is.
+    pub of_this_board: Option<bool>,
 }
 
 /// A new file that holds the bytes of a file that was gone here
@@ -117,8 +127,9 @@ fn another_path(names: &Names, folder: &Path, path: &str, beside: bool) -> Optio
 
 impl Row {
     /// Returns the row of a copy, over the state that the folder now holds.
-    pub(super) fn of(copy: &Kept, names: &Names, folder: &Path, look: bool) -> Row {
-        let mut row = Row { copy: copy.clone(), acts: Vec::new(), note: None, earlier: false };
+    /// `chain` is the first value of the board's.
+    pub(super) fn of(copy: &Kept, names: &Names, folder: &Path, look: bool, chain: Option<&str>) -> Row {
+        let mut row = Row { earlier: false, ..Row::with_no_state(copy.clone(), chain) };
         if !look {
             row.fill(names, folder);
         }
@@ -127,12 +138,15 @@ impl Row {
 
     /// Returns the row of a copy where no state was read: which act brings it in
     /// goes by what the state has at its path.
-    pub(super) fn with_no_state(copy: Kept) -> Row {
-        Row { copy, acts: Vec::new(), note: None, earlier: true }
+    pub(super) fn with_no_state(copy: Kept, chain: Option<&str>) -> Row {
+        let of_this_board = copy.base.as_ref().zip(chain).map(|(made, chain)| made.board.1 == chain);
+        Row { copy, acts: Vec::new(), note: None, earlier: true, of_this_board }
     }
 
     fn fill(&mut self, names: &Names, folder: &Path) {
-        let copy = &self.copy.clone();
+        let mut copy = self.copy.clone();
+        copy.base = copy.base.filter(|_| self.of_this_board != Some(false));
+        let copy = &copy;
         let replace = |at: &str| Act::lacking(format!("skep import --replace {}", shell_word(at)));
         let (Some(path), target) = (copy.path.as_deref(), copy.base.as_ref().and_then(|made| match &made.entry.kind {
             Kind::Symlink { target } => Some(target),
@@ -196,12 +210,21 @@ impl Row {
             (None, true) => format!("Set aside before: a file of which nothing says where it stood still stands at {at}"),
         };
         line += &match &copy.base {
-            Some(made) => match (&made.entry.kind, made.entry.version.as_ref(), made.entry.document.as_ref()) {
-                (Kind::Symlink { target }, ..) => format!(". It stood in the place of a symlink to {}", shown(target)),
-                (_, Some(version), _) => format!(". It was made from {version}"),
-                (_, None, Some(document)) => format!(". It was made from {document}{}", made.entry.at.map_or_else(String::new, |at| format!(" as it was at position {at}"))),
-                (_, None, None) => String::new(),
-            },
+            // The address says nothing here: it is that board's.
+            Some(made) if self.of_this_board == Some(false) => format!(". What it was made from is of another board than this one, {}", board_of(made)),
+            Some(made) => {
+                let word = |text: &String| shown(text.as_bytes());
+                let mut from = match (&made.entry.kind, made.entry.version.as_ref(), made.entry.document.as_ref()) {
+                    (Kind::Symlink { target }, ..) => format!(". It stood in the place of a symlink to {}", shown(target)),
+                    (_, Some(version), _) => format!(". It was made from {}", word(version)),
+                    (_, None, Some(document)) => format!(". It was made from {}{}", word(document), made.entry.at.map_or_else(String::new, |at| format!(" as it was at position {at}"))),
+                    (_, None, None) => String::new(),
+                };
+                if self.of_this_board.is_none() && !from.is_empty() {
+                    from += &format!(", on the board {}", board_of(made));
+                }
+                from
+            }
             None if copy.unknown && copy.path.is_some() => ". Whether it was an edit of the tree's file is not known, since the folder's list had been lost".to_string(),
             None if copy.unknown => ". What it was made from is not known".to_string(),
             None => ". It is a new file, made from nothing of the tree's".to_string(),
@@ -220,10 +243,16 @@ impl Row {
                 Kind::Symlink { target } => text_or_hex(target),
                 Kind::File { .. } => Value::Null,
             };
-            json!({"document": made.entry.document, "version": made.entry.version, "position": made.entry.at, "target": target, "origin": made.board.0, "chain": made.board.1})
+            json!({"document": made.entry.document, "version": made.entry.version, "position": made.entry.at, "target": target, "origin": made.board.0, "chain": made.board.1, "of_this_board": self.of_this_board})
         });
         json!({"path": copy.path, "copy": copy.at, "base": base, "unknown": copy.unknown, "earlier": self.earlier, "acts": self.acts.iter().map(Act::value).collect::<Vec<Value>>(), "note": self.note})
     }
+}
+
+/// Returns the board that a copy's base is of, by its address and the opening
+/// of its chain.
+fn board_of(made: &Made) -> String {
+    format!("{} (chain {}…)", shown(made.board.0.as_bytes()), shown(super::opening(&made.board.1).as_bytes()))
 }
 
 /// Returns ` To bring it in: a, or b.`, with the word that this build has none
@@ -306,23 +335,33 @@ fn several(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
 }
 
+/// Returns the parts of the rule that left anything out, by the words that a
+/// record has for them (TREE-RECORD-1072).
+fn parts_of(left: &LeftOutBy) -> Vec<&'static str> {
+    use crate::tree::statement::{LEFT_OUT_BINARY, LEFT_OUT_EXCLUDE, LEFT_OUT_IGNORE, LEFT_OUT_KIND, LEFT_OUT_PATH};
+    let counts = &left.counts;
+    let arms = [(LEFT_OUT_PATH, counts.path), (LEFT_OUT_KIND, counts.kind), (LEFT_OUT_EXCLUDE, counts.exclude), (LEFT_OUT_IGNORE, counts.ignore), (LEFT_OUT_BINARY, counts.binary)];
+    arms.into_iter().filter(|(_, count)| *count > 0).map(|(arm, _)| arm).collect()
+}
+
 /// Returns the rule by which a record says its paths were left out
-/// (TREE-RECORD-1071, TREE-RECORD-1632).
+/// (TREE-RECORD-1071, TREE-RECORD-1632), and no number of them: a folder left
+/// out whole counts as one, so none tells how much a state lacks.
 fn rule_of(left: &LeftOutBy) -> String {
     let (counts, options) = (&left.counts, &left.options);
     let mut rule = Vec::new();
     if counts.path > 0 {
-        rule.push(format!("{} whose names git would not check out", counts.path));
+        rule.push("those whose names git would not check out".to_string());
     }
     if counts.kind > 0 {
-        rule.push(format!("{} of a kind that no tree holds, a submodule, a pipe or an empty folder among them", counts.kind));
+        rule.push("those of a kind that no tree holds, a submodule, a pipe or an empty folder among them".to_string());
     }
     if counts.exclude > 0 {
         let patterns = options.exclude.iter().flatten().map(|pattern| shown(pattern)).collect::<Vec<String>>().join(", ");
-        rule.push(format!("{} by the patterns given, {patterns}", counts.exclude));
+        rule.push(format!("those that the patterns given take, {patterns}"));
     }
     if counts.ignore > 0 {
-        rule.push(format!("{} by the ignore files", counts.ignore));
+        rule.push("those that the ignore files take".to_string());
     }
     if counts.binary > 0 {
         let why = match (options.no_uploads, options.per_file_cap) {
@@ -330,7 +369,7 @@ fn rule_of(left: &LeftOutBy) -> String {
             (_, Some(cap)) => format!("past the {} that one file might have", bytes(cap)),
             _ => "by their size".to_string(),
         };
-        rule.push(format!("{} that are no text, {why}", counts.binary));
+        rule.push(format!("those that are no text, {why}"));
     }
     rule.join("; ")
 }
@@ -473,8 +512,10 @@ impl Answer {
     fn left_out_lines(&self, first: bool) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
         for left in self.left_out.records.iter().filter(|left| left.counts.sum() > 0) {
-            let n = left.counts.sum() as usize;
-            lines.push(if first { format!("This state leaves out {}, by the rule its record states: {}.", several(n, "path", "paths"), rule_of(left)) } else { format!("This state leaves out {}.", several(n, "path", "paths")) });
+            // An older record that speaks beside the state's own is named.
+            let own = self.snapshot.as_ref().is_none_or(|state| state.snapshot == left.snapshot);
+            let whose = if own { "its record".to_string() } else { format!("the record of {}, an earlier state of it,", left.snapshot) };
+            lines.push(if first { format!("This state leaves files out, by the rule {whose} states: {}.", rule_of(left)) } else { format!("This state leaves files out, by the rule {whose} states: {}.", parts_of(left).join(", ")) });
         }
         if let Some((snapshot, why)) = &self.left_out.unsaid {
             lines.push(format!("What the state {snapshot} leaves out is not known: {why}."));
@@ -528,12 +569,10 @@ impl Answer {
             .records
             .iter()
             .map(|left| {
-                let counts = &left.counts;
                 json!({
                     "state": left.snapshot,
-                    "paths": counts.sum(),
                     "rule": rule_of(left),
-                    "counts": {"path": counts.path, "kind": counts.kind, "exclude": counts.exclude, "ignore": counts.ignore, "binary": counts.binary},
+                    "parts": parts_of(left),
                     "exclude": left.options.exclude.as_ref().map(|patterns| patterns.iter().map(|pattern| text_or_hex(pattern)).collect::<Vec<Value>>()),
                     "per_file_cap": left.options.per_file_cap,
                     "no_uploads": left.options.no_uploads,

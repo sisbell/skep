@@ -380,15 +380,25 @@ the folder is touched, and all of it is said at once: files of somebody's in a
 folder with no record, another tree's or another board's folder, two names that
 the filesystem takes for one, a name, a mode or a symlink it does not keep, a
 filesystem that cannot exchange two files, a file that is locked, a folder that
-takes no write, something at a name of skep's own under `.skep/` that skep did
-not make, and each file that the board does not give whole. A run that was
-killed at any moment, and however many after it, is finished by the same line.
+takes no write, a file or a folder that is mounted by itself, or that is another
+user's in a folder with the sticky bit, where the state has to move it, something
+at a name of skep's own under `.skep/` that skep did not make, and each file that
+the board does not give whole. So is a board that was put back to an older copy
+and lacks what the folder's record names: the folder may then hold the only copy
+of what was written since, so it is left as it is. A run that was killed at any
+moment, and however many after it, is finished by the same line, and what
+somebody moved away meanwhile and put back since is looked for by it.
+
+A board that is busy is asked again; how often and for how long the command's
+help says. A file that goes on changing on the board, and a stored file that does
+not come in the time that its fetch is given, end the run as `stopped`, the file
+named, and the same line may bring them.
 
 Stdout opens with `done` or `unchanged` and the state's address, exit 0, and a
 row for each path set aside, left, removed or written, spelled from where the
 line was typed; or with `refused`, exit 3, and `stopped`, exit 3, but for the
 board's own refusal, exit 1, and a board out of reach before the folder was
-touched, exit 4. `--json` prints one document at every ending, its paths from
+touched, one whose fetch ran out of time among them, exit 4. `--json` prints one document at every ending, its paths from
 the folder's root. A published tree is read with no key: so is one whose folder
 an account wrote, where that account's key is not here, and that is said.
 

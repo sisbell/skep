@@ -214,7 +214,7 @@ impl Write for Refusing {
 }
 
 impl Conn for Refusing {
-    fn bound_reads(&mut self, _bound: Duration) -> io::Result<()> {
+    fn bound_reads(&mut self, _bound: Duration, _within: Option<Duration>) -> io::Result<()> {
         Ok(())
     }
 }
@@ -529,6 +529,74 @@ fn a_streamed_head_is_waited_for_by_what_the_board_reads_first() {
     assert!(came == b"hel" && began.elapsed() < Duration::from_secs(3), "{came:?} after {:?}", began.elapsed());
     drop(answer);
     server.join().unwrap();
+}
+
+/// A board that sends a byte of its head now and then is given up once the wait
+/// for what it reads first, and a frame's deadline past it, are over; and the
+/// body of an answer whose head came is under no such deadline.
+#[test]
+fn an_awaited_head_that_trickles_comes_to_an_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = Origin::parse(&format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())).unwrap();
+    thread::spawn(move || {
+        for (k, conn) in listener.incoming().enumerate() {
+            let mut s = conn.unwrap();
+            thread::spawn(move || {
+                read_request(&mut s);
+                let _ = s.write_all(if k == 0 { b"HTTP/1.1 200 OK\r\n" } else { b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n" });
+                while s.write_all(b"x").is_ok() {
+                    thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
+    });
+    let dialer = PlainHttp { io_timeout: Duration::from_millis(300), exchange_bound: Duration::from_millis(600), ..PlainHttp::new() };
+    let head = RequestHead { method: Method::Get, path: "/blob?i=1".into(), headers: Vec::new(), content_length: None, awaited: 1 };
+    let ask = || dialer.stream(&origin, &head, &mut io::empty(), &mut |_: &Headers| {});
+    let began = std::time::Instant::now();
+    assert!(matches!(ask(), Err(DialError::Timeout(_))));
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_millis(600) && waited < Duration::from_secs(5), "{waited:?}");
+    let mut came = Vec::new();
+    ask().expect("its head").body.read_to_end(&mut came).expect("its body, over two seconds");
+    assert_eq!(came.len(), 20);
+}
+
+/// A host that is silent, or sends a byte now and then, before the secure
+/// connection stands is given up as soon at a fetch, whatever its file's size,
+/// and at an upload as at a request that is neither.
+#[cfg(feature = "tls")]
+#[test]
+fn a_secure_connection_is_waited_for_no_longer_by_the_size_of_a_file() {
+    let host = |trickles: bool| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for conn in listener.incoming() {
+                thread::spawn(move || {
+                    let mut s = conn.unwrap();
+                    // The opening of a server's first record, of 16 KiB.
+                    let _ = trickles.then(|| s.write_all(b"\x16\x03\x03\x40\x00\x02\x00\x3f\xfc"));
+                    while !trickles || s.write_all(b"\x03").is_ok() {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                });
+            }
+        });
+        Origin::parse(&format!("https://127.0.0.1:{port}")).unwrap()
+    };
+    let dialer = PlainHttp { io_timeout: Duration::from_millis(300), exchange_bound: Duration::from_millis(900), ..PlainHttp::new() };
+    for (trickles, least) in [(false, 300), (true, 900)] {
+        let origin = host(trickles);
+        for (method, content_length, awaited) in [(Method::Get, None, 64 << 20), (Method::Get, None, 0), (Method::Patch, Some(64 << 20), 0)] {
+            let head = RequestHead { method, path: "/blob".into(), headers: Vec::new(), content_length, awaited };
+            let began = std::time::Instant::now();
+            let fault = dialer.stream(&origin, &head, &mut io::empty(), &mut |_: &Headers| {}).expect_err("no connection stands");
+            let waited = began.elapsed();
+            assert!(matches!(fault, DialError::Connect(_)), "{fault:?}");
+            assert!(waited >= Duration::from_millis(least) && waited < Duration::from_millis(least + 2_000), "{method:?} of {content_length:?}, {awaited}: {waited:?}");
+        }
+    }
 }
 
 /// Checks that a silent board's frame exchange ends at its per-call bound.

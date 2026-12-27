@@ -17,7 +17,7 @@ use super::*;
 use crate::address::parse_address;
 use crate::board::fake::{self, Fake};
 use crate::board::Board;
-use crate::dial::{DialError, Headers, Method, Request, Response};
+use crate::dial::{DialError, Dialer, Headers, Method, Request, RequestHead, Response, StreamedResponse};
 
 /// Bounds that end a wait in some milliseconds.
 const SHORT: Patience = Patience { pause: Duration::from_millis(1), longest_pause: Duration::from_millis(2), pauses: Duration::from_millis(12), breaks: 5 };
@@ -577,4 +577,61 @@ fn each_refusal_of_a_fetch_is_told_apart_and_a_busy_board_is_asked_again() {
     }
     let busy = || fake::json(503, json!({"error": "fetch_busy"}));
     assert_eq!(fetched(&cell, vec![busy(), busy(), served(b"hello", Some(5))]), (Ok(()), b"hello".to_vec(), 3));
+}
+
+/// A board that sends a byte now and then holds nobody for longer than the fetch
+/// is given, be it in the file or in a refusal; one that falls silent is told
+/// apart, since the line may bring the file yet; and the first wait goes by the
+/// file's own size, which is what the dialer is told.
+#[test]
+fn a_fetch_comes_to_an_end_and_says_nothing_of_the_file() {
+    /// A body of a byte each 5 ms, or of nothing.
+    struct Trickles(bool);
+    impl io::Read for Trickles {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            thread::sleep(Duration::from_millis(5));
+            if self.0 {
+                buf[0] = b' ';
+                return Ok(1);
+            }
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+    }
+    type Answers = Box<dyn Fn() -> Result<(u16, bool), DialError> + Send + Sync>;
+    struct Slow(Answers, Arc<Mutex<Vec<u64>>>);
+    impl Dialer for Slow {
+        fn exchange(&self, _: &crate::Origin, _: &Request) -> Result<Response, DialError> {
+            unreachable!("a fetch is streamed")
+        }
+        fn stream(&self, _: &crate::Origin, head: &RequestHead, _: &mut dyn io::Read, _: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
+            self.1.lock().unwrap().push(head.awaited);
+            (self.0)().map(|(status, trickles)| StreamedResponse { status, headers: Headers::default(), body: Box::new(Trickles(trickles)) })
+        }
+    }
+    let size = 3 << 20;
+    let fetched = |answers: Answers| {
+        let asked = Arc::default();
+        let board = Board::new(fake::origin(), Slow(answers, Arc::clone(&asked)));
+        // The first wait of its size and the margin are taken off again, so
+        // that the whole is some milliseconds.
+        let fetcher = Fetcher::new(&board, None).with_patience(SHORT).with_longest(Duration::from_millis(60));
+        let came = fetcher.fetch(&parse_address("1.0.1.0.64.0.1.1").unwrap(), &Cell { size, ..cell_of(b"x") }, &mut io::sink());
+        let asked = asked.lock().unwrap().clone();
+        (came.unwrap_err(), asked)
+    };
+    let (fault, asked) = fetched(Box::new(|| Ok((200, true))));
+    assert!(matches!(&fault, FetchFault::OutOfTime { size: 3145728, waited } if *waited >= Duration::from_millis(60)) && !fault.is_the_line(), "{fault:?}");
+    assert_eq!(asked, [size], "the dialer is told the size, and asked once");
+    assert_eq!(fetched(Box::new(|| Ok((200, false)))).0, FetchFault::Silent { came: 0, size });
+    for answers in [Box::new(|| Ok((503u16, true))) as Answers, Box::new(|| Err(DialError::Timeout("read".into())))] {
+        let (fault, asked) = fetched(answers);
+        assert!(matches!(fault, FetchFault::OutOfTime { .. }) && asked.len() == 1, "{fault:?}");
+    }
+    // What the board itself brings to its end is given its time: the first wait,
+    // the pauses, the board's ten minutes with the half minute that they may run
+    // over, and no more than three minutes past the first two.
+    let board = fake::board(&Fake::new(|_| served(b"", None)));
+    let (first, whole) = (crate::dial::first_wait(64 << 20), Fetcher::new(&board, None).longest(64 << 20));
+    assert_eq!(first, Duration::from_secs(266));
+    assert!(whole >= first + Duration::from_secs(120 + 630) && whole + crate::dial::IO_TIMEOUT <= first + Duration::from_secs(780), "{whole:?}");
 }

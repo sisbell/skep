@@ -370,6 +370,8 @@ pub struct Answer {
     /// Whether the title link stands, by which the board alone tells what the
     /// tree is of: an import that stopped before it cannot go on.
     titled: bool,
+    /// Whether it was a busy board that stopped it, which was in reach.
+    busy: bool,
     /// What the check for secrets found in the newest plan, as it is said.
     found: Vec<String>,
     /// What strikes a secret out of a name of that plan.
@@ -398,6 +400,7 @@ impl Answer {
             halt: None,
             designated: false,
             titled: false,
+            busy: false,
             found: Vec::new(),
             struck: Struck::default(),
         }
@@ -438,7 +441,7 @@ impl Answer {
         match self.ending {
             Ending::Landed | Ending::Unchanged | Ending::Done => 0,
             Ending::Refused if self.by_the_board => 1,
-            Ending::Stopped if !self.wrote => 4,
+            Ending::Stopped if !self.wrote && !self.busy => 4,
             Ending::Refused | Ending::Stopped | Ending::Mismatched | Ending::Unknown => 3,
         }
     }
@@ -523,6 +526,10 @@ enum Stop {
     Mismatched(Vec<String>),
     /// These files are not as the plan read them.
     Changed(Vec<String>),
+    /// A stored file did not come back, for a cause that says nothing of it: the
+    /// line, the time it is given, or a board with no place free. `busy` where
+    /// it was the last.
+    NotRead { why: String, busy: bool },
     /// The tree was given up while the import went on.
     GivenUp,
     /// Something of this machine, or of the source, failed on the way.
@@ -846,19 +853,15 @@ fn finished(at: &Path, config: &Config) -> Result<(), Stop> {
     ))
 }
 
-/// Why nothing that keeps a folder's record goes on at a board with no chain
-/// (SOURCE-CLIENT-1678).
-pub(in crate::tree) const NO_CHAIN: &str = "This board gives no chain, the value by which a folder's record tells one board from another made at the same address. No record is written without it.";
-
 /// Reads the first value of the board's chain, in hexadecimal.
 ///
 /// # Errors
 ///
-/// A read that failed, as itself; and [`NO_CHAIN`] where the board answered
+/// A read that failed, as itself; and [`record::NO_CHAIN`] where the board answered
 /// that it has none.
 fn chain_of(board: &Board) -> Result<String, Stop> {
     let term = board.board_term().map_err(Stop::halt)?;
-    term.map(|term| hex::encode(&term.chain)).ok_or_else(|| Stop::refused(NO_CHAIN))
+    term.map(|term| hex::encode(&term.chain)).ok_or_else(|| Stop::refused(record::NO_CHAIN))
 }
 
 /// Returns whether the board is the one that a folder's record names, by the
@@ -1006,6 +1009,10 @@ fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             let said = format!("Not as the plan read {}: {}. Nothing of {} was sent.", if files.len() == 1 { "it" } else { "them" }, shown_all(&files), if files.len() == 1 { "it" } else { "them" });
             answer.differing_files = files;
             (if wrote { Ending::Stopped } else { Ending::Refused }, vec![said], next)
+        }
+        Stop::NotRead { why, busy } => {
+            answer.busy = busy;
+            (Ending::Stopped, vec![sentence(&why)], None)
         }
         Stop::GivenUp => (Ending::Stopped, vec!["The tree was given up while this import went on, so no state was made of it.".to_string()], None),
         Stop::Mismatched(files) => {
@@ -1165,7 +1172,7 @@ impl Run<'_> {
                 })?);
                 // What another run did while this one waited, or between its
                 // checks and the lock, is met by the checks made again.
-                if waited || !same(standing, &record::look(at)?) {
+                if waited || !record::look(at)?.is_as(standing) {
                     shown = Some(plan);
                     continue;
                 }
@@ -1662,6 +1669,7 @@ impl Stop {
             Stop::Board(why) | Stop::Unknown(why) | Stop::Failed(why) => why.clone(),
             Stop::Lost(halt) => first_line(halt),
             Stop::Mismatched(files) | Stop::Changed(files) => shown_all(files),
+            Stop::NotRead { why, .. } => why.clone(),
             Stop::GivenUp => "the tree was given up".to_string(),
         }
     }
@@ -1782,13 +1790,6 @@ fn is_published(at: &Path, tree: &str) -> String {
 /// Returns whether `standing` is the record of `look`'s state.
 fn names(standing: &Standing, look: &Listed) -> bool {
     matches!(standing, Standing::Record(record) if record.config.tree == look.tree.address && record.files.is_some())
-}
-
-/// Returns whether nothing of the folder's record moved between two looks: an
-/// unfinished one holds no more than none does.
-pub(in crate::tree) fn same(before: &Standing, now: &Standing) -> bool {
-    let nothing = |standing: &Standing| matches!(standing, Standing::Nothing | Standing::Unfinished);
-    before == now || nothing(before) && nothing(now)
 }
 
 /// Lists the files set aside in the folder at `at`, by their places in the

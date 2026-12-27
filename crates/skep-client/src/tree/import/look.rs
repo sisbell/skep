@@ -21,6 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::time::Instant;
 
 use skep_cell::Cell;
 
@@ -32,17 +33,19 @@ use crate::address::parse_address;
 use crate::board::answers::{answer_too_large, metadata, read_list};
 use crate::board::frames;
 use crate::board::{Rejection, Token};
-use crate::media::fetch::{FetchFault, Fetcher};
+use crate::halt::Halt;
+use crate::media::fetch::{FetchFault, Fetcher, TRIES};
 use crate::meta::{self, Form, FormFault};
 use crate::publication::StoredIspan;
 use crate::tree::home::Listed;
 use crate::tree::names::Entry as Name;
+use crate::tree::plan::said::{bytes, lasted};
 use crate::tree::plan::Plan;
 use crate::tree::read::{Reader, Refusal, Statement};
 use crate::tree::record::{self, Config, Held, MadeBy, Standing};
 use crate::tree::snapshot::{piece, read_back, snapshot};
 use crate::tree::source::class::{blob_id, Why};
-use crate::tree::source::{Content, Source};
+use crate::tree::source::{shown, Content, Source};
 use crate::tree::state::divide::Named;
 use crate::tree::state::Tree;
 
@@ -288,12 +291,20 @@ impl Run<'_> {
             let Some(cell) = uploaded(entry).filter(|cell| seen.insert((cell.hash, cell.size))) else { continue };
             let at = words.of(plan.words.entries[k].content.start, 1);
             let at = at.first().and_then(|span| parse_address(&format!("{}.{}", span.chain, span.first))).ok_or_else(|| Stop::Failed(format!("the cell of {} has no address", entry.path)))?;
+            let began = Instant::now();
+            let not_read = |why: &dyn std::fmt::Display| format!("the file {}, {}, was not read back after {}: {}", shown(entry.path.as_bytes()), bytes(cell.size), lasted(began.elapsed()), first_line(&why));
             match self.fetched(self.token, &at, cell) {
                 Ok(()) => {}
+                Err(FetchFault::Halt(halt @ Halt::Dial(_))) => return Err(Stop::NotRead { why: not_read(&halt), busy: false }),
                 Err(FetchFault::Halt(halt)) => return Err(Stop::halt(halt)),
                 Err(FetchFault::SessionEnded) => return Err(Stop::Failed(SESSION_ENDED.to_string())),
-                Err(fault @ (FetchFault::StillBusy | FetchFault::Unwritten(_) | FetchFault::Withheld)) => {
-                    return Err(Stop::Failed(format!("{} was not read back: {}", entry.path, first_line(&fault))));
+                // None of these says anything of the file: what landed is gone
+                // on with once it can be read back.
+                Err(fault) if fault.is_the_line() || matches!(fault, FetchFault::OutOfTime { .. } | FetchFault::StillBusy) => {
+                    return Err(Stop::NotRead { why: not_read(&fault), busy: fault == FetchFault::StillBusy });
+                }
+                Err(fault @ (FetchFault::Unwritten(_) | FetchFault::Withheld)) => {
+                    return Err(Stop::Failed(format!("the file {} was not read back: {}", shown(entry.path.as_bytes()), first_line(&fault))));
                 }
                 Err(_) => {
                     wrong.insert(entry.path.clone());
@@ -305,8 +316,17 @@ impl Run<'_> {
 
     fn fetched(&self, token: &Token, at: &skep_address::Address, cell: &Cell) -> Result<(), FetchFault> {
         // The fetch hashes what comes and holds it to the cell, which the
-        // record's words were held to: nothing of it need be kept.
-        Fetcher::new(self.board, Some(token)).fetch(at, cell, &mut io::sink())
+        // record's words were held to: nothing of it need be kept, and one that
+        // the line broke under is made anew.
+        let fetcher = Fetcher::new(self.board, Some(token));
+        let mut fetched = fetcher.fetch(at, cell, &mut io::sink());
+        for _ in 1..TRIES {
+            if !fetched.as_ref().is_err_and(FetchFault::is_the_line) {
+                break;
+            }
+            fetched = fetcher.fetch(at, cell, &mut io::sink());
+        }
+        fetched
     }
 
     // ── the snapshot ──────────────────────────────────────────────────

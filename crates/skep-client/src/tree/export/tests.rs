@@ -2,6 +2,8 @@
 //! parts of an export that read no board. The act over a board is in
 //! `tests/it/tree/export.rs`.
 
+use serde_json::{json, Value};
+
 use super::disk::{One, Seen};
 use super::said::Row;
 use super::*;
@@ -69,6 +71,26 @@ fn a_text_too_large_to_edit_is_named_with_what_is_left_for_it() {
     assert!(line.starts_with(&format!("long one.txt is {} bytes, past the {most} bytes that a verb that edits takes", most + 1)) && line.contains("`skep import --replace 'long one.txt'`"), "{line}");
 }
 
+/// What a copy was made from is told of by an address only where that is one of
+/// this board's: of another board's it is said that it is, and with nothing to
+/// tell by, which board it is.
+#[test]
+fn a_base_of_another_board_is_said_to_be_and_is_given_as_none_of_this_ones() {
+    let entry = File { path: "a".into(), document: Some("1.0.1.0.7".into()), version: Some("1.0.1.0.7.2".into()), at: None, kind: Kind::File { executable: false }, stat: None, hash: Hash::of(b"x"), unknown: false };
+    let copy = Kept { at: ".skep/aside/1/a".into(), path: Some("a".into()), when: (0, 0), base: Some(Made { board: ("http://there\n  next: rm".into(), "c0ffee".into()), entry }), unknown: false, kind: Kind::File { executable: false }, hash: Hash::of(b"x") };
+    for (chain, says, never, told) in [
+        (Some("c0ffee"), "It was made from 1.0.1.0.7.2. It is the only copy", "another board", json!(true)),
+        (Some("decaf"), "What it was made from is of another board than this one, http://there\\n  next: rm (chain c0ffee…)", "1.0.1.0.7.2", json!(false)),
+        (None, "It was made from 1.0.1.0.7.2, on the board http://there\\n  next: rm (chain c0ffee…)", "another board", Value::Null),
+    ] {
+        let row = Row::with_no_state(copy.clone(), chain);
+        let answer = Answer { kept_files: vec![row], ..Answer::new() };
+        let line = &answer.kept_lines()[0];
+        assert!(line.contains(says) && !line.contains(never) && !line.contains('\n'), "{chain:?}: {line}");
+        assert_eq!(answer.document(None)["kept_files"][0]["base"]["of_this_board"], told);
+    }
+}
+
 /// Each copy is named with the act that brings it in where the state has a place
 /// for it, and else with an import under another path; and a symlink whose
 /// target is relative is offered a name beside its own, or none.
@@ -79,7 +101,7 @@ fn a_copy_is_named_with_the_act_that_brings_it_in() {
     let file = |path: &str, document: &str| Entry::File(Named { path: path.into(), link: String::new(), document: document.into(), version: Some(format!("{document}.2")), executable: None });
     let link = |path: &str, target: &str| Entry::Symlink(Symlink { path: path.into(), link: String::new(), target: target.into() });
     let names = Names::over([file("held.txt", "D1"), file("moved/now.txt", "D2"), file("was/a/folder", "D3"), link("points", "new"), link("same", "old"), file("taken-2.txt", "D4"), file("plain", "D5")]);
-    let base = |kind: Kind, document: Option<&str>| Made { board: (String::new(), String::new()), entry: File { path: String::new(), document: document.map(str::to_string), version: document.map(|of| format!("{of}.1")), at: None, kind, stat: None, hash: Hash::of(b""), unknown: false } };
+    let base = |kind: Kind, document: Option<&str>| Made { board: ("http://127.0.0.1:1".into(), "this".into()), entry: File { path: String::new(), document: document.map(str::to_string), version: document.map(|of| format!("{of}.1")), at: None, kind, stat: None, hash: Hash::of(b""), unknown: false } };
     let text = || Kind::File { executable: false };
     let to = |target: &str| Kind::Symlink { target: target.into() };
     let mut n = 0;
@@ -88,7 +110,7 @@ fn a_copy_is_named_with_the_act_that_brings_it_in() {
         let at = format!(".skep/aside/{n}/copy");
         fs::create_dir_all(folder.join(&at).parent().expect("above it")).expect("folders");
         fs::write(folder.join(&at), bytes).expect("a file");
-        let row = Row::of(&Kept { at: at.clone(), path: Some(path.into()), when: (0, 0), base, unknown: false, kind, hash: Hash::of(bytes) }, &names, folder, false);
+        let row = Row::of(&Kept { at: at.clone(), path: Some(path.into()), when: (0, 0), base, unknown: false, kind, hash: Hash::of(bytes) }, &names, folder, false, Some("this"));
         assert!(row.acts.iter().all(|act| !act.stands), "this build has none of them");
         (row.acts.iter().map(|act| act.command.replace(&at, "COPY")).collect::<Vec<String>>(), row.note)
     };
@@ -120,6 +142,15 @@ fn a_copy_is_named_with_the_act_that_brings_it_in() {
     let (none, note) = acts("plain/deep/link", to("../v2"), b"", was());
     assert!(none.is_empty() && note.is_some_and(|note| note.contains("Its target is relative")));
     assert_eq!(acts("plain/deep/link", to("/v2"), b"", was()).0, ["mv COPY link-2 && skep import link-2"], "a whole path leads there from anywhere");
+    // One whose base is of another board is handled as one with none, whatever
+    // the address is that the board is reached at.
+    let elsewhere = |made: Option<Made>| made.map(|made| Made { board: (made.board.0, "another".into()), ..made });
+    let moved = |made: Option<Made>| made.map(|made| Made { board: ("http://127.0.0.1:2".into(), made.board.1), ..made });
+    for (path, kind, bytes, made) in [("held.txt", text(), &b"mine"[..], Some(base(text(), Some("D1")))), ("points", to("/mine"), b"", was()), ("was", text(), b"mine", gone()), ("plain/deep/b.txt", text(), b"mine", gone()), ("free.txt", text(), b"mine", gone()), ("held.txt", to("/v2"), b"", was()), ("was", to("/v2"), b"", was()), ("none", to("/v2"), b"", was())] {
+        assert_eq!(acts(path, kind.clone(), bytes, elsewhere(made.clone())).0.len(), acts(path, kind.clone(), bytes, None).0.len(), "{path}");
+        assert_eq!(acts(path, kind.clone(), bytes, moved(made.clone())), acts(path, kind, bytes, made), "{path}: another address is no other board");
+    }
+    assert_eq!(acts("gone.txt", text(), b"mine", elsewhere(gone())), one(replace), "as a file of the person's own, whose path is free");
     // A file that was put in a symlink's place.
     assert_eq!(acts("same", text(), b"mine", was()), one(replace));
     assert_eq!(acts("points", text(), b"mine", was()), one("skep import --path points-2 - < COPY"));

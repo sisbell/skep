@@ -12,9 +12,9 @@
 //! number, and lasts until the path is entered and no file stands under the
 //! number (SOURCE-CLIENT-1651). A file still being written has its number and
 //! `.part` after it: no exchange ever brings one of those out, so it is skep's
-//! own and nobody else's. The folders that a run is about to make are told of in
-//! the same list, so that one it made and put nothing in is known from a
-//! person's own.
+//! own and nobody else's. The folders that a run is about to make, or to leave
+//! empty, are told of in the same list, so that one it made and put nothing in,
+//! or emptied, is known from a person's own.
 //!
 //! **What is not there says something too, and only for a time.** A number told
 //! of, with no file under it, went into the folder, so long as no run has taken
@@ -31,6 +31,11 @@
 //! SOURCE-CLIENT-1643). Where the file at the path holds the text that went in,
 //! it is entered, whatever the tree has come to since. Each step of that can be
 //! killed too, and is made again by the next run from what still stands.
+//!
+//! **A path that was to go, and at which nothing stood, keeps its entry.** The
+//! folder it is in may have been moved away for the while, and come back: only
+//! what is known to have come out is entered as gone, and the run that ends well
+//! looks for the rest once more ([`install`](super::install)).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -68,7 +73,7 @@ pub(super) struct Staged {
 enum Told {
     /// What the file under a number is.
     Staged(Box<Staged>),
-    /// These folders were about to be made.
+    /// These folders were about to be made, or to be left empty.
     Folders(Vec<String>),
 }
 
@@ -182,7 +187,8 @@ impl<'h> Staging<'h> {
         Ok(out)
     }
 
-    /// Tells of the folders at `paths`, which are about to be made.
+    /// Tells of the folders at `paths`, which are about to be made or to be
+    /// left empty.
     ///
     /// # Errors
     ///
@@ -256,7 +262,7 @@ impl<'h> Staging<'h> {
     /// # Errors
     ///
     /// [`Fault::Disk`].
-    pub fn finish(self) -> Result<(), Fault> {
+    pub fn finish(&self) -> Result<(), Fault> {
         clear(&self.dir)?;
         finish(self.held, self.filesystem)
     }
@@ -309,6 +315,9 @@ pub(super) struct Judged {
     pub met: bool,
     /// Whether anything of the folder or of its list was changed for it.
     pub changed: bool,
+    /// The folders that a stopped run was about to make, and those it was to
+    /// leave empty: whichever holds nothing when this run ends goes too.
+    pub folders: BTreeSet<String>,
 }
 
 /// Something in the staging folder that is not skep's.
@@ -327,7 +336,8 @@ struct Strangers<'t> {
 ///
 /// 1. Each path that the stopped run reached is given its spelling and entered,
 ///    where the folder has a record to enter it in, and each folder that it left
-///    empty goes.
+///    empty goes. One that the system will not let go stays, and what was in it
+///    keeps its entry, so that the plan meets it by name (TREE-RECORD-1603).
 /// 2. What is someone's is set aside, with its base.
 /// 3. The list is said to tell of the folder no more ([`Staging::over`]).
 /// 4. Skep's own files go, and then the list.
@@ -387,6 +397,12 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
     let when = held.moment()?;
     let mut entered: Vec<Entered> = Vec::new();
     let mut spelling = Spelling::default();
+    // Whether the folders above a path that hold nothing went, or none did:
+    // `None` where the system keeps one.
+    let unless_kept = |went: Result<Option<bool>, Fault>| match went {
+        Err(Fault::Disk { kind: io::ErrorKind::ResourceBusy | io::ErrorKind::PermissionDenied, .. }) => Ok(None),
+        went => went,
+    };
     for staged in tells.values() {
         let stands = looks::look(held, &staged.path)?.stands();
         let under = brings.get(&staged.number);
@@ -404,10 +420,16 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
                     entered.push(Entered::Stands(entry));
                 }
             }
-            // It came out, and stands under its number or was set aside.
+            // It came out, and stands under its number or was set aside; or it
+            // was not there, and may come back.
             None if under.is_some() || !stands => {
-                entered.push(Entered::Gone(staged.path.clone()));
-                judged.changed |= rid_of_empty(held, filesystem, &staged.path)?;
+                judged.folders.extend(looks::above(&staged.path).map(str::to_string));
+                let out = under.is_some() || staged.takes.as_ref().is_none_or(|takes| aside.holds_what_stood_at(takes));
+                let went = unless_kept(rid_of_empty(held, filesystem, &staged.path).map(Some))?;
+                judged.changed |= went == Some(true);
+                if out && went.is_some() {
+                    entered.push(Entered::Gone(staged.path.clone()));
+                }
             }
             None => {}
         }
@@ -415,7 +437,8 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
     let mut folders: Vec<&String> = now.iter().filter_map(|told| if let Told::Folders(folders) = told { Some(folders) } else { None }).flatten().collect();
     folders.sort_by_key(|path| std::cmp::Reverse(path.matches('/').count()));
     for path in folders {
-        judged.changed |= rid_of(held, filesystem, path)? == Some(true);
+        judged.changed |= unless_kept(rid_of(held, filesystem, path))? == Some(true);
+        judged.folders.insert(path.clone());
     }
     if config.is_some() && !entered.is_empty() {
         let mut synced: BTreeSet<&str> = BTreeSet::new();

@@ -42,9 +42,16 @@
 //! plus the time its request body and the largest answer take at the
 //! streamed form's rate — re-armed on the socket before every read and
 //! write, so a board that trickles a byte inside each per-call bound cannot
-//! hold an exchange past it; the streamed form's read timeout scales with
-//! the declared size and its body, read by its caller, keeps that per-call
-//! bound alone. Those are [`PlainHttp::new`]'s. A dialer built under two
+//! hold an exchange past it. The streamed form is made in three parts, each
+//! under bounds of its own. Its connection, the TLS handshake among it, is held
+//! to the per-call bound and the deadline of a frame with no body, whatever
+//! will be sent or answered over it. From there each read waits longer by the
+//! size of the body that is declared, and, up to the answer's head, by what the
+//! board reads before it answers ([`RequestHead::awaited`]); where the board
+//! reads something, that head has a deadline too: that wait, and a frame's
+//! deadline past it. The answer's body, read by its caller, keeps the per-call
+//! bound alone, so a caller that must come to an end holds a clock of its own.
+//! Those are [`PlainHttp::new`]'s. A dialer built under two
 //! bounds of its caller's own — `resolve`'s, for a registry mirror's reads —
 //! keeps that per-call bound and that answer cap in their place, and its
 //! deadline is made from them the same way.
@@ -124,6 +131,18 @@ pub const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024 + 64 * 1024;
 /// It is one second per 256 KiB declared (the scale's constant is the
 /// build's).
 const STREAM_BYTES_PER_SECOND: u64 = 256 * 1024;
+
+/// Returns how long the streamed form waits for the first byte of an answer
+/// ahead of which the board reads `awaited` bytes for itself.
+pub fn first_wait(awaited: u64) -> Duration {
+    IO_TIMEOUT + stream_allowance(awaited)
+}
+
+/// Returns the time that `bytes` take at [`STREAM_BYTES_PER_SECOND`], in whole
+/// seconds.
+fn stream_allowance(bytes: u64) -> Duration {
+    Duration::from_secs(bytes / STREAM_BYTES_PER_SECOND)
+}
 
 /// A frame exchange's deadline before its request body's allowance.
 ///
@@ -223,8 +242,9 @@ pub struct RequestHead {
     /// answer; 0 where the caller knows of none.
     ///
     /// A board hashes a stored file whole before it answers with it
-    /// (MEDIA-1433), so the wait for its head grows with the file. The body
-    /// that follows waits as any read does.
+    /// (MEDIA-1433), so the wait for its head grows with the file, and the
+    /// whole head has a deadline by it. The body that follows waits as any read
+    /// does.
     pub awaited: u64,
 }
 
@@ -792,25 +812,30 @@ impl PlainHttp {
 ///
 /// It is a [`Socket`], or a TLS stream over one.
 trait Conn: Read + Write + Send {
-    /// Holds each read from now on to `bound`.
+    /// Holds each read from now on to `bound`, and every read and write to a
+    /// deadline `within` from now, or to none.
     ///
     /// # Errors
     ///
-    /// The system's, where the timeout cannot be set.
-    fn bound_reads(&mut self, bound: Duration) -> io::Result<()>;
+    /// The system's, where a timeout cannot be set.
+    fn bound_reads(&mut self, bound: Duration, within: Option<Duration>) -> io::Result<()>;
 }
 
 impl Conn for Socket {
-    fn bound_reads(&mut self, bound: Duration) -> io::Result<()> {
+    fn bound_reads(&mut self, bound: Duration, within: Option<Duration>) -> io::Result<()> {
         self.read_bound = bound;
-        self.tcp.set_read_timeout(Some(bound))
+        self.deadline = within.map(|within| Instant::now() + within);
+        // A deadline that stood may have cut either short.
+        self.tcp.set_read_timeout(Some(bound))?;
+        self.tcp.set_write_timeout(Some(self.write_bound))
     }
 }
 
 /// A TCP connection under the dialer's bounds.
 ///
-/// Each read and each write carries the per-call bound, and — where the
-/// connection serves a frame exchange — the socket's timeout is re-armed
+/// Each read and each write carries the per-call bound, and — where a deadline
+/// stands: over a frame's whole exchange, and in the streamed form over the
+/// making of the connection and an awaited head — the socket's timeout is re-armed
 /// before every call to that bound or the time left before the exchange's
 /// deadline, whichever is less, a call past the deadline answering
 /// `TimedOut` unmade. A TLS stream rides over it, so every read and write
@@ -902,9 +927,13 @@ impl Dialer for PlainHttp {
     ) -> Result<StreamedResponse, DialError> {
         Self::well_formed(&head.path, &head.headers)?;
         let declared = head.content_length.unwrap_or(0);
-        let read_timeout = self.io_timeout + Duration::from_secs(declared / STREAM_BYTES_PER_SECOND);
-        let first = read_timeout + Duration::from_secs(head.awaited / STREAM_BYTES_PER_SECOND);
-        let mut conn = self.connect(origin, first, None)?;
+        let read_timeout = self.io_timeout + stream_allowance(declared);
+        let first = read_timeout + stream_allowance(head.awaited);
+        // Nothing of the file weighs on the making of the connection, so it has
+        // no longer than a frame's.
+        let mut conn = self.connect(origin, self.io_timeout, Some(self.exchange_bound))?;
+        let whole_head = (head.awaited > 0).then(|| first.saturating_add(self.exchange_bound));
+        conn.bound_reads(first, whole_head).map_err(|e| io_fault(origin, "socket", e))?;
         let has_body = head.content_length.is_some();
         let bytes = Self::head_bytes(origin, head.method, &head.path, &head.headers, head.content_length, has_body, has_body);
         conn.write_all(&bytes).map_err(|e| io_fault(origin, "write", e))?;
@@ -920,9 +949,9 @@ impl Dialer for PlainHttp {
             // A final status instead of the interim one: the body is not
             // sent, and that head is the answer.
         }
-        if first != read_timeout {
+        if head.awaited > 0 {
             // What the board read first, it has read.
-            reader.conn.bound_reads(read_timeout).map_err(|e| io_fault(origin, "socket", e))?;
+            reader.conn.bound_reads(read_timeout, None).map_err(|e| io_fault(origin, "socket", e))?;
         }
         let body: Box<dyn Read + Send> = match headers.body_length() {
             Some(n) => Box::new(reader.into_body().take(n)),
@@ -1164,8 +1193,8 @@ mod tls {
     use super::{Conn, DialError, Origin, PlainHttp, Socket};
 
     impl Conn for StreamOwned<ClientConnection, Socket> {
-        fn bound_reads(&mut self, bound: Duration) -> io::Result<()> {
-            self.sock.bound_reads(bound)
+        fn bound_reads(&mut self, bound: Duration, within: Option<Duration>) -> io::Result<()> {
+            self.sock.bound_reads(bound, within)
         }
     }
 

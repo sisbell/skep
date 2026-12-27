@@ -95,6 +95,9 @@ fn each_stop_ends_by_whether_anything_was_written_and_says_what_comes_next() {
         ("a file that moved then", came(true, true, true, true), Act::Make, changed(), (Ending::Stopped, 3, Some(Next::Abandon { tree: None }))),
         ("a state that differs", came(true, true, true, true), Act::Make, differs(), (Ending::Mismatched, 3, Some(Next::Continue))),
         ("one that differs again", came(true, true, true, false), Act::Continue, differs(), (Ending::Mismatched, 3, Some(Next::Abandon { tree: None }))),
+        ("a file that did not come back in time", came(true, true, true, true), Act::Make, Stop::NotRead { why: "late".into(), busy: false }, (Ending::Stopped, 3, Some(Next::Continue))),
+        ("the same as it was gone on with", came(true, true, true, false), Act::Continue, Stop::NotRead { why: "late".into(), busy: false }, (Ending::Stopped, 4, Some(Next::Same))),
+        ("a busy board then", came(true, true, true, false), Act::Continue, Stop::NotRead { why: "busy".into(), busy: true }, (Ending::Stopped, 3, Some(Next::Same))),
         ("a write with no answer", came(true, true, true, true), Act::Make, Stop::Unknown("no answer".into()), (Ending::Unknown, 3, Some(Next::Same))),
     ];
     for (what, answer, act, stop, ends) in table {

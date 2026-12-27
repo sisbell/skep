@@ -347,6 +347,18 @@ impl Aside {
         Ok(kept)
     }
 
+    /// Returns whether a copy stands that was set aside from the path of
+    /// `entry` since the file it speaks of was last looked at: that file came
+    /// out then, and was somebody's by that time.
+    pub fn holds_what_stood_at(&self, entry: &File) -> bool {
+        let of_it = |kept: &Kept| match &kept.base {
+            Some(made) => File { stat: None, ..entry.clone() } == made.entry,
+            None => kept.unknown && entry.unknown,
+        };
+        let numbers = self.by_path.get(&Some(entry.path.clone())).into_iter().flatten();
+        numbers.filter_map(|number| self.told.get(number)).any(|(kept, stands)| *stands && of_it(kept) && entry.stat.is_none_or(|(_, looked)| kept.when > looked))
+    }
+
     /// Clears what was kept with a copy that no longer stands, but where an
     /// edited file stands at its path or another copy of the path does: the file
     /// may be that copy, put back by hand (SOURCE-CLIENT-1656,

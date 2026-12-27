@@ -26,6 +26,13 @@
 //! to hold it: a person may have changed one that this run had no cause to
 //! touch.
 //!
+//! **What was not there is looked for until the end.** A folder can be moved
+//! away and back while a run is at work. So a path that was to go, and at which
+//! nothing stood, keeps its entry, whatever stops the run; what has come back
+//! there goes as it would have gone ([`Installer::come_back`]); and only when
+//! all else is done is it entered that nothing of skep's stands there. From then
+//! on what comes to stand there is somebody's own.
+//!
 //! **Skep's own old files go last** (SOURCE-CLIENT-1088), after the folder's
 //! record says what the folder now is, and each only where it is still as it was
 //! judged: a program that held it open may have written on into it.
@@ -88,6 +95,12 @@ pub(super) struct Installer<'i> {
     told: BTreeSet<String>,
     /// What stands at each path that this run entered.
     entered: BTreeMap<String, File>,
+    /// The recorded paths that are to go, and at which nothing stood when they
+    /// were looked at.
+    absent: BTreeSet<String>,
+    /// The folders that go where they hold nothing: those that this run took
+    /// something out of, or would have, and that the state has nothing in.
+    empties: BTreeSet<String>,
 }
 
 /// What a step came to.
@@ -119,7 +132,20 @@ impl<'i> Installer<'i> {
             changed: BTreeSet::new(),
             told: BTreeSet::new(),
             entered: BTreeMap::new(),
+            absent: BTreeSet::new(),
+            empties: BTreeSet::new(),
         }
+    }
+
+    /// Notes the paths that are to go, and at which nothing of skep's stood when
+    /// the plan was made.
+    pub fn were_absent(&mut self, paths: &[String]) {
+        self.absent.extend(paths.iter().cloned());
+    }
+
+    /// Notes folders that go where they hold nothing.
+    pub fn go_if_empty(&mut self, folders: impl Iterator<Item = String>) {
+        self.empties.extend(folders);
     }
 
     fn before(&self, doing: Doing, path: &str) -> Result<(), Fault> {
@@ -150,6 +176,17 @@ impl<'i> Installer<'i> {
         if own { Ok(Step::Undone) } else { Err(self.held.is_here().err().map_or_else(|| Stop::Failed("the staging folder was taken away while this run was at work".to_string()), Stop::from)) }
     }
 
+    /// Tells of the folders that go where they hold nothing, ahead of taking
+    /// anything out: a run that is killed once it emptied one leaves it to the
+    /// next.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Disk`].
+    pub fn tell_of_the_empties(&mut self) -> Result<(), Stop> {
+        Ok(self.staging.makes(&self.empties)?)
+    }
+
     /// Takes out each of `out`, the deepest first; those at which something of
     /// skep's own stood are in [`Installer::removed`]. `needed` holds the folders
     /// that the state has files in.
@@ -162,11 +199,17 @@ impl<'i> Installer<'i> {
             let mut entered = Vec::new();
             for staged in batch {
                 let own = self.kept.len();
-                if self.out_of(staged)? && self.kept.len() == own {
+                let out = self.out_of(staged)?;
+                if out && self.kept.len() == own {
                     self.removed.push(staged.path.clone());
                 }
-                if staged.takes.is_some() {
+                if staged.takes.is_none() {
+                    continue;
+                }
+                if out {
                     entered.push(Entered::Gone(staged.path.clone()));
+                } else {
+                    self.absent.insert(staged.path.clone());
                 }
             }
             for staged in batch {
@@ -177,6 +220,71 @@ impl<'i> Installer<'i> {
             self.enter(entered)?;
         }
         Ok(())
+    }
+
+    /// Takes away each folder that is to go where it holds nothing.
+    fn rid_of_the_empties(&mut self, needed: &BTreeSet<&str>) -> Result<(), Stop> {
+        let mut empties: Vec<String> = self.empties.iter().filter(|name| !needed.contains(name.as_str())).cloned().collect();
+        empties.sort_by_key(|name| std::cmp::Reverse(name.matches('/').count()));
+        for name in empties {
+            if rid_of(self.held, self.filesystem, &name)? == Some(true) {
+                self.touch(&name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns whether something of what was not there stands at its path by
+    /// now: a file or a symlink, since a folder or a pipe there is somebody's
+    /// own. A folder that has come back holding nothing goes at once.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Disk`].
+    pub fn has_come_back(&mut self, needed: &BTreeSet<&str>) -> Result<bool, Stop> {
+        self.rid_of_the_empties(needed)?;
+        for path in &self.absent {
+            if matches!(looks::look(self.held, path)?, Seen::One(_)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Takes out what has come back at the paths where nothing stood, until a
+    /// look at all of them finds none, and each folder that then holds nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Installer::take_out`]'s; [`Stop::Failed`] where something goes on
+    /// coming back.
+    pub fn come_back(&mut self, needed: &BTreeSet<&str>) -> Result<(), Stop> {
+        for _ in 0..TRIES {
+            let mut back: Vec<(String, Option<File>)> = Vec::new();
+            for path in &self.absent {
+                if matches!(looks::look(self.held, path)?, Seen::One(_)) {
+                    back.push((path.clone(), self.before.get(path).cloned()));
+                }
+            }
+            if back.is_empty() {
+                return self.rid_of_the_empties(needed);
+            }
+            self.absent.retain(|path| !back.iter().any(|(gone, _)| gone == path));
+            let out = self.staging.numbers(back.into_iter())?;
+            self.take_out(&out, needed)?;
+        }
+        Err(Stop::Failed("files that this state does not have go on coming back to the folder".to_string()))
+    }
+
+    /// Returns whether any path was to go at which nothing stood.
+    pub fn looks_for_any(&self) -> bool {
+        !self.absent.is_empty()
+    }
+
+    /// Returns what says that nothing of skep's stands at the paths where
+    /// nothing did, for the run's last entry.
+    pub fn stayed_away(&mut self) -> Vec<Entered> {
+        std::mem::take(&mut self.absent).into_iter().map(Entered::Gone).collect()
     }
 
     /// Takes away each folder above `path` that holds nothing.

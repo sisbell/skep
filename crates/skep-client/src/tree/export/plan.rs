@@ -12,15 +12,26 @@
 //! | the text its entry names | as it is | nothing | writes it again, and says so |
 //! | another text, or a new path | any, or none | that text already | enters it |
 //! | another text, or a new path | any, or none | anything else | writes it; what stood there is skep's own, or is set aside |
-//! | nothing | one | anything | takes it out; the same is judged of it |
+//! | nothing | one | a file or a symlink | takes it out; the same is judged of it |
+//! | nothing | one | nothing, a folder, a pipe | takes out nothing; what comes back there while it runs goes as a file does |
 //! | nothing | none | anything | touches nothing |
+//!
+//! Where the filesystem takes two names for one, two entries can speak of one
+//! file, once a run that was to rename it was killed: it is then the file of the
+//! name the state has, and the other entry goes by itself (TREE-RECORD-1589).
 //!
 //! What it cannot do is found here too, and all of it at once: the names and the
 //! modes that the filesystem would not keep, a folder of others' files where the
 //! state has a file, a folder beneath that has a record of its own, a path on
-//! another filesystem, a folder that takes no write, and a file or a folder that
-//! is locked (TREE-RECORD-1603, TREE-RECORD-1608). A folder that the act leaves
-//! empty goes, so the one it stands in is asked too.
+//! another filesystem, a folder that takes no write, a file or a folder that
+//! is locked, and one that is mounted by itself or is another user's to move
+//! ([`Keeps`]; TREE-RECORD-1603, TREE-RECORD-1608, TREE-RECORD-1861). A folder
+//! that the act leaves empty goes, so the one it stands in is asked too.
+//!
+//! What is mounted or another's stops the act only where it has to be moved. A
+//! file that holds already what the state gives it stays where it is, and
+//! whether it does the board's text alone tells: such a path is answered apart
+//! ([`Barred::doubtful`]), and whoever reads the board settles it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -31,7 +42,7 @@ use super::disk::{self as looks, above, cut, place, One, Seen, Way};
 use super::RefusedPath;
 use crate::tree::dir::{Dir, Id};
 use crate::tree::names::{Entry, File as Named, Names};
-use crate::tree::record::{self, Fault, File, Filesystem, Hash, Held, Kind, FOLDER};
+use crate::tree::record::{self, Fault, File, Filesystem, Hash, Held, Keeps, Kind, FOLDER};
 use crate::tree::source::shown;
 
 /// The most of the recorded files that may differ from their entries, of all
@@ -143,9 +154,25 @@ pub(super) struct Plan<'s> {
     /// The recorded paths at which nothing of skep's stands, and which the
     /// state does not name either.
     pub gone: Vec<String>,
+    /// The recorded paths that the state does not name, each another spelling of
+    /// a name it has, whose file is that one's: the entry goes, and no file.
+    pub alias: Vec<String>,
+    /// The folders that hold skep's own files or did, and that go where they
+    /// come to hold nothing: what a stopped run says of its own among them.
+    pub empties: BTreeSet<String>,
     /// Which files are to come out: what stands there now is gone by the time
     /// anything is written.
     leaving: BTreeSet<Id>,
+}
+
+/// What the system will not let the run move, though it would have to.
+#[derive(Debug, Default)]
+pub(super) struct Barred {
+    /// Every path that stops the act, by its cause.
+    pub refused: Vec<RefusedPath>,
+    /// The paths that stop it only where what stands there does not hold the
+    /// state's text already.
+    pub doubtful: BTreeMap<String, RefusedPath>,
 }
 
 /// What says that a path's entry names the text the state gives it.
@@ -154,12 +181,36 @@ pub(super) type SameText<'n> = &'n dyn Fn(&File, &Entry) -> bool;
 /// Plans what brings the folder to `state`.
 pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameText<'_>, held: &Held) -> Result<Plan<'s>, Fault> {
     let mut plan = Plan::default();
+    let mut named: BTreeMap<Id, Vec<&String>> = BTreeMap::new();
+    for path in recorded.entries.keys().filter(|path| state.at(path).is_some()) {
+        if let Seen::One(one) = &recorded.seen[path] {
+            named.entry(one.id).or_default().push(path);
+        }
+    }
+    // The names of the state whose entry speaks of a file that is leaving under
+    // another spelling: it is none of theirs.
+    let mut shadowed: BTreeSet<&String> = BTreeSet::new();
     for (path, entry) in &recorded.entries {
         if state.at(path).is_some() {
             continue;
         }
         match &recorded.seen[path] {
             Seen::One(one) => {
+                let mut twin = None;
+                for name in named.get(&one.id).into_iter().flatten() {
+                    if !(looks::is_listed(held, path)? && looks::is_listed(held, name)?) {
+                        twin = Some(*name);
+                    }
+                }
+                match twin {
+                    // The file is the entry's that has it as it is.
+                    Some(name) if recorded.as_entered.contains(name) || !recorded.as_entered.contains(path) => {
+                        plan.alias.push(path.clone());
+                        continue;
+                    }
+                    Some(name) => drop(shadowed.insert(name)),
+                    None => {}
+                }
                 plan.leaving.insert(one.id);
                 plan.out.insert(path.clone(), Some(entry.clone()));
             }
@@ -170,7 +221,7 @@ pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameTex
     }
     for entry in state.iter() {
         let path = entry.path();
-        let own = recorded.entries.get(path);
+        let own = recorded.entries.get(path).filter(|own| !shadowed.contains(&own.path));
         let named = own.is_some_and(|own| same_text(own, entry));
         let seen = match recorded.seen.get(path) {
             Some(seen) => seen.clone(),
@@ -197,6 +248,7 @@ pub(super) fn plan<'s>(state: &'s Names, recorded: &Recorded, same_text: SameTex
         plan.wants.push(Want { entry, takes: own.cloned(), again, stands });
     }
     plan.clear_the_way(recorded, held)?;
+    plan.empties = plan.out.keys().chain(&plan.gone).flat_map(|path| above(path)).map(str::to_string).collect();
     Ok(plan)
 }
 
@@ -225,7 +277,7 @@ impl Plan<'_> {
     /// # Errors
     ///
     /// [`Fault::Disk`].
-    pub fn refused(&self, state: &Names, held: &Held, staging: &Dir, filesystem: &dyn Filesystem) -> Result<Vec<RefusedPath>, Fault> {
+    pub fn refused(&self, state: &Names, held: &Held, staging: &Dir, filesystem: &dyn Filesystem) -> Result<Barred, Fault> {
         let folder = held.folder();
         let mut refused = Vec::new();
         let touched: BTreeSet<&str> = self.wants.iter().map(|want| want.entry.path()).chain(self.out.keys().map(String::as_str)).collect();
@@ -253,12 +305,17 @@ impl Plan<'_> {
             }
         }
 
-        match record::apart(folder, filesystem.device(staging.at(), staging.id().0), filesystem, touched.iter().copied()) {
-            Err(Fault::Apart { paths }) => refused.extend(paths.into_iter().map(|path| RefusedPath::of(path, "it stands on another filesystem than the folder itself, between which no two files can be exchanged"))),
-            other => other?,
-        }
-
-        refused.extend(self.barred(state, held, filesystem, &touched)?);
+        let apart: BTreeSet<String> = match record::apart(folder, filesystem.device(staging.at(), staging.id().0), filesystem, touched.iter().copied()) {
+            Err(Fault::Apart { paths }) => paths.into_iter().collect(),
+            other => other.map(|()| BTreeSet::new())?,
+        };
+        let needed: BTreeSet<&str> = state.iter().flat_map(|entry| above(entry.path())).collect();
+        let kept = self.kept_there(&needed, &apart, held, staging, filesystem)?;
+        // One that is told of so is told of once.
+        let told: BTreeSet<String> = kept.refused.iter().map(|refused| refused.path.clone()).collect();
+        refused.extend(apart.into_iter().filter(|path| !told.contains(path)).map(|path| RefusedPath::of(path, format!("it stands on another filesystem than the folder itself, between which no two files can be exchanged. Take that filesystem out of the folder and run the same line again, {OR_A_NEW_FOLDER}"))));
+        refused.extend(self.barred(&needed, held, filesystem, &touched)?.into_iter().filter(|refused| !told.contains(&refused.path)));
+        refused.extend(kept.refused);
         for path in state.iter().map(Entry::path) {
             if let Err(e) = fs::symlink_metadata(place(folder, path)) {
                 if e.kind() == io::ErrorKind::InvalidFilename {
@@ -266,17 +323,107 @@ impl Plan<'_> {
                 }
             }
         }
-        Ok(refused)
+        Ok(Barred { refused, doubtful: kept.doubtful })
+    }
+
+    /// Returns each path at which the run has to move what is mounted by
+    /// itself, or what is another user's to move, with what gets past it: among
+    /// the files and the folders that go, those that stand in the way of what
+    /// comes, and the folders that something comes into or goes out of. `apart`
+    /// holds the paths on another filesystem, and `needed` the folders that the
+    /// state has files in.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Disk`].
+    pub fn kept_there(&self, needed: &BTreeSet<&str>, apart: &BTreeSet<String>, held: &Held, staging: &Dir, filesystem: &dyn Filesystem) -> Result<Barred, Fault> {
+        let mut barred = Barred::default();
+        let keeps = |dir: &Dir, path: &str| {
+            let own = OsStr::new(cut(path).1);
+            let seen = dir.look(own).ok()?;
+            filesystem.keeps(&place(held.folder(), path), dir.keeps(own, &seen)).map(|keeps| (keeps, seen.is_dir()))
+        };
+        let wants = self.wants.iter().map(|want| (want.entry.path(), want.stands.as_ref().is_some_and(|one| is_of_its_kind(one, want.entry))));
+        for (path, may_hold) in wants.chain(self.out.keys().map(|path| (path.as_str(), false))) {
+            let mut within = cut(path).0;
+            let dir = loop {
+                match looks::folder(held, within)? {
+                    Way::To(dir) => break Some(dir),
+                    _ if within.is_empty() => break None,
+                    _ => within = cut(within).0,
+                }
+            };
+            let Some(dir) = dir else { continue };
+            let why = match (dir.mount(), staging.mount()) {
+                (Some(own), Some(ours)) if own != ours => Some(format!("{}, so no file can be moved into it or out of it. {}", mounted_above(held, within)?, unmounted("that"))),
+                _ if within == cut(path).0 => keeps(&dir, path).map(|(keeps, folder)| why_kept(keeps, folder, within)),
+                _ => None,
+            };
+            if let Some(why) = why {
+                let row = RefusedPath::of(path, why);
+                // On another filesystem it is refused whatever it holds, and so
+                // it is in a folder that takes no write.
+                if may_hold && !apart.contains(path) && dir.takes_a_write().is_ok() {
+                    barred.doubtful.insert(path.to_string(), row);
+                } else {
+                    barred.refused.push(row);
+                }
+            }
+        }
+
+        // The folders that go: each one left empty, and those that stand empty
+        // where a file is to come.
+        let mut goes: BTreeSet<String> = self.emptied(needed, held)?;
+        for want in &self.wants {
+            if let Way::To(dir) = looks::folder(held, want.entry.path())? {
+                folders_in(&dir, want.entry.path(), &mut goes)?;
+            }
+        }
+        for name in goes {
+            if barred.refused.iter().any(|refused| refused.path == name) {
+                continue;
+            }
+            if let Way::To(dir) = looks::way(held, &name)? {
+                if let Some((keeps, folder)) = keeps(&dir, &name) {
+                    barred.refused.push(RefusedPath::of(&name, format!("it holds nothing once this state is written, so it is to go, and {}", why_kept(keeps, folder, cut(&name).0))));
+                }
+            }
+        }
+        Ok(barred)
+    }
+
+    /// Returns the folders that hold nothing once what goes is gone.
+    fn emptied(&self, needed: &BTreeSet<&str>, held: &Held) -> Result<BTreeSet<String>, Fault> {
+        let mut above_them: Vec<&str> = self.empties.iter().map(String::as_str).filter(|name| !needed.contains(name)).collect();
+        above_them.sort_by_key(|name| std::cmp::Reverse(name.matches('/').count()));
+        let mut emptied: BTreeSet<String> = BTreeSet::new();
+        for name in above_them {
+            let Way::To(dir) = looks::folder(held, name)? else { continue };
+            let Ok(names) = dir.names() else { continue };
+            let mut empty = true;
+            for own in names {
+                let path = format!("{name}/{}", own.to_string_lossy());
+                empty &= match looks::look_in(&dir, &own)? {
+                    Seen::Folder => emptied.contains(&path),
+                    Seen::One(one) => self.leaving.contains(&one.id) || self.out.contains_key(&path),
+                    Seen::Nothing => true,
+                    _ => false,
+                };
+            }
+            if empty {
+                emptied.insert(name.to_string());
+            }
+        }
+        Ok(emptied)
     }
 
     /// Returns what the system will not let be changed: a folder that lets no
     /// name in it change, by the path that needs one to, and a file or a folder
     /// that is locked. Each would stop the run among its writes.
-    fn barred(&self, state: &Names, held: &Held, filesystem: &dyn Filesystem, touched: &BTreeSet<&str>) -> Result<Vec<RefusedPath>, Fault> {
+    fn barred(&self, needed: &BTreeSet<&str>, held: &Held, filesystem: &dyn Filesystem, touched: &BTreeSet<&str>) -> Result<Vec<RefusedPath>, Fault> {
         let mut barred = Vec::new();
         // The folders that go with the last file in them, each a name that
         // changes in the folder around it.
-        let needed: BTreeSet<&str> = state.iter().flat_map(|entry| above(entry.path())).collect();
         let empties: BTreeSet<&str> = self.out.keys().flat_map(|path| above(path)).filter(|name| !needed.contains(name)).collect();
         let mut goes: BTreeSet<&str> = BTreeSet::new();
         for name in empties {
@@ -338,6 +485,63 @@ impl Plan<'_> {
             }
         }
         Ok(None)
+    }
+}
+
+/// The way on for whoever cannot take away what is in the way.
+const OR_A_NEW_FOLDER: &str = "or export the tree into a new folder instead, which moves nothing here";
+
+/// Returns what gets past a mount, `what` the thing mounted.
+fn unmounted(what: &str) -> String {
+    format!("Unmount {what}, or, in a container, start it with no mount there, and run the same line again; {OR_A_NEW_FOLDER}")
+}
+
+/// Returns why what stands in the folder `within` is not moved, and what gets
+/// past it.
+fn why_kept(keeps: Keeps, folder: bool, within: &str) -> String {
+    let around = if within.is_empty() { "the folder it stands in".to_string() } else { format!("the folder it stands in, {},", shown(within.as_bytes())) };
+    let what = if folder { "folder" } else { "file" };
+    match keeps {
+        Keeps::Mounted => format!("it is mounted by itself, so nothing may move it or put another file in its place. {}", unmounted("it")),
+        Keeps::Sticky { owner } => format!("{around} has the sticky bit, and this {what} is another user's, whose number is {owner}: only they, the owner of that folder or root may move it. Have one of them give it to you, by `chown`, or take that bit off the folder, by `chmod -t`, and run the same line again; {OR_A_NEW_FOLDER}"),
+        Keeps::Unnumbered => format!("this {what} is of a user or a group that has no number in this container, so nobody in it may move it. Have it given to you from outside the container, by `chown`, and run the same line again; {OR_A_NEW_FOLDER}"),
+    }
+}
+
+/// Says which folder on the way to `within` is mounted by itself; skep's own,
+/// where none of them is.
+fn mounted_above(held: &Held, within: &str) -> Result<String, Fault> {
+    let top = held.top().mount();
+    for name in above(within).chain((!within.is_empty()).then_some(within)) {
+        if let Way::To(dir) = looks::folder(held, name)? {
+            if dir.mount() != top {
+                return Ok(format!("the folder {} is mounted by itself", shown(name.as_bytes())));
+            }
+        }
+    }
+    Ok(format!("`{FOLDER}`, where skep makes each file ready, is mounted by itself"))
+}
+
+/// Adds each folder in the folder `dir`, which is at `path`, and that one.
+fn folders_in(dir: &Dir, path: &str, folders: &mut BTreeSet<String>) -> Result<(), Fault> {
+    folders.insert(path.to_string());
+    for name in dir.names().unwrap_or_default() {
+        if let (Seen::Folder, Some(own)) = (looks::look_in(dir, &name)?, name.to_str()) {
+            if let Ok(inner) = dir.enter(&name) {
+                folders_in(&inner, &format!("{path}/{own}"), folders)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Returns whether what stands is of the kind that the state has there, so that
+/// it may hold the state's text already.
+fn is_of_its_kind(one: &One, entry: &Entry) -> bool {
+    match (entry, &one.kind) {
+        (Entry::File(file), Kind::File { executable }) => file.executable.is_some() == *executable,
+        (Entry::Symlink(symlink), Kind::Symlink { target }) => symlink.target == *target,
+        _ => false,
     }
 }
 

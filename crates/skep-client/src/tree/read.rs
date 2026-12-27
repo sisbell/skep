@@ -65,6 +65,7 @@ mod bytes;
 mod find;
 mod many;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
@@ -87,6 +88,7 @@ use crate::media::fetch::FetchFault;
 use crate::meta::{self, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
 
+use super::record::Base;
 use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, Text, Tree};
 
 pub use bytes::{ExtentFault, FileBytes, FileCell};
@@ -528,6 +530,8 @@ pub struct Reader<'a> {
     most: u64,
     folder: Option<PathBuf>,
     trees: BTreeMap<String, Kept>,
+    /// The newest position that an answer was given at.
+    newest: Cell<Option<u64>>,
 }
 
 /// What a reader keeps of one tree. None of it is an authority: each was
@@ -622,7 +626,7 @@ impl<'a> Reader<'a> {
     /// Returns a reader over `board` that reads under `token`, or as a guest
     /// where it is `None`, with [`BUDGET`] and no folder. Nothing is read.
     pub fn new(board: &'a Board, token: Option<&'a Token>) -> Reader<'a> {
-        Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new() }
+        Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new(), newest: Cell::new(None) }
     }
 
     /// Returns the reader with a budget of `named` addresses a state, each
@@ -652,14 +656,60 @@ impl<'a> Reader<'a> {
     /// Sends one frame and answers its document.
     pub(in crate::tree) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
         match patiently(|| self.board.op(self.token, frame))? {
-            Answer::Document(answer) => Ok(answer),
+            Answer::Document(answer) => {
+                self.answered_at(&answer);
+                Ok(answer)
+            }
             Answer::Closed => Err(Refusal::SessionEnded),
         }
     }
 
     /// Sends one frame and answers it as a list, its entries left as bytes.
     pub(in crate::tree) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
-        patiently(|| self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)
+        let answer = patiently(|| self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)?;
+        self.answered_at(answer.document());
+        Ok(answer)
+    }
+
+    fn answered_at(&self, answer: &Value) {
+        self.newest.set(self.newest.get().max(answer["as_of"].as_u64()));
+    }
+
+    /// Returns the newest position that the board gave this reader an answer at:
+    /// it had come so far by then. `None` where no answer said one.
+    pub(in crate::tree) fn newest(&self) -> Option<u64> {
+        self.newest.get()
+    }
+
+    /// Returns which of `states`, snapshots of the tree at `tree` each with the
+    /// position it was made at, the board does not hold: those at whose address
+    /// no snapshot stands, or one that was made at another position. One that
+    /// its owner took back is held.
+    ///
+    /// **Cost.** One `read_link` for those that this reader has not met.
+    pub(in crate::tree) fn not_held<'b>(&mut self, tree: &str, states: &[&'b Base]) -> Result<Vec<&'b Base>, Refusal> {
+        let addresses: Vec<String> = states.iter().map(|state| state.snapshot.clone()).collect();
+        let values = self.links(tree, &addresses)?;
+        let holds = |(state, value): (&&'b Base, Option<LinkValue>)| {
+            let same = |value: LinkValue| value.typed_exactly(T_SNAPSHOT) && value.at.zip(state.position).is_none_or(|(at, own)| at == own);
+            (!value.is_some_and(same)).then_some(*state)
+        };
+        Ok(states.iter().zip(values).filter_map(holds).collect())
+    }
+
+    /// Returns which of `addresses`, documents' or versions', the board holds
+    /// nothing at. One that is not the reader's to read is there.
+    ///
+    /// **Cost.** One `doc_metadata` for each 4,096.
+    pub(in crate::tree) fn no_document(&self, addresses: &[String]) -> Result<BTreeSet<String>, Refusal> {
+        let mut none = BTreeSet::new();
+        read_list(addresses, frames::doc_metadata, |frame| self.list(frame), too_large, |index, entry, _| {
+            if Rejection::of_entry(entry, "doc_metadata").is_some_and(|rejection| rejection.code() == "doc_not_registered") {
+                none.insert(addresses[index].clone());
+            }
+            true
+        })?;
+        Ok(none)
     }
 
     /// Reads the change feed under this reader's session, handing each row to
@@ -1012,7 +1062,7 @@ impl<'a> Reader<'a> {
 
 /// How long a busy board is waited for before each time it is asked again
 /// (SOURCE-CLIENT-1387, SOURCE-CLIENT-1640).
-const PAUSES: [Duration; 3] = [Duration::from_millis(200), Duration::from_millis(500), Duration::from_millis(1000)];
+pub const PAUSES: [Duration; 3] = [Duration::from_millis(200), Duration::from_millis(500), Duration::from_millis(1000)];
 
 /// Asks by `ask`, and again after each of [`PAUSES`] where the board answers
 /// that it is busy and took nothing of the request.

@@ -78,7 +78,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 use skep_util::file::{publish_in, read_lines, read_lines_from, Appender, Fsync, Lines, OnTail};
 
-pub use super::dir::Spot;
+pub use super::dir::{Keeps, Spot};
 use super::dir::{self, is_no_folder, Dir, Id};
 use super::source::{shown, Stat};
 use super::state::name_form;
@@ -279,6 +279,19 @@ pub enum Standing {
     },
 }
 
+impl Standing {
+    /// Returns whether nothing of the folder's record moved between two looks:
+    /// an unfinished one holds no more than none does.
+    pub(in crate::tree) fn is_as(&self, before: &Standing) -> bool {
+        let nothing = |standing: &Standing| matches!(standing, Standing::Nothing | Standing::Unfinished);
+        self == before || nothing(self) && nothing(before)
+    }
+}
+
+/// Why nothing that keeps a folder's record goes on at a board with no chain
+/// (SOURCE-CLIENT-1678).
+pub(in crate::tree) const NO_CHAIN: &str = "This board gives no chain, the value by which a folder's record tells one board from another made at the same address. No record is written without it.";
+
 // ── what stops an act ─────────────────────────────────────────────────────
 
 /// Why a working folder was not read, or not written.
@@ -425,6 +438,13 @@ pub trait Filesystem {
     /// Returns whether what stands at `path` is locked, from `seen`, what the
     /// system told: it may then not be moved, whoever owns it.
     fn locked(&self, path: &Path, seen: bool) -> bool {
+        let _ = path;
+        seen
+    }
+
+    /// Returns what keeps what stands at `path` from being moved, from `seen`,
+    /// what the system told: a mount of its own, or whose it is.
+    fn keeps(&self, path: &Path, seen: Option<Keeps>) -> Option<Keeps> {
         let _ = path;
         seen
     }

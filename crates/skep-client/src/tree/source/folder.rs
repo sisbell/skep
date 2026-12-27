@@ -70,7 +70,7 @@ use skep_git::Repository;
 
 use super::class::{Format, IgnoredBy, LeftOut, Reading, Rule, TARGET_BYTES, TargetFault, Why, blob_id};
 use super::commit::SKEPS_FOLDER;
-use super::ignore::{Decision, Name, Rules, folders_above, joined as within};
+use super::ignore::{Decision, Ignores, Name, Rules, folders_above, joined as within};
 use super::{Capped, Content, Entry, Git, Idle, Origin, Place, Refused, Seen, Source, Stat, Unreached, is_git_directory, place};
 use crate::hex;
 use crate::leak_gate::kinds::holds_keys_by_name;
@@ -959,11 +959,10 @@ impl Looking<'_> {
         let mut elsewhere: Option<BTreeSet<Vec<u8>>> = None;
         let (untracked, ignored) = loop {
             let (untracked, ignored) = (tree.untracked(&self.listed.entered)?, tree.ignored(&self.listed.entered)?);
-            let entered = self.taken_back(tree, &ignored, &mut elsewhere)?;
             // A folder taken back is entered by asking again, and one inside
             // it may be taken back in its turn.
             let before = self.listed.entered.len();
-            self.listed.entered.extend(entered);
+            self.take_back(tree, &ignored, &mut elsewhere)?;
             if self.listed.entered.len() == before {
                 break (untracked, ignored);
             }
@@ -1046,30 +1045,63 @@ impl Looking<'_> {
         Ok(())
     }
 
-    /// Returns the folders that git leaves out, whole or though it tracks a
-    /// file in them, and that a line of a `.skepignore` takes back in:
-    /// `ignored` is what git leaves out (TREE-RECORD-1049).
-    fn taken_back(&mut self, tree: &Tree, ignored: &BTreeSet<Vec<u8>>, elsewhere: &mut Option<BTreeSet<Vec<u8>>>) -> Result<Vec<Vec<u8>>, Refused> {
-        let mut entered = Vec::new();
-        for folder in ignored.iter().filter_map(|path| path.strip_suffix(b"/")) {
-            if self.takes_back(folder, true) && !tree.elsewhere(elsewhere)?.contains(&[folder, b"/"].concat()) {
-                entered.push(folder.to_vec());
-            }
-        }
+    /// Enters the folders that git leaves out, whole or though it tracks a file
+    /// in them, and that a line of a `.skepignore` takes back in: `ignored` is
+    /// what git leaves out (TREE-RECORD-1049).
+    ///
+    /// It goes from the top down. The line may stand in a folder above the one
+    /// that it takes back, and is read once that one is entered; and whether a
+    /// folder comes in for a line's sake is known only once git has said that
+    /// it leaves the folder out, so none is judged before those above it are.
+    fn take_back(&mut self, tree: &Tree, ignored: &BTreeSet<Vec<u8>>, elsewhere: &mut Option<BTreeSet<Vec<u8>>>) -> Result<(), Refused> {
         // Of a folder in which it tracks a file git lists each other path by
         // itself, whether a pattern takes the folder or the path alone: which
         // it is, git says of the folder.
-        let above: BTreeSet<Vec<u8>> = ignored.iter().flat_map(|path| folders_above(path.strip_suffix(b"/").unwrap_or(path))).filter(|folder| !folder.is_empty()).map(<[u8]>::to_vec).collect();
-        let asked: Vec<Vec<u8>> = above.into_iter().filter(|folder| !self.listed.entered.contains(folder) && self.takes_back(folder, true)).collect();
-        entered.extend(tree.left_out_themselves(&asked)?);
-        Ok(entered)
+        let mut above: BTreeMap<usize, BTreeSet<&[u8]>> = BTreeMap::new();
+        for folder in ignored.iter().flat_map(|path| folders_above(path.strip_suffix(b"/").unwrap_or(path))).filter(|folder| !folder.is_empty()) {
+            above.entry(folder.iter().filter(|byte| **byte == b'/').count()).or_default().insert(folder);
+        }
+        for folders in above.into_values() {
+            let asked: Vec<Vec<u8>> = folders.into_iter().filter(|folder| !self.listed.entered.contains(*folder) && self.takes_back(folder, true)).map(<[u8]>::to_vec).collect();
+            // Beneath a folder that was taken back git answers every question
+            // by the line that left that one out, so the lines are read here.
+            let (inside, asked): (Vec<Vec<u8>>, Vec<Vec<u8>>) = asked.into_iter().partition(|folder| folders_above(folder).any(|above| self.listed.entered.contains(above)));
+            let inside: Vec<Vec<u8>> = inside.into_iter().filter(|folder| self.left_out_itself(folder)).collect();
+            self.listed.entered.extend(tree.left_out_themselves(&asked)?);
+            self.listed.entered.extend(inside);
+        }
+        for folder in ignored.iter().filter_map(|path| path.strip_suffix(b"/")) {
+            if self.takes_back(folder, true) && !tree.elsewhere(elsewhere)?.contains(&[folder, b"/"].concat()) {
+                self.listed.entered.insert(folder.to_vec());
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns whether a line of a `.gitignore` leaves out `folder` itself, and
+    /// none of the folders above it that no line took back: nothing is taken
+    /// back beneath one of those (TREE-RECORD-1048).
+    fn left_out_itself(&self, folder: &[u8]) -> bool {
+        let Some((root, prefix)) = &self.walk.above else { return false };
+        let whole = within(prefix, folder);
+        let mut lines = Ignores::default();
+        for above in folders_above(&whole) {
+            let at = root.join(OsStr::from_bytes(&within(above, Name::Gitignore.as_str().as_bytes())));
+            // One that does not read keeps git from answering at all.
+            if let Ok(Some(file)) = ignore_file(&at) {
+                lines.add(above, &file);
+            }
+        }
+        let out = |folder: &[u8]| lines.deciding(&within(prefix, folder), true).is_some_and(|decision| !decision.pattern.takes_back);
+        out(folder) && !folders_above(folder).any(|above| !above.is_empty() && !self.listed.entered.contains(above) && out(above))
     }
 
     /// Returns whether a line of a `.skepignore` takes `path` back in, and
     /// nothing ahead of it leaves the path out.
     fn takes_back(&mut self, path: &[u8], folder: bool) -> bool {
-        self.rules.skepignore.deciding(path, folder).is_some_and(|decision| decision.pattern.takes_back)
-            && self.reaches(path, false)
+        // The folders above are entered first, which reads their lines.
+        self.reaches(path, false)
+            && self.rules.skepignore.deciding(path, folder).is_some_and(|decision| decision.pattern.takes_back)
             && self.by_name(path, folder, false).is_none()
             && !(folder && self.shape(path, false))
             && self.walk.rule.excludes(path, folder).is_none()

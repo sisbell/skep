@@ -821,6 +821,50 @@ fn a_file_that_changes_between_two_looks_is_read_again_and_then_refused() {
     assert_eq!(refused, Refused::Changed { paths: bytes(&["a"]) });
 }
 
+/// A `!` line brings an ignored folder back from wherever it stands above it
+/// (TREE-RECORD-1046, TREE-RECORD-1049): in the folder read or in one beneath,
+/// with a file in it that git tracks or none, and in a folder that was itself
+/// taken back. Each file it brings is named, and the line is told as idle
+/// nowhere.
+#[test]
+fn a_line_beneath_the_folder_read_brings_an_ignored_folder_back() {
+    away_from_the_machine("a_line_beneath_the_folder_read_brings_an_ignored_folder_back", || {
+        let named = |source: &Source| folder_of(source).taken_back.iter().map(|path| String::from_utf8_lossy(path).into_owned()).collect::<Vec<String>>();
+        for (line_in, ignored_in) in [("pkg", ""), ("pkg", "pkg"), ("", "pkg"), ("pkg/deep", ""), ("pkg", "pkg/deep")] {
+            for tracks_one in [false, true] {
+                let what = format!("`!dist/` in {line_in:?}, `dist/` in {ignored_in:?}, a tracked file: {tracks_one}");
+                let tree = repository();
+                put(&tree.path().join(ignored_in), ".gitignore", "dist/\n");
+                put(&tree.path().join(line_in), ".skepignore", "!dist/\n");
+                put_all(tree.path(), &[("pkg/a", "a"), ("pkg/deep/dist/out", "o"), ("pkg/deep/dist/in/er", "i")]);
+                if tracks_one {
+                    put(tree.path(), "pkg/deep/dist/kept", "k");
+                    git(tree.path(), &["add", "-f", "pkg/deep/dist/kept"]);
+                }
+                for (from, beneath) in [("", "pkg/deep/dist/"), ("pkg", "deep/dist/")] {
+                    let source = folder::read(&tree.path().join(from), &no_rule()).expect("it is read");
+                    let brought: Vec<String> = ["in/er", "out"].iter().map(|path| format!("{beneath}{path}")).collect();
+                    assert!(brought.iter().all(|path| paths(&source).contains(&path.as_str())), "{what}, from {from:?}: {:?}", paths(&source));
+                    assert_eq!(named(&source), brought, "{what}, from {from:?}");
+                    assert!(source.idle.unmet.is_empty() && source.idle.unreached.is_empty(), "{what}, from {from:?}");
+                }
+            }
+        }
+
+        // One ignored folder in another, git tracking a file in each: a line
+        // for both brings back the files of both, and a line for the outer one
+        // none that the inner one's own line keeps out.
+        for (lines, brought) in [("!pkg/\n!dist/\n", &["pkg/dist/out", "pkg/new"][..]), ("!pkg/\n", &["pkg/new"]), ("!dist/\n", &[])] {
+            let tree = repository();
+            put_all(tree.path(), &[(".gitignore", "pkg/\ndist/\n"), (".skepignore", lines), ("pkg/kept", "k"), ("pkg/new", "n"), ("pkg/dist/kept", "k"), ("pkg/dist/out", "o")]);
+            git(tree.path(), &["add", "-f", "pkg/kept", "pkg/dist/kept"]);
+            let source = folder::read(tree.path(), &no_rule()).expect("it is read");
+            let come: Vec<&str> = paths(&source).into_iter().filter(|path| path.starts_with("pkg/") && !path.ends_with("kept")).collect();
+            assert_eq!((&come[..], named(&source)), (brought, brought.iter().map(ToString::to_string).collect::<Vec<String>>()), "{lines:?}");
+        }
+    });
+}
+
 /// A log that is left out, and is there at one look and gone at the next, is no
 /// file of the source's that changes: the first look stands.
 #[test]

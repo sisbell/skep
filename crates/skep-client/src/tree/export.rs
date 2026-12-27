@@ -680,6 +680,8 @@ impl Run<'_> {
         }
         match fs::metadata(folder) {
             Err(e) if e.kind() == ErrorKind::NotFound && fs::symlink_metadata(folder).is_err() => return Ok(Standing::Nothing),
+            // Another run made it between the two looks.
+            Err(e) if e.kind() == ErrorKind::NotFound && fs::symlink_metadata(folder).is_ok_and(|seen| !seen.is_symlink()) => return self.is_free(folder, tree, chain),
             Err(e) if e.kind() == ErrorKind::NotFound => return Err(Stop::refused(format!("{at} is a symlink that leads nowhere. Name a new folder, or an empty one."))),
             Err(e) => return Err(Stop::refused(format!("{at} is no folder that can be looked at: {e}. Name a new folder, or an empty one."))),
             Ok(seen) if !seen.is_dir() => return Err(Stop::refused(format!("{at} is no folder. Name a new folder, or an empty one."))),

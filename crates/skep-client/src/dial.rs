@@ -1163,7 +1163,13 @@ impl HeadReader {
             if self.buffered.len() > 64 * 1024 {
                 return Err(DialError::Response(PlainHttp::fail(origin, "response", "response head past 64 KiB")));
             }
-            let n = self.conn.read(&mut chunk).map_err(|e| io_fault(origin, "read", e))?;
+            let n = match self.conn.read(&mut chunk) {
+                // A signal that the process handles cuts a read that has a time
+                // limit, on Linux whatever was asked of the handler. The answer
+                // is still on its way.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                read => read.map_err(|e| io_fault(origin, "read", e))?,
+            };
             if n == 0 {
                 return Err(closed_before_head(origin, &self.buffered));
             }

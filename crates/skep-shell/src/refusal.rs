@@ -535,7 +535,8 @@ impl Name {
     /// it holds the merged list whole and no daughter is left to supersede;
     /// nothing sent), `body_over_budget {bytes, budget}` (that shot's signed
     /// body would pass `budget`, `bytes` what it takes at least; nothing sent),
-    /// `leak_gate {matches, not_judged, not_looked_into, list, version, acts}`
+    /// `leak_gate {matches, not_judged, not_looked_into, let_pass, lines,
+    /// published, list, version, acts}`
     /// (the check for secrets stopped that shot, nothing sent: each match by
     /// its kind and its place, and no word of it) — with `supersede_refused`
     /// and `already_published`, the five a merge published by the library's own

@@ -10,7 +10,8 @@
 //! of the registrar's four — `review`, `approve`, `deny` and `set-policy`,
 //! the twenty-second to the twenty-fifth (REG-4.107) — or `import`, the
 //! twenty-sixth (TREE-RECORD-1708), or `trees`, the twenty-seventh
-//! (SOURCE-CLIENT-1129), or `export`, the twenty-eighth
+//! (SOURCE-CLIENT-1129), or `allow`, the twenty-ninth
+//! (SOURCE-CLIENT-1687), or `export`, the twenty-eighth
 //! (SOURCE-CLIENT-1127), and is judged against
 //! `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
@@ -128,9 +129,9 @@ fn version_line(program: &str) -> String {
     )
 }
 
-/// One of the twenty-eight commands: the verb a command line opens with.
+/// One of the twenty-nine commands: the verb a command line opens with.
 ///
-/// The twenty-eight are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The twenty-nine are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -149,8 +150,10 @@ fn version_line(program: &str) -> String {
 /// door's policy published as its next version; REG-4.131), `import`, the
 /// twenty-sixth (SOURCE-CLIENT-1126: a folder or a commit brought in as a
 /// private tree, or the plan of it), `trees`, the twenty-seventh
-/// (SOURCE-CLIENT-1129: the trees an account holds), and `export`, the
-/// twenty-eighth (SOURCE-CLIENT-1127: a tree written into a folder). A command is
+/// (SOURCE-CLIENT-1129: the trees an account holds), `export`, the
+/// twenty-eighth (SOURCE-CLIENT-1127: a tree written into a folder), and
+/// `allow`, the twenty-ninth (SOURCE-CLIENT-1687: one exact value let past the
+/// check for secrets by its owner, or stopped again). A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -183,6 +186,7 @@ pub enum Command {
     Import,
     Trees,
     Export,
+    Allow,
 }
 
 impl Command {
@@ -217,6 +221,7 @@ impl Command {
             Command::Import => "import",
             Command::Trees => "trees",
             Command::Export => "export",
+            Command::Allow => "allow",
         }
     }
 }
@@ -243,7 +248,7 @@ pub struct Line<C> {
     operands: Vec<String>,
 }
 
-/// The `skep` command's line: one of the twenty-eight, and its flags.
+/// The `skep` command's line: one of the twenty-nine, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -346,7 +351,7 @@ impl Form {
     }
 }
 
-/// The grammar: the twenty-eight commands, each with its flags and its forms.
+/// The grammar: the twenty-nine commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
@@ -416,7 +421,7 @@ impl Form {
 /// `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's
 /// judgment, as `retire` judges its `--fingerprint`: no form says "one of".
-const GRAMMAR: [Row<Command>; 28] = [
+const GRAMMAR: [Row<Command>; 29] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -612,9 +617,18 @@ const GRAMMAR: [Row<Command>; 28] = [
             Form::Instead("--label", "a label is a key's byline, and the folder's name is typed as the second argument"),
         ],
     },
+    // No `--yes`: it would be a word an agent gives itself (SOURCE-CLIENT-1689).
+    Row {
+        command: Command::Allow,
+        operands: &["<draft>"],
+        once: &["--git", "--lines", "--dead-since"],
+        repeated: &[],
+        switches: &["--undo"],
+        forms: &[Form::Apart("--undo", "--dead-since")],
+    },
 ];
 
-/// The help text: the twenty-eight commands and the flags each takes.
+/// The help text: the twenty-nine commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// above, documented beside it.
@@ -852,6 +866,19 @@ usage: skep <command> [flags]
                tree is it says, and what changes it: a published one is
                changed through skep, and a private one is a look, in which
                nothing is; it writes nothing on the board; no person door
+  allow        let ONE exact value past the check for secrets, where it is
+               no secret or is a dead one (a person door): skep allow
+               <draft>, or a file's or a folder's path; you never type the
+               value: each one found there is listed by its kind and its
+               places, you pick one by its number, are told what follows
+               for good, and type allow; what is written is a public line
+               signed by you that names the value by a fingerprint and
+               never spells it, and every act that gives the value out
+               names that line; it counts for you and every agent of
+               yours, so an agent's account writes none; --undo takes the
+               line back, and the value is stopped again: named by the
+               line's address or by what holds the value, it asks no yes
+               and needs no terminal but where it finds several
 
 flags (a flag beats its env variable; a variable set empty is unset):
   --board <origin>      the board, a canonical origin (env SKEP_BOARD)
@@ -860,7 +887,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         SKEP_KEY): read at session, verify, bind,
                         fingerprint, merge, share, restore, deposit,
                         register, approve, deny, set-policy, import,
-                        trees, export and accept --reprint, an anchor file
+                        trees, export, allow and accept --reprint, an anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -870,7 +897,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
   --principal <n>       the principal (env SKEP_PRINCIPAL), read at
                         session, verify, enroll, recover, retire, rotate,
                         handoff, hire, merge, share, restore, import,
-                        trees and export (at an import's plan beside a board
+                        trees, allow and export (at an import's plan beside a board
                         alone; at export in a working folder, the one its
                         record names where omitted) — where omitted, the store's one binding at the
                         board (a store that has hired holds its agents'
@@ -887,9 +914,9 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         names the tree, and refused at export, whose folder
                         is typed)
   --json                one JSON document on stdout (verify, health,
-                        fingerprint, resolve, import, trees, export; merge, share
-                        and restore print one always, so the flag changes
-                        nothing there)
+                        fingerprint, resolve, import, trees, export; merge, share,
+                        restore and allow print one always, so the flag
+                        changes nothing there)
   --version             this program's version and the commit it was
                         built from, one line on stdout
   keygen:   [--payload]  [--anchors, and with it  [--paper]
@@ -1027,6 +1054,13 @@ flags (a flag beats its env variable; a variable set empty is unset):
             id or the first digits of it)  [--board <origin>] (in a working
             folder the board its record names)  [--principal <n>]  [--key
             <path>]
+  allow:    <draft> (its address), or <path> (a file or a folder here), or
+            <path> --git <revision> (as that commit stores it, from the
+            repository's root)  [--lines <n> | <n>-<m>] (the values that
+            start there alone)  [--dead-since <yyyy-mm-dd>] (the secret was
+            made useless, and since when); or --undo with the line's
+            address, or with any of those that holds the value;
+            [--board <origin>]  [--principal <n>]  [--key <path>]
 
 git's words beside skep's, at an import and at an export:
   repository   the tree
@@ -1046,9 +1080,9 @@ exit codes: 0 done, 1 the board refused, 2 usage, 3 halt and surface,
 4 transport. 3 is also the end of an act that the check for secrets
 stopped: it found one in what the act would publish, or could not judge
 all of it, and nothing was published. stdout carries data; stderr carries
-talk. A retirement's confirmation is typed at the terminal, and no --yes
-stands for it; only share takes --yes, for a share, a privash or a revoke
-off a terminal.
+talk. A retirement's confirmation is typed at the terminal, and allow's
+too, and no --yes stands for either; only share takes --yes, for a share,
+a privash or a revoke off a terminal.
 ";
 
 /// One program's grammar: its name, its rows, its global flags and switches.

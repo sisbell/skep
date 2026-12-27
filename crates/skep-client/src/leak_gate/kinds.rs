@@ -1,8 +1,9 @@
 //! The kinds of secret the check looks for, and the search for them.
 //!
-//! There are six kinds ([`Kind`]), and the list of them stands in the program
-//! alone: no document and no setting takes one out (PUB-2833). Four are told by
-//! a form: a private key, skep's own key file, the token of a known service and
+//! There are seven kinds ([`Kind`]), and the list of them stands in the program
+//! alone: no document and no setting takes one out (PUB-2833). Five are told by
+//! a form: a private key, skep's own key file, the key that an owner's lines are
+//! made under (`LINES_KEY`), the token of a known service and
 //! an address with a password in it. One, a secret this client itself holds, is
 //! compared exactly ([`super::own_keys`]). The last, a file made to hold keys,
 //! is told by its opening bytes and by its name.
@@ -31,6 +32,16 @@
 //! **A text in parts** is searched as one (`Scan`): the end of each part is
 //! kept for the next, so a value that lies over two parts is one match, told
 //! once.
+//!
+//! **What a match is told by, and what of it is let pass.** A form knows a
+//! secret by some of it: a private key by its opening line and its first run,
+//! which an ordinary SSH key shares with every other of its type. So a value has
+//! two extents. The first is the one it is met by, and by it alone is decided
+//! whether a new word is a part of it and which of two is told. The second is
+//! the whole secret (`Found::whole`, PUB-2996), over which the owner's line is
+//! made: a private key as far as its closing line, an address from its scheme to
+//! its host, a token as far as its word goes, a file made to hold keys whole.
+//! Where its end was not seen there is none, and no line lets it pass.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -40,20 +51,21 @@ use std::sync::OnceLock;
 use regex::bytes::{Regex, RegexBuilder};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use super::filler;
 use super::own_keys::Own;
+use super::{filler, over_lines};
 
 /// The name of the list: the day its kinds and forms were last changed.
 ///
 /// It is said beside the program's version wherever the check answers, so that
 /// two answers can be told apart by what they were judged by.
-pub const LIST: &str = "secrets-2026-12-25";
+pub const LIST: &str = "secrets-2026-12-26";
 
 /// What the check looks for, each kind in the words it is told by where
 /// nothing of it was found (PUB-2838).
-pub const LOOKED_FOR: [&str; 6] = [
+pub const LOOKED_FOR: [&str; 7] = [
     "a private key",
     "a key file of skep's",
+    "the key that the lines of `skep allow` are made under",
     "a token of a known service",
     "an address with a password in it",
     "a key or a session's token that this machine's skep holds",
@@ -67,6 +79,9 @@ pub enum Kind {
     PrivateKey,
     /// A key file of skep's, an anchor's exported file among them.
     KeyFile,
+    /// The key that an owner's lines are made under: whoever holds it can try
+    /// guesses against each of them, for good (PUB-2833).
+    LinesKey,
     /// A token, a key or a password that a known service issued, in the words
     /// it is told by.
     Service(&'static str),
@@ -86,6 +101,7 @@ impl Kind {
         match self {
             Kind::PrivateKey => "a private key",
             Kind::KeyFile => "a key file of skep's",
+            Kind::LinesKey => "the key that your lines of `skep allow` are made under",
             Kind::Service(told) => told,
             Kind::Address => "an address with a password in it",
             Kind::OwnKey => "a key that this machine's skep holds",
@@ -251,6 +267,15 @@ const PRIVATE_KEY: &str = r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?--
 /// space and escaped or not, as the file's own reader takes it.
 pub(super) const KEY_FILE: &str = r#"\\?"type\\?"\s*:\s*\\?"skep-key\\?"[^}]{0,400}\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}|\\?"seed\\?"\s*:\s*\\?"[0-9a-fA-F]{64}\\?"[^}]{0,2000}\\?"type\\?"\s*:\s*\\?"skep-key"#;
 
+/// How the key that an owner's lines are made under is written, ahead of its
+/// digits.
+///
+/// It is permanent: a key that was written is read by it for good.
+pub(crate) const LINES_KEY: &str = "skep-allow-key-v1:";
+
+/// How many digits follow [`LINES_KEY`].
+pub(crate) const LINES_KEY_DIGITS: usize = 64;
+
 /// An address with a password in it, the password in the group.
 const ADDRESS: &str = r#"(?i)\b[a-z][a-z0-9+.-]{1,15}://[^\s/:@"'<>{}$]{1,64}:([^\s/@"'<>{}$]{3,100})@[a-z0-9.-]+"#;
 
@@ -288,6 +313,9 @@ struct Ready {
     regex: Regex,
     /// Whether a value of the form is one that is let by.
     lets_by: fn(&[u8]) -> bool,
+    /// Whether the values of the form are written in base64, whose signs a
+    /// longer one goes on by.
+    in_base64: bool,
 }
 
 /// The whole list, ready to search by.
@@ -343,13 +371,14 @@ fn list() -> Option<&'static List> {
 fn compiled() -> Result<List, regex::Error> {
     let never: fn(&[u8]) -> bool = |_| false;
     let mut forms = vec![
-        Ready { kind: Kind::PrivateKey, value: Value::Whole, regex: ready(PRIVATE_KEY)?, lets_by: never },
-        Ready { kind: Kind::KeyFile, value: Value::Whole, regex: ready(KEY_FILE)?, lets_by: never },
-        Ready { kind: Kind::Address, value: Value::Group, regex: ready(ADDRESS)?, lets_by: a_placeholder },
+        Ready { kind: Kind::PrivateKey, value: Value::Whole, regex: ready(PRIVATE_KEY)?, lets_by: never, in_base64: false },
+        Ready { kind: Kind::KeyFile, value: Value::Whole, regex: ready(KEY_FILE)?, lets_by: never, in_base64: false },
+        Ready { kind: Kind::LinesKey, value: Value::Whole, regex: ready(&format!("{LINES_KEY}[0-9a-fA-F]{{{LINES_KEY_DIGITS}}}"))?, lets_by: never, in_base64: false },
+        Ready { kind: Kind::Address, value: Value::Group, regex: ready(ADDRESS)?, lets_by: a_placeholder, in_base64: false },
     ];
     for form in &SERVICES {
         let lets_by = if form.name == "aws-access-token" { a_sample } else { never };
-        forms.push(Ready { kind: Kind::Service(form.told), value: form.value, regex: ready(&before_what_is_left(form.pattern))?, lets_by });
+        forms.push(Ready { kind: Kind::Service(form.told), value: form.value, regex: ready(&before_what_is_left(form.pattern))?, lets_by, in_base64: form.pattern.contains("+/") || form.pattern.contains(r"+\/") });
     }
     Ok(List { forms, openings: OPENINGS.iter().map(|opening| ready(opening)).collect::<Result<_, _>>()? })
 }
@@ -362,8 +391,20 @@ fn compiled() -> Result<List, regex::Error> {
 pub struct Secret(Vec<u8>);
 
 impl Secret {
+    pub(crate) fn of(bytes: &[u8]) -> Secret {
+        Secret(bytes.to_vec())
+    }
+
+    /// Returns it with `more` behind it, and nothing where that is longer than
+    /// is kept of a file.
+    pub(super) fn with(mut self, more: &[u8]) -> Option<Secret> {
+        (self.0.len() + more.len() <= WHOLE_FILE).then(|| {
+            self.0.extend_from_slice(more);
+            self
+        })
+    }
+
     /// Returns the bytes.
-    #[cfg(any(feature = "tree", test))]
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.0
     }
@@ -384,8 +425,11 @@ pub(crate) struct Found {
     pub(crate) line: u64,
     /// Its kind.
     pub(crate) kind: Kind,
-    /// Its bytes.
+    /// The bytes it was met by.
     pub(crate) secret: Secret,
+    /// The whole secret and where it begins in the text; nothing where its end
+    /// was not seen.
+    pub(crate) whole: Option<(u64, Secret)>,
 }
 
 impl Found {
@@ -398,6 +442,34 @@ impl Found {
     pub(super) fn stands(&self) -> Range<usize> {
         self.at as usize..self.end() as usize
     }
+
+    /// Returns where the whole of it stands, where its end was seen.
+    pub(super) fn stands_whole(&self) -> Option<Range<u64>> {
+        self.whole.as_ref().map(|(at, secret)| *at..*at + secret.0.len() as u64)
+    }
+}
+
+/// A value met in a text: where, of which kind, and where the whole secret
+/// stands, if that is known.
+pub(super) struct Met {
+    pub(super) at: Range<usize>,
+    pub(super) kind: Kind,
+    pub(super) whole: Option<Range<usize>>,
+}
+
+/// How far a secret goes past what it was met by.
+enum Reach {
+    /// Its whole is known.
+    Ends(Range<usize>),
+    /// It goes on for as far as the text was read.
+    Open,
+}
+
+/// Returns where a token ends whose form ends at `end`: as far as its word goes,
+/// so that one that a longer one begins with is not the longer one.
+fn token_end(text: &[u8], end: usize, in_base64: bool) -> usize {
+    let goes_on = |byte: &&u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') || in_base64 && matches!(byte, b'+' | b'/' | b'=');
+    end + text[end..].iter().take_while(goes_on).count()
 }
 
 /// The check failed on a text, and did not judge it.
@@ -433,6 +505,10 @@ const PART: usize = 1 << 20;
 /// comes in thousands of small parts is not searched at every one.
 const GATHERED: usize = 1 << 15;
 
+/// The most bytes of a file that is a secret as a whole which are kept, for the
+/// owner's line to be made over. No line lets a longer one pass.
+pub(super) const WHOLE_FILE: usize = 1 << 20;
+
 /// The search of one text, which may come in parts.
 pub(crate) struct Scan<'o> {
     own: Own<'o>,
@@ -447,6 +523,9 @@ pub(crate) struct Scan<'o> {
     breaks: u64,
     /// Whether the text is a file whose opening was not looked at yet.
     opening: bool,
+    /// The file from its start, once its opening said that it is made to hold
+    /// keys; nothing in it once it is longer than is kept.
+    store: Option<Option<Secret>>,
     /// Where each form goes on, and last the compare with the own secrets.
     on: Vec<u64>,
     found: Vec<Found>,
@@ -456,7 +535,7 @@ impl<'o> Scan<'o> {
     /// Returns the search of a text, the client's own secrets among what is
     /// looked for.
     pub(crate) fn of_text(own: Own<'o>) -> Scan<'o> {
-        Scan { own, held: Vec::new(), base: 0, fresh: 0, gather: GATHERED, breaks: 0, opening: false, on: Vec::new(), found: Vec::new() }
+        Scan { own, held: Vec::new(), base: 0, fresh: 0, gather: GATHERED, breaks: 0, opening: false, store: None, on: Vec::new(), found: Vec::new() }
     }
 
     /// Returns the search of a file, whose opening bytes are looked at too.
@@ -471,6 +550,9 @@ impl<'o> Scan<'o> {
     /// [`Failed`] where the list cannot be searched by.
     pub(crate) fn part(&mut self, bytes: &[u8]) -> Result<(), Failed> {
         for piece in bytes.chunks(PART) {
+            if let Some(store) = &mut self.store {
+                *store = store.take().and_then(|kept| kept.with(piece));
+            }
             self.held.extend_from_slice(piece);
             self.fresh += piece.len();
             if self.fresh >= self.gather {
@@ -494,7 +576,17 @@ impl<'o> Scan<'o> {
     /// As [`Scan::part`]'s.
     pub(crate) fn end(mut self) -> Result<Vec<Found>, Failed> {
         self.over(true)?;
+        if let Some(store) = self.store.take() {
+            let is_the_file = |found: &&mut Found| found.kind == Kind::KeyStore;
+            self.found.iter_mut().filter(is_the_file).for_each(|found| found.whole = store.clone().map(|store| (0, store)));
+        }
         Ok(told_once(self.found))
+    }
+
+    /// Returns all that was read of the text, where nothing of it could be
+    /// searched and so none was let go.
+    pub(super) fn all_unsearched(&self) -> Option<&[u8]> {
+        (self.base == 0).then_some(&self.held[..])
     }
 
     /// Searches what is held: the last part where `last` says that nothing
@@ -507,7 +599,7 @@ impl<'o> Scan<'o> {
         // too, so that the word it stands in is seen.
         let first = self.base + if self.base > 0 { filler::BESIDE as u64 } else { 0 };
         let mut keep = self.held.len().saturating_sub(KEPT);
-        let mut met: Vec<(Range<usize>, Kind)> = Vec::new();
+        let mut met: Vec<Met> = Vec::new();
         // ONE SEARCH A FORM, AND NEVER ONE OF ALL. The crate's own advice is to
         // join them, into one pattern or a `RegexSet`, and on a page that is
         // the faster way. On long prose it is 35 to 230 times as slow, since the
@@ -533,7 +625,27 @@ impl<'o> Scan<'o> {
                     break;
                 }
                 if !filler && !(form.lets_by)(value.as_bytes()) {
-                    met.push((value.range(), form.kind));
+                    let reach = match form.kind {
+                        Kind::PrivateKey => over_lines::whole_key(&self.held, &whole.range()).map_or(Reach::Open, Reach::Ends),
+                        Kind::Address => Reach::Ends(whole.range()),
+                        Kind::Service(_) => {
+                            let end = token_end(&self.held, value.end(), form.in_base64);
+                            if end == self.held.len() { Reach::Open } else { Reach::Ends(value.start()..end) }
+                        }
+                        _ => Reach::Ends(value.range()),
+                    };
+                    let whole = match reach {
+                        Reach::Ends(whole) => Some(whole),
+                        // Nothing follows: it ends with the text.
+                        Reach::Open if last && form.kind == Kind::PrivateKey => over_lines::key_with_no_end(&self.held, &whole.range()),
+                        Reach::Open if last => Some(value.start()..self.held.len()),
+                        Reach::Open if self.held.len() - whole.start() < LONGEST => {
+                            keep = keep.min(whole.start());
+                            break;
+                        }
+                        Reach::Open => None,
+                    };
+                    met.push(Met { at: value.range(), kind: form.kind, whole });
                 }
                 // From where the value ends, not the match: the mark that shut
                 // it may open the next one.
@@ -544,13 +656,17 @@ impl<'o> Scan<'o> {
         let on = &mut self.on[list.forms.len()];
         for (range, kind) in self.own.among(&self.held, ((*on).max(self.base) - self.base) as usize) {
             *on = self.base + range.end as u64;
-            met.push((range, kind));
+            met.push(Met { whole: Some(range.clone()), at: range, kind });
         }
         if self.opening && (last || self.held.len() >= KEPT) {
             self.opening = false;
-            met.extend(list.openings.iter().find_map(|opening| opening.find(&self.held)).map(|opening| (opening.range(), Kind::KeyStore)));
+            if let Some(opening) = list.openings.iter().find_map(|opening| opening.find(&self.held)) {
+                met.push(Met { at: opening.range(), kind: Kind::KeyStore, whole: None });
+                self.store = Some((self.held.len() <= WHOLE_FILE).then(|| Secret::of(&self.held)));
+            }
         }
-        self.found.extend(placed(&self.held, met).into_iter().map(|found| Found { at: self.base + found.at, line: self.breaks + found.line, ..found }));
+        let base = self.base;
+        self.found.extend(placed(&self.held, met).into_iter().map(|found| Found { at: base + found.at, line: self.breaks + found.line, whole: found.whole.map(|(at, whole)| (base + at, whole)), ..found }));
         // Until its opening was looked at, a file is held from its start.
         let cut = if self.opening { 0 } else { keep.saturating_sub(filler::BESIDE) };
         self.breaks += line_breaks(&self.held[..cut]);
@@ -562,13 +678,14 @@ impl<'o> Scan<'o> {
 
 /// Returns the values of `text` that were `met` in it, in order and each on its
 /// line.
-pub(super) fn placed(text: &[u8], mut met: Vec<(Range<usize>, Kind)>) -> Vec<Found> {
-    met.sort_by_key(|(range, _)| range.start);
+pub(super) fn placed(text: &[u8], mut met: Vec<Met>) -> Vec<Found> {
+    met.sort_by_key(|one| one.at.start);
     let (mut line, mut counted) = (1, 0);
-    let place = |(range, kind): (Range<usize>, Kind)| {
-        line += line_breaks(&text[counted..range.start]);
-        counted = range.start;
-        Found { at: range.start as u64, line, kind, secret: Secret(text[range].to_vec()) }
+    let place = |Met { at, kind, whole }: Met| {
+        line += line_breaks(&text[counted..at.start]);
+        counted = at.start;
+        let whole = whole.map(|whole| (whole.start as u64, Secret::of(&text[whole])));
+        Found { at: at.start as u64, line, kind, secret: Secret::of(&text[at]), whole }
     };
     met.into_iter().map(place).collect()
 }
@@ -579,7 +696,9 @@ pub(crate) fn line_breaks(bytes: &[u8]) -> u64 {
 }
 
 /// Returns `found` in the order it stands in, less each value that another of
-/// the same kind holds: two forms of one service can both know a token.
+/// the same kind holds: two forms of one service can both know a token. The one
+/// that holds it is let pass over all its bytes or not at all, so none is lost
+/// from sight behind it.
 fn told_once(mut found: Vec<Found>) -> Vec<Found> {
     found.sort_by_key(|one| (one.at, Reverse(one.end())));
     let mut reach: HashMap<Kind, u64> = HashMap::new();

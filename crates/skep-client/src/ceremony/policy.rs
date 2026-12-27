@@ -41,7 +41,9 @@
 //! as no policy is never published. The check for secrets then looks through
 //! it whole ([`look_through`]), ahead of the first of the four acts, which is
 //! public itself; so a file whose bytes stand published already is looked
-//! through too. The write resumes by reading: where the standing version
+//! through too, and one that is stopped is said to be public where it is
+//! ([`public_already`]). A value that the owner let pass is held against their
+//! lines again just before the fourth. The write resumes by reading: where the standing version
 //! already holds the file's bytes, nothing is published and the answer says
 //! so.
 
@@ -57,7 +59,8 @@ use crate::board::{acked_addr, acked_at, frames, Answer, Board, Rejection, Token
 use crate::ceremony::deposit::{closed_face, next_content_ordinal, shape_face};
 use crate::ceremony::handshake::Session;
 use crate::halt::Halt;
-use crate::leak_gate::{look, Answer as Looked, Matter, OwnSecrets, Stopped, Unanswered};
+use crate::allow::Lines;
+use crate::leak_gate::{look_past, Answer as Looked, Matter, Out, OwnSecrets, Said, Stopped, Unanswered};
 use crate::sign::{fresh_bytes, Signer};
 
 /// The most bytes a door's policy document carries: 16 KiB.
@@ -311,17 +314,37 @@ pub fn check_policy(text: &[u8]) -> Result<AdmissionPolicy, Halt> {
 /// Looks a policy file through for secrets: the whole of it, all of it new.
 ///
 /// `own` are this machine's own secrets, and `token` the session's that
-/// publishes it, where one is open.
+/// publishes it, where one is open. `lines` gives the owner's lines, and is
+/// asked only where something was found.
 ///
 /// # Errors
 ///
-/// [`Stopped`], as [`look`]'s.
-pub fn look_through(text: &[u8], own: &OwnSecrets, token: Option<&Token>) -> Result<Looked, Stopped> {
-    let matter = Matter::of_text("the policy", text, own);
-    look(match token {
+/// [`Stopped`], as [`look_past`]'s.
+pub fn look_through(text: &[u8], own: &OwnSecrets, token: Option<&Token>, lines: impl FnOnce() -> Lines) -> Result<Looked, Stopped> {
+    let matter = Matter::of_text(THE_POLICY, text, own);
+    let matter = match token {
         Some(token) => matter.under(token),
         None => matter,
-    })
+    };
+    look_past(matter, lines)
+}
+
+/// What the policy is called where a match in it is told.
+const THE_POLICY: &str = "the policy";
+
+/// Returns whether the words of a policy file that was stopped are public
+/// already: whether a version of `door`'s policy holds exactly them, an older
+/// one too. What stands published is out whatever is done with the file.
+///
+/// It never fails: a read that gives no answer is said to have given none.
+pub fn public_already(board: &Board, token: Option<&Token>, door: &str, text: &[u8]) -> Out {
+    match read_policy(board, token, door) {
+        Err(halt) => Out::NotKnown(crate::halt::clipped(&halt.to_string(), 200).to_string()),
+        Ok(chain) => {
+            let at: Vec<String> = chain.versions.into_iter().filter(|version| version.text.as_deref() == Some(text)).map(|version| version.address).collect();
+            if at.is_empty() { Out::Nothing } else { Out::Published(at) }
+        }
+    }
 }
 
 /// Why [`set_policy`] published nothing.
@@ -373,6 +396,9 @@ pub struct PolicySet {
     pub at: Option<u64>,
     /// The policy the file spells.
     pub policy: AdmissionPolicy,
+    /// What the check for secrets says of what this call published; `None`
+    /// where it published nothing.
+    pub said: Option<Said>,
 }
 
 /// Publishes `text` as the next version of the session account's policy.
@@ -403,9 +429,10 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
     // Judged before any write (REG-4.139), the creation's among them, which is
     // public (PUB-2831).
     let policy = check_policy(text)?;
-    let looked = look_through(text, own, Some(session.token()))?;
-    let words = std::str::from_utf8(text).map_err(|_| Halt::face("the policy file is not UTF-8", "the parser admitted bytes that are no text", "this is a fault in this client; nothing was written"))?;
     let door = session.account().to_string();
+    let lines = || Lines::read_for(board, session.token(), &door);
+    let mut looked = look_through(text, own, Some(session.token()), lines).map_err(|stopped| Stopped { out: public_already(board, Some(session.token()), &door, text), ..stopped })?;
+    let words = std::str::from_utf8(text).map_err(|_| Halt::face("the policy file is not UTF-8", "the parser admitted bytes that are no text", "this is a fault in this client; nothing was written"))?;
     // Each act its own id: the board answers a repeated id its first
     // acknowledgment, and no act here is another's.
     let run = crate::hex::encode(&fresh_bytes(8));
@@ -416,7 +443,7 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
     let chain = read_policy(board, Some(session.token()), &door)?;
     if let Some(head) = chain.versions.last() {
         if head.text.as_deref() == Some(text) {
-            return Ok(PolicySet { document, created: created.created, version: head.address.clone(), published: false, at: None, policy });
+            return Ok(PolicySet { document, created: created.created, version: head.address.clone(), published: false, at: None, policy, said: None });
         }
     }
     let op = |frame: &serde_json::Value, during: &str| -> Result<serde_json::Value, Halt> {
@@ -486,6 +513,11 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
         attest: Some(attest_member(term, &account, DocTerm::One(&trunk), &body, signer)),
         id: Some(&publish_id),
     });
+    // A line taken back since the file was looked through lets nothing out.
+    if !looked.let_pass().is_empty() {
+        let made = |stopped| Stopped { out: Out::Made(format!("the policy document {document} stands without them; the draft {draft} that holds them is private")), ..stopped };
+        looked.still(&lines()).map_err(made)?;
+    }
     let v = op(&frame, "publishing the policy")?;
     let version = match (acked_addr(&v), Rejection::of(&v)) {
         (Some(addr), _) => addr.to_string(),
@@ -509,7 +541,7 @@ pub fn set_policy(board: &Board, session: &Session<'_>, signer: &dyn Signer, tex
         )
         .into());
     }
-    Ok(PolicySet { document, created: created.created, version, published: true, at: acked_at(&v), policy })
+    Ok(PolicySet { document, created: created.created, version, published: true, at: acked_at(&v), policy, said: Some(looked.said()) })
 }
 
 /// The words to publish are not the ones looked through.

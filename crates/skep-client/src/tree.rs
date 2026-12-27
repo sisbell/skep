@@ -57,6 +57,7 @@
 //! answer over one says so ([`read::Notice::PinsNothing`]).
 
 mod dir;
+pub mod allow;
 pub mod export;
 pub mod home;
 pub mod import;

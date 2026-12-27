@@ -322,8 +322,10 @@ fn the_four_verbs_answer_a_door_end_to_end() {
 /// THE OFFICER IS ASKED NOTHING OVER A FILE THAT HOLDS A SECRET. A policy
 /// whose contact holds a service's token, or the seed of the registrar's own
 /// key, ends `skep set-policy` with 3 and nothing on stdout, on pipes and at a
-/// terminal alike: no terminal is asked for and no word to type, and no session
-/// is opened. The match is told by its line and its kind, and no word of it.
+/// terminal alike: no terminal is asked for and no word to type. A session is
+/// opened to read the lines by which its owner may let the value pass, and there
+/// is none. The match is told by the file, its line and its kind, and no word of
+/// it.
 #[test]
 fn a_policy_that_holds_a_secret_ends_three_with_the_officer_asked_nothing() {
     let rig = rig();
@@ -339,7 +341,8 @@ fn a_policy_that_holds_a_secret_ends_three_with_the_officer_asked_nothing() {
         let (exit, out, seen) = rig.at_a_terminal(&["set-policy", s(&file)], "publish\n");
         for (exit, out, said) in [(run.code, run.out, run.err), (exit, out, seen)] {
             assert_eq!((exit, out.as_str()), (3, ""), "{kind}: {said}");
-            assert!(said.contains("nothing was published: the check for secrets found one in it") && said.contains(&format!("the policy, line 1: {kind}")), "{said}");
+            assert!(said.contains("nothing was published: the check for secrets found one in it") && said.contains(&format!("{}, line 1: {kind}", s(&file))), "{said}");
+            assert!(said.contains("held against the owner's lines in document 1.0.1.0.1") && said.contains(&format!("by `skep allow {}`", s(&file))), "{said}");
             for word in ["type `", "terminal", "acting as principal", secret.as_str()] {
                 assert!(!said.contains(word), "{kind}: `{word}` is not said: {said}");
             }

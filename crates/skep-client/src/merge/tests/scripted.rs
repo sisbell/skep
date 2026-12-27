@@ -2283,11 +2283,13 @@ fn draft_landing<'s>(session: &'s Session<'_>, signer: &'s HybridSigner, into: O
 /// Returns `landed` as a call that finds it standing answers it.
 ///
 /// A draft landing found standing is the one staged with nothing staged
-/// now, `staged` false; every other landing is answered as it is.
+/// now, `staged` false; and one that published says nothing of the check for
+/// secrets, `said` being the word of the call that sent it.
 fn as_found(landed: &Landed) -> Landed {
     let mut found = landed.clone();
-    if let Landed::Draft { staged, .. } = &mut found {
-        *staged = false;
+    match &mut found {
+        Landed::Draft { staged, .. } => *staged = false,
+        Landed::Member { said, .. } | Landed::AsDaughter { said, .. } => *said = None,
     }
     found
 }

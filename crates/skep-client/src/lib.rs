@@ -174,11 +174,16 @@
 //! * [`leak_gate`] — the check for secrets that every act which publishes
 //!   asks first, on the person's own machine (PUB-2831, PUB-2976): `look`,
 //!   over the words an act would make public and the words they will stand
-//!   among, by a short list of six kinds, `leak_gate::kinds`, and by the keys
+//!   among, by a short list of kinds, `leak_gate::kinds`, and by the keys
 //!   and the session of this very client, `leak_gate::own_keys`. It takes no
-//!   board. Its answer is a value that nothing else makes, and the frame of a
+//!   board, and `look_past` lines of the owner's that somebody else read. Its
+//!   answer is a value that nothing else makes, and the frame of a
 //!   publication asks for it (`PATTERNS.md`, SP-41); what stops an act is
 //!   told by kind and place, never by the secret.
+//! * [`allow`] — the lines by which an account's owner lets one exact value
+//!   past that check, read off their first document: whose lines count for an
+//!   account, which one counts for a value, and what a thing they point to holds
+//!   for them to pick from. `ceremony::allow_line` writes one and takes it back.
 //!
 //! Behind the default-off `search` feature — the shell's half of search
 //! (`client.md` §4e; the index itself is `skep-search`'s):
@@ -277,6 +282,8 @@ pub mod text;
 
 mod hex;
 
+#[cfg(feature = "acting")]
+pub mod allow;
 #[cfg(feature = "acting")]
 pub mod ceremony;
 #[cfg(feature = "acting")]

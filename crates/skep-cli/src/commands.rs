@@ -1,4 +1,4 @@
-//! The twenty-eight commands, one file each beneath this one, and what they
+//! The twenty-nine commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -18,8 +18,10 @@
 //! twenty-fifth, the door's policy published — `import`, the
 //! twenty-sixth, a project brought in as a private tree or its plan
 //! (SOURCE-CLIENT-1126), `trees`, the twenty-seventh, the trees an
-//! account holds (SOURCE-CLIENT-1129), and `export`, the twenty-eighth, a
-//! tree written into a folder (SOURCE-CLIENT-1127) — each a
+//! account holds (SOURCE-CLIENT-1129), `export`, the twenty-eighth, a
+//! tree written into a folder (SOURCE-CLIENT-1127), and `allow`, the
+//! twenty-ninth, one exact value let past the check for secrets by its owner,
+//! or stopped again (SOURCE-CLIENT-1687) — each a
 //! `pub fn` that `main` dispatches to and that answers
 //! `Ok` or the [`Stop`] it came to, every walk a library call. What they
 //! share among themselves alone is private here and so visible to each of
@@ -37,7 +39,7 @@
 //! composition talk says too; the registrar's principal read off the board
 //! (`registrar_principal`), which `approve`, `deny` and `set-policy` share;
 //! and a day as the calendar names it (`civil_date`), which the anchor
-//! boxes' default and `review`'s times share. What the dev binary shares with
+//! boxes' default, `review`'s times and `allow`'s share. What the dev binary shares with
 //! them — the two streams, the stops and their exit codes, the plumbing
 //! from the flags to a board, a store, a principal and a key — is
 //! `shared.rs`'s, taken here and handed down to the command files — the one
@@ -46,6 +48,7 @@
 //! `help` are the `skep` [`Program`]'s own.
 
 mod accept;
+mod allow;
 mod approve;
 mod bind;
 mod claim;
@@ -75,6 +78,7 @@ mod trees;
 mod verify;
 
 pub use accept::accept;
+pub use allow::allow;
 pub use approve::approve;
 pub use bind::bind;
 pub use claim::claim;
@@ -113,7 +117,7 @@ use skep_client::board::Board;
 use skep_client::derive::records::{compare_whole_set, credential_records, Difference, Held};
 use skep_client::derive::{principal_of, Walk};
 use skep_client::halt::{Halt, Refused};
-use skep_client::leak_gate::{Paths, Stopped};
+use skep_client::leak_gate::{Paths, Said, Stopped};
 use skep_client::merge::{Refusal, SupersedeCause};
 use skep_client::sheet::{render_inert, Facts};
 use skep_client::store::{Binding, FileStore, KeyFacts, KeySelector, Purpose};
@@ -584,6 +588,14 @@ fn journal_published(journal: &Address) -> String {
 /// whoever ran the command.
 fn stopped_at_secrets(stopped: &Stopped) -> Stop {
     Stop::Ended { said: stopped.lines(Paths::Told).join("\n  "), code: 3 }
+}
+
+/// Says what the check for secrets says of an act that went out: what the owner
+/// let pass, with the line of each; what was not looked into; and, where it is
+/// so, that none of the kinds it knows was found. Nothing where the act published
+/// nothing of its own.
+fn say_checked(said: Option<&Said>) {
+    said.into_iter().flat_map(Said::told).for_each(talk);
 }
 
 /// Returns the stop a merge library refusal comes to (§2.3's exit 1).

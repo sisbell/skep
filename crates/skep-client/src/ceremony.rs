@@ -32,6 +32,10 @@
 //!   version standing at a position, the three ways a door has none, a
 //!   file's check ahead of any write, and the four acts that publish the
 //!   next version.
+//! * [`allow_line`] — the one composition of an owner's line past the check for
+//!   secrets (PUB-2834): whether an account's own line would count there, the
+//!   key its lines are made under, the record and its link, and the retraction
+//!   that takes a line back.
 //! * [`first_session`] — the one first-signed-session composition
 //!   (AUTH-5.90 (iii); AUTH-5.87): two states, each resumed by reading, the
 //!   doc-1 read the metadata read in its three arms (REG-1.52), the second
@@ -114,6 +118,7 @@ use crate::sign::{sig_hex, Signer};
 use handshake::Session;
 
 // The compositions.
+pub mod allow_line;
 pub mod backup;
 pub mod deposit;
 pub(crate) mod enumerate;

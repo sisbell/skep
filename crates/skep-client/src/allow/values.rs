@@ -1,0 +1,188 @@
+//! What stands in a thing the owner points to, for them to pick from.
+//!
+//! `skep allow` and its `--undo` name a draft, a file, or a folder or a commit,
+//! and never a value (PUB-2847). Each is looked through whole, old words and new
+//! (PUB-2999), by the very search that would stop an act over it, so that a value
+//! picked here is the one that the check meets there. What is found is brought
+//! together: one exact value is told once, with every place it stands at, and
+//! two that look alike by their kind are told apart by where they stand.
+//!
+//! A value whose end was not seen has none to make a line over. It is told with
+//! the rest, and that no line can let it pass ([`Value::can_pass`]).
+
+use skep_address::Address;
+use skep_registry::Day;
+
+use super::Lines;
+use crate::address::{document_of, parse_address};
+use crate::board::{Board, Token};
+use crate::halt::Halt;
+use crate::leak_gate::kinds::Secret;
+use crate::leak_gate::{values_in, InThing, Kind, LinesRead, Matter, OwnSecrets, Passage, Place, Unjudged, Unlooked};
+use crate::publication::{Door, Fault, Ispan};
+
+/// One value that was found, wherever it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Value {
+    /// Its kinds: more than one where two kinds know the same bytes, and nothing
+    /// at a text that the check fails on, which a line lets pass as it stands
+    /// (PUB-2837).
+    pub kinds: Vec<Kind>,
+    /// Every place it stands at, in order.
+    pub places: Vec<Place>,
+    /// The line that lets it pass, where one does.
+    pub by: Option<Address>,
+    /// Since when its owner says that it is dead, where that line does.
+    pub dead_since: Option<Day>,
+    secret: Option<Secret>,
+}
+
+impl Value {
+    /// Returns what it is, in plain words.
+    pub fn told(&self) -> String {
+        if self.kinds.is_empty() {
+            return "a text that the check for secrets fails on".to_string();
+        }
+        self.kinds.iter().map(|kind| kind.told()).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// Returns whether a line can let it pass: where its end was not seen, or it is
+    /// longer than is kept of one, there is no whole value to make one over.
+    pub fn can_pass(&self) -> bool {
+        self.secret.is_some()
+    }
+
+    /// Returns the bytes a line is made over.
+    pub(crate) fn whole(&self) -> Option<&[u8]> {
+        self.secret.as_ref().map(Secret::bytes)
+    }
+
+    /// Returns whether something makes it useless, so that it can be said to be
+    /// dead: nothing does so to the key of the owner's lines, nor to a text that
+    /// was not judged.
+    pub fn can_be_dead(&self) -> bool {
+        !self.kinds.is_empty() && !self.kinds.contains(&Kind::LinesKey)
+    }
+
+    /// Returns the line numbers it starts on.
+    fn starts_on(&self) -> impl Iterator<Item = u64> + '_ {
+        self.places.iter().filter_map(line_of)
+    }
+}
+
+/// Returns the line a place gives.
+fn line_of(place: &Place) -> Option<u64> {
+    match place {
+        Place::Draft { line, .. } | Place::File { line, .. } => *line,
+        Place::Text { line, .. } => Some(*line),
+        Place::Thing(_) => None,
+    }
+}
+
+/// All that was found in a thing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Values {
+    /// Each value, once, in the order they first stand in.
+    pub values: Vec<Value>,
+    /// What could not be judged, and no line can let pass.
+    pub not_judged: Vec<Unjudged>,
+    /// What was not looked into.
+    pub not_looked_into: Vec<Unlooked>,
+    /// Whose lines they were held against.
+    pub lines: LinesRead,
+}
+
+impl Values {
+    /// Brings together what was found: one entry a value, whatever its places.
+    pub(crate) fn of(found: InThing, lines: &Lines) -> Values {
+        let mut all = Values { not_judged: found.unjudged, not_looked_into: found.unlooked, lines: lines.read(), ..Values::default() };
+        let matches = found.matches.into_iter().map(|one| (Some(one.kind), one.whole().cloned(), one.place));
+        let let_pass = found.let_pass.into_iter().map(|one| (one.kind, Some(one.whole().clone()), one.place));
+        let failed = found.failed.into_iter().map(|(place, text)| (None, text, place));
+        for (kind, secret, place) in matches.chain(let_pass).chain(failed) {
+            let known = all.values.iter_mut().find(|value| secret.is_some() && value.secret == secret);
+            match known {
+                Some(value) => {
+                    if !value.places.contains(&place) {
+                        value.places.push(place);
+                    }
+                    value.kinds.extend(kind.filter(|kind| !value.kinds.contains(kind)));
+                }
+                None => {
+                    let line = secret.as_ref().and_then(|secret| lines.standing(secret.bytes()));
+                    all.values.push(Value { kinds: kind.into_iter().collect(), places: vec![place], by: line.map(|line| line.link.clone()), dead_since: line.and_then(|line| line.dead_since().cloned()), secret });
+                }
+            }
+        }
+        all.values.iter_mut().for_each(|value| value.places.sort_by_key(order));
+        all.values.sort_by_key(|value| value.places.first().map(order));
+        all
+    }
+
+    /// Keeps the values that start on one of the lines `from` to `upto`
+    /// (SOURCE-CLIENT-1691), each with every place it stands at: a line lets it
+    /// pass at the others too.
+    pub fn on_lines(&mut self, from: u64, upto: u64) {
+        self.values.retain(|value| value.starts_on().any(|line| (from..=upto).contains(&line)));
+    }
+}
+
+/// Where a place stands among the others of one thing.
+fn order(place: &Place) -> (String, u64, u64) {
+    match place {
+        Place::Draft { line, position, .. } => (String::new(), line.unwrap_or(0), position.unwrap_or(0)),
+        Place::File { path, line, .. } => (path.clone(), line.unwrap_or(0), 0),
+        Place::Text { what, line } => (what.clone(), *line, 0),
+        Place::Thing(what) => (what.clone(), 0, 0),
+    }
+}
+
+/// Looks through all that the document `document` holds now, as `token` reads
+/// it.
+///
+/// # Errors
+///
+/// The reads', faced: a document the reader may not read or that is none, the
+/// session's end, and an answer that does not read.
+pub fn in_document(board: &Board, token: &Token, document: &Address, own: &OwnSecrets, lines: &Lines) -> Result<Values, Halt> {
+    let door = Door::new(board, token);
+    let name = document.to_string();
+    let read = || -> Result<Vec<Passage>, Fault> {
+        let extent = door.extent(&name)?;
+        if extent == 0 {
+            return Ok(Vec::new());
+        }
+        let mut values = door.readable(&name, &[(1, extent)])?.into_iter();
+        let mut passages = Vec::new();
+        for ispan in door.image(&name, 1, extent)? {
+            let mut held = values.by_ref().take(ispan.width as usize).peekable();
+            let mut from = 0;
+            while let Some(first) = held.peek() {
+                let shown = first.is_some();
+                let part: Vec<Option<Vec<u8>>> = std::iter::from_fn(|| held.next_if(|value| value.is_some() == shown)).collect();
+                let width = part.len() as u64;
+                if shown {
+                    passages.push(Passage::in_place(ispan.ordinal + from, &part.into_iter().flatten().collect::<Vec<_>>()));
+                } else if let Some(origin) = document_of(&format!("{}.{}", ispan.prefix, ispan.first)).and_then(|origin| parse_address(&origin)) {
+                    passages.push(Passage::withheld(Ispan::new(origin, ispan.first + from, width)));
+                }
+                from += width;
+            }
+        }
+        Ok(passages)
+    };
+    let passages = read().map_err(|fault| match fault {
+        Fault::Halt(halt) => halt,
+        Fault::NoSuchDocument(_) | Fault::Unreadable(_) => Halt::face(format!("the document {name} could not be looked through"), fault.to_string(), "check the address, and that this account may read it; nothing was written"),
+        other => Halt::face(format!("the document {name} could not be looked through"), other.to_string(), "nothing was written; run the same line again"),
+    })?;
+    let mut found = values_in(Matter::of_version(document, passages, own, token), lines);
+    door.on_lines_of(&name, &mut found);
+    Ok(Values::of(found, lines))
+}
+
+/// Looks through the bytes of a file that is told as `path`.
+pub fn in_file(path: &str, commit: Option<&str>, bytes: &[u8], made_for_keys: bool, own: &OwnSecrets, token: &Token, lines: &Lines) -> Values {
+    let place = |line: Option<u64>| Place::File { path: path.to_string(), line, commit: commit.map(str::to_string) };
+    Values::of(crate::leak_gate::in_a_file(bytes, made_for_keys, own.beside(Some(token)), place, lines), lines)
+}

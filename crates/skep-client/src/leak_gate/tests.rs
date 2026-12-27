@@ -567,6 +567,69 @@ fn an_access_key_out_of_a_manual_is_let_by() {
     assert_eq!(found(&made("AKIA{32:16}")).len(), 1);
 }
 
+/// The whole of each secret found in `text`: what an owner's line is made over.
+fn wholes(found: Vec<Found>) -> Vec<Option<String>> {
+    found.into_iter().map(|one| one.whole.map(|(_, whole)| String::from_utf8(whole.bytes().to_vec()).expect("letters"))).collect()
+}
+
+/// A made private key of `lines` lines, `ends` at the end of its last one.
+fn a_key(lines: usize, ends: &str) -> String {
+    let line = |word: &str| format!("-----{word} RSA PRIV{}-----", "ATE KEY");
+    let body: Vec<String> = (0..lines).map(|n| String::from_utf8(made("{an:64}")).expect("letters").replacen(char::is_alphanumeric, &format!("{n}+"), 1)).collect();
+    format!("{}\n{}\n{ends}==\n{}", line("BEGIN"), body.join("\n"), line("END"))
+}
+
+/// THE VALUE OF A MATCH IS THE WHOLE SECRET, and nothing two of a kind share
+/// (PUB-2996): a private key with both its lines, whatever its line breaks; one cut
+/// short up to its last run, though a whole one stands under it; a token as far as
+/// its word goes; and an address up to where it names its host.
+#[test]
+fn the_whole_of_a_secret_is_what_a_line_is_made_over() {
+    let whole = |text: &str| wholes(found(text.as_bytes()));
+    let (one, two) = (a_key(12, "Q1w2"), a_key(12, "Q1w3"));
+    for (before, after) in [("", ""), ("see\n", "\n"), ("key: \"", "\" # and more\n")] {
+        assert_eq!(whole(&format!("{before}{one}{after}")), [Some(one.clone())]);
+    }
+    assert_eq!(whole(&format!("{one}\n{two}\n")), [Some(one.clone()), Some(two.clone())]);
+    let returns = one.replace('\n', "\r\n");
+    assert_eq!(whole(&format!("{returns}\r\n")), [Some(returns.clone())]);
+    let escaped = one.replace('\n', "\\n");
+    assert_eq!(whole(&format!("k = \"{escaped}\"")), [Some(escaped.clone())]);
+    let cut = one.rsplit_once('\n').expect("a last line").0;
+    assert_eq!(whole(&format!("{cut}\n")), [Some(cut.to_string())], "with no closing line, all there is");
+    assert_eq!(whole(&format!("{cut}\nand then\n{two}\n")), [Some(cut.to_string()), Some(two.clone())], "two keys");
+
+    let token = String::from_utf8(token()).expect("letters");
+    for (after, more) in [("", ""), (" and", ""), ("-more", "-more"), ("x9 y", "x9"), ("\n", ""), (".", "")] {
+        assert_eq!(whole(&format!("T={token}{after}")), [Some(format!("{token}{more}"))], "{after:?}");
+    }
+    let password = String::from_utf8(made("{an:14}")).expect("letters");
+    for after in ["/main?x=1", " and", "\"", ""] {
+        assert_eq!(whole(&format!("url postgres://admin:{password}@db.example.net{after}")), [Some(format!("postgres://admin:{password}@db.example.net"))], "{after:?}");
+    }
+}
+
+/// A SECRET THAT COMES IN PARTS IS THE SAME ONE, however the parts fall and
+/// though its closing line lies far past what is kept of a part; and one whose
+/// end is not seen within reach has no whole at all, rather than a beginning
+/// that others share.
+#[test]
+fn a_secret_in_parts_has_the_same_whole_or_none() {
+    for lines in [12, 80, 400] {
+        let key = a_key(lines, "Z9");
+        let text = format!("a page\n{key}\nand its end\n");
+        for width in [1000, 4096, 5003, 40_000] {
+            let parts: Vec<&[u8]> = text.as_bytes().chunks(width).collect();
+            assert_eq!(wholes(in_parts(&own(), &parts)), [Some(key.clone())], "{lines} lines in parts of {width}");
+        }
+    }
+    let far = a_key(1500, "Z9");
+    let (opened, after) = (far.rsplit_once('\n').expect("a last line").0, "words that follow\n".repeat(6000));
+    let text = format!("{opened}\n{after}");
+    let parts: Vec<&[u8]> = text.as_bytes().chunks(4096).collect();
+    assert_eq!(wholes(in_parts(&own(), &parts)), [None], "no closing line within reach");
+}
+
 #[test]
 fn a_file_made_to_hold_keys_is_met_by_its_opening_and_by_its_name() {
     let openings: [&[u8]; 7] = [
@@ -673,7 +736,7 @@ fn a_file_and_a_policy_are_judged_as_a_page_is() {
         let mut look = FileLook::new(own.beside(None));
         text.chunks(100).for_each(|part| look.part(part));
         assert_eq!(!look.end().is_empty(), *met, "file {n}");
-        assert_eq!(crate::ceremony::policy::look_through(text, &own, None).is_err(), *met, "policy {n}");
+        assert_eq!(crate::ceremony::policy::look_through(text, &own, None, Lines::none).is_err(), *met, "policy {n}");
     }
 }
 
@@ -874,12 +937,12 @@ fn a_judge_that_fails_on_one_text_refuses_the_act_and_judges_the_rest() {
     passages.insert(1, Passage::apart(Ispan::new(trunk(), 1, 3)));
     passages.insert(3, Passage::apart(Ispan::new(trunk(), 4, 3)));
     let fails = |own: Own<'_>, parts: &[&[u8]]| if parts.concat().starts_with(b"the text it fails") { Err(Failed) } else { by_the_list(own, parts) };
-    let told = look_by(Matter::of_version(&draft(), passages, &own(), &session()), &fails).expect_err("refused");
+    let told = look_by(Matter::of_version(&draft(), passages, &own(), &session()), &fails, Lines::none).expect_err("refused");
     assert_eq!(told.unjudged, [Unjudged::Failed(Place::Draft { draft: draft(), line: None, position: Some(15) })], "its place");
     assert_eq!(told.matches.len(), 1, "the others are judged, and what they hold is told");
     let words = format!("{told}{told:?}");
     assert!(!words.contains("fails on"), "none of its words: {words}");
-    let alone = look_by(Matter::of_text("the page", b"the text it fails on", &own()), &fails).expect_err("refused with no match at all");
+    let alone = look_by(Matter::of_text("the page", b"the text it fails on", &own()), &fails, Lines::none).expect_err("refused with no match at all");
     assert_eq!((alone.matches.len(), alone.unjudged.len()), (0, 1));
 }
 
@@ -1008,22 +1071,23 @@ fn an_answer_names_its_list_and_says_what_was_looked_for_and_never_that_there_is
 fn what_can_be_done_is_said_in_order_and_an_agent_reports_first() {
     let told = stopped(&token());
     let acts = told.acts();
-    assert_eq!(acts.len(), 2, "two acts and no third: {acts:?}");
-    assert!(acts[0].contains("useless where it was issued") && acts[1].contains("take the secret out"), "{acts:?}");
+    assert_eq!(acts.len(), 3, "three acts, each in its place: {acts:?}");
+    assert!(acts[0].contains("useless where it was issued") && acts[1].contains("take the secret out") && acts[2].contains("let that exact value pass"), "{acts:?}");
+    assert!(acts[2].contains("the account's owner does, by `skep allow "), "it is said whose act it is: {acts:?}");
     let words = told.to_string();
     let at = |clause: &str| words.find(clause).unwrap_or_else(|| panic!("{clause:?} in {words}"));
     assert!(at("nothing was published") < at("the page, line 1") && at("the page, line 1") < at("an agent first reports"));
-    assert!(at("an agent first reports") < at("useless where it was issued") && at("take the secret out") < at(NONE_LET_BY));
+    assert!(at("an agent first reports") < at("useless where it was issued") && at("take the secret out") < at("or let that exact value pass"));
 
     let dir = tempfile::tempdir().expect("a folder");
     let (store, seed) = store_with_a_key(dir.path());
     let own = store.own_secrets();
     let key = look(Matter::of_text("the page", seed.as_bytes(), &own)).expect_err("a key of this machine's").acts();
     assert!(key[0].contains("retire the key") && key[0].contains("a new one first where it is the account's only key"), "{key:?}");
-    assert_eq!(key.len(), 2);
+    assert_eq!(key.len(), 3);
     let session = crate::Token::parse(&String::from_utf8(made("{hx:32}")).expect("digits")).expect("a token");
     let token = look(Matter::of_text("the page", session.as_str().as_bytes(), &own).under(&session)).expect_err("the session's token").acts();
-    assert!(token[0].contains("end that session") && token.len() == 2, "{token:?}");
+    assert!(token[0].contains("end that session") && token.len() == 3, "{token:?}");
 }
 
 #[test]

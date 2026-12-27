@@ -339,7 +339,7 @@ fn a_draft_word_a_record_names_goes_by_reference_with_its_place_and_lands_once()
     let record = current_record(board, &merged.key, "a record");
     assert_eq!(verify(board, Some(&token()), &record), Ok(Verdict::Equal));
     dialer.clear();
-    assert_eq!(land(board, &merged, shot(&session, &signer)).as_ref(), Ok(&landed), "the same landing");
+    assert_eq!(land(board, &merged, shot(&session, &signer)), Ok(as_found(&landed)), "the same landing");
     assert!(dialer.frames("publish").is_empty() && dialer.frames("insert").is_empty() && dialer.frames("make_link").is_empty(), "{:?}", dialer.ops());
 }
 

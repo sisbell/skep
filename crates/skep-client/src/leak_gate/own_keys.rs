@@ -180,7 +180,6 @@ pub struct Own<'o> {
 
 impl<'o> Own<'o> {
     /// Returns the key files that could not be read ([`OwnSecrets::unread`]).
-    #[cfg(feature = "tree")]
     pub(crate) fn unread(self) -> &'o [UnreadKey] {
         self.secrets.unread()
     }

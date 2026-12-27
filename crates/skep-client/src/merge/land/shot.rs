@@ -17,12 +17,14 @@ use skep_identity::{BoardTerm, EntryBody};
 
 use crate::address::parse_address;
 use crate::board::answers::ImageIspan;
-use crate::board::{acked_addr, acked_at, answers, Rejection};
+use crate::board::{acked_addr, acked_at, answers, Answer, Rejection};
 use crate::halt::{Halt, Refused};
-use crate::leak_gate::{self, Matter, Unanswered};
+use crate::allow::Lines;
+use crate::leak_gate::{self, Matter, Out, Said, Stopped, Unanswered};
 use crate::merge::compose::{Ispan, Item};
 use crate::merge::reads::{
-    comps, content_prefix, first_difference, is_trunk_member, ispans_of, readable_of, stretches, values_of,
+    comps, content_prefix, first_difference, is_trunk_member, ispans_of, readable_of, session_ended, stretches,
+    values_of,
     Family, Merged, Refusal, Side,
 };
 use crate::merge::windows::{self, AnsweredIspan, ShotParts};
@@ -71,7 +73,7 @@ impl Writer<'_> {
     /// another deposit's token, which this frame never carries — as the
     /// library's own faults; an answer of a shape this client does not know,
     /// faced; the board's other refusals verbatim.
-    pub(super) fn publish(&self, merged: &Merged, draft: Option<&Address>, shot: &mut ShotParts) -> Result<(Address, u64), Refusal> {
+    pub(super) fn publish(&self, merged: &Merged, draft: Option<&Address>, shot: &mut ShotParts) -> Result<(Address, u64, Option<Said>), Refusal> {
         let doc = &merged.inputs.doc;
         let draft_side = merged.inputs.sides.iter().find_map(|s| match s {
             Side::Draft { at, .. } => Some(at.clone()),
@@ -79,18 +81,27 @@ impl Writer<'_> {
         });
         let fresh = merged.families.contains(&Family::DraftNative);
         let draft = draft.cloned().or(if fresh { draft_side } else { None });
-        let mut v = self.send_shot(merged, draft.as_ref(), shot)?;
-        if Rejection::of(&v).is_some_and(|r| r.key() == "already_published") {
-            windows::retwin(self, merged, shot)?;
+        let mut sent = self.send_shot(merged, draft.as_ref(), shot);
+        // The answer to the first send was lost, and the owner took their line
+        // back before the second: the first may have landed all the same.
+        if matches!(&sent, Err(Refusal::LeakGate(stopped)) if stopped.out != Out::Nothing) {
             match self.standing_member(merged, shot)? {
-                Standing::Trunk(member, at) | Standing::Daughter(member, at) => return Ok((member, at)),
+                Standing::Trunk(member, at) | Standing::Daughter(member, at) => return Ok((member, at, None)),
                 Standing::Absent => {}
             }
-            v = self.send_shot(merged, draft.as_ref(), shot)?;
         }
+        if sent.as_ref().ok().and_then(|(v, _)| Rejection::of(v)).is_some_and(|r| r.key() == "already_published") {
+            windows::retwin(self, merged, shot)?;
+            match self.standing_member(merged, shot)? {
+                Standing::Trunk(member, at) | Standing::Daughter(member, at) => return Ok((member, at, None)),
+                Standing::Absent => {}
+            }
+            sent = self.send_shot(merged, draft.as_ref(), shot);
+        }
+        let (v, said) = sent?;
         if let (Some(addr), Some(at)) = (acked_addr(&v), acked_at(&v)) {
             let member = parse_address(addr).ok_or_else(|| shape_face("publish", &v))?;
-            return Ok((member, at));
+            return Ok((member, at, Some(said)));
         }
         let Some(r) = Rejection::of(&v) else { return Err(shape_face("publish", &v).into()) };
         let site = r.site().addr.as_deref().and_then(parse_address);
@@ -235,7 +246,7 @@ impl Writer<'_> {
         merged: &Merged,
         draft: Option<&Address>,
         shot: &ShotParts,
-    ) -> Result<Value, Refusal> {
+    ) -> Result<(Value, Said), Refusal> {
         let doc = &merged.inputs.doc;
         let head = &merged.inputs.head;
         // The list as sent: cut at the kept places of the draft side the shot
@@ -324,7 +335,7 @@ impl Writer<'_> {
         // THE REQUEST BUILDER, with the daughters alone: the merge's delta
         // from a publication is no other deposit and no `also_places`.
         let n = ispans.len();
-        let request = publication::Request {
+        let mut request = publication::Request {
             doc: Some(doc.clone()),
             mint: None,
             claim: false,
@@ -366,13 +377,44 @@ impl Writer<'_> {
         // since its answer was given is refused again, nothing published.
         windows::recheck(self, merged, shot, draft)?;
         let frame = request.frame(self.attest(term, doc, &body)?).map_err(unanswered)?;
-        let mut v = self.answered_write(&frame, "publishing the merge")?;
+        let mut v = self.sent(&frame, &mut request)?;
         // A claim landed past the head's read: the shot once more, signed,
         // under its own id (the `land` module's doc).
         if let Some(attest) = self.attest_after_claim(term, &v, doc, &body)? {
-            v = self.answered_write(&request.frame(Some(attest)).map_err(unanswered)?, "publishing the merge")?;
+            v = self.sent(&request.frame(Some(attest)).map_err(unanswered)?, &mut request)?;
         }
-        Ok(v)
+        let answer = request.answer.as_ref().ok_or_else(|| unanswered(Unanswered))?;
+        Ok((v, answer.said()))
+    }
+
+    /// Sends the shot's frame, and once more under its id where the transport
+    /// lost the answer, as [`Writer::answered_write`] does. Ahead of each send a
+    /// value that the owner lets pass is held against their lines again
+    /// (PUB-2917).
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::LeakGate`] where a line was taken back meanwhile: nothing more
+    /// is sent, and at the second send whether the first landed is not known
+    /// here. Else [`Writer::answered_write`]'s.
+    fn sent(&self, frame: &Value, request: &mut publication::Request) -> Result<Value, Refusal> {
+        let still = |request: &mut publication::Request| match &mut request.answer {
+            Some(answer) if !answer.let_pass().is_empty() => answer.still(&Lines::read_for(self.board, self.merger.token, self.merger.account)),
+            _ => Ok(()),
+        };
+        still(request).map_err(Refusal::LeakGate)?;
+        let answer = match self.board.op(Some(self.merger.token), frame) {
+            Err(Halt::Dial(_)) => {
+                let lost = |stopped| Refusal::LeakGate(Stopped { out: Out::NotKnown("the answer to the first send was lost, and the board does not show the version".to_string()), ..stopped });
+                still(request).map_err(lost)?;
+                self.board.op(Some(self.merger.token), frame)
+            }
+            answer => answer,
+        };
+        match answer? {
+            Answer::Closed => Err(session_ended("publishing the merge", self.reader.on_end())),
+            Answer::Document(v) => Ok(v),
+        }
     }
 
     /// Asks the check for secrets of the version the shot would leave
@@ -422,11 +464,9 @@ impl Writer<'_> {
         let passages = around::passages(&standing, unread, |parts| self.readable(merged, whole, parts))?;
         // With no draft there is no new word, and nothing is told by its place.
         let draft = draft.unwrap_or(&merged.inputs.doc);
-        let answer = leak_gate::look(Matter::of_version(draft, passages, self.merger.own, self.merger.token)).map_err(|mut stopped| {
-            Door::new(self.board, self.merger.token).on_lines(&draft.to_string(), &mut stopped);
-            Refusal::LeakGate(stopped)
-        })?;
-        Ok((version, answer))
+        let mut judged = leak_gate::look_past(Matter::of_version(draft, passages, self.merger.own, self.merger.token), || Lines::read_for(self.board, self.merger.token, self.merger.account));
+        Door::new(self.board, self.merger.token).on_lines(&draft.to_string(), &mut judged);
+        Ok((version, judged.map_err(Refusal::LeakGate)?))
     }
 
     /// Reads the values of `parts` of the merged list, one a position, part

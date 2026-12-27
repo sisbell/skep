@@ -1345,11 +1345,15 @@ fn a_confirm_over_a_secret_publishes_nothing_and_never_says_sent() {
             "matches": [{"kind": "a token of GitHub's", "draft": draft, "line": 3, "position": before.len() + 1}],
             "not_judged": [],
             "not_looked_into": [],
+            "let_pass": [],
+            "lines": {"account": "1.0.1", "document": "1.0.1.0.1", "not_read": null},
+            "published": false,
             "list": skep_client::leak_gate::LIST,
             "version": env!("CARGO_PKG_VERSION"),
             "acts": [
                 "make the secret useless where it was issued: revoke it there, or change it",
                 "take the secret out of what is to be published; what is taken out still stands in the draft's past, so do this after it is useless",
+                format!("or let that exact value pass, where it is no secret or is one no more: the owner of account 1.0.1 does, by `skep allow {draft}`, and anyone else asks them to"),
             ],
         })
     );
@@ -1364,6 +1368,64 @@ fn a_confirm_over_a_secret_publishes_nothing_and_never_says_sent() {
     let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"))["outcome"].clone();
     assert_eq!(confirm(), "restated", "the draft as it stands now, said first");
     assert_eq!(confirm(), "acknowledged", "and then published");
+}
+
+/// Lets the first value that the check finds in `draft` pass, as its owner does
+/// at the command: answers the line, by its address.
+pub(super) fn let_pass(port: u16, store: &std::path::Path, draft: &str) -> String {
+    use skep_client::allow::values::in_document;
+    use skep_client::ceremony::allow_line::{write, Place, Written};
+    use skep_client::ceremony::handshake::{handshake, Site};
+    use skep_client::leak_gate::OwnSecrets;
+    use skep_client::store::KeySelector;
+    let board = skep_client::board::Board::new(skep_client::Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap(), skep_client::dial::PlainHttp::new());
+    let store = FileStore::open(store);
+    let key = std::fs::read_dir(store.root().join("keys")).unwrap().next().expect("the claimant's key").unwrap().path();
+    let signer = store.signer(&KeySelector::Path(&key)).expect("its hand");
+    let session = handshake(&board, skep_client::board::Scope::Content, &*signer, 1, Site::Session).expect("a session");
+    let place = Place::of(&board, "1.0.1").expect("the owner's own");
+    let lines = place.lines(&board, session.token()).expect("the lines");
+    let found = in_document(&board, session.token(), &skep_client::address::parse_address(draft).expect("an address"), &OwnSecrets::none(), &lines).expect("read");
+    let Written::Line { line, .. } = write(&board, &session, &*signer, &place, &found.values[0], None).unwrap_or_else(|e| panic!("{e}")) else { panic!("a line stood already") };
+    session.close().expect("closed");
+    line.to_string()
+}
+
+/// A VALUE LET PASS IS SAID BEFORE IT GOES OUT AND IN THE ANSWER (PUB-2951). The
+/// first confirm that meets it sends nothing and answers `restated` with the
+/// value's kind, its place and its line; the next sends, and its acknowledgment
+/// says the same, and that nothing was found is not said. A value that another
+/// draft holds is told anew. Where nothing is let pass one confirm is enough,
+/// and it says that nothing was found.
+#[test]
+fn a_value_let_pass_is_said_ahead_of_the_send_and_in_its_answer() {
+    let token = a_token();
+    let (g, edition, draft) = staged_ground(&format!("a line\nkey = {token}\n"));
+    let line = let_pass(g.sd.port(), &g.dir.path().join("store"), &draft);
+    let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]})).unwrap_or_else(|r| panic!("{r}"));
+    let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    open(&draft);
+    let position = g.position();
+    let restated = confirm();
+    crate::shapes::assert_declared("Restated", &restated);
+    let said = json!([{"kind": "a token of GitHub's", "draft": draft, "line": 2, "position": 14, "by": line}]);
+    assert_eq!((&restated["outcome"], &restated["let_pass"], g.position()), (&json!("restated"), &said, position), "said, and nothing sent: {restated}");
+    let acked = confirm();
+    crate::shapes::assert_declared("Acknowledged", &acked);
+    assert_eq!((&acked["outcome"], &acked["let_pass"], &acked["not_looked_into"], &acked["none_found"]), (&json!("acknowledged"), &said, &json!([]), &Value::Null), "{acked}");
+    let another = g.staged(&format!("{edition}.1"), &format!("again {token} "));
+    open(&another);
+    let restated = confirm();
+    assert_eq!((&restated["outcome"], &restated["let_pass"][0]["draft"]), (&json!("restated"), &json!(another)), "{restated}");
+    let acked = confirm();
+    assert_eq!((&acked["outcome"], acked["let_pass"].as_array().map(Vec::len)), (&json!("acknowledged"), Some(1)), "{acked}");
+    let plain = g.staged(&format!("{edition}.2"), "plain words ");
+    open(&plain);
+    let acked = confirm();
+    assert_eq!((&acked["outcome"], &acked["let_pass"]), (&json!("acknowledged"), &json!([])), "{acked}");
+    assert!(acked["none_found"].as_str().is_some_and(|said| said.starts_with("none of the kinds of secret")), "{acked}");
+    let events: Vec<Value> = g.seen.lock().unwrap().iter().map(|e| e.data.clone()).collect();
+    assert!(!json!([restated, events]).to_string().contains(&token[4..20]), "and no part of it is said");
 }
 
 /// Checks that a key file of the store that cannot be read stops a confirm,

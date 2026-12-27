@@ -555,7 +555,7 @@ fn a_pattern_given_that_would_leave_out_nothing_is_refused() {
 
 /// Reads `bytes` as a file of its own size.
 fn reading(bytes: &[u8], format: Format, by_byte: bool) -> Reading {
-    Reading::of(bytes, bytes.len() as u64, format, by_byte, NO_SECRETS.beside(None)).expect("bytes in hand are read").expect("the size is its own")
+    Reading::of(bytes, bytes.len() as u64, format, by_byte, NO_SECRETS.beside(None), false).expect("bytes in hand are read").expect("the size is its own")
 }
 
 #[test]
@@ -604,7 +604,7 @@ fn one_reading_gives_the_id_and_the_hash_of_the_cell() {
 #[test]
 fn a_file_longer_or_shorter_than_it_was_is_not_read() {
     for size in [0, 4, 6, 1 << 20] {
-        assert_eq!(Reading::of(&b"12345"[..], size, Format::Sha1, false, NO_SECRETS.beside(None)).expect("bytes in hand are read"), None, "{size}");
+        assert_eq!(Reading::of(&b"12345"[..], size, Format::Sha1, false, NO_SECRETS.beside(None), false).expect("bytes in hand are read"), None, "{size}");
     }
 }
 

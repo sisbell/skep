@@ -261,6 +261,10 @@ const T_JOURNAL_DESIGNATION: &str = "1.1.0.1.0.1.0.3.22";
 /// a candidate.
 const T_CONSUMPTION_MARKER: &str = "1.1.0.1.0.1.0.3.91";
 
+/// The owner's line, `3.64` (the registry's vocabulary): a record, never a
+/// candidate.
+const T_ALLOW_LINE: &str = "1.1.0.1.0.1.0.3.64";
+
 /// The merge record kind's `type` member, `merge` (the merge record's §4).
 ///
 /// It is the word a merge record's atom carries, which no publication
@@ -1699,9 +1703,9 @@ pub(crate) fn windows_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, 
 
 /// Returns whether `value` is typed a record class no enumeration offers.
 ///
-/// It is the exact test over the stored type slot — twenty-two types, a
+/// It is the exact test over the stored type slot — twenty-three types, a
 /// mark's link among them (`3.25`), whose `from` is the marked draft's own
-/// bytes, an issue's three records, `fixes` (`3.63.1`), `concerns` (`3.63.2`)
+/// bytes, the owner's line (`3.64`), an issue's three records, `fixes` (`3.63.1`), `concerns` (`3.63.2`)
 /// and `found-while` (`3.63.6`), each read from every home that may hold one,
 /// and the seven a file tree writes in itself: its designation (`3.28`), its
 /// snapshots and their pieces (`3.31.1`, `3.31.2`), its names (`3.27.1`,
@@ -1729,6 +1733,7 @@ pub fn is_record_class(value: &LinkValue) -> bool {
         T_REPLACES,
         T_JOURNAL_DESIGNATION,
         T_CONSUMPTION_MARKER,
+        T_ALLOW_LINE,
         T_TREE_DESIGNATION,
         T_SNAPSHOT,
         T_PIECE,

@@ -830,8 +830,8 @@ fn a_person_at_a_terminal_ends_the_uploads_that_take_every_place() {
 /// act ended, and those of a plan stand in it wherever a plan was made.
 #[test]
 fn the_document_of_an_act_holds_these_members_and_no_others() {
-    const OF_A_PLAN: [&str; 22] = [
-        "account", "addresses", "board", "bytes", "e_mail_addresses", "editions", "files", "label", "left_out_paths", "matches", "not_asked", "not_judged", "not_looked_into", "older_look", "positions", "readers", "said", "sentence", "statement", "trees", "uploads", "git",
+    const OF_A_PLAN: [&str; 24] = [
+        "account", "addresses", "board", "bytes", "e_mail_addresses", "editions", "files", "label", "left_out_paths", "let_pass", "lines", "matches", "not_asked", "not_judged", "not_looked_into", "older_look", "positions", "readers", "said", "sentence", "statement", "trees", "uploads", "git",
     ];
     const OF_AN_ACT: [&str; 18] = [
         "adopted", "by", "differing_files", "differing_options", "ending", "git_version", "kept_files", "landed", "next", "outcome", "record", "repeat", "said", "snapshot", "stopped_by", "tree", "uploads", "trees",

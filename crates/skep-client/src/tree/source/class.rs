@@ -177,18 +177,20 @@ impl Reading {
     ///
     /// `by_byte` says that the person has the file taken a byte a value
     /// whatever it is, so its lines and its addresses are looked for too. `own`
-    /// is what the check for secrets compares its bytes with. The answer is
+    /// is what the check for secrets compares its bytes with, and `whole` says
+    /// that the file is known by its name to be a secret as a whole, so that all
+    /// it holds is kept (`Finds::whole`). The answer is
     /// `None` where the bytes are more or fewer than `size`: the file was
     /// written between the look that gave its size and this.
     ///
     /// # Errors
     ///
     /// The source's own, where it cannot be read to its end.
-    pub fn of(mut source: impl Read, size: u64, format: Format, by_byte: bool, own: Own<'_>) -> io::Result<Option<Reading>> {
+    pub fn of(mut source: impl Read, size: u64, format: Format, by_byte: bool, own: Own<'_>, whole: bool) -> io::Result<Option<Reading>> {
         let (mut id, mut hash) = (Id::of(format, size), blake3::Hasher::new());
         let (mut form, mut breaks) = (Form::Text, Breaks::default());
         let mut addresses = Addresses::default();
-        let mut secrets = FileLook::new(own);
+        let mut secrets = if whole { FileLook::new(own).keeping() } else { FileLook::new(own) };
         let mut read = 0u64;
         let mut buffer = vec![0; BUFFER];
         loop {

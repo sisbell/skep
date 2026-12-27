@@ -73,6 +73,7 @@ use crate::address::{account_of, doc_1_of};
 use crate::board::{frames, off_the_wire, send_write, Answer as Answered, Asked, Board, Health, Rejection, Token};
 use crate::halt::Halt;
 use crate::hex;
+use crate::allow::Lines;
 use crate::leak_gate::{Own, OwnSecrets};
 use crate::media::upload::{deposits, end, ActFault, Deposits, Upload, Why as UploadWhy};
 use crate::media::MAX_FILE_BYTES;
@@ -956,7 +957,10 @@ fn plain_plan(wanted: &Wanted, own: &OwnSecrets, told: Told, ground: Ground, ans
     let own = own.beside(None);
     let source = read_source(wanted, &wanted.rule, &Recorded::default(), own)?;
     let label = label_of(wanted, &source);
-    let terms = Terms { published: wanted.published, rule: &wanted.rule, label: &label, ground: &ground, own };
+    // With no session nobody reads whose lines count, nor the key they are made
+    // under: what was found is told, and that none of them was held against it.
+    let why = ground.readers.clone().err().unwrap_or_default();
+    let terms = Terms { published: wanted.published, rule: &wanted.rule, label: &label, ground: &ground, own, lines: &|| Lines::not_read(why.clone()) };
     let plan = plan(source, &terms, told, &BTreeMap::new(), &Bounds::default()).map_err(past)?;
     planned(answer, plan);
     Ok(())
@@ -1206,7 +1210,7 @@ impl Run<'_> {
         let ground = self.ground(Err("only a private import's plan says it".to_string()), near, None);
         let told = self.told(health, goes_by_upload(&source));
         let label = label_of(self.wanted, &source);
-        let terms = Terms { published: true, rule: &self.wanted.rule, label: &label, ground: &ground, own };
+        let terms = Terms { published: true, rule: &self.wanted.rule, label: &label, ground: &ground, own, lines: &|| Lines::read_for(self.board, self.token, &self.account) };
         let plan = plan(source, &terms, told, &BTreeMap::new(), &self.bounds).map_err(past)?;
         planned(&mut self.answer, plan);
         Ok(())
@@ -1364,8 +1368,9 @@ impl Run<'_> {
         let ground = self.ground(readers, Ok(near), older);
         let label = label_of(self.wanted, &source);
         let bounds = self.bounds;
+        let (board, token, account) = (self.board, self.token, self.account.clone());
         let make = |source: Source, told: Told| {
-            let terms = Terms { published: false, rule: &rule, label: &label, ground: &ground, own };
+            let terms = Terms { published: false, rule: &rule, label: &label, ground: &ground, own, lines: &|| Lines::read_for(board, token, &account) };
             plan(source, &terms, told, &BTreeMap::new(), &bounds).map_err(past)
         };
         if let (Some((look, _)), Some(Compared::Same)) = (newest, compared) {

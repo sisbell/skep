@@ -13,6 +13,7 @@ use super::*;
 use crate::board::fake::{self, Fake};
 use crate::board::frames::T_TREE_DESIGNATION;
 use crate::dial::DialError;
+use crate::allow::Lines;
 use crate::leak_gate::NO_SECRETS;
 use crate::publication::StoredIspan;
 use crate::tree::read::tests::{rejected, span, World};
@@ -127,7 +128,7 @@ fn no_snapshot_is_sent_that_a_reader_would_refuse() {
         let folder = Folder { real: "/somewhere/made".into(), key: Key::of(b"/somewhere/made"), nested: Vec::new(), taken_back: Vec::new(), unreached: Vec::new(), by: By::ItsFiles };
         let source = Source { entries: Vec::new(), left_out: Vec::new(), format: Format::Sha1, origin: Origin::Folder(folder) };
         let ground = Ground::nothing("no board was asked");
-        let terms = Terms { published: false, rule: &wanted.rule, label: b"made", ground: &ground, own: NO_SECRETS.beside(None) };
+        let terms = Terms { published: false, rule: &wanted.rule, label: b"made", ground: &ground, own: NO_SECRETS.beside(None), lines: &Lines::none };
         let plan = plan(source, &terms, Told::nothing("no board was asked"), &BTreeMap::new(), &Bounds::default()).expect("no bound is passed");
 
         let mut seat = Nobody;

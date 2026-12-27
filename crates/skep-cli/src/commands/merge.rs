@@ -233,7 +233,7 @@ use skep_client::board::{Board, MergeMarker, Scope};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::{Halt, Refused};
-use skep_client::leak_gate::OwnSecrets;
+use skep_client::leak_gate::{checked_json, OwnSecrets, Said};
 use skep_client::merge::{
     baseless_landing, compose, head_of, journal, land, landed_draft, replaced, standing_landing,
     undo, unwithdraw, withdraw, Answers, Choice, Family, Flag, Gap, GapId, GapKind, Inputs, Landed,
@@ -246,7 +246,7 @@ use skep_client::sheet::render_inert;
 use skep_client::sign::Signer;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 
-use super::{
+use super::{say_checked, 
     board_of, data_verbatim, has_terminal, journal_published, key_named, principal_or_bound,
     refused, select_key, store_of, talk, Step, Stop,
 };
@@ -1053,6 +1053,16 @@ fn say_composed(merged: &Merged) {
     }
 }
 
+/// Says what the check for secrets says of the version `at`; and, of one that
+/// stood before this run, that this run looked for none, and what lists the values
+/// its owner let pass.
+fn say_looked(said: Option<&Said>, at: &Address) {
+    match said {
+        Some(said) => say_checked(Some(said)),
+        None => talk(format!("this run published nothing, so it looked for no secrets; `skep allow {at}`, at a terminal, lists each value in that version that looks like one, and the line it was let pass by")),
+    }
+}
+
 /// Says the talk after a landing.
 ///
 /// It says what landed, or the daughter and the run that merges it with the
@@ -1079,7 +1089,8 @@ fn say_landed(
 ) {
     let doc = &merged.inputs.doc;
     match landed {
-        Landed::Member { address, position, claims, record, answers, .. } => {
+        Landed::Member { address, position, claims, record, answers, said, .. } => {
+            say_looked(said.as_ref(), address);
             talk(if found {
                 format!("version {} of {doc} already holds this merge — it was published at position {position}, before this run; nothing was published now", version_name(&doc.to_string(), address))
             } else {
@@ -1109,7 +1120,8 @@ fn say_landed(
                 format!("published {address} at position {position}, the next version of {doc}; the record's link is {record}{claimed}")
             });
         }
-        Landed::AsDaughter { address, position } => {
+        Landed::AsDaughter { address, position, said } => {
+            say_looked(said.as_ref(), address);
             let side = side_flags(merged.inputs.sides.first(), merged.inputs.base.as_ref());
             let way_on = daughter_way_on(&side, merged.inputs.options.retries + 1, address);
             talk(if found {
@@ -1303,7 +1315,8 @@ fn prior_of(prior: &Record) -> Value {
 /// merger's earlier landing of the merge, `replaced`, each of `stretches`.
 fn landed_value(merged: &Merged, landed: &Landed, stretches: Option<&[Replaced]>) -> Value {
     match landed {
-        Landed::Member { address, position, claims, record, retries, answers } => json!({
+        Landed::Member { address, position, claims, record, retries, answers, said } => json!({
+            "checked": said.as_ref().map(checked_json),
             "member": address.to_string(),
             "position": position,
             "claims": claims.iter().map(ToString::to_string).collect::<Vec<_>>(),
@@ -1311,7 +1324,8 @@ fn landed_value(merged: &Merged, landed: &Landed, stretches: Option<&[Replaced]>
             "retries": retries,
             "answers": answers.iter().map(part_value).collect::<Vec<_>>(),
         }),
-        Landed::AsDaughter { address, position } => json!({
+        Landed::AsDaughter { address, position, said } => json!({
+            "checked": said.as_ref().map(checked_json),
             "daughter": address.to_string(),
             "position": position,
             "retries": merged.inputs.options.retries,

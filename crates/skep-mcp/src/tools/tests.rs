@@ -85,7 +85,7 @@ fn embedded_catalog_matches_dispatch() {
 /// whose rows' dotted names are no tool's either.
 #[test]
 fn unknown_tool_refuses() {
-    for stranger in ["frobnicate", "keygen", "claim", "retire", "upload", "restore", "op", "session", "close", "publish", "publication.open"] {
+    for stranger in ["frobnicate", "keygen", "claim", "retire", "upload", "restore", "op", "session", "close", "publish", "publication.open", "allow"] {
         let mut v: Value = serde_json::from_str(EMBEDDED).expect("embedded parses");
         v["tools"].as_array_mut().expect("tools").push(json!({
             "name": stranger,
@@ -654,7 +654,7 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
         BTreeSet::from(["ispans", "account", "base", "base_extent", "keep_base", "require_head", "stretches", "places", "also_places", "links", "retract", "originals", "read_with", "supersede"]),
         "and, at its frame's form, a publish frame's own beside them"
     );
-    for not_a_tool in ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "frobnicate"] {
+    for not_a_tool in ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "allow", "frobnicate"] {
         assert_eq!(Tool::named(not_a_tool), None, "{not_a_tool} is no tool");
     }
     for not_a_tool in ["publish", "publish_cost", "publication.open", "publication.price", "merge.compose"] {

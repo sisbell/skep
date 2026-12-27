@@ -36,9 +36,10 @@ use crate::common::{base64_decode, draft_of, seeded_bytes, stage_of, stamped, Fe
 ///
 /// They are the ten ceremonial rows, the two media rows the shell does not
 /// reach, the three calls the adapter makes of the shell itself (`op`,
-/// `session`, `close`), and the wire's `publish`, which the shell runs as its
-/// `publication` family.
-const NOT_OFFERED: [&str; 17] = ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "publish", "publish_cost"];
+/// `session`, `close`), the wire's `publish`, which the shell runs as its
+/// `publication` family, and `allow`, a line its owner alone writes, at a
+/// terminal.
+const NOT_OFFERED: [&str; 18] = ["keygen", "fingerprint", "claim", "enroll", "bind", "recover", "rotate", "retire", "handoff", "accept", "upload", "restore", "op", "session", "close", "publish", "publish_cost", "allow"];
 
 /// The six wire ops the first catalog lacked, `publish` aside.
 const ADDED_OPS: [&str; 6] = ["effective_owner", "key_set", "retrieve_i", "content_frontier", "edition_claims", "universal_grants"];
@@ -608,6 +609,39 @@ fn a3_a_publication_over_a_secret_publishes_nothing_and_is_reported_first() {
     let log = refused(&mut mcp, "merge_land", &into);
     assert_eq!(log.lines().filter(|line| line.contains("published nothing")).count(), 2, "one line for each: {log}");
     assert!(!log.contains(&token), "no word of the token in the log: {log}");
+    assert!(mcp.finish().success());
+}
+
+/// A3 A VALUE ITS OWNER LET PASS: an agent's first confirm sends nothing and tells
+/// it, by its kind, its place and the owner's line; the next sends, and answers
+/// the same. The agent is asked no report of it, and the adapter's log has one
+/// line, for the person. No answer and no line holds a word of the value; and no
+/// tool writes such a line.
+#[test]
+fn a3_a_value_let_pass_is_told_before_it_goes_out_and_after() {
+    let fixture = Fixture::new("a3-let-pass");
+    let mut mcp = Launch::over(&fixture, 1).logged().spawn();
+    mcp.initialize();
+    assert!(!mcp.tool_names().iter().any(|name| name.contains("allow")), "no tool writes one");
+    let token = ["gh", "p_", &"d4E5f6".repeat(6)].concat();
+    let edition = mcp.acked("create_new_document", json!({"account": CLAIMANT_ACCOUNT, "published": true}))["addr"].as_str().expect("the edition").to_string();
+    let draft = stage_of(&mut mcp, &edition);
+    let typed = mcp.position();
+    mcp.acked("insert", json!({"as_of": typed, "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": [format!("a\nkey {token}\n")]}));
+    let line = fixture.let_pass(&draft);
+    mcp.call_json("publication_open", json!({"draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]}));
+    let before = mcp.position();
+    let restated = mcp.call_json("publication_confirm", json!({}));
+    let said = json!([{"kind": "a token of GitHub's", "draft": draft, "line": 2, "position": 7, "by": line}]);
+    assert_eq!((&restated["outcome"], &restated["let_pass"], mcp.position()), (&json!("restated"), &said, before), "{restated}");
+    let acked = mcp.call_json("publication_confirm", json!({}));
+    assert_eq!((&acked["outcome"], &acked["let_pass"], &acked["none_found"]), (&json!("acknowledged"), &said, &Value::Null), "{acked}");
+    let told = format!("`publication_confirm` published what the owner lets past the check for secrets: a token of GitHub's in draft {draft}, line 2, position 7, by the owner's line {line}");
+    let log = mcp.log_holding(&[&told], Duration::from_secs(10));
+    assert_eq!(log.matches("lets past the check").count(), 1, "{log}");
+    for said in [restated.to_string(), acked.to_string(), log] {
+        assert!(!said.contains(&token) && !said.contains(&token[4..20]) && !said.contains("REPORT THIS FIRST"), "{said}");
+    }
     assert!(mcp.finish().success());
 }
 

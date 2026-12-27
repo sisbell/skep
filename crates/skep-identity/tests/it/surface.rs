@@ -25,7 +25,7 @@ use skep_identity::{
     ALG_FNDSA512_PREVIEW_ED25519, ALG_MLDSA65_ED25519, ED25519_KEY_LEN, ENROLL_TYPE, ENTRY_TAG,
     FNDSA512_PREVIEW_ED25519_KEY_LEN, FNDSA512_PREVIEW_KEY_LEN, KEY_TAG, MAX_RECORD_BYTES,
     MLDSA65_ED25519_KEY_LEN, MLDSA65_KEY_LEN, NODE_HELLO_TAG, REALM_TAG, REGISTRATION_TAG,
-    RETIRE_TYPE, SESSION_TAG, SESSION_TAG_V2, SIG_ALGS, TAGS,
+    RETIRE_TYPE, SESSION_TAG, SESSION_TAG_V2, SIG_ALGS, TAGS, ALLOW_LINE_TAG,
 };
 
 /// AUTH-1.18/AUTH-1.21 — the record cap's VALUE, not merely its name: 128 KiB,
@@ -601,7 +601,7 @@ fn tags_are_skep_prefixed_and_prefix_free() {
     // The declared constants are the table, in AUTH-1.11's declaration
     // order — the fifth the ENTRY frame's (signed ops), then the two the
     // registry's design chose: the realm fingerprint's and the admission
-    // frame's.
+    // frame's; then the owner's line's.
     assert_eq!(
         TAGS,
         [
@@ -611,7 +611,8 @@ fn tags_are_skep_prefixed_and_prefix_free() {
             NODE_HELLO_TAG,
             ENTRY_TAG,
             REALM_TAG,
-            REGISTRATION_TAG
+            REGISTRATION_TAG,
+            ALLOW_LINE_TAG
         ]
     );
     assert!(TAGS.contains(&REALM_TAG) && TAGS.contains(&REGISTRATION_TAG));
@@ -628,7 +629,8 @@ fn tags_are_skep_prefixed_and_prefix_free() {
 /// (AUTH-2.118), the resolver hashes a realm id's genesis set under
 /// [`REALM_TAG`] (REG-3.39) — the bytes every root hint's realm term already
 /// stands on — and an applicant signs a registration request under
-/// [`REGISTRATION_TAG`] (REG-4.67). `tags_are_skep_prefixed_and_prefix_free`
+/// [`REGISTRATION_TAG`] (REG-4.67). The client makes the fingerprint in an
+/// owner's line under [`ALLOW_LINE_TAG`]. `tags_are_skep_prefixed_and_prefix_free`
 /// keeps holding after any rename that stays `skep-`-prefixed and
 /// prefix-free, so this is where a changed tag is discovered: every one, in
 /// the one test named for them.
@@ -641,6 +643,7 @@ fn the_declared_tag_bytes_are_pinned() {
     assert_eq!(ENTRY_TAG.as_bytes(), b"skep-entry-v1".as_slice());
     assert_eq!(REALM_TAG.as_bytes(), b"skep-realm-v1".as_slice());
     assert_eq!(REGISTRATION_TAG.as_bytes(), b"skep-registration-v1".as_slice());
+    assert_eq!(ALLOW_LINE_TAG.as_bytes(), b"skep-allow-line-v1".as_slice());
 }
 
 /// AUTH-2.90/AUTH-2.96 — the frozen `ALGS` token set by VALUE, both rows. A

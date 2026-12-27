@@ -299,7 +299,7 @@ use skep_address::Address;
 use skep_client::address::{account_of, is_address_text};
 use skep_client::board::{frames, merge_marker, publish_cost, sole_entry, whole_image_read, Answer, LinkSpan, LinkValue, MergeMarker, Rejection, Token};
 use skep_client::halt::Halt;
-use skep_client::leak_gate::{self, OwnSecrets, Place, Stopped};
+use skep_client::leak_gate::{self, LetPass, Out, OwnSecrets, Place, Said, Stopped};
 use skep_client::merge::Merger;
 use skep_client::publication::{self as lib, Ack, AckVia, Base, Built, Confirmed, Destination, Fault, Inert, LineageCause, Missing, OriginAnswer, OwedAnswer, OwnFault, PartKey, Placement, Publisher, RaceKey, Refusal as PubRefusal, Restatement, RowKind, Sent, Standing, SupersedeCause, Switches, Term, Unrecorded, Verdict};
 use skep_client::sheet::render_inert;
@@ -443,6 +443,10 @@ impl Family {
 #[derive(Debug, Default)]
 pub(super) struct Publications {
     families: Mutex<BTreeMap<(String, u64), Family>>,
+    /// What the person was told goes out by a line of their owner's, for each
+    /// draft: the line and the place of each value. It outlives the panel, since a
+    /// re-statement has the page open the panel again.
+    told: Mutex<BTreeMap<(String, u64, Address), BTreeSet<(Address, String)>>>,
 }
 
 /// Returns the wall clock in unix milliseconds.
@@ -451,6 +455,14 @@ fn now_ms() -> u64 {
 }
 
 impl Publications {
+    /// Notes that each value let pass by `said` is told now of `draft`, and
+    /// returns whether one of them was not told before.
+    fn tell(&self, key: &(String, u64), draft: &Address, said: &Said) -> bool {
+        let mut told = self.told.lock().expect("the lines told' lock");
+        let of_draft = told.entry((key.0.clone(), key.1, draft.clone())).or_default();
+        said.let_pass.iter().fold(false, |anew, one| of_draft.insert((one.by.clone(), one.place.to_string())) | anew)
+    }
+
     /// Returns the standing panel of `key`'s family, cloned.
     fn standing(&self, key: &(String, u64)) -> Option<PanelState> {
         self.families.lock().expect("the panels' lock").get(key).and_then(|f| f.standing.clone())
@@ -1581,7 +1593,11 @@ impl Shell {
         let (switches, answers) = Self::confirmed_args(&state, on, &destinations, &raw_answers)?;
         let draft = state.draft().clone();
         match self.confirm_standing(&session, &key, &state, switches, answers, "publication.confirm")? {
-            Confirmation::Acknowledged { session, ack } => Ok(self.acknowledged(&session, &key, &draft, &ack)),
+            Confirmation::Acknowledged { session, ack, said } => {
+                let mut answer = self.acknowledged(&session, &key, &draft, &ack);
+                put_checked(&mut answer, said.as_ref());
+                Ok(answer)
+            }
             Confirmation::Owed(owed) => Ok(refused_json("inert", json!({"inert": inert_json(&Inert::Unanswered(owed))}))),
             Confirmation::Answered(answer) => Ok(answer),
         }
@@ -1808,6 +1824,16 @@ impl Shell {
             // `refused` and never `sent`.
             Built::Refused(refusal) => return Ok(Confirmation::Answered(self.refused(session, &draft, *refusal))),
         };
+        // A value that the owner lets pass goes out for good, so it is said ahead
+        // of the act: at the first confirm that meets it nothing is sent, as at any
+        // other difference, and the next one sends (PUB-2951).
+        let passes = request.answer.as_ref().map(leak_gate::Answer::said).filter(|said| self.publications.tell(key, &draft, said));
+        if let Some(said) = passes {
+            self.publication_event(session, &draft, "restated", json!({}));
+            let mut answer = restated_json(&Restatement::default(), None, None);
+            answer["let_pass"] = let_pass_json(&said.let_pass);
+            return Ok(Confirmation::Answered(answer));
+        }
         if !request.price.admits() {
             self.publication_event(session, &draft, "refused", json!({"arm": "over_cap"}));
             return Ok(Confirmation::Answered(refused_json("over_cap", json!({"over": over_json(&request.price)}))));
@@ -1844,7 +1870,7 @@ impl Shell {
             });
             let sent = sent.map_err(|f| self.fault(&current, call, f))?;
             match sent {
-                Sent::Acknowledged(ack) => return Ok(Confirmation::Acknowledged { session: current, ack }),
+                Sent::Acknowledged(ack) => return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said) }),
                 Sent::NotLanded if sends < 2 => continue,
                 Sent::NotLanded => {
                     let face = Halt::face("the acknowledgment was lost twice and the board holds nothing of the request", "the landed test found no member holding the request's ispans after each lost answer", "confirm again: nothing was published");
@@ -1925,7 +1951,7 @@ impl Shell {
                             // The shot the ended session dialed landed: that
                             // session is its row's writer.
                             self.holds.note_shot(&dialed, ack.at);
-                            return Ok(Confirmation::Acknowledged { session: current, ack });
+                            return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said) });
                         }
                         Verdict::NotFound => continue,
                         Verdict::Anothers { member, missing } => return Ok(Confirmation::Answered(self.refused(&current, &draft, PubRefusal::Twin { member, missing: Some(missing) }))),
@@ -2021,8 +2047,9 @@ pub(super) enum Confirmation {
     /// The request was acknowledged under `session` — the one the confirm
     /// began under, or the one re-opened in its place after a death at the
     /// write — and the panel still stands for the caller to drop
-    /// ([`Shell::acknowledged`]).
-    Acknowledged { session: Arc<SessionEntry>, ack: Ack },
+    /// ([`Shell::acknowledged`]); with what the check for secrets says of the
+    /// words that went out.
+    Acknowledged { session: Arc<SessionEntry>, ack: Ack, said: Option<Said> },
     /// The window parts that need an answer: the row's refusal to say
     /// (`publication.confirm`'s `inert`, `merge.land`'s own).
     Owed(Vec<OwedAnswer>),
@@ -2438,28 +2465,60 @@ fn own_fault_json(f: &OwnFault) -> Value {
     }
 }
 
-/// Returns what the check for secrets stopped a publication by, as the
-/// members of the `leak_gate` arm: every match and everything not judged at
-/// its place, and no word of a secret (`PATTERNS.md`, SP-15).
-pub(super) fn leak_gate_json(stopped: &Stopped) -> Value {
-    let at = |place: Option<&Place>| match place {
+/// Returns where a thing that the check for secrets tells stands: its draft, its
+/// line and its position, each where it has one.
+fn placed(place: Option<&Place>) -> (Option<String>, Option<u64>, Option<u64>) {
+    match place {
         Some(Place::Draft { draft, line, position }) => (Some(draft.to_string()), *line, *position),
         Some(Place::File { line, .. }) => (None, *line, None),
         Some(Place::Text { line, .. }) => (None, Some(*line), None),
         Some(Place::Thing(_)) | None => (None, None, None),
+    }
+}
+
+/// Returns what the owner lets pass, each by its kind, its place and `by`, the
+/// line that lets it.
+fn let_pass_json(let_pass: &[LetPass]) -> Value {
+    let one = |one: &LetPass| {
+        let (draft, line, position) = placed(Some(&one.place));
+        json!({"kind": one.told(), "draft": draft, "line": line, "position": position, "by": one.by.to_string()})
     };
+    let_pass.iter().map(one).collect()
+}
+
+/// Puts what the check for secrets says of words that went out into their
+/// acknowledgment: `let_pass`, `not_looked_into`, and `none_found`, the sentence
+/// where nothing was found and `null` where something was let pass.
+pub(super) fn put_checked(answer: &mut Value, said: Option<&Said>) {
+    let Some(said) = said else { return };
+    answer["let_pass"] = let_pass_json(&said.let_pass);
+    answer["not_looked_into"] = said.unlooked.iter().map(ToString::to_string).collect();
+    answer["none_found"] = json!(said.none_found());
+}
+
+/// Returns what the check for secrets stopped a publication by, as the
+/// members of the `leak_gate` arm: every match and everything not judged at
+/// its place, and no word of a secret (`PATTERNS.md`, SP-15).
+pub(super) fn leak_gate_json(stopped: &Stopped) -> Value {
     let matches = stopped.matches.iter().map(|one| {
-        let (draft, line, position) = at(Some(&one.place));
+        let (draft, line, position) = placed(Some(&one.place));
         json!({"kind": one.kind.told(), "draft": draft, "line": line, "position": position})
     });
     let not_judged = stopped.unjudged.iter().map(|one| {
-        let (draft, line, position) = at(one.place());
+        let (draft, line, position) = placed(one.place());
         json!({"what": one.to_string(), "draft": draft, "line": line, "position": position})
     });
     json!({
         "matches": matches.collect::<Vec<_>>(),
         "not_judged": not_judged.collect::<Vec<_>>(),
         "not_looked_into": stopped.unlooked.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "let_pass": let_pass_json(&stopped.let_pass),
+        "lines": leak_gate::lines_read(&stopped.lines),
+        "published": match &stopped.out {
+            Out::Nothing | Out::Made(_) => json!(false),
+            Out::Published(_) => json!(true),
+            Out::NotKnown(_) => Value::Null,
+        },
         "list": leak_gate::LIST,
         "version": leak_gate::VERSION,
         "acts": stopped.acts(),

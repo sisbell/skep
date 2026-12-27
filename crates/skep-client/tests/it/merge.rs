@@ -634,7 +634,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     let position_before = board.health().unwrap().log_position();
     let second = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None })
         .expect("landed again");
-    assert_eq!(second, landed, "the same landing, read back");
+    assert_eq!(second, as_found(&landed), "the same landing, read back");
     assert_eq!(board.health().unwrap().log_position(), position_before, "nothing written twice");
     assert_eq!(
         head_of(board, Some(&token), &d).expect("the feed walk"),
@@ -969,7 +969,7 @@ fn a_draft_side_merges_from_the_base_the_board_records() {
             Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }
         )
         .expect("landed"),
-        landed,
+        as_found(&landed),
         "the same landing read back"
     );
     assert_eq!(board.health().unwrap().log_position(), at, "nothing written twice");
@@ -1110,11 +1110,13 @@ pub(crate) fn as_image(ispans: &[Ispan]) -> Vec<(String, u64)> {
 /// Returns `landed` as a call that finds it standing answers it.
 ///
 /// A draft landing found standing is the one staged with nothing staged
-/// now, `staged` false; every other landing is answered as it is.
+/// now, `staged` false; and one that published says nothing of the check for
+/// secrets, `said` being the word of the call that sent it.
 fn as_found(landed: &Landed) -> Landed {
     let mut found = landed.clone();
-    if let Landed::Draft { staged, .. } = &mut found {
-        *staged = false;
+    match &mut found {
+        Landed::Draft { staged, .. } => *staged = false,
+        Landed::Member { said, .. } | Landed::AsDaughter { said, .. } => *said = None,
     }
     found
 }
@@ -1123,18 +1125,18 @@ fn as_found(landed: &Landed) -> Landed {
 /// content session on a claimed board, `D` published with `D.1` holding
 /// `base_text` and `D.2` the `Staged` list given, and the draft `S` staged
 /// from `D.1`.
-struct DraftShot {
-    board: Board,
-    device: HybridSigner,
-    bare_token: Token,
-    d: Address,
-    head: Address,
-    draft: Address,
-    kind: Address,
+pub(crate) struct DraftShot {
+    pub(crate) board: Board,
+    pub(crate) device: HybridSigner,
+    pub(crate) bare_token: Token,
+    pub(crate) d: Address,
+    pub(crate) head: Address,
+    pub(crate) draft: Address,
+    pub(crate) kind: Address,
     _daemon: skepd::Skepd,
 }
 
-fn draft_shot(dir: &std::path::Path, base_text: &str, head_list: &[Staged<'_>]) -> DraftShot {
+pub(crate) fn draft_shot(dir: &std::path::Path, base_text: &str, head_list: &[Staged<'_>]) -> DraftShot {
     let sd = spawn(&dir.join("board"), true);
     let board = board(sd.port());
     let store = skep_client::store::FileStore::open(dir.join("store"));
@@ -1171,7 +1173,7 @@ fn draft_shot(dir: &std::path::Path, base_text: &str, head_list: &[Staged<'_>]) 
 }
 
 impl DraftShot {
-    fn inputs(&self) -> Inputs {
+    pub(crate) fn inputs(&self) -> Inputs {
         Inputs {
             doc: self.d.clone(),
             head: self.head.clone(),
@@ -1284,7 +1286,7 @@ fn a_draft_whose_words_a_shot_left_standing_merges_them_by_reference() {
     let record = current(&rig.board, Some(&token), &kind, &merged.key).expect("the lookup").expect("a record");
     assert_eq!(verify(&rig.board, Some(&token), &record), Ok(Verdict::Equal), "the member as sent");
     let at = rig.position();
-    assert_eq!(land(&rig.board, &merged, landing()).expect("landed again"), landed, "the same landing");
+    assert_eq!(land(&rig.board, &merged, landing()).expect("landed again"), as_found(&landed), "the same landing");
     assert_eq!(rig.position(), at, "nothing written twice");
     session.close().expect("closed");
 }
@@ -2483,7 +2485,7 @@ fn a_merge_of_many_daughters_lands_on_the_trunk_with_its_record() {
     assert_eq!(record.sides.len(), 21, "the head and every daughter");
     assert_eq!(verify(&rig.board, Some(&token), &record).expect("verified"), Verdict::Equal);
     let standing = rig.position();
-    assert_eq!(land(&rig.board, &merged, shot_landing()), Ok(landed), "the board answers the landing's ids again");
+    assert_eq!(land(&rig.board, &merged, shot_landing()), Ok(as_found(&landed)), "the board answers the landing's ids again");
     assert_eq!(rig.position(), standing, "nothing written twice");
     session.close().expect("close");
 }

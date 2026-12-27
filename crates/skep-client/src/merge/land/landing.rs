@@ -7,7 +7,7 @@
 use skep_address::Address;
 
 use crate::board::Token;
-use crate::leak_gate::OwnSecrets;
+use crate::leak_gate::{OwnSecrets, Said};
 use crate::merge::windows::{Answers, WindowPart};
 use crate::sign::Signer;
 
@@ -144,6 +144,9 @@ pub enum Landed {
         /// Each window part as answered, in M's order (the merge record's
         /// §1.5: the acknowledgment names every answer given).
         answers: Vec<WindowPart>,
+        /// What the check for secrets says of what this call published; `None`
+        /// where the member stood already and nothing was published.
+        said: Option<Said>,
     },
     /// The head moved under the merge; the shot landed as its daughter.
     ///
@@ -171,6 +174,8 @@ pub enum Landed {
         /// Where the daughter already stood, it is the position it was
         /// minted at, as `Member`'s `position` is.
         position: u64,
+        /// As `Member`'s.
+        said: Option<Said>,
     },
     /// M landed into a draft.
     ///

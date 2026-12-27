@@ -41,12 +41,12 @@ fn policy(contact: &str) -> String {
 
 /// NOTHING GOES OUT TO BE JUDGED, AND NOTHING IS WRITTEN AT A MATCH. Over an
 /// open session of the door's own, a policy that holds a service's token, and
-/// one that holds the token of that very session, are each stopped with not
-/// one request more at the board: the document the policy is kept in, which is
-/// made with a public write, is not made. The check takes no board, so what it
-/// asks could go nowhere. The same policy without the secret is published.
+/// one that holds the token of that very session, are each stopped with three
+/// reads more at the board and no write: whose lines count, whether any
+/// stands, and whether the same words are public already. The document the policy
+/// is kept in, which is made with a public write, is not made. The same policy without the secret is published.
 #[test]
-fn a_policy_the_check_stops_sends_not_one_request() {
+fn a_policy_the_check_stops_writes_nothing() {
     let dir = tempfile::tempdir().expect("a directory");
     let sd = spawn(&dir.path().join("board"), true);
     let store = FileStore::open(dir.path().join("store"));
@@ -64,7 +64,8 @@ fn a_policy_the_check_stops_sends_not_one_request() {
             other => panic!("{kind}: the check stops it: {other:?}"),
         };
         assert_eq!(stopped.matches.iter().map(ToString::to_string).collect::<Vec<_>>(), [format!("the policy, line 1: {kind}")]);
-        assert_eq!(sent(), before, "{kind}: not one request more: {:?}", &asked.lock().expect("the log")[before..]);
+        let more = asked.lock().expect("the log")[before..].to_vec();
+        assert_eq!(more, ["POST /op key_set", "POST /op find_links_ftt", "POST /op doc_metadata"], "{kind}: three reads and no write");
     }
     let document = policy_document(&door);
     let read = || match board.op(None, &frames::doc_metadata(&[&document])).expect("the read") {

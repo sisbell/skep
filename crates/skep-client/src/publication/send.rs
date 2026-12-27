@@ -33,6 +33,10 @@
 //! is read first — the landed test — before any re-send, never the memo
 //! alone.
 //!
+//! **A value that the owner let pass** is held against their lines once more
+//! before each send, the re-ask among them: one taken back meanwhile stops the
+//! publication there (PUB-2917).
+//!
 //! **The refusal family**, each a typed arm with its `site`:
 //! `already_published` → the landed test on the member it names — pass, the
 //! acknowledgment (the twin read as the ack); fail, the twin face's data;
@@ -89,7 +93,8 @@ use crate::address::parse_address;
 use crate::board::frames;
 use crate::board::{acked_addr, acked_at, Answer, BoardHead, ChangesAnswer, ChangesQuery, Rejection, Site, T_RETRACTION};
 use crate::halt::Halt;
-use crate::leak_gate::Stopped;
+use crate::allow::Lines;
+use crate::leak_gate::{Out, Stopped};
 use crate::sign::sig_hex;
 
 use super::landed::{landed_with, Base, Missing, Verdict};
@@ -545,12 +550,23 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
     let mut resigned = false;
     loop {
         let frame = request.frame(attest(request, term))?;
+        if let Err(stopped) = still_let_pass(p, request) {
+            return Ok(Sent::Refused(Refusal::LeakGate(stopped)));
+        }
         let answer = match p.board.op(Some(p.token), &frame) {
             // One re-ask under the same id on the same session.
-            Err(Halt::Dial(_)) => match p.board.op(Some(p.token), &frame) {
-                Err(Halt::Dial(_)) => return lost(door, p, inputs, request),
-                other => other,
-            },
+            Err(Halt::Dial(_)) => {
+                if let Err(stopped) = still_let_pass(p, request) {
+                    return Ok(match lost(door, p, inputs, request)? {
+                        Sent::NotLanded => Sent::Refused(Refusal::LeakGate(Stopped { out: Out::NotKnown("the answer to the first send was lost, and the board does not show the publication".to_string()), ..stopped })),
+                        landed => landed,
+                    });
+                }
+                match p.board.op(Some(p.token), &frame) {
+                    Err(Halt::Dial(_)) => return lost(door, p, inputs, request),
+                    other => other,
+                }
+            }
             other => other,
         };
         let v = match answer {
@@ -665,6 +681,21 @@ pub(crate) fn send_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, req
             _ => Refusal::Other(r.refused(&v)),
         };
         return Ok(Sent::Refused(refusal));
+    }
+}
+
+/// Reads the owner's lines once more, just before a send, where the request
+/// gives out a value that one lets pass (PUB-2917): a line that was taken back
+/// since the request was judged lets nothing more out. A request that gives out
+/// none asks the board nothing.
+///
+/// # Errors
+///
+/// [`Stopped`], with each value that no line lets pass any more.
+fn still_let_pass(p: &Publisher<'_>, request: &mut Request) -> Result<(), Stopped> {
+    match &mut request.answer {
+        Some(answer) if !answer.let_pass().is_empty() => answer.still(&Lines::read_for(p.board, p.token, p.account)),
+        _ => Ok(()),
     }
 }
 

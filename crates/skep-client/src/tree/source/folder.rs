@@ -62,6 +62,7 @@ use super::commit::SKEPS_FOLDER;
 use super::ignore::{Decision, Name, Rules, folders_above, joined as within};
 use super::{Content, Entry, Git, Origin, Place, Refused, Seen, Source, Stat, is_git_directory, place};
 use crate::hex;
+use crate::leak_gate::kinds::holds_keys_by_name;
 use crate::leak_gate::{Own, NO_SECRETS};
 use crate::tree::state::name_form;
 
@@ -426,7 +427,7 @@ impl Walk<'_> {
         if Look::of(&file.metadata()?) != *look {
             return Ok(None);
         }
-        Reading::of(file, look.size, format, self.rule.per_byte().contains(path), self.own)
+        Reading::of(file, look.size, format, self.rule.per_byte().contains(path), self.own, holds_keys_by_name(path, true))
     }
 
     /// Lists the folder and looks at all of it once.

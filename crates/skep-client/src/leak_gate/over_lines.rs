@@ -31,13 +31,20 @@
 //! either makes it one that stops. What stands between the two is a hint, which
 //! may be written anew; and so may a template's own lines above a body that
 //! stands under its closing line.
+//!
+//! **Where a key ends** ([`whole_key`]) is told by its first run, whoever met it,
+//! so that the list and this search make one value of one key: it begins at the
+//! opening line right above that run, or at the run where a closing line parts
+//! the two, and goes on to its closing line, that line among it. A key cut short
+//! goes on to the last run before the next opening line, or before the text
+//! ends ([`key_with_no_end`]).
 
 use std::ops::Range;
 use std::sync::OnceLock;
 
 use regex::bytes::Regex;
 
-use super::kinds::{placed, ready, Failed, Found, Kind, KEY_FILE};
+use super::kinds::{placed, ready, Failed, Found, Kind, Met, KEY_FILE};
 use super::own_keys::Own;
 
 /// The opening line of a private key, and its closing line, which the group
@@ -66,6 +73,10 @@ const WIDEST: usize = 100;
 /// How far before a body the header stands that says what it is.
 const HEADER: usize = 120;
 
+/// How many characters a run has at the least that is taken for a part of a key
+/// which is cut short: its last line may be shorter than any other.
+const REST: usize = 16;
+
 /// The patterns that are asked of a text here.
 struct Patterns {
     key_line: Regex,
@@ -78,17 +89,92 @@ fn patterns() -> Option<&'static Patterns> {
 }
 
 /// Returns the secrets of more than one line in `text` that a new word is a
-/// part of, as `is_new` says of a stretch, in order.
+/// part of, as `is_new` says of a stretch, in order. `goes_on` says that the
+/// text goes on past what was read of it.
 ///
 /// # Errors
 ///
 /// [`Failed`] where the text cannot be searched.
-pub(super) fn search(own: Own<'_>, text: &[u8], is_new: impl Fn(&Range<usize>) -> bool) -> Result<Vec<Found>, Failed> {
+pub(super) fn search(own: Own<'_>, text: &[u8], goes_on: bool, is_new: impl Fn(&Range<usize>) -> bool) -> Result<Vec<Found>, Failed> {
     let Patterns { key_line, key_file } = patterns().ok_or(Failed)?;
-    let keys = private_keys(text, key_line).into_iter().filter_map(|key| Some((key.with_new_words(&is_new)?, Kind::PrivateKey)));
+    let keys = private_keys(text, key_line).into_iter().filter_map(|key| {
+        let at = key.with_new_words(&is_new)?;
+        let first = key.bodies.first()?;
+        let run = text[first.clone()].iter().take_while(|byte| in_a_run(byte)).count();
+        let met = key.opening.as_ref().map_or(first.start, |opening| opening.start)..first.start + run;
+        let whole = whole_key(text, &met).or_else(|| (!goes_on).then(|| key_with_no_end(text, &met)).flatten());
+        Some(Met { at, kind: Kind::PrivateKey, whole })
+    });
     let files = key_file.find_iter(text).map(|file| (file.range(), Kind::KeyFile));
-    let whole = files.chain(own.among(text, 0)).filter(|(range, _)| is_new(range));
+    let whole = files.chain(own.among(text, 0)).filter(|(range, _)| is_new(range)).map(|(range, kind)| Met { whole: Some(range.clone()), at: range, kind });
     Ok(placed(text, keys.chain(whole).collect()))
+}
+
+/// The two lines around the first long run of a key that was met at `met`: from
+/// where on the key stands, and the lines behind it.
+struct Around {
+    start: usize,
+    /// The next line of the two kinds behind the run, and whether it closes.
+    next: Option<(Range<usize>, bool)>,
+}
+
+fn around(text: &[u8], met: &Range<usize>) -> Option<Around> {
+    let key_line = &patterns()?.key_line;
+    // The run it was met by is the last thing in it, less the letter of a line
+    // break written as `\n`.
+    let run = met.end - text[met.clone()].iter().rev().take_while(|byte| in_a_run(byte)).count();
+    let run = if text[..run].ends_with(b"\\") && matches!(text.get(run), Some(b'n' | b'r' | b't')) { run + 1 } else { run };
+    let lines = |within: Range<usize>| key_line.captures_iter(&text[within.clone()]).filter_map(move |line| Some((line.get(0)?.start() + within.start..line.get(0)?.end() + within.start, line.get(1).is_some())));
+    let above = lines(met.start..run).last();
+    let start = above.filter(|(_, closes)| !closes).map_or(run, |(line, _)| line.start);
+    let next = lines(met.end..text.len()).next();
+    Some(Around { start, next })
+}
+
+/// Returns where the whole private key stands that was met at `met`, where its
+/// closing line or the opening line of the next one follows, and nothing where
+/// the text ends before either.
+pub(super) fn whole_key(text: &[u8], met: &Range<usize>) -> Option<Range<usize>> {
+    match around(text, met)? {
+        Around { start, next: Some((line, true)) } => Some(start..line.end),
+        Around { start, next: Some((line, false)) } => Some(start..last_run(text, met.end..line.start)),
+        Around { next: None, .. } => None,
+    }
+}
+
+/// Returns where the whole private key stands that was met at `met`, where
+/// neither of the lines follows it and the text has ended.
+pub(super) fn key_with_no_end(text: &[u8], met: &Range<usize>) -> Option<Range<usize>> {
+    around(text, met).map(|around| around.start..last_run(text, met.end..text.len()))
+}
+
+/// Returns where the last run in `within` ends that may be a part of a key, or
+/// where `within` begins.
+fn last_run(text: &[u8], within: Range<usize>) -> usize {
+    let (mut end, mut at) = (within.start, within.start);
+    while at < within.end {
+        let width = text[at..within.end].iter().take_while(|byte| in_a_run(byte)).count();
+        // What goes on from the run it was met by is of it, however short.
+        if width >= REST || at == within.start {
+            end = at + width + text[at + width..within.end].iter().take_while(|byte| **byte == b'=').count();
+        }
+        at += width.max(1);
+    }
+    // The last line of a key may be of any length. Were it left out, two keys
+    // that part in it alone would be one value.
+    while let Some(line) = short_line(&text[end..within.end]) {
+        end += line;
+    }
+    end
+}
+
+/// Returns how much of `rest` a line break and a line of nothing but the signs
+/// of base64 take, and nothing where it begins otherwise.
+fn short_line(rest: &[u8]) -> Option<usize> {
+    let breaks = [&b"\r\n"[..], b"\n", b"\\r\\n", b"\\n"].into_iter().find(|breaks| rest.starts_with(breaks))?.len();
+    let line = rest[breaks..].iter().take_while(|byte| in_a_run(byte) || **byte == b'=').count();
+    let ends = matches!(rest.get(breaks + line), None | Some(b'\n' | b'\r' | b'\\' | b'"' | b'\''));
+    (line > 0 && ends).then_some(breaks + line)
 }
 
 /// Where a private key stands in a text.

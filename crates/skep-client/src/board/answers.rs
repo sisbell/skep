@@ -1594,7 +1594,7 @@ pub(crate) fn counted(v: &Value) -> Option<Vec<Counted<'_>>> {
 /// of bytes of another length than its width, a composite value wider than
 /// one position, a hex that does not decode, a kind this crate does not
 /// know.
-#[cfg_attr(not(any(feature = "merge", feature = "tree")), allow(dead_code))]
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
 pub(crate) fn i_delivery_values(v: &Value) -> Option<Vec<Option<Vec<u8>>>> {
     if v["resp"].as_str() != Some("i_delivery") {
         return None;

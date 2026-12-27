@@ -448,6 +448,9 @@ impl Server {
             crate::log(line);
             return Ok(report);
         }
+        if let Some(line) = answer.as_ref().ok().and_then(|answer| let_out(name, answer)) {
+            crate::log(line);
+        }
         Ok(tool_result(answer))
     }
 
@@ -709,8 +712,10 @@ pub(crate) fn stopped_at_secrets(tool: &str, answer: &Value) -> Option<(Value, S
     let matches: Vec<String> = listed("matches").iter().map(|one| format!("{}{}", one["kind"].as_str().unwrap_or("a secret"), place(one))).collect();
     let not_judged = |said: &dyn Fn(&Value) -> String| listed("not_judged").iter().map(said).collect::<Vec<_>>();
     let told = [matches.clone(), not_judged(&|one| format!("not judged: {}", one["what"].as_str().unwrap_or("something")))].concat();
+    // Nothing goes out at a stop, but for a send whose answer was lost.
+    let gone = if answer["published"].is_null() { "that it is not known whether it has gone out, since the answer of the board was lost" } else { "that it has not gone out" };
     let report = format!(
-        "REPORT THIS FIRST, to the person who answers for you: nothing was published, because the check for secrets stopped it. Tell them each of these by its kind and its place, with nothing else of the secret, and that it has not gone out.\n- {}\nWhat is done next is that person's to say: `acts`, below, lists it. Until they have said, publish nothing, take nothing out, and write no part of the secret anywhere.",
+        "REPORT THIS FIRST, to the person who answers for you: nothing was published, because the check for secrets stopped it. Tell them each of these by its kind and its place, with nothing else of the secret, and {gone}.\n- {}\nWhat is done next is that person's to say: `acts`, below, lists it. Until they have said, publish nothing, take nothing out, and write no part of the secret anywhere.",
         told.join("\n- ")
     );
     let logged = [matches, not_judged(&|one| format!("something it could not judge{}", place(one)))].concat();
@@ -718,6 +723,25 @@ pub(crate) fn stopped_at_secrets(tool: &str, answer: &Value) -> Option<(Value, S
     let text = |text: String| Value::from_iter([("type", Value::from("text")), ("text", Value::String(text))]);
     let content = Value::Array(vec![text(report), text(answer.to_string())]);
     Some((Value::from_iter([("content", content), ("isError", Value::Bool(false))]), line))
+}
+
+/// Returns the log's line of an answer whose act gave out a value that the
+/// owner's line lets pass; `None` for any other answer.
+///
+/// The agent reads it in the answer and is asked no report of it: one at each
+/// such act would bury the one that matters (PUB-2952). The log tells the person
+/// (PUB-2980), each value by its kind, its place and its line.
+pub(crate) fn let_out(tool: &str, answer: &Value) -> Option<String> {
+    if !["acknowledged", "landed"].iter().any(|outcome| answer["outcome"] == *outcome) {
+        return None;
+    }
+    let one = |one: &Value| {
+        let at = |member: &str| one[member].as_u64().map(|n| format!(", {member} {n}")).unwrap_or_default();
+        let place = one["draft"].as_str().map(|draft| format!(" in draft {draft}{}{}", at("line"), at("position"))).unwrap_or_default();
+        format!("{}{place}, by the owner's line {}", one["kind"].as_str().unwrap_or("a value"), one["by"].as_str().unwrap_or("?"))
+    };
+    let let_pass: Vec<String> = answer["let_pass"].as_array()?.iter().map(one).collect();
+    (!let_pass.is_empty()).then(|| format!("`{tool}` published what the owner lets past the check for secrets: {}", let_pass.join("; ")))
 }
 
 /// Answers `help(topic?)` from the catalog's help store.

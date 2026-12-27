@@ -1,6 +1,6 @@
 # skep-cli — the `skep` command, and the dev binary `skep-dev`
 
-The command over `skep-client` (`client.md` §1.2, §2), twenty-eight commands:
+The command over `skep-client` (`client.md` §1.2, §2), twenty-nine commands:
 `keygen`, `claim`, `session`, `fingerprint`, `verify`, `health`, `bind`,
 the ceremonies `enroll`, `recover`, `retire`, `rotate`, `handoff`,
 `accept`, `merge` — the editor's act on a daughter over the library's
@@ -14,7 +14,8 @@ draft side's words looked through first for secrets, on this machine: at a
 match, or where something could not be judged, a damaged file among the keys
 of the store among such things, it ends with exit 3 and publishes nothing,
 each match a line on stderr by its place and its kind and never the secret,
-with what can be done, a `--draft` side's own words taken from the draft in
+with what can be done, one that its owner lets pass (`allow`) said in the
+answer with their line, on stderr and in the report's `checked`, a `--draft` side's own words taken from the draft in
 the same commit so it reads them as published, its base unchanged, so a later merge from it
 composes against the base it was staged from (a draft changed since the
 composition refused with nothing published), `--into` sets a draft's whole
@@ -272,8 +273,12 @@ naming its cause, and nothing is written. The check for secrets looks
 through it in the same place, the keys of the store among what it looks for,
 and once more under the session, whose token it could not know before: a
 match at either ends the command with exit 3 and nothing written, told by
-its line and its kind, and at the first the officer is asked nothing. The
-officer is told what the version says and that a published version is
+its line and its kind, and at the first the officer is asked nothing. A match
+has the session opened before that, to read the lines by which the owner may
+let the value pass (`allow`); what one lets pass is said before the word is
+typed, with the line, and again in the answer, and the file's own texts are
+then not repeated. Where a file is stopped and its very words stand published
+already, that is said, with where. The officer is told what the version says and that a published version is
 permanent and public, and types `publish`; the document is created where the door has none, and the
 file is published as its next version, its text the file's bytes. Where
 the version standing already holds exactly those bytes nothing is
@@ -336,7 +341,9 @@ commit, with its kind and never the secret; a name that holds one is told by
 what it is. A private import tells them and goes on, and tells them again in
 its answer however it ended. A published dry run ends as the act would: at a
 match, or where something could not be judged, `refused` and exit 3, its whole
-plan printed all the same. Where nothing was found the plan says which kinds
+plan printed all the same. What the owner lets pass (`allow`) stops nothing and
+is told all the same, by its path, its line and their line, in the plan and in
+the answer. Where nothing was found the plan says which kinds
 were looked for, and never that there is none.
 
 Stdout opens with the word the import ended by: `landed` or `unchanged`, each
@@ -391,6 +398,37 @@ published, how far it came, the day it was made and its label. A private tree
 is listed to whoever may read it. One whose import stopped is listed with
 where it stopped, and the sentence on stderr says how one is gone on with and
 given up.
+
+`allow` lets one exact value past the check for secrets, where it is no secret
+or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's
+address, or `skep allow <path>`, a file or a folder here, or with `--git
+<revision>` a path as that commit stores it, from the repository's root, looks
+through what is named and lists each value that the check finds in it: by its
+kind and every place it stands at, never by itself, two of a kind at one place
+by which it is there from the left, and each text that could not be judged by
+its place. `--lines 12` or `12-14` leaves the values that start there. The owner
+picks one by its number, is told all that follows for good, and types `allow`;
+any other answer writes nothing, and no flag stands for the word. A person door.
+What is written is a record in the owner's first document, public and signed by
+them, that names the value by a keyed fingerprint and spells no part of it; the
+key of that stands in a private draft of the owner's. It lets that value out at
+every publication, merge, policy and import of the owner's and of every agent
+under their account, each of which says so, and no other value. `--dead-since
+<yyyy-mm-dd>` says in it that the secret was made useless. The line counts as
+long as it stands, is the latest for its value and is signed by a key that opens
+the account still: a key that is retired ends the lines it signed. An account
+whose lines would not count, an agent's or one that another account's keys open,
+is refused, naming the account whose act it is.
+
+`skep allow --undo <line>`, by the line's address, takes it back, and the value
+is stopped again at every act after it and in one under way. It asks no yes and
+needs no terminal. With what holds the value in the line's place it takes back
+the line of the one value let pass there and names it; where there are several a
+person picks one, and with no terminal none is taken back, exit 3, and each
+one's own command is given. Stdout carries one JSON document: `outcome` `done` or
+`unchanged`, the `line` with its `kind`, `places`, `replaces` and `undo`, or
+`taken_back` with `kind` and `places`; and at several with no terminal
+`refused`, with `let_pass` and `next` null.
 
 Flag parsing by hand, one file
 per command, a `Person` over the terminal, stdout DATA and stderr TALK,
@@ -516,7 +554,7 @@ each kind is met, with the route it was met at, since a browser shows the
 page an origin refusal only as a CORS failure, and every one is counted
 to the stop.
 
-The twenty-eight commands stand: the dev binary is no command of `skep`, and
+The twenty-nine commands stand: the dev binary is no command of `skep`, and
 the sidecar image, built `--no-default-features --bin skep`, holds none of
 it and no `skepd` (the default build neither: `dev-hooks` alone links the
 daemon, which `scripts/gate-full.sh`'s isolation line and
@@ -539,13 +577,13 @@ variable the source reads to a row here.
 |---|---|---|---|---|---|
 | `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed, and at `export` in a working folder it is the one its record names | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
 | `--dir` | `SKEP_KEYSTORE` | `~/.skep`, under `HOME`, else `USERPROFILE` | the home an absolute path, else refused | every command but `health`, `hint`, `review`, `claim --hosted` and `session --close`; at a plan of `import` beside a board alone | the key store: `keys/` (each file 0600, the directory 0700), `bindings` and `lock`; `resolve`'s registry mirror in `registry/<genesis>/` under it (the directories 0700, `feed.jsonl`, `fetched.jsonl` and `lock` 0600), which no reader of the store's keys or bindings opens; `skep-dev seed`'s manifest in `<store>-seed/` beside it |
-| `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `export`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
-| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `export` in a working folder, the one its record names; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `export` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
-| `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `export`; at `merge`, `share` and `restore` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
+| `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
+| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `export` in a working folder, the one its record names; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
+| `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
 | `--root-hint` | `SKEP_ROOT_HINT` | none: required at `resolve` (the hint a build ships with is decided at launch, REG-3.72) | one root-hint line as the resolver reads it — one or more canonical origins, `realm:<64 hex>`, and on a forked lineage `fork:<address>` — before any socket opens and before the mirror's directory is made | `resolve` | the registry an address is resolved through: its roots in the order they are tried, and its realm (REG-3.2); the line `skep hint` prints |
 | `--kind` | `SKEP_MERGE_KIND` | none: required at `merge` | an address, as the command reads it, before any socket opens | `merge` | the merge record kind's type address — the kind's commons row is interim and unpinned (the merge record's decision 9), so the caller names it |
 | — | `SKEP_TREE` | none | a tree's address | `export`, where neither the line nor a working folder names a tree | the tree that is written out |
-| — | `SKEP_SESSION` | none | a session token, 32 lowercase hex | `session --close -` alone; never at `merge`, `share`, `restore`, `import`, `trees` or `export`, whose sessions are their own — a token cannot sign the shot or the grant, nor name the account the restore's reads judge by | the token to end; stdin is then not read |
+| — | `SKEP_SESSION` | none | a session token, 32 lowercase hex | `session --close -` alone; never at `merge`, `share`, `restore`, `import`, `trees`, `export` or `allow`, whose sessions are their own — a token cannot sign the shot or the grant, nor name the account the restore's reads judge by | the token to end; stdin is then not read |
 | — | `HOME`, else `USERPROFILE` | — | an absolute path | where `--dir` and `SKEP_KEYSTORE` are absent | where the default store lives |
 | — | `COMPUTERNAME`, `HOSTNAME` | `this-machine` | — | at an anchor's name box | the box's default name, beside today's date: the first that answers of the two, `/etc/hostname` and `hostname` on `PATH`, cut at its first dot and lowercased |
 

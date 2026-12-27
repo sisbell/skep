@@ -70,7 +70,7 @@ use serde_json::Value;
 use skep_address::Address;
 use skep_identity::{entry_body_make_link, unit_span, BoardTerm, DocTerm, EntrySlot, LinkSlots};
 use skep_registry::{
-    encode, encode_registration, parse, parse_registration, t_approval, t_binding, t_endpoint, Binding, Body, BodyKind, Endpoint, Origins, ParseRefusal, RegistrationBody, RegistrationKind,
+    encode, encode_allow_line, encode_registration, parse, parse_registration, t_allow_line, t_approval, t_binding, t_endpoint, AllowLine, Binding, Body, BodyKind, Endpoint, Origins, ParseRefusal, RegistrationBody, RegistrationKind,
     RegistrationRecord, MAX_REGISTRY_RECORD_BYTES,
 };
 
@@ -332,6 +332,9 @@ enum Composed<'a> {
     Record(&'a Body),
     /// A registration row's body.
     Registration(&'a RegistrationBody),
+    /// An owner's line past the check for secrets, which is no record of the
+    /// registry's and is deposited as one.
+    AllowLine(&'a AllowLine),
 }
 
 impl Composed<'_> {
@@ -343,6 +346,7 @@ impl Composed<'_> {
         match self {
             Composed::Record(body) => type_of(body),
             Composed::Registration(body) => &body.kind().row().address,
+            Composed::AllowLine(_) => t_allow_line(),
         }
     }
 
@@ -351,13 +355,14 @@ impl Composed<'_> {
         match self {
             Composed::Record(body) => encode(body, sig),
             Composed::Registration(body) => encode_registration(body, sig),
+            Composed::AllowLine(line) => encode_allow_line(line, sig),
         }
     }
 
     /// Returns the kind's cap, in bytes, the `sig` counted (REG-1.86 (h)).
     fn cap(&self) -> usize {
         match self {
-            Composed::Record(_) => MAX_REGISTRY_RECORD_BYTES,
+            Composed::Record(_) | Composed::AllowLine(_) => MAX_REGISTRY_RECORD_BYTES,
             Composed::Registration(body) => body.kind().cap(),
         }
     }
@@ -368,6 +373,7 @@ impl Composed<'_> {
             Composed::Record(body) => body.replaces().map(ToString::to_string),
             Composed::Registration(RegistrationBody::Vouch(vouch)) => vouch.replaces.as_ref().map(ToString::to_string),
             Composed::Registration(_) => None,
+            Composed::AllowLine(line) => line.replaces.as_ref().map(ToString::to_string),
         }
     }
 }
@@ -430,13 +436,7 @@ fn compose(term: BoardTerm, home_account: &str, home: &str, to: &[&str], body: C
 /// know, and the registry sequence's refusals, faced ([`link_face`]).
 fn deposit_record(board: &Board, token: &Token, home: &str, to: Option<&str>, body: Composed<'_>, hand: &dyn Signer, id: &str) -> Result<Deposited, Halt> {
     let to: Vec<&str> = to.into_iter().collect();
-    let Some(term) = board.board_term()? else {
-        return Err(Halt::face(
-            "this board has no H.1 yet",
-            "a registry record carries its hand's `sig` over the record frame, whose `board` term is `H.1`'s pair, and the board answers no head: it is unclaimed, or it owes its head",
-            "retry once the board has written its head; nothing was written",
-        ));
-    };
+    let term = signing_term(board)?;
     let home_account = board
         .effective_owner(home)?
         .map(|owner| owner.prefix)
@@ -451,15 +451,101 @@ fn deposit_record(board: &Board, token: &Token, home: &str, to: Option<&str>, bo
         ),
         halt => halt,
     })?;
-    let v = match board.op(Some(token), &frames::make_link(home, &[&atom], &to, &ty, Some(&format!("{id}.link"))))? {
+    let (link, at) = linked(board, token, home, &atom, &to, &ty, id)?;
+    Ok(Deposited { atom, link, at, replaces: body.replaces() })
+}
+
+/// Returns `H.1`'s pair, which a record's `sig` is made over.
+///
+/// # Errors
+///
+/// A board with no `H.1`, nothing written; and the read's.
+fn signing_term(board: &Board) -> Result<BoardTerm, Halt> {
+    board.board_term()?.ok_or_else(|| {
+        Halt::face(
+            "this board has no H.1 yet",
+            "a registry record carries its hand's `sig` over the record frame, whose `board` term is `H.1`'s pair, and the board answers no head: it is unclaimed, or it owes its head",
+            "retry once the board has written its head; nothing was written",
+        )
+    })
+}
+
+/// Links the record at `atom` to `to` under `ty`, answering the link and its
+/// position.
+///
+/// # Errors
+///
+/// The link closed, an answer of a shape this client does not know, and the
+/// registry sequence's refusals, faced ([`link_face`]).
+fn linked(board: &Board, token: &Token, home: &str, atom: &str, to: &[&str], ty: &str, id: &str) -> Result<(String, u64), Halt> {
+    let v = match board.op(Some(token), &frames::make_link(home, &[atom], to, ty, Some(&format!("{id}.link"))))? {
         Answer::Closed => return Err(closed_face("linking the record")),
         Answer::Document(v) => v,
     };
     if let (Some(link), Some(at)) = (acked_addr(&v), acked_at(&v)) {
-        return Ok(Deposited { atom, link: link.to_string(), at, replaces: body.replaces() });
+        return Ok((link.to_string(), at));
     }
     let Some(r) = Rejection::of(&v) else { return Err(shape_face(&v)) };
     Err(link_face(&r, &v, home))
+}
+
+/// Returns the signed text of an owner's line, homed in `home`, the first
+/// document of `account`. The same line signed by the same key is the same text.
+///
+/// # Errors
+///
+/// A board with no `H.1`, and [`compose`]'s; nothing is written.
+pub(super) fn allow_line_text(board: &Board, account: &str, home: &str, line: &AllowLine, hand: &dyn Signer) -> Result<String, Halt> {
+    compose(signing_term(board)?, account, home, &[], Composed::AllowLine(line), hand)
+}
+
+/// How many of a document's last positions are looked at for a record that a
+/// stopped run left.
+const LEFT_WITHIN: u64 = 1024;
+
+/// Finds the record that spells exactly `text` among the last positions of
+/// `home`: one that a stopped run wrote and did not link. `None` where none
+/// stands there.
+///
+/// **Precondition.** No link names such a record yet: a line that stood would
+/// have been read as one.
+///
+/// # Errors
+///
+/// The reads'.
+pub(super) fn unlinked_atom(board: &Board, token: &Token, home: &str, text: &str) -> Result<Option<String>, Halt> {
+    let during = "looking for a record that a stopped run left";
+    let v = answered(board, Some(token), &frames::span_set(home), during)?;
+    let extent = answers::content_extent(&v).ok_or_else(|| shape_face(&v))?;
+    if extent == 0 {
+        return Ok(None);
+    }
+    let from = extent.saturating_sub(LEFT_WITHIN) + 1;
+    let positions = extent - from + 1;
+    let v = answered(board, Some(token), &frames::retrieve_v(home, from, positions), during)?;
+    let atoms = answers::delivery_atoms_at(&v, positions as usize).ok_or_else(|| shape_face(&v))?;
+    let Some(found) = atoms.iter().position(|atom| atom.as_deref() == Some(text.as_bytes())) else { return Ok(None) };
+    let image = imaged(board, Some(token), &frames::image(home, from, positions), during)?;
+    let ispans = answers::image_ispans(&image, extent).ok_or_else(|| shape_face(&image))?;
+    let ordinal = from + found as u64;
+    let holds = ispans.iter().find(|ispan| (ispan.ordinal..ispan.ordinal + ispan.width).contains(&ordinal));
+    Ok(holds.map(|ispan| format!("{}.{}", ispan.prefix, ispan.first + (ordinal - ispan.ordinal))))
+}
+
+/// Deposits the owner's line that `text` spells, signed ([`allow_line_text`]):
+/// the record, unless `left` is one that spells it already, and then its link,
+/// whose address is answered.
+///
+/// # Errors
+///
+/// The verified atom's, and [`linked`]'s.
+pub(super) fn deposit_allow_line(board: &Board, token: &Token, home: &str, text: &str, left: Option<&str>, id: &str) -> Result<String, Halt> {
+    let ty = t_allow_line().to_string();
+    let atom = match left {
+        Some(atom) => atom.to_string(),
+        None => verified_atom(board, token, home, text, &ty, &format!("{id}.insert"))?,
+    };
+    linked(board, token, home, &atom, &[], &ty, id).map(|(link, _)| link)
 }
 
 /// Faces the registry sequence's refusals at the link (wire.md §Registry).

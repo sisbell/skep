@@ -2532,7 +2532,7 @@ fn a_resume_answers_by_the_record_standing_for_its_landing() {
     assert_eq!(newest, Some(r_t), "(b): the premise, T's record the newest");
     let rows = dialer.world().rows.len();
     dialer.clear();
-    assert_eq!(resume(&board, &merged, shot(&session, &signer)), Ok(Some(shot_landed.clone())), "(b): the shot's member, its record");
+    assert_eq!(resume(&board, &merged, shot(&session, &signer)), Ok(Some(as_found(&shot_landed))), "(b): the shot's member, its record");
     let recorded = record_published(&board, &merged, merger(&session, &signer), member, *position, None, &[]).expect("recorded");
     let Landed::Member { record: answered, .. } = &recorded else { panic!("{recorded:?}") };
     assert_eq!(answered, record, "(b): the shot's record answered");

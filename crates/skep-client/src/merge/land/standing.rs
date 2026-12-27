@@ -77,21 +77,21 @@ pub(super) fn walk(
     match &landing {
         Landing::Shot { draft, answers, .. } => {
             let mut shot = windows::step(&writer, merged, answers, draft.as_ref())?;
-            let (member, position) = match writer.standing_member(merged, &shot)? {
-                Standing::Trunk(member, at) => (member, at),
+            let (member, position, said) = match writer.standing_member(merged, &shot)? {
+                Standing::Trunk(member, at) => (member, at, None),
                 Standing::Daughter(address, position) => {
-                    return Ok(Some(Landed::AsDaughter { address, position }))
+                    return Ok(Some(Landed::AsDaughter { address, position, said: None }))
                 }
                 Standing::Absent => {
                     if !shoot {
                         return Ok(None);
                     }
                     check_journal()?;
-                    let (address, position) = writer.publish(merged, draft.as_ref(), &mut shot)?;
+                    let (address, position, said) = writer.publish(merged, draft.as_ref(), &mut shot)?;
                     if !is_trunk_member(&merged.inputs.doc, &address) {
-                        return Ok(Some(Landed::AsDaughter { address, position }));
+                        return Ok(Some(Landed::AsDaughter { address, position, said }));
                     }
-                    (address, position)
+                    (address, position, said)
                 }
             };
             let claims = writer.claims_standing(merged, &member)?;
@@ -113,6 +113,7 @@ pub(super) fn walk(
                 record,
                 retries: merged.inputs.options.retries,
                 answers: shot.given.clone(),
+                said,
             }))
         }
         Landing::Draft { into, .. } => {

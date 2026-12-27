@@ -335,6 +335,26 @@ impl Fixture {
         daemon.fail_the_next_checkpoint_step(Step::JournalRepair, std::io::ErrorKind::Other);
     }
 
+    /// Lets the first value that the check for secrets finds in `draft` pass, by
+    /// the claimant's own act through the library: the line's address.
+    pub fn let_pass(&self, draft: &str) -> String {
+        use skep_client::ceremony::allow_line::{write, Place, Written};
+        use skep_client::ceremony::handshake::{handshake, Site};
+        let (board, store) = (self.board(), FileStore::open(&self.store));
+        let key = store.key_path(&Fingerprint::parse_hex(&self.fingerprint).expect("the claimant's fingerprint"));
+        let signer = store.signer(&KeySelector::Path(&key)).expect("the claimant's hand");
+        let session = handshake(&board, skep_client::board::Scope::Content, &*signer, 1, Site::Session).expect("a session");
+        let place = Place::of(&board, CLAIMANT_ACCOUNT).expect("the owner's own");
+        let lines = place.lines(&board, session.token()).expect("the lines");
+        let draft = skep_client::address::parse_address(draft).expect("an address");
+        let own = skep_client::leak_gate::OwnSecrets::none();
+        let found = skep_client::allow::values::in_document(&board, session.token(), &draft, &own, &lines).expect("read");
+        let written = write(&board, &session, &*signer, &place, &found.values[0], None).unwrap_or_else(|e| panic!("{e}"));
+        let Written::Line { line, .. } = written else { panic!("a line stood already") };
+        session.close().expect("closed");
+        line.to_string()
+    }
+
     /// Returns the claimant's key's private seed, in hex, off its key file.
     pub fn key_seed_hex(&self) -> String {
         let store = FileStore::open(&self.store);

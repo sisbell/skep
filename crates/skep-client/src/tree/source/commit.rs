@@ -22,6 +22,7 @@ use skep_git::{Answer, Kind, Repository};
 use super::class::{Format, LeftOut, Reading, Rule, TargetFault, Why, blob_id};
 use super::ignore::{Name, folders_above};
 use super::{Content, Entry, Git, Origin, Place, Refused, Source, place};
+use crate::leak_gate::kinds::holds_keys_by_name;
 use crate::leak_gate::{Own, NO_SECRETS};
 use crate::tree::state::name_form;
 
@@ -75,6 +76,16 @@ pub fn read(folder: &Path, revision: &str, rule: &Rule) -> Result<Source, Refuse
 ///
 /// [`read`]'s.
 pub fn read_beside(folder: &Path, revision: &str, rule: &Rule, own: Own<'_>) -> Result<Source, Refused> {
+    read_within(folder, revision, rule, own, b"")
+}
+
+/// Reads what the commit holds at `within`, one file or all beneath a folder,
+/// by its path from the repository's root; the whole of it where that is empty.
+///
+/// # Errors
+///
+/// [`read`]'s. A path that the commit does not hold gives no entry.
+pub(in crate::tree) fn read_within(folder: &Path, revision: &str, rule: &Rule, own: Own<'_>, within: &[u8]) -> Result<Source, Refused> {
     let (real, found, root, format) = match place(folder)? {
         Place::Plain { real } => return Err(Refused::NoRepository { path: real }),
         Place::WorkTree { real, found, root, format, .. } | Place::GitDirectory { real, found, root, format } => (real, found, root, format),
@@ -94,7 +105,8 @@ pub fn read_beside(folder: &Path, revision: &str, rule: &Rule, own: Own<'_>) -> 
     // A symlink's target is judged ahead of the patterns, so it is read
     // whether one takes it or not.
     let mut asked: Vec<(skep_git::Entry, Option<Why>)> = Vec::new();
-    for entry in listing {
+    let lies_within = |path: &[u8]| within.is_empty() || path.strip_prefix(within).is_some_and(|rest| rest.is_empty() || rest[0] == b'/');
+    for entry in listing.into_iter().filter(|entry| lies_within(&entry.path)) {
         if let Some(skeps) = skeps_folder(&entry.path) {
             leave(skeps.to_vec(), true, Why::Skeps);
         } else if let Err(fault) = name_form(&entry.path, is_symlink(&entry)) {
@@ -188,7 +200,7 @@ fn content_of(git: &Git, entry: &skep_git::Entry, answer: Answer, rule: &Rule, f
         Answer::TooLong { size, .. } => streamed(git, entry, size, format, by_byte, own)?,
         Answer::Object(object) => {
             let size = object.bytes.len() as u64;
-            Reading::of(&object.bytes[..], size, format, by_byte, own).ok().flatten()
+            Reading::of(&object.bytes[..], size, format, by_byte, own, holds_keys_by_name(&entry.path, false)).ok().flatten()
         }
     };
     let Some(reading) = reading else {
@@ -203,7 +215,7 @@ fn streamed(git: &Git, entry: &skep_git::Entry, size: u64, format: Format, by_by
     let command = format!("git cat-file blob {}", entry.id);
     let failed = |said: String| git.refusal(skep_git::Error::Failed { command: command.clone(), said });
     let mut child = git.repository.git().args(["cat-file", "blob", &entry.id]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| failed(e.to_string()))?;
-    let reading = child.stdout.take().map(|bytes| Reading::of(bytes, size, format, by_byte, own));
+    let reading = child.stdout.take().map(|bytes| Reading::of(bytes, size, format, by_byte, own, holds_keys_by_name(&entry.path, false)));
     // The reader's end is dropped by now, so a git that still writes ends.
     let ended = child.wait().map_err(|e| failed(e.to_string()))?;
     match reading {

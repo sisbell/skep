@@ -4204,6 +4204,32 @@ fn a_draft_side_landing_over_an_earlier_panel_names_the_side_also() {
     assert!(ispans.iter().all(|r| r["i_start"].as_str().and_then(document_of).as_deref() == Some(f.edition.as_str())), "B's words are the document's own: {image}");
 }
 
+/// Checks that a landing says what its owner lets pass before it sends, and in
+/// its answer (PUB-2951).
+///
+/// S, staged from E.1, holds a token that a line of the owner's lets pass, and is
+/// merged with the head. The first `merge.land` answers `restated` with the value's
+/// kind, place and line, nothing sent; the next lands and says the same.
+#[test]
+fn a_landing_says_what_is_let_pass_ahead_of_the_send() {
+    let (g, f) = family_ground();
+    let s = g.addr(frames::stage(&f.e1, None));
+    let token = super::publication::a_token();
+    g.op(json!({"op": "insert", "doc": s, "at": {"subspace": "1", "ordinal": "1"}, "values": [format!("{token} ")], "as_of": g.position()}));
+    let line = super::publication::let_pass(g.sd.port(), &g.dir.path().join("store"), &s);
+    let composed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "draft": s})).unwrap_or_else(|r| panic!("{r}"));
+    let l = composed["into"].as_str().unwrap_or_else(|| panic!("landed: {composed}")).to_string();
+    let before = g.position();
+    let land = || g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let restated = land();
+    crate::shapes::assert_declared("Restated", &restated);
+    let one = &restated["let_pass"][0];
+    assert_eq!((&restated["outcome"], &one["kind"], &one["draft"], &one["by"], g.position()), (&json!("restated"), &json!("a token of GitHub's"), &json!(l), &json!(line), before), "{restated}");
+    let landed = land();
+    assert_eq!((&landed["outcome"], &landed["let_pass"], &landed["none_found"]), (&json!("landed"), &restated["let_pass"], &Value::Null), "{landed}");
+    assert!(!json!([restated, landed]).to_string().contains(&token[4..20]), "no part of it is said");
+}
+
 /// Checks that a selection the page passed is kept held at a landing over
 /// an earlier panel, and re-stated (PUB-3.108).
 ///

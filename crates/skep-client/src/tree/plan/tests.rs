@@ -17,6 +17,7 @@ use super::{plan, Bounds, Ground, Named, Past, Plan, Terms, Told, BESIDE};
 use crate::board::LinkSpan;
 use crate::hex;
 use crate::address::parse_address;
+use crate::allow::Lines;
 use crate::leak_gate::{none_found, LIST, LOOKED_FOR, NO_SECRETS, VERSION};
 use crate::media::upload::{Deposit, Deposits, LimitSource, Upload, UploadId};
 use crate::share::Grantee;
@@ -39,7 +40,7 @@ const NO_BOARD: &str = "no board was named";
 
 /// A file that holds `bytes`, going by the upload where they are a binary's.
 fn file(path: &str, bytes: &[u8]) -> Entry {
-    let reading = Reading::of(bytes, bytes.len() as u64, Format::Sha1, false, NO_SECRETS.beside(None)).expect("bytes are read").expect("whole");
+    let reading = Reading::of(bytes, bytes.len() as u64, Format::Sha1, false, NO_SECRETS.beside(None), false).expect("bytes are read").expect("whole");
     Entry { path: path.to_string(), id: reading.id.clone(), content: Content::File { executable: false, upload: reading.form == Form::Binary, reading }, seen: None }
 }
 
@@ -121,7 +122,7 @@ impl Default for Asked {
 impl Asked {
     /// Plans `source`.
     fn of(&self, source: Source) -> Result<Plan, Past> {
-        plan(source, &Terms { published: self.published, rule: &self.rule, label: &self.label, ground: &self.ground, own: NO_SECRETS.beside(None) }, self.told.clone(), &self.before, &self.bounds)
+        plan(source, &Terms { published: self.published, rule: &self.rule, label: &self.label, ground: &self.ground, own: NO_SECRETS.beside(None), lines: &Lines::none }, self.told.clone(), &self.before, &self.bounds)
     }
 
     /// Plans `source`, which passes no bound.
@@ -540,7 +541,8 @@ fn each_secret_found_is_a_line_by_its_place_and_its_kind() {
         for first in ["  1. make the secret useless where it was issued", "  2. take the secret out of the files, or leave the file out with `--exclude`"] {
             assert!(said.iter().any(|line| line.starts_with(first)), "{first}: {said:?}");
         }
-        assert!(!said.iter().any(|line| line.starts_with("  3. ")), "two acts, and no third: {said:?}");
+        assert!(said.iter().any(|line| line.starts_with("  3. or let that exact value pass") && line.contains("by `skep allow /somewhere/made/a.txt`")), "{said:?}");
+        assert!(!said.iter().any(|line| line.starts_with("  4. ")), "three acts, and no fourth: {said:?}");
         // The document has the same, a member for each.
         let document = plan.document();
         assert_eq!(
@@ -609,6 +611,30 @@ fn a_secret_in_a_name_is_told_by_what_the_name_is_and_spelled_nowhere() {
     let of = |origin: Origin| Asked::default().plan(source(origin, vec![file(".env", format!("A={token}\n").as_bytes())])).matches.iter().map(ToString::to_string).collect::<Vec<String>>();
     assert_eq!(of(Origin::Commit(committed())), [format!(".env, line 1, at commit {COMMIT}: {kind}")]);
     assert_eq!(of(folder()), [".env: a file made to hold keys".to_string(), format!(".env, line 1: {kind}")]);
+}
+
+/// THE LINE TO TYPE finds the file from wherever it is typed: by its whole path in
+/// a folder, whatever its name holds, and from the root of its repository in a
+/// commit; the folder itself where a path is not spelled as it stands; and none is
+/// given where it would spell a secret.
+#[test]
+fn the_line_that_lets_a_value_pass_can_be_typed_anywhere() {
+    let holds = format!("one {}\n", a_token());
+    let line = |origin: Origin, path: &str| {
+        let plan = Asked::default().plan(source(origin, vec![file(path, holds.as_bytes())]));
+        let said = plan.found().into_iter().find(|line| line.contains("let that exact value pass")).expect("the act");
+        said.split('`').nth(1).expect("a line").to_string()
+    };
+    let folder = || Origin::Folder(plain());
+    assert_eq!(line(folder(), "src/a.txt"), "skep allow /somewhere/made/src/a.txt");
+    assert_eq!(line(folder(), "it's here.txt"), r"skep allow '/somewhere/made/it'\''s here.txt'");
+    assert_eq!(line(folder(), "-n"), "skep allow /somewhere/made/-n");
+    assert_eq!(line(folder(), "a\u{7}.txt"), "skep allow /somewhere/made");
+    let root = committed().root.display().to_string();
+    assert_eq!(line(Origin::Commit(committed()), "src/a.txt"), format!("cd {root} && skep allow src/a.txt --git {COMMIT}"));
+    assert_eq!(line(Origin::Commit(committed()), "-n"), format!("cd {root} && skep allow ./-n --git {COMMIT}"));
+    let named = Folder { real: format!("/x/{}", a_token()).into(), key: Key { name: a_token().into_bytes(), ..plain().key }, ..plain() };
+    assert_eq!(line(Origin::Folder(named), "a.txt"), "skep allow <the draft, the file or the folder it stands in>");
 }
 
 /// WHO CAN READ A PRIVATE LOOK is told by what the board says of itself: while

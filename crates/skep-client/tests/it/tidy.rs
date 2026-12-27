@@ -65,7 +65,7 @@ const WALKS: &[&str] = &["accept", "claim", "console", "enroll", "handoff", "hir
 
 /// The compositions every walk runs over.
 const COMPOSITIONS: &[&str] =
-    &["backup", "deposit", "enumerate", "first_session", "handshake", "import", "payload", "policy", "preview", "reads", "registration", "registry_record", "trail"];
+    &["allow_line", "backup", "deposit", "enumerate", "first_session", "handshake", "import", "payload", "policy", "preview", "reads", "registration", "registry_record", "trail"];
 
 #[test]
 fn a_walk_names_no_other_walk_and_a_composition_names_none() {
@@ -466,12 +466,12 @@ fn the_tree_meta_and_media_modules_compile_only_under_the_tree_feature_which_is_
 /// links nothing else of a stored file, and that no client links a crate of
 /// the daemon's.
 ///
-/// `skep-cell`, the parser the daemon reads a cell by too, and `regex` are
-/// optional, and `acting` alone names them: what publishes asks the check
-/// first, which has to know a cell, and a build that only reads links neither.
-/// `blake3`, and what reads and keeps a project's files, `skep-git`, `sha1`,
-/// `unicode-normalization` and `rustix`, are optional too, and the `tree`
-/// feature alone names them; `sha2` is as well, and `merge` names it beside
+/// `skep-cell`, the parser the daemon reads a cell by too, `regex` and `blake3`
+/// are optional, and `acting` alone names them: what publishes asks the check
+/// first, which has to know a cell and the fingerprint an owner's line is made
+/// of, and a build that only reads links none of them. What reads and keeps a
+/// project's files, `skep-git`, `sha1`, `unicode-normalization` and `rustix`,
+/// are optional too, and the `tree` feature alone names them; `sha2` is as well, and `merge` names it beside
 /// `tree`. None of the crates the daemon
 /// keeps its stores and its world in is a dependency at all: the parser
 /// stands beneath them, so taking it takes none of them.
@@ -481,8 +481,8 @@ fn every_client_that_publishes_links_the_cells_parser_and_none_links_the_daemon(
     let table = |name: &str| manifest.lines().skip_while(|l| l.trim() != name).skip(1).take_while(|l| !l.starts_with('[')).filter(|l| !l.trim_start().starts_with('#') && l.contains('=')).collect::<Vec<_>>();
     let named = |line: &str| line.split(['=', '.']).next().unwrap().trim().to_string();
     let (features, dependencies) = (table("[features]"), table("[dependencies]"));
-    let acting = ["skep-cell", "regex"].map(|own| (own, &["acting"][..]));
-    let tree = ["blake3", "skep-git", "sha1", "unicode-normalization", "rustix"].map(|own| (own, &["tree"][..]));
+    let acting = ["skep-cell", "regex", "blake3"].map(|own| (own, &["acting"][..]));
+    let tree = ["skep-git", "sha1", "unicode-normalization", "rustix"].map(|own| (own, &["tree"][..]));
     for (own, by) in acting.into_iter().chain(tree).chain([("sha2", &["merge", "tree"][..])]) {
         let line = dependencies.iter().find(|line| named(line) == own).unwrap_or_else(|| panic!("Cargo.toml: no dependency on `{own}`: the line this check reads has moved"));
         assert!(line.contains("optional = true"), "Cargo.toml: `{own}` is linked by every build: {line}");

@@ -120,6 +120,7 @@ use crate::address::parse_address;
 use crate::board::answers::{self, ImageIspan, LinkSpan, MergeMarker};
 use crate::board::frames::{self, AlsoPlacesFrame, PriceFrame, PublishFrame, PublishMembers, T_EDITION, T_READ_WITH};
 use crate::board::{Rejection, T_RETRACTION, T_SUPERSEDES};
+use crate::allow::Lines;
 use crate::leak_gate::{self, Judged, Matter, Unanswered};
 
 use super::around;
@@ -1299,10 +1300,10 @@ fn judge(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, request: &Request,
         let spans = parts.iter().map(place).collect::<Option<Vec<_>>>().ok_or_else(|| unread(around::Unread::Count))?;
         door.readable(&draft, &spans)
     })?;
-    Ok(leak_gate::look(Matter::of_version(&inputs.draft, passages, p.own, p.token)).map_err(|mut stopped| {
-        door.on_lines(&draft, &mut stopped);
-        stopped
-    }))
+    // The owner's lines are asked for only where something was found.
+    let mut judged = leak_gate::look_past(Matter::of_version(&inputs.draft, passages, p.own, p.token), || Lines::read_for(p.board, p.token, p.account));
+    door.on_lines(&draft, &mut judged);
+    Ok(judged)
 }
 
 /// Builds the request through `door`, every member but its price and the

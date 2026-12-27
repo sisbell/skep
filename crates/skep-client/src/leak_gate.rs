@@ -31,6 +31,15 @@
 //! judged, and a cell whose file was not handed in is refused (PUB-2928).
 //! Beside those an act's own secrets are compared exactly ([`own_keys`]).
 //!
+//! **What the owner lets pass.** One thing lets a match through: a line that the
+//! account's owner signed for that one exact value ([`crate::allow`], PUB-2834,
+//! PUB-2846). [`look_past`] asks for the owner's lines, and only where something
+//! was found, so an act with nothing in it asks a board nothing. The lines are a
+//! value that only their reading makes ([`Lines`]). A match let pass is told all
+//! the same, with the line it is let pass by ([`LetPass`], PUB-2951); and each
+//! match counts by itself, before it is decided which of two that lie over one
+//! another is told, so that none goes by behind one let pass.
+//!
 //! **What is told** (PUB-2836, PUB-2847): every match at once, by its kind and
 //! its place; what the check could not judge, and what it did not look into;
 //! the list it judged by; and what can be done. Never the value, a fingerprint
@@ -56,8 +65,7 @@
 //!   one; one that stands more than 80 characters after the line before it,
 //!   where the same is so; and one more than 65,536 characters into the key;
 //! - a secret parted by a passage that the board withholds or by a value that
-//!   is no text. The passage is named in the answer ([`Unlooked`]), but no
-//!   surface says so where nothing stops the act;
+//!   is no text. The passage is named in the answer ([`Unlooked`]);
 //! - one that old words alone make up: what stood between them was taken out,
 //!   they were moved, or a merge brought two halves together;
 //! - a token that something runs into, where its form asks for a word's edge,
@@ -99,8 +107,10 @@ use serde_json::Value;
 use skep_address::Address;
 use skep_cell::{classify, Cell, Class};
 
+use crate::allow::Lines;
 use crate::board::Token;
 use crate::publication::{Ispan, Piece};
+use crate::sheet::shell_word;
 
 mod filler;
 pub mod kinds;
@@ -174,6 +184,30 @@ impl fmt::Display for Place {
     }
 }
 
+/// What is said of a file whose path holds a secret, behind which one it is.
+#[cfg(feature = "tree")]
+pub(crate) const UNSPELLED: &str = ", whose path is not spelled here";
+
+impl Place {
+    /// Returns the line by which `skep allow` finds what stands here, a draft by
+    /// its address and a file by the path that was typed; nothing where the place
+    /// names neither.
+    fn to_allow(&self) -> Option<String> {
+        match self {
+            Place::Draft { draft, .. } => Some(format!("skep allow {draft}")),
+            Place::File { path, commit: None, .. } => Some(format!("skep allow {}", shell_word(path))),
+            Place::File { .. } | Place::Text { .. } | Place::Thing(_) => None,
+        }
+    }
+
+    /// Fills in the line of a draft's position that `line_of` knows.
+    fn on_line(&mut self, line_of: impl Fn(u64) -> Option<u64>) {
+        if let Place::Draft { line, position: Some(position), .. } = self {
+            *line = line.or_else(|| line_of(*position));
+        }
+    }
+}
+
 /// A secret that was found: its kind, its place, and its exact bytes, which
 /// print as none of themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,19 +216,27 @@ pub struct Match {
     pub kind: Kind,
     /// Its place.
     pub place: Place,
+    /// The bytes it was met by.
     secret: Secret,
+    /// The whole secret, where its end was seen (PUB-2996).
+    whole: Option<Secret>,
 }
 
 impl Match {
     pub(crate) fn of(found: Found, place: Place) -> Match {
-        Match { kind: found.kind, place, secret: found.secret }
+        Match { kind: found.kind, place, secret: found.secret, whole: found.whole.map(|(_, whole)| whole) }
     }
 
-    /// Returns the match of a thing that is known by its name alone, and whose
-    /// name is no secret.
+    /// Returns the match of a file that is known by its name alone, whose name
+    /// is no secret: `file` is all it holds, where that was kept.
     #[cfg(feature = "tree")]
-    pub(crate) fn by_its_name(kind: Kind, place: Place) -> Match {
-        Match { kind, place, secret: Secret::default() }
+    pub(crate) fn by_its_name(kind: Kind, place: Place, file: Option<Secret>) -> Match {
+        Match { kind, place, secret: Secret::default(), whole: file }
+    }
+
+    /// Returns the whole secret, which the owner's line is made over.
+    pub(crate) fn whole(&self) -> Option<&Secret> {
+        self.whole.as_ref()
     }
 
     /// Returns the bytes of a value that a name holds, for whoever says that
@@ -211,6 +253,48 @@ impl fmt::Display for Match {
         write!(f, "{}: {}", self.place, self.kind.told())
     }
 }
+
+/// A match that a line of the owner's lets pass, told all the same (PUB-2951).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LetPass {
+    /// Its kind; nothing at a text that the check failed on, which a line lets
+    /// pass as it stands (PUB-2837).
+    pub kind: Option<Kind>,
+    /// Its place.
+    pub place: Place,
+    /// The address of the line that lets it pass.
+    pub by: Address,
+    secret: Secret,
+}
+
+impl LetPass {
+    /// Returns what it is, in plain words.
+    pub fn told(&self) -> &'static str {
+        self.kind.map_or("a text that the check for secrets fails on", Kind::told)
+    }
+
+    /// Returns the value let pass.
+    pub(crate) fn whole(&self) -> &Secret {
+        &self.secret
+    }
+
+    /// Returns the bytes of a value that a name holds, for whoever says that name
+    /// to strike them out of it: let pass, it is a secret still.
+    #[cfg(feature = "tree")]
+    pub(crate) fn in_a_name(&self) -> Option<&[u8]> {
+        matches!(self.place, Place::Thing(_)).then(|| self.secret.bytes())
+    }
+}
+
+/// Its place, its kind and the line it is let pass by.
+impl fmt::Display for LetPass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}, let pass by the owner's line {}", self.place, self.told(), self.by)
+    }
+}
+
+/// What is said of matches that a line lets pass, ahead of them.
+pub const LET_PASS: &str = "what follows looks like a secret and goes out all the same, since the owner let it pass; the line named takes that back, with `skep allow --undo` and its address";
 
 /// A thing the check was to read and could not judge.
 ///
@@ -309,16 +393,64 @@ pub struct Stopped {
     pub unjudged: Vec<Unjudged>,
     /// What was not looked into.
     pub unlooked: Vec<Unlooked>,
+    /// What the owner lets pass, which stops nothing.
+    pub let_pass: Vec<LetPass>,
+    /// Whose lines it was judged by.
+    pub lines: LinesRead,
+    /// What of it is public already.
+    pub out: Out,
 }
 
-/// What an agent does first at a match, ahead of any act (PUB-2952).
+/// What of a thing that was stopped is public already, as far as is known.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Out {
+    /// Nothing: the act sent none of it.
+    #[default]
+    Nothing,
+    /// The same words stand published, at these addresses.
+    Published(Vec<String>),
+    /// Whether they do could not be read, for this reason.
+    NotKnown(String),
+    /// None of the words, and this that the act made ahead of them.
+    Made(String),
+}
+
+/// Whose lines a match was held against (PUB-2836).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LinesRead {
+    /// The account whose lines count for the act; nothing where nobody read
+    /// them.
+    pub owner: Option<Address>,
+    /// The document they stand in, that account's first.
+    pub document: Option<Address>,
+    /// Why they, or the key they are made under, could not be read, where they
+    /// could not (PUB-2849).
+    pub unread: Option<String>,
+}
+
+/// Returns whose lines a match was held against, as every surface's document
+/// gives it; `null` where nobody asked for them.
+pub fn lines_read(lines: &LinesRead) -> Value {
+    let LinesRead { owner, document, unread } = lines;
+    if owner.is_none() && unread.is_none() {
+        return Value::Null;
+    }
+    let text = |address: &Option<Address>| address.as_ref().map(ToString::to_string);
+    serde_json::json!({"account": text(owner), "document": text(document), "not_read": unread})
+}
+
+/// Returns what an agent does first at a match, ahead of any act (PUB-2952).
 ///
 /// It is said to every reader: at the command nothing shows whether a person
 /// or an agent ran it.
-pub const AGENT_FIRST: &str = "an agent first reports this to the person who answers for it — each kind and place above and nothing else of the secret, and that it has not gone out; which of the acts below to take is that person's to say";
-
-/// Says that no value can be let through (PUB-2834).
-pub const NONE_LET_BY: &str = "skep has no way yet to let one such value through";
+pub fn agent_first(out: &Out) -> String {
+    let gone = match out {
+        Out::Nothing | Out::Made(_) => "that it has not gone out",
+        Out::Published(_) => "that it is public already",
+        Out::NotKnown(_) => "that it is not known whether it is public already",
+    };
+    format!("an agent first reports this to the person who answers for it — each kind and place above and nothing else of the secret, and {gone}; which of the acts below to take is that person's to say")
+}
 
 impl Stopped {
     /// Returns what can be done, in the order to do it (PUB-2848).
@@ -326,20 +458,22 @@ impl Stopped {
     /// A secret is made useless before it is taken out, since it still stands
     /// in the draft's past.
     pub fn acts(&self) -> Vec<String> {
-        self.acts_by("take the secret out of what is to be published; what is taken out still stands in the draft's past, so do this after it is useless")
+        self.acts_by("take the secret out of what is to be published; what is taken out still stands in the draft's past, so do this after it is useless", &Place::to_allow)
     }
 
     /// Returns the same for files of a project, which an import would bring in:
     /// what is taken out of them still stands in the commits that held it.
+    /// `to_allow` is the line that finds what stands at a place, for whoever
+    /// knows where the files are.
     #[cfg(feature = "tree")]
-    pub(crate) fn acts_on_files(&self) -> Vec<String> {
-        self.acts_by("take the secret out of the files, or leave the file out with `--exclude`; a commit that held it holds it still, so do this after it is useless")
+    pub(crate) fn acts_on_files(&self, to_allow: &dyn Fn(&Place) -> Option<String>) -> Vec<String> {
+        self.acts_by("take the secret out of the files, or leave the file out with `--exclude`; a commit that held it holds it still, so do this after it is useless", to_allow)
     }
 
-    fn acts_by(&self, take_out: &str) -> Vec<String> {
+    fn acts_by(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> Option<String>) -> Vec<String> {
         let is = |kind: Kind| self.matches.iter().any(|one| one.kind == kind);
         let own = is(Kind::OwnKey) || is(Kind::KeyFile);
-        let issued = self.matches.iter().any(|one| !matches!(one.kind, Kind::OwnKey | Kind::KeyFile | Kind::OwnSession));
+        let issued = self.matches.iter().any(|one| !matches!(one.kind, Kind::OwnKey | Kind::KeyFile | Kind::OwnSession | Kind::LinesKey));
         let mut acts = Vec::new();
         if issued {
             acts.push("make the secret useless where it was issued: revoke it there, or change it".to_string());
@@ -350,8 +484,14 @@ impl Stopped {
         if is(Kind::OwnSession) {
             acts.push("end that session, which makes its token useless".to_string());
         }
+        if is(Kind::LinesKey) {
+            acts.push("keep the key of your lines to yourself: nothing makes it useless, and whoever reads it can try guesses against every line made under it, for good".to_string());
+        }
         if !self.matches.is_empty() {
             acts.push(take_out.to_string());
+        }
+        if let Some(act) = self.allowing(to_allow) {
+            acts.push(act);
         }
         if self.unjudged.iter().any(|one| matches!(one, Unjudged::File { .. })) {
             acts.push("leave the cell of the file that was not looked through out of what is published".to_string());
@@ -365,6 +505,17 @@ impl Stopped {
         acts
     }
 
+    /// Returns how the owner lets a match pass, as the act of whoever can take
+    /// it: the line to type, and whose it is (PUB-2848, PUB-1842).
+    fn allowing(&self, to_allow: &dyn Fn(&Place) -> Option<String>) -> Option<String> {
+        let whole = |one: &&Match| one.whole.is_some();
+        let failed = self.unjudged.iter().find_map(|one| if let Unjudged::Failed(place) = one { Some(place) } else { None });
+        let place = self.matches.iter().find(whole).map(|one| &one.place).or(failed)?;
+        let owner = self.lines.owner.as_ref().map_or_else(|| "the account's owner".to_string(), |owner| format!("the owner of account {owner}"));
+        let line = to_allow(place).unwrap_or_else(|| "skep allow <the draft, the file or the folder it stands in>".to_string());
+        Some(format!("or let that exact value pass, where it is no secret or is one no more: {owner} does, by `{line}`, and anyone else asks them to"))
+    }
+
     fn unread_keys(&self) -> impl Iterator<Item = &UnreadKey> {
         self.unjudged.iter().filter_map(|one| if let Unjudged::Key(key) = one { Some(key) } else { None })
     }
@@ -373,10 +524,16 @@ impl Stopped {
     /// published, every match, what could not be judged, what was not looked
     /// into, the list, and what can be done.
     pub fn lines(&self, paths: Paths) -> Vec<String> {
+        let published = match &self.out {
+            Out::Nothing => "nothing was published".to_string(),
+            Out::Made(what) => format!("none of the words were published, and {what}"),
+            Out::Published(at) => format!("nothing more was published, and the same words are public already, at {}", at.join(" and at ")),
+            Out::NotKnown(why) => format!("nothing was published now, and whether the same words are public already is not known ({why})"),
+        };
         let found = match self.matches.len() {
-            0 => "nothing was published: there is something the check for secrets could not judge".to_string(),
-            1 => "nothing was published: the check for secrets found one in it".to_string(),
-            n => format!("nothing was published: the check for secrets found {n} in it"),
+            0 => format!("{published}: there is something the check for secrets could not judge"),
+            1 => format!("{published}: the check for secrets found one in it"),
+            n => format!("{published}: the check for secrets found {n} in it"),
         };
         let mut lines = vec![found];
         lines.extend(self.matches.iter().map(|one| format!("  {one}")));
@@ -384,29 +541,37 @@ impl Stopped {
             Unjudged::Key(key) if paths == Paths::Told => format!("  not judged — {one} ({})", key.path.display()),
             _ => format!("  not judged — {one}"),
         }));
+        lines.extend(self.let_pass.iter().map(|one| format!("  not stopped for — {one}")));
         lines.extend(self.unlooked.iter().map(|one| format!("  not looked into — {one}")));
         lines.push(judged_by());
-        lines.push(AGENT_FIRST.to_string());
+        lines.extend(self.lines.told());
+        lines.push(agent_first(&self.out));
         lines.extend(self.acts().iter().enumerate().map(|(n, act)| format!("  {}. {act}", n + 1)));
-        if !self.matches.is_empty() {
-            lines.push(NONE_LET_BY.to_string());
-        }
         lines
     }
 
     /// Returns the drafts' positions that no line is known of yet.
     pub(crate) fn positions(&self) -> Vec<u64> {
-        let places = self.matches.iter().map(|one| &one.place).chain(self.unjudged.iter().filter_map(Unjudged::place));
+        let places = self.matches.iter().map(|one| &one.place).chain(self.unjudged.iter().filter_map(Unjudged::place)).chain(self.let_pass.iter().map(|one| &one.place));
         let unplaced: BTreeSet<u64> = places.filter_map(|place| if let Place::Draft { line: None, position, .. } = place { *position } else { None }).collect();
         unplaced.into_iter().collect()
     }
 
     /// Fills in the line of each position of a draft that `line_of` knows.
     pub(crate) fn on_lines(&mut self, line_of: impl Fn(u64) -> Option<u64>) {
-        for place in self.matches.iter_mut().map(|one| &mut one.place).chain(self.unjudged.iter_mut().filter_map(Unjudged::place_mut)) {
-            if let Place::Draft { line, position: Some(position), .. } = place {
-                *line = line.or_else(|| line_of(*position));
-            }
+        let judged = self.matches.iter_mut().map(|one| &mut one.place).chain(self.unjudged.iter_mut().filter_map(Unjudged::place_mut));
+        judged.chain(self.let_pass.iter_mut().map(|one| &mut one.place)).for_each(|place| place.on_line(&line_of));
+    }
+}
+
+impl LinesRead {
+    /// Returns what is said of the lines a match was held against, where they
+    /// were asked for (PUB-2836, PUB-2849).
+    pub fn told(&self) -> Option<String> {
+        let document = self.document.as_ref().map_or_else(|| "the owner's lines".to_string(), |document| format!("the owner's lines in document {document}"));
+        match &self.unread {
+            Some(why) => Some(format!("{document} could not be read, so none of them lets anything pass: {why}")),
+            None => self.document.as_ref().map(|_| format!("held against {document}")),
         }
     }
 }
@@ -517,6 +682,12 @@ impl Passage {
         Passage { ispan: Some(ispan), at, words: Words::Beside(Values::of(values.iter().map(Vec::as_slice))) }
     }
 
+    /// Returns a passage of words that stand in the document that is looked
+    /// through, from position `at` of it on. No version is judged by it.
+    pub(crate) fn in_place(at: u64, values: &[Vec<u8>]) -> Passage {
+        Passage { ispan: None, at: Some(at), words: Words::New(Values::of(values.iter().map(Vec::as_slice))) }
+    }
+
     /// Returns a passage near new words that the publisher may not read.
     pub fn withheld(ispan: Ispan) -> Passage {
         Passage { ispan: Some(ispan), at: None, words: Words::Withheld }
@@ -615,7 +786,8 @@ fn by_the_list(own: Own<'_>, parts: &[&[u8]]) -> Result<Vec<Found>, Failed> {
     scan.end()
 }
 
-/// Looks through what an act would make public for the first time.
+/// Looks through what an act would make public for the first time, with no line
+/// of the owner's asked for: every match stops it.
 ///
 /// # Errors
 ///
@@ -623,30 +795,210 @@ fn by_the_list(own: Own<'_>, parts: &[&[u8]]) -> Result<Vec<Found>, Failed> {
 /// the check could not judge: a text it failed on, a cell whose file it was
 /// not handed, and a key file of this machine's that could not be read.
 pub fn look(matter: Matter<'_>) -> Result<Answer, Stopped> {
-    look_by(matter, &by_the_list)
+    look_past(matter, Lines::none)
 }
 
-/// Looks through `matter` as [`look`] does, by `judge`.
-fn look_by(matter: Matter<'_>, judge: Judge<'_>) -> Result<Answer, Stopped> {
+/// Looks through `matter` as [`look`] does, and lets by what a line of the
+/// owner's lets pass (PUB-2834).
+///
+/// `lines` is asked for them once, and only where a match or a text that the
+/// check failed on was found, so an act with neither costs its caller nothing.
+///
+/// # Errors
+///
+/// [`look`]'s, over what no line lets pass.
+pub fn look_past(matter: Matter<'_>, lines: impl FnOnce() -> Lines) -> Result<Answer, Stopped> {
+    look_by(matter, &by_the_list, lines)
+}
+
+/// Looks through `matter` as [`look_past`] does, by `judge`.
+fn look_by(matter: Matter<'_>, judge: Judge<'_>, lines: impl FnOnce() -> Lines) -> Result<Answer, Stopped> {
+    let (seen, passages, files) = seen(matter, judge);
+    let lines = if seen.asks_for_lines() { lines() } else { Lines::none() };
+    let Sorted { matches, let_pass, failed } = sorted_out(seen.met, seen.failed, &lines, Covered::Pass);
+    let unjudged: Vec<Unjudged> = failed.into_iter().map(|(place, _)| Unjudged::Failed(place)).chain(seen.unjudged).collect();
+    if !matches.is_empty() || !unjudged.is_empty() {
+        return Err(Stopped { matches, unjudged, unlooked: seen.unlooked, let_pass, lines: lines.read(), out: Out::Nothing });
+    }
+    Ok(Answer { passages, files, unlooked: seen.unlooked, let_pass, lines: lines.read() })
+}
+
+/// All that stands in a thing the owner points to, for them to choose from: each
+/// value that no line lets pass, each that one does, and what could not be
+/// judged (PUB-2999).
+pub(crate) struct InThing {
+    /// Each value that would stop an act.
+    pub(crate) matches: Vec<Match>,
+    /// Each that a line lets pass.
+    pub(crate) let_pass: Vec<LetPass>,
+    /// Each text that the check failed on, with the text.
+    pub(crate) failed: Vec<(Place, Option<Secret>)>,
+    /// What else could not be judged.
+    pub(crate) unjudged: Vec<Unjudged>,
+    /// What was not looked into.
+    pub(crate) unlooked: Vec<Unlooked>,
+}
+
+/// Looks through `matter` for the values in it that `lines` say of. One that lies
+/// inside another let pass is told by itself here, since it is stopped wherever
+/// it stands alone.
+pub(crate) fn values_in(matter: Matter<'_>, lines: &Lines) -> InThing {
+    let (seen, ..) = seen(matter, &by_the_list);
+    let Sorted { matches, let_pass, failed } = sorted_out(seen.met, seen.failed, lines, Covered::Told);
+    InThing { matches, let_pass, failed, unjudged: seen.unjudged, unlooked: seen.unlooked }
+}
+
+impl InThing {
+    /// Returns the positions of the document, at what was found, that no line is
+    /// known of yet.
+    pub(crate) fn positions(&self) -> Vec<u64> {
+        let places = self.matches.iter().map(|one| &one.place).chain(self.let_pass.iter().map(|one| &one.place)).chain(self.failed.iter().map(|(place, _)| place));
+        let unplaced: BTreeSet<u64> = places.chain(self.unjudged.iter().filter_map(Unjudged::place)).filter_map(|place| if let Place::Draft { line: None, position, .. } = place { *position } else { None }).collect();
+        unplaced.into_iter().collect()
+    }
+
+    /// Fills in the line of each position of a draft that `line_of` knows.
+    pub(crate) fn on_lines(&mut self, line_of: impl Fn(u64) -> Option<u64>) {
+        let found = self.matches.iter_mut().map(|one| &mut one.place).chain(self.let_pass.iter_mut().map(|one| &mut one.place));
+        let unjudged = self.failed.iter_mut().map(|(place, _)| place).chain(self.unjudged.iter_mut().filter_map(Unjudged::place_mut));
+        found.chain(unjudged).for_each(|place| place.on_line(&line_of));
+    }
+}
+
+/// Looks through one file for the values in it that `lines` say of, as an import
+/// and a publication's file are looked through. `made_for_keys` says that its
+/// name tells it to be a secret as a whole; `place` gives a line of it.
+pub(crate) fn in_a_file(bytes: &[u8], made_for_keys: bool, own: Own<'_>, place: impl Fn(Option<u64>) -> Place, lines: &Lines) -> InThing {
+    let mut look = FileLook::new(own);
+    if made_for_keys {
+        look = look.keeping();
+    }
+    bytes.chunks(BUFFER).for_each(|part| look.part(part));
+    let Finds { found, failed, whole } = look.end();
+    let by_name = made_for_keys && !found.iter().any(|found| found.kind == Kind::KeyStore);
+    let named = by_name.then(|| Match { kind: Kind::KeyStore, place: place(None), secret: Secret::default(), whole: whole.clone() });
+    let matches = named.into_iter().chain(found.into_iter().map(|found| { let place = place(Some(found.line)); Match::of(found, place) })).collect();
+    let failed = if failed { vec![(place(None), whole)] } else { Vec::new() };
+    let (matches, failed, let_pass) = sort_by_lines(matches, failed, lines);
+    let unjudged = own.unread().iter().cloned().map(Unjudged::Key).collect();
+    InThing { matches, let_pass, failed, unjudged, unlooked: Vec::new() }
+}
+
+/// How much of a file is looked through at a time: its first part is judged
+/// together, its byte order mark among it.
+const BUFFER: usize = 64 << 10;
+
+/// Goes through `matter`, and returns what was met in it beside its passages and
+/// its files' cells.
+fn seen<'a>(matter: Matter<'a>, judge: Judge<'a>) -> (Seen<'a>, Vec<Passage>, Vec<Cell>) {
     let Matter { of, passages, files, own, token } = matter;
-    let mut seen = Seen { of, own: own.beside(token), judge, files, run: Run::default(), breaks: 0, stopped: Stopped { matches: Vec::new(), unjudged: Vec::new(), unlooked: Vec::new() } };
+    let mut seen = Seen { of, own: own.beside(token), judge, files, run: Run::default(), breaks: 0, met: Vec::new(), failed: Vec::new(), unjudged: Vec::new(), unlooked: Vec::new() };
     for passage in &passages {
         seen.passage(passage);
     }
-    seen.close();
+    seen.close(false);
     for file in files {
         seen.file(file);
     }
-    let mut stopped = seen.stopped;
     // The session's token is known here alone, and may be a file's name too.
-    stopped.unjudged.extend(own.unread().iter().cloned().map(|mut key| {
+    seen.unjudged.extend(own.unread().iter().cloned().map(|mut key| {
         key.unnamed_if_secret(own.beside(token));
         Unjudged::Key(key)
     }));
-    if !stopped.matches.is_empty() || !stopped.unjudged.is_empty() {
-        return Err(stopped);
+    (seen, passages, files.iter().map(|file| file.cell.clone()).collect())
+}
+
+/// What is done with a value that lies inside one let pass, of the same kind.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Covered {
+    /// It passes: every byte of it is a part of the exact value let pass.
+    Pass,
+    /// It is told, as it is stopped wherever it stands by itself.
+    Told,
+}
+
+/// What was met, sorted by the owner's lines.
+struct Sorted {
+    matches: Vec<Match>,
+    let_pass: Vec<LetPass>,
+    failed: Vec<(Place, Option<Secret>)>,
+}
+
+/// Sorts what was met by `lines`: what one lets pass, and what stops the act.
+///
+/// Each value is held against the lines by itself first, and only then is it
+/// decided which of two of one kind that lie over one another is told: so none
+/// goes by behind one let pass.
+fn sorted_out(met: Vec<Group>, failed: Vec<(Place, Option<Secret>)>, lines: &Lines, covered: Covered) -> Sorted {
+    let mut sorted = Sorted { matches: Vec::new(), let_pass: Vec::new(), failed: Vec::new() };
+    for group in met {
+        let passes: Vec<Option<Address>> = group.met.iter().map(|(found, _)| found.whole.as_ref().and_then(|(_, whole)| lines.by(whole.bytes()))).collect();
+        let passed: Vec<(Kind, Range<u64>)> = group.met.iter().zip(&passes).filter(|(_, by)| by.is_some()).filter_map(|((found, _), _)| Some((found.kind, found.stands_whole()?))).collect();
+        let lies_in_one = |found: &Found| {
+            let within = found.stands_whole().unwrap_or(found.at..found.end());
+            covered == Covered::Pass && passed.iter().any(|(kind, whole)| *kind == found.kind && whole.start <= within.start && within.end <= whole.end)
+        };
+        let (mut told, mut said): (HashMap<Kind, u64>, Vec<(Kind, Range<u64>)>) = (HashMap::new(), Vec::new());
+        for ((found, place), by) in group.met.into_iter().zip(passes) {
+            if let (Some(by), Some(stands)) = (by, found.stands_whole()) {
+                // The list and the search over lines can both meet it.
+                let one = (found.kind, stands);
+                if !said.contains(&one) {
+                    said.push(one);
+                    sorted.let_pass.push(LetPass { kind: Some(found.kind), place, by, secret: found.whole.map(|(_, whole)| whole).unwrap_or_default() });
+                }
+                continue;
+            }
+            if lies_in_one(&found) {
+                continue;
+            }
+            if group.one_text {
+                let upto = told.entry(found.kind).or_default();
+                let apart = found.at >= *upto;
+                *upto = found.end().max(*upto);
+                if !apart {
+                    continue;
+                }
+            }
+            sorted.matches.push(Match::of(found, place));
+        }
     }
-    Ok(Answer { passages, files: files.iter().map(|file| file.cell.clone()).collect(), unlooked: stopped.unlooked })
+    for (place, text) in failed {
+        match text.as_ref().and_then(|text| lines.by(text.bytes())) {
+            Some(by) => sorted.let_pass.push(LetPass { kind: None, place, by, secret: text.unwrap_or_default() }),
+            None => sorted.failed.push((place, text)),
+        }
+    }
+    sorted
+}
+
+/// Sorts what was found in the files and the names of a project by the owner's
+/// `lines`: what none lets pass, each text that the check failed on and none lets
+/// pass, and what one does.
+pub(crate) fn sort_by_lines(matches: Vec<Match>, failed: Vec<(Place, Option<Secret>)>, lines: &Lines) -> (Vec<Match>, Vec<(Place, Option<Secret>)>, Vec<LetPass>) {
+    let by = |whole: &Option<Secret>| whole.as_ref().and_then(|whole| lines.by(whole.bytes()));
+    let (mut stop, mut unjudged, mut let_pass) = (Vec::new(), Vec::new(), Vec::new());
+    for one in matches {
+        match by(&one.whole) {
+            Some(by) => let_pass.push(LetPass { kind: Some(one.kind), place: one.place, by, secret: one.whole.unwrap_or_default() }),
+            None => stop.push(one),
+        }
+    }
+    for (place, text) in failed {
+        match by(&text) {
+            Some(by) => let_pass.push(LetPass { kind: None, place, by, secret: text.unwrap_or_default() }),
+            None => unjudged.push((place, text)),
+        }
+    }
+    (stop, unjudged, let_pass)
+}
+
+/// What was met in one text, or in one thing of another form.
+struct Group {
+    /// Whether of two of one kind that lie over one another one is told.
+    one_text: bool,
+    /// Each, in the order they stand in, with its place.
+    met: Vec<(Found, Place)>,
 }
 
 /// A text under way: passages that stand side by side, with nothing between.
@@ -711,23 +1063,32 @@ struct Seen<'a> {
     run: Run,
     /// The line breaks of the texts ended already.
     breaks: u64,
-    stopped: Stopped,
+    met: Vec<Group>,
+    /// Each text that the check failed on, with the text.
+    failed: Vec<(Place, Option<Secret>)>,
+    unjudged: Vec<Unjudged>,
+    unlooked: Vec<Unlooked>,
 }
 
 impl Seen<'_> {
+    /// Returns whether something was met that a line could let pass.
+    fn asks_for_lines(&self) -> bool {
+        self.met.iter().any(|group| !group.met.is_empty()) || !self.failed.is_empty()
+    }
+
     fn passage(&mut self, passage: &Passage) {
         let (values, new) = match &passage.words {
             Words::New(values) => (values, true),
             Words::Beside(values) => (values, false),
             Words::Withheld => {
-                self.close();
+                self.close(true);
                 let document = passage.ispan.iter().map(|ispan| Unlooked::Withheld(ispan.origin.clone()));
-                self.stopped.unlooked.extend(document);
-                self.stopped.unlooked.sort();
-                self.stopped.unlooked.dedup();
+                self.unlooked.extend(document);
+                self.unlooked.sort();
+                self.unlooked.dedup();
                 return;
             }
-            Words::Apart => return self.close(),
+            Words::Apart => return self.close(true),
         };
         let mut at = passage.at;
         for stretch in &values.0 {
@@ -738,7 +1099,7 @@ impl Seen<'_> {
                     self.run.parts.push(Part { stands: from..self.run.text.len(), at, new });
                 }
                 Stretch::Composite(value) => {
-                    self.close();
+                    self.close(false);
                     if new {
                         self.composite(value, at);
                     }
@@ -749,53 +1110,58 @@ impl Seen<'_> {
     }
 
     /// Ends the text under way, and judges it where a word of it is new.
+    /// `goes_on` says that words follow it which nobody read.
     ///
     /// The lines that new words stand on are judged by the whole list, each
     /// stretch of them as a text by itself; and the text whole for the secrets
     /// that run over more lines than those ([`over_lines`]). Of either a match
     /// counts where a new word is a part of it, and of those of one kind that
     /// lie over one another the first is told.
-    fn close(&mut self) {
+    fn close(&mut self, goes_on: bool) {
         let run = std::mem::take(&mut self.run);
         let (before, mut met) = (self.breaks, Vec::new());
         self.breaks += line_breaks(&run.text);
         let lines = run.new_lines();
-        let Some(first) = lines.first().cloned() else { return };
+        if lines.is_empty() {
+            return;
+        }
         let (mut line, mut counted) = (0, 0);
         for lines in lines {
             line += line_breaks(&run.text[counted..lines.start]);
             counted = lines.start;
             match (self.judge)(self.own, &[&run.text[lines.clone()]]) {
-                Ok(all) => met.extend(all.into_iter().map(|found| Found { at: found.at + lines.start as u64, line: found.line + line, ..found }).filter(|found| run.is_new(&found.stands()))),
-                Err(Failed) => self.failed(&run, &lines, before + line + 1),
+                Ok(all) => {
+                    let from = lines.start as u64;
+                    let on_new_words = all.into_iter().map(|found| Found { at: found.at + from, line: found.line + line, whole: found.whole.map(|(at, whole)| (at + from, whole)), ..found }).filter(|found| run.is_new(&found.stands()));
+                    met.extend(on_new_words.map(|found| whole_in(&run.text, goes_on, found)));
+                }
+                Err(Failed) => self.failed(&run, &lines, lines.clone(), before + line + 1),
             }
         }
-        match over_lines::search(self.own, &run.text, |stretch| run.is_new(stretch)) {
+        match over_lines::search(self.own, &run.text, goes_on, |stretch| run.is_new(stretch)) {
             Ok(all) => met.extend(all),
-            Err(Failed) => self.failed(&run, &first, before + 1),
+            Err(Failed) => {
+                let first = run.new_lines().swap_remove(0);
+                self.failed(&run, &first, 0..run.text.len(), before + 1);
+            }
         }
-        let mut told: HashMap<Kind, u64> = HashMap::new();
         met.sort_by_key(|found| found.at);
-        met.retain(|found| {
-            let upto = told.entry(found.kind).or_default();
-            let apart = found.at >= *upto;
-            *upto = found.end().max(*upto);
-            apart
-        });
-        for found in met {
+        let placed = met.into_iter().map(|found| {
             let stands = found.stands();
             let at = run.under(&stands).find_map(|part| part.at.map(|at| at + stands.start.saturating_sub(part.stands.start) as u64));
             let place = self.place(at, before + found.line);
-            self.stopped.matches.push(Match::of(found, place));
-        }
+            (found, place)
+        });
+        let met = placed.collect();
+        self.met.push(Group { one_text: true, met });
     }
 
-    /// Notes that the check failed on `lines` of `run`, whose first new word
-    /// they are told by.
-    fn failed(&mut self, run: &Run, lines: &Range<usize>, line: u64) {
+    /// Notes that the check failed on `text` of `run`, told by the first new word
+    /// of `lines`.
+    fn failed(&mut self, run: &Run, lines: &Range<usize>, text: Range<usize>, line: u64) {
         let at = run.under(lines).find(|part| part.new).and_then(|part| part.at);
         let place = self.place(at, line);
-        self.stopped.unjudged.push(Unjudged::Failed(place));
+        self.failed.push((place, Some(Secret::of(&run.text[text]))));
     }
 
     /// Judges a new composite value that stands at `at`: a cell by its file,
@@ -804,14 +1170,14 @@ impl Seen<'_> {
         let place = self.place(at, self.breaks + 1);
         match classify(value) {
             Class::Picture(Ok(cell)) if self.files.iter().any(|file| file.cell == cell) => {}
-            Class::Picture(Ok(cell)) => self.stopped.unjudged.push(Unjudged::File { place, cell }),
-            Class::Picture(Err(_)) | Class::Blind(Err(_)) => self.stopped.unjudged.push(Unjudged::Cell(place)),
+            Class::Picture(Ok(cell)) => self.unjudged.push(Unjudged::File { place, cell }),
+            Class::Picture(Err(_)) | Class::Blind(Err(_)) => self.unjudged.push(Unjudged::Cell(place)),
             // Its file is on its owner's own machine, and the act gives none
             // of it out (PUB-2929).
             Class::Blind(Ok(_)) => {}
             Class::None(_) => match (self.judge)(self.own, &[value]) {
-                Err(Failed) => self.stopped.unjudged.push(Unjudged::Failed(place)),
-                Ok(all) => self.stopped.matches.extend(all.into_iter().map(|found| Match::of(found, place.clone()))),
+                Err(Failed) => self.failed.push((place, Some(Secret::of(value)))),
+                Ok(all) => self.met.push(Group { one_text: false, met: all.into_iter().map(|found| (found, place.clone())).collect() }),
             },
         }
     }
@@ -822,11 +1188,14 @@ impl Seen<'_> {
         let mut through = FileLook::new(self.own);
         through.part(file.bytes);
         match through.end() {
-            Finds { failed: true, .. } => self.stopped.unjudged.push(Unjudged::Failed(Place::Thing(what))),
-            Finds { found, .. } => self.stopped.matches.extend(found.into_iter().map(|found| {
-                let line = found.line;
-                Match::of(found, Place::Text { what: what.clone(), line })
-            })),
+            Finds { failed: true, whole, .. } => self.failed.push((Place::Thing(what), whole)),
+            Finds { found, .. } => {
+                let placed = found.into_iter().map(|found| {
+                    let place = Place::Text { what: what.clone(), line: found.line };
+                    (found, place)
+                });
+                self.met.push(Group { one_text: false, met: placed.collect() });
+            }
         }
     }
 
@@ -840,6 +1209,19 @@ impl Seen<'_> {
     }
 }
 
+/// Returns `found` with the whole of it as it stands in `text`, of which it was
+/// met in a part: a private key goes on past the lines that new words stand on.
+fn whole_in(text: &[u8], goes_on: bool, found: Found) -> Found {
+    if found.kind == Kind::PrivateKey {
+        let met = found.stands();
+        let whole = over_lines::whole_key(text, &met).or_else(|| (!goes_on).then(|| over_lines::key_with_no_end(text, &met)).flatten());
+        return Found { whole: whole.map(|whole| (whole.start as u64, Secret::of(&text[whole]))), ..found };
+    }
+    // A token at the very end of what was read may be a part of a longer one.
+    let cut = goes_on && found.stands_whole().is_some_and(|whole| whole.end == text.len() as u64);
+    if cut { Found { whole: None, ..found } } else { found }
+}
+
 /// What a look through one file gave.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Finds {
@@ -847,6 +1229,9 @@ pub struct Finds {
     pub(crate) found: Vec<Found>,
     /// Whether the check failed on the file, and so did not judge it.
     pub(crate) failed: bool,
+    /// All that the file holds, where the check failed on it or its reader asked
+    /// for it, and it is no longer than is kept.
+    pub(crate) whole: Option<Secret>,
 }
 
 impl Finds {
@@ -866,16 +1251,28 @@ pub(crate) struct FileLook<'o> {
     /// Nothing until the first bytes came.
     text: Option<Option<Utf16>>,
     failed: bool,
+    /// The file as it stands, where its reader asked for it; nothing in it once
+    /// it is longer than is kept.
+    kept: Option<Option<Secret>>,
 }
 
 impl<'o> FileLook<'o> {
     pub(crate) fn new(own: Own<'o>) -> FileLook<'o> {
-        FileLook { scan: Scan::of_file(own), text: None, failed: false }
+        FileLook { scan: Scan::of_file(own), text: None, failed: false, kept: None }
+    }
+
+    /// Keeps all that the file holds too: it is known by its name to be a secret
+    /// as a whole.
+    pub(crate) fn keeping(self) -> FileLook<'o> {
+        FileLook { kept: Some(Some(Secret::default())), ..self }
     }
 
     /// Looks through the next buffer of the file; the first holds its byte
     /// order mark whole, where it has one.
     pub(crate) fn part(&mut self, bytes: &[u8]) {
+        if let Some(kept) = &mut self.kept {
+            *kept = kept.take().and_then(|kept| kept.with(bytes));
+        }
         let marked = self.text.get_or_insert_with(|| Utf16::marked(bytes));
         self.failed |= match marked {
             None => self.scan.part(bytes),
@@ -886,9 +1283,10 @@ impl<'o> FileLook<'o> {
 
     /// Ends the file, and returns what was found.
     pub(crate) fn end(self) -> Finds {
+        let unsearched = self.scan.all_unsearched().filter(|all| all.len() <= kinds::WHOLE_FILE).map(Secret::of);
         match self.scan.end() {
-            Ok(found) => Finds { found, failed: self.failed },
-            Err(Failed) => Finds { found: Vec::new(), failed: true },
+            Ok(found) => Finds { found, failed: self.failed, whole: self.kept.flatten() },
+            Err(Failed) => Finds { found: Vec::new(), failed: true, whole: self.kept.flatten().or(unsearched) },
         }
     }
 }
@@ -948,7 +1346,9 @@ pub(crate) fn look_at_name(own: Own<'_>, name: &[u8]) -> Result<Vec<Found>, Fail
 /// ```compile_fail,E0451
 /// use skep_client::leak_gate::Answer;
 ///
-/// let answer = Answer { passages: Vec::new(), files: Vec::new(), unlooked: Vec::new() };
+/// use skep_client::leak_gate::LinesRead;
+///
+/// let answer = Answer { passages: Vec::new(), files: Vec::new(), unlooked: Vec::new(), let_pass: Vec::new(), lines: LinesRead::default() };
 /// ```
 ///
 /// Nor is there one by default:
@@ -974,6 +1374,60 @@ pub struct Answer {
     passages: Vec<Passage>,
     files: Vec<Cell>,
     unlooked: Vec<Unlooked>,
+    let_pass: Vec<LetPass>,
+    lines: LinesRead,
+}
+
+/// What the check for secrets says of an act that went out: the caller tells it
+/// in the act's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    /// What the owner let pass, each with its line (PUB-2951).
+    pub let_pass: Vec<LetPass>,
+    /// What was not looked into (PUB-2843, PUB-2850).
+    pub unlooked: Vec<Unlooked>,
+    /// Whose lines it was held against, where something was found.
+    pub lines: LinesRead,
+}
+
+impl Said {
+    /// Returns all of it, a line each: what was let pass, what was not looked
+    /// into, and, where nothing was found, that none of the kinds it knows was
+    /// (PUB-2838).
+    pub fn told(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.let_pass.is_empty() {
+            lines.push(none_found());
+        } else {
+            lines.push(format!("{LET_PASS}:"));
+            lines.extend(self.let_pass.iter().map(|one| format!("  {one}")));
+        }
+        lines.extend(self.unlooked.iter().map(|one| format!("  not looked into — {one}")));
+        lines
+    }
+
+    /// Returns the sentence that nothing was found, where that is so.
+    pub fn none_found(&self) -> Option<String> {
+        self.let_pass.is_empty().then(none_found)
+    }
+}
+
+/// Returns what the check says of an act that went out, as every surface's
+/// document gives it: `let_pass`, each with its kind, its place and `by`, the
+/// line; `not_looked_into`; `none_found`, the sentence where nothing was; and the
+/// lines it was held against.
+pub fn checked_json(said: &Said) -> Value {
+    serde_json::json!({
+        "let_pass": said.let_pass.iter().map(let_pass_json).collect::<Vec<Value>>(),
+        "not_looked_into": said.unlooked.iter().map(ToString::to_string).collect::<Vec<String>>(),
+        "none_found": said.none_found(),
+        "lines": lines_read(&said.lines),
+    })
+}
+
+/// Returns one match let pass, as every surface's document gives it.
+pub fn let_pass_json(one: &LetPass) -> Value {
+    serde_json::json!({"kind": one.told(), "place": one.place.to_string(), "by": one.by.to_string()})
 }
 
 /// It prints counts, and nothing of the words: they are not public yet.
@@ -1023,6 +1477,52 @@ impl Answer {
     /// Returns what was not looked into.
     pub fn unlooked(&self) -> &[Unlooked] {
         &self.unlooked
+    }
+
+    /// Returns what the owner lets pass, each told with its line (PUB-2951).
+    pub fn let_pass(&self) -> &[LetPass] {
+        &self.let_pass
+    }
+
+    /// Returns what is said of the act in its answer.
+    pub fn said(&self) -> Said {
+        Said { let_pass: self.let_pass.clone(), unlooked: self.unlooked.clone(), lines: self.lines.clone() }
+    }
+
+    /// Holds what the owner let pass against `lines` as they are read again, just
+    /// before a write that gives it out (PUB-2917): each value has to stand let
+    /// pass still. One that another line lets pass by now is told by that one.
+    ///
+    /// # Errors
+    ///
+    /// [`Stopped`], with each value that no line lets pass any more.
+    pub fn still(&mut self, lines: &Lines) -> Result<(), Stopped> {
+        let (mut let_pass, mut matches, mut unjudged) = (Vec::new(), Vec::new(), Vec::new());
+        for one in std::mem::take(&mut self.let_pass) {
+            match (lines.by(one.secret.bytes()), one.kind) {
+                (Some(by), _) => let_pass.push(LetPass { by, ..one }),
+                (None, Some(kind)) => matches.push(Match { kind, place: one.place, secret: one.secret.clone(), whole: Some(one.secret) }),
+                (None, None) => unjudged.push(Unjudged::Failed(one.place)),
+            }
+        }
+        if matches.is_empty() && unjudged.is_empty() {
+            self.let_pass = let_pass;
+            return Ok(());
+        }
+        Err(Stopped { matches, unjudged, unlooked: self.unlooked.clone(), let_pass, lines: lines.read(), out: Out::Nothing })
+    }
+
+    /// Fills in the line of each position of a draft that `line_of` knows, at
+    /// what was let pass.
+    pub(crate) fn on_lines(&mut self, line_of: impl Fn(u64) -> Option<u64>) {
+        self.let_pass.iter_mut().for_each(|one| one.place.on_line(&line_of));
+    }
+
+    /// Returns the drafts' positions, at what was let pass, that no line is known
+    /// of yet.
+    pub(crate) fn positions(&self) -> Vec<u64> {
+        let unplaced: BTreeSet<u64> = self.let_pass.iter().filter_map(|one| if let Place::Draft { line: None, position, .. } = one.place { position } else { None }).collect();
+        unplaced.into_iter().collect()
     }
 
     /// Returns `ispans` as what this answer judged, where the new words they

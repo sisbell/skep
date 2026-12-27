@@ -1948,8 +1948,8 @@ fn a_token() -> String {
 ///
 /// The draft's second line holds a token. `--publish` ends 3 with nothing on
 /// stdout: the match is a line of its own, by its place in the draft and its
-/// kind, with what can be done and that an agent reports it first, and no
-/// word of it; the board stands where it stood. With the token taken out the
+/// kind, with what can be done, the owner's line to type the last of it, and
+/// that an agent reports it first, and no word of it; the board stands where it stood. With the token taken out the
 /// same command lands.
 #[test]
 fn a_merge_whose_words_hold_a_secret_publishes_nothing_and_ends_three() {
@@ -1973,9 +1973,10 @@ fn a_merge_whose_words_hold_a_secret_publishes_nothing_and_ends_three() {
     let at = lines.iter().position(|line| *line == "skep: nothing was published: the check for secrets found one in it").unwrap_or_else(|| panic!("{}", r.err));
     assert_eq!(lines[at + 1], format!("draft {s}, line 2, position 17: a token of GitHub's"));
     assert!(lines[at + 2].starts_with("judged by the list secrets-"), "{}", r.err);
-    assert!(lines[at + 3].starts_with("an agent first reports this to the person who answers for it"), "{}", r.err);
-    assert!(lines[at + 4].starts_with("1. make the secret useless") && lines[at + 5].starts_with("2. take the secret out"), "{}", r.err);
-    assert_eq!(lines[at + 6..], ["skep has no way yet to let one such value through"], "two acts and no third");
+    assert_eq!(lines[at + 3], "held against the owner's lines in document 1.0.1.0.1");
+    assert!(lines[at + 4].starts_with("an agent first reports this to the person who answers for it"), "{}", r.err);
+    assert!(lines[at + 5].starts_with("1. make the secret useless") && lines[at + 6].starts_with("2. take the secret out"), "{}", r.err);
+    assert_eq!(lines[at + 7..], [format!("3. or let that exact value pass, where it is no secret or is one no more: the owner of account 1.0.1 does, by `skep allow {s}`, and anyone else asks them to")], "three acts, the last its owner's");
     assert!(!r.err.contains(&token) && !r.err.contains(&token[4..]), "no word of the secret: {}", r.err);
     edit(&json!({"op": "delete", "doc": s, "p": {"subspace": "1", "ordinal": "17"}, "width": token.len().to_string(), "as_of": position()}));
     let landed = report(&publish());

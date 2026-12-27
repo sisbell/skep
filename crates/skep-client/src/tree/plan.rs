@@ -52,8 +52,10 @@ use std::fmt;
 use unicode_normalization::is_nfc;
 
 use crate::board::LinkSpan;
-use crate::leak_gate::kinds::holds_keys_by_name;
-use crate::leak_gate::{look_at_name, Kind, Match, Own, Place, Unjudged, Unlooked};
+use crate::leak_gate::kinds::{holds_keys_by_name, Secret};
+use crate::allow::Lines;
+use crate::allow::values::Values;
+use crate::leak_gate::{look_at_name, sort_by_lines, InThing, Kind, LetPass, LinesRead, Match, Own, Place, Unjudged, Unlooked, UNSPELLED};
 use crate::media::upload::Deposits;
 use crate::share::Grantee;
 use crate::publication::enumerate::MAX_WIRE_ISPANS;
@@ -68,7 +70,7 @@ use editions::{runs_in, Edition, EditionBound, Record, Words};
 use uploads::{PastLimit, Uploads};
 
 /// What a person says of an import, beside where its files are.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Terms<'t> {
     /// Whether the tree is published, or private.
     pub published: bool,
@@ -81,6 +83,17 @@ pub struct Terms<'t> {
     /// The secrets the person's own client holds, which its names are compared
     /// with as its files were.
     pub own: Own<'t>,
+    /// Asks for the lines by which the account's owner lets a value pass. It is
+    /// asked once, and only where something was found.
+    pub lines: &'t dyn Fn() -> Lines,
+}
+
+/// It prints what it says of the import, and not how the lines are asked for.
+impl fmt::Debug for Terms<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Terms { published, rule, label, ground, own, lines: _ } = self;
+        f.debug_struct("Terms").field("published", published).field("rule", rule).field("label", label).field("ground", ground).field("own", own).finish_non_exhaustive()
+    }
 }
 
 /// The board an import would write to, and what stands there that bears on it.
@@ -295,6 +308,10 @@ pub struct Plan {
     /// Each secret found in what would come in, in the order of the files, the
     /// names of the act last.
     pub matches: Vec<Match>,
+    /// Each that a line of the account's owner lets pass.
+    pub let_pass: Vec<LetPass>,
+    /// Whose lines they were held against, and whether those could be read.
+    pub lines: LinesRead,
     /// What the check for secrets could not judge.
     pub not_judged: Vec<Unjudged>,
     /// What it did not look into: each file that is no text.
@@ -371,7 +388,7 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
     }
     let uploads = Uploads::of(entries, told.deposits.as_ref().ok()).map_err(Past::Limit)?;
 
-    let Secrets { matches, not_judged, not_looked_into } = Secrets::of(&source, terms);
+    let Secrets { matches, let_pass, lines, not_judged, not_looked_into, .. } = Secrets::of(&source, terms);
     let paths: BTreeSet<&[u8]> = entries.iter().filter(|entry| matches!(entry.content, Content::File { .. })).map(|entry| entry.path.as_bytes()).collect();
     Ok(Plan {
         published: terms.published,
@@ -383,6 +400,8 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         not_nfc: entries.iter().filter(|entry| !is_nfc(&entry.path)).map(|entry| entry.path.clone()).collect(),
         addresses: entries.iter().map(|entry| if let Content::File { upload: false, reading, .. } = &entry.content { reading.addresses } else { 0 }).sum(),
         matches,
+        let_pass,
+        lines,
         not_judged,
         not_looked_into,
         told,
@@ -400,6 +419,10 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
 #[derive(Default)]
 struct Secrets {
     matches: Vec<Match>,
+    let_pass: Vec<LetPass>,
+    lines: LinesRead,
+    /// Each text that the check failed on, with the text.
+    failed: Vec<(Place, Option<Secret>)>,
     not_judged: Vec<Unjudged>,
     not_looked_into: Vec<Unlooked>,
 }
@@ -411,33 +434,7 @@ impl Secrets {
     /// A path left out is no entry, so it is read by nobody and told by
     /// nothing.
     fn of(source: &Source, terms: &Terms<'_>) -> Secrets {
-        let mut secrets = Secrets::default();
-        let commit = if let Origin::Commit(read) = &source.origin { Some(read.commit.clone()) } else { None };
-        let in_a_folder = commit.is_none();
-        for (n, entry) in source.entries.iter().enumerate() {
-            let of_it = format!("file {} of those that come in", n + 1);
-            // A path that holds a secret is not spelled, wherever it is told.
-            let named = if secrets.name(terms.own, entry.path.as_bytes(), format!("the path of {of_it}")) { shown(entry.path.as_bytes()) } else { format!("{of_it}, whose path is not spelled here") };
-            let place = |line: Option<u64>| Place::File { path: named.clone(), line, commit: commit.clone() };
-            match &entry.content {
-                Content::Symlink { target } => {
-                    secrets.name(terms.own, target, format!("the target of the symlink {named}"));
-                }
-                Content::File { reading, .. } => {
-                    let made_for_keys = reading.finds.found.iter().any(|found| found.kind == Kind::KeyStore);
-                    if holds_keys_by_name(entry.path.as_bytes(), in_a_folder) && !made_for_keys {
-                        secrets.matches.push(Match::by_its_name(Kind::KeyStore, place(None)));
-                    }
-                    secrets.matches.extend(reading.finds.found.iter().map(|found| Match::of(found.clone(), place(Some(found.line)))));
-                    if reading.finds.failed {
-                        secrets.not_judged.push(Unjudged::Failed(place(None)));
-                    }
-                    if reading.form == Form::Binary {
-                        secrets.not_looked_into.push(Unlooked::Packed(named));
-                    }
-                }
-            }
-        }
+        let mut secrets = Secrets::in_files(source, terms.own);
         let folder = if let Origin::Folder(folder) = &source.origin { Some(&folder.key.name) } else { None };
         // A tree that was given no name has the folder's, told once.
         if folder.is_none_or(|name| name != terms.label) {
@@ -455,7 +452,46 @@ impl Secrets {
         for (n, path) in terms.rule.per_byte().iter().enumerate() {
             secrets.name(terms.own, path, format!("path {} that `--per-byte` names", n + 1));
         }
+        if !secrets.matches.is_empty() || !secrets.failed.is_empty() {
+            let lines = (terms.lines)();
+            (secrets.matches, secrets.failed, secrets.let_pass) = sort_by_lines(secrets.matches, secrets.failed, &lines);
+            secrets.lines = lines.read();
+        }
+        secrets.not_judged.extend(secrets.failed.drain(..).map(|(place, _)| Unjudged::Failed(place)));
         secrets.not_judged.extend(terms.own.unread().iter().cloned().map(Unjudged::Key));
+        secrets
+    }
+
+    /// Gathers what was found in the files of `source` as they were read, and in
+    /// their paths.
+    fn in_files(source: &Source, own: Own<'_>) -> Secrets {
+        let mut secrets = Secrets::default();
+        let commit = if let Origin::Commit(read) = &source.origin { Some(read.commit.clone()) } else { None };
+        let in_a_folder = commit.is_none();
+        for (n, entry) in source.entries.iter().enumerate() {
+            let of_it = format!("file {} of those that come in", n + 1);
+            // A path that holds a secret is not spelled, wherever it is told.
+            let named = if secrets.name(own, entry.path.as_bytes(), format!("the path of {of_it}")) { shown(entry.path.as_bytes()) } else { format!("{of_it}{UNSPELLED}") };
+            let place = |line: Option<u64>| Place::File { path: named.clone(), line, commit: commit.clone() };
+            match &entry.content {
+                Content::Symlink { target } => {
+                    secrets.name(own, target, format!("the target of the symlink {named}"));
+                }
+                Content::File { reading, .. } => {
+                    let made_for_keys = reading.finds.found.iter().any(|found| found.kind == Kind::KeyStore);
+                    if holds_keys_by_name(entry.path.as_bytes(), in_a_folder) && !made_for_keys {
+                        secrets.matches.push(Match::by_its_name(Kind::KeyStore, place(None), reading.finds.whole.clone()));
+                    }
+                    secrets.matches.extend(reading.finds.found.iter().map(|found| Match::of(found.clone(), place(Some(found.line)))));
+                    if reading.finds.failed {
+                        secrets.failed.push((place(None), reading.finds.whole.clone()));
+                    }
+                    if reading.form == Form::Binary {
+                        secrets.not_looked_into.push(Unlooked::Packed(named));
+                    }
+                }
+            }
+        }
         secrets
     }
 
@@ -465,10 +501,19 @@ impl Secrets {
         match look_at_name(own, name) {
             Ok(found) if found.is_empty() => return true,
             Ok(found) => self.matches.extend(found.into_iter().map(|found| Match::of(found, Place::Thing(what.clone())))),
-            Err(_) => self.not_judged.push(Unjudged::Failed(Place::Thing(what))),
+            Err(_) => self.failed.push((Place::Thing(what), Some(Secret::of(name)))),
         }
         false
     }
+}
+
+/// Returns the values that stand in the files of `source` and in their paths, for
+/// the account's owner to pick from.
+pub(super) fn values_of(source: &Source, own: Own<'_>, lines: &Lines) -> Values {
+    let Secrets { matches, failed, mut not_judged, not_looked_into, .. } = Secrets::in_files(source, own);
+    not_judged.extend(own.unread().iter().cloned().map(Unjudged::Key));
+    let (matches, failed, let_pass) = sort_by_lines(matches, failed, lines);
+    Values::of(InThing { matches, let_pass, failed, unjudged: not_judged, unlooked: not_looked_into }, lines)
 }
 
 /// Returns `source` less the binaries that would go by an upload, each told as

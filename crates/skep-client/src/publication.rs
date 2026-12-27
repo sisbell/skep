@@ -140,7 +140,7 @@ use crate::board::frames::{Slot, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::answers::{self, ImageIspan, LinkValue, ListAnswer, ListFault, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::halt::Halt;
-use crate::leak_gate::{OwnSecrets, Stopped, Unanswered};
+use crate::leak_gate::{self, OwnSecrets, Stopped, Unanswered};
 use crate::sign::Signer;
 
 pub(crate) mod around;
@@ -1189,20 +1189,39 @@ impl<'a> Door<'a> {
         Ok(())
     }
 
-    /// Fills in the lines that what stopped an act stands on in `draft`.
+    /// Fills in the lines that what the check for secrets found stands on in
+    /// `draft`, whether it stopped the act or the owner let it pass.
     ///
-    /// The board counts them in one read, made only where something stopped
-    /// the act. Where it answers none, a place is told by its position alone:
+    /// The board counts them in one read, made only where something was found.
+    /// Where it answers none, a place is told by its position alone:
     /// a match is never kept back for want of its line.
-    pub(crate) fn on_lines(&self, draft: &str, stopped: &mut Stopped) {
-        let positions = stopped.positions();
+    pub(crate) fn on_lines(&self, draft: &str, judged: &mut Result<leak_gate::Answer, Stopped>) {
+        let positions = judged.as_ref().map_or_else(Stopped::positions, leak_gate::Answer::positions);
+        let lines = self.lines_at(draft, &positions);
+        let line_of = |position: u64| lines.get(&position).copied();
+        match judged {
+            Ok(answer) => answer.on_lines(line_of),
+            Err(stopped) => stopped.on_lines(line_of),
+        }
+    }
+
+    /// Fills in the same of what was found in a document that is looked through
+    /// whole.
+    pub(crate) fn on_lines_of(&self, document: &str, found: &mut leak_gate::InThing) {
+        let lines = self.lines_at(document, &found.positions());
+        found.on_lines(|position| lines.get(&position).copied());
+    }
+
+    /// Returns the line that each of `positions` of `draft` stands on, as the
+    /// board counts them, and none where it answers none.
+    fn lines_at(&self, draft: &str, positions: &[u64]) -> BTreeMap<u64, u64> {
         let mut lines = BTreeMap::new();
         for asked in positions.chunks(frames::MAX_WIRE_LIST) {
             let answer = self.read(&frames::line_numbers(draft, asked, &[])).ok().and_then(|v| answers::line_numbers(&v));
-            let Some(answer) = answer.filter(|answer| answer.positions.len() == asked.len()) else { return };
+            let Some(answer) = answer.filter(|answer| answer.positions.len() == asked.len()) else { return BTreeMap::new() };
             lines.extend(asked.iter().copied().zip(answer.positions.iter().map(|line| line.number)));
         }
-        stopped.on_lines(|position| lines.get(&position).copied());
+        lines
     }
 
     /// Reads the atoms at content ordinals `from ..` of `doc`, `width` of

@@ -714,6 +714,7 @@ pub fn record_published(
         record,
         retries: merged.inputs.options.retries,
         answers: Vec::new(),
+        said: None,
     })
 }
 

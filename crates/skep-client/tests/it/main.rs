@@ -50,9 +50,13 @@
 //! `heavy_links` runs each walk that reads an account's credential records, and
 //! the two that read a supersession trail, beside links another account wrote
 //! too heavy for any answer; `leak_gate` drives the check for secrets — a
-//! policy it stops, with not one request sent, and every source and test file
-//! of the four crates that carry it to a person, which hold no whole secret.
+//! policy it stops, with three reads and no write, and every source and test file
+//! of the four crates that carry it to a person, which hold no whole secret;
+//! `allow` drives the owner's line past it — one exact value let out and no other,
+//! nobody but the owner heard, a line taken back while a publication and a merge
+//! are under way, an act stopped at each of its writes, and what the lines cost.
 
+mod allow;
 mod backup;
 mod claim;
 mod common;

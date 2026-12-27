@@ -19,9 +19,10 @@ use core::fmt;
 /// `NODE_HELLO_TAG`, AUTH-2.118) hold the declared constants only. Tags
 /// chosen in other documents (AUTH-1.17) are declared here when chosen: the
 /// constant and its row in [`TAGS`], one edit in one place — the entry
-/// frame's ([`ENTRY_TAG`]), the realm fingerprint's ([`REALM_TAG`]) and the
-/// admission request's ([`REGISTRATION_TAG`]) so far, the invite payload's
-/// when its document chooses one.
+/// frame's ([`ENTRY_TAG`]), the realm fingerprint's ([`REALM_TAG`]), the
+/// admission request's ([`REGISTRATION_TAG`]) and the owner's line's
+/// ([`ALLOW_LINE_TAG`]) so far, the invite payload's when its document chooses
+/// one.
 ///
 /// `Copy`, because a tag is two words that [`framed`] only reads: a caller
 /// binds a declared constant, or walks [`TAGS`], and frames under what it
@@ -115,6 +116,15 @@ pub const REALM_TAG: Tag = Tag(b"skep-realm-v1");
 /// one door verifies at no other.
 pub const REGISTRATION_TAG: Tag = Tag(b"skep-registration-v1");
 
+/// The tag of the fingerprint in an owner's line past the check for secrets.
+///
+/// It is declared in AUTH-1.11's block as AUTH-1.17 binds one (PUB-2977). It
+/// frames one field, the exact bytes let pass (PUB-2978), and the fingerprint is
+/// BLAKE3 over that in its keyed mode, under the line's own key (PUB-2997). The
+/// tag pins that function: another one is a new tag and a new form of the line
+/// (PUB-2998). The client composes and hashes it; nothing in this crate does.
+pub const ALLOW_LINE_TAG: Tag = Tag(b"skep-allow-line-v1");
+
 /// The declared tag set (AUTH-1.11).
 ///
 /// Every tag begins `skep-` and no tag is a prefix of another (AUTH-1.15);
@@ -128,6 +138,7 @@ pub const TAGS: &[Tag] = &[
     ENTRY_TAG,
     REALM_TAG,
     REGISTRATION_TAG,
+    ALLOW_LINE_TAG,
 ];
 
 /// Returns `tag ‖ (per field f, in order: be32(len(f)) ‖ f)` (AUTH-1.12).

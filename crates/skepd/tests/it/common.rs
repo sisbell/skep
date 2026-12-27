@@ -74,6 +74,9 @@ pub const T_GRANT: &str = "1.1.0.1.0.1.0.3.90";
 pub const T_BINDING: &str = "1.1.0.1.0.1.0.3.55";
 pub const T_ENDPOINT: &str = "1.1.0.1.0.1.0.3.56";
 
+/// The type of the owner's line past the check for secrets.
+pub const T_ALLOW_LINE: &str = "1.1.0.1.0.1.0.3.64";
+
 /// The REGISTRATION kind's ten rows (REG-1.14, REG-1.15; commons-map's
 /// table), spelled as a client names them: the kind `3.54`; the REQUEST
 /// `3.54.1`, a parent row, with its kinds FRESH and BOARD-CARRIES-ON beneath
@@ -118,7 +121,7 @@ pub const SEED_LINK_RECORDS: u64 = 3;
 ///
 /// The table is built at run time, so no `const` reads its length;
 /// `vocabulary.rs` holds this equal to it.
-pub const SEED_TYPES: u64 = 145;
+pub const SEED_TYPES: u64 = 146;
 
 /// A fresh board's first commit, and so the change feed's first line.
 pub const SEED_FIRST_AT: u64 = SEED_LEAD_RECORDS[0];
@@ -149,7 +152,7 @@ pub const SEED_LEAD_COMMITS: u64 = SEED_LEAD_RECORDS.len() as u64;
 
 // The positions the facts above give, spelled out: a changed fact fails the
 // build here until the positions it moves are spelled again.
-const _: () = assert!(SEED_FIRST_AT == 3 && SEED_PUBLISH_AT == 10 && SEED_HEAD == 445);
+const _: () = assert!(SEED_FIRST_AT == 3 && SEED_PUBLISH_AT == 10 && SEED_HEAD == 448);
 
 /// The positions of the seed's rows every class sees on a fresh board.
 ///
@@ -685,6 +688,20 @@ pub fn endpoint_body(origins: &[&str], replaces: Option<&str>) -> String {
         }),
         None,
     )
+}
+
+/// An owner's line's body in its canonical form: a made-up fingerprint, a key
+/// said to stand at `key`, and `replaces` where a later line names the one it
+/// replaces.
+pub fn allow_line_body(key: &str, replaces: Option<&str>) -> String {
+    let address = |s: &str| skep_resolve::parse_address(s).expect("an address");
+    let line = skep_registry::AllowLine {
+        fingerprint: skep_registry::Hex64::new("5a".repeat(32)).expect("a fingerprint"),
+        key: address(key),
+        dead_since: None,
+        replaces: replaces.map(address),
+    };
+    skep_registry::encode_allow_line(&line, None)
 }
 
 /// A REGISTRATION REQUEST's body in its canonical form (REG-1.86;

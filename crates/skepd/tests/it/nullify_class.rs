@@ -615,6 +615,27 @@ fn the_registry_classes_refuse_a_nullify_and_the_endpoints_commits() {
     sd.shutdown();
 }
 
+/// THE OWNER'S LINE IS ITS OWNER'S TO TAKE BACK (PUB-2992): the `nullify` of
+/// it by the account it is homed in commits, and one by another account's
+/// session is refused, the link standing.
+#[test]
+fn an_owners_line_is_taken_back_by_its_owner_and_by_nobody_else() {
+    let (_dir, sd, port) = claimed_board();
+    let console = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
+    let (other_account, _) = bootstrap_delegate(port, 973);
+    let other = hire(port, &console, CLAIMANT_DOC1, &other_account, 973, &distinct_key(73));
+    let other_doc1 = create_doc(port, &other, &other_account);
+    let (_, v) = deposit_registry_record(port, &console, CLAIMANT_DOC1, T_ALLOW_LINE, &[], &allow_line_body("1.0.1.0.64.0.1.1", None));
+    let line = acked_addr(expect_resp(&v, "ack_addr"));
+    let v = nullify(port, Some(&other), &other_doc1, &line);
+    assert_eq!(v["code"].as_str(), Some("not_owner"), "{v}");
+    let stands = || op(port, None, &format!(r#"{{"op":"read_link","links":["{line}"]}}"#))["links"][0]["retracted_at"].is_null();
+    assert!(stands(), "nothing was retracted");
+    expect_resp(&nullify(port, Some(&console), CLAIMANT_DOC1, &line), "ack_addr");
+    assert!(!stands(), "its owner's own retraction lands");
+    sd.shutdown();
+}
+
 /// REG-1.43 to REG-1.46 — THE REGISTRATION's RECORDS REST ON THE AUDIT VIEW,
 /// AND ITS VOUCH ON THE ACTIVE ONE. A `nullify` of a REQUEST of either kind
 /// by its writer, of each of the three ANSWERS and of the APPROVAL link by

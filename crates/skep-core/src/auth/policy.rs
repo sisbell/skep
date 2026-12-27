@@ -829,7 +829,8 @@ mod tests {
     /// in the set's order, enroll then retire (PUB-2.11, PUB-2.63; RES-249,
     /// RES-261), the set's further members being the registry's parsed rows
     /// — the registration's six deposit-carrying rows, the binding and the
-    /// endpoint — the engine ledger's rows, which the registry sequence
+    /// endpoint, then the owner's line — the engine ledger's rows, which the
+    /// registry sequence
     /// classifies by (REG-1.23; REG-1.37 as the record grade for registry
     /// records re-reads it). The engine's own ledger holds the same
     /// equality; this is the daemon's reading of it, at the door where a
@@ -839,8 +840,8 @@ mod tests {
     #[test]
     fn the_deposit_class_types_are_the_engines_enroll_and_retire_pins() {
         use skep_engine::types::{
-            t_binding, t_endpoint, t_reply_approved, t_reply_denied, t_reply_refused,
-            t_request_board_carries_on, t_request_fresh, t_vouch,
+            t_allow_line, t_binding, t_endpoint, t_reply_approved, t_reply_denied,
+            t_reply_refused, t_request_board_carries_on, t_request_fresh, t_vouch,
         };
         let spelled: Vec<Vec<Nat>> = skep_arrangement::deposit_class_types()
             .iter()
@@ -860,6 +861,7 @@ mod tests {
                 row(t_vouch()),
                 row(t_binding()),
                 row(t_endpoint()),
+                row(t_allow_line()),
             ]
         );
         assert_eq!(t_enroll().tumbler().to_string(), "1.1.0.1.0.1.0.3.1");

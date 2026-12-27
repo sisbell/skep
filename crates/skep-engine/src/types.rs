@@ -412,7 +412,8 @@ pub fn t_succession_policy() -> &'static Address {
 /// steward's classification, `replaces`, then the link-sets rows: read-with,
 /// the correspondence and the held removal, then the source-control rows:
 /// `marks`, `fixes`, `concerns` and `found-while`, then a file tree's two
-/// families: its states and its files' metadata — and the list is
+/// families: its states and its files' metadata, then the owner's line past
+/// the check for secrets — and the list is
 /// the parent's domain as the engine sees it (REG-1.31). A pin that joins
 /// stands last, so the place of every pin before it holds. The three
 /// credential types stand
@@ -424,7 +425,7 @@ pub fn t_succession_policy() -> &'static Address {
 /// suite holds every pin of this list, and the three, to be an entry of
 /// that domain. The ledger's tests hold this list to be exactly the pins
 /// outside the registry's table but those three.
-pub fn pins_outside_the_registry() -> [&'static Address; 17] {
+pub fn pins_outside_the_registry() -> [&'static Address; 18] {
     [
         t_grant(),
         t_edition(),
@@ -443,7 +444,22 @@ pub fn pins_outside_the_registry() -> [&'static Address; 17] {
         t_found_while(),
         t_tree_state(),
         t_file_metadata(),
+        t_allow_line(),
     ]
+}
+
+/// Returns the type of the owner's line past the check for secrets:
+/// `1.1.0.1.0.1.0.3.64`.
+///
+/// It is the record by which an account's owner lets one exact value be
+/// published, in the account's first document (PUB-2988, LINK-TYPES-1299),
+/// spelled where its body is (`skep-registry`). The insert door's deposit
+/// class holds it, and the record grade verifies its `sig` under the set that
+/// opens its home. Its owner's `nullify` is admitted: a line taken back lets
+/// nothing pass (PUB-2992). No index of the engine's reads it; its reader is
+/// the check, on the publisher's own machine.
+pub fn t_allow_line() -> &'static Address {
+    skep_registry::t_allow_line()
 }
 
 /// Returns the endorse class type address: `1.1.0.1.0.1.0.3.42`.

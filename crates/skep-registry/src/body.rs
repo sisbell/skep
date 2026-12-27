@@ -41,10 +41,10 @@
 //! spelling of an address (`address_of`) and the encoder's two writers
 //! (`push_member_opening`, `escape_json_string`), with the refusals
 //! [`ParseRefusal`] and the members' one table of names [`Member`]. The
-//! registration kind's six bodies (`registration.rs`) and the door's policy
-//! document (`policy.rs`) are parsed and encoded through them, each a type
-//! of its own, so one rule admits every body and no second parser spells
-//! it.
+//! registration kind's six bodies (`registration.rs`), the door's policy
+//! document (`policy.rs`) and the owner's line past the check for secrets
+//! (`allow_line.rs`) are parsed and encoded through them, each a type of its
+//! own, so one rule admits every body and no second parser spells it.
 //!
 //! The other five body-bearing rows — the takedown record's base reading,
 //! the disavowal, the two ground records, the org-chosen succession policy,
@@ -241,7 +241,7 @@ impl Record {
 /// it under, and a refusal names — `type` aside, which opens every body and
 /// whose every fault is [`ParseRefusal::WrongType`]. One table for every
 /// body of the crate: the binding's and the endpoint's, the registration
-/// kind's six and the door's policy document's.
+/// kind's six, the door's policy document's and the owner's line's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Member {
     /// `prefix` — the binding's own member, and the approved answer's.
@@ -314,6 +314,12 @@ pub enum Member {
     Sponsors,
     /// `grounds` — the policy's citable clauses.
     Grounds,
+    /// `fingerprint` — the owner's line's keyed fingerprint of a value.
+    Fingerprint,
+    /// `key` — the address that fingerprint's key was written at.
+    Key,
+    /// `dead_since` — the day since which a value let pass is dead.
+    DeadSince,
 }
 
 impl Member {
@@ -357,6 +363,9 @@ impl Member {
             Member::Contact => "contact",
             Member::Sponsors => "sponsors",
             Member::Grounds => "grounds",
+            Member::Fingerprint => "fingerprint",
+            Member::Key => "key",
+            Member::DeadSince => "dead_since",
         }
     }
 }
@@ -365,7 +374,8 @@ impl Member {
 /// the daemon's refusal token by [`ParseRefusal::token`] — listed in the order of
 /// a parse's stages, the members' causes answered member by member in the
 /// order each parse states. One vocabulary for every body of the crate:
-/// [`parse`]'s, [`crate::parse_registration`]'s and [`crate::parse_policy`]'s.
+/// [`parse`]'s, [`crate::parse_registration`]'s, [`crate::parse_policy`]'s and
+/// [`crate::parse_allow_line`]'s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseRefusal {
     /// Past the kind's cap ([`MAX_REGISTRY_RECORD_BYTES`], or a registration
@@ -419,12 +429,14 @@ pub enum ParseRefusal {
     NotANumber(Member),
     /// A member that must be hex is not: sixty-four lowercase hex characters
     /// for a freshness value or a fingerprint — `fresh`, `signer`, an entry
-    /// of `fingerprints` — and hex digits of either case, any count, for
+    /// of `fingerprints`, `fingerprint` — and hex digits of either case, any count, for
     /// `signature`.
     NotHex(Member),
     /// A member that must be a string of decimal digits, at least one, is
     /// not: a count, an interval, a clause's position.
     NotDigits(Member),
+    /// A member that must be a day of the calendar, `YYYY-MM-DD`, is not.
+    NotADay(Member),
     /// A member that takes one of its row's stated values holds another:
     /// `disposition`, `fault`, `admission`.
     UnknownValue(Member),
@@ -461,6 +473,7 @@ impl ParseRefusal {
             ParseRefusal::NotANumber(m) => format!("not_a_number:{}", m.name()),
             ParseRefusal::NotHex(m) => format!("not_hex:{}", m.name()),
             ParseRefusal::NotDigits(m) => format!("not_digits:{}", m.name()),
+            ParseRefusal::NotADay(m) => format!("not_a_day:{}", m.name()),
             ParseRefusal::UnknownValue(m) => format!("unknown_value:{}", m.name()),
             ParseRefusal::NotStrings(m) => format!("not_strings:{}", m.name()),
             ParseRefusal::NotCanonical => "not_canonical".into(),

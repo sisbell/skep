@@ -591,6 +591,51 @@ fn a_binding_signed_by_a_foreign_key_or_a_malformed_sig_is_refused_at_its_link()
     sd.shutdown();
 }
 
+/// THE OWNER'S LINE is judged by its own signature, and not by its entry's
+/// alone: unsigned it is refused at its insert, and at its link where a key
+/// outside the set that opens its home signed it, where its `sig` is none,
+/// where it names a target, and where its home is no document 1. Signed by its
+/// owner it lands. (PUB-2915, PUB-2988: a deposit of the record grade.)
+#[test]
+fn an_owners_line_lands_by_its_owners_own_signature_alone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn_enforcing(dir.path());
+    let port = sd.port();
+    assert_enforcing(port);
+    let board = registrar_board(port);
+    let body = allow_line_body("1.0.1.0.64.0.1.1", None);
+    let v = land(port, &board.console, CLAIMANT_DOC1, T_ALLOW_LINE, &body);
+    assert_eq!(family_verdict(&v), "credential_refused:record_sig_required", "{v}");
+    let v = land(port, &board.console, CLAIMANT_DOC1, T_ALLOW_LINE, "a line that lets a value pass");
+    assert!(acked_at(&v) > 0, "words are no record, and take the entry's signature: {v}");
+    let v = link(port, &board.console, CLAIMANT_DOC1, &[&acked_addr(&v)], &[], T_ALLOW_LINE);
+    assert_eq!(family_verdict(&v), "registry_refused:malformed_record:not_json", "{v}");
+    let landed = |text: &str| acked_addr(&land(port, &board.console, CLAIMANT_DOC1, T_ALLOW_LINE, text));
+    let refused = |atom: &str, home: &str, to: &[&str]| {
+        let before = head_position(port);
+        let v = link(port, &board.console, home, &[atom], to, T_ALLOW_LINE);
+        assert_eq!(head_position(port), before, "no link committed: {v}");
+        family_verdict(&v)
+    };
+    // The node account's own key opens the node account, and not the claimant.
+    for foreign in [distinct_key(77), distinct_key(NODE_SEED)] {
+        let text = signed_registry_text(port, &hybrid_signer(&foreign), CLAIMANT_DOC1, T_ALLOW_LINE, &[], &body).expect("the frame composes");
+        assert_eq!(refused(&landed(&text), CLAIMANT_DOC1, &[]), "registry_refused:attestation_invalid:signature");
+    }
+    let line = skep_registry::parse_allow_line(body.as_bytes()).expect("canonical").line;
+    let malformed = landed(&skep_registry::encode_allow_line(&line, Some("abcd")));
+    assert_eq!(refused(&malformed, CLAIMANT_DOC1, &[]), "registry_refused:attestation_invalid:malformed");
+    let own = hybrid_signer(&device_key());
+    let signed = signed_registry_text(port, &own, CLAIMANT_DOC1, T_ALLOW_LINE, &[], &body).expect("the frame composes");
+    let atom = landed(&signed);
+    assert_eq!(refused(&atom, CLAIMANT_DOC1, &[CLAIMANT_ACCOUNT]), "registry_refused:registry_form");
+    let edition = published_edition(port, &board.console);
+    assert_eq!(refused(&atom, &edition, &[]), "registry_refused:not_doc_one");
+    let v = link(port, &board.console, CLAIMANT_DOC1, &[&atom], &[], T_ALLOW_LINE);
+    assert_eq!(v["resp"].as_str(), Some("ack_addr"), "the owner's own line lands: {v}");
+    sd.shutdown();
+}
+
 /// REG-2.18, REG-1.9 — THE HOME PIN: a binding homed outside a doc 1 — a
 /// published edition of the claimant's — is refused `not_doc_one` at its
 /// link; its signed atom, outside the exemption's reach, took the entry

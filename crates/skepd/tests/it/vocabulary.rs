@@ -476,7 +476,7 @@ fn a_board_seeded_before_the_registration_rows_gains_the_ten_at_the_next_open() 
     let sd = spawn_unclaimed(fresh.path());
     assert_eq!(vocabulary().len() as u64, SEED_TYPES, "the layout's size is the table's");
     assert_eq!(log_position(sd.port()), SEED_HEAD, "a fresh board's head");
-    assert_eq!(SEED_HEAD, 445, "the head a fresh board stands at, every row of the table a link");
+    assert_eq!(SEED_HEAD, 448, "the head a fresh board stands at, every row of the table a link");
     sd.shutdown();
 }
 

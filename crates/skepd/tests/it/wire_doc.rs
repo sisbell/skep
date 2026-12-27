@@ -1507,6 +1507,7 @@ fn doc_states_the_registry_rows_the_bodies_and_the_refusals() {
     parsed.extend(
         skep_registry::RegistrationKind::ALL.iter().map(|k| k.row().type_value.expect("a type")),
     );
+    parsed.push(skep_registry::ALLOW_LINE_TYPE);
     for ty in &parsed {
         assert!(registry.contains(&format!("| `\"{ty}\"` |")), "the bodies' table has a row typed {ty}");
     }

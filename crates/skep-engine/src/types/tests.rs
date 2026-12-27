@@ -58,6 +58,7 @@ const PINS: &[(Reader, &str)] = &[
     (t_found_while, "63.6"),
     (t_tree_state, "31"),
     (t_file_metadata, "27"),
+    (t_allow_line, "64"),
 ];
 
 /// Whether `a` is a registry row — one of `skep-registry`'s table.
@@ -153,10 +154,11 @@ fn the_deposit_class_types_are_the_pins_they_spell_again_and_prefix_free_otherwi
         t_binding(),
         t_endpoint(),
     ];
-    let expected: Vec<&Address> = [t_enroll(), t_retire()].into_iter().chain(parsed_rows).collect();
+    let expected: Vec<&Address> =
+        [t_enroll(), t_retire()].into_iter().chain(parsed_rows).chain([t_allow_line()]).collect();
     assert_eq!(
         spelled, expected,
-        "the set is the two credential pins, then the registry's parsed rows in the table's order"
+        "the set is the two credential pins, then the registry's parsed rows in the table's order, then the owner's line"
     );
     // The registry's members are its deposit-carrying rows whose body the
     // registry crate parses: the binding's and the endpoint's, and each row

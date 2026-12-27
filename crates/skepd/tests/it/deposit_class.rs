@@ -18,7 +18,8 @@
 //!
 //! * the set, member for member and in order, is the pair this suite's own
 //!   constants transcribe followed by the registry's parsed rows in the
-//!   table's order, and holds nothing else — the CLAIM link's type, which
+//!   table's order, and last the owner's line past the check for secrets, which
+//!   is of neither family, and holds nothing else — the CLAIM link's type, which
 //!   deposits no atom, least of all, nor a registry row that carries no
 //!   deposit: the registration's kind row, its parent rows `request` and
 //!   `reply`, its approval;
@@ -71,12 +72,13 @@ const REGISTRY_MEMBERS: [&str; 8] = [
 
 #[test]
 fn the_doors_set_is_the_atom_bearing_kinds_and_prefix_free_against_the_commons_ledger() {
-    let expected: Vec<&str> = [T_ENROLL, T_RETIRE].into_iter().chain(REGISTRY_MEMBERS).collect();
+    let expected: Vec<&str> =
+        [T_ENROLL, T_RETIRE].into_iter().chain(REGISTRY_MEMBERS).chain([T_ALLOW_LINE]).collect();
     assert_eq!(
         spelled(),
         expected,
         "ENROLL, RETIRE, the registration's six deposit-carrying rows, the BINDING, the \
-         ENDPOINT, and nothing else"
+         ENDPOINT, the owner's line, and nothing else"
     );
     assert!(!spelled().iter().any(|ty| ty == T_CLAIM), "the claim link deposits no atom");
     for no_member in [T_REGISTRATION, T_REQUEST, T_REPLY, T_APPROVAL] {
@@ -159,6 +161,10 @@ fn the_doors_set_is_the_atom_bearing_kinds_and_prefix_free_against_the_commons_l
     }
 }
 
+/// The first position of the claimant's document 1: where a made-up key is said
+/// to stand, which the daemon never asks after.
+const CLAIMANT_DOC1_ATOM: &str = "1.0.1.0.1.0.1.1";
+
 /// The fingerprints `key_set` lists under `field` for the claimant.
 fn key_set_names(port: u16, field: &str) -> Vec<String> {
     let v = op(port, None, &format!(r#"{{"op":"key_set","account":"{CLAIMANT_ACCOUNT}"}}"#));
@@ -236,6 +242,11 @@ fn the_daemon_honors_a_pair_declared_and_typed_by_the_sets_own_members() {
             }
             T_REPLY_APPROVED | T_REPLY_REFUSED | T_REPLY_DENIED => (request.as_str(), answer_body(ty)),
             T_VOUCH => (CLAIMANT_ACCOUNT, vouch_body(None)),
+            T_ALLOW_LINE => {
+                let (_, v) = deposit_registry_record(port, &device, CLAIMANT_DOC1, ty, &[], &allow_line_body(CLAIMANT_DOC1_ATOM, None));
+                expect_resp(&v, "ack_addr");
+                continue;
+            }
             T_BINDING | T_ENDPOINT => continue,
             other => panic!("{other}: a member of the door's set this cell deposits nothing under"),
         };

@@ -3,7 +3,9 @@
 //! Its parts (signed ops, 2b; REG-1.86 (e); SO-I4, SO-I2) are the
 //! registry's record-deposit kinds ([`RegistryKind`],
 //! [`registry_deposit_kind`]) — the binding, the endpoint and the
-//! registration kind's six deposit-carrying rows (REG-1.23) — the route of
+//! registration kind's six deposit-carrying rows (REG-1.23), and beside them
+//! the owner's line past the check for secrets, which is no record of the
+//! registry's and is judged as an endpoint is (PUB-2915) — the route of
 //! their links ([`deposits_registry_link`], the credential route's sibling,
 //! the two sets disjoint by construction), the sequence's ordered admission
 //! ([`registry_admission`]) and its refusal vocabulary ([`RegistryRefusal`])
@@ -19,7 +21,8 @@
 //! verified under the set that opens its home — the claimant's for a binding
 //! in the registrar's doc 1, the node account's own for an endpoint in its
 //! doc 1, the writing hand's own for a request, an answer or a vouch in its
-//! doc 1 — and the link commits with its marker slot empty by route
+//! doc 1, as the owner of an account does for a line in theirs — and the link
+//! commits with its marker slot empty by route
 //! (REG-1.86 (e): "at both of the deposit's positions"). `replaces` rides
 //! *inside* the signed body where a kind carries one (REG-1.86 (g)) and no
 //! `replaces` link is written by any: the link's own `replaces` member is a
@@ -43,7 +46,7 @@
 //! (REG-4.78).
 
 use skep_address::{Address, Span};
-use skep_engine::types::{t_binding, t_endpoint};
+use skep_engine::types::{t_allow_line, t_binding, t_endpoint};
 use skep_febe::{Disposition, Op};
 use skep_identity::{record_bytes, single_address, Fingerprint, HasIdentity, Inert, PayloadError};
 use skep_links::SlotArg;
@@ -78,6 +81,11 @@ pub(super) enum RegistryKind {
     Endpoint,
     /// A deposit-carrying row of the registration kind.
     Registration(RegistrationKind),
+    /// The owner's line past the check for secrets: no kind of the registry's,
+    /// and a member here because its record is judged by this sequence. A kind
+    /// the insert door takes and no set holds would be let in on its entry's
+    /// signature, its own `sig` unread.
+    AllowLine,
 }
 
 impl RegistryKind {
@@ -87,7 +95,7 @@ impl RegistryKind {
     ///
     /// The parser's refusal, its cause the one the daemon joins to
     /// `malformed_record`: the binding's and the endpoint's parse for those
-    /// two, the registration's for its six.
+    /// two, the registration's for its six, the owner's line's for it.
     pub(super) fn parse(self, bytes: &[u8]) -> Result<ParsedRecord, skep_registry::ParseRefusal> {
         match self {
             RegistryKind::Binding => {
@@ -98,6 +106,9 @@ impl RegistryKind {
             }
             RegistryKind::Registration(kind) => {
                 skep_registry::parse_registration(kind, bytes).map(ParsedRecord::Registration)
+            }
+            RegistryKind::AllowLine => {
+                skep_registry::parse_allow_line(bytes).map(ParsedRecord::AllowLine)
             }
         }
     }
@@ -114,6 +125,8 @@ pub(super) enum ParsedRecord {
     Plain(skep_registry::Record),
     /// A record of a registration row.
     Registration(skep_registry::RegistrationRecord),
+    /// An owner's line.
+    AllowLine(skep_registry::AllowLineRecord),
 }
 
 impl ParsedRecord {
@@ -122,6 +135,7 @@ impl ParsedRecord {
         match self {
             ParsedRecord::Plain(record) => record.sig.as_deref(),
             ParsedRecord::Registration(record) => record.sig.as_deref(),
+            ParsedRecord::AllowLine(record) => record.sig.as_deref(),
         }
     }
 
@@ -130,6 +144,7 @@ impl ParsedRecord {
         match self {
             ParsedRecord::Plain(record) => record.canonical_sigless(),
             ParsedRecord::Registration(record) => record.canonical_sigless(),
+            ParsedRecord::AllowLine(record) => record.canonical_sigless(),
         }
     }
 
@@ -137,7 +152,7 @@ impl ParsedRecord {
     /// kind; `None` for every other record.
     fn shape(&self) -> Option<&str> {
         match self {
-            ParsedRecord::Plain(_) => None,
+            ParsedRecord::Plain(_) | ParsedRecord::AllowLine(_) => None,
             ParsedRecord::Registration(record) => record.body.request().map(|r| r.shape),
         }
     }
@@ -150,8 +165,9 @@ impl ParsedRecord {
 /// (REG-1.21: a row is recognized at the type slot as a kind is, and the
 /// precheck matches by unit-subtree equality, AUTH-2.22): one span, `Equal`
 /// to the subtree of the row's own address, [`single_address`]'s reading —
-/// the binding's or the endpoint's bare ordinal, or a registration row that
-/// carries a body, at whatever depth it sits (`RegistrationKind::at`). A row
+/// the binding's, the endpoint's or the owner's line's bare ordinal, or a
+/// registration row that carries a body, at whatever depth it sits
+/// (`RegistrationKind::at`). A row
 /// above one of those — the registration's kind row, its parent rows — a
 /// row beneath one, and any other row answer `None`. Read by every arm that
 /// tells a registry deposit apart: the entry check's exemption of the
@@ -166,6 +182,8 @@ pub(super) fn registry_deposit_kind<'s>(
         Some(RegistryKind::Binding)
     } else if named == *t_endpoint() {
         Some(RegistryKind::Endpoint)
+    } else if named == *t_allow_line() {
+        Some(RegistryKind::AllowLine)
     } else {
         RegistrationKind::at(&named).map(RegistryKind::Registration)
     }
@@ -420,9 +438,10 @@ fn deposit_of(op: &Op) -> Option<RegistryDeposit<'_>> {
 ///    `from` one atom (REG-2.23), its `to` empty or one address, and the
 ///    `to` the row's: a binding's a registered account on this board, M3's
 ///    seat read answering exactly it (REG-2.20) or none (REG-2.21); an
-///    endpoint's none (REG-2.26's carriage); a registration request's and a
-///    vouch's the board's own binding-writing account, this board's
-///    claimant, and no other (REG-4.78, REG-4.185); an answer's one address
+///    endpoint's and an owner's line's none (REG-2.26's carriage); a
+///    registration request's and a vouch's the board's own binding-writing
+///    account, this board's claimant, and no other (REG-4.78, REG-4.185); an
+///    answer's one address
 ///    — the board checks that it is one and no more, whether it names a
 ///    request being the reader's (REG-4.81) — else `registry_form`.
 /// 3. The record value — the atom's bytes off the link's `from`, the record
@@ -478,7 +497,8 @@ pub fn registry_admission(
         (RegistryKind::Binding, Some(account)) => {
             world.m3().account_seat(account).is_some_and(|(prefix, _)| prefix == account)
         }
-        (RegistryKind::Endpoint, to) => to.is_none(),
+        // An owner's line speaks of a value, which no address names.
+        (RegistryKind::Endpoint | RegistryKind::AllowLine, to) => to.is_none(),
         // A request of either kind and a vouch name the board's own
         // binding-writing account, which a daemon knows as its claimant.
         (
@@ -626,6 +646,7 @@ mod tests {
             (t_reply_refused(), RegistryKind::Registration(RegistrationKind::Refused)),
             (t_reply_denied(), RegistryKind::Registration(RegistrationKind::Denied)),
             (t_vouch(), RegistryKind::Registration(RegistrationKind::Vouch)),
+            (t_allow_line(), RegistryKind::AllowLine),
         ];
         let mut types: Vec<Address> =
             skep_registry::rows().iter().map(|r| r.address.clone()).collect();
@@ -633,6 +654,8 @@ mod tests {
             t_enroll().clone(),
             t_retire().clone(),
             t_claim().clone(),
+            t_allow_line().clone(),
+            addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 64, 1]),
             addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 4]),
             addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 54, 1, 1, 1]),
             addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 54, 1, 3]),
@@ -658,11 +681,12 @@ mod tests {
         }
         assert_eq!(routed, members.len(), "every member is a row of the table, and routed");
         // The registry set is the insert door's set less the credential
-        // pair: a row the door admits an atom under is a row whose link the
-        // sequence takes, and no other.
+        // pair: a type the door admits an atom under is a type whose link the
+        // sequence takes, and no other. A kind that joined the door's set and
+        // neither of these would be let in with its own `sig` unread.
         let door: Vec<&Address> = deposit_class_types()
             .iter()
-            .filter(|ty| skep_registry::row_at(ty).is_some())
+            .filter(|ty| ![t_enroll(), t_retire()].contains(ty))
             .collect();
         assert_eq!(door.len(), members.len());
         for (member, _) in members {

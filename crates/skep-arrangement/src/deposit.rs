@@ -74,7 +74,9 @@ const COMMONS_TYPE_SUBSPACE: u32 = 3;
 /// classes (AUTH-5.4: a credential record is one atom, a declared deposit
 /// into the home document), then the registry's rows whose bodies the
 /// daemon parses (REG-1.23; REG-2.26's atom-plus-link members with a pinned
-/// schema), each an atom plus a link into a doc 1:
+/// schema), each an atom plus a link into a doc 1, and last the owner's line
+/// past the check for secrets, which is of no family of the two and is
+/// deposited as they are (PUB-2915):
 ///
 /// * `1` — enroll, `1.1.0.1.0.1.0.3.1`;
 /// * `2` — retire, `1.1.0.1.0.1.0.3.2`;
@@ -85,7 +87,8 @@ const COMMONS_TYPE_SUBSPACE: u32 = 3;
 /// * `54.2.3` — the denied answer;
 /// * `54.3` — the vouch;
 /// * `55` — the binding, `1.1.0.1.0.1.0.3.55`;
-/// * `56` — the endpoint, `1.1.0.1.0.1.0.3.56`.
+/// * `56` — the endpoint, `1.1.0.1.0.1.0.3.56`;
+/// * `64` — the owner's line, `1.1.0.1.0.1.0.3.64`.
 ///
 /// The registration's members are its deposit-carrying rows, each at its
 /// own address: the kind's bare ordinal `54` and the parent rows `54.1` and
@@ -112,6 +115,7 @@ const DEPOSIT_CLASS_PATHS: &[&[u32]] = &[
     &[54, 3],
     &[55],
     &[56],
+    &[64],
 ];
 
 /// Returns the commons type address at `path`.
@@ -138,7 +142,8 @@ fn commons_type(path: &[u32]) -> Address {
 /// ([`ghost_home_document`]) subspace-3 element at its commons path
 /// (`DEPOSIT_CLASS_PATHS`). Today: enroll, retire, the registration's six
 /// deposit-carrying rows — a request's two kinds, the three answers and the
-/// vouch — and the registry's binding and its endpoint, in that order.
+/// vouch — the registry's binding and its endpoint, and the owner's line past
+/// the check for secrets, in that order.
 ///
 /// Membership is equality — the membership compare RES-249 pins, and the
 /// compare the credential classifier makes of the type slot of the
@@ -215,7 +220,7 @@ mod tests {
     }
 
     /// The set is spelled enroll, retire, the registration's six
-    /// deposit-carrying rows, the binding, the endpoint.
+    /// deposit-carrying rows, the binding, the endpoint, the owner's line.
     ///
     /// Each is the ghost home document's subspace-3 element at its commons
     /// path — where no M3 door mints, so no content address equals a
@@ -245,6 +250,7 @@ mod tests {
                 "1.1.0.1.0.1.0.3.54.3",
                 "1.1.0.1.0.1.0.3.55",
                 "1.1.0.1.0.1.0.3.56",
+                "1.1.0.1.0.1.0.3.64",
             ]
         );
         for pair in types.windows(2) {

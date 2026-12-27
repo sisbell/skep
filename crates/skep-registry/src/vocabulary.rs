@@ -38,7 +38,8 @@
 //! in a tree (commons-map decision 11 (a)) — `3.63` its parent, written by
 //! nothing, with six kinds under it, `3.63.1` fixes, `3.63.2` concerns,
 //! `3.63.3` tests, `3.63.4` explains, `3.63.5` guides and `3.63.6`
-//! found-while.
+//! found-while; and `3.64` allow-line, the owner's line past the check for
+//! secrets, which `allow_line.rs` spells.
 //!
 //! **What it does not.** The reserved ordinals of `3.22` to `3.29` and
 //! `3.46` to `3.49`
@@ -1001,6 +1002,13 @@ const SPELLINGS: &[Spelling] = &[
         name: "found-while",
         purpose: "An issue was found while this work was being done.",
         endsets: "from: the issue's words (what was being done, who); to: the work, or the tree.",
+    },
+    Spelling {
+        ordinals: &[64],
+        name: "allow-line",
+        purpose: "The owner's line past the check for secrets: an account's owner lets one exact \
+                  value be published, named by a keyed fingerprint and never spelled.",
+        endsets: "from: the record's atom, in the account's first document; to: empty.",
     },
     // ── the presentation tier (3.70–3.79): layout (LM 4/54) ─────────────
     Spelling {

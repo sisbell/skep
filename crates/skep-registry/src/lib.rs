@@ -51,6 +51,12 @@
 //!   `type` string [`POLICY_TYPE`], and the approval's hand as its reader
 //!   honors it, [`AdmissionPolicy::approval_hand`] answering an
 //!   [`ApprovalHand`];
+//! * `allow_line` — the owner's line past the check for secrets,
+//!   [`AllowLine`] with the [`Day`] a secret is dead since, its type
+//!   [`t_allow_line`] outside the registry's range, the one parser
+//!   [`parse_allow_line`] answering an [`AllowLineRecord`], the encoder
+//!   [`encode_allow_line`] and the record's `type` string
+//!   [`ALLOW_LINE_TYPE`];
 //! * `check` — [`seeding_check`] and its refusal [`SeedingRefusal`], run by
 //!   the daemon ahead of every genesis;
 //! * `vocabulary` — THE VOCABULARY, every link type this build names in the
@@ -67,6 +73,7 @@
 
 #![forbid(unsafe_code)]
 
+mod allow_line;
 mod body;
 mod check;
 mod policy;
@@ -74,6 +81,10 @@ mod registration;
 mod rows;
 mod vocabulary;
 
+pub use allow_line::{
+    encode_allow_line, parse_allow_line, t_allow_line, AllowLine, AllowLineRecord, Day,
+    ALLOW_LINE_TYPE,
+};
 pub use body::{
     encode, parse, Binding, Body, BodyKind, Endpoint, Member, Origins, ParseRefusal, Record,
     MAX_EXACT_NUMBER, MAX_REGISTRY_RECORD_BYTES,

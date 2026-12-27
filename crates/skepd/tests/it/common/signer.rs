@@ -1013,7 +1013,8 @@ pub fn signed_record_text<T: RecordEntry>(
     Some(canonical_record(entries, Some(&hex(&signer.sign(&frame)))))
 }
 
-/// A REGISTRY RECORD's body — the binding's or the endpoint's, in
+/// A REGISTRY RECORD's body — the binding's, the endpoint's or the owner's
+/// line's, in
 /// `skep_registry`'s canonical form — SIGNED at the record grade by `signer`
 /// for a deposit homed in `home`, typed `ty`, naming `to` (the record grade
 /// for registry records; REG-1.86 (e)): the atom's TEXT, the body carrying,
@@ -1031,13 +1032,18 @@ pub fn signed_registry_text(
     to: &[&str],
     body: &str,
 ) -> Option<String> {
+    let alg = SigAlgRow::of_tag(signer.tag())?.token;
+    if ty == T_ALLOW_LINE {
+        let record = skep_registry::parse_allow_line(body.as_bytes()).ok()?;
+        let frame = record_frame_for(port, alg, home, ty, to, record.canonical_sigless().as_bytes())?;
+        return Some(skep_registry::encode_allow_line(&record.line, Some(&hex(&signer.sign(&frame)))));
+    }
     let kind = match ty {
         T_BINDING => BodyKind::Binding,
         T_ENDPOINT => BodyKind::Endpoint,
         _ => return None,
     };
     let record = skep_registry::parse(kind, body.as_bytes()).ok()?;
-    let alg = SigAlgRow::of_tag(signer.tag())?.token;
     let canonical = record.canonical_sigless();
     let frame = record_frame_for(port, alg, home, ty, to, canonical.as_bytes())?;
     Some(skep_registry::encode(&record.body, Some(&hex(&signer.sign(&frame)))))
@@ -1074,7 +1080,7 @@ pub fn signed_atom(port: u16, token: &str, home: &str, ty: &str, to: &[&str], at
         T_RETIRE => parse_record_value::<Fingerprint>(text.as_bytes())
             .ok()
             .and_then(|v| signed_record_text(port, &signer, home, ty, to, &v.entries)),
-        T_BINDING | T_ENDPOINT => signed_registry_text(port, &signer, home, ty, to, &text),
+        T_BINDING | T_ENDPOINT | T_ALLOW_LINE => signed_registry_text(port, &signer, home, ty, to, &text),
         _ => None,
     };
     signed.map_or_else(|| atom.to_string(), |text| json_atom(&text))

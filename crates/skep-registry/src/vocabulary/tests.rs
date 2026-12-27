@@ -18,7 +18,7 @@ const PATHS: &[&str] = &[
     "50", "54", "54.1", "54.1.1", "54.1.2", "54.2", "54.2.1", "54.2.2", "54.2.3", "54.3", "54.4",
     "55", "56", "57", "57.1",
     "57.2", "58", "58.1", "58.2", "58.3", "58.4", "58.5", "59", "60", "61", "63", "63.1", "63.2",
-    "63.3", "63.4", "63.5", "63.6", "70", "71", "88", "89", "90", "91", "100", "101", "102", "102.1", "103", "104", "104.1", "105",
+    "63.3", "63.4", "63.5", "63.6", "64", "70", "71", "88", "89", "90", "91", "100", "101", "102", "102.1", "103", "104", "104.1", "105",
 ];
 
 /// The ordinals the table must not name.
@@ -443,8 +443,8 @@ fn the_code_link_family_stands_at_3_63_with_its_words() {
         .collect();
     assert_eq!(
         around,
-        [&[61][..], &[63], &[63, 1], &[63, 2], &[63, 3], &[63, 4], &[63, 5], &[63, 6], &[70]],
-        "in path order, between the steward's classification and layout"
+        [&[61][..], &[63], &[63, 1], &[63, 2], &[63, 3], &[63, 4], &[63, 5], &[63, 6], &[64]],
+        "in path order, between the steward's classification and the owner's line"
     );
     assert_eq!(definition_at(&commons_type(&[63, 7])), None, "uses: its pin held");
 }
@@ -699,7 +699,7 @@ fn no_fork_row_stands_under_alternative() {
 /// the held removal, the file-metadata family's bare facts — has an empty
 /// `from` and its matter in `to`; the claim `3.3` stands as built, the
 /// rule's one named exception, and no row says "to: empty" but the sayings
-/// with no subject (the claim, the endpoint, the targetless binding's and
+/// with no subject (the claim, the endpoint, the owner's line, the targetless binding's and
 /// the any-principal grant's alternatives).
 #[test]
 fn every_mark_says_from_empty_and_its_matter_in_to() {
@@ -730,7 +730,7 @@ fn every_mark_says_from_empty_and_its_matter_in_to() {
         .filter(|d| d.endsets.ends_with("to: empty."))
         .map(|d| d.name)
         .collect();
-    assert_eq!(to_empty, ["claim", "endpoint"], "the sayings with no subject alone");
+    assert_eq!(to_empty, ["claim", "endpoint", "allow-line"], "the sayings with no subject alone");
 }
 
 /// THE META-TYPE is `3.50`, named `defines`, held once, and it is the one

@@ -1889,7 +1889,8 @@ under §Operations).
   lapsed. Index rebuilding is retry-class.
 
 The registry: registry refused answers a link write typed the registry's
-binding, its endpoint or a registration row that carries a deposit.
+binding, its endpoint or a registration row that carries a deposit, and
+one typed the owner's line past the check for secrets.
 §Registry under §Operations spells it and tables its tokens.
 
 Registration/residence:
@@ -2857,7 +2858,8 @@ the four, and pins their spellings.
 
 **The registry sequence's family** (§Registry under §Operations): a
 `make_link` typed the registry's binding or endpoint takes a sequence of
-its own. So does a registration row that carries a deposit. Its refusals
+its own. So does a registration row that carries a deposit, and so does
+the owner's line past the check for secrets. Its refusals
 ride the same `rejected` shape under a code of its own,
 `registry_refused`: `claim_first`, `signed_session_required`,
 `not_doc_one`, `registry_form`, `malformed_record:<cause>`,
@@ -3018,6 +3020,7 @@ the actor resolves:
    OUTSIDE the list, each an ordinary link whose owner's retraction lands:
    * the endpoint (`1.1.0.1.0.1.0.3.56`);
    * the registration's vouch (`1.1.0.1.0.1.0.3.54.3`);
+   * the owner's line past the check for secrets (`1.1.0.1.0.1.0.3.64`);
    * the edition claim (`…3.14`);
    * a draft-homed classification link;
    * a snapshot, a piece or a name link in a private home, whatever that
@@ -3584,7 +3587,8 @@ address of the record class.
   - enroll `1.1.0.1.0.1.0.3.1`;
   - retire `1.1.0.1.0.1.0.3.2`;
   - the registry's parsed rows (§Registry: the binding, the endpoint and
-    the registration's deposit-carrying rows).
+    the registration's deposit-carrying rows);
+  - the owner's line past the check for secrets `1.1.0.1.0.1.0.3.64`.
 - A published document admits an `insert` only where all three hold:
   - it is declared;
   - its type is one the class holds;
@@ -4725,10 +4729,18 @@ and credentials; §Arrangement). Its members, in order:
 - the denied answer `1.1.0.1.0.1.0.3.54.2.3`;
 - the vouch `1.1.0.1.0.1.0.3.54.3`;
 - the binding `1.1.0.1.0.1.0.3.55`;
-- the endpoint `1.1.0.1.0.1.0.3.56`.
+- the endpoint `1.1.0.1.0.1.0.3.56`;
+- the owner's line past the check for secrets `1.1.0.1.0.1.0.3.64`.
 
 These are the atom-bearing kinds the daemon parses. A declared `insert`
 under any other registry row is refused `published_target`.
+
+**The owner's line** is no row of the registry's range. It is the record
+by which an account's owner lets one exact value past the check for
+secrets that skep's own clients make before they publish. The daemon
+judges it as it judges an endpoint, by the same form of body, the same
+record grade and the same sequence. It never asks what the line lets
+pass, and makes no such check itself.
 
 **The bodies.** The atom of each row the bodies' table names is one JSON
 object. `parse(b)` answers a record only where `b == encode(parse(b))`.
@@ -4752,6 +4764,7 @@ escapes, and no others. No byte follows the brace.
 | the approved answer | `"approved"` | `prefix` — an address; `node_address` — an address; `node_principal` — a JSON NUMBER, the account's principal id; `board_address` — an address, `board_principal` — a JSON number, and `board_origin` — a string: the three TOGETHER or not at all; `door_origin` — a string, optional; `collection_interval` — a string of decimal digits, whole seconds; `disposition` — `"retirement"` or `"retirement-and-teardown"`; `policy` — an address, the policy version cited. No `replaces` |
 | the refused answer | `"refused"` | `fault` — `"not-this-door"`, `"freshness-spent"` or `"enrolment-not-honored"`, and no other member |
 | the denied answer | `"denied"` | `policy` — an address, the policy version cited; `clause` — a string of decimal digits, the ground's position in that version, counted from 1 |
+| the owner's line | `"allow-line"` | `fingerprint` — 64 lowercase hex, a keyed fingerprint of the value let pass; `key` — an address, the first position its key was written at; `dead_since` — a day, `YYYY-MM-DD`, ABSENT where the owner does not say the secret is dead; `replaces` — a string, the link's address of the line this one replaces, ABSENT where there is none |
 | the vouch | `"vouch"` | `fingerprints` — an array of strings, each 64 lowercase hex; `replaces` — a string, the link's address of the vouch this one follows, ABSENT on a first vouch |
 
 The daemon checks each member's form, and refuses the body where one
@@ -4767,6 +4780,7 @@ fails:
   zero-padded component, the whole T4-valid.
 - `origins` is not empty.
 - A hex member is hex of its stated width and case.
+- `dead_since` is a day of the calendar.
 - A member with stated values holds one of them.
 - `sig`, where present, is a string.
 
@@ -4826,7 +4840,8 @@ key signs the entry frame under the `record` grammar:
 - `account`: the home's account:
   - the claimant's, for a binding in the registrar's doc 1;
   - the node account's, for an endpoint in its own doc 1;
-  - the writer's own, for a request, an answer or a vouch in its doc 1.
+  - the writer's own, for a request, an answer, a vouch or an owner's line
+    in its doc 1.
 - `doc`: the home;
 - the `record` body's five rows:
   - the link's type address;
@@ -4859,8 +4874,9 @@ takes the plain path at the entry grade. Its row carries `attest`.
 
 **The registry sequence and its refusals.** A `make_link` takes the
 registry sequence where its type slot names a registry row of the
-deposit class. Those rows are the binding, the endpoint, and each
-registration row that carries a deposit. A guest is answered
+deposit class, or the owner's line. Those rows are the binding, the
+endpoint, and each registration row that carries a deposit. A guest is
+answered
 `unauthenticated` first, ahead of every token below.
 
 Each refusal is the ordinary `rejected` shape under one code,
@@ -4888,7 +4904,7 @@ The link's form, judged under `registry_form`:
 - `from`: one atom in the home's own space;
 - `to` for a binding: a registered account on this board, or none for no
   account;
-- `to` for an endpoint: none;
+- `to` for an endpoint, or for an owner's line: none;
 - `to` for a request of either kind, or for a vouch: the board's own
   binding-writing account, its claimant;
 - `to` for an answer: one address, the request's link's. The board
@@ -4901,7 +4917,8 @@ value is judged.
 `malformed_record:<cause>` joins the daemon's own parser's cause:
 `wrong_type`, `number`, `unknown_member`, `missing_member:board`,
 `empty_origins`, `not_an_address:prefix`, `not_hex:fresh`,
-`not_digits:clause`, `unknown_value:fault`, `not_strings:fingerprints`,
+`not_digits:clause`, `not_a_day:dead_since`, `unknown_value:fault`,
+`not_strings:fingerprints`,
 `not_a_number:node_principal`, `not_canonical`, `past_cap` and the rest.
 The vector sets' causes are the daemon's.
 
@@ -4921,6 +4938,8 @@ rows is refused `nullify_audit_view` (§Credential refusals):
 - the registration's records, each at its own address: `…3.54.1.1`,
   `…3.54.1.2`, `…3.54.2.1`, `…3.54.2.2`, `…3.54.2.3` and `…3.54.4`.
 
+The owner's line is not a member. Its owner's own `nullify` lands, and
+the line lets nothing pass from then on, nor does one that it replaced.
 The endpoint is not a member. Its org's own `nullify` lands, and the
 endpoint before it stands again. The vouch is not a member. Its
 voucher's own `nullify` lands, and withdraws it.
@@ -6200,11 +6219,11 @@ Every event has this framing (`data` is compact JSON, the position alone):
 <!-- wire: sse commit_event -->
 ```
 event: commit
-data: {"log_position":469}
+data: {"log_position":472}
 ```
 
-A worked exchange on a board at 468, where a write elsewhere then commits
-at 469:
+A worked exchange on a board at 471, where a write elsewhere then commits
+at 472:
 
 ```
 GET /events HTTP/1.1
@@ -6218,12 +6237,12 @@ Content-Type: text/event-stream
 Cache-Control: no-cache
 
 event: commit
-data: {"log_position":468}
+data: {"log_position":471}
 
 :ka
 
 event: commit
-data: {"log_position":469}
+data: {"log_position":472}
 ```
 
 Rules:
@@ -6405,42 +6424,42 @@ mailbox, a draft, so the account holder's `drafts=true` page carries it.
 The two narrowings compose.
 
 The examples below are live daemon bytes; only the `time` values are
-illustrative. A fresh board stands at 445 before any client writes, and at
-468 once claimed:
+illustrative. A fresh board stands at 448 before any client writes, and at
+471 once claimed:
 
 - the link-type registry's seed (§Registry) inserts into the system
   account's staging draft at 3, masked at every class but the system's;
 - it publishes into `1.1.0.1.0.1` at 10, the row naming the member alone
   to every class but the system's;
-- one `defines` link per type follows, three records apart, to 445, each
+- one `defines` link per type follows, three records apart, to 448, each
   a public entry with `key: "system"`;
-- the claim ceremony's five commits (§A first board) stand at 447, 449,
-  452, 455 and 458;
-- the first head `H.1` (below) inserts into the staging draft at 461 and
-  publishes into `H` at 468, with `key: "system"`.
+- the claim ceremony's five commits (§A first board) stand at 450, 452,
+  455, 458 and 461;
+- the first head `H.1` (below) inserts into the staging draft at 464 and
+  publishes into `H` at 471, with `key: "system"`.
 
-The flow then runs from 468 in bare sessions on a CLAIMED-PERMISSIVE
+The flow then runs from 471 in bare sessions on a CLAIMED-PERMISSIVE
 board, so every `key` reads `"bare"` and no row carries `attest`:
 
-- `delegate` at 470, its row carrying the minted pair;
-- the home mint at 472, its row naming the home and then the mailbox;
-- a second, private document at 473;
-- a two-byte `insert` at 476;
-- `make_link` at 479, its row carrying the minted link's address.
+- `delegate` at 473, its row carrying the minted pair;
+- the home mint at 475, its row naming the home and then the mailbox;
+- a second, private document at 476;
+- a two-byte `insert` at 479;
+- `make_link` at 482, its row carrying the minted link's address.
 
-The feed past 468, `GET /changes?since=468`, read AS PRINCIPAL 1, the
+The feed past 471, `GET /changes?since=471`, read AS PRINCIPAL 1, the
 owner of the private documents:
 
 <!-- wire: changes feed -->
 ```json
-{"changes":[{"at":470,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":472,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":473,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":476,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":479,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":479,"more":false}
+{"changes":[{"at":473,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":475,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":476,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":479,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":482,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":482,"more":false}
 ```
 
-The first page of the same feed, `GET /changes?since=468&limit=2`:
+The first page of the same feed, `GET /changes?since=471&limit=2`:
 
 <!-- wire: changes feed_page -->
 ```json
-{"changes":[{"at":470,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":472,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":472,"more":true}
+{"changes":[{"at":473,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":475,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":475,"more":true}
 ```
 
 The same feed read as the GUEST, with no token. The home mint's row is
@@ -6449,7 +6468,7 @@ are masked, so `last` is the last visible position and `more` is false:
 
 <!-- wire: changes feed_guest -->
 ```json
-{"changes":[{"at":470,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":472,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":472,"more":false}
+{"changes":[{"at":473,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":475,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":475,"more":false}
 ```
 
 A SIGNED entry's row, for contrast: a grant link deposited into the

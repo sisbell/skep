@@ -8,19 +8,29 @@
 //! answer, and reads the two answers every caller needs: what a tree lists,
 //! and what an object holds.
 //!
-//! **The start**, [`Repository::git`], is `git --no-replace-objects -C
-//! <repository>` without the variables of [`CLEARED_VARIABLES`], and a
-//! caller gives it the arguments. `-C` moves only where git starts: an
-//! exported `GIT_DIR` names a repository whatever `-C` says, and
-//! `GIT_COMMON_DIR` and the object directories steer refs and objects the
-//! same way. A hook runs with them exported, and githooks(5) tells a hook
+//! **The start**, [`Repository::git`], is `git --no-replace-objects -c
+//! core.fsmonitor= -C <repository>` without the variables of
+//! [`CLEARED_VARIABLES`], and a caller gives it the arguments. `-C` moves only
+//! where git starts: an exported `GIT_DIR` names a repository whatever `-C`
+//! says, and `GIT_COMMON_DIR` and the object directories steer refs and objects
+//! the same way. A hook runs with them exported, and githooks(5) tells a hook
 //! that runs git in another repository to clear them. A replace ref has one
-//! object's id read as another's, on the machine that holds the ref and on
-//! no other, so the start follows none. A pattern of paths a caller gives
-//! means what git's own manual says it means, whatever an exported
+//! object's id read as another's, on the machine that holds the ref and on no
+//! other, so the start follows none. A pattern of paths a caller gives means
+//! what git's own manual says it means, whatever an exported
 //! `GIT_LITERAL_PATHSPECS` or one of its three fellows asks. The settings a
-//! person gives by `git -c` still reach git. [`Repository::run`] runs a call
-//! to its end.
+//! person gives by `git -c` still reach git. [`Repository::run`] runs a call to
+//! its end.
+//!
+//! **No program that the repository names is run by the start**
+//! (TREE-RECORD-1820). A repository's own settings can name a file monitor,
+//! which git starts whenever it reads the index, a listing's read among them;
+//! and where they say `true` git starts one of its own, which goes on running.
+//! In an archive that somebody unpacked those settings are its maker's. So the
+//! start turns the monitor off, by the empty value: a git from before that
+//! `true` takes any other for the name of a program. What else runs one is a
+//! caller's to leave unasked: what a filter, a text converter or an outside
+//! diff would make of a file.
 //!
 //! The start sets one variable, `GIT_NO_LAZY_FETCH`. In a clone made without
 //! all its objects, git would else fetch the one it is asked for: a read
@@ -105,6 +115,11 @@ pub const CLEARED_VARIABLES: [&str; 18] = [
 
 /// The variable the start sets, so that no read fetches an object.
 const NO_LAZY_FETCH: &str = "GIT_NO_LAZY_FETCH";
+
+/// The setting the start gives, so that git starts no file monitor.
+///
+/// It is empty and not `false`, which an older git would start as a program.
+const NO_FILE_MONITOR: &str = "core.fsmonitor=";
 
 /// The buffer git's answers are read through, in bytes.
 ///
@@ -315,13 +330,13 @@ impl Repository {
 
     /// Returns the start of git, to be given its arguments.
     ///
-    /// It is `git --no-replace-objects -C <path>`, without the variables of
-    /// [`CLEARED_VARIABLES`] and with `GIT_NO_LAZY_FETCH` set, whatever the
-    /// environment holds for it. A variable set on the command afterwards
-    /// reaches git.
+    /// It is `git --no-replace-objects -c core.fsmonitor= -C <path>`, without
+    /// the variables of [`CLEARED_VARIABLES`] and with `GIT_NO_LAZY_FETCH` set,
+    /// whatever the environment holds for it. A variable set on the command
+    /// afterwards reaches git.
     pub fn git(&self) -> Command {
         let mut command = Command::new("git");
-        command.args(["--no-replace-objects", "-C"]).arg(&self.path);
+        command.args(["--no-replace-objects", "-c", NO_FILE_MONITOR, "-C"]).arg(&self.path);
         for name in CLEARED_VARIABLES {
             command.env_remove(name);
         }

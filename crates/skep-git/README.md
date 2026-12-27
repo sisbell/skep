@@ -8,9 +8,11 @@ objects read by their stated size, one at a time.
 
 Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
 
-- **The start**, `Repository::git` — `git --no-replace-objects -C
-  <repository>` as a `Command`, to be given its arguments, without the
-  variables of `CLEARED_VARIABLES`: the repository-local ones git lists
+- **The start**, `Repository::git` — `git --no-replace-objects -c
+  core.fsmonitor= -C <repository>` as a `Command`, to be given its
+  arguments. The setting keeps git from starting the file monitor that a
+  repository's own settings name. It is started without the variables of
+  `CLEARED_VARIABLES`: the repository-local ones git lists
   (`GIT_DIR` and its kin, which a hook exports and `git -C` does not
   override); `GIT_DIFF_OPTS`, which would change the hunks of a diff; and
   the four that change what a pattern of paths matches, such as

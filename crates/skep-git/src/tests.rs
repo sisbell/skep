@@ -255,6 +255,48 @@ fn a_variable_of_path_patterns_moves_no_answer() {
     }
 }
 
+/// Checks that git starts no file monitor that the repository's settings name.
+///
+/// The settings name a program that leaves a mark, and the suite's own git
+/// shows first that each of the calls starts it (the mutant with no setting in
+/// the start leaves the mark). Where the setting is `true` git would start a
+/// monitor of its own, which goes on running and stands under `.git`.
+#[test]
+fn no_file_monitor_that_the_settings_name_is_started() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = repository();
+    let one = blob(repo.path(), b"one\n");
+    let at = commit(repo.path(), &[("100644", &one, b"a.txt")]);
+    git(repo.path(), &["update-ref", "HEAD", &at]);
+    let (program, mark) = (repo.path().join("monitor"), repo.path().join("mark"));
+    let script = format!("#!/bin/sh\necho ran >> '{}'\n", mark.display());
+    std::fs::write(&program, script).expect("it is written");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("it runs");
+    git(repo.path(), &["config", "core.fsmonitor", program.to_str().expect("text")]);
+    let calls = [
+        &["ls-files", "-z"][..],
+        &["ls-files", "-z", "--others", "--exclude-standard"],
+        &["check-attr", "-z", "filter", "--", "a.txt"],
+    ];
+    for call in calls {
+        git(repo.path(), call);
+        assert!(mark.exists(), "the premise: a git started otherwise runs it at {call:?}");
+        std::fs::remove_file(&mark).expect("the mark");
+        Repository::at(repo.path()).run(call).expect("git answers");
+        assert!(!mark.exists(), "{call:?} ran it");
+    }
+    git(repo.path(), &["config", "core.fsmonitor", "true"]);
+    for call in calls {
+        Repository::at(repo.path()).run(call).expect("git answers");
+    }
+    let names = std::fs::read_dir(repo.path().join(".git")).expect("its folder");
+    let left: Vec<String> = names
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("fsmonitor"))
+        .collect();
+    assert_eq!(left, [""; 0], "git started one of its own");
+}
+
 /// Checks that a read fetches no object a partial clone was made without.
 ///
 /// The clone is made without its files' bytes, from a repository on the same
@@ -342,7 +384,7 @@ fn a_setting_given_by_git_c_still_reaches_git() {
 fn a_git_that_fails_is_named_with_its_command_and_its_own_words() {
     let empty = tempfile::tempdir().expect("a temp dir");
     let nowhere = Repository::at(empty.path());
-    let start = format!("git --no-replace-objects -C {} ", empty.path().display());
+    let start = format!("git --no-replace-objects -c core.fsmonitor= -C {} ", empty.path().display());
     let failed = |call: &str, answer: Result<(), Error>| match answer {
         Err(Error::Failed { command, said }) => {
             assert_eq!(command, format!("{start}{call}"));
@@ -375,7 +417,7 @@ fn a_git_that_cannot_be_started_is_named() {
         let nowhere = Repository::at(".");
         match nowhere.run(["version"]) {
             Err(Error::NotRun { command, said }) => {
-                assert_eq!(command, "git --no-replace-objects -C . version");
+                assert_eq!(command, "git --no-replace-objects -c core.fsmonitor= -C . version");
                 assert!(!said.is_empty(), "the system's error");
             }
             other => panic!("{other:?}"),

@@ -39,6 +39,12 @@
 //! from its version 2.45.0; an older one reads past it, and a caller that
 //! may meet a partial clone asks git's version first.
 //!
+//! **An interrupt at the keyboard is the caller's to answer.** A terminal sends
+//! it to every process of the group that stands in front, so git would end by
+//! it while its caller goes on to put itself in order, and that caller would
+//! read of a failure of git's. So the start gives git a process group of its
+//! own. A caller that ends leaves none at work: git ends once nobody reads it.
+//!
 //! **The reader of a listing**, [`Repository::listing`], answers every file
 //! of a tree as an [`Entry`]. It asks for names ended by NUL, since git
 //! otherwise quotes a name that holds a tab, a quotation mark, a backslash,
@@ -67,6 +73,8 @@
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::prelude::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::thread::{self, JoinHandle};
@@ -332,8 +340,8 @@ impl Repository {
     ///
     /// It is `git --no-replace-objects -c core.fsmonitor= -C <path>`, without
     /// the variables of [`CLEARED_VARIABLES`] and with `GIT_NO_LAZY_FETCH` set,
-    /// whatever the environment holds for it. A variable set on the command
-    /// afterwards reaches git.
+    /// whatever the environment holds for it, in a process group of its own. A
+    /// variable set on the command afterwards reaches git.
     pub fn git(&self) -> Command {
         let mut command = Command::new("git");
         command.args(["--no-replace-objects", "-c", NO_FILE_MONITOR, "-C"]).arg(&self.path);
@@ -341,6 +349,8 @@ impl Repository {
             command.env_remove(name);
         }
         command.env(NO_LAZY_FETCH, "1");
+        #[cfg(unix)]
+        command.process_group(0);
         command
     }
 

@@ -10,8 +10,9 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
 
 - **The start**, `Repository::git` — `git --no-replace-objects -c
   core.fsmonitor= -C <repository>` as a `Command`, to be given its
-  arguments. The setting keeps git from starting the file monitor that a
-  repository's own settings name. It is started without the variables of
+  arguments, in a process group of its own, so that an interrupt at the
+  keyboard is its caller's to answer. The setting keeps git from starting the
+  file monitor that a repository's own settings name. It is started without the variables of
   `CLEARED_VARIABLES`: the repository-local ones git lists
   (`GIT_DIR` and its kin, which a hook exports and `git -C` does not
   override); `GIT_DIFF_OPTS`, which would change the hunks of a diff; and

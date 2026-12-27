@@ -297,6 +297,19 @@ fn no_file_monitor_that_the_settings_name_is_started() {
     assert_eq!(left, [""; 0], "git started one of its own");
 }
 
+/// Checks that an interrupt at the keyboard, which goes to every process of
+/// the group in front, does not reach git: it is at work in a group of its own.
+/// Once nobody reads it, it ends.
+#[test]
+fn an_interrupt_of_the_callers_group_does_not_reach_git() {
+    let repo = repository();
+    let mut git = Repository::at(repo.path()).git().args(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("git starts");
+    let group = Command::new("ps").args(["-o", "pgid=", "-p", &git.id().to_string()]).output().expect("ps runs");
+    assert_eq!(String::from_utf8_lossy(&group.stdout).trim(), git.id().to_string());
+    drop(git.stdin.take());
+    assert!(git.wait().expect("it ends").success());
+}
+
 /// Checks that a read fetches no object a partial clone was made without.
 ///
 /// The clone is made without its files' bytes, from a repository on the same

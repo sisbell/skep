@@ -164,7 +164,12 @@ pub fn spawn_behind_a_door(dir: &Path, judge: impl Fn(&str, &[u8]) -> Passing + 
                         if let Ok(mut server) = TcpStream::connect(("127.0.0.1", upstream)) {
                             let mut answer = Vec::new();
                             if let (true, Ok(mut from), Ok(mut to)) = (waits, client.try_clone(), server.try_clone()) {
-                                std::thread::spawn(move || std::io::copy(&mut from, &mut to));
+                                std::thread::spawn(move || {
+                                    let _ = std::io::copy(&mut from, &mut to);
+                                    // A client that is gone is gone for the
+                                    // daemon too.
+                                    let _ = to.shutdown(Shutdown::Write);
+                                });
                             }
                             if server.write_all(&request).is_ok() && !matches!(passing, Passing::AnswerLost) {
                                 let _ = std::io::copy(&mut server, &mut client);

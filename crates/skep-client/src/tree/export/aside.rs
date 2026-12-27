@@ -17,6 +17,9 @@
 //! **One copy of the same** (SOURCE-CLIENT-1096). A file that a standing copy of
 //! its path already is, is not kept twice, and that copy keeps its base.
 //!
+//! **Finder's own file is told of by none** ([`Kept::is_finders`]): it is no
+//! copy of anything that somebody wrote.
+//!
 //! **Every copy that stands is told of by every run** ([`every`]), whichever run
 //! set it aside and however that one ended: a run that was killed told nobody.
 
@@ -30,7 +33,7 @@ use serde_json::{json, Value};
 use super::disk::{self as looks, look_in, names_in, read_in, Reading, Seen};
 use crate::hex;
 use crate::tree::dir::{is_no_folder, Dir};
-use crate::tree::record::{disk, is_a_trees, put, Config, Doing, Fault, File, Filesystem, Hash, Held, Kind, Time, ASIDE, FOLDER};
+use crate::tree::record::{disk, is_a_trees, is_finders, put, Config, Doing, Fault, File, Filesystem, Hash, Held, Kind, Time, ASIDE, FOLDER};
 
 /// The version of the form of what is kept with a copy.
 const VERSION: u64 = 1;
@@ -74,6 +77,12 @@ impl Kept {
     fn stood(&self) -> Option<(u64, &str)> {
         let (number, name) = self.at.strip_prefix(FOLDER)?.strip_prefix('/')?.strip_prefix(ASIDE)?.strip_prefix('/')?.split_once('/')?;
         Some((number_of(number)?, name)).filter(|(_, name)| !name.contains('/') && !["", ".", ".."].contains(name))
+    }
+
+    /// Returns whether it is the file that Finder keeps in each folder it
+    /// shows, and no edit of a tree's.
+    pub(in crate::tree) fn is_finders(&self) -> bool {
+        self.base.is_none() && is_finders(self.at.rsplit('/').next().unwrap_or_default().as_bytes())
     }
 
     fn written(&self) -> String {
@@ -158,20 +167,13 @@ fn copies(aside: &Dir) -> Vec<(String, Option<String>)> {
     found
 }
 
-/// Lists the copies that stand in the folder at `folder`, by their places from
-/// its root, whatever is kept with them.
-///
-/// It is what a person is told of, so what cannot be read is passed over here:
-/// it stays where it is.
-pub(in crate::tree) fn standing(folder: &Path) -> Vec<String> {
-    let Some(aside) = opened(folder) else { return Vec::new() };
-    copies(&aside).into_iter().map(|(number, name)| name.map_or_else(|| format!("{FOLDER}/{ASIDE}/{number}"), |name| place_in(&number, &name))).collect()
-}
-
 /// Returns every copy that stands in the folder at `folder`, with what is kept
 /// with it. One that nothing readable is kept with is told of by its place, and
 /// as one of which nothing is known.
-pub(super) fn every(folder: &Path) -> Vec<Kept> {
+///
+/// It is what a person is told of, so what cannot be read is passed over here:
+/// it stays where it is.
+pub(in crate::tree) fn every(folder: &Path) -> Vec<Kept> {
     let Some(aside) = opened(folder) else { return Vec::new() };
     let mut every: Vec<Kept> = Vec::new();
     for (number, name) in copies(&aside) {
@@ -189,6 +191,7 @@ pub(super) fn every(folder: &Path) -> Vec<Kept> {
             Kept { at, path: None, when, base: None, unknown: true, kind, hash: no_hash() }
         }));
     }
+    every.retain(|kept| !kept.is_finders());
     every.sort_by_key(|kept| (kept.stood().map_or(u64::MAX, |(number, _)| number), kept.at.clone()));
     every
 }

@@ -92,7 +92,7 @@ impl States {
             }
         }
         let act = if k == 0 { statement::ACT_FIRST_IMPORT } else { statement::ACT_COMMIT };
-        let left_out = json!({statement::LEFT_OUT_PATH: 0, statement::LEFT_OUT_KIND: 0, statement::LEFT_OUT_EXCLUDE: k + 1, statement::LEFT_OUT_IGNORE: 0, statement::LEFT_OUT_BINARY: 0});
+        let left_out = json!([statement::LEFT_OUT_EXCLUDE]);
         let stated = json!({statement::TYPE: statement::TYPE_SNAPSHOT, statement::ACT: act, statement::COMMIT: format!("{:040x}", k + 1), statement::EXCLUDE: ["*.key"], statement::LEFT_OUT: left_out});
         let said = Said { record: rig.record(&stated, &text), text };
         let line = |words: &str| {
@@ -1705,16 +1705,63 @@ fn a_state_that_is_not_found_is_refused_and_makes_no_folder() {
     assert!(!folder.exists());
 }
 
-/// A look made from a folder is brought up to date there by an export, as any
-/// folder of the tree is, and stays a folder that an import made.
+/// THE FOLDER A LOOK WAS MADE OF stays the person's own: an export into it is
+/// refused before any write, whatever stands there by then, and names a new
+/// folder, or the same private import again. Into a new folder the look is
+/// written whole.
 #[test]
-fn a_folder_that_an_import_read_is_exported_into() {
+fn a_folder_that_a_look_was_made_of_takes_no_export() {
     let bench = Bench::new();
     let source = project(&bench);
     let (look, _) = bench.landed(&look_at(&source));
+    let tree = look.tree.expect("a tree");
     fs::remove_file(source.join("a.txt")).expect("a file deleted");
-    let wanted = Wanted { tree: None, at: At::Current, into: Where::Folder(source.clone()) };
+    put(&source.join("run.sh"), b"#!/bin/sh\nmine\n");
+    for tree in [None, Some(tree.clone())] {
+        let wanted = Wanted { tree, at: At::Current, into: Where::Folder(source.clone()) };
+        let answer = refused("a look's own folder", &source, || export(&bench.board(), Some(&reads(&bench)), &wanted, &mut Unattended, &System));
+        assert!(answer.said[0].contains("Export the look into a new folder") && answer.said[0].contains(&format!("`skep import {} --private`", source.display())), "{:?}", answer.said);
+    }
+    let into = source.with_file_name("written");
+    let wanted = Wanted { tree: Some(tree), at: At::Current, into: Where::Folder(into.clone()) };
     let answer = export(&bench.board(), Some(&reads(&bench)), &wanted, &mut Unattended, &System);
-    assert_eq!((answer.ending, &answer.again[..], answer.tree), (Ending::Done, &["a.txt".to_string()][..], look.tree), "{:?}", answer.said);
-    assert_eq!((on_disk(&source), recorded(&source).config.made_by), (of_the_project(), MadeBy::Import));
+    assert_eq!((answer.ending, on_disk(&into)), (Ending::Done, of_the_project()), "{:?}", answer.said);
+}
+
+/// FINDER'S OWN FILE keeps no first export out (TREE-RECORD-1607): one in a new
+/// folder that was opened in Finder, and one there or among skep's own files
+/// where a first export was killed. It is told of as nobody's copy, and stays
+/// in the folder. Any other file there still keeps the export out, another file
+/// manager's among them.
+#[test]
+fn a_folder_that_was_opened_in_finder_takes_a_first_export() {
+    let bench = Bench::new();
+    let (look, _) = bench.landed(&look_at(&project(&bench)));
+    let wanted = |into: &Path| Wanted { tree: look.tree.clone(), at: At::Current, into: Where::Folder(into.to_path_buf()) };
+    let finders = b"\0\0\0\x01Bud1";
+    let shapes: [(&str, &[&str]); 4] = [
+        ("opened", &[".DS_Store"]),
+        ("killed", &[".DS_Store", "._.DS_Store", ".skep/.DS_Store", ".skep/lock", ".skep/staging/1.part"]),
+        ("killed-and-looked-into", &[".skep/.DS_Store", ".skep/lock", ".skep/staging/.DS_Store", ".skep/staging/._.DS_Store", ".skep/aside/.DS_Store"]),
+        ("skeps-alone", &[".skep/.DS_Store"]),
+    ];
+    for (name, places) in shapes {
+        let folder = bench.folder(name, &[]);
+        places.iter().for_each(|path| put(&folder.join(path), if path.ends_with("DS_Store") { finders } else { b"" }));
+        let answer = export(&bench.board(), Some(&reads(&bench)), &wanted(&folder), &mut Unattended, &System);
+        assert_eq!((answer.ending, answer.kept_files.len()), (Ending::Done, 0), "{name}: {:?}", answer.said);
+        assert!(!answer.said.join(" ").contains("DS_Store"), "{name}: {:?}", answer.said);
+        let mut holds = on_disk(&folder);
+        holds.retain(|path, _| !path.ends_with(".DS_Store"));
+        assert_eq!(holds, of_the_project(), "{name}");
+        assert_eq!(folder.join(".DS_Store").exists(), places.contains(&".DS_Store"), "{name}: what stood in the folder stays");
+        // Brought up to date it says as little.
+        let answer = export(&bench.board(), Some(&reads(&bench)), &wanted(&folder), &mut Unattended, &System);
+        assert_eq!((answer.exit_code(), answer.kept_files.len()), (0, 0), "{name}: {:?}", answer.said);
+    }
+    for other in ["Thumbs.db", ".directory", "desktop.ini", "mine.txt"] {
+        let folder = bench.folder(&format!("with-{other}"), &[(".DS_Store", finders), (other, b"x")]);
+        let answer = refused(other, &folder, || export(&bench.board(), Some(&reads(&bench)), &wanted(&folder), &mut Unattended, &System));
+        assert!(answer.said[0].contains(other), "{:?}", answer.said);
+    }
 }

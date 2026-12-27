@@ -133,13 +133,14 @@ serde_json.workspace = true
 # default `alloc` feature holds `Zeroizing<String>`; naming it compiles no
 # crate the build would not, since skep-client's `acting` half takes it.
 zeroize = "1"
-# SIGTERM and SIGINT caught through a safe API, for `skep approve --auto`
-# alone: a container's first process is given no default handling of
-# either, so the unattended hand registers a flag for each
-# (`signal_hook::flag::register`) and reads it between two requests. This
-# crate forbids `unsafe`, and std has no signal API: the one `sigaction`
-# call is this crate's dependency's. No default feature is taken — the
-# flag needs neither its iterator nor its channel.
+# Signals caught through a safe API, for the two commands that end by them in
+# order. `skep approve --auto` catches SIGTERM and SIGINT, since a container's
+# first process is given no default handling of either; and `skep import`
+# catches SIGINT, SIGTERM and SIGHUP once it has begun to send or to write.
+# Each registers a flag for each (`signal_hook::flag::register`) and reads it
+# between two requests. This crate forbids `unsafe`, and std has no signal
+# API: the one `sigaction` call is this crate's dependency's. No default
+# feature is taken: the flag needs neither its iterator nor its channel.
 signal-hook = { version = "0.3", default-features = false }
 
 [dev-dependencies]

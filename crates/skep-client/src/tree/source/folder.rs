@@ -7,28 +7,34 @@
 //! folders passed over and its `.gitignore` and `.skepignore` files read
 //! together (TREE-RECORD-1057, TREE-RECORD-1038). In a git working tree git
 //! says which files there are, the tracked and the untracked, and `.skepignore`
-//! alone is read over that set (TREE-RECORD-1027). In either, each
-//! `.skepignore` between the repository's root and the folder is read as well:
-//! it was written to keep something out of this very act (TREE-RECORD-1041). A
-//! `!` line there takes back in what a `.gitignore` leaves out, and nothing
-//! that `info/exclude` or the person's own list of excludes does: git is asked
-//! for what it would leave out with every `.gitignore` out of account. A folder
-//! the repository ignores has nothing in git's set, and is read as a plain one,
-//! with the line that ignores it told (TREE-RECORD-1358).
+//! alone is read over that set (TREE-RECORD-1027), at the root and in a folder
+//! beneath it alike, whichever act of skep's made the folder
+//! (TREE-RECORD-1016). In either, each `.skepignore` between the repository's
+//! root and the folder is read as well: it was written to keep something out of
+//! this very act (TREE-RECORD-1041). A `!` line there takes back in what a
+//! `.gitignore` leaves out, a folder with all that is in it where the line
+//! names one, though git tracks another file there (TREE-RECORD-1049); and
+//! nothing that `info/exclude` or the person's own list of excludes does: git
+//! is asked for what it would leave out with every `.gitignore` out of account.
+//! A folder the repository ignores, and tracks nothing in, has nothing in git's
+//! set, and is read as a plain one, with the line that ignores it told
+//! (TREE-RECORD-1358).
 //!
-//! **What the folder's own record names stays** ([`Recorded`]). Such a path
-//! came from the tree itself, so a `.gitignore` or git's own set leaves it out
-//! no more, and one beneath a folder that either leaves out is looked at by
+//! **What a published tree's own record names stays** ([`Recorded`]). Such a
+//! path came from the tree itself, so a `.gitignore` or git's own set leaves it
+//! out no more, and one beneath a folder that either leaves out is looked at by
 //! its own name, the folder not being entered (TREE-RECORD-1045). A
 //! `.skepignore` and an `--exclude` speak of this very act, and still leave it
-//! out.
+//! out. An import that makes a tree is given no such path (TREE-RECORD-1873).
 //!
 //! **What is left out.** Each entry is judged once, its folders before it, by
 //! the arms in their order ([`Why`]). A folder left out is left out whole: it
 //! is one path, and nothing beneath it is looked at or taken back. So is a
 //! folder of a git directory's shape, whatever it is called: its settings may
-//! hold a token (TREE-RECORD-1058). What git tracks in one comes in as git
-//! holds it.
+//! hold a token (TREE-RECORD-1058); and a folder beneath that an export made,
+//! whose files are another tree's (TREE-RECORD-1864). What git tracks in either
+//! comes in as git holds it. An export that did not finish such a folder stops
+//! the walk, unless a line or a pattern leaves the folder out.
 //!
 //! **Before any open.** Every entry is classed by `lstat`; a symlink is taken
 //! as one and never followed, and a tracked path that stands beneath one is
@@ -36,15 +42,20 @@
 //! opened once, and only where the handle is the file the look saw.
 //!
 //! **Two looks.** Everything is listed and looked at before the first file is
-//! read and again after the last. What came, went or changed between the two
-//! is read once more; what changes again refuses (TREE-RECORD-1020). So does
-//! anything that cannot be read, git's own warnings among them
-//! (TREE-RECORD-1002).
+//! read and again after the last. What came, went or changed between the two,
+//! of the files that are read and of what git says of the tracked ones, is read
+//! once more; what changes again refuses (TREE-RECORD-1020). What stays out
+//! unread is not compared, and is told as the last look found it. Anything that
+//! would come in and cannot be read refuses too, git's own warnings among them
+//! (TREE-RECORD-1002); a folder that is left out whole may be closed.
 //!
 //! **Against HEAD.** In a working tree the answer says what of it the commit
 //! does not hold, by the walk's own ids and modes and not by git's status,
 //! which passes over an edit it was told not to show (TREE-RECORD-1031,
-//! TREE-RECORD-1032, TREE-RECORD-1034).
+//! TREE-RECORD-1032, TREE-RECORD-1034). What git would store of a file is asked
+//! where no attribute names a filter for it, and nothing is stored: a filter is
+//! a program that the repository's own settings name, so of a file with one it
+//! is said that nobody knows (TREE-RECORD-1820, TREE-RECORD-1872).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -60,7 +71,7 @@ use skep_git::Repository;
 use super::class::{Format, IgnoredBy, LeftOut, Reading, Rule, TARGET_BYTES, TargetFault, Why, blob_id};
 use super::commit::SKEPS_FOLDER;
 use super::ignore::{Decision, Name, Rules, folders_above, joined as within};
-use super::{Content, Entry, Git, Origin, Place, Refused, Seen, Source, Stat, is_git_directory, place};
+use super::{Capped, Content, Entry, Git, Idle, Origin, Place, Refused, Seen, Source, Stat, Unreached, is_git_directory, place};
 use crate::hex;
 use crate::leak_gate::kinds::holds_keys_by_name;
 use crate::leak_gate::{Own, NO_SECRETS};
@@ -80,9 +91,6 @@ pub struct Folder {
     pub nested: Vec<Vec<u8>>,
     /// The files that a `!` line of a `.skepignore` took back in.
     pub taken_back: Vec<Vec<u8>>,
-    /// The `!` lines that took nothing back, since what they could match
-    /// stands beneath a folder left out whole.
-    pub unreached: Vec<Unreached>,
     /// By what the folder was read.
     pub by: By,
 }
@@ -94,12 +102,14 @@ pub struct Folder {
 pub enum By {
     /// By the ignore files in it: no repository stands at it or above it.
     ItsFiles,
-    /// By the same, though it stands beneath the root of the repository at this
-    /// path, since an export made the folder (TREE-RECORD-1015).
-    ItsFilesExported(PathBuf),
-    /// By the same, since the repository it stands in ignores it, by this
-    /// line.
-    ItsFilesIgnored(IgnoredBy),
+    /// By the same, since the repository it stands in ignores it and tracks
+    /// nothing in it (TREE-RECORD-1358).
+    ItsFilesIgnored {
+        /// The root of that repository.
+        root: PathBuf,
+        /// The line that ignores it.
+        line: IgnoredBy,
+    },
     /// By git's own set.
     Git(WorkTree),
 }
@@ -121,15 +131,6 @@ impl Key {
     }
 }
 
-/// A line that takes back in, and reaches nothing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unreached {
-    /// The line.
-    pub line: IgnoredBy,
-    /// The first folder left out whole that it could match beneath.
-    pub beneath: Vec<u8>,
-}
-
 /// A folder of a git working tree, as git and the walk have it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkTree {
@@ -140,61 +141,144 @@ pub struct WorkTree {
     pub prefix: Vec<u8>,
     /// The version of the git that listed it, where it says one that reads.
     pub git_version: Option<String>,
-    /// The paths git tracks that are not in the folder (TREE-RECORD-1035).
-    pub absent: Vec<Vec<u8>>,
+    /// The paths git tracks that stand neither in the folder nor in HEAD
+    /// (TREE-RECORD-1035).
+    pub absent: Listing,
     /// The paths git tracks and has not checked out, which a sparse checkout
-    /// leaves out by design.
-    pub sparse: Vec<Vec<u8>>,
+    /// leaves out by design (TREE-RECORD-1036).
+    pub sparse: Listing,
     /// The folder against HEAD; `None` where there is no commit yet.
     pub head: Option<Head>,
 }
 
+/// Some paths of a folder, with the names a person is told them by.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Listing {
+    /// Each of them.
+    pub every: Vec<Vec<u8>>,
+    /// The same, a folder of nothing else as one, with a slash at its end.
+    pub named: Vec<Vec<u8>>,
+}
+
+impl Listing {
+    /// Returns `paths`, among `others`, all that stands beside them: a folder
+    /// that holds one of those is not named whole.
+    fn among(paths: BTreeSet<Vec<u8>>, others: &BTreeSet<Vec<u8>>) -> Listing {
+        // By the folder, whether another stands in it: each is asked once.
+        let mut holds: BTreeMap<&[u8], bool> = BTreeMap::new();
+        let mut named: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for path in &paths {
+            let mut whole = None;
+            for folder in folders_above(path).filter(|folder| !folder.is_empty()) {
+                let another = || {
+                    let beneath = |path: &&Vec<u8>| path.starts_with(folder) && path.get(folder.len()) == Some(&b'/');
+                    others.range([folder, b"/"].concat()..).take_while(beneath).any(|path| !paths.contains(path))
+                };
+                if *holds.entry(folder).or_insert_with(another) {
+                    break;
+                }
+                whole = Some([folder, b"/"].concat());
+            }
+            named.insert(whole.unwrap_or_else(|| path.clone()));
+        }
+        Listing { named: named.into_iter().collect(), every: paths.into_iter().collect() }
+    }
+
+    /// Returns how many there are.
+    pub fn len(&self) -> usize {
+        self.every.len()
+    }
+
+    /// Returns whether there is none.
+    pub fn is_empty(&self) -> bool {
+        self.every.is_empty()
+    }
+}
+
+/// Returns the names of `paths`, a folder in which nothing of `others` stands
+/// but them as one, with a slash at its end.
+pub(in crate::tree) fn named_whole<'p>(paths: impl IntoIterator<Item = &'p str>, others: impl IntoIterator<Item = &'p str>) -> Vec<Vec<u8>> {
+    let owned = |path: &str| path.as_bytes().to_vec();
+    Listing::among(paths.into_iter().map(owned).collect(), &others.into_iter().map(owned).collect()).named
+}
+
 /// How a folder of a working tree stands to the commit HEAD names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Each path stands in one of the lists after [`Head::changed`], but for one in
+/// [`Head::unasked`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Head {
     /// The commit's full id.
     pub commit: String,
     /// The full name of the branch HEAD is on; `None` where it is on none.
     pub reference: Option<Vec<u8>>,
-    /// Whether what comes in is the commit's whole tree, less what a rule
+    /// Whether what comes in is the commit's whole tree, less what the rule
     /// leaves out of the commit too: a record then names the commit
     /// (TREE-RECORD-1037).
     pub whole: bool,
     /// The files both hold that differ, by their ids or their modes.
     pub changed: Vec<Vec<u8>>,
-    /// Those of [`Head::changed`] that differ by a checkout's conversion
-    /// alone: as git would store them, they are the commit's.
-    pub converted: Vec<Vec<u8>>,
-    /// Those of [`Head::changed`] that are edits git was told not to show.
-    pub hidden: Vec<Vec<u8>>,
-    /// Those of [`Head::changed`] whose filter failed, each with git's words:
-    /// whether a conversion alone made them differ is not known.
-    pub unfiltered: Unfiltered,
-    /// How many files come in that the commit does not hold.
-    pub new_files: u64,
-    /// Their names, a folder the commit holds nothing of as one, with a slash
-    /// at its end.
-    pub new: Vec<Vec<u8>>,
+    /// The edits among them that git shows.
+    pub edited: Listing,
+    /// Those that differ by a checkout's conversion alone: as git would store
+    /// them, they are the commit's (TREE-RECORD-1033).
+    pub converted: Listing,
+    /// The edits that git was told not to show (TREE-RECORD-1034).
+    pub hidden: Listing,
+    /// Those for which an attribute names a filter, so that nobody knows
+    /// whether an edit made them differ (TREE-RECORD-1872).
+    pub filtered: Listing,
+    /// Those of that kind that git was told not to show (TREE-RECORD-1848).
+    pub hidden_filtered: Listing,
+    /// Those that git did not say what it would store of, each with its words.
+    pub unasked: Vec<(Vec<u8>, String)>,
+    /// The files that come in and that the commit does not hold.
+    pub new: Listing,
+    /// What stands, and comes in, where the commit has a submodule
+    /// (TREE-RECORD-1031).
+    pub for_a_submodule: Listing,
+    /// What the commit holds and the folder lacks (TREE-RECORD-1035).
+    pub lacks: Listing,
 }
 
-/// The files a filter of git's failed on, each with git's words.
-pub type Unfiltered = Vec<(Vec<u8>, String)>;
-
-/// What a folder's own record says that a walk of it goes by.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Recorded {
-    /// The paths it names.
+/// What the records that skep keeps in folders say, as far as a walk goes by
+/// them.
+pub struct Recorded<'r> {
+    /// The paths that the folder's own record names, where that is of a
+    /// published tree (TREE-RECORD-1045).
     pub paths: BTreeSet<Vec<u8>>,
-    /// Whether an export made the folder a working folder: beneath a
-    /// repository's root it is then read as a plain one (TREE-RECORD-1015),
-    /// since the repository's own lists would keep files of it out. At a
-    /// repository's own root git's set is taken whoever made the folder
-    /// (TREE-RECORD-1016).
-    pub by_export: bool,
+    /// Tells of a folder beneath the one read what its own record says of it.
+    pub within: &'r dyn Fn(&Path) -> Within,
 }
 
-/// Reads `folder` by `rule`, a folder with no record of its own, its files
-/// compared with no secret of a client's.
+impl Default for Recorded<'_> {
+    /// Returns what is so where no folder has a record.
+    fn default() -> Self {
+        Recorded { paths: BTreeSet::new(), within: &|_| Within::Open }
+    }
+}
+
+/// What a folder's own record says of it to a walk of a folder around it
+/// (TREE-RECORD-1864).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Within {
+    /// It is walked as any other: it has none, or an import made it.
+    Open,
+    /// An export made it.
+    Exported,
+    /// An export of it did not finish.
+    Unfinished {
+        /// The tree it is of.
+        tree: String,
+        /// The state it was being brought to.
+        at: String,
+    },
+    /// It has one that does not read.
+    Unread,
+}
+
+/// Reads `folder` by `rule`, no folder's record gone by and its files compared
+/// with no secret of a client's.
 ///
 /// # Errors
 ///
@@ -203,7 +287,7 @@ pub fn read(folder: &Path, rule: &Rule) -> Result<Source, Refused> {
     read_recorded(folder, rule, &Recorded::default(), NO_SECRETS.beside(None))
 }
 
-/// Reads `folder` by `rule` and by what its own record says, its files
+/// Reads `folder` by `rule` and by what the records in it say, its files
 /// compared with `own`, the secrets that the person's own client holds.
 ///
 /// # Errors
@@ -213,11 +297,12 @@ pub fn read(folder: &Path, rule: &Rule) -> Result<Source, Refused> {
 /// - [`Refused::LeftOut`] where a `.skepignore` above leaves out the folder.
 /// - [`Refused::Git`] and [`Refused::Warned`] where git fails, or could not
 ///   read all it listed.
-/// - [`Refused::Unmerged`] in the middle of a merge.
+/// - [`Refused::Unmerged`] where the index holds a path unmerged.
 /// - [`Refused::Unread`] where a folder, a file or an ignore file cannot be
 ///   read, each named.
+/// - [`Refused::Unfinished`] where an export did not finish a folder beneath.
 /// - [`Refused::Changed`] where files went on changing.
-pub fn read_recorded(folder: &Path, rule: &Rule, recorded: &Recorded, own: Own<'_>) -> Result<Source, Refused> {
+pub fn read_recorded(folder: &Path, rule: &Rule, recorded: &Recorded<'_>, own: Own<'_>) -> Result<Source, Refused> {
     read_by(folder, rule, recorded, own, &System)
 }
 
@@ -242,41 +327,55 @@ struct System;
 impl Disk for System {}
 
 /// Reads `folder` as [`read_recorded`] does, through `disk`.
-pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded, own: Own<'_>, disk: &dyn Disk) -> Result<Source, Refused> {
+pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded<'_>, own: Own<'_>, disk: &dyn Disk) -> Result<Source, Refused> {
     let plain = |real: PathBuf, above: Option<(PathBuf, Vec<u8>)>, by: By| {
         let walk = Walk { top: real, above, rule, recorded, own, disk, tree: None };
-        let (listed, read) = walk.settled(Format::Sha1)?;
-        Ok(walk.source(listed, read, Format::Sha1, by))
+        let (listed, read) = walk.settled()?;
+        Ok(walk.source(listed, read, by))
     };
     match place(folder)? {
         Place::Plain { real } => plain(real, None, By::ItsFiles),
-        Place::GitDirectory { real, .. } => Err(Refused::GitDirectory { path: real }),
+        Place::GitDirectory { real, .. } | Place::Elsewhere { real, .. } => Err(Refused::GitDirectory { path: real }),
         Place::WorkTree { real, found, root, prefix, format } => {
             let git = Git { repository: Repository::at(&real), found };
             let git_version = git.version()?;
             git.held_whole(git_version.as_deref())?;
-            let tree = Tree { git, prefix };
+            let tree = Tree { git, prefix, format };
             if let Some(line) = tree.ignores_it()? {
-                return plain(real, Some((root, tree.prefix)), By::ItsFilesIgnored(line));
-            }
-            if recorded.by_export && !tree.prefix.is_empty() {
-                return plain(real, Some((root.clone(), tree.prefix)), By::ItsFilesExported(root));
+                return plain(real, Some((root.clone(), tree.prefix)), By::ItsFilesIgnored { root, line });
             }
             let head = tree.head()?;
             let modes = tree.modes()?;
             let above = Some((root.clone(), tree.prefix.clone()));
             let walk = Walk { top: real, above, rule, recorded, own, disk, tree: Some((&tree, modes)) };
-            let (mut listed, read) = walk.settled(format)?;
+            let (mut listed, read) = walk.settled()?;
             tree.name_the_lines(&mut listed);
-            let (head, gone) = match head {
-                Some(head) => tree.against(head, &listed, &read, rule, format).map(|(head, gone)| (Some(head), gone))?,
-                None => (None, Vec::new()),
+            let tracked = Beside::of(&listed);
+            let (head, absent) = match head {
+                Some(head) => tree.against(head, &listed, &read, rule).map(|(head, absent)| (Some(head), absent))?,
+                None => (None, listed.absent.clone()),
             };
-            listed.absent.extend(gone);
-            let (absent, sparse) = (listed.absent.iter().cloned().collect(), listed.sparse.iter().cloned().collect());
-            let by = By::Git(WorkTree { root, prefix: tree.prefix.clone(), git_version, absent, sparse, head });
-            Ok(walk.source(listed, read, format, by))
+            let by = By::Git(WorkTree {
+                root,
+                prefix: tree.prefix.clone(),
+                git_version,
+                absent: Listing::among(absent, &tracked.all),
+                sparse: Listing::among(listed.sparse.clone(), &tracked.all),
+                head,
+            });
+            Ok(walk.source(listed, read, by))
         }
+    }
+}
+
+/// Every path that a look at a working tree told of but what is left out.
+struct Beside {
+    all: BTreeSet<Vec<u8>>,
+}
+
+impl Beside {
+    fn of(listed: &Listed) -> Beside {
+        Beside { all: listed.items.keys().chain(&listed.absent).chain(&listed.sparse).cloned().collect() }
     }
 }
 
@@ -299,9 +398,10 @@ impl Look {
         Look { size: seen.size(), modified: (seen.mtime(), seen.mtime_nsec()), changed: (seen.ctime(), seen.ctime_nsec()), stands: (seen.dev(), seen.ino()) }
     }
 
-    /// Returns what it saw, as an entry carries it.
-    fn seen(&self) -> Seen {
-        Seen { stat: Stat { size: self.size, modified: self.modified, changed: self.changed }, device: self.stands.0 }
+    /// Returns what it saw, as an entry carries it; `by_index` where git's
+    /// index said what the entry is.
+    fn seen(&self, by_index: bool) -> Seen {
+        Seen { stat: Stat { size: self.size, modified: self.modified, changed: self.changed }, device: self.stands.0, by_index }
     }
 }
 
@@ -310,6 +410,8 @@ impl Look {
 struct Item {
     look: Look,
     kind: ItemKind,
+    /// Whether git's index said what it is, and not the disk.
+    by_index: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,34 +421,54 @@ enum ItemKind {
 }
 
 /// All that one look at a folder saw.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 struct Listed {
     items: BTreeMap<Vec<u8>, Item>,
     /// By path: whether a folder is left out there whole, and why.
     left_out: BTreeMap<Vec<u8>, (bool, Why)>,
     nested: BTreeSet<Vec<u8>>,
     taken_back: BTreeSet<Vec<u8>>,
-    unreached: Vec<Unreached>,
+    idle: Idle,
     /// Of a working tree: tracked and not there, and not checked out.
     absent: BTreeSet<Vec<u8>>,
     sparse: BTreeSet<Vec<u8>>,
     /// The tracked paths git was told not to show an edit of.
     hushed: BTreeSet<Vec<u8>>,
-    /// The folders git leaves out whole that a line took back in.
+    /// The folders git leaves out that a line took back in.
     entered: BTreeSet<Vec<u8>>,
+    /// The ignore files gone by.
+    rules: Rules,
+    /// Of a working tree, git's id of each `.skepignore` that was read in it.
+    lists: BTreeMap<Vec<u8>, String>,
 }
 
 impl Listed {
-    /// Returns the paths that `later` has otherwise, the folder itself where
-    /// no path tells them apart.
+    /// Returns whether `later` saw the same files, as far as they are read, and
+    /// heard the same of the tracked ones (TREE-RECORD-1020).
+    fn is_as(&self, later: &Listed) -> bool {
+        self.items == later.items && self.absent == later.absent && self.sparse == later.sparse && self.hushed == later.hushed
+    }
+
+    /// Returns the paths that `later` has otherwise of those, the folder itself
+    /// where no path tells them apart.
     fn apart(&self, later: &Listed) -> Vec<Vec<u8>> {
         let mut apart = BTreeSet::new();
         for (one, other) in [(self, later), (later, self)] {
             apart.extend(one.items.iter().filter(|(path, item)| other.items.get(*path) != Some(item)).map(|(path, _)| path.clone()));
-            apart.extend(one.left_out.iter().filter(|(path, why)| other.left_out.get(*path) != Some(why)).map(|(path, _)| path.clone()));
-            apart.extend(one.absent.difference(&other.absent).cloned());
+            for (own, others) in [(&one.absent, &other.absent), (&one.sparse, &other.sparse), (&one.hushed, &other.hushed)] {
+                apart.extend(own.difference(others).cloned());
+            }
         }
         if apart.is_empty() { vec![Vec::new()] } else { apart.into_iter().collect() }
+    }
+
+    /// Returns whether the rule leaves `path` out by its name alone: a path
+    /// that stands in no folder of the disk's is asked about so.
+    fn leaves_out(&self, path: &[u8], rule: &Rule) -> bool {
+        let folders = folders_above(path).filter(|folder| !folder.is_empty());
+        folders.map(|folder| (folder, true)).chain([(path, false)]).any(|(path, folder)| {
+            rule.excludes(path, folder).is_some() || self.rules.skepignore.deciding(path, folder).is_some_and(|decision| !decision.pattern.takes_back)
+        })
     }
 }
 
@@ -369,7 +491,7 @@ struct Walk<'w> {
     /// from there.
     above: Option<(PathBuf, Vec<u8>)>,
     rule: &'w Rule,
-    recorded: &'w Recorded,
+    recorded: &'w Recorded<'w>,
     own: Own<'w>,
     disk: &'w dyn Disk,
     /// The working tree it is a folder of, where git says what it holds.
@@ -381,8 +503,13 @@ impl Walk<'_> {
         if path.is_empty() { self.top.clone() } else { self.top.join(OsStr::from_bytes(path)) }
     }
 
+    /// Returns the format of the ids that git has for the files here.
+    fn format(&self) -> Option<Format> {
+        self.tree.map(|(tree, _)| tree.format)
+    }
+
     /// Lists the folder and reads its files, until two looks agree.
-    fn settled(&self, format: Format) -> Result<(Listed, Read), Refused> {
+    fn settled(&self) -> Result<(Listed, Read), Refused> {
         let mut listed = self.look()?;
         let mut read = Read::new();
         let mut last = false;
@@ -394,7 +521,7 @@ impl Walk<'_> {
                 if read.get(path).is_some_and(|(look, reading)| *look == item.look && reading.is_some()) {
                     continue;
                 }
-                match self.reading(path, &item.look, format) {
+                match self.reading(path, &item.look) {
                     Ok(reading) => {
                         read.insert(path.clone(), (item.look.clone(), reading));
                     }
@@ -407,11 +534,13 @@ impl Walk<'_> {
             self.disk.read_all();
             let later = self.look()?;
             let torn: Vec<Vec<u8>> = read.iter().filter(|(_, (_, reading))| reading.is_none()).map(|(path, _)| path.clone()).collect();
-            if later == listed && torn.is_empty() {
-                return Ok((listed, read));
+            let same = listed.is_as(&later);
+            if same && torn.is_empty() {
+                // What stays out unread is told as it was found last.
+                return Ok((later, read));
             }
             if last {
-                return Err(Refused::Changed { paths: if later == listed { torn } else { listed.apart(&later) } });
+                return Err(Refused::Changed { paths: if same { torn } else { listed.apart(&later) } });
             }
             listed = later;
             last = true;
@@ -419,7 +548,7 @@ impl Walk<'_> {
     }
 
     /// Reads one file once; `None` where it is no longer the one looked at.
-    fn reading(&self, path: &[u8], look: &Look, format: Format) -> io::Result<Option<Reading>> {
+    fn reading(&self, path: &[u8], look: &Look) -> io::Result<Option<Reading>> {
         let file = match self.disk.open(&self.at(path)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             file => file?,
@@ -427,13 +556,13 @@ impl Walk<'_> {
         if Look::of(&file.metadata()?) != *look {
             return Ok(None);
         }
-        Reading::of(file, look.size, format, self.rule.per_byte().contains(path), self.own, holds_keys_by_name(path, true))
+        Reading::of(file, look.size, self.format(), self.rule.per_byte().contains(path), self.own, holds_keys_by_name(path, true))
     }
 
     /// Lists the folder and looks at all of it once.
     fn look(&self) -> Result<Listed, Refused> {
         let rules = self.above.as_ref().map(|(_, prefix)| Rules::beneath(prefix)).unwrap_or_default();
-        let mut looking = Looking { walk: self, rules, used: BTreeSet::new(), taken: BTreeSet::new(), verdicts: BTreeMap::new(), stands: BTreeMap::new(), git_directories: BTreeMap::new(), unread: Vec::new(), listed: Listed::default() };
+        let mut looking = Looking { walk: self, rules, used: BTreeSet::new(), taken: BTreeSet::new(), verdicts: BTreeMap::new(), stands: BTreeMap::new(), git_directories: BTreeMap::new(), records: BTreeMap::new(), unread: Vec::new(), unfinished: None, considered: BTreeSet::new(), listed: Listed::default() };
         looking.above()?;
         match self.tree {
             None => looking.plain(),
@@ -444,19 +573,21 @@ impl Walk<'_> {
     }
 
     /// Puts together what the walk answers.
-    fn source(&self, listed: Listed, mut read: Read, format: Format, by: By) -> Source {
+    fn source(&self, listed: Listed, mut read: Read, by: By) -> Source {
+        let format = self.format();
         let mut left_out = listed.left_out;
-        let mut entries = Vec::new();
+        let (mut entries, mut capped) = (Vec::new(), Vec::new());
         for (path, item) in listed.items {
             let text = String::from_utf8_lossy(&path).into_owned();
-            let seen = Some(item.look.seen());
+            let seen = Some(item.look.seen(item.by_index));
             match item.kind {
-                ItemKind::Symlink { target } => entries.push(Entry { path: text, id: blob_id(format, &target), content: Content::Symlink { target }, seen }),
+                ItemKind::Symlink { target } => entries.push(Entry { path: text, id: format.map(|format| blob_id(format, &target)), content: Content::Symlink { target }, seen }),
                 ItemKind::File { executable } => {
                     let Some((_, Some(reading))) = read.remove(&path) else { continue };
                     match self.rule.upload(&path, &reading) {
                         Ok(upload) => entries.push(Entry { path: text, id: reading.id.clone(), content: Content::File { executable, upload, reading }, seen }),
                         Err(why) => {
+                            capped.push(Capped { path: text, executable, cell: reading.cell });
                             left_out.insert(path, (false, why));
                         }
                     }
@@ -464,15 +595,8 @@ impl Walk<'_> {
             }
         }
         let left_out = left_out.into_iter().map(|(path, (folder, why))| LeftOut { path, folder, why }).collect();
-        let folder = Folder {
-            key: Key::of(self.top.as_os_str().as_bytes()),
-            real: self.top.clone(),
-            nested: listed.nested.into_iter().collect(),
-            taken_back: listed.taken_back.into_iter().collect(),
-            unreached: listed.unreached,
-            by,
-        };
-        Source { entries, left_out, format, origin: Origin::Folder(folder) }
+        let folder = Folder { key: Key::of(self.top.as_os_str().as_bytes()), real: self.top.clone(), nested: listed.nested.into_iter().collect(), taken_back: listed.taken_back.into_iter().collect(), by };
+        Source { entries, left_out, capped, idle: listed.idle, format, origin: Origin::Folder(folder) }
     }
 }
 
@@ -481,8 +605,8 @@ struct Looking<'l> {
     walk: &'l Walk<'l>,
     /// The ignore files of the folders looked into.
     rules: Rules,
-    /// The lines of a `.skepignore` that took something back: the file and
-    /// the line.
+    /// The lines of a `.skepignore` that took back in what comes in: the file
+    /// and the line.
     used: BTreeSet<(Vec<u8>, usize)>,
     /// The folders such a line took back, whose files came with them.
     taken: BTreeSet<Vec<u8>>,
@@ -491,30 +615,55 @@ struct Looking<'l> {
     /// Whether each folder asked about is one, by its own look and no
     /// symlink's.
     stands: BTreeMap<Vec<u8>, bool>,
-    /// Whether each folder asked about has a git directory's shape.
-    git_directories: BTreeMap<Vec<u8>, bool>,
+    /// Whether each folder asked about has a git directory's shape; `None`
+    /// where the look failed.
+    git_directories: BTreeMap<Vec<u8>, Option<bool>>,
+    /// What each folder asked about says of itself by its record.
+    records: BTreeMap<Vec<u8>, Within>,
     /// What could not be read, with why.
     unread: Vec<(Vec<u8>, String)>,
+    /// The first folder that would come in and that an export did not finish.
+    unfinished: Option<Refused>,
+    /// The paths that no other list of this look tells of, by which a line of
+    /// an ignore file can be told to match something.
+    considered: BTreeSet<Vec<u8>>,
     listed: Listed,
 }
 
 impl Looking<'_> {
-    /// Ends the look: what could not be read refuses.
+    /// Ends the look: what could not be read refuses, and an export that did
+    /// not finish a folder here.
     fn ended(mut self) -> Result<Listed, Refused> {
         if !self.unread.is_empty() {
             return Err(Refused::Unread { paths: self.unread });
         }
+        if let Some(refused) = self.unfinished {
+            return Err(refused);
+        }
+        let told = |line: &IgnoredBy| (line.file.clone(), line.line);
+        let mut unreached: Vec<Unreached> = Vec::new();
         for (folder, (whole, why)) in &self.listed.left_out {
             if !*whole || !matches!(why, Why::Ignored(_) | Why::Git) {
                 continue;
             }
             for decision in self.rules.skepignore.taking_back_beneath(folder) {
                 let line = line_of(&self.rules, Name::Skepignore, decision);
-                if self.used.insert((line.file.clone(), line.line)) {
-                    self.listed.unreached.push(Unreached { line, beneath: folder.clone() });
+                if self.used.insert(told(&line)) {
+                    unreached.push(Unreached { line, beneath: Some(folder.clone()) });
                 }
             }
         }
+        for decision in self.rules.skepignore.within().filter(|decision| decision.pattern.takes_back) {
+            let line = line_of(&self.rules, Name::Skepignore, decision);
+            if self.used.insert(told(&line)) {
+                unreached.push(Unreached { line, beneath: None });
+            }
+        }
+        let files = self.listed.items.keys().chain(&self.listed.absent).chain(&self.listed.sparse).chain(&self.considered).map(|path| (&path[..], false));
+        let unmet = self.rules.skepignore.unmet(files.chain(self.listed.left_out.iter().map(|(path, (folder, _))| (&path[..], *folder))));
+        let unmet = unmet.into_iter().map(|decision| line_of(&self.rules, Name::Skepignore, decision)).collect();
+        self.listed.idle = Idle { unmet, unreached };
+        self.listed.rules = self.rules;
         Ok(self.listed)
     }
 
@@ -555,7 +704,8 @@ impl Looking<'_> {
     /// ignore file's line.
     ///
     /// In a git working tree `gits` is what git says of it; in a plain folder
-    /// the files read say so themselves.
+    /// the files read say so themselves. A `!` line that decides for a path has
+    /// done its work, whatever it takes the path back from (TREE-RECORD-1051).
     fn by_pattern(&mut self, path: &[u8], folder: bool, gits: Gits) -> Option<Why> {
         if let Some(why) = self.walk.rule.excludes(path, folder) {
             return Some(why);
@@ -573,18 +723,21 @@ impl Looking<'_> {
         if !decision.pattern.takes_back {
             return Some(Why::Ignored(line_of(&self.rules, name, decision)));
         }
-        let over = name == Name::Skepignore && (gits == Gits::LeavesOut || self.rules.gitignore.deciding(path, folder).is_some_and(|under| !under.pattern.takes_back));
-        if over {
+        if name == Name::Skepignore {
+            let over = gits == Gits::LeavesOut || self.rules.gitignore.deciding(path, folder).is_some_and(|under| !under.pattern.takes_back);
             let line = line_of(&self.rules, name, decision);
             self.used.insert((line.file, line.line));
-            if folder { self.taken.insert(path.to_vec()) } else { self.listed.taken_back.insert(path.to_vec()) };
+            if over {
+                if folder { self.taken.insert(path.to_vec()) } else { self.listed.taken_back.insert(path.to_vec()) };
+            }
         }
         None
     }
 
-    /// Takes a file or a symlink that no arm leaves out.
-    fn take(&mut self, path: Vec<u8>, item: Item) {
-        if folders_above(&path).any(|folder| self.taken.contains(folder)) {
+    /// Takes a file or a symlink that no arm leaves out; `tracked` where git
+    /// tracks it, so that it came in by no line.
+    fn take(&mut self, path: Vec<u8>, item: Item, tracked: bool) {
+        if !tracked && folders_above(&path).any(|folder| self.taken.contains(folder)) {
             self.listed.taken_back.insert(path.clone());
         }
         self.listed.items.insert(path, item);
@@ -594,7 +747,12 @@ impl Looking<'_> {
     fn read_ignore_file(&mut self, name: Name, folder: &[u8]) {
         let path = within(folder, name.as_str().as_bytes());
         match ignore_file(&self.walk.at(&path)) {
-            Ok(Some(file)) => self.rules.add(name, folder, &file),
+            Ok(Some(file)) => {
+                if let (Name::Skepignore, Some(format)) = (name, self.walk.format()) {
+                    self.listed.lists.insert(path, blob_id(format, &file));
+                }
+                self.rules.add(name, folder, &file);
+            }
             Ok(None) => {}
             Err(said) => self.not_read(&path, said),
         }
@@ -603,31 +761,60 @@ impl Looking<'_> {
     /// Returns whether `folder` has a git directory's shape. A look that
     /// fails is told, and leaves nothing out.
     fn is_git_directory(&mut self, folder: &[u8]) -> bool {
-        if let Some(known) = self.git_directories.get(folder) {
-            return *known;
+        self.shape(folder, true)
+    }
+
+    /// Does the same; where the look fails that is told if `aloud`, and else
+    /// counts as no such shape: a folder left out whole may be closed
+    /// (TREE-RECORD-1002).
+    fn shape(&mut self, folder: &[u8], aloud: bool) -> bool {
+        if let Some(known @ Some(_)) = self.git_directories.get(folder) {
+            return *known == Some(true);
         }
-        let known = is_git_directory(&self.walk.at(folder)).unwrap_or_else(|(at, e)| {
-            let path = at.strip_prefix(&self.walk.top).unwrap_or(&at).as_os_str().as_bytes().to_vec();
-            self.not_read(&path, e);
-            false
-        });
+        let known = match is_git_directory(&self.walk.at(folder)) {
+            Ok(known) => Some(known),
+            Err((at, e)) => {
+                let path = at.strip_prefix(&self.walk.top).unwrap_or(&at).as_os_str().as_bytes().to_vec();
+                if aloud && !self.unread.iter().any(|(unread, _)| *unread == path) {
+                    self.not_read(&path, e);
+                }
+                None
+            }
+        };
         self.git_directories.insert(folder.to_vec(), known);
-        known
+        known == Some(true)
+    }
+
+    /// Returns what the record in `folder` says of it, a folder that no line
+    /// and no pattern leaves out: an export that did not finish it stops the
+    /// walk.
+    fn record_of(&mut self, folder: &[u8]) -> Within {
+        if let Some(known) = self.records.get(folder) {
+            return known.clone();
+        }
+        let at = self.walk.at(folder);
+        let says = (self.walk.recorded.within)(&at);
+        if let (Within::Unfinished { tree, at: state }, None) = (&says, &self.unfinished) {
+            self.unfinished = Some(Refused::Unfinished { folder: at, tree: tree.clone(), at: state.clone() });
+        }
+        self.records.insert(folder.to_vec(), says.clone());
+        says
     }
 
     /// Judges an entry that is no folder, by its look: `held` is what the
     /// index holds there, and `gits` as [`Looking::by_pattern`] has it.
     fn entry(&mut self, path: Vec<u8>, seen: &Metadata, held: Option<u32>, gits: Gits) {
-        let kind = seen.file_type();
+        let stands = seen.file_type();
         let modes = self.walk.tree.map(|(_, modes)| modes);
         // Where the disk holds no symlinks, a tracked one is a small file
         // that holds its target.
-        let written = kind.is_file() && held == Some(0o120_000) && modes.is_some_and(|modes| !modes.symlinks);
-        let symlink = kind.is_symlink() || written;
+        let written = stands.is_file() && held == Some(0o120_000) && modes.is_some_and(|modes| !modes.symlinks);
+        let symlink = stands.is_symlink() || written;
+        let by_index = written || (!symlink && modes.is_some_and(|modes| !modes.trusted));
         if let Some(why) = self.by_name(&path, false, symlink) {
             return self.leave(&path, false, why);
         }
-        let item = if symlink {
+        let kind = if symlink {
             let at = self.walk.at(&path);
             let target = if !written {
                 std::fs::read_link(&at).map(|target| target.into_os_string().into_vec())
@@ -644,18 +831,14 @@ impl Looking<'_> {
                 return self.leave(&path, false, Why::Target(fault));
             }
             ItemKind::Symlink { target }
-        } else if kind.is_file() {
-            let executable = match (modes, held) {
-                (Some(Modes { trusted: false, .. }), held) => held == Some(0o100_755),
-                _ => seen.mode() & 0o100 != 0,
-            };
-            ItemKind::File { executable }
+        } else if stands.is_file() {
+            ItemKind::File { executable: if by_index { held == Some(0o100_755) } else { seen.mode() & 0o100 != 0 } }
         } else {
-            return self.leave(&path, false, Why::Special(special(&kind)));
+            return self.leave(&path, false, Why::Special(special(&stands)));
         };
         match self.by_pattern(&path, false, gits) {
             Some(why) => self.leave(&path, false, why),
-            None => self.take(path, Item { look: Look::of(seen), kind: item }),
+            None => self.take(path, Item { look: Look::of(seen), kind, by_index }, held.is_some()),
         }
     }
 
@@ -724,9 +907,9 @@ impl Looking<'_> {
             self.leave(&path, true, why);
             return None;
         }
-        // Whether it is empty, or a git directory, is its kind, and comes
-        // ahead of any pattern; one that does not open may still be left out
-        // by one.
+        // Whether it is empty, a git directory or an export's is its kind, and
+        // comes ahead of any pattern; one that does not open may still be left
+        // out by one.
         let names = self.names(&path);
         if names.as_ref().is_ok_and(Vec::is_empty) {
             self.leave(&path, true, Why::EmptyFolder);
@@ -737,8 +920,18 @@ impl Looking<'_> {
             self.leave(&path, true, Why::GitDirectory);
             return None;
         }
-        if let Some(why) = self.by_pattern(&path, true, Gits::Nothing) {
+        // One that a pattern leaves out need not be finished.
+        let says = if names.is_ok() { (self.walk.recorded.within)(&self.walk.at(&path)) } else { Within::Open };
+        let kind = match says {
+            Within::Exported => Some(Why::Exported),
+            Within::Unread => Some(Why::RecordUnread),
+            Within::Open | Within::Unfinished { .. } => None,
+        };
+        if let Some(why) = kind.or_else(|| self.by_pattern(&path, true, Gits::Nothing)) {
             self.leave(&path, true, why);
+            return None;
+        }
+        if matches!(self.record_of(&path), Within::Unfinished { .. }) {
             return None;
         }
         match names.and_then(|names| shape.map(|_| names).map_err(|(_, e)| e)) {
@@ -766,12 +959,7 @@ impl Looking<'_> {
         let mut elsewhere: Option<BTreeSet<Vec<u8>>> = None;
         let (untracked, ignored) = loop {
             let (untracked, ignored) = (tree.untracked(&self.listed.entered)?, tree.ignored(&self.listed.entered)?);
-            let mut entered = Vec::new();
-            for folder in ignored.iter().filter_map(|path| path.strip_suffix(b"/")) {
-                if self.takes_back(folder, true) && !tree.elsewhere(&mut elsewhere)?.contains(&[folder, b"/"].concat()) {
-                    entered.push(folder.to_vec());
-                }
-            }
+            let entered = self.taken_back(tree, &ignored, &mut elsewhere)?;
             // A folder taken back is entered by asking again, and one inside
             // it may be taken back in its turn.
             let before = self.listed.entered.len();
@@ -782,38 +970,48 @@ impl Looking<'_> {
         };
         for Tracked { path, mode, hushed, sparse } in tracked {
             if !self.enters_above(&path) {
-                continue;
-            }
-            if mode == 0o160_000 {
-                let why = self.by_name(&path, false, false).unwrap_or(Why::Gitlink);
-                self.leave(&path, false, why);
+                self.considered.insert(path);
                 continue;
             }
             let seen = if self.stands_above(&path) { self.seen(&path) } else { None };
             match seen {
+                // A file or a symlink in the place of a submodule is what
+                // stands there, and no other repository's commit.
                 Some(seen) if !seen.is_dir() => {
                     if hushed || sparse {
                         self.listed.hushed.insert(path.clone());
                     }
                     self.entry(path, &seen, Some(mode), Gits::Nothing);
                 }
+                _ if mode == 0o160_000 => {
+                    let why = self.by_name(&path, false, false).unwrap_or(Why::Gitlink);
+                    self.leave(&path, false, why);
+                }
                 // A folder at a file's path is that file gone.
                 _ => {
-                    if self.by_name(&path, false, mode == 0o120_000).is_none() && self.by_pattern(&path, false, Gits::Nothing).is_none() {
-                        if sparse { self.listed.sparse.insert(path) } else { self.listed.absent.insert(path) };
-                    }
+                    let out = self.by_name(&path, false, mode == 0o120_000).is_some() || self.walk.rule.excludes(&path, false).is_some() || self.rules.skepignore.deciding(&path, false).is_some_and(|decision| !decision.pattern.takes_back);
+                    let lacking = match (out, sparse) {
+                        (true, _) => &mut self.considered,
+                        (false, true) => &mut self.listed.sparse,
+                        (false, false) => &mut self.listed.absent,
+                    };
+                    lacking.insert(path);
                 }
             }
         }
         for path in untracked {
             match path.strip_suffix(b"/") {
-                Some(nested) if self.reaches(nested) => {
+                Some(nested) if self.reaches(nested, true) => {
                     let why = self.by_name(nested, true, false).unwrap_or(Why::Nested);
                     self.leave(nested, true, why);
                 }
-                None if self.reaches(&path) && self.stands_above(&path) => {
+                None if self.reaches(&path, true) && self.stands_above(&path) => {
                     if let Some(seen) = self.seen(&path) {
-                        self.entry(path, &seen, None, Gits::Nothing);
+                        // A folder taken back takes nothing with it that
+                        // another list of git's names.
+                        let beneath = folders_above(&path).any(|folder| self.listed.entered.contains(folder));
+                        let for_good = beneath && covers(tree.elsewhere(&mut elsewhere)?, &path);
+                        self.entry(path, &seen, None, if for_good { Gits::LeavesOutForGood } else { Gits::Nothing });
                     }
                 }
                 _ => {}
@@ -821,48 +1019,102 @@ impl Looking<'_> {
         }
         for path in ignored {
             let named = path.strip_suffix(b"/").unwrap_or(&path);
-            if !self.reaches(named) {
+            if !self.reaches(named, false) {
                 continue;
             }
             if path.len() > named.len() {
-                let of_its_kind = |looking: &mut Self| looking.is_git_directory(named).then_some(Why::GitDirectory);
+                // Left out whole, it may be closed: what it is is then not
+                // asked, and git's word stands.
+                let of_its_kind = |looking: &mut Self| looking.shape(named, false).then_some(Why::GitDirectory);
                 let why = self.by_name(named, true, false).or_else(|| of_its_kind(self)).or_else(|| self.walk.rule.excludes(named, true)).unwrap_or(Why::Git);
                 self.leave(named, true, why);
-            } else if let Some(seen) = if self.stands_above(&path) { self.seen(&path) } else { None } {
-                let for_good = self.takes_back(&path, false) && covers(tree.elsewhere(&mut elsewhere)?, &path);
+                continue;
+            }
+            let takes_back = self.takes_back(&path, false);
+            let seen = match std::fs::symlink_metadata(self.walk.at(&path)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    if takes_back { self.not_read(&path, e) } else { self.leave(&path, false, Why::Git) };
+                    continue;
+                }
+                seen => seen.ok(),
+            };
+            if let Some(seen) = seen.filter(|_| self.stands_above(&path)) {
+                let for_good = takes_back && covers(tree.elsewhere(&mut elsewhere)?, &path);
                 self.entry(path, &seen, None, if for_good { Gits::LeavesOutForGood } else { Gits::LeavesOut });
             }
         }
         Ok(())
     }
 
+    /// Returns the folders that git leaves out, whole or though it tracks a
+    /// file in them, and that a line of a `.skepignore` takes back in:
+    /// `ignored` is what git leaves out (TREE-RECORD-1049).
+    fn taken_back(&mut self, tree: &Tree, ignored: &BTreeSet<Vec<u8>>, elsewhere: &mut Option<BTreeSet<Vec<u8>>>) -> Result<Vec<Vec<u8>>, Refused> {
+        let mut entered = Vec::new();
+        for folder in ignored.iter().filter_map(|path| path.strip_suffix(b"/")) {
+            if self.takes_back(folder, true) && !tree.elsewhere(elsewhere)?.contains(&[folder, b"/"].concat()) {
+                entered.push(folder.to_vec());
+            }
+        }
+        // Of a folder in which it tracks a file git lists each other path by
+        // itself, whether a pattern takes the folder or the path alone: which
+        // it is, git says of the folder.
+        let above: BTreeSet<Vec<u8>> = ignored.iter().flat_map(|path| folders_above(path.strip_suffix(b"/").unwrap_or(path))).filter(|folder| !folder.is_empty()).map(<[u8]>::to_vec).collect();
+        let asked: Vec<Vec<u8>> = above.into_iter().filter(|folder| !self.listed.entered.contains(folder) && self.takes_back(folder, true)).collect();
+        entered.extend(tree.left_out_themselves(&asked)?);
+        Ok(entered)
+    }
+
     /// Returns whether a line of a `.skepignore` takes `path` back in, and
     /// nothing ahead of it leaves the path out.
     fn takes_back(&mut self, path: &[u8], folder: bool) -> bool {
-        self.reaches(path) && self.by_name(path, folder, false).is_none() && !(folder && self.is_git_directory(path)) && self.walk.rule.excludes(path, folder).is_none() && self.rules.skepignore.deciding(path, folder).is_some_and(|decision| decision.pattern.takes_back)
+        self.rules.skepignore.deciding(path, folder).is_some_and(|decision| decision.pattern.takes_back)
+            && self.reaches(path, false)
+            && self.by_name(path, folder, false).is_none()
+            && !(folder && self.shape(path, false))
+            && self.walk.rule.excludes(path, folder).is_none()
     }
 
-    /// Returns whether every folder above `path` comes in, telling of the
-    /// topmost that does not.
+    /// Returns whether every folder above `path`, which git tracks, comes in,
+    /// telling of the topmost that does not. An export that did not finish one
+    /// of them is told: what it was writing may be this very file.
     fn enters_above(&mut self, path: &[u8]) -> bool {
         let mut above: Vec<&[u8]> = folders_above(path).filter(|folder| !folder.is_empty()).collect();
         above.reverse();
-        above.into_iter().all(|folder| self.enters(folder))
+        above.into_iter().all(|folder| {
+            let enters = self.enters(folder);
+            if enters && self.stands_above(&within(folder, b".")) {
+                self.record_of(folder);
+            }
+            enters
+        })
     }
 
     /// Returns whether every folder above `path`, which git does not track,
-    /// comes in, and none is a git directory; the topmost that is one is told
-    /// of.
-    fn reaches(&mut self, path: &[u8]) -> bool {
+    /// comes in, and none is a git directory or a folder that an export made;
+    /// the topmost that is one is told of. A look at one that fails is told
+    /// where `aloud`.
+    fn reaches(&mut self, path: &[u8], aloud: bool) -> bool {
         let mut above: Vec<&[u8]> = folders_above(path).filter(|folder| !folder.is_empty()).collect();
         above.reverse();
         above.into_iter().all(|folder| {
-            if self.by_name(folder, true, false).is_some() || !self.is_git_directory(folder) {
-                return self.enters(folder);
+            let named = self.by_name(folder, true, false).is_some();
+            let shape = !named && self.shape(folder, aloud);
+            if !shape && !self.enters(folder) {
+                return false;
             }
+            let why = match shape || named {
+                true => shape.then_some(Why::GitDirectory),
+                false => match self.record_of(folder) {
+                    Within::Exported => Some(Why::Exported),
+                    Within::Unread => Some(Why::RecordUnread),
+                    Within::Open | Within::Unfinished { .. } => None,
+                },
+            };
+            let Some(why) = why else { return true };
             // Where git tracks a file of it, the folder is not left out whole.
             let tracked = self.listed.items.range([folder, b"/"].concat()..).next().is_some_and(|(path, _)| path.starts_with(folder) && path.get(folder.len()) == Some(&b'/'));
-            if tracked { self.leave(path, false, Why::GitDirectory) } else { self.leave(folder, true, Why::GitDirectory) };
+            if tracked { self.leave(path, false, why) } else { self.leave(folder, true, why) };
             false
         })
     }
@@ -971,6 +1223,8 @@ struct Tree {
     git: Git,
     /// The folder's path from the root, empty at the root.
     prefix: Vec<u8>,
+    /// The format of the repository's ids.
+    format: Format,
 }
 
 /// One path of the index.
@@ -1001,7 +1255,7 @@ impl Tree {
         if self.prefix.is_empty() {
             return Ok(None);
         }
-        let answer = self.git.asked(&["check-ignore", "-v", "-z", "--stdin"], b".\0")?;
+        let answer = self.git.asked_with_no_word(&["check-ignore", "-v", "-z", "--stdin"], b".\0")?;
         Ok(answer.and_then(|answer| lines_named(&answer).into_iter().next()).map(|(_, line)| line))
     }
 
@@ -1037,7 +1291,7 @@ impl Tree {
         let (mut tracked, mut unmerged) = (Vec::new(), BTreeSet::new());
         for record in self.records(&listing)? {
             let Some((entry, stage)) = tracked_of(record) else {
-                return Err(Refused::Git { found: self.git.found.clone(), failure: skep_git::Error::Unreadable { record: record.escape_ascii().to_string() } });
+                return Err(self.git.refusal(skep_git::Error::Unreadable { record: record.escape_ascii().to_string() }));
             };
             if stage == 0 {
                 tracked.push(entry);
@@ -1097,6 +1351,25 @@ impl Tree {
         })
     }
 
+    /// Returns those of `folders`, each with a file in it that git tracks, that
+    /// a `.gitignore` leaves out by a line for the folder itself, and none that
+    /// stands beneath another so left out: nothing is taken back there
+    /// (TREE-RECORD-1048).
+    fn left_out_themselves(&self, folders: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, Refused> {
+        if folders.is_empty() {
+            return Ok(Vec::new());
+        }
+        let above = |folder: &Vec<u8>| folders_above(folder).filter(|above| !above.is_empty()).map(<[u8]>::to_vec).collect::<Vec<Vec<u8>>>();
+        let asked: BTreeSet<Vec<u8>> = folders.iter().flat_map(|folder| above(folder).into_iter().chain([folder.clone()])).collect();
+        let input: Vec<u8> = asked.iter().flat_map(|folder| [b"./", &folder[..], b"\0"].concat()).collect();
+        // The index holds a file of each, and git says nothing of such a path
+        // unless it is told to pass the index over.
+        let answer = self.git.asked_with_no_word(&["check-ignore", "-v", "-z", "--no-index", "--stdin"], &input)?.unwrap_or_default();
+        let named: BTreeMap<Vec<u8>, IgnoredBy> = lines_named(&answer).into_iter().filter_map(|(path, line)| Some((path.strip_prefix(b"./")?.to_vec(), line))).collect();
+        let by_gitignore = |folder: &Vec<u8>| named.get(folder).is_some_and(|line| super::is_ignore_file(&line.file));
+        Ok(folders.iter().filter(|folder| by_gitignore(folder) && !above(folder).iter().any(|above| named.contains_key(above))).cloned().collect())
+    }
+
     /// Tells, of each path git leaves out, the line it goes by.
     ///
     /// It is for the person's screen: where git gives no line for one, its
@@ -1118,27 +1391,32 @@ impl Tree {
         }
     }
 
-    /// Sets what the walk took beside the commit HEAD names; the second is
-    /// what the commit holds that neither the index nor the folder does.
-    fn against(&self, at: AtHead, listed: &Listed, read: &Read, rule: &Rule, format: Format) -> Result<(Head, Vec<Vec<u8>>), Refused> {
-        let mut whole = self.prefix.is_empty() && listed.absent.is_empty() && listed.sparse.is_empty();
-        let mut held = BTreeSet::new();
-        let (mut changed, mut gone, mut same_mode) = (Vec::new(), Vec::new(), BTreeMap::new());
+    /// Sets what the walk took beside the commit HEAD names; the second is what
+    /// git tracks that stands neither there nor in the folder.
+    fn against(&self, at: AtHead, listed: &Listed, read: &Read, rule: &Rule) -> Result<(Head, BTreeSet<Vec<u8>>), Refused> {
+        let mut whole = self.prefix.is_empty() && listed.sparse.is_empty() && self.goes_by_the_commits_lists(&at, listed);
+        let (mut held, mut submodules) = (BTreeSet::new(), BTreeSet::new());
+        let (mut changed, mut lacks, mut same_mode) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
         for entry in at.listing {
             let Some(path) = beneath(&entry.path, &self.prefix) else { continue };
-            held.insert(path.to_vec());
             if entry.kind != skep_git::Kind::Blob {
+                submodules.insert(path.to_vec());
                 continue;
             }
+            held.insert(path.to_vec());
             let Some(item) = listed.items.get(path) else {
-                match folders_above(path).chain([path]).find_map(|path| listed.left_out.get(path)) {
-                    // The rule leaves it out of the commit too.
-                    Some((_, Why::Skeps | Why::Name(_) | Why::Excluded { .. })) => {}
+                let of_skeps = |line: &IgnoredBy| line.file.rsplit(|b| *b == b'/').next() == Some(Name::Skepignore.as_str().as_bytes());
+                match folders_above(path).chain([path]).find_map(|path| listed.left_out.get(path)).map(|(_, why)| why) {
+                    // The rule leaves it out of the commit too, by the same
+                    // lists.
+                    Some(Why::Skeps | Why::Name(_) | Why::Excluded { .. }) => {}
+                    Some(Why::Ignored(line)) if of_skeps(line) => {}
                     Some(_) => whole = false,
+                    None if listed.leaves_out(path, rule) => {}
                     None => {
                         whole = false;
-                        if !listed.absent.contains(path) && !listed.sparse.contains(path) {
-                            gone.push(path.to_vec());
+                        if !listed.sparse.contains(path) {
+                            lacks.insert(path.to_vec());
                         }
                     }
                 }
@@ -1146,52 +1424,118 @@ impl Tree {
             };
             let reading = read.get(path).and_then(|(_, reading)| reading.as_ref());
             let (mode_is, id) = match (&item.kind, reading) {
-                (ItemKind::Symlink { target }, _) => (entry.mode == 0o120_000, blob_id(format, target)),
-                (ItemKind::File { executable }, reading) => (entry.mode != 0o120_000 && *executable == (entry.mode & 0o100 != 0), reading.map(|reading| reading.id.clone()).unwrap_or_default()),
+                (ItemKind::Symlink { target }, _) => (entry.mode == 0o120_000, Some(blob_id(self.format, target))),
+                (ItemKind::File { executable }, reading) => (entry.mode != 0o120_000 && *executable == (entry.mode & 0o100 != 0), reading.and_then(|reading| reading.id.clone())),
             };
-            if mode_is && id == entry.id {
+            if mode_is && id.as_ref() == Some(&entry.id) {
                 continue;
             }
             whole = false;
             // One the cap leaves out is not coming in, so it is not said to
             // differ.
             if reading.is_none_or(|reading| rule.upload(path, reading).is_ok()) {
-                changed.push(path.to_vec());
+                changed.insert(path.to_vec());
                 if mode_is && reading.is_some() {
                     same_mode.insert(path.to_vec(), entry.id);
                 }
             }
         }
-        let (converted, unfiltered) = self.converted(same_mode)?;
-        let hidden = changed.iter().filter(|path| listed.hushed.contains(*path) && !converted.contains(path)).cloned().collect();
+        let Stored { converted, filtered, unasked } = self.stored(same_mode)?;
+        let hushed = |path: &&Vec<u8>| listed.hushed.contains(*path);
+        let known: BTreeSet<&Vec<u8>> = converted.iter().chain(&filtered).chain(unasked.iter().map(|(path, _)| path)).collect();
+        let edits: Vec<&Vec<u8>> = changed.iter().filter(|path| !known.contains(path)).collect();
+
         let comes_in = |path: &[u8]| read.get(path).and_then(|(_, reading)| reading.as_ref()).is_none_or(|reading| rule.upload(path, reading).is_ok());
-        let new: Vec<&Vec<u8>> = listed.items.keys().filter(|path| !held.contains(*path) && comes_in(path)).collect();
-        whole &= new.is_empty();
-        let head = Head { commit: at.commit, reference: at.reference, whole, changed, converted, hidden, unfiltered, new_files: new.len() as u64, new: named_whole(&new, &held) };
-        Ok((head, gone))
+        let mut new: BTreeSet<Vec<u8>> = listed.items.keys().filter(|path| !held.contains(*path) && comes_in(path)).cloned().collect();
+        // What took a submodule's place, the path itself or a folder of files.
+        let in_its_place = |path: &Vec<u8>| submodules.contains(path) || folders_above(path).any(|folder| submodules.contains(folder));
+        let for_a_submodule: BTreeSet<Vec<u8>> = new.iter().filter(|path| in_its_place(path)).cloned().collect();
+        new.retain(|path| !for_a_submodule.contains(path));
+        whole &= new.is_empty() && for_a_submodule.is_empty();
+
+        let absent = listed.absent.iter().filter(|path| !held.contains(*path)).cloned().collect();
+        let beside: BTreeSet<Vec<u8>> = listed.items.keys().chain(&listed.absent).chain(&listed.sparse).chain(&held).cloned().collect();
+        let listing = |paths: BTreeSet<Vec<u8>>| Listing::among(paths, &beside);
+        let of = |paths: Vec<&Vec<u8>>| listing(paths.into_iter().cloned().collect());
+        let head = Head {
+            commit: at.commit,
+            reference: at.reference,
+            whole,
+            edited: of(edits.iter().copied().filter(|path| !hushed(path)).collect()),
+            hidden: of(edits.iter().copied().filter(hushed).collect()),
+            filtered: of(filtered.iter().filter(|path| !hushed(path)).collect()),
+            hidden_filtered: of(filtered.iter().filter(hushed).collect()),
+            converted: of(converted.iter().collect()),
+            unasked,
+            new: listing(new),
+            for_a_submodule: listing(for_a_submodule),
+            lacks: listing(lacks),
+            changed: changed.into_iter().collect(),
+        };
+        Ok((head, absent))
     }
 
-    /// Returns which of the files, each with the id the commit holds there,
-    /// git would store as the commit does, and which a filter failed on.
+    /// Returns whether the `.skepignore` files that the walk went by are the
+    /// commit's own, each as the commit holds it: what they leave out they then
+    /// leave out of the commit too (TREE-RECORD-1037).
+    fn goes_by_the_commits_lists(&self, at: &AtHead, listed: &Listed) -> bool {
+        let list = |entry: &&skep_git::Entry| entry.path.rsplit(|b| *b == b'/').next() == Some(Name::Skepignore.as_str().as_bytes());
+        let held: BTreeMap<&[u8], &str> = at.listing.iter().filter(list).map(|entry| (&entry.path[..], entry.id.as_str())).collect();
+        let read = |path: &[u8]| listed.lists.get(path).map(String::as_str);
+        listed.lists.iter().all(|(path, id)| held.get(&path[..]) == Some(&id.as_str()))
+            && held.iter().all(|(path, id)| read(path) == Some(*id) || folders_above(path).any(|folder| listed.left_out.get(folder).is_some_and(|(whole, _)| *whole)))
+    }
+
+    /// Returns what git would store of each of the files, beside the id that
+    /// the commit holds there.
     ///
-    /// Each is asked by itself, so that a filter that fails is told by its
-    /// file and stops no other. Nothing is stored.
-    fn converted(&self, files: BTreeMap<Vec<u8>, String>) -> Result<(Vec<Vec<u8>>, Unfiltered), Refused> {
-        let (mut converted, mut unfiltered) = (Vec::new(), Vec::new());
+    /// Git is asked for no file for which an attribute names a filter: the
+    /// filter is a program that the repository's settings name
+    /// (TREE-RECORD-1820). The others are asked one by one, so that one it
+    /// fails on is told by its path and stops no other. Nothing is stored.
+    fn stored(&self, files: BTreeMap<Vec<u8>, String>) -> Result<Stored, Refused> {
+        let mut stored = Stored { converted: BTreeSet::new(), filtered: self.with_a_filter(files.keys())?, unasked: Vec::new() };
         for (path, id) in files {
+            if stored.filtered.contains(&path) {
+                continue;
+            }
             let named = std::ffi::OsString::from_vec([b"--path=", &path[..]].concat());
             match self.git.repository.run([OsStr::new("hash-object"), &named, OsStr::new("--"), OsStr::from_bytes(&path)]) {
                 Ok(output) => {
                     if output.stdout.trim_ascii() == id.as_bytes() {
-                        converted.push(path);
+                        stored.converted.insert(path);
                     }
                 }
-                Err(skep_git::Error::Failed { said, .. }) => unfiltered.push((path, said.trim().to_string())),
+                Err(skep_git::Error::Failed { said, .. }) => stored.unasked.push((path, said.trim().to_string())),
                 Err(failure) => return Err(self.git.refusal(failure)),
             }
         }
-        Ok((converted, unfiltered))
+        Ok(stored)
     }
+
+    /// Returns those of `paths` for which an attribute names a filter, by one
+    /// call for all of them.
+    fn with_a_filter<'p>(&self, paths: impl Iterator<Item = &'p Vec<u8>>) -> Result<BTreeSet<Vec<u8>>, Refused> {
+        let input: Vec<u8> = paths.flat_map(|path| [&path[..], b"\0"].concat()).collect();
+        if input.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let answer = self.git.asked(&["check-attr", "-z", "--stdin", "filter"], &input)?.unwrap_or_default();
+        let fields: Vec<&[u8]> = answer.split(|b| *b == 0).collect();
+        // Set with no value, or unset, it names none.
+        let names_one = |value: &[u8]| ![&b"unspecified"[..], b"unset", b"set"].contains(&value);
+        Ok(fields.as_chunks().0.iter().filter(|[_, _, value]: &&[&[u8]; 3]| names_one(value)).map(|[path, ..]| path.to_vec()).collect())
+    }
+}
+
+/// What git would store of some files that differ from the commit's.
+struct Stored {
+    /// Those it would store as the commit does.
+    converted: BTreeSet<Vec<u8>>,
+    /// Those it was not asked of, an attribute naming a filter.
+    filtered: BTreeSet<Vec<u8>>,
+    /// Those it failed on, each with its words.
+    unasked: Vec<(Vec<u8>, String)>,
 }
 
 /// Reads one record of the index's listing, and its stage.
@@ -1232,18 +1576,4 @@ fn lines_named(answer: &[u8]) -> Vec<(Vec<u8>, IgnoredBy)> {
 /// Returns `path` from `folder`, where it stands beneath it.
 fn beneath<'p>(path: &'p [u8], folder: &[u8]) -> Option<&'p [u8]> {
     if folder.is_empty() { Some(path) } else { path.strip_prefix(folder)?.strip_prefix(b"/") }
-}
-
-/// Returns the names of `new`, the topmost folder that `held` has nothing of
-/// in the place of all beneath it, with a slash at its end.
-fn named_whole(new: &[&Vec<u8>], held: &BTreeSet<Vec<u8>>) -> Vec<Vec<u8>> {
-    let holds = |folder: &[u8]| held.range([folder, b"/"].concat()..).next().is_some_and(|path| path.starts_with(folder) && path.get(folder.len()) == Some(&b'/'));
-    let names: BTreeSet<Vec<u8>> = new
-        .iter()
-        .map(|path| {
-            let whole = folders_above(path).filter(|folder| !folder.is_empty() && !holds(folder)).last();
-            whole.map_or_else(|| path.to_vec(), |folder| [folder, b"/"].concat())
-        })
-        .collect();
-    names.into_iter().collect()
 }

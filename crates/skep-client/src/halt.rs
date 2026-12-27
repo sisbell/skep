@@ -97,12 +97,22 @@ pub struct Refused {
     pub body: Value,
 }
 
+/// The code of a refusal that names none.
+pub(crate) const UNNAMED: &str = "http_error";
+
 impl Refused {
     /// Returns whether the board was busy and took nothing of the request: a
     /// retry-class refusal, a `503` other than `index_failed`, which the same
     /// request may pass in a while (wire.md §HTTP status codes).
     pub fn is_busy(&self) -> bool {
         self.status == 503 && self.code != "index_failed"
+    }
+
+    /// Returns whether the board itself gave the verdict: one that names no
+    /// `error` is another's between the two, a gateway's, and says nothing of
+    /// what the board did.
+    pub fn is_the_boards(&self) -> bool {
+        self.code != UNNAMED
     }
 
     /// Returns the token in the `code:detail` convention.

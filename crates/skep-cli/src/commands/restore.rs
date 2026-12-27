@@ -26,6 +26,13 @@
 //! as `skep merge --undo` would, and a restore to any other state leaves
 //! the landing standing.
 //!
+//! **No restore writes in a look** (TREE-RECORD-1749): not in its tree, not in
+//! the draft that holds every word of it, not in a file's draft, and not in one
+//! that a stopped import had filled and not named yet, whether or not the look
+//! was given up. The words of a look stand once and its files' drafts window
+//! them, so a restore of one would change what the others show. It is refused
+//! before the draft's past is read, exit 3.
+//!
 //! **The way back.** The report's `as_of` is the position the draft stood
 //! at before the restore — the one that puts the restore back, since the
 //! command has no undo stack: `skep restore --draft <S> --at <as_of>`.
@@ -55,6 +62,8 @@ use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::history::{past, restore as make_current, written_ispans, Past, Restored};
 use skep_client::store::{KeySelector, KeyStore, Purpose};
+use skep_client::tree::home::{of_a_look, OfALook};
+use skep_client::tree::read::Refusal;
 
 use super::{
     board_of, data_verbatim, key_named, principal_or_bound, refused, select_key, store_of, talk,
@@ -144,6 +153,12 @@ pub fn restore(c: &CommandLine) -> Result<(), Stop> {
 /// the halt a write stdout refuses comes to.
 fn run(board: &Board, session: &Session<'_>, asked: &Asked) -> Result<(), Stop> {
     let Asked { draft, at } = asked;
+    if let Some(of) = of_a_look(board, session.token(), &draft.to_string()).map_err(|refusal| match refusal {
+        Refusal::Halt(halt) => halt,
+        refusal => Halt::face("whether the draft is one of a look was not read", refusal.to_string(), "nothing was written; run the same line again"),
+    })? {
+        return Err(in_a_look(draft, &of).into());
+    }
     talk(format!("restoring {draft} to how it stood at position {at}, at {}", board.dialed()));
     let p = past(board, session.token(), draft, *at).map_err(|r| refused(r, Step::Restore))?;
     say_past(&p);
@@ -151,6 +166,22 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked) -> Result<(), Stop> 
     say_restored(&p, &restored);
     data_verbatim(report(&p, &restored)?.to_string().as_bytes())?;
     Ok(())
+}
+
+/// Returns the refusal of a restore of a look's own draft, which names the look
+/// where the board says which it is.
+fn in_a_look(draft: &Address, of: &OfALook) -> Halt {
+    let (what, look) = match of {
+        OfALook::Tree => (format!("{draft} is a private look at a project's files"), None),
+        OfALook::Record(tree) => (format!("{draft} holds the words of a private look at a project's files"), tree.as_ref()),
+        OfALook::File(tree) => (format!("{draft} is a file of a private look at a project"), Some(tree)),
+        OfALook::Unnamed(tree) => (format!("{draft} is what a stopped import of a private look left of a file"), Some(tree)),
+    };
+    Halt::face(
+        look.map_or_else(|| what.clone(), |tree| format!("{what}, {tree}")),
+        "a look is for reading, and no act writes in it",
+        "nothing was written; to see the project as it now is, import it again with `--private`, which makes another look beside this one",
+    )
 }
 
 /// Says the statement before the write: what the draft held at the

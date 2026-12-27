@@ -26,16 +26,19 @@
 //! since the oldest of the trees asked about.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::address::{account_of, doc_1_of};
 use crate::board::answers::{metadata, testimony};
-use crate::board::frames::{self, T_PATH, T_REPLACES, T_SNAPSHOT, T_TITLE, T_TREE_DESIGNATION};
-use crate::board::{read_list, ChangesQuery, LinkValue, Rejection, Walked};
+use crate::halt::Halt;
+use crate::board::frames::{self, T_EXECUTABLE, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
+use crate::board::{link_values, read_list, whole_image, whole_image_read, Answer, Board, ChangesQuery, LinkValue, Rejection, Token, Walked};
 use crate::meta::{self, content, own_document, End, Form, FormFault};
-use crate::publication::StoredIspan;
+use crate::publication::{tree_records, Door, Fault, StoredIspan};
 
-use super::read::{home_of, record_of, too_large, Asked, Folded, Reached, Reader, Refusal, Statement, StatementFault};
+use super::read::{home_of, record_of, too_large, Asked, Folded, OutsideKey, Reached, Reader, Refusal, Statement, StatementFault};
 use super::state::Tree;
+use super::typed::{Settings, Typed};
 
 /// The word a tree with a state is listed under, in the place of how far an
 /// import of it came.
@@ -128,6 +131,15 @@ impl Came {
         match self {
             Came::Finished { snapshot, at } => Some((snapshot, *at)),
             Came::Short(_) => None,
+        }
+    }
+
+    /// Returns where an import of the tree stopped, as it is told; `None` where
+    /// none did.
+    pub fn stopped(&self) -> Option<&'static str> {
+        match self {
+            Came::Short(reached) if reached.is_stopped() => reached.stopped(),
+            _ => None,
         }
     }
 
@@ -286,6 +298,23 @@ pub fn words_of(reader: &mut Reader<'_>, document: &str) -> Result<Option<Kept>,
     Ok(None)
 }
 
+/// A statement that does not read, with what can be told of it all the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unstated {
+    /// What is wrong with it.
+    pub fault: StatementFault,
+    /// What it says that the tree was made of, where that much reads.
+    pub key: Option<OutsideKey>,
+    /// The build that wrote it, where that reads.
+    pub by: Option<String>,
+}
+
+impl From<StatementFault> for Unstated {
+    fn from(fault: StatementFault) -> Unstated {
+        Unstated { fault, key: None, by: None }
+    }
+}
+
 /// Returns what the record of each of `listed` states, in their order: `None`
 /// where nothing leads to a statement.
 ///
@@ -297,20 +326,25 @@ pub fn words_of(reader: &mut Reader<'_>, document: &str) -> Result<Option<Kept>,
 ///
 /// What fails of a read, but for a statement that is withheld or missing,
 /// which is said of its own tree.
-pub fn stated(reader: &Reader<'_>, listed: &[Listed]) -> Result<Vec<Option<Result<Statement, StatementFault>>>, Refusal> {
+pub fn stated(reader: &Reader<'_>, listed: &[Listed]) -> Result<Vec<Option<Result<Statement, Unstated>>>, Refusal> {
     let asked: Vec<Option<StoredIspan>> = listed.iter().map(Listed::statement).collect();
     let spans: Vec<&StoredIspan> = asked.iter().flatten().collect();
     let read = |spans: &[&StoredIspan]| reader.words("a tree's statement", 0, &spans.iter().map(|span| std::slice::from_ref(*span)).collect::<Vec<_>>());
-    let of = |bytes: &Vec<u8>| Statement::of(bytes);
-    let mut read_all: Vec<Result<Statement, StatementFault>> = Vec::with_capacity(spans.len());
+    let of = |bytes: &Vec<u8>| {
+        Statement::of(bytes).map_err(|fault| {
+            let (key, by) = Statement::key_alone(bytes);
+            Unstated { fault, key, by }
+        })
+    };
+    let mut read_all: Vec<Result<Statement, Unstated>> = Vec::with_capacity(spans.len());
     match read(&spans) {
         Ok(values) => read_all.extend(values.iter().map(of)),
         Err(Refusal::Withheld { .. } | Refusal::NoWords { .. }) => {
             for span in &spans {
                 read_all.push(match read(&[span]) {
-                    Ok(values) => values.first().map_or(Err(StatementFault::NotAnObject), of),
-                    Err(Refusal::Withheld { address }) => Err(StatementFault::Withheld { record: address }),
-                    Err(Refusal::NoWords { address }) => Err(StatementFault::Nothing { address }),
+                    Ok(values) => values.first().map_or(Err(StatementFault::NotAnObject.into()), of),
+                    Err(Refusal::Withheld { address }) => Err(StatementFault::Withheld { record: address }.into()),
+                    Err(Refusal::NoWords { address }) => Err(StatementFault::Nothing { address }.into()),
                     Err(refusal) => return Err(refusal),
                 });
             }
@@ -321,6 +355,130 @@ pub fn stated(reader: &Reader<'_>, listed: &[Listed]) -> Result<Vec<Option<Resul
     Ok(asked.iter().map(|span| span.as_ref().and_then(|_| read_all.next())).collect())
 }
 
+/// What its owner can do with a tree whose import stopped, each as a line to
+/// type (TREE-RECORD-1338, SOURCE-CLIENT-1307).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaysOn {
+    /// The line that goes on with it, and where it is typed: no record holds a
+    /// path, so the folder is told by its name, and of a commit any clone that
+    /// holds it does. `None` where nothing ties the tree to a source, or its
+    /// record does not read.
+    pub goes_on: Option<(TypedIn, String)>,
+    /// The line that gives it up.
+    pub gives_up: String,
+}
+
+/// Where a line is to be typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypedIn {
+    /// In the folder of this name that the import was made of, which stood at
+    /// the commit whose id this is where one is given.
+    Folder {
+        /// Its own name.
+        name: Vec<u8>,
+        /// The commit.
+        commit: Option<String>,
+    },
+    /// In a clone that holds the commit of this id.
+    Clone(String),
+}
+
+/// Returns the ways on from the stopped tree `listed`, by what its record
+/// states; `settings` stand behind each line. `None` where its import did not
+/// stop.
+pub fn ways_on(listed: &Listed, stated: Option<&Result<Statement, Unstated>>, settings: &Settings) -> Option<WaysOn> {
+    if !listed.came.is_stopped() {
+        return None;
+    }
+    let here = |commit: Option<&str>| Typed::over(Path::new("."), commit, settings.clone());
+    let goes_on = match stated {
+        Some(Ok(statement)) if !listed.tree.published && statement.unknown.is_empty() => statement.key.as_ref().map(|key| match key {
+            OutsideKey::Folder { name, .. } => (TypedIn::Folder { name: name.clone(), commit: statement.commit.clone() }, here(None).goes_on()),
+            OutsideKey::Commit { id } => (TypedIn::Clone(id.clone()), here(Some(id)).goes_on()),
+        }),
+        _ => None,
+    };
+    Some(WaysOn { goes_on, gives_up: here(None).gives_up_tree(&listed.tree.address) })
+}
+
+/// What a document is of a look, in which no act writes (TREE-RECORD-1749).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfALook {
+    /// It is the look's own tree.
+    Tree,
+    /// It is the draft that holds every word of one; the tree where a link says
+    /// which.
+    Record(Option<String>),
+    /// It is the draft of one file of the look at this address.
+    File(String),
+    /// It holds nothing but words of the record of a look whose import stopped,
+    /// at this address: what that left of a file, with no name yet.
+    Unnamed(String),
+}
+
+/// Returns what the draft `document` is of a look, given up or not; `None`
+/// where it is of none.
+///
+/// **Cost.** Up to four queries; one page of the draft's arrangement and those
+/// again for the document its words are of, where it holds words of one other
+/// alone; and, of that one's tree, the reads that say whether it has a state.
+///
+/// # Errors
+///
+/// What fails of a read: none is taken for a draft of no look (SP-14).
+pub fn of_a_look(board: &Board, token: &Token, document: &str) -> Result<Option<OfALook>, Refusal> {
+    let mut reader = Reader::new(board, Some(token));
+    // A look's own designation is the first link that is homed in it, and says
+    // so once it was taken back too.
+    let first = format!("{document}.0.2.1");
+    let designated = link_values(&[first], |frame| reader.list(frame), too_large)?.pop().flatten();
+    if designated.is_some_and(|value| value.typed_exactly(T_TREE_DESIGNATION) && value.to_exactly(document)) && !reader.tree(document)?.published {
+        return Ok(Some(OfALook::Tree));
+    }
+    if let Some(tree) = record_of_a_tree(board, token, document)? {
+        return Ok(Some(OfALook::Record(tree)));
+    }
+    if let Some(Kept { tree, .. }) = words_of(&mut reader, document)? {
+        return Ok(Some(OfALook::File(tree)));
+    }
+    let entry = reader.metadata(document)?.ok_or_else(|| Refusal::NoDocument { address: document.to_string() })?;
+    let count = metadata(&entry).and_then(|meta| meta.own_count).ok_or_else(|| Refusal::shape("doc_metadata"))?;
+    if count == 0 {
+        return Ok(None);
+    }
+    let answer = match whole_image_read(board, Some(token), &frames::image(document, 1, count)).map_err(Refusal::Halt)? {
+        Answer::Document(answer) => answer,
+        Answer::Closed => return Err(Refusal::SessionEnded),
+    };
+    if let Some(rejection) = Rejection::of(&answer) {
+        return Err(Refusal::of(&rejection, document, &answer));
+    }
+    let image = whole_image(&answer).ok_or_else(|| Refusal::shape("image"))?;
+    let held: BTreeSet<Option<String>> = image.ispans().iter().map(|ispan| StoredIspan { chain: ispan.prefix.clone(), first: ispan.first, width: ispan.width }.document()).collect();
+    let mut held = held.into_iter();
+    let (Some(Some(of)), None) = (held.next(), held.next()) else { return Ok(None) };
+    if of == document || account_of(&of) != account_of(document) {
+        return Ok(None);
+    }
+    let Some(Some(tree)) = record_of_a_tree(board, token, &of)? else { return Ok(None) };
+    let of_it = reader.tree(&tree)?;
+    let stands = !reader.every_in(std::slice::from_ref(&tree), &[T_SNAPSHOT])?.is_empty();
+    Ok((!of_it.published && !stands).then_some(OfALook::Unnamed(tree)))
+}
+
+/// Returns whether `document` is a tree's record, and of which where a link
+/// says so.
+fn record_of_a_tree(board: &Board, token: &Token, document: &str) -> Result<Option<Option<String>>, Refusal> {
+    let door = Door::new(board, token);
+    let asked = BTreeSet::from([document.to_string()]);
+    let mut records = tree_records(&door, &asked).map_err(|fault| match fault {
+        Fault::Halt(halt) => Refusal::Halt(halt),
+        Fault::SessionEnded => Refusal::SessionEnded,
+        fault => Refusal::Halt(Halt::face("whether the draft is a file tree's record was not read", fault.to_string(), "nothing was written; run the same line again")),
+    })?;
+    Ok(records.remove(document))
+}
+
 /// Fills in the newest write of each of `listed` that the board's feed tells
 /// (TREE-RECORD-1425): of the tree, of its record, and, while it has no state,
 /// of a document that holds words of its record.
@@ -328,9 +486,12 @@ pub fn stated(reader: &Reader<'_>, listed: &[Listed]) -> Result<Vec<Option<Resul
 /// It is for a person to judge by, whether an import that has no snapshot has
 /// stopped or is still going on, and says nothing of what counts.
 ///
-/// **Cost.** One page of the feed for each 4,096 rows the account has written
-/// since the oldest of the trees was made, and one query more for each tree
-/// with a record and no state.
+/// The feed is read from the newest link of the tree on, and never from before
+/// it: a link is a write of its own, so what is older says nothing here.
+///
+/// **Cost.** One page of the trees' links for each 4,096; one page of the feed
+/// for each 4,096 rows the account has written since the earliest of their
+/// newest links; and one query more for each tree with a record and no state.
 ///
 /// # Errors
 ///
@@ -338,7 +499,19 @@ pub fn stated(reader: &Reader<'_>, listed: &[Listed]) -> Result<Vec<Option<Resul
 /// memory is read from there, and a tree whose writes all stand before it is
 /// left with none.
 pub fn newest_writes(reader: &Reader<'_>, account: &str, listed: &mut [Listed]) -> Result<(), Refusal> {
-    let Some(first) = listed.iter().map(|listed| listed.started.map_or(0, |started| started.at)).min() else { return Ok(()) };
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let homes: Vec<String> = listed.iter().map(|listed| listed.tree.address.clone()).collect();
+    let mut last: BTreeMap<String, u64> = BTreeMap::new();
+    for (link, value) in reader.every_in(&homes, &[T_TREE_DESIGNATION, T_TITLE, T_PATH, T_EXECUTABLE, T_SYMLINK, T_PIECE, T_SNAPSHOT])? {
+        if let (Some(home), Some(at)) = (home_of(&link), value.at) {
+            let last = last.entry(home.to_string()).or_default();
+            *last = at.max(*last);
+        }
+    }
+    let of_tree = |listed: &Listed| last.get(&listed.tree.address).copied().or(listed.started.map(|started| started.at)).unwrap_or_default();
+    let first = listed.iter().map(of_tree).min().unwrap_or_default();
     let mut whose: BTreeMap<String, usize> = BTreeMap::new();
     for (k, listed) in listed.iter().enumerate() {
         whose.insert(listed.tree.address.clone(), k);

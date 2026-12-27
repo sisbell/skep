@@ -38,6 +38,7 @@ use crate::hex;
 use crate::sheet::shell_word;
 use crate::text::MAX_DRAFT_POSITIONS;
 use crate::tree::names::{Entry, Names};
+use crate::tree::plan::arm_word;
 use crate::tree::plan::said::{bytes, sentence};
 use crate::tree::read::{Found, LeftOutBy, Notice};
 use crate::tree::record::{Base, Fault, Hash, Held, Kind, CONFIG, FOLDER};
@@ -138,7 +139,7 @@ impl Row {
 
     /// Returns the row of a copy where no state was read: which act brings it in
     /// goes by what the state has at its path.
-    pub(super) fn with_no_state(copy: Kept, chain: Option<&str>) -> Row {
+    pub(in crate::tree) fn with_no_state(copy: Kept, chain: Option<&str>) -> Row {
         let of_this_board = copy.base.as_ref().zip(chain).map(|(made, chain)| made.board.1 == chain);
         Row { copy, acts: Vec::new(), note: None, earlier: true, of_this_board }
     }
@@ -200,7 +201,7 @@ impl Row {
 
     /// Says where the copy stands, what it was made from, that it is the only
     /// one, and what brings it in (SOURCE-CLIENT-1097).
-    fn line(&self) -> String {
+    pub(in crate::tree) fn line(&self) -> String {
         let copy = &self.copy;
         let at = shown(copy.at.as_bytes());
         let mut line = match (&copy.path, self.earlier) {
@@ -236,7 +237,7 @@ impl Row {
         line + &named(&self.acts, if self.note.is_some() { "" } else { "To bring it in: " })
     }
 
-    fn value(&self) -> Value {
+    pub(in crate::tree) fn value(&self) -> Value {
         let copy = &self.copy;
         let base = copy.base.as_ref().map(|made| {
             let target = match &made.entry.kind {
@@ -338,37 +339,30 @@ fn several(n: usize, one: &str, more: &str) -> String {
 /// Returns the parts of the rule that left anything out, by the words that a
 /// record has for them (TREE-RECORD-1072).
 fn parts_of(left: &LeftOutBy) -> Vec<&'static str> {
-    use crate::tree::statement::{LEFT_OUT_BINARY, LEFT_OUT_EXCLUDE, LEFT_OUT_IGNORE, LEFT_OUT_KIND, LEFT_OUT_PATH};
-    let counts = &left.counts;
-    let arms = [(LEFT_OUT_PATH, counts.path), (LEFT_OUT_KIND, counts.kind), (LEFT_OUT_EXCLUDE, counts.exclude), (LEFT_OUT_IGNORE, counts.ignore), (LEFT_OUT_BINARY, counts.binary)];
-    arms.into_iter().filter(|(_, count)| *count > 0).map(|(arm, _)| arm).collect()
+    left.arms.iter().map(arm_word).collect()
 }
 
 /// Returns the rule by which a record says its paths were left out
 /// (TREE-RECORD-1071, TREE-RECORD-1632), and no number of them: a folder left
 /// out whole counts as one, so none tells how much a state lacks.
 fn rule_of(left: &LeftOutBy) -> String {
-    let (counts, options) = (&left.counts, &left.options);
+    let (arms, options) = (left.arms, &left.options);
     let mut rule = Vec::new();
-    if counts.path > 0 {
+    if arms.path {
         rule.push("those whose names git would not check out".to_string());
     }
-    if counts.kind > 0 {
+    if arms.kind {
         rule.push("those of a kind that no tree holds, a submodule, a pipe or an empty folder among them".to_string());
     }
-    if counts.exclude > 0 {
+    if arms.exclude {
         let patterns = options.exclude.iter().flatten().map(|pattern| shown(pattern)).collect::<Vec<String>>().join(", ");
         rule.push(format!("those that the patterns given take, {patterns}"));
     }
-    if counts.ignore > 0 {
+    if arms.ignore {
         rule.push("those that the ignore files take".to_string());
     }
-    if counts.binary > 0 {
-        let why = match (options.no_uploads, options.per_file_cap) {
-            (Some(true), _) => "for want of an upload, on a board that took none".to_string(),
-            (_, Some(cap)) => format!("past the {} that one file might have", bytes(cap)),
-            _ => "by their size".to_string(),
-        };
+    if arms.binary {
+        let why = options.per_file_cap.map_or_else(|| "by their size".to_string(), |cap| format!("past the {} that one file might have", bytes(cap)));
         rule.push(format!("those that are no text, {why}"));
     }
     rule.join("; ")
@@ -518,7 +512,7 @@ impl Answer {
     /// (TREE-RECORD-1615).
     fn left_out_lines(&self, first: bool) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
-        for left in self.left_out.records.iter().filter(|left| left.counts.sum() > 0) {
+        for left in self.left_out.records.iter().filter(|left| !left.arms.is_empty()) {
             // An older record that speaks beside the state's own is named.
             let own = self.snapshot.as_ref().is_none_or(|state| state.snapshot == left.snapshot);
             let whose = if own { "its record".to_string() } else { format!("the record of {}, an earlier state of it,", left.snapshot) };
@@ -582,7 +576,6 @@ impl Answer {
                     "parts": parts_of(left),
                     "exclude": left.options.exclude.as_ref().map(|patterns| patterns.iter().map(|pattern| text_or_hex(pattern)).collect::<Vec<Value>>()),
                     "per_file_cap": left.options.per_file_cap,
-                    "no_uploads": left.options.no_uploads,
                 })
             })
             .collect();

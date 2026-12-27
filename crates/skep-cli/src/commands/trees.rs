@@ -1,98 +1,197 @@
 //! `skep trees`, the twenty-seventh command, over `skep_client::tree::home`:
 //! the trees an account holds, a row each (SOURCE-CLIENT-1129).
 //!
-//! **Whose.** The caller's own account, which the board seats the principal at,
-//! or the one `--account` names. A private tree is listed to whoever may read
-//! it and to no one else, and the list says nothing of one kept back. With
-//! `--account` and no key at hand the board is asked as a guest, and the
+//! **Whose.** The account that the line names, as its operand; else the
+//! caller's own, which the board seats the principal at. A private tree is
+//! listed to whoever may read it and to no one else, and the list says nothing
+//! of one kept back. With no key at hand the board is asked as a guest, and the
 //! sentence says so: a guest is answered the published trees alone.
 //!
-//! **What it prints.** On stdout a row a tree, in the order the board gives
-//! their designations; or with `--json` one document, `{account, trees,
-//! outcome, ending}`, each tree by the row an import's document gives it. On
-//! stderr one sentence, which says for the trees whose import stopped how one
-//! is gone on with and how it is given up.
+//! **Which board, and as whom.** What a flag says, then what the record of the
+//! folder says that the line is typed in, or of the nearest above it, then a
+//! variable (`settled`). A board that the record alone names, and that the
+//! store knows nothing of, is read as a guest (SOURCE-CLIENT-1745): with no
+//! account on the line, the one that holds the folder's tree is then listed.
+//!
+//! **What it prints.** On stdout the position it was read at, `as of N`, and a
+//! row a tree beneath it, in the order the board gives their designations; or
+//! with `--json` one document, `{account, as_of, trees, outcome, ending}`, each
+//! tree by the row an import's document gives it, a stopped one of the caller's
+//! own with its `ways`. The list takes several reads, and a tree may land
+//! between two of them, so the position is the oldest that any of them was
+//! answered at: nothing in the list is older. On stderr one sentence, and for
+//! each of the caller's own trees whose import stopped the two ways on, each as
+//! a line to type; or the giving up alone where nothing ties the tree to its
+//! files.
 //!
 //! A tree that has no state is listed all the same, with how far its import
 //! came and, in the document, its newest write, by which a person tells a stop
 //! from an import that is still going on (TREE-RECORD-1425). The feed is read
 //! for those alone.
 //!
+//! A secret that stands in a tree's name is struck out of all that is printed.
+//!
 //! It writes nothing. A read that fails ends it with no row, by the halt's own
-//! exit, so that no list stands which a failed read made short.
+//! exit, so that no list stands which a failed read made short; a board that is
+//! busy is asked again first, as at an import.
 
-use serde_json::json;
+use serde_json::{json, Value};
 use skep_client::address::account_of;
-use skep_client::dial::plaintext_non_loopback_warning;
+use skep_client::board::Board;
+use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
 use skep_client::halt::Halt;
-use skep_client::tree::home::{self, Listed};
-use skep_client::tree::plan::said;
-use skep_client::tree::read::{Reader, Refusal};
+use skep_client::leak_gate::OwnSecrets;
+use skep_client::store::FileStore;
+use skep_client::tree::home::{self, stated, ways_on, Listed, TypedIn, WaysOn};
+use skep_client::tree::plan::said::{self, document_without_secrets, without_secrets};
+use skep_client::tree::read::{Reached, Reader, Refusal};
+use skep_client::tree::record;
+use skep_client::tree::source::shown;
+use skep_client::tree::typed::Settings;
 
 use super::import::Asking;
-use super::{clipped, data, data_verbatim, talk, Stop};
+use super::settled::Settled;
+use super::{clipped, data, data_verbatim, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
+
+/// The trees of an account, each with the ways on from it where its import
+/// stopped and it is the caller's own.
+struct List {
+    account: String,
+    /// The oldest position that a read of it was answered at.
+    as_of: Option<u64>,
+    trees: Vec<(Listed, Option<WaysOn>)>,
+}
+
+/// As whom the board is asked.
+enum Asks {
+    /// As the account that the session is of.
+    Signed,
+    /// As a guest, for this reason.
+    Guest(String),
+}
 
 /// Lists the trees of an account.
 ///
 /// # Errors
 ///
-/// In this order: an `--account` that is no account's address, and a setting
-/// given badly, exit 2; the halt of the key's selection or of the handshake;
-/// what fails of a read; and the halt a write stdout refuses comes to.
+/// In this order: an operand that is no account's address, a setting given
+/// badly and the board named nowhere, exit 2; a folder's record that does not
+/// read; the halt of the key's selection or of the handshake; what fails of a
+/// read; and the halt a write stdout refuses comes to.
 pub fn trees(c: &CommandLine) -> Result<(), Stop> {
     let named = account(c)?;
-    let asking = Asking::of(c)?;
+    let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
+    let record = match record::nearest(&here) {
+        Ok(record) => record.map(|(_, config)| config),
+        // The line needs nothing of a record where it names the board.
+        Err(_) if c.value("--board").is_some() => None,
+        Err(fault) => return Err(Halt::face("the record of this folder does not read", fault.to_string(), "name the board with --board, and the record is not gone by").into()),
+    };
+    let settled = Settled::of(c, record.as_ref())?;
+    let Some(origin) = settled.origin.clone() else { return Err(Usage("--board (or SKEP_BOARD) is required".into()).into()) };
+    let store = store_of(c)?;
+    let unknown = settled.unknown_board(Some(&store))?.is_some();
+    let asking = Asking::at(c, Board::new(origin, PlainHttp::new()), settled.principal)?;
+    let _patiently = asking.board.patiently();
     if let Some(warning) = plaintext_non_loopback_warning(asking.board.dialed()) {
         talk(warning);
     }
-    let session = if named.is_some() && !asking.names_a_key()? { None } else { Some(asking.session()?) };
+    let asks = if unknown {
+        Asks::Guest("this folder's record alone names the board, and this key store has never signed in there: name the board with `--board` to sign in".to_string())
+    } else if settled.principal_by_the_record && !asking.has_a_key() {
+        Asks::Guest(format!("this folder's record names principal {}, whose key is not here", settled.principal.unwrap_or_default()))
+    } else if named.is_some() && !asking.names_a_key()? {
+        Asks::Guest("no key was named".to_string())
+    } else {
+        Asks::Signed
+    };
+    let session = if let Asks::Signed = asks { Some(asking.session()?) } else { None };
     let own = session.as_ref().map(|session| session.account().to_string());
-    let listed = match named.as_ref().or(own.as_ref()) {
+    let of_the_folder = record.as_ref().and_then(|config| account_of(&config.tree));
+    let listed = match named.or_else(|| own.clone()).or(of_the_folder) {
         Some(account) => {
-            let reader = Reader::new(&asking.board, session.as_ref().map(|session| session.token()));
-            read(&reader, account).map(|listed| (account.clone(), listed)).map_err(halt)
+            let mut settings = settled.settings;
+            // Typed in the folder of an import, a line needs no board; typed
+            // anywhere else it does.
+            settings.board.get_or_insert_with(|| asking.board.dialed().to_string());
+            read(&Reader::new(&asking.board, session.as_ref().map(|session| session.token())), account, own.as_deref(), &settings).map_err(halt)
         }
-        // Unreachable: with no account named a session stands.
-        None => Err(Halt::face("whose trees to list is not known", "no account was named and no session was opened", "name one with --account")),
+        // Unreachable: with no account named a session stands, or a record
+        // does.
+        None => Err(Halt::face("whose trees to list is not known", "no account was named and no session was opened", "name one: `skep trees <account>`")),
     };
     // A session the board did not close lapses by itself, and the list stands.
     let closed = session.and_then(|session| session.close().err());
-    let (account, listed) = listed?;
-    if c.switch("--json") {
-        let document = json!({"account": account, "trees": listed.iter().map(said::row).collect::<Vec<_>>(), "outcome": "done", "ending": "done"});
-        data_verbatim(document.to_string().as_bytes())?;
-    } else {
-        for tree in &listed {
-            data(said::line(tree))?;
-        }
+    let list = listed?;
+    prints(c, &list, &store)?;
+    for line in without_secrets(secrets(&store).beside(None), says(&list, own.as_deref(), &asks)) {
+        talk(line);
     }
-    talk(sentence(&account, own.as_deref(), &listed));
     if closed.is_some() {
         talk("The session was not closed, and lapses by itself.");
     }
     Ok(())
 }
 
+fn secrets(store: &FileStore) -> OwnSecrets {
+    store.own_secrets()
+}
+
 /// Returns the account the line names, where it names one.
 fn account(c: &CommandLine) -> Result<Option<String>, Usage> {
-    let Some(text) = c.value("--account") else { return Ok(None) };
+    let Some(text) = c.operand() else { return Ok(None) };
     if account_of(text).as_deref() != Some(text) {
-        return Err(Usage(format!("--account: '{}' is no account's address", clipped(text))));
+        return Err(Usage(format!("'{}' is no account's address: `skep trees [<account>]`", clipped(text))));
     }
     Ok(Some(text.to_string()))
 }
 
-/// Reads the list, and the newest write of each tree whose import stopped.
-fn read(reader: &Reader<'_>, account: &str) -> Result<Vec<Listed>, Refusal> {
-    let mut listed = home::trees(reader, account)?;
+/// Reads the list; the newest write of each tree whose import stopped, and the
+/// ways on from it where the account is `own`, the caller's.
+fn read(reader: &Reader<'_>, account: String, own: Option<&str>, settings: &Settings) -> Result<List, Refusal> {
+    let mut listed = home::trees(reader, &account)?;
     let short: Vec<usize> = (0..listed.len()).filter(|k| listed[*k].came.is_stopped()).collect();
     let mut stopped: Vec<Listed> = short.iter().map(|k| listed[*k].clone()).collect();
-    home::newest_writes(reader, account, &mut stopped)?;
-    for (k, tree) in short.into_iter().zip(stopped) {
-        listed[k] = tree;
+    home::newest_writes(reader, &account, &mut stopped)?;
+    let states = if own == Some(&account) { stated(reader, &stopped)? } else { Vec::new() };
+    let mut ways: Vec<Option<WaysOn>> = listed.iter().map(|_| None).collect();
+    for (n, k) in short.into_iter().enumerate() {
+        ways[k] = states.get(n).and_then(|stated| ways_on(&stopped[n], stated.as_ref(), settings));
+        listed[k] = stopped[n].clone();
     }
-    Ok(listed)
+    Ok(List { account, as_of: reader.oldest(), trees: listed.into_iter().zip(ways).collect() })
+}
+
+/// Prints the list on stdout: as a document, or as its position and its rows.
+fn prints(c: &CommandLine, list: &List, store: &FileStore) -> Result<(), Halt> {
+    let secrets = secrets(store);
+    let List { account, as_of, trees } = list;
+    if c.switch("--json") {
+        let rows: Vec<Value> = trees
+            .iter()
+            .map(|(tree, ways)| {
+                let mut row = said::row(tree);
+                row["ways"] = json!(ways.as_ref().map(ways_of));
+                row
+            })
+            .collect();
+        let mut document = json!({"account": account, "as_of": as_of, "trees": rows, "outcome": "done", "ending": "done"});
+        document_without_secrets(secrets.beside(None), &mut document);
+        return data_verbatim(document.to_string().as_bytes());
+    }
+    let position = as_of.map_or_else(|| "as of a position that the board did not say".to_string(), |at| format!("as of {at}"));
+    let rows = std::iter::once(position).chain(trees.iter().map(|(tree, _)| said::line(tree))).collect();
+    without_secrets(secrets.beside(None), rows).into_iter().try_for_each(data)
+}
+
+/// Returns the ways on from a tree as its row's member.
+fn ways_of(ways: &WaysOn) -> Value {
+    let goes_on = ways.goes_on.as_ref().map(|(typed, command)| match typed {
+        TypedIn::Folder { name, commit } => json!({"command": command, "in_folder": shown(name), "as_at_commit": commit}),
+        TypedIn::Clone(commit) => json!({"command": command, "in_a_clone_with": commit}),
+    });
+    json!({"goes_on": goes_on, "gives_up": ways.gives_up})
 }
 
 /// Returns what a failed read comes to.
@@ -107,23 +206,32 @@ fn halt(refusal: Refusal) -> Halt {
 ///
 /// `own` is the account the session is of, and `None` for a guest: only its
 /// own trees can an account go on with or give up.
-fn sentence(account: &str, own: Option<&str>, listed: &[Listed]) -> String {
-    let trees = match listed.len() {
+fn says(list: &List, own: Option<&str>, asks: &Asks) -> Vec<String> {
+    let List { account, trees, .. } = list;
+    let count = match trees.len() {
         0 => "no tree".to_string(),
         1 => "one tree".to_string(),
         n => format!("{n} trees"),
     };
-    let mut said = match own {
-        Some(own) if own == account => format!("{account} holds {trees}."),
-        Some(own) => format!("{account} holds {trees} that {own} may read."),
-        None => format!("{account} holds {trees} that a guest may read: no key was named, and the board was asked as a guest."),
-    };
-    let stopped = listed.iter().filter(|tree| tree.came.is_stopped()).count();
-    if stopped > 0 && own == Some(account) {
-        said.push_str(&format!(
-            " The import of {} stopped: the import's own line again with `--continue` goes on with one whose files were coming in, and `skep import --abandon --tree <address>` gives one up.",
-            if stopped == 1 { "one".to_string() } else { stopped.to_string() }
-        ));
+    let mut said = vec![match (own, asks) {
+        (Some(own), _) if own == account => format!("{account} holds {count}."),
+        (Some(own), _) => format!("{account} holds {count} that {own} may read."),
+        (None, Asks::Guest(why)) => format!("{account} holds {count} that a guest may read. The board was asked as a guest: {why}."),
+        (None, Asks::Signed) => format!("{account} holds {count} that a guest may read."),
+    }];
+    for (tree, ways) in trees {
+        let (Some(ways), Some(at)) = (ways, tree.came.stopped()) else { continue };
+        let address = &tree.tree.address;
+        let goes_on = match &ways.goes_on {
+            Some((TypedIn::Folder { name, commit }, line)) => {
+                let commit = commit.as_ref().map_or_else(String::new, |commit| format!(", which was at commit {commit}"));
+                format!(" To go on with it, type `{line}` in the folder called {} that it was made of, with the files that it still needs as they were{commit}; to give it up, `{}`.", shown(name), ways.gives_up)
+            }
+            Some((TypedIn::Clone(commit), line)) => format!(" To go on with it, type `{line}` in a clone that holds commit {commit}; to give it up, `{}`.", ways.gives_up),
+            None if tree.came == home::Came::Short(Reached::Tree) => format!(" Nothing ties it to the files it was made of, so no import goes on with it. To give it up: `{}`.", ways.gives_up),
+            None => format!(" Its record does not read, so this build cannot say how it is gone on with. To give it up: `{}`.", ways.gives_up),
+        };
+        said.push(format!("{address} has no state: its import stopped {at}, or still goes on.{goes_on}"));
     }
     said
 }

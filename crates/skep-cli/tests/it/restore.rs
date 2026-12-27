@@ -1,16 +1,20 @@
-//! THE SIXTEENTH COMMAND through the binary (`skep restore`; B3-S7): THE
-//! USAGE FORMS refused before any socket opens, exit 2 — no `--draft`, no
-//! `--at`, an `--at` that is no position, a `--draft` that is no address,
-//! another command's flag — while the whole form reaches the dead board; THE
-//! WHOLE WALK on the real daemon — a draft typed in two bursts put back to
-//! the state after the first, the talk saying what the draft held and the
-//! way back, the report one JSON document with nothing else on stdout, the
-//! draft's image the state's ispan; then `--at` at the head refused
-//! `not_past`, exit 1, nothing on stdout, nothing written.
+//! THE SIXTEENTH COMMAND through the binary (`skep restore`; B3-S7): THE USAGE
+//! FORMS refused before any socket opens, exit 2 — no `--draft`, no `--at`, an
+//! `--at` that is no position, a `--draft` that is no address, another
+//! command's flag — while the whole form reaches the dead board; THE WHOLE WALK
+//! on the real daemon — a draft typed in two bursts put back to the state after
+//! the first, the talk saying what the draft held and the way back, the report
+//! one JSON document with nothing else on stdout, the draft's image the state's
+//! ispan; then `--at` at the head refused `not_past`, exit 1, nothing on
+//! stdout, nothing written. And NO LOOK IS WRITTEN IN: each kind of draft of an
+//! import that stopped, of one given up and of a whole one is refused.
 
 use serde_json::json;
+use skep_client::tree::home::trees;
+use skep_client::tree::read::Reader;
 
-use crate::common::{s, skep, Run};
+use crate::common::{s, skep, Passing, Run};
+use crate::import::{op_of, Stand};
 use crate::merge::{report, Rig};
 
 /// A port nothing listens at: a run that reaches it is exit 4, so a usage
@@ -97,4 +101,58 @@ fn the_whole_walk_puts_a_draft_back_and_prints_one_report() {
     assert!(r.err.contains(&format!("the board refused: not_past:position {head} is not before the state {d} stands at (position {head})")), "{}", r.err);
     assert_eq!(position(), head, "nothing written");
     session.close().expect("close");
+}
+
+/// NO RESTORE WRITES IN A LOOK (TREE-RECORD-1749): not in its tree, the draft
+/// of its record, a file's draft, nor one that a stop left filled and with no
+/// name; while its import is stopped, once it is given up, and once it stands
+/// whole.
+#[test]
+fn a_restore_writes_in_no_look() {
+    let stand = Stand::new();
+    let folder = stand.folder("look", &[("a.txt", b"one\n"), ("b.txt", b"two\n")]);
+    // The tree and its designation, the record's draft with its list, its
+    // statement and its title, the files' words; the first file's draft, words
+    // and name; and the second one's draft and words.
+    let stops_after = |most: usize| {
+        let mut writes = 0;
+        stand.under(move |_, body| {
+            writes += usize::from(["create_new_document", "insert", "make_link", "reinstate"].contains(&op_of(body).as_str()));
+            if writes > most { Passing::Answered(503, r#"{"error":"write_busy"}"#.to_string()) } else { Passing::On }
+        });
+    };
+    let position = || stand.asked(|board, _| board.health().unwrap().log_position());
+    let refused = |draft: &str, look: &str, what: &str| {
+        let before = position();
+        let run = skep(&["restore", "--board", &stand.at, "--dir", s(&stand.store), "--draft", draft, "--at", "1"], &[], None);
+        assert!(run.code == 3 && run.out.is_empty(), "{draft}: {run:?}");
+        assert!(run.err.contains(what) && run.err.contains(look) && run.err.contains("a look is for reading, and no act writes in it"), "{draft}: {}", run.err);
+        assert_eq!(position(), before, "nothing is written in {draft}");
+    };
+    for (most, kinds) in [
+        (12, &["is a private look at", "holds the words of a private look", "is a file of a private look", "left of a file"][..]),
+        (usize::MAX, &["is a private look at", "holds the words of a private look", "is a file of a private look", "is a file of a private look"]),
+    ] {
+        stops_after(most);
+        let run = stand.import(&[s(&folder), "--private", "--name", &format!("after {most}")]);
+        assert_eq!(run.code, if most == usize::MAX { 0 } else { 3 }, "{run:?}");
+        stand.under(|_, _| Passing::On);
+        let listed = stand.asked(|board, token| trees(&Reader::new(board, Some(token)), "1.0.1").unwrap()).pop().expect("the look");
+        let tree = listed.tree.address;
+        // Each document of an import is the account's next.
+        let (account, first) = tree.rsplit_once('.').unwrap();
+        let first: u64 = first.parse().unwrap();
+        let documents: Vec<String> = (first..first + 4).map(|n| format!("{account}.{n}")).collect();
+        assert_eq!(listed.record.as_deref(), Some(documents[1].as_str()));
+        for (document, what) in documents.iter().zip(kinds) {
+            refused(document, &tree, what);
+        }
+        if most != usize::MAX {
+            let run = stand.import(&["--abandon", "--tree", &tree]);
+            assert_eq!(run.code, 0, "{run:?}");
+            for (document, what) in documents.iter().zip(kinds) {
+                refused(document, &tree, what);
+            }
+        }
+    }
 }

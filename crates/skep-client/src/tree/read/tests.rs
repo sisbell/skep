@@ -18,6 +18,7 @@ use crate::dial::{Dialer, Headers, Request, RequestHead, Response, StreamedRespo
 use crate::origin::Origin;
 use crate::tree::home;
 use crate::tree::names::Entry;
+use crate::tree::source::class::Arm;
 
 const OWNER: &str = "1.0.1";
 const LISTING: &str = "1.0.1.0.1";
@@ -1156,7 +1157,8 @@ fn who_made_a_state_and_when_are_read_off_its_link_and_the_act_off_its_statement
         last = Some(snapshot.clone());
         snapshot
     };
-    // Its `by` and its time disagree with the link's, and are not read.
+    // Its `by` and its time disagree with the link's, and say nothing of who or
+    // when.
     let mut lying = stated("first_import", None);
     (lying["by"], lying["at"], lying["time"], lying["account"]) = (json!("someone else"), json!(1), json!(2), json!("1.0.2"));
     let first = land(&mut world, "1.0.1.0.30", lying);
@@ -1179,7 +1181,7 @@ fn who_made_a_state_and_when_are_read_off_its_link_and_the_act_off_its_statement
     let made = reader.made(&first).unwrap();
     assert_eq!((made.at, made.account, made.record), (Some(first_at), account, Some("1.0.1.0.30".into())));
     assert_eq!(made.time.map(|time| (time.time, time.from)), Some((1_700_000_000_000 + first_at, TimeFrom::Feed)));
-    assert_eq!(made.statement, Some(Statement { act: Some(Act::FirstImport), ..Statement::default() }));
+    assert_eq!(made.statement, Some(Statement { act: Some(Act::FirstImport), by: Some("someone else".into()), unknown: vec!["account".into(), "at".into(), "time".into()], ..Statement::default() }));
     for (snapshot, act) in told {
         assert_eq!(reader.made(&snapshot).unwrap().statement.unwrap().act, Some(act));
     }
@@ -1524,26 +1526,26 @@ fn a_stored_file_among_many_is_told_by_its_cell_and_not_fetched() {
 }
 
 /// What a state leaves out is what its own record states; where the act brought
-/// in a part, the counts of the state it was planned over stand beside its own,
+/// in a part, what the state it was planned over says stands beside its own,
 /// each with its own rule, and are not added to them. A record that says
 /// nothing of it is told as one.
 #[test]
 fn what_a_state_leaves_out_is_told_by_each_record_that_counts_for_it() {
     let mut world = World::new();
-    let counted = |exclude: u64| json!({"path": 0, "kind": 0, "exclude": exclude, "ignore": 0, "binary": 0});
+    let arms = |arm: &str| json!(["path", arm]);
     let said = |act: &str, base: Option<&String>, left_out: Option<Value>| {
         let mut statement = stated(act, None);
         statement["base"] = json!(base);
         statement["left_out"] = left_out.unwrap_or(Value::Null);
         statement
     };
-    let first = world.record("1.0.1.0.20", said("first_import", None, Some(counted(3))));
+    let first = world.record("1.0.1.0.20", said("first_import", None, Some(arms("exclude"))));
     let one = world.snapshot(TREE, Some(&first), &[], None);
-    let second = world.record("1.0.1.0.21", said("import", Some(&one), Some(counted(1))));
+    let second = world.record("1.0.1.0.21", said("import", Some(&one), Some(arms("ignore"))));
     let two = world.snapshot(TREE, Some(&second), &[], Some(&one));
     let third = world.record("1.0.1.0.22", said("landing", Some(&two), None));
     let three = world.snapshot(TREE, Some(&third), &[], Some(&two));
-    let fourth = world.record("1.0.1.0.23", said("commit", Some(&three), Some(counted(7))));
+    let fourth = world.record("1.0.1.0.23", said("commit", Some(&three), Some(arms("binary"))));
     let four = world.snapshot(TREE, Some(&fourth), &[], Some(&three));
     let fifth = world.record("1.0.1.0.24", said("undo", Some(&four), None));
     let five = world.snapshot(TREE, Some(&fifth), &[], Some(&four));
@@ -1552,12 +1554,13 @@ fn what_a_state_leaves_out_is_told_by_each_record_that_counts_for_it() {
     let mut of = |snapshot: &str| {
         let found = reader.at_address(snapshot).unwrap();
         let (left, _) = reader.left_out(&found).unwrap();
-        (left.records.iter().map(|left| (left.snapshot.clone(), left.counts.exclude)).collect::<Vec<_>>(), left.unsaid.map(|(snapshot, _)| snapshot))
+        (left.records.iter().map(|left| (left.snapshot.clone(), left.arms.iter().last())).collect::<Vec<_>>(), left.unsaid.map(|(snapshot, _)| snapshot))
     };
-    assert_eq!(of(&one), (vec![(one.clone(), 3)], None));
-    assert_eq!(of(&two), (vec![(two.clone(), 1), (one.clone(), 3)], None));
-    assert_eq!(of(&three), (vec![(two.clone(), 1), (one.clone(), 3)], None));
-    assert_eq!(of(&four), (vec![(four.clone(), 7)], None), "a commit's rule is the whole tree's");
+    let is = |snapshot: &String, arm| (snapshot.clone(), Some(arm));
+    assert_eq!(of(&one), (vec![is(&one, Arm::Exclude)], None));
+    assert_eq!(of(&two), (vec![is(&two, Arm::Ignore), is(&one, Arm::Exclude)], None));
+    assert_eq!(of(&three), (vec![is(&two, Arm::Ignore), is(&one, Arm::Exclude)], None));
+    assert_eq!(of(&four), (vec![is(&four, Arm::Binary)], None), "a commit's rule is the whole tree's");
     assert_eq!(of(&five), (vec![], Some(five.clone())));
 }
 
@@ -1568,7 +1571,6 @@ fn what_a_state_leaves_out_is_told_by_each_record_that_counts_for_it() {
 /// that act's own record says.
 #[test]
 fn what_a_state_leaves_out_is_not_guessed_from_the_one_it_was_written_over() {
-    let counted = |exclude: u64| json!({"path": 0, "kind": 0, "exclude": exclude, "ignore": 0, "binary": 0});
     for (act, own, records, known) in [
         ("reimport", Some(1), 1, true),
         ("undo", None, 0, false),
@@ -1579,12 +1581,12 @@ fn what_a_state_leaves_out_is_not_guessed_from_the_one_it_was_written_over() {
     ] {
         let mut world = World::new();
         let mut first = stated("first_import", None);
-        first["left_out"] = counted(3);
+        first["left_out"] = json!(["exclude"]);
         let first = world.record("1.0.1.0.20", first);
         let one = world.snapshot(TREE, Some(&first), &[], None);
         let mut second = stated(act, None);
         second["base"] = json!(one);
-        second["left_out"] = own.map_or(Value::Null, counted);
+        second["left_out"] = own.map_or(Value::Null, |_: u64| json!(["exclude"]));
         let second = world.record("1.0.1.0.21", second);
         let two = world.snapshot(TREE, Some(&second), &[], Some(&one));
         let scripted = Scripted::over(world);
@@ -1777,10 +1779,10 @@ fn a_look_taken_back_is_no_import_that_stopped() {
 fn a_statement_says_what_the_act_took_its_files_from_and_under_which_options() {
     let digest = "ab".repeat(32);
     let folder = json!({"type": "snapshot", "act": "first_import", "source": "folder", "folder_name_hex": "66ff", "folder_path_sha256": digest, "base": null,
-        "published": false, "exclude": ["*.key", {"exclude_hex": "ff2a"}], "per_byte": [], "per_file_cap": 4096, "no_uploads": true, "commit": null});
+        "published": false, "exclude": ["*.key", {"exclude_hex": "ff2a"}], "per_byte": [], "per_file_cap": 4096, "commit": null});
     let read = Statement::of(folder.to_string().as_bytes()).unwrap();
     assert_eq!(read.key, Some(OutsideKey::Folder { name: b"f\xff".to_vec(), path_sha256: digest.clone() }));
-    let options = Options { published: Some(false), exclude: Some(vec![b"*.key".to_vec(), b"\xff*".to_vec()]), per_byte: Some(vec![]), per_file_cap: Some(4096), no_uploads: Some(true) };
+    let options = Options { published: Some(false), exclude: Some(vec![b"*.key".to_vec(), b"\xff*".to_vec()]), per_byte: Some(vec![]), per_file_cap: Some(4096) };
     assert_eq!((read.options, read.base), (options, None));
 
     let id = commit("aaaa");
@@ -1791,7 +1793,7 @@ fn a_statement_says_what_the_act_took_its_files_from_and_under_which_options() {
     // A kind of source this reader does not know names no key, and the rest
     // still reads.
     let later = json!({"type": "snapshot", "act": "commit", "source": "archive"});
-    assert_eq!(Statement::of(later.to_string().as_bytes()).unwrap(), Statement { act: Some(Act::Commit), ..Statement::default() });
+    assert_eq!(Statement::of(later.to_string().as_bytes()).unwrap(), Statement { act: Some(Act::Commit), unknown: vec!["source".into()], ..Statement::default() });
 
     for (member, value, named) in [
         ("folder_name_hex", json!("6"), "folder_name"),
@@ -1805,6 +1807,56 @@ fn a_statement_says_what_the_act_took_its_files_from_and_under_which_options() {
         let mut bad = folder.clone();
         bad[member] = value;
         assert_eq!(Statement::of(bad.to_string().as_bytes()), Err(StatementFault::Member { name: named }), "{member}");
+    }
+}
+
+/// A member that this build does not know, or whose value it cannot go by, is
+/// no fault of the statement's, and is named for a run that takes the record's
+/// change up (TREE-RECORD-1832). Of a statement that does not read as a whole
+/// it is still told what the tree was made of.
+#[test]
+fn a_statement_names_what_this_build_cannot_go_by() {
+    let whole = json!({"type": "snapshot", "act": "first_import", "source": "folder", "folder_name": "made", "folder_path_sha256": "ab".repeat(32), "base": null, "published": false, "exclude": [],
+        "per_byte": [], "default_grain": "byte", "binary_first_bytes": 8000, "utf16_mark_is_text": true, "per_file_cap": 4096, "not_utf8_change": "one_change", "utf16_change": "whole_units",
+        "left_out": ["exclude", "binary"], "position_budget": 9, "unit_budget": 9, "authors_recorded": false, "by": "skep-client 9 (of no commit)"});
+    let read = |value: &Value| Statement::of(value.to_string().as_bytes());
+    let known = read(&whole).unwrap();
+    assert_eq!((known.unknown.len(), known.by.as_deref(), known.left_out.map(|arms| arms.iter().collect::<Vec<_>>())), (0, Some("skep-client 9 (of no commit)"), Some(vec![Arm::Exclude, Arm::Binary])));
+    for (member, value) in [("follow_symlinks", json!(true)), ("no_uploads", json!(false)), ("binary_first_bytes", json!(4000)), ("default_grain", json!("line")), ("unit_budget", json!("many"))] {
+        let mut other = whole.clone();
+        other[member] = value;
+        assert_eq!(read(&other).unwrap().unknown, [member], "{member}");
+    }
+    for (member, value) in [("left_out", json!({"path": 0})), ("left_out", json!(["a newer arm"])), ("exclude", json!(7))] {
+        let mut bad = whole.clone();
+        bad[member] = value;
+        assert_eq!(read(&bad), Err(StatementFault::Member { name: if member == "exclude" { "exclude" } else { "left_out" } }));
+        assert_eq!(Statement::key_alone(bad.to_string().as_bytes()), (known.key.clone(), known.by.clone()));
+    }
+}
+
+/// A look's record begins behind the list of what its plan took, in the same
+/// draft, and is asked for by that draft: the state it made is found all the
+/// same (TREE-RECORD-1348, TREE-RECORD-1752). A published tree's record is one
+/// whose first word the snapshot leads from.
+#[test]
+fn the_state_of_a_looks_record_is_found_behind_its_list() {
+    const RECORD: &str = "1.0.1.0.20";
+    for (tree, published) in [(OTHER, false), (TREE, true)] {
+        let mut world = World::new();
+        world.doc(tree, published).doc(RECORD, published).doc(&doc(1), published);
+        world.typed(if published { LISTING } else { tree }, vec![span(LISTING, 1)], vec![span(tree, 1)], T_TREE_DESIGNATION);
+        world.say(RECORD, "a list of what the plan took");
+        let words = world.say(RECORD, "the statement and the words");
+        let name = world.path(tree, RECORD, "a", &doc(1));
+        let snapshot = world.typed(tree, vec![words], vec![span(&doc(1), 1), span(&name, 1)], T_SNAPSHOT);
+        let scripted = Scripted::over(world);
+        let found = scripted.reader().of_record(RECORD);
+        match published {
+            false => assert_eq!(found.unwrap().snapshot, snapshot),
+            // What something else opens is no record of the act.
+            true => assert!(matches!(found, Err(Refusal::NoStateOfRecord { .. })), "{found:?}"),
+        }
     }
 }
 

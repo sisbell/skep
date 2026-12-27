@@ -9,10 +9,16 @@
 //!
 //! **The list is no part of the record** (TREE-RECORD-1377, TREE-RECORD-1025).
 //! It stands ahead of the statement, and the snapshot leads from the statement
-//! on. It gives each file by its path, its mode and git's id of its bytes, by
-//! which a stopped import that goes on, and a second look, tell without a
-//! second copy of anything whether the folder is as it was. A commit needs
-//! none: its id names every file of it.
+//! on. It gives each file by its path, its mode, its size and its hash under
+//! the name of the function that made it, as a cell gives the two, and whether
+//! it goes by the upload; a symlink by those of its target. By it a stopped
+//! import that goes on, and a second look, tell without a second copy of
+//! anything whether the folder is as it was. A commit needs none: its id names
+//! every file of it.
+//!
+//! **A look that was given up takes no more words**: before each insert the
+//! tree's designation is read again, and where it was taken back the run stops
+//! there.
 //!
 //! **Every write is typed against what stands** (TREE-RECORD-1374,
 //! TREE-RECORD-1376, TREE-RECORD-1379). An insert names the state of the draft
@@ -20,20 +26,23 @@
 //! again: what came is held to the words that were to go there, value by value,
 //! and is passed over where it is the same, so that two runs that fill one
 //! draft leave one record; where it is another, the run stops. A run that goes
-//! on after a stop meets its own words in just that way.
+//! on after a stop begins where the draft ends, and reads the words before that
+//! with all the others, ahead of the snapshot.
 
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
+use skep_cell::Cell;
 
 use super::uploads::{uploaded, Again};
-use super::{refusal_of, Next, Run, Stop, SESSION_ENDED};
+use super::{refusal_of, Next, Run, Stop};
 use crate::board::answers::{self, answer_too_large, delivery_values, ImageIspan, ListFault};
 use crate::board::frames::{self, Content as Piece};
 use crate::board::parts::{cut, positions, read_parts, Stretch};
 use crate::board::{acked_at, off_the_wire, Answer};
 use crate::halt::Halt;
-use crate::publication::StoredIspan;
+use crate::hex;
+use crate::publication::{StoredIspan, SOURCE_TOOK};
 use crate::tree::plan::editions::PathWords;
 use crate::tree::plan::Plan;
 use crate::tree::read::Refusal;
@@ -55,23 +64,50 @@ const TRIES: u32 = 8;
 
 // ── the list of what the plan took ────────────────────────────────────────
 
-/// The `type` of the list's atoms.
-const LIST: &str = "source_took";
+/// The name of the function whose hashes the list gives.
+const FUNCTION: &str = "blake3";
 
-/// What stands at each path: git's mode, and git's id of the bytes.
-pub(super) type Took = BTreeMap<String, (String, String)>;
+/// What a list says of one path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Row {
+    /// Git's mode of it.
+    pub mode: u32,
+    /// Its hash and its size, a symlink's its target's.
+    pub cell: Cell,
+    /// Whether it goes by the upload.
+    pub upload: bool,
+}
+
+impl Row {
+    /// Returns what a list says of `entry`.
+    pub(super) fn of(entry: &Entry) -> Row {
+        let (cell, upload) = match &entry.content {
+            Content::File { reading, upload, .. } => (reading.cell.clone(), *upload),
+            Content::Symlink { target } => (Cell { hash: *blake3::hash(target).as_bytes(), size: target.len() as u64 }, false),
+        };
+        Row { mode: entry.mode(), cell, upload }
+    }
+
+    /// Returns whether both are of the same thing.
+    pub(super) fn same(&self, other: &Row) -> bool {
+        self == other
+    }
+}
+
+/// What stands at each path.
+pub(super) type Took = BTreeMap<String, Row>;
 
 /// Returns what `entries` are, as a list holds them.
 pub(super) fn took<'e>(entries: impl IntoIterator<Item = &'e Entry>) -> Took {
-    entries.into_iter().map(|entry| (entry.path.clone(), (format!("{:o}", entry.mode()), entry.id.clone()))).collect()
+    entries.into_iter().map(|entry| (entry.path.clone(), Row::of(entry))).collect()
 }
 
 /// Writes a list as the atoms that hold it, one at the least.
 pub(super) fn list_of(took: &Took) -> Vec<String> {
     let mut parts: Vec<Vec<String>> = vec![Vec::new()];
     let mut bytes = 0;
-    for (path, (mode, id)) in took {
-        let row = json!([path, mode, id]).to_string();
+    for (path, Row { mode, cell, upload }) in took {
+        let row = json!({"path": path, "mode": format!("{mode:06o}"), "size": cell.size, "hash": {(FUNCTION): hex::encode(&cell.hash)}, "upload": upload}).to_string();
         if bytes > 0 && bytes + row.len() > LIST_BYTES {
             parts.push(Vec::new());
             bytes = 0;
@@ -84,18 +120,20 @@ pub(super) fn list_of(took: &Took) -> Vec<String> {
     let of = parts.len();
     // The number of parts stands in each, so that the first says where the
     // record begins.
-    parts.iter().enumerate().map(|(k, rows)| format!("{{\"type\":\"{LIST}\",\"part\":{},\"of\":{of},\"files\":[{}]}}", k + 1, rows.join(","))).collect()
+    parts.iter().enumerate().map(|(k, rows)| format!("{{\"type\":\"{SOURCE_TOOK}\",\"part\":{},\"of\":{of},\"files\":[{}]}}", k + 1, rows.join(","))).collect()
 }
 
-/// Reads one atom of a list: how many there are, and its own rows.
+/// Reads one atom of a list: how many there are, and its own rows. A hash of
+/// another function is no hash that this build can hold a file to.
 pub(super) fn part_of(value: &[u8], part: u64) -> Option<(u64, Took)> {
     let value: Value = serde_json::from_slice(value).ok()?;
-    if value["type"] != LIST || value["part"] != part {
+    if value["type"] != SOURCE_TOOK || value["part"] != part {
         return None;
     }
-    let row = |row: &Value| match row.as_array()?.as_slice() {
-        [path, mode, id] => Some((path.as_str()?.to_string(), (mode.as_str()?.to_string(), id.as_str()?.to_string()))),
-        _ => None,
+    let row = |row: &Value| {
+        let mode = u32::from_str_radix(row["mode"].as_str()?, 8).ok().filter(|mode| [0o100_644, 0o100_755, 0o120_000].contains(mode))?;
+        let hash = skep_util::json::parse_lower_hex(row["hash"].as_object().filter(|hash| hash.len() == 1)?.get(FUNCTION)?.as_str()?)?;
+        Some((row["path"].as_str()?.to_string(), Row { mode, cell: Cell { hash, size: row["size"].as_u64()? }, upload: row["upload"].as_bool()? }))
     };
     Some((value["of"].as_u64().filter(|of| *of >= part)?, value["files"].as_array()?.iter().map(row).collect::<Option<Took>>()?))
 }
@@ -218,9 +256,12 @@ impl Run<'_> {
             json!({"op": "retrieve_v", "specs": specs})
         };
         let about = |at: &Stretch| stretches[at.span].0.to_string();
-        let read = |frame: &Value| match self.board.op(Some(self.token), frame).map_err(Gone::Halt)? {
-            Answer::Document(answer) => Ok(answer),
-            Answer::Closed => Err(Gone::Closed),
+        let read = |frame: &Value| {
+            self.goes_on().map_err(|_| Gone::Interrupted)?;
+            match self.board.op(Some(self.token), frame).map_err(Gone::Halt)? {
+                Answer::Document(answer) => Ok(answer),
+                Answer::Closed => Err(Gone::Closed),
+            }
         };
         let taken = |part: &[Stretch], answer: &Value| -> Result<bool, Stop> {
             let Some(values) = delivery_values(answer).filter(|values| values.len() as u64 == positions(part)) else { return Ok(false) };
@@ -267,30 +308,31 @@ impl Run<'_> {
     /// # Errors
     ///
     /// [`Stop::Failed`] where the draft holds other values there.
-    fn put(&mut self, draft: &mut Draft, gathered: &mut Gathered) -> Result<(), Stop> {
+    fn put(&mut self, draft: &mut Draft, gathered: &mut Gathered, designation: &str) -> Result<(), Stop> {
         let end = gathered.at + gathered.count;
         let (mut held, mut tries) = (gathered.at, 0);
         while held < end {
             if draft.stands < held {
-                return Err(moved(draft));
+                return Err(self.moved(draft));
             }
             let there = draft.stands.min(end);
             if there > held {
                 // Judged from the first of them: what was judged before is
                 // read again only where the draft moved since.
                 if !gathered.begins_with(&self.values(&draft.address, gathered.at, there - gathered.at)?) {
-                    return Err(moved(draft));
+                    return Err(self.moved(draft));
                 }
                 (held, tries) = (there, 0);
             }
             if held == end {
                 break;
             }
+            self.not_given_up(designation)?;
             let id = self.id();
             let frame = frames::insert_values(&draft.address, held + 1, &gathered.pieces(held - gathered.at), draft.as_of, Some(&id));
             match self.ask(&frame)? {
                 Ok(answer) => {
-                    draft.as_of = acked_at(&answer).ok_or_else(|| Stop::Lost(off_the_wire("insert", "it names no position")))?;
+                    draft.as_of = acked_at(&answer).ok_or_else(|| Stop::Unknown(off_the_wire("insert", "it names no position").to_string()))?;
                     draft.stands = end;
                     held = end;
                 }
@@ -305,10 +347,10 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn gather_atom(&mut self, draft: &mut Draft, gathered: &mut Gathered, atom: String) -> Result<(), Stop> {
+    fn gather_atom(&mut self, draft: &mut Draft, gathered: &mut Gathered, designation: &str, atom: String) -> Result<(), Stop> {
         let bytes = spelled(&atom) + 16;
         if gathered.count > 0 && (gathered.count == MOST_VALUES || gathered.bytes + bytes > MOST_BYTES) {
-            self.put(draft, gathered)?;
+            self.put(draft, gathered, designation)?;
         }
         gathered.values.push(Own::Atom(atom));
         gathered.count += 1;
@@ -316,12 +358,12 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn gather_bytes(&mut self, draft: &mut Draft, gathered: &mut Gathered, mut bytes: &[u8]) -> Result<(), Stop> {
+    fn gather_bytes(&mut self, draft: &mut Draft, gathered: &mut Gathered, designation: &str, mut bytes: &[u8]) -> Result<(), Stop> {
         while !bytes.is_empty() {
             // Six bytes is the most that a request spells one value in.
             let room = (MOST_VALUES - gathered.count).min((MOST_BYTES.saturating_sub(gathered.bytes + 16) / 6) as u64) as usize;
             if room < 4 && room < bytes.len() {
-                self.put(draft, gathered)?;
+                self.put(draft, gathered, designation)?;
                 continue;
             }
             let mut cut = room.min(bytes.len());
@@ -349,59 +391,90 @@ impl Run<'_> {
     /// The statement and the label go by one insert, so that the label's words
     /// follow the statement's address: it is found by that, while the tree has
     /// no snapshot.
-    pub(super) fn stage_opening(&mut self, draft: &mut Draft, list: &[String], statement: &str, label: &[u8]) -> Result<u64, Stop> {
+    pub(super) fn stage_opening(&mut self, draft: &mut Draft, list: &[String], statement: &str, label: &[u8], designation: &str) -> Result<u64, Stop> {
         let mut gathered = Gathered::at(0);
         for atom in list {
-            self.gather_atom(draft, &mut gathered, atom.clone())?;
+            self.gather_atom(draft, &mut gathered, designation, atom.clone())?;
         }
-        self.put(draft, &mut gathered)?;
-        self.gather_atom(draft, &mut gathered, statement.to_string())?;
-        self.gather_bytes(draft, &mut gathered, &[label, b"\n"].concat())?;
-        self.put(draft, &mut gathered)?;
+        self.put(draft, &mut gathered, designation)?;
+        self.gather_atom(draft, &mut gathered, designation, statement.to_string())?;
+        self.gather_bytes(draft, &mut gathered, designation, &[label, b"\n"].concat())?;
+        self.put(draft, &mut gathered, designation)?;
         Ok(list.len() as u64)
     }
 
     /// Stages the rest of the record's words: the paths, the symlinks'
     /// targets, and each file's own, or its cell.
     ///
-    /// What stands there from an earlier run is read, held to the source, and
-    /// left.
-    pub(super) fn stage_words(&mut self, draft: &mut Draft, ahead: u64, plan: &Plan) -> Result<(), Stop> {
+    /// It begins with the first of them that does not stand whole, so nothing
+    /// that came in is asked of the source again, nor sent. What stands of that
+    /// one is held to its source. Each file is held to the plan's reading of it
+    /// before anything of it is sent, and so is each stored one before its cell
+    /// is.
+    pub(super) fn stage_words(&mut self, draft: &mut Draft, ahead: u64, plan: &Plan, designation: &str) -> Result<(), Stop> {
         let entries = &plan.source.entries;
-        let mut gathered = Gathered::at(ahead + plan.words.label.end + 1);
+        let again = Again::of(&plan.source);
+        let stood = draft.stands.saturating_sub(ahead);
+        let lacks = |end: &u64| *end > stood;
+        // Each line with its break, by where it begins.
+        let mut lines: Vec<(u64, Vec<u8>)> = Vec::new();
         for (entry, words) in entries.iter().zip(&plan.words.entries) {
-            if matches!(words.path, PathWords::Here(_)) {
-                self.gather_bytes(draft, &mut gathered, format!("{}\n", entry.path).as_bytes())?;
-            }
-        }
-        for entry in entries {
-            if let Content::Symlink { target } = &entry.content {
-                self.gather_bytes(draft, &mut gathered, &[target, &b"\n"[..]].concat())?;
-            }
-        }
-        let texts: Vec<usize> = (0..entries.len()).filter(|k| matches!(entries[*k].content, Content::File { upload: false, .. }) && entries[*k].size() > 0).collect();
-        let mut next = 0;
-        let mut cells = |run: &mut Self, draft: &mut Draft, gathered: &mut Gathered, to: usize| -> Result<(), Stop> {
-            for entry in &entries[std::mem::replace(&mut next, to)..to] {
-                if let Some(cell) = uploaded(entry) {
-                    run.gather_atom(draft, gathered, skep_cell::encode(cell))?;
+            if let PathWords::Here(at) = &words.path {
+                if lacks(&(at.end + 1)) {
+                    lines.push((at.start, format!("{}\n", entry.path).into_bytes()));
                 }
             }
-            Ok(())
-        };
-        Again::of(&plan.source).each(&texts, |k, bytes| {
-            cells(self, draft, &mut gathered, k)?;
-            self.gather_bytes(draft, &mut gathered, &bytes)?;
-            self.placed(draft, ahead, plan);
-            Ok(())
-        })?;
-        cells(self, draft, &mut gathered, entries.len())?;
-        self.put(draft, &mut gathered)?;
+        }
+        for (k, (entry, words)) in entries.iter().zip(&plan.words.entries).enumerate() {
+            if let Content::Symlink { target } = &entry.content {
+                if lacks(&(words.content.end + 1)) {
+                    again.stands_as_read(k)?;
+                    lines.push((words.content.start, [target, &b"\n"[..]].concat()));
+                }
+            }
+        }
+        let files: Vec<usize> = (0..entries.len()).filter(|k| matches!(entries[*k].content, Content::File { .. }) && entries[*k].size() > 0 && lacks(&plan.words.entries[*k].content.end)).collect();
+        let first = lines.first().map(|(at, _)| *at).or_else(|| files.first().map(|k| plan.words.entries[*k].content.start));
+        if let Some(first) = first {
+            let mut gathered = Gathered::at(ahead + first);
+            for (_, line) in &lines {
+                self.gather_bytes(draft, &mut gathered, designation, line)?;
+            }
+            let texts: Vec<usize> = files.iter().copied().filter(|k| uploaded(&entries[*k]).is_none()).collect();
+            let mut cells = files.iter().copied().filter(|k| uploaded(&entries[*k]).is_some()).peekable();
+            // The cells of the stored files that stand ahead of entry `to`.
+            let mut up_to = |run: &mut Self, draft: &mut Draft, gathered: &mut Gathered, to: usize| -> Result<(), Stop> {
+                while let Some(k) = cells.next_if(|k| *k < to) {
+                    run.goes_on()?;
+                    again.stands_as_read(k)?;
+                    if let Some(cell) = uploaded(&entries[k]) {
+                        run.gather_atom(draft, gathered, designation, skep_cell::encode(cell))?;
+                    }
+                }
+                Ok(())
+            };
+            again.each(&texts, |k, bytes| {
+                up_to(self, draft, &mut gathered, k)?;
+                self.goes_on()?;
+                self.gather_bytes(draft, &mut gathered, designation, &bytes)?;
+                self.placed(draft, ahead, plan);
+                Ok(())
+            })?;
+            up_to(self, draft, &mut gathered, entries.len())?;
+            self.put(draft, &mut gathered, designation)?;
+        }
         self.placed(draft, ahead, plan);
         if draft.stands != ahead + plan.words.positions {
-            return Err(moved(draft));
+            return Err(self.moved(draft));
         }
         Ok(())
+    }
+
+    /// Returns the stop of a draft that holds other words than this import's:
+    /// they can be taken out by nobody, so no run can go on with it.
+    fn moved(&self, draft: &Draft) -> Stop {
+        let next = self.answer.tree.clone().map_or(Next::Trees, |tree| Next::Abandon { tree });
+        Stop::before(format!("The staging draft {} holds other words than this import's, so another write went into it. No import can go on with it.", draft.address), next)
     }
 
     /// Takes out of the answer each file whose cell stands in the draft.
@@ -421,7 +494,7 @@ impl Run<'_> {
         }
         let answer = match answers::whole_image_read(self.board, Some(self.token), &frames::image(document, 1, held)).map_err(Stop::halt)? {
             Answer::Document(answer) => answer,
-            Answer::Closed => return Err(Stop::Failed(SESSION_ENDED.to_string())),
+            Answer::Closed => return Err(Stop::SessionEnded),
         };
         if let Some(rejection) = crate::board::Rejection::of(&answer) {
             return Err(Stop::Board(format!("the board did not say how {document} is arranged: {}", refusal_of(&rejection))));
@@ -435,6 +508,7 @@ impl Run<'_> {
 enum Gone {
     Halt(Halt),
     Closed,
+    Interrupted,
 }
 
 /// A stretch of the draft that was not read back.
@@ -442,17 +516,12 @@ impl From<ListFault<Gone>> for Stop {
     fn from(fault: ListFault<Gone>) -> Stop {
         match fault {
             ListFault::Read(Gone::Halt(halt)) => Stop::halt(halt),
-            ListFault::Read(Gone::Closed) => Stop::Failed(SESSION_ENDED.to_string()),
+            ListFault::Read(Gone::Closed) => Stop::SessionEnded,
+            ListFault::Read(Gone::Interrupted) => Stop::Interrupted,
             ListFault::Refused { about, rejection, .. } => Stop::Board(format!("the board did not read {about} back: {}", refusal_of(&rejection))),
             ListFault::Shape { .. } => Stop::Lost(off_the_wire("retrieve_v", "it is not the values that were asked for")),
         }
     }
-}
-
-/// Returns the stop of a draft that holds other words than this import's:
-/// they can be taken out by nobody, so no run can go on with it.
-fn moved(draft: &Draft) -> Stop {
-    Stop::before(format!("The staging draft {} holds other words than this import's, so another write went into it. No import can go on with it.", draft.address), Next::Abandon { tree: None })
 }
 
 // ── where the words stand ─────────────────────────────────────────────────

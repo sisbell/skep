@@ -68,9 +68,15 @@ const COMMANDS: [&str; 29] = [
 /// the binary refuses without a terminal): the store holds the device key,
 /// the account's line and the agent space's persist-first line.
 pub(crate) fn claim_board(board_origin: &str, store: &Path, anchors: &Path) {
+    FileStore::open(store).generate(Some(Label::new("notebook").unwrap())).unwrap();
+    claim_under_the_key(board_origin, store, anchors);
+}
+
+/// A board claimed as [`claim_board`] claims one, under the one key that the
+/// store holds already.
+pub(crate) fn claim_under_the_key(board_origin: &str, store: &Path, anchors: &Path) {
     let board = Board::new(Origin::parse(board_origin).unwrap(), PlainHttp::new());
     let store = FileStore::open(store);
-    store.generate(Some(Label::new("notebook").unwrap())).unwrap();
     let mut person = Scripted::new(vec![Script::LabelDefault, Script::LabelDefault]);
     let opts = NotebookOptions { principal: None, display_name: Some("a name".into()), anchor_out: vec![anchors.join("a"), anchors.join("b")], paper: false, host_name: "testhost".into(), date: "2026-10-04".into() };
     let ClaimOutcome::Ours(_) = claim::notebook(&board, &store, &mut person, &opts).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n"))) else { panic!("a stranger's board") };

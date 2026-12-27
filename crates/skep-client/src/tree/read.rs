@@ -71,11 +71,11 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::address::document_of;
+pub use crate::board::PAUSES;
 use crate::board::answers::{self, ListFault};
 use crate::board::frames::{self, Slot, MAX_WIRE_LIST, T_REPLACES, T_SNAPSHOT};
 use crate::board::{
@@ -532,6 +532,8 @@ pub struct Reader<'a> {
     trees: BTreeMap<String, Kept>,
     /// The newest position that an answer was given at.
     newest: Cell<Option<u64>>,
+    /// The oldest.
+    oldest: Cell<Option<u64>>,
 }
 
 /// What a reader keeps of one tree. None of it is an authority: each was
@@ -626,7 +628,7 @@ impl<'a> Reader<'a> {
     /// Returns a reader over `board` that reads under `token`, or as a guest
     /// where it is `None`, with [`BUDGET`] and no folder. Nothing is read.
     pub fn new(board: &'a Board, token: Option<&'a Token>) -> Reader<'a> {
-        Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new(), newest: Cell::new(None) }
+        Reader { board, token, budget: BUDGET, most: MAX_WORD_BYTES, folder: None, trees: BTreeMap::new(), newest: Cell::new(None), oldest: Cell::new(None) }
     }
 
     /// Returns the reader with a budget of `named` addresses a state, each
@@ -655,7 +657,7 @@ impl<'a> Reader<'a> {
 
     /// Sends one frame and answers its document.
     pub(in crate::tree) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
-        match patiently(|| self.board.op(self.token, frame))? {
+        match patiently(self.board, || self.board.op(self.token, frame))? {
             Answer::Document(answer) => {
                 self.answered_at(&answer);
                 Ok(answer)
@@ -666,19 +668,28 @@ impl<'a> Reader<'a> {
 
     /// Sends one frame and answers it as a list, its entries left as bytes.
     pub(in crate::tree) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
-        let answer = patiently(|| self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)?;
+        let answer = patiently(self.board, || self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)?;
         self.answered_at(answer.document());
         Ok(answer)
     }
 
     fn answered_at(&self, answer: &Value) {
-        self.newest.set(self.newest.get().max(answer["as_of"].as_u64()));
+        let as_of = answer["as_of"].as_u64();
+        self.newest.set(self.newest.get().max(as_of));
+        self.oldest.set(self.oldest.get().into_iter().chain(as_of).min());
     }
 
     /// Returns the newest position that the board gave this reader an answer at:
     /// it had come so far by then. `None` where no answer said one.
     pub(in crate::tree) fn newest(&self) -> Option<u64> {
         self.newest.get()
+    }
+
+    /// Returns the oldest position that the board gave this reader an answer
+    /// at: what was read stood so by then, and no answer is of before it
+    /// (SOURCE-CLIENT-1326). `None` where no answer said one.
+    pub fn oldest(&self) -> Option<u64> {
+        self.oldest.get()
     }
 
     /// Returns which of `states`, snapshots of the tree at `tree` each with the
@@ -1060,16 +1071,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// How long a busy board is waited for before each time it is asked again
-/// (SOURCE-CLIENT-1387, SOURCE-CLIENT-1640).
-pub const PAUSES: [Duration; 3] = [Duration::from_millis(200), Duration::from_millis(500), Duration::from_millis(1000)];
-
 /// Asks by `ask`, and again after each of [`PAUSES`] where the board answers
-/// that it is busy and took nothing of the request.
-fn patiently<T>(ask: impl Fn() -> Result<T, Halt>) -> Result<T, Refusal> {
+/// that it is busy and took nothing of the request. A board that is held to
+/// asking again itself ([`Board::patiently`]) has been asked by then.
+fn patiently<T>(board: &Board, ask: impl Fn() -> Result<T, Halt>) -> Result<T, Refusal> {
     for pause in PAUSES {
         match ask() {
-            Err(Halt::Refused(refused)) if refused.is_busy() => std::thread::sleep(pause),
+            Err(Halt::Refused(refused)) if refused.is_busy() && !(board.is_patient() && refused.is_the_boards()) => std::thread::sleep(pause),
             asked => return asked.map_err(Refusal::Halt),
         }
     }

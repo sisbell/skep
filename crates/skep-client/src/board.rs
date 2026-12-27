@@ -70,14 +70,15 @@
 
 use std::fmt;
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use skep_identity::{BoardTerm, Fingerprint, PublicKey};
 
-use crate::dial::{Dialer, Request, RequestHead, Response, StreamedResponse};
-use crate::halt::{Halt, Refused};
+use crate::dial::{Dialer, Method, Request, RequestHead, Response, StreamedResponse};
+use crate::halt::{Halt, Refused, UNNAMED};
 use crate::origin::Origin;
 
 pub(crate) mod answers;
@@ -671,6 +672,23 @@ pub struct Board {
     ///
     /// It is set only once the board answers one.
     term: OnceLock<BoardTerm>,
+    /// How many hold it to asking again where the board is busy
+    /// ([`Board::patiently`]).
+    patient: AtomicUsize,
+}
+
+/// How long a busy board is waited for before each time it is asked again
+/// (SOURCE-CLIENT-1387, SOURCE-CLIENT-1640).
+pub const PAUSES: [Duration; 3] = [Duration::from_millis(200), Duration::from_millis(500), Duration::from_millis(1000)];
+
+/// What holds a [`Board`] to asking again where it is busy, until it goes.
+#[derive(Debug)]
+pub struct Patiently<'b>(&'b Board);
+
+impl Drop for Patiently<'_> {
+    fn drop(&mut self) {
+        self.0.patient.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl fmt::Debug for Board {
@@ -811,6 +829,14 @@ impl Rejection {
         }
     }
 
+    /// Returns whether it is of the board's state and not of the request: a
+    /// write that the board could not store, or one whose words it does not
+    /// look through while it makes its index again. The same request can be
+    /// taken later.
+    pub fn says_to_wait(&self) -> bool {
+        self.code == "durability" || self.key() == "index_rebuilding"
+    }
+
     /// Returns the `code:detail` token.
     pub fn token(&self) -> String {
         match &self.detail {
@@ -861,6 +887,25 @@ impl Rejection {
     }
 }
 
+/// Returns whether an answer is the board's own word to ask again later: that
+/// it is busy, or a rejection that says so ([`Rejection::says_to_wait`]).
+fn says_to_wait(resp: &Response) -> bool {
+    /// More bytes than a rejection has.
+    const REJECTION: usize = 4096;
+    match resp.status {
+        503 => matches!(transport_refused(resp), Halt::Refused(refused) if refused.is_busy() && refused.is_the_boards()),
+        200 if resp.body.len() <= REJECTION => json_of(resp).is_ok_and(|answer| Rejection::of(&answer).is_some_and(|rejection| rejection.says_to_wait())),
+        _ => false,
+    }
+}
+
+/// Returns whether a request is one of the media upload's own, beside the read
+/// of what an account has sent.
+fn sends_a_file(req: &Request) -> bool {
+    const FAMILY: &str = "/blob/upload";
+    req.path.starts_with(FAMILY) && !(req.path == FAMILY && matches!(req.method, Method::Get))
+}
+
 /// Returns a non-200 transport refusal as the family's `Refused` member.
 ///
 /// The refusal's body is `{"error": "<name>", "detail": …?}`.
@@ -868,7 +913,7 @@ pub(crate) fn transport_refused(resp: &Response) -> Halt {
     let body: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
     Halt::Refused(Refused {
         status: resp.status,
-        code: body["error"].as_str().unwrap_or("http_error").to_string(),
+        code: body["error"].as_str().unwrap_or(UNNAMED).to_string(),
         detail: body["detail"].as_str().map(str::to_string),
         op: body["op"].as_str().map(str::to_string),
         body,
@@ -1051,7 +1096,7 @@ impl Board {
     /// shell shares with `resolve`'s transport is one, so one dialer serves
     /// both.
     pub fn new(dialed: Origin, dialer: impl Dialer + 'static) -> Board {
-        Board { signed: dialed.clone(), dialed, dialer: Box::new(dialer), term: OnceLock::new() }
+        Board { signed: dialed.clone(), dialed, dialer: Box::new(dialer), term: OnceLock::new(), patient: AtomicUsize::new(0) }
     }
 
     /// Returns the board signed for `signed`, still dialed at its own origin.
@@ -1085,13 +1130,41 @@ impl Board {
         &*self.dialer
     }
 
-    /// Makes one exchange through the dialer at the dialed origin.
+    /// Makes one exchange through the dialer at the dialed origin; while
+    /// [`Board::patiently`] holds, again after each of [`PAUSES`] where the
+    /// board answers that it is busy.
     ///
     /// # Errors
     ///
     /// [`Halt::Dial`] where the dialer fails.
     pub fn exchange(&self, req: &Request) -> Result<Response, Halt> {
-        Ok(self.dialer.exchange(&self.dialed, req)?)
+        let mut resp = self.dialer.exchange(&self.dialed, req)?;
+        for pause in PAUSES.iter().filter(|_| self.is_patient() && !sends_a_file(req)) {
+            if !says_to_wait(&resp) {
+                break;
+            }
+            std::thread::sleep(*pause);
+            resp = self.dialer.exchange(&self.dialed, req)?;
+        }
+        Ok(resp)
+    }
+
+    /// Holds every request of this board's, until the answer goes, to being
+    /// asked again where the board took nothing of the request and says why it
+    /// could not yet: by a `503` that names its cause, but `index_failed`, or
+    /// by a rejection that says to wait ([`Rejection::says_to_wait`]).
+    ///
+    /// A `503` that names none is a gateway's, which says nothing of what the
+    /// board did. The requests that send a file wait by a patience of their own
+    /// ([`Patience`](crate::media::Patience)).
+    pub fn patiently(&self) -> Patiently<'_> {
+        self.patient.fetch_add(1, Ordering::Relaxed);
+        Patiently(self)
+    }
+
+    /// Returns whether a busy board is asked again under every request.
+    pub(crate) fn is_patient(&self) -> bool {
+        self.patient.load(Ordering::Relaxed) > 0
     }
 
     /// Makes one authenticated exchange (P28).

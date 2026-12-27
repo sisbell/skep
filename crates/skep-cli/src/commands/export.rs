@@ -54,6 +54,7 @@ use skep_client::tree::source::shown;
 use skep_client::Origin;
 
 use super::import::{Asking, EVERY};
+use super::settled::told_apart;
 use super::{clipped, data, data_verbatim, has_terminal, talk, Stop};
 use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE, TREE_VARIABLE};
 
@@ -96,11 +97,6 @@ fn state(c: &CommandLine) -> Result<At, Usage> {
         (None, Some(commit)) => At::Commit(commit.to_string()),
         (None, None) => At::Current,
     })
-}
-
-/// Says that a variable names another `what` than the folder, which goes on.
-fn told_apart(variable: &str, what: &str, folder: &str) {
-    talk(format!("{variable} names another {what} than this folder does. The folder's holds: {folder}."));
 }
 
 impl Asked {

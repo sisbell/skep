@@ -103,11 +103,13 @@ pub enum Parsed<C = Command> {
     CommandLine(Line<C>),
 }
 
-/// Returns this build as an answer names it beside a line that repeats an act
-/// (TREE-RECORD-1780): the version, and the commit where the build named one.
-pub fn build() -> String {
-    let commit = option_env!("SKEP_GIT_SHA").map_or_else(String::new, |commit| format!(" at {commit}"));
-    format!("{}{commit}", env!("CARGO_PKG_VERSION"))
+/// Returns the commit that this program was built from, as a record names it
+/// (TREE-RECORD-1726); `None` where no commit holds what was built: a tree with
+/// changes of its own, or sources that stand in no repository.
+///
+/// The build script read it as the program was built (`build.rs`).
+pub fn built_from() -> Option<&'static str> {
+    Some(env!("SKEP_BUILT_FROM")).filter(|commit| !commit.is_empty())
 }
 
 /// Returns the `--version` line: `<program> <crate version> (<commit>)`.
@@ -355,72 +357,67 @@ impl Form {
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
-/// `deny`, `set-policy`, `import`, `trees` and `export`, each
-/// with the flags §2.2 gives it and `HELP` documents, and the rules its
-/// forms hold them to — the forms the record's synopses draw:
-/// `keygen --anchors` (§2.2), `claim`'s notebook walk or `--hosted` (§4.5),
-/// `enroll`'s walk or `--reply`, `recover`'s device arm or `--anchor-lost`
-/// (§4a.6), `handoff --payload` (§4c.2), `accept`'s pair, its decline
-/// (`--no-anchors`) or `--reprint` (§4c.1), whose synopsis requires the
-/// `--account` it reads nowhere, `merge`'s three sides, two apart
-/// (`--alternative`, `--draft` with `--base` inside it, `--fork`), its
-/// three landings apart (`--publish`, `--into`, `--new`) and its two
-/// take-backs (`--undo`, `--withdraw`), each apart from the other and from
+/// `deny`, `set-policy`, `import`, `trees` and `export`, each with the flags
+/// §2.2 gives it and `HELP` documents, and the rules its forms hold them to —
+/// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
+/// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
+/// `recover`'s device arm or `--anchor-lost` (§4a.6), `handoff --payload`
+/// (§4c.2), `accept`'s pair, its decline (`--no-anchors`) or `--reprint`
+/// (§4c.1), whose synopsis requires the `--account` it reads nowhere, `merge`'s
+/// three sides, two apart (`--alternative`, `--draft` with `--base` inside it,
+/// `--fork`), its three landings apart (`--publish`, `--into`, `--new`) and its
+/// two take-backs (`--undo`, `--withdraw`), each apart from the other and from
 /// every side, `--doc`, `--base`, `--head` and the landings, with
-/// `--withdrawal` inside `--undo` (skep #870), the merge
-/// record's §6 synopsis, and `share`'s four forms apart — a share (`--doc` or
-/// `--whole-account`, two apart, with `--to` or `--privash`, two apart),
-/// `--revoke` and `--list`, each apart from every flag of the others.
-/// `--payload` takes a value where it names a file or `-`, and is a switch
-/// at `keygen` and `fingerprint`, where it prints. `--yes` is in `share`'s
-/// row alone, standing for the typed answer where no terminal stands; a
-/// retirement's confirmation is a typed answer at the terminal, never a
-/// flag (AUTH-5.46). `restore`'s row is its two flags, `--draft` and
-/// `--at`, each once, in the one form the command has; `hint`'s is
-/// `--also`, which repeats, each value a further origin of the registry in
+/// `--withdrawal` inside `--undo` (skep #870), the merge record's §6 synopsis,
+/// and `share`'s four forms apart — a share (`--doc` or `--whole-account`, two
+/// apart, with `--to` or `--privash`, two apart), `--revoke` and `--list`, each
+/// apart from every flag of the others. `--payload` takes a value where it
+/// names a file or `-`, and is a switch at `keygen` and `fingerprint`, where it
+/// prints. `--yes` is in `share`'s row alone, standing for the typed answer
+/// where no terminal stands; a retirement's confirmation is a typed answer at
+/// the terminal, never a flag (AUTH-5.46). `restore`'s row is its two flags,
+/// `--draft` and `--at`, each once, in the one form the command has; `hint`'s
+/// is `--also`, which repeats, each value a further origin of the registry in
 /// the order given, and `--fork`, once, in the one form the command has;
-/// `resolve`'s is `--address`, the cross-board address, and `--root-hint`,
-/// the registry's root-hint line, a setting (`Line::root_hint`), each once,
-/// in the one form the command has; `deposit`'s is `--account`, the node
-/// account, once, as `bind` takes it, and `--origin`, which repeats, each
-/// value an origin of the board in the order a reader tries them, in the
-/// one form the command has; `hire`'s is `--payload`, the agent's key
-/// record, a file or `-` as `enroll` takes it, and `--replaces`, the
-/// agent's account a re-hire replaces, each once, with its two arms apart
-/// — the custody pair, the default, with the backup moment's `--anchor-out`
-/// and `--paper` as `claim` and `accept` take them, or its decline,
-/// `--anchorless` (AUTH-5.58 step 3); `register`'s is `--door`, the door
-/// identifier, once, and `--existing-board`, the switch that makes the
-/// request the board-carries-on row's, with the backup moment's
-/// `--anchor-label`, `--anchor-out` and `--paper` as `keygen --anchors`
-/// takes them — four of each at most, the org root pair's a and b and then
-/// the node pair's, and two inside `--existing-board`, the node pair's
-/// alone (REG-4.103, REG-4.104); `review`'s row is empty, the command
-/// taking the settings alone; `approve`'s is its operand, the request by
-/// its link's address, or `--auto`, the unattended hand, which answers the
-/// whole queue and takes no operand — two forms apart; `deny`'s is its
-/// operand, the request, and `--clause`, the ground's position, once; and
-/// `set-policy`'s is its operand, the policy's file; `import`'s is its
-/// operand, the folder, `--git`, the revision whose commit comes in, once,
-/// `--exclude` and `--per-byte`, which repeat, each pattern and each path in
-/// the order given, `--published` and `--private`, two apart,
-/// `--dry-run`, whose short form is `-n`, `--name`, the tree's label, once,
-/// and the two ways out of an import that stopped, apart: `--continue`,
-/// which takes the options it was started with, and `--abandon`, which takes
-/// none of them and, inside it, `--tree`, an address in the place of the
-/// folder; `trees`' is `--account`, once; `export`'s is its two operands,
-/// the tree and the folder, and `--at` and `--commit`, once each and apart:
-/// which state is written. An operand is the one
-/// argument a command takes with no flag before it: the thing its verb
-/// acts on, read where a row names one and refused a second.
-/// That a side and `--doc` are required at `merge`, a reader at `share`,
-/// both flags at `restore`, the board at `hint`, the address and the
-/// root hint at `resolve`, the account and an origin at `deposit`, the
-/// payload at `hire`, the door at `register`, a request or `--auto` at
-/// `approve`, the request and the clause at `deny`, the file at
-/// `set-policy`, and the folder at an `import` that makes a tree, is
-/// the command's
-/// judgment, as `retire` judges its `--fingerprint`: no form says "one of".
+/// `resolve`'s is `--address`, the cross-board address, and `--root-hint`, the
+/// registry's root-hint line, a setting (`Line::root_hint`), each once, in the
+/// one form the command has; `deposit`'s is `--account`, the node account,
+/// once, as `bind` takes it, and `--origin`, which repeats, each value an
+/// origin of the board in the order a reader tries them, in the one form the
+/// command has; `hire`'s is `--payload`, the agent's key record, a file or `-`
+/// as `enroll` takes it, and `--replaces`, the agent's account a re-hire
+/// replaces, each once, with its two arms apart — the custody pair, the
+/// default, with the backup moment's `--anchor-out` and `--paper` as `claim`
+/// and `accept` take them, or its decline, `--anchorless` (AUTH-5.58 step 3);
+/// `register`'s is `--door`, the door identifier, once, and `--existing-board`,
+/// the switch that makes the request the board-carries-on row's, with the
+/// backup moment's `--anchor-label`, `--anchor-out` and `--paper` as `keygen
+/// --anchors` takes them — four of each at most, the org root pair's a and b
+/// and then the node pair's, and two inside `--existing-board`, the node pair's
+/// alone (REG-4.103, REG-4.104); `review`'s row is empty, the command taking
+/// the settings alone; `approve`'s is its operand, the request by its link's
+/// address, or `--auto`, the unattended hand, which answers the whole queue and
+/// takes no operand — two forms apart; `deny`'s is its operand, the request,
+/// and `--clause`, the ground's position, once; and `set-policy`'s is its
+/// operand, the policy's file; `import`'s is its operand, the folder, `--git`,
+/// the revision whose commit comes in, once, `--exclude` and `--per-byte`,
+/// which repeat, each pattern and each path in the order given, `--published`
+/// and `--private`, two apart, `--dry-run`, whose short form is `-n`, `--name`,
+/// the tree's label, once, and the two ways out of an import that stopped,
+/// apart: `--continue`, which goes by the options it was started with, and
+/// `--abandon`, which takes none of them and, inside it, `--tree`, an address
+/// in the place of the folder; `trees`' is its operand, the account; `export`'s
+/// is its two operands, the tree and the folder, and `--at` and `--commit`,
+/// once each and apart: which state is written. An operand is the one argument
+/// a command takes with no flag before it: the thing its verb acts on, read
+/// where a row names one and refused a second. That a side and `--doc` are
+/// required at `merge`, a reader at `share`, both flags at `restore`, the board
+/// at `hint`, the address and the root hint at `resolve`, the account and an
+/// origin at `deposit`, the payload at `hire`, the door at `register`, a
+/// request or `--auto` at `approve`, the request and the clause at `deny`, the
+/// file at `set-policy`, and the folder at an `import` that makes a tree, is
+/// the command's judgment, as `retire` judges its `--fingerprint`: no form says
+/// "one of".
 const GRAMMAR: [Row<Command>; 29] = [
     Row {
         command: Command::Keygen,
@@ -603,7 +600,7 @@ const GRAMMAR: [Row<Command>; 29] = [
             Form::Instead("--label", "a label is a key's byline, and `--name <words>` names the tree"),
         ],
     },
-    Row { command: Command::Trees, operands: &[], once: &["--account"], repeated: &[], switches: &[], forms: &[] },
+    Row { command: Command::Trees, operands: &["<account>"], once: &[], repeated: &[], switches: &[], forms: &[Form::Instead("--account", "the account is typed as the first argument")] },
     Row {
         command: Command::Export,
         operands: &["<tree>", "<folder>"],
@@ -815,38 +812,78 @@ usage: skep <command> [flags]
                confirm by typing publish; where the version standing
                already holds the file, nothing is published
   import       bring a project's files in as a private tree: skep import
-               <folder> --private, a look that you read, in which nothing
-               is edited and which publishes nothing; it says its plan,
-               asks nothing, sends the files that are not text by the
-               upload, writes the tree, reads it back against the files,
-               and leaves a .skep in the folder that says what it is a
-               copy of; what it brings in stays on the board for good; run
-               again where nothing has changed it writes nothing, and
-               where something has it makes another look beside the first;
-               an import that stopped is gone on with by --continue, under
-               the options it was started with, and given up by --abandon;
+               <folder> --private, a look, for reading and not for work:
+               you, your agents, the accounts above and beneath yours,
+               anyone you ever grant it, anything running on the machine
+               this board runs on, where the board trusts that machine, and
+               whoever runs this board can read it; it publishes nothing;
+               it says its plan, asks nothing, sends the files that are not
+               text by the upload, writes the tree, reads it back against
+               the files, and leaves a .skep in the folder that says which
+               look was made of it, on which board and by whom; the folder
+               stays yours to work in, and no export writes into it; what
+               the look brings in stays on the board for good; run again
+               where nothing has changed it writes nothing on the board, and
+               where something has it makes another look beside the first; a
+               file that changes before the first write has the plan shown
+               again, and goes in as it then is, once;
+               an import that stopped is gone on with by --continue, at the
+               folder's own path and with the files that it still needs as
+               they were, under the options it was started with, which the
+               line need not give; a file that is new by then is left out
+               and named; it is given up by --abandon, which says first what
+               stays for good and afterwards how many uploaded files are
+               among it; a start that meets one that stopped, or that is
+               still at work, writes nothing, says what stands and what has
+               changed, and leaves the choice of the two to you;
+               interrupted once it has begun to send or to write, it makes
+               no other write and says what stands; a second interrupt ends
+               it at once;
+               a board that is busy, which it says by a 503 of any name but
+               index_failed, or that could not store a write, which it says
+               by durability, or that does not look words through yet, by
+               index_rebuilding, is asked again at every request, three
+               times, after 200, 500 and 1000 milliseconds, and at the
+               requests that send a file or fetch one after 200, 400 and
+               800; still busy then, the import ends stopped, 3, with the
+               way on;
+               on a board that takes no uploads an import that has a file to
+               send is refused, with the line that goes on without it;
                with --published, a tree that everyone reads for good, the
                plan alone is made, since this build does not have the act
                yet; with neither it would bring files into a tree that
-               stands, which does not stand yet; --dry-run prints the plan and ends: a
-               row a file, a row a path left out with the reason, what
-               goes by upload, and what the record would tell every
-               reader; the command itself then writes nothing, on a board
-               or in the folder, but a filter of your own that git runs
-               over a file may write in the repository; in a git
-               repository the files are git's own set, a .skepignore read
-               over it, and where git fails the command stops; in a folder
-               of no repository the .gitignore and .skepignore files in it
-               are gone by; --git brings in a commit instead, whole, as
-               git stores it; all that would come in is looked through for
-               secrets, and each one found is told by its place and its
-               kind: a private import goes on, and a --dry-run with
-               --published ends 3 as the act would; no person door
-  trees        list the trees of your account, or of the one given: a row
-               a tree, its address, whether it is published, how far it
-               came, the day it was made and its label; a private tree is
-               listed to whoever may read it, and a tree whose import
-               stopped with where it stopped; no person door
+               stands, which does not stand yet; --dry-run prints the plan
+               and ends as the act would: a row a file, a row a path left
+               out with the reason, what goes by upload, and what a person
+               would not guess; nothing is then written, on a board or in
+               the folder;
+               no form of it starts a program that a repository's settings
+               or attributes name, a filter among them: of a file with a
+               filter it says that nobody knows whether it was edited; in a
+               git repository a folder is read by git's own set, its
+               .gitignore files, its info/exclude and your own git settings,
+               and by the .skepignore files over it, whichever act made the
+               folder, unless the repository ignores it and tracks nothing
+               in it; where git fails, or says a word beside its list, the
+               import stops; in a folder of no repository the .gitignore and
+               .skepignore files in it are gone by, and none of git's other
+               lists; --git brings in a commit instead, whole, as git stores
+               it, less what the .skepignore files in it leave out; all that
+               would come in is looked through for secrets, and each one
+               found is told by its place and its kind: a private import
+               goes on, and a --dry-run with --published ends 3 as the act
+               would; which board and as whom, where the line does not say,
+               is what the .skep of the folder that it names says, then the
+               variables; no person door
+  trees        list the trees of your account, or of the one given: the
+               position it was read at, and a row a tree, its address,
+               whether it is published, how far it came, the day it was made
+               and its label; a private tree is listed to whoever may read
+               it, and a tree whose import stopped with where it stopped,
+               and, of your own, with the line that goes on with it and
+               where that is typed, and the one that gives it up; the board
+               and the person are those of the folder you stand in where the
+               line names none; no person door
   export       write a tree out into a folder: skep export <tree>
                [<folder>], every file of its current state byte for byte as
                the board stores it, in a new or an empty folder, or in a new
@@ -1053,12 +1090,15 @@ flags (a flag beats its env variable; a variable set empty is unset):
             matches deciding, and all of them read after every ignore
             file)  [--per-byte <path>]... (a file that is not text, taken
             a byte at a time and sent by no upload)  [--board <origin>]
+            (else the one that the .skep in the folder names)
             [--principal <n>]  [--key <path>]; or
-            [<folder>]  --continue  with the options it was started with;
+            [<folder>]  --continue  [--git <revision>] (an option that it is
+            given and that is not the first start's stops it);
             or [<folder>]  --abandon  [--git <revision>]; or --abandon
             --tree <address> (one that stopped before its tree was tied to
-            its files)
-  trees:    [--account <address>] (else your own)  --board <origin>
+            its files, or any other of yours)
+  trees:    <account> (its address; else your own)  [--board <origin>]
+            (in a folder with a record the board that it names)
             [--principal <n>]  [--key <path>]
   export:   <tree> (its address, as trees lists it; in a working folder the
             folder's own; else env SKEP_TREE)  [<folder>] (in a working

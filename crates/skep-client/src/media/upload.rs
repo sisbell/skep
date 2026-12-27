@@ -254,6 +254,11 @@ enum Class {
 }
 
 impl Refusal {
+    /// Returns whether the board was busy and took nothing of the request.
+    pub(crate) fn is_busy(&self) -> bool {
+        matches!(self.class(), Class::Wait)
+    }
+
     /// Reads a refusal the wire gives the family.
     ///
     /// `None` where the answer is another's, or lacks what its name carries.
@@ -275,6 +280,11 @@ impl Refusal {
             _ => return None,
         };
         Some(Refusal { why, detail: refused.detail.clone() })
+    }
+
+    /// Pauses before the board is asked again, and returns whether it did.
+    fn waits(&self, wait: &mut Wait) -> bool {
+        if self.why == Why::UploadHeld { wait.pause() } else { wait.pause_busy() }
     }
 
     /// Returns what a send does about it.
@@ -793,11 +803,14 @@ impl<'a> Sender<'a> {
         loop {
             match create(self.board, Some(self.token), length) {
                 Err(ActFault::Refused(refusal)) if matches!(refusal.class(), Class::Wait) => {
-                    if !wait.pause() {
+                    if !refusal.waits(wait) {
                         return Err(SendFault::StillBusy(refusal));
                     }
                 }
-                answer => return Ok(answer?),
+                answer => {
+                    wait.answered();
+                    return Ok(answer?);
+                }
             }
         }
     }
@@ -821,6 +834,9 @@ impl<'a> Sender<'a> {
             if let Some(fault) = tap.fault.take() {
                 return Err(GaveUp::standing(SendFault::Source(fault)));
             }
+            if !matches!(&answer, Err(ActFault::Refused(refusal)) if matches!(refusal.class(), Class::Wait)) {
+                wait.answered();
+            }
             // The offset the board named, where it named one, and what the
             // send ends by where this break is the last it takes.
             let (named, fault) = match answer {
@@ -831,7 +847,7 @@ impl<'a> Sender<'a> {
                 Err(ActFault::Halt(halt)) => return Err(GaveUp::standing(SendFault::Halt(halt))),
                 Err(ActFault::SessionEnded) => return Err(GaveUp::gone(SendFault::SessionEnded)),
                 Err(ActFault::Refused(refusal)) => match refusal.class() {
-                    Class::Wait if wait.pause() => continue,
+                    Class::Wait if refusal.waits(wait) => continue,
                     Class::Wait => return Err(GaveUp::standing(SendFault::StillBusy(refusal))),
                     Class::Gone => return self.what_became(tap, wait),
                     Class::GoOn(at) => (Some(at), SendFault::Refused(refusal)),
@@ -872,7 +888,7 @@ impl<'a> Sender<'a> {
                 Err(ActFault::SessionEnded) => return Err(GaveUp::gone(SendFault::SessionEnded)),
                 Err(ActFault::Refused(refusal)) => match refusal.class() {
                     Class::Gone => return Ok(None),
-                    Class::Wait if wait.pause() => {}
+                    Class::Wait if refusal.waits(wait) => {}
                     Class::Wait => return Err(GaveUp::standing(SendFault::StillBusy(refusal))),
                     Class::GoOn(_) | Class::End { .. } => return Err(GaveUp::standing(SendFault::Refused(refusal))),
                 },
@@ -906,7 +922,7 @@ impl<'a> Sender<'a> {
         loop {
             match deposits(self.board, Some(self.token)) {
                 Err(ActFault::Refused(refusal)) if matches!(refusal.class(), Class::Wait) => {
-                    if !wait.pause() {
+                    if !refusal.waits(wait) {
                         return Err(SendFault::StillBusy(refusal));
                     }
                 }
@@ -929,7 +945,7 @@ impl<'a> Sender<'a> {
     /// send's own fault being the answer.
     fn give_up(&self, upload: &UploadId, wait: &mut Wait) {
         while let Err(ActFault::Refused(refusal)) = end(self.board, Some(self.token), upload) {
-            if !matches!(refusal.class(), Class::Wait) || !wait.pause() {
+            if !matches!(refusal.class(), Class::Wait) || !refusal.waits(wait) {
                 return;
             }
         }

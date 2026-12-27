@@ -11,12 +11,13 @@
 //! TREE-RECORD-1735): the act; the source and its outside key, a commit's id,
 //! or for a folder its own name and the SHA-256 of its path; the options and
 //! the rule by which files were left out and classed, whole, so that the same
-//! rule can be applied again from the statement alone; how many paths each arm
-//! left out; the board's bounds the record was cut by; and the crate that wrote
-//! it.
+//! rule can be applied again from the statement alone; which arms of it left
+//! anything out; the board's bounds the record was cut by; and the crate that
+//! wrote it, with its version and the commit it was built from.
 //!
-//! **What it never says**: a path of a machine, a remote's address, or a name
-//! that was left out (TREE-RECORD-1075, TREE-RECORD-1728).
+//! **What it never says**: a path of a machine, a remote's address, a name that
+//! was left out, a path of `--per-byte` among them, or how many were
+//! (TREE-RECORD-1072, TREE-RECORD-1075, TREE-RECORD-1728).
 //!
 //! **A value that is not UTF-8** stands in lowercase hexadecimal under its
 //! member's name with `_hex` after it; in a list, as an object of that one
@@ -25,9 +26,11 @@
 //! **A folder that is a clean checkout** of a whole repository names the
 //! commit too, as a commit's own statement does (TREE-RECORD-1037).
 
+use std::collections::BTreeSet;
+
 use super::editions::EditionBound;
 use crate::hex;
-use crate::tree::source::class::{Counts, Format, Rule, BINARY_FIRST_BYTES};
+use crate::tree::source::class::{Arm, Arms, Rule, BINARY_FIRST_BYTES};
 use crate::tree::source::folder::{By, Folder, Head, WorkTree};
 use crate::tree::source::{Origin, Source};
 use crate::tree::statement as word;
@@ -41,12 +44,15 @@ pub(super) struct Facts<'f> {
     pub published: bool,
     /// The rule files were left out and classed by.
     pub rule: &'f Rule,
-    /// How many paths each arm left out.
-    pub counts: Counts,
-    /// Whether the state lacks its binaries for want of an upload.
-    pub no_uploads: bool,
+    /// The paths of the rule's `--per-byte` that are not left out.
+    pub per_byte: &'f BTreeSet<Vec<u8>>,
+    /// The arms that left anything out.
+    pub arms: Arms,
     /// The bounds the record is cut by, where a board gave them.
     pub bound: Option<EditionBound>,
+    /// The commit that this build is of; `None` where no commit holds what was
+    /// built.
+    pub commit: Option<&'f str>,
 }
 
 /// The commit a source's files are, whole, with its ref and the version of the
@@ -65,19 +71,18 @@ pub(super) struct Commit<'c> {
 /// A member that is neither here nor told would be published for good unsaid
 /// (TREE-RECORD-1699 to TREE-RECORD-1702).
 #[cfg(test)]
-pub(super) const UNTOLD: [&str; 17] = [
+pub(super) const UNTOLD: [&str; 16] = [
     word::TYPE,
     word::ACT,
     word::START,
     word::BASE,
-    // Each names a file that comes in, whose name is told, or one that does
-    // not, of which the plan says that the record holds the name.
+    // Each names a file that comes in, whose name is told, or one that is not
+    // there, of which the plan says that the record holds the name.
     word::PER_BYTE,
     word::DEFAULT_GRAIN,
     word::BINARY_FIRST_BYTES,
     word::UTF16_MARK_IS_TEXT,
     word::PER_FILE_CAP,
-    word::NO_UPLOADS,
     word::NOT_UTF8_CHANGE,
     word::UTF16_CHANGE,
     word::OBJECT_FORMAT,
@@ -100,7 +105,7 @@ pub(super) fn commit_of(origin: &Origin) -> Option<Commit<'_>> {
 
 /// Writes the statement of a first import.
 pub(super) fn first_import(facts: &Facts<'_>) -> String {
-    let Facts { source, published, rule, counts, no_uploads, bound } = *facts;
+    let Facts { source, published, rule, per_byte, arms, bound, commit: built_from } = *facts;
     let mut statement = Object::default();
     statement.text(word::TYPE, word::TYPE_SNAPSHOT);
     statement.text(word::ACT, word::ACT_FIRST_IMPORT);
@@ -125,21 +130,18 @@ pub(super) fn first_import(facts: &Facts<'_>) -> String {
     statement.put(word::BASE, "null");
     statement.put(word::PUBLISHED, published);
     statement.list(word::EXCLUDE, rule.exclude().iter().map(Vec::as_slice));
-    statement.list(word::PER_BYTE, rule.per_byte().iter().map(Vec::as_slice));
+    statement.list(word::PER_BYTE, per_byte.iter().map(Vec::as_slice));
     statement.text(word::DEFAULT_GRAIN, word::GRAIN_BYTE);
     statement.put(word::BINARY_FIRST_BYTES, BINARY_FIRST_BYTES);
     statement.put(word::UTF16_MARK_IS_TEXT, true);
     statement.put(word::PER_FILE_CAP, rule.per_file_cap());
-    statement.put(word::NO_UPLOADS, no_uploads);
     statement.text(word::NOT_UTF8_CHANGE, word::ONE_CHANGE);
     statement.text(word::UTF16_CHANGE, word::WHOLE_UNITS);
-    let mut left_out = Object::default();
-    for (arm, count) in [(word::LEFT_OUT_PATH, counts.path), (word::LEFT_OUT_KIND, counts.kind), (word::LEFT_OUT_EXCLUDE, counts.exclude), (word::LEFT_OUT_IGNORE, counts.ignore), (word::LEFT_OUT_BINARY, counts.binary)] {
-        left_out.put(arm, count);
-    }
-    statement.put(word::LEFT_OUT, left_out.end());
+    statement.list(word::LEFT_OUT, arms.iter().map(|arm| arm_word(arm).as_bytes()));
     if let Some(Commit { git_version, .. }) = &commit {
-        statement.text(word::OBJECT_FORMAT, Format::name(source.format));
+        if let Some(format) = source.format {
+            statement.text(word::OBJECT_FORMAT, format.name());
+        }
         if let Some(version) = git_version {
             statement.text(word::GIT_VERSION, version);
         }
@@ -149,8 +151,27 @@ pub(super) fn first_import(facts: &Facts<'_>) -> String {
         statement.put(word::UNIT_BUDGET, units);
     }
     statement.put(word::AUTHORS_RECORDED, false);
-    statement.text(word::BY, concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")));
+    statement.text(word::BY, &by(built_from));
     statement.end()
+}
+
+/// Returns the name of this build, as a record gives it: the crate, its version
+/// and the commit it was built from, or that no commit holds what was built
+/// (TREE-RECORD-1726).
+pub(in crate::tree) fn by(commit: Option<&str>) -> String {
+    let commit = commit.map_or_else(|| "of no commit".to_string(), |id| format!("commit {id}"));
+    format!("{} {} ({commit})", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+}
+
+/// Returns the word a statement names an arm by.
+pub(in crate::tree) fn arm_word(arm: Arm) -> &'static str {
+    match arm {
+        Arm::Path => word::LEFT_OUT_PATH,
+        Arm::Kind => word::LEFT_OUT_KIND,
+        Arm::Exclude => word::LEFT_OUT_EXCLUDE,
+        Arm::Ignore => word::LEFT_OUT_IGNORE,
+        Arm::Binary => word::LEFT_OUT_BINARY,
+    }
 }
 
 /// A JSON object, written a member at a time with no space in it.

@@ -34,7 +34,7 @@
 //! may stand at after each byte, and never by trying again, so a match costs
 //! the pattern's length times the path's at most, whoever wrote the two.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// The set of bytes one `[…]` of a pattern takes, a bit for each.
@@ -404,6 +404,11 @@ impl Patterns {
     pub fn taking_back_beneath(&self, folder: &[u8]) -> Vec<&Pattern> {
         self.patterns.iter().filter(|pattern| pattern.takes_back && pattern.reaches_beneath(folder)).collect()
     }
+
+    /// Returns every line, in the order they stand.
+    pub fn iter(&self) -> impl Iterator<Item = &Pattern> {
+        self.patterns.iter()
+    }
 }
 
 /// Every ignore file of one name in a folder, each over its own folder.
@@ -481,6 +486,33 @@ impl Ignores {
             found.extend(patterns.taking_back_beneath(beneath(&folder, at)).into_iter().map(|pattern| Decision { folder: at, pattern }));
         }
         found
+    }
+
+    /// Returns every line of the files that stand in the folder read or beneath
+    /// it, and none of a file above it.
+    pub fn within(&self) -> impl Iterator<Item = Decision<'_>> {
+        let within = |folder: &[u8]| self.top.is_empty() || folder.strip_prefix(&self.top[..]).is_some_and(|rest| rest.is_empty() || rest[0] == b'/');
+        self.files.iter().filter(move |(folder, _)| within(folder)).flat_map(|(folder, patterns)| patterns.iter().map(move |pattern| Decision { folder, pattern }))
+    }
+
+    /// Returns the lines within the folder read that leave out, and that match
+    /// none of `paths` and none of the folders above them, each path from the
+    /// folder read and given with whether it is a folder (TREE-RECORD-1875).
+    pub fn unmet<'p>(&self, paths: impl IntoIterator<Item = (&'p [u8], bool)>) -> Vec<Decision<'_>> {
+        let mut unmet: Vec<Decision<'_>> = self.within().filter(|line| !line.pattern.takes_back).collect();
+        let mut asked = BTreeSet::new();
+        for (path, folder) in paths {
+            for (path, folder) in folders_above(path).filter(|above| !above.is_empty()).map(|above| (above, true)).chain([(path, folder)]) {
+                if unmet.is_empty() {
+                    return unmet;
+                }
+                if asked.insert((path, folder)) {
+                    let whole = joined(&self.top, path);
+                    unmet.retain(|line| !(stands_beneath(&whole, line.folder) && line.pattern.takes(beneath(&whole, line.folder), folder)));
+                }
+            }
+        }
+        unmet
     }
 
     /// Returns the path, from the folder read, of the file called `name` that
@@ -572,6 +604,11 @@ pub fn joined(folder: &[u8], name: &[u8]) -> Vec<u8> {
     } else {
         [folder, b"/", name].concat()
     }
+}
+
+/// Returns whether `path` stands beneath `folder`.
+fn stands_beneath(path: &[u8], folder: &[u8]) -> bool {
+    folder.is_empty() || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with(b"/"))
 }
 
 /// Returns `path` from `folder`, one of the folders above it.

@@ -191,6 +191,57 @@ fn the_nearest_record_above_is_the_one() {
     assert!(matches!(found(&beneath), Err(Fault::Config { .. })), "one that does not read is not");
 }
 
+/// What a folder says of itself to a walk around it, by the act that made it
+/// (TREE-RECORD-1864); what a symlink of skep's name leads to says nothing.
+#[test]
+fn a_folder_within_says_which_act_made_it() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    assert_eq!(within(tmp.path()), Within::Open);
+    let held = take(tmp.path(), &mut || {}).expect("the lock");
+    assert_eq!(within(tmp.path()), Within::Open, "the lock's folder alone");
+    let going = Some(Base { snapshot: format!("{TREE}.0.2.9"), position: Some(500) });
+    for (config, says) in [
+        (config(), Within::Open),
+        (Config { made_by: MadeBy::Export, ..config() }, Within::Exported),
+        (Config { made_by: MadeBy::Export, going: going.clone(), ..config() }, Within::Unfinished { tree: TREE.into(), at: format!("{TREE}.0.2.9") }),
+    ] {
+        held.configure(&config).expect("it is written");
+        assert_eq!(within(tmp.path()), says);
+    }
+    let around = tempfile::tempdir().expect("a temp dir");
+    std::os::unix::fs::symlink(tmp.path().join(FOLDER), around.path().join(FOLDER)).expect("a symlink");
+    assert_eq!(within(around.path()), Within::Open);
+    fs::write(tmp.path().join(FOLDER).join(CONFIG), b"{").expect("it is written");
+    assert_eq!(within(tmp.path()), Within::Unread);
+}
+
+/// Whether a run holds a folder is told by its lock alone, and asking makes
+/// nothing there.
+#[test]
+fn a_folder_that_a_run_holds_is_told_and_none_is_made() {
+    let tmp = tempfile::tempdir().expect("a temp dir");
+    assert_eq!(is_held(tmp.path()), Ok(false));
+    assert!(!tmp.path().join(FOLDER).exists());
+    let held = take(tmp.path(), &mut || {}).expect("the lock");
+    assert_eq!(is_held(tmp.path()), Ok(true));
+    held.configure(&config()).expect("it is written");
+    drop(held);
+    assert_eq!(is_held(tmp.path()), Ok(false), "a lock whose holder is gone");
+}
+
+/// A look's record names no file: a list that stood there goes.
+#[test]
+fn a_config_written_alone_takes_the_list_away() {
+    let tmp = recorded();
+    assert!(record_of(tmp.path()).files.is_some());
+    let alone = Config { base: None, passed: Vec::new(), ..config() };
+    for _ in 0..2 {
+        take(tmp.path(), &mut || {}).expect("the lock").write_alone(&alone).expect("it is written");
+        let record = record_of(tmp.path());
+        assert_eq!((record.config, record.files, tmp.path().join(FOLDER).join(FILES).exists()), (alone.clone(), None, false));
+    }
+}
+
 #[test]
 fn a_run_waits_for_the_one_that_holds_the_folder() {
     let tmp = tempfile::tempdir().expect("a temp dir");

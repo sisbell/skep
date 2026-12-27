@@ -24,6 +24,16 @@
 //! 4. The root is asked for by itself, once git has said that this is a
 //!    working tree: in a git directory that question alone fails.
 //!
+//! **Nothing that a repository names is run by a look at it**
+//! (TREE-RECORD-1820). Its settings may be another's, as in an archive that was
+//! unpacked. The start of git keeps its file monitor off ([`skep_git`]), and no
+//! question here asks what a filter, a text converter or an outside diff would
+//! make of a file: of a file with a filter it is said that nobody knows.
+//!
+//! **Each refusal names what gets past it** (TREE-RECORD-1863), and where that
+//! is a command of git's, or git's own words advise one, that it runs what the
+//! repository's settings name.
+//!
 //! Its parts, each knowing the ones before it alone:
 //!
 //! - [`ignore`]: what the lines of an ignore file leave out.
@@ -51,10 +61,11 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
+use skep_cell::Cell;
 use skep_git::Repository;
 
-use crate::sheet::render_inert;
-use class::{Format, LeftOut, Reading};
+use crate::sheet::{render_inert, shell_path};
+use class::{Format, IgnoredBy, LeftOut, Reading};
 
 /// What a source holds for an import.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,10 +75,29 @@ pub struct Source {
     pub entries: Vec<Entry>,
     /// The paths left out, in the same order.
     pub left_out: Vec<LeftOut>,
-    /// The format of the entries' ids.
-    pub format: Format,
+    /// The binaries among them that the cap alone keeps out, in the same order:
+    /// each was read, so that a change of one can be told (TREE-RECORD-1836).
+    pub capped: Vec<Capped>,
+    /// The lines of the `.skepignore` files in what was read that did nothing.
+    pub idle: Idle,
+    /// The format of the entries' ids; `None` where they have none.
+    pub format: Option<Format>,
     /// Where they were read from.
     pub origin: Origin,
+}
+
+impl Source {
+    /// Returns whether `path` is left out, by itself or with a folder above it.
+    pub fn leaves_out(&self, path: &[u8]) -> bool {
+        self.left_out_at(path).is_some()
+    }
+
+    /// Returns what leaves out `path`: its own row, or that of a folder above
+    /// it that is left out whole.
+    pub fn left_out_at(&self, path: &[u8]) -> Option<&LeftOut> {
+        let row = |at: &[u8]| self.left_out.binary_search_by(|left| left.path[..].cmp(at)).ok().map(|k| &self.left_out[k]);
+        row(path).or_else(|| ignore::folders_above(path).filter(|folder| !folder.is_empty()).find_map(|folder| row(folder).filter(|left| left.folder)))
+    }
 }
 
 /// One file or symlink that comes in.
@@ -75,8 +105,10 @@ pub struct Source {
 pub struct Entry {
     /// Its path from the top of what was read, of the form a tree may hold.
     pub path: String,
-    /// Git's id of its bytes, or of its target.
-    pub id: String,
+    /// Git's id of its bytes, or of its target, where a repository holds it or
+    /// stands around it: for the compare with git's own ids alone
+    /// (TREE-RECORD-1022).
+    pub id: Option<String>,
     /// What it is.
     pub content: Content,
     /// What the disk said of it just before it was read; `None` of a
@@ -91,6 +123,43 @@ pub struct Seen {
     pub stat: Stat,
     /// Which filesystem it stands on, by the system's number for it.
     pub device: u64,
+    /// Whether git's index said what it is, the disk not being trusted there:
+    /// whether it runs (`core.fileMode`), and that a small file is a symlink
+    /// (`core.symlinks`). Whoever looks again asks the disk for neither
+    /// (TREE-RECORD-1029, TREE-RECORD-1030).
+    pub by_index: bool,
+}
+
+/// A binary that the cap for one file keeps out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Capped {
+    /// Its path.
+    pub path: String,
+    /// Whether it may be run.
+    pub executable: bool,
+    /// Its hash and its size, as a cell gives them.
+    pub cell: Cell,
+}
+
+/// The lines of the `.skepignore` files in what was read that did nothing, for
+/// whoever wrote one and believes that it did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Idle {
+    /// Those that leave out, and match nothing (TREE-RECORD-1875).
+    pub unmet: Vec<IgnoredBy>,
+    /// Those that take back in, and decide for nothing that comes in
+    /// (TREE-RECORD-1051).
+    pub unreached: Vec<Unreached>,
+}
+
+/// A line that takes back in, and reaches nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreached {
+    /// The line.
+    pub line: IgnoredBy,
+    /// The first folder left out whole that it could match beneath; `None`
+    /// where it could match beneath none.
+    pub beneath: Option<Vec<u8>>,
 }
 
 /// The three figures by which a later look tells whether a file moved: a
@@ -128,6 +197,18 @@ pub enum Content {
 }
 
 impl Entry {
+    /// Returns whether `other` is the same thing, byte for byte and of the same
+    /// mode, that comes in by the same way: what the disk says of either beside
+    /// that is no matter (TREE-RECORD-1866).
+    pub fn is_as(&self, other: &Entry) -> bool {
+        let same = match (&self.content, &other.content) {
+            (Content::File { executable, upload, reading }, Content::File { executable: runs, upload: goes, reading: now }) => executable == runs && upload == goes && reading.cell == now.cell,
+            (Content::Symlink { target }, Content::Symlink { target: now }) => target == now,
+            _ => false,
+        };
+        same && self.path == other.path
+    }
+
     /// Returns git's mode of it.
     pub fn mode(&self) -> u32 {
         match self.content {
@@ -184,6 +265,9 @@ pub enum Refused {
         found: PathBuf,
         /// Git's failure, in its own words.
         failure: skep_git::Error,
+        /// What of the repository another user owns, by a look at it, and never
+        /// by git's words, which come in the person's own language.
+        theirs: Option<PathBuf>,
     },
     /// A repository stands there, and git answered in no form that reads.
     Answer {
@@ -202,7 +286,8 @@ pub enum Refused {
         root: PathBuf,
     },
     /// The repository's `core.worktree` names another folder than the one it
-    /// stands in, so git answers for that folder's files (TREE-RECORD-1012).
+    /// stands in, so git answers for that folder's files (TREE-RECORD-1012). A
+    /// commit is read there all the same.
     Elsewhere {
         /// What was found.
         found: PathBuf,
@@ -235,6 +320,14 @@ pub enum Refused {
         /// Git's words.
         said: String,
     },
+    /// The revision goes by a name that more than one ref bears, of which git
+    /// would take one unsaid (TREE-RECORD-1830).
+    SeveralRefs {
+        /// The revision, as given.
+        revision: String,
+        /// The full name of each.
+        refs: Vec<String>,
+    },
     /// The repository is a partial clone, and this git may fetch what it
     /// lacks (TREE-RECORD-1100).
     MayFetch {
@@ -248,6 +341,8 @@ pub enum Refused {
         found: PathBuf,
         /// Git's words.
         said: String,
+        /// Git's own exclude file there, where git told it.
+        excludes: Option<PathBuf>,
     },
     /// The index holds paths in the middle of a merge (TREE-RECORD-1028).
     Unmerged {
@@ -258,6 +353,25 @@ pub enum Refused {
     Unread {
         /// Each path, with why.
         paths: Vec<(Vec<u8>, String)>,
+    },
+    /// The repository lacks objects that the commit names (TREE-RECORD-1002).
+    Lacking {
+        /// The root of the repository.
+        root: PathBuf,
+        /// The path of each.
+        paths: Vec<Vec<u8>>,
+        /// Whether the repository is a partial clone, which a fetch completes.
+        partial: bool,
+    },
+    /// An export of a folder beneath did not finish, and no line leaves that
+    /// folder out (TREE-RECORD-1864).
+    Unfinished {
+        /// The folder.
+        folder: PathBuf,
+        /// The tree it is of.
+        tree: String,
+        /// The state that it was being brought to.
+        at: String,
     },
     /// Files went on changing while they were read (TREE-RECORD-1020).
     Changed {
@@ -270,46 +384,113 @@ impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refused::NoFolder { path, said } => write!(f, "{} is no folder to import: {said}", path.display()),
-            Refused::Look { at, said } => write!(f, "whether a git repository stands here is not known: {} could not be looked for: {said}", at.display()),
-            Refused::Git { found, failure } => {
-                write!(f, "a git repository stands here, by {}, and git would not read it, so which files it keeps out is not known: {failure}", found.display())
+            Refused::Look { at, said } => write!(
+                f,
+                "whether a git repository stands here is not known: {} could not be looked for: {said}. Let it be looked at, or import a copy of the folder, made where nothing is closed to you",
+                at.display()
+            ),
+            Refused::Git { found, failure, theirs } => {
+                write!(f, "a git repository stands here, by {}, and git would not read it, so which files it keeps out is not known: {failure}. ", found.display())?;
+                match (failure, theirs) {
+                    (skep_git::Error::NotRun { .. }, _) => f.write_str("Install git, and run the same line again"),
+                    (_, Some(theirs)) => write!(
+                        f,
+                        "Another user owns {}. A copy of the folder without its `.git`, made as your own, can be imported, and is read by the ignore files in it. To trust the repository in its place, as git's own words may advise, lets the programs that its settings name run at each later git command of yours there",
+                        theirs.display()
+                    ),
+                    _ => f.write_str(NO_ANSWER),
+                }
             }
             Refused::Answer { found, asked, answer } => {
-                write!(f, "a git repository stands here, by {}, and git's answer to `{asked}` does not read: `{answer}`", found.display())
+                write!(f, "a git repository stands here, by {}, and git's answer to `{asked}` does not read: `{answer}`. {NO_ANSWER}", found.display())
             }
-            Refused::Other { found, root } => {
-                write!(f, "{} stands here, and git does not take it for a repository: it answers for the one at {}", found.display(), root.display())
-            }
-            Refused::Elsewhere { found, root } => {
-                write!(f, "{} stands here, and its `core.worktree` says that its files stand in another folder, {}: which files it keeps out of this one is not known", found.display(), root.display())
-            }
-            Refused::LeftOut { path, line } => write!(f, "{} is itself left out of an import, by {}:{}: {}", path.display(), shown(&line.file), line.line, shown(&line.pattern)),
+            Refused::Other { found, root } => write!(
+                f,
+                "{} stands here, and git does not take it for a repository: it answers for the one at {}. Mend it, so that git reads it as a repository, or take it out of the folder",
+                found.display(),
+                root.display()
+            ),
+            Refused::Elsewhere { found, root } => write!(
+                f,
+                "{} stands here, and its `core.worktree` says that its files stand in another folder, {}: which files it keeps out of this one is not known. `--git HEAD` brings in the commit it holds, which reads no folder",
+                found.display(),
+                root.display()
+            ),
+            Refused::LeftOut { path, line } => write!(
+                f,
+                "{} is itself left out of an import, by {}:{}: {}. That line can stand: import a copy of the folder, made outside the repository",
+                path.display(),
+                shown(&line.file),
+                line.line,
+                shown(&line.pattern)
+            ),
             Refused::GitDirectory { path } => {
                 write!(f, "{} is a git directory and no folder of files: `--git HEAD` brings in the commit it holds", path.display())
             }
-            Refused::NoRepository { path } => write!(f, "no git repository stands at {} or above it, so `--git` names no commit", path.display()),
-            Refused::NoCommit { revision, said } => write!(f, "`{revision}` names no commit here: {said}"),
+            Refused::NoRepository { path } => write!(f, "no git repository stands at {} or above it, so `--git` names no commit: without `--git` the folder comes in as it stands", path.display()),
+            Refused::NoCommit { revision, said } => write!(f, "`{revision}` names no commit here: {said}. `git log --all` lists the commits there are"),
+            Refused::SeveralRefs { revision, refs } => {
+                write!(f, "`{revision}` goes by a name that {} refs bear, and git would take one of them unsaid. Give the full name of the one that is meant: {}", refs.len(), refs.join(", "))
+            }
             Refused::MayFetch { version } => {
                 f.write_str("this repository is a partial clone, and git would fetch what it lacks: git 2.45.0 or later can be told not to, and this one ")?;
                 match version {
-                    Some(version) => write!(f, "is {version}"),
-                    None => f.write_str("gives no version that reads"),
+                    Some(version) => write!(f, "is {version}")?,
+                    None => f.write_str("gives no version that reads")?,
                 }
+                f.write_str(". Use a later git, or import from a clone that is whole")
             }
-            Refused::Warned { found, said } => {
-                write!(f, "a git repository stands here, by {}, and git could not read all of it: {said}", found.display())
+            Refused::Warned { found, said, excludes } => {
+                write!(f, "a git repository stands here, by {}, and git could not read all of it: {said}. `--git HEAD` brings in the commit, which reads no folder. Where git could not open a folder that is to stay out, give it a line of its own in ", found.display())?;
+                match excludes {
+                    Some(excludes) => write!(f, "{}", excludes.display())?,
+                    None => f.write_str("git's own exclude file (`git rev-parse --git-path info/exclude`)")?,
+                }
+                f.write_str("; where git tracks a file in that folder, or it is another file that did not read, let it be opened. An `--exclude` or a `.skepignore` tells git nothing")
             }
-            Refused::Unmerged { paths } => write!(f, "in the middle of a merge: {}", Names(paths)),
+            Refused::Unmerged { paths } => write!(
+                f,
+                "git holds these unmerged, in the middle of a merge or of another act that met a conflict: {}. Settle each and `git add` it, which runs what a filter of the repository's names, or bring in the commit by `--git HEAD`, which reads no working tree",
+                Names(paths)
+            ),
             Refused::Unread { paths } => {
-                f.write_str("not read, and nothing is passed over unsaid (`--exclude` leaves one out): ")?;
-                for (n, (path, said)) in paths.iter().enumerate() {
+                let (lists, others): (Vec<_>, Vec<_>) = paths.iter().partition(|(path, _)| is_ignore_file(path));
+                f.write_str("not read, and nothing is passed over unsaid: ")?;
+                for (n, (path, said)) in lists.iter().chain(&others).enumerate() {
                     write!(f, "{}{} ({said})", if n == 0 { "" } else { ", " }, shown(path))?;
+                }
+                if !others.is_empty() {
+                    f.write_str(". `--exclude` leaves out what is to stay out")?;
+                }
+                if !lists.is_empty() {
+                    f.write_str(". The lines of an ignore file hold though an `--exclude` takes the file itself, so it has to be read: let it be opened, put a file in the place of a symlink, or take it out of the folder")?;
                 }
                 Ok(())
             }
-            Refused::Changed { paths } => write!(f, "changed again while it was read: {}", Names(paths)),
+            Refused::Lacking { root, paths, partial } => {
+                write!(f, "the repository lacks the objects of these files, so none of them can be read: {}. ", Names(paths))?;
+                if *partial {
+                    write!(f, "`git -C {} fetch --refetch --no-filter` brings them, and runs what the repository's own settings name for a fetch", shell_path(root))
+                } else {
+                    f.write_str("`git fsck` names what it lacks. Import from a clone that is whole")
+                }
+            }
+            Refused::Unfinished { folder, tree, at } => write!(
+                f,
+                "{} is a folder of the tree {tree}, and an export that was bringing it to {at} has not ended: its files may be of two states, or not all there. That export is to be finished first, or `--exclude` leaves the folder out",
+                folder.display()
+            ),
+            Refused::Changed { paths } => write!(f, "changed again while it was read: {}. Run the same line again once nothing writes there, or leave out by `--exclude` what is written all the time", Names(paths)),
         }
     }
+}
+
+/// What gets past a git that gives no answer that serves.
+const NO_ANSWER: &str = "Mend the repository, so that `git status` answers there, or import a copy of the folder without its `.git`, which is read by the ignore files in it alone";
+
+/// Returns whether `path` is an ignore file's.
+pub(super) fn is_ignore_file(path: &[u8]) -> bool {
+    [ignore::Name::Gitignore, ignore::Name::Skepignore].iter().any(|name| path.rsplit(|b| *b == b'/').next() == Some(name.as_str().as_bytes()))
 }
 
 impl std::error::Error for Refused {}
@@ -372,6 +553,20 @@ pub enum Place {
         /// The format of the repository's ids.
         format: Format,
     },
+    /// A repository whose `core.worktree` names another folder: a commit of it
+    /// can be read, and no folder ([`place`] answers no such place).
+    Elsewhere {
+        /// The folder, as the system resolves it.
+        real: PathBuf,
+        /// What was found: the `.git`.
+        found: PathBuf,
+        /// The folder that the `.git` stands in.
+        root: PathBuf,
+        /// The folder that the setting names.
+        names: PathBuf,
+        /// The format of the repository's ids.
+        format: Format,
+    },
 }
 
 /// The question that says what kind of folder git takes one for.
@@ -385,7 +580,21 @@ const KIND_ASKED: [&str; 6] = ["rev-parse", "--is-bare-repository", "--is-inside
 /// - [`Refused::Look`] where a look above it fails.
 /// - [`Refused::Git`], [`Refused::Answer`] and [`Refused::Other`] where a
 ///   repository was found and git did not answer for it.
+/// - [`Refused::Elsewhere`] where its files stand in another folder.
 pub fn place(folder: &Path) -> Result<Place, Refused> {
+    match repository_of(folder)? {
+        Place::Elsewhere { found, names, .. } => Err(Refused::Elsewhere { found, root: names }),
+        place => Ok(place),
+    }
+}
+
+/// Says the same for whoever reads a commit, to whom it is nothing where the
+/// repository's files stand: [`Place::Elsewhere`] is an answer.
+///
+/// # Errors
+///
+/// [`place`]'s, but [`Refused::Elsewhere`].
+pub(super) fn repository_of(folder: &Path) -> Result<Place, Refused> {
     let no_folder = |said: String| Refused::NoFolder { path: folder.to_path_buf(), said };
     let real = std::fs::canonicalize(folder).map_err(|e| no_folder(e.to_string()))?;
     if !std::fs::metadata(&real).map_err(|e| no_folder(e.to_string()))?.is_dir() {
@@ -415,8 +624,14 @@ pub fn place(folder: &Path) -> Result<Place, Refused> {
         // or it goes by the one found, whose own setting names that folder. It
         // passes over no file called `.git`: one that leads nowhere fails.
         let gits = path_of(git.run(["rev-parse", "--absolute-git-dir"])?);
-        let its_own = found.ends_with(".git") && (found.is_file() || resolved(&gits)? == resolved(&found)?);
-        return Err(if its_own { Refused::Elsewhere { found, root } } else { Refused::Other { found, root } });
+        let named = found.ends_with(".git");
+        let its_own = named && found.is_file() || resolved(&gits)? == resolved(&found)?;
+        if !its_own {
+            return Err(Refused::Other { found, root });
+        }
+        // A git directory of another name stands for itself.
+        let stands = if named { found.parent().unwrap_or(&real) } else { &found }.to_path_buf();
+        return Ok(Place::Elsewhere { real, found, root: stands, names: root, format });
     }
     if *work_tree != b"true" {
         return Err(unread());
@@ -455,6 +670,21 @@ fn stands(at: PathBuf) -> Result<bool, (PathBuf, io::Error)> {
     }
 }
 
+/// Returns what of the repository found at `found` a user other than `own`
+/// owns, of the three things whose owner git itself asks: the folder that the
+/// `.git` stands in, the `.git`, and the git directory that a `.git` file leads
+/// to (TREE-RECORD-1863).
+fn anothers(found: &Path, own: u32) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let leads_to = || {
+        let text = std::fs::read(found).ok().filter(|_| found.is_file())?;
+        let named = path_of(text.strip_prefix(b"gitdir: ")?.to_vec());
+        Some(found.parent()?.join(named))
+    };
+    let folder = found.parent().filter(|_| found.ends_with(".git")).map(Path::to_path_buf);
+    folder.into_iter().chain([found.to_path_buf()]).chain(leads_to()).find(|at| std::fs::metadata(at).is_ok_and(|seen| seen.uid() != own))
+}
+
 /// Returns the path git answered, its line's break taken off.
 fn path_of(mut answer: Vec<u8>) -> PathBuf {
     answer.pop_if(|last| *last == b'\n');
@@ -473,7 +703,7 @@ pub(crate) struct Git {
 impl Git {
     /// Returns the refusal that a failure of git's makes.
     fn refusal(&self, failure: skep_git::Error) -> Refused {
-        Refused::Git { found: self.found.clone(), failure }
+        Refused::Git { theirs: anothers(&self.found, rustix::process::geteuid().as_raw()), found: self.found.clone(), failure }
     }
 
     /// Asks git, and returns its answer.
@@ -488,16 +718,32 @@ impl Git {
     /// language, so any word there refuses.
     fn listing<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>) -> Result<Vec<u8>, Refused> {
         let output = self.repository.run(args).map_err(|failure| self.refusal(failure))?;
-        if output.stderr.trim_ascii().is_empty() {
-            Ok(output.stdout)
-        } else {
-            Err(Refused::Warned { found: self.found.clone(), said: String::from_utf8_lossy(&output.stderr).trim().to_string() })
-        }
+        if output.stderr.trim_ascii().is_empty() { Ok(output.stdout) } else { Err(self.warned(&output.stderr)) }
+    }
+
+    /// Returns the refusal of an answer beside which git said `stderr`.
+    fn warned(&self, stderr: &[u8]) -> Refused {
+        let excludes = self.repository.run(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]).ok().map(|output| path_of(output.stdout));
+        Refused::Warned { found: self.found.clone(), said: String::from_utf8_lossy(stderr).trim().to_string(), excludes }
     }
 
     /// Asks a question git answers by its exit status, fed `input`: `None`
     /// where it ends with 1 and says nothing.
     fn asked(&self, args: &[&str], input: &[u8]) -> Result<Option<Vec<u8>>, Refused> {
+        self.asked_aloud(args, input).map(|(answer, _)| answer)
+    }
+
+    /// Asks as [`Git::asked`] does, and refuses where git says any word beside
+    /// its answer: it ends well where it could not open a list of patterns on
+    /// the way, and answers by the lists above it (TREE-RECORD-1101).
+    fn asked_with_no_word(&self, args: &[&str], input: &[u8]) -> Result<Option<Vec<u8>>, Refused> {
+        let (answer, said) = self.asked_aloud(args, input)?;
+        if said.trim_ascii().is_empty() { Ok(answer) } else { Err(self.warned(&said)) }
+    }
+
+    /// Asks as [`Git::asked`] does; beside the answer is what git said on
+    /// stderr.
+    fn asked_aloud(&self, args: &[&str], input: &[u8]) -> Result<(Option<Vec<u8>>, Vec<u8>), Refused> {
         let command = format!("git {}", args.join(" "));
         let not_run = |e: io::Error| self.refusal(skep_git::Error::NotRun { command: command.clone(), said: e.to_string() });
         let mut child = self.repository.git().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(not_run)?;
@@ -509,8 +755,8 @@ impl Git {
         let Output { status, stdout, stderr } = child.wait_with_output().map_err(not_run)?;
         let _ = writer.join();
         match status.code() {
-            Some(0) => Ok(Some(stdout)),
-            Some(1) if stderr.trim_ascii().is_empty() => Ok(None),
+            Some(0) => Ok((Some(stdout), stderr)),
+            Some(1) if stderr.trim_ascii().is_empty() => Ok((None, stderr)),
             _ => {
                 let said = String::from_utf8_lossy(&stderr).trim().to_string();
                 Err(self.refusal(skep_git::Error::Failed { command, said: if said.is_empty() { status.to_string() } else { said } }))
@@ -523,13 +769,39 @@ impl Git {
         Ok(version_in(&self.run(["version"])?))
     }
 
-    /// Refuses a partial clone that this git, of `version`, may fetch into.
-    fn held_whole(&self, version: Option<&str>) -> Result<(), Refused> {
-        let partial = self.asked(&["config", "-z", "--get-regexp", r"^(remote\..*\.promisor|extensions\.partialclone)$"], b"")?;
-        if may_fetch(partial.is_some(), version) {
+    /// Refuses a partial clone that this git, of `version`, may fetch into, and
+    /// returns whether the repository is a partial clone.
+    ///
+    /// It is asked ahead of any question that names an object, the one for a
+    /// commit's id among them: an older git answers that one by a fetch.
+    fn held_whole(&self, version: Option<&str>) -> Result<bool, Refused> {
+        let partial = self.asked(&["config", "-z", "--get-regexp", r"^(remote\..*\.promisor|extensions\.partialclone)$"], b"")?.is_some();
+        if may_fetch(partial, version) {
             return Err(Refused::MayFetch { version: version.map(str::to_string) });
         }
-        Ok(())
+        Ok(partial)
+    }
+
+    /// Refuses a revision that goes by a name which more than one ref bears:
+    /// git takes the tag before the branch, and the branch before a remote's,
+    /// and says so in a warning at the most (TREE-RECORD-1830).
+    fn one_ref(&self, revision: &str) -> Result<(), Refused> {
+        let ends = ["~", "^", ":", "@{"].iter().filter_map(|sign| revision.find(sign)).min().unwrap_or(revision.len());
+        let name = &revision[..ends];
+        if name.is_empty() || name == "@" {
+            return Ok(());
+        }
+        // The places git looks a name up in, in its own order.
+        let named: Vec<String> = ["", "refs/", "refs/tags/", "refs/heads/", "refs/remotes/"].iter().map(|above| format!("{above}{name}")).chain([format!("refs/remotes/{name}/HEAD")]).collect();
+        let args = ["for-each-ref", "--format=%(refname)"].into_iter().chain(named.iter().filter(|name| name.starts_with("refs/")).map(String::as_str));
+        let stand = self.run(args)?;
+        let mut refs: Vec<String> = String::from_utf8_lossy(&stand).lines().filter(|stands| named.iter().any(|name| name == stands)).map(str::to_string).collect();
+        // It stands outside of `refs/`, and no other name of it can be typed
+        // than the commit's own.
+        if name == "HEAD" && !refs.is_empty() {
+            refs.insert(0, String::from_utf8_lossy(&self.run(["rev-parse", "--verify", "HEAD"])?).trim().to_string());
+        }
+        if refs.len() > 1 { Err(Refused::SeveralRefs { revision: revision.to_string(), refs }) } else { Ok(()) }
     }
 
     /// Returns the full name of the ref that `revision` is, where a later act

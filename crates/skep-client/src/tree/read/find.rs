@@ -22,7 +22,7 @@ use crate::hex;
 use crate::meta::{self, content, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
 use crate::tree::names::{reusable, Entry, Reusable};
-use crate::tree::source::class::Counts;
+use crate::tree::source::class::{Arm, Arms, BINARY_FIRST_BYTES};
 use crate::tree::source::shown;
 use crate::tree::state::{InOrder, State, Text, Tree};
 use crate::tree::statement;
@@ -199,8 +199,6 @@ pub struct Options {
     pub per_byte: Option<Vec<Vec<u8>>>,
     /// The most bytes of one file by which files were left out.
     pub per_file_cap: Option<u64>,
-    /// Whether the state lacks its binaries for want of an upload.
-    pub no_uploads: Option<bool>,
 }
 
 /// What a state leaves out, by what one record states of it (TREE-RECORD-1615).
@@ -208,8 +206,8 @@ pub struct Options {
 pub struct LeftOutBy {
     /// The honored snapshot whose record it is.
     pub snapshot: String,
-    /// How many paths each arm of the rule left out.
-    pub counts: Counts,
+    /// The arms of the rule that left anything out.
+    pub arms: Arms,
     /// The rule: what the person asked for and what the board took, with the
     /// classification that is read beside it.
     pub options: Options,
@@ -218,7 +216,7 @@ pub struct LeftOutBy {
 /// What the records behind a state say that it leaves out.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LeftOutOf {
-    /// One for each record whose counts stand for the state, the state's own
+    /// One for each record whose arms stand for the state, the state's own
     /// first.
     pub records: Vec<LeftOutBy>,
     /// The snapshot whose record does not say, or does not read, and why: what
@@ -226,8 +224,10 @@ pub struct LeftOutOf {
     pub unsaid: Option<(String, String)>,
 }
 
-/// What a record's statement says, of what this reader reads in it. A member
-/// it does not know is passed over, and `None` says that a member is missing.
+/// What a record's statement says, of what this reader reads in it. `None` says
+/// that a member is missing; one that it does not know, or whose value it
+/// cannot go by, is named in [`Statement::unknown`], for a run that takes the
+/// record's change up (TREE-RECORD-1832).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Statement {
     /// The act that made the record.
@@ -244,11 +244,18 @@ pub struct Statement {
     pub key: Option<OutsideKey>,
     /// What the person asked for.
     pub options: Options,
-    /// How many paths each arm of the rule left out (TREE-RECORD-1072).
-    pub left_out: Option<Counts>,
+    /// The arms of the rule that left anything out (TREE-RECORD-1072).
+    pub left_out: Option<Arms>,
     /// The snapshot the act was planned over; `None` at a first import, whose
     /// statement says `null`.
     pub base: Option<String>,
+    /// The version of the git that was asked.
+    pub git_version: Option<String>,
+    /// The build that wrote the record.
+    pub by: Option<String>,
+    /// The members that this build does not know, or whose value it cannot go
+    /// by, as they are spelled.
+    pub unknown: Vec<String>,
 }
 
 /// What is wrong with a record's statement.
@@ -334,19 +341,75 @@ impl Statement {
             exclude: list(statement::EXCLUDE)?,
             per_byte: list(statement::PER_BYTE)?,
             per_file_cap: held(statement::PER_FILE_CAP).map(|value| value.as_u64().ok_or(StatementFault::Member { name: statement::PER_FILE_CAP })).transpose()?,
-            no_uploads: flag(statement::NO_UPLOADS)?,
         };
         let base = text(statement::BASE)?.map(str::to_string);
-        let left_out = held(statement::LEFT_OUT).map(|value| counts_of(value).ok_or(StatementFault::Member { name: statement::LEFT_OUT })).transpose()?;
+        let left_out = held(statement::LEFT_OUT).map(|value| arms_of(value).ok_or(StatementFault::Member { name: statement::LEFT_OUT })).transpose()?;
         let reference = held(statement::REF).or_else(|| held(&format!("{}{}", statement::REF, statement::HEX))).is_some();
-        Ok(Statement { act, commit, reference, start, key, options, left_out, base })
+        let git_version = text(statement::GIT_VERSION)?.map(str::to_string);
+        let by = text(statement::BY)?.map(str::to_string);
+        let unknown = members.iter().filter(|(name, value)| !goes_by(name, value)).map(|(name, _)| name.clone()).collect();
+        Ok(Statement { act, commit, reference, start, key, options, left_out, base, git_version, by, unknown })
+    }
+
+    /// Returns what the record of a first import says it was made of, and the
+    /// build that wrote it, where its statement does not read as a whole: by
+    /// this alone a tree is known to be of a source all the same.
+    pub fn key_alone(bytes: &[u8]) -> (Option<OutsideKey>, Option<String>) {
+        let Ok(Value::Object(mut members)) = serde_json::from_slice(bytes) else { return (None, None) };
+        let by = members.get(statement::BY).and_then(Value::as_str).map(str::to_string);
+        let names = [statement::TYPE, statement::SOURCE, statement::COMMIT, statement::FOLDER_NAME, statement::FOLDER_PATH_SHA256];
+        members.retain(|name, _| names.contains(&name.trim_end_matches(statement::HEX)));
+        let key = Statement::of(Value::Object(members).to_string().as_bytes()).ok().and_then(|statement| statement.key);
+        (key, by)
     }
 }
 
-/// Returns the five counts of what was left out.
-fn counts_of(value: &Value) -> Option<Counts> {
-    let of = |name: &str| value.get(name)?.as_u64();
-    Some(Counts { path: of(statement::LEFT_OUT_PATH)?, kind: of(statement::LEFT_OUT_KIND)?, exclude: of(statement::LEFT_OUT_EXCLUDE)?, ignore: of(statement::LEFT_OUT_IGNORE)?, binary: of(statement::LEFT_OUT_BINARY)? })
+/// Returns whether this build knows a statement's member `name`, and can go by
+/// `value` where it knows but one.
+fn goes_by(name: &str, value: &Value) -> bool {
+    let is = |only: &str| value.as_str() == Some(only);
+    match name.strip_suffix(statement::HEX).unwrap_or(name) {
+        statement::TYPE
+        | statement::ACT
+        | statement::COMMIT
+        | statement::START
+        | statement::REF
+        | statement::FOLDER_NAME
+        | statement::FOLDER_PATH_SHA256
+        | statement::BASE
+        | statement::PUBLISHED
+        | statement::EXCLUDE
+        | statement::PER_BYTE
+        | statement::PER_FILE_CAP
+        | statement::LEFT_OUT
+        | statement::GIT_VERSION
+        | statement::BY => true,
+        statement::SOURCE => is(statement::SOURCE_FOLDER) || is(statement::SOURCE_GIT),
+        statement::BINARY_FIRST_BYTES => value.as_u64() == Some(BINARY_FIRST_BYTES as u64),
+        statement::UTF16_MARK_IS_TEXT => value.as_bool() == Some(true),
+        statement::DEFAULT_GRAIN => is(statement::GRAIN_BYTE),
+        statement::NOT_UTF8_CHANGE => is(statement::ONE_CHANGE),
+        statement::UTF16_CHANGE => is(statement::WHOLE_UNITS),
+        statement::OBJECT_FORMAT => value.is_string(),
+        statement::POSITION_BUDGET | statement::UNIT_BUDGET => value.is_u64(),
+        statement::AUTHORS_RECORDED => value.is_boolean(),
+        _ => false,
+    }
+}
+
+/// Returns the arms that a statement says left anything out.
+fn arms_of(value: &Value) -> Option<Arms> {
+    let arm = |value: &Value| {
+        Some(match value.as_str()? {
+            statement::LEFT_OUT_PATH => Arm::Path,
+            statement::LEFT_OUT_KIND => Arm::Kind,
+            statement::LEFT_OUT_EXCLUDE => Arm::Exclude,
+            statement::LEFT_OUT_IGNORE => Arm::Ignore,
+            statement::LEFT_OUT_BINARY => Arm::Binary,
+            _ => return None,
+        })
+    };
+    value.as_array()?.iter().map(arm).collect()
 }
 
 /// Returns the bytes a `_hex` twin gives (TREE-RECORD-1733).
@@ -783,6 +846,11 @@ impl Reader<'_> {
     /// that names the record's first position first, in a tree of the
     /// record's own account (TREE-RECORD-1348).
     ///
+    /// A look's record begins behind the list of what its plan took, which
+    /// stands ahead of it in the same draft and is no part of it
+    /// (TREE-RECORD-1752), so in a private tree the snapshot is the one whose
+    /// first word stands in the draft, wherever that is.
+    ///
     /// **Cost.** One query; then the tree and its chain for each tree of that
     /// account whose snapshot names the record; and, of a published tree, one
     /// request for the owner's listing. The state itself is not read.
@@ -793,16 +861,17 @@ impl Reader<'_> {
     /// [`Refusal::NoStateOfRecord`] where none counts.
     pub fn of_record(&mut self, record: &str) -> Result<Acted, Refusal> {
         let record = own_document(record).ok_or_else(|| Refusal::NoDocument { address: record.to_string() })?;
-        let first = format!("{record}.0.1.1");
-        let rows = self.every(Asked { from: Some(&first), ty: &[T_SNAPSHOT], ..Asked::default() }, |_, value| {
-            value.typed_exactly(T_SNAPSHOT) && content(&value.from).is_some_and(|words| words.first().is_some_and(|span| format!("{}.{}", span.chain, span.first) == first))
-        })?;
+        let opens = |value: &LinkValue| content(&value.from).and_then(|words| words.first().filter(|span| span.document().as_deref() == Some(&record)).map(|span| span.first));
+        let rows = self.every(Asked { from: Some(&record), ty: &[T_SNAPSHOT], ..Asked::default() }, |_, value| value.typed_exactly(T_SNAPSHOT) && opens(value).is_some())?;
         for (snapshot, value) in &rows {
             let Some(home) = home_of(snapshot).and_then(own_document) else { continue };
             if account_of(&home) != account_of(&record) {
                 continue;
             }
             let tree = self.tree(&home)?;
+            if tree.published && opens(value) != Some(1) {
+                continue;
+            }
             let chain = self.chain(&tree)?;
             if chain.honored.contains(snapshot) {
                 return self.acted(&tree, &chain, snapshot, value);
@@ -920,8 +989,8 @@ impl Reader<'_> {
             match stated.get(&snapshot) {
                 Some(Some(Ok(statement))) => {
                     let part = matches!(statement.act, Some(Act::Import | Act::Landing));
-                    if let Some(counts) = statement.left_out {
-                        left.records.push(LeftOutBy { snapshot: snapshot.clone(), counts, options: statement.options.clone() });
+                    if let Some(arms) = statement.left_out {
+                        left.records.push(LeftOutBy { snapshot: snapshot.clone(), arms, options: statement.options.clone() });
                     }
                     match &statement.act {
                         // A landing leaves nothing out of its own.

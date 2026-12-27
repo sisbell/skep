@@ -59,7 +59,7 @@ use super::keeps::{clear, TRIAL};
 use super::spell::Spelling;
 use super::Stop;
 use crate::tree::dir::Dir;
-use crate::tree::record::{disk, is_a_trees, is_a_trials, Config, Doing, Entered, Fault, File, Filesystem, Held, Kind, CLEARED, GOES, STAGED, STAGING, TRIALS};
+use crate::tree::record::{disk, is_a_trees, is_a_trials, is_finders, Config, Doing, Entered, Fault, File, Filesystem, Held, Kind, CLEARED, GOES, STAGED, STAGING, TRIALS};
 
 /// How many files are told of, entered or waited for together.
 pub(super) const BATCH: usize = 256;
@@ -434,6 +434,10 @@ pub(super) fn judge(held: &Held, filesystem: &dyn Filesystem, config: Option<&Co
     for name in names_in(&dir)? {
         let text = name.to_str().unwrap_or_default();
         if text == TRIAL && clear(&dir)? {
+            continue;
+        }
+        if is_finders(name.as_encoded_bytes()) && dir.look(&name).is_ok_and(|seen| seen.is_file()) {
+            own.push((name, None));
             continue;
         }
         if TRIALS.contains(&text) && is_a_trials(&dir, &name).map_err(disk(&dir.at().join(&name), "read"))? {

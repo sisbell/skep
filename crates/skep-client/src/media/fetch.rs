@@ -240,7 +240,7 @@ impl<'a> Fetcher<'a> {
             return Err(match name {
                 // The pauses alone bound nothing where each refusal takes its
                 // time to arrive.
-                "fetch_busy" if began.elapsed() <= self.patience.pauses + REFUSAL && wait.pause() => continue,
+                "fetch_busy" if began.elapsed() <= self.patience.pauses + REFUSAL && wait.pause_busy() => continue,
                 "fetch_busy" => FetchFault::StillBusy,
                 "no_value" => FetchFault::NoValue,
                 "not_a_cell" => FetchFault::NotACell,

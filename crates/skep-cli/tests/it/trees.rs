@@ -19,7 +19,12 @@ use crate::common::{canned, s, skep, spawn_behind_a_door, Passing, Run};
 const DEAD: &str = "http://127.0.0.1:1";
 
 /// The members of a tree's row.
-const OF_A_ROW: [&str; 8] = ["label", "newest_write", "published", "reached", "record", "snapshot", "started", "tree"];
+const OF_A_ROW: [&str; 9] = ["label", "newest_write", "published", "reached", "record", "snapshot", "started", "tree", "ways"];
+
+/// The rows of a list's document.
+fn rows_of(list: &Value) -> &Vec<Value> {
+    list["trees"].as_array().expect("the rows")
+}
 
 /// What a request asks: its route, or its `op` where it is a frame.
 fn asked(line: &str, body: &[u8]) -> String {
@@ -37,9 +42,9 @@ fn of_the_session(asked: &str) -> bool {
 fn a_line_that_names_no_account_asks_nothing() {
     for (args, words) in [
         (&["trees"][..], "--board (or SKEP_BOARD) is required"),
-        (&["trees", "--board", DEAD, "--account", "mine"], "--account: 'mine' is no account's address"),
-        (&["trees", "--board", DEAD, "--account", "1.0.1.0.7"], "--account: '1.0.1.0.7' is no account's address"),
-        (&["trees", "--board", DEAD, "1.0.1"], "unknown argument `1.0.1`"),
+        (&["trees", "--board", DEAD, "mine"], "'mine' is no account's address"),
+        (&["trees", "--board", DEAD, "1.0.1.0.7"], "'1.0.1.0.7' is no account's address"),
+        (&["trees", "--board", DEAD, "--account", "1.0.1"], "`--account` is not a flag of `trees`: the account is typed as the first argument"),
         (&["trees", "--board", DEAD, "--private"], "`--private` is not a flag of `trees`"),
     ] {
         let run = skep(args, &[], None);
@@ -77,9 +82,11 @@ fn the_trees_of_an_account_are_listed_a_row_each_to_whoever_may_read_them() {
     let document = |run: &Run| serde_json::from_str::<Value>(&run.out).unwrap_or_else(|e| panic!("{e}: {run:?}"));
 
     let (none, asked) = listed(&[]);
-    assert_eq!((none.out.as_str(), none.err.as_str(), &asked[..]), ("", "1.0.1 holds no tree.\n", &["window_ftt".to_string()][..]));
+    let at_position = |run: &Run| run.lines()[0].strip_prefix("as of ").unwrap_or_else(|| panic!("the position comes first: {run:?}")).parse::<u64>().expect("a position");
+    let position = at_position(&none);
+    assert_eq!((none.lines().len(), none.err.as_str(), &asked[..]), (1, "1.0.1 holds no tree.\n", &["window_ftt".to_string()][..]));
     let (none, _) = listed(&["--json"]);
-    assert_eq!(document(&none), json!({"account": "1.0.1", "trees": [], "outcome": "done", "ending": "done"}));
+    assert_eq!(document(&none), json!({"account": "1.0.1", "as_of": position, "trees": [], "outcome": "done", "ending": "done"}));
 
     // A finished look; one whose files stopped coming in; and one that stopped
     // before it had a title.
@@ -99,7 +106,8 @@ fn the_trees_of_an_account_are_listed_a_row_each_to_whoever_may_read_them() {
     assert_eq!((&finished["ending"], &short["ending"], &bare["ending"]), (&json!("landed"), &json!("unknown"), &json!("unknown")));
 
     let (text, asked) = listed(&[]);
-    let rows = text.lines();
+    assert!(at_position(&text) > position, "{}", text.out);
+    let rows = text.lines()[1..].to_vec();
     assert_eq!(rows.len(), 3, "{}", text.out);
     for (row, of, words) in [
         (rows[0], &finished, ["private", "finished", "finished"]),
@@ -110,20 +118,30 @@ fn the_trees_of_an_account_are_listed_a_row_each_to_whoever_may_read_them() {
         assert_eq!((cells[0], cells[1], cells[2]), (of["tree"].as_str().unwrap(), words[0], words[1]), "{row}");
         assert!(cells[3].len() == 10 && row.ends_with(words[2]), "{row}");
     }
-    assert!(text.err.starts_with("1.0.1 holds 3 trees. The import of 2 stopped: ") && text.err.contains("`skep import --abandon --tree <address>`"), "{}", text.err);
-    assert_eq!(text.err.lines().count(), 1, "{}", text.err);
+    // Of each that stopped the ways on, as lines to type: both where the tree
+    // is tied to its files, with the folder that the one is typed in; and the
+    // giving up alone where it is not.
+    let behind = format!("--board {at} --dir {}", s(&store));
+    let (short_tree, bare_tree) = (short["tree"].as_str().unwrap(), bare["tree"].as_str().unwrap());
+    let said: Vec<&str> = text.err.lines().collect();
+    assert_eq!(said[..], [
+        "1.0.1 holds 3 trees.".to_string(),
+        format!("{short_tree} has no state: its import stopped while its files came in, or still goes on. To go on with it, type `skep import . --continue {behind}` in the folder called short that it was made of, with the files that it still needs as they were; to give it up, `skep import --abandon --tree {short_tree} {behind}`."),
+        format!("{bare_tree} has no state: its import stopped before its files came in, or still goes on. Nothing ties it to the files it was made of, so no import goes on with it. To give it up: `skep import --abandon --tree {bare_tree} {behind}`."),
+    ]);
     // A list of finished trees asks for the designations, for the trees as the
     // board describes them, for their snapshots and titles, and for the labels:
     // four requests, however many trees there are. Each that stopped has its
-    // names, its pieces and what was taken back looked for besides; and the
-    // newest write of them all is read of the feed once.
+    // names, its pieces and what was taken back looked for besides; and, once
+    // for them all, their links, the newest write that the feed tells behind
+    // those, and what their records state.
     assert_eq!(finished_alone, ["window_ftt", "doc_metadata", "window_ftt", "retrieve_i"]);
     let count = |what: &str| asked.iter().filter(|asked| *asked == what).count();
-    assert_eq!((asked.len(), count("window_ftt"), count("retrieve_i"), count("GET /changes")), (14, 8, 1, 1), "{asked:?}");
+    assert_eq!((asked.len(), count("window_ftt"), count("retrieve_i"), count("GET /changes")), (16, 9, 2, 1), "{asked:?}");
 
     let (list, _) = listed(&["--json"]);
     let list = document(&list);
-    assert_eq!(list.as_object().unwrap().keys().collect::<Vec<_>>(), ["account", "ending", "outcome", "trees"]);
+    assert_eq!(list.as_object().unwrap().keys().collect::<Vec<_>>(), ["account", "as_of", "ending", "outcome", "trees"]);
     let rows = list["trees"].as_array().unwrap();
     for (row, of) in rows.iter().zip([&finished, &short, &bare]) {
         assert_eq!(row.as_object().unwrap().keys().collect::<Vec<_>>(), OF_A_ROW);
@@ -135,13 +153,46 @@ fn the_trees_of_an_account_are_listed_a_row_each_to_whoever_may_read_them() {
     assert_eq!((&rows[0]["record"], &rows[1]["record"], &rows[2]["record"]), (&finished["record"], &short["record"], &json!(null)));
 
     // A guest, and the account by its name.
-    let guest = skep(&["trees", "--account", "1.0.1", "--board", &at, "--dir", s(&dir.path().join("empty"))], &[], None);
-    assert_eq!((guest.code, guest.out.as_str()), (0, ""), "{guest:?}");
-    assert_eq!(guest.err, "1.0.1 holds no tree that a guest may read: no key was named, and the board was asked as a guest.\n");
-    let (named, _) = listed(&["--account", "1.0.1"]);
-    assert_eq!(named.out, text.out);
-    let (other, _) = listed(&["--account", "1.0.1.2"]);
-    assert_eq!((other.out.as_str(), other.err.as_str()), ("", "1.0.1.2 holds no tree that 1.0.1 may read.\n"));
+    let guest = skep(&["trees", "1.0.1", "--board", &at, "--dir", s(&dir.path().join("empty"))], &[], None);
+    assert_eq!((guest.code, guest.lines().len()), (0, 1), "{guest:?}");
+    assert_eq!(guest.err, "1.0.1 holds no tree that a guest may read. The board was asked as a guest: no key was named.\n");
+    let (named, _) = listed(&["1.0.1"]);
+    assert_eq!(named.lines()[1..], text.lines()[1..]);
+    let (other, _) = listed(&["1.0.1.2"]);
+    assert_eq!((other.lines().len(), other.err.as_str()), (1, "1.0.1.2 holds no tree that 1.0.1 may read.\n"));
+
+    // In the folder of a look the line needs neither the board nor the person;
+    // a variable that names another is told, and one that this store has never
+    // signed in at is read as a guest.
+    let in_the_folder = |envs: &[(&str, &str)], store: &Path| {
+        let mut run = std::process::Command::new(env!("CARGO_BIN_EXE_skep"));
+        run.args(["trees", "--dir", s(store)]).current_dir(dir.path().join("finished")).env_remove("SKEP_BOARD").env_remove("SKEP_PRINCIPAL").envs(envs.iter().copied());
+        let out = run.output().unwrap();
+        Run { code: out.status.code().unwrap(), out: String::from_utf8(out.stdout).unwrap(), err: String::from_utf8(out.stderr).unwrap() }
+    };
+    let here = in_the_folder(&[], &store);
+    assert_eq!((here.code, &here.lines()[1..]), (0, &text.lines()[1..]), "{here:?}");
+    let here = in_the_folder(&[("SKEP_BOARD", DEAD), ("SKEP_PRINCIPAL", "9")], &store);
+    assert!(here.code == 0 && here.err.contains("SKEP_BOARD names another board than this folder does.") && here.err.contains("SKEP_PRINCIPAL names another principal"), "{here:?}");
+    let stranger = in_the_folder(&[], &dir.path().join("empty"));
+    assert!((stranger.code, stranger.lines().len()) == (0, 1) && stranger.err.contains("The board was asked as a guest: this folder's record alone names the board"), "{stranger:?}");
+
+    // The ways on do what is said of them, typed where it is said.
+    *lost.lock().unwrap() = "";
+    let typed = |line: &str, at: &Path| {
+        let line = line.replacen("skep ", &format!("{} ", crate::common::shell_word(env!("CARGO_BIN_EXE_skep"))), 1);
+        let out = std::process::Command::new("/bin/sh").args(["-c", &line]).current_dir(at).env_remove("SKEP_BOARD").env_remove("SKEP_KEYSTORE").output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+    };
+    let ways = &rows_of(&list)[1]["ways"];
+    let (code, out) = typed(ways["goes_on"]["command"].as_str().unwrap(), &dir.path().join(ways["goes_on"]["in_folder"].as_str().unwrap()));
+    assert!(code == 0 && out.starts_with(&format!("landed {short_tree}.0.2.")), "{out}");
+    let (code, out) = typed(rows_of(&list)[2]["ways"]["gives_up"].as_str().unwrap(), dir.path());
+    assert_eq!((code, out.as_str()), (0, "done\n"));
+    assert_eq!(rows_of(&list)[2]["ways"]["goes_on"], json!(null));
+    assert_eq!(rows_of(&list)[0]["ways"], json!(null));
+    // The rows' own figures for what follows: one more that stopped.
+    made("another", "reinstate");
     // And with neither a key nor an account there is no one to ask for.
     let nobody = skep(&["trees", "--board", &at, "--dir", s(&dir.path().join("empty"))], &[], None);
     assert!(nobody.code == 3 && nobody.err.contains("--principal (or SKEP_PRINCIPAL) is absent") && nobody.out.is_empty(), "{nobody:?}");
@@ -158,7 +209,7 @@ fn the_trees_of_an_account_are_listed_a_row_each_to_whoever_may_read_them() {
 #[test]
 fn a_board_that_does_not_answer_gives_no_list() {
     let nowhere = tempfile::tempdir().unwrap();
-    let listed = |at: &str, dir: &Path| skep(&["trees", "--account", "1.0.1", "--board", at, "--dir", s(dir)], &[], None);
+    let listed = |at: &str, dir: &Path| skep(&["trees", "1.0.1", "--board", at, "--dir", s(dir)], &[], None);
     for at in [DEAD.to_string(), canned(500, b"{}"), canned(200, b"[]"), canned(200, b"{}")] {
         let run = listed(&at, nowhere.path());
         assert!([1, 3, 4].contains(&run.code) && run.out.is_empty() && !run.err.contains("holds no tree"), "{run:?}");

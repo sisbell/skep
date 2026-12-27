@@ -5,7 +5,7 @@
 //! [`Ground`] of what stands there): it reads no disk and no board, and writes
 //! nothing. It is the whole of a first import, made ahead
 //! of the first write, so that every fault that can be known by then is met
-//! then (TREE-RECORD-1664, TREE-RECORD-1665). A later act on a tree that stands
+//! then (TREE-RECORD-1664). A later act on a tree that stands
 //! is planned over that tree, and is none of this.
 //!
 //! **What it holds**: the files that come in and those left out, each with its
@@ -22,16 +22,16 @@
 //! patterns and the `--per-byte` paths. A name that holds a secret is told by
 //! what it is and never spelled. A private import is told what was found and
 //! goes on; a plan of a published one is judged as the act would be, and ends
-//! as a refusal of it ([`Plan::stops`]).
+//! as a refusal of it ([`Plan::stops`]). What is told of a file that holds one
+//! has no fingerprint of it, git's own id among them (TREE-RECORD-1679).
 //!
 //! **What a board alone knows is said as not known** where no board answered:
 //! no number of editions, and nothing of an account's room. An answer that is
 //! missing is never read as one that a board gave.
 //!
-//! **On a board that takes no uploads** the plan goes ahead without the files
-//! that would go by one, each told as left out (TREE-RECORD-1084). The
-//! statement says so by what the state lacks: a source that holds no such file
-//! lacks nothing (TREE-RECORD-1091).
+//! **On a board that takes no uploads** the plan holds every file all the same.
+//! Whether the act stops there turns on whether one is still to be sent, which
+//! [`Uploads::to_send`] says (TREE-RECORD-1084).
 //!
 //! **What is refused** ([`Past`]): a state its own reader would not read back,
 //! by its two bounds; a version or a request past the runs either may have; a
@@ -40,9 +40,11 @@
 pub mod addresses;
 pub mod editions;
 pub mod said;
+pub mod since;
 pub mod uploads;
 
 mod statement;
+pub(in crate::tree) use statement::{arm_word, by};
 #[cfg(test)]
 mod tests;
 
@@ -63,11 +65,14 @@ use crate::publication::price::REQUEST_BODY_BYTES;
 
 use super::home::Listed;
 use super::read;
-use super::source::class::{Counts, Form, LeftOut, Rule, Why};
-use super::source::{shown, Content, Origin, Source};
+use super::source::class::{Arms, Form, Rule};
+use super::source::folder::By;
+use super::source::{shown, Content, Entry, Origin, Source};
 use super::state::divide::{divide, Division, Placed, PlacedKind};
+use super::typed::Typed;
+use since::Since;
 use editions::{runs_in, Edition, EditionBound, Record, Words};
-use uploads::{PastLimit, Uploads};
+use uploads::{PastLimit, Stored, Uploads};
 
 /// What a person says of an import, beside where its files are.
 #[derive(Clone, Copy)]
@@ -80,6 +85,11 @@ pub struct Terms<'t> {
     pub label: &'t [u8],
     /// Where it would be written, and what stands there.
     pub ground: &'t Ground,
+    /// The lines that go on with the import or give it up.
+    pub typed: &'t Typed,
+    /// The commit that this build is of; `None` where no commit holds what was
+    /// built.
+    pub commit: Option<&'t str>,
     /// The secrets the person's own client holds, which its names are compared
     /// with as its files were.
     pub own: Own<'t>,
@@ -91,8 +101,8 @@ pub struct Terms<'t> {
 /// It prints what it says of the import, and not how the lines are asked for.
 impl fmt::Debug for Terms<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Terms { published, rule, label, ground, own, lines: _ } = self;
-        f.debug_struct("Terms").field("published", published).field("rule", rule).field("label", label).field("ground", ground).field("own", own).finish_non_exhaustive()
+        let Terms { published, rule, label, ground, typed, commit, own, lines: _ } = self;
+        f.debug_struct("Terms").field("published", published).field("rule", rule).field("label", label).field("ground", ground).field("typed", typed).field("commit", commit).field("own", own).finish_non_exhaustive()
     }
 }
 
@@ -112,6 +122,12 @@ pub struct Ground {
     /// nothing on the board ties to what it was made of (TREE-RECORD-1430,
     /// TREE-RECORD-1431).
     pub trees: Result<Vec<Listed>, String>,
+    /// The account's own trees whose record does not read, each with what is
+    /// wrong with it: any of them may be of this source (TREE-RECORD-1838).
+    pub unread: Vec<(Listed, String)>,
+    /// The files that this tree's own record names, or a finished look of the
+    /// same source: none of them is sent again (TREE-RECORD-1670).
+    pub stored: BTreeSet<Stored>,
     /// The finished look of the same source that a second one would stand
     /// beside (TREE-RECORD-1768).
     pub older_look: Option<Listed>,
@@ -131,7 +147,7 @@ impl Ground {
     /// Returns what is known where the board was asked nothing, for the reason
     /// `why`.
     pub fn nothing(why: &str) -> Ground {
-        Ground { board: None, readers: Err(why.to_string()), trees: Err(why.to_string()), older_look: None }
+        Ground { board: None, readers: Err(why.to_string()), trees: Err(why.to_string()), unread: Vec::new(), stored: BTreeSet::new(), older_look: None }
     }
 }
 
@@ -147,8 +163,8 @@ pub struct Told {
     pub bound: Result<EditionBound, String>,
     /// What the account has sent, and may use.
     pub deposits: Result<Deposits, String>,
-    /// The account the import would be made by, where it is known.
-    pub account: Option<String>,
+    /// The account the import would be made by.
+    pub account: Result<String, String>,
     /// Whether it trusts the machine it runs on, so that anything running there
     /// reads what the account reads.
     pub trusts_its_machine: Result<bool, String>,
@@ -159,7 +175,7 @@ impl Told {
     /// `why`.
     pub fn nothing(why: &str) -> Told {
         let not_known = || why.to_string();
-        Told { uploads: Err(not_known()), bound: Err(not_known()), deposits: Err(not_known()), account: None, trusts_its_machine: Err(not_known()) }
+        Told { uploads: Err(not_known()), bound: Err(not_known()), deposits: Err(not_known()), account: Err(not_known()), trusts_its_machine: Err(not_known()) }
     }
 }
 
@@ -289,18 +305,18 @@ pub struct Plan {
     pub published: bool,
     /// What the tree is called.
     pub label: Vec<u8>,
-    /// The files that come in and the paths left out, those among them that
-    /// the board takes no uploads for.
+    /// The files that come in and the paths left out.
     pub source: Source,
-    /// How many paths each arm left out.
-    pub counts: Counts,
+    /// The arms that left anything out.
+    pub arms: Arms,
     /// The `--exclude` patterns, as they were given.
     pub exclude: Vec<Vec<u8>>,
     /// Those of [`Plan::exclude`] that match nothing the source holds.
     pub exclude_unmet: Vec<Vec<u8>>,
-    /// The paths given to be taken a byte a value that name no file that comes
-    /// in.
+    /// The paths given to be taken a byte a value that name no file here.
     pub per_byte_unmet: Vec<Vec<u8>>,
+    /// Those of them that are left out, which the record does not name.
+    pub per_byte_left_out: Vec<Vec<u8>>,
     /// The names that come in and are not in Unicode's NFC form.
     pub not_nfc: Vec<String>,
     /// How many e-mail addresses stand in the texts (TREE-RECORD-1697).
@@ -331,6 +347,38 @@ pub struct Plan {
     pub editions: Option<Vec<Edition>>,
     /// The tree's pieces, and its snapshot.
     pub division: Division,
+    /// The lines that go on with the import or give it up.
+    pub typed: Typed,
+    /// What the source is beside what an earlier run took of it, where the plan
+    /// is of a continue: the plan then says what the tree holds and will, and
+    /// nothing of the folder as it is by now.
+    pub since: Option<Since>,
+    /// The places among the entries of the files of which no fingerprint is
+    /// told: each that holds a secret, or could not be judged.
+    unprinted: BTreeSet<usize>,
+    /// What strikes out each secret that a name told here holds.
+    hidden: said::Struck,
+}
+
+/// Returns the names that a plan tells beside those that come in, none of which
+/// the check for secrets has looked through.
+fn told_names<'n>(source: &'n Source, ground: &'n Ground) -> Vec<&'n [u8]> {
+    let mut names: Vec<&[u8]> = source.left_out.iter().map(|left| &left.path[..]).collect();
+    names.extend(source.idle.unmet.iter().chain(source.idle.unreached.iter().map(|unreached| &unreached.line)).map(|line| &line.pattern[..]));
+    match &source.origin {
+        Origin::Commit(read) => names.push(read.root.as_os_str().as_encoded_bytes()),
+        Origin::Folder(folder) => {
+            names.push(folder.real.as_os_str().as_encoded_bytes());
+            names.extend(folder.nested.iter().map(Vec::as_slice));
+            if let By::Git(tree) = &folder.by {
+                let lacks = tree.head.as_ref().map(|head| &head.lacks);
+                names.extend([Some(&tree.absent), Some(&tree.sparse), lacks].into_iter().flatten().flat_map(|listing| &listing.every).map(Vec::as_slice));
+            }
+        }
+    }
+    let trees = ground.trees.iter().flatten().chain(ground.unread.iter().map(|(tree, _)| tree)).chain(&ground.older_look);
+    names.extend(trees.filter_map(|tree| tree.label.as_deref()));
+    names
 }
 
 /// Plans a first import of `source`.
@@ -343,10 +391,12 @@ pub struct Plan {
 ///
 /// The first bound that is passed, in the order [`Past`] names them.
 pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<String, LinkSpan>, bounds: &Bounds) -> Result<Plan, Past> {
-    // A board that did not say is no board that takes none.
-    let (source, no_uploads) = if told.uploads == Ok(false) { less_the_binaries(source) } else { (source, false) };
-    let counts = Counts::of(&source.left_out);
+    let arms = Arms::of(&source.left_out);
     let entries = &source.entries;
+    let Secrets { matches, let_pass, lines, not_judged, not_looked_into, unprinted, .. } = Secrets::of(&source, terms);
+    // A name that holds a secret is spelled nowhere, by no refusal either.
+    let in_names = said::Struck::of(matches.iter().filter_map(Match::in_a_name).chain(let_pass.iter().filter_map(LetPass::in_a_name)));
+    let hidden = said::Struck::scan(terms.own, told_names(&source, terms.ground)).and(&in_names);
 
     let division = divide(&entries.iter().map(|entry| Placed { path: &entry.path, kind: kind_of(&entry.content) }).collect::<Vec<Placed<'_>>>());
     let (count, bound) = (division.addresses(), bounds.addresses);
@@ -364,7 +414,9 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
     }
 
     let edition = told.bound.as_ref().ok().copied();
-    let statement = statement::first_import(&statement::Facts { source: &source, published: terms.published, rule: terms.rule, counts, no_uploads, bound: edition });
+    // A path that is left out stands in no record (TREE-RECORD-1726).
+    let (per_byte_left_out, per_byte): (BTreeSet<Vec<u8>>, BTreeSet<Vec<u8>>) = terms.rule.per_byte().iter().cloned().partition(|path| source.leaves_out(path));
+    let statement = statement::first_import(&statement::Facts { source: &source, published: terms.published, rule: terms.rule, per_byte: &per_byte, arms, bound: edition, commit: terms.commit });
     let body = bounds.body.saturating_sub(BESIDE);
     // The request that writes it holds it as a string of JSON's.
     let count = serde_json::Value::from(statement.as_str()).to_string().len() as u64;
@@ -377,7 +429,7 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
     let editions = edition.map(|bound| record.editions(bound, body));
     if let Some(editions) = &editions {
         for (entry, count) in entries.iter().zip(runs_in(editions, words.entries.iter().map(|words| &words.content))) {
-            let path = || entry.path.clone();
+            let path = || hidden.over(&shown(entry.path.as_bytes()));
             if count > bounds.version_runs {
                 return Err(Past::VersionRuns { path: path(), count, bound: bounds.version_runs });
             }
@@ -386,17 +438,17 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
             }
         }
     }
-    let uploads = Uploads::of(entries, told.deposits.as_ref().ok()).map_err(Past::Limit)?;
+    let uploads = Uploads::of(entries, told.deposits.as_ref().ok(), &terms.ground.stored).map_err(Past::Limit)?;
 
-    let Secrets { matches, let_pass, lines, not_judged, not_looked_into, .. } = Secrets::of(&source, terms);
     let paths: BTreeSet<&[u8]> = entries.iter().filter(|entry| matches!(entry.content, Content::File { .. })).map(|entry| entry.path.as_bytes()).collect();
     Ok(Plan {
         published: terms.published,
         label: terms.label.to_vec(),
-        counts,
+        arms,
         exclude: terms.rule.exclude().to_vec(),
         exclude_unmet: terms.rule.unmet(entries.iter().map(|entry| (entry.path.as_bytes(), false)).chain(source.left_out.iter().map(|left| (&left.path[..], left.folder)))),
-        per_byte_unmet: terms.rule.per_byte().iter().filter(|path| !paths.contains(&path[..])).cloned().collect(),
+        per_byte_unmet: per_byte.into_iter().filter(|path| !paths.contains(&path[..])).collect(),
+        per_byte_left_out: per_byte_left_out.into_iter().collect(),
         not_nfc: entries.iter().filter(|entry| !is_nfc(&entry.path)).map(|entry| entry.path.clone()).collect(),
         addresses: entries.iter().map(|entry| if let Content::File { upload: false, reading, .. } = &entry.content { reading.addresses } else { 0 }).sum(),
         matches,
@@ -411,8 +463,52 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         words,
         editions,
         division,
+        typed: terms.typed.clone(),
+        since: None,
+        unprinted,
+        hidden,
         source,
     })
+}
+
+impl Plan {
+    /// Says how `later`, a plan of the same act made again, differs from this
+    /// one, each thing by itself; nothing where it brings in the same and says
+    /// the same (TREE-RECORD-1865). A file whose times alone moved is the same
+    /// (TREE-RECORD-1866).
+    pub(in crate::tree) fn moved_to(&self, later: &Plan) -> Vec<String> {
+        let of = |plan: &'_ Plan| plan.source.entries.iter().map(|entry| (entry.path.clone(), entry.clone())).collect::<BTreeMap<String, Entry>>();
+        let (before, now) = (of(self), of(later));
+        let mut moved: Vec<String> = Vec::new();
+        for (path, entry) in &before {
+            let path_shown = shown(path.as_bytes());
+            match now.get(path) {
+                Some(other) if other.is_as(entry) => {}
+                Some(_) => moved.push(format!("{path_shown} changed")),
+                None if later.source.leaves_out(path.as_bytes()) => moved.push(format!("{path_shown} is left out now")),
+                None => moved.push(format!("{path_shown} is gone")),
+            }
+        }
+        moved.extend(now.keys().filter(|path| !before.contains_key(*path)).map(|path| format!("{} came", shown(path.as_bytes()))));
+        // Skep's own folder comes with the lock, and is no part of the source.
+        let left = |plan: &Plan| plan.source.left_out.iter().filter(|left| left.why.arm().is_some()).map(|left| (left.path.clone(), left.why.to_string())).collect::<BTreeSet<(Vec<u8>, String)>>();
+        let (left_before, left_now) = (left(self), left(later));
+        // What came in and is left out now is told by then.
+        let told = |path: &[u8]| std::str::from_utf8(path).is_ok_and(|path| before.contains_key(path) || now.contains_key(path));
+        moved.extend(left_now.difference(&left_before).filter(|(path, _)| !told(path)).map(|(path, _)| format!("{} is left out", shown(path))));
+        if moved.is_empty() && self.statement != later.statement {
+            moved.push("what the record will say of it".to_string());
+        }
+        if self.ground.readers != later.ground.readers {
+            moved.push("who holds a grant of the whole account".to_string());
+        }
+        let trees = |plan: &Plan| plan.ground.trees.as_ref().ok().map(|trees| trees.iter().map(|tree| tree.tree.address.clone()).collect::<Vec<String>>());
+        let older = |plan: &Plan| plan.ground.older_look.as_ref().map(|look| look.tree.address.clone());
+        if trees(self) != trees(later) || older(self) != older(later) {
+            moved.push("which trees of yours stand".to_string());
+        }
+        moved
+    }
 }
 
 /// What the check for secrets says of a source and of what a person said of it.
@@ -425,6 +521,9 @@ struct Secrets {
     failed: Vec<(Place, Option<Secret>)>,
     not_judged: Vec<Unjudged>,
     not_looked_into: Vec<Unlooked>,
+    /// The places among the entries of what holds one or could not be judged,
+    /// what a line lets pass among them.
+    unprinted: BTreeSet<usize>,
 }
 
 impl Secrets {
@@ -470,6 +569,7 @@ impl Secrets {
         let in_a_folder = commit.is_none();
         for (n, entry) in source.entries.iter().enumerate() {
             let of_it = format!("file {} of those that come in", n + 1);
+            let told_before = secrets.matches.len() + secrets.failed.len();
             // A path that holds a secret is not spelled, wherever it is told.
             let named = if secrets.name(own, entry.path.as_bytes(), format!("{THE_PATH}{of_it}")) { shown(entry.path.as_bytes()) } else { format!("{of_it}{UNSPELLED}") };
             let place = |line: Option<u64>| Place::File { path: named.clone(), line, commit: commit.clone() };
@@ -490,6 +590,9 @@ impl Secrets {
                         secrets.not_looked_into.push(Unlooked::Packed(named));
                     }
                 }
+            }
+            if secrets.matches.len() + secrets.failed.len() > told_before {
+                secrets.unprinted.insert(n);
             }
         }
         secrets
@@ -521,17 +624,6 @@ pub(super) fn values_of(source: &Source, own: Own<'_>, lines: &Lines) -> Values 
     not_judged.extend(own.unread().iter().cloned().map(Unjudged::Key));
     let (matches, failed, let_pass) = sort_by_lines(matches, failed, lines);
     Values::of(InThing { matches, let_pass, failed, unjudged: not_judged, unlooked: not_looked_into }, lines)
-}
-
-/// Returns `source` less the binaries that would go by an upload, each told as
-/// left out, and whether there was one.
-fn less_the_binaries(mut source: Source) -> (Source, bool) {
-    let (untaken, entries): (Vec<_>, Vec<_>) = source.entries.into_iter().partition(|entry| matches!(entry.content, Content::File { upload: true, .. }));
-    let lacks = !untaken.is_empty();
-    source.entries = entries;
-    source.left_out.extend(untaken.into_iter().map(|entry| LeftOut { why: Why::NoUploads { size: entry.size() }, path: entry.path.into_bytes(), folder: false }));
-    source.left_out.sort_by(|a, b| a.path.cmp(&b.path));
-    (source, lacks)
 }
 
 /// Returns which links name an entry.

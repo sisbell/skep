@@ -31,7 +31,7 @@ use skep_client::tree::read::Reader;
 use skep_client::Origin;
 use skepd::{embed, AuthOptions, MediaOptions, Skepd, DEFAULT_WORKERS};
 
-use crate::ceremonies::claim_board;
+use crate::ceremonies::{claim_board, claim_under_the_key};
 use crate::common::{canned, on_a_terminal_typing, origin, s, shell_word, skep, spawn, spawn_behind_a_door, spawn_tapped, Passing, Run};
 
 /// A port nothing listens at.
@@ -46,11 +46,11 @@ fn dry_run(folder: &Path, extra: &[&str]) -> Run {
 }
 
 /// The rows of a plan that ended well, beneath the line its word opens, its
-/// sentence alone on stderr.
+/// sentence on stderr; and of a private one of a folder, what was not tried.
 fn rows(run: &Run) -> Vec<&str> {
     assert_eq!(run.code, 0, "{run:?}");
-    assert_eq!(run.err.lines().count(), 1, "one sentence: {}", run.err);
-    assert!(run.err.contains("Nothing was written: this import would bring in "), "{}", run.err);
+    assert!(run.err.starts_with("Nothing was written: this import would bring in "), "{}", run.err);
+    assert!(run.err.lines().skip(1).all(|line| line.ends_with(" was not tried.") || line.starts_with("The check for secrets") || line.starts_with("  ") || line.contains("goes on") || line.contains("agent") || line.starts_with("Judged")), "no more than that: {}", run.err);
     let mut lines = run.lines();
     assert_eq!(lines.remove(0), "done", "{}", run.out);
     lines
@@ -178,9 +178,9 @@ fn a_dry_run_with_no_board_prints_the_plan_and_what_it_could_not_ask() {
     assert_eq!(printed_rows[..5], PROJECT);
     for line in [
         "Published: anyone can read it, and it can never be taken back.",
-        "The record will say, to every reader and for good: the patterns you left files out by, *.tmp, and a pattern can itself give a file's name; this folder's name, project, and a fingerprint of its path; and that 1 path was left out, without its name.",
+        "The record will say, to every reader and for good: the patterns you left files out by, *.tmp, and a pattern can itself give a file's name; this folder's name, project, and a fingerprint of its path; and that something was left out, and by which part of the rule: ignore, with no number and no name.",
         "1 e-mail address stands in these files, and will be published as it stands. The files sent by upload were not searched for addresses.",
-        "Whether this board takes uploads is not known: no board was named (`--board`, or SKEP_BOARD). On one that takes none, the files that go by upload are left out.",
+        "Whether this board takes uploads is not known: no board was named (`--board`, or SKEP_BOARD). On one that takes none, an import that has such a file to send is refused.",
         "How many editions its record takes is not known: no board was named (`--board`, or SKEP_BOARD).",
         "That is no promise for the act: the files, and what is looked for, can change before it.",
         "Not looked into, since it is not text: logo.png. Its bytes were looked through as they stand, and nothing that is packed in it was.",
@@ -195,10 +195,11 @@ fn a_dry_run_with_no_board_prints_the_plan_and_what_it_could_not_ask() {
     let document = document(&json);
     assert!(run.err.contains(document["sentence"].as_str().unwrap()), "{}", run.err);
     let said: Vec<&str> = document["said"].as_array().unwrap().iter().map(|line| line.as_str().unwrap()).collect();
-    assert_eq!(said, printed_rows[5..]);
+    let of_the_screen: Vec<&str> = printed_rows[5..].iter().copied().chain(run.err.lines()).collect();
+    assert_eq!(said, of_the_screen, "the plan's lines, and what is said beside it");
     assert_eq!(document["files"].as_array().unwrap().len(), 4);
     assert_eq!((&document["left_out_paths"][0]["path"], &document["left_out_paths"][0]["arm"]), (&"target".into(), &"ignore".into()));
-    assert_eq!((&document["statement"]["act"], &document["statement"]["published"], &document["statement"]["left_out"]["ignore"]), (&"first_import".into(), &true.into(), &1.into()));
+    assert_eq!((&document["statement"]["act"], &document["statement"]["published"], &document["statement"]["left_out"]), (&"first_import".into(), &true.into(), &json!(["ignore"])));
 
     let private = dry_run(&folder, &["--private"]);
     assert!(rows(&private).iter().any(|row| row.starts_with("A private look, for reading and not for work: ")), "{}", private.out);
@@ -215,10 +216,11 @@ fn a_revision_brings_in_its_commit_and_a_git_that_fails_stops_the_run() {
     let of_commit = dry_run(&folder.join("src"), &["--published", "--git", "HEAD"]);
     let real = fs::canonicalize(&folder).unwrap();
     assert_eq!(
-        rows(&of_commit)[..4],
+        rows(&of_commit)[..5],
         [
             format!("Commit {commit}, under refs/heads/main, comes in as git stores it, with nothing of a working tree."),
             format!("It comes in whole, from the root of the repository at {}.", s(&real)),
+            "It holds no `.skepignore`; its `.gitignore` files and git's other lists leave nothing out of a commit, which holds what git was told to keep.".to_string(),
             PROJECT[0].to_string(),
             PROJECT[1].to_string(),
         ]
@@ -226,7 +228,7 @@ fn a_revision_brings_in_its_commit_and_a_git_that_fails_stops_the_run() {
     assert!(of_commit.err.contains("4 files, 43 bytes, as a published tree called project"), "{}", of_commit.err);
 
     let of_folder = dry_run(&folder, &["--published"]);
-    printed(&of_folder, &format!("1 file differs from commit {commit}. Not in it at all, 1 file: new.txt."));
+    printed(&of_folder, &format!("1 file differs from commit {commit}. Edited here, 1 of them: a.txt. Not in it at all, 1 file: new.txt."));
 
     fs::write(folder.join(".git/config"), "[core\n").unwrap();
     for extra in [&["--published"][..], &["--published", "--git", "HEAD"]] {
@@ -353,25 +355,43 @@ fn taking_none(dir: &Path) -> Skepd {
     daemon
 }
 
+/// A BOARD THAT TAKES NO UPLOADS stops an import that has a file to send, and
+/// its dry run ends so too, its plan printed; the line that is next goes on
+/// without the file, as it is typed.
 #[test]
-fn a_board_that_takes_no_uploads_has_each_binary_left_out_and_named() {
+fn a_board_that_takes_no_uploads_stops_the_import_and_the_next_line_goes_on() {
     let dir = tempfile::tempdir().unwrap();
     let folder = project(dir.path());
     put(&folder, "named.bin", b"\0\0\0");
+    let folder = fs::canonicalize(folder).unwrap();
     let daemon = taking_none(&dir.path().join("board"));
     let (at, store) = (origin(daemon.port()), dir.path().join("store"));
     claim_board(&at, &store, &dir.path().join("anchors"));
-    for said in ["--published", "--private"] {
-        let extra = [said, "--board", &at, "--dir", s(&store), "--per-byte", "named.bin"];
-        let run = dry_run(&folder, &extra);
-        printed(&run, "left out  binary   logo.png  is a binary of 6 bytes, and this board takes no uploads");
-        printed(&run, "text      100644             3  named.bin");
-        let document = document(&dry_run(&folder, &[&extra[..], &["--json"]].concat()));
-        assert_eq!((&document["statement"]["no_uploads"], &document["statement"]["left_out"]["binary"]), (&true.into(), &1.into()));
-        assert_eq!(document["statement"]["per_file_cap"], 67_108_864);
+    let extra = ["--private", "--board", &at, "--dir", s(&store), "--per-byte", "named.bin"];
+    for run in [dry_run(&folder, &extra), skep(&[&["import", s(&folder)], &extra[..]].concat(), &NO_GIT_SETTINGS, None)] {
+        assert!(run.code == 3 && run.out.starts_with("refused\n"), "{run:?}");
+        assert!(run.err.contains("Nothing was written: this board takes no uploads, and 1 of these files needs one: logo.png."), "{}", run.err);
     }
-    let whole = document(&dry_run(&folder.join("src"), &["--published", "--board", &at, "--dir", s(&store), "--json"]));
-    assert_eq!(whole["statement"]["no_uploads"], false, "a source with no binary lacks nothing");
+    assert!(dry_run(&folder, &extra).lines().contains(&"upload    100644             6  logo.png"), "the plan is printed all the same");
+    let next = next_of(&skep(&[&["import", s(&folder)], &extra[..]].concat(), &NO_GIT_SETTINGS, None));
+    assert_eq!(next, format!("skep import {} --private --per-byte named.bin --exclude /logo.png --board {at} --dir {}", s(&folder), s(&store)));
+    let landed = typed(&next, dir.path(), &[]);
+    assert!(landed.code == 0 && landed.out.starts_with("landed "), "{landed:?}");
+}
+
+/// The line that a run says comes next.
+pub fn next_of(run: &Run) -> String {
+    let at = run.err.lines().find_map(|line| line.trim().strip_prefix("next: ")).unwrap_or_else(|| panic!("no line comes next: {run:?}"));
+    at.to_string()
+}
+
+/// Pastes `line` into a shell that stands in the folder `at`.
+pub fn typed(line: &str, at: &Path, envs: &[(&str, &str)]) -> Run {
+    let line = line.replacen("skep ", &format!("{} ", shell_word(env!("CARGO_BIN_EXE_skep"))), 1);
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", &line]).current_dir(at).env_remove("SKEP_BOARD").env_remove("SKEP_KEYSTORE").env_remove("SKEP_PRINCIPAL").envs(NO_GIT_SETTINGS).envs(envs.iter().copied());
+    let out = shell.output().unwrap();
+    Run { code: out.status.code().unwrap_or(-1), out: String::from_utf8(out.stdout).unwrap(), err: String::from_utf8(out.stderr).unwrap() }
 }
 
 #[test]
@@ -379,19 +399,20 @@ fn a_board_that_tells_less_leaves_the_plan_standing_and_is_said() {
     let dir = tempfile::tempdir().unwrap();
     let folder = project(dir.path());
     let store = dir.path().join("store");
-    let run = |at: &str| {
+    let run = |at: &str, word: &str, code: i32| {
         let run = dry_run(&folder, &["--published", "--board", at, "--dir", s(&store)]);
-        assert_eq!(rows(&run)[..5], PROJECT, "a board that tells nothing leaves out no file: {}", run.out);
+        assert_eq!((run.code, run.lines()[0], &run.lines()[1..6]), (code, word, &PROJECT[..]), "a board that tells nothing leaves out no file: {}", run.out);
+        assert!(run.lines().iter().any(|row| row.starts_with(&format!("This writes to {at}. As which account is not known: "))), "the board is named by itself: {}", run.out);
         run
     };
     let unknown = |run: &Run, what: &str, why: &str| {
-        assert!(rows(run).iter().any(|row| row.starts_with(what) && row.contains(why)), "`{what}…{why}` is not said in:\n{}", run.out);
+        assert!(run.lines().iter().any(|row| row.starts_with(what) && row.contains(why)), "`{what}…{why}` is not said in:\n{}", run.out);
     };
     let (uploads, editions, room) = ("Whether this board takes uploads is not known: ", "How many editions its record takes is not known: ", "Whether they fit what the account may use is not known: ");
 
     // No one has claimed it.
     let daemon = spawn(&dir.path().join("unclaimed"), false);
-    let unclaimed = run(&origin(daemon.port()));
+    let unclaimed = run(&origin(daemon.port()), "done", 0);
     unknown(&unclaimed, editions, "this board has not been claimed");
     unknown(&unclaimed, room, "this board has not been claimed");
     assert!(!unclaimed.out.contains(uploads), "it says that it takes them: {}", unclaimed.out);
@@ -400,19 +421,22 @@ fn a_board_that_tells_less_leaves_the_plan_standing_and_is_said() {
     let daemon = spawn(&dir.path().join("claimed"), false);
     let at = origin(daemon.port());
     claim_board(&at, &dir.path().join("another"), &dir.path().join("anchors"));
-    let no_key = run(&at);
+    let no_key = run(&at, "done", 0);
+    unknown(&no_key, "Whether unfinished uploads stand in this account is not known: ", "no session of an account's was opened");
     unknown(&no_key, room, "no session of an account's was opened (no principal for ");
     assert!(!no_key.out.contains(editions) && !no_key.out.contains(uploads), "{}", no_key.out);
 
-    // Nothing answers, and what answers is no board.
+    // Nothing answers, and what answers is no board: it is out of reach, as it
+    // is for the act.
     for at in [DEAD.to_string(), canned(500, b"{}"), canned(200, b"[]")] {
-        let silent = run(&at);
+        let silent = run(&at, "stopped", 4);
+        assert_eq!(next_of(&silent), format!("skep import {} --published --dry-run --board {at} --dir {}", s(&fs::canonicalize(&folder).unwrap()), s(&store)));
         for what in [uploads, editions, room] {
             unknown(&silent, what, "the board gave no answer that reads (");
         }
     }
     // One that does not say whether it takes uploads is none that takes none.
-    let quiet = run(&canned(200, br#"{"auth":{"claimant":null},"log_position":0}"#));
+    let quiet = run(&canned(200, br#"{"auth":{"claimant":null},"log_position":0}"#), "done", 0);
     unknown(&quiet, uploads, "the board does not say");
     unknown(&quiet, editions, "this board has not been claimed");
 }
@@ -449,6 +473,57 @@ fn a_dry_run_starts_git_as_often_for_many_files_as_for_few() {
     }
 }
 
+/// NOTHING IS FETCHED into a partial clone. Under a git that cannot be told not
+/// to, each form that asks git refuses, the giving up of a commit's import
+/// among them; and no object comes in, by those or by the forms that ask none.
+#[test]
+fn an_older_git_is_asked_nothing_in_a_partial_clone() {
+    let stand = Stand::new();
+    let origin = stand.folder("origin", &[("a.txt", b"one\n"), ("d/b.txt", b"two\n")]);
+    committed(&origin);
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    put(&origin, "a.txt", b"another\n");
+    git(&origin, &["commit", "-q", "-am", "another"]);
+    // The first commit's own `a.txt` is what the clone lacks.
+    let clone = stand.dir.path().join("clone");
+    git(stand.dir.path(), &["clone", "-q", "--filter=blob:none", &format!("file://{}", s(&origin)), s(&clone)]);
+    let objects = || {
+        let mut found = Vec::new();
+        let mut folders = vec![clone.join(".git/objects")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() { folders.push(path) } else { found.push(path) }
+            }
+        }
+        found.sort();
+        found
+    };
+    let before = objects();
+
+    // This machine's git, but for the version that it calls itself.
+    let stands_in = stand.dir.path().join("bin");
+    put(&stands_in, "git", b"#!/bin/sh\nfor word in \"$@\"; do case $word in version|--version) echo 'git version 2.44.9'; exit;; esac; done\nPATH=${PATH#*:}\nexec git \"$@\"\n");
+    fs::set_permissions(stands_in.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", s(&stands_in), std::env::var("PATH").unwrap());
+    let envs = [NO_GIT_SETTINGS[0], NO_GIT_SETTINGS[1], ("PATH", path.as_str())];
+    for (args, asks_git) in [
+        (&["--private", "--dry-run"][..], true),
+        (&["--published", "--dry-run"], true),
+        (&["--private"], true),
+        (&["--continue"], false),
+        (&["--abandon"], false),
+        (&["--git", "HEAD~1", "--private", "--dry-run"], true),
+        (&["--git", "HEAD~1", "--private"], true),
+        (&["--git", "HEAD~1", "--continue"], true),
+        (&["--git", "HEAD~1", "--abandon"], true),
+    ] {
+        let run = skep(&[&["import", s(&clone)], args, &["--board", &stand.at, "--dir", s(&stand.store)]].concat(), &envs, None);
+        assert_eq!((run.code, run.err.contains("this repository is a partial clone, and git would fetch what it lacks")), (3, asks_git), "{args:?}: {run:?}");
+        assert_eq!(objects(), before, "{args:?}");
+    }
+}
+
 // ── THE ACT ───────────────────────────────────────────────────────────────
 
 /// What a door is told to do with each request that comes to it.
@@ -465,14 +540,33 @@ pub struct Stand {
 
 impl Stand {
     pub fn new() -> Stand {
+        Stand::under_the_store(None)
+    }
+
+    /// Another board, claimed under the key of this one's.
+    pub fn another(&self) -> Stand {
+        Stand::under_the_store(Some(&self.store))
+    }
+
+    fn under_the_store(store: Option<&Path>) -> Stand {
         let dir = tempfile::tempdir().unwrap();
         let judge: Arc<Mutex<Judge>> = Arc::new(Mutex::new(Box::new(|_, _| Passing::On)));
         let (_daemon, at) = spawn_behind_a_door(&dir.path().join("board"), {
             let judge = Arc::clone(&judge);
             move |line, body| judge.lock().unwrap()(line, body)
         });
-        let store = dir.path().join("store");
-        claim_board(&at, &store, &dir.path().join("anchors"));
+        let anchors = dir.path().join("anchors");
+        let store = match store {
+            Some(store) => {
+                claim_under_the_key(&at, store, &anchors);
+                store.to_path_buf()
+            }
+            None => {
+                let store = dir.path().join("store");
+                claim_board(&at, &store, &anchors);
+                store
+            }
+        };
         Stand { dir, _daemon, at, store, judge }
     }
 
@@ -538,19 +632,18 @@ impl Stand {
 }
 
 /// The `op` of a request that carries one.
-fn op_of(body: &[u8]) -> String {
+pub fn op_of(body: &[u8]) -> String {
     serde_json::from_slice::<Value>(body).ok().and_then(|frame| frame["op"].as_str().map(str::to_string)).unwrap_or_default()
 }
 
 /// Asserts how an import ended: the word that opens the one line of stdout,
-/// the exit, and what is said beside it, of which a line that comes next.
+/// the exit, and what is said beside it.
 #[track_caller]
 fn ended(run: &Run, word: &str, code: i32, words: &[&str]) {
     assert_eq!((run.code, run.out.split([' ', '\n']).next(), run.out.lines().count()), (code, Some(word), 1), "{run:?}");
     for said in words {
         assert!(run.err.contains(said), "`{said}` is not said: {}", run.err);
     }
-    assert_eq!(run.err.contains("\n  next: "), code == 3, "{}", run.err);
 }
 
 /// EACH ENDING has its word, its exit and the line that comes next, over one
@@ -567,7 +660,7 @@ fn each_ending_has_its_word_its_exit_and_its_next_line() {
     ended(&landed, "landed", 0, &["To make this import again: "]);
     let snapshot = landed.out.trim_end().strip_prefix("landed ").expect("its address").to_string();
     let again = stand.import(&[s(&folder), "--private"]);
-    ended(&again, "unchanged", 0, &["Nothing has changed since your look ", "Nothing was written."]);
+    ended(&again, "unchanged", 0, &["Nothing has changed since your look ", "Nothing was written on the board."]);
     assert_eq!(again.out, format!("unchanged {snapshot}\n"));
 
     // One byte is another by the time the board has it.
@@ -588,9 +681,11 @@ fn each_ending_has_its_word_its_exit_and_its_next_line() {
     let run = stand.import(&[s(&folder), "--private"]);
     ended(&run, "mismatched", 3, &["What the board holds is not what was read, at: a.txt", &format!("\n  next: {}\n", line(&folder, "--continue"))]);
     let run = stand.import(&[s(&folder), "--continue"]);
-    ended(&run, "refused", 3, &[&format!("\n  next: {}\n", line(&folder, "--abandon"))]);
-    let run = stand.import(&[s(&folder), "--abandon"]);
-    ended(&run, "done", 0, &[]);
+    ended(&run, "mismatched", 3, &["\n  next: skep import --abandon --tree 1.0.1.0."]);
+    // The next line, as it is typed from another folder, does what is said of
+    // it.
+    let given_up = typed(&next_of(&run), stand.dir.path(), &[]);
+    ended(&given_up, "done", 0, &["What this import brought in stays on this board for good, private: ", "The import is given up"]);
 
     // The board goes quiet once every write but the last is in, so what it
     // holds is not read back.
@@ -602,13 +697,15 @@ fn each_ending_has_its_word_its_exit_and_its_next_line() {
         if wrote && !writes && !line.starts_with("POST /session/close ") { Passing::Lost } else { Passing::On }
     });
     let run = stand.import(&[s(&folder), "--private"]);
-    ended(&run, "stopped", 3, &["\n  act: ", &format!("\n  next: {}\n", line(&folder, "--continue"))]);
+    ended(&run, "stopped", 3, &[&format!("\n  next: {}\n", line(&folder, "--continue"))]);
+    assert!(!run.err.contains("may have taken the request"), "the request that was lost is a read: {}", run.err);
 
     // Every answer to the first write is lost.
     let folder = of("unknown");
     stand.under(|_, body| if op_of(body) == "create_new_document" { Passing::AnswerLost } else { Passing::On });
     let run = stand.import(&[s(&folder), "--private"]);
-    ended(&run, "unknown", 3, &[&format!("\n  next: {}\n", line(&folder, "--private"))]);
+    ended(&run, "unknown", 3, &[&format!("\n  next: skep trees --board {} --dir {}\n", stand.at, s(&stand.store))]);
+    assert!(!run.err.contains("Nothing was written"), "{}", run.err);
 
     // And the board refuses before anything is written.
     stand.under(|line, _| if line.starts_with("POST /session ") { Passing::Answered(403, r#"{"error":"unknown_key"}"#.to_string()) } else { Passing::On });
@@ -616,13 +713,13 @@ fn each_ending_has_its_word_its_exit_and_its_next_line() {
     ended(&run, "refused", 1, &["Nothing was written."]);
 }
 
-/// Returns the line a run ends by, that makes the import again, and the build
-/// named beside it.
+/// Returns the line a run ends by, that makes the import again, and what is
+/// said beside it.
 fn repeated(run: &Run) -> (String, String) {
     let last = run.err.lines().last().expect("a line");
-    let said = last.strip_prefix("To make this import again: ").unwrap_or_else(|| panic!("the last line repeats the import: {}", run.err));
-    let (line, by) = said.rsplit_once(" (").expect("the build beside it");
-    (line.to_string(), by.trim_end_matches(").").to_string())
+    let said = last.strip_prefix("To make this import again: `").unwrap_or_else(|| panic!("the last line repeats the import: {}", run.err));
+    let (line, beside) = said.split_once("`. ").expect("the build beside it");
+    (line.to_string(), beside.to_string())
 }
 
 /// THE LAST LINE, run as it is printed on another board, makes the same tree:
@@ -641,7 +738,8 @@ fn the_last_line_run_again_on_another_board_makes_the_same_tree() {
     let first = skep(&args, &envs, None);
     ended(&first, "landed", 0, &[]);
     let (line, by) = repeated(&first);
-    assert!(by.starts_with(&format!("skep {}", env!("CARGO_PKG_VERSION"))) && !by.contains("git"), "no git read the folder: {by}");
+    assert!(by.starts_with(&format!("Its record names the build skep-client {} (", env!("CARGO_PKG_VERSION"))) && !by.contains("and git"), "no git read the folder: {by}");
+    assert!(by.ends_with("Nothing else outside this board keeps that line."), "{by}");
     assert!(!line.contains(&one.at) && !line.contains(s(&one.store)), "what a variable said stands in no line: {line}");
     let made: Vec<String> = fs::read_dir(one.dir.path()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
     assert_eq!(made.len(), 4, "the board, its store, its anchors and the project alone: {made:?}");
@@ -792,7 +890,7 @@ fn a_line_with_no_kind_is_refused_by_the_look_it_would_write_in() {
     let tree = landed["tree"].as_str().expect("a tree");
     for at in [folder.clone(), folder.join("src")] {
         let run = stand.import(&[s(&at)]);
-        ended(&run, "refused", 3, &[&format!("is the folder of {tree}, a private look"), &format!("\n  next: skep import {} --private --board {} --dir {}\n", s(&folder), stand.at, s(&stand.store))]);
+        ended(&run, "refused", 3, &[&format!("is the folder of {tree}, a private look"), &format!("\n  next: skep import {} --private --board {} --dir {} --principal 1\n", s(&folder), stand.at, s(&stand.store))]);
     }
 }
 
@@ -830,11 +928,11 @@ fn a_person_at_a_terminal_ends_the_uploads_that_take_every_place() {
 /// act ended, and those of a plan stand in it wherever a plan was made.
 #[test]
 fn the_document_of_an_act_holds_these_members_and_no_others() {
-    const OF_A_PLAN: [&str; 24] = [
-        "account", "addresses", "board", "bytes", "e_mail_addresses", "editions", "files", "label", "left_out_paths", "let_pass", "lines", "matches", "not_asked", "not_judged", "not_looked_into", "older_look", "positions", "readers", "said", "sentence", "statement", "trees", "uploads", "git",
+    const OF_A_PLAN: [&str; 25] = [
+        "account", "addresses", "board", "bytes", "e_mail_addresses", "editions", "files", "label", "left_out_paths", "let_pass", "lines", "matches", "not_asked", "not_judged", "not_looked_into", "older_look", "positions", "readers", "said", "sentence", "statement", "trees", "unread_trees", "uploads", "git",
     ];
-    const OF_AN_ACT: [&str; 18] = [
-        "adopted", "by", "differing_files", "differing_options", "ending", "git_version", "kept_files", "landed", "next", "outcome", "record", "repeat", "said", "snapshot", "stopped_by", "tree", "uploads", "trees",
+    const OF_AN_ACT: [&str; 20] = [
+        "adopted", "by", "differing_files", "differing_options", "ending", "git_version", "kept_files", "landed", "next", "outcome", "record", "repeat", "repeat_whole", "said", "since", "snapshot", "stopped_by", "tree", "uploads", "trees",
     ];
     let members = |document: &Value| document.as_object().expect("an object").keys().cloned().collect::<std::collections::BTreeSet<String>>();
     let these = |of: &[&[&str]], but: &[&str]| of.concat().into_iter().filter(|name| !but.contains(name)).map(str::to_string).collect::<std::collections::BTreeSet<String>>();
@@ -852,7 +950,7 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     assert_eq!((&answer["account"], &answer["readers"], &answer["editions"]), (&json!("1.0.1"), &json!([]), &json!(null)));
     let sent = answer["uploads"]["sent"].as_array().expect("what was sent");
     assert_eq!(sent.len(), 0, "each file sent is placed: {sent:?}");
-    assert_eq!(members(&answer["uploads"]), these(&[&["bytes", "files", "held", "left", "open", "room", "sent"]], &[]));
+    assert_eq!(members(&answer["uploads"]), these(&[&["bytes", "files", "held", "left", "open", "placed", "room", "sent", "to_send"]], &[]));
     assert_eq!(members(&answer["snapshot"]), these(&[&["address", "position"]], &[]));
     assert!(answer["snapshot"]["address"].as_str().unwrap().starts_with(answer["tree"].as_str().unwrap()));
 
@@ -868,10 +966,10 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     let stopped = read(&stand.import(&[s(&other), "--private", "--json"]));
     stand.under(|_, _| Passing::On);
     assert_eq!((&stopped["outcome"], &stopped["ending"]), (&json!("unknown"), &json!("unknown")));
-    assert_eq!(members(&stopped["next"]), these(&[&["command", "same"]], &[]));
+    assert_eq!(members(&stopped["next"]), these(&[&["command", "same", "whole"]], &[]));
     let tree = stopped["tree"].as_str().expect("a tree");
     let given_up = read(&stand.import(&["--abandon", "--tree", tree, "--json"]));
-    assert_eq!(members(&given_up), these(&[&OF_AN_ACT], &[]));
+    assert_eq!(members(&given_up), these(&[&OF_AN_ACT, &["stays"]], &[]));
     assert_eq!((given_up["trees"].as_array().map(Vec::len), &given_up["trees"][0]["tree"]), (Some(1), &json!(tree)));
     assert_eq!((&given_up["outcome"], &given_up["ending"], &given_up["tree"], &given_up["next"]), (&json!("done"), &json!("done"), &json!(tree), &json!(null)));
 
@@ -889,8 +987,8 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     // file of the commit's.
     committed(&folder);
     put(&folder, "new.txt", b"new\n");
-    let plan = document(&dry_run(&folder, &["--published", "--json"]));
-    assert_eq!(members(&plan["git"]), these(&[&["absent", "changed", "commit", "converted", "folder", "hidden", "new_files", "new_paths", "not_checked_out", "ref", "root"]], &[]));
+    let plan = document(&dry_run(&folder, &["--published", "--json", "--dir", s(&stand.store)]));
+    assert_eq!(members(&plan["git"]), these(&[&["absent", "changed", "commit", "converted", "edited", "filtered", "folder", "hidden", "hidden_filtered", "in_place_of_a_submodule", "lacks", "new_files", "new_paths", "not_checked_out", "not_known", "ref", "root"]], &[]));
     assert_eq!((&plan["git"]["new_files"], &plan["git"]["new_paths"]), (&json!(1), &json!(["new.txt"])));
     assert_eq!(members(&plan), these(&[&OF_A_PLAN, &OF_AN_ACT], &[]));
 }

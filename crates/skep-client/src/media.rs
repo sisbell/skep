@@ -74,11 +74,25 @@ pub struct Patience {
     /// What moves is the board's offset. The last of them ends the send as the
     /// fault it was.
     pub breaks: u32,
+    /// How many times running a board that says it is busy is asked again;
+    /// `None` for as often as the pauses let.
+    ///
+    /// An upload that another request holds is waited for by the pauses alone:
+    /// that is this client's own, whose line has just broken.
+    pub asks: Option<u32>,
+}
+
+impl Patience {
+    /// Returns the patience of an act that asks a busy board again the same few
+    /// times at every request of its own (SOURCE-CLIENT-1387).
+    pub fn of_an_act() -> Patience {
+        Patience { asks: Some(crate::board::PAUSES.len() as u32), ..Patience::default() }
+    }
 }
 
 impl Default for Patience {
     fn default() -> Patience {
-        Patience { pause: Duration::from_millis(200), longest_pause: Duration::from_secs(5), pauses: Duration::from_secs(120), breaks: 5 }
+        Patience { pause: Duration::from_millis(200), longest_pause: Duration::from_secs(5), pauses: Duration::from_secs(120), breaks: 5, asks: None }
     }
 }
 
@@ -87,11 +101,28 @@ struct Wait {
     patience: Patience,
     next: Duration,
     left: Duration,
+    /// How many times running the board has said that it is busy.
+    busy: u32,
 }
 
 impl Wait {
     fn new(patience: Patience) -> Wait {
-        Wait { patience, next: patience.pause, left: patience.pauses }
+        Wait { patience, next: patience.pause, left: patience.pauses, busy: 0 }
+    }
+
+    /// Pauses before a board that said it is busy is asked again, and returns
+    /// whether it did.
+    fn pause_busy(&mut self) -> bool {
+        if self.patience.asks.is_some_and(|asks| self.busy >= asks) {
+            return false;
+        }
+        self.busy += 1;
+        self.pause()
+    }
+
+    /// Is told that the board answered, and not that it is busy.
+    fn answered(&mut self) {
+        self.busy = 0;
     }
 
     /// Pauses before the board is asked again, and returns whether it did.

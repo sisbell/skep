@@ -1,11 +1,14 @@
 //! What one reading of a file gives, and the arms that leave a path out.
 //!
 //! **One reading.** A file is read once, a buffer at a time, and that reading
-//! gives all that an import asks of its bytes ([`Reading`]): git's id of it
-//! (TREE-RECORD-1021), the hash and the size its cell would carry, whether it
-//! is text or binary, where its lines end, how many e-mail addresses stand in
-//! it, and what the check for secrets finds in it. Nothing here holds a file
-//! whole, and nothing opens one a second time.
+//! gives all that an import asks of its bytes ([`Reading`]): the hash and the
+//! size its cell would carry, by which every later use of the file is held to
+//! this reading (TREE-RECORD-1021); of a repository's file git's id too, for
+//! the compare with git's own ids alone (TREE-RECORD-1022); whether it is text
+//! or binary, where its lines end, how many e-mail addresses stand in it,
+//! whether it is the pointer that Git LFS puts in a file's place, and what the
+//! check for secrets finds in it. Nothing here holds a file whole, and nothing
+//! opens one a second time.
 //!
 //! **Every file is looked through for secrets**, a binary too, by its bytes as
 //! they stand (PUB-2850); a text in UTF-16 is read as the letters it is. The
@@ -21,7 +24,8 @@
 //! and a path that two of them take stands under the first (TREE-RECORD-1068):
 //! its name, its kind, an `--exclude` pattern, an ignore file, and a binary
 //! past the board's cap. [`Why`] is the reason a person is told; the arm it
-//! counts under is all that a published record says of it (TREE-RECORD-1075).
+//! stands under is all that a record says of it, and no number ([`Arms`],
+//! TREE-RECORD-1072, TREE-RECORD-1075).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -50,7 +54,7 @@ pub(super) const BUFFER: usize = 64 << 10;
 /// Which hash a repository names its objects by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
-    /// SHA-1, git's first; a folder with no repository goes by it too.
+    /// SHA-1, git's first.
     Sha1,
     /// SHA-256.
     Sha256,
@@ -152,8 +156,9 @@ impl Lines {
 /// What one reading of a file gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
-    /// Git's id of the file, in the format asked for.
-    pub id: String,
+    /// Git's id of the file, in the format asked for; `None` where none was, as
+    /// of a folder with no repository.
+    pub id: Option<String>,
     /// The file's hash and size, as a cell holds them.
     pub cell: Cell,
     /// What its bytes are.
@@ -165,9 +170,19 @@ pub struct Reading {
     pub addresses: u64,
     /// What the check for secrets found in it.
     pub finds: Finds,
+    /// Whether it is the pointer that Git LFS stores in a file's place
+    /// (TREE-RECORD-1881).
+    pub lfs: bool,
 }
 
 impl Reading {
+    /// Returns the reading of a file of which nothing is known but its hash and
+    /// its size: it has no lines, and nothing was found in it, since nobody
+    /// looked.
+    pub(in crate::tree) fn known(cell: Cell) -> Reading {
+        Reading { id: None, cell, form: Form::Text, lines: Lines::default(), addresses: 0, finds: Finds::default(), lfs: false }
+    }
+
     /// Returns the file's size in bytes.
     pub fn size(&self) -> u64 {
         self.cell.size
@@ -175,23 +190,24 @@ impl Reading {
 
     /// Reads a file of `size` bytes to its end, once.
     ///
-    /// `by_byte` says that the person has the file taken a byte a value
-    /// whatever it is, so its lines and its addresses are looked for too. `own`
-    /// is what the check for secrets compares its bytes with, and `whole` says
-    /// that the file is known by its name to be a secret as a whole, so that all
-    /// it holds is kept (`Finds::whole`). The answer is
-    /// `None` where the bytes are more or fewer than `size`: the file was
-    /// written between the look that gave its size and this.
+    /// `format` is that of git's id of it, where one is wanted. `by_byte` says
+    /// that the person has the file taken a byte a value whatever it is, so its
+    /// lines and its addresses are looked for too. `own` is what the check for
+    /// secrets compares its bytes with, and `whole` says that the file is known
+    /// by its name to be a secret as a whole, so that all it holds is kept
+    /// (`Finds::whole`). The answer is `None` where the bytes are more or fewer
+    /// than `size`: the file was written between the look that gave its size
+    /// and this.
     ///
     /// # Errors
     ///
     /// The source's own, where it cannot be read to its end.
-    pub fn of(mut source: impl Read, size: u64, format: Format, by_byte: bool, own: Own<'_>, whole: bool) -> io::Result<Option<Reading>> {
-        let (mut id, mut hash) = (Id::of(format, size), blake3::Hasher::new());
+    pub fn of(mut source: impl Read, size: u64, format: Option<Format>, by_byte: bool, own: Own<'_>, whole: bool) -> io::Result<Option<Reading>> {
+        let (mut id, mut hash) = (format.map(|format| Id::of(format, size)), blake3::Hasher::new());
         let (mut form, mut breaks) = (Form::Text, Breaks::default());
         let mut addresses = Addresses::default();
         let mut secrets = if whole { FileLook::new(own).keeping() } else { FileLook::new(own) };
-        let mut read = 0u64;
+        let (mut read, mut lfs) = (0u64, false);
         let mut buffer = vec![0; BUFFER];
         loop {
             // Whole buffers, so that the opening bytes are judged together.
@@ -200,9 +216,12 @@ impl Reading {
             if read == 0 {
                 form = form_of(bytes);
                 breaks.utf16 = (form == Form::Utf16).then(|| bytes[0] == 0xff);
+                lfs = is_lfs_pointer(bytes);
             }
             read += taken as u64;
-            id.update(bytes);
+            if let Some(id) = &mut id {
+                id.update(bytes);
+            }
             hash.update(bytes);
             // Whatever the file is: what is published of a binary is its bytes.
             secrets.part(bytes);
@@ -218,7 +237,7 @@ impl Reading {
             return Ok(None);
         }
         let hash: [u8; HASH_BYTES] = *hash.finalize().as_bytes();
-        Ok(Some(Reading { id: id.end(), cell: Cell { hash, size }, form, lines: breaks.end(), addresses: addresses.count(), finds: secrets.end() }))
+        Ok(Some(Reading { id: id.map(Id::end), cell: Cell { hash, size }, form, lines: breaks.end(), addresses: addresses.count(), finds: secrets.end(), lfs }))
     }
 }
 
@@ -245,6 +264,19 @@ fn form_of(opening: &[u8]) -> Form {
     } else {
         Form::Text
     }
+}
+
+/// The most bytes of a pointer of Git LFS's, by its own specification.
+const LFS_BYTES: usize = 1024;
+
+/// Returns whether `bytes`, all that a file holds, are the pointer that Git LFS
+/// stores in a file's place: its version first, and an id and a size after it.
+fn is_lfs_pointer(bytes: &[u8]) -> bool {
+    let has = |key: &[u8], value: fn(&[u8]) -> bool| bytes.split(|b| *b == b'\n').any(|line| line.strip_prefix(key).is_some_and(value));
+    bytes.len() < LFS_BYTES
+        && bytes.starts_with(b"version https://git-lfs.github.com/spec/v")
+        && has(b"oid sha256:", |id| id.len() == 64 && id.iter().all(u8::is_ascii_hexdigit))
+        && has(b"size ", |size| !size.is_empty() && size.iter().all(u8::is_ascii_digit))
 }
 
 /// Returns whether a file whose first bytes are `opening` is a text, by the test
@@ -437,12 +469,12 @@ pub struct IgnoredBy {
 
 /// Why a path is left out.
 ///
-/// It is told to the person alone: a record says how many paths each arm left
-/// out, and no name (TREE-RECORD-1075).
+/// It is told to the person alone: a record says which arms left anything out,
+/// and no name (TREE-RECORD-1075).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
     /// It is a `.skep` folder, which holds what skep itself put there
-    /// (TREE-RECORD-1059). No arm counts it (TREE-RECORD-1070).
+    /// (TREE-RECORD-1059). It is under no arm (TREE-RECORD-1070).
     Skeps,
     /// Its name is one git would not check out.
     Name(NameFault),
@@ -453,6 +485,12 @@ pub enum Why {
     /// It is a git directory under another name than `.git`, or stands in one
     /// (TREE-RECORD-1058).
     GitDirectory,
+    /// It is a folder that an export made, or stands in one: its files are
+    /// another tree's (TREE-RECORD-1864).
+    Exported,
+    /// It is a folder with a record of skep's that does not read, or stands in
+    /// one, so whether an export made it is not known.
+    RecordUnread,
     /// It is a folder that holds nothing.
     EmptyFolder,
     /// It is neither a file, a symlink nor a folder, but this.
@@ -475,24 +513,19 @@ pub enum Why {
         /// The cap.
         cap: u64,
     },
-    /// It is a binary, and the board takes no uploads.
-    NoUploads {
-        /// Its size in bytes.
-        size: u64,
-    },
 }
 
 impl Why {
-    /// Returns the arm the path counts under; `None` for what no statement
-    /// counts.
+    /// Returns the arm the path stands under; `None` for what no statement
+    /// tells of.
     pub fn arm(&self) -> Option<Arm> {
         Some(match self {
             Why::Skeps => return None,
             Why::Name(_) => Arm::Path,
-            Why::Gitlink | Why::Nested | Why::GitDirectory | Why::EmptyFolder | Why::Special(_) | Why::Target(_) => Arm::Kind,
+            Why::Gitlink | Why::Nested | Why::GitDirectory | Why::Exported | Why::RecordUnread | Why::EmptyFolder | Why::Special(_) | Why::Target(_) => Arm::Kind,
             Why::Excluded { .. } => Arm::Exclude,
             Why::Ignored(_) | Why::Git => Arm::Ignore,
-            Why::PastCap { .. } | Why::NoUploads { .. } => Arm::Binary,
+            Why::PastCap { .. } => Arm::Binary,
         })
     }
 }
@@ -505,6 +538,8 @@ impl fmt::Display for Why {
             Why::Gitlink => f.write_str("is a submodule, another repository's commit"),
             Why::Nested => f.write_str("is a repository of its own, which this one does not track"),
             Why::GitDirectory => f.write_str("is a git directory, whose store and settings are no files of the project"),
+            Why::Exported => f.write_str("an export made this folder, so its files are another tree's; what git tracks in it comes in"),
+            Why::RecordUnread => f.write_str("this folder's `.skep` says what it is a copy of, and does not read, so whether an export made it is not known: with that `.skep` moved out of it, it comes in"),
             Why::EmptyFolder => f.write_str("is a folder that holds nothing"),
             Why::Special(kind) => write!(f, "is {kind}, and no file"),
             Why::Target(TargetFault::Empty) => f.write_str("is a symlink with an empty target"),
@@ -514,7 +549,6 @@ impl fmt::Display for Why {
             Why::Ignored(IgnoredBy { file, line, pattern }) => write!(f, "{}:{line}: {}", shown(file), shown(pattern)),
             Why::Git => f.write_str("git's own ignore rules leave it out"),
             Why::PastCap { size, cap } => write!(f, "is a binary of {size} bytes, past the {cap} one file may have"),
-            Why::NoUploads { size } => write!(f, "is a binary of {size} bytes, and this board takes no uploads"),
         }
     }
 }
@@ -524,46 +558,60 @@ impl fmt::Display for Why {
 pub struct LeftOut {
     /// The path from the top of what was read, as its bytes.
     pub path: Vec<u8>,
-    /// Whether a folder is left out here, whole: it counts as one
-    /// (TREE-RECORD-1069).
+    /// Whether a folder is left out here, whole.
     pub folder: bool,
     /// Why.
     pub why: Why,
 }
 
-/// How many paths each arm left out: all that a record says of them.
+/// Which arms left anything out: all that a record says of what was left out
+/// (TREE-RECORD-1072).
+///
+/// It gives no number: a folder left out whole is one path, so none would tell
+/// how much a state lacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Counts {
-    /// Under [`Arm::Path`].
-    pub path: u64,
-    /// Under [`Arm::Kind`].
-    pub kind: u64,
-    /// Under [`Arm::Exclude`].
-    pub exclude: u64,
-    /// Under [`Arm::Ignore`].
-    pub ignore: u64,
-    /// Under [`Arm::Binary`].
-    pub binary: u64,
+pub struct Arms {
+    /// Whether [`Arm::Path`] did.
+    pub path: bool,
+    /// Whether [`Arm::Kind`] did.
+    pub kind: bool,
+    /// Whether [`Arm::Exclude`] did.
+    pub exclude: bool,
+    /// Whether [`Arm::Ignore`] did.
+    pub ignore: bool,
+    /// Whether [`Arm::Binary`] did.
+    pub binary: bool,
 }
 
-impl Counts {
-    /// Counts `left_out`, each path once under its arm.
-    pub fn of<'l>(left_out: impl IntoIterator<Item = &'l LeftOut>) -> Counts {
-        let mut counts = Counts::default();
-        for arm in left_out.into_iter().filter_map(|left| left.why.arm()) {
-            *match arm {
-                Arm::Path => &mut counts.path,
-                Arm::Kind => &mut counts.kind,
-                Arm::Exclude => &mut counts.exclude,
-                Arm::Ignore => &mut counts.ignore,
-                Arm::Binary => &mut counts.binary,
-            } += 1;
-        }
-        counts
+impl Arms {
+    /// Returns the arms that `left_out` stand under.
+    pub fn of<'l>(left_out: impl IntoIterator<Item = &'l LeftOut>) -> Arms {
+        left_out.into_iter().filter_map(|left| left.why.arm()).collect()
     }
 
-    /// Returns how many paths are left out in all.
-    pub fn sum(&self) -> u64 {
-        self.path + self.kind + self.exclude + self.ignore + self.binary
+    /// Returns each that left anything out, in the order they are asked.
+    pub fn iter(self) -> impl Iterator<Item = Arm> {
+        [(self.path, Arm::Path), (self.kind, Arm::Kind), (self.exclude, Arm::Exclude), (self.ignore, Arm::Ignore), (self.binary, Arm::Binary)].into_iter().filter(|(did, _)| *did).map(|(_, arm)| arm)
+    }
+
+    /// Returns whether none did.
+    pub fn is_empty(self) -> bool {
+        self.iter().next().is_none()
+    }
+}
+
+impl FromIterator<Arm> for Arms {
+    fn from_iter<I: IntoIterator<Item = Arm>>(arms: I) -> Arms {
+        let mut all = Arms::default();
+        for arm in arms {
+            *match arm {
+                Arm::Path => &mut all.path,
+                Arm::Kind => &mut all.kind,
+                Arm::Exclude => &mut all.exclude,
+                Arm::Ignore => &mut all.ignore,
+                Arm::Binary => &mut all.binary,
+            } = true;
+        }
+        all
     }
 }

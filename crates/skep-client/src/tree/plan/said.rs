@@ -8,40 +8,50 @@
 //! (SOURCE-CLIENT-1241, SOURCE-CLIENT-1242).
 //!
 //! **What stands in which order.** First what a person must know to read the
-//! rest: that a commit's ignore file was not gone by, and which commit it is.
-//! Then a row a file and a row a path left out, each with its reason. Then
-//! what the choice turns on: which board it writes to and as whom, who can
-//! read it, what a public record would tell, what stands there already, what a
-//! stop would leave, what is for good, how the folder stands to its commit,
-//! and what is not known.
+//! rest: which commit it is, and by which lists it was read. Then a row a file
+//! and a row a path left out, each with its reason. Then what the choice turns
+//! on: which board it writes to and as whom, who can read it, what a public
+//! record would tell, what stands there already, what a stop would leave, what
+//! is for good, how the folder stands to its commit, and what is not known.
 //!
 //! **What the check for secrets found** stands last, at every plan: each match
 //! a line of its own, by its place and its kind (SOURCE-CLIENT-1250), with what
 //! it could not judge and what it did not look into; and where nothing was
 //! found, the kinds that were looked for.
 //!
+//! **What a person would not guess is named, once, and a folder of nothing else
+//! as one**: each edit, each file that no commit holds, each pointer that
+//! stands in a file's place. A file that a `!` line brings back is named by
+//! itself all the same, since its owner asked for it by name
+//! (TREE-RECORD-1046).
+//!
+//! **Where a key file of this machine's lies is said on the screen alone**
+//! ([`Plan::rows`], [`Plan::before_the_act`]): no document gives it
+//! (CLIENT-1022).
+//!
 //! **A name is shown as its text**, or, where it is no text a terminal may
 //! carry, with each byte escaped ([`shown`]); and a secret that stands in a
 //! name is struck out of all that is said here, its rows and its document
 //! among them (`Struck`).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use super::statement::commit_of;
+use super::statement::{arm_word, commit_of};
 use super::uploads::Room;
 use super::{Plan, THE_PATH, THE_TARGET};
 use crate::hex;
-use crate::leak_gate::{judged_by, lines_read, none_found, LetPass, Match, Out, Place, Stopped, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
+use crate::leak_gate::{judged_by, lines_read, look_at_name, none_found, LetPass, Match, Out, Own, Place, Stopped, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
 use crate::media::upload::Upload;
 use crate::share::Grantee;
 use crate::sheet::shell_word;
 use crate::tree::home::{Came, Listed, Moment};
 use crate::tree::read::Reached;
-use crate::tree::source::class::{Arm, LeftOut};
-use crate::tree::source::folder::{By, Folder, Head, WorkTree};
+use crate::tree::source::class::{IgnoredBy, LeftOut, Why};
+use crate::tree::source::folder::{named_whole, By, Folder, Head, WorkTree};
 use crate::tree::source::{shown, Content, Entry, Origin};
 use crate::tree::statement as word;
 
@@ -79,21 +89,15 @@ fn paths<'p>(paths: impl IntoIterator<Item = &'p Vec<u8>>) -> String {
     paths.into_iter().map(|path| shown(path)).collect::<Vec<String>>().join(", ")
 }
 
-/// Returns the word a statement counts an arm under.
-fn arm_word(arm: Arm) -> &'static str {
-    match arm {
-        Arm::Path => word::LEFT_OUT_PATH,
-        Arm::Kind => word::LEFT_OUT_KIND,
-        Arm::Exclude => word::LEFT_OUT_EXCLUDE,
-        Arm::Ignore => word::LEFT_OUT_IGNORE,
-        Arm::Binary => word::LEFT_OUT_BINARY,
-    }
-}
-
 impl Plan {
     /// Returns the bytes of the files and targets that come in.
     fn size(&self) -> u64 {
         self.source.entries.iter().map(Entry::size).sum()
+    }
+
+    /// Returns how many paths are left out, skep's own folders in no count.
+    fn out(&self) -> u64 {
+        self.source.left_out.iter().filter(|left| left.why.arm().is_some()).count() as u64
     }
 
     /// Says what the act would do, in one sentence.
@@ -101,9 +105,10 @@ impl Plan {
         self.struck().over(&format!("Nothing was written: this import would {}.", self.brings(["bring in", "leave out"])))
     }
 
-    /// Returns what strikes out each secret that a name of this plan holds.
+    /// Returns what strikes out each secret that a name of this plan holds,
+    /// that of a path which is left out among them.
     pub(in crate::tree) fn struck(&self) -> Struck {
-        Struck::of(self.matches.iter().filter_map(Match::in_a_name).chain(self.let_pass.iter().filter_map(LetPass::in_a_name)))
+        self.hidden.clone()
     }
 
     /// Returns whether the check for secrets stops the act that this plan is
@@ -209,18 +214,29 @@ impl Plan {
             bytes(self.size()),
             if self.published { "published" } else { "private" },
             shown(&self.label),
-            several(self.counts.sum(), "path", "paths")
+            several(self.out(), "path", "paths")
         )
     }
 
     /// Returns what is said at an act, before its first write: the files are
     /// counted (SOURCE-CLIENT-1529), and each path left out is named.
     pub fn before_the_act(&self) -> Vec<String> {
-        let mut lines = vec![format!("This import {}.", self.brings(["brings in", "leaves out"]))];
+        let mut lines = vec![match &self.since {
+            None => format!("This import {}.", self.brings(["brings in", "leaves out"])),
+            Some(_) => format!("This import goes on: its look, called {}, has {}, {}, as they were when it began.", shown(&self.label), files(self.source.entries.len() as u64), bytes(self.size())),
+        }];
         lines.extend(self.opening());
         lines.extend(self.left_out());
         lines.extend(self.closing());
+        lines.extend(self.where_keys_lie());
         self.struck().over_all(lines)
+    }
+
+    /// Says where each key file lies that could not be read, for the person's
+    /// own screen.
+    pub(in crate::tree) fn where_keys_lie(&self) -> Vec<String> {
+        let paths = self.not_judged.iter().filter_map(|one| if let Unjudged::Key(key) = one { Some(&key.path) } else { None });
+        paths.filter(|path| !path.as_os_str().is_empty()).map(|path| format!("What could not be read of this machine's keys is at {}.", shown(path.as_os_str().as_encoded_bytes()))).collect()
     }
 
     /// Returns a row for each path left out.
@@ -234,13 +250,14 @@ impl Plan {
     /// Returns the lines that stand ahead of everything else.
     fn opening(&self) -> Vec<String> {
         let Origin::Commit(read) = &self.source.origin else { return Vec::new() };
-        let mut lines = Vec::new();
-        if read.skepignore {
-            lines.push("This commit holds a `.skepignore`, and it was not read. `--exclude` takes its patterns.".to_string());
-        }
         let under = read.reference.as_ref().map_or_else(String::new, |reference| format!(", under {},", shown(reference)));
-        lines.push(format!("Commit {}{under} comes in as git stores it, with nothing of a working tree.", read.commit));
-        lines.push(format!("It comes in whole, from the root of the repository at {}.", shown(read.root.as_os_str().as_encoded_bytes())));
+        let mut lines = vec![
+            format!("Commit {}{under} comes in as git stores it, with nothing of a working tree.", read.commit),
+            format!("It comes in whole, from the root of the repository at {}.", shown(read.root.as_os_str().as_encoded_bytes())),
+        ];
+        let by = if read.skepignore { "It was read by the `.skepignore` files that it holds" } else { "It holds no `.skepignore`" };
+        let gitignore = if read.gitignore { "its `.gitignore` files and " } else { "" };
+        lines.push(format!("{by}; {gitignore}git's other lists leave nothing out of a commit, which holds what git was told to keep."));
         lines
     }
 
@@ -255,13 +272,15 @@ impl Plan {
             lines.push(self.emails());
         } else {
             lines.push(self.private());
+            lines.push(TO_SHOW_IT.to_string());
             lines.extend(self.readers());
-            lines.push(STOPPED.to_string());
+            lines.push(self.where_it_stops());
         }
-        lines.extend(self.trees());
+        if self.since.is_none() {
+            lines.extend(self.trees());
+        }
         lines.extend(self.uploaded());
         lines.extend(self.unfinished());
-        lines.push(format!("The tree will name {} addresses, and this board keeps each in memory for good.", self.division.addresses()));
         match (&self.editions, &self.told.bound) {
             // No edition is made of a look's record (TREE-RECORD-1752).
             _ if !self.published => lines.push(format!("Its record is one private draft, of {}.", several(self.words.positions, "position", "positions"))),
@@ -269,33 +288,49 @@ impl Plan {
             (None, Err(why)) => lines.push(format!("How many editions its record takes is not known: {why}.")),
             (None, Ok(_)) => {}
         }
-        match &self.source.origin {
-            Origin::Commit(_) => {}
-            Origin::Folder(folder) => lines.extend(self.folder(folder)),
+        match (&self.since, &self.source.origin) {
+            // What the folder is by now is no word on what the look holds.
+            (Some(since), _) => lines.extend(since.beside_it()),
+            (None, origin) => {
+                if let Origin::Folder(folder) = origin {
+                    lines.extend(self.folder(folder));
+                }
+                lines.extend(self.stands_for());
+                lines.extend(self.names());
+            }
         }
-        lines.extend(self.names());
         lines.extend(self.secrets());
         lines
     }
 
     /// Returns the line of a private import: who reads it, and what it is.
-    ///
-    /// Anything running on the board's machine reads it while the board trusts
-    /// that machine (PUB-1953). Where whether it does is not known, the line
-    /// names no machine, and does not say that none reads.
     fn private(&self) -> String {
-        let machine = if self.told.trusts_its_machine == Ok(true) { ", anything running on the machine this board runs on" } else { "" };
         format!(
-            "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever grant it{machine} and whoever runs this board can read it. \
-             Everyone else can see how many documents it makes and that they are yours, and nothing of their words. What it brings in stays on this board for good. It keeps no history: \
-             an older state shows what its files hold now. A dry run shows first what would come in."
+            "A private look, for reading and not for work: {} can read it. Everyone else can see how many documents it makes and that they are yours, and nothing of their words. \
+             What it brings in stays on this board for good. It keeps no history: an older state shows what its files hold now. A dry run shows first what would come in.",
+            who_reads(self.told.trusts_its_machine.as_ref().ok().copied())
+        )
+    }
+
+    /// Says what a private import that stops leaves, while it can still be left
+    /// undone, and what the going on with it asks.
+    fn where_it_stops(&self) -> String {
+        let folder = matches!(self.source.origin, Origin::Folder(_));
+        format!(
+            "If it stops after its first write, a private tree with no state stays on this board, with what came in until then: `{}` goes on with it, {}, and `{}` gives it up.",
+            self.typed.goes_on(),
+            goes_on_with(folder, commit_of(&self.source.origin).map(|commit| commit.id)),
+            self.typed.gives_up()
         )
     }
 
     /// Says which board the act writes to, and as whom (TREE-RECORD-1686).
     fn writes_to(&self) -> Option<String> {
-        let board = self.ground.board.as_ref()?;
-        Some(format!("This writes to {}, as {}.", board.origin, self.told.account.as_deref()?))
+        let origin = shown(self.ground.board.as_ref()?.origin.as_bytes());
+        Some(match &self.told.account {
+            Ok(account) => format!("This writes to {origin}, as {account}."),
+            Err(why) => format!("This writes to {origin}. As which account is not known: {why}."),
+        })
     }
 
     /// Says who reads each document of the account, those yet to be made
@@ -326,6 +361,10 @@ impl Plan {
             Err(why) => lines.push(format!("Whether a tree of yours holds these files already is not known: {why}.")),
             Ok(trees) => lines.extend(trees.iter().filter_map(|tree| self.stands(tree))),
         }
+        for (tree, wrong) in &self.ground.unread {
+            let label = tree.label.as_deref().map_or_else(|| "with no name".to_string(), |label| format!("called {}", shown(label)));
+            lines.push(format!("A tree of yours {label}, {}{}, has a record that does not read, so it may be of these files too: {wrong}.", tree.tree.address, at_time_of(tree.started, "made")));
+        }
         lines
     }
 
@@ -334,8 +373,9 @@ impl Plan {
         let address = &tree.tree.address;
         match &tree.came {
             Came::Short(Reached::Tree) => Some(format!(
-                "A tree of yours with no name, {address}, was made{} and nothing came in: an import that stopped at its start left it, perhaps one of these files. No import goes on with it. To give it up: `skep import --abandon --tree {address}`.",
-                at_time(tree.started)
+                "A tree of yours with no name, {address}, was made{} and nothing came in: an import that stopped at its start left it, perhaps one of these files. No import goes on with it. To give it up: `{}`.",
+                at_time(tree.started),
+                self.typed.gives_up_tree(address)
             )),
             Came::Finished { .. } if tree.tree.published => {
                 let commit = commit_of(&self.source.origin)?;
@@ -349,7 +389,10 @@ impl Plan {
     /// Says of each unfinished upload of the account, with the day it lapses
     /// (TREE-RECORD-1668).
     fn unfinished(&self) -> Vec<String> {
-        let open = self.told.deposits.as_ref().map_or(&[][..], |deposits| &deposits.uploads);
+        let open = match &self.told.deposits {
+            Ok(deposits) => &deposits.uploads,
+            Err(why) => return vec![format!("Whether unfinished uploads stand in this account is not known: {why}.")],
+        };
         if open.is_empty() {
             return Vec::new();
         }
@@ -361,7 +404,6 @@ impl Plan {
 
     /// Says what a published record tells every reader.
     fn public_record(&self) -> Option<String> {
-        let out = self.counts.sum();
         let mut tells = Vec::new();
         if !self.exclude.is_empty() {
             tells.push(format!("the patterns you left files out by, {}, and a pattern can itself give a file's name", paths(&self.exclude)));
@@ -376,8 +418,9 @@ impl Plan {
             let last = if named.len() > 1 { named.pop() } else { None };
             tells.push(named.join(", ") + &last.map_or_else(String::new, |last| format!(", and {last}")));
         }
-        if out > 0 {
-            tells.push(format!("that {} {} left out, without {}", several(out, "path", "paths"), told(out, "was", "were"), told(out, "its name", "their names")));
+        if !self.arms.is_empty() {
+            let arms: Vec<&str> = self.arms.iter().map(arm_word).collect();
+            tells.push(format!("that something was left out, and by which part of the rule: {}, with no number and no name", arms.join(", ")));
         }
         let last = tells.pop()?;
         let mut line = "The record will say, to every reader and for good: ".to_string();
@@ -412,7 +455,7 @@ impl Plan {
         let uploads = &self.uploads;
         let mut lines = Vec::new();
         if let Err(why) = &self.told.uploads {
-            lines.push(format!("Whether this board takes uploads is not known: {why}. On one that takes none, the files that go by upload are left out."));
+            lines.push(format!("Whether this board takes uploads is not known: {why}. On one that takes none, an import that has such a file to send is refused."));
         }
         if uploads.files == 0 {
             return lines;
@@ -427,10 +470,13 @@ impl Plan {
         lines.push(format!(
             "{}, {}, {} by upload. {} kept for as long as this board stands, and counted as long against {account}{left}.",
             files(uploads.files),
-            bytes(uploads.sum + uploads.held),
+            bytes(uploads.sum + uploads.held + uploads.placed),
             if one { "goes" } else { "go" },
             if one { "It is" } else { "They are" },
         ));
+        if uploads.placed > 0 {
+            lines.push(format!("Of that, {} {} on this board already, in a record of the same source, and would not be sent again.", bytes(uploads.placed), told(uploads.placed, "is", "are")));
+        }
         if uploads.held > 0 {
             lines.push(format!("Of that, {} {} on this board already, sent and not yet placed, and would not be sent again.", bytes(uploads.held), told(uploads.held, "is", "are")));
         }
@@ -440,8 +486,8 @@ impl Plan {
                 bytes(uploads.sum),
                 bytes(*room)
             )),
-            (Room::Left(_), _) => lines.push("That is the most it can come to: a file the account's own records name already adds nothing.".to_string()),
-            (Room::NotAsked, Err(why)) => lines.push(format!("Whether they fit what the account may use is not known: {why}. {} is the most they can come to.", bytes(uploads.sum))),
+            (Room::Left(_), _) if uploads.sum > 0 => lines.push("That is the most it can come to: a file the account's own records name already adds nothing.".to_string()),
+            (Room::NotAsked, Err(why)) if uploads.sum > 0 => lines.push(format!("Whether they fit what the account may use is not known: {why}. {} is the most they can come to.", bytes(uploads.sum))),
             _ => {}
         }
         lines
@@ -450,36 +496,28 @@ impl Plan {
     /// Says by what a folder was read, and how it stands to its commit.
     fn folder(&self, folder: &Folder) -> Vec<String> {
         let mut lines = Vec::new();
+        let at = shown(folder.real.as_os_str().as_encoded_bytes());
         match &folder.by {
-            By::ItsFiles => lines.push(format!("{} is in no git repository, and was read by the `.gitignore` and `.skepignore` files in it.", shown(folder.real.as_os_str().as_encoded_bytes()))),
-            By::ItsFilesExported(root) => lines.push(format!(
-                "{} stands in the git repository at {}, and was read by the `.gitignore` and `.skepignore` files in it and each `.skepignore` above it in the repository, since an export made it.",
-                shown(folder.real.as_os_str().as_encoded_bytes()),
+            By::ItsFiles => lines.push(format!("{at} is in no git repository, and was read by the `.gitignore` and `.skepignore` files in it. {NO_OTHER_LIST}")),
+            By::ItsFilesIgnored { root, line } => lines.push(format!(
+                "Git ignores {at}, by {}, and tracks nothing in it, so it was read as a folder in no repository, by the `.gitignore` and `.skepignore` files in it and each `.skepignore` above it in the repository at {}. No `.gitignore` above it was gone by. {NO_OTHER_LIST}",
+                line_of(line),
                 shown(root.as_os_str().as_encoded_bytes())
             )),
-            By::ItsFilesIgnored(line) => lines.push(format!(
-                "Git ignores {}, by {}:{}: {}, so it was read as a folder in no repository, by the `.gitignore` and `.skepignore` files in it and each `.skepignore` above it in the repository.",
-                shown(folder.real.as_os_str().as_encoded_bytes()),
-                shown(&line.file),
-                line.line,
-                shown(&line.pattern)
-            )),
-            By::Git(tree) => lines.extend(self.work_tree(folder, tree)),
+            By::Git(tree) => {
+                lines.push(format!("{at} was read by git's own set: its `.gitignore` files, its `info/exclude` and your own git settings, and by the `.skepignore` files."));
+                lines.extend(self.work_tree(folder, tree));
+            }
         }
         for nested in &folder.nested {
-            lines.push(format!("{} is a git repository of its own: its files come in by the ignore files in it, and what its `info/exclude` leaves out was not read.", shown(nested)));
-        }
-        if !folder.taken_back.is_empty() {
-            lines.push(format!("Taken back in by a `!` line of a `.skepignore`: {}.", paths(&folder.taken_back)));
-        }
-        for unreached in &folder.unreached {
             lines.push(format!(
-                "{}:{}: {} takes back nothing beneath {}, which is left out whole.",
-                shown(&unreached.line.file),
-                unreached.line.line,
-                shown(&unreached.line.pattern),
-                shown(&unreached.beneath)
+                "{} is a git repository of its own, and git was not asked about it: its files come in by the ignore files in it. A file that only its `info/exclude` or your own git settings leave out comes in too.",
+                shown(nested)
             ));
+        }
+        // Each by itself: whoever wrote the line asked for the file by name.
+        if !folder.taken_back.is_empty() {
+            lines.push(format!("Brought back in by a `!` line of a `.skepignore`, past an ignore file: {}.", paths(&folder.taken_back)));
         }
         lines
     }
@@ -491,16 +529,47 @@ impl Plan {
             lines.push(format!("{} is a part of the git repository at {}: only what stands in it comes in.", shown(folder.real.as_os_str().as_encoded_bytes()), shown(tree.root.as_os_str().as_encoded_bytes())));
         }
         match &tree.head {
-            None => lines.push("There is no commit yet in this repository.".to_string()),
-            Some(head) => lines.extend(against(head, self.published)),
-        }
-        if !tree.absent.is_empty() {
-            lines.push(format!("Tracked by git and not in this folder: {}.", paths(&tree.absent)));
+            None => {
+                lines.push("There is no commit yet in this repository.".to_string());
+                if !tree.absent.is_empty() {
+                    lines.push(format!("Tracked by git, and not in this folder: {}.", paths(&tree.absent.named)));
+                }
+            }
+            Some(head) => lines.extend(against(head, tree, self.published)),
         }
         if !tree.sparse.is_empty() {
-            lines.push(format!("Tracked by git and not checked out here, by a sparse checkout: {}.", paths(&tree.sparse)));
+            lines.push(format!("In git, and not checked out here: {}.", paths(&tree.sparse.named)));
         }
         lines
+    }
+
+    /// Says what comes in that a person may take for something else, or not
+    /// expect.
+    fn stands_for(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let entries = &self.source.entries;
+        let pointers = |is: bool| entries.iter().filter(move |entry| matches!(&entry.content, Content::File { reading, .. } if reading.lfs) == is).map(|entry| entry.path.as_str());
+        let pointed = named_whole(pointers(true), pointers(false));
+        if !pointed.is_empty() {
+            lines.push(format!("Pointers of Git LFS stand here in the place of files, and come in, and not the files: {}.", paths(&pointed)));
+        }
+        for (environment, files) in self.environments() {
+            let at = if environment.is_empty() { "This folder".to_string() } else { format!("{}/", shown(environment.as_bytes())) };
+            lines.push(format!("{at} is a Python environment, which a tool made, and {} of it {} in. An `--exclude`, or a line of an ignore file, leaves it out.", self::files(files), told(files, "comes", "come")));
+        }
+        lines
+    }
+
+    /// Returns each folder that holds Python's mark of a virtual environment,
+    /// with how many files come in from it; none of which nothing does
+    /// (TREE-RECORD-1692).
+    fn environments(&self) -> BTreeMap<String, u64> {
+        const MARK: &str = "pyvenv.cfg";
+        let left = self.source.left_out.iter().filter(|left| !left.folder).filter_map(|left| std::str::from_utf8(&left.path).ok());
+        let marks = self.source.entries.iter().map(|entry| entry.path.as_str()).chain(left);
+        let folders: BTreeSet<&str> = marks.filter_map(|path| path.strip_suffix(MARK)).filter(|folder| folder.is_empty() || folder.ends_with('/')).collect();
+        let beneath = |folder: &str| self.source.entries.iter().filter(|entry| entry.path.starts_with(folder)).count() as u64;
+        folders.into_iter().map(|folder| (folder.trim_end_matches('/').to_string(), beneath(folder))).filter(|(_, files)| *files > 0).collect()
     }
 
     /// Says what of the names and the options a person may not expect.
@@ -518,8 +587,29 @@ impl Plan {
         for pattern in &self.exclude_unmet {
             lines.push(format!("`--exclude {}` matches nothing here, so it leaves nothing out. The record will hold it all the same.", shown(pattern)));
         }
+        for line in &self.source.idle.unmet {
+            lines.push(format!("{} matches nothing here, so it leaves nothing out.", line_of(line)));
+        }
+        for unreached in &self.source.idle.unreached {
+            lines.push(match &unreached.beneath {
+                Some(beneath) => format!("{} takes back nothing beneath {}, which is left out whole.", line_of(&unreached.line), shown(beneath)),
+                None => format!("{} takes back nothing here.", line_of(&unreached.line)),
+            });
+        }
+        // Its lines hold all the same (TREE-RECORD-1849).
+        for left in &self.source.left_out {
+            let (Why::Excluded { pattern }, false, true) = (&left.why, left.folder, is_ignore_file(&left.path)) else { continue };
+            lines.push(format!(
+                "`--exclude {}` takes {}, whose lines were gone by all the same. The tree will lack it, so in a folder that an export writes its lines keep nothing out.",
+                shown(pattern),
+                shown(&left.path)
+            ));
+        }
         for path in &self.per_byte_unmet {
-            lines.push(format!("`--per-byte` names {}, and no such file comes in. The record will hold that name all the same.", shown(path)));
+            lines.push(format!("`--per-byte` names {}, and no such file is here. The record will hold that name all the same.", shown(path)));
+        }
+        for path in &self.per_byte_left_out {
+            lines.push(format!("`--per-byte` names {}, which is left out. The record will not hold that name.", shown(path)));
         }
         lines
     }
@@ -548,6 +638,7 @@ impl Plan {
         }));
         rows.extend(self.left_out());
         rows.extend(self.closing());
+        rows.extend(self.where_keys_lie());
         self.struck().over_all(rows)
     }
 
@@ -567,6 +658,7 @@ impl Plan {
             ("room", self.told.deposits.as_ref().err()),
             ("readers", self.ground.readers.as_ref().err()),
             ("trees", self.ground.trees.as_ref().err()),
+            ("account", self.told.account.as_ref().err()),
         ];
         for (what, why) in unknown {
             if let Some(why) = why {
@@ -578,7 +670,7 @@ impl Plan {
             "said": self.said(),
             // The writer's own text, which is an object of JSON's.
             "statement": serde_json::from_str(&self.statement).unwrap_or(Value::Null),
-            "files": self.source.entries.iter().map(entry).collect::<Vec<Value>>(),
+            "files": self.source.entries.iter().enumerate().map(|(n, one)| entry(one, !self.unprinted.contains(&n))).collect::<Vec<Value>>(),
             "left_out_paths": self.source.left_out.iter().map(left_out).collect::<Vec<Value>>(),
             "bytes": self.size(),
             "addresses": self.division.addresses(),
@@ -597,15 +689,18 @@ impl Plan {
                 "files": uploads.files,
                 "bytes": uploads.sum,
                 "held": uploads.held,
+                "placed": uploads.placed,
+                "to_send": uploads.to_send,
                 "room": room,
                 "left": left,
                 "open": self.told.deposits.as_ref().ok().map(|deposits| deposits.uploads.iter().map(|open| json!({"length": open.length, "offset": open.offset, "expires": open.expires})).collect::<Vec<Value>>()),
             },
             "board": self.ground.board.as_ref().map(|board| json!({"origin": board.origin, "chain": board.chain})),
-            "account": self.told.account,
+            "account": self.told.account.as_ref().ok(),
             "readers": self.ground.readers.as_ref().ok().map(|readers| readers.iter().map(Grantee::text).collect::<Vec<String>>()),
             "older_look": self.ground.older_look.as_ref().map(row),
             "trees": self.ground.trees.as_ref().ok().map(|trees| trees.iter().map(row).collect::<Vec<Value>>()),
+            "unread_trees": self.ground.unread.iter().map(|(tree, wrong)| { let mut row = row(tree); row["wrong"] = json!(wrong); row }).collect::<Vec<Value>>(),
             "not_asked": not_asked,
         });
         if let Value::Object(members) = &mut document {
@@ -620,6 +715,7 @@ impl Plan {
 
     /// Returns what the plan says of git, where git answered.
     fn git(&self) -> Option<Value> {
+        // Every path, where a line names a folder of nothing else as one.
         let names = |paths: &[Vec<u8>]| paths.iter().map(|path| named(path)).collect::<Vec<Value>>();
         let mut git = Map::new();
         match &self.source.origin {
@@ -633,18 +729,29 @@ impl Plan {
             Origin::Folder(Folder { by: By::Git(tree), .. }) => {
                 put(&mut git, "root", tree.root.as_os_str().as_encoded_bytes());
                 put(&mut git, "folder", &tree.prefix);
-                git.insert("absent".to_string(), json!(names(&tree.absent)));
-                git.insert("not_checked_out".to_string(), json!(names(&tree.sparse)));
+                git.insert("absent".to_string(), json!(names(&tree.absent.every)));
+                git.insert("not_checked_out".to_string(), json!(names(&tree.sparse.every)));
                 if let Some(head) = &tree.head {
                     git.insert(word::COMMIT.to_string(), json!(head.commit));
                     if let Some(reference) = &head.reference {
                         put(&mut git, word::REF, reference);
                     }
                     git.insert("changed".to_string(), json!(names(&head.changed)));
-                    git.insert("converted".to_string(), json!(names(&head.converted)));
-                    git.insert("hidden".to_string(), json!(names(&head.hidden)));
-                    git.insert("new_files".to_string(), json!(head.new_files));
-                    git.insert("new_paths".to_string(), json!(names(&head.new)));
+                    let lists = [
+                        ("edited", &head.edited),
+                        ("converted", &head.converted),
+                        ("hidden", &head.hidden),
+                        ("filtered", &head.filtered),
+                        ("hidden_filtered", &head.hidden_filtered),
+                        ("new_paths", &head.new),
+                        ("in_place_of_a_submodule", &head.for_a_submodule),
+                        ("lacks", &head.lacks),
+                    ];
+                    for (list, paths) in lists {
+                        git.insert(list.to_string(), json!(names(&paths.every)));
+                    }
+                    git.insert("new_files".to_string(), json!(head.new.len()));
+                    git.insert("not_known".to_string(), json!(head.unasked.iter().map(|(path, _)| named(path)).collect::<Vec<Value>>()));
                 }
             }
             Origin::Folder(_) => return None,
@@ -653,10 +760,70 @@ impl Plan {
     }
 }
 
-/// What a private import that stops leaves, said while it can still be left
-/// undone.
-const STOPPED: &str = "If it stops after its first write, a private tree with no state stays on this board, with what came in until then: \
-     `skep import --continue` goes on with it, and `skep import --abandon` gives it up.";
+/// What was not gone by at a folder that git was not asked about
+/// (TREE-RECORD-1808).
+const NO_OTHER_LIST: &str = "None of git's other lists was gone by, your own git settings among them: a file that they alone leave out comes in.";
+
+/// What it takes to let one other person read a look (TREE-RECORD-1834).
+const TO_SHOW_IT: &str = "To show it to one other person takes a grant of your whole account, with every draft written there later, or a grant for each document of the look, one by one. Each grant is a public record, for good.";
+
+/// Says who reads a look, wherever that is said: a person's own draft's
+/// readers (PUB-2852).
+///
+/// Anything running on the board's machine is among them while the board trusts
+/// that machine (PUB-1953); where whether it does is not known, `None`, that is
+/// said so.
+pub fn who_reads(trusts_its_machine: Option<bool>) -> String {
+    let machine = match trusts_its_machine {
+        Some(true) => ", anything running on the machine this board runs on",
+        Some(false) => "",
+        None => ", anything running on the machine this board runs on, where the board trusts that machine,",
+    };
+    format!("you, your agents, the accounts above and beneath yours, anyone you ever grant it{machine} and whoever runs this board")
+}
+
+/// Says what the going on with a stopped look asks of its source: a folder at
+/// its path with the files as they were, or the commit (TREE-RECORD-1427).
+pub(in crate::tree) fn goes_on_with(folder: bool, commit: Option<&str>) -> String {
+    match (folder, commit) {
+        (true, None) => "at this path alone and with the files that it still needs as they were".to_string(),
+        (true, Some(commit)) => format!("at this path alone and with the files that it still needs as they were, which was at commit {commit}"),
+        (false, _) => "by this commit's id".to_string(),
+    }
+}
+
+/// Returns `lines` with each secret struck out that one of them holds, as in a
+/// tree's name, whoever wrote it; `own` are the secrets of the person's client.
+pub fn without_secrets(own: Own<'_>, lines: Vec<String>) -> Vec<String> {
+    Struck::scan(own, lines.iter().map(String::as_bytes)).over_all(lines)
+}
+
+/// Strikes the same out of every text of `document`.
+pub fn document_without_secrets(own: Own<'_>, document: &mut Value) {
+    fn texts<'v>(value: &'v Value, into: &mut Vec<&'v [u8]>) {
+        match value {
+            Value::String(text) => into.push(text.as_bytes()),
+            Value::Array(values) => values.iter().for_each(|value| texts(value, into)),
+            Value::Object(members) => members.values().for_each(|value| texts(value, into)),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+    let mut held = Vec::new();
+    texts(document, &mut held);
+    let struck = Struck::scan(own, held);
+    struck.over_value(document);
+}
+
+/// Returns a line of an ignore file, as a person finds it.
+pub(in crate::tree) fn line_of(line: &IgnoredBy) -> String {
+    format!("{}:{}: {}", shown(&line.file), line.line, shown(&line.pattern))
+}
+
+/// Returns whether `path` is that of an ignore file.
+fn is_ignore_file(path: &[u8]) -> bool {
+    let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
+    [&b".gitignore"[..], b".skepignore"].contains(&name)
+}
 
 /// Returns `text` as a sentence: a capital first, and a stop at its end.
 pub(in crate::tree) fn sentence(text: &str) -> String {
@@ -694,9 +861,15 @@ pub(in crate::tree) struct Struck {
 const STRUCK: &str = "(a secret)";
 
 impl Struck {
-    fn of<'s>(secrets: impl Iterator<Item = &'s [u8]>) -> Struck {
+    /// Returns what strikes out each of `secrets`.
+    pub(in crate::tree) fn of<'s>(secrets: impl Iterator<Item = &'s [u8]>) -> Struck {
         let mut spellings: Vec<String> = secrets
-            .flat_map(|secret| [String::from_utf8_lossy(secret).into_owned(), secret.escape_ascii().to_string(), hex::encode(secret)])
+            .flat_map(|secret| {
+                let text = String::from_utf8_lossy(secret).into_owned();
+                // As its text, as a word of a shell's line holds it, with its
+                // bytes escaped, and in hexadecimal.
+                [text.replace('\'', r"'\''"), text, secret.escape_ascii().to_string(), hex::encode(secret)]
+            })
             .filter(|spelling| !spelling.is_empty())
             .collect();
         // The longest first: one spelling may stand in another.
@@ -708,6 +881,33 @@ impl Struck {
     /// Returns `text` with every spelling struck out.
     pub(in crate::tree) fn over(&self, text: &str) -> String {
         self.spellings.iter().fold(text.to_string(), |text, spelling| text.replace(spelling, STRUCK))
+    }
+
+    /// Returns what strikes out each secret that the check finds in one of
+    /// `texts`, and the whole of one that it could not judge.
+    pub(in crate::tree) fn scan<'t>(own: Own<'_>, texts: impl IntoIterator<Item = &'t [u8]>) -> Struck {
+        let mut met: Vec<Vec<u8>> = Vec::new();
+        for text in texts {
+            match look_at_name(own, text) {
+                Ok(found) => met.extend(found.iter().map(|found| found.secret.bytes().to_vec())),
+                Err(_) => met.push(text.to_vec()),
+            }
+        }
+        Struck::of(met.iter().map(Vec::as_slice))
+    }
+
+    /// Returns the same with what `more` strikes out too.
+    pub(in crate::tree) fn and(mut self, more: &Struck) -> Struck {
+        self.spellings.extend(more.spellings.iter().cloned());
+        self.spellings.sort_by_key(|spelling| std::cmp::Reverse(spelling.len()));
+        self.spellings.dedup();
+        self
+    }
+
+    /// Returns whether a line to type among `texts` has lost a secret, and so
+    /// is not whole.
+    pub(in crate::tree) fn cut_a_line<'t>(texts: impl IntoIterator<Item = &'t str>) -> bool {
+        texts.into_iter().any(|text| text.split('`').skip(1).step_by(2).any(|quoted| quoted.starts_with("skep ") && quoted.contains(STRUCK)))
     }
 
     /// Returns each of `lines` so.
@@ -752,6 +952,15 @@ pub(in crate::tree) fn unfinished(open: &Upload) -> String {
 /// Returns ` of <day>`, or nothing where the board gives no time.
 fn of_day(moment: Option<Moment>) -> String {
     moment.and_then(|moment| moment.time).map_or_else(String::new, |time| format!(" of {}", day(time)))
+}
+
+/// Returns `, <done> on <day> at <time>`, or nothing where the board gives no
+/// time.
+fn at_time_of(moment: Option<Moment>, done: &str) -> String {
+    match at_time(moment) {
+        time if time.is_empty() => time,
+        time => format!(", {done}{time}"),
+    }
 }
 
 /// Returns ` on <day> at <time>`, or nothing where the board gives no time.
@@ -816,29 +1025,51 @@ pub fn line(listed: &Listed) -> String {
     line
 }
 
-/// Says how the files stand to the commit HEAD names.
-fn against(head: &Head, published: bool) -> Vec<String> {
+/// Says how the files stand to the commit HEAD names (SOURCE-CLIENT-1316 to
+/// SOURCE-CLIENT-1318, SOURCE-CLIENT-1703, SOURCE-CLIENT-1704).
+fn against(head: &Head, tree: &WorkTree, published: bool) -> Vec<String> {
     let mut lines = Vec::new();
+    let come = if published { "be published" } else { "come in" };
     let changed = head.changed.len() as u64;
     let mut line = format!("{} {} from commit {}.", files(changed), told(changed, "differs", "differ"), head.commit);
-    if head.new_files > 0 {
-        let _ = write!(line, " Not in it at all, {}: {}.", files(head.new_files), paths(&head.new));
+    if !head.edited.is_empty() {
+        let _ = write!(line, " Edited here, {} of them: {}.", head.edited.len(), paths(&head.edited.named));
+    }
+    if !head.new.is_empty() {
+        let _ = write!(line, " Not in it at all, {}: {}.", files(head.new.len() as u64), paths(&head.new.named));
+    }
+    if !head.lacks.is_empty() {
+        let _ = write!(line, " In it, and not in this folder: {}.", paths(&head.lacks.named));
+    }
+    if !tree.absent.is_empty() {
+        let _ = write!(line, " Tracked by git, and in neither: {}.", paths(&tree.absent.named));
     }
     lines.push(line);
     let converted = head.converted.len() as u64;
     if converted > 0 {
         lines.push(format!(
-            "{converted} of them {} only because git converted {} at checkout. The converted bytes would {}; `--git` brings in the commit as git stores it.",
+            "{converted} of them {} only because git converted {} at checkout. The converted bytes would {come}; `--git` brings in the commit as git stores it.",
             told(converted, "differs", "differ"),
             told(converted, "it", "them"),
-            if published { "be published" } else { "come in" }
         ));
     }
     if !head.hidden.is_empty() {
-        lines.push(format!("Edited here, and git was told not to show it: {}.", paths(&head.hidden)));
+        lines.push(format!("Edited here, and git was told not to show it: {}.", paths(&head.hidden.named)));
     }
-    for (path, said) in &head.unfiltered {
-        lines.push(format!("Git's own filter failed on {}, so whether it differs by a conversion alone is not known: {}", shown(path), said.trim()));
+    if !head.filtered.is_empty() {
+        lines.push(format!(
+            "Nobody knows whether a filter alone made these differ or an edit did, since skep runs no filter that the repository names: {}. Their bytes as they stand here would {come}, any secret that the filter keeps out of git among them; `--git HEAD` brings in what git stores of them.",
+            paths(&head.filtered.named)
+        ));
+    }
+    if !head.hidden_filtered.is_empty() {
+        lines.push(format!("Differs here, and git was told not to show it; whether it is an edit is not known: {}.", paths(&head.hidden_filtered.named)));
+    }
+    for (path, said) in &head.unasked {
+        lines.push(format!("{} differs, and git did not say what it would store of it, so whether it was edited is not known: {}", shown(path), sentence(said.trim())));
+    }
+    if !head.for_a_submodule.is_empty() {
+        lines.push(format!("The commit has a submodule where these stand, and they come in: {}.", paths(&head.for_a_submodule.named)));
     }
     lines
 }
@@ -864,13 +1095,15 @@ fn named(path: &[u8]) -> Value {
     }
 }
 
-/// Returns a file's row of the document.
-fn entry(entry: &Entry) -> Value {
+/// Returns a file's row of the document; git's id of it only where `prints`,
+/// since whoever has the rest of a file could try guesses at a short secret
+/// against it.
+fn entry(entry: &Entry, prints: bool) -> Value {
     let mut members = Map::new();
     members.insert("path".to_string(), json!(entry.path));
     members.insert("mode".to_string(), json!(format!("{:06o}", entry.mode())));
     members.insert("bytes".to_string(), json!(entry.size()));
-    members.insert("id".to_string(), json!(entry.id));
+    members.insert("id".to_string(), json!(entry.id.as_ref().filter(|_| prints)));
     match &entry.content {
         Content::File { upload, .. } => {
             members.insert("upload".to_string(), json!(upload));

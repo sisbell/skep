@@ -28,6 +28,16 @@
 //!
 //! It holds numbers and names and the text of no file (SOURCE-CLIENT-1046).
 //!
+//! **A look's folder has [`CONFIG`] alone** ([`Held::write_alone`]), with no
+//! base in it and no list. The folder a look was made of stays the person's
+//! own, who works on in it: a list of it would only grow untrue, and with no
+//! record the next look could go to another board (SOURCE-CLIENT-1527).
+//!
+//! **Finder's own file is nobody's** ([`is_finders`]). Finder puts one into
+//! each folder that it shows, so one in the folder or under [`FOLDER`] is no
+//! sign of anything, and keeps no act out (TREE-RECORD-1607,
+//! SOURCE-CLIENT-1649).
+//!
 //! **What stands there is somebody's to change, and is believed for its form
 //! alone.** A folder can come from another person with its [`FOLDER`] in it. So
 //! a path that a file here gives is held to the form of a tree's own names, and
@@ -84,6 +94,7 @@ use skep_util::file::{publish_in, read_lines, read_lines_from, Appender, Fsync, 
 
 pub use super::dir::{Keeps, Spot};
 use super::dir::{self, is_no_folder, Dir, Id};
+use super::source::folder::Within;
 use super::source::{shown, Stat};
 use super::state::name_form;
 use crate::address::{document_of, is_address_text};
@@ -109,6 +120,12 @@ pub const ASIDE: &str = "aside";
 pub const LOCK: &str = "lock";
 /// The file by which git leaves the whole folder out.
 const IGNORE: &str = ".gitignore";
+
+/// Returns whether `name` is that of the file in which Finder keeps how a
+/// folder is shown, or of what a filesystem keeps beside that file.
+pub(in crate::tree) fn is_finders(name: &[u8]) -> bool {
+    [&b".DS_Store"[..], b"._.DS_Store"].contains(&name)
+}
 
 /// The version of both files' form.
 const VERSION: u64 = 1;
@@ -137,7 +154,7 @@ pub struct Config {
     /// The sealed change laid over the tree there, by its seal.
     pub sealed: Option<String>,
     /// The one snapshot the folder was last brought to; `None` while its first
-    /// export has not ended.
+    /// export has not ended, and in a folder that a look was made of.
     pub base: Option<Base>,
     /// The snapshot that an export is bringing it to, entered before its first
     /// write and gone at its end (TREE-RECORD-1579): where one stands here the
@@ -547,6 +564,7 @@ pub fn look(folder: &Path) -> Result<Standing, Fault> {
     }
     let config = config_of(&skeps)?;
     let mut names = fs::read_dir(&skeps).and_then(|names| names.map(|entry| Ok(entry?.file_name().into_vec())).collect::<io::Result<Vec<Vec<u8>>>>()).map_err(disk(&skeps, "listed"))?;
+    names.retain(|name| !is_finders(name));
     names.sort();
     // Some filesystems keep what they cannot say of a file in a second one, of
     // its name and `._` before it: such a one is as much skep's as the first.
@@ -572,7 +590,7 @@ pub fn look(folder: &Path) -> Result<Standing, Fault> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         listed => {
             let mut names = listed.and_then(|names| names.map(|entry| Ok(entry?.file_name())).collect::<io::Result<Vec<_>>>()).map_err(disk(&staging, "listed"))?.into_iter();
-            names.any(|name| !TRIALS.iter().any(|trial| first(name.as_encoded_bytes()) == trial.as_bytes()))
+            names.any(|name| !is_finders(name.as_encoded_bytes()) && !TRIALS.iter().any(|trial| first(name.as_encoded_bytes()) == trial.as_bytes()))
         }
     };
     let told = names.iter().any(|name| [STAGED, CLEARED, GOES].iter().any(|told| name == told.as_bytes()));
@@ -616,6 +634,16 @@ pub(in crate::tree) fn is_a_trees(path: &str) -> bool {
 /// The two files that a run tries the exchange with.
 pub(in crate::tree) const TRIALS: [&str; 2] = ["trial-one", "trial-other"];
 
+/// Reads what the record of the folder at `folder` itself says, and of none
+/// above it; `None` where it has none.
+///
+/// # Errors
+///
+/// As [`look`]'s of a `config` that does not read.
+pub fn own(folder: &Path) -> Result<Option<Config>, Fault> {
+    config_of(&folder.join(FOLDER))
+}
+
 /// Finds the folder whose record names a tree, `folder` or the nearest above
 /// it (SOURCE-CLIENT-1069).
 ///
@@ -631,6 +659,44 @@ pub fn nearest(folder: &Path) -> Result<Option<(PathBuf, Config)>, Fault> {
         }
     }
     Ok(None)
+}
+
+/// Returns what the record of the folder at `folder` says of it to a walk of a
+/// folder around it (TREE-RECORD-1864).
+///
+/// A first export writes [`CONFIG`] ahead of the first file that it puts in its
+/// place, so a [`FOLDER`] with none says nothing of the files beside it.
+pub(in crate::tree) fn within(folder: &Path) -> Within {
+    let skeps = folder.join(FOLDER);
+    // What a symlink leads to is no record of this folder.
+    if !fs::symlink_metadata(&skeps).is_ok_and(|seen| seen.is_dir()) {
+        return Within::Open;
+    }
+    match config_of(&skeps) {
+        Ok(Some(Config { tree, going: Some(going), .. })) => Within::Unfinished { tree, at: going.snapshot },
+        Ok(Some(Config { made_by: MadeBy::Export, .. })) => Within::Exported,
+        Ok(Some(_) | None) => Within::Open,
+        Err(_) => Within::Unread,
+    }
+}
+
+/// Returns whether a run holds the lock of the working folder at `folder` now.
+/// Nothing is made there, and a lock that is free is let go at once.
+///
+/// # Errors
+///
+/// [`Fault::Disk`] where the lock's file does not open.
+pub(in crate::tree) fn is_held(folder: &Path) -> Result<bool, Fault> {
+    let path = folder.join(FOLDER).join(LOCK);
+    let lock = match Handle::open(&path) {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(false),
+        lock => lock.map_err(disk(&path, "opened"))?,
+    };
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(e)) => Err(disk(&path, "locked")(e)),
+    }
 }
 
 /// Reads the `config` that stands in `skeps`; `None` where none does.
@@ -1183,6 +1249,22 @@ impl Held {
         self.put(CONFIG, config.written().as_bytes())
     }
 
+    /// Writes [`CONFIG`] as the whole of the folder's record, at the end of a
+    /// look: a list that stood there goes first, so that no list ever stands
+    /// beside a record that gives no base.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Disk`].
+    pub fn write_alone(&self, config: &Config) -> Result<(), Fault> {
+        let skeps = self.own()?;
+        match skeps.remove_file(OsStr::new(FILES)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(disk(&skeps.at().join(FILES), "taken away")(e)),
+            _ => {}
+        }
+        self.configure(config)
+    }
+
     /// Writes the folder's record: `files`, then `config`.
     ///
     /// Each is put at its name whole, over what stood there.
@@ -1247,9 +1329,10 @@ impl Held {
             let _ = skeps.remove_file(OsStr::new(name));
         }
         // What the filesystem itself put beside them.
-        for name in [IGNORE, LOCK, STAGING] {
+        for name in [IGNORE, LOCK, STAGING, ".DS_Store"] {
             let _ = skeps.remove_file(OsStr::new(&format!("._{name}")));
         }
+        let _ = skeps.remove_file(OsStr::new(".DS_Store"));
         if self.top.remove_folder(OsStr::new(FOLDER)).is_ok() {
             let _ = self.top.remove_file(OsStr::new(&format!("._{FOLDER}")));
         }

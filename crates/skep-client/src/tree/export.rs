@@ -98,6 +98,7 @@ use crate::board::{Board, Token};
 use crate::halt::Halt;
 use crate::hex;
 use crate::media::fetch::{FetchFault, Fetcher, TRIES};
+use crate::sheet::shell_path;
 use crate::tree::dir::{Dir, Id};
 use crate::tree::names::{Entry, File as Named, Names};
 use crate::tree::plan::said::{bytes, lasted, sentence};
@@ -113,9 +114,14 @@ use install::Installer;
 use plan::{brought, Plan, Recorded, Want};
 use stage::{whole, Staged, Staging};
 
-pub(in crate::tree) use aside::standing as kept_in;
 pub use aside::{Kept, Made};
 pub use said::{Act, Pair, Row};
+
+/// Returns the row of each file set aside in the folder at `folder`, for an act
+/// that brings no state into it. `chain` is the first value of the board's.
+pub(in crate::tree) fn kept_in(folder: &Path, chain: Option<&str>) -> Vec<Row> {
+    aside::every(folder).into_iter().map(|copy| Row::with_no_state(copy, chain)).collect()
+}
 
 /// How often what comes back to the folder at the end of a run is taken out
 /// before the run stops.
@@ -697,7 +703,15 @@ impl Run<'_> {
         match (&standing, chain) {
             (Standing::Others { holds }, _) => Err(Stop::refused(format!("The `{FOLDER}` in {at} is no record of a working folder: it holds {holds}{}. It is left as it is. Export into a new folder, or an empty one.", if record::holds_keys(folder) { ", as the one that holds a person's keys does" } else { "" }))),
             (Standing::Record(record), Some(chain)) => {
-                let Config { origin, chain: theirs, tree: own, change, sealed, .. } = &record.config;
+                let Config { origin, chain: theirs, tree: own, change, sealed, base, going, .. } = &record.config;
+                // The folder that a look was made of: the person works in it,
+                // and nothing there is known for skep's.
+                if base.is_none() && going.is_none() {
+                    return Err(Stop::refused(format!(
+                        "{at} is the folder that the look {own} was made of, and its files are a person's own to work in: no export writes among them. Export the look into a new folder; or, to see this folder as it now is, make another look of it: `skep import {} --private`.",
+                        shell_path(&whole)
+                    )));
+                }
                 if theirs != chain {
                     let made_again = if *origin == self.board.dialed().to_string() { ", made at the same address before this one was" } else { "" };
                     return Err(Stop::refused(format!(
@@ -719,9 +733,12 @@ impl Run<'_> {
             // A proof's folder is a new one.
             (Standing::Record(_), None) => Err(Stop::refused(format!("{at} is a working folder already. Name a new folder, or an empty one."))),
             (Standing::Nothing | Standing::Unfinished | Standing::Exporting, _) => {
-                let names = Dir::open(folder).and_then(|dir| dir.names()).map_err(record::disk(folder, "listed"))?;
-                // What some filesystems keep of skep's own folder beside it.
-                let own = |name: &OsString| [FOLDER.to_string(), format!("._{FOLDER}")].iter().any(|own| name == own.as_str());
+                let dir = Dir::open(folder).map_err(record::disk(folder, "opened"))?;
+                let names = dir.names().map_err(record::disk(folder, "listed"))?;
+                // What some filesystems keep of skep's own folder beside it,
+                // and what Finder puts into each folder that it shows.
+                let finders = |name: &OsString| record::is_finders(name.as_encoded_bytes()) && dir.look(name).is_ok_and(|seen| seen.is_file());
+                let own = |name: &OsString| finders(name) || [FOLDER.to_string(), format!("._{FOLDER}")].iter().any(|own| name == own.as_str());
                 let others = names.into_iter().find(|name| !own(name));
                 match others {
                     Some(other) => Err(Stop::refused(format!(
@@ -893,7 +910,7 @@ impl Run<'_> {
         let finishes = judged.met || own.is_some_and(|own| own.going.is_some());
         let look = !wants.state.tree().published;
         self.answer.wrote |= judged.changed;
-        self.answer.kept_files = judged.kept.iter().map(|kept| Row::of(kept, names, folder, look, chain.as_deref())).collect();
+        self.answer.kept_files = judged.kept.iter().filter(|kept| !kept.is_finders()).map(|kept| Row::of(kept, names, folder, look, chain.as_deref())).collect();
         self.answer.respelled = judged.respelled;
 
         // The folder's list, as it stands after that, and what stands at each
@@ -1469,7 +1486,7 @@ impl Run<'_> {
             self.answer.halfway = !installer.is_rid_of_all(&needed);
         }
         // What it did is said however it ends (SOURCE-CLIENT-1661).
-        self.answer.kept_files.extend(installer.kept.iter().map(|kept| Row::of(kept, names, held.folder(), look, chain.as_deref())));
+        self.answer.kept_files.extend(installer.kept.iter().filter(|kept| !kept.is_finders()).map(|kept| Row::of(kept, names, held.folder(), look, chain.as_deref())));
         for path in std::mem::take(&mut installer.edited) {
             if !self.answer.left.iter().any(|left| left.path == path) {
                 self.answer.left.push(Left { path, unknown: false, apart: false });

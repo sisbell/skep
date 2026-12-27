@@ -72,6 +72,7 @@ mod retire;
 mod review;
 mod rotate;
 mod session;
+mod settled;
 mod set_policy;
 mod share;
 mod trees;

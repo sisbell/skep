@@ -14,8 +14,8 @@ use tempfile::TempDir;
 
 use skep_cell::Cell;
 
-use super::class::{Arm, BUFFER, Counts, Form, Format, IgnoredBy, LeftOut, Reading, Rule, TargetFault, Why, blob_id};
-use super::folder::{By, Disk, Folder, Head, Recorded, Unreached, WorkTree};
+use super::class::{Arm, Arms, BUFFER, Form, Format, IgnoredBy, LeftOut, Reading, Rule, TargetFault, Why, blob_id};
+use super::folder::{By, Disk, Folder, Head, Listing, Recorded, Within, WorkTree};
 use super::ignore::{Ignores, Name, PatternFault, Patterns, Rules};
 use super::{Content, Entry, Origin, Refused, Source, commit, folder, may_fetch, version_in};
 use crate::leak_gate::NO_SECRETS;
@@ -166,6 +166,12 @@ pub(in crate::tree) fn excluding(patterns: &[&str]) -> Rule {
 /// The paths that come in.
 pub(in crate::tree) fn paths(source: &Source) -> Vec<&str> {
     source.entries.iter().map(|entry| entry.path.as_str()).collect()
+}
+
+/// How many rows of what a source leaves out stand under each arm, in the order
+/// the arms are asked.
+fn counted(source: &Source) -> [usize; 5] {
+    [Arm::Path, Arm::Kind, Arm::Exclude, Arm::Ignore, Arm::Binary].map(|arm| source.left_out.iter().filter(|left| left.why.arm() == Some(arm)).count())
 }
 
 /// The paths left out, each with the arm it counts under.
@@ -555,7 +561,7 @@ fn a_pattern_given_that_would_leave_out_nothing_is_refused() {
 
 /// Reads `bytes` as a file of its own size.
 fn reading(bytes: &[u8], format: Format, by_byte: bool) -> Reading {
-    Reading::of(bytes, bytes.len() as u64, format, by_byte, NO_SECRETS.beside(None), false).expect("bytes in hand are read").expect("the size is its own")
+    Reading::of(bytes, bytes.len() as u64, Some(format), by_byte, NO_SECRETS.beside(None), false).expect("bytes in hand are read").expect("the size is its own")
 }
 
 #[test]
@@ -570,7 +576,7 @@ fn a_files_id_is_the_one_git_gives() {
     ];
     for (bytes, sha1, sha256) in vectors {
         for (format, id) in [(Format::Sha1, sha1), (Format::Sha256, sha256)] {
-            assert_eq!(reading(bytes, format, false).id, id, "{} bytes in {}", bytes.len(), format.name());
+            assert_eq!(reading(bytes, format, false).id.as_deref(), Some(id), "{} bytes in {}", bytes.len(), format.name());
             assert_eq!(blob_id(format, bytes), id, "{} bytes in {}", bytes.len(), format.name());
         }
     }
@@ -586,7 +592,7 @@ fn a_made_files_id_is_the_one_this_machines_git_works_out() {
         let tmp = repository_of(format.name());
         for file in &files {
             let gits = String::from_utf8(fed(tmp.path(), &["hash-object", "--no-filters", "--stdin"], file)).expect("an id");
-            assert_eq!(reading(file, format, false).id, gits.trim(), "{} bytes in {}", file.len(), format.name());
+            assert_eq!(reading(file, format, false).id.as_deref(), Some(gits.trim()), "{} bytes in {}", file.len(), format.name());
         }
     }
 }
@@ -596,7 +602,7 @@ fn one_reading_gives_the_id_and_the_hash_of_the_cell() {
     let bytes = b"\0a binary".repeat(20_000);
     for format in [Format::Sha1, Format::Sha256] {
         let read = reading(&bytes, format, false);
-        assert_eq!(read.id, blob_id(format, &bytes));
+        assert_eq!(read.id, Some(blob_id(format, &bytes)));
         assert_eq!(read.cell, Cell { hash: *blake3::hash(&bytes).as_bytes(), size: bytes.len() as u64 });
     }
 }
@@ -604,7 +610,7 @@ fn one_reading_gives_the_id_and_the_hash_of_the_cell() {
 #[test]
 fn a_file_longer_or_shorter_than_it_was_is_not_read() {
     for size in [0, 4, 6, 1 << 20] {
-        assert_eq!(Reading::of(&b"12345"[..], size, Format::Sha1, false, NO_SECRETS.beside(None), false).expect("bytes in hand are read"), None, "{size}");
+        assert_eq!(Reading::of(&b"12345"[..], size, Some(Format::Sha1), false, NO_SECRETS.beside(None), false).expect("bytes in hand are read"), None, "{size}");
     }
 }
 
@@ -747,7 +753,7 @@ fn nothing_is_opened_unclassed_or_reached_through_a_symlink() {
         symlink(outside.path(), tmp.path().join("d")).expect("a symlink");
         let source = folder::read(tmp.path(), &no_rule()).expect("the working tree is read");
         assert_eq!(paths(&source), ["a", "d"]);
-        assert_eq!(tree_of(&source).absent, bytes(&["d/secret"]));
+        assert_eq!((tree_of(&source).absent.len(), &head_of(&source).lacks.every), (0, &bytes(&["d/secret"])));
     });
 }
 
@@ -777,9 +783,20 @@ impl<F: Fn(u32)> Disk for Watched<F> {
     }
 }
 
-/// What one entry of a source is, by its path.
+/// The entry of a source at a path.
+fn entry_at<'s>(source: &'s Source, path: &str) -> &'s Entry {
+    source.entries.iter().find(|entry| entry.path == path).expect("the path comes in")
+}
+
+/// Git's id of what one entry of a source is, by its path.
 fn id_at<'s>(source: &'s Source, path: &str) -> &'s str {
-    &source.entries.iter().find(|entry| entry.path == path).expect("the path comes in").id
+    entry_at(source, path).id.as_deref().expect("a repository stands around it")
+}
+
+/// The hash of the file at a path of a source.
+fn hash_at(source: &Source, path: &str) -> [u8; 32] {
+    let Content::File { reading, .. } = &entry_at(source, path).content else { panic!("{path} is a file") };
+    reading.cell.hash
 }
 
 #[test]
@@ -796,12 +813,31 @@ fn a_file_that_changes_between_two_looks_is_read_again_and_then_refused() {
     });
     let source = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), NO_SECRETS.beside(None), &once).expect("the second look is the first's again");
     assert_eq!(paths(&source), ["a", "b", "came"]);
-    assert_eq!(id_at(&source, "a"), blob_id(Format::Sha1, b"z"));
+    assert_eq!((hash_at(&source, "a"), &entry_at(&source, "a").id), (*blake3::hash(b"z").as_bytes(), &None), "of a plain folder no id of git's is worked out");
     assert_eq!(once.opened.borrow()["b"], 1, "what did not change is not read again");
 
     let ever = Watched::new(|look| put(tmp.path(), "a", format!("the look {look}")));
     let refused = folder::read_by(tmp.path(), &no_rule(), &Recorded::default(), NO_SECRETS.beside(None), &ever).expect_err("it changes again");
     assert_eq!(refused, Refused::Changed { paths: bytes(&["a"]) });
+}
+
+/// A log that is left out, and is there at one look and gone at the next, is no
+/// file of the source's that changes: the first look stands.
+#[test]
+fn a_file_left_out_that_comes_and_goes_changes_nothing() {
+    away_from_the_machine("a_file_left_out_that_comes_and_goes_changes_nothing", || {
+        let (plain, tree) = (tempfile::tempdir().expect("a temp dir"), repository());
+        for at in [plain.path(), tree.path()] {
+            put_all(at, &[(".gitignore", "*.log\n"), ("a", "a"), ("d/b", "b"), ("d/there.log", "1")]);
+            let churned = Watched::new(|look| {
+                put(at, &format!("d/{look}.log"), "a line");
+                let _ = fs::remove_file(at.join("d/there.log"));
+            });
+            let source = folder::read_by(at, &no_rule(), &Recorded::default(), NO_SECRETS.beside(None), &churned).expect("nothing that comes in changed");
+            assert_eq!(paths(&source), [".gitignore", "a", "d/b"]);
+            assert_eq!(churned.opened.borrow()["a"], 1, "and nothing is read again");
+        }
+    });
 }
 
 #[test]
@@ -854,8 +890,8 @@ fn a_working_tree_gives_gits_own_set() {
         for kept_out in ["secret.txt", "own.txt", "kept/a.key", "gen"] {
             assert_eq!(why(&source, kept_out).arm(), Some(Arm::Ignore), "{kept_out}");
         }
-        let unreached: Vec<(usize, &[u8])> = folder_of(&source).unreached.iter().map(|Unreached { line, beneath }| (line.line, &beneath[..])).collect();
-        assert_eq!(unreached, [(2, &b"gen"[..]), (3, b"gen"), (5, b"gen")], "each line that could match beneath the folder, and took nothing back");
+        let unreached: Vec<(usize, &[u8])> = source.idle.unreached.iter().map(|unreached| (unreached.line.line, unreached.beneath.as_deref().unwrap_or_default())).collect();
+        assert_eq!(unreached, [(2, &b"gen"[..]), (3, b"gen"), (5, b"gen"), (4, b"")], "each line that took nothing back, and the folder that it could match beneath");
 
         // A folder that a line names itself is taken back, as in one file of
         // git's: the other patterns still serve within it.
@@ -940,6 +976,33 @@ fn what_cannot_be_read_refuses_by_name() {
             }
         }
 
+        // A folder that is left out whole keeps nothing back where it cannot be
+        // opened: by every rule in a plain folder, and in a working tree by the
+        // lists that git goes by. Git is told nothing by the others, so it
+        // warns; the line that the refusal gives gets past it.
+        for (at, by_git) in [(plain.path(), false), (tree.path(), true)] {
+            let rest = |rule: &Rule| folder::read(at, rule).map(|source| paths(&source).iter().any(|path| path.starts_with("d/")));
+            for list in [".gitignore", ".skepignore", ""] {
+                if !list.is_empty() {
+                    put(at, list, "/d/\n");
+                }
+                let _barred = Barred::at(at.join("d"));
+                let rule = if list.is_empty() { excluding(&["/d"]) } else { no_rule() };
+                if by_git && list != ".gitignore" {
+                    let Err(refused @ Refused::Warned { .. }) = rest(&rule) else { panic!("{list}: git warns") };
+                    assert!(refused.to_string().contains("/.git/info/exclude"), "{refused}");
+                    put(at, ".git/info/exclude", "/d/\n");
+                    assert_eq!(rest(&rule), Ok(false), "{list}: past it");
+                    fs::remove_file(at.join(".git/info/exclude")).expect("it goes");
+                } else {
+                    assert_eq!(rest(&rule), Ok(false), "{list} in {at:?}");
+                }
+                if !list.is_empty() {
+                    fs::remove_file(at.join(list)).expect("it goes");
+                }
+            }
+        }
+
         // An ignore file that is a symlink keeps nothing out for git, and is
         // passed over by neither.
         let list = tempfile::NamedTempFile::new().expect("a temp file");
@@ -974,28 +1037,66 @@ fn what_differs_from_head_is_counted_by_the_walk_itself() {
             let head = head_of(&source);
             assert_eq!((&head.commit, head.reference.as_deref(), head.whole), (&id, Some(&b"refs/heads/main"[..]), false), "{format}");
             assert_eq!(head.changed, bytes(&["edited", "ends", "hushed", "mode"]), "{format}");
-            assert_eq!(head.converted, bytes(&["ends"]), "{format}");
-            assert_eq!(head.hidden, bytes(&["hushed"]), "{format}");
-            assert_eq!(tree_of(&source).absent, bytes(&["gone", "removed"]), "{format}");
-            assert_eq!((head.new_files, head.new.len()), (0, 0), "{format}");
+            assert_eq!(head.edited.every, bytes(&["edited", "mode"]), "{format}");
+            assert_eq!(head.converted.every, bytes(&["ends"]), "{format}");
+            assert_eq!(head.hidden.every, bytes(&["hushed"]), "{format}");
+            // HEAD holds both, though git tracks the second no more.
+            assert_eq!(head.lacks.every, bytes(&["gone", "removed"]), "{format}");
+            assert_eq!((tree_of(&source).absent.len(), head.new.len()), (0, 0), "{format}");
         }
     });
 }
 
+/// A program that a setting or an attribute of the repository's names, which
+/// leaves its mark where it is started.
+fn marks(at: &Path, name: &str) -> (PathBuf, String) {
+    let (mark, program) = (at.join(format!("{name}-ran")), at.join(name));
+    put(at, name, format!("#!/bin/sh\ntouch '{}'\ncat\n", mark.display()));
+    fs::set_permissions(&program, Permissions::from_mode(0o755)).expect("a mode");
+    let line = program.display().to_string();
+    (mark, line)
+}
+
+/// NOTHING THAT THE REPOSITORY NAMES IS STARTED, and of a file with a filter it
+/// is said that nobody knows whether it was edited (TREE-RECORD-1820,
+/// TREE-RECORD-1872): one that git shows and one that it was told to hide, each
+/// named once. A conversion that takes no program is still told as one.
 #[test]
-fn a_filter_that_fails_is_told_and_stops_nothing() {
-    away_from_the_machine("a_filter_that_fails_is_told_and_stops_nothing", || {
+fn no_filter_is_run_and_what_one_leaves_unknown_is_told() {
+    away_from_the_machine("no_filter_is_run_and_what_one_leaves_unknown_is_told", || {
         let tmp = repository();
-        put_all(tmp.path(), &[("a.bin", "a\n"), ("b.txt", "b\n")]);
+        let own = tempfile::tempdir().expect("a temp dir");
+        put_all(tmp.path(), &[("a.bin", "a\n"), ("hushed.bin", "h\n"), ("same.bin", "s\n"), ("b.txt", "b\n"), ("ends.txt", "e\n")]);
         commit_all(tmp.path());
-        put_all(tmp.path(), &[(".gitattributes", "*.bin filter=gone\n"), ("a.bin", "another\n"), ("b.txt", "another\n")]);
-        git(tmp.path(), &["config", "filter.gone.clean", "false"]);
-        git(tmp.path(), &["config", "filter.gone.required", "true"]);
+        let mut marked = Vec::new();
+        for (setting, name) in [("filter.own.clean", "clean"), ("filter.own.smudge", "smudge"), ("filter.own.process", "process"), ("diff.own.textconv", "textconv"), ("diff.own.command", "outside"), ("diff.external", "external"), ("core.fsmonitor", "monitor")] {
+            let (mark, line) = marks(own.path(), name);
+            git(tmp.path(), &["config", setting, &line]);
+            marked.push(mark);
+        }
+        let mark_of = |hook: &str| {
+            let (mark, _) = marks(own.path(), hook);
+            fs::copy(own.path().join(hook), tmp.path().join(".git/hooks").join(hook)).expect("a hook");
+            mark
+        };
+        fs::create_dir_all(tmp.path().join(".git/hooks")).expect("a folder");
+        marked.extend(["post-index-change", "fsmonitor-watchman"].map(mark_of));
+        git(tmp.path(), &["-c", "core.fsmonitor=", "update-index", "--assume-unchanged", "hushed.bin"]);
+        put_all(tmp.path(), &[(".gitattributes", "*.bin filter=own diff=own\n*.txt text eol=lf\n"), ("a.bin", "another\n"), ("hushed.bin", "another\n"), ("b.txt", "another\n"), ("ends.txt", "e\r\n")]);
+        for mark in &marked {
+            let _ = fs::remove_file(mark);
+        }
+        let index = fs::read(tmp.path().join(".git/index")).expect("the index");
+
         let source = folder::read(tmp.path(), &no_rule()).expect("the working tree is read");
         let head = head_of(&source);
-        assert_eq!(head.changed, bytes(&["a.bin", "b.txt"]));
-        assert_eq!(head.unfiltered.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>(), bytes(&["a.bin"]));
-        assert!(head.unfiltered[0].1.contains("gone"), "git's words name the filter: {}", head.unfiltered[0].1);
+        assert_eq!(head.changed, bytes(&["a.bin", "b.txt", "ends.txt", "hushed.bin"]));
+        assert_eq!((&head.filtered.every, &head.hidden_filtered.every), (&bytes(&["a.bin"]), &bytes(&["hushed.bin"])));
+        assert_eq!((&head.edited.every, &head.converted.every, head.hidden.len(), head.unasked.len()), (&bytes(&["b.txt"]), &bytes(&["ends.txt"]), 0, 0));
+        assert_eq!(hash_at(&source, "a.bin"), *blake3::hash(b"another\n").as_bytes(), "what comes in is what stands here");
+        commit::read(tmp.path(), "HEAD", &no_rule()).expect("the commit is read");
+        assert!(marked.iter().all(|mark| !mark.exists()), "started: {:?}", marked.iter().filter(|mark| mark.exists()).collect::<Vec<_>>());
+        assert_eq!(fs::read(tmp.path().join(".git/index")).expect("the index"), index, "nothing under `.git` changed");
     });
 }
 
@@ -1012,7 +1113,7 @@ fn the_files_head_does_not_hold_are_counted_and_named() {
         git(tmp.path(), &["add", "staged"]);
         let source = folder::read(tmp.path(), &no_rule()).expect("the working tree is read");
         let head = head_of(&source);
-        assert_eq!((head.new_files, &head.new), (5, &bytes(&["d/two", "new/", "one", "staged"])));
+        assert_eq!((head.new.len(), &head.new.named), (5, &bytes(&["d/two", "new/", "one", "staged"])));
         assert_eq!(head.changed.len(), 0);
 
         // A HEAD whose commit the repository lacks is no HEAD without one.
@@ -1052,12 +1153,17 @@ fn a_clean_checkout_of_the_whole_tree_alone_is_the_commits() {
         let tmp = made();
         put(tmp.path(), ".git/info/exclude", ".skepignore\n");
         put(tmp.path(), ".skepignore", "/a\n");
-        assert!(!whole(tmp.path(), &no_rule()), "no ignore file is read at the commit");
+        assert!(!whole(tmp.path(), &no_rule()), "the commit holds no such list, so an import of it would bring the file in");
+        // One that the commit holds is gone by at both.
+        let tmp = made();
+        put(tmp.path(), ".skepignore", "/a\n");
+        commit_all(tmp.path());
+        assert!(whole(tmp.path(), &no_rule()), "the commit's own list leaves the file out of the commit too");
 
         let tmp = made();
         git(tmp.path(), &["sparse-checkout", "set", "d"]);
         let source = folder::read(tmp.path(), &no_rule()).expect("a sparse checkout is read");
-        assert_eq!((head_of(&source).whole, &tree_of(&source).sparse, tree_of(&source).absent.len()), (false, &bytes(&["e/c"]), 0));
+        assert_eq!((head_of(&source).whole, &tree_of(&source).sparse, tree_of(&source).absent.len()), (false, &Listing { every: bytes(&["e/c"]), named: bytes(&["e/"]) }, 0));
     });
 }
 
@@ -1080,14 +1186,15 @@ fn a_commit_comes_in_as_git_stores_it() {
         fs::set_permissions(tmp.path().join("d/run"), Permissions::from_mode(0o755)).expect("a mode is set");
         symlink("a.txt", tmp.path().join("link")).expect("a symlink");
         let id = commit_all(tmp.path());
-        put_all(tmp.path(), &[("a.txt", "dirty\n"), ("new", "n")]);
+        put_all(tmp.path(), &[("d/run", "dirty\n"), ("new", "n"), (".skepignore", "")]);
 
         let root = fs::canonicalize(tmp.path()).expect("the root's own path");
         let source = commit::read(tmp.path(), "HEAD", &no_rule()).expect("the commit is read");
-        assert_eq!(paths(&source), [".skepignore", "a.txt", "d/b.txt", "d/run", "link", "long"]);
-        assert_eq!(source.entries.iter().map(|entry| entry.mode()).collect::<Vec<u32>>(), [0o100_644, 0o100_644, 0o100_644, 0o100_755, 0o120_000, 0o100_644]);
-        assert_eq!(id_at(&source, "a.txt"), blob_id(Format::Sha1, b"a\n"));
-        assert_eq!(source.entries[5].size(), 10 << 20, "one past what is held comes in as a stream");
+        assert_eq!(paths(&source), [".skepignore", "d/run", "link", "long"], "its own `.skepignore` is gone by, as a folder's is");
+        assert_eq!(why(&source, "d/b.txt"), &Why::Ignored(IgnoredBy { file: b".skepignore".to_vec(), line: 1, pattern: b"*.txt".to_vec() }));
+        assert_eq!(source.entries.iter().map(|entry| entry.mode()).collect::<Vec<u32>>(), [0o100_644, 0o100_755, 0o120_000, 0o100_644]);
+        assert_eq!(id_at(&source, "d/run"), blob_id(Format::Sha1, b"#!\n"));
+        assert_eq!(source.entries[3].size(), 10 << 20, "one past what is held comes in as a stream");
         let commit = commit_of(&source);
         assert_eq!((&commit.commit, &commit.root, commit.skepignore), (&id, &root, true));
 
@@ -1168,7 +1275,8 @@ fn nothing_is_fetched_into_a_partial_clone() {
         let lacks = || git(&clone, &["rev-list", "--objects", "--missing=print", "HEAD"]).contains(&format!("?{id}"));
         assert!(lacks(), "the clone was made without it");
         match commit::read(&clone, "HEAD", &no_rule()) {
-            Err(Refused::Unread { paths }) => assert!(paths[0].0 == b"a" && paths[0].1.contains(&id), "{paths:?}"),
+            // The id of what it holds is told to nobody: it may hold a secret.
+            Err(refused @ Refused::Lacking { partial: true, .. }) => assert!(matches!(&refused, Refused::Lacking { paths, .. } if *paths == bytes(&["a"])) && !refused.to_string().contains(&id), "{refused}"),
             other => panic!("the object is lacking, and not {other:?}"),
         }
         assert!(lacks(), "and is lacking still");
@@ -1209,7 +1317,7 @@ fn each_path_left_out_is_counted_once_under_its_first_arm() {
         let rule = Rule::new(vec![b"out*".to_vec(), b"*.git*".to_vec(), b".skep".to_vec(), b"outer".to_vec()], Vec::new(), 100).expect("each is a pattern");
         let files = [("a", "a"), ("out", "o"), ("outer/x", "x"), ("outer/y", "y"), ("ign", "i"), ("ignored/x", "x"), ("ignored/y", "y"), (".skep/r", "r"), ("deep/er/still/.skep/r", "r"), ("deep/er/still/.skep/s/t", "t"), (".skepignore", "ign\nignored/\nout\nbig\n!big\n")];
         let big = vec![0; 101];
-        let counts = Counts { path: 0, kind: 0, exclude: 2, ignore: 2, binary: 1 };
+        let counts = [0, 0, 2, 2, 1];
 
         let plain = tempfile::tempdir().expect("a temp dir");
         let tree = repository();
@@ -1222,18 +1330,18 @@ fn each_path_left_out_is_counted_once_under_its_first_arm() {
         put(tree.path(), ".git/info/exclude", "/gits/\n*.o\n");
         put_all(tree.path(), &[("gits/x", "x"), ("gits/y", "y"), ("objs/x.o", "x"), ("objs/y.o", "y"), ("out.o", "both")]);
         let plain = folder::read(plain.path(), &rule).expect("a plain folder is read");
-        assert_eq!(Counts::of(&plain.left_out), counts, "{:?}", arms(&plain));
+        assert_eq!(counted(&plain), counts, "{:?}", arms(&plain));
         assert_eq!(paths(&plain), [".skepignore", "a"]);
         assert_eq!((why(&plain, ".skep"), why(&plain, "deep/er/still/.skep")), (&Why::Skeps, &Why::Skeps));
         let read = folder::read(tree.path(), &rule).expect("a working tree is read");
-        assert_eq!(Counts::of(&read.left_out), Counts { exclude: 3, ignore: 5, ..counts }, "{:?}", arms(&read));
+        assert_eq!(counted(&read), [0, 0, 3, 5, 1], "{:?}", arms(&read));
         assert_eq!(paths(&read), paths(&plain));
 
-        // At a commit each path is one, and no ignore file is gone by.
+        // At a commit each path is one, and its `.skepignore` alone is gone by.
         git(tree.path(), &["add", "-A"]);
         let commit = { git(tree.path(), &["commit", "-q", "-m", "a commit"]); commit::read(tree.path(), "HEAD", &rule).expect("the commit is read") };
-        assert_eq!(Counts::of(&commit.left_out), Counts { exclude: 3, ignore: 0, ..counts }, "{:?}", arms(&commit));
-        assert_eq!(paths(&commit), [".skepignore", "a", "ign", "ignored/x", "ignored/y"]);
+        assert_eq!(counted(&commit), [0, 0, 3, 3, 1], "{:?}", arms(&commit));
+        assert_eq!(paths(&commit), paths(&plain));
         assert_eq!((why(&commit, ".skep"), why(&commit, "deep/er/still/.skep")), (&Why::Skeps, &Why::Skeps));
         assert_eq!(why(&commit, "outer/x"), &Why::Excluded { pattern: b"outer".to_vec() }, "the last pattern that takes the topmost folder");
     });
@@ -1256,7 +1364,7 @@ fn what_no_tree_holds_is_left_out_by_its_name_or_its_kind() {
         let rule = excluding(&["module", "empty", "nul", "long"]);
         let commit = commit::read(tmp.path(), "HEAD", &rule).expect("the commit is read");
         assert_eq!(paths(&commit), ["a", "most"]);
-        assert_eq!(Counts::of(&commit.left_out), Counts { path: 1, kind: 4, ..Counts::default() }, "the kind stands ahead of the pattern");
+        assert_eq!((counted(&commit), Arms::of(&commit.left_out)), ([1, 4, 0, 0, 0], Arms { path: true, kind: true, ..Arms::default() }), "the kind stands ahead of the pattern");
         assert_eq!(why(&commit, "module"), &Why::Gitlink);
         for (path, fault) in [("empty", TargetFault::Empty), ("nul", TargetFault::Nul), ("long", TargetFault::Long)] {
             assert_eq!(why(&commit, path), &Why::Target(fault));
@@ -1403,14 +1511,14 @@ fn a_folder_of_a_repository_is_read_as_what_git_says_it_is() {
 
         let part = folder::read(&tmp.path().join("d"), &no_rule()).expect("a folder beneath the root is read");
         assert_eq!((paths(&part), &tree_of(&part).prefix[..]), (vec!["b", "new"], &b"d"[..]));
-        assert_eq!((head_of(&part).changed.len(), &head_of(&part).new, tree_of(&part).absent.len()), (0, &bytes(&["new"]), 0));
+        assert_eq!((head_of(&part).changed.len(), &head_of(&part).new.every, tree_of(&part).absent.len()), (0, &bytes(&["new"]), 0));
         assert_eq!(why(&part, "run.log"), &Why::Ignored(IgnoredBy { file: b".gitignore".to_vec(), line: 1, pattern: b"*.log".to_vec() }));
 
         // One the repository ignores is read by the files in it, and git's own
         // line for it is told.
         let ignored = folder::read(&tmp.path().join("build/out"), &no_rule()).expect("an ignored folder is read");
         assert_eq!(paths(&ignored), [".gitignore", "run.log", "x"]);
-        assert_eq!(folder_of(&ignored).by, By::ItsFilesIgnored(IgnoredBy { file: b".gitignore".to_vec(), line: 2, pattern: b"build/".to_vec() }));
+        assert_eq!(folder_of(&ignored).by, By::ItsFilesIgnored { root: fs::canonicalize(tmp.path()).expect("the root"), line: IgnoredBy { file: b".gitignore".to_vec(), line: 2, pattern: b"build/".to_vec() } });
         // But where git tracks a file of it, the set is git's.
         git(tmp.path(), &["add", "-f", "build/out/x"]);
         assert_eq!(paths(&folder::read(&tmp.path().join("build/out"), &no_rule()).expect("a folder git tracks a file of")), ["x"]);
@@ -1441,7 +1549,7 @@ fn no_failure_of_git_is_a_plain_folder() {
         let (path, found) = given.split_once('\n').expect("two lines");
         match folder::read(Path::new(path), &no_rule()) {
             Err(refused @ Refused::Git { .. }) => {
-                let Refused::Git { found: at, failure } = &refused else { unreachable!() };
+                let Refused::Git { found: at, failure, theirs: None } = &refused else { unreachable!() };
                 assert_eq!(at, Path::new(found));
                 assert!(refused.to_string().contains(found) && refused.to_string().contains(&failure.to_string()), "{refused}");
             }
@@ -1524,6 +1632,18 @@ fn a_repository_whose_files_stand_elsewhere_is_refused_with_both_folders() {
                 assert!(said.contains(&real(tmp.path()).join(".git").display().to_string()) && said.contains(&real(named).display().to_string()) && said.contains("`core.worktree`"), "{what}: {said}");
             }
         }
+        // To whoever reads a commit it is nothing, in the repository or in its
+        // git directory, whatever that is called.
+        git(tmp.path(), &["config", "--unset", "core.worktree"]);
+        git(tmp.path(), &["add", "-A"]);
+        git(tmp.path(), &["commit", "-q", "-m", "one"]);
+        git(tmp.path(), &["config", "core.worktree", elsewhere.path().to_str().expect("a text path")]);
+        let apart = tempfile::tempdir().expect("a temp dir");
+        let moved = apart.path().join("kept-apart");
+        fs::rename(tmp.path().join(".git"), &moved).expect("it is moved");
+        assert_eq!(paths(&commit::read(&moved, "HEAD", &no_rule()).expect("the commit is read")), ["a", "sub/b"]);
+        fs::rename(&moved, tmp.path().join(".git")).expect("it is moved back");
+        assert_eq!(paths(&commit::read(tmp.path(), "HEAD", &no_rule()).expect("the commit is read")), ["a", "sub/b"]);
         // One that names the folder it stands in changes nothing.
         git(tmp.path(), &["config", "core.worktree", ".."]);
         assert_eq!(paths(&folder::read(tmp.path(), &no_rule()).expect("the folder is read")), ["a", "sub/b"]);
@@ -1586,7 +1706,7 @@ fn a_plain_folder_is_read_with_no_git_on_the_machine() {
 #[test]
 fn a_path_the_folders_record_names_stays_though_an_ignore_file_leaves_it_out() {
     away_from_the_machine("a_path_the_folders_record_names_stays_though_an_ignore_file_leaves_it_out", || {
-        let named = |paths: &[&str]| Recorded { paths: paths.iter().map(|path| path.as_bytes().to_vec()).collect(), by_export: false };
+        let named = |paths: &[&str]| Recorded { paths: paths.iter().map(|path| path.as_bytes().to_vec()).collect(), ..Recorded::default() };
         // Each of these came in before the lines that leave it out were
         // written: one by its own name, one beneath a folder.
         let recorded = named(&["notes.log", "out/kept", "out/deep/gone", "out/other/one", "secret.key", "plain"]);
@@ -1622,26 +1742,42 @@ fn a_path_the_folders_record_names_stays_though_an_ignore_file_leaves_it_out() {
     });
 }
 
+/// WHAT AN EXPORT MADE IN THE PROJECT IS ANOTHER TREE'S (TREE-RECORD-1864):
+/// left out whole and named, but for what git tracks there. What an import made
+/// is walked as any other folder, one whose record does not read is left out,
+/// and one that an export did not finish stops the import, unless a line leaves
+/// it out. The folder given is read by git's own set whoever made it.
 #[test]
-fn a_folder_an_export_made_is_read_as_a_plain_one_in_a_repository_too() {
-    away_from_the_machine("a_folder_an_export_made_is_read_as_a_plain_one_in_a_repository_too", || {
-        let tmp = repository();
-        put_all(tmp.path(), &[("sub/a", "a\n"), (".skepignore", "*.key\n"), ("sub/my.key", "k\n")]);
-        commit_all(tmp.path());
-        // git's own lists say nothing of it, and a `.gitignore` in it does.
-        put(tmp.path(), ".git/info/exclude", "new\n");
-        put(tmp.path(), "sub/new", "n\n");
-        let sub = tmp.path().join("sub");
-        let exported = folder::read_recorded(&sub, &no_rule(), &Recorded { paths: BTreeSet::new(), by_export: true }, NO_SECRETS.beside(None)).expect("the folder is read");
-        assert_eq!(folder_of(&exported).by, By::ItsFilesExported(fs::canonicalize(tmp.path()).expect("the root")));
-        assert_eq!(paths(&exported), ["a", "new"]);
-        assert_eq!(paths(&folder::read(&sub, &no_rule()).expect("the folder is read")), ["a"]);
-        // At the repository's own root its maker's lists hold, whoever made
-        // the folder.
-        put(tmp.path(), "new", "n\n");
-        let root = folder::read_recorded(tmp.path(), &no_rule(), &Recorded { paths: BTreeSet::new(), by_export: true }, NO_SECRETS.beside(None)).expect("the folder is read");
-        assert!(matches!(folder_of(&root).by, By::Git(_)), "{:?}", folder_of(&root).by);
-        assert_eq!(paths(&root), [".skepignore", "sub/a"]);
+fn a_folder_beneath_goes_by_the_act_that_made_it() {
+    away_from_the_machine("a_folder_beneath_goes_by_the_act_that_made_it", || {
+        let said = |at: &Path| match at.file_name().and_then(|name| name.to_str()) {
+            Some("exported") => Within::Exported,
+            Some("damaged") => Within::Unread,
+            Some("half") => Within::Unfinished { tree: "1.0.1.0.9".into(), at: "1.0.1.0.9.0.2.7".into() },
+            _ => Within::Open,
+        };
+        let recorded = Recorded { paths: BTreeSet::new(), within: &said };
+        let read = |at: &Path, rule: &Rule| folder::read_recorded(at, rule, &recorded, NO_SECRETS.beside(None));
+        let plain = tempfile::tempdir().expect("a temp dir");
+        let in_git = repository();
+        put_all(in_git.path(), &[("exported/tracked", "t\n")]);
+        commit_all(in_git.path());
+        for (tmp, comes_in) in [(&plain, vec!["a", "imported/b"]), (&in_git, vec!["a", "exported/tracked", "imported/b"])] {
+            put_all(tmp.path(), &[("a", "a\n"), ("exported/x", "x\n"), ("exported/deep/y", "y\n"), ("damaged/z", "z\n"), ("imported/b", "b\n")]);
+            let source = read(tmp.path(), &no_rule()).expect("the folder is read");
+            assert_eq!(paths(&source), comes_in);
+            let exported = if comes_in.len() == 2 { "exported" } else { "exported/x" };
+            assert_eq!((why(&source, exported), why(&source, "damaged")), (&Why::Exported, &Why::RecordUnread));
+            // Read by itself its files are git's own set, or its own.
+            assert!(!paths(&read(&tmp.path().join("exported"), &no_rule()).expect("the folder itself is read")).is_empty());
+
+            put(tmp.path(), "half/w", "w\n");
+            let refused = read(tmp.path(), &no_rule()).expect_err("its files may be of two states");
+            assert!(matches!(&refused, Refused::Unfinished { tree, .. } if tree == "1.0.1.0.9"), "{refused:?}");
+            assert_eq!(paths(&read(tmp.path(), &excluding(&["half/"])).expect("a pattern leaves it out")), comes_in);
+        }
+        let sub = read(&in_git.path().join("exported"), &no_rule()).expect("the folder is read");
+        assert!(matches!(folder_of(&sub).by, By::Git(_)), "{:?}", folder_of(&sub).by);
     });
 }
 

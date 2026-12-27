@@ -4,8 +4,10 @@
 //! A folder and a commit are read as an import reads them, by the same readers
 //! and the same look at each file and each path, so a value picked here is the
 //! one that an import and its plan meet (SOURCE-CLIENT-1687). What an import
-//! leaves out is not looked through, since it would not come in, and is named: a
-//! file that git ignores is where a secret most often stands.
+//! leaves out is not looked through, since it would not come in, and is named:
+//! a file that git ignores is where a secret most often stands. A folder within
+//! that an export made is looked through all the same, though an import leaves
+//! it out.
 
 use std::path::Path;
 

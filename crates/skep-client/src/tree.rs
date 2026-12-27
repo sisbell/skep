@@ -11,8 +11,8 @@
 //! import of it would bring in; and whoever wants a tree's files on a disk has
 //! a state of it written into a folder, and that folder brought up to date.
 //!
-//! Its eleven parts, each knowing the ones before it alone, but for one leaf of
-//! the eighth that the third uses:
+//! Its twelve parts, each knowing the ones before it alone, but for one leaf of
+//! the ninth that the third uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
 //!   link, and which published words a later act may name again.
@@ -21,6 +21,7 @@
 //!   difference of two states, and how a writer cuts one into pieces. It
 //!   reads nothing.
 //! - [`source`]: a project's files, read from a folder or a git commit.
+//! - [`typed`]: the lines that an answer gives a person to type.
 //! - [`record`]: what skep keeps in a working folder, its lock, and the
 //!   exchange of two files.
 //! - [`read`]: the reader over a board: the finds, a file's bytes, and what
@@ -70,14 +71,15 @@ pub mod record;
 pub mod snapshot;
 pub mod source;
 pub mod state;
+pub mod typed;
 
 /// The members of a record's statement, and their values.
 ///
 /// A record's first position is one JSON object that says what the act did
 /// (TREE-RECORD-1720). A published statement keeps its words for good, so they
 /// are spelled here and nowhere else: what writes a statement and what reads
-/// one cannot differ. All stand flat, but for [`START`](statement::START) and
-/// [`LEFT_OUT`](statement::LEFT_OUT), which are objects.
+/// one cannot differ. All stand flat, but for [`START`](statement::START),
+/// which is an object.
 pub mod statement {
     /// The member that names the kind of the snapshot naming the record.
     pub const TYPE: &str = "type";
@@ -138,7 +140,8 @@ pub mod statement {
     /// The member that lists the patterns given to leave files out, in order
     /// (TREE-RECORD-1071).
     pub const EXCLUDE: &str = "exclude";
-    /// The member that lists the binaries taken a byte a value.
+    /// The member that lists the binaries taken a byte a value, but for one
+    /// that is left out (TREE-RECORD-1726).
     pub const PER_BYTE: &str = "per_byte";
     /// The member that gives how many of a file's first bytes a NUL makes it
     /// a binary in (TREE-RECORD-1077).
@@ -149,9 +152,6 @@ pub mod statement {
     /// The member that gives the most bytes of one file by which the state's
     /// files were left out (TREE-RECORD-1091).
     pub const PER_FILE_CAP: &str = "per_file_cap";
-    /// The member that says whether the state lacks its binaries because no
-    /// upload was used (TREE-RECORD-1091).
-    pub const NO_UPLOADS: &str = "no_uploads";
     /// The member that names what one value of a text holds.
     pub const DEFAULT_GRAIN: &str = "default_grain";
     /// The [`DEFAULT_GRAIN`] of a byte a value (TREE-RECORD-1076).
@@ -164,18 +164,19 @@ pub mod statement {
     pub const UTF16_CHANGE: &str = "utf16_change";
     /// The [`UTF16_CHANGE`] by whole units.
     pub const WHOLE_UNITS: &str = "whole_units";
-    /// The member that counts what was left out, by its arms: an object of
-    /// the five counts below, and no name (TREE-RECORD-1072, TREE-RECORD-1075).
+    /// The member that says which arms of the rule left anything out: a list of
+    /// those of the five words below that did, in this order, with no number
+    /// and no name (TREE-RECORD-1072, TREE-RECORD-1075).
     pub const LEFT_OUT: &str = "left_out";
-    /// The count of [`LEFT_OUT`] by a path's form.
+    /// The word of [`LEFT_OUT`] for a path's form.
     pub const LEFT_OUT_PATH: &str = "path";
-    /// The count of [`LEFT_OUT`] by an entry's kind.
+    /// The word of [`LEFT_OUT`] for an entry's kind.
     pub const LEFT_OUT_KIND: &str = "kind";
-    /// The count of [`LEFT_OUT`] by the patterns of [`EXCLUDE`].
+    /// The word of [`LEFT_OUT`] for the patterns of [`EXCLUDE`].
     pub const LEFT_OUT_EXCLUDE: &str = "exclude";
-    /// The count of [`LEFT_OUT`] by the ignore files.
+    /// The word of [`LEFT_OUT`] for the ignore files.
     pub const LEFT_OUT_IGNORE: &str = "ignore";
-    /// The count of [`LEFT_OUT`] of the binaries no upload took.
+    /// The word of [`LEFT_OUT`] for the binaries past the cap for one file.
     pub const LEFT_OUT_BINARY: &str = "binary";
     /// The member that names the hash a repository's ids are by, `sha1` or
     /// `sha256` (TREE-RECORD-1735).
@@ -189,7 +190,9 @@ pub mod statement {
     pub const UNIT_BUDGET: &str = "unit_budget";
     /// The member that says whether the record names authors.
     pub const AUTHORS_RECORDED: &str = "authors_recorded";
-    /// The member that names the crate that wrote the record, and its version.
+    /// The member that names the crate that wrote the record, its version and
+    /// the commit it was built from, or that no commit holds what was built
+    /// (TREE-RECORD-1726).
     pub const BY: &str = "by";
     /// What stands after a member's name where its value is not UTF-8, and is
     /// given in hexadecimal (TREE-RECORD-1733).

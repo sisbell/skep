@@ -20,7 +20,7 @@ use crate::board::Board;
 use crate::dial::{DialError, Dialer, Headers, Method, Request, RequestHead, Response, StreamedResponse};
 
 /// Bounds that end a wait in some milliseconds.
-const SHORT: Patience = Patience { pause: Duration::from_millis(1), longest_pause: Duration::from_millis(2), pauses: Duration::from_millis(12), breaks: 5 };
+const SHORT: Patience = Patience { pause: Duration::from_millis(1), longest_pause: Duration::from_millis(2), pauses: Duration::from_millis(12), breaks: 5, asks: None };
 
 /// What the board does in an answer's place, once.
 type Odd = Result<Response, DialError>;

@@ -23,13 +23,15 @@ use skep_client::media::fetch::{FetchFault, Fetcher};
 use skep_client::media::upload::{self, Upload};
 use skep_client::share::{share, Issuer};
 use skep_client::store::FileStore;
-use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Ending, Next, Opened, Seat, SourceAt, Stopped, Wanted};
+use skep_client::tree::export::{export, At as State, Reads, Unattended, Wanted as ExportWanted, Where};
+use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Ending, Next, Opened, Seat, SourceAt, Stays, Stopped, Wanted};
 use skep_client::tree::names::Entry;
 use skep_client::tree::home::trees;
 use skep_client::tree::plan::Plan;
 use skep_client::tree::read::{Notice, Reader, Refusal};
 use skep_client::tree::record::{self, Filesystem, Spot, System};
 use skep_client::tree::source::class::Rule;
+use skep_client::tree::typed::Settings;
 use skep_client::{Halt, Origin};
 use skep_client::sign::signer_from_seed;
 use skep_identity::Fingerprint;
@@ -38,6 +40,9 @@ use skepd::MediaOptions;
 
 use super::*;
 use crate::common::{bare, board, claim, keyed_sub_account, keygen, origin_of, spawn_with, wire_home, Shared};
+
+mod answers;
+mod beside;
 
 // ── THE WIRE ──────────────────────────────────────────────────────────────
 
@@ -52,7 +57,7 @@ pub(super) struct Went {
 }
 
 impl Went {
-    fn op(&self) -> &str {
+    pub(super) fn op(&self) -> &str {
         self.frame["op"].as_str().unwrap_or_default()
     }
 
@@ -61,7 +66,7 @@ impl Went {
     }
 
     /// Returns whether it is a write that the board took.
-    fn wrote(&self) -> bool {
+    pub(super) fn wrote(&self) -> bool {
         matches!(self.answer["resp"].as_str(), Some("ack" | "ack_addr"))
     }
 }
@@ -76,6 +81,15 @@ pub(super) enum Fate {
     NotSent,
     /// The board is sent this frame in its place.
     Becomes(Value),
+    /// Another answers in the board's place, with this status and this name, or
+    /// with none as a gateway does; the board took the request where `taken`.
+    Instead { status: u16, name: Option<&'static str>, taken: bool },
+}
+
+/// What [`Fate::Instead`] answers.
+fn instead(status: u16, name: Option<&str>) -> Response {
+    let body = name.map_or_else(|| b"<html>no answer</html>".to_vec(), |name| json!({"error": name}).to_string().into_bytes());
+    Response { status, headers: Headers::default(), body }
 }
 
 /// Judges a request by its line and its frame.
@@ -113,6 +127,12 @@ impl Dialer for Wire {
             }
             Fate::NotSent => Err(DialError::Connect("no connection".into())),
             Fate::Becomes(other) => self.inner.exchange(origin, &Request { body: other.to_string().into_bytes(), ..req.clone() }),
+            Fate::Instead { status, name, taken } => {
+                if taken {
+                    self.inner.exchange(origin, req)?;
+                }
+                Ok(instead(status, name))
+            }
         };
         self.keep(line, frame, answer.as_ref().map_or(b"", |resp| &resp.body[..]));
         answer
@@ -128,6 +148,13 @@ impl Dialer for Wire {
             }
             Fate::NotSent => Err(DialError::Connect("no connection".into())),
             Fate::Becomes(_) => panic!("a stream carries no frame"),
+            Fate::Instead { status, name, taken } => {
+                if taken {
+                    self.inner.stream(origin, head, body, on_interim)?.whole(1 << 20)?;
+                }
+                let Response { status, headers, body } = instead(status, name);
+                Ok(StreamedResponse { status, headers, body: Box::new(Cursor::new(body)) })
+            }
         };
         self.keep(line, Value::Null, b"");
         answer
@@ -308,9 +335,12 @@ pub(super) struct Hand<'h> {
     asked: Vec<Vec<String>>,
     /// Whether they end the uploads they are asked about.
     ends: bool,
-    told: Vec<String>,
+    pub(super) told: Vec<String>,
     sent: Vec<(u64, u64)>,
     came: Vec<(u64, u64)>,
+    /// Whether the run has begun to send or to write, and what interrupts it.
+    pub(super) begun: Shared<&'static str>,
+    pub(super) interrupted: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl<'h> Hand<'h> {
@@ -319,7 +349,7 @@ impl<'h> Hand<'h> {
     }
 
     pub(super) fn holding(device: &'h HybridSigner, principal: u64) -> Hand<'h> {
-        Hand { device, principal, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, told: Vec::new(), sent: Vec::new(), came: Vec::new() }
+        Hand { device, principal, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, told: Vec::new(), sent: Vec::new(), came: Vec::new(), begun: Shared::default(), interrupted: Arc::default() }
     }
 
     pub(super) fn at<'b>(&'b mut self, board: &'b Board) -> At<'b, 'h> {
@@ -370,6 +400,14 @@ impl Seat for At<'_, '_> {
         self.hand.told.push(line.to_string());
     }
 
+    fn begins(&mut self) {
+        self.hand.begun.lock().unwrap().push("begun");
+    }
+
+    fn interrupted(&self) -> bool {
+        self.hand.interrupted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn sent(&mut self, files: u64, of: u64) {
         self.hand.sent.push((files, of));
     }
@@ -381,10 +419,10 @@ impl Seat for At<'_, '_> {
 
 /// A private import of the folder at `folder`, under no option.
 pub(super) fn look_at(folder: &Path) -> Wanted {
-    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: Rule::default(), name: None, act: Act::Make }
+    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: Rule::default(), name: None, act: Act::Make, settings: Settings::default(), built_from: None }
 }
 
-fn going_on(wanted: &Wanted) -> Wanted {
+pub(super) fn going_on(wanted: &Wanted) -> Wanted {
     Wanted { act: Act::Continue, ..wanted.clone() }
 }
 
@@ -422,7 +460,7 @@ pub(super) fn of_the_project() -> BTreeMap<String, (String, Vec<u8>)> {
 }
 
 /// The requests of a log that the board took as writes.
-fn writes(went: &[Went]) -> Vec<&Went> {
+pub(super) fn writes(went: &[Went]) -> Vec<&Went> {
     went.iter().filter(|went| went.wrote()).collect()
 }
 
@@ -459,6 +497,11 @@ pub(super) fn all_of(at: &Path) -> BTreeMap<PathBuf, Place> {
         }
     }
     all
+}
+
+/// Returns where each file stands that an answer says is set aside.
+fn copies(answer: &Ended) -> Vec<String> {
+    answer.kept_files.iter().map(|row| row.copy.at.clone()).collect()
 }
 
 /// Reads the folder's record at `at`.
@@ -518,16 +561,14 @@ fn a_folder_is_brought_in_whole_and_each_link_is_one_of_a_private_trees() {
     let mut next = || rows.next().expect("a link more");
     assert_eq!(next(), [vec![one(LISTING)], vec![one(tree)], vec![one(T_TREE_DESIGNATION)]]);
     assert_eq!(next(), [vec![words("", "project")], vec![one(tree)], vec![one(T_TITLE)]]);
-    for (k, own) in paths.iter().enumerate() {
-        if *own == "latest" {
-            assert_eq!(next(), [vec![path(k)], vec![target.clone()], vec![one(T_SYMLINK)]]);
-            continue;
-        }
+    // Each file is named right behind its draft, and the symlinks after them.
+    for (k, own) in paths.iter().enumerate().filter(|(_, own)| **own != "latest") {
         assert_eq!(next(), [vec![path(k)], vec![one(of(k))], vec![one(T_PATH)]], "{own}");
         if *own == "run.sh" {
             assert_eq!(next(), [vec![], vec![one(of(k))], vec![one(T_EXECUTABLE)]]);
         }
     }
+    assert_eq!(next(), [vec![path(2)], vec![target.clone()], vec![one(T_SYMLINK)]]);
     let rest: Vec<[Vec<(String, u64)>; 3]> = rows.collect();
     let (last, pieces) = rest.split_last().expect("the snapshot");
     assert!(!pieces.is_empty() && pieces.iter().all(|[from, to, ty]| from.is_empty() && !to.is_empty() && ty == &vec![one(T_PIECE)]), "{pieces:?}");
@@ -541,7 +582,14 @@ fn a_folder_is_brought_in_whole_and_each_link_is_one_of_a_private_trees() {
     // The cell stands among the record's words, and is fetched from there.
     let cell = format!("GET /blob?i={record}.0.1.");
     assert_eq!(went.iter().filter(|went| went.line.starts_with(&cell)).count(), 1);
-    assert_eq!(answer.said[0], format!("{} is now the folder of the private tree {tree}, a look at its 6 files, whose state is {}.", folder.display(), snapshot.snapshot));
+    assert_eq!(answer.said[0], format!("The private tree {tree} is a look at {}, with its 6 files, and its state is {}.", folder.display(), snapshot.snapshot));
+    // The folder stays the person's own, the look can be checked from outside,
+    // and the line that repeats it is the last, with what else that takes.
+    let said = answer.said.join("\n");
+    assert!(said.contains("This folder stays yours to work in.") && !said.contains("not kept") && !said.contains("output"), "{said}");
+    assert!(said.contains(&format!("`skep export {tree} {}-look --at {}`", folder.display(), snapshot.snapshot)), "{said}");
+    let last = answer.said.last().expect("a line");
+    assert!(last.starts_with(&format!("To make this import again: `skep import {} --private --name project`.", folder.display())) && last.contains("(of no commit)") && last.ends_with("Nothing else outside this board keeps that line."), "{last}");
     assert!(answer.said[1].contains("it pins nothing") && answer.said[1].contains("stays on it") && !answer.said.concat().contains("becomes"), "{:?}", answer.said);
     assert_eq!((answer.exit_code(), answer.next.as_ref(), answer.sent.len()), (0, None, 0));
 }
@@ -580,6 +628,7 @@ fn the_steps_of_an_import_stand_in_one_order() {
     let at = |line: &str| went.iter().position(|went| went.line.starts_with(line)).unwrap_or_else(|| panic!("no {line} went"));
     let last_file = went.iter().rposition(|went| went.line.starts_with("PATCH")).expect("a file went");
     assert!(at("GET /health") < at("GET /blob/upload") && at("GET /blob/upload") < at("POST /blob/upload"));
+    assert_eq!(hand.begun.lock().unwrap().len(), 1, "it is said once that an interrupt is answered from here on");
     assert!(last_file < at("POST /op create_new_document"));
 
     // How far the tree came, as its owner is told before each write.
@@ -604,7 +653,8 @@ fn a_snapshot_that_is_not_read_back_is_not_said_to_have_landed() {
         fate
     });
     let (answer, went) = bench.made_as(&look_at(&folder), judge, &mut Hand::of(&bench));
-    assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Stopped, 3, Some(&Next::Same)), "{:?}", answer.said);
+    assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Stopped, 3, Some(&Next::Begin)), "{:?}", answer.said);
+    assert_eq!(answer.next_line().as_deref(), Some(&*format!("skep import {} --private --name one", folder.display())));
     let snapshot = answer.snapshot.expect("the snapshot stands").snapshot;
     assert_eq!(writes(&went).last().and_then(|went| went.made()), Some(snapshot.as_str()));
     assert!(answer.said.iter().any(|line| line.contains(&snapshot)), "{:?}", answer.said);
@@ -613,73 +663,55 @@ fn a_snapshot_that_is_not_read_back_is_not_said_to_have_landed() {
     let (again, went) = bench.made(&look_at(&folder));
     assert_eq!((again.ending, writes(&went).len()), (Ending::Unchanged, 0), "{:?}", again.said);
     let config = recorded(&folder).config;
-    assert_eq!((Some(config.tree), config.base.map(|base| base.snapshot), config.made_by), (again.tree, Some(snapshot), record::MadeBy::Import));
+    assert_eq!((Some(config.tree), config.base, config.made_by), (again.tree, None, record::MadeBy::Import));
 }
 
-/// The folder's record is written last and says what stood at each path just
-/// before it was read, though a file is saved over while the import goes on;
-/// and nothing of the folder outside it has moved.
+/// THE RECORD A LOOK LEAVES names the board, the person, the tree and which act
+/// made the folder, and no file and no state: the person works on in the
+/// folder, and nothing there is called the look's (TREE-RECORD-1622). It is
+/// written last; a list that stood there goes; and nothing of the folder
+/// outside it has moved. So an export into that folder is refused before any
+/// write.
 #[test]
-fn a_folders_record_says_what_was_read_and_nothing_else_of_the_folder_moves() {
+fn a_looks_record_names_no_file_and_nothing_else_of_the_folder_moves() {
     let bench = Bench::new();
     let folder = project(&bench);
     let before = all_of(&folder);
     let (answer, _) = bench.landed(&look_at(&folder));
     assert_eq!(all_of(&folder), before);
 
-    let record = recorded(&folder);
-    let snapshot = answer.snapshot.clone().expect("a snapshot");
+    let tree = answer.tree.clone().expect("a tree");
     let chain = bench.board().board_term().expect("the term").expect("H.1 stands").chain;
     let config = record::Config {
         origin: bench.origin().to_string(),
         chain: chain.iter().map(|b| format!("{b:02x}")).collect(),
-        tree: answer.tree.clone().expect("a tree"),
+        tree: tree.clone(),
         principal: Some(1),
         change: None,
         sealed: None,
-        base: Some(record::Base { snapshot: snapshot.snapshot.clone(), position: snapshot.position }),
+        base: None,
         going: None,
         passed: Vec::new(),
         made_by: record::MadeBy::Import,
     };
-    assert_eq!(record.config, config);
+    assert_eq!(recorded(&folder), record::Record { config, files: None });
     assert_eq!(fs::read(folder.join(".skep/.gitignore")).expect("it reads"), b"*\n");
 
-    let files = record.files.expect("the list");
-    assert_eq!(files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), of_the_project().keys().map(String::as_str).collect::<Vec<_>>());
-    let state = Reader::new(&bench.board(), Some(&bench.bare)).current(&config.tree).expect("the state").state;
-    let names = state.names();
-    for file in &files {
-        let (_, size, modified, changed, bytes) = &before[&folder.join(&file.path)];
-        let (stat, looked) = file.stat.expect("it was looked at");
-        assert_eq!((stat.size, stat.modified, stat.changed), (*size, *modified, *changed), "{}", file.path);
-        assert!(looked.0 > 1_600_000_000 && file.version.is_none() && file.at == snapshot.position, "{file:?}");
-        let document = match names.at(&file.path).expect("it is in the state") {
-            Entry::File(named) => Some(named.document.clone()),
-            Entry::Symlink(_) => None,
-        };
-        let bytes = if document.is_some() { bytes.clone() } else { b"run.sh".to_vec() };
-        assert_eq!((&file.document, &file.hash), (&document, &record::Hash::of(&bytes)), "{}", file.path);
-    }
+    // An older list goes with the next look.
+    put(&folder.join(".skep/files"), format!("{{\"version\":1,\"tree\":\"{tree}\"}}\n").as_bytes());
+    bench.made(&look_at(&folder));
+    assert!(!folder.join(".skep/files").exists(), "nothing there names a file");
 
-    // A file saved over once its words are on the board, before the end.
-    let other = bench.folder("other", &[("a.txt", b"one\n"), ("b.txt", b"two\n")]);
-    let before = all_of(&other);
-    let judge: Judge = {
-        let at = other.join("a.txt");
-        Box::new(move |_, frame| {
-            if frame["op"] == "make_link" && frame.to_string().contains(T_SNAPSHOT) {
-                fs::write(&at, b"another text\n").expect("it is saved over");
-            }
-            Fate::Passes
-        })
-    };
-    let (answer, _) = bench.made_as(&look_at(&other), judge, &mut Hand::of(&bench));
-    assert_eq!(answer.ending, Ending::Landed, "{:?}", answer.said);
-    let file = recorded(&other).files.expect("the list").remove(0);
-    let (_, size, modified, changed, _) = &before[&other.join("a.txt")];
-    let (stat, _) = file.stat.expect("it was looked at");
-    assert_eq!((stat.size, stat.modified, stat.changed, file.hash), (*size, *modified, *changed, record::Hash::of(b"one\n")));
+    // The person deletes one file and edits another, and types an export there.
+    fs::remove_file(folder.join("a.txt")).expect("it goes");
+    put(&folder.join("run.sh"), b"#!/bin/sh\nexec false\n");
+    let before = all_of(&folder);
+    let wanted = ExportWanted { tree: None, at: State::Current, into: Where::Folder(folder.clone()) };
+    let answer = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1 }), &wanted, &mut Unattended, &System);
+    assert_eq!(answer.exit_code(), 3, "{:?}", answer.said);
+    let said = answer.said.join("\n");
+    assert!(said.contains(&tree) && said.contains("Export the look into a new folder") && said.contains(&format!("`skep import {} --private`", folder.display())), "{said}");
+    assert_eq!(all_of(&folder), before, "the folder is as it was");
 }
 
 // ── THE CHECKS ────────────────────────────────────────────────────────────
@@ -812,7 +844,7 @@ fn whose_a_folders_own_record_is_decides_what_an_import_may_do_there() {
     assert_ne!(first.tree, second.tree);
     let config = recorded(&own).config;
     assert_eq!((Some(config.tree), config.made_by), (second.tree.clone(), record::MadeBy::Export));
-    assert_eq!((&second.kept_files[..], fs::read(own.join(".skep/aside/kept.txt")).expect("it stays")), (&["kept.txt".to_string()][..], b"kept".to_vec()));
+    assert_eq!((copies(&second), fs::read(own.join(".skep/aside/kept.txt")).expect("it stays")), (vec![".skep/aside/kept.txt".to_string()], b"kept".to_vec()));
 
     // A record that this build does not read stops the act with its path.
     for (config, says) in [("{\"version\":2}", "newer build"), ("{\"version\":1}", "older form, which this build does not read"), ("{", "does not read")] {
@@ -820,7 +852,9 @@ fn whose_a_folders_own_record_is_decides_what_an_import_may_do_there() {
         put(&odd.join(".skep/config"), config.as_bytes());
         let (answer, went) = bench.made(&look_at(&odd));
         assert!(answer.ending == Ending::Refused && answer.said[0].contains(says) && answer.said[0].contains(".skep/config"), "{:?}", answer.said);
-        assert_eq!(answer.said[0].contains(&format!("Move {} out of the folder, and run the same line again.", odd.join(".skep").display())), says.contains("older"), "{:?}", answer.said);
+        // What gets past it stands beside it: the record out of the way, or the
+        // build that wrote it.
+        assert_eq!(answer.said[0].contains(&format!("Move {} out of the folder, and run the same line again: name the board on it", odd.join(".skep").display())), !says.contains("newer"), "{:?}", answer.said);
         sent_nothing(&answer, &went);
     }
 }
@@ -869,11 +903,19 @@ fn an_import_stops_where_the_folders_record_could_not_be_told_or_is_half_written
         let (answer, went) = bench.made(&Wanted { act, ..look_at(&folder) });
         assert_eq!((answer.ending, &answer.next), (Ending::Refused, &next), "{act:?}: {:?}", answer.said);
         assert!(answer.said[0].contains("1.0.1.0.1.0.2.12 has not ended"), "{:?}", answer.said);
-        assert_eq!((&answer.kept_files[..], answer.said.last().map(String::as_str)), (&["1/a.txt".to_string()][..], Some("Set aside in `.skep/aside` before, and left there: 1/a.txt.")), "{act:?}");
+        assert_eq!(copies(&answer), [".skep/aside/1/a.txt"], "{act:?}");
+        assert!(answer.said.iter().any(|line| line.contains(".skep/aside/1/a.txt")), "{act:?}: {:?}", answer.said);
         sent_nothing(&answer, &went);
     }
-    let answer = without_a_kind(Some(&bench.board()), &SourceAt::Folder(folder.clone()));
-    assert_eq!((answer.ending, &answer.next, &answer.kept_files[..]), (Ending::Refused, &next, &["1/a.txt".to_string()][..]), "{:?}", answer.said);
+    let answer = without_a_kind(Some(&bench.board()), &SourceAt::Folder(folder.clone()), &Settings::default(), &OwnSecrets::none());
+    assert_eq!((answer.ending, &answer.next, copies(&answer)), (Ending::Refused, &next, vec![".skep/aside/1/a.txt".to_string()]), "{:?}", answer.said);
+    // A folder beneath it that has no record of its own is as little brought
+    // in.
+    put(&folder.join("part/b.txt"), b"two\n");
+    let (answer, went) = bench.made(&look_at(&folder.join("part")));
+    assert_eq!((answer.ending, &answer.next), (Ending::Refused, &next), "{:?}", answer.said);
+    sent_nothing(&answer, &went);
+    fs::remove_dir_all(folder.join("part")).expect("the test's own");
 
     // Files staged with no record yet are an export's, and no import's.
     fs::remove_file(&config).expect("the test's own");
@@ -887,7 +929,7 @@ fn an_import_stops_where_the_folders_record_could_not_be_told_or_is_half_written
     put(&folder.join(".skep/staging/trial-one"), b"one");
     put(&folder.join(".skep/aside/2/b.txt"), b"kept");
     let (answer, _) = bench.landed(&look_at(&folder));
-    assert_eq!(answer.kept_files, ["1/a.txt", "2/b.txt"]);
+    assert_eq!(copies(&answer), [".skep/aside/1/a.txt", ".skep/aside/2/b.txt"]);
 }
 
 /// A filesystem of a test's own: one that exchanges no two files, or one that
@@ -1094,7 +1136,10 @@ fn a_private_import_tells_each_secret_and_goes_on_and_no_ending_is_silent() {
     assert_eq!((answer.ending, answer.exit_code(), second.plans.len()), (Ending::Unchanged, 0, 0), "{:?}", answer.said);
     sent_nothing(&answer, &went);
     told(&answer.said);
-    let document = answer.document(None, None);
+    // Where the key file lies is said on the person's own screen alone.
+    let at = bench.dir.path().join("store/keys/old.key").display().to_string();
+    assert!(answer.on_the_screen().iter().any(|line| line.contains(&at)) && !answer.document().to_string().contains(&at), "{:?}", answer.on_the_screen());
+    let document = answer.document();
     assert_eq!((&document["matches"][0]["path"], &document["matches"][0]["line"], &document["stopped_by"]), (&"a.txt".into(), &2.into(), &Value::Null), "{document}");
 }
 
@@ -1161,7 +1206,7 @@ pub(super) fn kept(bench: &Bench, bytes: &[u8]) -> PathBuf {
 }
 
 /// How many uploads a log began.
-fn begun(went: &[Went]) -> usize {
+pub(super) fn begun(went: &[Went]) -> usize {
     went.iter().filter(|went| went.line.starts_with("POST /blob/upload")).count()
 }
 
@@ -1179,7 +1224,7 @@ fn with_no_place_for_an_upload_an_import_waits_for_a_persons_word() {
 
     let (answer, went) = bench.made(&wanted);
     assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Refused, 3, Some(&Next::Same)), "{:?}", answer.said);
-    assert_eq!((answer.said[0].as_str(), answer.said.len()), ("This account has no place left for another upload.", 10));
+    assert_eq!((answer.said[0].as_str(), answer.said.len()), ("This account has no place left for another upload.", 11));
     let day = answer.said[1].strip_prefix("0 bytes of 1000 bytes, lapses on ").expect("a line an upload");
     assert_eq!(answer.said[9], format!("The first lapses on {day}. From that day the same line can go on."));
     sent_nothing(&answer, &went);
@@ -1232,14 +1277,14 @@ fn a_refused_file_leaves_nothing_of_a_tree_and_the_next_run_sends_what_is_left()
     let mut hand = Hand::of(&bench);
     hand.at_the_plan = Some(Box::new(|| limits(Some(1000))));
     let (answer, went) = bench.made_as(&look_at(&folder), passes(), &mut hand);
-    assert_eq!((answer.ending, answer.exit_code(), answer.wrote, writes(&went).len()), (Ending::Refused, 3, false, 0), "{:?}", answer.said);
-    assert!(answer.said[0].starts_with("The board did not take c.bin: ") && answer.said[0].ends_with("No tree was made."), "{:?}", answer.said);
+    assert_eq!((answer.ending, answer.exit_code(), answer.wrote, writes(&went).len()), (Ending::Refused, 1, false, 0), "{:?}", answer.said);
+    assert!(answer.said[0].starts_with("The board did not take c.bin: ") && answer.said[1] == "Nothing was written.", "{:?}", answer.said);
     let leased = bench.deposits();
     let sent: Vec<(&str, u64, Option<u64>)> = answer.sent.iter().map(|sent| (sent.path.as_str(), sent.size, sent.expires)).collect();
     let expires = |bytes: &[u8]| leased.find(&Cell { hash: *blake3::hash(bytes).as_bytes(), size: bytes.len() as u64 }).map(|deposit| deposit.expires);
     assert_eq!(sent, [("a.bin", 100, expires(&files[0].1)), ("b.bin", 101, expires(&files[1].1))]);
     assert!(sent.iter().all(|(_, _, expires)| expires.is_some()));
-    assert!(answer.said[1].starts_with("Sent and not yet placed, each counted against the account until the board lets it go: a.bin until 20"), "{:?}", answer.said);
+    assert!(answer.said[2].starts_with("Sent and not yet placed, each counted against the account until the board lets it go: a.bin until 20"), "{:?}", answer.said);
     assert!(trees(&Reader::new(&bench.board(), Some(&bench.bare)), ACCOUNT).expect("the trees").is_empty() && !folder.join(".skep").exists());
 
     limits(None);
@@ -1249,66 +1294,90 @@ fn a_refused_file_leaves_nothing_of_a_tree_and_the_next_run_sends_what_is_left()
     assert_eq!(bench.holds(answer.tree.as_deref().expect("a tree")).values().map(|(_, bytes)| bytes.len()).collect::<Vec<_>>(), [100, 101, 5000, 102, 103]);
 }
 
-/// A board that takes no uploads takes the rest of a project, each file it
-/// lacks named in the plan before the first write; and a project of texts
-/// alone asks a board nothing about uploads but its health.
+/// A BOARD THAT TAKES NO UPLOADS STOPS A FIRST START where a file needs one,
+/// before any write (TREE-RECORD-1084): each such file is named, with the line
+/// that goes on without them, which does; a project of texts alone sends no
+/// file and is not stopped. A plan ends as the act does.
 #[test]
-fn uploads_are_asked_about_only_where_a_file_goes_by_one() {
-    let texts = Bench::new();
-    let folder = texts.folder("texts", &[("a.txt", b"one\n")]);
-    let (_, went) = texts.landed(&look_at(&folder));
-    assert!(!went.iter().any(|went| went.line.contains("/blob")), "{:?}", went.iter().map(|went| &went.line).collect::<Vec<_>>());
-    assert!(went.iter().any(|went| went.line == "GET /health"));
-
+fn a_board_that_takes_no_uploads_stops_a_start_that_needs_one_and_names_the_way_past() {
     let bench = Bench::taking(no_uploads());
     let folder = project(&bench);
-    let mut hand = Hand::of(&bench);
-    let (answer, went) = bench.made_as(&look_at(&folder), passes(), &mut hand);
-    assert_eq!(answer.ending, Ending::Landed, "{:?}", answer.said);
-    let [plan] = &hand.plans[..] else { panic!("one plan was shown") };
-    assert!(plan.rows().iter().any(|row| row.starts_with("left out  binary   logo.png")), "{}", plan.rows().join("\n"));
-    let statement: Value = serde_json::from_str(&plan.statement).expect("a statement");
-    assert_eq!((&statement["no_uploads"], &statement["left_out"]["binary"]), (&json!(true), &json!(1)));
+    put(&folder.join("pics/one [1].png"), &binary(310, 7));
+    put(&folder.join("pics/two.png"), &binary(320, 7));
+    let without = Some(Next::Without(vec![b"/logo.png".to_vec(), b"/pics/".to_vec()]));
+    for act in [Act::Make, Act::Plan] {
+        let (answer, went) = bench.made(&Wanted { act, ..look_at(&folder) });
+        assert_eq!((answer.ending, answer.exit_code(), &answer.next), (Ending::Refused, 3, &without), "{act:?}: {:?}", answer.said);
+        assert_eq!(answer.said[0], "Nothing was written: this board takes no uploads, and 3 of these files need one: logo.png, pics/one [1].png, pics/two.png.");
+        assert!(answer.said[1].contains("`--per-byte`") && answer.plan.is_some(), "{:?}", answer.said);
+        let kind = if act == Act::Plan { "--private --dry-run" } else { "--private" };
+        assert_eq!(answer.next_line().as_deref(), Some(&*format!("skep import {} {kind} --exclude /logo.png --exclude /pics/", folder.display())));
+        sent_nothing(&answer, &went);
+        assert!(!folder.join(".skep").exists(), "{act:?}");
+    }
+    // The line that it names, and the other way.
+    let (answer, went) = bench.landed(&excluding(&look_at(&folder), &["/logo.png", "/pics/"]));
     let mut holds = of_the_project();
     holds.remove("logo.png");
     assert_eq!(bench.holds(answer.tree.as_deref().expect("a tree")), holds);
-    assert!(!went.iter().any(|went| went.line.contains("/blob")));
-
-    // Where every file goes by one, nothing is left to look at.
-    let folder = bench.folder("pictures", &[("logo.png", &binary(300, 7))]);
-    let (answer, went) = bench.made(&look_at(&folder));
-    assert_eq!((answer.ending, answer.exit_code()), (Ending::Refused, 3));
-    assert!(answer.said[0].contains("every one of them goes by the upload"), "{:?}", answer.said);
-    sent_nothing(&answer, &went);
+    assert!(begun(&went) == 0);
+    let bytes = bench.folder("a-byte-at-a-time", &[("logo.png", &binary(300, 7))]);
+    let by_byte = Wanted { rule: Rule::new(Vec::new(), vec![b"logo.png".to_vec()], look_at(&bytes).rule.per_file_cap()).expect("no pattern"), ..look_at(&bytes) };
+    let (answer, _) = bench.landed(&by_byte);
+    assert_eq!(bench.holds(answer.tree.as_deref().expect("a tree"))["logo.png"].1, binary(300, 7));
 }
 
-/// What was shown is what is brought in: a file that is another by the time
-/// it is read to be sent stops the import, and is named, with the files that
-/// went before it. So does a text that is another before the first write.
+/// WHAT WAS SHOWN IS WHAT COMES IN (TREE-RECORD-1865). A file that is another
+/// by the time the first write is due has the plan made and shown again, what
+/// moved said first, and the import goes on by that plan, with the files that
+/// went before it; a second change ends the run with nothing written. A file
+/// saved again with the same bytes has not changed.
 #[test]
-fn a_file_that_is_another_than_the_plan_read_stops_the_import() {
+fn a_change_before_the_first_write_has_the_plan_shown_again_and_a_second_ends_the_run() {
     let bench = Bench::new();
-    let changes: [(&str, Change); 5] = [
-        ("changed at an equal length", |at| fs::write(at.join("b.bin"), binary(100, 9)).expect("it is written")),
-        ("grown", |at| fs::write(at.join("b.bin"), binary(140, 2)).expect("it is written")),
-        ("gone", |at| fs::remove_file(at.join("b.bin")).expect("it goes")),
+    let changes: [(&str, Change, &str); 6] = [
+        ("changed at an equal length", |at| fs::write(at.join("b.bin"), binary(100, 9)).expect("it is written"), "b.bin changed"),
+        ("grown", |at| fs::write(at.join("b.bin"), binary(140, 2)).expect("it is written"), "b.bin changed"),
+        ("gone", |at| fs::remove_file(at.join("b.bin")).expect("it goes"), "b.bin is gone"),
         ("a symlink now", |at| {
             fs::remove_file(at.join("b.bin")).expect("it goes");
             symlink("a.bin", at.join("b.bin")).expect("a symlink");
-        }),
-        ("a text changed", |at| fs::write(at.join("t.txt"), "two\n").expect("it is written")),
+        }, "b.bin changed"),
+        ("a text changed", |at| fs::write(at.join("t.txt"), "two\n").expect("it is written"), "t.txt changed"),
+        ("saved again as it was", |at| fs::write(at.join("t.txt"), "one\n").expect("it is written"), ""),
     ];
-    for (k, (what, change)) in changes.iter().enumerate() {
-        let folder = bench.folder(&format!("made-{k}"), &[("a.bin", &binary(100, 20 + k as u8)), ("b.bin", &binary(100, 40 + k as u8)), ("c.bin", &binary(100, 60 + k as u8)), ("t.txt", b"one\n")]);
+    for (k, (what, change, moved)) in changes.iter().enumerate() {
+        let make = |name: &str| bench.folder(&format!("{name}-{k}"), &[("a.bin", &binary(100, 20 + k as u8)), ("b.bin", &binary(100, 40 + k as u8)), ("c.bin", &binary(100, 60 + k as u8)), ("t.txt", b"one\n")]);
+        let folder = make("once");
+        let mut done = false;
         let mut hand = Hand::of(&bench);
-        hand.at_the_plan = Some(Box::new(|| change(&folder)));
-        let (answer, went) = bench.made_as(&look_at(&folder), passes(), &mut hand);
-        assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref(), writes(&went).len()), (Ending::Refused, 3, Some(&Next::Same), 0), "{what}: {:?}", answer.said);
-        let (differs, sent): (&str, &[&str]) = if k == 4 { ("t.txt", &["a.bin", "b.bin", "c.bin"]) } else { ("b.bin", &["a.bin"]) };
-        assert_eq!((&answer.differing_files[..], answer.sent.iter().map(|sent| sent.path.as_str()).collect::<Vec<_>>()), (&[differs.to_string()][..], sent.to_vec()), "{what}");
-        assert!(answer.said[0].starts_with(&format!("Not as the plan read it: {differs}.")) && answer.said[1].contains("a.bin until 20"), "{what}: {:?}", answer.said);
-        assert_eq!(begun(&went), sent.len(), "{what}");
+        hand.at_the_plan = Some(Box::new(|| if !std::mem::replace(&mut done, true) { change(&folder) }));
+        let (answer, _) = bench.made_as(&look_at(&folder), passes(), &mut hand);
+        assert_eq!(answer.ending, Ending::Landed, "{what}: {:?}", answer.said);
+        assert_eq!(hand.plans.len(), if moved.is_empty() { 1 } else { 2 }, "{what}");
+        let told = hand.told.iter().find(|line| line.starts_with("Since the plan was shown this has moved: "));
+        assert_eq!(told.map(|line| line.contains(&format!(": {moved}. "))), (!moved.is_empty()).then_some(true), "{what}: {:?}", hand.told);
+        let here: BTreeMap<String, Vec<u8>> = bench.holds(answer.tree.as_deref().expect("a tree")).into_iter().map(|(path, (_, bytes))| (path, bytes)).collect();
+        for (path, bytes) in &here {
+            let at = folder.join(path);
+            let stands = fs::read_link(&at).map_or_else(|_| fs::read(&at).expect("it reads"), |target| target.into_os_string().into_encoded_bytes());
+            assert_eq!(*bytes, stands, "{what}: {path} is as the folder has it");
+        }
+        // What an earlier plan sent and this one has no use for is told.
+        assert_eq!(answer.sent.len(), 0, "{what}: {:?}", answer.sent);
     }
+
+    let folder = bench.folder("twice", &[("a.bin", &binary(100, 1)), ("t.txt", b"one\n")]);
+    let mut n = 0;
+    let mut hand = Hand::of(&bench);
+    hand.at_the_plan = Some(Box::new(|| {
+        n += 1;
+        fs::write(folder.join("t.txt"), format!("the {n}th\n")).expect("it is written");
+    }));
+    let (answer, went) = bench.made_as(&look_at(&folder), passes(), &mut hand);
+    assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref(), writes(&went).len()), (Ending::Refused, 3, Some(&Next::Same), 0), "{:?}", answer.said);
+    assert!(answer.said.iter().any(|line| line == "Nothing was written.") && answer.said.join(" ").contains("a.bin until 20"), "{:?}", answer.said);
+    assert_eq!((hand.plans.len(), &answer.differing_files[..]), (2, &["t.txt".to_string()][..]));
 }
 
 /// Each content is sent once and fetched back once, whoever sent it, and is
@@ -1345,7 +1414,7 @@ fn each_content_is_fetched_back_once_and_one_damaged_on_the_board_is_met() {
 /// The least project that takes a write of each kind: a text that runs in a
 /// folder, a symlink, a file that holds nothing, and one that goes by the
 /// upload.
-fn little(bench: &Bench, name: &str, seed: u8) -> PathBuf {
+pub(super) fn little(bench: &Bench, name: &str, seed: u8) -> PathBuf {
     let at = bench.folder(name, &[("d/run.sh", b"#!/bin/sh\n"), ("empty", b""), ("logo.png", &binary(300, seed))]);
     may_run(&at.join("d/run.sh"));
     symlink("d/run.sh", at.join("latest")).expect("a symlink");
@@ -1353,29 +1422,33 @@ fn little(bench: &Bench, name: &str, seed: u8) -> PathBuf {
 }
 
 /// What a look at [`little`] holds.
-fn of_the_little(seed: u8) -> BTreeMap<String, (String, Vec<u8>)> {
+pub(super) fn of_the_little(seed: u8) -> BTreeMap<String, (String, Vec<u8>)> {
     let rows: [(&str, &str, Vec<u8>); 4] =
         [("d/run.sh", "100755", b"#!/bin/sh\n".to_vec()), ("empty", "100644", Vec::new()), ("latest", "120000", b"d/run.sh".to_vec()), ("logo.png", "100644", binary(300, seed))];
     rows.into_iter().map(|(path, mode, bytes)| (path.to_string(), (mode.to_string(), bytes))).collect()
 }
 
 /// The writes of an import of [`little`], in their order.
-const STEPS: [&str; 21] = [
-    "the tree's mint", "the designation", "the draft's mint", "the list", "the statement", "the title", "the words", "a draft of d/run.sh", "its words", "a draft of empty", "a draft of logo.png", "its cell",
-    "the path of d/run.sh", "its mode", "the path of empty", "latest", "the path of logo.png", "the files of d", "the names of d", "the names of the root", "the snapshot",
+pub(super) const STEPS: [&str; 21] = [
+    "the tree's mint", "the designation", "the draft's mint", "the list", "the statement", "the title", "the words", "a draft of d/run.sh", "its words", "the path of d/run.sh", "its mode", "a draft of empty",
+    "the path of empty", "a draft of logo.png", "its cell", "the path of logo.png", "latest", "the files of d", "the names of d", "the names of the root", "the snapshot",
 ];
 
+/// The counts of writes after which a page stands that holds nothing and has no
+/// name.
+const LEFT_OVER: [usize; 3] = [8, 12, 14];
+
 /// The step after which the tree is named after its source.
-const TITLED: usize = 6;
+pub(super) const TITLED: usize = 6;
 
 /// Whether a request is a write of a tree's.
-fn is_a_write(frame: &Value) -> bool {
+pub(super) fn is_a_write(frame: &Value) -> bool {
     matches!(frame["op"].as_str(), Some("create_new_document" | "make_link" | "insert" | "reinstate" | "nullify"))
 }
 
 /// A judge that lets `n` writes pass, and then no request at all: the run has
 /// ended there.
-fn ended_after(n: usize) -> Judge {
+pub(super) fn ended_after(n: usize) -> Judge {
     let mut wrote = 0;
     Box::new(move |_, frame| {
         if is_a_write(frame) {
@@ -1387,7 +1460,7 @@ fn ended_after(n: usize) -> Judge {
 }
 
 /// Every write of the account past `since`, oldest first: each row's op.
-fn written(bench: &Bench, since: u64) -> Vec<String> {
+pub(super) fn written(bench: &Bench, since: u64) -> Vec<String> {
     let query = skep_client::board::ChangesQuery { since, under: Some(ACCOUNT), limit: Some(4096), ..Default::default() };
     match bench.board().changes(Some(&bench.bare), &query).expect("the feed") {
         skep_client::board::ChangesAnswer::Page(page) => {
@@ -1398,11 +1471,11 @@ fn written(bench: &Bench, since: u64) -> Vec<String> {
     }
 }
 
-fn head(bench: &Bench) -> u64 {
+pub(super) fn head(bench: &Bench) -> u64 {
     typed_at(&bench.board(), &bench.bare, LISTING)
 }
 
-fn listed(bench: &Bench) -> Vec<skep_client::tree::home::Listed> {
+pub(super) fn listed(bench: &Bench) -> Vec<skep_client::tree::home::Listed> {
     trees(&Reader::new(&bench.board(), Some(&bench.bare)), ACCOUNT).expect("the account's trees")
 }
 
@@ -1442,7 +1515,8 @@ fn a_write_whose_answer_is_lost_is_asked_again_once_and_leaves_one_copy() {
             if is_a_write(frame) && (wrote == n + 1 || wrote == n + 2) { Fate::AnswerLost } else { Fate::Passes }
         });
         let (answer, went) = bench.made_as(&look_at(&folder), judge, &mut Hand::of(&bench));
-        assert_eq!((answer.ending, answer.exit_code(), answer.wrote, answer.next.as_ref()), (Ending::Unknown, 3, true, Some(&Next::Same)), "{step}: {:?}", answer.said);
+        assert_eq!((answer.ending, answer.exit_code(), answer.wrote, answer.next.as_ref()), (Ending::Unknown, 3, true, Some(&Next::Trees)), "{step}: {:?}", answer.said);
+        assert!(!answer.said.join(" ").contains("Nothing was written"), "{step}: {:?}", answer.said);
         assert_eq!(went.iter().filter(|went| is_a_write(&went.frame)).count(), n + 2, "{step}: nothing went after it");
         assert!(answer.said[0].starts_with("Whether the board took a `"), "{step}: {:?}", answer.said);
     }
@@ -1489,7 +1563,7 @@ fn an_import_is_gone_on_with_wherever_it_stopped() {
         assert_eq!((stopped.ending, stopped.exit_code(), writes(&went).len()), (Ending::Stopped, if n == 0 { 4 } else { 3 }, n), "after {step}: {:?}", stopped.said);
         let next = match (n, &stopped.tree) {
             (0 | 1, _) => Next::Same,
-            (_, tree) if n < TITLED => Next::Abandon { tree: tree.clone() },
+            (_, Some(tree)) if n < TITLED => Next::Abandon { tree: tree.clone() },
             _ => Next::Continue,
         };
         assert_eq!(stopped.next, Some(next), "after {step}");
@@ -1506,7 +1580,7 @@ fn an_import_is_gone_on_with_wherever_it_stopped() {
             if n > 1 {
                 let which = Stopped::Tree(stopped.tree.clone().expect("a tree"));
                 let (board, _) = bench.wired(passes());
-                let given_up = abandon(&board, &which, &mut Hand::of(&bench).at(&board));
+                let given_up = abandon(&board, &which, &Settings::default(), &mut Hand::of(&bench).at(&board));
                 assert_eq!((given_up.ending, given_up.exit_code()), (Ending::Done, 0), "after {step}: {:?}", given_up.said);
                 assert_eq!(listed(&bench).len(), before + 1, "after {step}");
             }
@@ -1514,26 +1588,31 @@ fn an_import_is_gone_on_with_wherever_it_stopped() {
         }
 
         sent_nothing(&again, &went);
-        assert_eq!((again.ending, again.exit_code(), &again.tree, again.next.as_ref()), (Ending::Refused, 3, &stopped.tree, Some(&Next::Continue)), "after {step}: {:?}", again.said);
+        assert_eq!((again.ending, again.exit_code(), &again.tree, again.next.as_ref()), (Ending::Refused, 3, &stopped.tree, None), "after {step}: {:?}", again.said);
         let tree = again.tree.as_deref().expect("a tree");
         let said = again.said.join("\n");
         let newest = again.trees[0].newest.expect("its newest write");
         assert!(newest.at > since && newest.at <= head(&bench) && newest.time.is_some());
-        for part in [tree, again.record.as_deref().expect("a record"), &format!("Its newest write is at position {}, 20", newest.at), "`skep import --continue`", "`skep import --abandon`"] {
+        let goes_on = format!("`skep import {} --continue`", folder.display());
+        for part in [tree, again.record.as_deref().expect("a record"), &format!("Its newest write is at position {}, 20", newest.at), "No run holds this folder now.", "on another machine", &goes_on, &format!("`skep import --abandon --tree {tree}`")] {
             assert!(said.contains(part), "after {step}, {part}: {said}");
         }
 
         let (whole, _) = bench.made(&going_on(&look_at(&folder)));
         assert_eq!((whole.ending, &whole.tree, &whole.record), (Ending::Landed, &again.tree, &again.record), "after {step}: {:?}", whole.said);
         assert_eq!(bench.holds(tree), of_the_little(1), "after {step}");
-        assert_eq!((listed(&bench).len(), written(&bench, since).len()), (before + 1, STEPS.len()), "after {step}: one of each");
+        // One of each, and the page that holds nothing beside them, which
+        // nobody can tell for the import's own.
+        let left_over = usize::from(LEFT_OVER.contains(&n));
+        assert_eq!((listed(&bench).len(), written(&bench, since).len()), (before + 1, STEPS.len() + left_over), "after {step}");
+        assert_eq!(whole.said.iter().any(|line| line.contains("It may be left over from the stop.")), left_over == 1, "after {step}: {:?}", whole.said);
         let (adopted, landed) = (whole.adopted.expect("what it found"), whole.landed.expect("what it made"));
-        // The drafts that stood, one with no words yet among them.
-        let files = [8, 10, 11].iter().filter(|made| n >= **made).count() as u64;
-        let names = (13..=17).filter(|made| n >= *made).count() as u64;
+        // The drafts that stood with their words or their name.
+        let files = [9, 13, 15].iter().filter(|made| n >= **made).count() as u64;
+        let names = [10, 11, 13, 16, 17].iter().filter(|made| n >= **made).count() as u64;
         let pieces = (18..=20).filter(|made| n >= *made).count() as u64;
         assert_eq!(((adopted.files, adopted.names, adopted.pieces), (landed.files, landed.names, landed.pieces)), ((files, names, pieces), (3 - files, 5 - names, 3 - pieces)), "after {step}");
-        assert!(whole.said.iter().any(|line| line.starts_with(&format!("Found from the run before and kept: {files} of the files' drafts"))), "{:?}", whole.said);
+        assert!(whole.said.iter().any(|line| line.starts_with("Adopted from the run before, whose newest name was written on 20") && line.contains(&format!("the tree, its record and {files} of the files' drafts"))), "{:?}", whole.said);
         assert_eq!(recorded(&folder).config.tree, tree, "after {step}");
     }
 }
@@ -1648,8 +1727,11 @@ fn a_state_that_reads_back_as_another_is_never_made() {
             assert_eq!((again.ending, snapshots(&went), again.landed.map(|landed| landed.pieces)), (Ending::Landed, 1, Some(1)), "{what}: {:?}", again.said);
             continue;
         }
-        assert_eq!((again.exit_code(), again.next.as_ref(), snapshots(&went)), (3, Some(&Next::Abandon { tree: None }), 0), "{what}: {:?}", again.said);
-        assert_eq!(again.ending, if k < 2 { Ending::Refused } else { Ending::Mismatched }, "{what}: {:?}", again.said);
+        // The words that came in are read back whole before the state is made,
+        // by whichever run makes it.
+        let gives_up = Next::Abandon { tree: answer.tree.clone().expect("a tree") };
+        assert_eq!((again.ending, again.exit_code(), again.next.as_ref(), snapshots(&went)), (Ending::Mismatched, 3, Some(&gives_up), 0), "{what}: {:?}", again.said);
+        assert_eq!(again.differing_files, differs, "{what}");
     }
 }
 
@@ -1695,26 +1777,11 @@ fn a_file_that_is_not_read_back_in_time_stops_the_import_to_be_gone_on_with() {
     for gives in [late() as Gives, broken()] {
         // It is the line that goes on with it, once more.
         let again = runs(&going, gives);
-        assert_eq!((again.ending, &again.next, again.differing_files.len()), (Ending::Stopped, &Some(Next::Same), 0), "{:?}", again.said);
-        assert!(!again.said.iter().any(|line| line.contains("--abandon") || line.contains("not what was read")), "{:?}", again.said);
+        assert_eq!((again.ending, &again.next, again.differing_files.len()), (Ending::Stopped, &Some(Next::Continue), 0), "{:?}", again.said);
+        assert!(!again.said.iter().any(|line| line.contains("not what was read")), "{:?}", again.said);
     }
     let done = runs(&going, Box::new(|n| (n == 1).then_some(Ok(&b"\0"[..]))));
     assert_eq!(done.ending, Ending::Landed, "{:?}", done.said);
-}
-
-/// The moment of each entry is the folder's own filesystem's, as its lock file
-/// was given it, and never the machine's clock (SOURCE-CLIENT-1653).
-#[test]
-fn an_imports_entries_take_their_moment_from_the_folders_own_filesystem() {
-    use std::os::unix::fs::MetadataExt;
-    let bench = Bench::new();
-    let folder = bench.folder("moment", &[("a.txt", b"one\n"), ("b.txt", b"two\n")]);
-    bench.landed(&look_at(&folder));
-    let lock = fs::metadata(folder.join(".skep/lock")).expect("the lock's file");
-    for entry in recorded(&folder).files.expect("a list") {
-        let (_, looked) = entry.stat.expect("its figures");
-        assert_eq!(looked, (lock.mtime(), lock.mtime_nsec()), "{}", entry.path);
-    }
 }
 
 /// Another write into the staging draft while an import fills it: the draft is
@@ -1749,7 +1816,7 @@ fn two_runs_that_fill_one_draft_leave_one_record() {
         let refused = went.iter().filter(|went| went.answer["code"] == "arrangement_moved").count();
         assert_eq!(refused, 1, "{what}");
         if !lands {
-            assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Stopped, 3, Some(&Next::Abandon { tree: None })), "{what}: {:?}", answer.said);
+            assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Stopped, 3, Some(&Next::Abandon { tree: answer.tree.clone().expect("a tree") })), "{what}: {:?}", answer.said);
             assert!(answer.said[0].contains("holds other words than this import's"), "{what}: {:?}", answer.said);
             continue;
         }
@@ -1763,73 +1830,179 @@ fn two_runs_that_fill_one_draft_leave_one_record() {
 
 // ── A CONTINUE, AND A GIVING UP ───────────────────────────────────────────
 
-/// A run goes on over the folder as it was, under the options it was started
-/// with, and for the account that started it: else it is refused with what
-/// differs, and nothing is written. An empty page of a person's own is not
-/// taken for a file's.
+/// What is done to a file of a folder that an import stopped over, by what it
+/// does to the file there.
+const CHANGES: [(&str, Change, &str); 4] = [
+    ("changed", |at| fs::write(at.join("b.txt"), "TWO\n").expect("written"), "b.txt (changed)"),
+    ("gone", |at| fs::remove_file(at.join("b.txt")).expect("gone"), "b.txt (gone)"),
+    ("runs", |at| may_run(&at.join("b.txt")), "b.txt (changed)"),
+    ("ignored", |at| fs::write(at.join(".gitignore"), "b.txt\n").expect("written"), "b.txt (.gitignore:1: b.txt)"),
+];
+
+/// A RUN GOES ON WITH THE FILES IT STILL NEEDS AS THEY WERE, and with the
+/// others whatever became of them (TREE-RECORD-1421, TREE-RECORD-1855,
+/// TREE-RECORD-1868): before its words are in, a file that is another or gone
+/// stops it, and nothing is next; once they are in it stops nothing, and the
+/// look has it as it was. A file that is there and left out by now stops it at
+/// either time, told with the line. A new one is left out and named.
 #[test]
-fn a_continue_holds_the_folder_and_the_options_to_the_first_start() {
+fn a_continue_needs_the_files_whose_words_are_still_to_come_and_no_others() {
     let bench = Bench::new();
-    let folder = bench.folder("made", &[("a.txt", b"one\n"), ("b.txt", b"two\n"), ("logo.png", &binary(300, 1))]);
-    let wanted = look_at(&folder);
+    let files: [(&str, &[u8]); 4] = [("a.txt", b"one\n"), ("b.txt", b"two\n"), ("logo.png", &binary(300, 1)), ("z.txt", b"last\n")];
+    let as_it_was: BTreeMap<String, (String, Vec<u8>)> = files.iter().map(|(path, bytes)| (path.to_string(), ("100644".to_string(), bytes.to_vec()))).collect();
+    for (at_step, words_are_in) in [(TITLED, false), (TITLED + 1, true), (TITLED + 4, true)] {
+        for (what, change, says) in CHANGES {
+            let folder = bench.folder(&format!("{what}-{at_step}"), &files);
+            let wanted = look_at(&folder);
+            let (stopped, _) = bench.made_as(&wanted, ended_after(at_step), &mut Hand::of(&bench));
+            assert_eq!(stopped.next, Some(Next::Continue), "{:?}", stopped.said);
+            change(&folder);
+            put(&folder.join("new.txt"), b"three\n");
+            let since = head(&bench);
+            let stops = !words_are_in || what == "ignored";
+
+            // A second start says the same of the folder, and goes on with
+            // nothing.
+            let (second, went) = bench.made(&wanted);
+            assert_eq!((second.ending, second.next.as_ref()), (Ending::Refused, None), "{what}: {:?}", second.said);
+            sent_nothing(&second, &went);
+            let (answer, went) = bench.made(&going_on(&wanted));
+            for answer in [&second, &answer] {
+                let said = answer.said.join("\n");
+                let of_it = if what == "ignored" { "Taken by it, and left out by now: " } else if words_are_in { "Changed or gone since their words came in, which stops nothing: " } else { "Still needed, and not as they were when it began: " };
+                assert!(said.contains(&format!("{of_it}{says}")), "{what} at {at_step}: {said}");
+                assert!(said.contains("New since it began, and left out of it: ") && said.contains("new.txt"), "{what}: {said}");
+            }
+            if stops {
+                assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Refused, 3, None), "{what}: {:?}", answer.said);
+                assert_eq!(answer.differing_files, ["b.txt"], "{what}");
+                sent_nothing(&answer, &went);
+                assert!(written(&bench, since).is_empty(), "{what}");
+                let said = answer.said.join("\n");
+                let tree = answer.tree.as_deref().expect("a tree");
+                for part in ["once those files are as they were when it began and nothing leaves one out", &format!("`skep import --abandon --tree {tree}`"), &format!("`skep import {} --private --name", folder.display())] {
+                    assert!(said.contains(part), "{what}, {part}: {said}");
+                }
+                // Put back as it was, it goes on.
+                let _ = fs::remove_file(folder.join(".gitignore"));
+                fs::write(folder.join("b.txt"), "two\n").expect("written");
+                fs::set_permissions(folder.join("b.txt"), fs::Permissions::from_mode(0o644)).expect("its mode");
+            }
+            let (whole, went) = if stops { bench.made(&going_on(&wanted)) } else { (answer, went) };
+            assert_eq!((whole.ending, begun(&went)), (Ending::Landed, 0), "{what} at {at_step}: {:?}", whole.said);
+            assert_eq!(bench.holds(whole.tree.as_deref().expect("a tree")), as_it_was, "{what} at {at_step}: every file as the first start took it");
+            assert!(whole.said.join("\n").contains("import it again: `skep import "), "the act that brings the new file in: {:?}", whole.said);
+            assert_eq!(recorded(&folder).files, None);
+        }
+    }
+}
+
+/// WHAT A CONTINUE SAYS OF THE LOOK IS SAID OF WHAT THE LOOK HOLDS: a secret
+/// that was taken out of a file whose words are in is still told, by the file's
+/// place; one in a new file is not told as in it; and a stored file that is
+/// another by now is said not to have been looked through.
+#[test]
+fn a_continue_tells_the_secrets_that_the_look_holds() {
+    let bench = Bench::new();
+    let (token, other) = (a_token(), ["gh", "p_", &"z9Y8x7".repeat(6)].concat());
+    let folder = bench.folder("made", &[("a.txt", format!("one\n{token}\n").as_bytes()), ("logo.png", &binary(300, 1))]);
+    let (stopped, _) = bench.made_as(&look_at(&folder), ended_after(TITLED + 1), &mut Hand::of(&bench));
+    assert_eq!(stopped.next, Some(Next::Continue), "{:?}", stopped.said);
+    put(&folder.join("a.txt"), b"one\n");
+    put(&folder.join("new.txt"), other.as_bytes());
+    put(&folder.join("logo.png"), &binary(300, 2));
+    let mut hand = Hand::of(&bench);
+    let (answer, went) = bench.made_as(&going_on(&look_at(&folder)), passes(), &mut hand);
+    assert_eq!((answer.ending, begun(&went)), (Ending::Landed, 0), "{:?}", answer.said);
+    for said in [answer.said.join("\n"), hand.plans[0].before_the_act().join("\n")] {
+        assert!(said.contains("a.txt, line 2: a token of GitHub's") && !said.contains("new.txt, line") && !said.contains(&token) && !said.contains(&other), "{said}");
+        assert!(said.contains("Not looked through for secrets as they came in, since they are others by now: logo.png."), "{said}");
+    }
+    assert_eq!(bench.holds(answer.tree.as_deref().expect("a tree"))["logo.png"].1, binary(300, 1));
+}
+
+/// THE OPTIONS ARE THE RECORD'S (TREE-RECORD-1426): a continue gives none, one
+/// that is given and is another stops it, named beside the record's own, and so
+/// it is told at a second start. An empty page of a person's own is neither
+/// filled nor named; and another account finds nothing that stopped.
+#[test]
+fn a_continue_goes_by_the_options_of_the_record_and_fills_no_page_that_it_did_not_make() {
+    let bench = Bench::new();
+    let folder = bench.folder("made", &[("a.txt", b"one\n"), ("x.log", b"l\n"), ("logo.png", &binary(300, 1))]);
+    let wanted = Wanted { name: Some(b"mine".to_vec()), ..excluding(&look_at(&folder), &["*.log"]) };
     let (nothing, went) = bench.made(&going_on(&wanted));
-    assert_eq!((nothing.ending, nothing.next.as_ref()), (Ending::Refused, Some(&Next::Same)), "{:?}", nothing.said);
+    assert_eq!((nothing.ending, nothing.next.as_ref()), (Ending::Refused, None), "{:?}", nothing.said);
     assert!(nothing.said[0].starts_with("No import of this stopped"), "{:?}", nothing.said);
     sent_nothing(&nothing, &went);
 
-    // Ended before its words went in, so that the cell is on the board and in
-    // no draft.
     let (stopped, _) = bench.made_as(&wanted, ended_after(TITLED), &mut Hand::of(&bench));
-    assert_eq!(stopped.next, Some(Next::Continue), "{:?}", stopped.said);
-    let own = mint(&bench.board(), &bench.bare, ACCOUNT, false);
     let tree = stopped.tree.clone().expect("a tree");
-    let changes: [(&str, Change, Change, &str); 5] = [
-        ("changed", |at| fs::write(at.join("a.txt"), "ONE\n").expect("written"), |at| fs::write(at.join("a.txt"), "one\n").expect("written"), "a.txt (changed)"),
-        ("gone", |at| fs::remove_file(at.join("b.txt")).expect("gone"), |at| fs::write(at.join("b.txt"), "two\n").expect("written"), "b.txt (gone)"),
-        ("new", |at| fs::write(at.join("c.txt"), "three\n").expect("written"), |at| fs::remove_file(at.join("c.txt")).expect("gone"), "c.txt (new)"),
-        ("runs", |at| may_run(&at.join("a.txt")), |at| fs::set_permissions(at.join("a.txt"), fs::Permissions::from_mode(0o644)).expect("its mode"), "a.txt (changed)"),
-        ("a file sent", |at| fs::write(at.join("logo.png"), binary(300, 2)).expect("written"), |at| fs::write(at.join("logo.png"), binary(300, 1)).expect("written"), "logo.png (changed)"),
-    ];
-    for (what, change, back, says) in changes {
-        change(&folder);
-        let (answer, went) = bench.made(&going_on(&wanted));
-        assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref(), answer.tree.as_ref()), (Ending::Refused, 3, Some(&Next::Abandon { tree: None }), Some(&tree)), "{what}: {:?}", answer.said);
-        assert!(answer.said[0].contains(says), "{what}: {:?}", answer.said);
-        assert_eq!(answer.differing_files, [says.split(' ').next().expect("a path")], "{what}");
+    let own = mint(&bench.board(), &bench.bare, ACCOUNT, false);
+    let bare_line = going_on(&look_at(&folder));
+    for (other, option, theirs) in [(excluding(&bare_line, &["*.o"]), "--exclude", "*.log"), (Wanted { name: Some(b"another".to_vec()), ..bare_line.clone() }, "--name", "mine")] {
+        let (answer, went) = bench.made(&other);
+        assert_eq!((answer.ending, answer.next.as_ref(), &answer.differing_options[..]), (Ending::Refused, Some(&Next::Continue), &[option.to_string()][..]), "{option}: {:?}", answer.said);
+        assert!(answer.said.join(" ").contains(&format!("`{option}` (its record has {theirs})")), "{:?}", answer.said);
         sent_nothing(&answer, &went);
-        assert!(!went.iter().any(|went| went.line.starts_with("GET /blob?")), "{what}: nothing is fetched");
-        back(&folder);
-    }
-    for (other, option) in [(excluding(&wanted, &["*.o"]), "--exclude"), (Wanted { name: Some(b"another".to_vec()), ..wanted.clone() }, "--name")] {
-        for act in [Act::Continue, Act::Make] {
-            let (answer, went) = bench.made(&Wanted { act, ..other.clone() });
-            assert_eq!((answer.ending, &answer.differing_options[..]), (Ending::Refused, &[option.to_string()][..]), "{option}: {:?}", answer.said);
-            assert!(answer.said.join(" ").contains(&format!("`{option}` differ")), "{:?}", answer.said);
-            sent_nothing(&answer, &went);
-        }
+        let (second, went) = bench.made(&Wanted { act: Act::Make, ..other });
+        assert!(second.next.is_none() && second.differing_options.contains(&option.to_string()) && second.said.join(" ").contains(&format!("(its record has {theirs})")), "{:?}", second.said);
+        sent_nothing(&second, &went);
     }
     let another = bench.another(2, true);
-    let (answer, went) = bench.made_as(&going_on(&wanted), passes(), &mut Hand::holding(&another.device, another.principal));
-    assert_eq!(answer.ending, Ending::Refused, "{:?}", answer.said);
-    assert!(answer.said[0].starts_with("No import of this stopped"), "{:?}", answer.said);
+    let (answer, went) = bench.made_as(&bare_line, passes(), &mut Hand::holding(&another.device, another.principal));
+    assert!(answer.ending == Ending::Refused && answer.said[0].starts_with("No import of this stopped"), "{:?}", answer.said);
     sent_nothing(&answer, &went);
 
-    let (whole, went) = bench.made(&going_on(&wanted));
+    let (whole, went) = bench.made(&bare_line);
     assert_eq!((whole.ending, whole.tree.as_ref(), begun(&went)), (Ending::Landed, Some(&tree), 0), "{:?}", whole.said);
+    assert_eq!(bench.holds(&tree).keys().map(String::as_str).collect::<Vec<_>>(), ["a.txt", "logo.png"]);
+    assert_eq!(whole.repeat_line().as_deref(), Some(&*format!("skep import {} --private --exclude '*.log' --name mine", folder.display())), "the kind and the options of the record, whatever line ended it");
     let entry = sole(&read(&bench.board(), Some(&bench.bare), &frames::doc_metadata(&[&own])));
     assert!(entry.to_string().contains("\"own_count\":0") || entry["own_count"] == "0", "the person's own page is left empty: {entry}");
+    assert!(!went.iter().any(|went| went.frame.to_string().contains(&format!("\"{own}\"")) && went.wrote()), "and named by nothing");
+
+    // Gone on with once more, it is found finished, and nothing is said of what
+    // changed since.
+    put(&folder.join("a.txt"), b"another\n");
+    let (again, went) = bench.made(&bare_line);
+    assert_eq!((again.ending, again.exit_code(), again.tree.as_ref()), (Ending::Unchanged, 0, Some(&tree)), "{:?}", again.said);
+    assert!(again.said[0].starts_with("This import is finished") && !again.said.join(" ").contains("Nothing has changed"), "{:?}", again.said);
+    sent_nothing(&again, &went);
+}
+
+/// NO PAGE OF THE FEED IS ASKED FOR FROM BEFORE THE NEWEST NAME, and nothing
+/// that came in is sent again, however many files stand behind it: a continue
+/// of a large look costs what is left of it, beside the reading back.
+#[test]
+fn a_continue_asks_for_no_more_than_it_needs() {
+    let bench = Bench::new();
+    let files: Vec<(String, Vec<u8>)> = (0..60).map(|k| (format!("d{}/f{k:03}.txt", k % 7), format!("the {k}th\n").into_bytes())).collect();
+    let folder = bench.folder("many", &files.iter().map(|(path, bytes)| (path.as_str(), &bytes[..])).collect::<Vec<_>>());
+    let (stopped, before) = bench.made_as(&look_at(&folder), ended_after(TITLED + 1 + 3 * 57 + 2), &mut Hand::of(&bench));
+    assert_eq!(stopped.next, Some(Next::Continue), "{:?}", stopped.said);
+    let tree = stopped.tree.clone().expect("a tree");
+    let names = before.iter().filter(|went| went.op() == "make_link" && went.wrote() && went.frame.to_string().contains(T_PATH));
+    let newest = names.filter_map(|went| went.answer["at"].as_u64()).max().expect("a name's position");
+    let (whole, went) = bench.made(&going_on(&look_at(&folder)));
+    assert_eq!(whole.ending, Ending::Landed, "{:?}", whole.said);
+    let since: Vec<u64> = went.iter().filter_map(|went| went.line.strip_prefix("GET /changes?since=")).map(|rest| rest.split('&').next().expect("a position").parse().expect("a number")).collect();
+    assert!(newest > 0 && !since.is_empty() && since.iter().all(|since| *since + 1 >= newest), "from {newest} on: {since:?}");
+    let ops: Vec<&str> = writes(&went).iter().map(|went| went.op()).collect();
+    assert_eq!((ops.iter().filter(|op| **op == "insert").count(), ops.iter().filter(|op| **op == "create_new_document").count()), (0, 2), "{ops:?}");
+    assert_eq!(bench.holds(&tree).len(), 60);
 }
 
 /// A stopped import is given up by its source or by its tree's address: the
-/// tree is on no list any more, and the answer says what stays. A run that was
-/// still at work meets it before its snapshot, and makes no state.
+/// tree is on no list any more, and what stays is said before it and counted
+/// after. A run that was still at work meets it before its snapshot, and makes
+/// no state.
 #[test]
 fn an_import_given_up_is_on_no_list_and_one_at_work_makes_no_state() {
     let bench = Bench::new();
     let give_up = |which: &Stopped| {
         let (board, went) = bench.wired(passes());
         let mut hand = Hand::of(&bench);
-        let answer = abandon(&board, which, &mut hand.at(&board));
+        let answer = abandon(&board, which, &Settings::default(), &mut hand.at(&board));
         let went = went.lock().unwrap().clone();
         (answer, went, hand.told)
     };
@@ -1845,8 +2018,21 @@ fn an_import_given_up_is_on_no_list_and_one_at_work_makes_no_state() {
     let (tree, record) = (stopped.tree.clone().expect("a tree"), stopped.record.clone().expect("a record"));
     let (answer, went, told) = give_up(&of_it);
     assert_eq!((answer.ending, answer.exit_code(), answer.tree.as_ref(), writes(&went).len()), (Ending::Done, 0, Some(&tree), 1), "{:?}", answer.said);
-    assert!(told[0].starts_with("What landed of this import stays on this board for good, private, and counts against 1.0.1: ") && told[0].contains(&record), "{told:?}");
-    assert!(answer.said.join("\n").contains("This account has 300 bytes of files on the board that nothing names, what this import sent among them. The board lets them go by 20"), "{:?}", answer.said);
+    // Before it: what stays and for whose eyes, that no room is freed and what
+    // the account has used, that no import goes on, and whether a run is at
+    // work.
+    let before = told.join("\n");
+    for part in [&format!("What this import brought in stays on this board for good, private: the tree {tree}, one empty page") as &str, &record, "whoever runs this board can read it", "To give it up frees none of their room: 1.0.1 has used 300 bytes in all, 0 bytes by what its records name and 300 bytes sent and not named yet.", "No import goes on with this tree afterwards. The next one of the same source begins anew.", "No run holds this folder now."] {
+        let part = part.trim_end_matches(", one empty page");
+        assert!(before.contains(part), "{part}: {before}");
+    }
+    // After it, as it then stands, with the figures that the board has.
+    let after = answer.said.join("\n");
+    for part in ["What it brought in stays on this board for good, private: ", "No uploaded file stays with it", "1 uploaded file more, 300 bytes, is named by nothing in this account, and the board lets it go by 20", "brings in no words after the giving up but those already on their way"] {
+        assert!(after.contains(part), "{part}: {after}");
+    }
+    let expires = bench.deposits().deposits[0].expires;
+    assert_eq!(answer.stays, Some(Stays { uploaded: Some((0, 0)), let_go: Some((1, 300, Some(expires))) }));
     assert!(listed(&bench).is_empty());
 
     // The folder can be brought in again, and a whole tree is not given up.
@@ -1880,7 +2066,8 @@ fn an_import_given_up_is_on_no_list_and_one_at_work_makes_no_state() {
     };
     let (answer, went) = bench.made_as(&look_at(&live), judge, &mut Hand::of(&bench));
     assert_eq!((answer.ending, answer.exit_code(), answer.snapshot.as_ref()), (Ending::Stopped, 3, None), "{:?}", answer.said);
-    assert!(answer.said[0].contains("given up while this import went on"), "{:?}", answer.said);
+    assert!(answer.said[0].contains("given up while this import went on") && answer.next == Some(Next::Begin), "{:?}", answer.said);
+    assert!(answer.said[0].contains(&format!("`skep import {} --private --name live`", live.display())), "the line that began it: {:?}", answer.said);
     assert!(!went.iter().any(|went| went.op() == "make_link" && went.frame.to_string().contains(T_SNAPSHOT)));
     assert_eq!(listed(&bench).len(), 1, "the whole one alone");
 }
@@ -1987,8 +2174,8 @@ fn one_folder_is_given_the_same_state_on_two_boards() {
 /// named and nothing is written, and where a file has come, gone or changed, or
 /// an option differs, another is made beside it, the older one named in the
 /// plan. A record the folder lacks, or one of an older look, is written anew;
-/// and a path the record names comes in again, whatever a `.gitignore` written
-/// since says of it.
+/// and a file that a line written since leaves out comes in no more, though the
+/// older look took it (TREE-RECORD-1873).
 #[test]
 fn a_second_look_is_made_only_where_something_differs() {
     let bench = Bench::new();
@@ -1998,7 +2185,7 @@ fn a_second_look_is_made_only_where_something_differs() {
         let since = head(&bench);
         let (answer, went) = bench.made(wanted);
         assert_eq!((answer.ending, answer.exit_code(), answer.tree.as_deref()), (Ending::Unchanged, 0, Some(look)), "{what}: {:?}", answer.said);
-        assert_eq!(answer.said[0], format!("Nothing has changed since your look {look}. Nothing was written."));
+        assert_eq!(answer.said[0], format!("Nothing has changed since your look {look}. Nothing was written on the board."));
         assert!(answer.said[1].contains("it pins nothing"));
         sent_nothing(&answer, &went);
         assert!(written(&bench, since).is_empty(), "{what}");
@@ -2009,7 +2196,7 @@ fn a_second_look_is_made_only_where_something_differs() {
     assert_eq!(first.ending, Ending::Landed, "{:?}", first.said);
     assert!(!hand.plans[0].said().iter().any(|line| line.contains("Your look")), "none stands before it");
     let mut look = first.tree.clone().expect("a tree");
-    let config = |at: &Path| [".skep/config", ".skep/files"].map(|name| fs::read(at.join(name)).expect("it reads"));
+    let config = |at: &Path| fs::read(at.join(".skep/config")).expect("it reads");
     let older = config(&folder);
     unchanged(&wanted, &look, "nothing changed");
     // Under a lower cap for one file, and as a plan.
@@ -2048,39 +2235,70 @@ fn a_second_look_is_made_only_where_something_differs() {
 
     fs::remove_dir_all(folder.join(".skep")).expect("the test's own folder");
     unchanged(&other, &look, "no record in the folder");
-    assert_eq!(recorded(&folder).files.expect("the list").len(), 3);
-    for (name, bytes) in ["config", "files"].iter().zip(&older) {
-        fs::write(folder.join(".skep").join(name), bytes).expect("written");
-    }
+    fs::write(folder.join(".skep/config"), &older).expect("written");
     assert_eq!(recorded(&folder).config.tree, first.tree.expect("a tree"));
     unchanged(&other, &look, "the record of an older look");
-    // A line written since leaves out nothing that the record names.
+    // A line written since is gone by, whatever an older look took.
     fs::write(folder.join(".gitignore"), "c.txt\nnotes\n").expect("written");
     fs::write(folder.join("notes"), "mine\n").expect("written");
     again(&other, &mut look, "an ignore file has come");
-    assert_eq!(bench.holds(&look).keys().map(String::as_str).collect::<Vec<_>>(), [".gitignore", "a.txt", "c.txt", "logo.png"]);
+    assert_eq!(bench.holds(&look).keys().map(String::as_str).collect::<Vec<_>>(), [".gitignore", "a.txt", "logo.png"]);
 }
 
-/// What a look lacks for want of an upload has come once the board takes them;
-/// what a board that takes none would leave out has not gone.
+/// WHAT A BOARD'S OWN SETTING KEEPS OUT HAS NOT GONE, and a finished look's
+/// files are not sent again. Once a board has closed its uploads an unchanged
+/// folder stays unchanged; a text that changed makes a second look, whose
+/// picture the first one holds, though its lease is over and every place for an
+/// upload is taken; and a picture that was redrawn stops it, with the line that
+/// goes on without it.
 #[test]
-fn a_look_that_lacks_a_file_for_want_of_an_upload_is_made_anew_once_they_are_taken() {
-    let mut bench = Bench::taking(no_uploads());
-    let folder = bench.folder("made", &[("a.txt", b"one\n"), ("logo.png", &binary(300, 1))]);
+fn a_second_look_sends_no_file_again_and_is_stopped_by_a_new_one_where_uploads_are_closed() {
+    let mut bench = Bench::new();
+    let folder = bench.folder("made", &[("a.txt", b"one\n"), ("logo.png", &binary(300, 1)), ("same.png", &binary(301, 1))]);
     let wanted = look_at(&folder);
     let (first, _) = bench.landed(&wanted);
-    assert_eq!(bench.holds(first.tree.as_deref().expect("a tree")).len(), 1);
-    assert_eq!(bench.made(&wanted).0.ending, Ending::Unchanged);
-
-    bench.again(MediaOptions::default());
-    let (second, went) = bench.landed(&wanted);
-    assert_eq!((bench.holds(second.tree.as_deref().expect("a tree")).len(), begun(&went)), (2, 1));
-    assert_ne!(first.tree, second.tree);
-
     bench.again(no_uploads());
-    let (third, went) = bench.made(&wanted);
-    assert_eq!((third.ending, third.tree), (Ending::Unchanged, second.tree), "{:?}", third.said);
-    assert!(writes(&went).is_empty());
+    let (second, went) = bench.made(&wanted);
+    assert_eq!((second.ending, &second.tree, writes(&went).len()), (Ending::Unchanged, &first.tree, 0), "{:?}", second.said);
+
+    put(&folder.join("a.txt"), b"two\n");
+    let (second, went) = bench.landed(&wanted);
+    assert_ne!(second.tree, first.tree);
+    assert_eq!((begun(&went), bench.holds(second.tree.as_deref().expect("a tree"))["logo.png"].1.len()), (0, 300));
+
+    put(&folder.join("logo.png"), &binary(300, 9));
+    let (refused, went) = bench.made(&wanted);
+    assert_eq!((refused.ending, refused.exit_code(), &refused.next), (Ending::Refused, 3, &Some(Next::Without(vec![b"/logo.png".to_vec()]))), "{:?}", refused.said);
+    assert!(refused.said[0].contains("1 of these files needs one: logo.png."), "the one that is still to be sent: {:?}", refused.said);
+    sent_nothing(&refused, &went);
+
+    // Every place taken stops nothing where no file is to be sent.
+    bench.again(MediaOptions::default());
+    (0..8).for_each(|_| drop(upload::create(&bench.board(), Some(&bench.bare), 1000).expect("an upload begins")));
+    put(&folder.join("logo.png"), &binary(300, 1));
+    put(&folder.join("a.txt"), b"three\n");
+    let mut hand = Hand::of(&bench);
+    let (third, went) = bench.made_as(&wanted, passes(), &mut hand);
+    assert_eq!((third.ending, begun(&went), hand.asked.len()), (Ending::Landed, 0, 0), "{:?}", third.said);
+    assert!(hand.plans[0].said().iter().any(|line| line == "Of that, 601 bytes are on this board already, in a record of the same source, and would not be sent again."), "{:?}", hand.plans[0].said());
+}
+
+/// A CHANGE THAT A LOWERED CAP KEEPS OUT is named as one, and makes no look for
+/// itself alone (TREE-RECORD-1836); beside another change the file is in
+/// neither.
+#[test]
+fn a_change_that_a_lowered_cap_keeps_out_is_named_and_makes_no_look() {
+    let bench = Bench::new();
+    let folder = bench.folder("made", &[("a.txt", b"one\n"), ("logo.png", &binary(300, 1))]);
+    let (first, _) = bench.landed(&look_at(&folder));
+    let lowered = Wanted { rule: Rule::new(Vec::new(), Vec::new(), 100).expect("no pattern"), ..look_at(&folder) };
+    let (same, _) = bench.made(&lowered);
+    assert!(same.ending == Ending::Unchanged && same.said[0].starts_with("Nothing has changed"), "{:?}", same.said);
+    put(&folder.join("logo.png"), &binary(300, 2));
+    let (answer, went) = bench.made(&lowered);
+    assert_eq!((answer.ending, &answer.tree, &answer.differing_files[..]), (Ending::Unchanged, &first.tree, &["logo.png".to_string()][..]), "{:?}", answer.said);
+    assert!(answer.said[0].starts_with("Changed since your look ") && answer.said[0].contains("logo.png") && !answer.said[0].contains("Nothing has changed"), "{:?}", answer.said);
+    sent_nothing(&answer, &went);
 }
 
 /// Of two looks at one folder the newest is the one whose snapshot landed
@@ -2196,7 +2414,8 @@ fn a_commit_is_one_look_unless_the_options_differ() {
         git(&folder, &["commit", "-q", "-a", "-m", "two"]);
         let (stopped, _) = bench.made_as(&at("main"), ended_after(8), &mut Hand::of(&bench));
         assert_eq!(stopped.next, Some(Next::Continue), "{:?}", stopped.said);
-        assert_eq!(bench.made(&at("main")).0.next, Some(Next::Continue));
+        assert_eq!(bench.made(&at("main")).0.next, None);
+        assert!(stopped.next_line().expect("a line").contains(&format!("--git {} --continue", git(&folder, &["rev-parse", "HEAD"]))), "by its id: {:?}", stopped.next_line());
         let (whole, _) = bench.made(&going_on(&at("main")));
         assert_eq!((whole.ending, whole.tree), (Ending::Landed, stopped.tree), "{:?}", whole.said);
         no_record();
@@ -2204,7 +2423,7 @@ fn a_commit_is_one_look_unless_the_options_differ() {
         git(&folder, &["commit", "-q", "--allow-empty", "-m", "three"]);
         let (stopped, _) = bench.made_as(&at("main"), ended_after(8), &mut Hand::of(&bench));
         let (board, _) = bench.wired(passes());
-        let given_up = abandon(&board, &Stopped::Of(at("HEAD").source), &mut Hand::of(&bench).at(&board));
+        let given_up = abandon(&board, &Stopped::Of(at("HEAD").source), &Settings::default(), &mut Hand::of(&bench).at(&board));
         assert_eq!((given_up.ending, given_up.tree), (Ending::Done, stopped.tree), "{:?}", given_up.said);
         no_record();
     });

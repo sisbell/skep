@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Export | Command::Allow), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow), "`{}`", row.command);
         if let Some(name) = row.operands.first() {
             let opening = format!("  {}:", row.command);
             let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));
@@ -164,9 +164,10 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
     ] {
         assert!(parse(argv(line)).is_ok(), "{line:?} parses");
     }
-    let Parsed::CommandLine(c) = parse(argv(&["trees", "--account", "1.0.1", "--json"])).unwrap() else { panic!() };
-    assert_eq!((c.command, c.command.verb(), c.operand(), c.value("--account")), (Command::Trees, "trees", None, Some("1.0.1")));
-    assert_eq!(refusal(&["trees", "1.0.1"]), "unknown argument `1.0.1`");
+    let Parsed::CommandLine(c) = parse(argv(&["trees", "1.0.1", "--json"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.command.verb(), c.operand()), (Command::Trees, "trees", Some("1.0.1")));
+    assert_eq!(refusal(&["trees", "--account", "1.0.1"]), "`--account` is not a flag of `trees`: the account is typed as the first argument");
+    assert_eq!(refusal(&["trees", "1.0.1", "1.0.2"]), "`trees` takes one <account>: `1.0.1` is given, and `1.0.2` is a second");
     assert_eq!(refusal(&["import", "folder", "--git"]), "--git needs a value");
     assert_eq!(refusal(&["import", "folder", "--git", "-n"]), "--git needs a value, and `-n` is a flag");
     assert_eq!(refusal(&["import", "a", "b"]), "`import` takes one <folder>: `a` is given, and `b` is a second");
@@ -204,6 +205,29 @@ fn the_help_of_export_says_what_is_asked_again_by_the_figures_it_goes_by() {
     ] {
         assert!(help.contains(&says), "{says}: {help}");
     }
+}
+
+/// The help says at which answers a busy board is asked again under an import
+/// and how often, by the figures that the library goes by.
+#[test]
+fn the_help_of_import_says_what_is_asked_again_by_the_figures_it_goes_by() {
+    use skep_client::board::PAUSES;
+    use skep_client::media::Patience;
+    let help = HELP.split_once("\n  import       ").expect("its row").1.split_once("\n  trees ").expect("its end").0;
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (patience, millis) = (Patience::of_an_act(), PAUSES.map(|pause| pause.as_millis()));
+    assert_eq!((patience.asks, PAUSES.len()), (Some(3), 3));
+    let files: Vec<u128> = (0..3).map(|n| (patience.pause * 2u32.pow(n)).min(patience.longest_pause).as_millis()).collect();
+    for says in [
+        format!("three times, after {}, {} and {} milliseconds, and at the requests that send a file or fetch one after {}, {} and {}", millis[0], millis[1], millis[2], files[0], files[1], files[2]),
+        "a 503 of any name but index_failed".to_string(),
+        "durability".to_string(),
+        "index_rebuilding".to_string(),
+    ] {
+        assert!(help.contains(&says), "{says}: {help}");
+    }
+    // Who reads a look is said here as everywhere.
+    assert!(help.contains(&skep_client::tree::plan::said::who_reads(None)), "{help}");
 }
 
 #[test]

@@ -702,6 +702,24 @@ fn two_names_for_one_file_that_both_go_are_nobodys_edit() {
     });
 }
 
+/// A folder was deleted by hand, a killed run put the file in under another
+/// spelling of its name, and somebody edits that: on the way to a state that has
+/// neither, the edit is kept with the text that it was made from.
+#[test]
+fn an_edit_under_a_folders_new_spelling_keeps_its_own_base() {
+    let states = States::of(&[&[("LIB/util.py", Is::Text("one\n")), ("keep", Is::Text("k\n"))], &[("Lib/util.py", Is::Text("two\n")), ("keep", Is::Text("k two\n"))], &[("keep", Is::Text("k two\n"))]]);
+    let folder = states.folder("out");
+    states.exported(0, &folder);
+    fs::remove_dir_all(folder.join("LIB")).expect("deleted by hand");
+    let kills = Hooked::by(|_, doing, _: &Path| if doing == Doing::Enter && folder.join("Lib/util.py").exists() { resume_unwind(Box::new(Killed)) } else { Ok(()) });
+    assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &kills))).is_err());
+    drop(kills);
+    put(&folder.join("Lib/util.py"), b"two\nmine\n");
+    let answer = states.exported(2, &folder);
+    let bases: Vec<_> = answer.kept_files.iter().map(|row| row.copy.base.as_ref().map(|made| made.entry.path.clone())).collect();
+    assert_eq!((bases, aside(&folder)), (vec![Some("Lib/util.py".to_string())], vec![b"two\nmine\n".to_vec()]), "{:?}", answer.said);
+}
+
 /// A folder comes back after the plan was made, into one that the state spells
 /// otherwise: what stands in the way of the state's file is then skep's own older
 /// one, and nobody's; and an edit made in it meanwhile is kept with its base, or left and

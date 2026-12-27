@@ -382,7 +382,8 @@ pub(super) fn found_as<'p>(held: &Held, path: &str, others: impl Iterator<Item =
 }
 
 /// Returns which of `paths`, all of which find the file at `at`, speaks of it:
-/// the one whose entry has it as it is, or else the one that is spelled so.
+/// the one whose entry has it as it is, or else the one that is spelled so, with
+/// the folders above it where one is.
 fn truest<'p>(held: &Held, at: &Spelled, paths: &[(&'p str, Option<&File>)]) -> Result<&'p str, Fault> {
     if let [(path, _)] = paths {
         return Ok(path);
@@ -392,6 +393,11 @@ fn truest<'p>(held: &Held, at: &Spelled, paths: &[(&'p str, Option<&File>)]) -> 
             if read(held, path)?.is_some_and(|reading| reading.is(entry)) {
                 return Ok(path);
             }
+        }
+    }
+    for (path, _) in paths {
+        if is_listed(held, path)? {
+            return Ok(path);
         }
     }
     Ok(paths.iter().find(|(path, _)| at.1 == cut(path).1).unwrap_or(&paths[0]).0)

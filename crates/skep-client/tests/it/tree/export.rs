@@ -1041,6 +1041,17 @@ fn a_folder_that_is_not_this_trees_is_refused_with_the_way_on() {
     says("a board made again", &folder, &[&other[..12], &chain[..12], "made at the same address before this one was", "Export into a new folder"]);
     fs::write(&config, as_it_was.replace(&chain, &other).replace(&origin, "http://127.0.0.1:9")).expect("it is written");
     says("another board", &folder, &["on another board, http://127.0.0.1:9", &origin]);
+    // What the record holds is its writer's word, and stays in its line.
+    let forged = |text: &str| {
+        let answer = refused(text, &folder, || states.exports(0, &folder));
+        assert!(answer.said[0].contains("x\\n  next: y") && !answer.said.iter().any(|said| said.contains('\n')), "{:?}", answer.said);
+    };
+    fs::write(&config, as_it_was.replace(&chain, &other).replace(&origin, "x\\n  next: y")).expect("it is written");
+    forged("a board with a line of its own");
+    with("\"change\":null", "\"change\":\"x\\n  next: y\"");
+    forged("a change with a line of its own");
+    with("\"change\":null", "\"change\":null,\"x\\n  next: y\":1");
+    forged("a member with a line of its own");
     with(&format!("\"tree\":\"{}\"", states.tree), "\"tree\":\"1.0.1.0.77\"");
     says("another tree", &folder, &["1.0.1.0.77", &states.tree, "into a new folder"]);
     with("\"change\":null", "\"change\":\"1.0.1.0.99\"");
@@ -1350,10 +1361,11 @@ fn a_stored_file_that_does_not_come_ends_the_export_by_what_kept_it() {
         assert_eq!((lost.path.as_str(), lost.file.as_ref().map(|cell| cell.size), lost.commit.clone()), ("logo.png", Some(8), Some(format!("{:040x}", 2))));
         assert!(lost.why.contains(says) && answer.said[1].contains(&blake3::hash(b"\x89PNG\0two").to_hex().to_string()), "{:?}", answer.said);
     }
-    let answer = refused("cut short", &folder, || exports(Box::new(|_| Some(Ok(Response { status: 200, headers: Headers::default(), body: b"\x89P".to_vec() })))));
-    assert!(answer.said[1].contains("broke off after 2 of the file's 8 bytes"), "{:?}", answer.said);
-
     let before = all_of(&folder);
+    // A line that breaks each time says nothing of the file.
+    let broken = exports(Box::new(|_| Some(Ok(Response { status: 200, headers: Headers::default(), body: b"\x89P".to_vec() }))));
+    assert_eq!((broken.ending, broken.exit_code(), &broken.next, all_of(&folder) == before), (Ending::Stopped, 4, &Some(Next::Same), true), "{:?}", broken.said);
+    assert!(broken.said[1].contains("each time it was asked for the line broke, the last time after 2 bytes") && broken.refused_paths[0].file.is_none(), "{:?}", broken.said);
     let gone = exports(Box::new(|_| Some(Err(DialError::Connect("no connection".into())))));
     assert_eq!((gone.ending, gone.exit_code(), &gone.next, gone.halt.is_some()), (Ending::Stopped, 4, &Some(Next::Same), true), "{:?}", gone.said);
     assert_eq!(all_of(&folder), before);

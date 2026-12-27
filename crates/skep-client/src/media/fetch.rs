@@ -45,7 +45,7 @@ const MARGIN: Duration = Duration::from_secs(15);
 
 /// How long the refusal of a fetch may take to arrive, a document of a few
 /// words.
-const REFUSAL: Duration = Duration::from_secs(30);
+pub const REFUSAL: Duration = Duration::from_secs(30);
 
 /// Why a fetch gave no file.
 #[derive(Debug, Clone, PartialEq)]

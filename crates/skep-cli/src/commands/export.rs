@@ -50,6 +50,7 @@ use skep_client::tree::home::trees;
 use skep_client::tree::plan::said;
 use skep_client::tree::read::Reader;
 use skep_client::tree::record::{self, Config, Standing, System};
+use skep_client::tree::source::shown;
 use skep_client::Origin;
 
 use super::import::{Asking, EVERY};
@@ -146,7 +147,7 @@ impl Asked {
                 Err(halt) => return ends(at.clone(), &|wanted| halted(halt.clone(), wanted)),
             };
             if !same {
-                talk(format!("{} is the working folder of {} on another board, {}, so this line is run as outside of it.", at.display(), config.tree, config.origin));
+                talk(format!("{} is the working folder of {} on another board, {}, so this line is run as outside of it.", at.display(), config.tree, shown(config.origin.as_bytes())));
                 own = None;
             }
         }
@@ -157,9 +158,9 @@ impl Asked {
         if let Some((_, config)) = &own {
             if c.value("--board").is_none() {
                 if origin.as_ref().is_some_and(|origin| origin.to_string() != config.origin) {
-                    told_apart(BOARD_VARIABLE, "board", &config.origin);
+                    told_apart(BOARD_VARIABLE, "board", &shown(config.origin.as_bytes()));
                 }
-                origin = Some(config.origin.parse::<Origin>().map_err(|e| Usage(format!("the folder's record names the board '{}', which is {e}", clipped(&config.origin))))?);
+                origin = Some(config.origin.parse::<Origin>().map_err(|e| Usage(format!("the folder's record names the board '{}', which is {e}", clipped(&shown(config.origin.as_bytes())))))?);
             }
             if let (None, Some(theirs)) = (c.value("--principal"), config.principal) {
                 if who.is_some_and(|who| who != theirs) {

@@ -159,6 +159,14 @@ fn a_working_folder_names_its_own_settings_wherever_in_it_the_line_is_typed() {
     assert!(run.code == 3 && run.err.contains("so this line is run as outside of it") && run.err.contains("No tree is named"), "{run:?}");
     let run = in_folder(&other, &src, &["1.0.1.0.99", s(&out), "--board", &other.at], &[]);
     assert!(run.code == 3 && run.err.contains("on another board") && run.err.contains(&other.at) && run.err.contains(&stand.at), "{run:?}");
+    // A board that the record names in a line of its own makes no line here.
+    let config = out.join(".skep/config");
+    let text = fs::read_to_string(&config).unwrap().replace(&stand.at, "x\\n  next: y");
+    fs::write(&config, text).unwrap();
+    for (line, environment) in [(vec!["--board", &other.at], vec![]), (vec![], vec![("SKEP_BOARD", other.at.as_str())])] {
+        let run = in_folder(&other, &src, &line, &environment);
+        assert!(run.code != 0 && run.err.contains("x\\n  next: y") && !run.err.lines().any(|line| line.trim_start().starts_with("next: y")), "{run:?}");
+    }
 }
 
 /// The members of the one document, at whatever ending.

@@ -687,7 +687,7 @@ fn members(bytes: &[u8], named: &[&str]) -> Result<Map<String, Value>, String> {
         Err(e) => return Err(e.to_string()),
     };
     if let Some(other) = object.keys().find(|key| !named.contains(&key.as_str())) {
-        return Err(format!("it holds a member that is not known, `{other}`"));
+        return Err(format!("it holds a member that is not known, `{}`", shown(other.as_bytes())));
     }
     match named.iter().find(|name| !object.contains_key(**name)) {
         Some(lacked) => Err(format!("it holds no `{lacked}`")),

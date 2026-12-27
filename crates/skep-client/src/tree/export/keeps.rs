@@ -166,10 +166,12 @@ fn skeps_own(trial: &Dir, names: &Names, refused: &mut Vec<RefusedPath>) -> Resu
     Ok(())
 }
 
-/// Tries the executable bit, where the state has a file that may be run.
+/// Tries the executable bit, where the state has a file that may be run. It is
+/// the owner's bit alone that is asked of, so the two files that try it are the
+/// owner's alone.
 fn modes_kept(trial: &Dir, names: &Names, filesystem: &dyn Filesystem, refused: &mut Vec<RefusedPath>) -> Result<(), Fault> {
     let runs = |entry: &Entry| matches!(entry, Entry::File(file) if file.executable.is_some());
-    let [plain, run] = [("plain", 0o666, false), ("run", 0o777, true)].map(|(name, mode, executable)| {
+    let [plain, run] = [("plain", 0o600, false), ("run", 0o700, true)].map(|(name, mode, executable)| {
         let (own, at) = (OsStr::new(name), trial.at().join(name));
         let seen = trial.new_file(own, mode).and_then(|_| trial.look(own));
         seen.map(|seen| (filesystem.mode(&at, seen.mode) & 0o100 != 0) == executable).map_err(disk(&at, "made"))

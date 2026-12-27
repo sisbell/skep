@@ -55,6 +55,8 @@ fn what_is_kept_where_it_stands_is_refused_all_at_once() {
         for (path, says) in [("changes.txt", "mounted by itself"), ("deep", "holds nothing once this state is written"), ("deep/er/goes.txt", "has the sticky bit, and this file is another user's, whose number is 4711"), ("file", "no number in this container"), ("new name.txt", "mounted by itself")] {
             assert!(why[path].contains(says) && why[path].contains("or export the tree into a new folder instead"), "{path}: {}", why[path]);
         }
+        // Nobody but root gives a file away on Linux.
+        assert!(why["deep/er/goes.txt"].contains("Have root give it to you, by `chown`, or have that bit taken off the folder, by `chmod -t`"), "{}", why["deep/er/goes.txt"]);
         assert_eq!(answer.document(None)["refused_paths"].as_array().map(Vec::len), Some(5));
     }
     // And that way on ends well.

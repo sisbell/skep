@@ -503,8 +503,8 @@ fn why_kept(keeps: Keeps, folder: bool, within: &str) -> String {
     let what = if folder { "folder" } else { "file" };
     match keeps {
         Keeps::Mounted => format!("it is mounted by itself, so nothing may move it or put another file in its place. {}", unmounted("it")),
-        Keeps::Sticky { owner } => format!("{around} has the sticky bit, and this {what} is another user's, whose number is {owner}: only they, the owner of that folder or root may move it. Have one of them give it to you, by `chown`, or take that bit off the folder, by `chmod -t`, and run the same line again; {OR_A_NEW_FOLDER}"),
-        Keeps::Unnumbered => format!("this {what} is of a user or a group that has no number in this container, so nobody in it may move it. Have it given to you from outside the container, by `chown`, and run the same line again; {OR_A_NEW_FOLDER}"),
+        Keeps::Sticky { owner } => format!("{around} has the sticky bit, and this {what} is another user's, whose number is {owner}: only they, the owner of that folder or root may move it. Have root give it to you, by `chown`, or have that bit taken off the folder, by `chmod -t`, which the owner of the folder can do and root, and run the same line again; {OR_A_NEW_FOLDER}"),
+        Keeps::Unnumbered => format!("this {what} is of a user or a group that has no number in this container, so nobody in it may move it. Have root give it to you from outside the container, by `chown`, and run the same line again; {OR_A_NEW_FOLDER}"),
     }
 }
 

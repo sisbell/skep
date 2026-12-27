@@ -871,7 +871,7 @@ fn of_this_board(board: &Board, config: &Config) -> Result<bool, Stop> {
 }
 
 fn another_boards(at: &Path, config: &Config) -> String {
-    format!("{0} is the working folder of {1} on another board, {2}: a folder is one tree's. Where that board is gone, move {0}/.skep out of the folder, and run the same line again.", at.display(), config.tree, config.origin)
+    format!("{0} is the working folder of {1} on another board, {2}: a folder is one tree's. Where that board is gone, move {0}/.skep out of the folder, and run the same line again.", at.display(), config.tree, shown(config.origin.as_bytes()))
 }
 
 /// Returns whether the tree that the folder at `at` is of is a published one.

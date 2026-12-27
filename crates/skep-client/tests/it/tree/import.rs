@@ -1970,6 +1970,12 @@ fn one_folder_is_given_the_same_state_on_two_boards() {
     let (refused, went) = two.made(&look_at(&folder));
     assert!(refused.ending == Ending::Refused && refused.said[0].contains("on another board"), "{:?}", refused.said);
     sent_nothing(&refused, &went);
+    // Whatever that record calls its board stays in the one line.
+    let config = folder.join(".skep/config");
+    let text = fs::read_to_string(&config).expect("it reads").replace(&one.origin().to_string(), "x\\n  next: y");
+    fs::write(&config, text).expect("it is written");
+    let (refused, _) = two.made(&look_at(&folder));
+    assert!(refused.said[0].contains("x\\n  next: y") && !refused.said[0].contains('\n'), "{:?}", refused.said);
     fs::remove_dir_all(folder.join(".skep")).expect("the test's own folder");
     let (second, _) = two.landed(&look_at(&folder));
     assert_eq!((two.holds(second.tree.as_deref().expect("a tree")), said(&two, &second)), (holds, statement));

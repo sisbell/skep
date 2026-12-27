@@ -177,7 +177,8 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
 /// that does not stand is said not to (TREE-RECORD-1284).
 #[test]
 fn the_help_of_export_says_what_is_asked_again_by_the_figures_it_goes_by() {
-    use skep_client::media::fetch::{Fetcher, TRIES};
+    use skep_client::dial::longest_head;
+    use skep_client::media::fetch::{Fetcher, REFUSAL, TRIES};
     use skep_client::media::Patience;
     use skep_client::tree::read::PAUSES;
     let help = HELP.split_once("\n  export       ").expect("its row").1.split_once("\n  allow ").expect("its end").0;
@@ -197,6 +198,7 @@ fn the_help_of_export_says_what_is_asked_again_by_the_figures_it_goes_by() {
         format!("pauses that begin at {} milliseconds and double up to {} seconds, {times} times, for {} seconds in all", patience.pause.as_millis(), patience.longest_pause.as_secs(), patience.pauses.as_secs()),
         format!("breaks or falls silent, {TRIES} times in all"),
         format!("{} seconds and one more for each 256 KiB", fetcher.longest(0).as_secs()),
+        format!("head is not whole within {} seconds and one more for each 256 KiB, or a refusal that is not within {};", longest_head(0).as_secs(), REFUSAL.as_secs()),
         "fetch_busy".to_string(),
         "are asked once".to_string(),
     ] {

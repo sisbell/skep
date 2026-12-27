@@ -138,6 +138,12 @@ pub fn first_wait(awaited: u64) -> Duration {
     IO_TIMEOUT + stream_allowance(awaited)
 }
 
+/// Returns how long the streamed form waits for the head of such an answer to
+/// come whole, in a dialer of the bounds that [`PlainHttp::new`] gives it.
+pub fn longest_head(awaited: u64) -> Duration {
+    first_wait(awaited) + EXCHANGE_BOUND
+}
+
 /// Returns the time that `bytes` take at [`STREAM_BYTES_PER_SECOND`], in whole
 /// seconds.
 fn stream_allowance(bytes: u64) -> Duration {

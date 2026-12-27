@@ -873,7 +873,9 @@ usage: skep <command> [flags]
                asked once, so a board that is busy at one of them stops the
                run; and a fetch that is not over within the time that its file
                is given, 775 seconds and one more for each 256 KiB, stops it
-               too; a published tree is read with no key; which kind the tree
+               too, and so does an answer whose head is not whole within 52
+               seconds and one more for each 256 KiB, or a refusal that is
+               not within 30; a published tree is read with no key; which kind the tree
                is it says, and what changes it: a published one is changed
                through skep, and a private one is a look, in which nothing is;
                it writes nothing on the board; no person door

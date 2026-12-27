@@ -438,7 +438,8 @@ stopped is listed with where it stopped, and one of the caller's own with the
 line that goes on with it, with where that is typed, and the line that gives it
 up; the latter alone where the tree has no label yet. Typed in a folder that has
 a `.skep/`, or beneath one, it takes the board and the person from there where
-the line names none.
+the line names none. A board that stays busy ends it with exit 3, and one that
+gives no answer with exit 4.
 
 `allow` lets one exact value past the check for secrets, where it is no secret
 or is a dead one (SOURCE-CLIENT-1687). `skep allow <draft>`, by the draft's

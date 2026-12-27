@@ -185,6 +185,19 @@ impl Halt {
         Halt::Halt(Face { state: state.into(), cause: cause.into(), act: act.into(), path: Some(path.into()) })
     }
 
+    /// Returns in one line what a request came to that the board did not carry
+    /// out.
+    ///
+    /// What came in the place of the board's answer is no word of the board's,
+    /// and a failure of the board's own refuses nothing.
+    pub fn in_a_line(&self) -> String {
+        match self {
+            Halt::Refused(refused) if !refused.is_the_boards() => format!("in the place of the board's answer came a {} that is not its own", refused.status),
+            Halt::Refused(refused) if refused.status >= 500 && !refused.is_busy() => format!("the board failed on a request: it answered {} `{}`", refused.status, refused.token()),
+            halt => halt.to_string().lines().next().unwrap_or_default().to_string(),
+        }
+    }
+
     /// Returns §2.3's exit code for this member of the family.
     ///
     /// The code is 3 for a halt and for the block, 1 for the board's

@@ -31,13 +31,14 @@
 //!
 //! A secret that stands in a tree's name is struck out of all that is printed.
 //!
-//! It writes nothing. A read that fails ends it with no row, by the halt's own
-//! exit, so that no list stands which a failed read made short; a board that is
-//! busy is asked again first, as at an import.
+//! It writes nothing. A read that fails ends it with no row, so that no list
+//! stands which a failed read made short; a board that is busy is asked again
+//! first, as at an import, and where it stays so the list ends 3
+//! (SOURCE-CLIENT-1640). It ends 4 where no answer of the board's came.
 
 use serde_json::{json, Value};
 use skep_client::address::account_of;
-use skep_client::board::Board;
+use skep_client::board::{Board, PAUSES};
 use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
 use skep_client::halt::Halt;
 use skep_client::leak_gate::OwnSecrets;
@@ -106,7 +107,7 @@ pub fn trees(c: &CommandLine) -> Result<(), Stop> {
     } else {
         Asks::Signed
     };
-    let session = if let Asks::Signed = asks { Some(asking.session()?) } else { None };
+    let session = if let Asks::Signed = asks { Some(asking.session().map_err(ends)?) } else { None };
     let own = session.as_ref().map(|session| session.account().to_string());
     let of_the_folder = record.as_ref().and_then(|config| account_of(&config.tree));
     let listed = match named.or_else(|| own.clone()).or(of_the_folder) {
@@ -123,7 +124,7 @@ pub fn trees(c: &CommandLine) -> Result<(), Stop> {
     };
     // A session the board did not close lapses by itself, and the list stands.
     let closed = session.and_then(|session| session.close().err());
-    let list = listed?;
+    let list = listed.map_err(ends)?;
     prints(c, &list, &store)?;
     for line in without_secrets(secrets(&store).beside(None), says(&list, own.as_deref(), &asks)) {
         talk(line);
@@ -200,6 +201,19 @@ fn halt(refusal: Refusal) -> Halt {
         Refusal::Halt(halt) => halt,
         refusal => Halt::face("the trees were not listed", refusal.to_string(), "nothing was written; run the same line again"),
     }
+}
+
+/// Returns how a list ends that a request of it came to `halt`: the list only
+/// reads, so what the board did not answer has changed nothing.
+fn ends(halt: Halt) -> Stop {
+    let (more, code) = match &halt {
+        Halt::Refused(refused) if refused.is_busy() && refused.is_the_boards() => (format!(" It was asked again {} times, to the same end.", PAUSES.len()), 3),
+        Halt::Refused(refused) if refused.status >= 500 => (String::new(), 4),
+        Halt::Dial(fault) if fault.reached() => (String::new(), 4),
+        _ => return halt.into(),
+    };
+    let what = if code == 3 { "the board is busy, so the trees were not listed".to_string() } else { format!("the trees were not listed: {}", halt.in_a_line()) };
+    Stop::Ended { said: format!("{what}.{more} Nothing is changed by that: the same line can be run again."), code }
 }
 
 /// Says how many trees stand there, and the ways on from those that stopped.

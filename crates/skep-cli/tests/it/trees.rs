@@ -215,3 +215,32 @@ fn a_board_that_does_not_answer_gives_no_list() {
         assert!([1, 3, 4].contains(&run.code) && run.out.is_empty() && !run.err.contains("holds no tree"), "{run:?}");
     }
 }
+
+/// A BOARD THAT STAYS BUSY refuses nothing: the list ends 3 once it was asked
+/// four times, at whichever request; and what a gateway says in the board's
+/// place is no refusal of the board's either, and ends 4. No list stands.
+#[test]
+fn a_busy_board_ends_a_list_by_three() {
+    let stand = crate::import::Stand::new();
+    for (request, status, body, code, says) in [
+        ("GET /challenge", 503, r#"{"error":"index_rebuilding"}"#, 3, "the board is busy"),
+        ("POST /op", 503, r#"{"error":"scan_busy"}"#, 3, "It was asked again 3 times, to the same end."),
+        ("POST /op", 504, "<html>", 4, "in the place of the board's answer came a 504 that is not its own"),
+        ("POST /op", 500, r#"{"error":"internal_panic"}"#, 4, "the board failed on a request: it answered 500 `internal_panic`"),
+    ] {
+        let asked = Arc::new(Mutex::new(0));
+        let counted = Arc::clone(&asked);
+        stand.under(move |line, _| {
+            if !line.starts_with(request) {
+                return Passing::On;
+            }
+            *counted.lock().unwrap() += 1;
+            Passing::Answered(status, body.to_string())
+        });
+        let run = skep(&["trees", "--board", &stand.at, "--dir", s(&stand.store)], &[], None);
+        assert!(run.code == code && run.out.is_empty() && run.err.contains(says) && !run.err.contains("refused"), "{request} {status}: {run:?}");
+        if code == 3 {
+            assert_eq!(*asked.lock().unwrap(), 4, "{request}");
+        }
+    }
+}

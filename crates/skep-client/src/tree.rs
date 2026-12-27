@@ -11,8 +11,8 @@
 //! import of it would bring in; and whoever wants a tree's files on a disk has
 //! a state of it written into a folder, and that folder brought up to date.
 //!
-//! Its ten parts, each knowing the ones before it alone, but for one leaf of
-//! the eighth that the sixth uses:
+//! Its eleven parts, each knowing the ones before it alone, but for one leaf of
+//! the eighth that the third uses:
 //!
 //! - [`names`]: the names of a state as a value, by path, by document and by
 //!   link, and which published words a later act may name again.
@@ -20,21 +20,23 @@
 //!   pieces, the check that it is well formed, the fold of a chain, the
 //!   difference of two states, and how a writer cuts one into pieces. It
 //!   reads nothing.
+//! - [`source`]: a project's files, read from a folder or a git commit.
+//! - [`record`]: what skep keeps in a working folder, its lock, and the
+//!   exchange of two files.
 //! - [`read`]: the reader over a board: the finds, a file's bytes, and what
 //!   is kept between reads.
 //! - [`home`]: whose a tree is and what it is called, as links, and the list
 //!   of an account's trees.
 //! - [`snapshot`]: a state's pieces and its snapshot, as links, and a state
 //!   read back before its snapshot is written.
-//! - [`source`]: a project's files, read from a folder or a git commit.
-//! - [`record`]: what skep keeps in a working folder, its lock, and the
-//!   exchange of two files.
 //! - [`plan`]: what an import of a source would bring in, and make, as one
 //!   value.
-//! - [`import`]: the import itself, as a private tree; the going on with one
-//!   that stopped, and the giving up.
+//! - [`allow`]: what the check for secrets finds in a folder's files or a
+//!   commit's, for their owner to let one value of it past.
 //! - [`export`]: a state written into a folder, and what a person changed there
 //!   kept.
+//! - [`import`]: the import itself, as a private tree; the going on with one
+//!   that stopped, and the giving up.
 //!
 //! Beneath [`record`] and [`export`] stands `dir`, a folder held open and what
 //! is done in it by its handle: nothing of a working folder is changed by a path.

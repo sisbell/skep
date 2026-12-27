@@ -862,10 +862,21 @@ usage: skep <command> [flags]
                it is left and named; whatever keeps the folder from being
                brought to the state whole is found and said before any of it
                is touched; a run that was stopped is finished by the same
-               line; a published tree is read with no key; which kind the
-               tree is it says, and what changes it: a published one is
-               changed through skep, and a private one is a look, in which
-               nothing is; it writes nothing on the board; no person door
+               line; a board that is busy, which it says by a 503 of any name
+               but index_failed, is asked again at every read of the tree,
+               three times, after 200, 500 and 1000 milliseconds; at a stored
+               file's fetch, where it answers fetch_busy, after pauses that
+               begin at 200 milliseconds and double up to 5 seconds, 28 times,
+               for 120 seconds in all; the fetch is made anew too where its
+               line breaks or falls silent, 3 times in all; the requests that
+               open the session and the first read, of the board's chain, are
+               asked once, so a board that is busy at one of them stops the
+               run; and a fetch that is not over within the time that its file
+               is given, 775 seconds and one more for each 256 KiB, stops it
+               too; a published tree is read with no key; which kind the tree
+               is it says, and what changes it: a published one is changed
+               through skep, and a private one is a look, in which nothing is;
+               it writes nothing on the board; no person door
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
                <draft>, or a file's or a folder's path; you never type the

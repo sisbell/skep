@@ -176,6 +176,35 @@ fn import_takes_its_folder_and_its_patterns_in_the_order_given() {
 /// The help holds git's words beside skep's, each row by its text, and a verb
 /// that does not stand is said not to (TREE-RECORD-1284).
 #[test]
+fn the_help_of_export_says_what_is_asked_again_by_the_figures_it_goes_by() {
+    use skep_client::media::fetch::{Fetcher, TRIES};
+    use skep_client::media::Patience;
+    use skep_client::tree::read::PAUSES;
+    let help = HELP.split_once("\n  export       ").expect("its row").1.split_once("\n  allow ").expect("its end").0;
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    let patience = Patience::default();
+    // The pauses of a fetch as the library makes them.
+    let (mut left, mut next, mut times) = (patience.pauses, patience.pause, 0);
+    while !left.is_zero() {
+        let pause = next.min(left);
+        (left, next, times) = (left - pause, (pause * 2).min(patience.longest_pause), times + 1);
+    }
+    let board = skep_client::board::Board::new("http://127.0.0.1:1".parse().expect("an origin"), skep_client::dial::PlainHttp::new());
+    let fetcher = Fetcher::new(&board, None);
+    assert_eq!((PAUSES.len(), fetcher.longest(256 * 1024 * 60) - fetcher.longest(0)), (3, std::time::Duration::from_secs(60)));
+    for says in [
+        format!("three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis()),
+        format!("pauses that begin at {} milliseconds and double up to {} seconds, {times} times, for {} seconds in all", patience.pause.as_millis(), patience.longest_pause.as_secs(), patience.pauses.as_secs()),
+        format!("breaks or falls silent, {TRIES} times in all"),
+        format!("{} seconds and one more for each 256 KiB", fetcher.longest(0).as_secs()),
+        "fetch_busy".to_string(),
+        "are asked once".to_string(),
+    ] {
+        assert!(help.contains(&says), "{says}: {help}");
+    }
+}
+
+#[test]
 fn the_help_sets_gits_words_beside_skeps() {
     let table = HELP.split_once("\ngit's words beside skep's, at an import and at an export:\n").expect("the table").1.split_once("\n\n").expect("its end").0;
     let mut rows: Vec<String> = Vec::new();

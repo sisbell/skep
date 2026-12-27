@@ -150,10 +150,19 @@ its end.
   many, they go through one builder for the crate. A program refuses to
   start on a data directory other users can read. It names the directory,
   the mode found and the act that fixes it, and repairs nothing.
+  One kind is excepted: the files and the folders of a tree that an export
+  writes. They are a project's own, and have the modes that git's checkout
+  gives. That is what the person's umask leaves of `0666`, and of `0777` for
+  a folder and for a file that may be run. A staged file has that mode from its
+  making, behind a folder of `0700`. Every folder that skep keeps under
+  `.skep`, and `.skep` itself, stays `0700`. Every file that skep keeps there
+  for itself stays `0600`. A person's file set aside there keeps the mode it
+  had.
   **Holds it:**
   - `skep_kernel::journal::segment` and `skep_blobs::blobs` (`dir_builder`, `file_options`)
   - `skep_util::file` (every file it makes, at the mode its caller hands in: the daemon's line files, the blob logs, the client's and the shell's files)
   - `skep_client::search::directory` and `skep_provision::statedir`
+  - `skep_client::tree::dir` (`new_file`, `new_folder`, at the mode its caller hands in), and the four sites of the exception over it: `skep_client::tree::export` (`MadeFolders`), `skep_client::tree::export::stage` (`Staging::write`, `rid_of`) and `skep_client::tree::export::install` (`way_to`)
   - `crates/skepd/src/main.rs` (the loose-directory refusal)
 
   **Checked by:**
@@ -161,6 +170,7 @@ its end.
   - `crates/skep-kernel/tests/it/modes.rs` and `crates/skep-blobs/tests/it/modes.rs`
   - `crates/skepd/tests/it/modes.rs` (`every_directory_and_file_the_board_creates_is_owner_only_under_a_loose_umask`, `a_loose_data_directory_is_refused_before_the_open_and_a_tight_one_admitted`)
   - `crates/skep-client/src/store/tests.rs` (`generate_writes_once_under_the_modes`)
+  - `crates/skep-client/tests/it/tree/export.rs` (`a_look_is_written_out_as_it_was_brought_in`) and `crates/skep-client/tests/it/tree/export/kept.rs` (`what_is_staged_and_what_is_set_aside_is_open_to_its_owner_alone`)
 
   **Closed:** #283.
 - **SP-8 A refusal decidable by reading runs before the first write, and

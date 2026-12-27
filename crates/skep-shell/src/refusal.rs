@@ -236,7 +236,7 @@ impl Name {
     ///
     /// The library's `Fault::TreeRecord`, at the open, at each read again and
     /// at the confirm, nothing sent; the detail names the `draft` and the
-    /// `tree`.
+    /// `tree`, `null` where no link of the board's says which that is.
     pub const TREE_RECORD: Name = Name("tree_record");
     /// A board answer the publication's reader cannot read.
     ///

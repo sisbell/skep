@@ -267,9 +267,10 @@ fn a_shot_too_large_for_one_request_is_refused_with_its_size() {
     );
     let read = dialer.names();
     assert!(
-        !read.iter().any(|o| ["retrieve_v", "retrieve_i", "publish"].contains(&o.as_str())),
+        !read.iter().any(|o| ["retrieve_v", "publish"].contains(&o.as_str())),
         "{read:?}"
     );
+    assert_eq!(dialer.frames("retrieve_i"), [first_words(&[D, S])], "the first words alone, by which a file tree's record is told");
     let mut w = draft_landing_world();
     for k in 1..=3 {
         w.values.insert((S.to_string(), k), Val::Atom("x".repeat(3 << 20)));
@@ -643,8 +644,8 @@ fn a_draft_the_merger_may_not_read_is_refused_unreadable_before_any_write() {
     );
     assert_eq!(
         dialer.ops(),
-        ["window_ftt", "find_links_ftt", "doc_metadata"],
-        "the merger's newest record for the key, by the links of the kind to the daughter, the one side but the head, then the search for a file tree's title link leading from X, then the one read of X, as it stands"
+        ["window_ftt", "find_links_ftt", "retrieve_i", "doc_metadata"],
+        "the merger's newest record for the key, by the links of the kind to the daughter, the one side but the head, then the search for a file tree's title link leading from X and the read of its own first word, which is not theirs to read, then the one read of X, as it stands"
     );
     nothing_sent("a landing into X");
     dialer.clear();

@@ -166,7 +166,7 @@ impl Window {
 
 /// Marks each part of `windows` whose words stand in one of `records`, the
 /// file trees' records by their documents ([`Part::tree_record`]).
-pub(crate) fn in_tree_records(windows: &mut [Window], records: &BTreeMap<String, String>) {
+pub(crate) fn in_tree_records(windows: &mut [Window], records: &BTreeMap<String, Option<String>>) {
     for window in windows {
         let held = trunk_of(&window.origin.to_string()).is_some_and(|origin| records.contains_key(&origin));
         for part in &mut window.parts {

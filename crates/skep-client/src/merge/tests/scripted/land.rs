@@ -96,7 +96,7 @@ fn the_shot_frame_and_its_body_are_byte_checked() {
     // the draft's by the I-addresses its image served. Then the line the
     // draft's words will stand on, for the check for secrets.
     assert_eq!(value_reads(&dialer), [vec![(format!("{D}.2"), 1, 4), (format!("{D}.2"), 10, 7)], line_before_the_drafts_words()]);
-    assert_eq!(dialer.frames("retrieve_i"), [crate::board::frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])]);
+    assert_eq!(dialer.frames("retrieve_i"), [first_words(&[D, S]), crate::board::frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])]);
     assert!(dialer.ops().iter().all(|o| !o.starts_with("at:")), "nothing read at a position: {:?}", dialer.ops());
     assert_eq!(
         *position,
@@ -1505,7 +1505,7 @@ fn the_shot_names_its_change_against_the_head_and_signs_it_with_the_stretch_row(
     // No word of the head is read to be sent: the draft's three alone, by
     // address. The head's are read once, as the line the draft's will stand on.
     assert_eq!(value_reads(&dialer), [line_before_the_drafts_words()]);
-    assert_eq!(dialer.frames("retrieve_i"), [crate::board::frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])]);
+    assert_eq!(dialer.frames("retrieve_i"), [first_words(&[D, S]), crate::board::frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])]);
     // The member, born from the head with the stretch replaced.
     let member = dialer.world().docs.get(&address.to_string()).unwrap().clone();
     assert_eq!(member.ispans, vec![ispan(D, 1, 4), ispan(Z, 1, 5), ispan(D, 5, 10)], "M, the draft's text re-minted beside D's own");
@@ -1565,9 +1565,9 @@ fn the_draft_landing_is_one_set_arrangement_typed_at_the_composition_and_writes_
         "{ops:?}"
     );
     assert_eq!(
-        ops[..4],
-        ["window_ftt", "find_links_ftt", "doc_metadata", "set_arrangement"],
-        "the merger's newest record for the key — the links of the kind to the draft, the one side but the head, none standing — then the search for a file tree's title link leading from the draft, which finds none, then the draft's base, read as it stands, then the one write: {ops:?}"
+        ops[..5],
+        ["window_ftt", "find_links_ftt", "retrieve_i", "doc_metadata", "set_arrangement"],
+        "the merger's newest record for the key — the links of the kind to the draft, the one side but the head, none standing — then the search for a file tree's title link leading from the draft, which finds none, and the draft's own first word, which no import wrote, then the draft's base, read as it stands, then the one write: {ops:?}"
     );
     assert!(ops.iter().all(|o| !o.starts_with("at:")), "nothing read at a position: {ops:?}");
     // The draft holds M; the base re-recorded on the head at the extent

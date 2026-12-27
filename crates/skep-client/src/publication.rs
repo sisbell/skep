@@ -517,8 +517,8 @@ pub enum Fault {
         /// The document: the rendering draft, one `also` names, or the
         /// published document the draft would become the next version of.
         draft: Address,
-        /// The tree whose record it is.
-        tree: Address,
+        /// The tree whose record it is, where a link of the board's says so.
+        tree: Option<Address>,
     },
     /// The board answered a document this client cannot read as the frame's
     /// answer; `op` the frame, `body` the answer, clipped, or what of it does
@@ -557,7 +557,8 @@ impl fmt::Display for Fault {
             Fault::Busy => f.write_str("the board was busy (scan_busy or history_busy) past the bounded reissues; nothing was published"),
             Fault::SelectionNotArranged { index } => write!(f, "the draft no longer arranges the selection's ispan {index} whole at one place"),
             Fault::OnlyMergeRecords { draft } => write!(f, "{draft} holds only merge records, and they stay private — there is nothing in it to publish"),
-            Fault::TreeRecord { draft, tree } => write!(f, "{draft} is the record of the file tree {tree}, which only an import publishes; nothing was published"),
+            Fault::TreeRecord { draft, tree: Some(tree) } => write!(f, "{draft} is the record of the file tree {tree}, which only an import publishes; nothing was published"),
+            Fault::TreeRecord { draft, tree: None } => write!(f, "{draft} is the record of an import's file tree, which only an import publishes; nothing was published"),
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
             Fault::Unanswered(unanswered) => write!(f, "{unanswered}; nothing was published"),
             Fault::Halt(h) => h.fmt(f),
@@ -590,18 +591,24 @@ pub(crate) fn is_busy(code: &str) -> bool {
 /// tree or in its owner's documents. A title homed in the document whose words
 /// it leads from is any document's own, and tells nothing. A designation or a
 /// title since retracted still tells: giving a tree up changes no word of its
-/// record. Between the mint of a record's draft and its tree's title link
-/// nothing on the board ties the two, and a draft of that stretch is answered
-/// as no record.
+/// record.
 ///
-/// One search asks for the titles leading from every document at once, and one
-/// more asks at each tree so named whether it is designated.
+/// It is told by its own first word too, whether or not those links stand: a
+/// look's draft begins with the list of what its import took ([`SOURCE_TOOK`]),
+/// or with the statement of the act, and that word keeps its address whatever
+/// becomes of the draft (TREE-RECORD-1373). So from its first word on a draft
+/// is known for a record, before anything on the board ties it to a tree; the
+/// tree is then not known, and stands as `None`.
+///
+/// One search asks for the titles leading from every document at once, one more
+/// asks at each tree so named whether it is designated, and one read asks for
+/// the first word of each document that no title told of.
 ///
 /// # Errors
 ///
 /// The reads' faults: a search that was not answered never says that a
 /// document is no record (SP-14).
-pub(crate) fn tree_records(door: &Door<'_>, documents: &BTreeSet<String>) -> Result<BTreeMap<String, String>, Fault> {
+pub(crate) fn tree_records(door: &Door<'_>, documents: &BTreeSet<String>) -> Result<BTreeMap<String, Option<String>>, Fault> {
     let mut out = BTreeMap::new();
     let title = frames::unit_span(T_TITLE);
     let titled = title.as_array().cloned().unwrap_or_default();
@@ -615,11 +622,49 @@ pub(crate) fn tree_records(door: &Door<'_>, documents: &BTreeSet<String>) -> Res
             let Some(value) = door.link(&hit)?.filter(|value| value.typed_exactly(T_TITLE) && value.to_exactly(tree)) else { continue };
             let led: BTreeSet<String> = value.from.iter().filter_map(|span| trunk_of(&span.start)).filter(|led| led != tree && documents.contains(led) && !out.contains_key(led)).collect();
             if !led.is_empty() && designated(door, tree)? {
-                out.extend(led.into_iter().map(|document| (document, tree.to_string())));
+                out.extend(led.into_iter().map(|document| (document, Some(tree.to_string()))));
             }
         }
     }
+    let untold: Vec<&String> = documents.iter().filter(|document| !out.contains_key(*document)).collect();
+    for asked in untold.chunks(FIRST_WORDS) {
+        out.extend(begins_as_a_record(door, asked)?.into_iter().map(|document| (document, None)));
+    }
     Ok(out)
+}
+
+/// The `type` of the atoms that hold the list of what an import took, which
+/// stands ahead of a look's record in the draft of its words
+/// (TREE-RECORD-1025).
+pub(crate) const SOURCE_TOOK: &str = "source_took";
+
+/// How many documents' first words one read asks for: a list's part is up to a
+/// mebibyte.
+const FIRST_WORDS: usize = 16;
+
+/// Returns those of `documents` whose own first word is an import's: the list
+/// of what it took, or a record's statement, which names the act.
+///
+/// A document that has no word of its own, and one that is not this reader's to
+/// read, is no record of this person's to publish.
+fn begins_as_a_record(door: &Door<'_>, documents: &[&String]) -> Result<Vec<String>, Fault> {
+    let first: Vec<String> = documents.iter().map(|document| format!("{document}.0.1.1")).collect();
+    let frame = frames::retrieve_i(&first.iter().map(|at| (at.as_str(), 1)).collect::<Vec<_>>());
+    let answer = door.read(&frame)?;
+    if let Some(rejection) = Rejection::of(&answer) {
+        // One of several that cannot be read hides no other's.
+        return match documents {
+            [_, _, ..] => documents.iter().map(|document| begins_as_a_record(door, &[document])).collect::<Result<Vec<_>, _>>().map(|found| found.concat()),
+            _ if matches!(rejection.key(), "withheld" | "no_value" | "doc_not_registered") => Ok(Vec::new()),
+            _ => Err(door.refuse(documents.first().map_or("", |document| document.as_str()), &rejection, &answer)),
+        };
+    }
+    let values = answers::i_delivery_values(&answer).filter(|values| values.len() == documents.len()).ok_or_else(|| shape(&frame, &answer))?;
+    let is_an_imports = |value: Vec<u8>| {
+        let Ok(value) = serde_json::from_slice::<Value>(&value) else { return false };
+        value["type"] == SOURCE_TOOK || value["type"] == "snapshot" && value["act"].is_string()
+    };
+    Ok(documents.iter().zip(values).filter_map(|(document, value)| value.is_some_and(is_an_imports).then(|| (*document).clone())).collect())
 }
 
 /// Returns whether a designation names `home` a file tree, retracted or not.
@@ -632,7 +677,11 @@ fn designated(door: &Door<'_>, home: &str) -> Result<bool, Fault> {
             return Ok(true);
         }
     }
-    Ok(false)
+    // One that was taken back is in no search. A tree is designated by the
+    // first link that is homed in it, which still says so where it is read by
+    // its address.
+    let first = format!("{home}.0.2.1");
+    Ok(door.link(&first)?.is_some_and(|value| value.typed_exactly(T_TREE_DESIGNATION) && value.to_exactly(home)))
 }
 
 /// Refuses a publication one of whose own `documents` is a file tree's record
@@ -649,8 +698,8 @@ pub(crate) fn no_tree_record<'d>(door: &Door<'_>, documents: impl IntoIterator<I
 }
 
 /// Refuses the first of `documents` that `records` names.
-fn first_record(documents: &[String], records: &BTreeMap<String, String>) -> Result<(), Fault> {
-    let named = documents.iter().find_map(|document| Some((parse_address(document)?, parse_address(records.get(document)?)?)));
+fn first_record(documents: &[String], records: &BTreeMap<String, Option<String>>) -> Result<(), Fault> {
+    let named = documents.iter().find_map(|document| Some((parse_address(document)?, records.get(document)?.as_deref().and_then(parse_address))));
     named.map_or(Ok(()), |(draft, tree)| Err(Fault::TreeRecord { draft, tree }))
 }
 

@@ -846,7 +846,10 @@ fn a_clean_act_asks_nothing_of_lines_and_strangers_links_cost_nothing() {
     take();
     assert_eq!(published(&p, &draft_of(board, &bare, "plain words\n"), 12), Ok(Vec::new()));
     let clean = take();
-    assert!(!clean.iter().any(|one| one.contains(T_ALLOW_LINE) || one.starts_with("key_set") || one.starts_with("retrieve_i")), "{clean:?}");
+    assert!(!clean.iter().any(|one| one.contains(T_ALLOW_LINE) || one.starts_with("key_set")), "{clean:?}");
+    // The first words of the documents alone, at the opening and at the build,
+    // by which the record of a file tree is told.
+    assert_eq!(clean.iter().filter(|one| one.starts_with("retrieve_i")).count(), 2, "{clean:?}");
     let page = format!("a page {} \n", token("X5Y6"));
     let draft = draft_of(board, &bare, &page);
     let line = line_of(let_pass(board, &session, &device, &draft, 0).unwrap_or_else(|e| panic!("{e}")));

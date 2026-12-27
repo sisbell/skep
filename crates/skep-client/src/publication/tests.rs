@@ -782,6 +782,23 @@ impl World {
                 Ok(reply(200, json!({"resp": "edition_claims", "as_of": position, "claims": rows})))
             }
             "publish" => self.publish(frame),
+            // Each value by its own permanent address, one an address.
+            "retrieve_i" => {
+                let value = |span: &Value| {
+                    let (origin, n) = span["start"].as_str().and_then(|at| at.rsplit_once(".0.1.")).expect("a content address");
+                    let key = (origin.to_string(), n.parse::<u64>().expect("an ordinal"));
+                    match (self.atoms.get(&key), self.values.get(&key)) {
+                        (Some(atom), _) => json!({"start": span["start"], "width": "1", "value": {"atom": atom}}),
+                        (None, Some(byte)) => json!({"start": span["start"], "width": "1", "value": {"hex": format!("{byte:02x}")}}),
+                        (None, None) => json!({"start": span["start"], "width": "1", "value": null}),
+                    }
+                };
+                let spans = frame["spans"].as_array().expect("spans");
+                if let Some(doc) = spans.iter().filter_map(|span| span["start"].as_str()?.rsplit_once(".0.1.")).map(|(origin, _)| origin).find(|origin| self.docs.contains_key(*origin) && !self.readable(origin)) {
+                    return Ok(rejected("withheld", json!({"site": {"addr": doc}})));
+                }
+                Ok(reply(200, json!({"resp": "i_delivery", "as_of": position, "items": spans.iter().map(value).collect::<Vec<Value>>()})))
+            }
             // The price read: the scripted figures under the tag, read at
             // the head — nothing of the frame is priced here, the cells pin
             // what the composition makes of the board's answer.
@@ -1591,7 +1608,7 @@ fn the_enumeration_reads_in_order_and_keeps_the_owned_homes_links_on_the_words()
     assert_eq!(e.frames[0], ("image", 2), "the extent and one image");
     assert_eq!(e.frames[1], ("merge_records", 1), "the atoms of the draft's own ispan, one read; the edition's words and the window's none");
     assert_eq!(e.frames[2], ("windows", 2), "the window's origin's state and one four-set over the records homed in O, which finds none");
-    assert_eq!(e.frames[3], ("tree_record", 1), "one search for a title link leading from the draft, the edition or the window's origin, which finds none");
+    assert_eq!(e.frames[3], ("tree_record", 2), "one search for a title link leading from the draft, the edition or the window's origin, which finds none, and one read of the first word of each");
     assert_eq!(e.frames[4], ("twins", 1), "one four-set over D's records from its own ispan, D's alone: no record names those words");
     assert!(e.twins.is_empty(), "{:?}", e.twins);
     assert_eq!(e.frames[5], ("find_links_v", 1), "ONE region read");
@@ -1852,7 +1869,7 @@ fn a_trees_record_is_published_by_no_hand() {
     let (dialer, _, _, _, p) = publisher_over(with_a_tree(world));
     let inputs = inputs();
     let (e, first) = enumeration_and_panel(&p, &inputs);
-    let refused = |draft: &str| Fault::TreeRecord { draft: a(draft), tree: a(TREE) };
+    let refused = |draft: &str| Fault::TreeRecord { draft: a(draft), tree: Some(a(TREE)) };
 
     title_from(&mut dialer.world(), D);
     dialer.clear();
@@ -1887,6 +1904,33 @@ fn a_trees_record_is_published_by_no_hand() {
     title_from(&mut world, D);
     let (_, _, _, _, p) = publisher_over(world);
     enumerate(&p, &inputs).expect("no tree's record");
+}
+
+/// A LOOK'S RECORD IS KNOWN BY ITS OWN FIRST WORD, before any link ties it to a
+/// tree and after the tree was given up (TREE-RECORD-1373): the list of what
+/// its import took, or the statement of the act. Words of the person's own at
+/// that place, and JSON that is neither, stop nothing.
+#[test]
+fn a_looks_record_is_published_by_no_hand_from_its_first_word_on() {
+    let (world, _) = World::base();
+    let first = world.next_fresh.get(D).copied().unwrap_or(1);
+    let said = |atom: &str| {
+        let (mut world, _) = World::base();
+        world.values.remove(&(D.to_string(), 1));
+        world.atom(D, 1, atom);
+        let (dialer, _, _, _, p) = publisher_over(world);
+        let answer = enumerate(&p, &inputs()).map(drop);
+        (answer, dialer.frames("publish").len())
+    };
+    assert!(first > 1, "the draft has words of its own");
+    let refused = Err(Fault::TreeRecord { draft: a(D), tree: None });
+    for atom in [r#"{"type":"source_took","part":1,"of":1,"files":[]}"#, r#"{"type":"snapshot","act":"first_import","source":"git"}"#] {
+        assert_eq!(said(atom), (refused.clone(), 0), "{atom}");
+    }
+    for atom in [r#"{"type":"snapshot"}"#, r#"{"type":"skep-note","act":"first_import"}"#, "no JSON"] {
+        assert_eq!(said(atom), (Ok(()), 0), "{atom}");
+    }
+    assert!(Fault::TreeRecord { draft: a(D), tree: None }.to_string().contains(D));
 }
 
 /// A passage of a file tree's record is not offered publish-first.
@@ -8257,7 +8301,7 @@ fn the_lines_around_new_words_cost_a_build_one_read() {
         let (e, panel) = enumeration_and_panel(&p, &inputs);
         let door = Door::new(p.board, p.token);
         let Built::Request(_) = request::build_with(&door, &p, &inputs, &e, &panel, &Confirmed::default()).expect("built") else { panic!("built") };
-        assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 1), ("lines", 1), ("price", 1)], "{n} new stretches");
+        assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 2), ("lines", 1), ("price", 1)], "{n} new stretches");
     }
 }
 

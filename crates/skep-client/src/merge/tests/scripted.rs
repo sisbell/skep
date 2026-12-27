@@ -2489,3 +2489,10 @@ fn file(w: &mut World, journal: &str, record: &Record, to: &[&str], at: Option<u
     });
     addr
 }
+
+/// The one read by which a landing tells that none of `documents` is a file
+/// tree's record: each one's own first word.
+fn first_words(documents: &[&str]) -> Value {
+    let first: Vec<String> = documents.iter().map(|document| format!("{document}.0.1.1")).collect();
+    crate::board::frames::retrieve_i(&first.iter().map(|at| (at.as_str(), 1)).collect::<Vec<_>>())
+}

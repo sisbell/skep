@@ -1269,7 +1269,7 @@ fn a_draft_at_a_position_retries_history_busy_then_refuses() {
     assert!(dialer.ops().iter().all(|o| !o.starts_with("at:")), "the shot reads nothing at a position: {:?}", dialer.ops());
     assert_eq!(
         dialer.frames("retrieve_i"),
-        [frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])],
+        [first_words(&[D, S]), frames::retrieve_i(&[(&format!("{S}.0.1.1"), 3)])],
         "the draft's words by the addresses its image served"
     );
     dialer.world().busy = 10;

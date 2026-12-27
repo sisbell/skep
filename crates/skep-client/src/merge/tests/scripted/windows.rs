@@ -573,8 +573,8 @@ fn a_window_origins_records_are_read_once_and_its_parts_words_together() {
         let Landed::Member { answers, .. } = &landed else { panic!("{landed:?}") };
         assert_eq!(
             (homed_in_f(&dialer), dialer.frames("retrieve_i").len()),
-            (2, 1),
-            "p = {p}: a find at the step and at the re-read, one read of every part's words: {:?}",
+            (2, 2),
+            "p = {p}: a find at the step and at the re-read, one read of every part's words behind the one of the documents' first words: {:?}",
             dialer.ops()
         );
         assert_eq!(

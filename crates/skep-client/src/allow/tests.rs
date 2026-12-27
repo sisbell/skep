@@ -118,10 +118,9 @@ fn a_value_is_listed_once_with_every_place() {
     assert!(!format!("{found:?}").contains(&one[4..30]), "and nothing prints it");
 }
 
-/// NOTHING HIDES BEHIND A VALUE THAT IS LET PASS. One of the same kind that lies
-/// wholly in it goes with it, being a part of the very bytes let pass; one of
-/// another kind there is stopped still, and so is one of the same kind that
-/// reaches out of it or stands beside it.
+/// NOTHING HIDES BEHIND A VALUE THAT IS LET PASS, nor in it: one that begins inside
+/// it is a secret of its own, of whichever kind, and is stopped until a line lets it
+/// pass by itself; and so is one that reaches out of it or stands beside it.
 #[test]
 fn what_stands_in_or_beside_a_value_let_pass_is_judged_by_itself() {
     let token = |end: &str| ["gh", "p_", &"a1B2c3d4E5f6g7H8i9J0k1L2m3N4o5P6q7R8"[..36 - end.len()], end].concat();
@@ -144,5 +143,7 @@ fn what_stands_in_or_beside_a_value_let_pass_is_judged_by_itself() {
     assert_eq!(judged(&format!("{one} {two}"), &[&one]), (vec![of_github], 1));
     assert_eq!(judged(&format!("{two}\n{one}\n{two}"), &[&one]), (vec![of_github, of_github], 1));
     assert_eq!(judged(&format!("{one}{two}"), &[&one]), (vec![of_github, of_github], 0), "two run together are another value");
-    assert_eq!(judged(&format!("{one}{two}"), &[&format!("{one}{two}")]), (vec![], 1), "which holds the second");
+    let row = format!("{one}{two}");
+    assert_eq!(judged(&row, &[&row]), (vec![of_github], 1), "and the second in it is one more, which nobody chose");
+    assert_eq!(judged(&row, &[&row, &two]), (vec![], 2));
 }

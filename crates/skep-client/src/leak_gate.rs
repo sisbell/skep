@@ -815,7 +815,7 @@ pub fn look_past(matter: Matter<'_>, lines: impl FnOnce() -> Lines) -> Result<An
 fn look_by(matter: Matter<'_>, judge: Judge<'_>, lines: impl FnOnce() -> Lines) -> Result<Answer, Stopped> {
     let (seen, passages, files) = seen(matter, judge);
     let lines = if seen.asks_for_lines() { lines() } else { Lines::none() };
-    let Sorted { matches, let_pass, failed } = sorted_out(seen.met, seen.failed, &lines, Covered::Pass);
+    let Sorted { matches, let_pass, failed } = sorted_out(seen.met, seen.failed, &lines);
     let unjudged: Vec<Unjudged> = failed.into_iter().map(|(place, _)| Unjudged::Failed(place)).chain(seen.unjudged).collect();
     if !matches.is_empty() || !unjudged.is_empty() {
         return Err(Stopped { matches, unjudged, unlooked: seen.unlooked, let_pass, lines: lines.read(), out: Out::Nothing });
@@ -839,12 +839,10 @@ pub(crate) struct InThing {
     pub(crate) unlooked: Vec<Unlooked>,
 }
 
-/// Looks through `matter` for the values in it that `lines` say of. One that lies
-/// inside another let pass is told by itself here, since it is stopped wherever
-/// it stands alone.
+/// Looks through `matter` for the values in it that `lines` say of.
 pub(crate) fn values_in(matter: Matter<'_>, lines: &Lines) -> InThing {
     let (seen, ..) = seen(matter, &by_the_list);
-    let Sorted { matches, let_pass, failed } = sorted_out(seen.met, seen.failed, lines, Covered::Told);
+    let Sorted { matches, let_pass, failed } = sorted_out(seen.met, seen.failed, lines);
     InThing { matches, let_pass, failed, unjudged: seen.unjudged, unlooked: seen.unlooked }
 }
 
@@ -908,15 +906,6 @@ fn seen<'a>(matter: Matter<'a>, judge: Judge<'a>) -> (Seen<'a>, Vec<Passage>, Ve
     (seen, passages, files.iter().map(|file| file.cell.clone()).collect())
 }
 
-/// What is done with a value that lies inside one let pass, of the same kind.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Covered {
-    /// It passes: every byte of it is a part of the exact value let pass.
-    Pass,
-    /// It is told, as it is stopped wherever it stands by itself.
-    Told,
-}
-
 /// What was met, sorted by the owner's lines.
 struct Sorted {
     matches: Vec<Match>,
@@ -928,15 +917,17 @@ struct Sorted {
 ///
 /// Each value is held against the lines by itself first, and only then is it
 /// decided which of two of one kind that lie over one another is told: so none
-/// goes by behind one let pass.
-fn sorted_out(met: Vec<Group>, failed: Vec<(Place, Option<Secret>)>, lines: &Lines, covered: Covered) -> Sorted {
+/// goes by behind one let pass. The same secret, met again by another form of its
+/// kind from its first byte on, goes with it; one that begins inside a value let
+/// pass is another, which the owner was shown by itself and did not choose.
+fn sorted_out(met: Vec<Group>, failed: Vec<(Place, Option<Secret>)>, lines: &Lines) -> Sorted {
     let mut sorted = Sorted { matches: Vec::new(), let_pass: Vec::new(), failed: Vec::new() };
     for group in met {
         let passes: Vec<Option<Address>> = group.met.iter().map(|(found, _)| found.whole.as_ref().and_then(|(_, whole)| lines.by(whole.bytes()))).collect();
         let passed: Vec<(Kind, Range<u64>)> = group.met.iter().zip(&passes).filter(|(_, by)| by.is_some()).filter_map(|((found, _), _)| Some((found.kind, found.stands_whole()?))).collect();
-        let lies_in_one = |found: &Found| {
-            let within = found.stands_whole().unwrap_or(found.at..found.end());
-            covered == Covered::Pass && passed.iter().any(|(kind, whole)| *kind == found.kind && whole.start <= within.start && within.end <= whole.end)
+        let is_one = |found: &Found| {
+            let stands = found.stands_whole().unwrap_or(found.at..found.end());
+            passed.iter().any(|(kind, whole)| *kind == found.kind && whole.start == stands.start && stands.end <= whole.end)
         };
         let (mut told, mut said): (HashMap<Kind, u64>, Vec<(Kind, Range<u64>)>) = (HashMap::new(), Vec::new());
         for ((found, place), by) in group.met.into_iter().zip(passes) {
@@ -949,7 +940,7 @@ fn sorted_out(met: Vec<Group>, failed: Vec<(Place, Option<Secret>)>, lines: &Lin
                 }
                 continue;
             }
-            if lies_in_one(&found) {
+            if is_one(&found) {
                 continue;
             }
             if group.one_text {
@@ -1217,8 +1208,11 @@ fn whole_in(text: &[u8], goes_on: bool, found: Found) -> Found {
         let whole = over_lines::whole_key(text, &met).or_else(|| (!goes_on).then(|| over_lines::key_with_no_end(text, &met)).flatten());
         return Found { whole: whole.map(|whole| (whole.start as u64, Secret::of(&text[whole]))), ..found };
     }
-    // A token at the very end of what was read may be a part of a longer one.
-    let cut = goes_on && found.stands_whole().is_some_and(|whole| whole.end == text.len() as u64);
+    // What stands at the very end of what was read may be a part of a longer one.
+    let cut = goes_on && found.stands_whole().is_some_and(|whole| match found.kind {
+        Kind::Address => !kinds::address_end(text, &(whole.start as usize..found.end() as usize + 1)).1,
+        _ => text[whole.end as usize..].iter().all(|byte| *byte == b'.'),
+    });
     if cut { Found { whole: None, ..found } } else { found }
 }
 

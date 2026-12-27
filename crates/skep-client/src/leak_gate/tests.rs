@@ -1,7 +1,7 @@
 //! The check over made-up values, each put together as the test runs: no file
 //! of this repository holds a whole one.
 
-use super::kinds::{holds_keys_by_name, Failed, Found, SERVICES};
+use super::kinds::{holds_keys_by_name, signs_of, Failed, Found, SERVICES, WIDEST_WORD};
 use super::*;
 use crate::board::frames;
 use crate::sheet::{group_hex, Facts, KeyFile, Label, Seed};
@@ -607,6 +607,93 @@ fn the_whole_of_a_secret_is_what_a_line_is_made_over() {
     for after in ["/main?x=1", " and", "\"", ""] {
         assert_eq!(whole(&format!("url postgres://admin:{password}@db.example.net{after}")), [Some(format!("postgres://admin:{password}@db.example.net"))], "{after:?}");
     }
+}
+
+/// An address of a made database whose password is `password`.
+fn an_address(password: &str) -> String {
+    ["postgres", "://admin:", password, "@db.example.net"].concat()
+}
+
+/// A PASSWORD THAT HOLDS AN `@` IS NO SHORTER ONE'S: a form ends it at the first,
+/// and a value cut there would let every password pass that begins like it. The
+/// host is the one behind the last `@` of what is written there, whatever sign
+/// stands between; and what the text says around an address is none of it, so that
+/// it is the same value wherever it stands.
+#[test]
+fn an_address_is_whole_whatever_its_password_holds() {
+    let whole = |text: &str| wholes(found(text.as_bytes()));
+    let passwords = ["hunter", "hunter@2024", "hunter@2024!Rk9x", "hunter@2024#a", "hunter@2024#b", "hunter@20/24", "hunter@20/25", "hunter@2024a", "hunter@20'24", "hunter@20\"\"24", "hunter@20\\\"24", "hunter@20é4"];
+    for one in passwords {
+        for (before, after) in [("", ""), ("x ", " y"), ("\"", "\""), ("url=\"", "/app?x=1\", \"mail\": \"me@example.org\""), ("see ", ". And me@example.org"), ("", ":5432/app\n"), ("(", ")"), ("**", "**"), ("", ",")] {
+            assert_eq!(whole(&format!("{before}{}{after}", an_address(one))), [Some(an_address(one))], "{one:?} between {before:?} and {after:?}");
+        }
+        for text in [format!("a page\n{} \nand more", an_address(one)), format!("a page\n\"{}\",\"me@example.org\"\n", an_address(one))] {
+            for cut in 0..=text.len() {
+                let parts = [&text.as_bytes()[..cut], &text.as_bytes()[cut..]];
+                assert_eq!(wholes(in_parts(&own(), &parts)), [Some(an_address(one))], "{one:?} cut at {cut} of {text:?}");
+            }
+        }
+    }
+    // One right behind another is another, and so is another host.
+    let two = format!("{},{}", an_address("hunter2"), an_address("hunter3"));
+    assert_eq!(whole(&two), [Some(an_address("hunter2")), Some(an_address("hunter3"))]);
+    let at = |host: &str| ["postgres", "://admin:hunter2@", host].concat();
+    assert_eq!(whole(&format!("{} {}", at("db_one/x"), at("db_two/x"))), [Some(at("db_one")), Some(at("db_two"))]);
+    // Where what was read ends, more of the password may follow.
+    let judged = |goes_on: bool| {
+        let run = format!("a page {}", an_address("hunter@2024"));
+        let mut passages = version(&[(true, run.as_bytes())]);
+        passages.extend(goes_on.then(|| Passage::withheld(Ispan::new(trunk(), 1, 3))));
+        look(Matter::of_version(&draft(), passages, &own(), &session())).expect_err("met").matches[0].whole().cloned()
+    };
+    assert_eq!((judged(false).is_some(), judged(true)), (true, None));
+}
+
+/// A TOKEN IS WHOLE BY THE SIGNS OF ITS OWN FORM, which are held here for good: a
+/// line that stands was made over a value that ended by them. A form's own signs
+/// go on in it, and none of another's; a full stop that ends it is the sentence's.
+/// No token has a whole in a row of them that never ends.
+#[test]
+fn a_token_ends_where_no_sign_of_its_form_follows() {
+    let signs: Vec<(&str, String)> = SERVICES.iter().map(|form| (form.name, String::from_utf8(signs_of(form.pattern)).expect("signs"))).filter(|(_, signs)| !signs.is_empty()).collect();
+    let expected = [
+        ("1password-service-account-token", "+/="),
+        ("authress-service-client-access-key", "+/="),
+        ("aws-amazon-bedrock-api-key-long-lived", "+/="),
+        ("aws-amazon-bedrock-api-key-short-lived", "+/="),
+        ("azure-ad-client-secret", ".~"),
+        ("duffel-api-token", "="),
+        ("flyio-access-token", "+/="),
+        ("frameio-api-token", "="),
+        ("grafana-api-key", "="),
+        ("grafana-cloud-api-token", "+/="),
+        ("hashicorp-tf-api-token", "="),
+        ("planetscale-api-token", "=."),
+        ("planetscale-oauth-token", "=."),
+        ("planetscale-password", "=."),
+        ("sendgrid-api-token", "=."),
+        ("sentry-org-token", "+/="),
+        ("sidekiq-sensitive-url", "/"),
+        ("slack-webhook-url", "+/"),
+    ];
+    assert_eq!(signs, expected.map(|(name, signs)| (name, signs.to_string())));
+
+    let whole = |text: &str| wholes(found(text.as_bytes()));
+    let of = |shape: &str| String::from_utf8(made(shape)).expect("letters");
+    let password = of("pscale_pw_{an:40}");
+    for (after, more) in [(".", ""), (". And", ""), (".b7", ".b7"), (".b7.c8=.", ".b7.c8="), ("/x", ""), (" ", "")] {
+        assert_eq!(whole(&format!("p: {password}{after}")), [Some(format!("{password}{more}"))], "{after:?}");
+    }
+    let token = String::from_utf8(token()).expect("letters");
+    for after in ["/x", "=", "+a", "~", ".b7"] {
+        assert_eq!(whole(&format!("{token}{after}")), [Some(token.clone())], "{after:?} is no sign of its form");
+    }
+    let row = token.repeat(600);
+    let all = whole(&row);
+    let (none, some): (Vec<_>, Vec<_>) = (all.iter().filter(|one| one.is_none()).collect(), all.iter().flatten().collect());
+    assert_eq!((all.len(), none.len() + some.len()), (600, 600), "each is told all the same");
+    assert!(none.len() > 150 && some.iter().all(|one| one.len() <= token.len() + WIDEST_WORD), "{} with no whole", none.len());
+    assert_eq!(all, wholes(in_parts(&own(), &row.as_bytes().chunks(5000).collect::<Vec<_>>())), "however it is read");
 }
 
 /// A SECRET THAT COMES IN PARTS IS THE SAME ONE, however the parts fall and

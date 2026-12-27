@@ -39,9 +39,22 @@
 //! two extents. The first is the one it is met by, and by it alone is decided
 //! whether a new word is a part of it and which of two is told. The second is
 //! the whole secret (`Found::whole`, PUB-2996), over which the owner's line is
-//! made: a private key as far as its closing line, an address from its scheme to
-//! its host, a token as far as its word goes, a file made to hold keys whole.
-//! Where its end was not seen there is none, and no line lets it pass.
+//! made. Where its end was not seen there is none, and no line lets it pass.
+//!
+//! **Where a value ends** is for good, since a line that stands was made over it:
+//!
+//! - a private key, at its closing line (`over_lines`);
+//! - a token, where its word does: at the first character that is no letter, no
+//!   digit, neither `_` nor `-`, and none of the signs that the values of its form
+//!   are written with (`signs_of`). A full stop that ends it is the sentence's.
+//!   So no longer token passes for one that it begins with;
+//! - an address, where its host does (`address_end`). The host is the one behind
+//!   the last `@` of what stands there with no space in it, up to the quotation
+//!   mark that was opened right before the address, or up to the next address. A
+//!   form ends a password at the first `@`, and a password may hold one: were the
+//!   value cut there, a line for one password would let every other pass that
+//!   begins like it;
+//! - a file made to hold keys, at its own end.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -313,9 +326,9 @@ struct Ready {
     regex: Regex,
     /// Whether a value of the form is one that is let by.
     lets_by: fn(&[u8]) -> bool,
-    /// Whether the values of the form are written in base64, whose signs a
-    /// longer one goes on by.
-    in_base64: bool,
+    /// The signs, beside letters, digits, `_` and `-`, that a longer value of the
+    /// form goes on by.
+    signs: Vec<u8>,
 }
 
 /// The whole list, ready to search by.
@@ -361,6 +374,15 @@ fn before_what_is_left(pattern: &str) -> String {
     if edge.is_empty() { value.to_string() } else { [value, LEFT, edge].concat() }
 }
 
+/// Returns the signs, beside letters, digits, `_` and `-`, that the values of the
+/// form `pattern` are written with: those in its lists of characters, less the
+/// lists of what may not follow a value, and the sign that fills up base64.
+pub(super) fn signs_of(pattern: &str) -> Vec<u8> {
+    let lists: Vec<&str> = pattern.split('[').skip(1).filter_map(|rest| rest.split_once(']')).map(|(list, _)| list).filter(|list| !list.starts_with('^')).collect();
+    let holds = |sign: &u8| lists.iter().any(|list| list.as_bytes().contains(sign)) || *sign == b'=' && pattern.contains("={");
+    b"+/=.~".iter().copied().filter(holds).collect()
+}
+
 /// Returns the list, made once in a process, or `None` where a form of it does
 /// not compile and so nothing can be judged by it.
 fn list() -> Option<&'static List> {
@@ -371,14 +393,14 @@ fn list() -> Option<&'static List> {
 fn compiled() -> Result<List, regex::Error> {
     let never: fn(&[u8]) -> bool = |_| false;
     let mut forms = vec![
-        Ready { kind: Kind::PrivateKey, value: Value::Whole, regex: ready(PRIVATE_KEY)?, lets_by: never, in_base64: false },
-        Ready { kind: Kind::KeyFile, value: Value::Whole, regex: ready(KEY_FILE)?, lets_by: never, in_base64: false },
-        Ready { kind: Kind::LinesKey, value: Value::Whole, regex: ready(&format!("{LINES_KEY}[0-9a-fA-F]{{{LINES_KEY_DIGITS}}}"))?, lets_by: never, in_base64: false },
-        Ready { kind: Kind::Address, value: Value::Group, regex: ready(ADDRESS)?, lets_by: a_placeholder, in_base64: false },
+        Ready { kind: Kind::PrivateKey, value: Value::Whole, regex: ready(PRIVATE_KEY)?, lets_by: never, signs: Vec::new() },
+        Ready { kind: Kind::KeyFile, value: Value::Whole, regex: ready(KEY_FILE)?, lets_by: never, signs: Vec::new() },
+        Ready { kind: Kind::LinesKey, value: Value::Whole, regex: ready(&format!("{LINES_KEY}[0-9a-fA-F]{{{LINES_KEY_DIGITS}}}"))?, lets_by: never, signs: Vec::new() },
+        Ready { kind: Kind::Address, value: Value::Group, regex: ready(ADDRESS)?, lets_by: a_placeholder, signs: Vec::new() },
     ];
     for form in &SERVICES {
         let lets_by = if form.name == "aws-access-token" { a_sample } else { never };
-        forms.push(Ready { kind: Kind::Service(form.told), value: form.value, regex: ready(&before_what_is_left(form.pattern))?, lets_by, in_base64: form.pattern.contains("+/") || form.pattern.contains(r"+\/") });
+        forms.push(Ready { kind: Kind::Service(form.told), value: form.value, regex: ready(&before_what_is_left(form.pattern))?, lets_by, signs: signs_of(form.pattern) });
     }
     Ok(List { forms, openings: OPENINGS.iter().map(|opening| ready(opening)).collect::<Result<_, _>>()? })
 }
@@ -461,15 +483,78 @@ pub(super) struct Met {
 enum Reach {
     /// Its whole is known.
     Ends(Range<usize>),
-    /// It goes on for as far as the text was read.
-    Open,
+    /// It goes on for as far as the text was read: the whole of it, should the
+    /// text end there.
+    Open(Option<Range<usize>>),
+    /// Its word goes on for longer than any token is.
+    Past,
 }
 
-/// Returns where a token ends whose form ends at `end`: as far as its word goes,
-/// so that one that a longer one begins with is not the longer one.
-fn token_end(text: &[u8], end: usize, in_base64: bool) -> usize {
-    let goes_on = |byte: &&u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') || in_base64 && matches!(byte, b'+' | b'/' | b'=');
-    end + text[end..].iter().take_while(goes_on).count()
+/// How much longer the word of a token may be than its form knows of it.
+///
+/// No service issues one of a tenth of this. A longer word is a row of tokens
+/// with nothing between them, or a file written as one: each token in it would be
+/// kept with all the rest of the word.
+pub(super) const WIDEST_WORD: usize = 1 << 14;
+
+/// The end of the word that the last token of a form stood in, for the next one,
+/// which may stand in it too.
+struct Word<'s> {
+    signs: &'s [u8],
+    read: Range<usize>,
+}
+
+impl Word<'_> {
+    /// Returns how far the token goes that stands at `value`: as far as its word
+    /// does, so that one that a longer one begins with is not the longer one.
+    fn reach(&mut self, text: &[u8], value: Range<usize>) -> Reach {
+        if !self.read.contains(&value.end) {
+            let goes_on = |byte: &&u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-') || self.signs.contains(byte);
+            self.read = value.end..value.end + text[value.end..].iter().take_while(goes_on).count();
+        }
+        let end = self.read.end;
+        if end - value.end > WIDEST_WORD {
+            return Reach::Past;
+        }
+        let stops = text[value.start..end].iter().rev().take_while(|byte| **byte == b'.').count();
+        let whole = value.start..end - stops;
+        if end == text.len() { Reach::Open(Some(whole)) } else { Reach::Ends(whole) }
+    }
+}
+
+/// How far behind the first `@` of an address another is looked for. The form
+/// takes no password of more than a hundred characters before its first one.
+const WIDEST_PASSWORD: usize = 1 << 10;
+
+/// Returns where the address ends that stands at `met` in `text` from its scheme to
+/// its first `@`, and whether `text` was read as far as that takes.
+///
+/// Its host stands behind the last `@` of all that is written there with no space
+/// in it, but for what follows the quotation mark that closes the one right before
+/// it, and but for another address. The host goes on to the first sign that ends
+/// one, less the signs of a sentence.
+pub(super) fn address_end(text: &[u8], met: &Range<usize>) -> (usize, bool) {
+    let escapes = |before: usize| text[..before].iter().rev().take_while(|byte| **byte == b'\\').count();
+    let opened = met.start.checked_sub(1).filter(|at| matches!(text[*at], b'"' | b'\'' | b'`')).map(|at| (text[at], escapes(at)));
+    let widest = text.len().min(met.end + WIDEST_PASSWORD);
+    // A mark that is written twice, or behind another number of `\` than the one
+    // that opened, stands for itself and closes nothing.
+    let closes = |at: usize| {
+        let row = text[met.end..=at].iter().rev().take_while(|byte| **byte == text[at]).count();
+        row % 2 == 1 && opened == Some((text[at], escapes(at + 1 - row))) && text.get(at + 1) != Some(&text[at])
+    };
+    let mut upto = (met.end..widest).find(|at| text[*at].is_ascii_whitespace() || closes(*at)).unwrap_or(widest);
+    // Whether a mark at the very end is written twice, only what follows tells.
+    let seen = upto + 1 < text.len() || text.get(upto).is_some_and(u8::is_ascii_whitespace);
+    if let Some(at) = text[met.end..upto].windows(3).position(|signs| signs == b"://") {
+        let scheme = |byte: &&u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.');
+        upto = met.end + at - text[met.end..met.end + at].iter().rev().take_while(scheme).count();
+    }
+    let host = text[met.start..upto].iter().rposition(|byte| *byte == b'@').map_or(met.end, |at| met.start + at + 1);
+    let ends_one = |byte: &u8| !byte.is_ascii_graphic() || matches!(byte, b'/' | b'?' | b'#' | b':' | b',' | b';' | b'&' | b'|' | b'\\' | b'"' | b'\'' | b'`' | b'<' | b'>' | b'(' | b')' | b'[' | b']' | b'{' | b'}');
+    let named = text[host..upto].iter().position(ends_one).unwrap_or(upto - host);
+    let signs = text[host..host + named].iter().rev().take_while(|byte| !byte.is_ascii_alphanumeric()).count();
+    (host + named - signs, seen)
 }
 
 /// The check failed on a text, and did not judge it.
@@ -607,6 +692,7 @@ impl<'o> Scan<'o> {
         // over a page would ever show it.
         for (form, on) in list.forms.iter().zip(&mut self.on) {
             let mut at = ((*on).max(first) - self.base) as usize;
+            let mut word = Word { signs: &form.signs, read: 0..0 };
             while let Some(found) = (at <= self.held.len()).then(|| form.regex.captures_at(&self.held, at)).flatten() {
                 let whole = found.get(0).expect("a match has its whole");
                 // It may run on into the next part, or be shut there.
@@ -626,24 +712,23 @@ impl<'o> Scan<'o> {
                 }
                 if !filler && !(form.lets_by)(value.as_bytes()) {
                     let reach = match form.kind {
-                        Kind::PrivateKey => over_lines::whole_key(&self.held, &whole.range()).map_or(Reach::Open, Reach::Ends),
-                        Kind::Address => Reach::Ends(whole.range()),
-                        Kind::Service(_) => {
-                            let end = token_end(&self.held, value.end(), form.in_base64);
-                            if end == self.held.len() { Reach::Open } else { Reach::Ends(value.start()..end) }
-                        }
+                        Kind::PrivateKey => over_lines::whole_key(&self.held, &whole.range()).map_or_else(|| Reach::Open(last.then(|| over_lines::key_with_no_end(&self.held, &whole.range())).flatten()), Reach::Ends),
+                        Kind::Address => match address_end(&self.held, &(whole.start()..value.end() + 1)) {
+                            (end, true) => Reach::Ends(whole.start()..end),
+                            (end, false) => Reach::Open(Some(whole.start()..end)),
+                        },
+                        Kind::Service(_) => word.reach(&self.held, value.range()),
                         _ => Reach::Ends(value.range()),
                     };
                     let whole = match reach {
                         Reach::Ends(whole) => Some(whole),
                         // Nothing follows: it ends with the text.
-                        Reach::Open if last && form.kind == Kind::PrivateKey => over_lines::key_with_no_end(&self.held, &whole.range()),
-                        Reach::Open if last => Some(value.start()..self.held.len()),
-                        Reach::Open if self.held.len() - whole.start() < LONGEST => {
+                        Reach::Open(whole) if last => whole,
+                        Reach::Open(_) if self.held.len() - whole.start() < LONGEST => {
                             keep = keep.min(whole.start());
                             break;
                         }
-                        Reach::Open => None,
+                        Reach::Open(_) | Reach::Past => None,
                     };
                     met.push(Met { at: value.range(), kind: form.kind, whole });
                 }

@@ -70,7 +70,7 @@ fn left(path: &[u8], why: Why) -> LeftOut {
 
 /// A plain folder.
 fn plain() -> Folder {
-    Folder { real: "/somewhere/made".into(), key: Key::of(b"/somewhere/made"), nested: Vec::new(), taken_back: Vec::new(), by: By::ItsFiles }
+    Folder { real: "/somewhere/made".into(), key: Key::of(b"/somewhere/made"), nested: Vec::new(), taken_back: Vec::new(), came: Default::default(), by: By::ItsFiles }
 }
 
 /// A clean checkout of a commit, whole.
@@ -1017,7 +1017,7 @@ fn the_plan_of_an_act_says_the_board_the_readers_and_what_stands() {
         "This writes to http://127.0.0.1:4000, as 1.1.0.7.",
         "1.1.0.9, every account on this board hold a grant of this whole account and can read the look from its first word.",
         "Your look of 2026-12-24, 1.1.0.7.0.4, stays on this board for good and counts against 1.1.0.7.",
-        "A tree of yours with no name, 1.1.0.7.0.6, was made on 2026-12-24 at 17:31 UTC and nothing came in: an import that stopped at its start left it, perhaps one of these files. No import goes on with it. To give it up: `skep import --abandon --tree 1.1.0.7.0.6`.",
+        "A tree of yours with no name, 1.1.0.7.0.6, was made on 2026-12-24 at 17:31 UTC, and its import stopped before it was named after its files, so it may be one of these. What came in until then is not known from here, and no import goes on with it. To give it up: `skep import --abandon --tree 1.1.0.7.0.6`.",
         "2 unfinished uploads stand in this account:",
         "1 byte of 2000 bytes, lapses on 2026-12-25",
         "900 bytes of 2000 bytes, lapses on 2026-12-25",

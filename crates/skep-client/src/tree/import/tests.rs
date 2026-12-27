@@ -4,11 +4,13 @@
 //! folder. Each board here is scripted.
 
 use std::collections::BTreeMap;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::json;
 
+use super::ask::Makes;
 use super::ended::{ended, Then};
 use super::staging::{part_of, Row as ListRow, Stood, Took};
 use super::*;
@@ -131,7 +133,7 @@ fn each_stop_ends_by_whether_anything_was_written_and_says_what_comes_next() {
     let lost = || Stop::Lost(Halt::Dial(DialError::Connect("refused".into())));
     let nothing = || came(false, false, false, false);
     let changed = || Stop::Changed(vec!["a".into()]);
-    let differs = || Stop::Mismatched(vec!["a".into()]);
+    let differs = |stands| Stop::Mismatched { files: vec!["a".into()], stands };
     let gives_up = Some(Next::Abandon { tree: TREE.into() });
     let named = |answer: Answer| Answer { snapshot: Some(Base { snapshot: format!("{TREE}.0.2.9"), position: Some(9) }), ..answer };
     let stood = || came(true, true, true, false);
@@ -144,7 +146,7 @@ fn each_stop_ends_by_whether_anything_was_written_and_says_what_comes_next() {
         ("an interrupt before a write", nothing(), Act::Make, Stop::Interrupted, (Ending::Stopped, 3, Some(Next::Same))),
         ("the session's end before a write", nothing(), Act::Make, Stop::SessionEnded, (Ending::Stopped, 3, Some(Next::Same))),
         ("a file that moved a second time", nothing(), Act::Make, changed(), (Ending::Refused, 3, Some(Next::Same))),
-        ("a first write with no answer", nothing(), Act::Make, Stop::Unknown("no answer".into()), (Ending::Unknown, 3, Some(Next::Trees))),
+        ("a first write with no answer", nothing(), Act::Make, Stop::Unknown { why: "no answer".into(), makes: None }, (Ending::Unknown, 3, Some(Next::Trees))),
         ("after the mint alone", came(true, false, false, true), Act::Make, lost(), (Ending::Stopped, 3, Some(Next::Same))),
         ("after the designation", came(true, true, false, true), Act::Make, lost(), (Ending::Stopped, 3, gives_up.clone())),
         ("after the title", whole(), Act::Make, lost(), (Ending::Stopped, 3, Some(Next::Continue))),
@@ -154,12 +156,14 @@ fn each_stop_ends_by_whether_anything_was_written_and_says_what_comes_next() {
         ("a file that moved then", whole(), Act::Make, changed(), (Ending::Stopped, 3, None)),
         ("the same at a continue", whole(), Act::Continue, changed(), (Ending::Stopped, 3, None)),
         ("given up meanwhile", whole(), Act::Make, Stop::GivenUp, (Ending::Stopped, 3, Some(Next::Begin))),
-        ("a state that differs", whole(), Act::Make, differs(), (Ending::Mismatched, 3, Some(Next::Continue))),
-        ("one that differs again", stood(), Act::Continue, differs(), (Ending::Mismatched, 3, gives_up)),
+        ("a state that differs", whole(), Act::Make, differs(true), (Ending::Mismatched, 3, Some(Next::Continue))),
+        ("one that differs again", stood(), Act::Continue, differs(true), (Ending::Mismatched, 3, gives_up)),
+        ("one reading that came otherwise", whole(), Act::Make, differs(false), (Ending::Mismatched, 3, Some(Next::Continue))),
+        ("the same at a continue", stood(), Act::Continue, differs(false), (Ending::Mismatched, 3, Some(Next::Continue))),
         ("a file that did not come back in time", whole(), Act::Make, Stop::NotRead("late".into()), (Ending::Stopped, 3, Some(Next::Continue))),
         ("a continue that lost the board at once", stood(), Act::Continue, lost(), (Ending::Stopped, 4, Some(Next::Continue))),
         ("a file it needs that is not as it was", stood(), Act::Continue, Stop::Refused { said: vec!["no".into()], then: Then::Nothing }, (Ending::Refused, 3, None)),
-        ("a write with no answer", whole(), Act::Make, Stop::Unknown("no answer".into()), (Ending::Unknown, 3, Some(Next::Trees))),
+        ("a write with no answer", whole(), Act::Make, Stop::Unknown { why: "no answer".into(), makes: None }, (Ending::Unknown, 3, Some(Next::Trees))),
         ("behind the snapshot", named(whole()), Act::Make, lost(), (Ending::Stopped, 3, Some(Next::Begin))),
         ("the same at a continue that wrote it", named(whole()), Act::Continue, Stop::Failed("the disk".into()), (Ending::Stopped, 3, Some(Next::Begin))),
         ("a plan whose board was lost", nothing(), Act::Plan, lost(), (Ending::Stopped, 4, Some(Next::Same))),
@@ -185,12 +189,60 @@ fn each_stop_ends_by_whether_anything_was_written_and_says_what_comes_next() {
 /// nothing.
 #[test]
 fn a_sent_file_is_told_and_is_no_write() {
-    let sent = Sent { path: "a.png".into(), size: 9, expires: Some(1_798_133_460_000), content: ([1; 32], 9) };
+    let sent = Sent { path: "a.png".into(), size: 9, expires: Some(1_798_133_460_000), lies: Lies::Unplaced, content: ([1; 32], 9) };
     for stop in [Stop::Interrupted, Stop::Busy("busy".into()), Stop::Board("no".into()), Stop::Changed(vec!["b".into()])] {
         let answer = Answer { sent: vec![sent.clone()], ..came(false, false, false, false) };
         let said = ended(answer, Act::Make, stop).said.join(" ");
         assert!(said.contains("Nothing was written") && said.contains("Sent and not yet placed") && said.contains("a.png until 2026-12-24"), "{said}");
     }
+}
+
+/// WHAT A WRITE WITH NO VERDICT WAS TO MAKE IS NOT SAID TO BE MISSING, nor to
+/// be there: the tree's state, its place on the list, a file that the write was
+/// to place, and the giving up itself. The answer of it is `unknown` and names
+/// the read that tells.
+#[test]
+fn what_an_unanswered_write_was_to_make_is_not_said_to_be_missing() {
+    let unknown = |makes| Stop::Unknown { why: "no answer".into(), makes: Some(makes) };
+    let table = [
+        (came(true, false, false, true), Makes::Listing, "Whether it is on the list of your trees is not known", &["nothing names", "no state"][..]),
+        (came(true, true, true, true), Makes::State, "Whether it has its state is not known", &["has no state"]),
+        (came(true, true, true, true), Makes::Words, "What the write that has no answer was to make may stand beside it.", &[]),
+        (came(true, true, true, true), Makes::GivingUp, &format!("Whether the import of {TREE} is given up is not known"), &["has no state", "No import goes on"]),
+    ];
+    for (answer, makes, says, never) in table {
+        let ended = ended(answer, Act::Make, unknown(makes));
+        let said = ended.said.join(" ");
+        assert_eq!((ended.ending, &ended.next), (Ending::Unknown, &Some(Next::Trees)), "{makes:?}");
+        assert!(said.contains(says) && never.iter().all(|word| !said.contains(word)), "{makes:?}: {said}");
+    }
+    let sent = |path: &str, lies, expires| Sent { path: path.into(), size: 9, expires, lies, content: ([1; 32], 9) };
+    let answer = Answer { sent: vec![sent("a.png", Lies::PerhapsPlaced, Some(1_798_133_460_000)), sent("b.png", Lies::Unplaced, Some(1_798_133_460_000)), sent("c.png", Lies::PerhapsSent, None)], ..came(true, true, true, true) };
+    let ended = ended(answer, Act::Make, unknown(Makes::Words));
+    for line in ["Sent, and placed where the write that has no answer landed", "Sent and not yet placed, each counted against the account until the board lets it go: b.png until 2026-12-24.", "Whether the board took this one is not known"] {
+        assert_eq!(ended.said.iter().filter(|said| said.contains(line)).count(), 1, "{line}: {:?}", ended.said);
+    }
+    let of = |name: &str| ended.document()["uploads"]["sent"].as_array().expect("a list").iter().find(|sent| sent["path"] == name).expect("it is told")["is"].clone();
+    assert_eq!([of("a.png"), of("b.png"), of("c.png")], [json!("perhaps_placed"), json!("unplaced"), json!("perhaps_sent")]);
+}
+
+/// THE LINE THAT BEGINS AN IMPORT AGAIN GIVES ITS NAME, but for a folder's own
+/// that no line could give: the folder has it again with none given. A name
+/// that is not the folder's own is given whatever it is.
+#[test]
+fn a_name_that_no_line_can_give_is_left_to_the_folder() {
+    let begins = |folder: &str, name: &[u8]| {
+        let at = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&[b"/somewhere/", folder.as_bytes()].concat()));
+        let answer = Answer { begun: Some((no_rule(), name.to_vec())), ..Answer::new(Typed::over(&at, None, Settings::default()), Some(&wanted(&at))) };
+        answer.line_of(&Next::Begin).expect("a line")
+    };
+    for own in ["two\nlines", "--name", "-n", "--private"] {
+        assert!(begins(own, own.as_bytes()).ends_with(" --private"), "{own:?}: {}", begins(own, own.as_bytes()));
+    }
+    for own in ["made", "a b", "$HOME", "it's"] {
+        assert!(begins(own, own.as_bytes()).contains(" --private --name "), "{own:?}");
+    }
+    assert!(begins("made", b"-x").ends_with(" --private --name -x"));
 }
 
 /// NO SECRET THAT STANDS IN A NAME IS PRINTED, in a refusal ahead of the plan
@@ -231,7 +283,7 @@ fn no_snapshot_is_sent_that_a_reader_would_refuse() {
         let opened = Opened { token: Token::parse(&"a".repeat(32)).expect("a token"), principal: 3, account: ACCOUNT.into() };
         let wanted = wanted(Path::new("/somewhere/made"));
 
-        let folder = Folder { real: "/somewhere/made".into(), key: Key::of(b"/somewhere/made"), nested: Vec::new(), taken_back: Vec::new(), by: By::ItsFiles };
+        let folder = Folder { real: "/somewhere/made".into(), key: Key::of(b"/somewhere/made"), nested: Vec::new(), taken_back: Vec::new(), came: Default::default(), by: By::ItsFiles };
         let source = Source { entries: Vec::new(), left_out: Vec::new(), capped: Vec::new(), idle: Idle::default(), format: None, origin: Origin::Folder(folder) };
         let typed = Typed::default();
         let ground = Ground::nothing("no board was asked");
@@ -273,7 +325,7 @@ fn a_plan_has_the_boards_own_word_on_its_machine_or_that_it_gave_none() {
 
         let opened = Opened { token: Token::parse(&"a".repeat(32)).expect("a token"), principal: 3, account: ACCOUNT.into() };
         let mut seat = Nobody;
-        let run = Run::new(&board, &opened, &asked, &NO_SECRETS, &mut seat, &record::System, Answer::new(Typed::default(), None));
+        let mut run = Run::new(&board, &opened, &asked, &NO_SECRETS, &mut seat, &record::System, Answer::new(Typed::default(), None));
         assert_eq!(run.told(&board.health().expect("its health")).0.trusts_its_machine, word, "under a session");
     }
 }

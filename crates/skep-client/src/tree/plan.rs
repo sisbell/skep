@@ -353,6 +353,8 @@ pub struct Plan {
     /// is of a continue: the plan then says what the tree holds and will, and
     /// nothing of the folder as it is by now.
     pub since: Option<Since>,
+    /// The commit that the tree's record names, where it names one.
+    pub of_commit: Option<String>,
     /// The places among the entries of the files of which no fingerprint is
     /// told: each that holds a secret, or could not be judged.
     unprinted: BTreeSet<usize>,
@@ -442,6 +444,7 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
 
     let paths: BTreeSet<&[u8]> = entries.iter().filter(|entry| matches!(entry.content, Content::File { .. })).map(|entry| entry.path.as_bytes()).collect();
     Ok(Plan {
+        of_commit: statement::commit_of(&source.origin).map(|commit| commit.id.to_string()),
         published: terms.published,
         label: terms.label.to_vec(),
         arms,

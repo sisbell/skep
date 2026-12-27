@@ -28,11 +28,13 @@ use skep_cell::Cell;
 use skep_git::Repository;
 
 use super::ended::Then;
-use super::{first_line, Run, Seat, Sent, Stop};
+use super::{first_line, Lies, Run, Seat, Sent, Stop};
 use crate::media::upload::{deposits, Deposits, SendFault, Sender, Why};
 use crate::media::Patience;
 use crate::tree::plan::Plan;
-use crate::tree::source::class::blob_id;
+use crate::tree::record;
+use crate::tree::source::class::{blob_id, Rule};
+use crate::tree::source::folder::{self, Recorded};
 use crate::tree::source::{shown, Content, Entry, Origin, Source, Stat};
 
 /// Returns the content that goes by the upload at `entry`, where one does.
@@ -120,6 +122,25 @@ impl<'p> Again<'p> {
     pub(super) fn unmoved(&self) -> Result<(), Stop> {
         let changed: Vec<String> = self.source.entries.iter().filter(|entry| self.differs(entry)).map(|entry| entry.path.clone()).collect();
         if changed.is_empty() { Ok(()) } else { Err(Stop::Changed(changed)) }
+    }
+
+    /// Lists a folder once more by `rule`, just before the first write, and
+    /// reads nothing of it: a file that has come since the plan read it, and a
+    /// line of an ignore file that has, change what comes in as a file that
+    /// changed does (TREE-RECORD-1865). What is left out may come and go.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Changed`] with every path that has come or gone, or with the
+    /// folder where it does not list any more: the checks made again say why.
+    pub(super) fn lists_the_same(&self, rule: &Rule) -> Result<(), Stop> {
+        let Origin::Folder(folder) = &self.source.origin else { return Ok(()) };
+        let recorded = Recorded { paths: BTreeSet::new(), within: &record::within };
+        let Ok(now) = folder::listed(&folder.real, rule, &recorded) else {
+            return Err(Stop::Changed(vec![folder.real.to_string_lossy().into_owned()]));
+        };
+        let moved: Vec<String> = now.symmetric_difference(&folder.came).map(|path| String::from_utf8_lossy(path).into_owned()).collect();
+        if moved.is_empty() { Ok(()) } else { Err(Stop::Changed(moved)) }
     }
 
     fn differs(&self, entry: &Entry) -> bool {
@@ -228,15 +249,19 @@ impl Run<'_> {
         let leased = |deposits: Option<&Deposits>, k: usize| uploaded(&entries[k]).and_then(|cell| deposits?.find(cell)).map(|deposit| deposit.expires);
         let before = plan.told.deposits.as_ref().ok();
         let to_send: Vec<usize> = contents.iter().copied().filter(|k| leased(before, *k).is_none()).collect();
-        let mut done = BTreeSet::new();
-        let sent = self.send_each(plan, &to_send, &mut done);
+        let (mut done, mut trying) = (BTreeSet::new(), None);
+        let sent = self.send_each(plan, &to_send, &mut done, &mut trying);
         // What stands is read once, after the last send, or the one that
-        // failed: when each lapses is the board's to say.
-        let after = if done.is_empty() { None } else { deposits(self.board, Some(self.token)).ok() };
+        // failed: when each lapses is the board's to say, and whether it has
+        // the one whose sending got no answer.
+        let after = if done.is_empty() && trying.is_none() { None } else { deposits(self.board, Some(self.token)).ok() };
+        let not_heard = after.is_none() && sent.as_ref().is_err_and(|stop| matches!(stop, Stop::Interrupted) || stop.is_unanswered() && !matches!(stop, Stop::Busy(_)));
         let standing = |k: &usize| {
             let expires = leased(after.as_ref().or(before), *k).or_else(|| leased(before, *k));
             let content = uploaded(&entries[*k]).map(|cell| (cell.hash, cell.size))?;
-            (expires.is_some() || done.contains(k)).then(|| Sent { path: entries[*k].path.clone(), size: content.1, expires, content })
+            let lies = if trying == Some(*k) && expires.is_none() { Lies::PerhapsSent } else { Lies::Unplaced };
+            let is_told = expires.is_some() || done.contains(k) || trying == Some(*k) && not_heard;
+            is_told.then(|| Sent { path: entries[*k].path.clone(), size: content.1, expires, lies, content })
         };
         let now: Vec<Sent> = contents.iter().filter_map(standing).collect();
         self.answer.sent.retain(|sent| now.iter().all(|now| now.content != sent.content));
@@ -244,7 +269,9 @@ impl Run<'_> {
         sent
     }
 
-    fn send_each(&mut self, plan: &Plan, to_send: &[usize], done: &mut BTreeSet<usize>) -> Result<(), Stop> {
+    /// Sends the files at `to_send`: each that the board took goes to `done`,
+    /// and `trying` holds the one whose sending came to no end.
+    fn send_each(&mut self, plan: &Plan, to_send: &[usize], done: &mut BTreeSet<usize>, trying: &mut Option<usize>) -> Result<(), Stop> {
         if to_send.is_empty() {
             return Ok(());
         }
@@ -260,6 +287,7 @@ impl Run<'_> {
             let length = bytes.len() as u64;
             let mut source = Interruptible { bytes: Cursor::new(bytes), seat: &*self.seat };
             let mut pauses = crate::board::PAUSES.iter().take(SENT_AGAIN as usize);
+            *trying = Some(k);
             let cell = loop {
                 match sender.send(&mut source, length) {
                     // The store failed under it, and kept nothing of it.
@@ -267,13 +295,20 @@ impl Run<'_> {
                         Some(pause) => std::thread::sleep(*pause),
                         None => return Err(Stop::Busy(format!("the board could not store {}: {refusal}", shown(entries[k].path.as_bytes())))),
                     },
-                    Err(_) if self.seat.interrupted() => return Err(Stop::Interrupted),
+                    Err(fault) if self.seat.interrupted() => {
+                        // It was cut on its way, and so not taken.
+                        if matches!(fault, SendFault::Source(_)) {
+                            *trying = None;
+                        }
+                        return Err(Stop::Interrupted);
+                    }
                     sent => break sent.map_err(|fault| not_sent(fault, &shown(entries[k].path.as_bytes())))?,
                 }
             };
             if uploaded(&entries[k]) != Some(&cell) {
                 return Err(Again::changed(&entries[k]));
             }
+            *trying = None;
             done.insert(k);
             self.seat.sent(done.len() as u64, of);
             Ok(())

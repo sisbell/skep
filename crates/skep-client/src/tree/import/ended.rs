@@ -15,8 +15,18 @@
 //! its label that stopped at a file of its own source has no next command at
 //! all. The giving up is next where no other way is left, and by the tree's
 //! address, so that it means that one tree.
+//!
+//! **One reading is not what the board holds.** Where what is read back is not
+//! the source's, the fault may be in the line that brought it. It is read once
+//! more, and only where it differs again, at a run that went on with a stopped
+//! import, is the look held for one that no line can finish.
+//!
+//! **What a lost write was to make is not said to be missing.** A write with no
+//! answer may have landed: each word on what stands, and on where a sent file
+//! lies, says so for that one write ([`Makes`], [`Lies`]).
 
-use super::{first_line, record, Act, Answer, Base, Ending, Next, Sent};
+use super::ask::Makes;
+use super::{first_line, record, Act, Answer, Base, Ending, Lies, Next, Sent};
 use crate::halt::Halt;
 use crate::media::upload::ActFault;
 use crate::tree::plan::said::{day, goes_on_with, sentence};
@@ -46,10 +56,16 @@ pub(super) enum Stop {
     /// The board was busy, or could not store a write, as often as it was
     /// asked.
     Busy(String),
-    /// No verdict came to a write.
-    Unknown(String),
-    /// What was read back is not the source's.
-    Mismatched(Vec<String>),
+    /// No verdict came to a write, or at a plan no answer to a read; and what
+    /// the write was to make.
+    Unknown { why: String, makes: Option<Makes> },
+    /// What was read back is not the source's, at these files.
+    Mismatched {
+        files: Vec<String>,
+        /// Whether it is so on the board, as a second reading found; else the
+        /// fault may lie in the one reading alone.
+        stands: bool,
+    },
     /// These files are not as the plan read them.
     Changed(Vec<String>),
     /// A stored file did not come back, for a cause that says nothing of it:
@@ -71,6 +87,11 @@ impl Stop {
         Stop::Refused { said: vec![said.into()], then: Then::Nothing }
     }
 
+    /// Returns the stop of a dry run that cannot tell how the act would end.
+    pub(super) fn not_known(why: &str) -> Stop {
+        Stop::Unknown { why: format!("how the act would end is not known: {why}"), makes: None }
+    }
+
     /// Returns the refusal that names what to do next.
     pub(super) fn before(said: impl Into<String>, next: Next) -> Stop {
         Stop::Refused { said: vec![said.into()], then: Then::Next(next) }
@@ -84,7 +105,7 @@ impl Stop {
             Halt::Refused(refused) if refused.is_busy() && refused.is_the_boards() => Stop::Busy(format!("the board is busy (`{}`)", refused.token())),
             // A fault in the place of an answer says nothing of what was asked.
             Halt::Refused(refused) if refused.status >= 500 => Stop::Lost(halt),
-            Halt::Refused(_) => Stop::Board(first_line(&halt)),
+            Halt::Refused(_) => Stop::Board(halt.in_a_line()),
             Halt::Halt(_) | Halt::Blocked(_) => Stop::Failed(halt.to_string()),
         }
     }
@@ -99,9 +120,9 @@ impl Stop {
     pub(super) fn said(&self) -> String {
         match self {
             Stop::Refused { said, .. } => said.join(" "),
-            Stop::Board(why) | Stop::Busy(why) | Stop::Unknown(why) | Stop::NotRead(why) | Stop::Failed(why) => why.clone(),
-            Stop::Lost(halt) => first_line(halt),
-            Stop::Mismatched(files) | Stop::Changed(files) => shown_all(files),
+            Stop::Board(why) | Stop::Busy(why) | Stop::Unknown { why, .. } | Stop::NotRead(why) | Stop::Failed(why) => why.clone(),
+            Stop::Lost(halt) => halt.in_a_line(),
+            Stop::Mismatched { files, .. } | Stop::Changed(files) => shown_all(files),
             Stop::GivenUp => "the tree was given up".to_string(),
             Stop::Interrupted => "the run was interrupted".to_string(),
             Stop::SessionEnded => "the session has ended".to_string(),
@@ -144,6 +165,11 @@ impl From<ActFault> for Stop {
     }
 }
 
+/// Returns in one line what a request of the media upload's came to.
+pub(super) fn said_of_an_upload(fault: &ActFault) -> String {
+    if let ActFault::Halt(halt) = fault { halt.in_a_line() } else { first_line(fault) }
+}
+
 /// Returns paths, joined for a person.
 pub(super) fn shown_all<'p>(paths: impl IntoIterator<Item = &'p String>) -> String {
     paths.into_iter().map(|path| shown(path.as_bytes())).collect::<Vec<String>>().join(", ")
@@ -152,6 +178,9 @@ pub(super) fn shown_all<'p>(paths: impl IntoIterator<Item = &'p String>) -> Stri
 /// Returns the answer a run ends with where it went no further.
 pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
     let wrote = answer.wrote;
+    if let Stop::Unknown { makes, .. } = &stop {
+        answer.unanswered = *makes;
+    }
     let stopped_or_refused = if wrote { Ending::Stopped } else { Ending::Refused };
     let (ending, mut said, then) = match stop {
         Stop::Refused { said, then } => (stopped_or_refused, said, then),
@@ -160,7 +189,7 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             (stopped_or_refused, vec![sentence(&why)], if wrote { Then::AsItStands } else { Then::Nothing })
         }
         Stop::Lost(halt) => {
-            let said = vec![sentence(&first_line(&halt))];
+            let said = vec![sentence(&halt.in_a_line())];
             answer.halt = Some(halt);
             answer.out_of_reach = !wrote;
             (Ending::Stopped, said, Then::AsItStands)
@@ -174,7 +203,7 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
         Stop::Interrupted => (Ending::Stopped, vec!["This run was interrupted, and made no other write.".to_string()], Then::AsItStands),
         Stop::Failed(why) => (stopped_or_refused, vec![sentence(&why)], if wrote { Then::AsItStands } else { Then::Nothing }),
         // A plan wrote nothing, so the read that comes next is the plan's own.
-        Stop::Unknown(why) => (Ending::Unknown, vec![sentence(&why)], Then::Next(if act == Act::Plan { Next::Same } else { Next::Trees })),
+        Stop::Unknown { why, .. } => (Ending::Unknown, vec![sentence(&why)], Then::Next(if act == Act::Plan { Next::Same } else { Next::Trees })),
         Stop::Changed(files) => {
             let it = if files.len() == 1 { "it" } else { "them" };
             let mut said = vec![format!("Not as the plan read {it}: {}. Nothing of {it} was sent.", shown_all(&files))];
@@ -195,10 +224,21 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             let line = answer.line_of(&Next::Begin).map_or_else(String::new, |line| format!(" `{line}` began it, and begins a new one."));
             (Ending::Stopped, vec![format!("The tree was given up while this import went on. It brought in no words after that but those already on their way, and no state was made.{line}")], Then::Next(Next::Begin))
         }
-        Stop::Mismatched(files) => {
-            let said = vec![format!("What the board holds is not what was read, at: {}. No state was made of it.", shown_all(&files))];
+        Stop::Mismatched { files, stands } => {
+            let mut said = vec![format!("What the board holds is not what was read, at: {}. No state was made of it.", shown_all(&files))];
+            let then = match (stands, act) {
+                (false, _) => {
+                    said[0] = format!("What came back from the board is not what was read, at: {}. No state was made of it.", shown_all(&files));
+                    said.push("Read once more, it did not come so again: the fault may lie in that one reading, and to go on reads all of it anew.".to_string());
+                    Then::Next(Next::Continue)
+                }
+                // A continue has written what was missing, and what stands was
+                // read twice: another would end the same.
+                (true, Act::Continue) => answer.tree.clone().map_or(Then::AsItStands, |tree| Then::Next(Next::Abandon { tree })),
+                (true, _) => Then::AsItStands,
+            };
             answer.differing_files = files;
-            (Ending::Mismatched, said, Then::AsItStands)
+            (Ending::Mismatched, said, then)
         }
     };
     answer.ending = ending;
@@ -232,42 +272,61 @@ impl Answer {
     }
 
     /// Says what stands on the board of the act: what a stop left, or what an
-    /// earlier run did.
+    /// earlier run did. Of what a write with no verdict was to make it says
+    /// that it is not known, and never that it is not there.
     fn leavings(&self, ending: Ending) -> Option<String> {
         if !self.wrote && !self.stood {
             return None;
         }
+        let unanswered = self.unanswered.filter(|_| ending == Ending::Unknown);
         let Some(tree) = &self.tree else {
             return Some("If the tree was made, it stands on this board as one empty private page that nothing names.".to_string());
         };
+        if unanswered == Some(Makes::GivingUp) {
+            return Some(format!("Whether the import of {tree} is given up is not known: it is where the tree is on the list of your trees no more. What it brought in stays on this board either way."));
+        }
         if let Some(Base { snapshot, .. }) = &self.snapshot {
             return Some(format!("The tree {tree} stands, with its state {snapshot}. What is still owed is {}: `{}` makes that good.", self.owed, self.line_of(&Next::Begin).unwrap_or_default()));
         }
         if !self.designated {
-            return Some(format!("What landed stays on this board: {tree}, one empty private page that nothing names."));
+            return Some(match unanswered {
+                Some(Makes::Listing) => format!("What landed stays on this board: {tree}, one empty private page. Whether it is on the list of your trees is not known: the write that puts it there has no answer."),
+                _ => format!("What landed stays on this board: {tree}, one empty private page that nothing names."),
+            });
         }
+        let has_no_state = if unanswered == Some(Makes::State) { "" } else { ", which has no state" };
         let what = match &self.record {
-            Some(record) => format!("the private tree {tree}, which has no state, with the words that came in until then in {record}"),
+            Some(record) => format!("the private tree {tree}{has_no_state}, with the words that came in until then in {record}"),
             None => format!("the private tree {tree}, one empty page"),
         };
         let before = if self.wrote { format!("It stopped {}. ", self.step.told()) } else { String::new() };
-        let may = if ending == Ending::Unknown { " The write that has no answer may stand beside it." } else { "" };
+        let may = match unanswered {
+            Some(Makes::State) => " Whether it has its state is not known: the write that gives it one has no answer. Where it has, the look is whole.",
+            Some(_) => " What the write that has no answer was to make may stand beside it.",
+            None => "",
+        };
         Some(format!("{before}What landed stays on this board: {what}.{may}"))
     }
 
     /// Says which files lie on the board with nothing to name them, and until
-    /// when.
-    pub(super) fn unplaced(&self) -> Option<String> {
-        if self.sent.is_empty() {
-            return None;
-        }
+    /// when; and of which that is not known.
+    pub(super) fn unplaced(&self) -> Vec<String> {
+        let until = |sent: &Sent| format!("{}{}", shown(sent.path.as_bytes()), sent.expires.map_or_else(String::new, |expires| format!(" until {}", day(expires))));
+        let of = |lies: Lies| self.sent.iter().filter(|sent| sent.lies == lies).map(until).collect::<Vec<String>>().join(", ");
         let first = self.sent.iter().filter_map(|sent| sent.expires).min();
-        let named: Vec<String> = self.sent.iter().map(|Sent { path, expires, .. }| format!("{}{}", shown(path.as_bytes()), expires.map_or_else(String::new, |expires| format!(" until {}", day(expires))))).collect();
-        Some(format!(
-            "Sent and not yet placed, each counted against the account until the board lets it go: {}. A start{} finds them there and does not send them again.",
-            named.join(", "),
-            first.map_or_else(|| " before then".to_string(), |first| format!(" before {}", day(first)))
-        ))
+        let again = format!("A start{} finds them there and does not send them again.", first.map_or_else(|| " before then".to_string(), |first| format!(" before {}", day(first))));
+        let mut said = Vec::new();
+        let (unplaced, perhaps, not_heard) = (of(Lies::Unplaced), of(Lies::PerhapsPlaced), of(Lies::PerhapsSent));
+        if !unplaced.is_empty() {
+            said.push(format!("Sent and not yet placed, each counted against the account until the board lets it go: {unplaced}. {again}"));
+        }
+        if !perhaps.is_empty() {
+            said.push(format!("Sent, and placed where the write that has no answer landed; where it did not, each lies there and counts against the account until the board lets it go: {perhaps}. {again}"));
+        }
+        if !not_heard.is_empty() {
+            said.push(format!("Whether the board took this one is not known, since no answer came and what the account has sent was not read: {not_heard}. Where it did, it lies there and counts against the account until the board lets it go."));
+        }
+        said
     }
 
     /// Says which ways there are on with an import that stopped, each with what
@@ -280,7 +339,7 @@ impl Answer {
             return Vec::new();
         }
         let gives_up = self.typed.gives_up_tree(tree);
-        if ending == Ending::Mismatched && act == Act::Continue {
+        if ending == Ending::Mismatched && act == Act::Continue && matches!(then, Then::Next(Next::Abandon { .. })) {
             return vec![format!("It was gone on with already, and what stands is still another. To give it up: `{gives_up}`.")];
         }
         vec![format!("To go on with it: `{}`, which goes on {}. To give it up: `{gives_up}`.", self.typed.goes_on(), self.asks())]
@@ -306,7 +365,6 @@ impl Answer {
             return (ending == Ending::Stopped).then_some(again);
         }
         Some(match &self.tree {
-            Some(tree) if self.titled && ending == Ending::Mismatched && act == Act::Continue => Next::Abandon { tree: tree.clone() },
             Some(_) if self.titled => Next::Continue,
             Some(tree) if self.designated => Next::Abandon { tree: tree.clone() },
             _ => Next::Same,

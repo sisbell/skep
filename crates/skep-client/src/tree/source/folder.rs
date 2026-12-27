@@ -91,6 +91,9 @@ pub struct Folder {
     pub nested: Vec<Vec<u8>>,
     /// The files that a `!` line of a `.skepignore` took back in.
     pub taken_back: Vec<Vec<u8>>,
+    /// Every path that came in, those that the cap for one file keeps out among
+    /// them: what the folder is held to when it is listed once more.
+    pub came: BTreeSet<Vec<u8>>,
     /// By what the folder was read.
     pub by: By,
 }
@@ -368,6 +371,33 @@ pub(super) fn read_by(folder: &Path, rule: &Rule, recorded: &Recorded<'_>, own: 
     }
 }
 
+/// Lists what comes in of `folder` by its path, as [`read_recorded`] finds it,
+/// and reads no file of it: by this a plan made of the folder is told to hold
+/// still.
+///
+/// # Errors
+///
+/// [`read_recorded`]'s, but those of a file's reading.
+pub(in crate::tree) fn listed(folder: &Path, rule: &Rule, recorded: &Recorded<'_>) -> Result<BTreeSet<Vec<u8>>, Refused> {
+    let by = |top: PathBuf, above: Option<(PathBuf, Vec<u8>)>, tree: Option<(&Tree, Modes)>| {
+        let walk = Walk { top, above, rule, recorded, own: NO_SECRETS.beside(None), disk: &System, tree };
+        Ok(walk.look()?.items.into_keys().collect())
+    };
+    match place(folder)? {
+        Place::Plain { real } => by(real, None, None),
+        Place::GitDirectory { real, .. } | Place::Elsewhere { real, .. } => Err(Refused::GitDirectory { path: real }),
+        Place::WorkTree { real, found, root, prefix, format } => {
+            let tree = Tree { git: Git { repository: Repository::at(&real), found }, prefix, format };
+            let above = Some((root, tree.prefix.clone()));
+            if tree.ignores_it()?.is_some() {
+                return by(real, above, None);
+            }
+            let modes = tree.modes()?;
+            by(real, above, Some((&tree, modes)))
+        }
+    }
+}
+
 /// Every path that a look at a working tree told of but what is left out.
 struct Beside {
     all: BTreeSet<Vec<u8>>,
@@ -575,6 +605,7 @@ impl Walk<'_> {
     /// Puts together what the walk answers.
     fn source(&self, listed: Listed, mut read: Read, by: By) -> Source {
         let format = self.format();
+        let came = listed.items.keys().cloned().collect();
         let mut left_out = listed.left_out;
         let (mut entries, mut capped) = (Vec::new(), Vec::new());
         for (path, item) in listed.items {
@@ -595,7 +626,7 @@ impl Walk<'_> {
             }
         }
         let left_out = left_out.into_iter().map(|(path, (folder, why))| LeftOut { path, folder, why }).collect();
-        let folder = Folder { key: Key::of(self.top.as_os_str().as_bytes()), real: self.top.clone(), nested: listed.nested.into_iter().collect(), taken_back: listed.taken_back.into_iter().collect(), by };
+        let folder = Folder { key: Key::of(self.top.as_os_str().as_bytes()), real: self.top.clone(), nested: listed.nested.into_iter().collect(), taken_back: listed.taken_back.into_iter().collect(), came, by };
         Source { entries, left_out, capped, idle: listed.idle, format, origin: Origin::Folder(folder) }
     }
 }

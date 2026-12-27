@@ -70,7 +70,7 @@ use skep_client::leak_gate::OwnSecrets;
 use skep_client::media::upload::Upload;
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
-use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Ending, Opened, Seat, SourceAt, Stopped, Wanted};
+use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Ending, Opened, Seat, SourceAt, Stopped, Wanted, WAITS};
 use skep_client::tree::plan::Plan;
 use skep_client::tree::record::{self, Config, System};
 use skep_client::tree::source::class::Rule;
@@ -110,6 +110,8 @@ struct Asked {
     store: Option<FileStore>,
     /// What stands behind each line that the answer gives to be typed.
     settings: Settings,
+    /// What was said of the settings, before anything was done.
+    told: Vec<String>,
     /// Why the act is turned away before anything is asked of a board.
     turned_away: Option<String>,
     /// Whose the folder is, where its record alone names the person: what one
@@ -143,8 +145,8 @@ impl Asked {
     /// read.
     fn of(c: &CommandLine) -> Result<Asked, Stop> {
         let (goes_on, gives_up) = (c.switch("--continue"), c.switch("--abandon"));
-        let folder = match c.operand() {
-            Some(folder) => PathBuf::from(folder),
+        let folder = match c.folder() {
+            Some(folder) => folder,
             None if goes_on || gives_up => PathBuf::from("."),
             None => return Err(Usage("<folder> is required: the folder to bring in, or any folder of the repository `--git` reads".into()).into()),
         };
@@ -165,7 +167,7 @@ impl Asked {
         };
         let (at, record) = own.map_or((folder, None), |(at, config)| (at, Some(config)));
         let settled = Settled::of(c, record.as_ref())?;
-        let settings = settled.settings.clone();
+        let (settings, told) = (settled.settings.clone(), settled.told.clone());
         let store = c.store_dir_if_any()?.map(FileStore::open);
         let does = if gives_up {
             Does::GivesUp(by_address.map_or(Stopped::Of(source), |tree| Stopped::Tree(tree.to_string())))
@@ -205,7 +207,7 @@ impl Asked {
                 turned_away = Some(format!("No key of that principal's is in this key store. {theirs}"));
             }
         }
-        Ok(Asked { does, json: c.switch("--json"), board, store, settings, turned_away, theirs })
+        Ok(Asked { does, json: c.switch("--json"), board, store, settings, told, turned_away, theirs })
     }
 }
 
@@ -226,15 +228,19 @@ fn whose(config: &Config) -> String {
 /// A line that does not say what it must, exit 2; every ending but the three
 /// good ones, by its own exit; and the halt a write stdout refuses comes to.
 pub fn import(c: &CommandLine) -> Result<(), Stop> {
-    let asked = Asked::of(c)?;
+    let mut asked = Asked::of(c)?;
+    let mut told = std::mem::take(&mut asked.told);
     let board = asked.board.as_ref().map(|asking| &asking.board);
+    // The session's end is a request of the run's too.
+    let _patiently = board.map(Board::patiently);
     let mut hand = Hand { asking: asked.board.as_ref(), theirs: asked.theirs.as_deref(), store: asked.store.as_ref(), session: None, said: None, interrupts: None };
     let own = hand.own_secrets();
     let answer = match (&asked.turned_away, &asked.does) {
         (Some(said), does) => turned_away(does.source(), &asked.settings, said.clone(), &own),
         (None, does) => {
             if let Some(warning) = board.and_then(|board| plaintext_non_loopback_warning(board.dialed())) {
-                talk(warning);
+                talk(&warning);
+                told.push(warning);
             }
             match does {
                 Does::BringsIn(wanted) => bring_in(board, wanted, &mut hand, &System),
@@ -243,7 +249,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
             }
         }
     };
-    let closed = hand.close();
+    let answer = answer.behind(told).with(hand.close());
     if asked.json {
         data_verbatim(answer.document().to_string().as_bytes())?;
     } else {
@@ -256,10 +262,9 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
         }
     }
     if answer.exit_code() != 0 {
-        return Err(stopped(&answer, closed));
+        return Err(stopped(&answer));
     }
-    // The line that repeats the import stays the last.
-    closed.iter().chain(&answer.on_the_screen()).for_each(talk);
+    answer.on_the_screen().iter().for_each(talk);
     Ok(())
 }
 
@@ -290,12 +295,12 @@ fn opening(answer: &Answer) -> String {
 
 /// Returns the stop of an ending that is not a good one: what it says, the act
 /// beneath a transport fault, and the line that comes next.
-fn stopped(answer: &Answer, closed: Option<String>) -> Stop {
-    let mut said: Vec<String> = answer.on_the_screen().into_iter().chain(closed).collect();
-    // A request whose answer was lost was a read here: a write so lost ends the
-    // run `unknown`, and is told by the answer itself.
-    let to_mend = answer.halt.as_ref().filter(|halt| !matches!(halt, Halt::Dial(fault) if fault.reached()));
-    said.extend(to_mend.and_then(super::act_beside).map(|act| format!("act: {act}")));
+fn stopped(answer: &Answer) -> Stop {
+    let mut said: Vec<String> = answer.on_the_screen();
+    // Only of a board that nothing reached is there something to mend: what
+    // else came of a request is told by the answer itself.
+    let nothing_reached = answer.halt.as_ref().filter(|halt| matches!(halt, Halt::Dial(fault) if !fault.reached()));
+    said.extend(nothing_reached.and_then(super::act_beside).map(|act| format!("act: {act}")));
     said.extend(answer.next_line().map(|next| format!("next: {next}")));
     Stop::Ended { said: said.join("\n  "), code: answer.exit_code() }
 }
@@ -358,7 +363,7 @@ impl Seat for Hand<'_> {
     }
 
     fn waiting(&mut self) {
-        talk("Another run holds this folder. This one waits until it has ended, and then looks again.");
+        talk(WAITS);
     }
 
     fn ends(&mut self, said: &[String], _open: &[Upload]) -> bool {

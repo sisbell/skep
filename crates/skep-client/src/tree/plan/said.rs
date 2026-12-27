@@ -173,6 +173,8 @@ impl Plan {
     /// through no thing for, and nothing where a name in the line is a secret.
     fn to_allow(&self, place: &Place) -> Option<String> {
         let (path, spelled) = match place {
+            // The file that stands here by now holds it no more.
+            Place::File { path, .. } if self.since.as_ref().is_some_and(|since| since.changed.iter().any(|(changed, _)| changed == path)) => return None,
             Place::File { path, .. } => (path.as_str(), !path.ends_with(UNSPELLED) && !path.contains('\\')),
             Place::Thing(what) if what.starts_with(THE_PATH) || what.starts_with(THE_TARGET) => ("", false),
             _ => return None,
@@ -218,9 +220,16 @@ impl Plan {
         )
     }
 
-    /// Returns what is said at an act, before its first write: the files are
-    /// counted (SOURCE-CLIENT-1529), and each path left out is named.
+    /// Returns what is said at an act, before its first write, on a person's
+    /// own screen.
     pub fn before_the_act(&self) -> Vec<String> {
+        self.ahead_of_the_act().into_iter().chain(self.struck().over_all(self.where_keys_lie())).collect()
+    }
+
+    /// Returns the same as a document has it, which gives no key file's path:
+    /// the files are counted (SOURCE-CLIENT-1529), and each path left out is
+    /// named.
+    pub(in crate::tree) fn ahead_of_the_act(&self) -> Vec<String> {
         let mut lines = vec![match &self.since {
             None => format!("This import {}.", self.brings(["brings in", "leaves out"])),
             Some(_) => format!("This import goes on: its look, called {}, has {}, {}, as they were when it began.", shown(&self.label), files(self.source.entries.len() as u64), bytes(self.size())),
@@ -228,7 +237,6 @@ impl Plan {
         lines.extend(self.opening());
         lines.extend(self.left_out());
         lines.extend(self.closing());
-        lines.extend(self.where_keys_lie());
         self.struck().over_all(lines)
     }
 
@@ -319,7 +327,7 @@ impl Plan {
         format!(
             "If it stops after its first write, a private tree with no state stays on this board, with what came in until then: `{}` goes on with it, {}, and `{}` gives it up.",
             self.typed.goes_on(),
-            goes_on_with(folder, commit_of(&self.source.origin).map(|commit| commit.id)),
+            goes_on_with(folder, self.of_commit.as_deref()),
             self.typed.gives_up()
         )
     }
@@ -373,7 +381,7 @@ impl Plan {
         let address = &tree.tree.address;
         match &tree.came {
             Came::Short(Reached::Tree) => Some(format!(
-                "A tree of yours with no name, {address}, was made{} and nothing came in: an import that stopped at its start left it, perhaps one of these files. No import goes on with it. To give it up: `{}`.",
+                "A tree of yours with no name, {address}, was made{}, and its import stopped before it was named after its files, so it may be one of these. What came in until then is not known from here, and no import goes on with it. To give it up: `{}`.",
                 at_time(tree.started),
                 self.typed.gives_up_tree(address)
             )),
@@ -671,7 +679,7 @@ impl Plan {
             // The writer's own text, which is an object of JSON's.
             "statement": serde_json::from_str(&self.statement).unwrap_or(Value::Null),
             "files": self.source.entries.iter().enumerate().map(|(n, one)| entry(one, !self.unprinted.contains(&n))).collect::<Vec<Value>>(),
-            "left_out_paths": self.source.left_out.iter().map(left_out).collect::<Vec<Value>>(),
+            "left_out_paths": (!self.goes_by_a_list()).then(|| self.source.left_out.iter().map(left_out).collect::<Vec<Value>>()),
             "bytes": self.size(),
             "addresses": self.division.addresses(),
             "positions": self.words.positions,
@@ -713,8 +721,19 @@ impl Plan {
         document
     }
 
+    /// Returns whether the plan is of a continue whose files are those of the
+    /// list that the first start made of a folder: what that start left out is
+    /// not in it, and how the folder stands to git by now is no word on the
+    /// look.
+    fn goes_by_a_list(&self) -> bool {
+        self.since.is_some() && matches!(self.source.origin, Origin::Folder(_))
+    }
+
     /// Returns what the plan says of git, where git answered.
     fn git(&self) -> Option<Value> {
+        if self.goes_by_a_list() {
+            return self.of_commit.as_ref().map(|commit| json!({"commit": commit}));
+        }
         // Every path, where a line names a folder of nothing else as one.
         let names = |paths: &[Vec<u8>]| paths.iter().map(|path| named(path)).collect::<Vec<Value>>();
         let mut git = Map::new();

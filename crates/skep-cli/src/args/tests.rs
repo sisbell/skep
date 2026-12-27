@@ -999,3 +999,28 @@ fn version_is_an_answer_for_both_programs_at_both_sites() {
         "both helps name the flag"
     );
 }
+
+/// A PATH THAT IS NO TEXT is taken where a folder is an operand, at the folder
+/// and at the key's two flags, and stands on the line as its nearest text; any
+/// other argument of such a line, and a path of any other command, is refused.
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_no_text_is_taken_at_a_folder_alone() {
+    use std::os::unix::ffi::OsStringExt;
+    let odd = || OsString::from_vec(b"p-\xff".to_vec());
+    let line = |args: &[&str]| parse(args.iter().map(|arg| if *arg == "ODD" { odd() } else { OsString::from(arg) }));
+    let taken = |args: &[&str]| match line(args) {
+        Ok(Parsed::CommandLine(line)) => line,
+        other => panic!("{args:?}: {other:?}"),
+    };
+    let import = taken(&["import", "ODD", "--private", "--dir", "ODD", "--key", "k"]);
+    assert_eq!((import.folder(), import.operand(), import.store_dir().ok()), (Some(PathBuf::from(odd())), Some("p-\u{fffd}"), Some(PathBuf::from(odd()))));
+    assert_eq!(import.key_file().unwrap(), Some(PathBuf::from("k")));
+    let export = taken(&["export", "1.0.1.0.7", "ODD"]);
+    assert_eq!((export.operand(), export.folder()), (Some("1.0.1.0.7"), Some(PathBuf::from(odd()))));
+    assert_eq!(taken(&["import", "folder"]).folder(), Some(PathBuf::from("folder")));
+    for args in [&["export", "ODD"][..], &["import", "f", "ODD"], &["import", "f", "--name", "ODD"], &["import", "f", "--exclude", "ODD"], &["import", "ODD-", "--git", "ODD"], &["keygen", "--dir", "ODD"], &["set-policy", "ODD"]] {
+        let Err(Usage(said)) = line(args) else { panic!("{args:?} is taken") };
+        assert!(said.contains("is not UTF-8 text"), "{args:?}: {said}");
+    }
+}

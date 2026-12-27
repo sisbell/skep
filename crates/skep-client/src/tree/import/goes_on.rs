@@ -17,7 +17,7 @@
 //! - *A draft that holds nothing* is adopted by nobody, whoever made it:
 //!   nothing in it says whose it is, and it may be a page that somebody has
 //!   just made. One that the stop may have left is told as that, and stays as
-//!   it is.
+//!   it is; one that a link leads to is somebody's, and is not told.
 //!
 //! **What a folder is by now is held to what the first start took**
 //! (TREE-RECORD-1420, TREE-RECORD-1421, TREE-RECORD-1855), before anything is
@@ -263,7 +263,7 @@ impl Run<'_> {
         let stretches: Vec<(&str, u64, u64)> = texts.iter().map(|k| (landed.draft.address.as_str(), landed.ahead + words.entries[*k].content.start, words.entries[*k].content.end - words.entries[*k].content.start)).collect();
         let mut held: Vec<Vec<u8>> = vec![Vec::new(); texts.len()];
         self.each_value(&stretches, |n, value| held[n].extend(value))?;
-        for (k, bytes) in texts.into_iter().zip(held) {
+        for ((k, bytes), stretch) in texts.into_iter().zip(held).zip(stretches) {
             let entry = &mut source.entries[k];
             let by_byte = rule.per_byte().contains(entry.path.as_bytes());
             match &mut entry.content {
@@ -272,7 +272,13 @@ impl Run<'_> {
                     let read = Reading::of(&bytes[..], bytes.len() as u64, None, by_byte, own, holds_keys_by_name(entry.path.as_bytes(), true)).ok().flatten();
                     match read.filter(|read| read.cell == reading.cell) {
                         Some(read) => *reading = read,
-                        None => return Err(Stop::Mismatched(vec![entry.path.clone()])),
+                        None => {
+                            // Once more, to tell what stands from what came.
+                            let mut again = Vec::new();
+                            self.each_value(&[stretch], |_, value| again.extend(value))?;
+                            let stands = *blake3::hash(&again).as_bytes() != reading.cell.hash;
+                            return Err(Stop::Mismatched { files: vec![entry.path.clone()], stands });
+                        }
                     }
                 }
             }
@@ -350,7 +356,7 @@ impl Run<'_> {
         })?;
         if matches!(walked, Walked::Reclaimed { .. }) {
             // What was left half-done stays: its file gets a draft of its own.
-            self.seat.told("The board no longer says what this account has written since the stop, so a page that it left without a name is not looked for, and may stay.");
+            self.tell("The board no longer says what this account has written since the stop, so a page that it left without a name is not looked for, and may stay.");
             return Ok(());
         }
         let named: BTreeSet<&str> = found.documents.iter().flatten().map(String::as_str).chain(self.answer.tree.as_deref()).chain(self.answer.record.as_deref()).collect();
@@ -359,12 +365,12 @@ impl Run<'_> {
         let stretch = |k: &usize| (&plan.words.entries[*k].content.start, &plan.words.entries[*k].content.end);
         let windowed: BTreeMap<Vec<(String, u64, u64)>, usize> = lacking.iter().filter(|k| stretch(k).0 < stretch(k).1).map(|k| (spelled(&words.of(*stretch(k).0, stretch(k).1 - stretch(k).0)), *k)).collect();
         let widths: BTreeSet<u64> = windowed.values().map(|k| stretch(k).1 - stretch(k).0).collect();
-        let mut empty: Vec<&str> = Vec::new();
+        let mut empty: Vec<String> = Vec::new();
         let mut holds: Vec<(usize, String)> = Vec::new();
         for (document, described) in made.iter().zip(self.described(&made)?) {
             let Some(described) = described.filter(|described| !described.published) else { continue };
             match described.own_count {
-                Some(0) => empty.push(document),
+                Some(0) => empty.push((*document).to_string()),
                 Some(count) if widths.contains(&count) => {
                     if let Some(k) = windowed.get(&spelled(self.arranged(document, count)?.all())) {
                         holds.push((*k, (*document).to_string()));
@@ -376,6 +382,10 @@ impl Run<'_> {
         for (k, document) in holds {
             found.documents[k].get_or_insert(document);
         }
+        // One that a link leads to is some act's: another look's tree, say, or
+        // a file of one that holds nothing.
+        let linked = if empty.is_empty() { BTreeSet::new() } else { self.reader().linked_to(&empty)? };
+        empty.retain(|document| !linked.contains(document));
         if !empty.is_empty() {
             let one = empty.len() == 1;
             self.answer.left_over = Some(format!(

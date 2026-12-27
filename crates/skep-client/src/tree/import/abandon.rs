@@ -17,9 +17,9 @@
 use std::collections::BTreeSet;
 
 use super::checks::{key_of_source, listed_with, open};
-use super::ended::{ended, Stop};
+use super::ended::{ended, said_of_an_upload, Stop};
 use super::goes_on::ends_of_the_words;
-use super::{first_line, record, Act, Answer, Ending, Run, Seat, SourceAt, Stays, Stopped, Wanted};
+use super::{record, Act, Answer, Ending, Run, Seat, SourceAt, Stays, Stopped, Wanted};
 use crate::board::{frames, Board};
 use crate::media::upload::{deposits, Deposits};
 use crate::tree::home::{designated_by, Came, Listed};
@@ -104,19 +104,19 @@ impl Run<'_> {
         }
         let designation = designated_by(&self.reader(), &address)?.ok_or_else(|| Stop::Failed(format!("the designation of {address} is not there")))?;
         let stays = self.what_stays(&tree)?;
-        let used = deposits(self.board, Some(self.token)).map_err(|fault| first_line(&fault));
+        let used = deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault));
         for line in self.said_before(&tree, &stays, &used, trusts_its_machine, which) {
-            self.seat.told(&line);
+            self.tell(&line);
         }
 
         self.seat.begins();
         let id = self.id();
         let home = home_of(&designation).unwrap_or(&address).to_string();
+        self.answer.tree = Some(address.clone());
+        self.answer.record.clone_from(&tree.record);
         self.write(&frames::nullify(&home, &designation, Some(&id)))?;
         // From here on the giving up stands, whatever a read says.
         self.answer.ending = Ending::Done;
-        self.answer.tree = Some(address.clone());
-        self.answer.record.clone_from(&tree.record);
         let stays = self.what_stays(&tree).unwrap_or(stays);
         let counted = self.counted(&tree);
         let mut said = vec![format!("The import is given up: the tree {address} is on no list any more, and no import goes on with it."), format!("What it brought in stays on this board for good, private: {stays}. {} can read it.", capital(&who_reads(trusts_its_machine)))];

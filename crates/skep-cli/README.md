@@ -380,8 +380,11 @@ prints beneath it a row a file, a row a path left out with the reason, and
 what the choice turns on. Stderr says the rest: at a good ending, last, the
 line that makes the import again with the build and git's version beside it,
 and at any other the line that comes next, where one does. Each line can be
-typed from any folder; one that a secret was struck out of is said not to be
-whole. `--json` prints all of it as one document.
+typed from any folder, whatever the folder of the project is called: a path
+that is not text is spelled as bash and zsh read it. One that a secret was
+struck out of is said not to be whole. `--json` prints all of it as one
+document: `sentence` is what the answer opens with, `said` the answer's lines,
+and `said_before` each line that the screen had before it.
 
 `export` writes a tree out into a folder (SOURCE-CLIENT-1127). `skep export
 <tree> [<folder>]` writes every file of the tree's current state, or of the one

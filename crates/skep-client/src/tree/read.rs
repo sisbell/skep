@@ -804,6 +804,29 @@ impl<'a> Reader<'a> {
         Ok(rows)
     }
 
+    /// Returns those of `documents` that a link leads to, of whatever type and
+    /// from wherever: each is something to somebody.
+    pub(in crate::tree) fn linked_to(&self, documents: &[String]) -> Result<BTreeSet<String>, Refusal> {
+        let mut linked = BTreeSet::new();
+        for asked in documents.chunks(MAX_WIRE_LIST) {
+            let spans: Vec<Value> = asked.iter().flat_map(|document| unit_spans(document)).collect();
+            let mut cur = None;
+            loop {
+                let frame = frames::window_four_values(Slot::Any, Slot::Any, Slot::Spans(&spans), Slot::Any, cur.as_deref(), MAX_WIRE_LIST as u64);
+                let page = self.page_of(&frame, &asked[0], cur.as_deref())?;
+                for span in page.links.iter().flat_map(|(_, value)| &value.to) {
+                    let leads = |document: &&String| span.start.strip_prefix(document.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+                    linked.extend(asked.iter().find(leads).cloned());
+                }
+                if page.exhausted {
+                    break;
+                }
+                cur = page.next;
+            }
+        }
+        Ok(linked)
+    }
+
     /// Reads every link `asked` matches that `keep` keeps, in address order.
     pub(in crate::tree) fn every(&self, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
         let (mut rows, mut cur) = (Vec::new(), None);

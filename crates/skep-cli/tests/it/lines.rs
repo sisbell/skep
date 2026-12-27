@@ -212,3 +212,45 @@ fn a_line_handed_on_goes_to_its_own_board_from_another_looks_folder() {
         assert!(two.asked().0 == 0 && !std::mem::take(&mut *of_b.lock().unwrap()).is_empty(), "{line}: {run:?}");
     }
 }
+
+/// THE LINE THAT REPEATS AN IMPORT CAN BE TYPED for whatever the folder is
+/// called: by a name with a line break, by one that a flag has, and, where the
+/// disk keeps such, by one that is no text. So can the line that goes on with
+/// one, and the one that checks the look.
+#[test]
+fn a_line_can_be_typed_for_whatever_a_folder_is_called() {
+    use std::os::unix::ffi::OsStrExt;
+    let stand = Stand::new();
+    let elsewhere = stand.dir.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    for name in [&b"two\nlines"[..], b"--name", b"-n", b"it's \"$HOME\"", b"caf\xe9 \xff"] {
+        let folder = fs::canonicalize(stand.dir.path()).unwrap().join(std::ffi::OsStr::from_bytes(name));
+        // A disk like a Mac's keeps no name that is no text.
+        if fs::create_dir(&folder).is_err() {
+            assert!(std::str::from_utf8(name).is_err(), "{name:?}");
+            continue;
+        }
+        fs::write(folder.join("a.txt"), b"one\n").unwrap();
+        let mut links = 0;
+        stand.under(move |_, body| {
+            links += usize::from(op_of(body) == "make_link");
+            if links > 2 { Passing::Answered(503, r#"{"error":"write_busy"}"#.to_string()) } else { Passing::On }
+        });
+        let stopped = skep_in(&folder, &["import", ".", "--private", "--board", &stand.at, "--dir", s(&stand.store)], &NO_GIT_SETTINGS, None);
+        has(&stopped, "stopped", 3);
+        stand.under(|_, _| Passing::On);
+        let landed = in_a_bash(&next_of(&stopped), &elsewhere);
+        has(&landed, "landed ", 0);
+        let line = |opens: &str| landed.err.lines().find_map(|line| line.strip_prefix(opens)).and_then(|line| line.split_once("`")).unwrap_or_else(|| panic!("{opens}: {}", landed.err)).0.to_string();
+        has(&in_a_bash(&line("To make this import again: `"), &elsewhere), "unchanged ", 0);
+        has(&in_a_bash(&line("To check the look from outside: `"), &elsewhere), "done ", 0);
+    }
+}
+
+/// Pastes a line into a `bash` that stands at `at`: the words that hold what no
+/// text does are spelled as it and `zsh` read them.
+fn in_a_bash(line: &str, at: &Path) -> Run {
+    let line = line.replacen("skep ", &format!("{} ", crate::common::shell_word(env!("CARGO_BIN_EXE_skep"))), 1);
+    let out = std::process::Command::new("bash").args(["-c", &line]).current_dir(at).env_remove("SKEP_BOARD").env_remove("SKEP_KEYSTORE").envs(NO_GIT_SETTINGS).output().unwrap();
+    Run { code: out.status.code().unwrap_or(-1), out: String::from_utf8_lossy(&out.stdout).into_owned(), err: String::from_utf8_lossy(&out.stderr).into_owned() }
+}

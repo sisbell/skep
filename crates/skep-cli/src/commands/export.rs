@@ -77,15 +77,11 @@ enum Line {
 
 /// Returns the tree and the folder that the line names.
 fn operands(c: &CommandLine) -> Result<(Option<String>, Option<PathBuf>), Usage> {
-    let [tree, folder] = match c.operands() {
-        [] => [None, None],
-        [tree] => [Some(tree), None],
-        [tree, folder, ..] => [Some(tree), Some(folder)],
-    };
+    let tree = c.operands().first();
     if let Some(tree) = tree.filter(|tree| document_of(tree).as_ref() != Some(tree)) {
         return Err(Usage(format!("'{}' is no tree's address: `skep export <tree> [<folder>]`, or in a working folder `skep export` alone", clipped(tree))));
     }
-    Ok((tree.cloned(), folder.map(PathBuf::from)))
+    Ok((tree.cloned(), c.folder()))
 }
 
 /// Returns the state that the line names.
@@ -306,8 +302,8 @@ fn line(c: &CommandLine, answer: &Answer, wanted: &Wanted) -> String {
         words.extend(c.value(flag).into_iter().flat_map(|value| [flag.to_string(), shell_word(value)]));
     }
     for flag in ["--dir", "--key"] {
-        let whole = |path: &str| std::path::absolute(path).map_or_else(|_| shell_word(path), |whole| shell_path(&whole));
-        words.extend(c.value(flag).into_iter().flat_map(|path| [flag.to_string(), whole(path)]));
+        let whole = |path: PathBuf| shell_path(&std::path::absolute(&path).unwrap_or(path));
+        words.extend(c.path(flag).into_iter().flat_map(|path| [flag.to_string(), whole(path)]));
     }
     if c.switch("--json") {
         words.push("--json".to_string());

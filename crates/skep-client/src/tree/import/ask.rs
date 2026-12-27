@@ -22,9 +22,48 @@
 
 use serde_json::Value;
 
-use super::{first_line, refusal_of, Run, Stop};
+use super::{refusal_of, Run, Stop};
+use crate::board::frames::{T_PIECE, T_SNAPSHOT, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{acked_addr, acked_at, off_the_wire, Answer as Answered, Rejection};
 use crate::halt::{Halt, Refused};
+
+/// What a write makes, by which an answer says what may stand where the board
+/// gave no verdict on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Makes {
+    /// A page.
+    Page,
+    /// What stands in one: the record's words, or a file's.
+    Words,
+    /// The tree's place on the list of the account's trees.
+    Listing,
+    /// The label that ties the tree to its source.
+    Title,
+    /// The name of a file, or that it may be run.
+    Name,
+    /// A piece of the state.
+    Piece,
+    /// The state.
+    State,
+    /// The giving up.
+    GivingUp,
+}
+
+impl Makes {
+    /// Reads it off the write's frame.
+    fn of(frame: &Value) -> Makes {
+        match (frame["op"].as_str().unwrap_or_default(), frame["ty"]["addrs"][0].as_str().unwrap_or_default()) {
+            ("create_new_document", _) => Makes::Page,
+            ("nullify", _) => Makes::GivingUp,
+            ("make_link", T_TREE_DESIGNATION) => Makes::Listing,
+            ("make_link", T_TITLE) => Makes::Title,
+            ("make_link", T_PIECE) => Makes::Piece,
+            ("make_link", T_SNAPSHOT) => Makes::State,
+            ("make_link", _) => Makes::Name,
+            _ => Makes::Words,
+        }
+    }
+}
 
 /// What one asking of a write came to, where that was no acknowledgment.
 enum Missed {
@@ -61,7 +100,7 @@ impl Run<'_> {
         let mut again = false;
         let unknown = |run: &mut Self, why: &str| {
             run.answer.wrote = true;
-            Err(Stop::Unknown(format!("whether the board took a `{op}` is not known: {why}")))
+            Err(Stop::Unknown { why: format!("whether the board took a `{op}` is not known: {why}"), makes: Some(Makes::of(frame)) })
         };
         loop {
             let missed = match self.board.op(Some(self.token), frame) {
@@ -112,7 +151,7 @@ impl Run<'_> {
         let answer = self.write(frame)?;
         match (acked_addr(&answer), acked_at(&answer)) {
             (Some(address), Some(at)) => Ok((address.to_string(), at)),
-            _ => Err(Stop::Unknown(first_line(&off_the_wire("write", "it names no address")))),
+            _ => Err(Stop::Unknown { why: off_the_wire("write", "it names no address").in_a_line(), makes: Some(Makes::of(frame)) }),
         }
     }
 

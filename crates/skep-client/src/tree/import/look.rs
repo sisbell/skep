@@ -253,7 +253,7 @@ impl Run<'_> {
         if wrong.is_empty() && fetches {
             self.fetch_each(plan, words, &mut wrong)?;
         }
-        if wrong.is_empty() { Ok(()) } else { Err(Stop::Mismatched(wrong.into_iter().collect())) }
+        if wrong.is_empty() { Ok(()) } else { Err(Stop::Mismatched { files: wrong.into_iter().collect(), stands: true }) }
     }
 
     /// Reads how many positions each of `documents` arranges, by lists.
@@ -339,7 +339,17 @@ impl Run<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn seal(&mut self, tree: &str, designation: &str, plan: &Plan, words: &Stood, documents: &[Option<String>], names: &[String]) -> Result<Option<String>, Stop> {
         let made = Tree { address: tree.to_string(), owner: self.account.clone(), published: false };
-        self.read_state_back(&made, plan, words, documents, names)?;
+        if let Err(stop) = self.read_state_back(&made, plan, words, documents, names) {
+            return Err(match stop {
+                // No state is made of it either way. What a second reading does
+                // not find again may lie in the first alone.
+                Stop::Mismatched { files, .. } => {
+                    let stands = matches!(self.read_state_back(&made, plan, words, documents, names), Err(Stop::Mismatched { .. }));
+                    Stop::Mismatched { files, stands }
+                }
+                stop => stop,
+            });
+        }
         self.not_given_up(designation)?;
         // Another run of this import may have come first.
         if !self.reader().every_in(&[tree.to_string()], &[T_SNAPSHOT])?.is_empty() {
@@ -361,7 +371,7 @@ impl Run<'_> {
         let others = own != Some(&base.snapshot);
         if others {
             self.hold_state(&found.state, plan, words, None, false).map_err(|stop| match stop {
-                Stop::Mismatched(files) => Stop::Failed(format!("another run gave the tree the state {}, which is not what this import brings in, at: {}", base.snapshot, super::ended::shown_all(&files))),
+                Stop::Mismatched { files, .. } => Stop::Failed(format!("another run gave the tree the state {}, which is not what this import brings in, at: {}", base.snapshot, super::ended::shown_all(&files))),
                 stop => stop,
             })?;
         }

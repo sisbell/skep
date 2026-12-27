@@ -14,8 +14,6 @@
 //! flag gave and what the folder's record gave, so that the line can be typed
 //! from any folder; what a variable gave holds there too, and is not spelled.
 
-use std::path::PathBuf;
-
 use skep_client::halt::Halt;
 use skep_client::origin::Origin;
 use skep_client::store::FileStore;
@@ -39,11 +37,17 @@ pub(super) struct Settled {
     pub(super) principal_by_the_record: bool,
     /// What stands behind each line that is handed on.
     pub(super) settings: Settings,
+    /// What was said of a variable that says otherwise than the folder, for an
+    /// answer's document to have too.
+    pub(super) told: Vec<String>,
 }
 
-/// Says that a variable names another `what` than the folder, which goes on.
-pub(super) fn told_apart(variable: &str, what: &str, folder: &str) {
-    talk(format!("{variable} names another {what} than this folder does. The folder's holds: {folder}."));
+/// Says that a variable names another `what` than the folder, which goes on,
+/// and returns the words.
+pub(super) fn told_apart(variable: &str, what: &str, folder: &str) -> String {
+    let said = format!("{variable} names another {what} than this folder does. The folder's holds: {folder}.");
+    talk(&said);
+    said
 }
 
 impl Settled {
@@ -56,7 +60,8 @@ impl Settled {
     pub(super) fn of(c: &CommandLine, record: Option<&Config>) -> Result<Settled, Usage> {
         let (mut origin, mut principal) = (c.origin_given()?, c.principal()?);
         let (mut board_by_the_record, mut principal_by_the_record) = (false, false);
-        let whole = |flag: &str| c.value(flag).map(|path| std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path)));
+        let mut told = Vec::new();
+        let whole = |flag: &str| c.path(flag).map(|path| std::path::absolute(&path).unwrap_or(path));
         let mut settings = Settings { board: c.value("--board").map(str::to_string), dir: whole("--dir"), key: whole("--key"), principal: c.value("--principal").and(principal), ..Settings::default() };
         if let Some(config) = record {
             let theirs = shown(config.origin.as_bytes());
@@ -65,7 +70,7 @@ impl Settled {
                 let own = config.origin.parse::<Origin>().map_err(|e| Usage(format!("the folder's record names the board '{}', which is {e}", clipped(&theirs))))?;
                 let agrees = origin.as_ref().is_some_and(|origin| *origin == own);
                 if origin.is_some() && !agrees {
-                    told_apart(BOARD_VARIABLE, "board", &theirs);
+                    told.push(told_apart(BOARD_VARIABLE, "board", &theirs));
                 }
                 board_by_the_record = !agrees;
                 settings.board = Some(config.origin.clone());
@@ -76,7 +81,7 @@ impl Settled {
             let same_board = origin.as_ref().is_some_and(|origin| origin.to_string() == config.origin);
             if let (None, Some(theirs), true) = (c.value("--principal"), config.principal, same_board) {
                 if principal.is_some_and(|who| who != theirs) {
-                    told_apart(PRINCIPAL_VARIABLE, "principal", &theirs.to_string());
+                    told.push(told_apart(PRINCIPAL_VARIABLE, "principal", &theirs.to_string()));
                 }
                 principal_by_the_record = principal != Some(theirs);
                 settings.principal = Some(theirs);
@@ -84,7 +89,7 @@ impl Settled {
             }
         }
         settings.by_variable = (origin.as_ref().filter(|_| settings.board.is_none()).map(ToString::to_string), principal.filter(|_| settings.principal.is_none()));
-        Ok(Settled { origin, principal, board_by_the_record, principal_by_the_record, settings })
+        Ok(Settled { origin, principal, board_by_the_record, principal_by_the_record, settings, told })
     }
 
     /// Returns the board where the folder's record alone names it and `store`

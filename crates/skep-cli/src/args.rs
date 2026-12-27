@@ -248,7 +248,18 @@ pub struct Line<C> {
     switches: Vec<String>,
     /// The command's operands, those its row takes that were given, in order.
     operands: Vec<String>,
+    /// Each path that is no text, by the flag or the operand it was given at:
+    /// what stands for it above is only its nearest text, for a person.
+    paths: HashMap<String, PathBuf>,
 }
+
+/// The operand that is a folder's path.
+const FOLDER: &str = "<folder>";
+
+/// The arguments that may be a path which is no text, at a command whose
+/// operand is a folder: a disk like Linux's keeps such names, and a line that
+/// this program prints over such a folder has to be one that it reads.
+const PATHS: [&str; 3] = [FOLDER, "--dir", "--key"];
 
 /// The `skep` command's line: one of the twenty-nine, and its flags.
 pub type CommandLine = Line<Command>;
@@ -1193,7 +1204,8 @@ pub fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Parsed, Usage> 
 /// Parses a command line after the program's name under `grammar`.
 ///
 /// The line is as the platform carries it: each argument is taken as UTF-8
-/// text, or refused naming it.
+/// text, or refused naming it, but for the paths of [`PATHS`] at a command
+/// that takes a folder.
 ///
 /// # Errors
 ///
@@ -1212,12 +1224,9 @@ fn parse_under<C: Copy + fmt::Display>(
     grammar: &Grammar<C>,
     argv: impl IntoIterator<Item = OsString>,
 ) -> Result<Parsed<C>, Usage> {
-    let mut argv = argv.into_iter().map(|arg| {
-        arg.into_string().map_err(|arg| {
-            Usage(format!("the argument '{}' is not UTF-8 text", arg.to_string_lossy()))
-        })
-    });
-    let Some(first) = argv.next().transpose()? else {
+    let mut argv = argv.into_iter();
+    let text = |arg: OsString| arg.into_string().map_err(|arg| Usage(format!("the argument '{}' is not UTF-8 text", arg.to_string_lossy())));
+    let Some(first) = argv.next().map(text).transpose()? else {
         return Err(Usage("a command is required".into()));
     };
     if first == "--help" || first == "-h" || first == "help" {
@@ -1229,8 +1238,22 @@ fn parse_under<C: Copy + fmt::Display>(
     let Some(row) = grammar.rows.iter().find(|r| r.command.to_string() == first) else {
         return Err(Usage(format!("unknown command `{first}`")));
     };
-    let mut line = Line { command: row.command, values: HashMap::new(), switches: Vec::new(), operands: Vec::new() };
-    while let Some(arg) = argv.next().transpose()? {
+    let mut paths = HashMap::new();
+    let mut line = Line { command: row.command, values: HashMap::new(), switches: Vec::new(), operands: Vec::new(), paths: HashMap::new() };
+    // Keeps a path that is no text, given at `at`, and returns what stands for
+    // it on the line.
+    let mut path = |at: &str, arg: OsString| match arg.into_string() {
+        Err(arg) if row.operands.contains(&FOLDER) && PATHS.contains(&at) => {
+            let shown = arg.to_string_lossy().into_owned();
+            paths.insert(at.to_string(), PathBuf::from(arg));
+            Ok(shown)
+        }
+        Ok(arg) => Ok(arg),
+        Err(arg) => text(arg),
+    };
+    while let Some(arg) = argv.next() {
+        let at = row.operands.get(line.operands.len()).filter(|_| !arg.as_encoded_bytes().starts_with(b"-"));
+        let arg = path(at.copied().unwrap_or_default(), arg)?;
         let flag = arg.as_str();
         if flag == "--help" || flag == "-h" {
             return Ok(Parsed::Help);
@@ -1244,9 +1267,10 @@ fn parse_under<C: Copy + fmt::Display>(
         }
         let repeats = row.repeated.contains(&flag);
         if repeats || row.once.contains(&flag) || grammar.global.contains(&flag) {
-            let Some(value) = argv.next().transpose()? else {
+            let Some(value) = argv.next() else {
                 return Err(Usage(format!("{arg} needs a value")));
             };
+            let value = path(&arg, value)?;
             if value.is_empty() {
                 return Err(Usage(format!("{arg}: an empty value names nothing")));
             }
@@ -1284,6 +1308,7 @@ fn parse_under<C: Copy + fmt::Display>(
         }
         return Err(Usage(format!("unknown argument `{arg}`")));
     }
+    line.paths = paths;
     match row.forms.iter().find_map(|form| form.refusal(&line)) {
         Some(refusal) => Err(refusal),
         None => Ok(Parsed::CommandLine(line)),
@@ -1310,6 +1335,11 @@ impl<C> Line<C> {
     /// row: `export`'s tree and folder.
     pub fn operands(&self) -> &[String] {
         &self.operands
+    }
+
+    /// Returns the path that a flag of [`PATHS`] was given.
+    pub fn path(&self, flag: &str) -> Option<PathBuf> {
+        self.paths.get(flag).cloned().or_else(|| self.value(flag).map(PathBuf::from))
     }
 
     /// Returns whether a flag was given: a switch, or a flag with its value.
@@ -1346,6 +1376,18 @@ impl<C> Line<C> {
         match self.value(flag) {
             Some(v) => Ok(Some(v.to_owned())),
             None => env_text(var),
+        }
+    }
+
+    /// Returns a setting that is a path, as [`Line::setting`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`Line::setting`]'s.
+    fn path_set(&self, flag: &str, var: &str) -> Result<Option<PathBuf>, Usage> {
+        match self.path(flag) {
+            Some(path) => Ok(Some(path)),
+            None => Ok(env_text(var)?.map(PathBuf::from)),
         }
     }
 
@@ -1401,8 +1443,8 @@ impl<C> Line<C> {
     ///
     /// Returns a usage refusal where the variable's value is not UTF-8 text.
     pub fn store_dir_if_any(&self) -> Result<Option<PathBuf>, Usage> {
-        Ok(match self.setting("--dir", "SKEP_KEYSTORE")? {
-            Some(d) => Some(PathBuf::from(d)),
+        Ok(match self.path_set("--dir", "SKEP_KEYSTORE")? {
+            Some(dir) => Some(dir),
             None => skep_client::store::default_store_dir().filter(|d| d.is_absolute()),
         })
     }
@@ -1416,7 +1458,7 @@ impl<C> Line<C> {
     ///
     /// Returns a usage refusal where the variable's value is not UTF-8 text.
     pub fn key_file(&self) -> Result<Option<PathBuf>, Usage> {
-        Ok(self.setting("--key", "SKEP_KEY")?.map(PathBuf::from))
+        self.path_set("--key", "SKEP_KEY")
     }
 
     /// Returns the principal `--principal` / `SKEP_PRINCIPAL` names.
@@ -1439,6 +1481,14 @@ impl<C> Line<C> {
 }
 
 impl Line<Command> {
+    /// Returns the folder that is an operand of the line, whatever its name is
+    /// made of: `import`'s one and `export`'s second.
+    pub fn folder(&self) -> Option<PathBuf> {
+        let row = GRAMMAR.iter().find(|row| row.command == self.command)?;
+        let at = row.operands.iter().position(|name| *name == FOLDER)?;
+        self.paths.get(FOLDER).cloned().or_else(|| self.operands.get(at).map(PathBuf::from))
+    }
+
     /// Returns the tree that `SKEP_TREE` names, as text: what a verb on a tree
     /// is on where neither its line nor a working folder names one
     /// (SOURCE-CLIENT-1001, SOURCE-CLIENT-1003).
@@ -1877,7 +1927,7 @@ exit codes: 0 done, 1 the board refused, 2 usage, 3 halt and surface,
         /// Returns a usage refusal where the variable's value is not UTF-8
         /// text.
         pub fn store_dir_given(&self) -> Result<Option<PathBuf>, Usage> {
-            Ok(self.setting("--dir", "SKEP_KEYSTORE")?.map(PathBuf::from))
+            self.path_set("--dir", "SKEP_KEYSTORE")
         }
 
         /// Returns `serve --page-origin`: the one origin the provider admits.

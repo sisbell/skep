@@ -43,6 +43,7 @@ use crate::common::{bare, board, claim, keyed_sub_account, keygen, origin_of, sp
 
 mod answers;
 mod beside;
+mod told;
 
 // ── THE WIRE ──────────────────────────────────────────────────────────────
 
@@ -84,6 +85,9 @@ pub(super) enum Fate {
     /// Another answers in the board's place, with this status and this name, or
     /// with none as a gateway does; the board took the request where `taken`.
     Instead { status: u16, name: Option<&'static str>, taken: bool },
+    /// The board's answer comes with the first of these in the place of the
+    /// other, for as long as no answer of the wire's has come so.
+    Garbled(&'static str, &'static str),
 }
 
 /// What [`Fate::Instead`] answers.
@@ -99,6 +103,8 @@ struct Wire {
     inner: PlainHttp,
     went: Shared<Went>,
     judge: Mutex<Judge>,
+    /// Whether one of its answers came garbled.
+    garbled: std::sync::atomic::AtomicBool,
 }
 
 impl Wire {
@@ -133,6 +139,12 @@ impl Dialer for Wire {
                 }
                 Ok(instead(status, name))
             }
+            Fate::Garbled(one, other) => {
+                let answer = self.inner.exchange(origin, req)?;
+                let text = String::from_utf8_lossy(&answer.body).into_owned();
+                let garbled = text.contains(one) && !self.garbled.swap(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(if garbled { Response { body: text.replacen(one, other, 1).into_bytes(), ..answer } } else { answer })
+            }
         };
         self.keep(line, frame, answer.as_ref().map_or(b"", |resp| &resp.body[..]));
         answer
@@ -147,7 +159,7 @@ impl Dialer for Wire {
                 Err(DialError::Io("the answer was lost".into()))
             }
             Fate::NotSent => Err(DialError::Connect("no connection".into())),
-            Fate::Becomes(_) => panic!("a stream carries no frame"),
+            Fate::Becomes(_) | Fate::Garbled(..) => panic!("a stream carries no frame"),
             Fate::Instead { status, name, taken } => {
                 if taken {
                     self.inner.stream(origin, head, body, on_interim)?.whole(1 << 20)?;
@@ -219,7 +231,7 @@ impl Bench {
     /// Returns a board over a wire that `judge` judges, with what goes over it.
     pub(super) fn wired(&self, judge: Judge) -> (Board, Shared<Went>) {
         let went: Shared<Went> = Shared::default();
-        (Board::new(self.origin(), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(judge) }), went)
+        (Board::new(self.origin(), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(judge), garbled: Default::default() }), went)
     }
 
     /// Makes a folder of these files beside the board.
@@ -747,7 +759,7 @@ fn an_import_that_a_check_refuses_sends_nothing_and_leaves_the_folder_as_it_was(
     let unclaimed = tempfile::tempdir().expect("a temp dir");
     let daemon = spawn_with(unclaimed.path(), true, MediaOptions::default());
     let went: Shared<Went> = Shared::default();
-    let board = Board::new(origin_of(daemon.port()), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()) });
+    let board = Board::new(origin_of(daemon.port()), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
     let answer = refused("no claim", &wanted, &board, &went, &mut Hand::of(&bench), "has not been claimed", None);
     assert_eq!(answer.exit_code(), 3);
 
@@ -1008,7 +1020,7 @@ fn a_second_run_in_a_folder_waits_for_the_first_and_writes_nothing_till_then() {
             });
             at_work.1.recv().expect("the first run writes");
             let went: Shared<Went> = Shared::default();
-            let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()) });
+            let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
             let go_on = go_on.0;
             let mut waited = Waits { hand: Hand::holding(device, 1), go_on: Some(go_on), went: went.clone(), then: 0, meanwhile: None };
             let second = import(Some(&two), &wanted, &mut WaitsAt { waits: &mut waited, board: &two, session: None }, &System);
@@ -1173,7 +1185,7 @@ fn a_plan_made_again_after_a_wait_is_shown_again_where_it_differs() {
             });
             at_work_rx.recv().expect("the first run writes");
             let went: Shared<Went> = Shared::default();
-            let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()) });
+            let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
             let at = folder.join("a.txt");
             let text = format!("one\n{token}\n");
             // The first run ends, and only then is the file another one.
@@ -1405,7 +1417,8 @@ fn each_content_is_fetched_back_once_and_one_damaged_on_the_board_is_met() {
     });
     let (answer, went) = bench.made_as(&look_at(&damaged), judge, &mut Hand::of(&bench));
     assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Mismatched, 3, Some(&Next::Continue)), "{:?}", answer.said);
-    assert_eq!((&answer.differing_files[..], fetched(&went)), (&["d.bin".to_string()][..], 1));
+    // It is read once more, to tell a file that is damaged from one reading.
+    assert_eq!((&answer.differing_files[..], fetched(&went)), (&["d.bin".to_string()][..], 2));
     assert!(answer.snapshot.is_none() && !went.iter().any(|went| went.op() == "make_link" && went.frame.to_string().contains(T_SNAPSHOT)), "no state was made");
 }
 

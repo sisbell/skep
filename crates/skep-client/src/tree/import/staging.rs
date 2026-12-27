@@ -34,8 +34,9 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 use skep_cell::Cell;
 
+use super::ask::Makes;
 use super::uploads::{uploaded, Again};
-use super::{refusal_of, Next, Run, Stop};
+use super::{refusal_of, Lies, Next, Run, Stop};
 use crate::board::answers::{self, answer_too_large, delivery_values, ImageIspan, ListFault};
 use crate::board::frames::{self, Content as Piece};
 use crate::board::parts::{cut, positions, read_parts, Stretch};
@@ -330,9 +331,10 @@ impl Run<'_> {
             self.not_given_up(designation)?;
             let id = self.id();
             let frame = frames::insert_values(&draft.address, held + 1, &gathered.pieces(held - gathered.at), draft.as_of, Some(&id));
+            self.reaches = end;
             match self.ask(&frame)? {
                 Ok(answer) => {
-                    draft.as_of = acked_at(&answer).ok_or_else(|| Stop::Unknown(off_the_wire("insert", "it names no position").to_string()))?;
+                    draft.as_of = acked_at(&answer).ok_or_else(|| Stop::Unknown { why: off_the_wire("insert", "it names no position").in_a_line(), makes: Some(Makes::Words) })?;
                     draft.stands = end;
                     held = end;
                 }
@@ -403,6 +405,20 @@ impl Run<'_> {
         Ok(list.len() as u64)
     }
 
+    /// Stages the rest of the record's words, as [`Run::stage_each`] does; and
+    /// where the last insert of them got no verdict, says so of each stored
+    /// file that it was to place.
+    pub(super) fn stage_words(&mut self, draft: &mut Draft, ahead: u64, plan: &Plan, designation: &str) -> Result<(), Stop> {
+        let staged = self.stage_each(draft, ahead, plan, designation);
+        let placed = plan.source.entries.iter().zip(&plan.words.entries).filter(|(_, words)| ahead + words.content.end <= draft.stands).filter_map(|(entry, _)| uploaded(entry));
+        self.answer.placed.extend(placed.map(|cell| (cell.hash, cell.size)));
+        if let Err(Stop::Unknown { .. }) = staged {
+            let reaches = self.reaches;
+            self.answer.sent.iter_mut().filter(|sent| ends_at(plan, &sent.path).is_some_and(|end| ahead + end <= reaches)).for_each(|sent| sent.lies = Lies::PerhapsPlaced);
+        }
+        staged
+    }
+
     /// Stages the rest of the record's words: the paths, the symlinks'
     /// targets, and each file's own, or its cell.
     ///
@@ -411,7 +427,7 @@ impl Run<'_> {
     /// one is held to its source. Each file is held to the plan's reading of it
     /// before anything of it is sent, and so is each stored one before its cell
     /// is.
-    pub(super) fn stage_words(&mut self, draft: &mut Draft, ahead: u64, plan: &Plan, designation: &str) -> Result<(), Stop> {
+    fn stage_each(&mut self, draft: &mut Draft, ahead: u64, plan: &Plan, designation: &str) -> Result<(), Stop> {
         let entries = &plan.source.entries;
         let again = Again::of(&plan.source);
         let stood = draft.stands.saturating_sub(ahead);
@@ -479,11 +495,7 @@ impl Run<'_> {
 
     /// Takes out of the answer each file whose cell stands in the draft.
     fn placed(&mut self, draft: &Draft, ahead: u64, plan: &Plan) {
-        let entries = &plan.source.entries;
-        self.answer.sent.retain(|sent| {
-            let at = entries.binary_search_by(|entry| entry.path.as_str().cmp(&sent.path));
-            at.map_or(true, |k| ahead + plan.words.entries[k].content.end > draft.stands)
-        });
+        self.answer.sent.retain(|sent| ends_at(plan, &sent.path).is_none_or(|end| ahead + end > draft.stands));
     }
 
     /// Returns the ispans that `document` arranges `held` positions by, in its
@@ -502,6 +514,12 @@ impl Run<'_> {
         let image = answers::whole_image(&answer).ok_or_else(|| Stop::Lost(off_the_wire("image", "it does not read whole")))?;
         Ok(Stood { spans: joined(image.ispans()) })
     }
+}
+
+/// Returns where in its record the content of the file at `path` ends.
+fn ends_at(plan: &Plan, path: &str) -> Option<u64> {
+    let k = plan.source.entries.binary_search_by(|entry| entry.path.as_str().cmp(path)).ok()?;
+    Some(plan.words.entries[k].content.end)
 }
 
 /// Why a read gave no document.

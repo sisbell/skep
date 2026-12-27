@@ -931,8 +931,9 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     const OF_A_PLAN: [&str; 25] = [
         "account", "addresses", "board", "bytes", "e_mail_addresses", "editions", "files", "label", "left_out_paths", "let_pass", "lines", "matches", "not_asked", "not_judged", "not_looked_into", "older_look", "positions", "readers", "said", "sentence", "statement", "trees", "unread_trees", "uploads", "git",
     ];
-    const OF_AN_ACT: [&str; 20] = [
-        "adopted", "by", "differing_files", "differing_options", "ending", "git_version", "kept_files", "landed", "next", "outcome", "record", "repeat", "repeat_whole", "said", "since", "snapshot", "stopped_by", "tree", "uploads", "trees",
+    const OF_AN_ACT: [&str; 22] = [
+        "adopted", "by", "differing_files", "differing_options", "ending", "git_version", "kept_files", "landed", "next", "outcome", "record", "repeat", "repeat_whole", "said", "said_before", "sentence", "since", "snapshot", "stopped_by", "tree", "uploads",
+        "trees",
     ];
     let members = |document: &Value| document.as_object().expect("an object").keys().cloned().collect::<std::collections::BTreeSet<String>>();
     let these = |of: &[&[&str]], but: &[&str]| of.concat().into_iter().filter(|name| !but.contains(name)).map(str::to_string).collect::<std::collections::BTreeSet<String>>();
@@ -991,4 +992,47 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     assert_eq!(members(&plan["git"]), these(&[&["absent", "changed", "commit", "converted", "edited", "filtered", "folder", "hidden", "hidden_filtered", "in_place_of_a_submodule", "lacks", "new_files", "new_paths", "not_checked_out", "not_known", "ref", "root"]], &[]));
     assert_eq!((&plan["git"]["new_files"], &plan["git"]["new_paths"]), (&json!(1), &json!(["new.txt"])));
     assert_eq!(members(&plan), these(&[&OF_A_PLAN, &OF_AN_ACT], &[]));
+}
+
+/// WHAT THE SCREEN SAYS THE DOCUMENT HAS, whatever said it: a variable that is
+/// not gone by, the plan ahead of the act, and that the session was not closed;
+/// the document of an act that wrote says nowhere that nothing was. And the end
+/// of the session is asked for as often as any other request where the board is
+/// busy.
+#[test]
+fn the_document_of_an_act_has_every_line_of_the_screen() {
+    let stand = Stand::new();
+    let folder = stand.folder("made", &[("a.txt", b"one\n"), ("logo.png", b"\x89PNG\0\0")]);
+    assert_eq!(stand.import(&[s(&folder), "--private"]).code, 0);
+    let closings = Arc::new(Mutex::new(0));
+    let each = |changed: &[u8], extra: &[&str]| {
+        fs::write(folder.join("a.txt"), changed).unwrap();
+        *closings.lock().unwrap() = 0;
+        let counted = Arc::clone(&closings);
+        stand.under(move |line, _| {
+            if line.starts_with("POST /session/close ") {
+                *counted.lock().unwrap() += 1;
+                return Passing::Answered(503, r#"{"error":"write_busy"}"#.to_string());
+            }
+            Passing::On
+        });
+        let args = [&["import", s(&folder), "--private", "--dir", s(&stand.store)], extra].concat();
+        let run = skep(&args, &[&NO_GIT_SETTINGS[..], &[("SKEP_BOARD", DEAD), ("SKEP_PRINCIPAL", "9")]].concat(), None);
+        assert_eq!((run.code, *closings.lock().unwrap()), (0, 4), "{run:?}");
+        run
+    };
+    // Two like looks, one on the screen and one in a document.
+    let screen = each(b"two\n", &[]);
+    let document = document_of(&each(b"six\n", &["--json"]));
+    let lines = |member: &str| document[member].as_array().unwrap().iter().map(|line| line.as_str().unwrap().to_string()).collect::<Vec<String>>();
+    let all = [lines("said_before"), lines("said")].concat();
+    let digits = |text: &str| text.chars().filter(|c| !c.is_ascii_digit()).collect::<String>();
+    let both = screen.err.lines().map(|line| (digits(line), all.iter().any(|said| digits(said) == digits(line)))).collect::<Vec<_>>();
+    assert!(both.iter().all(|(_, there)| *there), "not in the document: {:?}", both.iter().filter(|(_, there)| !there).collect::<Vec<_>>());
+    assert_eq!((all.len(), &document["sentence"]), (both.len(), &json!(lines("said")[0])));
+    for told in ["SKEP_BOARD names another board", "SKEP_PRINCIPAL names another principal", "This import brings in 2 files", "The session was not closed"] {
+        assert!(all.iter().any(|line| line.starts_with(told)), "{told}: {all:?}");
+    }
+    assert!(!document.to_string().contains("Nothing was written") && document["uploads"]["to_send"] == json!([]), "{document}");
+    assert!(lines("said").last().unwrap().starts_with("To make this import again: "), "{all:?}");
 }

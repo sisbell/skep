@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::common::{s, scrub, shell_word, Passing, Run};
-use crate::import::{next_of, op_of, typed, Stand, NO_GIT_SETTINGS};
+use crate::import::{committed, next_of, op_of, typed, Stand, NO_GIT_SETTINGS};
 
 /// Each signal, by the name `kill` takes, with its number.
 const SIGNALS: [(&str, i32); 3] = [("INT", 2), ("TERM", 15), ("HUP", 1)];
@@ -188,6 +188,38 @@ fn an_interrupt_at_a_write_makes_no_other_and_the_next_line_goes_on() {
         stand.under(|_, _| Passing::On);
         let next = typed(&next_of(&run), stand.dir.path(), &[]);
         assert!(next.out.starts_with("landed ") || next.out.starts_with("done"), "{op} {n}: {next:?}");
+    }
+}
+
+/// AT A KEYBOARD the interrupt goes to every process in front, a git that the
+/// import of a commit has at work among them: the run answers it as any other,
+/// and tells no failure of git's.
+#[test]
+fn an_interrupt_at_the_keyboard_is_no_failure_of_git() {
+    use std::os::unix::process::CommandExt;
+    if !signals().any(|(name, _)| name == "INT") {
+        return;
+    }
+    let stand = Stand::new();
+    for (k, (held, n, wrote)) in [("PATCH /blob/upload", 1, false), ("PATCH /blob/upload", 2, false), ("insert", 2, true), ("create_new_document", 3, true)].into_iter().enumerate() {
+        let folder = stand.folder(&format!("at-the-keyboard-{k}"), &[("a.png", &[b"\x89PNG\0a", held.as_bytes(), &[k as u8]].concat()), ("b.png", &[b"\x89PNG\0b", held.as_bytes(), &[k as u8]].concat()), ("c.txt", b"one\n")]);
+        committed(&folder);
+        let door = Door::holds(&stand, n, move |line, op| line.starts_with(held) || op == held);
+        let mut skep = Command::new(env!("CARGO_BIN_EXE_skep"));
+        skep.args(["import", s(&folder), "--git", "HEAD", "--private", "--board", &stand.at, "--dir", s(&stand.store)]).envs(NO_GIT_SETTINGS);
+        // A group of its own, as a shell gives each line that is typed.
+        let child = scrub(&mut skep).process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("it starts");
+        door.came.recv_timeout(Duration::from_secs(30)).expect("the request comes");
+        assert!(Command::new("kill").args(["-s", "INT", "--", &format!("-{}", child.id())]).status().unwrap().success());
+        std::thread::sleep(COMES_IN);
+        door.goes.send(()).unwrap();
+        let run = ended(child);
+        assert_eq!((run.code, run.out.as_str()), (3, "stopped\n"), "{held} {n}: {run:?}");
+        assert!(run.err.contains("This run was interrupted, and made no other write.") && !run.err.contains("failed"), "{held} {n}: {}", run.err);
+        assert_eq!(run.err.contains("Nothing was written."), !wrote, "{held} {n}: {}", run.err);
+        no_other_write(&door.after.lock().unwrap(), &run);
+        stand.under(|_, _| Passing::On);
+        assert!(typed(&next_of(&run), stand.dir.path(), &[]).out.starts_with("landed "), "{held} {n}: {run:?}");
     }
 }
 

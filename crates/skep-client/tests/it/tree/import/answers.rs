@@ -75,7 +75,7 @@ fn at_the_request(wrong: Wrong, of: Of, n: usize) -> bool {
     let answer = act(&bench, &folder, of, judge);
     let Some((line, frame)) = met.lock().unwrap().clone() else { return false };
     let what = format!("{of:?}, request {n}, {line}: {:?} {:?}", answer.ending, answer.said);
-    is_so(&bench, &folder, of, &answer, since, &frame, &what);
+    is_so(&bench, &folder, (of, wrong.cut), &answer, since, &frame, &what);
     follows(&bench, &folder, &answer, &what);
     true
 }
@@ -93,8 +93,9 @@ fn act(bench: &Bench, folder: &Path, of: Of, judge: Judge) -> Ended {
     }
 }
 
-/// Holds what an answer says to what stands.
-fn is_so(bench: &Bench, folder: &Path, of: Of, answer: &Ended, since: u64, frame: &Value, what: &str) {
+/// Holds what an answer says to what stands; `cut` where the board could not be
+/// asked again before the end.
+fn is_so(bench: &Bench, folder: &Path, (of, cut): (Of, bool), answer: &Ended, since: u64, frame: &Value, what: &str) {
     let landed = written(bench, since);
     let said = answer.said.join("\n");
     let recorded = matches!(record::look(folder), Ok(record::Standing::Record(_)));
@@ -115,9 +116,29 @@ fn is_so(bench: &Bench, folder: &Path, of: Of, answer: &Ended, since: u64, frame
     if whole {
         assert!(!matches!(answer.next, Some(Next::Continue | Next::Abandon { .. })), "{:?}: {what}", answer.next);
     }
-    // Each sent file that nothing names is told, with its day.
-    let unplaced = bench.deposits().pending > 0 && !answer.sent.is_empty();
-    assert!(!unplaced || said.contains("Sent and not yet placed"), "{what}");
+    // Nor is a state that stands, or a tree on the list, said to be none.
+    let is_listed = answer.tree.as_ref().is_some_and(|tree| listed(bench).iter().any(|listed| listed.tree.address == *tree));
+    assert!(!(whole && said.contains("has no state")) && !(is_listed && said.contains("nothing names")), "{what}");
+    // The document says no more than the screen, and nothing else of what
+    // stands.
+    let document = answer.document();
+    let text = document.to_string().replace("Nothing was written on the board", "");
+    assert_eq!(document["sentence"], json!(answer.said[0]), "{what}");
+    assert!(landed.is_empty() || !text.contains("Nothing was written"), "{what}: {text}");
+    if of == Of::AGivingUp {
+        return;
+    }
+    // Each file that lies on the board with nothing to name it is told, with
+    // its day where the board could be asked for it, or that it is not known;
+    // and none that the board has is said to be still to be sent.
+    if bench.deposits().pending > 0 {
+        let is_dated = said.contains("logo.png until 20") || cut && said.contains("until the board lets it go: logo.png");
+        assert!(is_dated || said.contains("Whether the board took this one is not known"), "{what}");
+        assert_eq!(document["uploads"]["sent"][0]["path"], "logo.png", "{what}: {}", document["uploads"]);
+        assert!(document["uploads"]["to_send"] == json!([]) || document["uploads"]["sent"][0]["is"] == "perhaps_sent", "{what}: {}", document["uploads"]);
+    } else if !landed.is_empty() {
+        assert_eq!(document["uploads"]["to_send"], json!([]), "{what}: {}", document["uploads"]);
+    }
 }
 
 /// Types the line that an answer says comes next, and asks that it does what is

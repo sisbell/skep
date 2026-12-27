@@ -446,6 +446,8 @@ pub struct LinesRead {
     /// Why they, or the key they are made under, could not be read, where they
     /// could not (PUB-2849).
     pub unread: Option<String>,
+    /// Whether that was for want of an answer, and no refusal of the board's.
+    pub unanswered: bool,
     /// Those that stand and let nothing pass, since no key stands where they name
     /// theirs, or none that this account may read.
     pub without_key: Vec<Address>,

@@ -42,7 +42,10 @@
 //! file of the folder changes between the plan that was shown and the first
 //! write, or the run had to wait for the folder's lock, every check is made
 //! again; where that comes to another plan, what moved is said and the plan
-//! shown, and the import goes on by it once. A second change ends the run.
+//! shown, and the import goes on by it once. A second change ends the run. A
+//! file that came meanwhile, and an ignore file that did, change nothing that
+//! was read: so the folder is listed once more, with nothing read of it, just
+//! before the first write.
 //!
 //! **A stop leaves what landed, and a second start goes on with nothing
 //! unasked** (`goes_on`). A plain start that meets a stopped tree of the same
@@ -79,6 +82,7 @@ mod uploads;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -103,6 +107,7 @@ use super::record::{self, Base, Filesystem, Held, Standing};
 use super::source::class::Rule;
 use super::source::{commit, folder, shown, Origin};
 use super::typed::{Options, Settings, Typed};
+use ask::Makes;
 use ended::Stop;
 use goes_on::{Found, Landed};
 use staging::{list_of, took, Draft};
@@ -125,6 +130,12 @@ pub const PLACES: usize = 8;
 
 /// The most bytes of a tree's name.
 const NAME_BYTES: usize = 1024;
+
+/// Returns whether a line can give `name` to a tree: one line of text, and not
+/// too long a one.
+fn is_a_name(name: &[u8]) -> bool {
+    !name.is_empty() && name.len() <= NAME_BYTES && !name.contains(&b'\n')
+}
 
 // ── what is asked ─────────────────────────────────────────────────────────
 
@@ -376,7 +387,29 @@ pub struct Made {
     pub pieces: u64,
 }
 
-/// A file that lies on the board with nothing to name it.
+/// What is known of a file that was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lies {
+    /// The board has it, and nothing names it.
+    Unplaced,
+    /// The board has it, and the write that names it got no answer.
+    PerhapsPlaced,
+    /// Its sending got no answer, and what the account has sent was not read.
+    PerhapsSent,
+}
+
+impl Lies {
+    /// Returns its word.
+    pub fn word(self) -> &'static str {
+        match self {
+            Lies::Unplaced => "unplaced",
+            Lies::PerhapsPlaced => "perhaps_placed",
+            Lies::PerhapsSent => "perhaps_sent",
+        }
+    }
+}
+
+/// A file that lies on the board with nothing to name it, or may.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
     /// Its path.
@@ -386,6 +419,8 @@ pub struct Sent {
     /// When the board lets it go, in milliseconds since the Unix epoch; `None`
     /// where the board did not say.
     pub expires: Option<u64>,
+    /// What is known of it.
+    pub lies: Lies,
     /// Which file it is.
     content: Stored,
 }
@@ -515,12 +550,22 @@ pub struct Answer {
     keys: Vec<String>,
     /// What may be left over of the stop that a continue goes on behind.
     left_over: Option<String>,
+    /// What was said on the way, ahead of the ending: the plan that was shown,
+    /// and what the run told besides.
+    before: Vec<String>,
+    /// What the write was to make on which no verdict came.
+    unanswered: Option<Makes>,
+    /// The stored files that a record of this source names by now.
+    placed: BTreeSet<Stored>,
+    /// What the source is called where no name is given.
+    own_name: Option<Vec<u8>>,
     /// What strikes a secret out of a name.
     struck: Struck,
 }
 
 impl Answer {
     fn new(typed: Typed, wanted: Option<&Wanted>) -> Answer {
+        let own_name = wanted.filter(|wanted| matches!(wanted.source, SourceAt::Folder(_))).map(|_| typed.name());
         Answer {
             ending: Ending::Stopped,
             said: Vec::new(),
@@ -557,6 +602,10 @@ impl Answer {
             found: Vec::new(),
             keys: Vec::new(),
             left_over: None,
+            before: Vec::new(),
+            unanswered: None,
+            placed: BTreeSet::new(),
+            own_name,
             struck: Struck::default(),
         }
     }
@@ -579,12 +628,20 @@ impl Answer {
             Next::Without(patterns) => self.line.as_ref().map(|line| typed.makes_without(line.options(), line.act == Act::Plan, patterns)),
             Next::Continue => Some(typed.goes_on()),
             Next::Abandon { tree } => Some(typed.gives_up_tree(tree)),
-            Next::Begin => self.begun.as_ref().map(|(rule, name)| typed.makes(Options { published: false, rule, name: Some(name) }, false)),
+            Next::Begin => self.begun.as_ref().map(|(rule, name)| typed.makes(Options { published: false, rule, name: Some(&name[..]).filter(|name| self.takes_a_name(name)) }, false)),
             Next::Trees => Some(typed.trees()),
             Next::Bind => Some(typed.binds()),
             Next::Look(at) => Some(typed.looks_at(at)),
             Next::Export { tree, folder, at } => Some(typed.exports(tree, folder, Some(at))),
         }
+    }
+
+    /// Returns whether the line that begins the import gives the name `name`.
+    /// It does, but for a source's own name that no line can give, since it
+    /// holds a line break, is no text or opens as a flag does: the same source
+    /// has it again with none given.
+    fn takes_a_name(&self, name: &[u8]) -> bool {
+        self.own_name.as_deref() != Some(name) || is_a_name(name) && std::str::from_utf8(name).is_ok() && !name.starts_with(b"-")
     }
 
     /// Returns whether `next` is the line that was typed.
@@ -639,9 +696,10 @@ impl Answer {
         let lines = [self.next.as_ref().and_then(|next| self.line_of(next)), self.line_of(&Next::Begin)];
         let paths = self.sent.iter().map(|sent| &sent.path).chain(&self.differing_files).chain(self.since.iter().flat_map(Since::paths));
         let rows = self.kept_files.iter().map(Row::line);
-        let texts: Vec<String> = lines.into_iter().flatten().chain(self.said.iter().chain(paths).cloned()).chain(rows).collect();
+        let texts: Vec<String> = lines.into_iter().flatten().chain(self.said.iter().chain(&self.before).chain(paths).cloned()).chain(rows).collect();
         self.struck = std::mem::take(&mut self.struck).and(&Struck::scan(own, texts.iter().map(String::as_bytes)));
         self.said = self.struck.over_all(self.said);
+        self.before = self.struck.over_all(std::mem::take(&mut self.before));
         let next = self.next_line();
         let quoted = next.iter().map(|next| format!("`{next}`")).collect::<Vec<String>>();
         if Struck::cut_a_line(self.said.iter().chain(&quoted).map(String::as_str)) {
@@ -651,6 +709,21 @@ impl Answer {
         for sent in &mut self.sent {
             sent.path = self.struck.over(&sent.path);
         }
+        self
+    }
+
+    /// Returns the answer with `said` ahead of all that the run told on its
+    /// way: what whoever ran it said before.
+    pub fn behind(mut self, said: Vec<String>) -> Answer {
+        self.before.splice(0..0, said);
+        self
+    }
+
+    /// Returns the answer with one line more behind the others, but ahead of
+    /// the one that repeats the import, which stays the last.
+    pub fn with(mut self, line: Option<String>) -> Answer {
+        let last = self.said.len().saturating_sub(usize::from(self.repeat_line().is_some()));
+        self.said.splice(last..last, line);
         self
     }
 
@@ -691,11 +764,15 @@ impl Answer {
 
     /// Returns the whole answer as one document.
     ///
-    /// It holds every member of the plan's own document, where there is a plan;
-    /// `said` is what a person's screen shows: the ending's lines, and at a dry
-    /// run the plan's ahead of them. `stopped_by` names the check for secrets
-    /// where that ended the run (SOURCE-CLIENT-1287). Of a line that a secret
-    /// was struck out of, it says that it is not `whole`.
+    /// It holds every member of the plan's own document, where there is a plan,
+    /// each as it is once the run has ended: of what goes by the upload, what
+    /// is still to be sent. `sentence` is what the answer opens with.
+    /// `said_before` is what the screen showed ahead of the ending, the plan
+    /// that an act goes by among it, and `said` the ending's own lines, at a
+    /// dry run the plan's ahead of them (SOURCE-CLIENT-1242). `stopped_by`
+    /// names the check for secrets where that ended the run
+    /// (SOURCE-CLIENT-1287). Of a line that a secret was struck out of, it says
+    /// that it is not `whole`.
     pub fn document(&self) -> Value {
         let mut members = match self.plan.as_ref().map(|plan| plan.document()) {
             Some(Value::Object(members)) => members,
@@ -736,10 +813,15 @@ impl Answer {
         let mut said: Vec<String> = self.plan.as_ref().filter(|_| self.is_a_dry_run()).map(|plan| plan.said()).unwrap_or_default();
         said.extend(self.said.iter().filter(|line| !said.contains(line)).cloned().collect::<Vec<String>>());
         put("said", json!(said));
-        let sent: Vec<Value> = self.sent.iter().map(|sent| json!({"path": sent.path, "size": sent.size, "expires": sent.expires})).collect();
+        put("said_before", json!(self.before));
+        put("sentence", json!(self.said.first()));
+        let sent: Vec<Value> = self.sent.iter().map(|sent| json!({"path": sent.path, "size": sent.size, "expires": sent.expires, "is": sent.lies.word()})).collect();
         match members.get_mut("uploads") {
             Some(Value::Object(uploads)) => {
                 uploads.insert("sent".to_string(), json!(sent));
+                if let Some(plan) = self.plan.as_ref().filter(|_| !self.is_a_dry_run()) {
+                    self.uploads_now(plan, uploads);
+                }
             }
             _ => {
                 members.insert("uploads".to_string(), json!({"sent": sent}));
@@ -748,6 +830,30 @@ impl Answer {
         let mut document = Value::Object(members);
         self.struck.over_value(&mut document);
         document
+    }
+
+    /// Puts what goes by the upload as it is once an act has ended: which files
+    /// are still to be sent, and the bytes that are, that lie on the board with
+    /// nothing to name them, and that a record names.
+    fn uploads_now(&self, plan: &Plan, uploads: &mut Map<String, Value>) {
+        let whole = matches!(self.ending, Ending::Landed | Ending::Unchanged);
+        let leased = |content: &Stored| plan.told.deposits.as_ref().is_ok_and(|deposits| deposits.deposits.iter().any(|deposit| !deposit.lapsed && (deposit.hash, deposit.size) == *content));
+        let (mut seen, mut to_send) = (BTreeSet::new(), Vec::new());
+        let (mut bytes, mut held, mut placed) = (0, 0, 0);
+        for entry in &plan.source.entries {
+            let Some(content) = uploads::uploaded(entry).map(|cell| (cell.hash, cell.size)) else { continue };
+            let first = seen.insert(content);
+            let side = if whole || self.placed.contains(&content) || plan.ground.stored.contains(&content) {
+                &mut placed
+            } else if self.sent.iter().any(|sent| sent.content == content && sent.lies != Lies::PerhapsSent) || leased(&content) {
+                &mut held
+            } else {
+                to_send.push(&entry.path);
+                &mut bytes
+            };
+            *side += if first { content.1 } else { 0 };
+        }
+        uploads.extend([("to_send", json!(to_send)), ("bytes", json!(bytes)), ("held", json!(held)), ("placed", json!(placed))].map(|(name, value)| (name.to_string(), value)));
     }
 
     /// Returns the version of the git that read the source, where git did.
@@ -809,6 +915,14 @@ struct Run<'r> {
     sent: u64,
     /// When the tree's designation was last read, once it stands.
     designation_read: Option<Instant>,
+    /// How many positions the record's draft has where its last insert landed.
+    reaches: u64,
+    /// The rule that the source was read by: this line's, or at a continue the
+    /// record's.
+    rule: Rule,
+    /// Why a read of the plan's got no answer that the plan goes without, where
+    /// one did not.
+    unasked: Option<String>,
     answer: Answer,
 }
 
@@ -838,6 +952,9 @@ impl<'r> Run<'r> {
             stem,
             sent: 0,
             designation_read: None,
+            reaches: 0,
+            rule: wanted.rule.clone(),
+            unasked: None,
             answer,
         }
     }
@@ -903,7 +1020,6 @@ pub fn import(board: Option<&Board>, wanted: &Wanted, seat: &mut dyn Seat, files
 
 /// What an act has to go on with once every check is made.
 struct Checked {
-    plan: Plan,
     /// The folder, where one is read, as the system resolves it, with what of
     /// skep's stood in it.
     folder: Option<(PathBuf, Standing)>,
@@ -912,16 +1028,26 @@ struct Checked {
 
 /// What the act is to do.
 enum Way {
-    /// Make a tree.
-    Make,
-    /// Go on with this one.
-    GoOn(Box<Landed>),
+    /// Make a tree by this plan.
+    Make(Box<Plan>),
+    /// Go on with this one, by this plan.
+    GoOn(Box<Landed>, Box<Plan>),
     /// Nothing: this look stands, and holds what the source does, but for these
     /// changed files that the cap for one file keeps out of any look.
-    Unchanged(Box<Listed>, Vec<String>),
+    Unchanged(Box<Listed>, Vec<String>, Box<Plan>),
     /// Nothing: the import that was to be gone on with is finished, as this
-    /// look.
+    /// look. There is no plan: what the folder is by now is no word on what the
+    /// look holds.
     Finished(Box<Listed>),
+}
+
+impl Way {
+    fn plan(&self) -> Option<&Plan> {
+        match self {
+            Way::Make(plan) | Way::GoOn(_, plan) | Way::Unchanged(_, _, plan) => Some(plan),
+            Way::Finished(_) => None,
+        }
+    }
 }
 
 impl Run<'_> {
@@ -944,36 +1070,39 @@ impl Run<'_> {
     /// The plan is shown before anything is sent. Where a file changed since,
     /// or this run waited, it is made and shown again, once (TREE-RECORD-1865).
     fn under_a_lock(&mut self, health: &Health, held: &mut Option<Held>) -> Result<Option<()>, Stop> {
-        let mut shown: Option<Plan> = None;
+        let mut shown: Option<Box<Plan>> = None;
         let (mut moved_once, mut remade) = (false, 0);
         loop {
-            let Checked { plan, folder, way } = self.checked(health)?;
-            self.answer.found_in(&plan);
+            let Checked { folder, way } = self.checked(health)?;
+            if let Some(plan) = way.plan() {
+                self.answer.found_in(plan);
+            }
             if self.wanted.act == Act::Plan {
                 match way {
-                    Way::Unchanged(look, capped) => self.unchanged(&look, &capped, plan),
-                    Way::Finished(look) => self.finished(&look, plan),
-                    Way::Make | Way::GoOn(_) => checks::planned(&mut self.answer, plan),
+                    Way::Unchanged(look, capped, plan) => self.unchanged(&look, &capped, *plan),
+                    Way::Finished(look) => self.finished(&look),
+                    Way::Make(plan) | Way::GoOn(_, plan) => checks::planned(&mut self.answer, *plan),
                 }
-                return Ok(None);
+                return self.unasked.take().map_or(Ok(None), |why| Err(Stop::not_known(&why)));
             }
             // What a look's own folder lacks is its record alone.
             let owed = match (&way, &folder) {
-                (Way::Unchanged(look, _) | Way::Finished(look), Some((_, standing))) => !names(standing, look),
+                (Way::Unchanged(look, ..) | Way::Finished(look), Some((_, standing))) => !names(standing, look),
                 (Way::Unchanged(..) | Way::Finished(_), None) => false,
                 _ => true,
             };
-            if matches!(way, Way::Make | Way::GoOn(_)) {
-                let moved = shown.as_ref().map(|before| before.moved_to(&plan)).unwrap_or_default();
+            if let Way::Make(plan) | Way::GoOn(_, plan) = &way {
+                let moved = shown.as_ref().map(|before| before.moved_to(plan)).unwrap_or_default();
                 if !moved.is_empty() {
                     if std::mem::replace(&mut moved_once, true) {
-                        self.answer.plan = Some(Box::new(plan));
+                        self.answer.plan = Some(plan.clone());
                         return Err(Stop::before(format!("What would come in changed a second time, so nothing of it comes in: {}.", moved.join("; ")), Next::Same));
                     }
-                    self.seat.told(&format!("Since the plan was shown this has moved: {}. The plan as it is now:", plan.struck().over(&moved.join("; "))));
+                    self.tell(&format!("Since the plan was shown this has moved: {}. The plan as it is now:", plan.struck().over(&moved.join("; "))));
                 }
                 if shown.is_none() || !moved.is_empty() {
-                    self.seat.shown(&plan);
+                    self.answer.before.extend(plan.ahead_of_the_act());
+                    self.seat.shown(plan);
                 }
             }
             if let (Some((at, standing)), None, true) = (&folder, &held, owed) {
@@ -983,43 +1112,52 @@ impl Run<'_> {
                     waited = true;
                     seat.waiting();
                 })?);
+                if waited {
+                    self.answer.before.push(WAITS.to_string());
+                }
                 // What another run did while this one waited, or between its
                 // checks and the lock, is met by the checks made again.
                 if waited || !record::look(at)?.is_as(standing) {
-                    shown = Some(plan);
+                    if let Way::Make(plan) | Way::GoOn(_, plan) = way {
+                        shown = Some(plan);
+                    }
                     continue;
                 }
             }
-            match way {
-                Way::Unchanged(look, capped) => {
+            let (plan, landed) = match way {
+                Way::Unchanged(look, capped, plan) => {
                     let written = self.owed_record(&look, folder.as_ref(), held.as_ref().filter(|_| owed))?;
-                    self.unchanged(&look, &capped, plan);
+                    self.unchanged(&look, &capped, *plan);
                     return Ok(written);
                 }
                 Way::Finished(look) => {
                     let written = self.owed_record(&look, folder.as_ref(), held.as_ref().filter(|_| owed))?;
-                    self.finished(&look, plan);
+                    self.finished(&look);
                     return Ok(written);
                 }
-                Way::Make | Way::GoOn(_) => {
-                    let landed = if let Way::GoOn(landed) = way { Some(*landed) } else { None };
-                    match self.act(&plan, landed, folder.as_ref().map(|(_, standing)| standing).zip(held.as_ref())) {
-                        // A file moved before the first write: the plan no
-                        // longer holds.
-                        Err(Stop::Changed(_)) if !self.answer.wrote && !moved_once && remade < REMADE => {
-                            remade += 1;
-                            shown = Some(plan);
-                            continue;
-                        }
-                        done => {
-                            self.answer.plan = Some(Box::new(plan));
-                            done?;
-                        }
-                    }
+                Way::Make(plan) => (plan, None),
+                Way::GoOn(landed, plan) => (plan, Some(*landed)),
+            };
+            match self.act(&plan, landed, folder.as_ref().map(|(_, standing)| standing).zip(held.as_ref())) {
+                // A file moved before the first write: the plan no longer
+                // holds.
+                Err(Stop::Changed(_)) if !self.answer.wrote && !moved_once && remade < REMADE => {
+                    remade += 1;
+                    shown = Some(plan);
+                }
+                done => {
+                    self.answer.plan = Some(plan);
+                    done?;
                     return Ok(folder.map(drop));
                 }
             }
         }
+    }
+
+    /// Says something on the way, which the answer's document has too.
+    fn tell(&mut self, line: &str) {
+        self.answer.before.push(line.to_string());
+        self.seat.told(line);
     }
 
     /// Writes the record of the folder for a look that stands already, whose
@@ -1030,13 +1168,12 @@ impl Run<'_> {
     }
 
     /// Says of `look` in the answer that it stands.
-    fn stands_whole(&mut self, look: &Listed, plan: Plan) {
+    fn stands_whole(&mut self, look: &Listed) {
         self.answer.ending = Ending::Unchanged;
         self.answer.tree = Some(look.tree.address.clone());
         self.answer.record.clone_from(&look.record);
         self.answer.snapshot = look.came.snapshot().map(|(snapshot, position)| Base { snapshot: snapshot.to_string(), position });
         self.answer.trees = vec![look.clone()];
-        self.answer.plan = Some(Box::new(plan));
     }
 
     /// Ends the run where nothing has changed since `look`, but for the files
@@ -1057,17 +1194,18 @@ impl Run<'_> {
         self.answer.said = vec![said, PINS_NOTHING.to_string()];
         self.answer.said.extend(self.how_to_look_again(address, look.came.snapshot().map(|(snapshot, _)| snapshot.to_string()).as_deref()));
         self.answer.differing_files = capped.to_vec();
-        self.stands_whole(look, plan);
+        self.answer.plan = Some(Box::new(plan));
+        self.stands_whole(look);
     }
 
     /// Ends a continue whose import another run has finished, or its own first
     /// one, which stopped behind its state.
-    fn finished(&mut self, look: &Listed, plan: Plan) {
+    fn finished(&mut self, look: &Listed) {
         let (address, (snapshot, at)) = (look.tree.address.clone(), look.came.snapshot().map(|(snapshot, at)| (snapshot.to_string(), at)).unwrap_or_default());
         let hand = self.witnessed(at);
         self.answer.said = vec![format!("This import is finished: your look {address} stands whole, with its state {snapshot}, which was found, and made{hand}. This run wrote nothing on the board."), PINS_NOTHING.to_string()];
         self.answer.said.extend(self.how_to_look_again(&address, Some(&snapshot)));
-        self.stands_whole(look, plan);
+        self.stands_whole(look);
     }
 
     // ── the act ───────────────────────────────────────────────────────
@@ -1081,7 +1219,12 @@ impl Run<'_> {
         }
         self.seat.begins();
         let goes_on = landed.is_some();
-        let done = self.steps(plan, landed, folder);
+        // Whatever failed on the way of a run that was interrupted, a program
+        // that it had started among it, the interrupt is what ended it.
+        let done = match self.steps(plan, landed, folder) {
+            Err(Stop::Failed(_)) if self.seat.interrupted() => Err(Stop::Interrupted),
+            done => done,
+        };
         if goes_on {
             (self.answer.adopted, self.answer.landed) = (Some(self.kept), Some(self.made));
         }
@@ -1101,6 +1244,7 @@ impl Run<'_> {
         if let Some(landed) = &landed {
             self.before = self.witnessed(Some(landed.at));
         }
+        Again::of(&plan.source).lists_the_same(&self.rule)?;
         let Landed { tree, at, designation, mut draft, ahead, .. } = match landed {
             // What the record still needs is held to its files as it is staged:
             // what came in before may have changed since.
@@ -1192,6 +1336,9 @@ impl Run<'_> {
         said
     }
 }
+
+/// What is said where another run holds the folder.
+pub const WAITS: &str = "Another run holds this folder. This one waits until it has ended, and then looks again.";
 
 /// How often a plan is made again for a file that would not hold still, where
 /// it comes to the same each time.

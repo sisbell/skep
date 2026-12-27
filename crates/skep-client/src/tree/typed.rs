@@ -73,6 +73,11 @@ impl Typed {
         Typed { at: at.to_path_buf(), commit: commit.map(str::to_string), settings }
     }
 
+    /// Returns the name of the folder that the lines are over.
+    pub(super) fn name(&self) -> Vec<u8> {
+        self.at.file_name().map_or_else(Vec::new, |name| name.as_bytes().to_vec())
+    }
+
     /// Returns the same lines as `principal`.
     pub fn as_principal(&self, principal: u64) -> Typed {
         Typed { settings: Settings { principal: Some(principal), ..self.settings.clone() }, ..self.clone() }

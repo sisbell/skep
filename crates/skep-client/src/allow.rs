@@ -169,7 +169,10 @@ impl Lines {
         let whose = match whose(board, account) {
             Ok(Some(whose)) => whose,
             Ok(None) => return Lines::none(),
-            Err(halt) => return Lines::not_read(reason(&halt)),
+            Err(halt) => {
+                let not_read = Lines::not_read(reason(&halt));
+                return Lines { read: LinesRead { unanswered: is_no_answer(&halt), ..not_read.read }, ..not_read };
+            }
         };
         Lines::of(board, token, &whose)
     }
@@ -178,14 +181,14 @@ impl Lines {
     pub(crate) fn of(board: &Board, token: &Token, whose: &Whose) -> Lines {
         match read_lines(board, token, whose, false) {
             Ok(lines) => Lines::made(whose, lines),
-            Err(halt) => Lines { read: LinesRead { unread: Some(reason(&halt)), ..Lines::made(whose, Vec::new()).read }, lines: Vec::new() },
+            Err(halt) => Lines { read: LinesRead { unread: Some(reason(&halt)), unanswered: is_no_answer(&halt), ..Lines::made(whose, Vec::new()).read }, lines: Vec::new() },
         }
     }
 
     /// Returns `lines`, as those of the account that `whose` names.
     fn made(whose: &Whose, lines: Vec<Line>) -> Lines {
         let without_key = lines.iter().filter(|line| line.key.is_none() && !line.taken_back && line.signed).map(|line| line.link.clone()).collect();
-        Lines { read: LinesRead { owner: parse_address(&whose.account), document: parse_address(&doc_1_of(&whose.account)), unread: None, without_key }, lines }
+        Lines { read: LinesRead { owner: parse_address(&whose.account), document: parse_address(&doc_1_of(&whose.account)), unread: None, unanswered: false, without_key }, lines }
     }
 
     /// Reads the lines of the account that `whose` names, those taken back too
@@ -335,9 +338,20 @@ pub(crate) fn whose(board: &Board, account: &str) -> Result<Option<Whose>, Halt>
     Ok(None)
 }
 
+/// Returns whether a read failed for want of an answer, and by no refusal of
+/// the board's.
+fn is_no_answer(halt: &Halt) -> bool {
+    match halt {
+        Halt::Dial(_) => true,
+        Halt::Refused(refused) => refused.status >= 500,
+        Halt::Halt(_) | Halt::Blocked(_) => false,
+    }
+}
+
 /// Returns why a read failed, in few words.
 fn reason(halt: &Halt) -> String {
-    crate::halt::clipped(&halt.to_string(), 300).to_string()
+    let said = if matches!(halt, Halt::Refused(_)) { halt.in_a_line() } else { halt.to_string() };
+    crate::halt::clipped(&said, 300).to_string()
 }
 
 /// Reads one frame under `token`.

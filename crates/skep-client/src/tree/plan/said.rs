@@ -44,7 +44,7 @@ use super::statement::{arm_word, commit_of};
 use super::uploads::Room;
 use super::{MetAt, Plan, THE_PATH, THE_TARGET};
 use crate::hex;
-use crate::leak_gate::{judged_by, lines_read, look_at_name, none_found, LetPass, Match, Out, Own, Place, Stopped, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
+use crate::leak_gate::{judged_by, lines_read, look_at_name, none_found, LetPass, Match, Out, Own, Place, Stopped, ToAllow, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
 use crate::media::upload::Upload;
 use crate::share::Grantee;
 use crate::sheet::shell_word;
@@ -190,28 +190,40 @@ impl Plan {
         }
     }
 
-    /// Returns the line by which `skep allow` finds what stands at `place`, to be
-    /// typed anywhere on this machine: the file by its whole path, or by its path
+    /// Returns how `skep allow` finds what stands at `place`, by a line to be typed
+    /// anywhere on this machine: the file by its whole path, or by its path
     /// in the commit from the repository's root; and all that was read where the
     /// path is not spelled as it stands, or where the match stands in a path or in
-    /// what a symlink points to. Nothing for any other name, which `skep allow` looks
-    /// through no thing for, and nothing where a name in the line is a secret.
-    fn to_allow(&self, place: &Place) -> Option<String> {
+    /// what a symlink points to. By none for any other name, or for what lies over two
+    /// files, since it looks through no thing that holds either; and by a line to
+    /// complete where a name in this one is a secret.
+    fn to_allow(&self, place: &Place) -> ToAllow {
+        match place {
+            Place::Thing(what) if what.starts_with(THE_PATH) || what.starts_with(THE_TARGET) => {}
+            Place::Thing(_) | Place::Between { .. } => return ToAllow::Nowhere,
+            _ => {}
+        }
+        self.line_to_allow(place).map_or(ToAllow::Unnamed, ToAllow::Line)
+    }
+
+    fn line_to_allow(&self, place: &Place) -> Option<String> {
         let (path, spelled) = match place {
             // The file that stands here by now holds it no more.
             Place::File { path, .. } if self.since.as_ref().is_some_and(|since| since.changed.iter().any(|(changed, _)| changed == path)) => return None,
             Place::File { path, .. } => (path.as_str(), !path.ends_with(UNSPELLED) && !path.contains('\\')),
-            Place::Thing(what) if what.starts_with(THE_PATH) || what.starts_with(THE_TARGET) => ("", false),
+            Place::Thing(_) => ("", false),
             _ => return None,
         };
+        // The owner's key is in this store only where this account's owner it is.
+        let own = self.lines.owner.as_ref().map(ToString::to_string).as_ref() == self.told.account.as_ref().ok();
         let line = match &self.source.origin {
             Origin::Folder(folder) => {
                 let at = if spelled { folder.real.join(path) } else { folder.real.clone() };
-                format!("skep allow {}", shell_word(at.to_str()?))
+                self.typed.allows(at.to_str()?, None, own)
             }
             Origin::Commit(read) => {
                 let path = if spelled { format!("{}{path}", if path.starts_with('-') { "./" } else { "" }) } else { ".".to_string() };
-                format!("cd {} && skep allow {} --git {}", shell_word(read.root.to_str()?), shell_word(&path), read.commit)
+                format!("cd {} && {}", shell_word(read.root.to_str()?), self.typed.allows(&path, Some(&read.commit), own))
             }
         };
         (self.struck().over(&line) == line).then_some(line)

@@ -1249,4 +1249,7 @@ fn a_secret_between_two_things_of_a_record_is_told_by_both() {
     let stopped = look(Matter::of_a_record(&place, [(0, Thing::Text(&first), true), (cut, Thing::Text(&second), true)], &own)).expect_err("a token between them");
     assert_eq!(stopped.matches.len(), 1);
     assert!(matches!(&stopped.matches[0].place, Place::Between { first, last, .. } if first == "a.txt" && last == "b.txt"), "{:?}", stopped.matches);
+    // No line of `skep allow` finds it, so none is told as a way past.
+    let acts = stopped.acts();
+    assert!(acts.len() == 2 && acts.iter().all(|act| !act.contains("skep allow")), "{acts:?}");
 }

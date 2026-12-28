@@ -113,6 +113,8 @@ fn a_secret_that_two_files_make_between_them_publishes_nothing() {
             spells_none(&answer, &hand, &token, &what);
             let told = answer.document().to_string();
             assert!(told.contains("a.txt") && told.contains("b.txt") && told.contains("a token of GitHub's"), "{what}: {told}");
+            // `skep allow` finds it in neither file, so no line of it is offered.
+            assert!(!told.contains("or let that exact value pass"), "{what}: {told}");
             if answer.wrote {
                 let said = answer.said.join("\n");
                 assert!(said.contains("Nothing was published") && said.contains("stays on this board for good, private"), "{what}: {said}");

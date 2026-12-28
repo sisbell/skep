@@ -167,6 +167,15 @@ impl Typed {
         format!("skep trees{}", spelled.words())
     }
 
+    /// Returns the line by which an owner lets a value pass that stands in `what`, of
+    /// the commit `commit` where it is one's; `own` where the owner is whom these lines
+    /// are for. To another it names the board, and no key store that is not theirs.
+    pub fn allows(&self, what: &str, commit: Option<&str>, own: bool) -> String {
+        let settings = if own { self.settings.clone() } else { Settings { board: self.settings.board.clone(), ..Settings::default() } };
+        let commit = commit.map_or_else(String::new, |commit| format!(" --git {}", shell_word(commit)));
+        format!("skep allow {}{commit}{}", shell_word(what), settings.words())
+    }
+
     /// Returns the line that makes the account's home.
     pub fn binds(&self) -> String {
         format!("skep bind{}", self.settings.words())
@@ -235,6 +244,8 @@ mod tests {
         assert_eq!(of_folder.goes_on(), format!(r"skep import '/it'\''s here' --continue {BEHIND}"));
         assert_eq!(of_folder.gives_up_tree("1.1.0.7.0.4"), format!("skep import --abandon --tree 1.1.0.7.0.4 {BEHIND}"));
         assert_eq!(of_folder.trees(), format!("skep trees {BEHIND}"));
+        assert_eq!(of_folder.allows("a b", None, true), format!("skep allow 'a b' {BEHIND}"));
+        assert_eq!(of_folder.allows("a", Some("abc123"), false), "skep allow a --git abc123 --board http://127.0.0.1:4000", "no key store of another's");
         // What a variable gave is spelled where a line goes by the folder it is
         // typed in, and nowhere else.
         let by_variable = Settings { by_variable: (Some("http://127.0.0.1:5000".into()), Some(4)), ..Settings::default() };

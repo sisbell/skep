@@ -198,19 +198,30 @@ impl fmt::Display for Place {
     }
 }
 
+/// How `skep allow` comes to what stands at a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ToAllow {
+    /// By this line.
+    Line(String),
+    /// By a line that whoever types it completes: the place does not say which.
+    Unnamed,
+    /// By none: it looks through nothing that holds the whole value.
+    Nowhere,
+}
+
 /// What is said of a file whose path holds a secret, behind which one it is.
 #[cfg(feature = "tree")]
 pub(crate) const UNSPELLED: &str = ", whose path is not spelled here";
 
 impl Place {
-    /// Returns the line by which `skep allow` finds what stands here, a draft by
-    /// its address and a file by the path that was typed; nothing where the place
-    /// names neither.
-    fn to_allow(&self) -> Option<String> {
+    /// Returns how `skep allow` finds what stands here, a draft by its address and a
+    /// file by the path that was typed. What lies over two files it finds in neither.
+    fn to_allow(&self) -> ToAllow {
         match self {
-            Place::Draft { draft, .. } => Some(format!("skep allow {draft}")),
-            Place::File { path, commit: None, .. } => Some(format!("skep allow {}", shell_word(path))),
-            Place::File { .. } | Place::Text { .. } | Place::Between { .. } | Place::Thing(_) => None,
+            Place::Draft { draft, .. } => ToAllow::Line(format!("skep allow {draft}")),
+            Place::File { path, commit: None, .. } => ToAllow::Line(format!("skep allow {}", shell_word(path))),
+            Place::File { .. } | Place::Text { .. } | Place::Thing(_) => ToAllow::Unnamed,
+            Place::Between { .. } => ToAllow::Nowhere,
         }
     }
 
@@ -519,14 +530,14 @@ impl Stopped {
 
     /// Returns the same for files of a project, which an import would bring in:
     /// what is taken out of them still stands in the commits that held it.
-    /// `take_out` says how that is done, and `to_allow` is the line that finds what
+    /// `take_out` says how that is done, and `to_allow` how `skep allow` finds what
     /// stands at a place, for whoever knows where the files are.
     #[cfg(feature = "tree")]
-    pub(crate) fn acts_on_files(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> Option<String>) -> Vec<String> {
+    pub(crate) fn acts_on_files(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> ToAllow) -> Vec<String> {
         self.acts_by(take_out, to_allow)
     }
 
-    fn acts_by(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> Option<String>) -> Vec<String> {
+    fn acts_by(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> ToAllow) -> Vec<String> {
         let is = |kind: Kind| self.matches.iter().any(|one| one.kind == kind);
         let own = is(Kind::OwnKey) || is(Kind::KeyFile);
         let issued = self.matches.iter().any(|one| !matches!(one.kind, Kind::OwnKey | Kind::KeyFile | Kind::OwnSession | Kind::LinesKey));
@@ -562,16 +573,17 @@ impl Stopped {
     }
 
     /// Returns how the owner lets a match pass, as the act of whoever can take
-    /// it: the line to type, and whose it is (PUB-2848, PUB-1842).
-    fn allowing(&self, to_allow: &dyn Fn(&Place) -> Option<String>) -> Option<String> {
-        let whole = |one: &&Match| one.whole.is_some();
-        let failed = self.unjudged.iter().find_map(|one| if let Unjudged::Failed(place) = one { Some(place) } else { None });
-        let place = self.matches.iter().find(whole).map(|one| &one.place).or(failed)?;
+    /// it: the line to type, and whose it is (PUB-2848, PUB-1842). Nothing where no
+    /// line finds any of them.
+    fn allowing(&self, to_allow: &dyn Fn(&Place) -> ToAllow) -> Option<String> {
+        let whole = self.matches.iter().filter(|one| one.whole.is_some()).map(|one| &one.place);
+        let failed = self.unjudged.iter().filter_map(|one| if let Unjudged::Failed(place) = one { Some(place) } else { None });
+        let line = whole.chain(failed).map(to_allow).find(|found| *found != ToAllow::Nowhere)?;
         let owner = self.lines.owner.as_ref().map_or_else(|| "the account's owner".to_string(), |owner| format!("the owner of account {owner}"));
         let by = if self.only_merged {
             "`skep merge` with `--new` in the place of `--publish`, which lands the merge in a draft, and then `skep allow` and that draft's address".to_string()
         } else {
-            format!("`{}`", to_allow(place).unwrap_or_else(|| "skep allow <the draft, the file or the folder it stands in>".to_string()))
+            format!("`{}`", if let ToAllow::Line(line) = line { line } else { "skep allow <the draft, the file or the folder it stands in>".to_string() })
         };
         Some(format!("or let that exact value pass, where it is no secret or is one no more: {owner} does, by {by}, and anyone else asks them to"))
     }

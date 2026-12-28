@@ -624,7 +624,8 @@ fn a_secret_in_a_name_is_told_by_what_the_name_is_and_spelled_nowhere() {
 /// THE LINE TO TYPE finds the file from wherever it is typed: by its whole path in
 /// a folder, whatever its name holds, and from the root of its repository in a
 /// commit; the folder itself where a path is not spelled as it stands; and none is
-/// given where it would spell a secret.
+/// given where it would spell a secret. Of the tree's own name, which stands in nothing
+/// that `skep allow` looks through, no such way is told at all.
 #[test]
 fn the_line_that_lets_a_value_pass_can_be_typed_anywhere() {
     let holds = format!("one {}\n", a_token());
@@ -642,14 +643,15 @@ fn the_line_that_lets_a_value_pass_can_be_typed_anywhere() {
     assert_eq!(line(Origin::Commit(committed()), "src/a.txt"), format!("cd {root} && skep allow src/a.txt --git {COMMIT}"));
     assert_eq!(line(Origin::Commit(committed()), "-n"), format!("cd {root} && skep allow ./-n --git {COMMIT}"));
     // A path that holds the value, and what a symlink points to, are found by what
-    // holds them; the tree's own name by nothing that is named.
+    // holds them; the tree's own name by nothing.
     let line_of = |entries: Vec<Entry>, asked: Asked| {
         let said = asked.plan(source(folder(), entries)).found().into_iter().find(|line| line.contains("let that exact value pass")).expect("the act");
         said.split('`').nth(1).expect("a line").to_string()
     };
     assert_eq!(line_of(vec![file(&format!("{}.txt", a_token()), b"plain\n")], Asked::default()), "skep allow /somewhere/made");
     assert_eq!(line_of(vec![link("here", format!("/x/{}", a_token()).as_bytes())], Asked::default()), "skep allow /somewhere/made");
-    assert_eq!(line_of(vec![file("a.txt", b"plain\n")], Asked { label: a_token().into_bytes(), ..Asked::default() }), "skep allow <the draft, the file or the folder it stands in>");
+    let named = Asked { label: a_token().into_bytes(), ..Asked::default() }.plan(source(folder(), vec![file("a.txt", b"plain\n")])).found();
+    assert!(named.iter().any(|line| line.contains("the tree's name")) && named.iter().all(|line| !line.contains("skep allow <") && !line.contains("let that exact value pass")), "{named:?}");
     let named = Folder { real: format!("/x/{}", a_token()).into(), key: Key { name: a_token().into_bytes(), ..plain().key }, ..plain() };
     assert_eq!(line(Origin::Folder(named), "a.txt"), "skep allow <the draft, the file or the folder it stands in>");
 }

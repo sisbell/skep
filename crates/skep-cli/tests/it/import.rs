@@ -527,9 +527,10 @@ fn an_older_git_is_asked_nothing_in_a_partial_clone() {
     git(&origin, &["config", "uploadpack.allowFilter", "true"]);
     put(&origin, "a.txt", b"another\n");
     git(&origin, &["commit", "-q", "-am", "another"]);
-    // The first commit's own `a.txt` is what the clone lacks.
+    // The first commit's own `a.txt` is what the clone lacks. Git's own upkeep, which it
+    // starts behind a clone and does not wait for, would hold a lock among the objects.
     let clone = stand.dir.path().join("clone");
-    git(stand.dir.path(), &["clone", "-q", "--filter=blob:none", &format!("file://{}", s(&origin)), s(&clone)]);
+    git(stand.dir.path(), &["clone", "-q", "-c", "maintenance.auto=false", "--filter=blob:none", &format!("file://{}", s(&origin)), s(&clone)]);
     let objects = || {
         let mut found = Vec::new();
         let mut folders = vec![clone.join(".git/objects")];

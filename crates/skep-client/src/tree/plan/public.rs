@@ -29,6 +29,7 @@ use crate::leak_gate::LetPass;
 use crate::tree::home::Listed;
 use crate::tree::source::class::{Arm, Form, Why};
 use crate::tree::source::commit::{Branches, Committed, NamedBy};
+use crate::tree::source::ignore::{folders_above, Patterns};
 use crate::tree::source::{shown, Content, Entry, Origin};
 use crate::tree::typed::{pattern_of, Options};
 
@@ -491,6 +492,8 @@ impl Plan {
     /// branch's name or the project's, with the act that keeps it out
     /// (TREE-RECORD-1965, TREE-RECORD-1966).
     fn addresses_in_names(&self, read: &Committed) -> Vec<String> {
+        // Which files a pattern takes: those beside each other share one often.
+        let mut takes: BTreeMap<Vec<u8>, Vec<&String>> = BTreeMap::new();
         let mut lines = Vec::new();
         let mut tell = |bytes: &[u8], what: String, act: String| {
             for found in find(bytes) {
@@ -499,17 +502,34 @@ impl Plan {
         };
         for entry in &self.source.entries {
             let path = entry.path.as_bytes();
-            let excludes = |pattern: Vec<u8>| format!("An `--exclude` that does not spell it keeps it out: {}.", quoted(&format!("--exclude {}", crate::sheet::shell_word(&shown(&pattern)))));
-            tell(path, format!("the path {}", shown(path)), excludes(pattern_without_addresses(path)));
-            if let Content::Symlink { target } = &entry.content {
-                tell(target, format!("what the symlink {} points to, {}", shown(path), shown(target)), excludes(pattern_without_addresses(path)));
+            let target = if let Content::Symlink { target } = &entry.content { &target[..] } else { b"" };
+            if find(path).is_empty() && find(target).is_empty() {
+                continue;
             }
+            let pattern = pattern_without_addresses(path);
+            let option = quoted(&format!("--exclude {}", crate::sheet::shell_word(&shown(&pattern))));
+            let others: Vec<&String> = takes.entry(pattern).or_insert_with_key(|pattern| self.taken_by(pattern)).iter().copied().filter(|taken| **taken != entry.path).collect();
+            let takes = match others.len() {
+                0 => "It takes no other file that comes in.".to_string(),
+                n => format!("It leaves out {} more with it: {}{}.", several(n as u64, "file", "files"), list(others.into_iter().take(MOST)), if n > MOST { format!(", and {} others", n - MOST) } else { String::new() }),
+            };
+            let excludes = format!("An `--exclude` that does not spell it keeps it out: {option}. {takes}");
+            tell(path, format!("the path {}", shown(path)), excludes.clone());
+            tell(target, format!("what the symlink {} points to, {}", shown(path), shown(target)), excludes);
         }
         if let Some(reference) = &read.reference {
             tell(reference, format!("the branch's name, {}", shown(reference)), format!("`--git {}`, with no `--ref`, keeps it out: the project then follows no branch.", read.commit));
         }
         tell(&self.label, format!("the project's name, {}", shown(&self.label)), "`--name` gives it another.".to_string());
         lines
+    }
+
+    /// Returns the path of each file and symlink that comes in and that `pattern` would
+    /// leave out, by its own name or a folder's.
+    fn taken_by(&self, pattern: &[u8]) -> Vec<&String> {
+        let Ok(patterns) = Patterns::given(&[pattern.to_vec()]) else { return Vec::new() };
+        let takes = |path: &[u8]| patterns.deciding(path, false).is_some() || folders_above(path).any(|folder| !folder.is_empty() && patterns.deciding(folder, true).is_some());
+        self.source.entries.iter().map(|entry| &entry.path).filter(|path| takes(path.as_bytes())).collect()
     }
 
     /// Returns the line that makes the same project, following `reference` or none.
@@ -712,19 +732,43 @@ fn part_of_the_rule(arm: Arm) -> &'static str {
 }
 
 /// Returns an `--exclude` pattern that takes `path` and spells no e-mail address
-/// of it: a `*` stands for each, which may take others too.
+/// of it. Every folder stands in it as it is called, and in the one name that holds
+/// the `@` of an address `*@*` stands for the address: so it takes no more than the
+/// names beside it that have an `@` too.
 fn pattern_without_addresses(path: &[u8]) -> Vec<u8> {
-    let mut wide: Vec<u8> = Vec::new();
-    let mut at = 0;
-    for found in find(path) {
-        wide.extend(pattern_of(&path[at..found.start], false).into_iter().skip(1));
-        // A slash is taken by no star.
-        let slashes = path[found.clone()].iter().filter(|byte| **byte == b'/').count();
-        wide.extend(std::iter::repeat_n(&b"*/"[..], slashes).flatten().chain(b"*"));
-        at = found.end;
+    let narrow = with_for_addresses(path, b"*@*");
+    // An address between a `<` and a `>` is one by those two alone.
+    if find(&narrow).is_empty() { narrow } else { with_for_addresses(path, b"*") }
+}
+
+/// Returns the pattern that takes `path` as it stands, but for `stands_for` in the
+/// place of what an address is of the name that holds its `@`.
+fn with_for_addresses(path: &[u8], stands_for: &[u8]) -> Vec<u8> {
+    let found = find(path);
+    // A space is spelled apart at a pattern's end alone, so each piece but the last is
+    // spelled with a byte behind it.
+    let as_it_is = |from: usize, to: usize| {
+        let spelled = if to == path.len() { pattern_of(&path[from..to], false) } else { pattern_of(&[&path[from..to], b"/"].concat(), false) };
+        let upto = spelled.len() - usize::from(to < path.len());
+        spelled[1..upto].to_vec()
+    };
+    let (mut pattern, mut start) = (Vec::new(), 0);
+    for name in path.split(|byte| *byte == b'/') {
+        let end = start + name.len();
+        pattern.push(b'/');
+        for one in &found {
+            // The name of an address goes over a slash.
+            let (from, to) = (one.start.clamp(start, end), one.end.clamp(start, end));
+            if path[from..to].contains(&b'@') {
+                pattern.extend(as_it_is(start, from));
+                pattern.extend(stands_for);
+                start = to;
+            }
+        }
+        pattern.extend(as_it_is(start, end));
+        start = end + 1;
     }
-    wide.extend(pattern_of(&path[at..], false).into_iter().skip(1));
-    [b"/", &wide[..]].concat()
+    pattern
 }
 
 #[cfg(test)]

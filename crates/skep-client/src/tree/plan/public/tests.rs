@@ -122,10 +122,43 @@ fn an_e_mail_address_in_a_name_is_told_with_what_keeps_it_out() {
     let from = source(Origin::Commit(of(NamedBy::Branch, Some("refs/heads/c@example.org"))), entries);
     let plan = Asked { label: b"d@example.org".to_vec(), ..asked(publishing()) }.plan(from);
     let path = line(&plan, "The e-mail address mail/a@example.org");
-    assert!(path.contains("the path mail/a@example.org/x.txt") && path.contains("`--exclude '/*/*/x.txt'`"), "{path}");
+    assert!(path.contains("the path mail/a@example.org/x.txt") && path.contains("`--exclude '/mail/*@*/x.txt'`. It takes no other file that comes in."), "{path}");
     assert!(line(&plan, "The e-mail address ../b@example.org").contains("what the symlink to points to"));
     assert!(line(&plan, "The e-mail address refs/heads/c@example.org").contains(&format!("`--git {COMMIT}`, with no `--ref`")));
     assert!(line(&plan, "The e-mail address d@example.org").contains("`--name` gives it another"));
+}
+
+/// THE PATTERN THAT KEEPS AN ADDRESS OUT LEAVES THE REST IN: it takes the names beside
+/// that one that have an `@` too, which are told, and nothing else. It is put to the
+/// matcher that an import goes by.
+#[test]
+fn what_keeps_an_address_out_takes_no_more_than_it_says() {
+    let paths = ["README.md", "a@example.org", "assets/icon.png", "assets/icon@2x.png", "assets/icon@3x.png", "assets/sub/icon@2x.png", "b/<c@example.org>.txt", "one a@example.org two b@example.org.txt", "src/lib.rs"];
+    let entries: Vec<Entry> = paths.iter().map(|path| file(path, path.as_bytes())).collect();
+    let plan = asked(publishing()).plan(source(Origin::Commit(committed()), entries));
+    let mut told = 0;
+    for (path, pattern, others) in [
+        ("a@example.org", "/*@*", vec!["one a@example.org two b@example.org.txt"]),
+        ("assets/icon@2x.png", "/assets/*@*", vec!["assets/icon@3x.png"]),
+        ("assets/sub/icon@2x.png", "/assets/sub/*@*", vec![]),
+        ("b/<c@example.org>.txt", "/b/<*>.txt", vec![]),
+        ("one a@example.org two b@example.org.txt", "/one *@* two *@*", vec![]),
+    ] {
+        assert_eq!(pattern_without_addresses(path.as_bytes()), pattern.as_bytes(), "{path}");
+        assert!(find(pattern.as_bytes()).is_empty(), "{pattern} spells none");
+        let mut taken = plan.taken_by(pattern.as_bytes());
+        taken.retain(|taken| *taken != path);
+        assert_eq!(taken, others, "{path}, by {pattern}");
+        for line in choice(&plan).into_iter().filter(|line| line.contains(&format!("stands in the path {path}. "))) {
+            told += 1;
+            let says = match &others[..] {
+                [] => "It takes no other file that comes in.".to_string(),
+                others => format!("It leaves out {} file more with it: {}.", others.len(), others.join(", ")),
+            };
+            assert!(line.contains(&format!("--exclude '{pattern}'`. {says}")), "{line}");
+        }
+    }
+    assert_eq!(told, 6, "each address by itself");
 }
 
 /// Either way the line that makes the other stands beside it, and each names the

@@ -57,7 +57,8 @@ fn a_line_that_a_check_ends_tells_how_far_an_earlier_run_came() {
         // By its address alone, from no clone.
         let tree = listed(&bench)[0].tree.address.clone();
         let (asked, _) = given_up(&bench, &Stopped::Tree(tree), "by its address");
-        assert!(asked.said.join("\n").contains("Which files' words are among them is not known from here"), "{:?}", asked.said);
+        let said = asked.said.join("\n");
+        assert!(said.contains("Which files' words are among them is not known from here") && said.contains("as long as the import is not given up. Afterwards no line does."), "{said}");
     });
 }
 

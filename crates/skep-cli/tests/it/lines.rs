@@ -281,7 +281,9 @@ fn trees_of(stand: &Stand) -> usize {
 /// named by flags or by variables that this shell has no more, and with a second account
 /// in the store by then. It writes the record anew and makes no second project. In a
 /// folder that was renamed since, and in a copy, the line that is given there makes
-/// another, as is said of it.
+/// another, as is said of it. The first answer's own line, typed once the folder was
+/// renamed, makes nothing as it stands, and with `--published` another project: that
+/// answer says so of it, with the path at which it finds the first.
 #[test]
 fn a_line_for_a_folder_with_no_record_works_in_another_shell() {
     for by_variable in [false, true] {
@@ -306,6 +308,8 @@ fn a_line_for_a_folder_with_no_record_works_in_another_shell() {
         let behind = format!(" --board {} --dir {} --principal 1", stand.at, s(&stand.store));
         let again = the_line(&landed, "skep import . ");
         assert_eq!(again, format!("skep import .{behind}"));
+        assert!(landed.err.contains(&format!("as long as the folder stands at this path, {},", s(&fs::canonicalize(&folder).unwrap()))), "{landed:?}");
+        assert!(landed.err.contains("In a folder that was renamed or moved since") && landed.err.contains("with `--published` it makes another project"), "{landed:?}");
         fs::rename(folder.join(".skep-folder"), stand.dir.path().join("out")).unwrap();
         let found = typed(&again, &folder, &[]);
         has(&found, "unchanged ", 0);
@@ -326,6 +330,18 @@ fn a_line_for_a_folder_with_no_record_works_in_another_shell() {
         let another = the_line(&there, "skep import . ");
         assert!(there.err.contains(&format!("`{another}` makes another project of these files")) && another.contains(" --exclude '*.log'") && another.ends_with(&behind), "{another}: {there:?}");
         fs::remove_dir_all(renamed.join(".skep-folder")).unwrap();
+        let nothing = typed(&again, &renamed, &[]);
+        assert!(nothing.code == 3 && nothing.err.contains("no tree stands at this folder") && !renamed.join(".skep-folder").exists(), "{nothing:?}");
+        let anew = typed(&format!("{again} --published"), &renamed, &[]);
+        assert!(anew.code == 3 && anew.err.contains("--yes=") && !anew.err.contains("No second project was made"), "{anew:?}");
+        // Nor is it said of the line that makes the import again, which the old path can
+        // lead to the folder still, that it makes no second one there.
+        let repeats = landed.err.split("To make this import again: `").nth(1).and_then(|rest| rest.split('`').next()).expect("the line that repeats it");
+        assert!(landed.err.contains(&format!("`{repeats}`. It finds the project that stands, and makes no second one, as long as `.skep-folder` stands in the folder, or the folder is called as it was and stands at the same path.")), "{landed:?}");
+        std::os::unix::fs::symlink(&renamed, &folder).unwrap();
+        let by_a_link = typed(&format!("{repeats} --principal 1"), Path::new("/"), &variables);
+        assert!(by_a_link.code == 3 && by_a_link.err.contains("--yes="), "{by_a_link:?}");
+        assert_eq!(trees_of(&stand), 1);
         let plan = typed(&another, &renamed, &[]);
         let made = typed(&format!("{another} --yes={}", agreed(&plan)), &renamed, &[]);
         has(&made, "landed ", 0);

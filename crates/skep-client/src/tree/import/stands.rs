@@ -43,7 +43,7 @@ pub(super) fn told_without_a_session(board: &Board, wanted: &Wanted, own: &OwnSe
     if answer.public.import == Of::ALook || out_of_reach || !stop.is_unanswered() || board.gave_no_answer_in_time() {
         return answer;
     }
-    let Ok((health, session)) = open(board, seat) else { return answer };
+    let Ok((health, session)) = open(board, seat, &answer.typed) else { return answer };
     answer.public.trusts_its_machine = said_of_itself(&health).1.ok();
     let mut run = Run::new(board, &session, wanted, own, seat, filesystem, answer);
     run.looks_once_more();

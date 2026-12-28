@@ -21,7 +21,7 @@ use std::ops::Range;
 use super::{Plan, THE_PATH};
 use crate::allow::Lines;
 use crate::board::Token;
-use crate::leak_gate::{look_past, still_let_pass, Answer, File, LetPass, Matter, OwnSecrets, Place, Stopped, Thing, Unjudged};
+use crate::leak_gate::{look, look_past, still_let_pass, Answer, File, LetPass, Matter, OwnSecrets, Place, Stopped, Thing, Unjudged};
 use crate::tree::plan::editions::PathWords;
 use crate::tree::source::{shown, Content, Origin};
 
@@ -166,6 +166,48 @@ impl RecordWords {
         look_past(matter, lines)
     }
 
+    /// Returns the files to leave out so that nothing is left of a match that begins in
+    /// the file at `first` and ends in the one at `last`; `None` where either has no words.
+    ///
+    /// Whole files that it goes on through hold nothing but a part of it, while the last may
+    /// hold a mere byte that would fit: so those in its middle come first, where there are
+    /// any. Where the check finds one without them all the same, made of what stands at both
+    /// sides of the gap, they are the first of these without which it finds none: the last,
+    /// the middle with the last, the first, or all.
+    fn without_which_none(&self, first: usize, last: usize, own: &OwnSecrets) -> Option<Vec<usize>> {
+        let at = |k: usize| self.stretches.iter().position(|stretch| stretch.what == What::File(k));
+        let (from, upto) = (at(first)?, at(last)?);
+        let of = |stretch: &Stretch| if let What::File(k) = stretch.what { Some(k) } else { None };
+        let within: Vec<usize> = self.stretches.get(from + 1..upto)?.iter().filter_map(of).collect();
+        let behind = [&within[..], &[last]].concat();
+        let ways = [within, vec![last], behind.clone(), vec![first]];
+        let all = [&[first][..], &behind].concat();
+        Some(ways.into_iter().find(|out| !out.is_empty() && !self.makes_one_without(out, from, own)).unwrap_or(all))
+    }
+
+    /// Returns whether the check finds a match that begins at the stretch `upto`, or at the
+    /// one ahead of it, and goes on into what stands behind, once the files `out` are left
+    /// out of the record.
+    fn makes_one_without(&self, out: &[usize], upto: usize, own: &OwnSecrets) -> bool {
+        let mut things: Vec<(u64, Thing<'_>, bool)> = Vec::new();
+        let (mut end, mut cut) = (0, 0);
+        for (n, stretch) in self.stretches.iter().enumerate().skip(upto.saturating_sub(1)) {
+            if matches!(stretch.what, What::File(k) if out.contains(&k)) {
+                continue;
+            }
+            // No text goes on over a value, and what a cell names is judged by itself.
+            let thing = if let Holds::Text(text) = &stretch.holds { Thing::Text(text) } else { Thing::Value(b"") };
+            things.push((end, thing, true));
+            end += stretch.end() - stretch.at;
+            if n <= upto {
+                cut = end;
+            }
+        }
+        let place = |at: Range<u64>| Place::Thing(if at.start < cut && at.end > cut { "over the cut" } else { "elsewhere" }.to_string());
+        let over = place(cut.saturating_sub(1)..cut + 1);
+        look(Matter::of_a_record(&place, things, own)).is_err_and(|stopped| stopped.matches.iter().any(|one| one.place == over))
+    }
+
     /// Returns the stretch that the position `at` lies in.
     fn stretch_at(&self, at: u64) -> Option<&Stretch> {
         self.stretches.get(self.stretches.partition_point(|stretch| stretch.end() <= at))
@@ -281,7 +323,9 @@ impl Plan {
     /// A secret that both looks met is told once, by the first. One and the same value
     /// in two files is two of them: whoever leaves out the one that was told would be
     /// stopped by the other.
-    pub(in crate::tree) fn takes_in(&mut self, looked: &Result<Answer, Stopped>) {
+    ///
+    /// `looked` is what the look through `words` came to, by the keys of `own`.
+    pub(in crate::tree) fn takes_in(&mut self, words: &RecordWords, own: &OwnSecrets, looked: &Result<Answer, Stopped>) {
         let (matches, let_pass, unjudged): (&[_], &[LetPass], &[Unjudged]) = match looked {
             Ok(answer) => (&[], answer.let_pass(), &[]),
             Err(stopped) => (&stopped.matches, &stopped.let_pass, &stopped.unjudged),
@@ -311,6 +355,12 @@ impl Plan {
         }
         let unprinted: Vec<usize> = (0..self.source.entries.len()).filter(|k| held.contains(&self.told_path(*k))).collect();
         self.unprinted.extend(unprinted);
+        for place in known.iter().map(|one| &one.place).chain(more.iter().filter_map(Unjudged::place)) {
+            let Place::Between { first, last, .. } = place else { continue };
+            if let ([first], [last]) = (&self.entries_called(first)[..], &self.entries_called(last)[..]) {
+                self.apart.extend(words.without_which_none(*first, *last, own).map(|apart| (place.clone(), apart)));
+            }
+        }
         self.matches.extend(known);
         self.let_pass.extend(passes);
         self.not_judged.extend(more);

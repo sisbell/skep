@@ -323,9 +323,15 @@ impl Typed {
         format!("skep claim{}", Settings { board, dir, besides, ..Settings::default() }.words())
     }
 
-    /// Returns the line that exports `tree` into a new folder, which a person names.
-    pub(super) fn exports_anew(&self, tree: &str) -> String {
-        format!("skep export {} <a new folder>{}", shell_word(tree), self.settings.words())
+    /// Returns the line that makes a key in the store that a claim reads.
+    pub(super) fn makes_a_key(&self) -> String {
+        format!("skep keygen{}", Settings { dir: self.settings.dir.clone(), ..Settings::default() }.known())
+    }
+
+    /// Returns the line that exports `tree` into a new folder, which a person names, at the
+    /// state that `which`, the words of the line that was typed, names.
+    pub(super) fn exports_anew(&self, tree: &str, which: &str) -> String {
+        format!("skep export {} <a new folder>{which}{}", shell_word(tree), self.settings.words())
     }
 
     /// Returns the same line with the tree to be filled in too, `which` saying what it is.
@@ -403,6 +409,7 @@ mod tests {
         assert_eq!(of_folder.gives_up_tree("1.1.0.7.0.4"), format!("skep import --abandon --tree 1.1.0.7.0.4 {BEHIND}"));
         assert_eq!(of_folder.trees(), format!("skep trees {BEHIND}"));
         assert_eq!(of_folder.claims(), "skep claim --board http://127.0.0.1:4000 --dir '/keys of mine'", "a claim makes its own principal");
+        assert_eq!(of_folder.makes_a_key(), "skep keygen --dir '/keys of mine'", "in the store that the claim reads");
         assert_eq!(of_folder.allows("a b", None, None), format!("skep allow 'a b' {BEHIND}"));
         assert_eq!(of_folder.allows("a", Some("abc123"), Some("http://10.0.0.7:4000")), "skep allow a --git abc123 --board http://10.0.0.7:4000", "no key store of another's, and the board where they reach it");
         let besides = Besides { board: Some("http://127.0.0.1:5000".into()), ..Besides::default() };

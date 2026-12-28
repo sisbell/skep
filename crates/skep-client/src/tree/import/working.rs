@@ -225,7 +225,7 @@ impl Run<'_> {
 
     /// Says how the files of the project `tree` are had as it holds them.
     fn takes_its_files(&self, tree: &str) -> String {
-        format!("`{}` writes the project's own files into a new folder.", self.answer.typed.exports_anew(tree))
+        format!("`{}` writes the project's own files into a new folder.", self.answer.typed.exports_anew(tree, ""))
     }
 
     /// Ends the run over a project of this folder that stands: with the folder's record
@@ -332,7 +332,7 @@ impl Run<'_> {
         let mut said = vec![format!("{} is the folder of your project {}, which is published, so no look at it was made. Nothing was written.", shown(at.as_os_str().as_encoded_bytes()), self.its_name(listed))];
         if !recorded {
             said.push(format!(
-                "The project was found by the folder's name and path alone, since no record of it stands here. It may be of a folder at this same path on another machine: then no act on it is this folder's, which comes in from another path. Where it is this folder's, `{}` writes the record again, and `--dry-run` with it shows first what it would do. It makes no look, and brings nothing of the folder into the project.",
+                "The project was found by the folder's name and path alone, since no record of it stands here. It may be of a folder at this same path on another machine: then no act on it is this folder's, which comes in from another path. Where it is this folder's, and most of its files are as the project took them, `{}` writes the record again, and `--dry-run` with it shows first what it would do. It makes no look, and brings nothing of the folder into the project; where most of them are others by now it writes nothing, and says so.",
                 self.answer.typed.with_no_record().into_the_tree()
             ));
         } else {

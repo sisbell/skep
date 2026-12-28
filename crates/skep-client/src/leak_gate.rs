@@ -161,8 +161,9 @@ pub enum Place {
         /// The line.
         line: u64,
     },
-    /// Over the end of one file of a project and the beginning of another, which
-    /// stand side by side in the project's record.
+    /// From the end of one file of a project to the beginning of another that stands
+    /// behind it in the project's record: the next one, or one after files that lie
+    /// whole in the match.
     Between {
         /// The file it begins in, or what else stands there in the record.
         first: String,
@@ -190,7 +191,7 @@ impl fmt::Display for Place {
             }
             Place::Text { what, line } => write!(f, "{what}, line {line}"),
             Place::Between { first, last, commit } => {
-                write!(f, "over the end of {first} and the beginning of {last}, which stand side by side in the project's record")?;
+                write!(f, "from the end of {first} to the beginning of {last}, as they stand one behind the other in the project's record")?;
                 commit.as_ref().map_or(Ok(()), |commit| write!(f, ", at commit {commit}"))
             }
             Place::Thing(what) => f.write_str(what),

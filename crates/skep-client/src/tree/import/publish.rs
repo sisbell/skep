@@ -355,7 +355,7 @@ impl Run<'_> {
             plan.by_these_lines(&lines());
         }
         let looked = words.looked_through(plan, &own, Some(self.token), 0, &mut lines);
-        plan.takes_in(&looked);
+        plan.takes_in(words, &own, &looked);
         // What is public already is judged with the rest, to be told; and the rest by
         // itself, to be let out.
         let rest = if out > 0 { words.looked_through(plan, &own, Some(self.token), out, &mut lines) } else { looked };

@@ -97,6 +97,25 @@ fn the_line_that_leaves_a_secret_out_comes_to_a_plan_that_can_be_agreed_to() {
         assert!(plan.digest().is_ok() && !plan.stops(), "{line}: {:?}", again.said);
         assert_eq!(plan.source.entries.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>(), ["m1.txt", "z.txt"], "{line}");
 
+        // One that goes on through a whole file into a third: by a byte that would fit, where
+        // the file in the middle is enough; and by so much that the outer two hold one
+        // without it, where it is the last, or both, by what stands behind.
+        let long = format!("{token}{}", &token[4..]);
+        for (name, parts, enough) in [
+            ("a-byte", [one, other, "a third\n"], &["/p2.txt"][..]),
+            ("a-scrap", [&long[..30], &long[30..33], &format!("{}\n", &long[33..])], &["/p3.txt"]),
+            ("a-scrap-more", [&long[..38], &long[38..41], &format!("{}\n", &long[41..])], &["/p2.txt", "/p3.txt"]),
+        ] {
+            let through = bench.folder(name, &[("p1.txt", format!("ahead {}", parts[0]).as_bytes()), ("p2.txt", parts[1].as_bytes()), ("p3.txt", parts[2].as_bytes()), ("z.txt", b"- last\n")]);
+            let wanted = Wanted { published: true, ..look_at(&through) };
+            let (answer, _) = bench.made_as(&wanted, passes(), &mut owner(&bench));
+            let said = answer.said.join("\n");
+            let patterns: String = enough.iter().map(|path| format!(" --exclude {path}")).collect();
+            assert!(said.contains("from the end of p1.txt to the beginning of p3.txt") && said.contains(&format!("--published{patterns}`")), "{name}: {said}");
+            let (again, _) = bench.made_as(&excluding(&wanted, enough), passes(), &mut owner(&bench));
+            assert!(again.plan.as_ref().is_some_and(|plan| plan.digest().is_ok() && !plan.stops()), "{name}: {:?}", again.said);
+        }
+
         // In no file of it.
         let (plain, _) = little_project(&bench, "plain");
         let (answer, _) = bench.made_as(&Wanted { name: Some(token.clone().into_bytes()), ..publishes(&plain, "main") }, passes(), &mut owner(&bench));

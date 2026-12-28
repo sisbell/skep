@@ -185,7 +185,7 @@ impl Run<'_> {
             return Err(self.with_its_plan(plan, refused));
         }
         let words = words_of(&plan, &BTreeMap::new())?;
-        plan.takes_in(&words.looked_through(&plan, own_secrets, Some(token), 0, read_lines));
+        plan.takes_in(&words, own_secrets, &words.looked_through(&plan, own_secrets, Some(token), 0, read_lines));
         self.lines_unasked(&plan);
         let plan = self.ready_to_send(plan, unread, planning)?;
         if let (Some(at), true) = (&at, planning) {
@@ -525,7 +525,7 @@ impl Run<'_> {
         plan.of_commit.clone_from(&statement.commit);
         plan.recorded = at.map(|_| OfGit { commit: statement.commit.clone(), reference: statement.reference.clone(), git_version: statement.git_version.clone() });
         let words = words_of(&plan, &held)?;
-        plan.takes_in(&words.looked_through(&plan, own_secrets, Some(token), 0, read_lines));
+        plan.takes_in(&words, own_secrets, &words.looked_through(&plan, own_secrets, Some(token), 0, read_lines));
         plan.is_out(resumes.head.extent, &words.looked_through(&plan, own_secrets, Some(token), resumes.head.extent, read_lines));
         self.lines_unasked(&plan);
         plan.so_far = self.answer.public.said(Some(&address), true, Some(&resumes.head.record), None);

@@ -405,6 +405,9 @@ pub struct Plan {
     /// The places among the entries of the files of which no fingerprint is
     /// told: each that holds a secret, or could not be judged.
     unprinted: BTreeSet<usize>,
+    /// Of each match that files make between them, by its place, the files without which
+    /// it is none.
+    apart: Vec<(Place, Vec<usize>)>,
     /// What strikes out each secret that a name told here holds.
     hidden: said::Struck,
 }
@@ -556,6 +559,7 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         since: None,
         in_private,
         unprinted,
+        apart: Vec::new(),
         hidden,
         rule: terms.rule.clone(),
         named: terms.named,

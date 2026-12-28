@@ -917,7 +917,9 @@ impl Answer {
 
     /// Says how the import is made again, and what else that takes
     /// (TREE-RECORD-1780). Of a project it says what the line does where that stands
-    /// already: it finds it, and makes no second one.
+    /// already: it finds it, and makes no second one. Of a folder it says by what, since
+    /// the path on the line can lead to it still where it was moved, by a symlink say, and
+    /// a second one is made then once the folder's record is out (SOURCE-CLIENT-1799).
     fn says_how_to_repeat(&self) -> Option<String> {
         let line = self.repeat_line()?;
         let built = self.built.as_ref().map_or_else(String::new, |(by, git)| format!(" Its record names the build {by}{}.", git.as_ref().map_or_else(String::new, |git| format!(", and git {git} read it"))));
@@ -928,14 +930,15 @@ impl Answer {
         } else {
             String::new()
         };
+        let by_what = format!("as long as `{}` stands in the folder, or the folder is called as it was and stands at the same path", record::FOLDER);
         let here = match (self.begun.as_ref().filter(|begun| begun.published), self.of_a_folder) {
             (None, _) => String::new(),
             (Some(_), false) => " On this board it finds the project that stands, and makes no second one; on another it makes one.".to_string(),
             // By the folder itself it is found; by its commit the line makes one of the commit.
-            (Some(_), true) if self.commit.is_none() => " It finds the project that stands, and makes no second one.".to_string(),
+            (Some(_), true) if self.commit.is_none() => format!(" It finds the project that stands, and makes no second one, {by_what}."),
             (Some(begun), true) => {
                 let without = if begun.reference.is_some() { "`--git` and `--ref`" } else { "`--git`" };
-                format!(" It makes another project beside this one, on this board too, and publishes every word again; it shows its plan first. The same line without {without} finds the one that stands, and makes none.")
+                format!(" It makes another project beside this one, on this board too, and publishes every word again; it shows its plan first. The same line without {without} finds the one that stands, and makes none, {by_what}.")
             }
         };
         Some(format!("To make this import again: `{line}`.{here}{no_folder}{built} Nothing else outside this board keeps that line."))

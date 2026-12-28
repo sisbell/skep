@@ -107,7 +107,7 @@ fn a_folder_is_published_whole_and_nothing_public_says_which_it_was() {
     for found in [none, again] {
         assert_eq!((found.ending, found.exit_code(), found.tree.as_ref()), (Ending::Unchanged, 0, Some(&tree)), "{:?}", found.said);
     }
-    assert!(said.contains("To make this import again: `") && said.contains("It finds the project that stands, and makes no second one."), "{said}");
+    assert!(said.contains("To make this import again: `") && said.contains("It finds the project that stands, and makes no second one, as long as `.skep-folder` stands in the folder, or"), "{said}");
     let (look, went) = bench.made_as(&look_at(&folder), passes(), &mut owner(&bench));
     assert_eq!((look.ending, look.exit_code(), look.tree.as_ref(), look.next.as_ref()), (Ending::Refused, 3, Some(&tree), None), "{:?}", look.said);
     sent_nothing(&look, &went);
@@ -307,6 +307,7 @@ fn a_lost_record_is_written_as_the_import_would_have_left_it() {
     // A look names the project, and the line that writes the record.
     let look = bench.made_as(&look_at(&folder), passes(), &mut owner(&bench)).0;
     assert!(look.ending == Ending::Refused && look.said.join("\n").contains(&tree) && look.said.join("\n").contains("another machine") && !folder.join(".skep-folder").exists(), "{:?}", look.said);
+    assert!(look.said.join("\n").contains("Where it is this folder's, and most of its files are as the project took them, `skep import "), "{:?}", look.said);
 
     put(&folder.join("f00.txt"), b"mine\n");
     put(&folder.join("new.txt"), b"new\n");

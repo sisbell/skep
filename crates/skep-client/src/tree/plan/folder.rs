@@ -169,6 +169,11 @@ pub(in crate::tree) fn is_dirty(source: &Source) -> bool {
 /// which line these files make another, that line leaving out what the project's rule
 /// does. Either line is for a folder whose record is out, and so names all that it goes by
 /// (SOURCE-CLIENT-1787, SOURCE-CLIENT-1798, SOURCE-CLIENT-1799).
+///
+/// **The line that finds the project gives no kind**, so that it publishes nothing
+/// wherever it is typed: this answer may be read again once the folder was renamed or
+/// moved, and there the same line with `--published` makes a second project. So the path
+/// is named at which it finds the first, and what it does anywhere else is said beside it.
 pub(in crate::tree) fn becomes(typed: &Typed, at: &Path, follows: Option<&[u8]>, tree: Option<&str>, moved: Option<(&Rule, bool)>) -> Vec<String> {
     let leaves = format!("skep leaves a folder of its own, `{FOLDER}`, in {}, of which git carries nothing, and changes no other file there.", path(at));
     let whose = match follows {
@@ -189,7 +194,11 @@ pub(in crate::tree) fn becomes(typed: &Typed, at: &Path, follows: Option<&[u8]>,
             let options = Options { published: true, rule, name: None, reference: None, proof: None, allow_dirty };
             format!("No line typed in this folder after that finds the project, which goes by the name and the path that the folder had then: {} makes another project of these files.", quoted(&here.makes(options, false)))
         }
-        None => format!("{}, typed in this folder after that as it stands or with `--published`, finds the project again and puts `{FOLDER}` back: another project of these files is made of a copy at another path.", quoted(&here.into_the_tree())),
+        None => format!(
+            "{}, typed in this folder after that as it stands, finds the project again and puts `{FOLDER}` back, as long as the folder stands at this path, {}, with most of its files as they were. With `--published` it does the same there. In a folder that was renamed or moved since, or in a copy at another path, that line finds no project: as it stands it makes nothing there, and with `--published` it makes another project of the files there, under the options of that line alone, and publishes every word again.",
+            quoted(&here.into_the_tree()),
+            path(at)
+        ),
     };
     vec![leaves, whose, format!("The folder is yours alone again once `{FOLDER}` is taken out of it; the project stays as it is. {then}")]
 }

@@ -829,7 +829,10 @@ fn an_import_that_a_check_refuses_sends_nothing_and_leaves_the_folder_as_it_was(
     let daemon = spawn_with(unclaimed.path(), true, MediaOptions::default());
     let went: Shared<Went> = Shared::default();
     let board = Board::new(origin_of(daemon.port()), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
-    let answer = refused("no claim", &wanted, &board, &went, &mut Hand::of(&bench), "has not been claimed", None);
+    // With what a claim needs ahead of it, both by the store that the line names.
+    let by_a_store = Wanted { settings: Settings { dir: Some("/keys".into()), ..Settings::default() }, ..wanted.clone() };
+    let claims = format!("`skep claim --board {} --dir /keys` claims it, once a key stands in your key store: `skep keygen --dir /keys` makes one", origin_of(daemon.port()));
+    let answer = refused("no claim", &by_a_store, &board, &went, &mut Hand::of(&bench), &claims, None);
     assert_eq!(answer.exit_code(), 3);
 
     let stranger = signer_from_seed(&[9; 32]);

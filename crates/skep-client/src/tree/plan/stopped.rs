@@ -8,10 +8,11 @@
 //!
 //! **The way that leaves the file out is a line of its own** ([`Plan::without`]): the
 //! line that was typed, with a pattern for each thing that holds one, so that the one
-//! line is enough where secrets stand in several files. What it does and does not do
-//! is said beside it: the import goes on without the file, and the commit that the
-//! record names holds the file still. To make a working secret useless stands ahead
-//! of it.
+//! line is enough where secrets stand in several files; of a secret that files make
+//! between them it names those without which the check finds none. What it does and
+//! does not do is said beside it: the import goes on without the file, and the commit
+//! that the record names holds the file still. To make a working secret useless stands
+//! ahead of it.
 //!
 //! **No line spells a secret.** Where one stands in a file's own name the pattern has
 //! `*` in its place, and says what else it takes; and where a line would spell one all
@@ -39,15 +40,23 @@ pub(super) const ONE_BY_ONE: usize = 12;
 const MOST: usize = 5;
 
 impl Plan {
-    /// Returns the places among the entries of what stands at `place`: of a match that
-    /// two files make between them the second, without which there is none.
-    fn entries_at(&self, place: &Place) -> Vec<usize> {
+    /// Returns the places among the entries of the files that a match's place calls `name`.
+    pub(super) fn entries_called(&self, name: &str) -> Vec<usize> {
         let entries = &self.source.entries;
-        let named = |name: &str| -> Vec<usize> {
-            let by_number = || name.strip_prefix(FILE)?.split_once(' ')?.0.parse::<usize>().ok()?.checked_sub(1).filter(|k| *k < entries.len());
-            let by_name: Vec<usize> = (0..entries.len()).filter(|k| shown(entries[*k].path.as_bytes()) == name || self.told_path(*k) == name).collect();
-            if by_name.is_empty() { by_number().into_iter().collect() } else { by_name }
-        };
+        let by_number = || name.strip_prefix(FILE)?.split_once(' ')?.0.parse::<usize>().ok()?.checked_sub(1).filter(|k| *k < entries.len());
+        let by_name: Vec<usize> = (0..entries.len()).filter(|k| shown(entries[*k].path.as_bytes()) == name || self.told_path(*k) == name).collect();
+        if by_name.is_empty() { by_number().into_iter().collect() } else { by_name }
+    }
+
+    /// Returns the places among the entries of what stands at `place`: of a match that
+    /// files make between them those without which it is none
+    /// ([`RecordWords::without_which_none`](super::whole::RecordWords::without_which_none)),
+    /// and else the second of the two.
+    fn entries_at(&self, place: &Place) -> Vec<usize> {
+        let named = |name: &str| self.entries_called(name);
+        if let Some((_, apart)) = self.apart.iter().find(|(of, _)| of == place) {
+            return apart.clone();
+        }
         match place {
             Place::File { path, .. } => named(path),
             Place::Between { first, last, .. } => {

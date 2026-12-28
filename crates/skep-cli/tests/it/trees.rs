@@ -177,6 +177,14 @@ fn the_trees_of_an_account_are_listed_a_row_each_to_whoever_may_read_them() {
     let stranger = in_the_folder(&[], &dir.path().join("empty"));
     assert!((stranger.code, stranger.lines().len()) == (0, 1) && stranger.err.contains("The board was asked as a guest: this folder's record alone names the board"), "{stranger:?}");
 
+    // An export of the one with no name says that it has no state, and gives the one line
+    // that does anything for it: with a folder named it would be refused all the same.
+    for of_a_state in [&[][..], &["--at", "7"]] {
+        let unnamed = run(&[&["export", bare_tree], of_a_state].concat());
+        assert!(unnamed.code == 3 && unnamed.err.contains("Nothing ties it to the files it was made of") && unnamed.err.contains(&format!("`skep import --abandon --tree {bare_tree} {behind}`")), "{unnamed:?}");
+        assert!(!unnamed.err.contains("Name the folder") && !unnamed.err.contains("skep trees"), "{unnamed:?}");
+    }
+
     // The ways on do what is said of them, typed where it is said.
     *lost.lock().unwrap() = "";
     let typed = |line: &str, at: &Path| {

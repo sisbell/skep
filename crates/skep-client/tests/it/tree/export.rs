@@ -1716,6 +1716,15 @@ fn a_new_folder_is_called_what_the_tree_is() {
         let answer = refused(name, &within, || exports(&named(Some(name))));
         assert!(answer.said[0].contains("is no name for a new folder here") && answer.said[0].contains("Name the folder: `skep export"), "{:?}", answer.said);
     }
+    // The line that names the folder is for the state that was asked for, and is given
+    // where that is there.
+    let hidden = named(Some(".ssh"));
+    let board = bench.board();
+    let state = Reader::new(&board, Some(&bench.bare)).current(hidden.tree.as_deref().expect("a tree")).expect("its state").acted.snapshot;
+    let answer = refused("a state of it", &within, || exports(&Wanted { at: At::Snapshot(state.clone()), ..hidden.clone() }));
+    assert!(answer.said[0].contains(&format!(" <a new folder> --at {state}`.")), "{:?}", answer.said);
+    let answer = refused("no state of it", &within, || exports(&Wanted { at: At::Position(7), ..hidden }));
+    assert!(!answer.said.join("\n").contains("Name the folder"), "{:?}", answer.said);
 }
 
 /// A tree that a guest may not read, a state of another tree, and a tree that

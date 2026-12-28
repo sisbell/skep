@@ -121,7 +121,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
         return done(answer, wanted.act, made);
     };
     let named = |reached_at: String| Named { origin: board.dialed().to_string(), reached_at, chain: None };
-    let (health, session) = match open(board, seat) {
+    let (health, session) = match open(board, seat, &answer.typed) {
         Ok(opened) => opened,
         Err(none) if planned => {
             let NoSession { uploads, trusts_its_machine, claimant, reached_at, why, stop } = *none;
@@ -170,7 +170,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
         // The session ended while a person read the plan: the yes stands for that
         // plan still, so another session is opened, and the plan made anew under it.
         if let (Err(Stop::SessionEnded), Some(yes), None, false, false) = (&made, yes, &wanted.yes, so_far.wrote || sent_any, again) {
-            match open(board, seat) {
+            match open(board, seat, &so_far.typed) {
                 Ok(opened) => {
                     const AGAIN: &str = "The session had ended by the time the yes was given. Another was opened, and the plan is made anew under it.";
                     seat.told(AGAIN);
@@ -262,7 +262,7 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, set
     if let (Some(board), SourceAt::Folder(folder)) = (board, source) {
         // Another board's record is met below, by nothing but a read.
         let is_anothers = std::fs::canonicalize(folder).ok().and_then(|at| record::own(&at).ok().flatten()).is_some_and(|config| !of_this_board(board, &config).unwrap_or(true));
-        match if is_anothers { None } else { Some(open(board, seat)) } {
+        match if is_anothers { None } else { Some(open(board, seat, &answer.typed)) } {
             Some(Ok((health, session))) => {
                 let wanted = Wanted { source: source.clone(), published: true, rule: Rule::default(), name: None, act, settings: settings.clone(), built_from: None, reference: None, yes: None, proof: None, allow_dirty: true };
                 let mut run = Run::new(board, &session, &wanted, &own, seat, filesystem, answer);
@@ -464,8 +464,9 @@ pub(super) struct NoSession {
     pub(super) stop: Stop,
 }
 
-/// Reads the board's health, and has a session opened.
-pub(super) fn open(board: &Board, seat: &mut dyn Seat) -> Result<(Health, Opened), Box<NoSession>> {
+/// Reads the board's health, and has a session opened. `typed` are the lines of the run,
+/// for a board that nobody claimed yet.
+pub(super) fn open(board: &Board, seat: &mut dyn Seat, typed: &Typed) -> Result<(Health, Opened), Box<NoSession>> {
     let health = board.health().map_err(|halt| {
         let why = format!("the board gave no answer that reads ({})", halt.in_a_line());
         Box::new(NoSession { uploads: Err(why.clone()), trusts_its_machine: Err(why.clone()), claimant: None, reached_at: board.dialed().to_string(), why, stop: Stop::halt(halt) })
@@ -474,7 +475,7 @@ pub(super) fn open(board: &Board, seat: &mut dyn Seat) -> Result<(Health, Opened
     let reached_at = health.reached_at(board.dialed());
     let Some(claimant) = health.claimant().map(str::to_string) else {
         let why = "this board has not been claimed, so no account can import into it yet".to_string();
-        let stop = Stop::refused(format!("This board has not been claimed, so no account can import into it yet. On a board of your own `skep claim --board {}` claims it.", board.dialed()));
+        let stop = Stop::refused(format!("This board has not been claimed, so no account can import into it yet. On a board of your own `{}` claims it, once a key stands in your key store: `{}` makes one.", typed.on_board(&board.dialed().to_string()).claims(), typed.makes_a_key()));
         return Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: None, reached_at, why, stop }));
     };
     match seat.session() {
@@ -618,7 +619,7 @@ fn plain_plan(board: Option<&Board>, wanted: &Wanted, own_secrets: &OwnSecrets, 
     plan.given = given_by(wanted);
     if wanted.published {
         let words = super::publish::words_of(&plan, &BTreeMap::new())?;
-        plan.takes_in(&words.looked_through(&plan, own_secrets, None, 0, || Lines::not_read(why.clone())));
+        plan.takes_in(&words, own_secrets, &words.looked_through(&plan, own_secrets, None, 0, || Lines::not_read(why.clone())));
     }
     planned(answer, plan);
     answer.said.extend(note);

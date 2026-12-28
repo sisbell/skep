@@ -67,7 +67,7 @@ pub fn abandon(board: &Board, which: &Stopped, yes: Option<&str>, settings: &Set
     // Its tree may be a project's: what is public of it is then not nothing.
     answer.public.import = Of::NotRead;
     answer.board = Some(board.dialed().to_string());
-    let (health, session) = match open(board, seat) {
+    let (health, session) = match open(board, seat, &answer.typed) {
         Ok(opened) => opened,
         Err(none) => {
             let answer = told_without_a_session(board, &wanted, &own, seat, &record::System, answer, &none.stop);
@@ -287,7 +287,7 @@ impl Run<'_> {
             said.push("Which files' words are among them was not read: this line names no commit.".to_string());
         } else if entries.is_none() {
             said.push(format!(
-                "Which files' words are among them is not known from here: the line that names the commit, `{}`, says it.",
+                "Which files' words are among them is not known from here: the line that names the commit, `{}`, says it, as long as the import is not given up. Afterwards no line does.",
                 match statement.as_ref().and_then(|statement| statement.commit.as_deref()) {
                     Some(commit) => self.answer.typed.over_words("<a clone that holds it>").over_commit(commit).gives_up(),
                     None => self.answer.typed.over_words("<folder>").over_revision("<commit>").gives_up(),

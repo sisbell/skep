@@ -286,3 +286,33 @@ fn nothing_that_another_hand_puts_into_the_draft_goes_out() {
         assert!(cases > PARTS, "{cases}");
     });
 }
+
+/// WHAT THE BOARD LET GO IS SENT AGAIN BY THE CONTINUE, a week and more after the stop, and
+/// what it still keeps is not: an import that stopped behind its first part ends with the
+/// commit's files, whenever it is gone on with, and no word of it stands twice.
+#[test]
+fn a_continue_sends_again_what_the_board_has_let_go_meanwhile() {
+    alone_of(module_path!(), "a_continue_sends_again_what_the_board_has_let_go_meanwhile", || {
+        for (hours, again) in [(1, 0), (8 * 24, 1), (40 * 24, 1)] {
+            let bench = Bench::new();
+            let folder = long_project(&bench);
+            let wanted = publishes(&folder, "main");
+            let mut parts = 0;
+            let judge: Judge = Box::new(move |_, frame| {
+                if is_a_write(frame) && parts == 1 {
+                    return Fate::NotSent;
+                }
+                parts += usize::from(frame["op"] == "publish" && frame["draft"].is_string());
+                Fate::Passes
+            });
+            let (stopped, _) = bench.made_as(&yes_to(&bench, &wanted), in_parts(judge), &mut owner(&bench));
+            assert!(stopped.ending == Ending::Stopped && stopped.sent.iter().any(|sent| sent.path == "pic.png"), "{:?}", stopped.said);
+            bench.later(hours);
+            let (whole, went) = bench.made_as(&yes_to(&bench, &going_on(&wanted)), in_parts(passes()), &mut owner(&bench));
+            assert_eq!((whole.ending, begun(&went)), (Ending::Landed, again), "after {hours} hours: {:?}", whole.said);
+            let files = a_stranger_reads(&bench, whole.tree.as_deref().expect("a tree"));
+            assert_eq!((files.len(), &files["pic.png"].1), (4, &binary(300, 3)), "after {hours} hours");
+            assert_eq!(listed(&bench).len(), 1);
+        }
+    });
+}

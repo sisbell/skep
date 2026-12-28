@@ -227,6 +227,19 @@ fn what_was_left_out_can_be_guessed_at_and_an_ignore_files_lines_go_out() {
     silent(&plan, "Every line of");
     assert!(!line(&plan, "The record will say").contains("left out"));
 
+    // A pattern that matches nothing yet says all the same that something may be out; of a
+    // clean checkout only what its commit holds counts, and a folder that names no commit
+    // gives nobody an id to try guesses at.
+    let excluded = |origin| Asked { rule: excluding(&["*.none"]), ..asked(publishing()) }.plan(source(origin, two_files()));
+    line(&excluded(Origin::Commit(committed())), "try guesses");
+    let checkout = |leaves_out| Origin::Folder(work_tree(Some(Head { whole: true, leaves_out, ..head() })));
+    line(&excluded(checkout(true)), "try guesses");
+    silent(&excluded(checkout(false)), "try guesses");
+    let edited = Head { edited: Listing { every: vec![b"a.txt".to_vec()], named: vec![b"a.txt".to_vec()] }, whole: false, leaves_out: true, ..head() };
+    for names_none in [Origin::Folder(work_tree(Some(edited))), Origin::Folder(plain())] {
+        silent(&excluded(names_none), "try guesses");
+    }
+
     let ignored = IgnoredBy { file: b".skepignore".to_vec(), line: 1, pattern: b"*.key".to_vec() };
     let mut from = source(Origin::Commit(Committed { skepignore: true, ..committed() }), vec![file(".skepignore", b"*.key\n"), file("a.txt", b"one\n")]);
     from.left_out = vec![left(b"my.key", Why::Ignored(ignored))];

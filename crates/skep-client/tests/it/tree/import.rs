@@ -2371,6 +2371,94 @@ fn a_second_look_sends_no_file_again_and_is_stopped_by_a_new_one_where_uploads_a
     assert!(hand.plans[0].said().iter().any(|line| line == "Of that, 601 bytes are on this board already, in a record of the same source, and would not be sent again."), "{:?}", hand.plans[0].said());
 }
 
+impl Bench {
+    /// Moves the board's clock on, and has it let go of what lapsed by then.
+    pub(super) fn later(&self, hours: u64) {
+        let hooks = self.daemon.as_ref().expect("a daemon").daemon();
+        hooks.advance_media_clock_ms(hours * 3_600_000);
+        hooks.prune_now().expect("a pass");
+    }
+}
+
+/// A STOPPED LOOK IS GONE ON WITH where the board has closed its uploads since. One whose
+/// files are all on the board ends with its one record and every file. One that has a file
+/// to send again, which the board let go meanwhile, is refused with nothing written, and
+/// names both acts: the going on, once the board takes files again, and the giving up.
+#[test]
+fn a_stopped_look_is_gone_on_with_once_the_board_has_closed_its_uploads() {
+    let logo = binary(300, 3);
+    let files: [(&str, &[u8]); 2] = [("a.txt", b"one\n"), ("logo.png", &logo)];
+    for lapsed in [false, true] {
+        let mut bench = Bench::new();
+        let folder = bench.folder("made", &files);
+        let (stopped, _) = bench.made_as(&look_at(&folder), ended_after(TITLED), &mut Hand::of(&bench));
+        assert_eq!(stopped.ending, Ending::Stopped, "{:?}", stopped.said);
+        if lapsed {
+            bench.later(8 * 24);
+        }
+        bench.again(no_uploads());
+        let since = head(&bench);
+        let on = Wanted { act: Act::Continue, ..look_at(&folder) };
+        let (answer, went) = bench.made(&on);
+        assert_eq!(begun(&went), 0, "no file is sent: {:?}", answer.said);
+        if lapsed {
+            let said = answer.said.join("\n");
+            assert_eq!((answer.ending, head(&bench)), (Ending::Refused, since), "{said}");
+            assert!(said.contains("still has to send a file: logo.png.") && said.contains("--continue`") && said.contains("--abandon"), "{said}");
+            bench.again(MediaOptions::default());
+        }
+        let (whole, went) = if lapsed { bench.landed(&on) } else { (answer, went) };
+        assert_eq!((whole.ending, begun(&went)), (Ending::Landed, usize::from(lapsed)), "{:?}", whole.said);
+        let tree = whole.tree.as_deref().expect("a tree");
+        assert_eq!(bench.holds(tree).into_iter().map(|(path, (_, bytes))| (path, bytes)).collect::<Vec<_>>(), files.map(|(path, bytes)| (path.to_string(), bytes.to_vec())));
+        assert_eq!(listed(&bench).iter().map(|listed| listed.tree.address.as_str()).collect::<Vec<_>>(), [tree]);
+    }
+}
+
+/// WHERE GIT KEEPS NO MODE BIT, the index says which files may run: the second read of each
+/// file, one that goes by the upload among them, does not ask the disk for a bit that it
+/// never had, and the look has the index's.
+#[test]
+fn a_file_whose_bit_the_disk_does_not_have_comes_in_by_the_index() {
+    away_from_the_machine("a_file_whose_bit_the_disk_does_not_have_comes_in_by_the_index", || {
+        let bench = Bench::new();
+        let folder = bench.folder("made", &[("run.sh", b"#!/bin/sh\n"), ("tool.bin", &binary(300, 5)), ("a.txt", b"one\n")]);
+        git(&folder, &["init", "-q", "-b", "main"]);
+        git(&folder, &["config", "core.fileMode", "false"]);
+        git(&folder, &["add", "-A"]);
+        git(&folder, &["update-index", "--chmod=+x", "run.sh", "tool.bin"]);
+        git(&folder, &["commit", "-q", "-m", "a commit"]);
+        let (answer, went) = bench.landed(&look_at(&folder));
+        assert_eq!(begun(&went), 1);
+        let modes: Vec<(String, String)> = bench.holds(answer.tree.as_deref().expect("a tree")).into_iter().map(|(path, (mode, _))| (path, mode)).collect();
+        assert_eq!(modes, [("a.txt", "100644"), ("run.sh", "100755"), ("tool.bin", "100755")].map(|(path, mode)| (path.to_string(), mode.to_string())));
+    });
+}
+
+/// WHERE GIT KEEPS NO SYMLINKS, a small file stands for each: one that is touched after the
+/// plan, its bytes as they were, is still the symlink that it stands for, and stops nothing.
+#[test]
+fn a_small_file_that_stands_for_a_symlink_is_one_at_the_last_look_too() {
+    away_from_the_machine("a_small_file_that_stands_for_a_symlink_is_one_at_the_last_look_too", || {
+        let bench = Bench::new();
+        let folder = bench.folder("made", &[("a.txt", b"one\n")]);
+        std::os::unix::fs::symlink("a.txt", folder.join("to")).expect("a symlink");
+        git(&folder, &["init", "-q", "-b", "main"]);
+        git(&folder, &["add", "-A"]);
+        git(&folder, &["commit", "-q", "-m", "a commit"]);
+        git(&folder, &["config", "core.symlinks", "false"]);
+        fs::remove_file(folder.join("to")).expect("the test's own");
+        git(&folder, &["checkout", "--", "to"]);
+        assert!(fs::symlink_metadata(folder.join("to")).expect("it stands").is_file(), "the premise");
+        let to = folder.join("to");
+        let mut hand = Hand::of(&bench);
+        hand.at_the_plan = Some(Box::new(|| fs::write(&to, b"a.txt").expect("it is touched")));
+        let (answer, _) = bench.made_as(&look_at(&folder), passes(), &mut hand);
+        assert_eq!(answer.ending, Ending::Landed, "{:?}", answer.said);
+        assert_eq!(bench.holds(answer.tree.as_deref().expect("a tree"))["to"], ("120000".to_string(), b"a.txt".to_vec()));
+    });
+}
+
 /// A CHANGE THAT A LOWERED CAP KEEPS OUT is named as one, and makes no look for
 /// itself alone (TREE-RECORD-1836); beside another change the file is in
 /// neither.

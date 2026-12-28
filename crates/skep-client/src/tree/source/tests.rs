@@ -1091,6 +1091,118 @@ fn what_differs_from_head_is_counted_by_the_walk_itself() {
     });
 }
 
+/// WHAT STANDS WHERE THE COMMIT HAS A SUBMODULE IS NAMED, a file, a symlink and a folder of
+/// files alike, and the folder is then no commit's (TREE-RECORD-1031, TREE-RECORD-1037).
+#[test]
+fn what_stands_in_a_submodules_place_is_named_and_states_no_commit() {
+    away_from_the_machine("what_stands_in_a_submodules_place_is_named_and_states_no_commit", || {
+        let stands: [(&str, fn(&Path), &[&str]); 3] = [
+            ("a file", |at| put(at, "sub", "a file\n"), &["sub"]),
+            ("a symlink", |at| symlink("a", at.join("sub")).expect("a symlink"), &["sub"]),
+            ("a folder of files", |at| put_all(at, &[("sub/x", "x"), ("sub/deep/y", "y")]), &["sub/deep/y", "sub/x"]),
+        ];
+        for (what, stands, named) in stands {
+            let tmp = repository();
+            put(tmp.path(), "a", "a");
+            commit_of_entries(tmp.path(), &[("100644", b"a", b"a"), ("160000", b"sub", b"")]);
+            let clean = folder::read(tmp.path(), &no_rule()).expect("the working tree is read");
+            assert!(head_of(&clean).whole && head_of(&clean).for_a_submodule.is_empty(), "{what}: the premise");
+            stands(tmp.path());
+            git(tmp.path(), &["rm", "-q", "--cached", "sub"]);
+            let source = folder::read(tmp.path(), &no_rule()).expect("the working tree is read");
+            let head = head_of(&source);
+            assert_eq!((head.for_a_submodule.every.clone(), head.whole, head.new.len(), head.brings_more()), (bytes(named), false, 0, true), "{what}");
+            assert_eq!(paths(&source), [&["a"], named].concat(), "{what}");
+        }
+    });
+}
+
+/// WHERE EVERY FILE OF A FOLDER IS AN EDIT, the folder is named as one, and a folder that
+/// holds another file is not.
+#[test]
+fn a_folder_of_nothing_but_edits_is_named_as_one() {
+    away_from_the_machine("a_folder_of_nothing_but_edits_is_named_as_one", || {
+        let tmp = repository();
+        put_all(tmp.path(), &[("all/one", "1"), ("all/deep/two", "2"), ("some/one", "1"), ("some/two", "2")]);
+        commit_all(tmp.path());
+        put_all(tmp.path(), &[("all/one", "mine"), ("all/deep/two", "mine"), ("some/one", "mine")]);
+        let source = folder::read(tmp.path(), &no_rule()).expect("the working tree is read");
+        let edited = &head_of(&source).edited;
+        assert_eq!((&edited.named, &edited.every), (&bytes(&["all/", "some/one"]), &bytes(&["all/deep/two", "all/one", "some/one"])));
+    });
+}
+
+/// GIT'S WORD BESIDE ITS LIST REFUSES THE READ: an ignore file above the folder that git
+/// cannot open could be the one that takes a file back in or leaves a secret out, so what
+/// git lists without it is gone by nowhere (SP-14).
+#[test]
+fn an_ignore_file_above_that_git_cannot_open_refuses_the_folder_beneath() {
+    away_from_the_machine("an_ignore_file_above_that_git_cannot_open_refuses_the_folder_beneath", || {
+        let tmp = repository();
+        put_all(tmp.path(), &[(".gitignore", "out/\n"), ("pkg/.gitignore", "!out/\n"), ("pkg/out/a", "a"), ("pkg/out/my.env", "a key\n"), (".git/info/exclude", "*.env\n")]);
+        let of_it = || folder::read(&tmp.path().join("pkg/out"), &no_rule());
+        assert_eq!(paths(&of_it().expect("the folder is read")), ["a"], "the premise");
+        let _barred = Barred::at(tmp.path().join("pkg/.gitignore"));
+        let refused = of_it().expect_err("it is refused").to_string();
+        assert!(refused.contains(".gitignore"), "{refused}");
+    });
+}
+
+/// A LINE IS GONE BY wherever it decides for a path that comes in: `!README.md` behind
+/// `*.md` is no idle one beside a folder that is left out whole, in a plain folder as in a
+/// working tree.
+#[test]
+fn a_line_that_takes_a_file_back_is_not_called_idle_beside_an_ignored_folder() {
+    away_from_the_machine("a_line_that_takes_a_file_back_is_not_called_idle_beside_an_ignored_folder", || {
+        let files = [(".gitignore", "target/\n"), (".skepignore", "*.md\n!README.md\n"), ("README.md", "read\n"), ("notes.md", "mine\n"), ("target/doc/README.md", "made\n")];
+        let (plain, tree) = (tempfile::tempdir().expect("a temp dir"), repository());
+        for (what, at) in [("a plain folder", plain.path()), ("a working tree", tree.path())] {
+            put_all(at, &files);
+            let source = folder::read(at, &no_rule()).expect("the folder is read");
+            assert_eq!(paths(&source), [".gitignore", ".skepignore", "README.md"], "{what}");
+            assert!(source.idle.unmet.is_empty() && source.idle.unreached.is_empty(), "{what}: {:?}", source.idle);
+        }
+    });
+}
+
+/// A LINE THAT MATCHES NOTHING FOR ITS LETTERS' CASE IS NAMED by the walk itself, by its
+/// file and its line: the folder that it was meant for comes in (TREE-RECORD-1875).
+#[test]
+fn a_line_of_another_case_leaves_nothing_out_and_is_named() {
+    away_from_the_machine("a_line_of_another_case_leaves_nothing_out_and_is_named", || {
+        let (plain, tree) = (tempfile::tempdir().expect("a temp dir"), repository());
+        for (what, at) in [("a plain folder", plain.path()), ("a working tree", tree.path())] {
+            put_all(at, &[(".skepignore", "*.log\nDocs/Internal/\n"), ("docs/internal/plan", "mine\n"), ("x.log", "x")]);
+            let source = folder::read(at, &no_rule()).expect("the folder is read");
+            assert_eq!(paths(&source), [".skepignore", "docs/internal/plan"], "{what}");
+            assert_eq!(source.idle.unmet, [IgnoredBy { file: b".skepignore".to_vec(), line: 2, pattern: b"Docs/Internal/".to_vec() }], "{what}");
+        }
+    });
+}
+
+/// WHAT A CLEAN CHECKOUT LEAVES OUT OF ITS COMMIT is told apart from what no commit holds:
+/// a file that a `.skepignore` or a pattern leaves out can be guessed at by the commit's id,
+/// and one that git ignores cannot (TREE-RECORD-1879).
+#[test]
+fn only_what_the_commit_holds_and_the_folder_leaves_out_counts_as_left_out_of_it() {
+    away_from_the_machine("only_what_the_commit_holds_and_the_folder_leaves_out_counts_as_left_out_of_it", || {
+        let tmp = repository();
+        put_all(tmp.path(), &[(".gitignore", "*.log\n"), ("a", "a"), ("held.key", "k")]);
+        commit_all(tmp.path());
+        put(tmp.path(), "my.log", "mine\n");
+        let read = |rule: &Rule| {
+            let source = folder::read(tmp.path(), rule).expect("the working tree is read");
+            (head_of(&source).whole, head_of(&source).leaves_out)
+        };
+        assert_eq!(read(&no_rule()), (true, false), "a file that git ignores alone");
+        assert_eq!(read(&excluding(&["*.key"])), (true, true), "a file that the commit holds");
+        assert_eq!(read(&excluding(&["*.none"])), (true, false), "a pattern that matches nothing");
+        put(tmp.path(), ".skepignore", "*.key\n");
+        commit_all(tmp.path());
+        assert_eq!(read(&no_rule()), (true, true), "by an ignore file of skep's");
+    });
+}
+
 /// A program that a setting or an attribute of the repository's names, which
 /// leaves its mark where it is started.
 fn marks(at: &Path, name: &str) -> (PathBuf, String) {

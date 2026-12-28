@@ -239,6 +239,38 @@ fn a_session_with_no_key_to_sign_by_publishes_nothing() {
     });
 }
 
+/// THE DISK THAT THE PROJECT IS PROVEN ON IS ASKED BEFORE ANYTHING IS SENT: one that keeps
+/// no mode bit, and one that exchanges no two files, refuse the import with no upload and no
+/// write, and nothing of the proof is left there.
+#[test]
+fn a_disk_that_cannot_hold_the_proof_refuses_it_before_anything_is_sent() {
+    /// A disk that gives every file one mode.
+    struct NoModes;
+    impl Filesystem for NoModes {
+        fn mode(&self, _: &Path, seen: u32) -> u32 {
+            seen & !0o111
+        }
+    }
+    alone_of(module_path!(), "a_disk_that_cannot_hold_the_proof_refuses_it_before_anything_is_sent", || {
+        let bench = Bench::new();
+        let (folder, _) = little_project(&bench, "made");
+        let proof = bench.folder("proof", &[]);
+        let wanted = Wanted { proof: Some(proof.clone()), ..publishes(&folder, "main") };
+        let yes = with_yes(&wanted, &digest(&bench, &wanted));
+        let odd: [(&dyn Filesystem, &str); 2] = [(&NoModes, "d/run.sh"), (&Odd { exchanges: false, apart: None }, "exchange two files in one step")];
+        for (disk, says) in odd {
+            let (board, went) = bench.wired(passes());
+            let mut hand = owner(&bench);
+            let answer = import(Some(&board), &yes, &mut hand.at(&board), disk);
+            let said = answer.said.join("\n");
+            assert_eq!((answer.ending, answer.exit_code()), (Ending::Refused, 3), "{said}");
+            assert!(said.contains(says) && said.contains(proof.to_str().expect("text")), "{said}");
+            sent_nothing(&answer, &went.lock().unwrap());
+            assert_eq!(fs::read_dir(&proof).expect("it lists").count(), 0, "{said}");
+        }
+    });
+}
+
 /// AN ACCOUNT THAT IS NOBODY'S OWN IS TOLD FOR WHAT IT IS: the space that an account keeps
 /// for its agents, as which its owner's key signs in too. The plan of a project and of a
 /// look says whose space it is and how to write as its owner, and that of the owner's own

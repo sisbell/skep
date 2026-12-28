@@ -89,19 +89,16 @@ fn help_is_data_and_a_refused_command_line_is_exit_2_with_the_help_beneath_on_st
 
 /// `--version` IS DATA on stdout — ONE line, `skep <crate version>
 /// (<commit>)`, the version this test's own `CARGO_PKG_VERSION` and the
-/// commit `SKEP_GIT_SHA` named at build time, `unknown` where it named
-/// none — nothing on stderr, exit 0, as the first argument and as a flag;
+/// commit the one that a record of this build names, or that none holds what
+/// was built — nothing on stderr, exit 0, as the first argument and as a flag;
 /// and no socket opens: the board set is one nobody answers at, which
 /// would be exit 4 had anything dialed it. The dev binary answers its own
 /// line the same way.
 #[test]
 fn version_is_one_data_line_and_opens_no_socket() {
     let line = |program: &str| {
-        format!(
-            "{program} {} ({})\n",
-            env!("CARGO_PKG_VERSION"),
-            option_env!("SKEP_GIT_SHA").unwrap_or("unknown")
-        )
+        let commit = [env!("SKEP_BUILT_FROM"), option_env!("SKEP_GIT_SHA").unwrap_or_default()].into_iter().find(|commit| !commit.is_empty());
+        format!("{program} {} ({})\n", env!("CARGO_PKG_VERSION"), commit.unwrap_or("of no commit"))
     };
     let dead = [("SKEP_BOARD", "http://127.0.0.1:1")];
     for at in [&["--version"][..], &["health", "--version"]] {

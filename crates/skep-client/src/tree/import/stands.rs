@@ -40,7 +40,7 @@ use crate::tree::source::{shown, Source};
 /// one look. A board that nothing reaches is not asked again.
 pub(super) fn told_without_a_session(board: &Board, wanted: &Wanted, own: &OwnSecrets, seat: &mut dyn Seat, filesystem: &dyn Filesystem, mut answer: Answer, stop: &Stop) -> Answer {
     let out_of_reach = matches!(stop, Stop::Lost(Halt::Dial(fault)) if !fault.reached());
-    if answer.public.import == Of::ALook || out_of_reach || !stop.is_unanswered() {
+    if answer.public.import == Of::ALook || out_of_reach || !stop.is_unanswered() || board.gave_no_answer_in_time() {
         return answer;
     }
     let Ok((health, session)) = open(board, seat) else { return answer };
@@ -75,7 +75,7 @@ impl Run<'_> {
 
     /// Notes that the published project `listed` of this source stands whole.
     pub(super) fn one_is_whole(&mut self, listed: &Listed) {
-        self.answer.public.stands = Stands::Whole;
+        self.answer.public.is_whole();
         self.answer.tree = Some(listed.tree.address.clone());
         self.answer.record.clone_from(&listed.record);
         self.answer.designated = true;
@@ -147,7 +147,10 @@ impl Run<'_> {
     /// fails again leaves the answer as it is, which says that it was not read.
     pub(super) fn looks_once_more(&mut self) {
         let public = &self.answer.public;
-        if public.import == Of::ALook || public.is_read() {
+        // A board that took the last request and answered nothing till the time ran out
+        // is not asked again, twice more and each time as long: what was not read is
+        // said to be not read.
+        if public.import == Of::ALook || public.is_read() || self.board.gave_no_answer_in_time() {
             return;
         }
         // A guest reads all that is public, and a session that has ended nothing.
@@ -155,7 +158,7 @@ impl Run<'_> {
             self.stranger = stranger;
             let looked = self.look_once_more();
             self.stranger = false;
-            if looked.is_ok() {
+            if looked.is_ok() || self.board.gave_no_answer_in_time() {
                 return;
             }
         }

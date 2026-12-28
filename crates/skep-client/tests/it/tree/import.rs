@@ -25,7 +25,7 @@ use skep_client::media::upload::{self, Upload};
 use skep_client::share::{share, Issuer};
 use skep_client::store::FileStore;
 use skep_client::tree::export::{export, At as State, Reads, Unattended, Wanted as ExportWanted, Where};
-use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Ending, Next, Opened, Seat, SourceAt, Stays, Stopped, Wanted, Word};
+use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Doing, Ending, Lies, Next, Opened, Seat, SourceAt, Stays, Stopped, Wanted, Word};
 use skep_client::tree::names::Entry;
 use skep_client::tree::home::trees;
 use skep_client::tree::plan::Plan;
@@ -374,6 +374,8 @@ pub(super) struct Hand<'h> {
     /// What they were asked a yes to.
     words: Vec<Word>,
     pub(super) told: Vec<String>,
+    /// What they were told that the run is at, in turn.
+    pub(super) doing: Vec<Doing>,
     sent: Vec<(u64, u64)>,
     came: Vec<(u64, u64)>,
     /// Whether the run has begun to send or to write, and what interrupts it.
@@ -387,7 +389,7 @@ impl<'h> Hand<'h> {
     }
 
     pub(super) fn holding(device: &'h HybridSigner, principal: u64) -> Hand<'h> {
-        Hand { device, principal, signer: None, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, says: None, words: Vec::new(), told: Vec::new(), sent: Vec::new(), came: Vec::new(), begun: Shared::default(), interrupted: Arc::default() }
+        Hand { device, principal, signer: None, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, says: None, words: Vec::new(), told: Vec::new(), doing: Vec::new(), sent: Vec::new(), came: Vec::new(), begun: Shared::default(), interrupted: Arc::default() }
     }
 
     pub(super) fn at<'b>(&'b mut self, board: &'b Board) -> At<'b, 'h> {
@@ -445,6 +447,10 @@ impl Seat for At<'_, '_> {
 
     fn told(&mut self, line: &str) {
         self.hand.told.push(line.to_string());
+    }
+
+    fn doing(&mut self, what: Option<Doing>) {
+        self.hand.doing.extend(what);
     }
 
     fn begins(&mut self) {
@@ -804,7 +810,7 @@ fn an_import_that_a_check_refuses_sends_nothing_and_leaves_the_folder_as_it_was(
 
     let homeless = bench.another(2, false);
     let (board, went) = bench.wired(passes());
-    let answer = refused("no home", &wanted, &board, &went, &mut Hand::holding(&homeless.device, homeless.principal), "This account has no home page yet. Run `skep bind` first; it makes one.", Some(Next::Bind));
+    let answer = refused("no home", &wanted, &board, &went, &mut Hand::holding(&homeless.device, homeless.principal), "This account has no home page yet. Run `skep bind` first; it makes one.", Some(Next::Bind { account: homeless.account.clone(), principal: Some(homeless.principal) }));
     assert_eq!(answer.exit_code(), 3);
 
     let (board, went) = bench.wired(passes());
@@ -2079,7 +2085,7 @@ fn an_import_given_up_is_on_no_list_and_one_at_work_makes_no_state() {
     }
     // After it, as it then stands, with the figures that the board has.
     let after = answer.said.join("\n");
-    for part in ["What it brought in stays on this board for good, private: ", "No uploaded file stays with it", "1 uploaded file more, 300 bytes, is named by nothing in this account, and the board lets it go by 20", "brings in no words after the giving up but those already on their way"] {
+    for part in ["What it brought in stays on this board for good, private: ", "No uploaded file stays with it", "1 uploaded file, 300 bytes, is named by nothing in this account, and the board lets it go by 20", "brings in no words after the giving up but those already on their way"] {
         assert!(after.contains(part), "{part}: {after}");
     }
     let expires = bench.deposits().deposits[0].expires;

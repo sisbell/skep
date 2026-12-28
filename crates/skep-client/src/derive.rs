@@ -213,18 +213,24 @@ pub fn origin_arm(signed: &Origin, health: &Health) -> Result<(), Halt> {
     if listed.contains(&signed.as_str()) {
         return Ok(());
     }
+    let elsewhere = if listed.is_empty() { "" } else { ", or address the board at an origin its signed list names" };
     let listed = if listed.is_empty() { "the signed list is EMPTY".to_string() } else { format!("the signed list is [{}]", listed.join(", ")) };
     Err(Halt::face(
         format!("this board does not accept signed sessions at this origin: {signed}"),
         format!(
             "{listed} (/health.auth.signed_origins, AUTH-6.14) — once claimed the signed arm reads the \
              configured origins alone (AUTH-4.3), so a board claimed with no `--origin`, a port change, \
-             or a loopback alias dialed against another refuses every signed body forever"
+             or a loopback alias dialed against another refuses every signed act until its daemon is \
+             started with the origin that it is reached at"
         ),
-        "the board's operator re-issues its configured origin for the port it is reachable at (`skepd \
-         --origin`, AUTH-5.35), or address the board at an origin its signed list names; where this \
-         board is your own dual-bound node, set the origin this client signs for it to the board's \
-         configured override origin (AUTH-5.36's third act)",
+        format!(
+            "on a board of your own, stop its daemon and type the daemon's line again with `--origin {signed}` \
+             and without `--create` (`skepd --origin`, AUTH-5.35): the board stands as it was, and signed acts \
+             go through from then on; on another's, its operator does that{elsewhere}. Where a `skep claim` \
+             was cut short by this, type it again afterwards: it finishes what is left, and makes nothing \
+             twice. Where this board is your own dual-bound node, set the origin this client signs for it to \
+             the board's configured override origin (AUTH-5.36's third act)"
+        ),
     ))
 }
 
@@ -316,6 +322,62 @@ pub fn hirer_of(board: &Board, account: &str) -> Result<Option<String>, Halt> {
         return Ok(None);
     }
     Ok((parent == first_child(&above.set_account)).then_some(above.set_account))
+}
+
+/// Returns the account whose agent space `account` is; `None` where it is none.
+///
+/// An agent space is the first child of an account that holds a key set of its own and
+/// is no agent's (AUTH-5.87). It opens by its owner's key, so whoever holds that key can
+/// sign in as it, and it is nobody's own account. The board is asked only of an address
+/// that ends as a first child's does.
+///
+/// # Errors
+///
+/// [`walk_to_set`]'s and [`hirer_of`]'s, from the account above.
+pub fn agent_space_of(board: &Board, account: &str) -> Result<Option<String>, Halt> {
+    let Some(above) = parent_account(account).filter(|above| first_child(above) == account) else { return Ok(None) };
+    let walk = walk_to_set(board, &above)?;
+    let holds_its_own = !walk.terminus_empty() && walk.set_account == above;
+    Ok(if holds_its_own && hirer_of(board, &above)?.is_none() { Some(above) } else { None })
+}
+
+/// Which act finishes an account whose home page was never made.
+///
+/// Each of the three makes that page, and the one of the account's agent space, so an
+/// account that lacks either is one whose act was cut short, and the same act typed
+/// again finishes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MakesTheHome {
+    /// `skep claim`: the account is the one that claimed the board.
+    Claim,
+    /// `skep hire`, by the account here: the account without a home is an agent's.
+    Hire(String),
+    /// `skep bind`: any other account's, which another party gave or enrolled.
+    Bind {
+        /// The account that is bound: of an agent space the one that it belongs to.
+        account: String,
+        /// Its principal, where the board gives one.
+        principal: Option<u64>,
+    },
+}
+
+/// Returns which act makes the home page that `account` lacks on a board that
+/// `claimant` claimed. Of an agent space it is the act of the account it belongs to.
+///
+/// # Errors
+///
+/// [`agent_space_of`]'s, [`hirer_of`]'s and [`principal_of`]'s, for an account that is
+/// neither the claimant's nor its agent space.
+pub fn makes_the_home(board: &Board, claimant: Option<&str>, account: &str) -> Result<MakesTheHome, Halt> {
+    if claimant.is_some_and(|claimant| claimant == account || first_child(claimant) == account) {
+        return Ok(MakesTheHome::Claim);
+    }
+    let account = agent_space_of(board, account)?.unwrap_or_else(|| account.to_string());
+    if let Some(owner) = hirer_of(board, &account)? {
+        return Ok(MakesTheHome::Hire(owner));
+    }
+    let principal = principal_of(board, &account)?;
+    Ok(MakesTheHome::Bind { account, principal })
 }
 
 /// The arms of AUTH-5.66's `closed` predicate.
@@ -485,6 +547,38 @@ mod tests {
         let unread = Fake::unread();
         assert_eq!(hirer_of(&fake::board(&unread), "1.0.1").unwrap(), None, "a top-level account, with no read");
         assert_eq!(hirer_of(&fake::board(&keyed_at(&[])), "1.0.1.1.3").unwrap(), None, "no keyed account stands above it");
+    }
+
+    /// The act that makes an account's home page is told by whose account it is.
+    ///
+    /// The claimant's was to be made by the claim, with nothing read, and so was its agent
+    /// space's; an agent's by its hire, whose owner types that again; and any other's by
+    /// `skep bind`, which is told the account's own address and principal, also where a
+    /// store knows no more than its agent space.
+    #[test]
+    fn the_act_that_makes_a_home_is_the_one_that_was_cut_short() {
+        for account in ["1.0.1", "1.0.1.1"] {
+            assert_eq!(makes_the_home(&fake::board(&Fake::unread()), Some("1.0.1"), account).unwrap(), MakesTheHome::Claim, "{account}");
+        }
+        let key = skep_signature::HybridSigner::from_seed(skep_signature::TAG_MLDSA65_ED25519, &[4; 32]).expect("tag 1").public_key().clone();
+        let holding = json!({"as_of": 9, "resp": "key_set", "retired": [], "enrolled": [{"alg": key.alg(), "key": key.to_hex(), "fingerprint": Fingerprint::of(&key).to_hex(), "anchor": false}]});
+        let owner = Fake::new(move |req| {
+            let empty = json!({"as_of": 9, "enrolled": [], "resp": "key_set", "retired": []});
+            let frame = fake::frame(req);
+            if frame["op"] == "effective_owner" {
+                return fake::json(200, json!({"resp": "effective_owner", "prefix": frame["addr"], "principal": 7}));
+            }
+            fake::json(200, if frame["account"] == "1.0.1" || frame["account"] == "1.0.1.2" || frame["account"] == "1.0.1.1.3" { holding.clone() } else { empty })
+        });
+        let board = fake::board(&owner);
+        assert_eq!(makes_the_home(&board, Some("1.0.1"), "1.0.1.1.3").unwrap(), MakesTheHome::Hire("1.0.1".to_string()));
+        let bind = MakesTheHome::Bind { account: "1.0.1.2".to_string(), principal: Some(7) };
+        for account in ["1.0.1.2", "1.0.1.2.1"] {
+            assert_eq!(makes_the_home(&board, Some("1.0.1"), account).unwrap(), bind, "{account}");
+        }
+        let space = |account: &str| agent_space_of(&board, account).unwrap();
+        assert_eq!((space("1.0.1.1").as_deref(), space("1.0.1.2.1").as_deref()), (Some("1.0.1"), Some("1.0.1.2")));
+        assert_eq!((space("1.0.1"), space("1.0.1.2"), space("1.0.1.4.1"), space("1.0.1.1.3.1")), (None, None, None, None), "a topic holds no set, and an agent no space");
     }
 
     /// Returns `1.0.1` deepened to `n` components, each added one a 1.

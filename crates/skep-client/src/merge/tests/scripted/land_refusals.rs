@@ -493,7 +493,7 @@ fn no_merge_lands_in_a_file_trees_record() {
                 continue;
             };
             let refused = landed.expect_err("a file tree's record");
-            assert!(matches!(&refused, Refusal::Halt(h) if h.exit_code() == 3), "{refused:?}");
+            assert!(matches!(&refused, Refusal::OfAProject(h) if h.exit_code() == 3), "{refused:?}");
             let said = refused.to_string();
             assert!(said.contains(named) && said.contains(tree.expect("planted")), "{said}");
             let writes: Vec<String> = dialer.ops().into_iter().filter(|op| ["publish", "set_arrangement", "insert", "make_link", "stage"].contains(&op.as_str())).collect();
@@ -525,7 +525,7 @@ fn no_merge_publishes_a_projects_file_by_itself() {
                 continue;
             }
             let refused = landed.expect_err("a project's file");
-            assert!(matches!(&refused, Refusal::Halt(h) if h.exit_code() == 3), "{refused:?}");
+            assert!(matches!(&refused, Refusal::OfAProject(h) if h.exit_code() == 3), "{refused:?}");
             let said = refused.to_string();
             assert!(said.contains(D) && said.contains(project.expect("planted")) && said.contains("a change of the project"), "{said}");
             let writes: Vec<String> = dialer.ops().into_iter().filter(|op| ["publish", "set_arrangement", "insert", "make_link", "stage"].contains(&op.as_str())).collect();

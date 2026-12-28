@@ -1221,8 +1221,8 @@ fn refused(fault: Fault, writer: &Writer<'_>) -> Refusal {
         Fault::SessionEnded => session_ended("reading the merge's window parts", writer.reader.on_end()),
         Fault::Halt(h) => Refusal::Halt(h),
         Fault::Busy => Refusal::Halt(Halt::face("the board was busy reading a window's records", "scan_busy or history_busy past the bounded reissues", "run this again in a moment")),
-        Fault::TreeRecord { .. } => Refusal::Halt(Halt::face(fault.to_string(), "a merge writes into no file tree's record: its words are the import's, and stand as they were read", "import the project again")),
-        Fault::FileOfAProject { .. } => Refusal::Halt(Halt::face(fault.to_string(), "a merge into such a file goes into a change of the project, and never out by itself", "nothing was written")),
+        Fault::TreeRecord { .. } => Refusal::OfAProject(Halt::face(fault.to_string(), "a merge writes into no file tree's record: its words are the import's, and stand as they were read", "import the project again")),
+        Fault::FileOfAProject { .. } => Refusal::OfAProject(Halt::face(fault.to_string(), "a merge into such a file goes into a change of the project, and never out by itself", "nothing was written")),
         Fault::Shape { op, body } => Refusal::Halt(Halt::face(format!("`{op}` answered a document this client cannot read"), body, "this board is not speaking the wire this client expects")),
         other => own_fault_face("a window read met a fault it does not expect", format!("{other}")),
     }

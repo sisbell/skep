@@ -42,6 +42,7 @@
 //! statement no request could carry; and files past what the account may hold.
 
 pub mod addresses;
+pub(in crate::tree) mod afterwards;
 pub mod editions;
 pub mod public;
 pub mod said;
@@ -50,6 +51,7 @@ pub mod uploads;
 
 pub(in crate::tree) mod digest;
 mod statement;
+mod stopped;
 pub(in crate::tree) mod whole;
 pub(in crate::tree) use statement::{arm_word, by};
 #[cfg(test)]
@@ -57,6 +59,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::PathBuf;
 
 use unicode_normalization::is_nfc;
 
@@ -178,6 +181,8 @@ pub struct Told {
     pub deposits: Result<Deposits, String>,
     /// The account the import would be made by.
     pub account: Result<String, String>,
+    /// The account whose agent space that one is, where it is one.
+    pub space_of: Option<String>,
     /// Whether it trusts the machine it runs on, so that anything running there
     /// reads what the account reads.
     pub trusts_its_machine: Result<bool, String>,
@@ -188,7 +193,7 @@ impl Told {
     /// `why`.
     pub fn nothing(why: &str) -> Told {
         let not_known = || why.to_string();
-        Told { uploads: Err(not_known()), bound: Err(not_known()), deposits: Err(not_known()), account: Err(not_known()), trusts_its_machine: Err(not_known()) }
+        Told { uploads: Err(not_known()), bound: Err(not_known()), deposits: Err(not_known()), account: Err(not_known()), space_of: None, trusts_its_machine: Err(not_known()) }
     }
 }
 
@@ -372,6 +377,8 @@ pub struct Plan {
     pub rule: Rule,
     /// Whether the line gave the tree its name, and not the source.
     pub named: bool,
+    /// What the line gave besides, which a line made of it gives too.
+    pub(in crate::tree) given: Given,
     /// The published tree that a continue goes on with.
     pub goes_on_with: Option<String>,
     /// What is public of the import that a continue goes on with, and what stays
@@ -390,6 +397,15 @@ pub struct Plan {
     unprinted: BTreeSet<usize>,
     /// What strikes out each secret that a name told here holds.
     hidden: said::Struck,
+}
+
+/// What a line gives an import that is no part of what comes in.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(in crate::tree) struct Given {
+    /// Whether it asks for the plan alone.
+    pub plans: bool,
+    /// The folder that the proof is made in, where it names one.
+    pub proof: Option<PathBuf>,
 }
 
 /// Where a run stood as it met what the check for secrets found.
@@ -518,6 +534,7 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         hidden,
         rule: terms.rule.clone(),
         named: terms.named,
+        given: Given::default(),
         goes_on_with: None,
         so_far: Vec::new(),
         out: 0,

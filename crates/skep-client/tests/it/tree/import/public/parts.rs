@@ -88,6 +88,13 @@ fn a_record_in_parts_is_finished_wherever_it_stopped() {
             if out == 0 {
                 return true;
             }
+            // The newest write that a second start is told is the newest that this import
+            // made, whatever it was at.
+            let newest = feed(&bench, since, Some(&bench.bare)).last().and_then(|row| row["at"].as_u64()).expect("a write");
+            let (met, _) = bench.made_as(&wanted, in_parts(passes()), &mut owner(&bench));
+            let met = met.said.join("\n");
+            assert!(met.contains(&format!("Its newest write is at position {newest},")), "{what}: {newest} beside {met}");
+            assert!(met.contains("or still goes on") && met.contains("no read of the board tells") && met.contains("`ps ax | grep '[s]kep import'`"), "{met}");
             let said = stopped.said.join("\n");
             let upto = ["the names of all its files", "a.txt", "a part of b.txt", "all their words"];
             assert!(upto.iter().any(|part| said.contains(part)), "{what}");

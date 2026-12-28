@@ -1928,9 +1928,11 @@ fn with_a_project(published: bool, listed: bool) -> (World, String) {
 /// A version of `E`, which a published tree of the same account holds, is refused
 /// `FileOfAProject` naming both: at the panel's opening, with nothing read past the
 /// search that tells; at a read again; at a build over an enumeration that did not
-/// have it; and at the windows read alone. The tree holds the file by a piece, by a
-/// snapshot, or, with no state yet, by being on its account's list. What the tree
-/// follows is read off the statement ahead of its label, and says what comes first.
+/// have it; and at the windows read alone. The tree holds the file by its state, or, with
+/// no state yet, by being on its account's list. One that has no state and is on no list
+/// was given up: its pages are their owner's to publish, whatever pieces its import had
+/// made by then. What the tree follows is read off the statement ahead of its label, and
+/// says what comes first.
 #[test]
 fn no_file_of_a_project_is_published_by_itself() {
     let refused = |follows: Option<&str>| Fault::FileOfAProject { document: a(E), project: a(TREE), follows: follows.map(str::to_string) };
@@ -1944,7 +1946,8 @@ fn no_file_of_a_project_is_published_by_itself() {
         for listed in [true, false] {
             let (mut world, path) = with_a_project(true, listed);
             world.typed(TREE, Vec::new(), vec![unit(&path)], ty);
-            assert_eq!(said(world), (Err(refused(None)), 0), "{ty}, on the list: {listed}");
+            let is_given_up = ty == T_PIECE && !listed;
+            assert_eq!(said(world).0, if is_given_up { Ok(()) } else { Err(refused(None)) }, "{ty}, on the list: {listed}");
         }
     }
     assert_eq!(said(with_a_project(true, true).0), (Err(refused(None)), 0), "its import goes on with that page");
@@ -1953,7 +1956,7 @@ fn no_file_of_a_project_is_published_by_itself() {
     let (world, path) = with_a_project(true, false);
     let (dialer, _, _, _, p) = publisher_over(world);
     let (e, first) = enumeration_and_panel(&p, &inputs);
-    dialer.world().typed(TREE, Vec::new(), vec![unit(&path)], T_PIECE);
+    dialer.world().typed(TREE, Vec::new(), vec![unit(&path)], T_SNAPSHOT);
     assert_eq!(reread(&p, &inputs, &e, &first).unwrap_err(), refused(None), "read again");
     assert_eq!(build(&p, &inputs, &e, &first, &switched(None)).unwrap_err(), refused(None), "at the build");
     assert_eq!(windows(&p, &inputs).unwrap_err(), refused(None), "at the windows read alone");

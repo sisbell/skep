@@ -495,7 +495,8 @@ fn next_refusal(refusal: Option<&Library>) -> Option<Library> {
         Some(R::HeadHolds { .. }) => R::LandingBegun { draft, position: 13 },
         Some(R::LandingBegun { .. }) => R::WindowPartsOwed { parts: Vec::new(), misfits: Vec::new(), given: Vec::new() },
         Some(R::WindowPartsOwed { .. }) => R::Halt(face()),
-        Some(R::Halt(_)) => R::SessionEnded(face()),
+        Some(R::Halt(_)) => R::OfAProject(face()),
+        Some(R::OfAProject(_)) => R::SessionEnded(face()),
         Some(R::SessionEnded(_)) => return None,
     })
 }

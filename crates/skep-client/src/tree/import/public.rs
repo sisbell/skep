@@ -50,6 +50,8 @@ pub(super) enum Stands {
     Stopped,
     /// One that has its state.
     Whole,
+    /// One that was given up: what stays of it is said, and not counted.
+    GivenUp,
 }
 
 /// What stands of a published import, as far as a run knows.
@@ -121,6 +123,18 @@ impl Public {
         self.left = left;
     }
 
+    /// Notes that a project of this commit stands whole: how far its words go was not
+    /// counted, and is no zero.
+    pub(super) fn is_whole(&mut self) {
+        *self = Public { import: Of::AProject, stands: Stands::Whole, ..self.anew() };
+    }
+
+    /// Notes that all that is known of a project that was given up is said already, and
+    /// nothing of it counted.
+    pub(super) fn was_given_up(&mut self) {
+        *self = Public { import: Of::AProject, stands: Stands::GivenUp, told: true, ..self.anew() };
+    }
+
     /// Returns whether an empty page is listed that an earlier run may have left.
     pub(super) fn left_a_page(&self) -> bool {
         !self.left.is_empty()
@@ -157,7 +171,7 @@ impl Public {
         match self.stands {
             Stands::NotRead => false,
             Stands::Stopped => self.words.is_some() && self.pages.is_some() && self.staged.is_some(),
-            Stands::OfThisRun | Stands::Whole => true,
+            Stands::OfThisRun | Stands::Whole | Stands::GivenUp => true,
         }
     }
 

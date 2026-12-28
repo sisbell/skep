@@ -505,6 +505,10 @@ pub fn lines_read(lines: &LinesRead) -> Value {
     serde_json::json!({"account": text(&lines.owner), "document": text(&lines.document), "not_read": lines.not_read()})
 }
 
+/// For how many values a refusal gives the line of `skep allow`: whoever has more to let
+/// pass meets the others at the next plan.
+const MOST_LINES: usize = 8;
+
 /// Returns what an agent does first at a match, ahead of any act (PUB-2952).
 ///
 /// It is said to every reader: at the command nothing shows whether a person
@@ -525,19 +529,20 @@ impl Stopped {
     /// A secret is made useless before it is taken out, since it still stands
     /// in the draft's past.
     pub fn acts(&self) -> Vec<String> {
-        self.acts_by("take the secret out of what is to be published; what is taken out still stands in the draft's past, so do this after it is useless", &Place::to_allow)
+        self.acts_by(&["take the secret out of what is to be published; what is taken out still stands in the draft's past, so do this after it is useless".to_string()], &Place::to_allow, false)
     }
 
     /// Returns the same for files of a project, which an import would bring in:
     /// what is taken out of them still stands in the commits that held it.
-    /// `take_out` says how that is done, and `to_allow` how `skep allow` finds what
-    /// stands at a place, for whoever knows where the files are.
+    /// `take_out` says how that is done, each way by itself, and `to_allow` how `skep
+    /// allow` finds what stands at a place, for whoever knows where the files are: a
+    /// line for each file, since one line looks through one.
     #[cfg(feature = "tree")]
-    pub(crate) fn acts_on_files(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> ToAllow) -> Vec<String> {
-        self.acts_by(take_out, to_allow)
+    pub(crate) fn acts_on_files(&self, take_out: &[String], to_allow: &dyn Fn(&Place) -> ToAllow) -> Vec<String> {
+        self.acts_by(take_out, to_allow, true)
     }
 
-    fn acts_by(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> ToAllow) -> Vec<String> {
+    fn acts_by(&self, take_out: &[String], to_allow: &dyn Fn(&Place) -> ToAllow, each: bool) -> Vec<String> {
         let is = |kind: Kind| self.matches.iter().any(|one| one.kind == kind);
         let own = is(Kind::OwnKey) || is(Kind::KeyFile);
         let issued = self.matches.iter().any(|one| !matches!(one.kind, Kind::OwnKey | Kind::KeyFile | Kind::OwnSession | Kind::LinesKey));
@@ -555,9 +560,9 @@ impl Stopped {
             acts.push("keep the key of your lines to yourself: nothing makes it useless, and whoever reads it can try guesses against every line made under it, for good".to_string());
         }
         if !self.matches.is_empty() {
-            acts.push(take_out.to_string());
+            acts.extend_from_slice(take_out);
         }
-        if let Some(act) = self.allowing(to_allow) {
+        if let Some(act) = self.allowing(to_allow, each) {
             acts.push(act);
         }
         if self.unjudged.iter().any(|one| matches!(one, Unjudged::File { .. })) {
@@ -574,16 +579,31 @@ impl Stopped {
 
     /// Returns how the owner lets a match pass, as the act of whoever can take
     /// it: the line to type, and whose it is (PUB-2848, PUB-1842). Nothing where no
-    /// line finds any of them.
-    fn allowing(&self, to_allow: &dyn Fn(&Place) -> ToAllow) -> Option<String> {
-        let whole = self.matches.iter().filter(|one| one.whole.is_some()).map(|one| &one.place);
-        let failed = self.unjudged.iter().filter_map(|one| if let Unjudged::Failed(place) = one { Some(place) } else { None });
-        let line = whole.chain(failed).map(to_allow).find(|found| *found != ToAllow::Nowhere)?;
+    /// line finds any of them. Of several places the line for the first is given, or, for
+    /// `each`, one for each value: a line made of a value lets it pass wherever it stands.
+    fn allowing(&self, to_allow: &dyn Fn(&Place) -> ToAllow, each: bool) -> Option<String> {
+        let whole = self.matches.iter().filter_map(|one| Some((&one.place, Some(one.whole.as_ref()?.bytes()))));
+        let failed = self.unjudged.iter().filter_map(|one| if let Unjudged::Failed(place) = one { Some((place, None)) } else { None });
+        let (mut lines, mut values): (Vec<ToAllow>, BTreeSet<&[u8]>) = (Vec::new(), BTreeSet::new());
+        for (place, value) in whole.chain(failed) {
+            let found = to_allow(place);
+            if found == ToAllow::Nowhere || value.is_some_and(|value| !values.insert(value)) || lines.contains(&found) {
+                continue;
+            }
+            lines.push(found);
+        }
+        // One that is named as a line stands ahead of one to be completed.
+        let named = lines.iter().any(|line| matches!(line, ToAllow::Line(_)));
+        lines.retain(|line| !named || !each || matches!(line, ToAllow::Line(_)));
+        lines.truncate(if each { MOST_LINES } else { 1 });
+        if lines.is_empty() {
+            return None;
+        }
         let owner = self.lines.owner.as_ref().map_or_else(|| "the account's owner".to_string(), |owner| format!("the owner of account {owner}"));
         let by = if self.only_merged {
             "`skep merge` with `--new` in the place of `--publish`, which lands the merge in a draft, and then `skep allow` and that draft's address".to_string()
         } else {
-            format!("`{}`", if let ToAllow::Line(line) = line { line } else { "skep allow <the draft, the file or the folder it stands in>".to_string() })
+            lines.into_iter().map(|line| format!("`{}`", if let ToAllow::Line(line) = line { line } else { "skep allow <the draft, the file or the folder it stands in>".to_string() })).collect::<Vec<String>>().join(" and ")
         };
         Some(format!("or let that exact value pass, where it is no secret or is one no more: {owner} does, by {by}, and anyone else asks them to"))
     }

@@ -36,15 +36,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::ops::Range;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
 use super::statement::{arm_word, commit_of};
 use super::uploads::Room;
-use super::{MetAt, Plan, THE_PATH, THE_TARGET};
+use super::{Plan, THE_PATH, THE_TARGET};
 use crate::hex;
-use crate::leak_gate::{judged_by, lines_read, look_at_name, none_found, LetPass, Match, Out, Own, Place, Stopped, ToAllow, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
+use crate::leak_gate::{lines_read, look_at_name, none_found, LetPass, Match, Own, Place, ToAllow, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
 use crate::media::upload::Upload;
 use crate::share::Grantee;
 use crate::sheet::shell_word;
@@ -143,51 +144,13 @@ impl Plan {
         lines
     }
 
-    /// Says what was found that no line lets pass, and what could not be judged.
+    /// Says what was found that no line lets pass, and what could not be judged, with
+    /// what can be done (`stopped`).
     pub(in crate::tree) fn met(&self) -> Vec<String> {
-        let mut lines = Vec::new();
         if self.matches.is_empty() && self.not_judged.is_empty() {
-            return lines;
+            return Vec::new();
         }
-        lines.push(match self.matches.len() as u64 {
-            0 => "The check for secrets could not judge all of what would come in:".to_string(),
-            n => format!("The check for secrets found {} in what would come in:", several(n, "secret", "secrets")),
-        });
-        let out = |place: Option<&Place>| if place.is_some_and(|place| self.is_public(place)) { ", which is public already" } else { "" };
-        lines.extend(self.matches.iter().map(|one| format!("  {one}{}", out(Some(&one.place)))));
-        lines.extend(self.not_judged.iter().map(|one| format!("  not judged: {one}{}", out(one.place()))));
-        lines.push(sentence(&judged_by()));
-        lines.extend(self.lines.told().map(|told| sentence(&told)));
-        if self.published {
-            let (what, gone) = match (self.stops(), self.met_at) {
-                (true, MetAt::ThePlan) if self.out == 0 => ("A published import is stopped by this, and nothing of it is published.", "that it has not gone out"),
-                (true, MetAt::ThePlan) => ("The import is stopped by this, and this run publishes nothing more of it.", "which of it is public already"),
-                (true, MetAt::TheDraft) => ("The import is stopped by this before any word of it was public. What was gathered stays in the private draft for good, this with it.", "that it has not gone out, and stays in a private draft"),
-                (true, MetAt::ThePublicWords) => ("The import is stopped by this where it stands, and this run publishes nothing more of it.", "which of it is public already"),
-                (false, _) => ("All of it stands in words that are public already, so it stops nothing: to stop there would save nothing.", "that it is public already"),
-            };
-            lines.push(what.to_string());
-            lines.push(format!("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and {gone}. What is done next is that person's to say."));
-        } else {
-            lines.push("A private import is told this and goes on: what it brings in stays on this board for good, for whoever can read the tree.".to_string());
-            lines.push("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and that the import is a private one. What is done next is that person's to say.".to_string());
-        }
-        let stopped = Stopped { matches: self.matches.clone(), unjudged: self.not_judged.clone(), unlooked: Vec::new(), let_pass: Vec::new(), lines: self.lines.clone(), out: Out::Nothing, only_merged: false };
-        lines.extend(stopped.acts_on_files(self.takes_out(), &|place| self.to_allow(place)).iter().enumerate().map(|(n, act)| format!("  {}. {act}", n + 1)));
-        lines
-    }
-
-    /// Says how a secret is taken out of what comes in. Of a commit that the public
-    /// record will name, leaving the file out is not enough: the commit holds it
-    /// still, and its id says so to everyone (TREE-RECORD-1680).
-    fn takes_out(&self) -> &'static str {
-        if self.publishes_a_commit() && !self.stops() {
-            "where nothing makes it useless, publish the project's next state without it: what is public now stays readable for good"
-        } else if self.publishes_a_commit() {
-            "take the secret out by a new commit, and import that commit: the record names the commit it is made of, so to leave the file out with `--exclude` still tells every reader which commit holds it. Do this after it is useless, since the older commits hold it still"
-        } else {
-            "take the secret out of the files, or leave the file out with `--exclude`; a commit that held it holds it still, so do this after it is useless"
-        }
+        if self.published { self.met_in_public() } else { self.met_in_private() }
     }
 
     /// Returns how `skep allow` finds what stands at `place`, by a line to be typed
@@ -197,7 +160,7 @@ impl Plan {
     /// what a symlink points to. By none for any other name, or for what lies over two
     /// files, since it looks through no thing that holds either; and by a line to
     /// complete where a name in this one is a secret.
-    fn to_allow(&self, place: &Place) -> ToAllow {
+    pub(super) fn to_allow(&self, place: &Place) -> ToAllow {
         match place {
             Place::Thing(what) if what.starts_with(THE_PATH) || what.starts_with(THE_TARGET) => {}
             Place::Thing(_) | Place::Between { .. } => return ToAllow::Nowhere,
@@ -229,9 +192,13 @@ impl Plan {
         (self.struck().over(&line) == line).then_some(line)
     }
 
-    /// Says all that the check for secrets has to say of the plan.
+    /// Says all that the check for secrets has to say of the plan; where it stops a
+    /// published import what stops it alone, since the refusal behind the rows says
+    /// the rest, and once.
     pub(super) fn secrets(&self) -> Vec<String> {
-        let mut lines = self.found();
+        let stopped = self.stopped_in_short();
+        let mut lines = if stopped.is_empty() { self.found() } else { self.passes() };
+        lines.extend(stopped);
         if lines.is_empty() {
             lines.push(sentence(&none_found()));
             if self.published {
@@ -397,7 +364,10 @@ impl Plan {
     pub(super) fn writes_to(&self) -> Option<String> {
         let origin = shown(self.ground.board.as_ref()?.origin.as_bytes());
         Some(match &self.told.account {
-            Ok(account) => format!("This writes to {origin}, as {account}."),
+            Ok(account) => match &self.told.space_of {
+                None => format!("This writes to {origin}, as {account}."),
+                Some(owner) => format!("This writes to {origin}, as {account}, which is no account of a person's own: it is the space that {owner} keeps for its agents. To write as {owner}, give the principal of {owner} by `--principal`. Where your key store does not have that, the claim or the sign-in of {owner} was cut short: `skep claim`, or `skep bind` where another hand gave you the account, typed again finishes it."),
+            },
             Err(why) => format!("This writes to {origin}. As which account is not known: {why}."),
         })
     }
@@ -442,7 +412,7 @@ impl Plan {
         let address = &tree.tree.address;
         match &tree.came {
             Came::Short(Reached::Tree) => Some(format!(
-                "A tree of yours with no name, {address}, was made{}, and its import stopped before it was named after its files, so it may be one of these. What came in until then is not known from here, and no import goes on with it. To give it up: `{}`.",
+                "A tree of yours with no name, {address}, was made{}, and its import stopped before it was named after its files, or still goes on, so it may be one of these. What came in until then is not known from here, and no import goes on with it. To give it up: `{}`.",
                 at_time(tree.started),
                 self.typed.gives_up_tree(address)
             )),
@@ -952,6 +922,11 @@ impl Struck {
         Struck { spellings }
     }
 
+    /// Returns where each spelling stands in `text`, in no order.
+    pub(super) fn within(&self, text: &str) -> Vec<Range<usize>> {
+        self.spellings.iter().flat_map(|spelling| text.match_indices(spelling.as_str()).map(|(at, met)| at..at + met.len())).collect()
+    }
+
     /// Returns `text` with every spelling struck out.
     pub(in crate::tree) fn over(&self, text: &str) -> String {
         self.spellings.iter().fold(text.to_string(), |text, spelling| text.replace(spelling, STRUCK))
@@ -1083,7 +1058,7 @@ pub fn row(listed: &Listed) -> Value {
 
 /// Returns the same as one line of text: the address, whether the tree is
 /// published, how far it came, the day it was made, and its label; and, where
-/// an import of it stopped, where.
+/// an import of it has not ended, where it stopped or is.
 pub fn line(listed: &Listed) -> String {
     let kind = if listed.tree.published { "published" } else { "private" };
     let made = listed.started.and_then(|moment| moment.time).map_or_else(|| "-".to_string(), day);
@@ -1091,7 +1066,7 @@ pub fn line(listed: &Listed) -> String {
     let mut line = format!("{:<14}  {kind:<9}  {:<10}  {made:<10}  {label}", listed.tree.address, listed.came.word());
     if let Came::Short(reached) = &listed.came {
         let _ = match reached.stopped() {
-            Some(at) => write!(line, "  (its import stopped {at})"),
+            Some(at) => write!(line, "  (its import stopped {at}, or still goes on)"),
             None if matches!(reached, Reached::TakenBack { .. }) => write!(line, "  (its state was taken back)"),
             None => write!(line, "  (none of its snapshots is honored)"),
         };

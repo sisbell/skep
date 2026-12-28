@@ -25,17 +25,18 @@ use std::collections::BTreeSet;
 use super::checks::{key_of_source, listed_with, open, read_source, rule_of};
 use super::ended::{ended, said_of_an_upload, Stop};
 use super::goes_on::{ends_of_the_words, laid_out};
-use super::public::Of;
+use super::public::{Of, THIS_RUN};
 use super::stands::told_without_a_session;
 use super::{record, Act, Answer, Ending, Run, Seat, SourceAt, Stays, Stopped, Wanted, Word};
+use crate::address::account_of;
 use crate::board::{frames, Board};
 use crate::media::upload::{deposits, Deposits};
 use crate::hex;
 use crate::tree::home::{designated_by, Came, Listed};
 use crate::tree::plan::digest::{Digest, GIVES_UP};
-use crate::tree::plan::said::{bytes, day, unfinished, who_reads};
+use crate::tree::plan::said::{bytes, day, sentence, unfinished, who_reads};
 use crate::tree::plan::uploads::Stored;
-use crate::tree::read::{home_of, Statement};
+use crate::tree::read::{home_of, Refusal, Statement};
 use crate::tree::source::class::Rule;
 use crate::tree::typed::{Settings, Typed};
 
@@ -90,11 +91,14 @@ pub fn abandon(board: &Board, which: &Stopped, yes: Option<&str>, settings: &Set
 
 impl Run<'_> {
     fn given_up(&mut self, which: &Stopped, trusts_its_machine: Option<bool>) -> Result<(), Stop> {
+        self.seat.doing(Some(super::doing::GIVES_UP));
         let stated = self.trees()?;
         let tree = match which {
             Stopped::Tree(address) => {
-                let listed = stated.into_iter().map(|(listed, _)| listed).find(|listed| listed.tree.address == *address);
-                listed.ok_or_else(|| Stop::refused(format!("{} is no tree of your account {}, or is on its list no more. `{}` lists them.", crate::tree::source::shown(address.as_bytes()), self.account, self.answer.typed.trees())))?
+                match stated.iter().map(|(listed, _)| listed).find(|listed| listed.tree.address == *address) {
+                    Some(listed) => listed.clone(),
+                    None => return Err(self.none_of_that_address(address)?),
+                }
             }
             Stopped::Of(source) => {
                 let key = key_of_source(source)?;
@@ -107,6 +111,9 @@ impl Run<'_> {
                     (None, None) => match of_it.into_iter().find(|(listed, _)| listed.came.snapshot().is_some()) {
                         Some((finished, _)) => finished,
                         None => {
+                            if let Some(gone) = self.given_up_before(&stated, &key)? {
+                                return Err(gone);
+                            }
                             return Err(Stop::refused(format!(
                                 "No import of this stopped, so there is none to give up. One that stopped before its tree was named after its source is given up by its address, with `--tree`: `{}` lists it.",
                                 self.answer.typed.trees()
@@ -162,6 +169,22 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Returns the refusal of a giving up by an address that is on the account's list
+    /// no more, or never was: of one that was given up already, that it was.
+    fn none_of_that_address(&mut self, address: &str) -> Result<Stop, Stop> {
+        if account_of(address).as_ref() == Some(&self.account) {
+            if let Err(gone @ Refusal::GivenUp { .. }) = self.reader().current(address) {
+                self.answer.tree = Some(address.to_string());
+                self.answer.public.was_given_up();
+                if matches!(gone, Refusal::GivenUp { published: false, .. }) {
+                    self.answer.public.import = Of::ALook;
+                }
+                return Ok(Stop::refused(format!("{} {}", sentence(&gone.to_string()), if self.answer.public.publishes() { THIS_RUN } else { "Nothing was written by this run." })));
+            }
+        }
+        Ok(Stop::refused(format!("{} is no tree of your account {}, or is on its list no more. `{}` lists them.", crate::tree::source::shown(address.as_bytes()), self.account, self.answer.typed.trees())))
+    }
+
     /// Gives up the published import of `tree`, which `designations` list, once it has
     /// a yes.
     fn given_up_in_public(&mut self, which: &Stopped, tree: Listed, designations: &[String]) -> Result<(), Stop> {
@@ -187,21 +210,23 @@ impl Run<'_> {
         let mut before = vec![format!("To give up the import of {address} takes it off the list of your projects, for good. What this import brought in stays on this board:")];
         before.extend(stands);
         before.extend(tree.record.is_none().then(|| NOTHING_LEADS_THERE.to_string()));
-        before.push(self.room_stays_taken(&tree, &used));
+        before.push(format!("Any file that it uploaded and placed stays too, and to give it up frees none of their room. {}", self.used_in_all(&used)));
         before.push("No import goes on with this project afterwards. The next one of the same source begins anew, and publishes every word again.".to_string());
-        before.push(format!("Whether a run is still at work on it cannot be told from here. {STILL_GOES_OUT}"));
+        before.push(format!("Whether a run is still at work on it no read of the board tells; on the machine that began it, `ps ax | grep '[s]kep import'` lists one that is. {STILL_GOES_OUT}"));
         match (&self.wanted.yes, self.seat.can_say_yes()) {
             (Some(yes), _) if *yes == digest => before.iter().for_each(|line| self.tell(line)),
             (Some(_), _) => return Err(Stop::GivingUpWaits { said: before, digest, restated: true }),
             (None, false) => return Err(Stop::GivingUpWaits { said: before, digest, restated: false }),
             (None, true) => {
                 before.iter().for_each(|line| self.tell(line));
+                self.seat.doing(None);
                 if !self.seat.says_yes(Word::GivesUp) {
                     return Err(Stop::Declined);
                 }
             }
         }
 
+        self.seat.doing(Some(super::doing::GIVES_UP));
         self.seat.begins();
         for designation in designations {
             let home = home_of(designation).unwrap_or_default().to_string();
@@ -218,7 +243,7 @@ impl Run<'_> {
         }));
         let counted = self.counted(&tree);
         said.extend(self.said_after(&counted));
-        said.push(self.room_stays_taken(&tree, &deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault))));
+        said.push(self.used_in_all(&deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault))));
         said.push("The next import of the same commit begins anew, and publishes every word again.".to_string());
         said.push(STILL_GOES_OUT.to_string());
         self.answer.stays = Some(counted);
@@ -257,13 +282,11 @@ impl Run<'_> {
         Ok(said)
     }
 
-    /// Says that the room of the uploaded files stays taken, and what the account has
-    /// used in all.
-    fn room_stays_taken(&self, tree: &Listed, used: &Result<Deposits, String>) -> String {
-        let files = if tree.record.is_none() { "Any files that it uploaded and placed stay too." } else { "The files that it uploaded and placed stay too." };
+    /// Says what the account has used of its room in all.
+    fn used_in_all(&self, used: &Result<Deposits, String>) -> String {
         match used {
-            Ok(Deposits { base, pending, .. }) => format!("{files} To give it up frees none of their room: {} has used {} in all, {} by what its records name and {} sent and not named yet.", self.account, bytes(base.saturating_add(*pending)), bytes(*base), bytes(*pending)),
-            Err(why) => format!("{files} To give it up frees none of their room. How much {} has used in all was not read: {why}.", self.account),
+            Ok(Deposits { base, pending, .. }) => format!("{} has used {} in all, {} by what its records name and {} sent and not named yet.", self.account, bytes(base.saturating_add(*pending)), bytes(*base), bytes(*pending)),
+            Err(why) => format!("How much {} has used in all was not read: {why}.", self.account),
         }
     }
 
@@ -412,7 +435,7 @@ impl Run<'_> {
         }];
         said.push(match stays.let_go {
             Some((0, _, _)) => "No other file of the account's lies on the board with nothing to name it.".to_string(),
-            Some((n, size, by)) => format!("{} more, {}, {} named by nothing in this account, and the board lets {} go{}.", files(n), bytes(size), if n == 1 { "is" } else { "are" }, if n == 1 { "it" } else { "them" }, by.map_or_else(String::new, |by| format!(" by {}", day(by)))),
+            Some((n, size, by)) => format!("{}{}, {}, {} named by nothing in this account, and the board lets {} go{}.", files(n), if matches!(stays.uploaded, Some((0, _))) { "" } else { " more" }, bytes(size), if n == 1 { "is" } else { "are" }, if n == 1 { "it" } else { "them" }, by.map_or_else(String::new, |by| format!(" by {}", day(by)))),
             None => "What the account has sent and nothing names was not read.".to_string(),
         });
         if let Ok(deposits) = deposits(self.board, Some(self.token)) {

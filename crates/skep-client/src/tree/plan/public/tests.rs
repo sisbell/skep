@@ -256,7 +256,7 @@ fn each_project_that_may_be_this_one_is_told_by_what_it_is() {
 
     let plan = said(other(Some("mine"), whole(), Stands::Whole, Some(COMMIT), true));
     let first = line(&plan, "Your published project mine (1.1.0.7.0.9)");
-    assert!(first.contains("`skep sync 1.1.0.7.0.9`, which this build does not have yet") && first.contains("publishes every word again"), "{first}");
+    assert!(first.contains("`skep sync 1.1.0.7.0.9`, which this build does not have yet") && first.contains("with every word published again"), "{first}");
     assert_eq!(choice(&plan)[0], first, "it stands ahead of everything else");
     let stopped = |held| line(&said(other(Some("mine"), Came::Short(Reached::Label), Stands::Stopped, Some(ANOTHER), held)), "stopped with words of it public");
     assert!(stopped(true).contains(&format!("--git {ANOTHER} --continue")) && stopped(true).contains(gives_up), "{}", stopped(true));
@@ -293,9 +293,9 @@ fn what_a_stop_leaves_and_how_a_file_is_taken_out_are_told_and_the_private_way_l
     line(&plan, "One state comes in, and no history");
     assert!(line(&plan, "A stop leaves public what was published by then").contains(&format!("--git {COMMIT} --continue")));
     line(&plan, "an empty page may stay listed as a project");
-    let follows = line(&plan, "To take a wrong file out later");
+    let follows = line(&plan, "should not have gone out");
     assert!(follows.contains("on the branch") && follows.contains("does not have that act yet") && follows.contains("stays readable"), "{follows}");
-    let none = line(&asked(publishing()).plan(by_its_id(two_files())), "To take a wrong file out later");
+    let none = line(&asked(publishing()).plan(by_its_id(two_files())), "should not have gone out");
     assert!(none.contains(&format!("--git {COMMIT} --exclude <the file> --replace")) && none.contains("stays readable"), "{none}");
     assert!(choice(&plan).last().expect("lines").starts_with("What can be done instead: `--private`"), "{:?}", choice(&plan).last());
 }

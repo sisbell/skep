@@ -154,9 +154,10 @@ fn a_dry_run_that_lost_any_read_ends_unknown() {
 }
 
 /// A FILE THAT ANOTHER TREE OF THE ACCOUNT HOLDS is there for good, and no stop calls it
-/// sent and not yet placed, though the board lists it while its lease lasts: the one
-/// beside it, which nothing names, is told alone. So it is where the board refuses the
-/// next write, and where no answer comes to it.
+/// sent and not yet placed, though the board lists it while its lease lasts: that it may
+/// be named by another tree is said of it, and the one beside it, which this run sent
+/// and nothing names, is told as such. So it is where the board refuses the next write,
+/// and where no answer comes to it.
 #[test]
 fn a_file_that_another_tree_holds_is_not_called_unplaced() {
     for refuses in [true, false] {
@@ -170,9 +171,10 @@ fn a_file_that_another_tree_holds_is_not_called_unplaced() {
         });
         let (answer, _) = bench.made_as(&look_at(&folder), judge, &mut Hand::of(&bench));
         assert_eq!(answer.ending, Ending::Stopped, "{:?}", answer.said);
-        let sent: Vec<&str> = answer.sent.iter().map(|sent| sent.path.as_str()).collect();
-        assert_eq!(sent, ["other.png"], "the board refuses {refuses}: {:?}", answer.said);
+        let sent: Vec<(&str, Lies)> = answer.sent.iter().map(|sent| (sent.path.as_str(), sent.lies)).collect();
+        assert_eq!(sent, [("logo.png", Lies::PerhapsAnothers), ("other.png", Lies::Unplaced)], "the board refuses {refuses}: {:?}", answer.said);
         let told = answer.said.iter().find(|line| line.starts_with("Sent and not yet placed")).unwrap_or_else(|| panic!("{:?}", answer.said));
         assert!(told.contains("other.png until 20") && !told.contains("logo.png"), "{told}");
+        assert!(answer.said.iter().any(|line| line.starts_with("Sent, and named by nothing of this import: logo.png until 20") && line.contains("was not looked at")), "{:?}", answer.said);
     }
 }

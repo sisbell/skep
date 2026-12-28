@@ -108,8 +108,12 @@ fn residue_halt(next: &str) -> Halt {
 /// Says S0′'s statements: the pre-install ones and the unclaimed window.
 ///
 /// The pre-install statements are AUTH-5.55 step 0's (AUTH RES-97: both
-/// rendered before step 1 all the same); the unclaimed window is step 1's.
-fn statements_s0(person: &mut dyn Person, local_trust: bool) {
+/// rendered before step 1 all the same); the unclaimed window is step 1's. Between
+/// them stands who can read what is published here, by where the board stands
+/// (`published_here`, where its answer says it): the two before it say that this board is
+/// never public, and whoever claims it to publish on it is not to take that for a
+/// word that they cannot.
+fn statements_s0(person: &mut dyn Person, local_trust: bool, published_here: Option<String>) {
     let reader_clause = if local_trust {
         "; and local means the machine this board runs on: while local trust is on, anything running on it can bare-bind as you here — writing as you, and reading every draft you have already written, with no mint at all"
     } else {
@@ -131,6 +135,9 @@ fn statements_s0(person: &mut dyn Person, local_trust: bool) {
         "this notebook is local forever; public work happens in an org — and the venue that names as the place public work \
          happens is not reachable on any board today, and this board can never become one when they open.",
     );
+    if let Some(published_here) = published_here {
+        say(person, "PUB-1965", published_here);
+    }
     say(
         person,
         "AUTH-5.55 step 1",
@@ -205,7 +212,7 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
     let device_label = key.label.clone();
 
     // S0′ statements before step 1 (RES-97).
-    statements_s0(person, local_trust);
+    statements_s0(person, local_trust, health.venue(board.dialed()).ok().map(|venue| venue.published_here()));
 
     // S1 bare-0 → delegate, or the resume over the delegated account by
     // address (AUTH-5.56 boundary 1 as RES-118 amends it).

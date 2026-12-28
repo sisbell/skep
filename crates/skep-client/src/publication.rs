@@ -574,8 +574,8 @@ impl fmt::Display for Fault {
             Fault::FileOfAProject { document, project, follows } => {
                 write!(f, "{document} is a file of your published project {project}, and no file of a project is published by itself: the project's state would not have it, and whoever reads the file alone would. ")?;
                 match follows {
-                    Some(branch) => write!(f, "The project follows {branch}, so make the change there by a commit, and bring that in by `skep sync {project}`; or end the following first, and make it in skep. Neither act stands in this build yet; nothing was published"),
-                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build cannot begin one yet; nothing was published"),
+                    Some(branch) => write!(f, "The project follows {branch}, so make the change there by a commit, and bring that in by `skep sync {project}`; or end the following first, and make it in skep. Neither act stands in this build yet, and there is nothing to do for either but to wait; nothing was published"),
+                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build cannot begin one yet, and there is nothing to do for it but to wait; nothing was published"),
                 }
             }
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
@@ -588,9 +588,12 @@ impl fmt::Display for Fault {
 impl std::error::Error for Fault {}
 
 /// How many times a `scan_busy` or a `history_busy` on a read is reissued,
-/// under a short backoff, before the step halts [`Fault::Busy`] (`PATTERNS.md`,
-/// a busy refusal is reissued within a bound) — one bound for the two busy
-/// doors a read can meet.
+/// under a short backoff, before the step halts [`Fault::Busy`] — one bound for
+/// the two busy doors a read can meet.
+///
+/// Either says that the board took nothing of the request and can take it in a
+/// moment, so to ask again is safe; and there is a bound, since a board that stays
+/// busy would else hold a person's act open for as long as it does.
 pub const SCAN_BUSY_REISSUES: u32 = 6;
 
 /// Returns whether a refusal's code is one of the two busy doors a read is
@@ -736,11 +739,13 @@ pub(crate) fn no_file_of_a_project(door: &Door<'_>, document: &Address) -> Resul
 /// It is told by the path link that leads to the document, homed in a published
 /// tree of that account: one that a piece or a snapshot of the tree names, or, while
 /// the tree has no state, any one where the tree is on its account's list, since its
-/// import goes on with that very page. A tree of another account's says nothing of
-/// the document: anyone may write one.
+/// import goes on with that very page. A tree with no state that is on no list was
+/// given up: no state will ever name its pages, so each is its owner's to publish,
+/// whatever pieces the import had made by then. A tree of another account's says
+/// nothing of the document: anyone may write one.
 ///
 /// **Cost.** One search; for a document that a path link of the account's leads to,
-/// three or four reads more.
+/// three to five reads more.
 fn file_of_a_project(door: &Door<'_>, document: &str) -> Result<Option<(String, Option<String>)>, Fault> {
     let account = account_of(document);
     let hits = door.addrs(document, &frames::find_links_ftt(T_PATH, document))?;
@@ -751,8 +756,8 @@ fn file_of_a_project(door: &Door<'_>, document: &str) -> Result<Option<(String, 
             continue;
         }
         let homed_there = |ty: &str| -> Result<bool, Fault> { Ok(door.addrs(tree, &frames::find_links_ftt(ty, &hit))?.iter().any(|link| home_of_link(link) == Some(tree))) };
-        let holds_it = homed_there(T_PIECE)? || homed_there(T_SNAPSHOT)?;
-        if holds_it || door.addrs(tree, &frames::find_links_ftt_home(T_SNAPSHOT, tree))?.is_empty() && designated(door, tree)? {
+        let has_a_state = !door.addrs(tree, &frames::find_links_ftt_home(T_SNAPSHOT, tree))?.is_empty();
+        if if has_a_state { homed_there(T_PIECE)? || homed_there(T_SNAPSHOT)? } else { designated(door, tree)? } {
             return Ok(Some((tree.to_string(), branch_of(door, tree)?)));
         }
     }

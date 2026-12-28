@@ -442,6 +442,76 @@ fn the_help_says_that_three_is_also_the_end_of_an_act_a_secret_stopped() {
     assert!(exits.contains("3 is also the end of an act that the check for secrets stopped: it found one in what the act would publish, or could not judge all of it, and nothing was published."), "{exits}");
 }
 
+/// `skep help <command>` and `skep <command> --help` give the help of that command
+/// and of no other, the flags among it that it shares with the rest, and only those
+/// that it reads (SOURCE-CLIENT-1210). The whole help is still to be had, and says
+/// of each shared flag which commands read it.
+#[test]
+fn the_help_of_a_command_is_its_own_and_no_others() {
+    let of = |line: &[&str]| match parse(argv(line)) {
+        Ok(Parsed::HelpOf(help)) => help,
+        other => panic!("{line:?}: {other:?}"),
+    };
+    for row in &GRAMMAR {
+        let verb = row.command.verb();
+        let help = of(&["help", verb]);
+        assert_eq!(help, of(&[verb, "--help"]));
+        assert_eq!(help, of(&[verb, "-h"]));
+        assert!(help.starts_with(&format!("usage: skep {verb}")) && help.contains(&format!("\n  {verb} ")), "{help}");
+        for other in GRAMMAR.iter().filter(|other| other.command != row.command) {
+            let other = other.command.verb();
+            assert!(!help.lines().any(|line| line.starts_with(&format!("  {other} ")) || line.starts_with(&format!("  {other}:"))), "`{other}` in the help of `{verb}`: {help}");
+        }
+        for flag in row.once.iter().chain(row.repeated).chain(row.switches) {
+            assert!(help.contains(flag), "`{flag}` in the help of `{verb}`: {help}");
+        }
+        assert!(help.lines().count() < 160, "{}", help.lines().count());
+    }
+    for whole in [&["help"][..], &["--help"], &["-h"], &["help", "--json"]] {
+        assert!(matches!(parse(argv(whole)), Ok(Parsed::Help)), "{whole:?}");
+    }
+    let Err(Usage(said)) = parse(argv(&["help", "frobnicate"])) else { panic!("a help of nothing") };
+    assert_eq!(said, "no help stands for `frobnicate`: it is no command");
+    // What the whole help says beside a shared flag names each command that reads it.
+    let beside = |flag: &str| HELP.split_once(&format!("\n  {flag} ")).map_or("", |(_, rest)| rest.split("\n  --").next().unwrap_or_default()).split_whitespace().collect::<Vec<&str>>().join(" ");
+    let named = |said: &str, verb: &str| said.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|word| word == verb);
+    for (flag, reads) in [("--key", help::reads_a_key_file as fn(Command) -> bool), ("--principal", help::reads_the_principal)] {
+        let said = beside(flag);
+        for row in &GRAMMAR {
+            // `enroll`, `retire` and `hire` are named as refusing a key's file.
+            if reads(row.command) || flag == "--principal" {
+                assert_eq!(reads(row.command), named(&said, row.command.verb()), "`{flag}` at `{}`: {said}", row.command);
+            }
+        }
+    }
+}
+
+/// The import's help has near its top a whole line for each thing that people come
+/// for, and each is a line that the command takes.
+#[test]
+fn the_help_of_import_opens_with_lines_that_can_be_typed() {
+    let Ok(Parsed::HelpOf(help)) = parse(argv(&["import", "--help"])) else { panic!("its help") };
+    let lines: Vec<(usize, &str)> = help.lines().enumerate().filter_map(|(n, line)| Some((n, line.strip_prefix("      skep ")?))).collect();
+    assert!(lines.len() >= 5 && lines.iter().all(|(n, _)| *n < 24), "{lines:?}");
+    for (_, line) in &lines {
+        let line = line.replace("<origin>", "http://127.0.0.1:8642");
+        assert!(matches!(parse(argv(&line.split_whitespace().collect::<Vec<&str>>())), Ok(Parsed::CommandLine(_))), "{line}");
+    }
+    let has = |flags: &[&str]| lines.iter().any(|(_, line)| flags.iter().all(|flag| line.split_whitespace().any(|word| word == *flag)));
+    for flags in [&["--dry-run"][..], &["--published", "--git"], &["--continue"], &["--abandon"], &["--private"]] {
+        assert!(has(flags), "{flags:?} of {lines:?}");
+    }
+}
+
+/// A word of git's that is no command is answered by its row, whole.
+#[test]
+fn a_word_of_gits_is_answered_by_its_row() {
+    for (word, says) in [("checkout", "export"), ("Tag", "a release"), ("branch", "the one ref a tree follows"), ("pull", "sync does not"), ("head", "the current snapshot")] {
+        let Ok(Parsed::HelpOf(said)) = parse(argv(&["help", word])) else { panic!("{word}") };
+        assert!(said.contains(says) && said.lines().count() < 5, "{word}: {said}");
+    }
+}
+
 /// THE GRAMMAR from `HELP`'s side: every flag `HELP` shows at a command
 /// — in its description or its flags line — is one that command's parser
 /// takes, in the form it belongs to, and every flag it lists for all
@@ -659,12 +729,6 @@ fn the_dev_grammar_parses_seed_with_its_flags_and_their_defaults() {
     );
 }
 
-/// A FLAG's VALUE NAMES SOMETHING: every flag that takes one, at every
-/// command of both grammars, refuses an empty value — what a wrapper's
-/// unset variable leaves — and a value that is itself one of the grammar's
-/// flags, any command's or `--help`, the next flag read where a value was
-/// forgotten; `-`, the value that names stdin, stands, as does a value
-/// that merely opens with a dash.
 /// A VALUE MAY BE JOINED TO ITS FLAG BY A `=`: all that stands behind the first one
 /// is the value, one that opens as a flag does among it, and a switch takes none.
 /// The yes of an import takes its value so and in no other way.
@@ -690,6 +754,12 @@ fn a_value_joined_to_its_flag_is_the_flags_value() {
     assert!(refusal(&["import", "/f", "--published", "--ref", "main"]).contains("`--ref` belongs to `import --git`"));
 }
 
+/// A FLAG's VALUE NAMES SOMETHING: every flag that takes one, at every
+/// command of both grammars, refuses an empty value — what a wrapper's
+/// unset variable leaves — and a value that is itself one of the grammar's
+/// flags, any command's or `--help`, the next flag read where a value was
+/// forgotten; `-`, the value that names stdin, stands, as does a value
+/// that merely opens with a dash.
 #[test]
 fn a_flag_given_an_empty_value_or_another_flag_is_refused() {
     let mut checked = 0;
@@ -994,19 +1064,15 @@ fn the_own_daemons_default_port_is_the_daemons() {
 /// first argument or as a flag of any command, parses to `Parsed::Version`
 /// carrying `<program> <crate version> (<commit>)` — `skep`'s line under
 /// its grammar, `skep-dev`'s under the dev grammar — the version
-/// `CARGO_PKG_VERSION`'s and the commit `SKEP_GIT_SHA`'s at build time,
-/// `unknown` where the build set none, as a developer's own build — this
-/// suite's, unless the variable is exported for it — does; what follows
-/// the flag is unread and what precedes it is judged, as for `--help`; and
-/// both helps name the flag.
+/// `CARGO_PKG_VERSION`'s and the commit the one that a record of this build
+/// names, or that none holds what was built; what follows the flag is unread
+/// and what precedes it is judged, as for `--help`; and both helps name the
+/// flag.
 #[test]
 fn version_is_an_answer_for_both_programs_at_both_sites() {
     let line = |program: &str| {
-        format!(
-            "{program} {} ({})",
-            env!("CARGO_PKG_VERSION"),
-            option_env!("SKEP_GIT_SHA").unwrap_or("unknown")
-        )
+        let named = option_env!("SKEP_GIT_SHA").filter(|named| !named.is_empty());
+        format!("{program} {} ({})", env!("CARGO_PKG_VERSION"), built_from().or(named).unwrap_or("of no commit"))
     };
     let version = |parsed: Result<Parsed, Usage>, at: &[&str]| match parsed {
         Ok(Parsed::Version(line)) => line,

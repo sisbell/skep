@@ -273,7 +273,8 @@ fn the_draft_of_a_published_record_is_published_by_no_hand_at_any_moment() {
 #[test]
 fn a_file_of_a_project_is_published_by_no_hand_and_a_draft_that_quotes_it_is() {
     alone_of(module_path!(), "a_file_of_a_project_is_published_by_no_hand_and_a_draft_that_quotes_it_is", || {
-        for (revision, stop) in [("main", None), ("HEAD~0", None), ("main", Some(WORDS + 1))] {
+        // The last of them stopped with its pieces made, and its state alone to come.
+        for (revision, stop) in [("main", None), ("HEAD~0", None), ("main", Some(WORDS + 1)), ("main", Some(WRITES.len() - 1))] {
             let bench = Bench::new();
             let (folder, _) = little_project(&bench, "made");
             let wanted = publishes(&folder, revision);

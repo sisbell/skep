@@ -517,13 +517,15 @@ fn a_token() -> String {
 /// What a plan tells of the check, with the lines ahead of it left out.
 fn of_the_check(plan: &Plan) -> Vec<String> {
     let said = plan.said();
-    let from = said.iter().position(|line| line.starts_with("The check for secrets") || line.starts_with("None of the kinds of secret")).unwrap_or_else(|| panic!("the check is told: {said:?}"));
+    let opens = ["The check for secrets", "None of the kinds of secret", "STOPPED by the check for secrets"];
+    let from = said.iter().position(|line| opens.iter().any(|opens| line.starts_with(opens))).unwrap_or_else(|| panic!("the check is told: {said:?}"));
     said[from..].to_vec()
 }
 
 /// EACH SECRET IS A LINE OF ITS OWN, by its place and its kind, at a private
 /// import and at a published one; the first goes on, and the second is one the
-/// check stops. A file that is no text is looked through by its bytes as they
+/// check stops: its rows say so in short, and what can be done stands in the refusal,
+/// once. A file that is no text is looked through by its bytes as they
 /// stand, one that goes by the upload too, and is named as not looked into; a
 /// file made to hold keys is known by its name. What is taken for no secret is
 /// told by nothing.
@@ -532,25 +534,31 @@ fn each_secret_found_is_a_line_by_its_place_and_its_kind() {
     let token = a_token();
     let packed = |inside: &str| [b"\x89PNG\0\0", inside.as_bytes()].concat();
     let files = || of_a_folder(vec![file("a.txt", format!("one\ntwo {token}\n").as_bytes()), file("key.p12", b"a word\n"), file("logo.png", &packed("nothing")), file("shot.png", &packed(&token)), file("z.txt", b"one\n")]);
-    let found = [
-        "The check for secrets found 3 secrets in what would come in:".to_string(),
-        "  a.txt, line 2: a token of GitHub's".to_string(),
-        "  key.p12: a file made to hold keys".to_string(),
-        "  shot.png, line 1: a token of GitHub's".to_string(),
-        format!("Judged by the list {LIST} of skep {VERSION}."),
-    ];
+    let found = ["  a.txt, line 2: a token of GitHub's", "  key.p12: a file made to hold keys", "  shot.png, line 1: a token of GitHub's"];
+    let judged = format!("Judged by the list {LIST} of skep {VERSION}.");
     let packed = "Not looked into, since they are not text: logo.png, shot.png. Their bytes were looked through as they stand, and nothing that is packed in them was.";
     for published in [true, false] {
         let plan = Asked { published, ..Asked::default() }.plan(files());
         let said = of_the_check(&plan);
-        assert_eq!(said[..5], found, "{said:?}");
+        assert_eq!(said[1..4], found, "{said:?}");
         assert_eq!(said.last().map(String::as_str), Some(packed));
         assert_eq!((plan.stops(), said.iter().any(|line| line.contains("goes on"))), (published, !published), "{said:?}");
-        for first in ["  1. make the secret useless where it was issued", "  2. take the secret out of the files, or leave the file out with `--exclude`"] {
-            assert!(said.iter().any(|line| line.starts_with(first)), "{first}: {said:?}");
+        let refusal = plan.met();
+        assert_eq!(refusal[1..4], found, "{refusal:?}");
+        assert!(refusal.contains(&judged), "{refusal:?}");
+        // What can be done is said once: in the refusal alone, where there is one.
+        let with_acts = if published { &refusal } else { &said };
+        assert_eq!(said.iter().any(|line| line.starts_with("  1. ")), !published, "{said:?}");
+        let acts: &[&str] = if published {
+            &["  1. make the secret useless where it was issued", "  2. take it out of the file, and type the same line again", "  3. leave those files out: `skep import /somewhere/made --published --exclude /a.txt --exclude /key.p12 --exclude /shot.png`. The import then goes on without them", "  4. or let that exact value pass"]
+        } else {
+            &["  1. make the secret useless where it was issued", "  2. take the secret out of the files, or leave the file out with `--exclude`", "  3. or let that exact value pass"]
+        };
+        for act in acts {
+            assert!(with_acts.iter().any(|line| line.starts_with(act)), "{act}: {with_acts:?}");
         }
-        assert!(said.iter().any(|line| line.starts_with("  3. or let that exact value pass") && line.contains("by `skep allow /somewhere/made/a.txt`")), "{said:?}");
-        assert!(!said.iter().any(|line| line.starts_with("  4. ")), "three acts, and no fourth: {said:?}");
+        assert!(with_acts.iter().any(|line| line.contains("or let that exact value pass") && line.contains("by `skep allow /somewhere/made/a.txt`")), "{with_acts:?}");
+        assert!(!with_acts.iter().any(|line| line.starts_with(&format!("  {}. ", acts.len() + 1))), "no act more: {with_acts:?}");
         // The document has the same, a member for each.
         let document = plan.document();
         assert_eq!(
@@ -1032,7 +1040,7 @@ fn the_plan_of_an_act_says_the_board_the_readers_and_what_stands() {
         "This writes to http://127.0.0.1:4000, as 1.1.0.7.",
         "1.1.0.9, every account on this board hold a grant of this whole account and can read the look from its first word.",
         "Your look of 2026-12-24, 1.1.0.7.0.4, stays on this board for good and counts against 1.1.0.7.",
-        "A tree of yours with no name, 1.1.0.7.0.6, was made on 2026-12-24 at 17:31 UTC, and its import stopped before it was named after its files, so it may be one of these. What came in until then is not known from here, and no import goes on with it. To give it up: `skep import --abandon --tree 1.1.0.7.0.6`.",
+        "A tree of yours with no name, 1.1.0.7.0.6, was made on 2026-12-24 at 17:31 UTC, and its import stopped before it was named after its files, or still goes on, so it may be one of these. What came in until then is not known from here, and no import goes on with it. To give it up: `skep import --abandon --tree 1.1.0.7.0.6`.",
         "2 unfinished uploads stand in this account:",
         "1 byte of 2000 bytes, lapses on 2026-12-25",
         "900 bytes of 2000 bytes, lapses on 2026-12-25",

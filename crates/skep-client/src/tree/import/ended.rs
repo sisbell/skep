@@ -30,6 +30,7 @@
 //! lies, says so for that one write ([`Makes`], [`Lies`]).
 
 use super::ask::Makes;
+use super::checks::STOPPED_BY_A_SECRET;
 use super::public::{Of, Stands, NOTHING, NOT_READ, THIS_RUN};
 use super::{first_line, record, Act, Answer, Base, Ending, Lies, Next, Sent};
 use crate::halt::Halt;
@@ -231,7 +232,11 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
                 Out::Taken => MetAt::ThePublicWords,
             };
             answer.found_in(&plan);
-            let said = vec![if out == Out::Nothing { format!("The check for secrets stops this import. {nothing}.") } else { "The check for secrets stops this import.".to_string() }];
+            let said = vec![match out {
+                Out::Nothing if !answer.stood => STOPPED_BY_A_SECRET.to_string(),
+                Out::Nothing => format!("The check for secrets stops this import. {nothing}."),
+                _ => "The check for secrets stops this import.".to_string(),
+            }];
             // Its person says what is done next.
             let is_public = out == Out::Taken || out == Out::Staged && answer.tree.is_some();
             let then = if is_public { Then::AsItStands } else { Then::Nothing };
@@ -305,13 +310,12 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
         }
         Stop::GivenUp if publishes && answer.snapshot.is_some() => {
             let state = answer.snapshot.as_ref().map_or("", |base| base.snapshot.as_str());
-            let said = format!("The project was given up while its state was on its way to the board. That landed: the project {} is whole, with its state {state}, for everyone to read and for good, and is on no list of yours. This run published nothing after it.", answer.tree.as_deref().unwrap_or_default());
+            let said = format!("The project was given up while its state was on its way to the board. That landed: the project {} is whole, with its state {state}, for everyone to read and for good, and is on no list of yours. This run published nothing after it.{}", answer.tree.as_deref().unwrap_or_default(), answer.publishes_again());
             answer.public.told = true;
             (Ending::Stopped, vec![said], Then::Nothing)
         }
         Stop::GivenUp if publishes => {
-            let line = answer.line_of(&Next::Begin).map_or_else(String::new, |line| format!(" `{line}` would begin a new one, and publish every word again."));
-            (Ending::Stopped, vec![format!("The project was given up while this import went on. No word went out after that but what was on its way already, and no state was made.{line}")], Then::Nothing)
+            (Ending::Stopped, vec![format!("The project was given up while this import went on. No word went out after that but what was on its way already, and no state was made.{}", answer.publishes_again())], Then::Nothing)
         }
         Stop::GivenUp => {
             let line = answer.line_of(&Next::Begin).map_or_else(String::new, |line| format!(" `{line}` began it, and begins a new one."));
@@ -369,6 +373,12 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
 }
 
 impl Answer {
+    /// Says of the line that began an import which was given up what it would do, as
+    /// a sentence behind another: nobody is handed it as the next command.
+    pub(super) fn publishes_again(&self) -> String {
+        self.line_of(&Next::Begin).map_or_else(String::new, |line| format!(" `{line}` would begin a new one, and publish every word again."))
+    }
+
     /// Says what is public of a published import, and what stays private.
     fn what_is_public(&self, ending: Ending) -> Vec<String> {
         let unanswered = self.unanswered.filter(|_| ending == Ending::Unknown);
@@ -439,6 +449,10 @@ impl Answer {
         let again = format!("A start{} finds them there and does not send them again.", first.map_or_else(|| " before then".to_string(), |first| format!(" before {}", day(first))));
         let mut said = Vec::new();
         let (unplaced, perhaps, not_heard) = (of(Lies::Unplaced), of(Lies::PerhapsPlaced), of(Lies::PerhapsSent));
+        let anothers = of(Lies::PerhapsAnothers);
+        if !anothers.is_empty() {
+            said.push(format!("Sent, and named by nothing of this import: {anothers}. Whether a record of another tree of yours names it was not looked at: where one does, the file stays, and counts for good. Where none does, it counts against the account until the board lets it go. {again}"));
+        }
         if !unplaced.is_empty() {
             said.push(format!("Sent and not yet placed, each counted against the account until the board lets it go: {unplaced}. {again}"));
         }

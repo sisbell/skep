@@ -60,9 +60,69 @@ fn a_secret_anywhere_in_what_would_go_out_stops_it_before_anything_is_sent() {
         }
         // Of a commit that is named, to leave the file out is not told as enough.
         let (answer, _) = bench.made_as(&publishes(&bench.dir.path().join("file"), "main"), passes(), &mut owner(&bench));
-        let told = answer.document().to_string();
-        assert!(told.contains("the record names the commit it is made of") && told.contains("make it useless") | told.contains("useless"), "{told}");
+        let told = answer.said.join("\n");
+        assert!(told.contains("The import then goes on without it. For a secret that still works this is not enough: the record tells every reader the pattern, and names commit"), "{told}");
+        assert!(told.find("make the secret useless") < told.find("leave that file out"), "{told}");
     });
+}
+
+/// THE LINE THAT LEAVES A SECRET OUT IS ENOUGH AS IT IS PRINTED: it takes every file
+/// that holds one, a path, a symlink and what two files make between them among those,
+/// spells none, and comes to a plan with a digest. Where the secret stands in no file
+/// there is no such line, and what gives the thing otherwise is said in words.
+#[test]
+fn the_line_that_leaves_a_secret_out_comes_to_a_plan_that_can_be_agreed_to() {
+    alone_of(module_path!(), "the_line_that_leaves_a_secret_out_comes_to_a_plan_that_can_be_agreed_to", || {
+        let (bench, token) = (Bench::new(), a_token());
+        let (one, other) = token.split_at(20);
+        let named = format!("d [x]/in-{token} .txt");
+        let texts = [format!("key {token}\n"), format!("ahead\n {one}"), format!("{other} \n")];
+        let folder = bench.folder("held", &[("a b.txt", texts[0].as_bytes()), ("m1.txt", texts[1].as_bytes()), ("m2.txt", texts[2].as_bytes()), (&named, b"one\n"), ("sub/#c.env", texts[0].as_bytes()), ("z.txt", b"last\n")]);
+        symlink(format!("../{token}"), folder.join("to")).expect("a symlink");
+        committed(&folder);
+        let wanted = publishes(&folder, "main");
+        let mut hand = owner(&bench);
+        let (answer, _) = bench.made_as(&wanted, passes(), &mut hand);
+        spells_none(&answer, &hand, &token, "all of them");
+        let line = answer.said.iter().find_map(|line| line.split('`').nth(1).filter(|line| line.contains(" --exclude "))).unwrap_or_else(|| panic!("the line: {:#?}", answer.said));
+        // As a shell reads it.
+        let words = std::process::Command::new("sh").args(["-c", &format!("printf '%s\\0' {}", line.strip_prefix("skep ").expect("skep's"))]).output().expect("a shell").stdout;
+        let words: Vec<String> = words.split(|byte| *byte == 0).filter(|word| !word.is_empty()).map(|word| String::from_utf8(word.to_vec()).expect("text")).collect();
+        let patterns: Vec<&str> = words.windows(2).filter(|two| two[0] == "--exclude").map(|two| two[1].as_str()).collect();
+        assert_eq!(patterns.len(), 5, "one for each of them: {line}");
+        assert!(words.contains(&"--published".to_string()) && line.contains("--ref refs/heads/main"), "{line}");
+        let (again, went) = bench.made_as(&excluding(&wanted, &patterns), passes(), &mut owner(&bench));
+        sent_nothing(&again, &went);
+        let plan = again.plan.as_ref().expect("a plan");
+        assert!(plan.digest().is_ok() && !plan.stops(), "{line}: {:?}", again.said);
+        assert_eq!(plan.source.entries.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>(), ["m1.txt", "z.txt"], "{line}");
+
+        // In no file of it.
+        let (plain, _) = little_project(&bench, "plain");
+        let (answer, _) = bench.made_as(&Wanted { name: Some(token.clone().into_bytes()), ..publishes(&plain, "main") }, passes(), &mut owner(&bench));
+        let said = answer.said.join("\n");
+        assert!(!said.contains(" --exclude ") && said.contains("`--name` calls the project otherwise"), "{said}");
+    });
+}
+
+/// ONE LINE FOR EACH SECRET, however many files hold it: the line that lets a value pass
+/// lets it pass wherever it stands, so for the same token in many files one is given, and
+/// for two tokens two.
+#[test]
+fn a_token_in_many_files_is_let_pass_by_one_line() {
+    let bench = Bench::new();
+    let tokens = [a_token(), ["gh", "p_", &"z9Y8x7".repeat(6)].concat()];
+    for (name, held) in [("one", &tokens[..1]), ("two", &tokens[..])] {
+        let texts: Vec<(String, String)> = (0..12).map(|n| (format!("f{n:02}.txt"), format!("key {}\n", held[n % held.len()]))).collect();
+        let files: Vec<(&str, &[u8])> = texts.iter().map(|(path, text)| (path.as_str(), text.as_bytes())).collect();
+        let folder = bench.folder(name, &files);
+        committed(&folder);
+        let mut hand = owner(&bench);
+        let (answer, _) = bench.made_as(&publishes(&folder, "main"), passes(), &mut hand);
+        held.iter().for_each(|token| spells_none(&answer, &hand, token, name));
+        let allowing: Vec<&String> = answer.said.iter().filter(|line| line.contains("let that exact value pass")).collect();
+        assert_eq!((allowing.len(), allowing.iter().map(|line| line.matches("skep allow ").count()).sum::<usize>()), (1, held.len()), "{:#?}", answer.said);
+    }
 }
 
 /// A secret in the name of the folder that was typed, which is no name of the

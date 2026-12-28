@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::address::{account_of, doc_1_of, document_of};
 use crate::board::answers::{self, Stretches};
 use crate::board::frames::{self, MAX_WIRE_LIST, T_AUTHOR, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
-use crate::board::{image_pass, link_value, link_values, read_list, testimony, whole_image, LinkSpan, LinkValue, Pass, Rejection, Testimony};
+use crate::board::{image_pass, link_value, link_values, read_list, testimony, whole_image, LinkSpan, LinkValue, Pass, Rejection, Testimony, T_RETRACTION};
 use crate::hex;
 use crate::meta::{self, content, own_document, Link, WordsFault};
 use crate::publication::StoredIspan;
@@ -659,8 +659,9 @@ impl Reader<'_> {
     ///
     /// [`Refusal::NoTree`] or [`Refusal::Withheld`] for the address;
     /// [`Refusal::NoState`] where no snapshot is honored, with how far its
-    /// import came, by three requests more at most, or four in a private tree,
-    /// and a page more for each 4,096 of its pieces; then the state's own, as
+    /// import came, by four requests more at most, or six in a private tree,
+    /// and a page more for each 4,096 of its pieces, or [`Refusal::GivenUp`] where
+    /// its owner gave it up; then the state's own, as
     /// [`Reader::at_address`] gives them.
     pub fn current(&mut self, tree: &str) -> Result<Found, Refusal> {
         let tree = self.tree(tree)?;
@@ -1145,7 +1146,16 @@ impl Reader<'_> {
     fn last_of(&self, tree: &Tree, chain: &Chain) -> Result<String, Refusal> {
         match chain.current() {
             Some(current) => Ok(current.to_string()),
-            None => Err(Refusal::NoState { tree: tree.address.clone(), reached: self.reached(tree, chain)? }),
+            None => {
+                let reached = self.reached(tree, chain)?;
+                // Whoever is told that an import stopped is told how it is gone on
+                // with, which nobody can once it was given up.
+                Err(if reached.is_stopped() && !self.is_named_a_tree(tree)? {
+                    Refusal::GivenUp { tree: tree.address.clone(), published: tree.published, empty: reached == Reached::Tree }
+                } else {
+                    Refusal::NoState { tree: tree.address.clone(), reached }
+                })
+            }
         }
     }
 
@@ -1234,9 +1244,10 @@ impl Reader<'_> {
             return Ok(Reached::Snapshots);
         }
         match self.stopped_at(tree)? {
-            // Nothing in it says that it is one, and nothing names it one: it is
-            // a document like any other, and there is no import to give up.
-            Reached::Tree if !self.is_named_a_tree(tree)? => Err(Refusal::NoTree { address: tree.address.clone() }),
+            // Nothing in it says that it is one, and nothing names it one or ever
+            // did: it is a document like any other, and there is no import to give
+            // up.
+            Reached::Tree if !self.is_named_a_tree(tree)? && !self.was_named_a_tree(tree)? => Err(Refusal::NoTree { address: tree.address.clone() }),
             reached => Ok(reached),
         }
     }
@@ -1249,6 +1260,28 @@ impl Reader<'_> {
         }
         let own = Asked { home: Some(&tree.address), ty: &[T_TREE_DESIGNATION], ..Asked::default() };
         self.any(own, |link, value| home_of(link) == Some(tree.address.as_str()) && value.typed_exactly(T_TREE_DESIGNATION) && names_exactly(&value.to, &tree.address))
+    }
+
+    /// Asks whether a designation that was taken back since named `tree`.
+    fn was_named_a_tree(&self, tree: &Tree) -> Result<bool, Refusal> {
+        let home = if tree.published { doc_1_of(&tree.owner) } else { tree.address.clone() };
+        Ok(self.taken_back_in(&home)?.iter().any(|value| value.typed_exactly(T_TREE_DESIGNATION) && names_exactly(&value.to, &tree.address)))
+    }
+
+    /// Reads the links of the document `home` that its owner took back, by the
+    /// retractions there, in the order of those: one query, and one list of links
+    /// where there are any.
+    pub(in crate::tree) fn taken_back_in(&self, home: &str) -> Result<Vec<LinkValue>, Refusal> {
+        let retractions = self.every(Asked { home: Some(home), ty: &[T_RETRACTION], ..Asked::default() }, |link, value| value.typed_exactly(T_RETRACTION) && home_of(link) == Some(home))?;
+        let mut targets: Vec<String> = Vec::new();
+        for (_, value) in &retractions {
+            if let [span] = &value.to[..] {
+                if home_of(&span.start) == Some(home) && !targets.contains(&span.start) {
+                    targets.push(span.start.clone());
+                }
+            }
+        }
+        Ok(link_values(&targets, |frame| self.list(frame), too_large)?.into_iter().flatten().collect())
     }
 
     /// Returns how far the import of `tree` came, of which no snapshot is

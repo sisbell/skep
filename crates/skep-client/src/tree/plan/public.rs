@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Map, Value};
 
 use super::addresses::find;
+use super::afterwards::{nothing_changes_it, taken_out_later};
 use super::digest::{Digest, GOES_ON, PUBLISHES};
 use super::said::{at_time, day, row, several, told, who_reads};
 use super::Plan;
@@ -127,7 +128,18 @@ pub enum LookOf {
     },
     /// Another commit of the repository, by its id.
     Another(String),
+    /// The same commit, or another by its id, with what cannot be gone by or read of
+    /// its record, so that nothing says what the look took.
+    NotCompared {
+        /// The commit, where it is another.
+        another: Option<String>,
+        /// Why.
+        why: String,
+    },
 }
+
+/// What a plan of a commit that is to be published leaves untried.
+pub(in crate::tree) const NO_PROOF: &str = "Whether the disk can hold these files as they are was not tried: the import tries it before it sends anything, in the folder that it proves them in. No sending was tried, and no write.";
 
 /// How many of the largest files are named, and of those that hold the most
 /// e-mail addresses.
@@ -252,6 +264,10 @@ impl Plan {
             if let Some(BesideLook { of, .. }) = look {
                 match of {
                     LookOf::Another(commit) => digest.field(commit),
+                    LookOf::NotCompared { another, why } => {
+                        digest.maybe(another.as_ref());
+                        digest.field(why);
+                    }
                     LookOf::Same { come, changed, gone } => [come, changed, gone].into_iter().for_each(|paths| digest.list(paths.iter(), |digest, path| digest.field(path))),
                 }
             }
@@ -284,7 +300,8 @@ impl Plan {
         lines.extend(self.which_branch(read, publishing));
         lines.push("One state comes in, and no history: the commits up to it, their messages and who wrote each line stay in git. The record says that it names no authors, and no later act gives them to this project.".to_string());
         lines.extend(self.where_a_public_one_stops());
-        lines.push(self.taken_out_later(read));
+        lines.push(nothing_changes_it(&self.another_beside_it(read)));
+        lines.push(taken_out_later(read.reference.is_some(), &read.root, &read.commit, None));
         lines.extend(self.with_no_anchor(publishing));
         match (&self.editions, &self.told.bound) {
             (Some(editions), _) => lines.push(format!("Its record has {}, and goes out in {}.", several(self.words.positions, "position", "positions"), several(editions.len() as u64, "part", "parts"))),
@@ -294,6 +311,11 @@ impl Plan {
         lines.extend(self.stands_for());
         lines.extend(self.names());
         lines.extend(self.beside_the_look(publishing));
+        if self.stops() {
+            // The refusal behind the rows says what this stop leaves to be done, and not
+            // what nobody tried.
+            lines.extend(self.given.plans.then(|| NO_PROOF.to_string()));
+        }
         lines.extend(self.secrets());
         lines.push("What can be done instead: `--private` in the place of `--published` makes a private look of the same files, for you to read, and publishes nothing.".to_string());
         Some(lines)
@@ -330,11 +352,8 @@ impl Plan {
     /// PUB-1734, PUB-1965).
     fn who_can_read(&self, publishing: &Publishing) -> String {
         match &publishing.venue {
-            Ok(Venue::Served) => "Published: anyone can read it, with an account on this board or with none, and it can never be taken back.".to_string(),
-            Ok(Venue::Notebook { on_a_network }) => format!(
-                "Published on this notebook: whatever can reach the notebook can read it, {}, and it can never be taken back. The notebook is never part of the public world.",
-                if *on_a_network { "each device on the network that its owner bound it to among them" } else { "which is this device alone while the notebook is bound to no network" }
-            ),
+            Ok(venue @ Venue::Served) => format!("Published: {}, and it can never be taken back.", venue.who_reads()),
+            Ok(venue @ Venue::Notebook { .. }) => format!("Published on this notebook: {}, and it can never be taken back. The notebook is never part of the public world.", venue.who_reads()),
             Err(why) => format!("Published: anyone who can reach this board can read it, with an account there or with none, and it can never be taken back. Whether it is a notebook, which this device alone may reach, is not known: {why}."),
         }
     }
@@ -360,7 +379,7 @@ impl Plan {
         };
         let gives_up = quoted(&self.typed.gives_up_tree(address));
         match stands {
-            Stands::Whole => format!("Your published project {name} already holds {of}. To bring it up to date: `skep sync {address}`, which this build does not have yet. This import makes another project beside it, and publishes every word again."),
+            Stands::Whole => format!("Your published project {name} already holds {of}. To bring it up to date: `skep sync {address}`, which this build does not have yet. Until it does, a later state goes out as this import has it: as another project beside it, with every word published again."),
             Stands::Stopped => {
                 let goes_on = match (commit, held_here) {
                     (Some(commit), true) => format!("To go on with it: {}.", quoted(&self.typed.over_commit(commit).goes_on())),
@@ -526,7 +545,7 @@ impl Plan {
 
     /// Returns the path of each file and symlink that comes in and that `pattern` would
     /// leave out, by its own name or a folder's.
-    fn taken_by(&self, pattern: &[u8]) -> Vec<&String> {
+    pub(super) fn taken_by(&self, pattern: &[u8]) -> Vec<&String> {
         let Ok(patterns) = Patterns::given(&[pattern.to_vec()]) else { return Vec::new() };
         let takes = |path: &[u8]| patterns.deciding(path, false).is_some() || folders_above(path).any(|folder| !folder.is_empty() && patterns.deciding(folder, true).is_some());
         self.source.entries.iter().map(|entry| &entry.path).filter(|path| takes(path.as_bytes())).collect()
@@ -552,9 +571,9 @@ impl Plan {
         let mut lines = vec![format!(
             "This project will follow {branch}. Whoever can write to that branch, an agent of yours among them, then chooses what each sync publishes in your name, for good, with only the check for secrets between. No limit you set on what an agent publishes holds back what it puts there."
         )];
-        lines.push("It moves only when somebody runs `skep sync`, which this build does not have yet: a commit or a push alone moves nothing.".to_string());
+        lines.push("It moves only when somebody runs `skep sync`, which this build does not have yet: a commit or a push alone moves nothing. Until it stands there is nothing to do but to wait, or to publish another project as said below.".to_string());
         lines.push(format!(
-            "While it follows the branch no change can be begun in it in skep. To end the following: `skep import {} --git {} --replace --tree <the project's address>`, which this build does not have yet.",
+            "While it follows the branch no change can be begun in it in skep. To end the following: `skep import {} --git {} --replace --tree <the project's address>`, which this build does not have yet. Meanwhile nothing moves the project, so nothing is lost by waiting.",
             crate::sheet::shell_path(&read.root),
             read.commit
         ));
@@ -583,9 +602,9 @@ impl Plan {
             // A branch gives its name, unless no name of it is a text.
             NamedBy::Branch => "the commit came by no branch's name",
         };
-        let mut lines = vec![format!("This project will follow no branch, since {why}. It is changed in skep, and no sync brings anything into it.")];
-        lines.push("No edit made in skep to one of these files is published by itself: each goes out as a change that lands, an urgent fix too. This build cannot land a change yet.".to_string());
-        lines.push("This project names no judge yet. Until a record in it names one, and you have said yes to that, no other change made in skep can land in it.".to_string());
+        let mut lines = vec![format!("This project will follow no branch, since {why}: no commit brings anything into it. It is to be changed in skep, once a build of skep can land a change, which this one cannot.")];
+        lines.push("No edit made in skep to one of these files is published by itself: each goes out as a change that lands, an urgent fix too. Until this build has that act there is nothing to do but to wait, or to publish another project as said below.".to_string());
+        lines.push("This project names no judge yet. Until a record in it names one, and you have said yes to that, no other change made in skep can land in it. This build has no act that names one yet, and nothing waits on it before a change can land.".to_string());
         lines.push(match &publishing.branches {
             Ok(Branches { own: Some(branch), .. } | Branches { own: None, remote: Some(branch), .. }) => format!("The other project, which follows a branch: {}.", quoted(&self.other_line(Some(branch.as_bytes())))),
             Ok(_) => "The other project, which follows a branch, takes a branch that holds this commit on its line of first parents, and none here does.".to_string(),
@@ -608,9 +627,12 @@ impl Plan {
         ]
     }
 
-    /// Says how a wrong file is taken out later (TREE-RECORD-1825, PUB-2886).
-    fn taken_out_later(&self, read: &Committed) -> String {
-        taken_out_later(read.reference.is_some(), &read.root, &read.commit, None)
+    /// Returns the line that makes another project of a later commit, by the same
+    /// options and following the same branch or none.
+    pub(in crate::tree) fn another_beside_it(&self, read: &Committed) -> String {
+        let revision = read.reference.as_ref().map_or_else(|| "<a later commit's id>".to_string(), |reference| crate::sheet::shell_word(&shown(reference)));
+        let options = Options { published: true, rule: &self.rule, name: self.named.then_some(&self.label[..]), reference: None, proof: None };
+        quoted(&self.typed.over_revision(&revision).makes(options, false))
     }
 
     /// Says what a lost or stolen key means where the account has no anchor
@@ -636,6 +658,7 @@ impl Plan {
         let name = format!("Your newest look{of_day}, {}", look.listed.tree.address);
         let beside = match &look.of {
             LookOf::Another(commit) => format!("{name}, is of another commit, {commit}."),
+            LookOf::NotCompared { another, why } => format!("{name}, is of {}. What has come, changed or gone since is not known: {why}.", another.as_ref().map_or_else(|| "this commit".to_string(), |commit| format!("another commit, {commit}"))),
             LookOf::Same { come, changed, gone } if come.is_empty() && changed.is_empty() && gone.is_empty() => format!("{name}, is of this commit, and nothing has come, changed or gone since."),
             LookOf::Same { come, changed, gone } => {
                 let told: Vec<String> = [("come", come), ("changed", changed), ("gone", gone)].into_iter().filter(|(_, paths)| !paths.is_empty()).map(|(what, paths)| format!("{what}: {}", list(paths))).collect();
@@ -679,6 +702,10 @@ impl Plan {
                 let mut of_it = row(listed);
                 match of {
                     LookOf::Another(commit) => of_it["commit"] = json!(commit),
+                    LookOf::NotCompared { another, why } => {
+                        of_it["commit"] = json!(another.as_ref().unwrap_or(&read.commit));
+                        of_it["not_compared"] = json!(why);
+                    }
                     LookOf::Same { come, changed, gone } => {
                         of_it["commit"] = json!(read.commit);
                         of_it["since"] = json!({"come": come, "changed": changed, "gone": gone});
@@ -706,18 +733,6 @@ impl Plan {
         let gone = look.clone().filter_map(|look| if let LookOf::Same { gone, .. } = &look.of { Some(gone) } else { None }).flatten().map(|path| path.as_bytes());
         others.chain(look.map(|look| &look.listed)).filter_map(|listed| listed.label.as_deref()).chain(gone).collect()
     }
-}
-
-/// Says how a wrong file is taken out of a project that stands or is to stand:
-/// made of `commit` in the repository at `root`, following a branch or none.
-/// `tree` is its address, once it has one.
-pub(in crate::tree) fn taken_out_later(follows: bool, root: &std::path::Path, commit: &str, tree: Option<&str>) -> String {
-    let way = if follows {
-        "make a commit without it on the branch, and bring that in by `skep sync`".to_string()
-    } else {
-        format!("bring the same commit in again without it: `skep import {} --git {commit} --exclude <the file> --replace --tree {}`", crate::sheet::shell_path(root), tree.unwrap_or("<the project's address>"))
-    };
-    format!("To take a wrong file out later, {way}. This build does not have that act yet, and it takes a key of the account. The project's next state then lacks the file, and the file stays readable at this one for good.")
 }
 
 /// Returns the words for a part of the rule by which files are left out.

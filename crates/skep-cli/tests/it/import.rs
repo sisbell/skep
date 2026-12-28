@@ -856,8 +856,10 @@ fn a_token() -> String {
 /// and at a commit of the same files, it ends `refused` and 3, and prints its
 /// whole plan all the same; the match is a line on stderr by its path and its
 /// line, and at a commit by the commit too, and stands in the document, which
-/// names the check that stopped the run and holds the plan's own lines. No word
-/// of the token is on either stream. It is so with a board and with none.
+/// names the check that stopped the run and holds the plan's own lines. Whoever
+/// keeps one of the two streams alone reads there that it was stopped, by which kind
+/// and at what place; the refusal with what can be done stands whole once, on stderr.
+/// No word of the token is on either stream. It is so with a board and with none.
 /// Without the token the run ends 0.
 #[test]
 fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
@@ -872,12 +874,15 @@ fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
         for at in [&[][..], &board] {
             let run = dry_run(&folder, &[&["--published"], &extra[..], at].concat());
             assert_eq!((run.code, run.lines()[0]), (3, "refused"), "{run:?}");
-            for row in ["text      100644             4  a.txt", "The check for secrets found 1 secret in what would come in:"] {
+            for row in ["text      100644             4  a.txt", "STOPPED by the check for secrets: nothing of it went out. It found:"] {
                 assert!(run.lines().contains(&row), "`{row}` is printed: {}", run.out);
             }
             assert!(run.lines().iter().any(|row| row.starts_with("Published")) && !run.err.contains("--yes="), "{run:?}");
             assert!(run.lines().contains(&format!("  {line}").as_str()), "{line}: {}", run.out);
-            assert!(run.err.contains("Nothing was written: this import would bring in 2 files") && run.err.lines().any(|said| said.trim() == line), "{line}: {}", run.err);
+            assert!(run.err.starts_with("skep: The check for secrets stops this import. Nothing was sent, written or published.\n") && run.err.lines().any(|said| said.trim() == line), "{line}: {}", run.err);
+            for once in ["1. make the secret useless where it was issued", "An agent first reports this", "What can be done, the first ahead of the others:"] {
+                assert_eq!((run.out.matches(once).count(), run.err.matches(once).count()), (0, 1), "`{once}`: {run:?}");
+            }
             let document = document_of(&dry_run(&folder, &[&["--published", "--json"], &extra[..], at].concat()));
             let at_commit = if extra.is_empty() { json!(null) } else { json!(commit) };
             assert_eq!(document["matches"], json!([{"path": "src/key.txt", "line": 2, "commit": at_commit, "kind": "a token of GitHub's"}]));
@@ -895,6 +900,38 @@ fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
     put(&folder, "src/key.txt", b"one\n");
     committed(&folder);
     rows(&dry_run(&folder, &["--published", "--git", "HEAD"]));
+}
+
+/// WHOEVER HAS PUBLISHED IS GIVEN THE LINE FOR A READER, at the end of the answer, and
+/// it works as it is printed: typed by somebody with neither a key nor an account, in a
+/// home of theirs with no variable set, it writes out the files that the commit holds.
+/// A project whose name is none for a folder has the line name one.
+#[test]
+fn the_line_for_a_reader_works_in_an_empty_home() {
+    let stand = Stand::new();
+    for (name, into) in [(None, "project"), (Some("../a name"), "project")] {
+        let folder = stand.folder(if name.is_some() { "other" } else { "project" }, &[("a.txt", b"one\n"), ("d/b.bin", b"\0\x01two")]);
+        let commit = committed(&folder);
+        let line = [&[s(&folder), "--published", "--git", &commit][..], &name.map_or(Vec::new(), |name| vec!["--name", name])].concat();
+        let plan = stand.import(&line);
+        let digest = plan.err.split("--yes=").nth(1).and_then(|rest| rest.get(..64)).unwrap_or_else(|| panic!("a digest: {plan:?}")).to_string();
+        let landed = stand.import(&[&line[..], &[&format!("--yes={digest}")]].concat());
+        assert_eq!((landed.code, landed.out.starts_with("landed ")), (0, true), "{landed:?}");
+        let ends: Vec<&str> = landed.err.trim_end().lines().rev().take(3).collect();
+        assert!(ends[2].starts_with("Your project: ") && ends[1].starts_with("It takes no key and no account.") && ends[0].starts_with("That line works on this device and on no other"), "{ends:#?}");
+        let given = ends[1].split('`').nth(1).expect("a line").to_string();
+        assert!(!given.contains(s(&stand.store)) && !given.contains(s(&folder)), "nothing of the publisher's machine: {given}");
+
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("bin");
+        fs::create_dir(&path).unwrap();
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_skep"), path.join("skep")).unwrap();
+        let out = Command::new("sh").args(["-c", &given]).current_dir(home.path()).env_clear().env("HOME", home.path()).env("PATH", format!("{}:/usr/bin:/bin", s(&path))).output().unwrap();
+        assert!(out.status.success(), "{given}: {out:?}");
+        let made = home.path().join(into);
+        assert_eq!((fs::read(made.join("a.txt")).unwrap(), fs::read(made.join("d/b.bin")).unwrap()), (b"one\n".to_vec(), b"\0\x01two".to_vec()), "{given}");
+        assert!(!home.path().join(".skep").exists(), "no key store is made for it");
+    }
 }
 
 /// NO TEXT SAYS THAT A CHECK FOR SECRETS IS STILL TO COME: the help of

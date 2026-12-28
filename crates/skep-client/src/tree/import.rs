@@ -69,13 +69,14 @@
 //! source is beside it; `staging`, the record's draft; `uploads`, the second
 //! read and the sending; `look`, the files' drafts to the snapshot; `abandon`;
 //! and, of a published import alone, `ground`, its checks and its plan,
-//! `publish`, its yes and its act, `parts`, how its record goes out, `signed`,
+//! `doing`, what a person is told that it is at, `publish`, its yes and its act, `parts`, how its record goes out, `signed`,
 //! its writes, `proof`, the folder that it is proven in, `stands`, what an earlier
 //! run left of it, and `public`, what is public of it by when.
 
 mod abandon;
 mod ask;
 mod checks;
+mod doing;
 mod ended;
 mod goes_on;
 mod ground;
@@ -101,7 +102,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
-use crate::board::{frames, Board, ChangesAnswer, ChangesQuery, Health, Rejection, Token};
+use crate::board::{frames, Board, ChangesAnswer, ChangesQuery, Health, Rejection, Token, Venue};
 use crate::halt::Halt;
 use crate::leak_gate::{Own, OwnSecrets};
 use crate::media::upload::Upload;
@@ -127,6 +128,7 @@ use uploads::Again;
 
 pub use abandon::abandon;
 pub use checks::{turned_away, without_a_kind};
+pub use doing::Doing;
 pub use public::Public;
 
 /// The most unfinished uploads a board keeps of one principal (wire.md
@@ -333,6 +335,13 @@ pub trait Seat {
         let _ = (files, of);
     }
 
+    /// Is told what a published import is at from here on, in a person's words, until
+    /// it is told of something else: the steps that count nothing among them. `None`
+    /// is told where a person is asked something.
+    fn doing(&mut self, what: Option<Doing>) {
+        let _ = what;
+    }
+
     /// Is told that the next write makes words public: from here on a stop leaves
     /// public what has gone out.
     fn goes_public(&mut self) {}
@@ -433,8 +442,15 @@ pub enum Next {
     Begin,
     /// The list of the account's trees, which says what stands.
     Trees,
-    /// The making of the account's home.
-    Bind,
+    /// The making of the home of an account.
+    Bind {
+        /// The account.
+        account: String,
+        /// Its principal, where the board gave one.
+        principal: Option<u64>,
+    },
+    /// The claim of the board again, which finishes one that was cut short.
+    Claim,
     /// `import --private` of this folder, whose look stays as it is.
     Look(PathBuf),
     /// `export` of this tree into this folder, which an export did not finish.
@@ -465,6 +481,10 @@ pub struct Made {
 pub enum Lies {
     /// The board has it, and nothing names it.
     Unplaced,
+    /// The board has it, nothing of this import names it, and a record of another tree
+    /// of the account may: the board says that one of these files is named, and which
+    /// one was not looked for.
+    PerhapsAnothers,
     /// The board has it, and the write that names it got no answer.
     PerhapsPlaced,
     /// Its sending got no answer, and what the account has sent was not read.
@@ -476,6 +496,7 @@ impl Lies {
     pub fn word(self) -> &'static str {
         match self {
             Lies::Unplaced => "unplaced",
+            Lies::PerhapsAnothers => "perhaps_anothers",
             Lies::PerhapsPlaced => "perhaps_placed",
             Lies::PerhapsSent => "perhaps_sent",
         }
@@ -648,6 +669,11 @@ pub struct Answer {
     /// What was said on the way, ahead of the ending: the plan that was shown,
     /// and what the run told besides.
     before: Vec<String>,
+    /// What stands at the very end of the answer over a published project: which it
+    /// is, who can read it and how another takes it.
+    closes: Vec<String>,
+    /// The line by which somebody else writes the project's files out.
+    taken_by: Option<String>,
     /// What the write was to make on which no verdict came.
     unanswered: Option<Makes>,
     /// The stored files that a record of this source names by now.
@@ -703,6 +729,8 @@ impl Answer {
             keys: Vec::new(),
             left_over: None,
             before: Vec::new(),
+            closes: Vec::new(),
+            taken_by: None,
             unanswered: None,
             placed: BTreeSet::new(),
             own_name,
@@ -730,7 +758,8 @@ impl Answer {
             Next::Abandon { tree } => Some(typed.gives_up_tree(tree)),
             Next::Begin => self.begun.as_ref().map(|begun| typed.makes(Options { published: begun.published, rule: &begun.rule, name: Some(&begun.name[..]).filter(|name| self.takes_a_name(name)), reference: begun.reference.as_deref(), proof: None }, false)),
             Next::Trees => Some(typed.trees()),
-            Next::Bind => Some(typed.binds()),
+            Next::Bind { account, principal } => Some(typed.binds(account, *principal)),
+            Next::Claim => Some(typed.claims()),
             Next::Look(at) => Some(typed.looks_at(at)),
             Next::Export { tree, folder, at } => Some(typed.exports(tree, folder, Some(at))),
         }
@@ -785,7 +814,8 @@ impl Answer {
 
     /// Returns the answer as it is told, no secret in a name: what the check
     /// for secrets found said behind the rest, however the run ended, and the
-    /// line that repeats the import last.
+    /// line that repeats the import last, but for what a reader of the project
+    /// needs, which stands together at the end.
     fn told(mut self, own: Own<'_>) -> Answer {
         self.names_the_copies();
         self.said.extend(self.left_over.take());
@@ -796,6 +826,7 @@ impl Answer {
         }
         self.said.append(&mut self.found);
         self.said.extend(self.says_how_to_repeat());
+        self.said.extend(self.closes.iter().cloned());
         let lines = [self.next.as_ref().and_then(|next| self.line_of(next)), self.line_of(&Next::Begin)];
         let paths = self.sent.iter().map(|sent| &sent.path).chain(&self.differing_files).chain(self.since.iter().flat_map(Since::paths));
         let rows = self.kept_files.iter().map(Row::line);
@@ -823,9 +854,9 @@ impl Answer {
     }
 
     /// Returns the answer with one line more behind the others, but ahead of
-    /// the one that repeats the import, which stays the last.
+    /// the one that repeats the import and of those behind it, which stay the last.
     pub fn with(mut self, line: Option<String>) -> Answer {
-        let last = self.said.len().saturating_sub(usize::from(self.repeat_line().is_some()));
+        let last = self.said.len().saturating_sub(usize::from(self.repeat_line().is_some()) + self.closes.len());
         self.said.splice(last..last, line);
         self
     }
@@ -919,6 +950,11 @@ impl Answer {
         put("repeat", json!(repeat));
         put("next", json!(self.next.as_ref().zip(self.next_line()).map(|(next, command)| json!({"command": command, "same": self.is_the_same(next), "whole": whole(next)}))));
         let (by, git) = self.built.clone().unwrap_or_else(|| (String::new(), None));
+        // Of a line that takes no key: what holds a secret is struck out of it as out
+        // of any other.
+        if let Some(command) = &self.taken_by {
+            put("taken_by", json!({"command": command, "key": false, "account": false}));
+        }
         put("by", if by.is_empty() { Value::Null } else { json!(by) });
         put("git_version", json!(git.or_else(|| self.git_version().map(str::to_string))));
         put("stopped_by", if self.ending == Ending::Refused && self.ends_at_its_plan() { the_check() } else { Value::Null });
@@ -1018,10 +1054,18 @@ struct Run<'r> {
     designation: Option<String>,
     /// Whether the board is read as a stranger reads it.
     stranger: bool,
+    /// Where the board stands for those who read it, and the origin that others reach
+    /// it at, once a published import has asked.
+    reached: Option<(Result<Venue, String>, String)>,
     /// Whether a typed word ended uploads on the way to the plan.
     ended_uploads: bool,
     /// Whether this run sent a file, or may have.
     sent_any: bool,
+    /// The files that this run sent, by what they hold.
+    sent_now: BTreeSet<Stored>,
+    /// How many bytes of the files that the board listed ahead of the last sending a cell
+    /// named, where that was read.
+    placed_before: Option<u64>,
     /// Whether the seat was told that words go public from here on.
     said_public: bool,
     seat: &'r mut dyn Seat,
@@ -1073,8 +1117,11 @@ impl<'r> Run<'r> {
             yes: wanted.yes.clone(),
             designation: None,
             stranger: false,
+            reached: None,
             ended_uploads: false,
             sent_any: false,
+            sent_now: BTreeSet::new(),
+            placed_before: None,
             said_public: false,
             seat,
             filesystem,

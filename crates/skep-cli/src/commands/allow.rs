@@ -40,6 +40,7 @@ use skep_client::allow::Lines;
 use skep_client::board::{Board, Scope};
 use skep_client::ceremony::allow_line::{a_line_of, take_back, write, Before, Named, NoPlace, NotALine, Place, Readers, TakenBack, Unfinished, Written};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
+use skep_client::derive::{makes_the_home, MakesTheHome};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::leak_gate::{none_found, OwnSecrets};
 use skep_client::media::MAX_FILE_BYTES;
@@ -254,10 +255,13 @@ impl Act<'_> {
     fn allow(&self, key: &str) -> Result<(), Stop> {
         let place = Place::of(self.board, self.session.account()).map_err(|why| no_place(why, self.asked))?;
         if !place.has_a_home(self.board, self.session.token())? {
-            return Err(refused(format!(
-                "account {} has no first document yet, which is where its owner's lines stand: run `skep bind` first; it makes one. Nothing was written",
-                place.account()
-            )));
+            let account = place.account();
+            let act = match makes_the_home(self.board, self.board.health()?.claimant(), account)? {
+                MakesTheHome::Claim => format!("the claim of this board was cut short before it made one: `skep claim --board {}`, typed again, finishes it", self.board.dialed()),
+                MakesTheHome::Hire(owner) => format!("its hire was cut short before it made one: the `skep hire` that began it, typed again by its owner {owner}, finishes it"),
+                MakesTheHome::Bind { account, principal } => format!("run `skep bind --account {account}{} --board {}` first; it makes one", principal.map_or_else(String::new, |principal| format!(" --principal {principal}")), self.board.dialed()),
+            };
+            return Err(refused(format!("account {account} has no first document yet, which is where its owner's lines stand: {act}. Nothing was written")));
         }
         let lines = place.lines(self.board, self.session.token())?;
         let found = self.look(&lines)?;
@@ -377,6 +381,7 @@ impl Act<'_> {
             "places": value.map(places).unwrap_or_default(),
             "stopped": taken.unlike.is_empty().then_some(true),
             "not_compared": taken.unlike.iter().map(ToString::to_string).collect::<Vec<String>>(),
+            "stays": STAYS_PUBLIC,
             "next": null,
         });
         data_verbatim(document.to_string().as_bytes())?;
@@ -384,13 +389,18 @@ impl Act<'_> {
     }
 }
 
+/// What a line that is taken back leaves as it is, said wherever one is.
+const STAYS_PUBLIC: &str = "That stops only what comes after: what was published while the line stood stays public for good. Where the value is a secret that still works, make it useless where it was issued: revoke it there, or change it.";
+
 /// Returns what is said once a line stands no more, with the value it was for where
 /// that was found. That the value is stopped is said only where it is known: a line
 /// under another key may be for it too.
 fn taken_back_said(TakenBack { line, now, unlike }: &TakenBack, value: Option<&Value>) -> String {
     let of = value.map_or_else(String::new, |value| format!(", which let pass {} at {}", value.told(), places(value).join(" and at ")));
     let done = if *now { "is taken back" } else { "was taken back before" };
-    let stays = if *now { "What was published while it stood stays public." } else { "Nothing was written." };
+    // Also of a line that was taken back before: whoever types it once more may have
+    // learnt only now that the value is alive.
+    let stays = format!("{} {STAYS_PUBLIC}", if *now { "" } else { "Nothing was written." }).trim_start().to_string();
     if unlike.is_empty() {
         let since = if *now { "that value is stopped again from now on" } else { "that value is stopped" };
         return format!("The line {line}{of} {done}: {since}. {stays}");

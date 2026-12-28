@@ -39,7 +39,17 @@ made public. The records it holds — your keys, your claim, the grants you
 issue — stand as records of their own, so removing the text one names does
 not remove it. This notebook is local forever; public work happens in an
 org, and that venue is not reachable on any board today — this board can
-never become one when they open. The page `skepd` serves is a READER: it
+never become one when they open.
+
+You can publish on it all the same, a page or a whole project, and who reads
+what you publish turns on where the board stands. On a notebook it is whatever
+can reach the notebook: this device alone while its daemon is bound to
+loopback, and each device of a network that you bind it to; it is never part of
+the public world. On a board that is served under a name it is anyone, with an
+account there or with none. On either what is published can never be taken back.
+Publishing a project, below, has the lines.
+
+The page `skepd` serves is a READER: it
 holds no keys, opens no sessions, writes nothing, and does not verify
 signatures. A person acts from the `skep` command (`crates/skep-cli`:
 `skep keygen` makes the device key, `skep claim` runs the ceremony) or
@@ -53,24 +63,84 @@ are commands too: `skep enroll` adds a device from one already signed in,
 previewed, typed confirmation, `skep recover --anchor-lost` replaces a lost
 paper under the surviving one, and `skep handoff` with `skep accept` give a
 subdivision to another party. `skep import <folder> --published --git
-<revision>` publishes a git commit as a project that anyone reads for good:
-it shows its whole plan and waits for a yes to exactly that. With `--private`
+<revision>` publishes a git commit as a project, for good: it shows its whole
+plan and waits for a yes to exactly that. With `--private`
 it brings a project's files, from a folder or a commit, onto a board as a
 private tree, a look to read and not to work in. `--dry-run` shows first what
 would come in, what would be left out and who could read it; `skep trees`
 lists the trees an account holds; and
 `skep export <tree> <folder>` writes a tree's files out again, for a build or
-a test, and later brings the folder up to date.
+a test, and later brings the folder up to date. `skep help` lists every
+command, and `skep help <command>` says what one does and which flags it has.
+
+## Publishing a project
+
+Typed in this order, in a clone of this repository, these lines make a board of
+your own on this machine and publish a project on it. The board is one to try
+with: `rm -rf ./board` throws it away, and with it all that was published there.
+
+`--release` builds each program once, which takes some minutes, and the acts are
+quick from then on: without it a project the size of this one takes many times as
+long to publish. The lines that skep itself prints begin with `skep`, which is
+`./target/release/skep` in this clone.
+
+1. Start the daemon, in a terminal of its own, which it keeps:
+
+   ```
+   cargo run --release -p skepd -- --data-dir ./board --create --origin http://127.0.0.1:8642
+   ```
+
+   `--create` begins the board, so a later start leaves it out. `--origin` names
+   the origin that the board is reached at: a board that is claimed with none
+   refuses every signed act, a publication among them, until it is started with
+   one.
+
+2. In a second terminal make this device's key. It asks for the device's name:
+
+   ```
+   cargo run --release -p skep-cli --bin skep -- keygen
+   ```
+
+3. Claim the board, which makes your account there. It asks for two names and
+   two folders for the anchor files, the way back in where the key is lost: keep
+   the two apart, and never under `~/.skep`.
+
+   ```
+   cargo run --release -p skep-cli --bin skep -- claim --board http://127.0.0.1:8642
+   ```
+
+   A claim that was cut short is finished by the same line.
+
+4. Look at what a project would publish, with nothing sent or written. The key
+   that a test of this repository uses stops the check for secrets, so the line
+   leaves its file out:
+
+   ```
+   cargo run --release -p skep-cli --bin skep -- import . --published --git HEAD --exclude /crates/skepd/tests/fixtures/tls-front-test-key.pem --dry-run --board http://127.0.0.1:8642
+   ```
+
+5. Publish it, by the same line without `--dry-run`. It shows the plan again and
+   waits until you type `publish`:
+
+   ```
+   cargo run --release -p skep-cli --bin skep -- import . --published --git HEAD --exclude /crates/skepd/tests/fixtures/tls-front-test-key.pem --board http://127.0.0.1:8642
+   ```
+
+The answer ends with the project's address, who can read it, and the line by
+which anybody writes its files out, with no key and no account. This build can
+change nothing of a project once it stands: a later commit goes out as another
+project beside it. A file that should not have gone out stays readable, so a
+secret in it is to be made useless where it was issued.
 
 ## Running a daemon for frontend development
 
 Build and run the daemon on loopback against a throwaway board:
 
 ```
-cargo run -p skepd -- --data-dir ./board --origin http://127.0.0.1:8642
+cargo run -p skepd -- --data-dir ./board --create --origin http://127.0.0.1:8642
 ```
 
-The daemon listens on 127.0.0.1:8642 only — `--bind`'s default, which only
+`--create` begins the board: a later start leaves it out. The daemon listens on 127.0.0.1:8642 only — `--bind`'s default, which only
 the hosted image below widens. The board is UNCLAIMED until you
 claim it, and while it is unclaimed anything that can reach the port can take
 it: never forward the port before the claim. Claim it from the `skep` command
@@ -292,8 +362,10 @@ with a README and the two license texts:
   never on a notebook.
 
 Each answers `--version` with the crate version and the commit it was
-built from — `skepd 0.1.0 (a1b2c3d4e5f6)` — and a developer's own build
-answers `(unknown)` there. Check a download before running anything
+built from — `skepd 0.1.0 (a1b2c3d4e5f6)`. In a developer's own build
+`skep` names the commit of the clone it was built in, or `(of no commit)`
+where the clone has changes that none holds, as the records it writes do;
+the other three answer `(unknown)`. Check a download before running anything
 from it:
 
 ```

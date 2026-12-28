@@ -1312,7 +1312,7 @@ impl Shell {
             }
             R::WindowPartsOwed { parts, misfits, given } => Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &misfits, json!([]), json!([]))),
             R::SessionEnded(_) => self.died(session),
-            R::Halt(h) => Refusal::from(h),
+            R::Halt(h) | R::OfAProject(h) => Refusal::from(h),
         }
     }
 

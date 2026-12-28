@@ -251,6 +251,9 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
     } else {
         say(person, "AUTH-5.85", "every edit to this page, including what you later remove, is public history — and the records this page holds (your keys, the grants you issue) stand as records of their own, so removing the text one names does not remove it: the record stays in force, and the version you removed it from remains readable");
     }
+    if let Ok(venue) = health.venue(board.dialed()) {
+        say(person, "PUB-1965", venue.published_here());
+    }
     // The reply, string (vii) per arm, with `skep bind` and what skipping it
     // costs.
     let keep = if declined_pair { "Keep this somewhere you control" } else { "Keep this with your papers" };

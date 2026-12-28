@@ -2,6 +2,7 @@
 //! the folder that the project is proven in; and what a person's yes outlives.
 
 use super::*;
+use skep_client::derive::principal_of;
 
 /// Asks that a published import is refused with nothing sent, at a dry run and at the
 /// act, and returns what the act said.
@@ -51,6 +52,9 @@ fn what_cannot_be_published_is_refused_before_anything_is_sent() {
         let wanted = excluding(&publishes(&folder, &commit), &["/logo.png"]);
         let said = refused(&bench, &wanted, theirs(&homeless), "no home");
         assert!(said.contains("has no home page yet") && said.contains("`skep bind`"), "{said}");
+        // That act takes the principal off its line alone.
+        let (told, _) = bench.made_as(&wanted, passes(), &mut theirs(&homeless)());
+        assert_eq!(told.next, Some(Next::Bind { account: homeless.account.clone(), principal: Some(homeless.principal) }));
         // One that has its home publishes under its own name.
         let hand = theirs(&homed);
         let (asked, _) = bench.made_as(&wanted, passes(), &mut hand());
@@ -199,6 +203,13 @@ fn a_look_of_the_commit_stands_beside_the_plan_and_stays() {
         let said = |wanted: &Wanted| bench.made_as(wanted, passes(), &mut owner(&bench)).0.plan.expect("a plan").said().join("\n");
         let same = said(&publishes(&folder, "main"));
         assert!(same.contains(&format!("{look}, is of this commit. Since then have come: empty.")), "{same}");
+        // One whose record this build cannot go by is named all the same, with why.
+        let odd: Judge = Box::new(|line, _| if line.starts_with("POST /op") { Fate::Respelled("\\\"act\\\":\\\"first_import\\\"", "\\\"act\\\":\\\"first_import\\\",\\\"folded\\\":true") } else { Fate::Passes });
+        let (odd, _) = bench.made_as(&publishes(&folder, "main"), odd, &mut owner(&bench));
+        let (plan, plain) = (odd.plan.expect("a plan"), bench.made_as(&publishes(&folder, "main"), passes(), &mut owner(&bench)).0.plan.expect("a plan"));
+        let told = plan.said().join("\n");
+        assert!(told.contains(&format!("{look}, is of this commit. What has come, changed or gone since is not known: its record holds a member that this build does not know, `folded`.")), "{told}");
+        assert_ne!(plan.digest().expect("a digest"), plain.digest().expect("a digest"), "what is said of it is agreed to");
         put(&folder.join("empty"), b"later\n");
         commits(&folder);
         let later = said(&publishes(&folder, "main"));
@@ -226,4 +237,23 @@ fn a_session_with_no_key_to_sign_by_publishes_nothing() {
             assert!(said.contains("no key to sign by") && said.contains("by this run") && !said.contains("Nothing was published"), "{said}");
         }
     });
+}
+
+/// AN ACCOUNT THAT IS NOBODY'S OWN IS TOLD FOR WHAT IT IS: the space that an account keeps
+/// for its agents, as which its owner's key signs in too. The plan of a project and of a
+/// look says whose space it is and how to write as its owner, and that of the owner's own
+/// account says neither.
+#[test]
+fn an_import_into_the_space_of_ones_agents_says_whose_it_is() {
+    let bench = Bench::new();
+    let (board, (folder, commit)) = (bench.board(), little_project(&bench, "made"));
+    let space = principal_of(&board, "1.0.1.1").expect("the read").expect("the claim makes one");
+    for wanted in [publishes(&folder, &commit), look_at(&folder)] {
+        for (principal, is_a_space) in [(1, false), (space, true)] {
+            let (shown, _) = bench.made_as(&dry(&wanted), passes(), &mut Hand { principal, ..owner(&bench) });
+            let said = shown.plan.as_ref().expect("a plan").rows().join("\n");
+            assert_eq!(said.contains("as 1.0.1.1, which is no account of a person's own: it is the space that 1.0.1 keeps for its agents"), is_a_space, "principal {principal}: {said}");
+            assert_eq!(said.contains("give the principal of 1.0.1 by `--principal`"), is_a_space, "principal {principal}: {said}");
+        }
+    }
 }

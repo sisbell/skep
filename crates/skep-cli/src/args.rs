@@ -64,6 +64,10 @@ use skep_client::board::Token;
 use skep_client::resolve::RootHint;
 use skep_client::Origin;
 
+// By its own path, since the dev binary's root loads this file by one.
+#[path = "args/help.rs"]
+mod help;
+
 /// The variable that names the board where `--board` does not.
 pub const BOARD_VARIABLE: &str = "SKEP_BOARD";
 
@@ -95,6 +99,9 @@ impl std::error::Error for Usage {}
 #[derive(Debug)]
 pub enum Parsed<C = Command> {
     Help,
+    /// The help of one command, which `help <command>` and the command's own
+    /// `--help` ask for, or what skep says of a word of git's: its text.
+    HelpOf(String),
     /// `--version`: the line [`version_line`] renders for the program.
     ///
     /// The program is the one whose grammar read the flag, and the root
@@ -112,23 +119,26 @@ pub fn built_from() -> Option<&'static str> {
     Some(env!("SKEP_BUILT_FROM")).filter(|commit| !commit.is_empty())
 }
 
-/// Returns the `--version` line: `<program> <crate version> (<commit>)`.
+/// Returns the `--version` line: `<program> <crate version> (<commit>)`, or
+/// `(of no commit)` where none holds what was built.
 ///
-/// The version is the one Cargo compiled in, and the commit the one the
-/// build named through `SKEP_GIT_SHA`, `unknown` where it named none, as a
-/// developer's own `cargo build` does. Both are read at compile time, so
-/// the run consults no file and no variable. `scripts/release-pack.sh` sets
-/// the variable to the tree's commit, twelve characters, and
-/// `scripts/release-check.sh` holds the shipped binaries to one version and
-/// one commit; the Dockerfile's builder sets it from its `REVISION` build
-/// argument, cut the same way, so the sidecar's `skep --version` names the
-/// commit its image's label names.
+/// The commit is the one that a record written by this program names
+/// ([`built_from`]), so whoever holds a record can tell whether this is the build
+/// that wrote it. A release's four programs answer one line, which
+/// `scripts/release-check.sh` holds them to: `scripts/release-pack.sh` names the
+/// tree's commit to the build through `SKEP_GIT_SHA`, twelve characters, and the
+/// Dockerfile's builder does from its `REVISION` build argument, cut the same way.
+/// Where that variable names no commit, as a release rehearsed over a changed tree
+/// has it, the line gives its words as the other programs do, and a record says that
+/// it is of no commit.
 fn version_line(program: &str) -> String {
-    format!(
-        "{program} {} ({})",
-        env!("CARGO_PKG_VERSION"),
-        option_env!("SKEP_GIT_SHA").unwrap_or("unknown")
-    )
+    let named = option_env!("SKEP_GIT_SHA").filter(|named| !named.is_empty());
+    format!("{program} {} ({})", env!("CARGO_PKG_VERSION"), built_from().or(named).unwrap_or("of no commit"))
+}
+
+/// Returns as much of `text`, an argument, as a refusal repeats.
+fn clipped(text: &str) -> &str {
+    text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
 /// One of the twenty-nine commands: the verb a command line opens with.
@@ -662,6 +672,8 @@ const GRAMMAR: [Row<Command>; 29] = [
 pub const HELP: &str = "\
 usage: skep <command> [flags]
 
+`skep help <command>` gives the help of one command alone, with its flags.
+
   keygen       generate one DEVICE key into the store; --payload prints its
                enrollment record; --anchors runs the door-side backup moment
   claim        claim a board: the notebook walk (a person door), or
@@ -1024,7 +1036,9 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         restore and allow print one always, so the flag
                         changes nothing there)
   --version             this program's version and the commit it was
-                        built from, one line on stdout
+                        built from, the one that a record it writes names;
+                        or that no commit holds what was built; one line on
+                        stdout
   keygen:   [--payload]  [--anchors, and with it  [--paper]
             [--anchor-label <l>]... (two at most)
             [--anchor-out <dir>]... (one per anchor, two at most)]
@@ -1211,6 +1225,11 @@ struct Grammar<C: 'static> {
     rows: &'static [Row<C>],
     global: &'static [&'static str],
     every: &'static [&'static str],
+    /// The help of one of its commands; `None` where the program has one help for
+    /// all of them.
+    help_of: Option<fn(C) -> String>,
+    /// What it says of a word that is none of its commands, where it says anything.
+    help_of_a_word: fn(&str) -> Option<String>,
 }
 
 impl<C> Grammar<C> {
@@ -1238,7 +1257,7 @@ impl<C> Grammar<C> {
 ///
 /// It holds [`GRAMMAR`]'s rows, [`GLOBAL`]'s flags and `--json`.
 const SKEP: Grammar<Command> =
-    Grammar { program: "skep", rows: &GRAMMAR, global: &GLOBAL, every: &["--json"] };
+    Grammar { program: "skep", rows: &GRAMMAR, global: &GLOBAL, every: &["--json"], help_of: Some(help::of), help_of_a_word: help::of_gits };
 
 /// Parses the `skep` command line after the program's name.
 ///
@@ -1284,8 +1303,14 @@ fn parse_under<C: Copy + fmt::Display>(
     let Some(first) = argv.next().map(text).transpose()? else {
         return Err(Usage("a command is required".into()));
     };
+    let help_of = |command: C| grammar.help_of.map_or(Parsed::Help, |of| Parsed::HelpOf(of(command)));
     if first == "--help" || first == "-h" || first == "help" {
-        return Ok(Parsed::Help);
+        // What the help is asked of: a command, or a word of git's.
+        let Some(of) = argv.next().map(text).transpose()?.filter(|of| !of.starts_with('-')) else { return Ok(Parsed::Help) };
+        return match grammar.rows.iter().find(|row| row.command.to_string() == of) {
+            Some(row) => Ok(help_of(row.command)),
+            None => (grammar.help_of_a_word)(&of).map(Parsed::HelpOf).ok_or_else(|| Usage(format!("no help stands for `{}`: it is no command", clipped(&of)))),
+        };
     }
     if first == "--version" {
         return Ok(Parsed::Version(version_line(grammar.program)));
@@ -1315,7 +1340,7 @@ fn parse_under<C: Copy + fmt::Display>(
             return Err(Usage(format!("`{arg}` takes no value")));
         }
         if flag == "--help" || flag == "-h" {
-            return Ok(Parsed::Help);
+            return Ok(help_of(row.command));
         }
         if flag == "--version" {
             return Ok(Parsed::Version(version_line(grammar.program)));
@@ -1813,7 +1838,7 @@ pub mod dev {
     ];
 
     const DEV: Grammar<DevCommand> =
-        Grammar { program: "skep-dev", rows: &GRAMMAR, global: &GLOBAL, every: &[] };
+        Grammar { program: "skep-dev", rows: &GRAMMAR, global: &GLOBAL, every: &[], help_of: None, help_of_a_word: |_| None };
 
     /// The help text: the two verbs, and the flags each takes.
     ///

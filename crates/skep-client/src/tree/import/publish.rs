@@ -21,8 +21,8 @@
 //! 5. the tree is minted, and designated from the owner's document 1: nothing is
 //!    public before;
 //! 6. the record goes out, part by part, the tree's title with the first;
-//! 7. each file gets its page, with its name in the one write (`signed`); then the
-//!    symlinks are named, and the pieces made;
+//! 7. each file gets its page, with its name in the one write (`signed`), and each
+//!    symlink its name, in the order of the paths; then the pieces are made;
 //! 8. all of it is read back as a stranger reads it and held to the source, and
 //!    written into the folder of the proof and held to it there;
 //! 9. the designation is read again, the snapshot written, and read back.
@@ -36,7 +36,10 @@
 //! finishes it, from the board alone and by the record's own options
 //! (TREE-RECORD-1380, TREE-RECORD-1426); it waits for a yes of its own.
 
+use std::path::Path;
+
 use super::checks::rule_of;
+use super::doing;
 use super::ended::Out;
 use super::goes_on::Found;
 use super::proof::Proof;
@@ -49,16 +52,18 @@ use super::{Act, Ending, Next, Run, Step, Stop, Word};
 use crate::address::account_of;
 use crate::allow::Lines;
 use crate::board::frames::{self, T_CORRESPONDENCE};
-use crate::board::Health;
+use crate::board::{Health, Venue};
 use crate::leak_gate::Answer as Judged;
 use crate::publication::StoredIspan;
 use crate::tree::home::{self, Listed};
-use crate::tree::plan::public::taken_out_later;
+use crate::tree::export::a_folders_name;
+use crate::tree::plan::afterwards::{nothing_changes_it, taken_out_later};
 use crate::tree::plan::whole::RecordWords;
 use crate::tree::plan::Plan;
 use crate::tree::read::{home_of, Asked, Statement};
 use crate::tree::source::{shown, Content, Origin};
 use crate::tree::state::Tree;
+use crate::tree::typed::{Settings, Typed};
 
 /// What a yes is given to, and what goes out under it.
 pub(super) struct Planned {
@@ -95,7 +100,9 @@ impl Run<'_> {
     /// Makes a published import, goes on with one, or shows its plan.
     pub(super) fn publishes(&mut self, health: &Health) -> Result<(), Stop> {
         self.answer.public.import = Of::AProject;
+        self.reached = Some((health.venue(self.board.dialed()).map_err(|halt| halt.in_a_line()), health.reached_at(self.board.dialed())));
         let mut before: Option<Box<Plan>> = None;
+        self.seat.doing(Some(doing::PLANS));
         let Planned { plan, words, resumes } = loop {
             let Way::Do(planned) = self.way_to_publish(health)? else { return Ok(()) };
             self.answer.found_in(&planned.plan);
@@ -119,6 +126,7 @@ impl Run<'_> {
             }
             self.asks_for_a_yes(&planned.plan, &moved, before.is_some())?;
             (self.yes, before) = (Some(digest), Some(planned.plan));
+            self.seat.doing(Some(doing::PLANS_AGAIN));
         };
         let goes_on = resumes.is_some();
         self.seat.begins();
@@ -156,6 +164,7 @@ impl Run<'_> {
             self.tell("The word that ended the uploads was no yes to this. The plan comes first, and then the yes.");
         }
         self.show(plan);
+        self.seat.doing(None);
         match self.seat.says_yes(if plan.goes_on_with.is_some() { Word::GoesOn } else { Word::Publishes }) {
             true => Ok(()),
             false => Err(Stop::Declined),
@@ -176,16 +185,25 @@ impl Run<'_> {
     /// failed.
     fn steps_in_public(&mut self, mut plan: Plan, words: &RecordWords, resumes: Option<Resumes>) -> Result<(), Stop> {
         self.answer.plan = Some(Box::new(plan.clone()));
-        Proof::made(self.wanted.proof.as_deref())?.tried(&plan, self.filesystem)?;
+        self.seat.doing(Some(doing::TRIES));
+        let proof = Proof::made(self.wanted.proof.as_deref())?;
+        for line in proof.others_left() {
+            self.tell(&line);
+        }
+        proof.tried(&plan, self.filesystem)?;
+        drop(proof);
         self.goes_on()?;
+        self.seat.doing(Some(doing::SENDS));
         self.send_files(&plan)?;
 
+        self.seat.doing(Some(doing::GATHERS));
         let (mut draft, mut staged) = self.staging_draft(resumes.as_ref(), words, plan.words.positions)?;
         let from = resumes.as_ref().map_or(0, |resumes| resumes.head.extent);
         let first = plan.editions.iter().flatten().map(|edition| edition.positions.end).find(|end| *end > from).unwrap_or(plan.words.positions);
         if from + staged.width < first {
             self.stage_part(&mut draft, &plan, words, from + staged.width..first, &mut staged)?;
         }
+        self.seat.doing(Some(doing::JUDGES));
         let (tree, mut judged, head) = match resumes {
             Some(Resumes { tree, designation, head, .. }) => {
                 let judged = self.judged_again(&mut plan, words, head.extent)?;
@@ -198,8 +216,10 @@ impl Run<'_> {
             }
         };
         self.answer.step = Step::Words;
+        self.seat.doing(Some(doing::PUBLISHES));
         let head = self.publish_words(&tree, &plan, words, &mut judged, &mut draft, &mut staged, head)?;
         self.answer.step = Step::Names;
+        self.seat.doing(Some(doing::PAGES));
         let stood = self.stood(&head)?;
         let (versions, found) = self.make_pages(&tree, &plan, &stood)?;
         self.answer.step = Step::State;
@@ -207,6 +227,7 @@ impl Run<'_> {
         let others = self.seal_in_public(&tree, &plan, &stood, &versions, &names)?;
         self.answer.ending = Ending::Landed;
         self.answer.said = self.said_in_public(&plan, others);
+        self.tells_a_reader(&tree, Some(&plan.label));
         self.answer.plan = Some(Box::new(plan));
         Ok(())
     }
@@ -351,6 +372,7 @@ impl Run<'_> {
     /// only then writes the snapshot that makes it one.
     fn seal_in_public(&mut self, tree: &str, plan: &Plan, words: &Stood, versions: &[Option<String>], names: &[String]) -> Result<Option<String>, Stop> {
         let proof = Proof::made(self.wanted.proof.as_deref())?;
+        self.seat.doing(Some(doing::READS_BACK));
         let designation = self.designation.clone().unwrap_or_default();
         self.stranger = true;
         let sealed = self.seal(tree, &designation, plan, words, versions, names, Some(&proof));
@@ -419,11 +441,41 @@ impl Run<'_> {
         }
         said.extend(self.answer.public.made_again().map(|line| format!("{line} The project's state names one for each file.")));
         said.push(match &read.reference {
-            Some(reference) => format!("It follows {}: a commit there comes in when somebody runs `skep sync`, which this build does not have yet. While it follows that branch no change can be begun in it in skep.", shown(reference)),
-            None => "It follows no branch, and is changed in skep.".to_string(),
+            Some(reference) => format!("It follows {}.", shown(reference)),
+            None => "It follows no branch.".to_string(),
         });
+        said.push(nothing_changes_it(&plan.another_beside_it(read)));
         said.push(taken_out_later(read.reference.is_some(), &read.root, &read.commit, Some(tree)));
         said
+    }
+
+    /// Notes what stands at the end of the answer over the published project `tree`,
+    /// called `label`, all of it together (SOURCE-CLIENT-1308, PUB-1965): which project
+    /// it is and on which board, who can read it, that this takes no key and no
+    /// account, and the line by which another writes its files out.
+    ///
+    /// The line names the board as others reach it and nothing else of this machine;
+    /// and no folder, but where what the project is called is no name for one.
+    pub(super) fn tells_a_reader(&mut self, tree: &str, label: Option<&[u8]>) {
+        let Some((venue, at)) = &self.reached else { return };
+        let board = Settings { board: Some(at.clone()), ..Settings::default() };
+        let named = label.and_then(a_folders_name).is_some();
+        let line = Typed::over(Path::new(""), None, board).exports_for_another(tree, if named { None } else { Some("project") });
+        let name = label.map_or_else(String::new, |label| format!("{}, ", shown(label)));
+        let who = match venue {
+            Ok(venue) => format!("Published there for good: {}.", venue.who_reads()),
+            Err(why) => format!("Published there for good: anyone who can reach that board can read it. Whether it is a notebook, which this device alone may reach, is not known: {why}."),
+        };
+        let mut closes = vec![
+            format!("Your project: {name}{tree}, on the board {at}. {who}"),
+            format!("It takes no key and no account. Whoever wants its files types, in a folder of theirs: `{line}`."),
+        ];
+        closes.extend(match venue {
+            Ok(Venue::Notebook { on_a_network: false }) => Some(format!("That line works on this device and on no other, since the notebook at {at} is bound to no network. To give the files to somebody elsewhere, type it yourself and send them the folder that it makes.")),
+            Ok(Venue::Notebook { on_a_network: true }) => Some(format!("That line works wherever {at} can be reached: on the network that its owner bound this notebook to, and nowhere else.")),
+            _ => None,
+        });
+        (self.answer.closes, self.answer.taken_by) = (closes, Some(line));
     }
 }
 

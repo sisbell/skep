@@ -29,7 +29,7 @@ use skep_git::Repository;
 
 use super::ended::Then;
 use super::{first_line, Lies, Run, Seat, Sent, Stop};
-use crate::media::upload::{deposits, Deposits, SendFault, Sender, Why};
+use crate::media::upload::{deposits, Deposit, Deposits, SendFault, Sender, Why};
 use crate::media::Patience;
 use crate::tree::plan::Plan;
 use crate::tree::record;
@@ -264,6 +264,8 @@ impl Run<'_> {
             is_told.then(|| Sent { path: entries[*k].path.clone(), size: content.1, expires, lies, content })
         };
         let now: Vec<Sent> = contents.iter().filter_map(standing).collect();
+        self.placed_before = before.map(|before| placed_of(before, |_| false));
+        self.sent_now.extend(done.iter().filter_map(|k| uploaded(&entries[*k])).map(|cell| (cell.hash, cell.size)));
         self.sent_any |= !done.is_empty() || trying.is_some() && !matches!(sent, Err(Stop::SessionEnded));
         self.answer.sent.retain(|sent| now.iter().all(|now| now.content != sent.content));
         self.answer.sent.extend(now);
@@ -287,26 +289,28 @@ impl Run<'_> {
         self.answer.sent.iter_mut().filter(|sent| ends(&sent.path).is_some_and(|end| end <= reach)).for_each(|sent| sent.lies = Lies::PerhapsPlaced);
     }
 
-    /// Strikes from what the answer lists as not yet placed each file that a
-    /// record of another tree of the account names: it is there for good, and no
+    /// Says of each file that the answer lists as not yet placed whether a record of
+    /// another tree of the account may name it: such a one is there for good, and no
     /// lease of it counts any more (MEDIA-1369).
     ///
-    /// The board lists such a file while its lease lasts, and its own sum of what
-    /// is not placed says whether there is any. Where that does not read, nothing
-    /// is struck.
-    pub(super) fn passes_over_what_others_name(&mut self) {
+    /// The board lists such a file while its lease lasts, and its own sum of what is
+    /// not placed says how many bytes of the listed ones are. Which they are only the
+    /// records of the other trees would say, whole, and a run that failed is not held
+    /// up for those. So a file is taken for not placed where the sum alone says it: it
+    /// is larger than all that is placed, or this run sent it and the sum of what is
+    /// placed did not move. Of any other it is said that this was not looked at. Where
+    /// the sum does not read, nothing more is said.
+    pub(super) fn asks_whether_others_name_one(&mut self) {
         if !self.answer.sent.iter().any(|sent| sent.lies == Lies::Unplaced && sent.expires.is_some()) {
             return;
         }
         let Ok(now) = deposits(self.board, Some(self.token)) else { return };
-        let begun: u64 = now.uploads.iter().map(|open| open.offset).sum();
-        let listed: u64 = now.deposits.iter().filter(|deposit| !deposit.lapsed).map(|deposit| deposit.size).sum();
-        if listed == now.pending.saturating_sub(begun) {
-            return;
-        }
-        let others = self.placed_elsewhere(self.answer.tree.as_deref().unwrap_or_default());
-        self.answer.sent.retain(|sent| sent.lies != Lies::Unplaced || !others.contains(&sent.content));
-        self.answer.placed.extend(others);
+        let own = |deposit: &Deposit| self.answer.placed.contains(&(deposit.hash, deposit.size));
+        let placed = placed_of(&now, own);
+        let as_before = self.placed_before.is_some_and(|before| placed <= before);
+        let sent_now = &self.sent_now;
+        let perhaps = |sent: &Sent| sent.lies == Lies::Unplaced && sent.size <= placed && !(as_before && sent_now.contains(&sent.content));
+        self.answer.sent.iter_mut().filter(|sent| perhaps(sent)).for_each(|sent| sent.lies = Lies::PerhapsAnothers);
     }
 
     /// Sends the files at `to_send`: each that the board took goes to `done`,
@@ -354,6 +358,16 @@ impl Run<'_> {
             Ok(())
         })
     }
+}
+
+/// Returns how many bytes of the files that `deposits` lists a cell of the account's
+/// names, those that `own` picks not counted.
+fn placed_of(deposits: &Deposits, own: impl Fn(&Deposit) -> bool) -> u64 {
+    let begun: u64 = deposits.uploads.iter().map(|open| open.offset).sum();
+    let standing = || deposits.deposits.iter().filter(|deposit| !deposit.lapsed);
+    let listed: u64 = standing().map(|deposit| deposit.size).sum();
+    let owns: u64 = standing().filter(|deposit| own(deposit)).map(|deposit| deposit.size).sum();
+    listed.saturating_sub(deposits.pending.saturating_sub(begun)).saturating_sub(owns)
 }
 
 /// Returns the stop of a send that failed, `what` being what it was of.

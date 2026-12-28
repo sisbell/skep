@@ -25,10 +25,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::checks::{commit_id, key_of_source, label_of, listed_with, named_options, nothing_comes_in, past, read_source, rule_of, unknown_member, Stated};
+use super::checks::{commit_id, given_by, key_of_source, label_of, listed_with, named_options, nothing_comes_in, past, read_source, rule_of, unknown_member, Stated};
 use super::ended::{shown_all, Stop, Then};
 use super::goes_on::laid_out;
-use super::public::Of;
+use super::public::{Of, THIS_RUN};
 use super::publish::{words_of, Planned, Way};
 use super::stands::Far;
 use super::staging::took;
@@ -39,10 +39,11 @@ use crate::derive::walk_to_set;
 use crate::leak_gate::Own;
 use crate::sheet::{shell_path, shell_word};
 use crate::tree::home::{self, stated as states, Came, Listed, Unstated};
+use crate::tree::plan::afterwards::NOT_YET;
 use crate::tree::plan::editions::EditionBound;
 use crate::tree::plan::public::{BesideLook, LookOf, Other, Publishing, Stands};
 use crate::tree::plan::{plan, Ground, Plan, Terms, Told};
-use crate::tree::read::{Reached, Statement};
+use crate::tree::read::{OutsideKey, Reached, Statement};
 use crate::tree::source::commit::{branches_of, holds, named_with_its_branch, Branches, NamedBy};
 use crate::tree::source::{shown, Origin, Source};
 use crate::tree::statement as word;
@@ -71,7 +72,7 @@ impl Run<'_> {
         if self.signer.is_none() && !planning {
             return Err(super::signed::no_signer());
         }
-        self.has_a_home()?;
+        self.has_a_home(health)?;
         let key = key_of_source(&self.wanted.source)?;
         let stated = self.trees()?;
         self.of_this_one_and_unread(&stated, &key)?;
@@ -96,7 +97,7 @@ impl Run<'_> {
             self.one_is_whole(listed);
         }
         if goes_on {
-            let Some((listed, statement)) = finished.first() else { return Err(none_to_go_on_with()) };
+            let Some((listed, statement)) = finished.first() else { return Err(self.none_to_go_on_with(&stated, &key)?) };
             self.is_finished(listed, statement);
             return Ok(Way::Nothing);
         }
@@ -149,7 +150,8 @@ impl Run<'_> {
 
     fn plans_to_publish(&mut self, source: Source, label: &[u8], ground: &Ground, told: Told, own: Own<'_>, lines: &dyn Fn() -> Lines) -> Result<Plan, Stop> {
         let terms = Terms { published: true, rule: &self.rule, label, ground, typed: &self.answer.typed, commit: self.wanted.built_from.as_deref(), own, lines, named: self.wanted.name.is_some() };
-        let plan = plan(source, &terms, told, &BTreeMap::new(), &self.bounds).map_err(past)?;
+        let mut plan = plan(source, &terms, told, &BTreeMap::new(), &self.bounds).map_err(past)?;
+        plan.given = given_by(self.wanted);
         self.lines_unasked(&plan);
         Ok(plan)
     }
@@ -202,31 +204,94 @@ impl Run<'_> {
     }
 
     /// Returns the newest finished look of the account at `commit`, or at another
-    /// commit that the repository holds, beside what `source` brings in.
+    /// commit that the repository holds, beside what `source` brings in; and one whose
+    /// record says that much and cannot be gone by further, with why.
     fn beside_a_look(&self, stated: &Stated, commit: &str, source: &Source, own: Own<'_>) -> Result<Option<BesideLook>, Stop> {
-        let mut looks: Vec<(&Listed, &Statement)> = stated.iter().filter_map(|(listed, stated)| if let Some(Ok(statement)) = stated { Some((listed, statement)) } else { None }).filter(|(listed, statement)| !listed.tree.published && listed.came.snapshot().is_some() && statement.commit.is_some()).collect();
+        // What a look is of, with its statement or what is wrong with that.
+        let of = |stated: &'_ Option<Result<Statement, Unstated>>| match stated {
+            Some(Ok(statement)) => Some((statement.commit.clone()?, Ok(statement.clone()))),
+            Some(Err(unread)) => match &unread.key {
+                Some(OutsideKey::Commit { id }) => Some((id.clone(), Err(format!("its statement {}", unread.fault)))),
+                _ => None,
+            },
+            None => None,
+        };
+        let mut looks: Vec<(&Listed, String, Result<Statement, String>)> = stated.iter().filter(|(listed, _)| !listed.tree.published && listed.came.snapshot().is_some()).filter_map(|(listed, stated)| of(stated).map(|(commit, statement)| (listed, commit, statement))).collect();
         // By its snapshot, and never by the tree's own mint (TREE-RECORD-1767).
-        looks.sort_by_key(|(listed, _)| std::cmp::Reverse(listed.came.snapshot().and_then(|(_, at)| at)));
-        let ids: BTreeSet<String> = looks.iter().filter_map(|(_, statement)| statement.commit.clone()).collect();
+        looks.sort_by_key(|(listed, ..)| std::cmp::Reverse(listed.came.snapshot().and_then(|(_, at)| at)));
+        let ids: BTreeSet<String> = looks.iter().map(|(_, commit, _)| commit.clone()).collect();
         let (SourceAt::Folder(folder) | SourceAt::Commit { folder, .. }) = &self.wanted.source;
         let held = holds(folder, &ids).map_err(|refused| Stop::Failed(refused.to_string()))?;
-        let Some((look, statement)) = looks.into_iter().find(|(_, statement)| statement.commit.as_ref().is_some_and(|id| held.contains(id))) else { return Ok(None) };
-        let its_commit = statement.commit.clone().unwrap_or_default();
-        if its_commit != commit {
-            return Ok(Some(BesideLook { listed: look.clone(), of: LookOf::Another(its_commit) }));
+        let Some((look, its_commit, statement)) = looks.into_iter().find(|(_, id, _)| held.contains(id)) else { return Ok(None) };
+        let another = Some(its_commit).filter(|its| its != commit);
+        let not_compared = |why: String| Ok(Some(BesideLook { listed: look.clone(), of: LookOf::NotCompared { another: another.clone(), why } }));
+        let statement = match statement {
+            Ok(statement) => statement,
+            Err(why) => return not_compared(why),
+        };
+        if let Some(member) = statement.unknown.first() {
+            return not_compared(format!("its record holds a member that this build does not know, `{}`", shown(member.as_bytes())));
+        }
+        if let Some(another) = another {
+            return Ok(Some(BesideLook { listed: look.clone(), of: LookOf::Another(another) }));
         }
         let before = match (&statement.key, &look.record) {
             // A folder's look has the list of what it took.
             (Some(crate::tree::read::OutsideKey::Folder { .. }), Some(record)) => self.opening(record)?.took,
-            _ if statement.unknown.is_empty() => Some(took(&read_source(self.wanted, &rule_of(statement), own)?.entries)),
-            _ => None,
+            _ => Some(took(&read_source(self.wanted, &rule_of(&statement), own)?.entries)),
         };
-        let Some(before) = before else { return Ok(None) };
+        let Some(before) = before else { return not_compared("the list of what it took does not read".to_string()) };
         let now = took(&source.entries);
         let come = now.keys().filter(|path| !before.contains_key(*path)).cloned().collect();
         let gone = before.keys().filter(|path| !now.contains_key(*path)).cloned().collect();
         let changed = now.iter().filter(|(path, row)| before.get(*path).is_some_and(|before| !before.same(row))).map(|(path, _)| path.clone()).collect();
         Ok(Some(BesideLook { listed: look.clone(), of: LookOf::Same { come, changed, gone } }))
+    }
+
+    /// Returns the refusal of a continue where nothing of the source `key` names
+    /// stopped: one that was given up is told as that.
+    pub(super) fn none_to_go_on_with(&mut self, stated: &Stated, key: &OutsideKey) -> Result<Stop, Stop> {
+        Ok(self.given_up_before(stated, key)?.unwrap_or_else(none_stopped))
+    }
+
+    /// Returns the refusal of a line that would go on with an import of the source
+    /// `key` names, or give one up, where the newest one of it was given up already:
+    /// nobody goes on with it, and its words stay public (TREE-RECORD-1432).
+    /// `stated` are the projects that are on the list.
+    ///
+    /// # Errors
+    ///
+    /// What fails of a read.
+    pub(super) fn given_up_before(&mut self, stated: &Stated, key: &OutsideKey) -> Result<Option<Stop>, Stop> {
+        let listed: Vec<Listed> = stated.iter().map(|(listed, _)| listed.clone()).collect();
+        let reader = self.reader();
+        let off: Stated = {
+            let off = home::taken_back(&reader, &self.account, &listed)?;
+            let stated_off = states(&reader, &off)?;
+            off.into_iter().zip(stated_off).collect()
+        };
+        let gone: Vec<(Listed, Statement)> = listed_with(&off, key).filter(|(listed, _)| listed.came.is_stopped()).collect();
+        let Some((listed, statement)) = gone.into_iter().max_by_key(|(listed, _)| listed.started.map(|moment| moment.at)) else { return Ok(None) };
+        self.begun_by(&statement, listed.label.as_deref());
+        self.was_given_up(&listed);
+        Ok(Some(Stop::refused(self.says_it_was_given_up(&listed))))
+    }
+
+    /// Notes in the answer that `listed` was given up: what of it is public was not
+    /// counted, and all that is said of it the refusal says.
+    pub(super) fn was_given_up(&mut self, listed: &Listed) {
+        self.answer.tree = Some(listed.tree.address.clone());
+        self.answer.record.clone_from(&listed.record);
+        self.answer.trees = vec![listed.clone()];
+        self.answer.public.was_given_up();
+    }
+
+    /// Says of the project `listed` that it was given up, and what stays of it.
+    pub(super) fn says_it_was_given_up(&self, listed: &Listed) -> String {
+        let address = &listed.tree.address;
+        let name = listed.label.as_deref().map_or_else(String::new, |label| format!(" {},", shown(label)));
+        let stays = if listed.record.is_some() { "What it had published by then stays public for good" } else { "It stays public as one empty page" };
+        format!("The import of your project{name} {address}, was given up, and no import goes on with it. {stays}. {THIS_RUN}{}", self.answer.publishes_again())
     }
 
     // ── one that is finished ──────────────────────────────────────────
@@ -270,10 +335,10 @@ impl Run<'_> {
         let has = |option: &str| differs.iter().any(|(own, _)| *own == option);
         let mut said = Vec::new();
         if has("--name") {
-            said.push(format!("What a project is called is changed by `skep relabel {address} <name>`, which this build does not have yet."));
+            said.push(format!("What a project is called is changed by `skep relabel {address} <name>`. {NOT_YET}"));
         }
         if let (true, Some(reference)) = (has("--ref"), &self.wanted.reference) {
-            said.push(format!("Which branch it follows is set by `skep sync {address} --ref {}`, which this build does not have yet.", shell_word(reference)));
+            said.push(format!("Which branch it follows is set by `skep sync {address} --ref {}`. {NOT_YET}", shell_word(reference)));
             let (SourceAt::Folder(folder) | SourceAt::Commit { folder, .. }) = &self.wanted.source;
             if named_with_its_branch(folder, reference).is_ok_and(|(stands, _)| stands != commit) {
                 let at = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
@@ -281,7 +346,7 @@ impl Run<'_> {
             }
         }
         if has("--exclude") || has("--per-byte") {
-            said.push("Which files it leaves out, and how one comes in, is changed by an import of its commit into it, with `--replace` and `--tree`, which this build does not have yet.".to_string());
+            said.push(format!("Which files it leaves out, and how one comes in, is changed by an import of its commit into it, with `--replace` and `--tree`. {NOT_YET}"));
         }
         said
     }
@@ -302,11 +367,12 @@ impl Run<'_> {
                 None => "It follows no branch.".to_string(),
             },
         ];
+        self.tells_a_reader(address, listed.label.as_deref());
         // Which branch the revision went through is no option of the line's; whoever
         // typed it may take it for one.
         let through = self.answer.line.as_ref().and_then(|line| line.reference.as_ref()).filter(|through| statement.reference.as_ref() != Some(through));
         if let Some(through) = through {
-            self.answer.said.push(format!("This line named the commit through {}. Which branch a published project follows is set by `skep sync {address} --ref <branch>`, which this build does not have yet.", shown(through)));
+            self.answer.said.push(format!("This line named the commit through {}. Which branch a published project follows is set by `skep sync {address} --ref <branch>`. {NOT_YET}", shown(through)));
         }
     }
 
@@ -398,9 +464,12 @@ impl Run<'_> {
             // A page that an import of it may have left is public, and says of nothing
             // what it was begun for.
             self.none_stands(&stated);
+            if let Some(gone) = self.given_up_before(&stated, &key)? {
+                return Err(gone);
+            }
             if self.answer.public.left_a_page() {
                 self.answer.public.import = Of::AProject;
-                return Err(none_to_go_on_with());
+                return Err(none_stopped());
             }
         }
         // Kept, so that a run whose next read gets no answer knows whose words are out.
@@ -409,8 +478,9 @@ impl Run<'_> {
     }
 }
 
-/// Returns the refusal of a continue where nothing of its source stopped.
-pub(super) fn none_to_go_on_with() -> Stop {
+/// Returns the refusal of a continue where nothing of its source stopped, or was given
+/// up.
+pub(super) fn none_stopped() -> Stop {
     Stop::refused("No import of this stopped, so there is none to go on with.")
 }
 

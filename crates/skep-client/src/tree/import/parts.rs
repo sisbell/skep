@@ -22,6 +22,7 @@
 //! **A run that goes on takes up what the draft holds** ([`Run::taken_up`]): as much
 //! of its own composition as stands there unpublished, held to it value by value.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::ask::Makes;
@@ -69,6 +70,22 @@ impl Staged {
         }
     }
 
+    /// Returns the stretches of `span` that are none of them, each with how far into
+    /// `span` it begins.
+    fn not_among(&self, span: &StoredIspan) -> Vec<(u64, StoredIspan)> {
+        let mut known: Vec<Range<u64>> = self.spans.iter().filter(|own| own.chain == span.chain).map(|own| own.first..own.reach()).collect();
+        known.sort_by_key(|known| known.start);
+        let (mut left, mut from) = (Vec::new(), span.first);
+        for known in known.into_iter().chain([span.reach()..span.reach()]) {
+            let upto = known.start.min(span.reach());
+            if from < upto {
+                left.push((from - span.first, StoredIspan { chain: span.chain.clone(), first: from, width: upto - from }));
+            }
+            from = from.max(known.end);
+        }
+        left
+    }
+
     /// Returns the first `width` of them.
     fn first(&self, width: u64) -> Vec<StoredIspan> {
         Stood { spans: self.spans.clone() }.of(0, width)
@@ -108,11 +125,17 @@ impl Run<'_> {
                         break;
                     }
                     // Another hand wrote in the draft, or an asking of this very
-                    // insert whose answer was lost: what it put there stays, and
+                    // insert whose answer was lost: these words are looked for
+                    // before they are sent again (TREE-RECORD-1379), since what
+                    // stands twice stays twice for good. What else came stays, and
                     // none of it is taken for this run's.
                     Err(rejection) if rejection.key() == "arrangement_moved" && tries < TRIES => {
                         tries += 1;
                         *draft = self.draft(&draft.address)?;
+                        if let Some(stands) = self.stands_already(draft, staged, &words.part(&(at..at + taken)), taken)? {
+                            staged.push(stands);
+                            break;
+                        }
                     }
                     Err(rejection) => return Err(Stop::Board(format!("the board refused words of the record: {}", refusal_of(&rejection)))),
                 }
@@ -122,6 +145,29 @@ impl Run<'_> {
             self.placed_upto(plan, at);
         }
         Ok(())
+    }
+
+    /// Returns where `own`, `width` values of the record, stand in the draft already,
+    /// side by side and beside what `staged` has of it; `None` where they do not.
+    fn stands_already(&self, draft: &Draft, staged: &Staged, own: &[Thing<'_>], width: u64) -> Result<Option<StoredIspan>, Stop> {
+        let mut at = 0;
+        for span in self.arranged(&draft.address, draft.stands)?.spans {
+            let begins = at;
+            at += span.width;
+            if span.document().as_deref() != Some(&draft.address) {
+                continue;
+            }
+            for (into, left) in staged.not_among(&span) {
+                // Another hand's words may stand right ahead of them, or right behind.
+                let Some(behind) = left.width.checked_sub(width) else { continue };
+                for past in BTreeSet::from([0, behind]) {
+                    if self.values(&draft.address, begins + into + past, width)?.iter().map(Vec::as_slice).eq(values_of(own)) {
+                        return Ok(Some(StoredIspan { chain: left.chain, first: left.first + past, width }));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Returns the words that stand in the draft unpublished and are the record's
@@ -318,4 +364,33 @@ fn one_insert(words: &RecordWords, positions: Range<u64>) -> (Vec<Value1<'_>>, u
         }
     }
     (values, taken)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(first: u64, width: u64) -> StoredIspan {
+        StoredIspan { chain: "1.0.1.0.64.0.1".to_string(), first, width }
+    }
+
+    /// What is known of a draft's words is taken out of what it holds, wherever in a
+    /// stretch it lies: what is left is what an insert with a lost answer, or another
+    /// hand, put there.
+    #[test]
+    fn what_is_left_of_a_stretch_is_what_was_not_known() {
+        let staged = |spans: &[(u64, u64)]| {
+            let mut staged = Staged::default();
+            spans.iter().for_each(|(first, width)| staged.push(span(*first, *width)));
+            staged
+        };
+        let left = |known: &[(u64, u64)], of: (u64, u64)| staged(known).not_among(&span(of.0, of.1)).into_iter().map(|(into, left)| (into, left.first, left.width)).collect::<Vec<_>>();
+        assert_eq!(left(&[], (5, 10)), [(0, 5, 10)]);
+        assert_eq!(left(&[(1, 9)], (1, 20)), [(9, 10, 11)], "behind what is known");
+        assert_eq!(left(&[(1, 4), (10, 5)], (1, 20)), [(4, 5, 5), (14, 15, 6)], "between and behind");
+        assert_eq!(left(&[(10, 5), (1, 4)], (3, 9)), [(2, 5, 5)], "in whichever order they came");
+        assert_eq!(left(&[(1, 40)], (3, 9)), []);
+        let elsewhere = StoredIspan { chain: "1.0.1.0.65.0.1".to_string(), ..span(1, 9) };
+        assert_eq!(staged(&[(1, 9)]).not_among(&elsewhere).len(), 1, "another document's");
+    }
 }

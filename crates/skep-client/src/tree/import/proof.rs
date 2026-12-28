@@ -10,8 +10,13 @@
 //! system's temporary files, readable by the person alone; and it is taken away once
 //! it was tried, and again once the project was proven, however that ended. What was
 //! found is in the answer. While the words go out none stands, so that a run which is
-//! killed then leaves none. One that a kill left behind while the project was proven
-//! stands there under its name, [`NAME`] and a number, and may be deleted.
+//! killed then leaves none.
+//!
+//! **One that a kill left behind is taken away by the next import** that makes its own
+//! at the same place ([`Proof::others_left`]): it holds a whole project's files, and
+//! nobody else knows of it. Whether a run is at work in one is told by the lock that
+//! each run holds on a file in its own, which the operating system lets go with the
+//! run, however that ended. One with no such file is left, and said.
 //!
 //! **What is compared** is every path, mode and byte (TREE-RECORD-1618): each file
 //! by the hash and the size that the plan's reading gave, each symlink by its
@@ -20,18 +25,19 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use super::ended::Then;
 use super::{Run, Stop};
 use crate::board::Board;
 use crate::tree::export::{prove, tried, Ending as Written};
-use crate::tree::names::{Entry as Name, File, Names, Symlink};
+use crate::tree::names::{Entry as Name, File as Named, Names, Symlink};
 use crate::tree::plan::Plan;
 use crate::tree::record::Filesystem;
 use crate::tree::source::{shown, Content};
@@ -39,12 +45,17 @@ use crate::tree::source::{shown, Content};
 /// What the name of such a folder begins with.
 const NAME: &str = "skep-proof";
 
+/// The file in it that its run holds locked.
+const HELD: &str = "held";
+
 /// The folder of one run's proof. It goes with the run.
 pub(super) struct Proof {
     /// Its own folder, which holds the one that is written.
     at: PathBuf,
     /// Whether the line named the place.
     named: bool,
+    /// The lock on [`HELD`], which goes with this value.
+    _held: File,
 }
 
 static MADE: AtomicU64 = AtomicU64::new(0);
@@ -61,11 +72,49 @@ impl Proof {
         loop {
             let at = within.join(format!("{NAME}-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
             match DirBuilder::new().mode(0o700).create(&at) {
-                Ok(()) => return Ok(Proof { at, named: place.is_some() }),
+                Ok(()) => {
+                    let held = File::create(at.join(HELD)).and_then(|held| held.lock().map(|()| held)).map_err(|e| refused(&at, &e))?;
+                    return Ok(Proof { at, named: place.is_some(), _held: held });
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(refused(&at, &e)),
             }
         }
+    }
+
+    /// Takes away each folder beside this one that a run left which ended with no word
+    /// of its own, and says of each what became of it.
+    ///
+    /// What cannot be listed or looked at is passed over: it hinders no proof.
+    pub(super) fn others_left(&self) -> Vec<String> {
+        let (Some(within), Ok(own)) = (self.at.parent(), fs::symlink_metadata(&self.at)) else { return Vec::new() };
+        let Ok(beside) = fs::read_dir(within) else { return Vec::new() };
+        let mut said = Vec::new();
+        for entry in beside.flatten() {
+            let path = entry.path();
+            // Only what a run of this person's made, by its name and by whose it is.
+            let is_one = is_a_proofs(&entry.file_name()) && path != self.at && fs::symlink_metadata(&path).is_ok_and(|seen| seen.is_dir() && seen.uid() == own.uid());
+            if !is_one {
+                continue;
+            }
+            let at = shown(path.as_os_str().as_encoded_bytes());
+            match File::open(path.join(HELD)).map(|held| held.try_lock().map(|()| held)) {
+                // Held till the folder is gone, so that no other run takes it too.
+                Ok(Ok(held)) => match fs::remove_dir_all(&path) {
+                    Ok(()) => {
+                        drop(held);
+                        said.push(format!("An import that was killed had left a project's files at {at}, the folder that it proved them in. It is taken away."));
+                    }
+                    Err(e) => said.push(format!("An import that was killed left a project's files at {at}, the folder that it proved them in, and it could not be taken away: {e}. It can be deleted.")),
+                },
+                // A run is at work in it.
+                Ok(Err(_)) => {}
+                // One that its run is only just making has no such file yet.
+                Err(_) if fs::symlink_metadata(&path).and_then(|seen| seen.modified()).ok().and_then(|made| made.elapsed().ok()).is_none_or(|age| age < JUST_MADE) => {}
+                Err(_) => said.push(format!("A folder that an import proved a project in lies at {at}, with the project's files. Whether a run is at work in it is not known, so it was left. Once no import runs here it can be deleted.")),
+            }
+        }
+        said
     }
 
     fn folder(&self) -> PathBuf {
@@ -79,7 +128,7 @@ impl Proof {
     /// [`Stop::Refused`] with what the disk would not keep, and what gets past it.
     pub(super) fn tried(&self, plan: &Plan, filesystem: &dyn Filesystem) -> Result<(), Stop> {
         let entries = plan.source.entries.iter().enumerate().map(|(k, entry)| match &entry.content {
-            Content::File { executable, .. } => Name::File(File { path: entry.path.clone(), link: format!("{k}"), document: format!("{k}"), version: None, executable: executable.then(|| format!("{k}x")) }),
+            Content::File { executable, .. } => Name::File(Named { path: entry.path.clone(), link: format!("{k}"), document: format!("{k}"), version: None, executable: executable.then(|| format!("{k}x")) }),
             Content::Symlink { target } => Name::Symlink(Symlink { path: entry.path.clone(), link: format!("{k}"), target: target.clone() }),
         });
         tried(&Names::over(entries), &self.folder(), filesystem).map_err(|(said, paths)| {
@@ -114,6 +163,16 @@ impl Proof {
         let differs = differing(&self.folder(), plan).map_err(|e| Stop::Failed(format!("the files that were written back at {} do not read: {e}", self.folder().display())))?;
         if differs.is_empty() { Ok(()) } else { Err(Stop::Mismatched { files: differs, stands: true }) }
     }
+}
+
+/// How long after it was made a folder with no lock's file in it may still be getting
+/// one.
+const JUST_MADE: Duration = Duration::from_secs(60);
+
+/// Returns whether `name` is one that [`Proof::made`] gives: [`NAME`] and two numbers.
+fn is_a_proofs(name: &OsStr) -> bool {
+    let numbers = name.to_str().and_then(|name| name.strip_prefix(NAME)?.strip_prefix('-')?.split_once('-'));
+    numbers.is_some_and(|(process, nth)| [process, nth].iter().all(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())))
 }
 
 impl Drop for Proof {
@@ -178,4 +237,49 @@ fn listed(top: &Path, at: &Path, held: &mut BTreeSet<Vec<u8>>) -> io::Result<()>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// THE FOLDER OF A RUN THAT WAS KILLED is taken away by the next, and said; one that
+    /// a run is at work in is left with no word, and so is all else that lies there. One
+    /// that nothing tells of is left and said.
+    #[test]
+    fn what_a_killed_run_left_is_taken_away_and_one_at_work_is_not() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let place = |name: &str| dir.path().join(name);
+        let makes = |name: &str, lock: bool| {
+            fs::create_dir_all(place(name).join("files/src")).expect("a folder");
+            fs::write(place(name).join("files/src/a.txt"), b"one\n").expect("a file");
+            lock.then(|| File::create(place(name).join(HELD)).expect("its lock's file"))
+        };
+        drop(makes("skep-proof-71-0", true));
+        let at_work = makes("skep-proof-72-3", true).expect("its lock's file");
+        at_work.lock().expect("a run at work holds it");
+        makes("skep-proof-73-0", false);
+        let others = ["skep-proof-74", "skep-proof-x-1", "skep-proof-75-0x", "another"];
+        others.iter().for_each(|name| drop(makes(name, true)));
+        let old = std::time::SystemTime::now() - 2 * JUST_MADE;
+        let ages = |name: &str| File::open(place(name)).and_then(|folder| folder.set_modified(old)).expect("its time");
+        let of = |said: &[String], name: &str| said.iter().filter(|line| line.contains(&format!("{name},"))).cloned().collect::<Vec<String>>();
+
+        let proof = Proof::made(Some(dir.path())).expect("a folder");
+        let said = proof.others_left();
+        assert_eq!(said.len(), 1, "one that is just being made has no lock yet: {said:?}");
+        assert!(of(&said, "skep-proof-71-0")[0].contains("It is taken away") && !place("skep-proof-71-0").exists(), "{said:?}");
+        ages("skep-proof-73-0");
+        let said = proof.others_left();
+        assert!(said.len() == 1 && of(&said, "skep-proof-73-0")[0].contains("it was left"), "{said:?}");
+        for stands in ["skep-proof-72-3", "skep-proof-73-0"].iter().chain(&others) {
+            assert!(place(stands).join("files/src/a.txt").exists(), "{stands}");
+        }
+        // Its own goes with it, and a second run leaves it while it stands.
+        let beside = Proof::made(Some(dir.path())).expect("a folder");
+        assert!(beside.others_left().iter().all(|line| line.contains("skep-proof-73-0")) && proof.at.exists());
+        let own = proof.at.clone();
+        drop(proof);
+        assert!(!own.exists());
+    }
 }

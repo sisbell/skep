@@ -31,6 +31,7 @@ use super::{Act, Answer, Begun, Checked, Ending, Next, Opened, Run, Seat, Source
 use crate::address::{account_of, doc_1_of};
 use crate::allow::Lines;
 use crate::board::{Board, Health, Venue};
+use crate::derive::{agent_space_of, makes_the_home, MakesTheHome};
 use crate::halt::Halt;
 use crate::hex;
 use crate::leak_gate::{Own, OwnSecrets};
@@ -42,13 +43,13 @@ use crate::tree::plan::editions::EditionBound;
 use crate::tree::plan::said::{clock, day, goes_on_with, unfinished, who_reads};
 use crate::tree::plan::since::Since;
 use crate::tree::plan::uploads::Stored;
-use crate::tree::plan::{plan, Bounds, Ground, Named, Past, Plan, Terms, Told};
+use crate::tree::plan::{plan, Bounds, Given, Ground, Named, Past, Plan, Terms, Told};
 use crate::tree::read::{OutsideKey, Reached, Reader, Refusal, Statement};
 use crate::tree::record::{self, Config, Filesystem, Record, Standing};
 use crate::tree::source::class::Rule;
 use crate::tree::source::folder::{self, Key, Recorded};
 use crate::tree::source::{commit, shown, Origin, Source};
-use crate::tree::plan::public::Publishing;
+use crate::tree::plan::public::{Publishing, NO_PROOF};
 use crate::tree::typed::{pattern_of, Options, Settings, Typed};
 
 // ── the ways in ───────────────────────────────────────────────────────────
@@ -145,6 +146,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
         if !planned {
             return ended(answer, wanted.act, Stop::refused(format!("An import writes to a board, and {NONE}.")));
         }
+        seat.doing(Some(super::doing::PLANS).filter(|_| wanted.published));
         let made = plain_plan(None, wanted, own, Told::nothing(NONE), Ground::nothing(NONE), &mut answer);
         return done(answer, wanted.act, made);
     };
@@ -193,7 +195,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
             run.made(&health)
         })();
         if made.is_err() {
-            run.passes_over_what_others_name();
+            run.asks_whether_others_name_one();
             run.looks_once_more();
         }
         let Run { yes, sent_any, answer: mut so_far, .. } = run;
@@ -430,7 +432,7 @@ pub(super) fn open(board: &Board, seat: &mut dyn Seat) -> Result<(Health, Opened
     let (uploads, trusts_its_machine) = said_of_itself(&health);
     let Some(claimant) = health.claimant().map(str::to_string) else {
         let why = "this board has not been claimed, so no account can import into it yet".to_string();
-        let stop = Stop::refused("This board has not been claimed, so no account can import into it yet.");
+        let stop = Stop::refused(format!("This board has not been claimed, so no account can import into it yet. On a board of your own `skep claim --board {}` claims it.", board.dialed()));
         return Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: None, why, stop }));
     };
     match seat.session() {
@@ -573,6 +575,7 @@ fn plain_plan(board: Option<&Board>, wanted: &Wanted, own_secrets: &OwnSecrets, 
     let terms = Terms { published: wanted.published, rule: &wanted.rule, label: &label, ground: &ground, typed: &answer.typed, commit: wanted.built_from.as_deref(), own, lines: &|| Lines::not_read(why.clone()), named: wanted.name.is_some() };
     let closed = told.uploads == Ok(false);
     let mut plan = plan(source, &terms, told, &BTreeMap::new(), &Bounds::default()).map_err(past)?;
+    plan.given = given_by(wanted);
     if commit.is_some() {
         let words = super::publish::words_of(&plan)?;
         plan.takes_in(&words.looked_through(&plan, own_secrets, None, 0, || Lines::not_read(why.clone())));
@@ -586,6 +589,11 @@ fn plain_plan(board: Option<&Board>, wanted: &Wanted, own_secrets: &OwnSecrets, 
     refused.map_or(Ok(()), Err)
 }
 
+/// Returns what the line of `wanted` gives that is no part of what comes in.
+pub(super) fn given_by(wanted: &Wanted) -> Given {
+    Given { plans: wanted.act == Act::Plan, proof: wanted.proof.clone() }
+}
+
 pub(super) fn past(past: Past) -> Stop {
     Stop::refused(past.to_string())
 }
@@ -594,11 +602,11 @@ pub(super) fn past(past: Past) -> Stop {
 /// the check for secrets would stop is a refusal, and shows its whole plan.
 pub(super) fn planned(answer: &mut Answer, plan: Plan) {
     answer.ending = if plan.stops() { Ending::Refused } else { Ending::Done };
-    answer.said = vec![plan.sentence()];
+    answer.said = vec![if plan.stops() { STOPPED_BY_A_SECRET.to_string() } else { plan.sentence() }];
     if answer.of_a_folder && !plan.published {
         answer.said.push(NOT_TRIED.to_string());
     }
-    if plan.publishes_a_commit() {
+    if plan.publishes_a_commit() && !plan.stops() {
         answer.said.push(NO_PROOF.to_string());
         answer.said.push(match plan.digest() {
             Ok(digest) => format!("The yes to this plan is the line of the import, without `--dry-run` and with `--yes={digest}`. Whoever gives it has read the plan."),
@@ -609,11 +617,11 @@ pub(super) fn planned(answer: &mut Answer, plan: Plan) {
     answer.plan = Some(Box::new(plan));
 }
 
+/// What the refusal of a published import opens with that a secret stops at its plan.
+pub(super) const STOPPED_BY_A_SECRET: &str = "The check for secrets stops this import. Nothing was sent, written or published.";
+
 /// What a plan of a folder leaves untried, since to try it takes a write.
 const NOT_TRIED: &str = "Whether two files of this folder can be exchanged in one step, which the import asks of the disk before it writes, was not tried.";
-
-/// What a plan of a commit that is to be published leaves untried.
-const NO_PROOF: &str = "Whether the disk can hold these files as they are was not tried: the import tries it before it sends anything, in the folder that it proves them in. No sending was tried, and no write.";
 
 /// Returns the refusal of a source from which no file comes in
 /// (TREE-RECORD-1658).
@@ -706,12 +714,17 @@ impl Run<'_> {
             }
             why
         });
+        let space_of = agent_space_of(self.board, &self.account).unwrap_or_else(|halt| {
+            unasked.get_or_insert_with(|| format!("whose account {} is was not read ({})", self.account, halt.in_a_line()));
+            None
+        });
         self.unasked = unasked.or(self.unasked.take());
         let told = Told {
             uploads,
             bound,
             deposits,
             account: Ok(self.account.clone()),
+            space_of,
             trusts_its_machine,
         };
         (told, unread)
@@ -749,7 +762,7 @@ impl Run<'_> {
         let (planning, goes_on) = (self.wanted.act == Act::Plan, self.wanted.act == Act::Continue);
         // The folder's own record, ahead of the read that goes by it.
         let InTheFolder { at: folder, note } = in_the_folder(self.wanted, &mut self.answer)?;
-        self.has_a_home()?;
+        self.has_a_home(health)?;
         if folder.is_some() {
             // The act ends by writing the folder's record, which names the
             // board by it.
@@ -791,7 +804,7 @@ impl Run<'_> {
             }
             (None, true) => {
                 let Some((look, statement)) = looks.into_iter().next() else {
-                    return Err(super::ground::none_to_go_on_with());
+                    return Err(super::ground::none_stopped());
                 };
                 // The import that was to be gone on with is finished: nothing
                 // is compared, so the folder is not read, and nothing is said
@@ -1106,12 +1119,17 @@ impl Run<'_> {
     }
 
     /// Refuses where the account has no home: a tree is never its first
-    /// document (TREE-RECORD-1192, TREE-RECORD-1193).
-    pub(super) fn has_a_home(&self) -> Result<(), Stop> {
-        match self.reader().metadata(&doc_1_of(&self.account))? {
-            Some(_) => Ok(()),
-            None => Err(Stop::before("This account has no home page yet. Run `skep bind` first; it makes one.", Next::Bind)),
+    /// document (TREE-RECORD-1192, TREE-RECORD-1193). What comes next is the act
+    /// that makes one, which was cut short before it did.
+    pub(super) fn has_a_home(&self, health: &Health) -> Result<(), Stop> {
+        if self.reader().metadata(&doc_1_of(&self.account))?.is_some() {
+            return Ok(());
         }
+        Err(match makes_the_home(self.board, health.claimant(), &self.account).map_err(Stop::halt)? {
+            MakesTheHome::Claim => Stop::before("This account has no home page yet: the claim of this board was cut short before it made one. `skep claim` typed again finishes it, and makes nothing twice.", Next::Claim),
+            MakesTheHome::Hire(owner) => Stop::refused(format!("This account has no home page yet: it is an agent's, and its hire was cut short before it made one. The `skep hire` that began it, typed again by its owner {owner}, finishes it.")),
+            MakesTheHome::Bind { account, principal } => Stop::before("This account has no home page yet. Run `skep bind` first; it makes one.", Next::Bind { account, principal }),
+        })
     }
 
     /// Refuses where the folder's record at `at` is not one that gives way to
@@ -1171,6 +1189,9 @@ impl Run<'_> {
         )];
         if let Some(newest) = tree.newest.or(tree.started) {
             said.push(format!("Its newest write is at position {}{}.", newest.at, newest.time.map_or_else(String::new, |time| format!(", {}", clock(time)))));
+        }
+        if folder.is_none() {
+            said.push(HOW_TO_TELL.to_string());
         }
         let others: Vec<String> = self.answer.trees.iter().skip(1).map(|other| if other.tree.published { format!("{}, a published project, whose words are public as far as they had gone out", other.tree.address) } else { other.tree.address.clone() }).collect();
         if !others.is_empty() {
@@ -1289,6 +1310,14 @@ impl Run<'_> {
         Ok(plan)
     }
 }
+
+/// How whoever meets an import of a commit that has not ended finds out whether a run
+/// is still at work on it, which no read of the board can tell (TREE-RECORD-1425).
+///
+/// The one time that a run at work writes nothing for long is while it reads the
+/// project back and proves it, which took 14 to 23 seconds of 44.5 million
+/// positions beside the board; what is said allows it three times that.
+const HOW_TO_TELL: &str = "Whether a run is still at work on it no read of the board tells. On the machine that began it, `ps ax | grep '[s]kep import'` lists a run that is at work. From anywhere, type this line again after a while: a run at work has a newer write by then. The longest that one goes without a write is while it reads the whole project back, once all its words are public: about a minute for each 40 million positions beside the board, and longer over a network.";
 
 /// Returns the refusal of a run that cannot go by a record: it names the
 /// record, what is wrong with it, the build that wrote it, and the way on

@@ -80,6 +80,8 @@ pub struct Typed {
     /// The source: a folder's whole path, and the commit of a repository.
     at: PathBuf,
     commit: Option<String>,
+    /// What stands in the commit's place, as it is to be read.
+    revision: Option<String>,
     /// What stands behind each.
     pub settings: Settings,
 }
@@ -88,12 +90,18 @@ impl Typed {
     /// Returns the lines over the folder at `at`, or over the commit whose id
     /// is `commit` in the repository there.
     pub fn over(at: &Path, commit: Option<&str>, settings: Settings) -> Typed {
-        Typed { at: at.to_path_buf(), commit: commit.map(str::to_string), settings }
+        Typed { at: at.to_path_buf(), commit: commit.map(str::to_string), revision: None, settings }
     }
 
     /// Returns the same lines over the commit whose id is `commit`.
     pub fn over_commit(&self, commit: &str) -> Typed {
         Typed { commit: Some(commit.to_string()), ..self.clone() }
+    }
+
+    /// Returns the same lines over what `words` name, given as they stand: a revision
+    /// that a person puts in, or that moves.
+    pub(super) fn over_revision(&self, words: &str) -> Typed {
+        Typed { revision: Some(words.to_string()), ..self.clone() }
     }
 
     /// Returns the name of the folder that the lines are over.
@@ -108,7 +116,7 @@ impl Typed {
 
     /// Returns an import's line of `words`, over the source.
     fn import(&self, words: &str) -> String {
-        let commit = self.commit.as_ref().map_or_else(String::new, |id| format!(" --git {}", shell_word(id)));
+        let commit = self.revision.clone().or_else(|| self.commit.as_ref().map(|id| shell_word(id))).map_or_else(String::new, |named| format!(" --git {named}"));
         format!("skep import {}{commit}{words}{}", shell_path(&self.at), self.settings.words())
     }
 
@@ -176,9 +184,27 @@ impl Typed {
         format!("skep allow {}{commit}{}", shell_word(what), settings.words())
     }
 
-    /// Returns the line that makes the account's home.
-    pub fn binds(&self) -> String {
-        format!("skep bind{}", self.settings.words())
+    /// Returns the line by which somebody else writes out `tree`, into a new folder of
+    /// theirs: called what the tree is, or `folder`. It names the board alone, since
+    /// whoever types it has none of the settings of whom these lines are for.
+    pub(super) fn exports_for_another(&self, tree: &str, folder: Option<&str>) -> String {
+        let folder = folder.map_or_else(String::new, |folder| format!(" {}", shell_word(folder)));
+        format!("skep export {}{folder}{}", shell_word(tree), Settings { board: self.settings.board.clone(), ..Settings::default() }.words())
+    }
+
+    /// Returns the line that makes the home of `account`, whose principal is `principal`
+    /// where that is known: the act takes both off its line and neither from a store.
+    pub fn binds(&self, account: &str, principal: Option<u64>) -> String {
+        let settings = Settings { principal: principal.or(self.settings.principal), ..self.settings.clone() };
+        format!("skep bind --account {}{}", shell_word(account), settings.words())
+    }
+
+    /// Returns the line that claims the board, or finishes a claim of it: a claim
+    /// reads the store, and neither a key's file nor a principal of an account that
+    /// stands.
+    pub fn claims(&self) -> String {
+        let Settings { board, dir, .. } = self.settings.clone();
+        format!("skep claim{}", Settings { board, dir, ..Settings::default() }.words())
     }
 
     /// Returns the line that exports `tree` into the folder at `into`, at the
@@ -244,6 +270,7 @@ mod tests {
         assert_eq!(of_folder.goes_on(), format!(r"skep import '/it'\''s here' --continue {BEHIND}"));
         assert_eq!(of_folder.gives_up_tree("1.1.0.7.0.4"), format!("skep import --abandon --tree 1.1.0.7.0.4 {BEHIND}"));
         assert_eq!(of_folder.trees(), format!("skep trees {BEHIND}"));
+        assert_eq!(of_folder.claims(), "skep claim --board http://127.0.0.1:4000 --dir '/keys of mine'", "a claim makes its own principal");
         assert_eq!(of_folder.allows("a b", None, true), format!("skep allow 'a b' {BEHIND}"));
         assert_eq!(of_folder.allows("a", Some("abc123"), false), "skep allow a --git abc123 --board http://127.0.0.1:4000", "no key store of another's");
         // What a variable gave is spelled where a line goes by the folder it is

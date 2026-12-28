@@ -256,6 +256,17 @@ pub enum Refusal {
         /// How far the tree's import came.
         reached: Reached,
     },
+    /// The tree was given up before it had a state: its owner took its designation
+    /// back, and no import goes on with it (TREE-RECORD-1432).
+    GivenUp {
+        /// The tree.
+        tree: String,
+        /// Whether it is published, so that what it had brought in stays public.
+        published: bool,
+        /// Whether it is one empty page: it was given up before anything of its
+        /// files had come in.
+        empty: bool,
+    },
     /// The position stands before the tree's first state.
     NoStateAt {
         /// The tree.
@@ -435,11 +446,14 @@ impl fmt::Display for Refusal {
                     (Reached::TakenBack { at: None }, _) => f.write_str("its owner took its snapshot back"),
                     // Nothing of the tree says what it was made of, so no
                     // import can go on with it (TREE-RECORD-1430).
-                    (Reached::Tree, Some(stopped)) => write!(f, "its import stopped {stopped}. To give it up, {give_up}"),
-                    (_, Some(stopped)) => write!(f, "its import stopped {stopped}. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were. `skep trees` gives the line. To give it up, {give_up}"),
+                    (Reached::Tree, Some(stopped)) => write!(f, "its import stopped {stopped}, or still goes on. To give it up, {give_up}"),
+                    (_, Some(stopped)) => write!(f, "its import stopped {stopped}, or still goes on. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were. `skep trees` gives the line. To give it up, {give_up}"),
                     (_, None) => f.write_str("none of its snapshots is honored"),
                 }
             }
+            Refusal::GivenUp { tree, published: true, empty: true } => write!(f, "the project {tree} was given up before any word of it was published, and no import goes on with it. It stays public as one empty page"),
+            Refusal::GivenUp { tree, published: true, empty: false } => write!(f, "the project {tree} was given up before it had a state, and no import goes on with it. What it had published by then stays public for good"),
+            Refusal::GivenUp { tree, published: false, .. } => write!(f, "the tree {tree} was given up before it had a state, and no import goes on with it. What it had brought in by then stays on the board for good, private"),
             Refusal::NoStateAt { tree, position, first, first_at } => write!(f, "the tree {tree} has no state at {position}: its first is {first}, at {first_at}"),
             Refusal::Undated { snapshot } => write!(f, "the board gives no position for the state {snapshot}"),
             Refusal::NotACommitId { name } => write!(f, "`{name}` is no commit id: in the repository, `git rev-parse '{name}^{{commit}}'` answers the id it names"),

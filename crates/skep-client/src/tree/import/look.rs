@@ -21,14 +21,15 @@
 //! snapshot is sent. A run that goes on reads back what came in before it too:
 //! to be sure wins over to spare requests.
 //!
-//! **One state, though two runs make it** (TREE-RECORD-1451). Before the
+//! **One state, though two runs make it** (TREE-RECORD-1451). Right before the
 //! snapshot is sent the tree is asked for one, and behind it which one counts.
 //! Where that is another run's, it is held to the source as this run's own is,
 //! and is the state that was asked for.
 //!
 //! **A tree that was given up gets no state** (TREE-RECORD-1434): the
-//! designation is read again before the snapshot, and between a look's files once
-//! a second.
+//! designation is read again right before the snapshot, by the same request that asks
+//! for another run's state, with no other read between it and the snapshot; and
+//! between a look's files once a second.
 //!
 //! **A published tree is read back here too**, as a stranger reads it, and proven in
 //! a folder of its own before its snapshot goes out (`proof`).
@@ -46,7 +47,7 @@ use super::uploads::uploaded;
 use super::{first_line, Run, Stop};
 use crate::address::parse_address;
 use crate::board::answers::{answer_too_large, metadata, read_list};
-use crate::board::frames::{self, T_SNAPSHOT};
+use crate::board::frames::{self, T_SNAPSHOT, T_TREE_DESIGNATION};
 use crate::board::{Rejection, Token};
 use crate::halt::Halt;
 use crate::media::fetch::{FetchFault, Fetcher, TRIES};
@@ -56,7 +57,7 @@ use crate::publication::StoredIspan;
 use crate::tree::names::Entry as Name;
 use crate::tree::plan::said::{bytes, lasted};
 use crate::tree::plan::Plan;
-use crate::tree::read::Refusal;
+use crate::tree::read::{home_of, Refusal};
 use crate::tree::record::{Base, Config, Held, MadeBy, Standing};
 use crate::tree::snapshot::{piece, read_back, snapshot};
 use crate::tree::source::{shown, Content};
@@ -362,16 +363,15 @@ impl Run<'_> {
             });
         }
         if let Some(proof) = proof {
+            self.seat.doing(Some(super::doing::PROVES));
             self.proves(proof, tree, names, plan)?;
-        }
-        self.not_given_up(designation)?;
-        // Another run of this import may have come first.
-        if !self.reader().every_in(&[tree.to_string()], &[T_SNAPSHOT])?.is_empty() {
-            return self.current(tree, None, plan, words);
         }
         let id = self.id();
         let form = snapshot(tree, proof.is_some(), words.all(), names, Some(&id)).map_err(|fault| uncomposed(&fault))?;
         let frame = if proof.is_some() { self.attested(form.frame, tree, &form.body)? } else { form.frame };
+        if self.has_a_state_already(tree, designation)? {
+            return self.current(tree, None, plan, words);
+        }
         let (address, at) = self.mint(&frame)?;
         // Taken by the board, and no state till a reader finds it.
         self.answer.snapshot = Some(Base { snapshot: address.clone(), position: Some(at) });
@@ -381,6 +381,23 @@ impl Run<'_> {
             self.not_given_up(designation)?;
         }
         self.current(tree, Some(&address), plan, words)
+    }
+
+    /// Returns whether another run of this import came first and gave the tree a state;
+    /// ends the run where the tree was given up.
+    ///
+    /// It is the last read there is ahead of the state, and one request for both: a giving
+    /// up that the board took before it is followed by no state, and a state that another
+    /// run made before it by no second one.
+    fn has_a_state_already(&mut self, tree: &str, designation: &str) -> Result<bool, Stop> {
+        let mut homes = vec![tree.to_string()];
+        homes.extend(home_of(designation).filter(|home| *home != tree).map(str::to_string));
+        let links = self.reader().every_in(&homes, &[T_SNAPSHOT, T_TREE_DESIGNATION])?;
+        if !links.iter().any(|(address, link)| address == designation && link.retracted_at.is_none()) {
+            return Err(Stop::GivenUp);
+        }
+        self.designation_read = Some(Instant::now());
+        Ok(links.iter().any(|(address, link)| home_of(address) == Some(tree) && link.typed_exactly(T_SNAPSHOT)))
     }
 
     /// Reads which snapshot of the tree counts, and holds it to the source

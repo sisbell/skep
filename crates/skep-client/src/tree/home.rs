@@ -30,11 +30,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::address::{account_of, doc_1_of};
+use crate::address::{account_of, doc_1_of, document_of};
 use crate::board::answers::{metadata, testimony};
 use crate::halt::Halt;
 use crate::board::frames::{self, T_EXECUTABLE, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
-use crate::board::{link_values, read_list, whole_image, whole_image_read, Answer, Board, ChangesQuery, LinkValue, Rejection, Token, Walked, T_RETRACTION};
+use crate::board::{link_values, read_list, whole_image, whole_image_read, Answer, Board, ChangesQuery, LinkValue, Rejection, Token, Walked};
 use crate::meta::{self, content, own_document, End, Form, FormFault};
 use crate::publication::{tree_records, Door, Fault, StoredIspan};
 
@@ -219,18 +219,8 @@ pub fn trees(reader: &Reader<'_>, account: &str) -> Result<Vec<Listed>, Refusal>
 /// What fails of a read.
 pub(in crate::tree) fn taken_back(reader: &Reader<'_>, account: &str, listed: &[Listed]) -> Result<Vec<Listed>, Refusal> {
     let owner = doc_1_of(account);
-    let retractions = reader.every(Asked { home: Some(&owner), ty: &[T_RETRACTION], ..Asked::default() }, |link, value| value.typed_exactly(T_RETRACTION) && home_of(link) == Some(&owner))?;
-    let mut targets: Vec<String> = Vec::new();
-    for (_, value) in &retractions {
-        if let [span] = &value.to[..] {
-            if home_of(&span.start) == Some(&owner) && !targets.contains(&span.start) {
-                targets.push(span.start.clone());
-            }
-        }
-    }
-    let values = link_values(&targets, |frame| reader.list(frame), too_large)?;
     let mut named: Vec<String> = Vec::new();
-    for value in values.into_iter().flatten() {
+    for value in reader.taken_back_in(&owner)? {
         let Some(tree) = one_document(&value.to).filter(|_| value.typed_exactly(T_TREE_DESIGNATION)) else { continue };
         let of_the_account = account_of(&tree).as_deref() == Some(account);
         if of_the_account && !named.contains(&tree) && listed.iter().all(|listed| listed.tree.address != tree) {
@@ -530,14 +520,20 @@ fn record_of_a_tree(board: &Board, token: &Token, document: &str) -> Result<Opti
 }
 
 /// Fills in the newest write of each of `listed` that the board's feed tells
-/// (TREE-RECORD-1425): of the tree, of its record, and, while it has no state,
+/// (TREE-RECORD-1425): of the tree, of its record in any version of it, of the draft
+/// that a published record's words are gathered in, and, while the tree has no state,
 /// of a document that holds words of its record.
 ///
 /// It is for a person to judge by, whether an import that has no snapshot has
-/// stopped or is still going on, and says nothing of what counts.
+/// stopped or is still going on, and says nothing of what counts. So it is the
+/// newest there is, whatever the import was at: one whose words go out writes its
+/// record and its draft alone, and one that gathers them the draft alone.
 ///
 /// The feed is read from the newest link of the tree on, and never from before
-/// it: a link is a write of its own, so what is older says nothing here.
+/// it: a link is a write of its own, so what is older says nothing here. **The draft
+/// of a published record is told by the feed itself**: each part of the record is
+/// published out of it, in a write that names both, and the first of those is the
+/// one that gave the tree its title, which is a link.
 ///
 /// **Cost.** One page of the trees' links for each 4,096; one page of the feed
 /// for each 4,096 rows the account has written since the earliest of their
@@ -563,21 +559,35 @@ pub fn newest_writes(reader: &Reader<'_>, account: &str, listed: &mut [Listed]) 
     let of_tree = |listed: &Listed| last.get(&listed.tree.address).copied().or(listed.started.map(|started| started.at)).unwrap_or_default();
     let first = listed.iter().map(of_tree).min().unwrap_or_default();
     let mut whose: BTreeMap<String, usize> = BTreeMap::new();
+    let mut records: BTreeMap<String, usize> = BTreeMap::new();
     for (k, listed) in listed.iter().enumerate() {
         whose.insert(listed.tree.address.clone(), k);
         let Some(record) = &listed.record else { continue };
         whose.insert(record.clone(), k);
+        if listed.tree.published {
+            records.insert(record.clone(), k);
+        }
         if listed.came.is_stopped() {
             whose.extend(reader.holding(record)?.into_iter().map(|document| (document, k)));
         }
     }
+    let owner = doc_1_of(account);
     let mut since = first.saturating_sub(1);
     loop {
         let query = ChangesQuery { since, under: Some(account), limit: Some(MOST_ROWS), ..ChangesQuery::default() };
         let walked = reader.feed_after(&query, |row| {
             let Some(at) = row["at"].as_u64() else { return };
-            let docs: BTreeSet<&str> = row["docs"].as_array().into_iter().flatten().filter_map(|doc| doc.as_str()).collect();
-            for k in docs.iter().filter_map(|doc| whose.get(*doc)) {
+            // A row names a new version by its own address.
+            let docs: BTreeSet<String> = row["docs"].as_array().into_iter().flatten().filter_map(|doc| doc.as_str()).map(|doc| document_of(doc).unwrap_or_else(|| doc.to_string())).collect();
+            // What a part of a record was published out of: of the documents that
+            // such a write names, the one that is no tree, no record and not the
+            // owner's page.
+            if let Some(k) = docs.iter().find_map(|doc| records.get(doc)).copied().filter(|_| row["op"] == "publish") {
+                for doc in docs.iter().filter(|doc| **doc != owner) {
+                    whose.entry(doc.clone()).or_insert(k);
+                }
+            }
+            for k in docs.iter().filter_map(|doc| whose.get(doc)) {
                 listed[*k].newest = Some(Moment { at, time: row["time"].as_u64() });
             }
         })?;

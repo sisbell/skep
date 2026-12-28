@@ -64,10 +64,12 @@
 //! reach, each of the last two with nothing written.
 
 use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use skep_client::address::account_of;
@@ -80,7 +82,7 @@ use skep_client::media::upload::Upload;
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sign::Signer;
 use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
-use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Ending, HowFar, Opened, Seat, SourceAt, Stopped, Wanted, Word, WAITS};
+use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Doing, Ending, HowFar, Opened, Seat, SourceAt, Stopped, Wanted, Word, WAITS};
 use skep_client::tree::plan::Plan;
 use skep_client::tree::record::{self, Config, System};
 use skep_client::tree::source::class::Rule;
@@ -258,7 +260,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
     let board = asked.board.as_ref().map(|asking| &asking.board);
     // The session's end is a request of the run's too.
     let _patiently = board.map(Board::patiently);
-    let mut hand = Hand { asking: asked.board.as_ref(), theirs: asked.theirs.as_deref(), store: asked.store.as_ref(), session: None, said: BTreeMap::new(), interrupts: None };
+    let mut hand = Hand { asking: asked.board.as_ref(), theirs: asked.theirs.as_deref(), store: asked.store.as_ref(), session: None, said: BTreeMap::new(), saying: Saying::begun(), interrupts: None };
     let own = hand.own_secrets();
     let answer = match (&asked.turned_away, &asked.does) {
         (Some(said), does) => turned_away(does.source(), &asked.settings, said.clone(), &own),
@@ -335,6 +337,87 @@ fn stopped(answer: &Answer) -> Stop {
 /// What a person is told right before the first words go out.
 const GOES_PUBLIC: &str = "From here on words go out, and each is public for good: to interrupt this keeps in only what has not gone out.";
 
+/// How long at the most a person at a terminal sees nothing of an import that is at
+/// work.
+const SILENT_FOR: Duration = Duration::from_secs(4);
+
+/// How often the time since the last word is looked at.
+const LOOKS: Duration = Duration::from_millis(250);
+
+/// Says at a terminal what a run is at, wherever nothing else was said for
+/// [`SILENT_FOR`]: while a file is read or an answer waited for too, since it goes by a
+/// clock of its own.
+struct Saying {
+    at: Arc<Mutex<At>>,
+    ended: Arc<AtomicBool>,
+    clock: Option<JoinHandle<()>>,
+}
+
+/// What a run is at, by when, and when a person was last told anything.
+struct At {
+    what: Option<&'static str>,
+    since: Instant,
+    said: Instant,
+}
+
+impl At {
+    /// Returns what is to be said by `now`, where nothing was for long enough.
+    fn due(&mut self, now: Instant) -> Option<String> {
+        let what = self.what.filter(|_| now.duration_since(self.said) >= SILENT_FOR)?;
+        self.said = now;
+        Some(format!("{what} ({} seconds so far)", now.duration_since(self.since).as_secs()))
+    }
+}
+
+impl Saying {
+    fn begun() -> Saying {
+        let now = Instant::now();
+        let at = Arc::new(Mutex::new(At { what: None, since: now, said: now }));
+        let ended = Arc::new(AtomicBool::new(false));
+        let clock = has_terminal().then(|| {
+            let (at, ended) = (Arc::clone(&at), Arc::clone(&ended));
+            std::thread::spawn(move || {
+                while !ended.load(Ordering::Relaxed) {
+                    std::thread::sleep(LOOKS);
+                    // Said under the lock, so that no word of the run's own comes
+                    // between the look and the saying.
+                    let mut at = at.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(line) = at.due(Instant::now()).filter(|_| !ended.load(Ordering::Relaxed)) {
+                        talk(line);
+                    }
+                }
+            })
+        });
+        Saying { at, ended, clock }
+    }
+
+    fn at(&self) -> MutexGuard<'_, At> {
+        self.at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Says `lines`, which count as a word to whoever waits.
+    fn says(&self, lines: impl IntoIterator<Item = impl Display>) {
+        let mut at = self.at();
+        lines.into_iter().for_each(talk);
+        at.said = Instant::now();
+    }
+
+    /// Keeps what the run is at from here on.
+    fn doing(&self, what: Option<&'static str>) {
+        let mut at = self.at();
+        (at.what, at.since) = (what, Instant::now());
+    }
+}
+
+impl Drop for Saying {
+    fn drop(&mut self) {
+        self.ended.store(true, Ordering::Relaxed);
+        if let Some(clock) = self.clock.take() {
+            let _ = clock.join();
+        }
+    }
+}
+
 /// Whoever runs the command: their key, and what they are shown and asked.
 struct Hand<'c> {
     asking: Option<&'c Asking>,
@@ -344,6 +427,8 @@ struct Hand<'c> {
     session: Option<Session<'c>>,
     /// When a count of each kind was last said.
     said: BTreeMap<&'static str, Instant>,
+    /// What says what the run is at where nothing else does.
+    saying: Saying,
     /// What the signals that interrupt the run set, once it has begun.
     interrupts: Option<Arc<AtomicBool>>,
 }
@@ -363,7 +448,7 @@ impl Hand<'_> {
         let due = self.said.get(what).is_none_or(|said| said.elapsed() >= EVERY) || done == of;
         if due && has_terminal() {
             self.said.insert(what, Instant::now());
-            talk(format!("{done} of {of} {what}{also}"));
+            self.saying.says([format!("{done} of {of} {what}{also}")]);
         }
     }
 }
@@ -389,18 +474,19 @@ impl Seat for Hand<'_> {
     }
 
     fn shown(&mut self, plan: &Plan) {
-        plan.before_the_act().iter().for_each(talk);
+        self.saying.says(plan.before_the_act());
     }
 
     fn waiting(&mut self) {
-        talk(WAITS);
+        self.saying.says([WAITS]);
     }
 
     fn ends(&mut self, said: &[String], _open: &[Upload]) -> bool {
         if !has_terminal() {
             return false;
         }
-        said.iter().for_each(talk);
+        self.saying.doing(None);
+        self.saying.says(said);
         let what = format!("Type `{END}` to end them. Nothing they had sent is kept.");
         confirm_by(&mut Terminal, &mut |line| talk(line), &what, END, "ending of the uploads").is_ok()
     }
@@ -419,7 +505,14 @@ impl Seat for Hand<'_> {
     }
 
     fn told(&mut self, line: &str) {
-        talk(line);
+        self.saying.says([line]);
+    }
+
+    fn doing(&mut self, what: Option<Doing>) {
+        self.saying.doing(what.map(|what| what.words));
+        if let Some(what) = what.filter(|what| what.at_once && has_terminal()) {
+            self.saying.says([what.words]);
+        }
     }
 
     fn begins(&mut self) {
@@ -447,7 +540,7 @@ impl Seat for Hand<'_> {
 
     fn goes_public(&mut self) {
         if has_terminal() {
-            talk(GOES_PUBLIC);
+            self.saying.says([GOES_PUBLIC]);
         }
     }
 
@@ -523,7 +616,30 @@ impl Asking {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use skep_client::sheet::shell_word as quoted;
+
+    use super::{At, LOOKS, SILENT_FOR};
+
+    /// Whoever waits at a terminal has a word of what is being done before five seconds
+    /// have gone by without one, again and again, and none too many: not while a count
+    /// was said a moment ago, and not while they are asked something.
+    #[test]
+    fn no_stretch_of_five_seconds_goes_by_without_a_word() {
+        assert!(SILENT_FOR + LOOKS < Duration::from_secs(5));
+        let now = Instant::now();
+        let after = |seconds: u64| now + Duration::from_secs(seconds);
+        let mut at = At { what: Some("It reads."), since: now, said: now };
+        assert_eq!(at.due(after(3)), None);
+        assert_eq!(at.due(after(4)).as_deref(), Some("It reads. (4 seconds so far)"));
+        assert_eq!(at.due(after(7)), None);
+        assert_eq!(at.due(after(8)).as_deref(), Some("It reads. (8 seconds so far)"));
+        at.said = after(10);
+        assert_eq!(at.due(after(13)), None, "a count was said meanwhile");
+        at.what = None;
+        assert_eq!(at.due(after(60)), None, "a person is asked");
+    }
 
     /// Each word comes back from a shell as it went in, whatever is in it, and
     /// none holds what a terminal would act on.

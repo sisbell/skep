@@ -70,14 +70,14 @@
 
 use std::fmt;
 use std::io::Read;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use skep_identity::{BoardTerm, Fingerprint, PublicKey};
 
-use crate::dial::{Dialer, Method, Request, RequestHead, Response, StreamedResponse};
+use crate::dial::{DialError, Dialer, Method, Request, RequestHead, Response, StreamedResponse};
 use crate::halt::{Halt, Refused, UNNAMED};
 use crate::origin::Origin;
 
@@ -217,6 +217,18 @@ impl Health {
         let origins = self.origins().ok_or_else(|| off_the_wire("`/health`", "its `auth.origins` is no list of origins"))?;
         let on_a_network = origins.iter().any(|origin| Origin::parse(origin).is_some_and(|origin| !origin.names_loopback_host()));
         Ok(Venue::Notebook { on_a_network })
+    }
+
+    /// Returns the origin that somebody else reaches the board at, which this client
+    /// dials at `dialed`: that one, but for a notebook on a network, which is dialed on
+    /// its own machine and answers the others at the first origin that is no loopback
+    /// one.
+    pub fn reached_at(&self, dialed: &Origin) -> String {
+        let others = || self.origins()?.into_iter().find(|origin| Origin::parse(origin).is_some_and(|origin| !origin.names_loopback_host())).map(str::to_string);
+        match self.venue(dialed) {
+            Ok(Venue::Notebook { on_a_network: true }) => others().unwrap_or_else(|| dialed.to_string()),
+            _ => dialed.to_string(),
+        }
     }
 
     /// Returns `auth.signed_origins` — the signed arm's set (AUTH-6.14).
@@ -684,6 +696,28 @@ pub enum Venue {
     },
 }
 
+impl Venue {
+    /// Says who can read what is published there, as the end of a sentence about
+    /// it (PUB-1734, PUB-1965).
+    ///
+    /// It is said so wherever it is said: at the claim, ahead of a publication and
+    /// behind it.
+    pub fn who_reads(self) -> &'static str {
+        match self {
+            Venue::Served => "anyone can read it, with an account on this board or with none",
+            Venue::Notebook { on_a_network: false } => "whatever can reach the notebook can read it, which is this device alone while the notebook is bound to no network",
+            Venue::Notebook { on_a_network: true } => "whatever can reach the notebook can read it, each device on the network that its owner bound it to among them",
+        }
+    }
+
+    /// Says to whoever is about to have an account there that one can publish on
+    /// it, and who can read what is.
+    pub fn published_here(self) -> String {
+        let never = if matches!(self, Venue::Notebook { .. }) { " The notebook is never part of the public world." } else { "" };
+        format!("you can publish on this board, a page or a whole project (`skep import <folder> --published`, which shows its plan first): {}, and it can never be taken back.{never}", self.who_reads())
+    }
+}
+
 /// One board, as this client addresses it.
 ///
 /// Its two origins are read through [`Board::dialed`] and [`Board::signed`]
@@ -707,6 +741,8 @@ pub struct Board {
     /// How many hold it to asking again where the board is busy
     /// ([`Board::patiently`]).
     patient: AtomicUsize,
+    /// Whether the last request ran out of its time with no answer.
+    silent: AtomicBool,
 }
 
 /// How long a busy board is waited for before each time it is asked again
@@ -1128,7 +1164,7 @@ impl Board {
     /// shell shares with `resolve`'s transport is one, so one dialer serves
     /// both.
     pub fn new(dialed: Origin, dialer: impl Dialer + 'static) -> Board {
-        Board { signed: dialed.clone(), dialed, dialer: Box::new(dialer), term: OnceLock::new(), patient: AtomicUsize::new(0) }
+        Board { signed: dialed.clone(), dialed, dialer: Box::new(dialer), term: OnceLock::new(), patient: AtomicUsize::new(0), silent: AtomicBool::new(false) }
     }
 
     /// Returns the board signed for `signed`, still dialed at its own origin.
@@ -1170,15 +1206,30 @@ impl Board {
     ///
     /// [`Halt::Dial`] where the dialer fails.
     pub fn exchange(&self, req: &Request) -> Result<Response, Halt> {
-        let mut resp = self.dialer.exchange(&self.dialed, req)?;
+        let mut resp = self.exchanged(req)?;
         for pause in PAUSES.iter().filter(|_| self.is_patient() && !sends_a_file(req)) {
             if !says_to_wait(&resp) {
                 break;
             }
             std::thread::sleep(*pause);
-            resp = self.dialer.exchange(&self.dialed, req)?;
+            resp = self.exchanged(req)?;
         }
         Ok(resp)
+    }
+
+    /// Makes one exchange, and keeps whether it ran out of its time.
+    fn exchanged(&self, req: &Request) -> Result<Response, DialError> {
+        let answered = self.dialer.exchange(&self.dialed, req);
+        self.silent.store(matches!(answered, Err(DialError::Timeout(_))), Ordering::Relaxed);
+        answered
+    }
+
+    /// Returns whether the board took the last request and gave no answer to it within
+    /// the time that a request is given: whoever is to be told soon how an act ended
+    /// asks such a one nothing more, since each asking would take as long again.
+    #[cfg(feature = "tree")]
+    pub(crate) fn gave_no_answer_in_time(&self) -> bool {
+        self.silent.load(Ordering::Relaxed)
     }
 
     /// Holds every request of this board's, until the answer goes, to being

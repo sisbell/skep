@@ -1035,6 +1035,43 @@ fn the_snapshot_that_made_a_version_is_the_first_honored_one_that_reaches_it() {
 
 // ── what is found of nothing ──────────────────────────────────────────────
 
+/// A tree that was given up is told as that to whoever asks for it by its address,
+/// at whatever step it stood, and never as one that somebody can go on with; and a
+/// document that nobody ever listed is no tree still.
+#[test]
+fn a_tree_that_was_given_up_is_never_said_to_go_on() {
+    for (tree, published) in [(OTHER, true), (OTHER, false)] {
+        let mut world = World::new();
+        world.doc(OTHER, published);
+        let home = if published { LISTING } else { tree };
+        let designation = world.typed(home, vec![span(LISTING, 1)], vec![span(tree, 1)], T_TREE_DESIGNATION);
+        let gives_up = |world: &mut World| {
+            world.retract(&designation);
+            world.typed(home, vec![], vec![span(&designation, 1)], crate::board::T_RETRACTION);
+        };
+        let scripted = Scripted::over(world);
+        let mut reader = scripted.reader();
+        assert_eq!(reader.current(tree), Err(Refusal::NoState { tree: tree.into(), reached: Reached::Tree }));
+        scripted.land(gives_up);
+        let given_up = |empty: bool| Refusal::GivenUp { tree: tree.into(), published, empty };
+        assert_eq!(reader.current(tree), Err(given_up(true)), "published: {published}");
+        // With its title, and at each step past it.
+        let record = scripted.land(|world| world.record("1.0.1.0.20", stated("first_import", None)));
+        let path = scripted.land(|world| {
+            world.typed(tree, vec![], vec![span(tree, 1)], T_TITLE);
+            world.path(tree, &record, "a", &doc(1))
+        });
+        assert_eq!(reader.current(tree), Err(given_up(false)));
+        scripted.land(|world| world.piece(tree, &[&path]));
+        assert_eq!(reader.at_position(tree, 5), Err(given_up(false)));
+        for empty in [true, false] {
+            let said = given_up(empty).to_string();
+            assert!(said.contains("was given up") && said.contains("no import goes on with it") && !said.contains("--"), "{said}");
+            assert_eq!(said.contains("public"), published, "{said}");
+        }
+    }
+}
+
 #[test]
 fn a_question_that_finds_nothing_says_why() {
     let mut world = World::new();
@@ -1054,9 +1091,9 @@ fn a_question_that_finds_nothing_says_why() {
     // on it is the giving up.
     let give_up = format!("`skep import --abandon --tree {TREE}`");
     let said = |reached: Reached| Refusal::NoState { tree: TREE.into(), reached }.to_string();
-    assert_eq!(said(Reached::Tree), format!("the tree {TREE} has no state: its import stopped before its files came in. To give it up, {give_up}"));
+    assert_eq!(said(Reached::Tree), format!("the tree {TREE} has no state: its import stopped before its files came in, or still goes on. To give it up, {give_up}"));
     for (reached, where_) in [(Reached::Label, "while its files came in"), (Reached::Names, "while its files were being named"), (Reached::Pieces, "while its state was being made")] {
-        assert_eq!(said(reached), format!("the tree {TREE} has no state: its import stopped {where_}. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were. `skep trees` gives the line. To give it up, {give_up}"));
+        assert_eq!(said(reached), format!("the tree {TREE} has no state: its import stopped {where_}, or still goes on. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were. `skep trees` gives the line. To give it up, {give_up}"));
     }
     // A link typed at the parent of a step's kind is no step reached.
     scripted.land(|world| world.link(TREE, vec![], vec![span(&doc(1), 1)], vec![span("1.1.0.1.0.1.0.3.27", 1)]));
@@ -1736,6 +1773,7 @@ fn a_look_taken_back_is_no_import_that_stopped() {
     let record = world.record("1.0.1.0.20", stated("first_import", None));
     world.doc(OTHER, false).doc(&doc(1), false);
     let label = world.say(&record, "look");
+    world.typed(OTHER, vec![span(LISTING, 1)], vec![span(OTHER, 1)], T_TREE_DESIGNATION);
     world.typed(OTHER, vec![label], vec![span(OTHER, 1)], T_TITLE);
     let path = world.path(OTHER, &record, "a", &doc(1));
     let names = world.piece(OTHER, &[&path]);

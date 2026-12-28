@@ -656,7 +656,7 @@ fn say_checked(said: Option<&Said>) {
 fn refused(r: Refusal, step: Step) -> Stop {
     let code = match &r {
         Refusal::LeakGate(stopped) => return stopped_at_secrets(stopped),
-        Refusal::Halt(_) | Refusal::SessionEnded(_) => "",
+        Refusal::Halt(_) | Refusal::OfAProject(_) | Refusal::SessionEnded(_) => "",
         Refusal::BaseUnknown(_) => "base_unknown",
         Refusal::ForkOfOwner { .. } => "fork_of_owner",
         Refusal::BareSource { .. } => "bare_source",
@@ -689,7 +689,7 @@ fn refused(r: Refusal, step: Step) -> Stop {
         Refusal::WindowPartsOwed { .. } => "window_parts_owed",
     };
     match r {
-        Refusal::Halt(h) | Refusal::SessionEnded(h) => Stop::Halt(h),
+        Refusal::Halt(h) | Refusal::OfAProject(h) | Refusal::SessionEnded(h) => Stop::Halt(h),
         other => {
             let detail = match &other {
                 Refusal::Unreadable(_) | Refusal::LineTextWithheld { .. } | Refusal::WindowWithheld { .. } => {

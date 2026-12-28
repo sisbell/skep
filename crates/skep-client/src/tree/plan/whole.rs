@@ -260,11 +260,27 @@ impl Plan {
         self.hidden.over(&shown(self.source.entries[k].path.as_bytes()))
     }
 
+    /// Returns whether one secret can have been met at both: at `told` by the look at each
+    /// file and name by itself, and at `whole` by the one through the whole record. What
+    /// is no file the two word each in its own way, so two of such are taken for one.
+    fn may_be_one(&self, told: &Place, whole: &Place) -> bool {
+        let is_a_file = |name: &String| (0..self.source.entries.len()).any(|k| self.told_path(k) == *name);
+        match (told, whole) {
+            (Place::File { path, .. }, Place::File { path: other, .. }) => path == other,
+            (Place::File { path, .. }, Place::Between { first, last, .. }) => path == first || path == last,
+            (Place::Thing(_), Place::Between { first, last, .. }) => !(is_a_file(first) && is_a_file(last)),
+            (Place::Thing(_), Place::File { .. }) | (Place::File { .. }, Place::Thing(_)) => false,
+            _ => true,
+        }
+    }
+
     /// Takes in what a look through the whole record found beside what each file
     /// and each name gave by itself: what two of them make between them, and what
     /// is met in a file only as its readers will meet it there.
     ///
-    /// A secret that both looks met is told once, by the first.
+    /// A secret that both looks met is told once, by the first. One and the same value
+    /// in two files is two of them: whoever leaves out the one that was told would be
+    /// stopped by the other.
     pub(in crate::tree) fn takes_in(&mut self, looked: &Result<Answer, Stopped>) {
         let (matches, let_pass, unjudged): (&[_], &[LetPass], &[Unjudged]) = match looked {
             Ok(answer) => (&[], answer.let_pass(), &[]),
@@ -278,7 +294,7 @@ impl Plan {
         let is_told = |place: &Place, told: &[Place]| told.contains(place);
         let mut known: Vec<_> = Vec::new();
         for one in matches {
-            if !self.matches.iter().any(|told| told.is_one_with(one)) {
+            if !self.matches.iter().any(|told| told.is_one_with(one) && self.may_be_one(&told.place, &one.place)) {
                 known.push(one.clone());
             }
         }

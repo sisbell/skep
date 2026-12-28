@@ -665,6 +665,15 @@ struct Wants<'w> {
     commit: Option<String>,
 }
 
+/// Returns what a tree called `label` is written to where no folder is named, a new one
+/// of that name; `None` where that is no name for one.
+///
+/// It is the tree's owner's to choose, and becomes a name on the disk of whoever
+/// exports it: one that opens with a dot could be one that a program there goes by.
+pub(in crate::tree) fn a_folders_name(label: &[u8]) -> Option<&str> {
+    std::str::from_utf8(label).ok().filter(|name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && !name.contains(char::is_control) && shown(name.as_bytes()) == **name)
+}
+
 impl Run<'_> {
     fn reader(&self) -> Reader<'_> {
         Reader::new(self.board, self.token)
@@ -806,10 +815,7 @@ impl Run<'_> {
         };
         let tree = wanted.tree.as_deref().ok_or_else(no_tree)?;
         let label = self.reader().label(tree)?.map(|label| label.text).unwrap_or_default();
-        // It is the tree's owner's to choose, and becomes a name on this disk:
-        // one that opens with a dot could be one that a program here goes by.
-        let name = std::str::from_utf8(&label).ok().filter(|name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && !name.contains(char::is_control) && shown(name.as_bytes()) == **name);
-        match name {
+        match a_folders_name(&label) {
             Some(name) => Ok(within.join(name)),
             None if label.is_empty() => Err(Stop::refused(format!("The tree {tree} has no name to call a folder by. Name the folder: `skep export {tree} <folder>`."))),
             None => Err(Stop::refused(format!("The tree {tree} is called {}, which is no name for a new folder here. Name the folder: `skep export {tree} <folder>`.", shown(&label)))),

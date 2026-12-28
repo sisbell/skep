@@ -174,7 +174,7 @@ fn a_continue_whose_project_is_given_up_meanwhile_tells_what_is_public() {
                 let said = answer.said.join("\n");
                 assert!(!said.contains("--continue") && !said.contains("--abandon"), "{what}: {said}");
                 // Told by its number, but where it was on no list by the first look.
-                assert!(!answer.document()["public"]["positions"].is_null() || answer.said[0].contains("there is none to go on with"), "{what}: {said}");
+                assert!(!answer.document()["public"]["positions"].is_null() || answer.said[0].contains("was given up, and no import goes on with it. What it had published by then stays public for good."), "{what}: {said}");
             }
             true
         });

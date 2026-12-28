@@ -683,13 +683,12 @@ variable the source reads to a row here.
 | — | `HOME`, else `USERPROFILE` | — | an absolute path | where `--dir` and `SKEP_KEYSTORE` are absent | where the default store lives |
 | — | `COMPUTERNAME`, `HOSTNAME` | `this-machine` | — | at an anchor's name box | the box's default name, beside today's date: the first that answers of the two, `/etc/hostname` and `hostname` on `PATH`, cut at its first dot and lowercased |
 
-`--version`'s commit is the build's `SKEP_GIT_SHA`, compiled in:
-`unknown` where the build set none, as a developer's own `cargo build`
-does; `scripts/release-pack.sh` sets it for a release, with `+changes` behind
-it for a tree that no commit holds, and the Dockerfile's builder from its
-`REVISION` build argument. An import's record names the commit too: that one, or
-else the one of the repository these sources stand in, where nothing of them is
-changed; and where there is neither it says that no commit holds what was built
+`--version` names the commit that an import's record names, and says `of no
+commit` where the record says so: the build's `SKEP_GIT_SHA`, compiled in, or else
+the commit of the repository these sources stand in, where nothing of them is
+changed. `scripts/release-pack.sh` sets the variable for a release, with
+`+changes` behind it for a tree that no commit holds, which `--version` prints as
+it stands, and the Dockerfile's builder sets it from its `REVISION` build argument
 (`build.rs`). `tls` is on by
 default; the sidecar image builds `--no-default-features --bin skep`
 without it, and an `https://` board is then a transport halt that names

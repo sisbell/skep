@@ -613,6 +613,11 @@ pub enum Refusal {
     /// `publication_over_budget` with the daemon's detail, a `Halt::Refused`
     /// whose `body` carries the `site`.
     Halt(Halt),
+    /// The merge would write into a file of a published project, or into the draft that
+    /// a project's words are gathered in, which no hand does by itself
+    /// (CHANGE-SETS-1218). It is met before the merge sends anything, so nothing of it
+    /// can have landed.
+    OfAProject(Halt),
 }
 
 /// Why an undo has nothing to take back ([`Refusal::NothingToUndo`]).
@@ -808,7 +813,7 @@ impl fmt::Display for Refusal {
                 }
                 Ok(())
             }
-            Refusal::SessionEnded(h) | Refusal::Halt(h) => h.fmt(f),
+            Refusal::SessionEnded(h) | Refusal::Halt(h) | Refusal::OfAProject(h) => h.fmt(f),
         }
     }
 }

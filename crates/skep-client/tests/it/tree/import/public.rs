@@ -160,7 +160,10 @@ fn a_commit_is_published_whole_and_a_stranger_reads_it() {
         let folder = project(&bench);
         let commit = committed(&folder);
         let (stood, since) = (all_of(&folder), head(&bench));
-        let (answer, went) = published(&bench, &publishes(&folder, "main"));
+        let wanted = publishes(&folder, "main");
+        let (yes, mut hand) = (digest(&bench, &wanted), owner(&bench));
+        let (answer, went) = bench.made_as(&with_yes(&wanted, &yes), passes(), &mut hand);
+        assert_eq!((answer.ending, answer.exit_code()), (Ending::Landed, 0), "{:?}", answer.said);
         let (tree, record) = (answer.tree.clone().expect("a tree"), answer.record.clone().expect("a record"));
         assert_eq!(a_stranger_reads(&bench, &tree), of_the_project());
         assert!(all_of(&folder) == stood && !folder.join(".skep").exists(), "nothing of the folder moved");
@@ -189,10 +192,23 @@ fn a_commit_is_published_whole_and_a_stranger_reads_it() {
             assert!(!statement.contains(private), "{private} of {statement}");
         }
 
+        // Whoever waits is told what it is at, and from when on every word is public.
+        let at = |part: &str| hand.doing.iter().position(|doing| doing.words.contains(part)).unwrap_or_else(|| panic!("{part} of {:#?}", hand.doing));
+        assert!(at("The plan is being made") < at("None of this run's is public yet") && at("going out, part by part") < at("being read back") && at("being read back") < at("into a folder of its own"), "{:#?}", hand.doing);
+        assert!(hand.doing[at("being read back")..].iter().all(|doing| doing.words.starts_with("Every word is public by now.")) && hand.doing[at("being read back")].at_once, "{:#?}", hand.doing);
+
+        // What a reader needs stands together at the end: the project, who can read it,
+        // that this takes neither, and a line that names the board and nothing else.
+        let ends = &answer.said[answer.said.len() - 3..];
+        let board = bench.board().dialed().to_string();
+        assert!(ends[0].starts_with(&format!("Your project: project, {tree}, on the board {board}.")) && ends[0].contains("this device alone"), "{ends:#?}");
+        assert!(ends[1].contains("no key and no account") && ends[1].contains(&format!("`skep export {tree} --board {board}`")), "{ends:#?}");
+        assert_eq!(answer.document()["taken_by"], json!({"command": format!("skep export {tree} --board {board}"), "key": false, "account": false}));
+
         // The answer says what stands and how one goes on, and gives no line of the
         // person's folder as the public's.
         let said = answer.said.join("\n");
-        for part in [&tree[..], &commit, "is published", "read back as a stranger reads it", "It follows refs/heads/main", "To take a wrong file out later", "stays readable", "Nobody ran this project's own tests"] {
+        for part in [&tree[..], &commit, "is published", "read back as a stranger reads it", "It follows refs/heads/main", "can change nothing of this project once it stands", "make that useless where it was issued", "stays readable", "Nobody ran this project's own tests"] {
             assert!(said.contains(part), "{part} of {said}");
         }
         assert!(answer.repeat_line().expect("a line").contains(&format!("--git {commit} --published --name project --ref refs/heads/main")), "{:?}", answer.repeat_line());
@@ -487,7 +503,21 @@ fn a_published_import_is_given_up_wherever_it_stopped() {
             let (gone, went) = bench.made_as(&going_on(&wanted), passes(), &mut owner(&bench));
             assert_eq!(gone.ending, Ending::Refused, "{what}: {:?}", gone.said);
             sent_nothing(&gone, &went);
-            assert!(gone.said.join("\n").contains("This run published nothing.") && !gone.said.join("\n").contains("Nothing was published"), "its words are public still: {what}: {:?}", gone.said);
+            let of_it = gone.said.join("\n");
+            assert!(!of_it.contains("Nothing was published"), "its words are public still: {what}: {of_it}");
+            // By its commit it is found once its record says which that is.
+            let known = ["was given up, and no import goes on with it", "What it had published by then stays public for good", "publish every word again"];
+            assert!(if n < WORDS { of_it.contains("This run published nothing.") } else { known.iter().all(|part| of_it.contains(part)) }, "{what}: {of_it}");
+            // What was not counted is no zero, and by its address every reader is told.
+            if n >= WORDS {
+                let public = &gone.document()["public"];
+                assert!(["positions", "pages", "staged"].iter().all(|count| public[count].is_null()), "{what}: {public}");
+            }
+            let told = |token: Option<&Token>| match Reader::new(&bench.board(), token).current(&tree) {
+                Err(refusal @ Refusal::GivenUp { .. }) => refusal.to_string(),
+                other => panic!("{what}: {other:?}"),
+            };
+            assert_eq!(told(None), told(Some(&bench.bare)), "{what}: a stranger and its owner are told the same");
             // The digest from before it was given up is of another plan.
             let (restated, went) = bench.made_as(&with_yes(&wanted, &old), passes(), &mut owner(&bench));
             assert_eq!(restated.ending, Ending::Restated, "{what}: {:?}", restated.said);

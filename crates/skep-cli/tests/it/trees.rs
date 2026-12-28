@@ -111,8 +111,8 @@ fn the_trees_of_an_account_are_listed_a_row_each_to_whoever_may_read_them() {
     assert_eq!(rows.len(), 3, "{}", text.out);
     for (row, of, words) in [
         (rows[0], &finished, ["private", "finished", "finished"]),
-        (rows[1], &short, ["private", "label", "short  (its import stopped while its files came in)"]),
-        (rows[2], &bare, ["private", "tree", "(no name)  (its import stopped before its files came in)"]),
+        (rows[1], &short, ["private", "label", "short  (its import stopped while its files came in, or still goes on)"]),
+        (rows[2], &bare, ["private", "tree", "(no name)  (its import stopped before its files came in, or still goes on)"]),
     ] {
         let cells: Vec<&str> = row.split("  ").map(str::trim).filter(|cell| !cell.is_empty()).collect();
         assert_eq!((cells[0], cells[1], cells[2]), (of["tree"].as_str().unwrap(), words[0], words[1]), "{row}");

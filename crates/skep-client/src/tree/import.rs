@@ -333,15 +333,32 @@ pub trait Seat {
         let _ = (files, of);
     }
 
-    /// Is told how many files' words are public by now, of how many.
-    fn public(&mut self, files: u64, of: u64) {
-        let _ = (files, of);
+    /// Is told that the next write makes words public: from here on a stop leaves
+    /// public what has gone out.
+    fn goes_public(&mut self) {}
+
+    /// Is told how far the words of a published import are public by now.
+    fn public(&mut self, how_far: HowFar) {
+        let _ = how_far;
     }
 
     /// Is told how many of the plan's files are in, of how many.
     fn came(&mut self, files: u64, of: u64) {
         let _ = (files, of);
     }
+}
+
+/// How far the words of a published import are public ([`Seat::public`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HowFar {
+    /// How many positions of its record are.
+    pub positions: u64,
+    /// How many it will have.
+    pub of: u64,
+    /// How many files have all their words public.
+    pub files: u64,
+    /// How many files and symlinks the project has.
+    pub of_files: u64,
 }
 
 // ── the answer ────────────────────────────────────────────────────────────
@@ -1005,6 +1022,8 @@ struct Run<'r> {
     ended_uploads: bool,
     /// Whether this run sent a file, or may have.
     sent_any: bool,
+    /// Whether the seat was told that words go public from here on.
+    said_public: bool,
     seat: &'r mut dyn Seat,
     filesystem: &'r dyn Filesystem,
     bounds: Bounds,
@@ -1056,6 +1075,7 @@ impl<'r> Run<'r> {
             stranger: false,
             ended_uploads: false,
             sent_any: false,
+            said_public: false,
             seat,
             filesystem,
             bounds: Bounds::default(),

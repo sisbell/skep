@@ -28,7 +28,7 @@ use super::ask::Makes;
 use super::ended::Out;
 use super::signed::{Head, Part};
 use super::staging::{Draft, Stood};
-use super::{refusal_of, Run, Stop};
+use super::{refusal_of, HowFar, Run, Stop};
 use crate::allow::Lines;
 use crate::board::answers;
 use crate::board::frames::{self, Content as Value1};
@@ -192,6 +192,9 @@ impl Run<'_> {
                 words: words.part(&(from..upto)),
                 places: spans.iter().map(|span| place_of(&arranged, span)).collect(),
             };
+            if !std::mem::replace(&mut self.said_public, true) {
+                self.seat.goes_public();
+            }
             match self.publish_part(tree, label, head.as_ref(), &draft.address, &part)? {
                 Ok(landed) => {
                     staged.gone_out(landed.extent - from);
@@ -233,7 +236,7 @@ impl Run<'_> {
         self.answer.record = Some(head.record.clone());
         self.answer.public.reaches(&plan.source.entries, &plan.words, head.extent, &|k| plan.told_path(k));
         let public = &self.answer.public;
-        self.seat.public(public.files.unwrap_or_default(), plan.source.entries.len() as u64);
+        self.seat.public(HowFar { positions: head.extent, of: plan.words.positions, files: public.files.unwrap_or_default(), of_files: plan.source.entries.len() as u64 });
     }
 
     /// Reads the owner's lines again where one let something pass that is still to go

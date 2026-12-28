@@ -131,6 +131,11 @@ fn a_person_publishes_by_a_typed_word_and_by_no_other() {
         assert!(at < seen.find("Type `publish`").expect("it is asked"), "{part} is read ahead of the yes: {seen}");
     }
     assert!(!seen.contains("--yes="), "a person is given no digest: {seen}");
+    // From when on words are public, and how far, whatever was counted right before.
+    let at = |part: &str| seen.find(part).unwrap_or_else(|| panic!("{part}: {seen}"));
+    let (sent, goes, public) = (at("1 of 1 files sent by the upload"), at("From here on words go out, and each is public for good"), at(" positions are public, and 3 of 3 files' words are public whole"));
+    assert!(sent < goes && goes < public && public < at(" files are in"), "{seen}");
+    assert_eq!(seen.matches("From here on words go out").count(), 1, "{seen}");
 }
 
 /// A LINE WITH A BAD YES is a wrong line, and nothing is asked of the board.

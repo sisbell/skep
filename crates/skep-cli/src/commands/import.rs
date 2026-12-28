@@ -37,9 +37,10 @@
 //! **What it prints.** On stdout one line, the ending's word first and the
 //! state's address after it (SOURCE-CLIENT-1284), and beneath it, at a dry run,
 //! the plan's rows; or with `--json` the one document. On stderr what is said:
-//! the plan before the act, a count while it runs at a terminal alone
-//! (SOURCE-CLIENT-1581), and the answer, whose last line repeats the import
-//! (TREE-RECORD-1780). Every line that is given to be typed is the library's.
+//! the plan before the act, a count while it runs, with how far words are public by
+//! then, at a terminal alone (SOURCE-CLIENT-1581), and the answer, whose last
+//! line repeats the import (TREE-RECORD-1780). Every line that is given to be
+//! typed is the library's.
 //!
 //! **An interrupt** ends the command at once while it has sent nothing: the
 //! system's own answer to it stands till then. From the first file or the first
@@ -62,6 +63,7 @@
 //! its own and for a stop, 1 for the board's refusal and 4 for a board out of
 //! reach, each of the last two with nothing written.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,7 +80,7 @@ use skep_client::media::upload::Upload;
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::sign::Signer;
 use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
-use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Ending, Opened, Seat, SourceAt, Stopped, Wanted, Word, WAITS};
+use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Ending, HowFar, Opened, Seat, SourceAt, Stopped, Wanted, Word, WAITS};
 use skep_client::tree::plan::Plan;
 use skep_client::tree::record::{self, Config, System};
 use skep_client::tree::source::class::Rule;
@@ -256,7 +258,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
     let board = asked.board.as_ref().map(|asking| &asking.board);
     // The session's end is a request of the run's too.
     let _patiently = board.map(Board::patiently);
-    let mut hand = Hand { asking: asked.board.as_ref(), theirs: asked.theirs.as_deref(), store: asked.store.as_ref(), session: None, said: None, interrupts: None };
+    let mut hand = Hand { asking: asked.board.as_ref(), theirs: asked.theirs.as_deref(), store: asked.store.as_ref(), session: None, said: BTreeMap::new(), interrupts: None };
     let own = hand.own_secrets();
     let answer = match (&asked.turned_away, &asked.does) {
         (Some(said), does) => turned_away(does.source(), &asked.settings, said.clone(), &own),
@@ -330,6 +332,9 @@ fn stopped(answer: &Answer) -> Stop {
 
 // ── the hand ──────────────────────────────────────────────────────────────
 
+/// What a person is told right before the first words go out.
+const GOES_PUBLIC: &str = "From here on words go out, and each is public for good: to interrupt this keeps in only what has not gone out.";
+
 /// Whoever runs the command: their key, and what they are shown and asked.
 struct Hand<'c> {
     asking: Option<&'c Asking>,
@@ -337,8 +342,8 @@ struct Hand<'c> {
     theirs: Option<&'c str>,
     store: Option<&'c FileStore>,
     session: Option<Session<'c>>,
-    /// When a count was last said.
-    said: Option<Instant>,
+    /// When a count of each kind was last said.
+    said: BTreeMap<&'static str, Instant>,
     /// What the signals that interrupt the run set, once it has begun.
     interrupts: Option<Arc<AtomicBool>>,
 }
@@ -351,13 +356,14 @@ impl Hand<'_> {
         Some(format!("The session was not closed, and lapses by itself: {}.", halt.to_string().lines().next().unwrap_or_default()))
     }
 
-    /// Says a count, at a terminal alone and no oftener than [`EVERY`] but for
-    /// the last.
-    fn count(&mut self, done: u64, of: u64, what: &str) {
-        let due = self.said.is_none_or(|said| said.elapsed() >= EVERY) || done == of;
+    /// Says a count of the kind `what`, at a terminal alone and no oftener than
+    /// [`EVERY`] but for the last. Each kind goes by its own time: that words are
+    /// public waits for no count of what was sent before them.
+    fn count(&mut self, done: u64, of: u64, what: &'static str, also: &str) {
+        let due = self.said.get(what).is_none_or(|said| said.elapsed() >= EVERY) || done == of;
         if due && has_terminal() {
-            self.said = Some(Instant::now());
-            talk(format!("{done} of {of} {what}"));
+            self.said.insert(what, Instant::now());
+            talk(format!("{done} of {of} {what}{also}"));
         }
     }
 }
@@ -436,15 +442,22 @@ impl Seat for Hand<'_> {
     }
 
     fn sent(&mut self, files: u64, of: u64) {
-        self.count(files, of, "files sent by the upload");
+        self.count(files, of, "files sent by the upload", "");
     }
 
-    fn public(&mut self, files: u64, of: u64) {
-        self.count(files, of, "files' words are public");
+    fn goes_public(&mut self) {
+        if has_terminal() {
+            talk(GOES_PUBLIC);
+        }
+    }
+
+    fn public(&mut self, how_far: HowFar) {
+        let HowFar { positions, of, files, of_files } = how_far;
+        self.count(positions, of, "positions are public", &format!(", and {files} of {of_files} files' words are public whole"));
     }
 
     fn came(&mut self, files: u64, of: u64) {
-        self.count(files, of, "files are in");
+        self.count(files, of, "files are in", "");
     }
 }
 

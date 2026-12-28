@@ -370,7 +370,10 @@ something stands there that HEAD's commit does not hold, an edit, a new file, or
 one whose filter leaves it unknown, it is refused before the yes, each file named,
 with the two ways on: the line with `--git HEAD`, and the one with
 `--allow-dirty`, which takes the folder as it stands. That flag is no yes and lets
-no secret by. The record says that the source is a folder. It names a commit, and
+no secret by. Nothing is published as the space that an account keeps for its
+agents, that space itself: the line is refused before anything is sent, and the one
+that publishes as the account's owner is given (TREE-RECORD-1974). An agent's own
+account publishes as any other. The record says that the source is a folder. It names a commit, and
 the branch that HEAD is on, where the folder is all of that commit less what the
 rule leaves out, and else neither; the folder's path and its name stand in no
 public word of the import's own, and the name and a fingerprint of the path in the

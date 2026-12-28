@@ -35,12 +35,12 @@ use skep_client::tree::source::class::Rule;
 use skep_client::tree::typed::Settings;
 use skep_client::{Halt, Origin};
 use skep_client::sign::{signer_from_seed, Signer};
-use skep_identity::Fingerprint;
+use skep_identity::{Enrollment, Fingerprint};
 
 use skepd::MediaOptions;
 
 use super::*;
-use crate::common::{bare, board, claim, keyed_sub_account, keygen, origin_of, spawn_with, wire_home, Shared};
+use crate::common::{bare, board, claim, keyed_sub_account, keygen, origin_of, spawn_with, wire_delegate, wire_enroll, wire_home, wire_session, Shared};
 
 mod answers;
 mod beside;
@@ -297,6 +297,27 @@ impl Bench {
             session.close().expect("it closes");
         }
         Another { account, principal, device }
+    }
+
+    /// Makes an agent's account, with its home, in the space that the owner keeps for their
+    /// agents, whose principal is `space`.
+    pub(super) fn an_agent(&self, space: u64) -> Another {
+        let (board, device, principal) = (self.board(), self.agents_key(), 790);
+        // The space's own first document holds the record that begins its agent's keys.
+        let (account, as_the_space) = ("1.0.1.1.1".to_string(), wire_session(&board, space, &self.device));
+        wire_delegate(&board, &as_the_space, &account, principal).expect("delegated");
+        let key = Enrollment::new(HybridSigner::public_key(&device).clone(), false, Some("an agent".into())).expect("a label");
+        wire_enroll(&board, &as_the_space, &self.device, "1.0.1.1.0.1", &account, &[key]).expect("the genesis");
+        board.session_close(&as_the_space).expect("it closes");
+        let session = handshake(&board, Scope::Content, &device, principal, Site::Session).expect("a session");
+        wire_home(&board, session.token(), &device, &account).expect("its home");
+        session.close().expect("it closes");
+        Another { account, principal, device }
+    }
+
+    /// The key of [`Bench::an_agent`]'s.
+    pub(super) fn agents_key(&self) -> HybridSigner {
+        signer_from_seed(&[90; 32])
     }
 
     pub(super) fn deposits(&self) -> upload::Deposits {

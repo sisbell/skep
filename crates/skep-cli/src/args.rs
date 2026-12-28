@@ -889,7 +889,8 @@ usage: skep <command> [flags]
                which project was made of it, and no other file there is
                changed. Afterwards its files are skep's to write, by skep
                export, and no edit made there is lost; where the project
-               follows a branch they stay git's to write.
+               follows a branch they stay git's to write. Nothing is published
+               as the space of an account's agents.
                The branch: a commit's project follows the branch that the
                revision goes through, or the one that --ref names, and none
                where the commit is named by its id or a tag; a folder's

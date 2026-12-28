@@ -1170,6 +1170,9 @@ struct Run<'r> {
     /// Why a read of the plan's got no answer that the plan goes without, where
     /// one did not.
     unasked: Option<String>,
+    /// Whose space for their agents the account is, once that was read: nobody's, for
+    /// most.
+    space_of: Option<Option<String>>,
     answer: Answer,
 }
 
@@ -1218,6 +1221,7 @@ impl<'r> Run<'r> {
             reaches: 0,
             rule: wanted.rule.clone(),
             unasked: None,
+            space_of: None,
             answer,
         }
     }

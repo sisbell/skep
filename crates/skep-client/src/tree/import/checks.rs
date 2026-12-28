@@ -33,7 +33,7 @@ use super::{Act, Answer, Begun, Checked, Ending, Next, Opened, Run, Seat, Source
 use crate::address::{account_of, doc_1_of};
 use crate::allow::Lines;
 use crate::board::{Board, Health, Venue};
-use crate::derive::{agent_space_of, makes_the_home, MakesTheHome};
+use crate::derive::{agent_space_of, makes_the_home, principal_of, MakesTheHome};
 use crate::halt::Halt;
 use crate::hex;
 use crate::leak_gate::{Own, OwnSecrets};
@@ -738,7 +738,7 @@ impl Run<'_> {
             }
             why
         });
-        let space_of = agent_space_of(self.board, &self.account).unwrap_or_else(|halt| {
+        let space_of = self.is_the_space_of().unwrap_or_else(|halt| {
             unasked.get_or_insert_with(|| format!("whose account {} is was not read ({})", self.account, halt.in_a_line()));
             None
         });
@@ -752,6 +752,63 @@ impl Run<'_> {
             trusts_its_machine,
         };
         (told, unread)
+    }
+
+    /// Reads whose space for their agents the account is, once; `None` where it is an
+    /// account by itself, an agent's among them.
+    fn is_the_space_of(&mut self) -> Result<Option<String>, Halt> {
+        if self.space_of.is_none() {
+            self.space_of = Some(agent_space_of(self.board, &self.account)?);
+        }
+        Ok(self.space_of.clone().flatten())
+    }
+
+    /// Refuses to publish as the space that an account keeps for its agents: a project
+    /// stays with the account that it was made in, and that one is nobody's own
+    /// (TREE-RECORD-1974, TREE-RECORD-1196). An agent's account in that space is its own.
+    ///
+    /// The line that comes next writes as the owner; but where the folder's record is of
+    /// that space's own look, it is the line for a copy of the folder, since in this one
+    /// the owner would meet somebody else's look.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Refused`]; and what fails of a read.
+    pub(super) fn is_nobodys_space(&mut self, standing: Option<&Standing>) -> Result<(), Stop> {
+        let Some(owner) = self.is_the_space_of().map_err(Stop::halt)? else { return Ok(()) };
+        let principal = principal_of(self.board, &owner).map_err(Stop::halt)?;
+        let account = &self.account;
+        let mut said = vec![format!("This line would publish as {account}, which is no account of a person's own: it is the space that {owner} keeps for its agents. A project stays with the account that it was made in, so this one is to be made by {owner}.")];
+        let Some(principal) = principal else {
+            said.push(format!("The board gives no principal for {owner}, by which a line would write as that account."));
+            return Err(Stop::Refused { said, then: Then::Nothing });
+        };
+        if matches!(standing, Some(Standing::Record(_))) {
+            let line = self.answer.line.as_ref().map(|line| self.answer.typed.with_no_record().as_principal(principal).over_words("<the copy>").makes(line.options(), self.wanted.act == Act::Plan));
+            said.push(format!("This folder is that of a look of {account}'s. Import a copy of it at another path, without its `{}`: `{}`.", record::FOLDER, line.unwrap_or_default()));
+            return Err(Stop::Refused { said, then: Then::Nothing });
+        }
+        said.push(format!("To publish it as {owner}: `{}`. Where your key store has no key that opens {owner}, the claim or the sign-in of {owner} was cut short: `skep claim`, or `skep bind` where another hand gave you the account, typed again finishes it.", self.answer.line_of(&Next::As(principal)).unwrap_or_default()));
+        Err(Stop::Refused { said, then: Then::Next(Next::As(principal)) })
+    }
+
+    /// Refuses to go on with the published import of `address` as the space that an account
+    /// keeps for its agents, by which it was begun: as [`Run::is_nobodys_space`], with the
+    /// line that gives it up and the one that begins it as the owner. Which of them is
+    /// typed first is a person's to say, since the second publishes every word again.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Refused`]; and what fails of a read.
+    pub(super) fn goes_on_as_nobodys_space(&mut self, address: &str) -> Result<(), Stop> {
+        let Some(owner) = self.is_the_space_of().map_err(Stop::halt)? else { return Ok(()) };
+        let principal = principal_of(self.board, &owner).map_err(Stop::halt)?;
+        let mut said = vec![
+            format!("The import of {address} was begun as {}, which is no account of a person's own: it is the space that {owner} keeps for its agents, and nothing is published as that.", self.account),
+            format!("To give it up: `{}`.", self.answer.typed.gives_up_tree(address)),
+        ];
+        said.extend(principal.and_then(|principal| self.answer.begins_by(&self.answer.typed.as_principal(principal))).map(|line| format!("To publish these files as {owner}, every word again: `{line}`, which shows its plan first.")));
+        Err(Stop::Refused { said, then: Then::Nothing })
     }
 
     pub(super) fn ground(&mut self, readers: Result<Vec<Grantee>, String>, trees: Result<Vec<Listed>, String>, older_look: Option<Listed>) -> Ground {

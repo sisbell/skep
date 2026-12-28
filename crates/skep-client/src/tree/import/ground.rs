@@ -147,6 +147,9 @@ impl Run<'_> {
             self.is_finished(listed, statement);
             return Ok(Way::Nothing);
         }
+        if finished.is_empty() {
+            self.is_nobodys_space(folder.as_ref().map(|(_, standing)| standing))?;
+        }
         let (own_secrets, token) = (self.own, self.token);
         let own = own_secrets.beside(Some(token));
         let rule = self.wanted.rule.clone();
@@ -457,6 +460,7 @@ impl Run<'_> {
         let address = tree.tree.address.clone();
         self.stands_there(tree);
         self.begun_by_its_record(statement, tree);
+        self.goes_on_as_nobodys_space(&address)?;
         let far = tree.record.as_ref().map(|record| self.reads_how_far(&address, record)).transpose()?;
         let gives_up = self.answer.typed.gives_up_tree(&address);
         if let Some(member) = statement.unknown.first() {

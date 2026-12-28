@@ -272,20 +272,97 @@ fn a_disk_that_cannot_hold_the_proof_refuses_it_before_anything_is_sent() {
 }
 
 /// AN ACCOUNT THAT IS NOBODY'S OWN IS TOLD FOR WHAT IT IS: the space that an account keeps
-/// for its agents, as which its owner's key signs in too. The plan of a project and of a
-/// look says whose space it is and how to write as its owner, and that of the owner's own
-/// account says neither.
+/// for its agents, as which its owner's key signs in too. The plan of a look says whose
+/// space it is and how to write as its owner, and that of the owner's own account says
+/// neither.
 #[test]
-fn an_import_into_the_space_of_ones_agents_says_whose_it_is() {
+fn a_look_in_the_space_of_ones_agents_says_whose_it_is() {
+    let bench = Bench::new();
+    let (board, (folder, _)) = (bench.board(), little_project(&bench, "made"));
+    let space = principal_of(&board, "1.0.1.1").expect("the read").expect("the claim makes one");
+    for (principal, is_a_space) in [(1, false), (space, true)] {
+        let (shown, _) = bench.made_as(&dry(&look_at(&folder)), passes(), &mut Hand { principal, ..owner(&bench) });
+        let said = shown.plan.as_ref().expect("a plan").rows().join("\n");
+        assert_eq!(said.contains("as 1.0.1.1, which is no account of a person's own: it is the space that 1.0.1 keeps for its agents"), is_a_space, "principal {principal}: {said}");
+        assert_eq!(said.contains("give the principal of 1.0.1 by `--principal`"), is_a_space, "principal {principal}: {said}");
+    }
+}
+
+/// NOTHING IS PUBLISHED AS THE SPACE OF ONE'S AGENTS, of a folder or of a commit, planned or
+/// made: it is refused before anything is sent, with the line that publishes it as the
+/// owner; in a folder that the space made a look of, by a copy, since the owner would be
+/// told there of another's look. An account beneath that space, which is an agent's own,
+/// publishes as any other.
+#[test]
+fn nothing_is_published_as_the_space_of_ones_agents() {
     let bench = Bench::new();
     let (board, (folder, commit)) = (bench.board(), little_project(&bench, "made"));
+    let plain = bench.folder("plain", &[("a.txt", b"one\n")]);
     let space = principal_of(&board, "1.0.1.1").expect("the read").expect("the claim makes one");
-    for wanted in [publishes(&folder, &commit), look_at(&folder)] {
-        for (principal, is_a_space) in [(1, false), (space, true)] {
-            let (shown, _) = bench.made_as(&dry(&wanted), passes(), &mut Hand { principal, ..owner(&bench) });
-            let said = shown.plan.as_ref().expect("a plan").rows().join("\n");
-            assert_eq!(said.contains("as 1.0.1.1, which is no account of a person's own: it is the space that 1.0.1 keeps for its agents"), is_a_space, "principal {principal}: {said}");
-            assert_eq!(said.contains("give the principal of 1.0.1 by `--principal`"), is_a_space, "principal {principal}: {said}");
+    let as_the_space = |wanted: &Wanted| bench.made_as(wanted, passes(), &mut Hand { principal: space, ..owner(&bench) });
+    let of_a_folder = Wanted { published: true, ..look_at(&plain) };
+    for wanted in [publishes(&folder, &commit), of_a_folder.clone()] {
+        for wanted in [dry(&wanted), wanted] {
+            let (answer, went) = as_the_space(&wanted);
+            let said = answer.said.join("\n");
+            assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Refused, 3, Some(&Next::As(1))), "{said}");
+            assert!(said.contains("publish as 1.0.1.1") && said.contains("the space that 1.0.1 keeps for its agents"), "{said}");
+            sent_nothing(&answer, &went);
+            let line = answer.next_line().expect("a line");
+            assert!(line.ends_with(" --principal 1") && said.contains(&format!("To publish it as 1.0.1: `{line}`")), "{line}: {said}");
         }
     }
+    let (look, _) = as_the_space(&look_at(&plain));
+    assert_eq!(look.ending, Ending::Landed, "{:?}", look.said);
+    let (answer, _) = as_the_space(&of_a_folder);
+    let said = answer.said.join("\n");
+    assert!(answer.ending == Ending::Refused && answer.next.is_none() && said.contains("`skep import <the copy> --published --board ") && said.contains(" --principal 1`"), "{said}");
+
+    let agent = bench.an_agent(space);
+    let (answer, _) = bench.made_as(&of_a_folder_anew(&bench), passes(), &mut Hand { signer: Some(Arc::new(bench.agents_key())), ..Hand::holding(&agent.device, agent.principal) });
+    assert!(answer.next.is_none() && answer.said[0].contains("so it waits for a yes to exactly the plan that is shown") && agent.account == "1.0.1.1.1", "{}: {:?}", agent.account, answer.said);
+}
+
+/// ONE THAT WAS BEGUN AS THAT SPACE, AS BY A SKEP THAT REFUSED NO SUCH LINE, is gone on
+/// with by nobody. What refuses it gives the line that gives it up, which does, and the one
+/// that publishes the same as the owner. The space is taken for an account by itself, as
+/// that skep took it, by a board that says of the owner's keys that there are none.
+#[test]
+fn a_project_that_the_space_of_ones_agents_began_is_given_up_and_not_gone_on_with() {
+    let bench = Bench::new();
+    let (board, (folder, commit)) = (bench.board(), little_project(&bench, "made"));
+    let wanted = publishes(&folder, &commit);
+    let space = principal_of(&board, "1.0.1.1").expect("the read").expect("the claim makes one");
+    let hand = || Hand { principal: space, ..owner(&bench) };
+    let as_before = |mut judge: Judge| -> Judge {
+        let keys_of = |account: &str| json!({"op": "key_set", "account": account});
+        let mut last = Value::Null;
+        Box::new(move |line, frame| {
+            // A walk from the space itself asks of the space first, and passes.
+            let whose_space = *frame == keys_of("1.0.1") && last != keys_of("1.0.1.1");
+            last = frame.clone();
+            if whose_space { Fate::Becomes(keys_of("1.0.1.1")) } else { judge(line, frame) }
+        })
+    };
+    let (shown, _) = bench.made_as(&wanted, as_before(passes()), &mut hand());
+    let yes = with_yes(&wanted, &shown.plan.as_ref().expect("a plan").digest().expect("a digest"));
+    let (stopped, _) = bench.made_as(&yes, as_before(ended_after(WORDS + 2)), &mut hand());
+    let tree = stopped.tree.clone().expect("it was begun");
+    assert!(tree.starts_with("1.0.1.1.0.") && stopped.next == Some(Next::Continue), "{:?}", stopped.said);
+
+    let (answer, went) = bench.made_as(&going_on(&wanted), passes(), &mut hand());
+    let said = answer.said.join("\n");
+    assert_eq!((answer.ending, answer.exit_code(), answer.next.as_ref()), (Ending::Refused, 3, None), "{said}");
+    sent_nothing(&answer, &went);
+    assert!(said.contains(&format!("The import of {tree} was begun as 1.0.1.1")) && said.contains(&format!("`skep import --abandon --tree {tree}")), "{said}");
+    assert!(said.contains("To publish these files as 1.0.1") && said.contains("--published") && said.contains(" --principal 1`"), "{said}");
+    let by_its_address = Stopped::Tree(tree);
+    let asked = abandon(&board, &by_its_address, None, &Settings::default(), &mut hand().at(&board));
+    let done = abandon(&board, &by_its_address, asked.digest.as_deref(), &Settings::default(), &mut hand().at(&board));
+    assert_eq!(done.ending, Ending::Done, "{:?}", done.said);
+}
+
+/// A folder that no import knows, to be published.
+fn of_a_folder_anew(bench: &Bench) -> Wanted {
+    Wanted { published: true, ..look_at(&bench.folder("an-agents", &[("a.txt", b"one\n")])) }
 }

@@ -57,6 +57,8 @@ pub(super) fn yes_to(bench: &Bench, wanted: &Wanted) -> Wanted {
 fn whole_run(bench: &Bench, wanted: &Wanted) -> usize {
     let (answer, went) = bench.made_as(&yes_to(bench, wanted), in_parts(passes()), &mut owner(bench));
     assert_eq!(answer.ending, Ending::Landed, "{:?}", answer.said);
+    let refused: Vec<&str> = went.iter().filter(|went| is_a_write(&went.frame) && !went.wrote()).map(Went::op).collect();
+    assert!(refused.is_empty(), "nothing is sent that the board refuses: {refused:?}");
     assert_eq!((answer.plan.as_ref().expect("a plan").editions.as_ref().expect("a bound").len(), parts_of(&went).len()), (PARTS, PARTS));
     writes(&went).len()
 }

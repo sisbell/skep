@@ -167,7 +167,7 @@ impl Run<'_> {
         let whole = plan.words.positions;
         let label = plan.words.label.end - plan.words.label.start;
         let editions = plan.editions.as_deref().unwrap_or_default();
-        let mut tries = 0;
+        let (mut tries, mut moved) = (0, false);
         loop {
             let from = head.as_ref().map_or(0, |head| head.extent);
             self.public_upto(plan, head.as_ref());
@@ -176,6 +176,11 @@ impl Run<'_> {
             }
             let upto = editions.iter().map(|edition| edition.positions.end).find(|end| *end > from).unwrap_or(whole).min(whole);
             if staged.width < upto - from {
+                if std::mem::take(&mut moved) {
+                    // A publication moves the draft that its words came from: read
+                    // before the next insert, which the board would else refuse whole.
+                    *draft = self.draft(&draft.address)?;
+                }
                 let next = from + staged.width;
                 self.stage_part(draft, plan, words, next..upto, staged)?;
             }
@@ -190,7 +195,7 @@ impl Run<'_> {
             match self.publish_part(tree, label, head.as_ref(), &draft.address, &part)? {
                 Ok(landed) => {
                     staged.gone_out(landed.extent - from);
-                    (head, tries) = (Some(landed), 0);
+                    (head, tries, moved) = (Some(landed), 0, true);
                     self.answer.titled = true;
                 }
                 Err(rejection) if tries < TRIES => {
@@ -205,7 +210,7 @@ impl Run<'_> {
                             }
                             // They went out by another asking, or by another run.
                             staged.gone_out(now.extent - from);
-                            head = Some(now);
+                            (head, moved) = (Some(now), true);
                             self.answer.titled = true;
                         }
                         // The draft moved between its read and the write: where

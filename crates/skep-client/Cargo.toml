@@ -85,9 +85,9 @@ merge = ["acting", "dep:sha2"]
 # and `tree::plan` works out from them the pieces, the record's statement,
 # its editions and what goes by upload.
 # And A PROJECT'S FILES, BROUGHT IN: `tree::import` makes a private tree of a
-# folder or a commit, reads it back against its source, and leaves a record in
-# the folder; it goes on with an import that stopped, or gives it up, and it
-# publishes nothing.
+# folder or a commit, or publishes a commit as a project, reads it back against
+# its source, and leaves a record in the folder that a look is of; it goes on
+# with an import that stopped, or gives it up.
 # And A STATE, WRITTEN OUT: `tree::export` writes a state of a tree into a
 # folder and brings that folder up to date, setting aside what somebody else
 # wrote in its way, and writes nothing on a board.

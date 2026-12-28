@@ -40,8 +40,9 @@
 //! is stopped; `deny`, a request denied under a clause of the door's
 //! policy; and `set-policy`, the door's policy published as the next
 //! version of its policy document — and, over `skep_client::tree`, `import`,
-//! a folder or a git commit brought in as a private tree, read back against
-//! its files, or its plan printed and nothing written (TREE-RECORD-1708),
+//! a folder or a git commit brought in as a private tree, or a commit published
+//! as a project, each read back against its files, or the plan of either printed
+//! and nothing written (TREE-RECORD-1708),
 //! `trees`, the trees an account holds (SOURCE-CLIENT-1129), and `export`, a
 //! tree written into a folder and the folder brought up to date
 //! (SOURCE-CLIENT-1127).

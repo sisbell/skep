@@ -1137,8 +1137,8 @@ fn hand_of(row: &Value) -> String {
 
 // ── the import ────────────────────────────────────────────────────────────
 
-/// Imports what `wanted` names as a private tree on `board`, or shows what it
-/// would bring in.
+/// Imports what `wanted` names into `board`, as a private look or, of a commit, as a
+/// published project; or shows what it would bring in.
 ///
 /// Every ending is an answer, the refusals among them, and no part of one is
 /// told by a panic or an error. What the check for secrets found in what comes

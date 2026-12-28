@@ -16,17 +16,17 @@
 //! approval by an officer's hand or the unattended one; `deny`, the
 //! twenty-fourth, the denial under a clause; and `set-policy`, the
 //! twenty-fifth, the door's policy published — `import`, the
-//! twenty-sixth, a project brought in as a private tree or its plan
-//! (SOURCE-CLIENT-1126), `trees`, the twenty-seventh, the trees an
-//! account holds (SOURCE-CLIENT-1129), `export`, the twenty-eighth, a
-//! tree written into a folder (SOURCE-CLIENT-1127), and `allow`, the
-//! twenty-ninth, one exact value let past the check for secrets by its owner,
-//! or stopped again (SOURCE-CLIENT-1687) — each a
-//! `pub fn` that `main` dispatches to and that answers
-//! `Ok` or the [`Stop`] it came to, every walk a library call. What they
-//! share among themselves alone is private here and so visible to each of
-//! them: `require_terminal`, the person doors' check, whose refusal is a
-//! halt naming the [`Door`]'s own moments; a payload read to its cap
+//! twenty-sixth, a project brought in as a private tree or published from a
+//! git commit, or the plan of either (SOURCE-CLIENT-1126), `trees`, the
+//! twenty-seventh, the trees an account holds (SOURCE-CLIENT-1129), `export`,
+//! the twenty-eighth, a tree written into a folder (SOURCE-CLIENT-1127), and
+//! `allow`, the twenty-ninth, one exact value let past the check for secrets
+//! by its owner, or stopped again (SOURCE-CLIENT-1687) — each a `pub fn` that
+//! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
+//! every walk a library call. What they share among themselves alone is
+//! private here and so visible to each of them: `require_terminal`, the person
+//! doors' check, whose refusal is a halt naming the [`Door`]'s own moments; a
+//! payload read to its cap
 //! ([`MAX_PAYLOAD_BYTES`]); the anchor boxes' per-run default
 //! ([`BoxDefault`]); the three facts' one spelling (`print_facts`); a
 //! landed binding line said as the store reads it back (`binding_said`);

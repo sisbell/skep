@@ -151,11 +151,12 @@ fn version_line(program: &str) -> String {
 /// clause of the door's policy) and `set-policy`, the twenty-fifth (the
 /// door's policy published as its next version; REG-4.131), `import`, the
 /// twenty-sixth (SOURCE-CLIENT-1126: a folder or a commit brought in as a
-/// private tree, or the plan of it), `trees`, the twenty-seventh
-/// (SOURCE-CLIENT-1129: the trees an account holds), `export`, the
-/// twenty-eighth (SOURCE-CLIENT-1127: a tree written into a folder), and
-/// `allow`, the twenty-ninth (SOURCE-CLIENT-1687: one exact value let past the
-/// check for secrets by its owner, or stopped again). A command is
+/// private tree, a commit published as a project, or the plan of either),
+/// `trees`, the twenty-seventh (SOURCE-CLIENT-1129: the trees an account
+/// holds), `export`, the twenty-eighth (SOURCE-CLIENT-1127: a tree written
+/// into a folder), and `allow`, the twenty-ninth (SOURCE-CLIENT-1687: one
+/// exact value let past the check for secrets by its owner, or stopped again).
+/// A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

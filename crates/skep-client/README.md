@@ -80,9 +80,9 @@ BROUGHT IN, AND WRITTEN OUT (the design's `skep/tree-record/` and `file-metadata
 tree is one document that holds links alone, each state of it one snapshot link,
 and two of these modules, `meta` and `tree`, read one. `tree` also reads a
 folder or a git commit, plans the import of it, and makes a private tree of
-it, which the `skep` command's `import` runs; its `trees` lists an account's;
-and it writes a state of a tree into a folder and brings that folder up to
-date, which its `export` runs. Nothing here publishes a tree.
+it, or publishes the commit as a project, which the `skep` command's `import`
+runs; its `trees` lists an account's; and it writes a state of a tree into a
+folder and brings that folder up to date, which its `export` runs.
 The third, `media`, moves A FILE THAT IS NOT TEXT,
 which a board keeps whole beside its journal with a cell in a document in its
 place (`skep-cell`, which `acting` links): it sends one and fetches one back, writes nothing into a

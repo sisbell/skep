@@ -250,13 +250,13 @@
 //!   plan of an import: `tree::source`, a folder or a git commit read into the
 //!   files that come in and the paths left out, each with why; and
 //!   `tree::plan`, what an import of them would make. And the import:
-//!   `tree::import` makes a private tree of a source, goes on with one that
-//!   stopped or gives it up, over `tree::home` and `tree::snapshot`, which
-//!   compose a tree's own links, and `tree::record`, what a working folder
-//!   keeps of the tree it is a copy of. And the export: `tree::export` writes
-//!   a state into a folder and brings that folder up to date, and sets aside
-//!   what somebody else wrote in its way. The `skep` command's `import`,
-//!   `trees` and `export` run them. Nothing of it publishes a tree.
+//!   `tree::import` makes a private tree of a source, or publishes a git commit
+//!   as a project, goes on with one that stopped or gives it up, over
+//!   `tree::home` and `tree::snapshot`, which compose a tree's own links, and
+//!   `tree::record`, what a working folder keeps of the tree it is a copy of.
+//!   And the export: `tree::export` writes a state into a folder and brings
+//!   that folder up to date, and sets aside what somebody else wrote in its
+//!   way. The `skep` command's `import`, `trees` and `export` run them.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save

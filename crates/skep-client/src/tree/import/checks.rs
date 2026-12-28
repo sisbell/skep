@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use super::ended::{ended, said_of_an_upload, shown_all, Stop, Then};
 use super::goes_on::{held_to, laid_out};
+use super::keys;
 use super::public::Of;
 use super::staging::Row as ListRow;
 use super::stands::{told_without_a_session, Far};
@@ -96,6 +97,10 @@ fn resolved_commit(wanted: &Wanted, answer: &mut Answer) -> Result<(), Stop> {
 /// takes.
 fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, seat: &mut dyn Seat, filesystem: &dyn Filesystem, mut answer: Answer) -> Answer {
     let planned = wanted.act == Act::Plan;
+    let stores = seat.key_stores();
+    if let Err(stop) = keys::kept_from(&wanted.source, &stores) {
+        return ended(answer, wanted.act, stop);
+    }
     if let Some(name) = &wanted.name {
         if !is_a_name(name) {
             return ended(answer, wanted.act, Stop::refused(format!("A tree's name is one line of 1 to {NAME_BYTES} bytes.")));
@@ -108,7 +113,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
             return ended(answer, wanted.act, Stop::refused(format!("An import writes to a board, and {NONE}.")));
         }
         seat.doing(Some(super::doing::PLANS).filter(|_| wanted.published));
-        let made = plain_plan(None, wanted, own, Told::nothing(NONE), Ground::nothing(NONE), &mut answer);
+        let made = plain_plan(None, wanted, own, &stores, Told::nothing(NONE), Ground::nothing(NONE), &mut answer);
         return done(answer, wanted.act, made);
     };
     let named = || Named { origin: board.dialed().to_string(), chain: None };
@@ -126,7 +131,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
                 None => Err(why.clone()),
             };
             let told = Told { uploads, bound, trusts_its_machine, ..Told::nothing(&why) };
-            let made = plain_plan(Some(board), wanted, own, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut answer);
+            let made = plain_plan(Some(board), wanted, own, &stores, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut answer);
             return done(answer, wanted.act, made.and_then(|()| unanswered(stop)).and_then(|()| unread.map_or(Ok(()), |why| Err(Stop::not_known(&why)))));
         }
         Err(none) => {
@@ -184,7 +189,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
             let why = format!("a read of the board's got no answer ({})", stop.said());
             let mut again = Answer { halt: None, line: answer.line.clone(), public: answer.public.anew(), board: answer.board.clone(), ..Answer::new(answer.typed.clone(), Some(wanted)) };
             let told = Told { account: Ok(session.account.clone()), ..Told::nothing(&why) };
-            match plain_plan(Some(board), wanted, own, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut again) {
+            match plain_plan(Some(board), wanted, own, &stores, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut again) {
                 Ok(()) => done(again, wanted.act, Err(Stop::not_known(&why))),
                 refused => done(again, wanted.act, refused),
             }
@@ -230,6 +235,7 @@ fn unanswered(stop: Stop) -> Result<(), Stop> {
 pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, settings: &Settings, seat: &mut dyn Seat, filesystem: &dyn Filesystem) -> Answer {
     let own = seat.own_secrets();
     let act = if plans { Act::Plan } else { Act::Make };
+    let kept_from = keys::kept_from(source, &seat.key_stores());
     let _patiently = board.map(Board::patiently);
     let anew = || {
         let mut answer = Answer::new(source.typed(settings), None);
@@ -240,6 +246,9 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, set
         answer
     };
     let mut answer = anew();
+    if let Err(stop) = kept_from {
+        return ended(answer, act, stop).told(own.beside(None));
+    }
     let mut not_asked = None;
     if let (Some(board), SourceAt::Folder(folder)) = (board, source) {
         // Another board's record is met below, by nothing but a read.
@@ -413,8 +422,9 @@ pub(super) fn into_a_tree(at: &Path, config: &Config) -> Stop {
         String::new()
     };
     Stop::refused(format!(
-        "{} is the folder of the tree {tree}, which is published, and a folder is one tree's: nothing was made here, and nothing was sent or written. What would bring the files here into that tree is an act that this build does not have yet.{exports} For a project or a look of these files, import a copy of the folder at another path, without its `.skep`.",
+        "{} is the folder of the tree {tree}, which is published, and a folder is one tree's: nothing was made here, and nothing was sent or written. What would bring the files here into that tree is an act that this build does not have yet.{exports} For a project or a look of these files, import a copy of the folder at another path, without its `{}`.",
         shown(at.as_os_str().as_encoded_bytes()),
+        record::FOLDER,
     ))
 }
 
@@ -492,8 +502,8 @@ struct InTheFolder {
 ///
 /// # Errors
 ///
-/// [`Stop::Refused`] where the folder is no folder, where its `.skep` is another
-/// thing than a record, and where its files are of an export that did not end.
+/// [`Stop::Refused`] where the folder is no folder, where its [`record::FOLDER`] is
+/// another thing than a record, and where its files are of an export that did not end.
 fn in_the_folder(wanted: &Wanted, answer: &mut Answer) -> Result<InTheFolder, Stop> {
     let SourceAt::Folder(folder) = &wanted.source else { return Ok(InTheFolder::default()) };
     let at = resolved(folder)?;
@@ -504,7 +514,7 @@ fn in_the_folder(wanted: &Wanted, answer: &mut Answer) -> Result<InTheFolder, St
         Standing::Others { holds } => return Err(others(&at, holds)),
         Standing::Exporting => {
             return Err(Stop::Refused {
-                said: vec![format!("The `.skep` in {} is of an export that stopped before it wrote the folder's record. Run that export again; or, where it is not wanted, free the folder of it.", shown(at.as_os_str().as_encoded_bytes()))],
+                said: vec![format!("The `{}` in {} is of an export that stopped before it wrote the folder's record. Run that export again; or, where it is not wanted, free the folder of it.", record::FOLDER, shown(at.as_os_str().as_encoded_bytes()))],
                 then: Then::TakenOut(at),
             })
         }
@@ -518,17 +528,16 @@ fn in_the_folder(wanted: &Wanted, answer: &mut Answer) -> Result<InTheFolder, St
     Ok(InTheFolder { at: Some((at, standing)), note })
 }
 
-/// Returns the refusal over a `.skep` that is not a folder's record.
-///
-/// It is said to hold a person's keys where it does, and only there
-/// (SOURCE-CLIENT-1638).
+/// Returns the refusal over a [`record::FOLDER`] that is not a folder's record: skep
+/// makes nothing but its own there, so what stands in it is left as it is, and the
+/// person may move it out (SOURCE-CLIENT-1070).
 fn others(at: &Path, holds: &str) -> Stop {
-    let shown = shown(at.as_os_str().as_encoded_bytes());
-    if let "a symlink" | "a file" = holds {
-        return Stop::Refused { said: vec![format!("The `.skep` in {shown} is {holds}, and no folder of skep's.")], then: Then::TakenOut(at.to_path_buf()) };
-    }
-    let keys = if record::holds_keys(at) { ", as the one that holds a person's keys does" } else { "" };
-    Stop::refused(format!("The `.skep` in {shown} is no record of a working folder: it holds {holds}{keys}. It is left as it is. A folder beneath this one can be imported."))
+    let (own, shown) = (record::FOLDER, shown(at.as_os_str().as_encoded_bytes()));
+    let is = match holds {
+        "a symlink" | "a file" => format!("is {holds}, and no folder of skep's"),
+        _ => format!("is no record of a working folder: it holds {holds}"),
+    };
+    Stop::Refused { said: vec![format!("The `{own}` in {shown} {is}. It is left as it is.")], then: Then::TakenOut(at.to_path_buf()) }
 }
 
 /// Reads the source of `wanted` by `rule`, and by what the records of the
@@ -561,10 +570,11 @@ fn own_name(source: &Source) -> Vec<u8> {
 
 /// Makes the plan where no session is there to judge the act by, and puts it
 /// in `answer`.
-fn plain_plan(board: Option<&Board>, wanted: &Wanted, own_secrets: &OwnSecrets, told: Told, ground: Ground, answer: &mut Answer) -> Result<(), Stop> {
+fn plain_plan(board: Option<&Board>, wanted: &Wanted, own_secrets: &OwnSecrets, stores: &[PathBuf], told: Told, ground: Ground, answer: &mut Answer) -> Result<(), Stop> {
     let own = own_secrets.beside(None);
     let InTheFolder { note, .. } = in_the_folder(wanted, answer)?;
     let mut source = read_source(wanted, &wanted.rule, own)?;
+    keys::in_the_commit(&source, stores)?;
     let label = label_of(wanted, &source);
     let mut ground = ground;
     if wanted.published {
@@ -874,6 +884,7 @@ impl Run<'_> {
     /// another branch: each line that the answer gives names what this reading found.
     pub(super) fn read_by(&mut self, rule: &Rule, own: Own<'_>) -> Result<Source, Stop> {
         let source = read_source(self.wanted, rule, own)?;
+        keys::in_the_commit(&source, &self.seat.key_stores())?;
         self.rule = rule.clone();
         if let Origin::Commit(read) = &source.origin {
             self.answer.typed = self.answer.typed.over_commit(&read.commit);
@@ -1203,8 +1214,9 @@ impl Run<'_> {
             };
             return Err(Stop::Refused {
                 said: vec![format!(
-                    "{} is the folder of {tree}, a look of another account, {account}. Whoever holds that account's key can go on{whose}; anyone else can import a copy of the folder, without its `.skep`, under their own account.",
-                    shown(at.as_os_str().as_encoded_bytes())
+                    "{} is the folder of {tree}, a look of another account, {account}. Whoever holds that account's key can go on{whose}; anyone else can import a copy of the folder, without its `{}`, under their own account.",
+                    shown(at.as_os_str().as_encoded_bytes()),
+                    record::FOLDER
                 )],
                 then: next,
             });

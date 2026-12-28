@@ -42,7 +42,7 @@ use super::disk::{self as looks, above, cut, place, One, Seen, Way};
 use super::RefusedPath;
 use crate::tree::dir::{Dir, Id};
 use crate::tree::names::{Entry, File as Named, Names};
-use crate::tree::record::{self, Fault, File, Filesystem, Hash, Held, Keeps, Kind, FOLDER};
+use crate::tree::record::{self, Fault, File, Filesystem, Hash, Held, Keeps, Kind, FOLDER, NO_TREES};
 use crate::tree::source::shown;
 
 /// The most of the recorded files that may differ from their entries, of all
@@ -475,13 +475,15 @@ impl Plan<'_> {
     }
 
     /// Returns the first thing in the folder `dir`, by its path from the root,
-    /// that is no folder and is not to come out.
+    /// that is no folder and is not to come out; or a folder whose name says that it is
+    /// no tree's, though it hold nothing.
     fn others_in(&self, dir: &Dir, path: &str) -> Result<Option<String>, Fault> {
         // One that cannot be listed may hold anything.
         let Ok(names) = dir.names() else { return Ok(Some(path.to_string())) };
         for name in names {
             let path = format!("{path}/{}", name.to_string_lossy());
             let other = match looks::look_in(dir, &name)? {
+                Seen::Folder if NO_TREES.iter().any(|own| name.eq_ignore_ascii_case(own)) => Some(path),
                 Seen::Folder => match dir.enter(&name) {
                     Ok(inner) => self.others_in(&inner, &path)?,
                     Err(_) => Some(path),

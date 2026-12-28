@@ -205,7 +205,7 @@ fn empty_folders(folder: &Path) -> Vec<PathBuf> {
 
 /// The bytes of every file set aside, in order.
 fn aside(folder: &Path) -> Vec<Vec<u8>> {
-    let aside = folder.join(".skep/aside");
+    let aside = folder.join(".skep-folder/aside");
     let mut found = Vec::new();
     for number in fs::read_dir(aside).into_iter().flatten() {
         let number = number.expect("an entry").path();
@@ -223,7 +223,7 @@ fn aside(folder: &Path) -> Vec<Vec<u8>> {
 fn settled(folder: &Path, snapshot: &str) {
     let record = recorded(folder);
     assert_eq!((record.config.base.map(|base| base.snapshot).as_deref(), record.config.going), (Some(snapshot), None));
-    assert!(!folder.join(".skep/staging").exists() && !folder.join(".skep/staged").exists(), "nothing is staged");
+    assert!(!folder.join(".skep-folder/staging").exists() && !folder.join(".skep-folder/staged").exists(), "nothing is staged");
     assert!(record.files.is_some(), "the list reads");
 }
 
@@ -363,7 +363,7 @@ fn a_look_is_written_out_as_it_was_brought_in() {
     let mode = |path: &str| fs::metadata(folder.join(path)).expect("it stands").mode() & 0o777;
     assert_eq!((mode("a.txt"), mode("logo.png")), (umask, umask));
     assert_eq!(mode("docs"), fs::metadata(folder.parent().expect("above it")).expect("it stands").mode() & 0o777);
-    assert_eq!((mode(".skep"), mode(".skep/files"), mode(".skep/config")), (0o700, 0o600, 0o600));
+    assert_eq!((mode(".skep-folder"), mode(".skep-folder/files"), mode(".skep-folder/config")), (0o700, 0o600, 0o600));
 
     // The same again reads no file of the board and touches none here.
     let before = all_of(&folder);
@@ -536,7 +536,7 @@ fn what_a_person_wrote_is_set_aside_or_left_and_said_first() {
     let back = states.exported(0, &folder);
     assert_eq!((named(&back, false).len(), named(&back, true).len(), back.left.len()), (0, 7, 1), "`stays.txt` is one version in both");
     // Until somebody has taken it away.
-    fs::remove_dir_all(folder.join(".skep/aside/1")).expect("a person's to take away");
+    fs::remove_dir_all(folder.join(".skep-folder/aside/1")).expect("a person's to take away");
     assert_eq!(states.exported(0, &folder).kept_files.len(), 6);
 }
 
@@ -641,9 +641,9 @@ fn a_copy_is_kept_once_and_what_was_kept_with_it_goes_after_it() {
     edit();
     let second = states.exported(0, &folder).kept_files.remove(0).copy;
     assert_eq!((&first, aside(&folder).len()), (&second, 1), "one copy, and its base stays");
-    assert_eq!(first.at, ".skep/aside/1/changes.txt");
+    assert_eq!(first.at, ".skep-folder/aside/1/changes.txt");
 
-    let told = folder.join(".skep/aside/1.json");
+    let told = folder.join(".skep-folder/aside/1.json");
     fs::rename(folder.join(&first.at), folder.join("stays.txt")).expect("moved out by hand, over another");
     // Put back at its own path, it may be that copy.
     fs::write(folder.join("changes.txt"), b"mine\n").expect("put back");
@@ -651,7 +651,7 @@ fn a_copy_is_kept_once_and_what_was_kept_with_it_goes_after_it() {
     assert!(told.exists(), "an edited file stands at its path");
     fs::write(folder.join("changes.txt"), b"one\n").expect("as skep has it");
     states.exported(0, &folder);
-    assert!(!told.exists() && !folder.join(".skep/aside/1").exists());
+    assert!(!told.exists() && !folder.join(".skep-folder/aside/1").exists());
 }
 
 // ── a run that was killed ─────────────────────────────────────────────────
@@ -674,7 +674,7 @@ fn at_each_step(states: &States, k: usize, from: Option<&Path>, then: usize, jud
         // to, beside the one it was at, which it stays at till then.
         if let Ok(record::Standing::Record(record)) = record::look(&folder) {
             let was = from.and_then(|from| recorded(from).config.base);
-            if matches!(doing, Doing::Exchange | Doing::Place | Doing::TakeOut | Doing::Enter) && !path.starts_with(folder.join(".skep")) {
+            if matches!(doing, Doing::Exchange | Doing::Place | Doing::TakeOut | Doing::Enter) && !path.starts_with(folder.join(".skep-folder")) {
                 assert_eq!((record.config.going.map(|going| going.snapshot).as_ref(), &record.config.base), (Some(&states.snapshots[k]), &was), "{what}");
             }
         } else {
@@ -804,7 +804,7 @@ fn a_disk_that_fails_stops_the_run_and_the_same_line_finishes_it() {
         if doing == Doing::Stage {
             assert!(!answer.wrote && answer.said.last().is_some_and(|line| line == "No file of the folder was changed."), "{:?}", answer.said);
             assert_eq!(folder.exists().then(|| all_of(&folder)), before, "{doing:?}");
-            assert!(!folder.join(".skep/staging").exists() && (at == 1 || !folder.exists()), "nothing of the run's stays");
+            assert!(!folder.join(".skep-folder/staging").exists() && (at == 1 || !folder.exists()), "nothing of the run's stays");
         }
         states.exported(at, &folder);
         assert_eq!(on_disk(&folder), of_state([FIRST, SECOND][at]), "{doing:?}");
@@ -854,7 +854,7 @@ fn a_save_made_while_a_run_is_at_work_ends_in_a_file() {
     // What a program writes on into a file that came out is kept too.
     let writes_on = Hooked::by(|_, doing, _: &Path| {
         if doing == Doing::Configure {
-            for number in fs::read_dir(folder.join(".skep/staging")).into_iter().flatten().flatten() {
+            for number in fs::read_dir(folder.join(".skep-folder/staging")).into_iter().flatten().flatten() {
                 if fs::read(number.path()).is_ok_and(|bytes| bytes == b"two\n") {
                     fs::write(number.path(), b"two\nand on\n").expect("a program holds it open");
                 }
@@ -929,20 +929,20 @@ fn a_folder_that_became_another_trees_while_an_export_waited_is_refused() {
     struct Makes<'a>(Option<skep_client::tree::record::Held>, &'a Path, String);
     impl skep_client::tree::export::Seat for Makes<'_> {
         fn waiting(&mut self) {
-            fs::write(self.1.join(".skep/config"), &self.2).expect("the other run's record");
+            fs::write(self.1.join(".skep-folder/config"), &self.2).expect("the other run's record");
             drop(self.0.take());
         }
     }
     let states = States::of(&[FIRST]);
     let (model, folder) = (states.folder("model"), states.folder("out"));
     states.exported(0, &model);
-    let config = fs::read_to_string(model.join(".skep/config")).expect("it reads").replace(&format!("\"tree\":\"{}\"", states.tree), "\"tree\":\"1.0.1.0.77\"");
+    let config = fs::read_to_string(model.join(".skep-folder/config")).expect("it reads").replace(&format!("\"tree\":\"{}\"", states.tree), "\"tree\":\"1.0.1.0.77\"");
     fs::create_dir(&folder).expect("a folder");
     let held = skep_client::tree::record::take(&folder, &mut || ()).expect("nobody has it");
     let answer = export(states.rig.board, None, &states.at(0, &folder), &mut Makes(Some(held), &folder, config.clone()), &System);
     assert_eq!((answer.ending, answer.wrote), (Ending::Refused, false), "{:?}", answer.said);
     assert!(answer.said.join("\n").contains("1.0.1.0.77"), "{:?}", answer.said);
-    assert_eq!((all_of(&folder).len(), fs::read_to_string(folder.join(".skep/config")).ok()), (0, Some(config)), "it is as the other run left it");
+    assert_eq!((all_of(&folder).len(), fs::read_to_string(folder.join(".skep-folder/config")).ok()), (0, Some(config)), "it is as the other run left it");
 }
 
 // ── names that a filesystem folds ─────────────────────────────────────────
@@ -999,12 +999,32 @@ fn names_that_the_disk_takes_for_one_are_refused_by_both() {
 /// What a refusal leaves: the ending, no line that comes next, and the folder
 /// as it was. Returns what was said.
 fn refused(what: &str, folder: &Path, exports: impl FnOnce() -> Ended) -> Ended {
-    let before = folder.exists().then(|| (all_of(folder), fs::read(folder.join(".skep/config")).ok(), folder.join(".skep").exists()));
+    let before = folder.exists().then(|| (all_of(folder), fs::read(folder.join(".skep-folder/config")).ok(), folder.join(".skep-folder").exists()));
     let answer = exports();
     assert_eq!((answer.ending, answer.exit_code(), &answer.next, answer.wrote), (Ending::Refused, 3, &None, false), "{what}: {:?}", answer.said);
-    let after = folder.exists().then(|| (all_of(folder), fs::read(folder.join(".skep/config")).ok(), folder.join(".skep").exists()));
+    let after = folder.exists().then(|| (all_of(folder), fs::read(folder.join(".skep-folder/config")).ok(), folder.join(".skep-folder").exists()));
     assert_eq!(after, before, "{what}: the folder is as it was");
     answer
+}
+
+/// A STATE THAT HAS A NAME OF SKEP'S OWN, OR A KEY STORE'S, IS WRITTEN NOWHERE, each such
+/// path named: every reader of the folder would leave out what stands there. In other
+/// letters it is refused where the disk takes the two for one, and stands where it does
+/// not.
+#[test]
+fn a_state_with_a_path_under_either_name_is_refused_with_that_path() {
+    const NAMES: [(&str, &str); 5] = [(".skep/a.txt", ".skep"), ("d/.skep/keys/b", ".skep"), ("d/.skep-folder/c", ".skep-folder"), ("e/.SKEP/f", ".skep"), ("g/.Skep-Folder/h", ".skep-folder")];
+    let state: Vec<(&str, Is)> = NAMES.iter().map(|(path, _)| (*path, Is::Text("one\n"))).chain([("plain.txt", Is::Text("two\n"))]).collect();
+    let states = States::of(&[&state]);
+    let folder = states.folder("out");
+    let folds = folds_case(&states.folder(""));
+    let answer = refused("either name", &folder, || states.exports(0, &folder));
+    for (path, name) in NAMES {
+        let as_it_is = path.split('/').any(|part| part == name);
+        let why = answer.refused_paths.iter().find(|refused| refused.path == path).map(|refused| refused.why.as_str());
+        assert_eq!(why.is_some_and(|why| why.starts_with(&format!("`{name}` is ")) && why.contains("no file of a tree is written there")), as_it_is || folds, "{path}: {why:?}");
+    }
+    assert!(!answer.refused_paths.iter().any(|refused| refused.path == "plain.txt"), "{:?}", answer.refused_paths);
 }
 
 /// Whose the folder is, is asked first: one that holds files and no record, a
@@ -1021,14 +1041,23 @@ fn a_folder_that_is_not_this_trees_is_refused_with_the_way_on() {
     let holds = states.folder("holds");
     put(&holds.join("own.txt"), b"mine\n");
     says("files", &holds, &["holds files already, own.txt among them", "a new folder, or an empty one"]);
-    let keys = states.folder("home");
-    put(&keys.join(".skep/lock"), b"");
-    put(&keys.join(".skep/keys/one.key"), b"not to be touched");
-    says("keys", &keys, &["it holds keys, as the one that holds a person's keys does", "left as it is"]);
+    let others = states.folder("others");
+    put(&others.join(".skep-folder/lock"), b"");
+    put(&others.join(".skep-folder/notes"), b"not to be touched");
+    says("another thing by skep's name", &others, &["The `.skep-folder` in", "it holds notes", "left as it is"]);
+    let home = states.folder("home");
+    put(&home.join(".skep/keys/one.key"), b"not to be touched");
+    let before = all_of(&home);
+    says("a person's keys", &home, &["holds files already, .skep among them", "a new folder, or an empty one"]);
+    // Nor is anything written within a folder of either name, in whatever letters.
+    for (within, called) in [(".skep/out", ".skep"), (".skep/keys/out", ".skep"), ("x/.SKEP/deep/er", ".skep"), (".skep-folder/out", ".skep-folder"), ("x/.Skep-Folder", ".skep-folder")] {
+        says(within, &home.join(within), &[&format!("stands in a folder called `{called}`"), "Name a folder elsewhere"]);
+    }
+    assert!(all_of(&home) == before, "nothing is made there");
 
     let folder = states.folder("out");
     states.exported(0, &folder);
-    let config = folder.join(".skep/config");
+    let config = folder.join(".skep-folder/config");
     let as_it_was = fs::read_to_string(&config).expect("it reads");
     let with = |from: &str, to: &str| {
         assert!(as_it_was.contains(from), "{as_it_was}");
@@ -1103,7 +1132,7 @@ fn no_folder_is_written_where_the_boards_chain_is_not_known() {
 fn what_a_plan_cannot_carry_out_is_said_at_once_and_before_any_write() {
     let long = "x".repeat(300);
     let far = "t".repeat(5000);
-    let states = States::of(&[FIRST, SECOND, &[("a/.skep/b", Is::Text("b\n")), ("leads", Is::Leads(&far)), (&long, Is::Text("long\n")), ("fine", Is::Text("fine\n"))]]);
+    let states = States::of(&[FIRST, SECOND, &[("a/.skep-folder/b", Is::Text("b\n")), ("leads", Is::Leads(&far)), (&long, Is::Text("long\n")), ("fine", Is::Text("fine\n"))]]);
     let folder = states.folder("out");
     states.exported(0, &folder);
 
@@ -1111,16 +1140,16 @@ fn what_a_plan_cannot_carry_out_is_said_at_once_and_before_any_write() {
     // their own at another.
     put(&folder.join("folder/theirs.txt"), b"mine\n");
     fs::create_dir(folder.join("new name.txt")).expect("a folder of nothing");
-    put(&folder.join("new/inner/.skep/config"), b"{}");
+    put(&folder.join("new/inner/.skep-folder/config"), b"{}");
     let answer = refused("folders", &folder, || states.exports(1, &folder));
     let why = |answer: &Ended, path: &str| answer.refused_paths.iter().find(|refused| refused.path == path).map(|refused| refused.why.clone());
     assert!(why(&answer, "folder").is_some_and(|why| why.contains("holds folder/theirs.txt, which no export wrote")), "{:?}", answer.refused_paths);
     assert_eq!(answer.refused_paths.len(), 1, "a folder that holds nothing is in nobody's way: {:?}", answer.refused_paths);
     fs::remove_file(folder.join("folder/theirs.txt")).expect("the test's own");
-    put(&folder.join("new/.skep/config"), b"{}");
+    put(&folder.join("new/.skep-folder/config"), b"{}");
     let answer = refused("a record beneath", &folder, || states.exports(1, &folder));
     assert!(why(&answer, "new").is_some_and(|why| why.contains("a record of its own")) && answer.said[1].starts_with("new: "), "{:?}", answer.said);
-    fs::remove_dir_all(folder.join("new/.skep")).expect("the test's own");
+    fs::remove_dir_all(folder.join("new/.skep-folder")).expect("the test's own");
 
     let deep = folder.join("deep/er");
     fs::set_permissions(&deep, std::os::unix::fs::PermissionsExt::from_mode(0o555)).expect("its mode");
@@ -1132,7 +1161,7 @@ fn what_a_plan_cannot_carry_out_is_said_at_once_and_before_any_write() {
     let new = states.folder("new");
     let answer = refused("names", &new, || states.exports(2, &new));
     let paths: BTreeSet<&str> = answer.refused_paths.iter().map(|refused| refused.path.as_str()).collect();
-    assert_eq!(paths, BTreeSet::from(["a/.skep/b", "leads", long.as_str()]), "each, and not the first alone");
+    assert_eq!(paths, BTreeSet::from(["a/.skep-folder/b", "leads", long.as_str()]), "each, and not the first alone");
 }
 
 /// A filesystem that cannot do what a working folder needs is refused by name.
@@ -1204,7 +1233,7 @@ fn a_record_that_most_files_differ_from_stops_the_export() {
 fn a_lost_list_is_made_again_from_the_state_the_folder_was_at() {
     let states = States::of(&[FIRST, SECOND]);
     let folder = states.folder("out");
-    let list = folder.join(".skep/files");
+    let list = folder.join(".skep-folder/files");
     states.exported(0, &folder);
     let before = recorded(&folder).files.expect("a list");
     fs::write(folder.join("stays.txt"), b"mine: stays\n").expect("an edit");
@@ -1510,7 +1539,7 @@ fn a_board_that_lacks_what_the_record_names_is_refused_with_the_folder_as_it_was
     // A path that an import entered is of a version that no state names yet.
     let entered = states.folder("entered");
     states.exported(0, &entered);
-    let list = entered.join(".skep/files");
+    let list = entered.join(".skep-folder/files");
     let version = recorded(&entered).files.expect("a list").into_iter().find(|entry| entry.path == "changes.txt").and_then(|entry| entry.version).expect("a version");
     let newer = format!("{}.99", version.rsplit_once('.').expect("a version").0);
     fs::write(&list, fs::read_to_string(&list).expect("text").replace(&format!("\"{version}\""), &format!("\"{newer}\""))).expect("as an import enters it");
@@ -1518,7 +1547,7 @@ fn a_board_that_lacks_what_the_record_names_is_refused_with_the_folder_as_it_was
     // in their line.
     let forged = states.folder("forged");
     copied(&entered, &forged);
-    fs::write(forged.join(".skep/files"), fs::read_to_string(&list).expect("text").replace(&newer, "x\\n  next: rm")).expect("a forged list");
+    fs::write(forged.join(".skep-folder/files"), fs::read_to_string(&list).expect("text").replace(&newer, "x\\n  next: rm")).expect("a forged list");
     let answer = lacks("a forged version", &forged, Vec::new(), &["what the record has at one path"]);
     assert!(answer.refused_paths[0].why.contains("x\\n  next: rm") && answer.said.iter().all(|line| !line.contains('\n')), "{:?}", answer.said);
     let answer = lacks("a version", &entered, vec![newer.clone()], &["what the record has at one path"]);
@@ -1656,14 +1685,14 @@ fn a_state_is_written_out_before_it_has_a_snapshot_and_leaves_no_record() {
     let proves = |folder: &Path, filesystem: &dyn Filesystem| prove(&bench.board(), Some(&reads(&bench)), &tree, &names, folder, filesystem);
     let answer = proves(&folder, &System);
     assert_eq!((answer.ending, answer.snapshot.is_none(), answer.written.len()), (Ending::Done, true, 6), "{:?}", answer.said);
-    assert_eq!((on_disk(&folder), folder.join(".skep").exists()), (of_the_project(), false));
+    assert_eq!((on_disk(&folder), folder.join(".skep-folder").exists()), (of_the_project(), false));
     refused("it holds files now", &folder, || proves(&folder, &System));
 
     // Killed, it leaves nothing that a later one takes for a working folder.
     let half = source.parent().expect("above it").join("half");
     let kills = Hooked::by(|_, doing, path: &Path| if doing == Doing::Place && path.ends_with("logo.png") { resume_unwind(Box::new(Killed)) } else { Ok(()) });
     assert!(catch_unwind(AssertUnwindSafe(|| proves(&half, &kills))).is_err());
-    assert!(!half.join(".skep/config").exists());
+    assert!(!half.join(".skep-folder/config").exists());
     refused("a proof that was killed", &half, || proves(&half, &System));
 }
 
@@ -1741,9 +1770,9 @@ fn a_folder_that_was_opened_in_finder_takes_a_first_export() {
     let finders = b"\0\0\0\x01Bud1";
     let shapes: [(&str, &[&str]); 4] = [
         ("opened", &[".DS_Store"]),
-        ("killed", &[".DS_Store", "._.DS_Store", ".skep/.DS_Store", ".skep/lock", ".skep/staging/1.part"]),
-        ("killed-and-looked-into", &[".skep/.DS_Store", ".skep/lock", ".skep/staging/.DS_Store", ".skep/staging/._.DS_Store", ".skep/aside/.DS_Store"]),
-        ("skeps-alone", &[".skep/.DS_Store"]),
+        ("killed", &[".DS_Store", "._.DS_Store", ".skep-folder/.DS_Store", ".skep-folder/lock", ".skep-folder/staging/1.part"]),
+        ("killed-and-looked-into", &[".skep-folder/.DS_Store", ".skep-folder/lock", ".skep-folder/staging/.DS_Store", ".skep-folder/staging/._.DS_Store", ".skep-folder/aside/.DS_Store"]),
+        ("skeps-alone", &[".skep-folder/.DS_Store"]),
     ];
     for (name, places) in shapes {
         let folder = bench.folder(name, &[]);

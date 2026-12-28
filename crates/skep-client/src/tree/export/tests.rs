@@ -52,7 +52,7 @@ fn a_look_goes_through_no_symlink() {
     assert_eq!(look("real/file/more"), Ok(Seen::Under("real/file".into())));
     assert_eq!((look("nothing"), look("no/thing")), (Ok(Seen::Nothing), Ok(Seen::Nothing)));
     // Skep's own folder is none that a path leads into.
-    assert_eq!(look(".skep/lock"), Ok(Seen::Under(".skep".into())));
+    assert_eq!(look(".skep-folder/lock"), Ok(Seen::Under(".skep-folder".into())));
 }
 
 /// A text past what a verb that edits takes is named with the act that is left
@@ -77,7 +77,7 @@ fn a_text_too_large_to_edit_is_named_with_what_is_left_for_it() {
 #[test]
 fn a_base_of_another_board_is_said_to_be_and_is_given_as_none_of_this_ones() {
     let entry = File { path: "a".into(), document: Some("1.0.1.0.7".into()), version: Some("1.0.1.0.7.2".into()), at: None, kind: Kind::File { executable: false }, stat: None, hash: Hash::of(b"x"), unknown: false };
-    let copy = Kept { at: ".skep/aside/1/a".into(), path: Some("a".into()), when: (0, 0), base: Some(Made { board: ("http://there\n  next: rm".into(), "c0ffee".into()), entry }), unknown: false, kind: Kind::File { executable: false }, hash: Hash::of(b"x") };
+    let copy = Kept { at: ".skep-folder/aside/1/a".into(), path: Some("a".into()), when: (0, 0), base: Some(Made { board: ("http://there\n  next: rm".into(), "c0ffee".into()), entry }), unknown: false, kind: Kind::File { executable: false }, hash: Hash::of(b"x") };
     for (chain, says, never, told) in [
         (Some("c0ffee"), "It was made from 1.0.1.0.7.2. It is the only copy", "another board", json!(true)),
         (Some("decaf"), "What it was made from is of another board than this one, http://there\\n  next: rm (chain c0ffee…)", "1.0.1.0.7.2", json!(false)),
@@ -107,7 +107,7 @@ fn a_copy_is_named_with_the_act_that_brings_it_in() {
     let mut n = 0;
     let mut acts = |path: &str, kind: Kind, bytes: &[u8], base: Option<Made>| {
         n += 1;
-        let at = format!(".skep/aside/{n}/copy");
+        let at = format!(".skep-folder/aside/{n}/copy");
         fs::create_dir_all(folder.join(&at).parent().expect("above it")).expect("folders");
         fs::write(folder.join(&at), bytes).expect("a file");
         let row = Row::of(&Kept { at: at.clone(), path: Some(path.into()), when: (0, 0), base, unknown: false, kind, hash: Hash::of(bytes) }, &names, folder, false, Some("this"));

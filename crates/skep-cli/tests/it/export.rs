@@ -80,7 +80,7 @@ fn tree_of(repository: &Path, folder: &Path, scratch: &Path) -> String {
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
-    run(&["add", "-A", "-f", ".", ":(exclude).skep"]);
+    run(&["add", "-A", "-f", ".", ":(exclude).skep-folder"]);
     run(&["write-tree"])
 }
 
@@ -112,7 +112,7 @@ fn a_commit_goes_out_again_as_git_has_it() {
     assert!(run.err.contains("Not applied: .gitattributes.") && !run.err.contains(&git(&repository, &["rev-parse", "HEAD^{tree}"])), "no id of git's in its own answer: {}", run.err);
     // Git carries nothing that skep keeps there.
     git(&out, &["init", "-q"]);
-    assert!(!git(&out, &["status", "--porcelain", "--untracked-files=all"]).contains(".skep"));
+    assert!(!git(&out, &["status", "--porcelain", "--untracked-files=all"]).contains(".skep-folder"));
 
     // One byte more, and git says so: the compare is no empty one.
     fs::write(out.join("README.md"), b"# one \n").unwrap();
@@ -160,7 +160,7 @@ fn a_working_folder_names_its_own_settings_wherever_in_it_the_line_is_typed() {
     let run = in_folder(&other, &src, &["1.0.1.0.99", s(&out), "--board", &other.at], &[]);
     assert!(run.code == 3 && run.err.contains("on another board") && run.err.contains(&other.at) && run.err.contains(&stand.at), "{run:?}");
     // A board that the record names in a line of its own makes no line here.
-    let config = out.join(".skep/config");
+    let config = out.join(".skep-folder/config");
     let text = fs::read_to_string(&config).unwrap().replace(&stand.at, "x\\n  next: y");
     fs::write(&config, text).unwrap();
     for (line, environment) in [(vec!["--board", &other.at], vec![]), (vec![], vec![("SKEP_BOARD", other.at.as_str())])] {
@@ -229,8 +229,8 @@ fn a_record_that_is_not_gone_by_is_refused_with_its_word_and_its_document() {
     let (tree, _) = look(&stand, "project", &[("a.txt", b"one\n")]);
     let out = stand.dir.path().join("out");
     stand.export(&[&tree, s(&out)]);
-    put(&out, ".skep/aside/1/a.txt", b"mine\n");
-    let config = out.join(".skep/config");
+    put(&out, ".skep-folder/aside/1/a.txt", b"mine\n");
+    let config = out.join(".skep-folder/config");
     let as_it_was: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     let mut older = as_it_was.clone();
     older.as_object_mut().unwrap().remove("going");
@@ -244,7 +244,7 @@ fn a_record_that_is_not_gone_by_is_refused_with_its_word_and_its_document() {
             let document = document_of(&in_folder(&stand, at, &[&args[..], &["--json"]].concat(), &[]));
             assert_eq!((members(&document), &document["outcome"], &document["next"]), (MEMBERS.to_vec(), &"refused".into(), &Value::Null));
             assert_eq!(document["folder"].as_str().map(|folder| fs::canonicalize(folder).unwrap()), Some(fs::canonicalize(&out).unwrap()));
-            assert_eq!(document["kept_files"][0]["copy"], ".skep/aside/1/a.txt", "a copy that stands there is told of");
+            assert_eq!(document["kept_files"][0]["copy"], ".skep-folder/aside/1/a.txt", "a copy that stands there is told of");
         }
     }
     // So does a board on the line that does not say whether it is the folder's.
@@ -261,10 +261,10 @@ fn a_copy_set_aside_is_said_where_nobody_reads_stdout() {
     let (tree, _) = look(&stand, "project", &[("a.txt", b"one\n")]);
     let out = stand.dir.path().join("out");
     stand.export(&[&tree, s(&out)]);
-    put(&out, ".skep/aside/1/a.txt", b"mine\n");
+    put(&out, ".skep-folder/aside/1/a.txt", b"mine\n");
     for more in [&[][..], &["--json"]] {
         let run = skep_stdout_closed(&[&["export", &tree, s(&out), "--board", &stand.at, "--dir", s(&stand.store)], more].concat(), b"");
-        assert!(run.code == 3 && run.err.contains("stands at .skep/aside/1/a.txt") && run.err.contains("stdout refused this command's data"), "{run:?}");
+        assert!(run.code == 3 && run.err.contains("stands at .skep-folder/aside/1/a.txt") && run.err.contains("stdout refused this command's data"), "{run:?}");
     }
 }
 
@@ -310,7 +310,7 @@ fn an_import_of_a_half_written_folder_names_the_export_that_finishes_it() {
     stand.export(&[&tree, s(&out)]);
     let out = fs::canonicalize(out).unwrap();
     // As a kill leaves it among its writes.
-    let at = out.join(".skep/config");
+    let at = out.join(".skep-folder/config");
     let mut config: Value = serde_json::from_slice(&fs::read(&at).unwrap()).unwrap();
     config["going"] = config["base"].take();
     fs::write(&at, config.to_string()).unwrap();

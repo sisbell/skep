@@ -46,7 +46,7 @@ use crate::tree::plan::folder::{a_commit, becomes, is_dirty};
 use crate::tree::plan::since::Since;
 use crate::tree::plan::Plan;
 use crate::tree::read::{OutsideKey, Statement};
-use crate::tree::record::{Base, Config, File, Hash, Held, Kind, MadeBy, Standing};
+use crate::tree::record::{self, Base, Config, File, Hash, Held, Kind, MadeBy, Standing};
 use crate::tree::source::class::Rule;
 use crate::tree::source::folder::{By, WorkTree};
 use crate::tree::source::{shown, Content, Entry, Origin, Source};
@@ -251,13 +251,14 @@ impl Run<'_> {
                 self.writes_the_record(&address, &standing, held, holds)?;
             }
             said.push(format!(
-                "An earlier run made it, and ended before it wrote the folder's record, or that was taken away since. {} The project may be of a folder at this same path on another machine: then no act on it is this folder's, which comes in from another path, and `.skep` is to be taken out of here again.",
-                if held.is_some() { "This run wrote the record, as that one would have left it." } else { "The act would write the record, as that one would have left it: this plan wrote nothing." }
+                "An earlier run made it, and ended before it wrote the folder's record, or that was taken away since. {} The project may be of a folder at this same path on another machine: then no act on it is this folder's, which comes in from another path, and `{}` is to be taken out of here again.",
+                if held.is_some() { "This run wrote the record, as that one would have left it." } else { "The act would write the record, as that one would have left it: this plan wrote nothing." },
+                record::FOLDER
             ));
         }
         let moved = statement.key.is_some() && statement.key != key_of_source(&self.wanted.source).ok();
         if moved {
-            said.push("The folder was called otherwise, or stood elsewhere, when the project was made of it. Its `.skep` says that it is the same one, or a copy of it.".to_string());
+            said.push(format!("The folder was called otherwise, or stood elsewhere, when the project was made of it. Its `{}` says that it is the same one, or a copy of it.", record::FOLDER));
         }
         said.extend(becomes(&at, statement.reference.as_deref(), Some(&address), moved));
         let differs = !(since.changed.is_empty() && since.new.is_empty() && since.left_out.is_empty());

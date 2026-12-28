@@ -87,7 +87,7 @@ fn a_folder_is_published_whole_and_nothing_public_says_which_it_was() {
     assert_eq!((others["resp"].as_str(), others["code"].as_str()), (Some("rejected"), Some("withheld")), "nobody else is shown it: {others}");
 
     // The folder: its record, and nothing else of it moved.
-    let after: BTreeMap<_, _> = all_of(&folder).into_iter().filter(|(path, _)| !path.starts_with(".skep")).collect();
+    let after: BTreeMap<_, _> = all_of(&folder).into_iter().filter(|(path, _)| !path.starts_with(".skep-folder")).collect();
     assert_eq!(after, stood);
     let kept = recorded(&folder);
     assert_eq!((kept.config.tree.as_str(), &kept.config.base, kept.config.made_by), (tree.as_str(), &answer.snapshot, record::MadeBy::Import));
@@ -95,7 +95,7 @@ fn a_folder_is_published_whole_and_nothing_public_says_which_it_was() {
     assert_eq!(entries.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>(), files.keys().map(String::as_str).collect::<Vec<_>>());
     assert!(entries.iter().all(|entry| entry.stat.is_none() && entry.version.is_some() == (entry.path != "link")), "no size and no times: {entries:?}");
     let said = answer.said.join("\n");
-    for part in ["skep leaves a folder of its own, `.skep`", "the files there are skep's to write", "yours alone again once `.skep` is taken out", "It follows no branch", "takes no key and no account"] {
+    for part in ["skep leaves a folder of its own, `.skep-folder`", "the files there are skep's to write", "yours alone again once `.skep-folder` is taken out", "It follows no branch", "takes no key and no account"] {
         assert!(said.contains(part), "{part} of {said}");
     }
 
@@ -152,7 +152,7 @@ fn a_file_that_changes_at_any_moment_goes_out_as_the_yes_had_it_or_nothing_does(
                 assert_eq!(a_stranger_reads(&bench, answer.tree.as_deref().expect("a tree")), files, "{what}");
             } else {
                 assert_eq!((public_positions(&bench, since), listed(&bench).len()), (0, 0), "{what}");
-                assert!(!folder.join(".skep").exists(), "the folder is as it was: {what}");
+                assert!(!folder.join(".skep-folder").exists(), "the folder is as it was: {what}");
             }
             match answer.ending {
                 Ending::Landed | Ending::Restated => {}
@@ -284,7 +284,7 @@ fn a_lost_record_is_written_as_the_import_would_have_left_it() {
     let wanted = publishes_folder(&folder);
     let (landed, _) = published(&bench, &wanted);
     let (first, tree, at) = (recorded(&folder), landed.tree.clone().expect("a tree"), head(&bench));
-    let lost = || fs::remove_dir_all(folder.join(".skep")).expect("the test's own");
+    let lost = || fs::remove_dir_all(folder.join(".skep-folder")).expect("the test's own");
     let no_kind = |plans: bool| {
         let (board, mut hand) = (bench.board(), owner(&bench));
         let answer = without_a_kind(Some(&board), &wanted.source, plans, &Settings::default(), &mut hand.at(&board), &System);
@@ -302,11 +302,11 @@ fn a_lost_record_is_written_as_the_import_would_have_left_it() {
     }
     lost();
     for plan in [with_its_kind(Act::Plan), no_kind(true)] {
-        assert!(plan.ending == Ending::Unchanged && plan.said.join("\n").contains("this plan wrote nothing") && !folder.join(".skep").exists(), "{:?}", plan.said);
+        assert!(plan.ending == Ending::Unchanged && plan.said.join("\n").contains("this plan wrote nothing") && !folder.join(".skep-folder").exists(), "{:?}", plan.said);
     }
     // A look names the project, and the line that writes the record.
     let look = bench.made_as(&look_at(&folder), passes(), &mut owner(&bench)).0;
-    assert!(look.ending == Ending::Refused && look.said.join("\n").contains(&tree) && look.said.join("\n").contains("another machine") && !folder.join(".skep").exists(), "{:?}", look.said);
+    assert!(look.ending == Ending::Refused && look.said.join("\n").contains(&tree) && look.said.join("\n").contains("another machine") && !folder.join(".skep-folder").exists(), "{:?}", look.said);
 
     put(&folder.join("f00.txt"), b"mine\n");
     put(&folder.join("new.txt"), b"new\n");
@@ -318,7 +318,7 @@ fn a_lost_record_is_written_as_the_import_would_have_left_it() {
     lost();
     many.iter().for_each(|(path, _)| put(&folder.join(path), b"another\n"));
     let another = with_its_kind(Act::Make);
-    assert!(another.ending == Ending::Refused && another.said.join("\n").contains("most likely another folder") && !folder.join(".skep").exists(), "{:?}", another.said);
+    assert!(another.ending == Ending::Refused && another.said.join("\n").contains("most likely another folder") && !folder.join(".skep-folder").exists(), "{:?}", another.said);
     assert_eq!(head(&bench), at, "nothing of all this is written on the board");
 }
 
@@ -332,12 +332,12 @@ fn a_looks_record_gives_way_and_one_off_the_list_bars_its_own_folder_alone() {
     let bench = Bench::new();
     let folder = a_folder(&bench, "made");
     bench.landed(&look_at(&folder));
-    put(&folder.join(".skep/aside/1/a.txt"), b"kept\n");
+    put(&folder.join(".skep-folder/aside/1/a.txt"), b"kept\n");
     let wanted = publishes_folder(&folder);
     let (first, went) = published(&bench, &wanted);
     let tree = first.tree.clone().expect("a tree");
     let listing = writes(&went).into_iter().find(|went| went.frame["home"] == LISTING).and_then(|went| went.made()).expect("its listing");
-    assert_eq!((copies(&first), recorded(&folder).config.tree), (vec![".skep/aside/1/a.txt".to_string()], tree.clone()), "{:?}", first.said);
+    assert_eq!((copies(&first), recorded(&folder).config.tree), (vec![".skep-folder/aside/1/a.txt".to_string()], tree.clone()), "{:?}", first.said);
 
     let (board, device) = (bench.board(), bench.device_again());
     let session = handshake(&board, Scope::Content, &device, 1, Site::Session).expect("a session");
@@ -346,10 +346,10 @@ fn a_looks_record_gives_way_and_one_off_the_list_bars_its_own_folder_alone() {
     let (barred, went) = bench.made_as(&wanted, passes(), &mut owner(&bench));
     let said = barred.said.join("\n");
     assert_eq!((barred.ending, barred.next.as_ref()), (Ending::Refused, None), "{said}");
-    assert!(said.contains("you took off your list") && said.contains("The file set aside in it, named below, goes with it") && said.contains(".skep/aside/1/a.txt") && said.contains(&format!("--published --board {}`", bench.origin())), "{said}");
+    assert!(said.contains("you took off your list") && said.contains("The file set aside in it, named below, goes with it") && said.contains(".skep-folder/aside/1/a.txt") && said.contains(&format!("--published --board {}`", bench.origin())), "{said}");
     sent_nothing(&barred, &went);
     is_public_still(&barred, &tree);
-    fs::remove_dir_all(folder.join(".skep")).expect("the test's own");
+    fs::remove_dir_all(folder.join(".skep-folder")).expect("the test's own");
     let (second, _) = published(&bench, &wanted);
     assert_ne!(second.tree, first.tree);
     let shown = second.plan.as_ref().expect("a plan").said().join("\n");
@@ -454,7 +454,7 @@ fn a_folder_that_could_hold_no_working_folder_is_refused_before_anything_is_sent
         let answer = import(Some(&board), &yes, &mut hand.at(&board), &odd);
         assert!(answer.ending == Ending::Refused && answer.said[0].to_lowercase().contains(says), "{:?}", answer.said);
         sent_nothing(&answer, &went.lock().unwrap());
-        assert!(!folder.join(".skep").exists());
+        assert!(!folder.join(".skep-folder").exists());
     }
     let (planned, _) = bench.made_as(&dry(&wanted), passes(), &mut owner(&bench));
     assert!(planned.said.join("\n").contains("was not tried"), "{:?}", planned.said);
@@ -653,13 +653,13 @@ fn a_published_folder_that_was_renamed_is_known_by_its_record() {
             if git {
                 let (planned, _) = bench.made_as(&dry(&publishes(&moved, "HEAD")), passes(), &mut owner(&bench));
                 let said = planned.plan.as_ref().expect("a plan").said().join("\n");
-                assert!(said.contains(&format!("({tree}) is of the folder {}", moved.display())) && said.contains("or of one that this is a copy of, as the `.skep` in it says"), "{said}");
+                assert!(said.contains(&format!("({tree}) is of the folder {}", moved.display())) && said.contains("or of one that this is a copy of, as the `.skep-folder` in it says"), "{said}");
             }
             assert_eq!((head(&bench), listed(&bench).len()), (since, 1));
 
             // Once its record is taken out nothing leads from it to the project.
             assert!(edited.said.join("\n").contains("No line typed in this folder after that finds the project"), "{:?}", edited.said);
-            fs::remove_dir_all(moved.join(".skep")).expect("the test's own");
+            fs::remove_dir_all(moved.join(".skep-folder")).expect("the test's own");
             let (another, _) = bench.made_as(&Wanted { allow_dirty: git, ..wanted.clone() }, passes(), &mut owner(&bench));
             assert!(another.ending == Ending::Refused && another.plan.is_some_and(|plan| plan.digest().is_ok()), "{:?}", another.said);
         }
@@ -705,7 +705,7 @@ fn a_folder_of_another_tree_is_told_with_what_is_public_of_it() {
     let (tree, out) = (first.tree.clone().expect("a tree"), bench.dir.path().join("written-out"));
     let wanted = ExportWanted { tree: Some(tree.clone()), at: State::Current, into: Where::Folder(out.clone()) };
     let made = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1 }), &wanted, &mut Unattended, &System);
-    assert!(out.join(".skep").is_dir(), "{:?}", made.said);
+    assert!(out.join(".skep-folder").is_dir(), "{:?}", made.said);
 
     let heads = (head(&bench), head(&other));
     let (there, _) = bench.made_as(&publishes_folder(&out), passes(), &mut owner(&bench));

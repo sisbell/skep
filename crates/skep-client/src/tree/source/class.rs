@@ -40,7 +40,9 @@ use super::shown;
 use crate::hex;
 use crate::leak_gate::{FileLook, Finds, Own};
 use crate::media::MAX_FILE_BYTES;
+use crate::store::STORE_NAME;
 use crate::tree::plan::addresses::Addresses;
+use crate::tree::record::FOLDER;
 use crate::tree::typed::pattern_of;
 use crate::tree::state::NameFault;
 
@@ -437,7 +439,8 @@ impl Rule {
 /// (TREE-RECORD-1068).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Arm {
-    /// Its name is one no state may hold.
+    /// Its name is one no state may hold, or it stands under a folder of a key store's
+    /// name.
     Path,
     /// It is of a kind no tree holds.
     Kind,
@@ -494,9 +497,13 @@ pub struct IgnoredBy {
 /// and no name (TREE-RECORD-1075).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// It is a `.skep` folder, which holds what skep itself put there
+    /// It is a `.skep-folder`, which holds what skep itself put there
     /// (TREE-RECORD-1059). It is under no arm (TREE-RECORD-1070).
     Skeps,
+    /// It is a folder called `.skep`, as the one in which a person's keys stand
+    /// (TREE-RECORD-1059). The project may have put it there, so it is under an
+    /// arm, and told of (TREE-RECORD-1064).
+    KeyStore,
     /// Its name is one git would not check out.
     Name(NameFault),
     /// It is a gitlink: another repository's commit.
@@ -537,12 +544,19 @@ pub enum Why {
 }
 
 impl Why {
+    /// Returns why the folder at `path` stays out whole, with all beneath it, by
+    /// what it is called alone (TREE-RECORD-1059); `None` for any other name.
+    pub(super) fn by_a_folders_name(path: &[u8]) -> Option<Why> {
+        let name = path.rsplit(|b| *b == b'/').next();
+        [(FOLDER, Why::Skeps), (STORE_NAME, Why::KeyStore)].into_iter().find(|(own, _)| name == Some(own.as_bytes())).map(|(_, why)| why)
+    }
+
     /// Returns the arm the path stands under; `None` for what no statement
     /// tells of.
     pub fn arm(&self) -> Option<Arm> {
         Some(match self {
             Why::Skeps => return None,
-            Why::Name(_) => Arm::Path,
+            Why::KeyStore | Why::Name(_) => Arm::Path,
             Why::Gitlink | Why::Nested | Why::GitDirectory | Why::Exported | Why::RecordUnread | Why::EmptyFolder | Why::Special(_) | Why::Target(_) => Arm::Kind,
             Why::Excluded { .. } => Arm::Exclude,
             Why::Ignored(_) | Why::Git => Arm::Ignore,
@@ -555,12 +569,13 @@ impl fmt::Display for Why {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Why::Skeps => f.write_str("is skep's own folder"),
+            Why::KeyStore => f.write_str("is called as the folder is that a person's keys stand in, and nothing under that name comes in"),
             Why::Name(fault) => write!(f, "its name {fault}"),
             Why::Gitlink => f.write_str("is a submodule, another repository's commit"),
             Why::Nested => f.write_str("is a repository of its own, which this one does not track"),
             Why::GitDirectory => f.write_str("is a git directory, whose store and settings are no files of the project"),
             Why::Exported => f.write_str("an export made this folder, so its files are another tree's; what git tracks in it comes in"),
-            Why::RecordUnread => f.write_str("this folder's `.skep` says what it is a copy of, and does not read, so whether an export made it is not known: with that `.skep` moved out of it, it comes in"),
+            Why::RecordUnread => f.write_str("this folder's `.skep-folder` says what it is a copy of, and does not read, so whether an export made it is not known: with that `.skep-folder` moved out of it, it comes in"),
             Why::EmptyFolder => f.write_str("is a folder that holds nothing"),
             Why::Special(kind) => write!(f, "is {kind}, and no file"),
             Why::Target(TargetFault::Empty) => f.write_str("is a symlink with an empty target"),

@@ -36,12 +36,13 @@ use super::plan::{Plan, Recorded};
 use super::{Answer, Ending, Left, Next, NotRendered, RefusedPath};
 use crate::hex;
 use crate::sheet::shell_word;
+use crate::store::STORE_NAME;
 use crate::text::MAX_DRAFT_POSITIONS;
 use crate::tree::names::{Entry, Names};
 use crate::tree::plan::arm_word;
 use crate::tree::plan::said::{bytes, sentence};
 use crate::tree::read::{Found, LeftOutBy, Notice};
-use crate::tree::record::{Base, Fault, Hash, Held, Kind, CONFIG, FOLDER};
+use crate::tree::record::{Base, Fault, Hash, Held, Kind, CONFIG, FOLDER, NO_TREES};
 use crate::tree::source::class::{is_text, BINARY_FIRST_BYTES};
 use crate::tree::source::shown;
 
@@ -311,7 +312,7 @@ pub(super) fn renamed(held: &Held, recorded: &Recorded, plan: &Plan<'_>, names: 
     while let Some(within) = folders.pop() {
         let Ok(Way::To(dir)) = looks::folder(held, &within) else { continue };
         for name in dir.names().unwrap_or_default() {
-            let Some(name) = name.to_str().filter(|name| ![FOLDER, ".git"].contains(name)) else { continue };
+            let Some(name) = name.to_str().filter(|name| *name != ".git" && !NO_TREES.contains(name)) else { continue };
             let path = if within.is_empty() { name.to_string() } else { format!("{within}/{name}") };
             let own = OsStr::new(cut(&path).1);
             match looks::look_in(&dir, own).unwrap_or(Seen::Nothing) {
@@ -349,10 +350,10 @@ fn rule_of(left: &LeftOutBy) -> String {
     let (arms, options) = (left.arms, &left.options);
     let mut rule = Vec::new();
     if arms.path {
-        rule.push("those whose names git would not check out".to_string());
+        rule.push(format!("those whose names git would not check out, and what stood under a folder called `{STORE_NAME}`"));
     }
     if arms.kind {
-        rule.push("those of a kind that no tree holds, a submodule, a pipe or an empty folder among them".to_string());
+        rule.push("those of a kind that an import does not take: a submodule, a pipe or an empty folder".to_string());
     }
     if arms.exclude {
         let patterns = options.exclude.iter().flatten().map(|pattern| shown(pattern)).collect::<Vec<String>>().join(", ");

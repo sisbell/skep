@@ -68,7 +68,8 @@
 //! first upload or write to its end.
 //!
 //! Its parts: `ask`, how a request is made; `ended`, how a run ends; `checks`,
-//! all that comes before a write; `goes_on`, what a stop left and what the
+//! all that comes before a write, and `keys`, which keeps a person's keys out ahead of
+//! them all; `goes_on`, what a stop left and what the
 //! source is beside it; `staging`, the record's draft; `uploads`, the second
 //! read and the sending; `look`, the files' drafts to the snapshot; `abandon`;
 //! and, of a published import alone, `ground`, its checks and its plan,
@@ -84,6 +85,7 @@ mod doing;
 mod ended;
 mod goes_on;
 mod ground;
+mod keys;
 mod look;
 mod parts;
 mod proof;
@@ -293,6 +295,13 @@ pub trait Seat {
     /// ([`FileStore::own_secrets`](crate::store::FileStore::own_secrets)); and
     /// [`OwnSecrets::none`] where there is no store.
     fn own_secrets(&self) -> OwnSecrets;
+
+    /// Returns each folder that the keys of whoever imports may stand in: the key store
+    /// that this run goes by, and the one in their own home folder where that is another
+    /// ([`default_store_dir`](crate::store::default_store_dir)). No import takes a folder
+    /// that one of them stands in (SOURCE-CLIENT-1788). One that does not stand may be
+    /// among them.
+    fn key_stores(&self) -> Vec<PathBuf>;
 
     /// Is shown the plan, before anything of the act is sent, and again where
     /// the checks were made again and came to another.

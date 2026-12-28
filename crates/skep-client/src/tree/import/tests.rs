@@ -44,6 +44,10 @@ impl Seat for Nobody {
     fn own_secrets(&self) -> OwnSecrets {
         OwnSecrets::none()
     }
+
+    fn key_stores(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
 }
 
 fn wanted(folder: &Path) -> Wanted {
@@ -419,7 +423,7 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
     write("cd");
     let (fake, board) = asked_of_the_tree(withheld);
     let answer = with_no_kind(Some(&board), &folder);
-    let there = format!("move {}/.skep to a place outside the folder", folder.display());
+    let there = format!("move {}/.skep-folder to a place outside the folder", folder.display());
     assert!(answer.said.iter().any(|line| line.contains(&there) && line.contains(&format!("skep import {} --board {}", crate::sheet::shell_path(&folder), fake::origin()))), "{:?}", answer.said);
     assert!(answer.exit_code() == 3 && answer.said[0].contains("on another board"), "{:?}", answer.said);
     assert!(!fake.log().iter().any(|line| line.ends_with(" doc_metadata")), "{:?}", fake.log());

@@ -132,6 +132,8 @@ struct Asked {
     board: Option<Asking>,
     /// The key store whose keys what comes in is compared with.
     store: Option<FileStore>,
+    /// Each folder that this person's keys may stand in, that one among them.
+    key_stores: Vec<PathBuf>,
     /// What stands behind each line that the answer gives to be typed.
     settings: Settings,
     /// What was said of the settings, before anything was done.
@@ -239,16 +241,17 @@ impl Asked {
                 turned_away = Some(format!("No key of that principal's is in this key store. {theirs}"));
             }
         }
-        Ok(Asked { does, json: c.switch("--json"), board, store, settings, told, turned_away, theirs })
+        Ok(Asked { does, json: c.switch("--json"), board, store, key_stores: c.key_stores()?, settings, told, turned_away, theirs })
     }
 }
 
 /// Says whose a folder is, by its record, and what anyone else can do.
 fn whose(config: &Config) -> String {
     format!(
-        "This folder is that of a tree of the account {}, which principal {} made. Whoever holds that key can go on. Anyone else can import a copy of the folder, without its `.skep`, under their own account.",
+        "This folder is that of a tree of the account {}, which principal {} made. Whoever holds that key can go on. Anyone else can import a copy of the folder, without its `{}`, under their own account.",
         account_of(&config.tree).unwrap_or_default(),
-        config.principal.unwrap_or_default()
+        config.principal.unwrap_or_default(),
+        record::FOLDER
     )
 }
 
@@ -265,7 +268,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
     let board = asked.board.as_ref().map(|asking| &asking.board);
     // The session's end is a request of the run's too.
     let _patiently = board.map(Board::patiently);
-    let mut hand = Hand { asking: asked.board.as_ref(), theirs: asked.theirs.as_deref(), store: asked.store.as_ref(), session: None, said: BTreeMap::new(), saying: Saying::begun(), interrupts: None };
+    let mut hand = Hand { asking: asked.board.as_ref(), theirs: asked.theirs.as_deref(), store: asked.store.as_ref(), key_stores: &asked.key_stores, session: None, said: BTreeMap::new(), saying: Saying::begun(), interrupts: None };
     let own = hand.own_secrets();
     let answer = match (&asked.turned_away, &asked.does) {
         (Some(said), does) => turned_away(does.source(), &asked.settings, said.clone(), &own),
@@ -433,6 +436,8 @@ struct Hand<'c> {
     /// Whose the folder is, where its record alone names the person.
     theirs: Option<&'c str>,
     store: Option<&'c FileStore>,
+    /// Each folder that their keys may stand in.
+    key_stores: &'c [PathBuf],
     session: Option<Session<'c>>,
     /// When a count of each kind was last said.
     said: BTreeMap<&'static str, Instant>,
@@ -480,6 +485,10 @@ impl Seat for Hand<'_> {
 
     fn own_secrets(&self) -> OwnSecrets {
         self.store.map_or_else(OwnSecrets::none, FileStore::own_secrets)
+    }
+
+    fn key_stores(&self) -> Vec<PathBuf> {
+        self.key_stores.to_vec()
     }
 
     fn shown(&mut self, plan: &Plan) {

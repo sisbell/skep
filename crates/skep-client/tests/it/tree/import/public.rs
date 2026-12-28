@@ -25,7 +25,7 @@ fn alone_of(module: &str, name: &str, claims: impl FnOnce()) {
 }
 
 /// Makes a repository of the folder at `at`, with one commit on `main`: its id.
-fn committed(at: &Path) -> String {
+pub(super) fn committed(at: &Path) -> String {
     git(at, &["init", "-q", "-b", "main"]);
     commits(at)
 }
@@ -38,7 +38,7 @@ fn commits(at: &Path) -> String {
 }
 
 /// The import that publishes `revision` of the repository at `at`.
-fn publishes(at: &Path, revision: &str) -> Wanted {
+pub(super) fn publishes(at: &Path, revision: &str) -> Wanted {
     Wanted { source: SourceAt::Commit { folder: at.to_path_buf(), revision: revision.to_string() }, published: true, ..look_at(at) }
 }
 
@@ -52,7 +52,7 @@ fn dry(wanted: &Wanted) -> Wanted {
 
 /// The owner at the board, with the key that signs: a program, which nobody can
 /// ask.
-fn owner(bench: &Bench) -> Hand<'_> {
+pub(super) fn owner(bench: &Bench) -> Hand<'_> {
     Hand { signer: Some(Arc::new(bench.device_again())), ..Hand::of(bench) }
 }
 
@@ -167,7 +167,7 @@ fn a_commit_is_published_whole_and_a_stranger_reads_it() {
         assert_eq!((answer.ending, answer.exit_code()), (Ending::Landed, 0), "{:?}", answer.said);
         let (tree, record) = (answer.tree.clone().expect("a tree"), answer.record.clone().expect("a record"));
         assert_eq!(a_stranger_reads(&bench, &tree), of_the_project());
-        assert!(all_of(&folder) == stood && !folder.join(".skep").exists(), "nothing of the folder moved");
+        assert!(all_of(&folder) == stood && !folder.join(".skep-folder").exists(), "nothing of the folder moved");
 
         let wrote = writes(&went);
         let draft = wrote.iter().find(|went| went.op() == "create_new_document" && went.frame["published"] != true).and_then(|went| went.made()).expect("the draft").to_string();

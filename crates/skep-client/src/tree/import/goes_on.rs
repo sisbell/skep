@@ -157,7 +157,7 @@ pub(super) fn held_to(took: &Took, source: &Source, label: &[u8], stands: u64, a
                 // changed.
                 let stands_there = std::fs::symlink_metadata(at.join(path)).is_ok();
                 if let Some(left) = source.left_out_at(path.as_bytes()).filter(|_| stands_there) {
-                    if matches!(left.why, Why::Ignored(_) | Why::Excluded { .. } | Why::Git | Why::Exported | Why::RecordUnread | Why::Nested | Why::GitDirectory | Why::Skeps) {
+                    if matches!(left.why, Why::Ignored(_) | Why::Excluded { .. } | Why::Git | Why::Exported | Why::RecordUnread | Why::Nested | Why::GitDirectory | Why::Skeps | Why::KeyStore) {
                         since.left_out.push((path.clone(), left.why.to_string()));
                         only_there.push(k);
                         continue;

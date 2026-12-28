@@ -69,7 +69,6 @@ use sha2::{Digest, Sha256};
 use skep_git::Repository;
 
 use super::class::{Format, IgnoredBy, LeftOut, Reading, Rule, TARGET_BYTES, TargetFault, Why, blob_id};
-use super::commit::SKEPS_FOLDER;
 use super::ignore::{Decision, Ignores, Name, Rules, folders_above, joined as within};
 use super::{Capped, Content, Entry, Git, Idle, Origin, Place, Refused, Seen, Source, Stat, Unreached, is_git_directory, place};
 use crate::hex;
@@ -751,8 +750,8 @@ impl Looking<'_> {
 
     /// Returns why `path` is left out by its name, ahead of any look at it.
     fn by_name(&self, path: &[u8], folder: bool, symlink: bool) -> Option<Why> {
-        let named_skeps = || path.rsplit(|b| *b == b'/').next() == Some(SKEPS_FOLDER);
-        if folder && named_skeps() { Some(Why::Skeps) } else { name_form(path, symlink).err().map(Why::Name) }
+        let of_a_folder = if folder { Why::by_a_folders_name(path) } else { None };
+        of_a_folder.or_else(|| name_form(path, symlink).err().map(Why::Name))
     }
 
     /// Returns the pattern that leaves `path` out: an `--exclude`, then an
@@ -1500,7 +1499,7 @@ impl Tree {
                 match folders_above(path).chain([path]).find_map(|path| listed.left_out.get(path)).map(|(_, why)| why) {
                     // The rule leaves it out of the commit too, by the same
                     // lists.
-                    Some(Why::Skeps | Why::Name(_) | Why::Excluded { .. }) => leaves_out = true,
+                    Some(Why::Skeps | Why::KeyStore | Why::Name(_) | Why::Excluded { .. }) => leaves_out = true,
                     Some(Why::Ignored(line)) if of_skeps(line) => leaves_out = true,
                     Some(_) => whole = false,
                     None if listed.leaves_out(path, rule) => leaves_out = true,

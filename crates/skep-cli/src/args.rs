@@ -74,6 +74,9 @@ pub const BOARD_VARIABLE: &str = "SKEP_BOARD";
 /// The variable that names the principal where `--principal` does not.
 pub const PRINCIPAL_VARIABLE: &str = "SKEP_PRINCIPAL";
 
+/// The variable that names the key store where `--dir` does not.
+pub const STORE_VARIABLE: &str = "SKEP_KEYSTORE";
+
 /// The variable that names the tree where the line and the folder do not.
 pub const TREE_VARIABLE: &str = "SKEP_TREE";
 
@@ -863,62 +866,59 @@ usage: skep <command> [flags]
                PUBLISHED: skep import <folder> --published makes a project
                that anyone who can read the board reads for good, of the
                folder as it stands; with --git <revision> of a git commit in
-               its place, the whole repository at <folder> as that commit
-               has it. It shows its whole plan and waits for a yes to exactly
+               its place, the whole repository at <folder> as that commit has
+               it. It shows its whole plan and waits for a yes to exactly
                that: the word publish typed at a terminal, or on the line
                --yes=<digest>, the digest that the plan gives. Off a terminal
                with no digest it writes nothing, answers the plan with its
-               digest and ends 3. Where anything of it has moved since, it
-               is stated again, and an old digest ends restated.
-               What goes out: all of it is looked through for secrets, at
-               the plan and again before the first public write, and a match
+               digest and ends 3. Where anything of it has moved since, it is
+               stated again, and an old digest ends restated.
+               What goes out: all of it is looked through for secrets, at the
+               plan and again before the first public write, and a match
                publishes nothing. Before the project has its state all of it
                is read back as a stranger reads it, and written out into a
-               folder of its own, and both are held to the source: that
-               folder stands among the system's temporary files or where
-               --proof <folder> says, is tried before anything is sent, and
-               is taken away at the end.
-               A folder in git that holds what its commit does not, an edit
-               or a new file, is refused before the yes, with each named;
+               folder of its own, among the system's temporary files or where
+               --proof <folder> says, which is tried before anything is sent
+               and taken away at the end; both are held to the source.
+               A folder in git that holds what its commit does not, an edit or
+               a new file, is refused before the yes, with each named;
                --allow-dirty takes it as it stands. That flag is no yes and
                lets no secret by. No word is public before every word is
                gathered, and a file that changes meanwhile stops it, with
-               nothing public. The folder gets a .skep, which says which
-               project was made of it, and no other file there is changed.
-               Afterwards its files are skep's to write, by skep export, and
-               no edit made there is lost; where the project follows a branch
-               they stay git's to write.
+               nothing public. The folder gets a .skep-folder, which says
+               which project was made of it, and no other file there is
+               changed. Afterwards its files are skep's to write, by skep
+               export, and no edit made there is lost; where the project
+               follows a branch they stay git's to write.
                The branch: a commit's project follows the branch that the
                revision goes through, or the one that --ref names, and none
                where the commit is named by its id or a tag; a folder's
                follows the branch that HEAD is on where the folder is all of
                that commit and nothing else, and else none.
                Afterwards: nothing in this build changes a project once it
-               stands. A file that should not have gone out stays readable
-               for good, and nothing in this build takes it out of the
-               project: where it holds a secret, make that useless where it
-               was issued, at once.
+               stands. A file that should not have gone out stays readable for
+               good: where it holds a secret, make that useless where it was
+               issued, at once.
                PRIVATE: skep import <folder> --private makes a look, for
-               reading and not for work: you, your agents, the accounts
-               above and beneath yours, anyone you ever grant it, anything
-               running on the machine this board runs on, where the board
-               trusts that machine, and whoever runs this board can read it;
-               it publishes nothing. It says its plan, writes the tree, and
-               reads it back against the files. It asks nothing, but where
-               another account holds a grant of your whole account and would
-               read the look at once: it names that account then and waits
-               for the word import, or for the plan's digest by --yes=. It
-               leaves a .skep in the folder that says which look was made of
-               it, on which board and by whom; the folder stays yours to work
-               in, and no export writes into it. What the look brings in
-               stays on the board for good. Run again where nothing has
-               changed it writes nothing on the board, and where something
-               has it makes another look beside the first; a file that
-               changes before the first write has the plan shown again, and
-               goes in as it then is, once.
-               ONE THAT STOPPED is gone on with by --continue, or given up
-               by --abandon. A look, and a project of which a word is public,
-               can be gone on with: a commit's from any clone that holds the
+               reading and not for work: you, your agents, the accounts above
+               and beneath yours, anyone you ever grant it, anything running
+               on the machine this board runs on, where the board trusts that
+               machine, and whoever runs this board can read it; it publishes
+               nothing. It says its plan, writes the tree, and reads it back
+               against the files. It asks nothing, but where another account
+               holds a grant of your whole account and would read the look at
+               once: it names that account then and waits for the word import,
+               or for the plan's digest by --yes=. It leaves a .skep-folder in
+               the folder that says which look was made of it, on which board
+               and by whom; the folder stays yours to work in, and no export
+               writes into it. What the look brings in stays on the board for
+               good. Run again where nothing has changed it writes nothing on
+               the board, and where something has it makes another look beside
+               the first; a file that changes before the first write has the
+               plan shown again, once.
+               ONE THAT STOPPED is gone on with by --continue, or given up by
+               --abandon. A look, and a project of which a word is public, can
+               be gone on with: a commit's from any clone that holds the
                commit, a folder's at its own path and with the files that it
                still needs as they were, under the options it was started
                with, which the line need not give; no word goes out twice. A
@@ -928,29 +928,32 @@ usage: skep <command> [flags]
                waits for a yes; what was public stays so. A start over a
                source of which such an import stopped, or is still at work,
                writes nothing, says what stands and what has changed, and
-               leaves the choice of the two to you. Wherever a published one
-               ends it says what is public.
-               Interrupted once it has begun to send or to write, it makes
-               no other write and says what stands; a second interrupt ends
-               it at once.
+               leaves the choice to you. Wherever a published one ends it says
+               what is public.
+               Interrupted once it sends or writes, it makes no other write
+               and says what stands; a second interrupt ends it at once.
                --dry-run prints the plan and ends as the act would: a row a
                file, a row a path left out with the reason, what goes by
                upload, and what a person would not guess; nothing is then
                written, on a board or in the folder.
-               With neither kind it would bring files into a tree that
-               stands, which does not stand yet: in the folder of a project
-               it says what stands, and writes the .skep again where that is
+               With neither kind it would bring files into a tree that stands,
+               which does not stand yet: in the folder of a project it says
+               what stands, and writes the .skep-folder again where that is
                lost.
+               Your keys: no import takes a folder that a person's keys stand
+               in, your home folder mostly, nor one above it; one beneath can
+               be imported. Nothing in a folder called .skep or .skep-folder
+               comes in.
                Which files: in a git repository a folder is read by git's own
                set, its .gitignore files, its info/exclude and your own git
                settings: what git tracks comes in, and what it neither tracks
-               nor ignores; and a .skepignore is read over both, whichever
-               act made the folder, unless the repository ignores it and
-               tracks nothing in it; where git fails, or says a word beside
-               its list, the import stops. In a folder of no repository the
-               .gitignore and .skepignore files in it are gone by, and none
-               of git's other lists. --git brings in a commit whole, as git
-               stores it, less what the .skepignore files in it leave out.
+               nor ignores; and a .skepignore is read over both, whichever act
+               made the folder, unless the repository ignores it and tracks
+               nothing in it; where git fails, or says a word beside its list,
+               the import stops. In a folder of no repository the .gitignore
+               and .skepignore files in it are gone by, and none of git's
+               other lists. --git brings in a commit whole, as git stores it,
+               less what the .skepignore files in it leave out.
                No form of it starts a program that a repository's settings or
                attributes name, a filter among them: of a file with a filter
                it says that nobody knows whether it was edited.
@@ -958,17 +961,16 @@ usage: skep <command> [flags]
                import goes on, and a --dry-run with --published ends 3 as the
                act would.
                A board that is busy, which it says by a 503 of any name but
-               index_failed, or that could not store a write, which it says
-               by durability, or that does not look words through yet, by
-               index_rebuilding, is asked again at every request, three
-               times, after 200, 500 and 1000 milliseconds, and at the
-               requests that send a file or fetch one after 200, 400 and
-               800; still busy then, the import ends stopped, 3, with the
-               way on. On a board that takes no uploads an import that has a
-               file to send is refused, with the line that goes on without
-               it.
+               index_failed, or that could not store a write, which it says by
+               durability, or that does not look words through yet, by
+               index_rebuilding, is asked again at every request, three times,
+               after 200, 500 and 1000 milliseconds, and at the requests that
+               send a file or fetch one after 200, 400 and 800; still busy
+               then, it ends stopped, 3, with the way on. On a board that
+               takes no uploads an import that has a file to send is refused,
+               with the line that goes on without it.
                Which board and as whom, where the line does not say, is what
-               the .skep of the folder that it names says, then the
+               the .skep-folder of the folder that it names says, then the
                variables; no person door
   trees        list the trees of your account, or of the one given: the
                position it was read at, and a row a tree, its address,
@@ -986,14 +988,14 @@ usage: skep <command> [flags]
                published project was made of, where that follows no branch;
                the folder is output, for a
                build or a test to run on, and an edit made there is not kept
-               in skep; a .skep in it says what it is a copy of, so typed in
-               that folder, or beneath it, skep export alone brings it up to
-               date: only what differs is written, a file the tree no longer
-               has is removed, one deleted there is written again; a file
-               that somebody edited or made there is never deleted: in the
-               way of the tree's it is moved whole under .skep/aside with the
-               version it was made from, and named first, and out of its way
-               it is left and named; whatever keeps the folder from being
+               in skep; a .skep-folder in it says what it is a copy of, so
+               typed in that folder, or beneath it, skep export alone brings
+               it up to date: only what differs is written, a file the tree
+               no longer has is removed, one deleted there is written again;
+               a file that somebody edited or made there is never deleted: in
+               the way of the tree's it is moved whole under
+               .skep-folder/aside with the version it was made from, and
+               named first, and out of its way it is left and named; whatever keeps the folder from being
                brought to the state whole is found and said before any of it
                is touched; a run that was stopped is finished by the same
                line; a board that is busy, which it says by a 503 of any name
@@ -1193,7 +1195,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
             matches deciding, and all of them read after every ignore
             file)  [--per-byte <path>]... (a file that is not text, taken
             a byte at a time and sent by no upload)  [--board <origin>]
-            (else the one that the .skep in the folder names)
+            (else the one that the .skep-folder in the folder names)
             [--principal <n>]  [--key <path>]; with --published
             [--allow-dirty] (a folder in git as it stands, with what its
             commit does not hold)  [--ref <branch>] (beside --git, the
@@ -1591,10 +1593,24 @@ impl<C> Line<C> {
     ///
     /// Returns a usage refusal where the variable's value is not UTF-8 text.
     pub fn store_dir_if_any(&self) -> Result<Option<PathBuf>, Usage> {
-        Ok(match self.path_set("--dir", "SKEP_KEYSTORE")? {
+        Ok(match self.path_set("--dir", STORE_VARIABLE)? {
             Some(dir) => Some(dir),
             None => skep_client::store::default_store_dir().filter(|d| d.is_absolute()),
         })
+    }
+
+    /// Returns each folder that this person's keys may stand in: the store that the
+    /// line goes by, one that the variable names though the line names another, and the
+    /// one of their home folder (SOURCE-CLIENT-1788). None of them need stand.
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage refusal where the variable's value is not UTF-8 text.
+    pub fn key_stores(&self) -> Result<Vec<PathBuf>, Usage> {
+        let named = [self.path("--dir"), env_text(STORE_VARIABLE)?.map(PathBuf::from), skep_client::store::default_store_dir().filter(|dir| dir.is_absolute())];
+        let mut stores: Vec<PathBuf> = named.into_iter().flatten().collect();
+        stores.dedup();
+        Ok(stores)
     }
 
     /// Returns the path of one key file: `--key` / `SKEP_KEY` (AUTH-5.67 (1)).
@@ -1760,7 +1776,7 @@ pub mod dev {
 
     use skep_client::Origin;
 
-    use super::{parse_under, Form, Grammar, Line, Parsed, Row, Usage};
+    use super::{parse_under, Form, Grammar, Line, Parsed, Row, Usage, STORE_VARIABLE};
 
     /// `skep-dev`'s verbs: `seed`, and `serve`, the dev provider.
     ///
@@ -2080,7 +2096,7 @@ exit codes: 0 done, 1 the board refused, 2 usage, 3 halt and surface,
         /// Returns a usage refusal where the variable's value is not UTF-8
         /// text.
         pub fn store_dir_given(&self) -> Result<Option<PathBuf>, Usage> {
-            self.path_set("--dir", "SKEP_KEYSTORE")
+            self.path_set("--dir", STORE_VARIABLE)
         }
 
         /// Returns `serve --page-origin`: the one origin the provider admits.

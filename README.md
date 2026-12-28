@@ -147,9 +147,11 @@ cargo run --release -p skep-cli --bin skep -- import docs --published --board ht
 
 Where git has the folder and HEAD lacks something that stands in it, an edit or a
 new file, the line is refused, and names the two ways on: the commit, or the folder
-as it stands. skep leaves a folder of its own there, `.skep`, which says which
-project was made of it, and changes none of your files; the plan says who writes
-them from then on, and how the folder is yours alone again.
+as it stands. skep leaves a folder of its own there, `.skep-folder`, which says
+which project was made of it, and changes none of your files; the plan says who
+writes them from then on, and how the folder is yours alone again. No import takes
+the folder that your keys stand in, which is your home folder mostly, nor one above
+it.
 
 This build can change nothing of a project once it stands: a later commit goes out
 as another project beside it. A file that should not have gone out stays readable,

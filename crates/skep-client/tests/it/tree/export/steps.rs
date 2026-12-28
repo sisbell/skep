@@ -95,7 +95,7 @@ fn the_base_of_a_copy_is_written_before_the_copy_moves() {
     worked_in(&folder);
     let mut moves = 0;
     let looks = Hooked::by(|_, doing, path: &Path| {
-        let aside = folder.join(".skep/aside");
+        let aside = folder.join(".skep-folder/aside");
         if doing == Doing::SetAside && path.parent().is_some_and(|number| number.parent() == Some(&aside)) {
             moves += 1;
             assert!(!path.exists(), "{}: it has not moved", path.display());
@@ -359,13 +359,13 @@ fn exports_that_make_one_new_folder_at_once_all_end_well() {
 fn no_tree_is_written_into_a_folder_of_skeps_own() {
     let states = States::of(&[FIRST]);
     let home = states.folder("home");
-    put(&home.join(".skep/keys/one.key"), b"not to be touched");
-    symlink(home.join(".skep"), home.join("leads")).expect("a symlink");
-    for at in [home.join(".skep/new"), home.join(".SKEP"), home.join("leads")] {
+    put(&home.join(".skep-folder/keys/one.key"), b"not to be touched");
+    symlink(home.join(".skep-folder"), home.join("leads")).expect("a symlink");
+    for at in [home.join(".skep-folder/new"), home.join(".SKEP"), home.join("leads")] {
         let answer = refused("skep's own", &home, || states.exports(0, &at));
         assert!(answer.said[0].contains("Name a folder elsewhere") || answer.said[0].contains("holds files already"), "{:?}", answer.said);
     }
-    assert_eq!(fs::read_dir(home.join(".skep")).expect("it lists").count(), 1);
+    assert_eq!(fs::read_dir(home.join(".skep-folder")).expect("it lists").count(), 1);
     // A symlink that leads nowhere, and a file on the way, are met again by the
     // same line too.
     symlink("nowhere", home.join("dangles")).expect("a symlink");
@@ -509,7 +509,7 @@ fn a_list_that_has_grown_long_is_written_shorter() {
     let states = States::of(&[FIRST, SECOND]);
     let folder = states.folder("out");
     states.exported(0, &folder);
-    let list = folder.join(".skep/files");
+    let list = folder.join(".skep-folder/files");
     let text = fs::read_to_string(&list).expect("text");
     let (head, entries) = text.split_once('\n').expect("lines");
     let line = entries.lines().next().expect("an entry");

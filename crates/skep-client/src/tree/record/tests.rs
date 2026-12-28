@@ -146,9 +146,6 @@ fn whose_a_folder_is_is_told_by_what_stands_in_it() {
     fs::remove_file(skeps.join("._keys")).expect("the test's own");
     fs::create_dir(skeps.join("keys")).expect("a folder");
     assert_eq!(look(), Standing::Others { holds: "keys".into() });
-    assert!(!holds_keys(tmp.path()), "none stands in it");
-    fs::write(skeps.join("keys/one.key"), b"").expect("a file");
-    assert!(holds_keys(tmp.path()));
     // Nothing is looked for behind a symlink.
     fs::rename(&skeps, tmp.path().join("other")).expect("it is moved");
     std::os::unix::fs::symlink("other", &skeps).expect("a symlink");
@@ -162,7 +159,7 @@ fn a_path_that_leads_elsewhere_is_no_trees() {
     for path in ["a", "a b/\u{e9}.txt", "deep/er/x", "a/.skepignore", "..a", "a..", "back\\slash"] {
         assert!(is_a_trees(path), "{path}");
     }
-    for path in ["", ".", "..", "/a", "a/", "a//b", "../a", "a/../b", "a/./b", ".git/hooks/x", "a/.GIT", ".skep", ".skep/config", "a/.SKEP/b", "a\0b"] {
+    for path in ["", ".", "..", "/a", "a/", "a//b", "../a", "a/../b", "a/./b", ".git/hooks/x", "a/.GIT", ".skep-folder", ".skep-folder/config", "a/.SKEP-Folder/b", ".skep", ".skep/keys/x.key", "a/.SKEP/b", "a\0b"] {
         assert!(!is_a_trees(path), "{path}");
     }
 }
@@ -173,7 +170,7 @@ fn a_path_that_leads_elsewhere_is_no_trees() {
 fn an_act_that_wrote_nothing_leaves_nothing() {
     let tmp = tempfile::tempdir().expect("a temp dir");
     let held = take(tmp.path(), &mut || {}).expect("the lock");
-    for name in ["._.skep", ".skep/._lock", ".skep/._.gitignore"] {
+    for name in ["._.skep-folder", ".skep-folder/._lock", ".skep-folder/._.gitignore"] {
         fs::write(tmp.path().join(name), b"").expect("a file");
     }
     held.leave();

@@ -33,10 +33,6 @@ use crate::tree::state::name_form;
 /// The most bytes of one object that are held at a time.
 pub const HELD: u64 = 8 << 20;
 
-/// The name of a folder that holds what skep itself puts in a project
-/// (TREE-RECORD-1059).
-pub(super) const SKEPS_FOLDER: &[u8] = b".skep";
-
 /// A commit, as a source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Committed {
@@ -78,8 +74,9 @@ pub enum NamedBy {
 /// Reads the commit `revision` names in the repository that `folder` stands
 /// in, by `rule`.
 ///
-/// Each path left out is told by itself, but what stands under a `.skep`
-/// folder, which is told as that folder.
+/// Each path left out is told by itself, but what stands under a folder of
+/// skep's own or under one that has a key store's name, which is told as that
+/// folder.
 ///
 /// # Errors
 ///
@@ -131,8 +128,8 @@ pub(in crate::tree) fn read_within(folder: &Path, revision: &str, rule: &Rule, o
     let mut asked: Vec<(skep_git::Entry, Option<Why>)> = Vec::new();
     let lies_within = |path: &[u8]| within.is_empty() || path.strip_prefix(within).is_some_and(|rest| rest.is_empty() || rest[0] == b'/');
     for entry in listing.into_iter().filter(|entry| lies_within(&entry.path)) {
-        if let Some(skeps) = skeps_folder(&entry.path) {
-            leave(skeps.to_vec(), true, Why::Skeps);
+        if let Some((folder, why)) = kept_out(&entry.path) {
+            leave(folder.to_vec(), true, why);
         } else if let Err(fault) = name_form(&entry.path, is_symlink(&entry)) {
             leave(entry.path, false, Why::Name(fault));
         } else if entry.kind != Kind::Blob {
@@ -229,7 +226,7 @@ fn lists_of(git: &Git, listing: &[skep_git::Entry], rule: &Rule, root: &Path, pa
     let folder_of = |path: &[u8]| folders_above(path).next().map(<[u8]>::to_vec).unwrap_or_default();
     let reached = |path: &[u8]| {
         let mut above = folders_above(path).filter(|folder| !folder.is_empty());
-        skeps_folder(path).is_none() && !above.any(|folder| rule.excludes(folder, true).is_some() || name_form(folder, false).is_err())
+        kept_out(path).is_none() && !above.any(|folder| rule.excludes(folder, true).is_some() || name_form(folder, false).is_err())
     };
     let lists: Vec<&skep_git::Entry> = listing.iter().filter(|entry| entry.kind == Kind::Blob && last_of(&entry.path) == Name::Skepignore.as_str().as_bytes() && reached(&entry.path)).collect();
     if let Some(linked) = lists.iter().find(|entry| is_symlink(entry)) {
@@ -300,6 +297,19 @@ fn idle_of(lists: &Ignores, entries: &[Entry], left_out: &BTreeMap<Vec<u8>, Left
     let paths = entries.iter().map(|entry| (entry.path.as_bytes(), false)).chain(left_out.values().map(|left| (&left.path[..], left.folder)));
     let unmet = lists.unmet(paths).into_iter().map(|decision| line_of(lists, decision)).collect();
     Idle { unmet, unreached }
+}
+
+/// Returns the root of the repository that `folder` stands in: its working tree's, or
+/// the git directory where it has none.
+///
+/// # Errors
+///
+/// Those of the look for the repository, and [`Refused::NoRepository`].
+pub(in crate::tree) fn root_of(folder: &Path) -> Result<PathBuf, Refused> {
+    match repository_of(folder)? {
+        Place::Plain { real } => Err(Refused::NoRepository { path: real }),
+        Place::WorkTree { root, .. } | Place::GitDirectory { root, .. } | Place::Elsewhere { root, .. } => Ok(root),
+    }
 }
 
 /// Returns the full id of the commit `revision` names in the repository that
@@ -526,10 +536,10 @@ fn is_symlink(entry: &skep_git::Entry) -> bool {
     entry.mode == 0o120_000
 }
 
-/// Returns the topmost folder named `.skep` that `path` stands under.
-pub(super) fn skeps_folder(path: &[u8]) -> Option<&[u8]> {
-    let named = |folder: &&[u8]| folder.rsplit(|b| *b == b'/').next() == Some(SKEPS_FOLDER);
-    folders_above(path).filter(named).last()
+/// Returns the topmost folder that `path` stands under whose name keeps all in it
+/// out, and why ([`Why::by_a_folders_name`]).
+fn kept_out(path: &[u8]) -> Option<(&[u8], Why)> {
+    folders_above(path).filter_map(|folder| Some((folder, Why::by_a_folders_name(folder)?))).last()
 }
 
 /// Returns the `--exclude` pattern that leaves `path` out, or a folder above

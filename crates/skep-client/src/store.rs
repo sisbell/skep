@@ -485,6 +485,12 @@ pub trait KeyStore {
     fn bind(&self, b: &Binding) -> Result<(), Unappended>;
 }
 
+/// What the default store is called, in the person's home folder (CLIENT-1928).
+///
+/// It is the key store's name alone: what skep keeps in a project's folder has
+/// one of its own, `.skep-folder` (SOURCE-CLIENT-1043).
+pub const STORE_NAME: &str = ".skep";
+
 /// Returns the default store on every platform: `~/.skep/` (§6; §9 item 10).
 ///
 /// It follows the ssh convention; on Windows it is the user profile's
@@ -492,7 +498,7 @@ pub trait KeyStore {
 pub fn default_store_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(|home| PathBuf::from(home).join(".skep"))
+        .map(|home| PathBuf::from(home).join(STORE_NAME))
 }
 
 /// Rung 1: plain files with modes (§3.1–§3.7).

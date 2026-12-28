@@ -12,7 +12,7 @@
 //! **The folder is output** (SOURCE-CLIENT-1042). An export reads it to compare
 //! it and takes nothing there for the tree's text. It never deletes what it did
 //! not write: an edited file in its way, or a file that somebody made, is moved
-//! whole under `.skep/aside` with the version it was made from, and said first
+//! whole under `.skep-folder/aside` with the version it was made from, and said first
 //! (TREE-RECORD-1592); an edited file that nothing new is to be written over is
 //! left, and said first too (TREE-RECORD-1593). A copy set aside is told of by
 //! every run until somebody has taken it away, since the run that set it aside
@@ -20,7 +20,7 @@
 //!
 //! **Nothing outside the folder is touched** (TREE-RECORD-1575). The folder is
 //! held open, and each step is made in a folder reached from it through no
-//! symlink; what stands in its `.skep` is held to its form before anything goes
+//! symlink; what stands in its `.skep-folder` is held to its form before anything goes
 //! by it.
 //!
 //! **The order of the act.** Whatever can stop it is met while the folder is
@@ -103,7 +103,7 @@ use crate::tree::dir::{Dir, Id};
 use crate::tree::names::{Entry, File as Named, Names};
 use crate::tree::plan::said::{bytes, lasted, sentence};
 use crate::tree::read::{Came, FileRead, Lacks, LeftOutOf, Reader, Refusal};
-use crate::tree::record::{self, take, Base, Config, Doing, Fault, File, Filesystem, Hash, Held, Kind, MadeBy, Record, Standing, FOLDER, NO_CHAIN};
+use crate::tree::record::{self, take, Base, Config, Doing, Fault, File, Filesystem, Hash, Held, Kind, MadeBy, Record, Standing, FOLDER, NO_CHAIN, NO_TREES};
 use crate::tree::snapshot::read_back;
 use crate::tree::source::shown;
 use crate::tree::state::State;
@@ -743,11 +743,14 @@ impl Run<'_> {
         if folder.as_os_str().is_empty() {
             return Err(Stop::refused("The folder has no name. Name a new folder, or an empty one."));
         }
-        // What stands there is skep's own, a person's keys or a folder's record
-        // among it (SOURCE-CLIENT-1070).
+        // What stands there is skep's own, a folder's record among it, or a person's
+        // keys (SOURCE-CLIENT-1070).
         let whole = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
-        if whole.components().chain(fs::canonicalize(folder).unwrap_or_default().components()).any(|name| name.as_os_str().eq_ignore_ascii_case(FOLDER)) {
-            return Err(Stop::refused(format!("{at} stands in a folder called `{FOLDER}`, where skep keeps things of its own. Name a folder elsewhere.")));
+        let resolved = fs::canonicalize(folder).unwrap_or_default();
+        let names = whole.components().chain(resolved.components());
+        if let Some(own) = names.into_iter().find_map(|name| NO_TREES.into_iter().find(|own| name.as_os_str().eq_ignore_ascii_case(own))) {
+            let holds = if own == FOLDER { "where skep keeps things of its own" } else { "as the one is that a person's keys stand in, and no export writes there" };
+            return Err(Stop::refused(format!("{at} stands in a folder called `{own}`, {holds}. Name a folder elsewhere.")));
         }
         match fs::metadata(folder) {
             Err(e) if e.kind() == ErrorKind::NotFound && fs::symlink_metadata(folder).is_err() => return Ok(Standing::Nothing),
@@ -763,7 +766,7 @@ impl Run<'_> {
             _ => Stop::from(fault),
         })?;
         match (&standing, chain) {
-            (Standing::Others { holds }, _) => Err(Stop::refused(format!("The `{FOLDER}` in {at} is no record of a working folder: it holds {holds}{}. It is left as it is. Export into a new folder, or an empty one.", if record::holds_keys(folder) { ", as the one that holds a person's keys does" } else { "" }))),
+            (Standing::Others { holds }, _) => Err(Stop::refused(format!("The `{FOLDER}` in {at} is no record of a working folder: it holds {holds}. It is left as it is. Export into a new folder, or an empty one."))),
             (Standing::Record(record), Some(chain)) => {
                 let Config { origin, chain: theirs, tree: own, change, sealed, base, going, .. } = &record.config;
                 // A folder whose files git writes: a project that follows a branch was

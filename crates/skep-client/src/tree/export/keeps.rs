@@ -20,7 +20,7 @@ use super::disk::{above, names_in};
 use super::RefusedPath;
 use crate::tree::dir::{is_no_folder, Dir, Id};
 use crate::tree::names::{Entry, Names};
-use crate::tree::record::{disk, Doing, Fault, Filesystem, FOLDER};
+use crate::tree::record::{disk, Doing, Fault, Filesystem, FOLDER, NO_TREES};
 use crate::tree::source::shown;
 
 /// The folder that the names are tried in, beside the staged files.
@@ -148,19 +148,23 @@ fn names_kept(trial: &Dir, names: &Names, refused: &mut Vec<RefusedPath>) -> Res
     Ok(())
 }
 
-/// Refuses each path with a name in it that is [`FOLDER`]'s here
-/// (TREE-RECORD-1610).
+/// Refuses each path with a name in it that this filesystem takes for one of
+/// [`NO_TREES`] (TREE-RECORD-1610): skep's own folder, or that of a person's keys, under
+/// which every reader leaves out what stands.
 fn skeps_own(trial: &Dir, names: &Names, refused: &mut Vec<RefusedPath>) -> Result<(), Fault> {
-    let dir = inner(trial, "own")?;
-    dir.new_file(OsStr::new(FOLDER), 0o600).map_err(disk(dir.at(), "written"))?;
-    let mut asked: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut dirs = Vec::new();
+    for (k, own) in NO_TREES.into_iter().enumerate() {
+        let dir = inner(trial, &format!("own-{k}"))?;
+        dir.new_file(OsStr::new(own), 0o600).map_err(disk(dir.at(), "written"))?;
+        dirs.push((own, dir));
+    }
+    let mut asked: BTreeMap<&str, Option<&str>> = BTreeMap::new();
     for path in names.iter().map(Entry::path) {
-        let mut own = false;
-        for name in path.split('/').filter(|name| name.eq_ignore_ascii_case(FOLDER) || !name.is_ascii()) {
-            own |= *asked.entry(name).or_insert_with(|| dir.look(OsStr::new(name)).is_ok());
-        }
-        if own {
-            refused.push(RefusedPath::of(path, format!("`{FOLDER}` is the folder that holds what skep keeps, and no file of a tree is written there")));
+        let doubtful = path.split('/').filter(|name| NO_TREES.iter().any(|own| name.eq_ignore_ascii_case(own)) || !name.is_ascii());
+        let is_one = |name| *asked.entry(name).or_insert_with(|| dirs.iter().find(|(_, dir)| dir.look(OsStr::new(name)).is_ok()).map(|(own, _)| *own));
+        if let Some(own) = doubtful.filter_map(is_one).next() {
+            let is = if own == FOLDER { "the folder that holds what skep keeps" } else { "what the folder is called that a person's keys stand in" };
+            refused.push(RefusedPath::of(path, format!("`{own}` is {is}, and no file of a tree is written there")));
         }
     }
     Ok(())

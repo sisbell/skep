@@ -125,7 +125,7 @@ fn a_run_killed_while_it_gives_up_leaves_nothing_to_mistake() {
             Ok(())
         });
         if let Ok(answer) = catch_unwind(AssertUnwindSafe(|| export(&lost(), None, &states.at(1, &folder), &mut Unattended, &kills))) {
-            assert_eq!((answer.ending, on_disk(&folder), folder.join(".skep/staging").exists()), (Ending::Refused, of_state(FIRST), false), "{:?}", answer.said);
+            assert_eq!((answer.ending, on_disk(&folder), folder.join(".skep-folder/staging").exists()), (Ending::Refused, of_state(FIRST), false), "{:?}", answer.said);
             break;
         }
         drop(kills);
@@ -152,9 +152,9 @@ fn a_copy_that_a_killed_run_set_aside_is_named_by_every_run_after_it() {
 
     let names = |what: &str, answer: &Ended| {
         let [row] = &answer.kept_files[..] else { panic!("{what}: one copy: {:?}", answer.kept_files) };
-        assert_eq!((row.earlier, row.copy.path.as_deref(), row.copy.at.as_str()), (true, Some("changes.txt"), ".skep/aside/1/changes.txt"), "{what}");
-        assert!(answer.said.iter().any(|line| line.starts_with("Set aside before: changes.txt, which somebody wrote, still stands at .skep/aside/1/changes.txt")), "{what}: {:?}", answer.said);
-        assert_eq!(answer.document(None)["kept_files"][0]["copy"], ".skep/aside/1/changes.txt", "{what}");
+        assert_eq!((row.earlier, row.copy.path.as_deref(), row.copy.at.as_str()), (true, Some("changes.txt"), ".skep-folder/aside/1/changes.txt"), "{what}");
+        assert!(answer.said.iter().any(|line| line.starts_with("Set aside before: changes.txt, which somebody wrote, still stands at .skep-folder/aside/1/changes.txt")), "{what}: {:?}", answer.said);
+        assert_eq!(answer.document(None)["kept_files"][0]["copy"], ".skep-folder/aside/1/changes.txt", "{what}");
         assert!(answer.rows(str::to_string).iter().any(|row| row.starts_with("set aside  changes.txt")), "{what}");
     };
     let gone = Alters::board(states.rig.board.dialed(), |_, _, answer| answer, |_| Some(Err(DialError::Connect("no connection".into()))));
@@ -167,14 +167,14 @@ fn a_copy_that_a_killed_run_set_aside_is_named_by_every_run_after_it() {
     names("a refusal that reads no state", &answer);
     let done = states.exported(1, &folder);
     names("done", &done);
-    assert_eq!((done.ending, done.kept_files[0].acts[0].command.as_str()), (Ending::Done, "skep import --replace .skep/aside/1/changes.txt"));
+    assert_eq!((done.ending, done.kept_files[0].acts[0].command.as_str()), (Ending::Done, "skep import --replace .skep-folder/aside/1/changes.txt"));
     names("unchanged", &states.exported(1, &folder));
 
     // One that nothing is kept with is told of by its place.
-    fs::remove_file(folder.join(".skep/aside/1.json")).expect("it is lost");
+    fs::remove_file(folder.join(".skep-folder/aside/1.json")).expect("it is lost");
     let answer = states.exported(1, &folder);
-    assert!(answer.said[0].starts_with("Set aside before: a file of which nothing says where it stood still stands at .skep/aside/1/changes.txt. What it was made from is not known"), "{:?}", answer.said);
-    fs::remove_dir_all(folder.join(".skep/aside/1")).expect("a person's to take away");
+    assert!(answer.said[0].starts_with("Set aside before: a file of which nothing says where it stood still stands at .skep-folder/aside/1/changes.txt. What it was made from is not known"), "{:?}", answer.said);
+    fs::remove_dir_all(folder.join(".skep-folder/aside/1")).expect("a person's to take away");
     assert_eq!(states.exported(1, &folder).kept_files.len(), 0);
 }
 
@@ -185,7 +185,7 @@ fn a_copy_that_was_only_begun_leaves_nothing() {
     let states = States::of(&[FIRST, SECOND]);
     let folder = states.folder("out");
     states.exported(0, &folder);
-    let aside = folder.join(".skep/aside");
+    let aside = folder.join(".skep-folder/aside");
     put(&aside.join("1.json.tmp"), b"{\"at\":");
     fs::create_dir(aside.join("1")).expect("a folder");
     put(&aside.join("2/theirs.txt"), b"mine\n");
@@ -256,9 +256,9 @@ fn a_list_lost_after_several_stops_is_made_again_from_every_state_they_went_to()
     let record = recorded(&folder).config;
     assert_eq!((record.passed.iter().map(|state| state.snapshot.as_str()).collect::<Vec<_>>(), record.going.map(|going| going.snapshot)), (vec![states.snapshots[1].as_str()], Some(states.snapshots[2].clone())));
     for name in ["files", "staged"] {
-        let _ = fs::remove_file(folder.join(".skep").join(name));
+        let _ = fs::remove_file(folder.join(".skep-folder").join(name));
     }
-    fs::remove_dir_all(folder.join(".skep/staging")).expect("lost with the list");
+    fs::remove_dir_all(folder.join(".skep-folder/staging")).expect("lost with the list");
     fs::write(folder.join("mine.txt"), b"mine\n").expect("an edit");
 
     let answer = states.exported(1, &folder);
@@ -266,7 +266,7 @@ fn a_list_lost_after_several_stops_is_made_again_from_every_state_they_went_to()
     assert!(recorded(&folder).config.passed.is_empty(), "the folder is whole");
 
     fs::write(folder.join("text.txt"), b"mine as well\n").expect("an edit");
-    fs::remove_file(folder.join(".skep/files")).expect("it is lost");
+    fs::remove_file(folder.join(".skep-folder/files")).expect("it is lost");
     for run in 0..3 {
         let answer = states.exported(1, &folder);
         assert_eq!((answer.ending, answer.left.iter().map(|left| (left.path.as_str(), left.unknown)).collect::<Vec<_>>()), (Ending::Unchanged, vec![("text.txt", true)]), "run {run}: {:?}", answer.said);
@@ -289,7 +289,7 @@ fn what_is_written_on_into_an_old_file_after_a_kill_is_kept() {
     let writes_on = Hooked::by(|_, doing, path: &Path| {
         // It is judged by then, and what was told of it is about to say no more.
         if doing == Doing::Tell && path.ends_with(record::CLEARED) && writes == 0 {
-            for old in fs::read_dir(folder.join(".skep/staging")).expect("it lists").flatten() {
+            for old in fs::read_dir(folder.join(".skep-folder/staging")).expect("it lists").flatten() {
                 if fs::read(old.path()).is_ok_and(|bytes| bytes == b"one\n") {
                     fs::write(old.path(), b"one\nand on\n").expect("a program holds it open");
                     writes += 1;

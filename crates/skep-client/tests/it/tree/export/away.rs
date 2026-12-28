@@ -278,7 +278,7 @@ fn what_went_away_before_a_kill_leaves_no_empty_folder() {
             let answer = states.exported(1, &folder);
             let told = format!("away before step {away_at} and killed before {at} of {steps}: {:?}", answer.said);
             assert_eq!((on_disk(&folder), empty_folders(&folder), aside(&folder).len()), (of_state(ELSEWHERE), Vec::new(), 0), "{told}");
-            assert_eq!((states.exported(1, &folder).ending, folder.join(".skep/goes").exists()), (Ending::Unchanged, false), "{told}");
+            assert_eq!((states.exported(1, &folder).ending, folder.join(".skep-folder/goes").exists()), (Ending::Unchanged, false), "{told}");
         }
         fs::remove_dir_all(&folder).expect("the test's own");
     });
@@ -326,7 +326,7 @@ fn what_a_killed_run_had_put_in_goes_when_it_comes_back() {
         // Killed once all is in its place and nothing of it entered.
         let mut placed = 0;
         let kills = Hooked::by(|_, doing, path: &Path| {
-            placed += usize::from(doing == Doing::Place && !path.starts_with(from.join(".skep")));
+            placed += usize::from(doing == Doing::Place && !path.starts_with(from.join(".skep-folder")));
             if placed >= 3 && doing == Doing::Enter { resume_unwind(Box::new(Killed)) } else { Ok(()) }
         });
         assert!(catch_unwind(AssertUnwindSafe(|| export(states.rig.board, None, &states.at(1, &from), &mut Unattended, &kills))).is_err());

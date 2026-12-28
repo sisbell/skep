@@ -1508,10 +1508,10 @@ fn each_path_left_out_is_counted_once_under_its_first_arm() {
     away_from_the_machine("each_path_left_out_is_counted_once_under_its_first_arm", || {
         // One pattern that would take each of them, so that only the first arm
         // counts it.
-        let rule = Rule::new(vec![b"out*".to_vec(), b"*.git*".to_vec(), b".skep".to_vec(), b"outer".to_vec()], Vec::new(), 100).expect("each is a pattern");
-        let files = [("a", "a"), ("out", "o"), ("outer/x", "x"), ("outer/y", "y"), ("ign", "i"), ("ignored/x", "x"), ("ignored/y", "y"), (".skep/r", "r"), ("deep/er/still/.skep/r", "r"), ("deep/er/still/.skep/s/t", "t"), (".skepignore", "ign\nignored/\nout\nbig\n!big\n")];
+        let rule = Rule::new(vec![b"out*".to_vec(), b"*.git*".to_vec(), b".skep".to_vec(), b".skep-folder".to_vec(), b"outer".to_vec()], Vec::new(), 100).expect("each is a pattern");
+        let files = [("a", "a"), ("out", "o"), ("outer/x", "x"), ("outer/y", "y"), ("ign", "i"), ("ignored/x", "x"), ("ignored/y", "y"), (".skep-folder/r", "r"), ("deep/er/still/.skep-folder/r", "r"), ("deep/er/still/.skep-folder/s/t", "t"), (".skep/keys/k", "k"), ("deep/.skep/b/c", "c"), (".skepignore", "ign\nignored/\nout\nbig\n!big\n!.skep/\n!.skep-folder/\n")];
         let big = vec![0; 101];
-        let counts = [0, 0, 2, 2, 1];
+        let counts = [2, 0, 2, 2, 1];
 
         let plain = tempfile::tempdir().expect("a temp dir");
         let tree = repository();
@@ -1526,17 +1526,19 @@ fn each_path_left_out_is_counted_once_under_its_first_arm() {
         let plain = folder::read(plain.path(), &rule).expect("a plain folder is read");
         assert_eq!(counted(&plain), counts, "{:?}", arms(&plain));
         assert_eq!(paths(&plain), [".skepignore", "a"]);
-        assert_eq!((why(&plain, ".skep"), why(&plain, "deep/er/still/.skep")), (&Why::Skeps, &Why::Skeps));
+        assert_eq!((why(&plain, ".skep-folder"), why(&plain, "deep/er/still/.skep-folder")), (&Why::Skeps, &Why::Skeps));
+        assert_eq!((why(&plain, ".skep"), why(&plain, "deep/.skep")), (&Why::KeyStore, &Why::KeyStore));
         let read = folder::read(tree.path(), &rule).expect("a working tree is read");
-        assert_eq!(counted(&read), [0, 0, 3, 5, 1], "{:?}", arms(&read));
+        assert_eq!(counted(&read), [2, 0, 3, 5, 1], "{:?}", arms(&read));
         assert_eq!(paths(&read), paths(&plain));
 
         // At a commit each path is one, and its `.skepignore` alone is gone by.
         git(tree.path(), &["add", "-A"]);
         let commit = { git(tree.path(), &["commit", "-q", "-m", "a commit"]); commit::read(tree.path(), "HEAD", &rule).expect("the commit is read") };
-        assert_eq!(counted(&commit), [0, 0, 3, 3, 1], "{:?}", arms(&commit));
+        assert_eq!(counted(&commit), [2, 0, 3, 3, 1], "{:?}", arms(&commit));
         assert_eq!(paths(&commit), paths(&plain));
-        assert_eq!((why(&commit, ".skep"), why(&commit, "deep/er/still/.skep")), (&Why::Skeps, &Why::Skeps));
+        assert_eq!((why(&commit, ".skep-folder"), why(&commit, "deep/er/still/.skep-folder")), (&Why::Skeps, &Why::Skeps));
+        assert_eq!((why(&commit, ".skep"), why(&commit, "deep/.skep")), (&Why::KeyStore, &Why::KeyStore));
         assert_eq!(why(&commit, "outer/x"), &Why::Excluded { pattern: b"outer".to_vec() }, "the last pattern that takes the topmost folder");
     });
 }

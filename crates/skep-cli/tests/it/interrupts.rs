@@ -148,7 +148,7 @@ fn an_interrupt_ahead_of_the_first_write_ends_the_run_with_nothing_written() {
         send(&child, signal);
         assert_eq!(ended(child).code, 128 + number);
         door.goes.send(()).unwrap();
-        assert!(!folder.join(".skep").exists());
+        assert!(!folder.join(".skep-folder").exists());
     }
 }
 

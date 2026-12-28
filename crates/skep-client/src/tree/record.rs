@@ -4,7 +4,10 @@
 //! A working folder holds the files of one tree. At its root skep keeps one
 //! folder of its own, [`FOLDER`], and everything of skep's stands there
 //! (SOURCE-CLIENT-1043): every reader of a folder leaves out what stands under
-//! that name, so nothing here can come in as a file of a tree. In it stand
+//! that name, so nothing here can come in as a file of a tree. The name is this
+//! folder's alone: a person's keys stand in a folder of another
+//! ([`STORE_NAME`]), and no reader takes what stands under that one either
+//! ([`NO_TREES`]). In it stand
 //!
 //! - [`CONFIG`], which says what the folder is a copy of ([`Config`]). It is
 //!   primary: where it does not read, nothing rebuilds it, and the act stops
@@ -47,14 +50,13 @@
 //! path either: [`Held`] keeps the folder and its [`FOLDER`] open, and each
 //! step is made in what was opened (TREE-RECORD-1575).
 //!
-//! **Whose the folder is, is looked at first** ([`look`]). A folder of this
-//! name stands in a person's home too, with their keys in it and a lock and no
-//! `config`. So one with no `config` is an import's that did not end only where
-//! it holds nothing but what an import puts there ahead of `config`, or files
-//! that skep set aside, which keep no import out (SOURCE-CLIENT-1596,
-//! SOURCE-CLIENT-1597, SOURCE-CLIENT-1663); one with files staged in it is a
-//! first export's that did not end (SOURCE-CLIENT-1649); any other is left
-//! alone. The two files an import tries the disk with are no sign of an export.
+//! **Whose the folder is, is looked at first** ([`look`]). One with no `config`
+//! is an import's that did not end only where it holds nothing but what an
+//! import puts there ahead of `config`, or files that skep set aside, which keep
+//! no import out (SOURCE-CLIENT-1596, SOURCE-CLIENT-1663); one with files staged
+//! in it is a first export's that did not end (SOURCE-CLIENT-1649); any other,
+//! which somebody else put there, is left alone. The two files an import tries
+//! the disk with are no sign of an export.
 //!
 //! **One run at a time** ([`take`]). The lock is the operating system's: it
 //! goes with the run that holds it, however that run ends, and that a lock
@@ -98,9 +100,14 @@ use super::source::folder::Within;
 use super::source::{shown, Stat};
 use super::state::name_form;
 use crate::address::{document_of, is_address_text};
+use crate::store::STORE_NAME;
 
 /// The folder that holds what skep keeps, at the root of a working folder.
-pub const FOLDER: &str = ".skep";
+pub const FOLDER: &str = ".skep-folder";
+/// The names of the folders under which nothing is a file of a tree's, at any
+/// depth: skep's own in a working folder, and that of a person's key store
+/// (TREE-RECORD-1059, TREE-RECORD-1610).
+pub(in crate::tree) const NO_TREES: [&str; 2] = [FOLDER, STORE_NAME];
 /// The file that says what the folder is a copy of.
 pub const CONFIG: &str = "config";
 /// The file that says what stands at each path.
@@ -294,8 +301,8 @@ pub enum Standing {
     Exporting,
     /// The folder's record.
     Record(Record),
-    /// What is not skep's record and not an import's: a person's key store,
-    /// say. It is named by the first thing in it that is neither.
+    /// What is not skep's record and not an import's. It is named by the first
+    /// thing in it that is neither.
     Others {
         /// That thing's name.
         holds: String,
@@ -597,14 +604,6 @@ pub fn look(folder: &Path) -> Result<Standing, Fault> {
     Ok(if staged || told { Standing::Exporting } else { Standing::Unfinished })
 }
 
-/// Returns whether what stands under [`FOLDER`] at `folder` holds a person's
-/// keys, by the names a key store gives them.
-pub(in crate::tree) fn holds_keys(folder: &Path) -> bool {
-    let is_a_key = |at: &Path| fs::read_dir(at).into_iter().flatten().flatten().any(|entry| entry.file_name().as_encoded_bytes().ends_with(b".key"));
-    let skeps = folder.join(FOLDER);
-    is_a_key(&skeps) || is_a_key(&skeps.join("keys"))
-}
-
 /// Every name that a first import or a first export puts under [`FOLDER`]
 /// before `config` stands there.
 const AHEAD_OF_CONFIG: [&str; 11] = [LOCK, IGNORE, ".gitignore.tmp", STAGING, STAGED, CLEARED, GOES, ASIDE, FILES, "files.tmp", "config.tmp"];
@@ -625,10 +624,10 @@ fn what_is(symlink: bool, folder: bool, file: bool) -> &'static str {
 }
 
 /// Returns whether `path` may be a path of a tree's in a working folder: of the
-/// form that a state's names have, so that it leads out of no folder, and none
-/// of skep's own.
+/// form that a state's names have, so that it leads out of no folder, and with
+/// neither of [`NO_TREES`] in it.
 pub(in crate::tree) fn is_a_trees(path: &str) -> bool {
-    name_form(path.as_bytes(), false).is_ok() && !path.split('/').any(|part| part.eq_ignore_ascii_case(FOLDER))
+    name_form(path.as_bytes(), false).is_ok() && !path.split('/').any(|part| NO_TREES.iter().any(|name| part.eq_ignore_ascii_case(name)))
 }
 
 /// The two files that a run tries the exchange with.

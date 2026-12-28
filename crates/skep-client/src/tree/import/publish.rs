@@ -77,7 +77,7 @@ use crate::tree::plan::folder::becomes;
 use crate::tree::plan::whole::RecordWords;
 use crate::tree::plan::Plan;
 use crate::tree::read::Statement;
-use crate::tree::record::Held;
+use crate::tree::record::{self, Held};
 use crate::tree::source::{shown, Content};
 use crate::tree::state::Tree;
 use crate::tree::typed::{Settings, Typed};
@@ -522,7 +522,7 @@ impl Run<'_> {
         let mut said = vec![format!("The project {}, {tree}, is published: {of}, whose state is {snapshot}. Its record is {}.", shown(&plan.label), self.answer.record.as_deref().unwrap_or_default())];
         match plan.a_folder() {
             Some(folder) => said.extend(becomes(&folder.real, follows, Some(tree), false)),
-            None => said.push("Nothing was written in the repository or its folder, no `.skep` among it: this project has no working folder until its files are written out.".to_string()),
+            None => said.push(format!("Nothing was written in the repository or its folder, no `{}` among it: this project has no working folder until its files are written out.", record::FOLDER)),
         }
         if let Some(hand) = others {
             said.push(format!("Another run made that state{hand}, and this one found it and made none."));
@@ -572,7 +572,7 @@ impl Run<'_> {
             },
         ];
         closes.extend(match venue {
-            Ok(Venue::Notebook { on_a_network: false }) => Some(format!("It works on no other device, since the notebook at {at} is bound to no network. To give the files to somebody elsewhere, type it yourself and send them the folder that it makes, without the hidden `.skep` in it.")),
+            Ok(Venue::Notebook { on_a_network: false }) => Some(format!("It works on no other device, since the notebook at {at} is bound to no network. To give the files to somebody elsewhere, type it yourself and send them the folder that it makes, without the hidden `{}` in it.", record::FOLDER)),
             Ok(Venue::Notebook { on_a_network: true }) => Some(format!("That line works wherever {at} can be reached: on the network that its owner bound this notebook to, and nowhere else.")),
             _ => None,
         });

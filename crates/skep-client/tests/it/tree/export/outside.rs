@@ -1,5 +1,5 @@
 //! Nothing outside the folder is written, moved or removed: whatever symlink
-//! stands in the way, whatever the folder's `.skep` holds, and whatever is
+//! stands in the way, whatever the folder's `.skep-folder` holds, and whatever is
 //! swapped while a run is at work.
 
 use super::*;
@@ -73,7 +73,7 @@ fn what_a_symlink_leads_to_is_not_touched() {
     }
 }
 
-/// A folder may come from somebody else with its `.skep` in it. No path that is
+/// A folder may come from somebody else with its `.skep-folder` in it. No path that is
 /// written there leads a run out of the folder, or to what skep keeps: the list
 /// that holds one is damaged, and made again.
 #[test]
@@ -81,7 +81,7 @@ fn a_record_that_names_a_path_elsewhere_leads_nowhere() {
     let states = States::of(&[HERE, THERE]);
     let given = states.folder("given");
     let known = b"a text whose bytes somebody knows\n";
-    for (k, path) in ["../beyond/diary.txt", "../beyond/void/deep/gone.txt", "/ABSOLUTE", ".skep/aside/7/copy", ".SKEP/config", "src/../../beyond/diary.txt", "", "."].into_iter().enumerate() {
+    for (k, path) in ["../beyond/diary.txt", "../beyond/void/deep/gone.txt", "/ABSOLUTE", ".skep-folder/aside/7/copy", ".SKEP/config", "src/../../beyond/diary.txt", "", "."].into_iter().enumerate() {
         let folder = given.join(k.to_string());
         fs::create_dir_all(&given).expect("a folder");
         states.exported(0, &folder);
@@ -89,11 +89,11 @@ fn a_record_that_names_a_path_elsewhere_leads_nowhere() {
         let _ = fs::remove_dir_all(&beyond);
         put(&beyond.join("diary.txt"), known);
         fs::create_dir_all(beyond.join("void/deep")).expect("folders");
-        put(&folder.join(".skep/aside/7/copy"), known);
+        put(&folder.join(".skep-folder/aside/7/copy"), known);
         let path = path.replace("/ABSOLUTE", beyond.join("diary.txt").to_str().expect("text"));
         // The line of a file that stands, for that path, with the hash of what
         // is there and with another.
-        let list = folder.join(".skep/files");
+        let list = folder.join(".skep-folder/files");
         let text = fs::read_to_string(&list).expect("text");
         let line: Value = serde_json::from_str(text.lines().nth(1).expect("an entry")).expect("json");
         for hash in [blake3::hash(known).to_hex().to_string(), "00".repeat(32)] {
@@ -103,25 +103,25 @@ fn a_record_that_names_a_path_elsewhere_leads_nowhere() {
             let gone = json!({"path": path, "gone": true});
             for (what, name, added) in [("a file", "files", bad.to_string()), ("one gone", "files", gone.to_string()), ("one staged", "staged", staged.to_string()), ("folders", "goes", json!({"folders": [path]}).to_string())] {
                 fs::write(&list, &text).expect("as it was");
-                let at = folder.join(".skep").join(name);
+                let at = folder.join(".skep-folder").join(name);
                 let before_it = fs::read_to_string(&at).unwrap_or_default();
                 fs::write(&at, format!("{before_it}{added}\n")).expect("it is written");
-                let before = (whole(&beyond), whole(&folder.join(".skep/aside")));
+                let before = (whole(&beyond), whole(&folder.join(".skep-folder/aside")));
                 let answer = states.exports(0, &folder);
-                assert_eq!((whole(&beyond), whole(&folder.join(".skep/aside"))), before, "{what} at {path:?}: {:?}", answer.said);
+                assert_eq!((whole(&beyond), whole(&folder.join(".skep-folder/aside"))), before, "{what} at {path:?}: {:?}", answer.said);
                 assert_eq!((answer.ending == Ending::Stopped, answer.removed.len(), on_disk(&folder)), (false, 0, of_state(HERE)), "{what} at {path:?}: {:?}", answer.said);
             }
         }
         // So with a copy that is said to stand elsewhere: it is not named, and an
         // edit with the same bytes is kept all the same.
-        let elsewhere = json!({"version": 1, "at": ".skep/aside/9/../../../../beyond/diary.txt", "path": "text.txt", "when": [0, 0], "base": null, "unknown": false, "executable": false, "target_hex": null, "hash": {"blake3": blake3::hash(known).to_hex().to_string()}});
-        put(&folder.join(".skep/aside/9.json"), elsewhere.to_string().as_bytes());
-        fs::create_dir(folder.join(".skep/aside/9")).expect("a folder");
+        let elsewhere = json!({"version": 1, "at": ".skep-folder/aside/9/../../../../beyond/diary.txt", "path": "text.txt", "when": [0, 0], "base": null, "unknown": false, "executable": false, "target_hex": null, "hash": {"blake3": blake3::hash(known).to_hex().to_string()}});
+        put(&folder.join(".skep-folder/aside/9.json"), elsewhere.to_string().as_bytes());
+        fs::create_dir(folder.join(".skep-folder/aside/9")).expect("a folder");
         fs::write(folder.join("text.txt"), known).expect("an edit");
         let before = whole(&beyond);
         let answer = states.exported(1, &folder);
         assert_eq!((whole(&beyond), on_disk(&folder)), (before, of_state(THERE)), "{path:?}");
-        assert_eq!(answer.kept_files.iter().map(|row| row.copy.at.as_str()).collect::<Vec<_>>(), [".skep/aside/10/text.txt", ".skep/aside/7/copy"], "{path:?}");
+        assert_eq!(answer.kept_files.iter().map(|row| row.copy.at.as_str()).collect::<Vec<_>>(), [".skep-folder/aside/10/text.txt", ".skep-folder/aside/7/copy"], "{path:?}");
         fs::remove_dir_all(&folder).expect("the test's own");
     }
 }
@@ -134,7 +134,7 @@ fn a_record_whose_names_are_none_is_refused() {
     let states = States::of(&[HERE]);
     let folder = states.folder("out");
     states.exported(0, &folder);
-    let config = folder.join(".skep/config");
+    let config = folder.join(".skep-folder/config");
     let as_it_was: Value = serde_json::from_slice(&fs::read(&config).expect("it reads")).expect("json");
     let state = |address: &str| json!({"address": address, "position": 1});
     for (member, value) in [("chain", json!("a\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}")), ("chain", json!("ab")), ("tree", json!("1.0.1.0.7`touch x`")), ("base", state("1.0.1.0.7; touch x")), ("going", state("x")), ("passed", json!([state("x")]))] {
@@ -156,7 +156,7 @@ fn a_symlink_at_a_name_of_skeps_own_is_written_through_by_nobody() {
         let (folder, beyond) = (states.folder(&format!("out-{k}")), beyond(&states, &format!("beyond-{k}")));
         states.exported(0, &folder);
         fs::write(folder.join("text.txt"), b"mine\n").expect("an edit");
-        let at = folder.join(".skep").join(name);
+        let at = folder.join(".skep-folder").join(name);
         fs::create_dir_all(at.parent().expect("above it")).expect("a folder");
         if at.exists() {
             fs::remove_file(&at).expect("skep's own");
@@ -180,12 +180,12 @@ fn a_symlink_at_a_name_of_skeps_own_is_written_through_by_nobody() {
     let (folder, beyond) = (states.folder("numbers"), beyond(&states, "beyond-numbers"));
     states.exported(0, &folder);
     fs::write(folder.join("text.txt"), b"mine\n").expect("an edit");
-    fs::create_dir(folder.join(".skep/aside")).expect("a folder");
-    symlink(&beyond, folder.join(".skep/aside/1")).expect("a symlink");
-    fs::write(folder.join(".skep/aside").join(format!("{}.json", u64::MAX)), b"{}").expect("a file");
+    fs::create_dir(folder.join(".skep-folder/aside")).expect("a folder");
+    symlink(&beyond, folder.join(".skep-folder/aside/1")).expect("a symlink");
+    fs::write(folder.join(".skep-folder/aside").join(format!("{}.json", u64::MAX)), b"{}").expect("a file");
     let before = whole(&beyond);
     states.exported(1, &folder);
-    assert_eq!((whole(&beyond), fs::read(folder.join(".skep/aside/2/text.txt")).expect("the copy")), (before, b"mine\n".to_vec()));
+    assert_eq!((whole(&beyond), fs::read(folder.join(".skep-folder/aside/2/text.txt")).expect("the copy")), (before, b"mine\n".to_vec()));
 }
 
 /// A folder copied by links, as some tools make a backup, shares its files with
@@ -319,7 +319,7 @@ fn a_run_whose_lock_was_taken_away_stops() {
         let mut second = None;
         let beside = Hooked::by(|now, _, _: &Path| {
             if now == step {
-                fs::remove_file(folder.join(".skep/lock")).expect("a stale lock, as they think");
+                fs::remove_file(folder.join(".skep-folder/lock")).expect("a stale lock, as they think");
                 second = Some(states.exports(1, &folder).ending);
             }
             Ok(())
@@ -343,7 +343,7 @@ fn a_run_whose_lock_was_taken_away_stops() {
 #[test]
 fn skeps_own_folder_swapped_while_a_run_is_at_work_is_not_written_through() {
     let states = States::of(&[HERE, THERE]);
-    for (which, inner) in [("skep", ".skep"), ("staging", ".skep/staging"), ("whole", "")] {
+    for (which, inner) in [("skep", ".skep-folder"), ("staging", ".skep-folder/staging"), ("whole", "")] {
         for step in 0.. {
             let (within, beyond) = (states.folder(&format!("{which}-{step}")), beyond(&states, &format!("beyond-{which}-{step}")));
             let folder = within.join("out");

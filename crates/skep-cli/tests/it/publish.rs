@@ -81,7 +81,7 @@ fn a_program_publishes_by_the_digest_and_each_line_it_is_given_can_be_typed() {
     let landed = stand.import(&[&line[..], &[&format!("--yes={digest}")]].concat());
     assert!(landed.code == 0 && landed.out.starts_with("landed ") && landed.out.lines().count() == 1, "{landed:?}");
     let tree = project_of(&landed);
-    assert_eq!(fs::read_dir(&folder).unwrap().filter(|entry| entry.as_ref().unwrap().file_name() == ".skep").count(), 0);
+    assert_eq!(fs::read_dir(&folder).unwrap().filter(|entry| entry.as_ref().unwrap().file_name() == ".skep-folder").count(), 0);
 
     let out = stand.dir.path().join("exported");
     let exported = as_a_guest(&stand, &tree, &out);

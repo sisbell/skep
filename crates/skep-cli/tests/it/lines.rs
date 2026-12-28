@@ -115,7 +115,7 @@ fn a_line_goes_to_the_board_of_the_folder_that_it_names() {
             let (of_a, of_b) = two.asked();
             assert!(of_a == 0 && of_b > 0, "{act:?}: {of_a} and {of_b}: {run:?}");
         }
-        let config = fs::read_to_string(folder.join(".skep/config")).unwrap();
+        let config = fs::read_to_string(folder.join(".skep-folder/config")).unwrap();
         assert!(config.contains(&two.b.at) && !config.contains(&two.a.at), "{config}");
     }
 }
@@ -134,15 +134,15 @@ fn a_board_that_a_folders_record_alone_names_is_sent_nothing() {
         for act in [&["--private"][..], &["--private", "--dry-run"], &["--private", "--json"], &["--continue"], &["--abandon"]] {
             let run = skep_in(mine.dir.path(), &[&["import", s(&folder)], act].concat(), &[&NO_GIT_SETTINGS[..], &envs].concat(), None);
             assert_eq!(run.code, 3, "{act:?}: {run:?}");
-            assert!(run.err.contains(&format!("`--board {}`", theirs.at)) && run.err.contains(&format!("move {}/.skep out of the folder", s(&folder))) && run.err.contains("Nothing was sent there."), "{act:?}: {}", run.err);
+            assert!(run.err.contains(&format!("`--board {}`", theirs.at)) && run.err.contains(&format!("move {}/.skep-folder out of the folder", s(&folder))) && run.err.contains("Nothing was sent there."), "{act:?}: {}", run.err);
             assert_eq!((of_theirs.lock().unwrap().len(), of_mine.lock().unwrap().len()), (0, 0), "{act:?}");
         }
     }
     // Both ways past it work: the line that names the board reaches it, and is
     // then told of the key; and a copy with no record comes in on one's own.
     let run = skep_in(mine.dir.path(), &["import", s(&folder), "--private", "--board", &theirs.at], &[NO_GIT_SETTINGS[0], NO_GIT_SETTINGS[1], store], None);
-    assert!(run.code == 3 && run.err.contains("without its `.skep`, under their own account"), "{run:?}");
-    fs::rename(folder.join(".skep"), theirs.dir.path().join("moved")).unwrap();
+    assert!(run.code == 3 && run.err.contains("without its `.skep-folder`, under their own account"), "{run:?}");
+    fs::rename(folder.join(".skep-folder"), theirs.dir.path().join("moved")).unwrap();
     has(&mine.import(&[s(&folder), "--private"]), "landed ", 0);
 }
 

@@ -312,12 +312,27 @@ as a published import's has. Then it sends the files that are not
 text, writes the tree, reads all of it back against the files, and gives the
 tree a state only where they agree. A file that changes between the plan and
 the first write has the plan made and shown again, once. At a folder it ends by
-writing `.skep/` there, which says which look was made of it, on which board
+writing `.skep-folder/` there, which says which look was made of it, on which board
 and by whom, and names no file: the folder stays the person's own to work in,
 and `export` refuses it. In the folder of a published project it is refused, and
 the project named. `--name` gives the tree a label of its own. Run again
 where nothing has changed it writes nothing on the board, and where a file or
 an option has it makes another look beside the first, which stays.
+
+**No import takes a folder that a person's keys stand in** (SOURCE-CLIENT-1788),
+private or published, planned or gone on with. That is the folder that the key
+store of the line stands in, at its top or deeper, and the one of the `.skep` in
+the home folder too, where the line names another store; that store itself, and
+what lies in it; and any folder with a `.skep` at its top that holds a key or does
+not open, whosever it is. It is refused before the board is asked for anything,
+with 3, and says that a folder beneath can be imported, where one can, and what
+whoever has that very folder for their project can do. Nothing under a folder
+called `.skep` or `.skep-folder` comes in, at any depth, from a folder or a commit,
+whatever a pattern says: a `.skep` is told in the plan as left out, and the record
+says that something was. A commit of a repository whose root is the home folder
+comes in all the same, with nothing of its `.skep`; one that holds a file of the
+person's own key store under another name is refused, with the line that leaves
+that folder out.
 
 A start that meets an import of the same source that stopped, or one that is
 still at work, writes nothing and hands on no next command: it names the tree,
@@ -388,15 +403,15 @@ so that two names which its disk takes for one are met there, and it is taken
 away at the end; one that a killed run left is taken away by the next import with
 the same place for it. The folder of a commit's repository is left as it was.
 
-**The folder afterwards.** A folder that was published gets `.skep/`, which names
+**The folder afterwards.** A folder that was published gets `.skep-folder/`, which names
 the project, the board and the account, and no other file of it is written. From
 then on its files are skep's to write, by `skep export` alone, which loses no edit
 made there; or, where the project follows a branch, git's, and an export there is
-refused. It is the person's alone again once `.skep` is taken out. Every later
-`import` there names the project and makes neither a second one nor a look. Where
-a run was killed before it wrote that record, or it is gone, the same line writes
-it again, with nothing written on the board, unless so many files differ that it
-is most likely another folder.
+refused. It is the person's alone again once `.skep-folder` is taken out. Every
+later `import` there names the project and makes neither a second one nor a look.
+Where a run was killed before it wrote that record, or it is gone, the same line
+writes it again, with nothing written on the board, unless so many files differ that
+it is most likely another folder.
 
 **A stop** says what is public by then, up to which file, and what stays in the
 private draft. Before a word is public the same line begins anew, and an empty
@@ -409,7 +424,7 @@ with each file as it was whose words are not public yet; `--abandon` takes the p
 its owner's list, and what was public stays so. Each waits for a yes of its
 own.
 
-The board and the person come from the line; else from the `.skep/` of the very
+The board and the person come from the line; else from the `.skep-folder/` of the very
 folder that the line names; else from the variables. A variable that names
 another board than that record is told and not gone by. A record whose board
 neither the line nor a variable names, and with which the key store has no
@@ -473,7 +488,7 @@ and `said_before` each line that the screen had before it.
 `export` writes a tree out into a folder (SOURCE-CLIENT-1127). `skep export
 <tree> [<folder>]` writes every file of the tree's current state, or of the one
 that `--at` or `--commit` names, byte for byte as the board stores it, into a new
-or an empty folder, and leaves `.skep/` there, which says what the folder is a
+or an empty folder, and leaves `.skep-folder/` there, which says what the folder is a
 copy of. With no folder named it makes one here, called what the tree is. The
 folder is output, for a build or a test to run on. Typed in it, or in any folder
 beneath, `skep export` alone brings it up to date: the folder's record names the
@@ -482,7 +497,7 @@ not gone by. Only what differs is written; a file that the state does not have i
 removed; one that was deleted there is written again.
 
 No file that somebody else wrote is deleted. One in the way of the tree's own is
-moved whole under `.skep/aside/`, with the version it was made from beside it;
+moved whole under `.skep-folder/aside/`, with the version it was made from beside it;
 one that was edited and is in nobody's way is left. Both are said first, with
 the lines that bring them in, though this build does not have those acts yet;
 and a copy set aside is said by every later run too, however it ends, until
@@ -497,7 +512,7 @@ the filesystem takes for one, a name, a mode or a symlink it does not keep, a
 filesystem that cannot exchange two files, a file that is locked, a folder that
 takes no write, a file or a folder that is mounted by itself, or that is another
 user's in a folder with the sticky bit, where the state has to move it, something
-at a name of skep's own under `.skep/` that skep did not make, and each file that
+at a name of skep's own under `.skep-folder/` that skep did not make, and each file that
 the board does not give whole. So is a board that was put back to an older copy
 and lacks what the folder's record names: the folder may then hold the only copy
 of what was written since, so it is left as it is. A run that was killed at any
@@ -524,7 +539,7 @@ its label. A private tree is listed to whoever may read it. One whose import
 stopped is listed with where it stopped, and one of the caller's own with the
 line that goes on with it, with where that is typed, and the line that gives it
 up; the latter alone where the tree has no label yet. Typed in a folder that has
-a `.skep/`, or beneath one, it takes the board and the person from there where
+a `.skep-folder/`, or beneath one, it takes the board and the person from there where
 the line names none. A board that stays busy ends it with exit 3, and one that
 gives no answer with exit 4.
 
@@ -713,10 +728,10 @@ variable the source reads to a row here.
 
 | setting | variable | default | checked | read at | what it sets |
 |---|---|---|---|---|---|
-| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees` and `export` typed in one, it is the one that the folder's `.skep/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
+| `--board` | `SKEP_BOARD` | none | a canonical origin, as the command reads it | every command but `keygen`, `fingerprint`, `register`, which reads no board, and `resolve`, whose registry is the root hint's; asked at `accept` where absent; at a plan of `import` none is needed; at `import` of a folder, and at `trees` and `export` typed in one, it is the one that the folder's `.skep-folder/` names, ahead of the variable | the board; the store keys each binding by the origin as written, so `localhost` is another board than `127.0.0.1` |
 | `--dir` | `SKEP_KEYSTORE` | `~/.skep`, under `HOME`, else `USERPROFILE` | the home an absolute path, else refused | every command but `health`, `hint`, `review`, `claim --hosted` and `session --close`; at a plan of `import` beside a board alone | the key store: `keys/` (each file 0600, the directory 0700), `bindings` and `lock`; `resolve`'s registry mirror in `registry/<genesis>/` under it (the directories 0700, `feed.jsonl`, `fetched.jsonl` and `lock` 0600), which no reader of the store's keys or bindings opens; `skep-dev seed`'s manifest in `<store>-seed/` beside it |
 | `--key` | `SKEP_KEY` | none | the file, as the command reads it; an anchor's file refused where the key signs | `session`, `verify`, `bind`, `fingerprint`, `merge`, `share`, `restore`, `deposit`, `register`, `approve`, `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `accept --reprint`; refused at `enroll`, `retire` and `hire` | one key file, bypassing the store's lookup; at `fingerprint`, the one key listed; at `register`, the device key the request is signed by, where the store holds several; at `approve --auto`, the registrar's labeled device key the unattended hand signs with |
-| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees` and `export` typed in one, the one that the folder's `.skep/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
+| `--principal` | `SKEP_PRINCIPAL` (`skep-mcp` reads it too) | the store's one binding at the board; at `import` of a folder, and at `trees` and `export` typed in one, the one that the folder's `.skep-folder/` names, ahead of the variable; at `bind`, the reply's; at `claim`, `1`; at `deposit`, the one the board seats at `--account`; at `approve`, `deny` and `set-policy`, the one the board seats at its claimant | an integer from 0 to 2^53 − 1, as the command reads it | `session`, `verify`, `enroll`, `recover`, `retire`, `rotate`, `handoff`, `hire`, `merge`, `share`, `restore`, `bind`, `claim`, `deposit`, `approve`, `deny`, `set-policy`, `import`, `trees`, `export`, `allow` | the principal; at `claim`, the new account's id; at `hire`, the owner's, never the agent's, which the command prints |
 | `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
 | `--root-hint` | `SKEP_ROOT_HINT` | none: required at `resolve` (the hint a build ships with is decided at launch, REG-3.72) | one root-hint line as the resolver reads it — one or more canonical origins, `realm:<64 hex>`, and on a forked lineage `fork:<address>` — before any socket opens and before the mirror's directory is made | `resolve` | the registry an address is resolved through: its roots in the order they are tried, and its realm (REG-3.2); the line `skep hint` prints |
 | `--kind` | `SKEP_MERGE_KIND` | none: required at `merge` | an address, as the command reads it, before any socket opens | `merge` | the merge record kind's type address — the kind's commons row is interim and unpinned (the merge record's decision 9), so the caller names it |

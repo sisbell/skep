@@ -475,7 +475,7 @@ fn a_folders_plan_says_what_a_commits_does_and_what_the_folder_becomes() {
     let clean = asked(publishing()).plan(a_checkout(Some(head()), two_files()));
     let plain = asked(publishing()).plan(source(Origin::Folder(plain()), two_files()));
     for plan in [&clean, &plain] {
-        for part in ["Every account on this board may link", "The project is called made", "It publishes 2 files", "can change nothing of this project", "stays readable for good", "No word is public before all of them are gathered", "in a private draft: you, your agents", "at this path alone", "skep leaves a folder of its own, `.skep`", "yours alone again once `.skep` is taken out", "What can be done instead: `--private`"] {
+        for part in ["Every account on this board may link", "The project is called made", "It publishes 2 files", "can change nothing of this project", "stays readable for good", "No word is public before all of them are gathered", "in a private draft: you, your agents", "at this path alone", "skep leaves a folder of its own, `.skep-folder`", "yours alone again once `.skep-folder` is taken out", "What can be done instead: `--private`"] {
             line(plan, part);
         }
         assert!(plan.digest().is_ok(), "{:?}", plan.digest());
@@ -552,5 +552,5 @@ fn what_head_does_not_hold_is_refused_with_both_ways_on() {
     assert!(meant.digest().is_ok());
     let later = meant.another_of_the_folder();
     assert!(later.starts_with("a commit of the whole repository that it is a part of (`skep import /somewhere/made/src --git HEAD --published --exclude /src/x.txt"), "{later}");
-    assert!(later.contains("by a copy of this folder at another path, without its `.skep` (`skep import <the copy> --published --exclude /x.txt"), "{later}");
+    assert!(later.contains("by a copy of this folder at another path, without its `.skep-folder` (`skep import <the copy> --published --exclude /x.txt"), "{later}");
 }

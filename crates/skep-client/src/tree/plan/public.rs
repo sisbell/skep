@@ -473,7 +473,7 @@ impl Plan {
                 "the folder {}{}, or of {}",
                 shown(at.as_os_str().as_encoded_bytes()),
                 commit.as_ref().map_or_else(String::new, |commit| format!(" at commit {commit}")),
-                if *by_its_record { "one that this is a copy of, as the `.skep` in it says" } else { "one at the same path on another machine" }
+                if *by_its_record { "one that this is a copy of, as the `.skep-folder` in it says" } else { "one at the same path on another machine" }
             ),
             (None, _, None) => "a folder, which its public record does not name".to_string(),
         };

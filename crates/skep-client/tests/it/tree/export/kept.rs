@@ -129,7 +129,7 @@ fn what_is_staged_and_what_is_set_aside_is_open_to_its_owner_alone() {
     let mut met = BTreeSet::new();
     let looks = Hooked::by(|_, _, _: &Path| {
         for own in ["staging", "aside", "aside/1"] {
-            if let Ok(seen) = fs::metadata(folder.join(".skep").join(own)) {
+            if let Ok(seen) = fs::metadata(folder.join(".skep-folder").join(own)) {
                 assert_eq!(seen.mode() & 0o777, 0o700, "{own}");
                 met.insert(own);
             }
@@ -139,7 +139,7 @@ fn what_is_staged_and_what_is_set_aside_is_open_to_its_owner_alone() {
     let answer = export(states.rig.board, None, &states.at(1, &folder), &mut Unattended, &looks);
     drop(looks);
     assert_eq!((answer.ending, met.len(), aside(&folder).len()), (Ending::Done, 3, 1), "{:?}", answer.said);
-    assert_eq!(fs::metadata(folder.join(".skep/aside")).expect("it stands").mode() & 0o777, 0o700);
+    assert_eq!(fs::metadata(folder.join(".skep-folder/aside")).expect("it stands").mode() & 0o777, 0o700);
 }
 
 /// What was kept with a copy that somebody took away stays while another copy of
@@ -153,7 +153,7 @@ fn what_was_kept_with_a_copy_stays_beside_another_of_its_path() {
         fs::write(folder.join("changes.txt"), mine).expect("an edit");
         states.exported(k, &folder);
     }
-    let kept = |number: &str| folder.join(".skep/aside").join(number);
+    let kept = |number: &str| folder.join(".skep-folder/aside").join(number);
     assert!(kept("1/changes.txt").exists() && kept("2/changes.txt").exists());
     fs::remove_file(kept("1/changes.txt")).expect("a person's to take away");
     states.exported(1, &folder);

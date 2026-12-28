@@ -155,7 +155,7 @@ its end.
   gives. That is what the person's umask leaves of `0666`, and of `0777` for
   a folder and for a file that may be run. A staged file has that mode from its
   making, behind a folder of `0700`. Every folder that skep keeps under
-  `.skep`, and `.skep` itself, stays `0700`. Every file that skep keeps there
+  `.skep-folder`, and `.skep-folder` itself, stays `0700`. Every file that skep keeps there
   for itself stays `0600`. A person's file set aside there keeps the mode it
   had.
   **Holds it:**

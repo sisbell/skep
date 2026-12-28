@@ -797,8 +797,8 @@ fn the_last_line_run_again_on_another_board_makes_the_same_tree() {
         Run { code: out.status.code().unwrap(), out: String::from_utf8(out.stdout).unwrap(), err: String::from_utf8(out.stderr).unwrap() }
     };
     let refused = again(&two);
-    assert!((refused.code, refused.out.as_str()) == (3, "refused\n") && refused.err.contains(&format!("move {}/.skep out of the folder", s(&folder))), "{refused:?}");
-    fs::rename(folder.join(".skep"), one.dir.path().join("moved")).unwrap();
+    assert!((refused.code, refused.out.as_str()) == (3, "refused\n") && refused.err.contains(&format!("move {}/.skep-folder out of the folder", s(&folder))), "{refused:?}");
+    fs::rename(folder.join(".skep-folder"), one.dir.path().join("moved")).unwrap();
     let second = again(&two);
     ended(&second, "landed", 0, &[]);
     assert_eq!(repeated(&second).0, line);
@@ -872,7 +872,7 @@ fn a_folder_that_holds_more_than_its_commit_is_published_by_a_line_that_says_so(
             assert_eq!((shown.code, shown.err.contains("--yes=")), (if extra.is_empty() { 3 } else { 0 }, true), "{flag} is no yes: {shown:?}");
         }
     }
-    assert!(!folder.join(".skep").exists());
+    assert!(!folder.join(".skep-folder").exists());
 }
 
 /// A token of a service's, put together as the test runs.
@@ -928,6 +928,48 @@ fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
     put(&folder, "src/key.txt", b"one\n");
     committed(&folder);
     rows(&dry_run(&folder, &["--published", "--git", "HEAD"]));
+}
+
+/// NOBODY SENDS THEIR HOME FOLDER BY NAMING IT, nor a folder that their keys stand in
+/// otherwise: the store of the home folder counts, and so does the one that a flag names
+/// and the one that a variable does, each beside the others. The board is not asked for
+/// anything.
+#[test]
+fn no_folder_that_a_named_or_an_own_store_stands_in_is_imported() {
+    let stand = Stand::new();
+    let home = stand.folder("home", &[("diary.txt", b"my words\n"), ("proj/a.txt", b"one\n")]);
+    fs::create_dir_all(home.join(".skep/keys")).unwrap();
+    fs::write(home.join(".skep/keys/ab.key"), b"no key of this board's\n").unwrap();
+    let held = stand.folder("held", &[("a.txt", b"one\n")]);
+    for part in ["keys", "bindings"] {
+        fs::rename(stand.store.join(part), { fs::create_dir_all(held.join("deep/store")).unwrap(); held.join("deep/store").join(part) }).unwrap();
+    }
+    let store = held.join("deep/store");
+    let asked = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&asked);
+    stand.under(move |_, _| {
+        *count.lock().unwrap() += 1;
+        Passing::On
+    });
+    let run = |folder: &Path, dir: Option<&Path>, envs: &[(&str, &str)]| {
+        let flags = dir.map_or(Vec::new(), |dir| vec!["--dir", s(dir)]);
+        skep(&[&["import", s(folder), "--private", "--board", &stand.at], &flags[..]].concat(), &[&NO_GIT_SETTINGS[..], &[("HOME", s(&home))], envs].concat(), None)
+    };
+    let elsewhere = stand.dir.path().join("elsewhere");
+    let by_variable = [("SKEP_KEYSTORE", s(&store))];
+    for (what, refused) in [
+        ("one's home", run(&home, None, &[])),
+        ("one's home, by a store that a flag names", run(&home, Some(&store), &[])),
+        ("one's home, by a store that a variable names", run(&home, None, &by_variable)),
+        ("what holds the store that a flag names", run(&held, Some(&store), &[])),
+        ("what holds the store that a variable names", run(&held, None, &by_variable)),
+        ("what holds the variable's, where a flag names another", run(&held, Some(&elsewhere), &by_variable)),
+    ] {
+        assert!((refused.code, refused.out.as_str()) == (3, "refused\n") && refused.err.contains("Your keys stand in"), "{what}: {refused:?}");
+        assert_eq!(*asked.lock().unwrap(), 0, "{what}");
+    }
+    let beneath = run(&home.join("proj"), Some(&store), &[]);
+    assert!(beneath.code == 0 && beneath.out.starts_with("landed "), "{beneath:?}");
 }
 
 /// WHOEVER HAS PUBLISHED IS GIVEN THE LINE FOR A READER, at the end of the answer, and

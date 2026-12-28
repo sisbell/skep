@@ -649,6 +649,73 @@ fn an_address_is_whole_whatever_its_password_holds() {
     assert_eq!((judged(false).is_some(), judged(true)), (true, None));
 }
 
+/// NO WRITING CUTS A PASSWORD SHORT: a mark that stands in it, as a shell, a language
+/// or a page writes one within its own, closes nothing. Two passwords that part only
+/// behind such a mark are two values, whatever stands around them.
+#[test]
+fn a_mark_within_its_own_marks_closes_no_address() {
+    let whole = |text: &str| wholes(found(text.as_bytes()));
+    let writings: [(&str, &str, &str, &str); 11] = [
+        ("A='", "'", r"'\''", "a shell's word"),
+        ("A='", "'", r#"'"'"'"#, "the same by the other mark"),
+        ("A=\"", "\"", "\\\"", "a shell's other word, and JSON"),
+        ("'", "'", "''", "YAML and SQL"),
+        ("a,\"", "\",b", "\"\"", "a table"),
+        ("k = '''", "'''", "'", "three marks"),
+        ("k = \"\"\"", "\"\"\"\n", "\"", "three of the other"),
+        ("see ``", "`` too", "`", "doubled back ticks"),
+        ("{\"db\":\"", "\",\"owner\":\"me@example.org\"}", "\\\"", "JSON with a mail behind it"),
+        ("A='hunter' B='", "'\n", r"'\''", "a word behind another"),
+        ("A=", "\n", "'", "no marks at all"),
+    ];
+    for (opens, ends, mark, what) in writings {
+        let written = |password: &str| format!("{opens}{}/app{ends}", an_address(&password.replace('|', mark)));
+        let values = ["hunter@20|24", "hunter@20|99Zx", "hunter@20"].map(|password| whole(&written(password)));
+        for value in &values {
+            assert_eq!(value.len(), 1, "{what}: {value:?}");
+            assert!(value[0].as_ref().is_some_and(|value| value.ends_with("@db.example.net")), "{what}: {value:?}");
+        }
+        assert!(values[0] != values[1] && values[0] != values[2] && values[1] != values[2], "{what}: {values:?}");
+    }
+}
+
+/// ONE ADDRESS IS ONE VALUE WHATEVER STANDS BEHIND ITS SERVER'S NAME, a scope, a
+/// version or a mail's name among it, so its owner lets it pass once; and a name with
+/// no dot in it, or with nothing of an address behind it, may be the password's own.
+#[test]
+fn an_address_ends_at_its_servers_name_whatever_stands_behind() {
+    let whole = |text: &str| wholes(found(text.as_bytes()));
+    let at = |host: &str| Some(["https", "://bot:q7Rk2mZp@", host].concat());
+    let written = |host: &str, behind: &str| format!("x {}{behind} y", at(host).unwrap_or_default());
+    for behind in ["/@types/node/-/node-1.0.1.tgz\",", "/x/y.git@v1.2", "/?to=ann@example.org", ":5432/app?user=a@b", "?a=b@c.org", "#a@b", "/a</url><mail>ann@example.org</mail>", "/x,me@example.org", ""] {
+        assert_eq!(whole(&written("npm.example.net", behind)), [at("npm.example.net")], "{behind}");
+    }
+    // Nobody can tell whether the password goes on: it is then taken to.
+    for (host, behind, ends) in [("localhost", "/app@x", "localhost/app@x"), ("a.example", ",b@c.example.net/x", "a.example,b@c.example.net"), ("a..b", "/c@d", "a..b/c@d"), ("a.b-", "/c@d", "a.b-/c@d")] {
+        assert_eq!(whole(&written(host, behind)), [at(ends)], "{host}{behind}");
+    }
+    // The next address is no part of it, and a scheme that the password writes is.
+    let two = format!("{},{}", at("localhost/a").unwrap_or_default(), at("localhost/b").unwrap_or_default());
+    assert_eq!(whole(&two), [at("localhost"), at("localhost")]);
+    assert_eq!(whole(&written("xs://y", "@db.example.net/z")), [at("xs://y@db.example.net")]);
+    // At a cut between two parts it is the same.
+    let text = written("npm.example.net", "/@types/node");
+    for cut in 0..=text.len() {
+        assert_eq!(wholes(in_parts(&own(), &[&text.as_bytes()[..cut], &text.as_bytes()[cut..]])), [at("npm.example.net")], "cut at {cut}");
+    }
+}
+
+/// An address with a password and no name before it is met as one with a name is, and
+/// told by the same words; one with no password is none.
+#[test]
+fn an_address_with_no_name_before_its_password_is_met() {
+    let address = ["redis", "://:hunter2x@cache.example.net"].concat();
+    assert_eq!(wholes(found(format!("URL={address}:6379/0\n").as_bytes())), [Some(address)]);
+    for none in ["redis://:@cache.example.net", "redis://:password@cache.example.net", "http://:8080/a@b", "redis://cache.example.net:6379/a@b", "redis://:$PW@cache.example.net"] {
+        assert_eq!(found(none.as_bytes()), [], "{none}");
+    }
+}
+
 /// A TOKEN IS WHOLE BY THE SIGNS OF ITS OWN FORM, which are held here for good: a
 /// line that stands was made over a value that ended by them. A form's own signs
 /// go on in it, and none of another's; a full stop that ends it is the sentence's.

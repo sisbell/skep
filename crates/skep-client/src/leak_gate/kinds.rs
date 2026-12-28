@@ -48,12 +48,13 @@
 //!   digit, neither `_` nor `-`, and none of the signs that the values of its form
 //!   are written with (`signs_of`). A full stop that ends it is the sentence's.
 //!   So no longer token passes for one that it begins with;
-//! - an address, where its host does (`address_end`). The host is the one behind
-//!   the last `@` of what stands there with no space in it, up to the quotation
-//!   mark that was opened right before the address, or up to the next address. A
-//!   form ends a password at the first `@`, and a password may hold one: were the
-//!   value cut there, a line for one password would let every other pass that
-//!   begins like it;
+//! - an address, where its server's name does (`address_end`). That is the first
+//!   name behind an `@` that has a dot in it and a slash, a colon, a question mark
+//!   or a hash behind it; and where there is none, the one behind the last `@` of
+//!   what stands there with no space in it, up to the mark that closes the one right
+//!   before the address, or up to the next address. A form ends a password at the
+//!   first `@`, and a password may hold one: were the value cut there, a line for one
+//!   password would let every other pass that begins like it;
 //! - a file made to hold keys, at its own end.
 
 use std::cmp::Reverse;
@@ -71,7 +72,7 @@ use super::{filler, over_lines};
 ///
 /// It is said beside the program's version wherever the check answers, so that
 /// two answers can be told apart by what they were judged by.
-pub const LIST: &str = "secrets-2026-12-26";
+pub const LIST: &str = "secrets-2026-12-28";
 
 /// What the check looks for, each kind in the words it is told by where
 /// nothing of it was found (PUB-2838).
@@ -290,7 +291,10 @@ pub(crate) const LINES_KEY: &str = "skep-allow-key-v1:";
 pub(crate) const LINES_KEY_DIGITS: usize = 64;
 
 /// An address with a password in it, the password in the group.
-const ADDRESS: &str = r#"(?i)\b[a-z][a-z0-9+.-]{1,15}://[^\s/:@"'<>{}$]{1,64}:([^\s/@"'<>{}$]{3,100})@[a-z0-9.-]+"#;
+///
+/// What stands before the colon may be nothing: a Redis server knows no name, and
+/// its address has none.
+const ADDRESS: &str = r#"(?i)\b[a-z][a-z0-9+.-]{1,15}://[^\s/:@"'<>{}$]{0,64}:([^\s/@"'<>{}$]{3,100})@[a-z0-9.-]+"#;
 
 /// How a file made to hold keys opens: PKCS #12, the two Java stores, KeePass
 /// and PuTTY. Each is asked of a file's first bytes alone.
@@ -526,35 +530,111 @@ impl Word<'_> {
 /// takes no password of more than a hundred characters before its first one.
 const WIDEST_PASSWORD: usize = 1 << 10;
 
+/// The marks that a text puts around an address.
+const MARKS: [u8; 3] = [b'"', b'\'', b'`'];
+
+/// The mark that an address was opened by, right before it.
+struct Opened {
+    mark: u8,
+    /// How often it stands there: three times around a text of Python's, twice around
+    /// one of Markdown's or of a table's.
+    row: usize,
+    /// How many `\` stand before it.
+    escapes: usize,
+}
+
+impl Opened {
+    fn before(text: &[u8], start: usize) -> Option<Opened> {
+        let mark = *text[..start].last().filter(|byte| MARKS.contains(byte))?;
+        let row = text[..start].iter().rev().take_while(|byte| **byte == mark).count();
+        Some(Opened { mark, row, escapes: escapes(text, start - row) })
+    }
+
+    /// Returns whether the mark at `at` closes what was opened, `from` being where the
+    /// address was met to.
+    ///
+    /// One that stands there in another number, or behind another number of `\`, is a
+    /// sign of the password's own; and so is one with the word going on right behind
+    /// it, as a shell writes a mark within its own: by `'\''`, by `'"'"'`, or by the
+    /// rest of the word with nothing around it.
+    fn closes(&self, text: &[u8], from: usize, at: usize) -> bool {
+        if text[at] != self.mark || text.get(at + 1) == Some(&self.mark) {
+            return false;
+        }
+        let row = text[from..=at].iter().rev().take_while(|byte| **byte == self.mark).count();
+        let in_number = if self.row == 1 { row % 2 == 1 } else { row >= self.row };
+        let goes_on = |byte: &u8| !byte.is_ascii_whitespace() && !b",;:)]}>".contains(byte);
+        in_number && escapes(text, at + 1 - row) == self.escapes && !text.get(at + 1).is_some_and(goes_on)
+    }
+}
+
+/// Returns how many `\` stand right before `at`.
+fn escapes(text: &[u8], at: usize) -> usize {
+    text[..at].iter().rev().take_while(|byte| **byte == b'\\').count()
+}
+
+/// Returns where a server's name ends that stands at `at` in `text`, has a dot in it
+/// and is followed by what stands behind a server's name in an address, a slash, a
+/// colon, a question mark or a hash; `None` where no such name stands there.
+fn a_servers_name(text: &[u8], at: usize, upto: usize) -> Option<usize> {
+    let end = at + text[at..upto].iter().take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.')).count();
+    let mut labels = 0;
+    let named = text[at..end].split(|byte| *byte == b'.').all(|label| {
+        labels += 1;
+        matches!((label.first(), label.last()), (Some(first), Some(last)) if first.is_ascii_alphanumeric() && last.is_ascii_alphanumeric())
+    });
+    (named && labels > 1 && matches!(text.get(end), Some(b'/' | b':' | b'?' | b'#'))).then_some(end)
+}
+
 /// Returns where the address ends that stands at `met` in `text` from its scheme to
 /// its first `@`, and whether `text` was read as far as that takes.
 ///
-/// Its host stands behind the last `@` of all that is written there with no space
-/// in it, but for what follows the quotation mark that closes the one right before
-/// it, and but for another address. The host goes on to the first sign that ends
-/// one, less the signs of a sentence.
+/// **A password may hold an `@`**, so the server is the one behind the last `@` of all
+/// that is written there with no space in it, but for what follows the mark that
+/// closes the one right before the address, and but for another address. Its name goes
+/// on to the first sign that ends one, less the signs of a sentence.
+///
+/// **In one shape the first is taken**: where a name with a dot in it stands behind an
+/// `@`, and then what stands behind a server's name. A registry's scope, a version and
+/// a mail's name stand behind such a one every day, `…@npm.example.net/@types/node`,
+/// and each would else make another value of one password. A password can hold all of
+/// that too, and nobody can tell the two apart: so two passwords that differ only
+/// behind such a name share a value.
 pub(super) fn address_end(text: &[u8], met: &Range<usize>) -> (usize, bool) {
-    let escapes = |before: usize| text[..before].iter().rev().take_while(|byte| **byte == b'\\').count();
-    let opened = met.start.checked_sub(1).filter(|at| matches!(text[*at], b'"' | b'\'' | b'`')).map(|at| (text[at], escapes(at)));
+    let opened = Opened::before(text, met.start);
     let widest = text.len().min(met.end + WIDEST_PASSWORD);
-    // A mark that is written twice, or behind another number of `\` than the one
-    // that opened, stands for itself and closes nothing.
-    let closes = |at: usize| {
-        let row = text[met.end..=at].iter().rev().take_while(|byte| **byte == text[at]).count();
-        row % 2 == 1 && opened == Some((text[at], escapes(at + 1 - row))) && text.get(at + 1) != Some(&text[at])
-    };
+    let closes = |at: usize| opened.as_ref().is_some_and(|opened| opened.closes(text, met.end, at));
     let mut upto = (met.end..widest).find(|at| text[*at].is_ascii_whitespace() || closes(*at)).unwrap_or(widest);
-    // Whether a mark at the very end is written twice, only what follows tells.
+    // Whether a mark at the very end closes, only what follows tells.
     let seen = upto + 1 < text.len() || text.get(upto).is_some_and(u8::is_ascii_whitespace);
-    if let Some(at) = text[met.end..upto].windows(3).position(|signs| signs == b"://") {
-        let scheme = |byte: &&u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.');
-        upto = met.end + at - text[met.end..met.end + at].iter().rev().take_while(scheme).count();
+    if let Some(at) = another_address(&text[met.end..upto]) {
+        upto = met.end + at;
     }
-    let host = text[met.start..upto].iter().rposition(|byte| *byte == b'@').map_or(met.end, |at| met.start + at + 1);
+    let first = text[met.start..met.end].iter().rposition(|byte| *byte == b'@').map_or(met.end, |at| met.start + at);
+    let signs = |from: usize| text[from..upto].iter().enumerate().filter(|(_, byte)| **byte == b'@').map(move |(at, _)| from + at + 1);
+    if let Some(end) = signs(first.min(upto)).find_map(|at| a_servers_name(text, at, upto)) {
+        return (end, true);
+    }
+    let host = signs(first.min(upto)).last().unwrap_or(met.end);
     let ends_one = |byte: &u8| !byte.is_ascii_graphic() || matches!(byte, b'/' | b'?' | b'#' | b':' | b',' | b';' | b'&' | b'|' | b'\\' | b'"' | b'\'' | b'`' | b'<' | b'>' | b'(' | b')' | b'[' | b']' | b'{' | b'}');
     let named = text[host..upto].iter().position(ends_one).unwrap_or(upto - host);
     let signs = text[host..host + named].iter().rev().take_while(|byte| !byte.is_ascii_alphanumeric()).count();
     (host + named - signs, seen)
+}
+
+/// Returns where another address begins in `text`: at a scheme behind a sign that
+/// stands between two things in a row.
+fn another_address(text: &[u8]) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = text[from..].windows(3).position(|signs| signs == b"://").map(|at| from + at) {
+        let scheme = text[..at].iter().rev().take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.')).count();
+        let begins = at - scheme;
+        if scheme > 1 && text[begins].is_ascii_alphabetic() && begins.checked_sub(1).is_some_and(|before| b",;|&\"'`([{<>=\\".contains(&text[before])) {
+            return Some(begins);
+        }
+        from = at + 3;
+    }
+    None
 }
 
 /// The check failed on a text, and did not judge it.

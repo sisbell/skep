@@ -22,7 +22,7 @@ use skep_client::store::{Binding, FileStore, KeyStore};
 use skep_identity::{Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{board, claim, claim_script, files_in, keygen, opts, spawn};
+use crate::common::{board, claim, claim_script, files_in, keygen, opts, spawn, spawn_with_no_origin};
 use crate::common::sole;
 
 fn bare(board: &skep_client::board::Board, principal: u64) -> Token {
@@ -131,6 +131,28 @@ fn the_loop_claims_the_board_and_a_second_run_is_the_ours_tail() {
     let err = key_face(&board, &pre.walk, &stranger, &[], Site::Session).expect_err("in neither list");
     assert!(err.to_string().contains(&format!("{stranger} is in neither list")), "{err}");
     session.close().expect("close");
+}
+
+/// Checks that a claim cut short leaves the store with its person's own account.
+///
+/// A board with no origin takes the claim and refuses every signed session after it, so
+/// the walk ends as it makes the agent space's home. The store then knows the account of
+/// the person whose claim it is, by the one line that a later command goes by, and never
+/// the agent space alone, as which that command would sign them in.
+#[test]
+fn a_claim_cut_short_keeps_its_persons_own_account_in_the_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sd = spawn_with_no_origin(&dir.path().join("board"));
+    let board = board(sd.port());
+    let store = FileStore::open(dir.path().join("store"));
+    let fp = keygen(&store, "notebook");
+    let mut person = Scripted::new(claim_script());
+    let halt = claim::notebook(&board, &store, &mut person, &opts(&dir.path().join("anchors"))).expect_err("no signed session opens");
+    assert_eq!((halt.exit_code(), board.health().expect("health").claimant()), (3, Some("1.0.1")), "the claim landed: {halt}");
+    let lines = store.all_bindings().expect("the bindings");
+    let kept = |account: &str| lines.iter().any(|line| matches!(line, Binding::Enrollment { account: own, .. } if own == account));
+    assert!(kept("1.0.1.1"), "the premise, the agent space's line stands: {lines:?}");
+    assert_eq!((store.principals_at(board.dialed()).expect("they read"), store.enrollment_for(board.dialed(), 1).expect("it reads")), (vec![1], Some(("1.0.1".to_string(), fp))), "{lines:?}");
 }
 
 /// Checks that the claim leaves both of its accounts' mailboxes standing.

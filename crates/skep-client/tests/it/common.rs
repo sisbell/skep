@@ -35,6 +35,20 @@ pub fn spawn(dir: &Path, local_trust: bool) -> Skepd {
     spawn_with(dir, local_trust, MediaOptions::default())
 }
 
+/// [`spawn`] with no origin configured, as a daemon started without `--origin`: once
+/// it is claimed it refuses every signed session.
+pub fn spawn_with_no_origin(dir: &Path) -> Skepd {
+    let own = |_: u16| {
+        let mut opts = AuthOptions::default();
+        opts.local_trust = true;
+        opts.configured = Vec::new();
+        opts
+    };
+    let sd = embed(dir, 0, own, MediaOptions::default(), DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
+    sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
+    sd
+}
+
 /// [`spawn`] under a media setting of the test's own: a board that takes no
 /// uploads among them.
 pub fn spawn_with(dir: &Path, local_trust: bool, media: MediaOptions) -> Skepd {

@@ -331,11 +331,16 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
             _ => return Err(r.refused(&v)),
         }
     }
+    // S10's binding, kept as soon as the claim has landed: the act after this one keeps
+    // the agent space's line, and a store that held that one alone would sign its person
+    // in as the agent space wherever the walk ended before its last step.
+    let line = Binding::Enrollment { origin: board.dialed().clone(), principal, account: account.clone(), fingerprint: device_fp };
+    let unbound = store.bind(&line).err();
     // S5a–S5b: the agent-space act in this session, after the claim commits.
     say(person, "AUTH-5.87", "creating your account also creates a space for your agents beneath it, and its home");
     let reads = FirstSessionReads::take(board, &account, &device_fp, Some(store))?;
     let done = first_session(board, &reads, &signed, &*device, Some(store))?;
-    let mut warnings = done.warnings.clone();
+    let mut warnings: Vec<String> = unbound.iter().map(ToString::to_string).chain(done.warnings).collect();
     // S7 close the owner's bare session (idempotent 204; dead at the flip
     // into enforcing, alive in claimed-permissive).
     let _ = board.session_close(&owner_bare);
@@ -354,11 +359,7 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
     }
     // S9 name: collected and held; the write deferred.
     let display_name = s9_name(person, opts)?;
-    // S10 retain: the binding, the close, the three facts.
-    let line = Binding::Enrollment { origin: board.dialed().clone(), principal, account: account.clone(), fingerprint: device_fp };
-    if let Err(w) = store.bind(&line) {
-        warnings.push(w.to_string());
-    }
+    // S10 retain: the close, the three facts.
     let _ = signed.close();
     Ok(ClaimOutcome::Ours(Claimed {
         account,
@@ -457,9 +458,9 @@ fn bare_session(board: &Board, principal: u64, health: &crate::board::Health) ->
 /// # Errors
 ///
 /// In order: the claimant's `key_set` read and the store's key list; the
-/// seat read, and a claimant with no seat, faced; the store's signer; the
-/// content-scoped handshake; the first session's reads and halts; then the
-/// `/health` read and the store's binding lookup.
+/// seat read, and a claimant with no seat, faced; the store's signer and its
+/// binding lookup; the content-scoped handshake; the first session's reads and
+/// halts; then the `/health` read.
 fn tail_or_stranger(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &NotebookOptions, claimant: String, local_trust: bool) -> Result<ClaimOutcome, Halt> {
     let set = match board.key_set(&claimant)? {
         KeySetAnswer::Set(s) => s,
@@ -475,11 +476,15 @@ fn tail_or_stranger(board: &Board, store: &FileStore, person: &mut dyn Person, o
     let fingerprint = ours.fingerprint;
     let device = store.signer(&KeySelector::Path(&ours.path))?;
     say(person, "§4.3", format!("this board is already yours (claimant {claimant}, principal {principal}); finishing whatever of the tail is unfinished"));
+    // The binding is kept ahead of the agent space's line, as the walk keeps it.
+    let line = Binding::Enrollment { origin: board.dialed().clone(), principal, account: claimant.clone(), fingerprint };
+    let bound = store.enrollment_for(board.dialed(), principal)?.is_some_and(|(_, fp)| fp == fingerprint);
+    let unbound = if bound { None } else { store.bind(&line).err() };
     let session = handshake(board, Scope::Content, &*device, principal, Site::Tail)?;
     say(person, "AUTH-5.87", "creating your account also creates a space for your agents beneath it, and its home");
     let reads = FirstSessionReads::take(board, &claimant, &fingerprint, Some(store))?;
     let done = first_session(board, &reads, &session, &*device, Some(store))?;
-    let mut warnings = done.warnings.clone();
+    let mut warnings: Vec<String> = unbound.iter().map(ToString::to_string).chain(done.warnings).collect();
     let after = board.health()?;
     match after.signed_origins() {
         Some(listed) if !listed.is_empty() => {}
@@ -490,13 +495,6 @@ fn tail_or_stranger(board: &Board, store: &FileStore, person: &mut dyn Person, o
         warnings.push("the board is CLAIMED-PERMISSIVE: any loopback party may still write drafts as any principal".into());
     }
     let display_name = s9_name(person, opts)?;
-    let line = Binding::Enrollment { origin: board.dialed().clone(), principal, account: claimant.clone(), fingerprint };
-    let bound = store.enrollment_for(board.dialed(), principal)?.is_some_and(|(_, fp)| fp == fingerprint);
-    if !bound {
-        if let Err(w) = store.bind(&line) {
-            warnings.push(w.to_string());
-        }
-    }
     let _ = session.close();
     Ok(ClaimOutcome::Ours(Claimed {
         account: claimant,

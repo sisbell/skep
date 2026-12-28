@@ -380,6 +380,11 @@ pub fn bind(c: &CommandLine) -> Result<(), Stop> {
     // The two arms, selected by `first_session`'s own reads (§2.2).
     let reads = FirstSessionReads::take(&board, &account, &key.fingerprint, Some(&store))?;
     let mut agent_space = None;
+    // Kept ahead of the first session's acts, which keep the agent space's line: a store
+    // that held that one alone, where they end in the middle, would sign its person in as
+    // the agent space.
+    let line = Binding::Enrollment { origin: origin.clone(), principal, account: account.clone(), fingerprint: key.fingerprint };
+    let kept = store.bind(&line);
     if reads.anything_owed() {
         if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
             talk(w);
@@ -410,8 +415,7 @@ pub fn bind(c: &CommandLine) -> Result<(), Stop> {
     // this board answers with (§3.5 arm 2): appended, as the store reads it
     // back (`binding_said`); refused, the warning carrying it for the person
     // to record, and how (§3.7).
-    let line = Binding::Enrollment { origin: origin.clone(), principal, account: account.clone(), fingerprint: key.fingerprint };
-    match store.bind(&line) {
+    match kept {
         Ok(()) => talk(binding_said(&store, &line.to_string())),
         Err(w) => talk(w.to_string()),
     }

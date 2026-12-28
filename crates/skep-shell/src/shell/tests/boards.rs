@@ -221,13 +221,14 @@ fn a_claims_cancel_stops_the_notebook_it_left_unclaimed() {
 
 /// Checks that a cancel at a claimed notebook stops nothing.
 ///
-/// A claim landed on the notebook, a second `claim` there reaches its
-/// display-name question, which swallows a cancel; the key store's bindings
-/// made unreadable then, the walk halts after it, answered `abandoned`
-/// though the board stands claimed — and the board's `/health`, read
-/// first, keeps the shell from stopping it: the control's stop is never
-/// asked, the board stays listed and `probe` answers `running` (the mutant
-/// keyed on `abandoned` alone stops a claimed notebook).
+/// The claim is cancelled at its first question, once the same person claimed
+/// the notebook with the same key from another store: the walk halts
+/// there, answered `abandoned` though the board stands claimed — and the
+/// board's `/health`, read first, keeps the shell from stopping it: the
+/// control's stop is never asked, the board stays listed and `probe` answers
+/// `running` (the mutant keyed on `abandoned` alone stops a claimed notebook).
+/// A second `claim` there reaches its display-name question, which swallows a
+/// cancel: the walk ends as one left empty does, and stops nothing either.
 #[test]
 fn a_cancel_at_a_claimed_notebook_stops_nothing() {
     let dir = TempDir::new().unwrap();
@@ -237,27 +238,37 @@ fn a_cancel_at_a_claimed_notebook_stops_nothing() {
     let board = shell.board_references().remove(0);
     shell.call("keygen", &json!({"label": "notebook"})).unwrap();
     shell.call("node.start", &json!({})).unwrap();
-    let claimed = claim_with(&shell, &board, |moment| Some(page_answer(moment))).unwrap_or_else(|r| panic!("{r}\n{}", lines.lock().unwrap().join("\n")));
-    assert_eq!(claimed["account"], "1.0.1", "{claimed}");
-    let (bindings, aside) = (store.join("bindings"), store.join("bindings.aside"));
-    let mut asked = false;
-    let refused = claim_with(&shell, &board, |moment| {
-        if moment.data["kind"] != "ask" {
-            return Some(page_answer(moment));
+    let stands = |what: &str| {
+        assert_eq!(control.counts(), (1, 0), "a claimed notebook is not stopped, {what}");
+        assert_eq!(shell.call("boards", &json!({})).unwrap().as_array().map(Vec::len), Some(1), "the board stays listed, {what}");
+        assert_eq!(shell.call("probe", &json!({})).unwrap()["daemon"], "running", "{what}");
+    };
+    let refused = claim_with(&shell, &board, |_| {
+        let copy = dir.path().join("copy");
+        std::fs::create_dir_all(copy.join("keys")).unwrap();
+        for key in std::fs::read_dir(store.join("keys")).unwrap().map(Result::unwrap) {
+            std::fs::copy(key.path(), copy.join("keys").join(key.file_name())).unwrap();
         }
-        asked = true;
-        std::fs::rename(&bindings, &aside).unwrap();
-        std::fs::create_dir(&bindings).unwrap();
+        let (other, said) = open_shell(&control.origin(), &copy, SessionMode::Bare { principal: 1 });
+        let theirs = other.board_references().remove(0);
+        let claimed = claim_with(&other, &theirs, |moment| Some(page_answer(moment))).unwrap_or_else(|r| panic!("{r}\n{}", said.lock().unwrap().join("\n")));
+        assert_eq!(claimed["account"], "1.0.1", "premise: the other shell claims it: {claimed}");
+        other.shutdown();
         None
     })
     .unwrap_err();
+    assert_eq!(refused.name(), "abandoned", "premise: the walk halted at the cancel: {refused}");
+    stands("claimed meanwhile");
+    let mut asked = false;
+    let claimed = claim_with(&shell, &board, |moment| {
+        let names = moment.data["kind"] == "ask";
+        asked |= names;
+        (!names).then(|| page_answer(moment))
+    })
+    .unwrap_or_else(|r| panic!("{r}\n{}", lines.lock().unwrap().join("\n")));
     assert!(asked, "premise: the walk asked the display name");
-    std::fs::remove_dir(&bindings).unwrap();
-    std::fs::rename(&aside, &bindings).unwrap();
-    assert_eq!(refused.name(), "abandoned", "premise: the walk halted after the cancel: {refused}");
-    assert_eq!(control.counts(), (1, 0), "a claimed notebook is not stopped");
-    assert_eq!(shell.call("boards", &json!({})).unwrap().as_array().map(Vec::len), Some(1), "the board stays listed");
-    assert_eq!(shell.call("probe", &json!({})).unwrap()["daemon"], "running");
+    assert_eq!((&claimed["account"], &claimed["display_name"]), (&json!("1.0.1"), &Value::Null), "{claimed}");
+    stands("left at its name");
     shell.shutdown();
 }
 

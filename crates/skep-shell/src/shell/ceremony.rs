@@ -373,6 +373,9 @@ impl Shell {
         sessions::diagnose_key(board, &walk, &key, Site::Tail)?;
         let reads = FirstSessionReads::take(board, &account, &key.fingerprint, Some(&self.store))?;
         let mut warnings: Vec<String> = Vec::new();
+        // Kept ahead of the first session's acts, which keep the agent space's line.
+        let line = Binding::Enrollment { origin: board.dialed().clone(), principal, account: account.clone(), fingerprint: key.fingerprint };
+        let kept = self.store.bind(&line);
         if reads.anything_owed() {
             let signer = sessions::signer(&self.store, &key.path)?;
             let session = handshake(board, Scope::Content, &*signer, principal, Site::Tail)?;
@@ -380,9 +383,8 @@ impl Shell {
             let _ = session.close();
             warnings.extend(done?.warnings);
         }
-        let line = Binding::Enrollment { origin: board.dialed().clone(), principal, account: account.clone(), fingerprint: key.fingerprint };
         let mut out = Map::new();
-        if let Err(w) = self.store.bind(&line) {
+        if let Err(w) = kept {
             self.say(format!("bind: {w}"));
             out.insert("warning".into(), Value::from(bind_warning(&w)));
         }

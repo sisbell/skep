@@ -384,16 +384,22 @@ pub(in crate::tree) fn branches_of(folder: &Path, id: &str, beside: Option<&[u8]
 }
 
 /// Returns those of `ids`, full ids of commits, that the repository `folder`
-/// stands in holds.
+/// stands in holds: none of them where it stands in no repository, which is
+/// found with no git run (TREE-RECORD-1011).
 ///
 /// # Errors
 ///
-/// Those of the look for the repository; and where git fails.
+/// Those of the look for the repository, and where git fails: a repository that
+/// stands and does not read is never taken for one that holds none of them, nor
+/// its folder for one in no repository (SP-14).
 pub(in crate::tree) fn holds(folder: &Path, ids: &BTreeSet<String>) -> Result<BTreeSet<String>, Refused> {
     if ids.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let git = opened(folder)?.git;
+    let git = match opened(folder) {
+        Err(Refused::NoRepository { .. }) => return Ok(BTreeSet::new()),
+        opened => opened?.git,
+    };
     let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
     let said = git.asked(&["cat-file", "--batch-check=%(objectname) %(objecttype)"], asked.as_bytes())?.unwrap_or_default();
     let held = String::from_utf8_lossy(&said).lines().filter_map(|line| line.strip_suffix(" commit")).map(str::to_string).collect::<BTreeSet<String>>();

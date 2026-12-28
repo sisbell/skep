@@ -1366,6 +1366,24 @@ fn a_commit_comes_in_as_git_stores_it() {
     });
 }
 
+/// Of the commits an account holds, a folder in no repository holds none. One whose
+/// repository does not read is refused here too, and not only where its files are
+/// read: it can break between the two.
+#[test]
+fn a_folder_in_no_repository_holds_no_commit_and_a_broken_one_is_refused() {
+    away_from_the_machine("a_folder_in_no_repository_holds_no_commit_and_a_broken_one_is_refused", || {
+        let tmp = repository();
+        put(tmp.path(), "a", "a\n");
+        let held = BTreeSet::from([commit_all(tmp.path())]);
+        let asked = BTreeSet::from_iter(held.iter().cloned().chain(["0".repeat(40)]));
+        assert_eq!(commit::holds(tmp.path(), &asked), Ok(held));
+        let plain = tempfile::tempdir().expect("a temp dir");
+        assert_eq!(commit::holds(plain.path(), &asked), Ok(BTreeSet::new()));
+        fs::create_dir(plain.path().join(".git")).expect("a folder");
+        assert!(matches!(commit::holds(plain.path(), &asked), Err(refused) if !matches!(refused, Refused::NoRepository { .. })));
+    });
+}
+
 /// An ignore file of a commit that is a symlink is not followed, and what gets past
 /// that is a new commit: nothing of a commit can be put in another's place.
 #[test]

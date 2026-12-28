@@ -346,7 +346,10 @@ hold the commit on its line of first parents; named by an id, a tag, an
 expression or a HEAD on no branch it follows none.
 
 `skep import <folder> --published` publishes the folder as it stands, in git or
-not: the files that a private import of it takes. Where git has the folder and
+not: the files that a private import of it takes. One in no git repository goes
+out whatever the account has published before, commits among them, and with no git
+installed; one whose repository git cannot read is refused before anything is
+written. Where git has the folder and
 something stands there that HEAD's commit does not hold, an edit, a new file, or
 one whose filter leaves it unknown, it is refused before the yes, each file named,
 with the two ways on: the line with `--git HEAD`, and the one with

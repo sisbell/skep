@@ -192,3 +192,79 @@ fn a_stopped_project_is_listed_with_both_ways_on_and_each_line_works() {
         }
     }
 }
+
+/// WHATEVER AN ACCOUNT HOLDS, a folder in no git repository goes out as from an
+/// account that holds nothing, and so does a commit of another repository: after a
+/// commit that was only looked at, one that was published, a clean checkout, and one
+/// that was stopped and given up, each act answers with the plan it had at first and
+/// a digest. A repository that git cannot read is refused each time, before any write
+/// and in git's own words: it is taken neither for a plain folder nor for one that holds
+/// none of the account's commits. The folder is published last, with no git to run.
+#[test]
+fn what_an_account_holds_stops_no_plain_folder_and_no_other_commit() {
+    let stand = Stand::new();
+    let plain = stand.folder("plain", &[("a.txt", b"one\n"), ("b/c.md", b"two\n")]);
+    let other = stand.folder("other", &[("other.txt", b"three\n")]);
+    committed(&other);
+    let broken = stand.folder("broken", &[("a.txt", b"one\n"), (".gitignore", b"a.txt\n")]);
+    fs::create_dir(broken.join(".git")).unwrap();
+    let project = stand.folder("project", &FILES);
+    committed(&project);
+    let checkout = stand.folder("checkout", &[("d.txt", b"four\n")]);
+    committed(&checkout);
+    let stopped = stand.folder("stopped", &[("e.txt", b"five\n"), ("f.txt", b"six\n"), ("g.txt", b"seven\n")]);
+    committed(&stopped);
+
+    let publish = |line: &[&str]| {
+        let done = stand.import(&[line, &[&format!("--yes={}", digest_of(&stand.import(line)))]].concat());
+        assert!(done.code == 0 && done.out.starts_with("landed "), "{done:?}");
+    };
+    let (project_line, checkout_line, stopped_line) = ([s(&project), "--published", "--git", "main"], [s(&checkout), "--published"], [s(&stopped), "--published", "--git", "main"]);
+    let begun: [(&str, &dyn Fn()); 5] = [
+        ("nothing", &|| ()),
+        ("a commit looked at", &|| assert_eq!(stand.import(&[s(&project), "--private", "--git", "main"]).code, 0)),
+        ("a commit", &|| publish(&project_line)),
+        ("a clean checkout", &|| publish(&checkout_line)),
+        ("a commit that was stopped and given up", &|| {
+            let yes = format!("--yes={}", digest_of(&stand.import(&stopped_line)));
+            // Once it has a name: one that was left with none may be of anything, and
+            // is named by every plan.
+            let mut published = 0;
+            stand.under(move |_, body| {
+                published += usize::from(crate::import::op_of(body) == "publish");
+                if published > 2 { crate::common::Passing::Lost } else { crate::common::Passing::On }
+            });
+            assert_ne!(stand.import(&[&stopped_line[..], &[&yes]].concat()).code, 0);
+            stand.under(|_, _| crate::common::Passing::On);
+            let gives_up = [s(&stopped), "--published", "--abandon"];
+            let asked = stand.import(&gives_up);
+            if asked.code == 3 && asked.err.contains("--yes=") {
+                assert_eq!(stand.import(&[&gives_up[..], &[&format!("--yes={}", digest_of(&asked))]].concat()).code, 0);
+            }
+        }),
+    ];
+    let mut first: Option<Vec<String>> = None;
+    for (what, begin) in begun {
+        begin();
+        let before = head(&stand);
+        let plans: Vec<String> = [&[s(&plain), "--published"][..], &[s(&other), "--published", "--git", "main"]]
+            .into_iter()
+            .map(|line| {
+                let asked = stand.import(line);
+                assert!(!asked.err.contains("`--git` names no commit"), "{what}: nobody typed it: {asked:?}");
+                digest_of(&asked);
+                asked.out
+            })
+            .collect();
+        assert_eq!(first.get_or_insert_with(|| plans.clone()), &plans, "{what}: the plans of an account that holds nothing");
+        let refused = stand.import(&[s(&broken), "--published"]);
+        assert!(refused.code == 3 && refused.err.contains("git would not read it") && !refused.err.contains("--yes="), "{what}: {refused:?}");
+        assert_eq!(head(&stand), before, "{what}: nothing written");
+    }
+    let without_git = |args: &[&str]| skep(&[&["import", s(&plain), "--published"], args, &["--board", &stand.at, "--dir", s(&stand.store)]].concat(), &[("PATH", s(&stand.dir.path().join("nothing")))], None);
+    let done = without_git(&[&format!("--yes={}", digest_of(&without_git(&[])))]);
+    assert!(done.code == 0 && done.out.starts_with("landed "), "{done:?}");
+    let out = stand.dir.path().join("read-back");
+    assert_eq!(as_a_guest(&stand, &project_of(&done), &out).code, 0);
+    assert_eq!((fs::read(out.join("a.txt")).unwrap(), fs::read(out.join("b/c.md")).unwrap()), (b"one\n".to_vec(), b"two\n".to_vec()));
+}

@@ -29,9 +29,9 @@
 //! no number of editions, and nothing of an account's room. An answer that is
 //! missing is never read as one that a board gave.
 //!
-//! **A commit that is to be published** has more said of it ([`public`]), and its
-//! plan has a digest, by which a yes names it. Its record is judged for secrets as
-//! one text besides (`whole`).
+//! **What is to be published** has more said of it ([`public`], and of a folder
+//! `folder`), and its plan has a digest, by which a yes names it. Its record is judged
+//! for secrets as one text besides (`whole`).
 //!
 //! **On a board that takes no uploads** the plan holds every file all the same.
 //! Whether the act stops there turns on whether one is still to be sent, which
@@ -44,6 +44,7 @@
 pub mod addresses;
 pub(in crate::tree) mod afterwards;
 pub mod editions;
+pub(in crate::tree) mod folder;
 pub mod public;
 pub mod said;
 pub mod since;
@@ -144,8 +145,7 @@ pub struct Ground {
     /// The finished look of the same source that a second one would stand
     /// beside (TREE-RECORD-1768).
     pub older_look: Option<Listed>,
-    /// What the plan of a commit that is to be published is told besides; `None`
-    /// for any other.
+    /// What the plan of a published import is told besides; `None` for any other.
     pub publishing: Option<Publishing>,
 }
 
@@ -373,6 +373,9 @@ pub struct Plan {
     pub since: Option<Since>,
     /// The commit that the tree's record names, where it names one.
     pub of_commit: Option<String>,
+    /// What the record of a published folder says of git, where a continue goes by it:
+    /// how the folder stands to HEAD by now is no word on that.
+    pub(in crate::tree) recorded: Option<OfGit>,
     /// The rule that the source was read by.
     pub rule: Rule,
     /// Whether the line gave the tree its name, and not the source.
@@ -381,6 +384,8 @@ pub struct Plan {
     pub(in crate::tree) given: Given,
     /// The published tree that a continue goes on with.
     pub goes_on_with: Option<String>,
+    /// The private tree that a continue goes on with, which the yes to it names.
+    pub(in crate::tree) of_look: Option<String>,
     /// What is public of the import that a continue goes on with, and what stays
     /// private. It moves while another run is at work, and is no part of what the yes
     /// is given to.
@@ -392,6 +397,9 @@ pub struct Plan {
     rest_stops: bool,
     /// Where a run stood as it met what the check for secrets found.
     pub(in crate::tree) met_at: MetAt,
+    /// The kinds of secret in the folder's own name, where the project is called
+    /// otherwise, so that the name stays in the private draft.
+    in_private: Vec<Kind>,
     /// The places among the entries of the files of which no fingerprint is
     /// told: each that holds a secret, or could not be judged.
     unprinted: BTreeSet<usize>,
@@ -406,6 +414,19 @@ pub(in crate::tree) struct Given {
     pub plans: bool,
     /// The folder that the proof is made in, where it names one.
     pub proof: Option<PathBuf>,
+    /// Whether it takes a folder as it stands, with what HEAD does not hold.
+    pub allow_dirty: bool,
+}
+
+/// What a record says of the git commit that its files are, where they are one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(in crate::tree) struct OfGit {
+    /// The commit's id.
+    pub commit: Option<String>,
+    /// The branch that the tree follows.
+    pub reference: Option<Vec<u8>>,
+    /// The git that read it.
+    pub git_version: Option<String>,
 }
 
 /// Where a run stood as it met what the check for secrets found.
@@ -454,7 +475,7 @@ fn told_names<'n>(source: &'n Source, ground: &'n Ground) -> Vec<&'n [u8]> {
 pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<String, LinkSpan>, bounds: &Bounds) -> Result<Plan, Past> {
     let arms = Arms::of(&source.left_out);
     let entries = &source.entries;
-    let Secrets { matches, let_pass, lines, not_judged, not_looked_into, unprinted, .. } = Secrets::of(&source, terms);
+    let Secrets { matches, let_pass, lines, not_judged, not_looked_into, in_private, unprinted, .. } = Secrets::of(&source, terms);
     // A name that holds a secret is spelled nowhere, by no refusal either.
     let in_names = said::Struck::of(matches.iter().filter_map(Match::in_a_name).chain(let_pass.iter().filter_map(LetPass::in_a_name)));
     // Nor by a line that is given to be typed: the folder that was named can stand
@@ -507,6 +528,7 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
     let paths: BTreeSet<&[u8]> = entries.iter().filter(|entry| matches!(entry.content, Content::File { .. })).map(|entry| entry.path.as_bytes()).collect();
     Ok(Plan {
         of_commit: statement::commit_of(&source.origin).map(|commit| commit.id.to_string()),
+        recorded: None,
         published: terms.published,
         label: terms.label.to_vec(),
         arms,
@@ -530,12 +552,14 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         division,
         typed: terms.typed.clone(),
         since: None,
+        in_private,
         unprinted,
         hidden,
         rule: terms.rule.clone(),
         named: terms.named,
         given: Given::default(),
         goes_on_with: None,
+        of_look: None,
         so_far: Vec::new(),
         out: 0,
         rest_stops: false,
@@ -605,6 +629,8 @@ struct Secrets {
     failed: Vec<(Place, Option<Secret>)>,
     not_judged: Vec<Unjudged>,
     not_looked_into: Vec<Unlooked>,
+    /// The kinds that stand in the folder's own name, where that goes out nowhere.
+    in_private: Vec<Kind>,
     /// The places among the entries of what holds one or could not be judged,
     /// what a line lets pass among them.
     unprinted: BTreeSet<usize>,
@@ -623,8 +649,17 @@ impl Secrets {
         if folder.is_none_or(|name| name != terms.label) {
             secrets.name(terms.own, terms.label, "the tree's name".to_string());
         }
-        if let Some(name) = folder {
-            secrets.name(terms.own, name, "the folder's name".to_string());
+        match folder {
+            // At a project that is called otherwise it goes out nowhere: it stands in the
+            // private draft, and is told and stops nothing (TREE-RECORD-1771).
+            Some(name) if terms.published && name != terms.label => {
+                let found = look_at_name(terms.own, name).unwrap_or_default();
+                secrets.in_private.extend(found.into_iter().map(|found| found.kind));
+            }
+            Some(name) => {
+                secrets.name(terms.own, name, "the folder's name".to_string());
+            }
+            None => {}
         }
         if let Some(reference) = statement::commit_of(&source.origin).and_then(|commit| commit.reference) {
             secrets.name(terms.own, reference, "the branch's name".to_string());

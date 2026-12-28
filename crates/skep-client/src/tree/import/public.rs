@@ -12,7 +12,9 @@
 //! it has read off the board, and until then nothing at all ([`Stands`]). So a count
 //! that was not read is none, in the words and in the document, and "nothing was
 //! published" stands only where the account's projects were read, those that it gave
-//! up among them, and none of this commit is there.
+//! up among them, and none of this commit is there. And a project that a run met, and
+//! did not make, is never told as a page of this run's: a folder can be another one's,
+//! which stands whole and public.
 //!
 //! **Of a write with no answer it is said that it is not known**, by what it was to
 //! make: a part of the record, a page, or the project's place on the list.
@@ -45,6 +47,9 @@ pub(super) enum Stands {
     NotRead,
     /// None that an earlier run left: whatever stands this run made.
     OfThisRun,
+    /// None of this import that is known: the folder is of a published project which it is
+    /// not of, or is not known to be.
+    Another,
     /// One whose import stopped, and that has words: how far they go is known once
     /// it was read.
     Stopped,
@@ -78,10 +83,14 @@ pub struct Public {
     pub pages: Option<u64>,
     /// How many files are to have one: a symlink has none.
     pub of_pages: Option<u64>,
-    /// How many positions stand in the draft and are not public.
+    /// How many positions stand in the draft and are not public, the list of what was
+    /// taken of a folder among them.
     pub staged: Option<u64>,
     /// Whether those were counted off the draft, words of another hand among them.
     counted: bool,
+    /// How many positions at the draft's beginning are the list of what was taken of a
+    /// folder: none of a commit's.
+    pub(super) lists: u64,
     /// The staging draft, where one was made or found.
     pub draft: Option<String>,
     /// The empty pages that are listed as projects and that an earlier run of this
@@ -90,6 +99,9 @@ pub struct Public {
     /// Whether no other project of this commit is known: none that was given up or taken
     /// off the list, whose words are public still.
     pub(super) alone: bool,
+    /// Whether this run made the project's page: until then a tree that the answer names
+    /// is one that it met, and says nothing of what this import made public.
+    pub(super) made: bool,
     /// Whether the run's own words say already all that is public.
     pub(super) told: bool,
     /// Whether the board trusts the machine that it runs on, by which it is said who
@@ -129,6 +141,12 @@ impl Public {
         *self = Public { import: Of::AProject, stands: Stands::Whole, ..self.anew() };
     }
 
+    /// Notes that the folder is of a published project which this import is not of, or is
+    /// not known to be: that one is public, and nothing of it is this run's or was counted.
+    pub(super) fn is_anothers(&mut self) {
+        *self = Public { stands: Stands::Another, ..self.anew() };
+    }
+
     /// Notes that all that is known of a project that was given up is said already, and
     /// nothing of it counted.
     pub(super) fn was_given_up(&mut self) {
@@ -161,9 +179,9 @@ impl Public {
     }
 
     /// Notes the staging draft of this run, and how many positions of the record it
-    /// has there that are not public.
+    /// has there that are not public, beside the list ahead of them.
     pub(super) fn stages(&mut self, draft: &str, width: u64) {
-        (self.draft, self.staged, self.counted) = (Some(draft.to_string()), Some(width), false);
+        (self.draft, self.staged, self.counted) = (Some(draft.to_string()), Some(width + self.lists), false);
     }
 
     /// Returns whether all that is said of what is public was read.
@@ -171,7 +189,7 @@ impl Public {
         match self.stands {
             Stands::NotRead => false,
             Stands::Stopped => self.words.is_some() && self.pages.is_some() && self.staged.is_some(),
-            Stands::OfThisRun | Stands::Whole | Stands::GivenUp => true,
+            Stands::OfThisRun | Stands::Another | Stands::Whole | Stands::GivenUp => true,
         }
     }
 
@@ -206,8 +224,10 @@ impl Public {
     pub(super) fn said(&self, tree: Option<&str>, listed: bool, record: Option<&str>, unanswered: Option<Makes>) -> Vec<String> {
         let mut said = match (self.stands, tree) {
             (Stands::NotRead, _) => vec![THIS_RUN.to_string(), NOT_READ.to_string()],
-            (Stands::Whole, tree) => vec![format!("The project {}, of this commit, is whole, and is public for good.", tree.unwrap_or_default())],
+            (Stands::Whole, tree) => vec![format!("The project {} is whole, and is public for good.", tree.unwrap_or_default())],
+            (Stands::Another, Some(tree)) => vec![THIS_RUN.to_string(), format!("The project {tree}, which this folder is of, is public for good.")],
             (_, None) => self.before_a_page(unanswered),
+            (Stands::OfThisRun, _) if !self.made => self.before_a_page(unanswered),
             (_, Some(tree)) if self.has_words() => self.words_said(tree, record, unanswered),
             (_, Some(tree)) => vec![empty_page(tree, listed, unanswered)],
         };
@@ -275,22 +295,24 @@ impl Public {
     /// Says what stays in the private draft for good, and who can read it.
     pub(super) fn stays_private(&self, unanswered: Option<Makes>) -> Option<String> {
         let draft = self.draft.as_ref()?;
-        let words = match (self.staged?, unanswered) {
+        const LIST: &str = "the list of the folder's files, each by its path, its size and a fingerprint";
+        let words = match (self.staged?.saturating_sub(self.lists), unanswered) {
             (0, Some(Makes::Words)) => "whether it holds words of the project that are not public is not known, since the write that puts them there has no answer".to_string(),
+            (0, _) if self.lists > 0 => format!("it holds {LIST}, and none of their words"),
             (0, _) => return None,
             (n, Some(Makes::Part)) => format!("it holds {n} positions of the project's words, and whether they are public by now is not known, since the write that publishes them has no answer"),
+            (n, _) if self.lists > 0 => format!("it holds {LIST}, and {n} positions{} that are not public", if self.counted { "" } else { " of the project's words" }),
             (n, _) if self.counted => format!("it holds {n} positions that are not public"),
             (n, _) => format!("it holds {n} positions of the project's words that are not public"),
         };
         Some(format!("The draft {draft} stays on this board for good, private: {words}. {}", sentence(&format!("{} can read it", who_reads(self.trusts_its_machine)))))
     }
 
-    /// Returns it as the document has it, a null for what was not read; `made` where a
-    /// page of the project stands. Until then none are counted where another project of
-    /// this commit may stand, which was given up: this run has read of none how far it
-    /// came.
-    pub(super) fn value(&self, made: bool) -> Value {
-        let counted = made || self.alone || self.stands != Stands::OfThisRun;
+    /// Returns it as the document has it, a null for what was not read. Until a page of
+    /// the project stands none are counted where another project of this commit may
+    /// stand, which was given up: this run has read of none how far it came.
+    pub(super) fn value(&self) -> Value {
+        let counted = self.made || self.alone || self.stands != Stands::OfThisRun;
         json!({
             "positions": self.words.filter(|_| counted),
             "of": self.of,
@@ -303,6 +325,7 @@ impl Public {
             "of_pages": self.of_pages,
             "staged": self.staged,
             "draft": self.draft,
+            "draft_lists_the_folder": self.lists > 0,
         })
     }
 }
@@ -363,7 +386,7 @@ mod tests {
             for untrue in [NOTHING, "No word of the project is public", "empty page"] {
                 assert!(!said.contains(untrue), "`{untrue}` of {said}");
             }
-            let value = public.value(true);
+            let value = public.value();
             assert!(value["staged"].is_null() && value["positions"].as_u64() == public.words && value["pages"].as_u64() == public.pages, "{value}");
         }
     }
@@ -398,16 +421,24 @@ mod tests {
         let mut public = Public::default();
         public.begins(Vec::new());
         assert_eq!(public.said(None, false, None, None), [THIS_RUN], "one that was given up is on no list");
-        assert!(public.value(false)["positions"].is_null() && public.value(true)["positions"] == json!(0));
+        assert!(public.value()["positions"].is_null());
+        // A tree that the run met, and did not make, is no empty page of this import's.
+        assert_eq!(public.said(Some(TREE), false, None, None), [THIS_RUN]);
+        let made = Public { made: true, ..public.clone() };
+        assert!(made.value()["positions"] == json!(0) && said(&made, None).contains("An empty page is public"), "{}", said(&made, None));
+        let mut anothers = public.clone();
+        anothers.is_anothers();
+        assert!(said(&anothers, None).contains("The project 1.0.1.0.65, which this folder is of, is public for good."), "{}", said(&anothers, None));
+        assert!(["positions", "pages", "staged"].iter().all(|count| anothers.value()[*count].is_null()), "{}", anothers.value());
         public.alone = true;
         assert_eq!(public.said(None, false, None, None), [NOTHING]);
-        assert_eq!(public.value(false)["positions"], json!(0));
+        assert_eq!(public.value()["positions"], json!(0));
         public.begins(vec![TREE.to_string()]);
         let said = public.said(None, false, None, None).join(" ");
         assert!(said.contains(TREE) && said.contains("an earlier run of this import may have left it") && !said.contains(NOTHING), "{said}");
         public.stopped(true);
         assert_eq!(public.said(Some(TREE), true, None, None), [format!("An empty page is public, {TREE}, and is listed as a project of yours. No word of the project is public.")]);
         public.stands = Stands::Whole;
-        assert_eq!(public.said(Some(TREE), true, None, None), [format!("The project {TREE}, of this commit, is whole, and is public for good.")]);
+        assert_eq!(public.said(Some(TREE), true, None, None), [format!("The project {TREE} is whole, and is public for good.")]);
     }
 }

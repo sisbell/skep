@@ -9,11 +9,15 @@
 //!
 //! **What it says** (TREE-RECORD-1089, TREE-RECORD-1726, TREE-RECORD-1727,
 //! TREE-RECORD-1735): the act; the source and its outside key, a commit's id,
-//! or for a folder its own name and the SHA-256 of its path; the options and
+//! or for the folder of a look its own name and the SHA-256 of its path; the options and
 //! the rule by which files were left out and classed, whole, so that the same
 //! rule can be applied again from the statement alone; which arms of it left
 //! anything out; the board's bounds the record was cut by; and the crate that
 //! wrote it, with its version and the commit it was built from.
+//!
+//! **Of a published folder it says that the source is a folder, and no more**
+//! (TREE-RECORD-1771): its name and the fingerprint of its path stand in the
+//! project's private draft, with the list of what the plan took.
 //!
 //! **What it never says**: a path of a machine, a remote's address, a name that
 //! was left out, a path of `--per-byte` among them, or how many were
@@ -57,7 +61,7 @@ pub(super) struct Facts<'f> {
 
 /// The commit a source's files are, whole, with its ref and the version of the
 /// git that read it.
-pub(super) struct Commit<'c> {
+pub(in crate::tree) struct Commit<'c> {
     pub id: &'c str,
     /// The full name of its branch, where it came through one.
     pub reference: Option<&'c [u8]>,
@@ -111,8 +115,10 @@ pub(super) fn first_import(facts: &Facts<'_>) -> String {
         Origin::Commit(_) => statement.text(word::SOURCE, word::SOURCE_GIT),
         Origin::Folder(folder) => {
             statement.text(word::SOURCE, word::SOURCE_FOLDER);
-            statement.bytes(word::FOLDER_NAME, &folder.key.name);
-            statement.text(word::FOLDER_PATH_SHA256, &folder.key.path_sha256);
+            if !published {
+                statement.bytes(word::FOLDER_NAME, &folder.key.name);
+                statement.text(word::FOLDER_PATH_SHA256, &folder.key.path_sha256);
+            }
         }
     }
     let commit = commit_of(&source.origin);

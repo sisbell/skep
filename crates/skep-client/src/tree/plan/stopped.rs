@@ -31,8 +31,9 @@ use crate::tree::typed::{pattern_of, Options};
 /// not spelled.
 const FILE: &str = "file ";
 
-/// Beyond how many files a line names a folder in the place of all that it holds.
-const ONE_BY_ONE: usize = 12;
+/// Up to how many files a line names each: beyond it, it names a folder in the place of
+/// all that it holds.
+pub(super) const ONE_BY_ONE: usize = 12;
 
 /// How many of the other files are named that a pattern leaves out too.
 const MOST: usize = 5;
@@ -94,7 +95,7 @@ impl Plan {
             takes.extend(self.source.entries.iter().enumerate().filter(|(k, entry)| !entries.contains(k) && taken.contains(&entry.path)).map(|(k, entry)| (k, &entry.path)));
         }
         let reference = if let Origin::Commit(read) = &self.source.origin { read.reference.as_deref() } else { None };
-        let options = Options { published: self.published, rule: &self.rule, name: self.named.then_some(&self.label[..]), reference, proof: self.given.proof.as_deref() };
+        let options = Options { published: self.published, rule: &self.rule, name: self.named.then_some(&self.label[..]), reference, proof: self.given.proof.as_deref(), allow_dirty: self.given.allow_dirty };
         let line = self.typed.makes_without(options, self.given.plans, &patterns);
         (self.struck().over(&line) == line).then(|| (line, takes.into_values().collect()))
     }
@@ -103,10 +104,10 @@ impl Plan {
     pub(super) fn takes_out_ways(&self) -> Vec<String> {
         let names_a_commit = self.of_commit.as_ref();
         let mut ways = Vec::new();
-        if let Some(commit) = names_a_commit {
-            ways.push(format!("take it out by a new commit, and publish that one. Commit {commit} and those before it hold it still, so this comes after it is useless"));
-        } else {
-            ways.push("take it out of the file, and type the same line again".to_string());
+        match (names_a_commit, self.a_folder().is_some()) {
+            (Some(commit), true) => ways.push(format!("take it out of the file, commit that, and type the same line again. Commit {commit} and those before it hold it still, so do this only once the secret is useless")),
+            (Some(commit), false) => ways.push(format!("take it out by a new commit, and publish that one. Commit {commit} and those before it hold it still, so do this only once the secret is useless")),
+            (None, _) => ways.push("take it out of the file, and type the same line again. Where a commit holds it too, do this only once the secret is useless".to_string()),
         }
         if self.goes_on_with.is_some() {
             ways.push("the import goes on under the options that it was begun with, so it cannot leave the file out now: give it up by the line above, and publish anew without the file".to_string());
@@ -117,7 +118,7 @@ impl Plan {
             let (it, what) = if entries.len() == 1 { ("it", "that file") } else { ("them", "those files") };
             let goes_on = match names_a_commit {
                 Some(commit) => format!("The import then goes on without {it}. For a secret that still works this is not enough: the record tells every reader the pattern, and names commit {commit}, which holds {it}"),
-                None => format!("The import then goes on without {it}, and the record tells every reader the pattern and nothing else of {it}"),
+                None => format!("The import then goes on without {it}, and the record tells every reader the pattern, and nothing else of {it}. A secret that still works is to be made useless all the same"),
             };
             ways.push(match self.without(&entries) {
                 Some((line, takes)) => {

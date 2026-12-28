@@ -748,7 +748,7 @@ fn a_value_joined_to_its_flag_is_the_flags_value() {
     for bare in [&["import", "/f", "--published", "--yes"][..], &["import", "/f", "--yes", "--published"], &["import", "/f", "--published", "--yes", "ab"]] {
         assert!(refusal(bare).starts_with("`--yes` needs its value joined to it: "), "{bare:?}: {}", refusal(bare));
     }
-    for (apart, other) in [("--yes=ab", "--private"), ("--yes=ab", "--dry-run"), ("--ref=main", "--private"), ("--proof=/p", "--private")] {
+    for (apart, other) in [("--yes=ab", "--dry-run"), ("--ref=main", "--private"), ("--proof=/p", "--private")] {
         assert!(refusal(&["import", "/f", "--git", "HEAD", other, apart]).contains("belong to two forms of `import`"), "{apart} {other}");
     }
     assert!(refusal(&["import", "/f", "--published", "--ref", "main"]).contains("`--ref` belongs to `import --git`"));

@@ -20,7 +20,7 @@ use crate::board::frames::{self, MAX_WIRE_LIST, T_AUTHOR, T_PATH, T_PIECE, T_REP
 use crate::board::{image_pass, link_value, link_values, read_list, testimony, whole_image, LinkSpan, LinkValue, Pass, Rejection, Testimony, T_RETRACTION};
 use crate::hex;
 use crate::meta::{self, content, own_document, Link, WordsFault};
-use crate::publication::StoredIspan;
+use crate::publication::{StoredIspan, SOURCE_TOOK};
 use crate::tree::names::{reusable, Entry, Reusable};
 use crate::tree::source::class::{Arm, Arms, BINARY_FIRST_BYTES};
 use crate::tree::source::shown;
@@ -185,6 +185,20 @@ pub enum OutsideKey {
     },
 }
 
+impl OutsideKey {
+    /// Reads the key of the folder that `value` gives, the first atom of the list of
+    /// what an import took of it; `None` where it is no such atom, or gives none.
+    pub(in crate::tree) fn in_a_list(value: &[u8]) -> Option<OutsideKey> {
+        let value: Value = serde_json::from_slice(value).ok()?;
+        let name = match &value[statement::FOLDER_NAME] {
+            Value::String(text) => text.as_bytes().to_vec(),
+            _ => twin_of(&value[format!("{}{}", statement::FOLDER_NAME, statement::HEX)])?,
+        };
+        let path_sha256 = value[statement::FOLDER_PATH_SHA256].as_str().filter(|digest| digest.len() == 64)?.to_string();
+        (value["type"] == SOURCE_TOOK && value["part"] == 1).then_some(OutsideKey::Folder { name, path_sha256 })
+    }
+}
+
 /// What the person who made a record asked for, and what the board then took
 /// (TREE-RECORD-1738, TREE-RECORD-1091).
 ///
@@ -240,8 +254,12 @@ pub struct Statement {
     /// Where the tree's line of commits begins.
     pub start: Option<Start>,
     /// What the act took its files from; `None` where it took none, does not
-    /// say, or names a kind this reader does not know.
+    /// say, or names a kind this reader does not know, and of a published folder
+    /// ([`Statement::from_a_folder`]).
     pub key: Option<OutsideKey>,
+    /// Whether it took them from a folder. A published statement says that much and
+    /// no more: which folder, the tree's own private draft says (TREE-RECORD-1771).
+    pub from_a_folder: bool,
     /// What the person asked for.
     pub options: Options,
     /// The arms of the rule that left anything out (TREE-RECORD-1072).
@@ -284,6 +302,12 @@ pub enum StatementFault {
         /// The member.
         name: &'static str,
     },
+    /// It says that the tree was made of a folder, and the tree's private draft, which
+    /// alone says of which, does not.
+    Folder {
+        /// That draft, where one is found.
+        draft: Option<String>,
+    },
 }
 
 impl fmt::Display for StatementFault {
@@ -295,6 +319,8 @@ impl fmt::Display for StatementFault {
             StatementFault::Type { says: Some(says) } => write!(f, "is of the type `{}`, and no snapshot's", shown(says.as_bytes())),
             StatementFault::Type { says: None } => f.write_str("names no type"),
             StatementFault::Member { name } => write!(f, "holds a `{name}` that does not read"),
+            StatementFault::Folder { draft: Some(draft) } => write!(f, "says that it was made of a folder, and the private draft {draft}, which alone says of which, does not say it"),
+            StatementFault::Folder { draft: None } => f.write_str("says that it was made of a folder, and the private draft that alone says of which is not found"),
         }
     }
 }
@@ -326,14 +352,20 @@ impl Statement {
         let key = match text(statement::SOURCE)? {
             Some(statement::SOURCE_GIT) => Some(OutsideKey::Commit { id: commit.clone().ok_or(StatementFault::Member { name: statement::COMMIT })? }),
             Some(statement::SOURCE_FOLDER) => {
-                let name = bytes(statement::FOLDER_NAME)?.ok_or(StatementFault::Member { name: statement::FOLDER_NAME })?;
-                let path_sha256 = text(statement::FOLDER_PATH_SHA256)?.filter(|digest| digest.len() == 64).ok_or(StatementFault::Member { name: statement::FOLDER_PATH_SHA256 })?;
-                Some(OutsideKey::Folder { name, path_sha256: path_sha256.to_string() })
+                let (name, digest) = (bytes(statement::FOLDER_NAME)?, text(statement::FOLDER_PATH_SHA256)?);
+                if name.is_none() && digest.is_none() && members.get(statement::PUBLISHED) == Some(&Value::Bool(true)) {
+                    None
+                } else {
+                    let name = name.ok_or(StatementFault::Member { name: statement::FOLDER_NAME })?;
+                    let path_sha256 = digest.filter(|digest| digest.len() == 64).ok_or(StatementFault::Member { name: statement::FOLDER_PATH_SHA256 })?;
+                    Some(OutsideKey::Folder { name, path_sha256: path_sha256.to_string() })
+                }
             }
             // A source of a kind this reader does not know has no key it can
             // name, and the rest of the statement still reads.
             Some(_) | None => None,
         };
+        let from_a_folder = text(statement::SOURCE)? == Some(statement::SOURCE_FOLDER);
         let flag = |name: &'static str| held(name).map(|value| value.as_bool().ok_or(StatementFault::Member { name })).transpose();
         let list = |name: &'static str| held(name).map(|value| list_of(name, value).ok_or(StatementFault::Member { name })).transpose();
         let options = Options {
@@ -348,7 +380,7 @@ impl Statement {
         let git_version = text(statement::GIT_VERSION)?.map(str::to_string);
         let by = text(statement::BY)?.map(str::to_string);
         let unknown = members.iter().filter(|(name, value)| !goes_by(name, value)).map(|(name, _)| name.clone()).collect();
-        Ok(Statement { act, commit, reference, start, key, options, left_out, base, git_version, by, unknown })
+        Ok(Statement { act, commit, reference, start, key, from_a_folder, options, left_out, base, git_version, by, unknown })
     }
 
     /// Returns what the record of a first import says it was made of, and the
@@ -357,8 +389,8 @@ impl Statement {
     pub fn key_alone(bytes: &[u8]) -> (Option<OutsideKey>, Option<String>) {
         let Ok(Value::Object(mut members)) = serde_json::from_slice(bytes) else { return (None, None) };
         let by = members.get(statement::BY).and_then(Value::as_str).map(str::to_string);
-        let names = [statement::TYPE, statement::SOURCE, statement::COMMIT, statement::FOLDER_NAME, statement::FOLDER_PATH_SHA256];
-        members.retain(|name, _| names.contains(&name.trim_end_matches(statement::HEX)));
+        let names = [statement::TYPE, statement::SOURCE, statement::COMMIT, statement::FOLDER_NAME, statement::FOLDER_PATH_SHA256, statement::PUBLISHED];
+        members.retain(|name, value| names.contains(&name.trim_end_matches(statement::HEX)) && (name != statement::PUBLISHED || value.is_boolean()));
         let key = Statement::of(Value::Object(members).to_string().as_bytes()).ok().and_then(|statement| statement.key);
         (key, by)
     }

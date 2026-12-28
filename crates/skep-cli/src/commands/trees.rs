@@ -43,7 +43,7 @@ use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
 use skep_client::halt::Halt;
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::store::FileStore;
-use skep_client::tree::home::{self, stated, ways_on, Listed, TypedIn, WaysOn};
+use skep_client::tree::home::{self, stated, ways_on, with_their_folders, Listed, TypedIn, WaysOn};
 use skep_client::tree::plan::said::{self, document_without_secrets, without_secrets};
 use skep_client::tree::read::{Reached, Reader, Refusal};
 use skep_client::tree::record;
@@ -155,7 +155,10 @@ fn read(reader: &Reader<'_>, account: String, own: Option<&str>, settings: &Sett
     let short: Vec<usize> = (0..listed.len()).filter(|k| listed[*k].came.is_stopped()).collect();
     let mut stopped: Vec<Listed> = short.iter().map(|k| listed[*k].clone()).collect();
     home::newest_writes(reader, &account, &mut stopped)?;
-    let states = if own == Some(&account) { stated(reader, &stopped)? } else { Vec::new() };
+    let mut states = if own == Some(&account) { stated(reader, &stopped)? } else { Vec::new() };
+    if own == Some(&account) {
+        with_their_folders(reader, &account, &stopped, &mut states)?;
+    }
     let mut ways: Vec<Option<WaysOn>> = listed.iter().map(|_| None).collect();
     for (n, k) in short.into_iter().enumerate() {
         ways[k] = states.get(n).and_then(|stated| ways_on(&stopped[n], stated.as_ref(), settings));

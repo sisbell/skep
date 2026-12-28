@@ -42,6 +42,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use super::statement::{arm_word, commit_of};
+use super::stopped::ONE_BY_ONE;
 use super::uploads::Room;
 use super::{Plan, THE_PATH, THE_TARGET};
 use crate::hex;
@@ -52,7 +53,7 @@ use crate::sheet::shell_word;
 use crate::tree::home::{Came, Listed, Moment};
 use crate::tree::read::Reached;
 use crate::tree::source::class::{IgnoredBy, LeftOut, Why};
-use crate::tree::source::folder::{named_whole, By, Folder, Head, WorkTree};
+use crate::tree::source::folder::{named_whole, By, Folder, Head, Listing, WorkTree};
 use crate::tree::source::{shown, Content, Entry, Origin};
 use crate::tree::statement as word;
 
@@ -239,7 +240,7 @@ impl Plan {
             Some(_) if self.published => format!("This import goes on: its project, called {}, will have {}, {}, as they were when it began.", shown(&self.label), files(self.source.entries.len() as u64), bytes(self.size())),
             Some(_) => format!("This import goes on: its look, called {}, has {}, {}, as they were when it began.", shown(&self.label), files(self.source.entries.len() as u64), bytes(self.size())),
         }];
-        if self.publishes_a_commit() {
+        if self.publishes() {
             // Each file by itself, and the lines of the choice behind them, next to
             // the yes: a terminal shows the end of what was printed.
             lines.extend(self.files());
@@ -301,29 +302,17 @@ impl Plan {
         }
         let mut lines = Vec::new();
         lines.extend(self.writes_to());
-        if self.published {
-            lines.push("Published: anyone can read it, and it can never be taken back.".to_string());
-            lines.extend(self.public_record());
-            lines.extend(self.followed());
-            lines.push(self.emails());
-        } else {
-            lines.push(self.private());
-            lines.push(TO_SHOW_IT.to_string());
-            lines.extend(self.readers());
-            lines.push(self.where_it_stops());
-        }
+        lines.push(self.private());
+        lines.push(TO_SHOW_IT.to_string());
+        lines.extend(self.readers());
+        lines.push(self.where_it_stops());
         if self.since.is_none() {
             lines.extend(self.trees());
         }
         lines.extend(self.uploaded());
         lines.extend(self.unfinished());
-        match (&self.editions, &self.told.bound) {
-            // No edition is made of a look's record (TREE-RECORD-1752).
-            _ if !self.published => lines.push(format!("Its record is one private draft, of {}.", several(self.words.positions, "position", "positions"))),
-            (Some(editions), _) => lines.push(format!("Its record has {}, in {}.", several(self.words.positions, "position", "positions"), several(editions.len() as u64, "edition", "editions"))),
-            (None, Err(why)) => lines.push(format!("How many editions its record takes is not known: {why}.")),
-            (None, Ok(_)) => {}
-        }
+        // No part of a look's record goes out (TREE-RECORD-1752).
+        lines.push(format!("Its record is one private draft, of {}.", several(self.words.positions, "position", "positions")));
         match (&self.since, &self.source.origin) {
             // What the folder is by now is no word on what the look holds.
             (Some(since), _) => lines.extend(since.beside_it()),
@@ -384,7 +373,8 @@ impl Plan {
                 if let Some(first) = named.get_mut(..1) {
                     first.make_ascii_uppercase();
                 }
-                Some(format!("{named} {} a grant of this whole account and can read the look from its first word.", told(readers.len() as u64, "holds", "hold")))
+                let waits = if self.read_at_once_by().is_empty() { "" } else { " What was read by then no end of the grant takes back, so this import waits for a yes. To let nothing of it be read so, end the grant first: `skep share --list` names it, and `skep share --revoke <the grant>` ends it." };
+                Some(format!("{named} {} a grant of this whole account and can read the look from its first word.{waits}", told(readers.len() as u64, "holds", "hold")))
             }
         }
     }
@@ -441,54 +431,6 @@ impl Plan {
         lines
     }
 
-    /// Says what a published record tells every reader.
-    fn public_record(&self) -> Option<String> {
-        let mut tells = Vec::new();
-        if !self.exclude.is_empty() {
-            tells.push(format!("the patterns you left files out by, {}, and a pattern can itself give a file's name", paths(&self.exclude)));
-        }
-        if let Origin::Folder(folder) = &self.source.origin {
-            tells.push(format!("this folder's name, {}, and a fingerprint of its path", shown(&folder.key.name)));
-        }
-        if let Some(commit) = commit_of(&self.source.origin) {
-            let mut named = vec![format!("the commit, {}", commit.id)];
-            named.extend(commit.reference.map(|reference| format!("its branch, {}", shown(reference))));
-            named.extend(commit.git_version.map(|version| format!("git's version, {version}")));
-            let last = if named.len() > 1 { named.pop() } else { None };
-            tells.push(named.join(", ") + &last.map_or_else(String::new, |last| format!(", and {last}")));
-        }
-        if !self.arms.is_empty() {
-            let arms: Vec<&str> = self.arms.iter().map(arm_word).collect();
-            tells.push(format!("that something was left out, and by which part of the rule: {}, with no number and no name", arms.join(", ")));
-        }
-        let last = tells.pop()?;
-        let mut line = "The record will say, to every reader and for good: ".to_string();
-        for tell in &tells {
-            let _ = write!(line, "{tell}; ");
-        }
-        let and = if tells.is_empty() { "" } else { "and " };
-        Some(format!("{line}{and}{last}."))
-    }
-
-    /// Says who chooses, by a branch, what a tree that follows it publishes.
-    fn followed(&self) -> Option<String> {
-        let reference = commit_of(&self.source.origin)?.reference?;
-        Some(format!(
-            "This tree will follow {}. Whoever can write to that branch, an agent of yours among them, then chooses what each sync publishes in your name, for good, with only the check for secrets between. No limit you set on what an agent publishes holds back what it puts there.",
-            shown(reference)
-        ))
-    }
-
-    /// Says how many e-mail addresses would be published.
-    fn emails(&self) -> String {
-        let n = self.addresses;
-        let mut line = format!("{} {} in these files, and will be published as {}.", several(n, "e-mail address", "e-mail addresses"), told(n, "stands", "stand"), told(n, "it stands", "they stand"));
-        if self.uploads.files > 0 {
-            line += " The files sent by upload were not searched for addresses.";
-        }
-        line
-    }
-
     /// Says what goes by the upload, and what that leaves the account.
     pub(super) fn uploaded(&self) -> Vec<String> {
         let uploads = &self.uploads;
@@ -533,7 +475,7 @@ impl Plan {
     }
 
     /// Says by what a folder was read, and how it stands to its commit.
-    fn folder(&self, folder: &Folder) -> Vec<String> {
+    pub(super) fn folder(&self, folder: &Folder) -> Vec<String> {
         let mut lines = Vec::new();
         let at = shown(folder.real.as_os_str().as_encoded_bytes());
         match &folder.by {
@@ -615,7 +557,7 @@ impl Plan {
     pub(super) fn names(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Origin::Folder(folder) = &self.source.origin {
-            if std::str::from_utf8(&folder.key.name).is_err() {
+            if !self.published && std::str::from_utf8(&folder.key.name).is_err() {
                 lines.push(format!("This folder's name is not UTF-8, and the record holds it in hexadecimal: {}.", hex::encode(&folder.key.name)));
             }
         }
@@ -655,7 +597,7 @@ impl Plan {
 
     /// Returns the lines said before the act, in their order.
     pub fn said(&self) -> Vec<String> {
-        let mut lines = if self.publishes_a_commit() { Vec::new() } else { self.opening() };
+        let mut lines = if self.publishes() { Vec::new() } else { self.opening() };
         lines.extend(self.closing());
         self.struck().over_all(lines)
     }
@@ -666,7 +608,7 @@ impl Plan {
     /// of what is left out gives the arm, the path, a folder's with a slash
     /// after it, and the reason.
     pub fn rows(&self) -> Vec<String> {
-        let mut rows = if self.publishes_a_commit() { Vec::new() } else { self.opening() };
+        let mut rows = if self.publishes() { Vec::new() } else { self.opening() };
         rows.extend(self.files());
         rows.extend(self.left_out());
         rows.extend(self.closing());
@@ -741,6 +683,11 @@ impl Plan {
                 members.insert("git".to_string(), git);
             }
             self.put_what_is_public(members);
+            if !self.read_at_once_by().is_empty() {
+                let digest = self.digest();
+                members.insert("digest".to_string(), json!(digest.as_ref().ok()));
+                members.insert("no_digest".to_string(), json!(digest.err()));
+            }
         }
         self.struck().over_value(&mut document);
         document
@@ -1076,22 +1023,24 @@ pub fn line(listed: &Listed) -> String {
 
 /// Says how the files stand to the commit HEAD names (SOURCE-CLIENT-1316 to
 /// SOURCE-CLIENT-1318, SOURCE-CLIENT-1703, SOURCE-CLIENT-1704).
-fn against(head: &Head, tree: &WorkTree, published: bool) -> Vec<String> {
+pub(super) fn against(head: &Head, tree: &WorkTree, published: bool) -> Vec<String> {
+    // Whoever is refused, or is to say yes, is told each file by its own name.
+    let named = |listing: &Listing| paths(if published && listing.len() <= ONE_BY_ONE { &listing.every } else { &listing.named });
     let mut lines = Vec::new();
     let come = if published { "be published" } else { "come in" };
     let changed = head.changed.len() as u64;
     let mut line = format!("{} {} from commit {}.", files(changed), told(changed, "differs", "differ"), head.commit);
     if !head.edited.is_empty() {
-        let _ = write!(line, " Edited here, {} of them: {}.", head.edited.len(), paths(&head.edited.named));
+        let _ = write!(line, " Edited here, {} of them: {}.", head.edited.len(), named(&head.edited));
     }
     if !head.new.is_empty() {
-        let _ = write!(line, " Not in it at all, {}: {}.", files(head.new.len() as u64), paths(&head.new.named));
+        let _ = write!(line, " Not in it at all, {}: {}.", files(head.new.len() as u64), named(&head.new));
     }
     if !head.lacks.is_empty() {
-        let _ = write!(line, " In it, and not in this folder: {}.", paths(&head.lacks.named));
+        let _ = write!(line, " In it, and not in this folder: {}.", named(&head.lacks));
     }
     if !tree.absent.is_empty() {
-        let _ = write!(line, " Tracked by git, and in neither: {}.", paths(&tree.absent.named));
+        let _ = write!(line, " Tracked by git, and in neither: {}.", named(&tree.absent));
     }
     lines.push(line);
     let converted = head.converted.len() as u64;
@@ -1103,22 +1052,22 @@ fn against(head: &Head, tree: &WorkTree, published: bool) -> Vec<String> {
         ));
     }
     if !head.hidden.is_empty() {
-        lines.push(format!("Edited here, and git was told not to show it: {}.", paths(&head.hidden.named)));
+        lines.push(format!("Edited here, and git was told not to show it: {}.", named(&head.hidden)));
     }
     if !head.filtered.is_empty() {
         lines.push(format!(
             "Nobody knows whether a filter alone made these differ or an edit did, since skep runs no filter that the repository names: {}. Their bytes as they stand here would {come}, any secret that the filter keeps out of git among them; `--git HEAD` brings in what git stores of them.",
-            paths(&head.filtered.named)
+            named(&head.filtered)
         ));
     }
     if !head.hidden_filtered.is_empty() {
-        lines.push(format!("Differs here, and git was told not to show it; whether it is an edit is not known: {}.", paths(&head.hidden_filtered.named)));
+        lines.push(format!("Differs here, and git was told not to show it; whether it is an edit is not known: {}.", named(&head.hidden_filtered)));
     }
     for (path, said) in &head.unasked {
         lines.push(format!("{} differs, and git did not say what it would store of it, so whether it was edited is not known: {}", shown(path), sentence(said.trim())));
     }
     if !head.for_a_submodule.is_empty() {
-        lines.push(format!("The commit has a submodule where these stand, and they come in: {}.", paths(&head.for_a_submodule.named)));
+        lines.push(format!("The commit has a submodule where these stand, and they come in: {}.", named(&head.for_a_submodule)));
     }
     lines
 }

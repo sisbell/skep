@@ -2,12 +2,14 @@
 //! and where it has nothing, and what its digest stands for.
 
 use super::*;
+use crate::tree::source::commit::Committed;
 use crate::allow::Lines;
 use crate::tree::home::Came;
-use crate::tree::plan::tests::{binary, committed, file, left, link, listed, read_back, source, told_of, Asked, AFTERNOON, COMMIT};
+use crate::tree::plan::tests::{binary, committed, file, head, left, link, listed, plain, read_back, source, told_of, work_tree, Asked, AFTERNOON, COMMIT};
 use crate::tree::plan::{Ground, Named, Told};
 use crate::tree::read::Reached;
 use crate::tree::source::class::{IgnoredBy, Rule};
+use crate::tree::source::folder::{Folder, Head, Listing};
 use crate::tree::source::tests::excluding;
 use crate::tree::source::Source;
 
@@ -168,9 +170,10 @@ fn a_project_that_follows_a_branch_says_what_that_brings_and_the_other_way() {
     let plan = asked(publishing()).plan(main());
     assert!(line(&plan, "This project will follow refs/heads/main").contains("chooses what each sync publishes in your name"));
     line(&plan, "only when somebody runs `skep sync`, which this build does not have yet");
-    assert!(line(&plan, "no change can be begun in it in skep").contains("which this build does not have yet"));
-    line(&plan, "With each later commit go public");
-    let other = line(&plan, "The other project, which follows no branch");
+    assert!(line(&plan, "no change can be begun in it in skep").contains("is an act that this build does not have yet"));
+    // It is no act of a commit's: somebody has to sync.
+    line(&plan, "Whoever syncs it later publishes, for good, each commit that has come since");
+    let other = line(&plan, "To have the project follow no branch instead");
     assert!(other.contains(&format!("--git {COMMIT} --published")) && !other.contains("--ref"), "{other}");
     for part in ["pushed", "will follow no branch", "names no judge"] {
         silent(&plan, part);
@@ -199,21 +202,21 @@ fn a_project_that_follows_none_says_what_keeps_it_from_one() {
         line(&plan, &format!("This project will follow no branch, {why}"));
         line(&plan, "No edit made in skep to one of these files is published by itself");
         line(&plan, "This project names no judge yet");
-        let other = line(&plan, "The other project, which follows a branch");
+        let other = line(&plan, "To have the project follow a branch instead");
         assert!(other.contains(&format!("--git {COMMIT}")) && other.contains("--ref refs/heads/main"), "{other}");
-        for part in ["skep sync`, which", "With each later commit"] {
+        for part in ["skep sync`, which", "Whoever syncs it later"] {
             silent(&plan, part);
         }
     }
     let plan = asked(Publishing { branches: Ok(Branches::default()), ..publishing() }).plan(by_its_id(two_files()));
-    assert!(line(&plan, "The other project, which follows a branch").contains("none here does"));
+    assert!(line(&plan, "To have the project follow a branch instead").contains("none here does"));
 }
 
 /// The other project is made under the options and the name that this line gave.
 #[test]
 fn the_line_of_the_other_project_keeps_what_this_one_was_given() {
     let asked = Asked { rule: excluding(&["*.log"]), label: b"named".to_vec(), named: true, ..asked(publishing()) };
-    let other = line(&asked.plan(main()), "The other project, which follows no branch");
+    let other = line(&asked.plan(main()), "To have the project follow no branch instead");
     assert!(other.contains("--exclude '*.log'") && other.contains("--name named"), "{other}");
 }
 
@@ -250,13 +253,13 @@ fn each_project_that_may_be_this_one_is_told_by_what_it_is() {
         silent(&plan, part);
     }
     let whole = || Came::Finished { snapshot: "1.1.0.7.0.9.0.2.9".to_string(), at: Some(70) };
-    let other = |name: Option<&str>, came: Came, stands: Stands, commit: Option<&str>, held_here: bool| Other { listed: listed(9, true, name, came), stands, commit: commit.map(str::to_string), held_here };
+    let other = |name: Option<&str>, came: Came, stands: Stands, commit: Option<&str>, held_here: bool| Other { listed: listed(9, true, name, came), stands, commit: commit.map(str::to_string), held_here, made_of: None, by_its_record: false };
     let said = |other: Other| asked(Publishing { others: Ok(vec![other]), ..publishing() }).plan(main());
     let gives_up = "`skep import --abandon --tree 1.1.0.7.0.9`";
 
     let plan = said(other(Some("mine"), whole(), Stands::Whole, Some(COMMIT), true));
     let first = line(&plan, "Your published project mine (1.1.0.7.0.9)");
-    assert!(first.contains("`skep sync 1.1.0.7.0.9`, which this build does not have yet") && first.contains("with every word published again"), "{first}");
+    assert!(first.contains("`skep sync 1.1.0.7.0.9`, which would, is an act that this build does not have") && first.contains("with every word published again"), "{first}");
     assert_eq!(choice(&plan)[0], first, "it stands ahead of everything else");
     let stopped = |held| line(&said(other(Some("mine"), Came::Short(Reached::Label), Stands::Stopped, Some(ANOTHER), held)), "stopped with words of it public");
     assert!(stopped(true).contains(&format!("--git {ANOTHER} --continue")) && stopped(true).contains(gives_up), "{}", stopped(true));
@@ -294,7 +297,7 @@ fn what_a_stop_leaves_and_how_a_file_is_taken_out_are_told_and_the_private_way_l
     assert!(line(&plan, "A stop leaves public what was published by then").contains(&format!("--git {COMMIT} --continue")));
     line(&plan, "an empty page may stay listed as a project");
     let follows = line(&plan, "should not have gone out");
-    assert!(follows.contains("on the branch") && follows.contains("does not have that act yet") && follows.contains("stays readable"), "{follows}");
+    assert!(follows.contains("on the branch") && follows.contains("Nothing in this build takes a file out of the project") && follows.contains("stays readable"), "{follows}");
     let none = line(&asked(publishing()).plan(by_its_id(two_files())), "should not have gone out");
     assert!(none.contains(&format!("--git {COMMIT} --exclude <the file> --replace")) && none.contains("stays readable"), "{none}");
     assert!(choice(&plan).last().expect("lines").starts_with("What can be done instead: `--private`"), "{:?}", choice(&plan).last());
@@ -363,7 +366,7 @@ fn a_digest_stands_for_all_that_the_yes_is_given_to() {
     others.push(("the board", board("http://127.0.0.1:4000", "cd".repeat(32))));
     others.push(("a copy of the board", board("http://127.0.0.1:4001", "ab".repeat(32))));
     let beside = |stands: Stands, commit: &str, name: &str| {
-        let other = Other { listed: listed(9, true, Some(name), Came::Short(Reached::Label)), stands, commit: Some(commit.to_string()), held_here: true };
+        let other = Other { listed: listed(9, true, Some(name), Came::Short(Reached::Label)), stands, commit: Some(commit.to_string()), held_here: true, made_of: None, by_its_record: false };
         digest(&asked(Publishing { others: Ok(vec![other]), ..publishing() }).plan(main()))
     };
     others.push(("a project beside it", beside(Stands::Stopped, COMMIT, "mine")));
@@ -389,7 +392,7 @@ fn a_digest_stands_for_all_that_the_yes_is_given_to() {
     let run = |came: Came, at: u64| {
         let mut listed = listed(9, true, Some("mine"), came);
         listed.newest = Some(crate::tree::home::Moment { at, time: Some(AFTERNOON + at) });
-        let other = Other { listed, stands: Stands::Stopped, commit: Some(COMMIT.to_string()), held_here: true };
+        let other = Other { listed, stands: Stands::Stopped, commit: Some(COMMIT.to_string()), held_here: true, made_of: None, by_its_record: false };
         digest(&asked(Publishing { others: Ok(vec![other]), ..publishing() }).plan(main()))
     };
     assert_eq!(run(Came::Short(Reached::Label), 50), run(Came::Short(Reached::Names), 90));
@@ -440,4 +443,101 @@ fn a_statement_says_nothing_that_the_choice_does_not() {
     let plan = asked(publishing()).plan(main());
     assert_eq!(read_back(&plan.statement)["published"], json!(true));
     assert!(line(&plan, "The record will say").contains(&format!("the commit, {COMMIT}, its branch, refs/heads/main, and git's version, 2.54.0")));
+}
+
+// ── a folder ──────────────────────────────────────────────────────────────
+
+/// A folder at `/somewhere/made`, standing so to a commit, with `files`.
+fn a_checkout(head: Option<Head>, files: Vec<Entry>) -> Source {
+    source(Origin::Folder(work_tree(head)), files)
+}
+
+/// A FOLDER'S PLAN SAYS ALL THAT A COMMIT'S DOES, and what a folder has besides: how it
+/// stands to its commit, that nothing is public before all is gathered, what stays of a
+/// stop, and whose its files are from then on (SOURCE-CLIENT-1795). Where the folder is
+/// its commit, whole, the project follows that branch and git goes on writing the files;
+/// else skep does.
+#[test]
+fn a_folders_plan_says_what_a_commits_does_and_what_the_folder_becomes() {
+    let clean = asked(publishing()).plan(a_checkout(Some(head()), two_files()));
+    let plain = asked(publishing()).plan(source(Origin::Folder(plain()), two_files()));
+    for plan in [&clean, &plain] {
+        for part in ["Every account on this board may link", "The project is called made", "It publishes 2 files", "can change nothing of this project", "stays readable for good", "No word is public before all of them are gathered", "in a private draft: you, your agents", "at this path alone", "skep leaves a folder of its own, `.skep`", "yours alone again once `.skep` is taken out", "What can be done instead: `--private`"] {
+            line(plan, part);
+        }
+        assert!(plan.digest().is_ok(), "{:?}", plan.digest());
+    }
+    assert!(line(&clean, "The files there stay git's to write").contains("refs/heads/main"));
+    line(&clean, "This project will follow refs/heads/main");
+    line(&clean, "0 files differ from commit");
+    assert!(line(&clean, "To have the project follow no branch instead").contains(&format!("skep import /somewhere/made --git {COMMIT} --published")));
+    silent(&clean, "skep's to write");
+    assert!(line(&plain, "the files there are skep's to write").contains("not lost"));
+    assert!(line(&plain, "This project will follow no branch").contains("of no git repository"));
+    line(&plain, "is in no git repository");
+    for part in ["git's to write", "One state comes in, and no history", "--git HEAD"] {
+        silent(&plain, part);
+    }
+    // A later state goes out from a commit, or from a copy: this folder is one project's.
+    assert!(line(&clean, "Meanwhile a later state goes out").contains("--git HEAD --published") && line(&plain, "Meanwhile a later state goes out").contains("`skep import <the copy> --published`"));
+    // Which folder it is the yes is given to too, and nothing public says it.
+    let elsewhere = Folder { key: crate::tree::source::folder::Key::of(b"/elsewhere/made"), ..crate::tree::plan::tests::plain() };
+    assert_ne!(asked(publishing()).plan(source(Origin::Folder(elsewhere), two_files())).digest(), plain.digest());
+}
+
+/// WHAT HEAD DOES NOT HOLD IS REFUSED, each kind of it named, with the line by the commit
+/// ahead of the one that takes the folder as it stands (TREE-RECORD-1869 to 1871); and no
+/// digest is given until the line says that the folder is meant so. What a checkout alone
+/// converted, what the folder lacks and a folder of no repository refuse nothing.
+#[test]
+fn what_head_does_not_hold_is_refused_with_both_ways_on() {
+    let edited = || Listing { every: vec![b"a.txt".to_vec()], named: vec![b"a.txt".to_vec()] };
+    let differs = |head: Head| Head { whole: false, ..head };
+    let refusal = |head: Option<Head>| asked(publishing()).plan(a_checkout(head, two_files())).holds_what_head_lacks();
+    for (what, stands, words) in [
+        ("an edit", Head { changed: vec![b"a.txt".to_vec()], edited: edited(), ..head() }, "with the edits named above"),
+        ("one that git was told not to show", Head { hidden: edited(), ..head() }, "with the edits named above"),
+        ("a file that HEAD lacks", Head { new: edited(), ..head() }, "with the new files named above"),
+        ("a file with a filter", Head { filtered: edited(), ..head() }, "with the files with a filter named above"),
+        ("one that git says nothing of", Head { unasked: vec![(b"a.txt".to_vec(), "no".to_string())], ..head() }, "with the edits named above"),
+        ("several", Head { edited: edited(), new: edited(), hidden_filtered: edited(), ..head() }, "with the edits, the new files and the files with a filter named above"),
+    ] {
+        let said = refusal(Some(differs(stands))).unwrap_or_else(|| panic!("{what} is refused"));
+        let whole = said.join("\n");
+        assert!(said[0].starts_with("Nothing was published") && said[0].contains(COMMIT) && whole.contains("a.txt") && whole.contains(words), "{what}: {said:#?}");
+        let (commit, folder) = (whole.find("`skep import /somewhere/made --git HEAD --published`"), whole.find("`skep import /somewhere/made --published --allow-dirty`"));
+        assert!(commit.is_some() && commit < folder, "{what}: the commit first: {said:#?}");
+    }
+    for (what, stands) in [("converted", Head { converted: edited(), ..head() }), ("lacking", Head { lacks: edited(), ..head() }), ("clean", head())] {
+        assert_eq!(refusal(Some(differs(stands))), None, "{what}");
+    }
+    // Each by its own name while they are few, though they are all that a folder holds.
+    let all_of_a_folder = |n: usize| Listing { every: (0..n).map(|k| format!("d/{k:02}.txt").into_bytes()).collect(), named: vec![b"d/".to_vec()] };
+    let named = |n: usize| refusal(Some(differs(Head { hidden: all_of_a_folder(n), whole: false, ..head() }))).expect("it is refused").join("\n");
+    assert!(named(2).contains("not to show it: d/00.txt, d/01.txt.") && named(13).contains("not to show it: d/."), "{}", named(13));
+    assert_eq!(asked(publishing()).plan(source(Origin::Folder(plain()), two_files())).holds_what_head_lacks(), None);
+    let unborn = refusal(None).expect("no commit holds it");
+    assert!(unborn[0].contains("no commit yet") && !unborn.join(" ").contains("--git HEAD") && unborn[1].contains("--allow-dirty"), "{unborn:#?}");
+
+    // A list that HEAD does not hold as it stands is not gone by there; and beneath the
+    // root the whole repository comes in, by patterns that are spelled from there.
+    let mut beneath = work_tree(Some(Head { edited: edited(), other_lists: vec![b"src/.skepignore".to_vec()], whole: false, ..head() }));
+    if let By::Git(tree) = &mut beneath.by {
+        tree.prefix = b"src".to_vec();
+    }
+    beneath.real = "/somewhere/made/src".into();
+    let given = Asked { rule: Rule::new(vec![b"/x.txt".to_vec(), b"*.log".to_vec(), b"!d/y".to_vec()], vec![b"b.bin".to_vec()], 80).expect("patterns"), ..asked(publishing()) };
+    let dirty = given.plan(source(Origin::Folder(beneath), two_files()));
+    let said = dirty.holds_what_head_lacks().expect("it is refused").join("\n");
+    assert!(said.contains("the whole repository at /somewhere/made") && said.contains("src/.skepignore is not in that commit as it stands here"), "{said}");
+    assert!(said.contains("--exclude /src/x.txt --exclude '/src/**/*.log' --exclude '!/src/d/y' --per-byte src/b.bin"), "{said}");
+    assert!(dirty.digest().is_err_and(|lacks| lacks[0].contains("--allow-dirty")));
+
+    let mut meant = dirty;
+    meant.given.allow_dirty = true;
+    assert_eq!(meant.holds_what_head_lacks(), None);
+    assert!(meant.digest().is_ok());
+    let later = meant.another_of_the_folder();
+    assert!(later.starts_with("a commit of the whole repository that it is a part of (`skep import /somewhere/made/src --git HEAD --published --exclude /src/x.txt"), "{later}");
+    assert!(later.contains("by a copy of this folder at another path, without its `.skep` (`skep import <the copy> --published --exclude /x.txt"), "{later}");
 }

@@ -37,6 +37,7 @@ use super::ended::Then;
 use super::look::{path_words, Links};
 use super::staging::{Draft, Opening, Row, Stood, Took};
 use super::uploads::uploaded;
+use super::publish::Resumes;
 use super::{Next, Run, Stop};
 use crate::address::account_of;
 use crate::board::frames::{T_EXECUTABLE, T_PATH, T_PIECE, T_SYMLINK, T_TITLE};
@@ -101,7 +102,7 @@ impl Found {
 
 /// A look's source as it came in: what its list gives, with what the folder
 /// says of each file that is as it was.
-struct Held {
+pub(super) struct Held {
     entries: Vec<Entry>,
     /// The places of the entries that only the draft holds by now.
     only_there: Vec<usize>,
@@ -124,16 +125,21 @@ pub(super) fn laid_out(label: &[u8], entries: &[Entry]) -> Words {
     Record { statement: 1, label, entries, published: &BTreeMap::new() }.words()
 }
 
+/// Returns the entries of a list, with nothing of the files but their figures.
+fn entries_of(took: &Took) -> Vec<Entry> {
+    took.iter().map(|(path, row)| stub(path, row)).collect()
+}
+
 /// Returns where the content of each row of a list ends in its record.
 pub(super) fn ends_of_the_words(label: &[u8], took: &Took) -> Vec<u64> {
-    let entries: Vec<Entry> = took.iter().map(|(path, row)| stub(path, row)).collect();
+    let entries = entries_of(took);
     laid_out(label, &entries).entries.into_iter().map(|words| words.content.end).collect()
 }
 
 /// Holds the folder that `source` was read from to `took`, of which `stands`
 /// positions of the record are in.
-fn held_to(took: &Took, source: &Source, label: &[u8], stands: u64, at: &std::path::Path) -> (Since, Held) {
-    let mut entries: Vec<Entry> = took.iter().map(|(path, row)| stub(path, row)).collect();
+pub(super) fn held_to(took: &Took, source: &Source, label: &[u8], stands: u64, at: &std::path::Path) -> (Since, Held) {
+    let mut entries = entries_of(took);
     let words = laid_out(label, &entries);
     let now: BTreeMap<&str, &Entry> = source.entries.iter().map(|entry| (entry.path.as_str(), entry)).collect();
     let mut since = Since { new: now.keys().filter(|path| !took.contains_key(**path)).map(ToString::to_string).collect(), ..Since::default() };
@@ -204,6 +210,60 @@ impl Run<'_> {
         Ok((Landed { tree: address, at, designation, draft, ahead: opening.ahead, statement: text, stands }, opening))
     }
 
+    /// Reads which files an import took of a folder, off the list in its private draft
+    /// `draft`, and notes that it stands there; `None` where that has none, as a commit's.
+    ///
+    /// # Errors
+    ///
+    /// What fails of a read.
+    pub(super) fn entries_taken(&mut self, draft: Option<&str>) -> Result<Option<Vec<Entry>>, Stop> {
+        let Some(draft) = draft else { return Ok(None) };
+        let opening = self.begun_with(draft)?;
+        self.answer.public.lists = opening.took.as_ref().map_or(0, |_| opening.ahead);
+        Ok(opening.took.map(|took| entries_of(&took)))
+    }
+
+    /// Reads the same of a published import, of which `resumes` stands: its list stands in
+    /// its private draft, ahead of the words that went out, and what of the record is
+    /// public is in.
+    pub(super) fn landed_in_public(&mut self, resumes: &Resumes, statement: &Statement) -> Result<(Landed, Opening), Stop> {
+        let address = resumes.tree.address.clone();
+        let no = |what: &str| Stop::before(format!("The import of {address} cannot be gone on with: {what}. The way that is left is to give it up."), Next::Abandon { tree: address.clone() });
+        let draft = resumes.draft.as_ref().ok_or_else(|| no("its private draft is not found"))?;
+        let opening = self.begun_with(draft)?;
+        if opening.took.is_none() {
+            return Err(no("the list of what it took of the folder does not read"));
+        }
+        self.answer.public.lists = opening.ahead;
+        self.answer.commit.clone_from(&statement.commit);
+        let landed = Landed {
+            tree: address.clone(),
+            at: 0,
+            designation: resumes.designation.clone(),
+            draft: self.draft(draft)?,
+            ahead: 0,
+            statement: resumes.statement.clone(),
+            stands: resumes.head.extent,
+        };
+        Ok((landed, opening))
+    }
+
+    /// Returns the source that a continue of a published folder is planned by: what the
+    /// first start took, each file as it was then; and the bytes of each whose words are
+    /// public and that the folder does not hold any more, as the record has them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Run::to_go_on`]'s.
+    pub(super) fn as_it_was_taken(&mut self, (landed, opening): (Landed, Opening), source: Source, label: &[u8], rule: &Rule, own: Own<'_>, at: &std::path::Path) -> Result<(Source, BTreeMap<usize, Vec<u8>>), Stop> {
+        let record = self.answer.record.clone().unwrap_or_default();
+        // The record's own positions, which its newest version arranges.
+        let landed = Landed { draft: Draft { address: self.head_of(&record)?.member, ..landed.draft }, ..landed };
+        self.held_there.clear();
+        let GoesOn { source, .. } = self.to_go_on(landed, opening, source, label, rule, own, at)?;
+        Ok((source, std::mem::take(&mut self.held_there)))
+    }
+
     /// Holds `source`, a folder as it is now, to what the stopped import took.
     pub(super) fn since(&self, landed: &Landed, took: &Took, source: &Source, label: &[u8], at: &std::path::Path) -> Since {
         held_to(took, source, label, landed.stands, at).0
@@ -242,6 +302,9 @@ impl Run<'_> {
 
     /// Returns the refusal of a continue whose folder is not as it needs it.
     fn not_as_it_was(&self, tree: &str) -> Stop {
+        if self.answer.public.publishes() {
+            return self.a_project_not_as_it_was(tree);
+        }
         let mut said = vec![format!("The import of {tree} cannot go on with this folder as it is.")];
         if let Some(since) = &self.answer.since {
             said.extend(since.in_the_way());
@@ -256,12 +319,32 @@ impl Run<'_> {
         Stop::Refused { said, then: Then::Nothing }
     }
 
+    /// Returns the same refusal of a published import: what is to be put back first, then
+    /// what stops nothing, and what brings each change in afterwards (TREE-RECORD-1421).
+    fn a_project_not_as_it_was(&self, tree: &str) -> Stop {
+        let follows = self.answer.begun.as_ref().is_some_and(|begun| begun.reference.is_some());
+        let mut said = vec![format!("The import of {tree} goes on once each file named here is put back as it was when it began, and nothing leaves one out. Until then it does not, and this run sent and wrote nothing.")];
+        if let Some(since) = &self.answer.since {
+            said.extend(since.in_the_way());
+            let brings_in = if follows { "a commit on the branch, and then `skep sync`" } else { "a change in skep that lands" };
+            said.push(format!("What brings a change of theirs in, once the import has finished, is {brings_in}, which this build does not have yet. Until it does, such a change goes out as another project alone."));
+            said.extend(since.beside_a_project(follows));
+        }
+        said.push(format!(
+            "Once they are as they were: `{}`. The other way is to give the import up, `{}`: what is public of it stays public, and `{}` then begins anew, and publishes every word again.",
+            self.answer.typed.goes_on(),
+            self.answer.typed.gives_up_tree(tree),
+            self.answer.line_of(&Next::Begin).unwrap_or_default()
+        ));
+        Stop::Refused { said, then: Then::Nothing }
+    }
+
     /// Fills in, for the entries at `which`, what the folder does not hold any
     /// more: a text and a symlink's target as the draft has them, the text
     /// looked through for secrets; a stored file stays as its figures say, and
     /// is named as not looked through.
     #[allow(clippy::too_many_arguments)]
-    fn as_it_came_in(&self, landed: &Landed, source: &mut Source, which: &[usize], label: &[u8], rule: &Rule, own: Own<'_>, since: &mut Since) -> Result<(), Stop> {
+    fn as_it_came_in(&mut self, landed: &Landed, source: &mut Source, which: &[usize], label: &[u8], rule: &Rule, own: Own<'_>, since: &mut Since) -> Result<(), Stop> {
         let words = laid_out(label, &source.entries);
         let texts: Vec<usize> = which.iter().copied().filter(|k| uploaded(&source.entries[*k]).is_none()).collect();
         since.unseen = which.iter().filter(|k| uploaded(&source.entries[**k]).is_some()).map(|k| source.entries[*k].path.clone()).collect();
@@ -269,6 +352,9 @@ impl Run<'_> {
         let mut held: Vec<Vec<u8>> = vec![Vec::new(); texts.len()];
         self.each_value(&stretches, |n, value| held[n].extend(value))?;
         for ((k, bytes), stretch) in texts.into_iter().zip(held).zip(stretches) {
+            if self.answer.public.publishes() {
+                self.held_there.insert(k, bytes.clone());
+            }
             let entry = &mut source.entries[k];
             let by_byte = rule.per_byte().contains(entry.path.as_bytes());
             match &mut entry.content {

@@ -242,6 +242,23 @@ pub struct Head {
     pub for_a_submodule: Listing,
     /// What the commit holds and the folder lacks (TREE-RECORD-1035).
     pub lacks: Listing,
+    /// Whether the rule leaves a file of the commit's out.
+    pub leaves_out: bool,
+    /// Each `.skepignore` that the folder was read by and that the commit does not
+    /// hold as it stands here, by its path from the repository's root: an import of
+    /// the commit does not go by it so.
+    pub other_lists: Vec<Vec<u8>>,
+}
+
+impl Head {
+    /// Returns whether the folder brings in what the commit does not hold: an edit, one
+    /// that git was told not to show among them, a file that the commit lacks, and one
+    /// of which a filter, or git's silence, leaves it unknown (TREE-RECORD-1869). What a
+    /// checkout alone converted is none, nor is what the folder lacks
+    /// (TREE-RECORD-1870).
+    pub(in crate::tree) fn brings_more(&self) -> bool {
+        [&self.edited, &self.hidden, &self.filtered, &self.hidden_filtered, &self.new, &self.for_a_submodule].iter().any(|listing| !listing.is_empty()) || !self.unasked.is_empty()
+    }
 }
 
 /// What the records that skep keeps in folders say, as far as a walk goes by
@@ -470,6 +487,8 @@ struct Listed {
     rules: Rules,
     /// Of a working tree, git's id of each `.skepignore` that was read in it.
     lists: BTreeMap<Vec<u8>, String>,
+    /// The same of each that stands above it, by its path from the root.
+    lists_above: BTreeMap<Vec<u8>, String>,
 }
 
 impl Listed {
@@ -706,7 +725,12 @@ impl Looking<'_> {
             let named = self.rules.skepignore.file_at(Name::Skepignore, folder);
             let at = root.join(OsStr::from_bytes(folder)).join(Name::Skepignore.as_str());
             match ignore_file(&at) {
-                Ok(Some(file)) => self.rules.skepignore.add_above(folder, &file),
+                Ok(Some(file)) => {
+                    if let Some(format) = self.walk.format() {
+                        self.listed.lists_above.insert(within(folder, Name::Skepignore.as_str().as_bytes()), blob_id(format, &file));
+                    }
+                    self.rules.skepignore.add_above(folder, &file);
+                }
                 Ok(None) => {}
                 Err(said) => self.not_read(&named, said),
             }
@@ -1458,6 +1482,10 @@ impl Tree {
     /// git tracks that stands neither there nor in the folder.
     fn against(&self, at: AtHead, listed: &Listed, read: &Read, rule: &Rule) -> Result<(Head, BTreeSet<Vec<u8>>), Refused> {
         let mut whole = self.prefix.is_empty() && listed.sparse.is_empty() && self.goes_by_the_commits_lists(&at, listed);
+        let lists: Vec<(Vec<u8>, &String)> = listed.lists_above.iter().map(|(path, id)| (path.clone(), id)).chain(listed.lists.iter().map(|(path, id)| (within(&self.prefix, path), id))).collect();
+        let held_as_it_stands: BTreeSet<&[u8]> = at.listing.iter().filter(|entry| lists.iter().any(|(path, id)| *path == entry.path && **id == entry.id)).map(|entry| &entry.path[..]).collect();
+        let mut other_lists: Vec<Vec<u8>> = lists.iter().filter(|(path, _)| !held_as_it_stands.contains(&path[..])).map(|(path, _)| path.clone()).collect();
+        let mut leaves_out = false;
         let (mut held, mut submodules) = (BTreeSet::new(), BTreeSet::new());
         let (mut changed, mut lacks, mut same_mode) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
         for entry in at.listing {
@@ -1472,10 +1500,10 @@ impl Tree {
                 match folders_above(path).chain([path]).find_map(|path| listed.left_out.get(path)).map(|(_, why)| why) {
                     // The rule leaves it out of the commit too, by the same
                     // lists.
-                    Some(Why::Skeps | Why::Name(_) | Why::Excluded { .. }) => {}
-                    Some(Why::Ignored(line)) if of_skeps(line) => {}
+                    Some(Why::Skeps | Why::Name(_) | Why::Excluded { .. }) => leaves_out = true,
+                    Some(Why::Ignored(line)) if of_skeps(line) => leaves_out = true,
                     Some(_) => whole = false,
-                    None if listed.leaves_out(path, rule) => {}
+                    None if listed.leaves_out(path, rule) => leaves_out = true,
                     None => {
                         whole = false;
                         if !listed.sparse.contains(path) {
@@ -1491,6 +1519,8 @@ impl Tree {
                 (ItemKind::File { executable }, reading) => (entry.mode != 0o120_000 && *executable == (entry.mode & 0o100 != 0), reading.and_then(|reading| reading.id.clone())),
             };
             if mode_is && id.as_ref() == Some(&entry.id) {
+                // The cap for one file keeps it out of the commit too.
+                leaves_out |= reading.is_some_and(|reading| rule.upload(path, reading).is_err());
                 continue;
             }
             whole = false;
@@ -1504,6 +1534,8 @@ impl Tree {
             }
         }
         let Stored { converted, filtered, unasked } = self.stored(same_mode)?;
+        // One that a checkout alone converted has the commit's lines.
+        other_lists.retain(|path| beneath(path, &self.prefix).is_none_or(|path| !converted.contains(path)));
         let hushed = |path: &&Vec<u8>| listed.hushed.contains(*path);
         let known: BTreeSet<&Vec<u8>> = converted.iter().chain(&filtered).chain(unasked.iter().map(|(path, _)| path)).collect();
         let edits: Vec<&Vec<u8>> = changed.iter().filter(|path| !known.contains(path)).collect();
@@ -1534,6 +1566,8 @@ impl Tree {
             for_a_submodule: listing(for_a_submodule),
             lacks: listing(lacks),
             changed: changed.into_iter().collect(),
+            leaves_out,
+            other_lists,
         };
         Ok((head, absent))
     }

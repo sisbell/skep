@@ -4,7 +4,8 @@
 //! first file is sent, at a file on its way, and at each kind of write. Once,
 //! the run makes no other write and still gives its answer, whose next line
 //! finishes the import; twice, it ends at once. And a run that was started to
-//! pass a signal over passes it over.
+//! pass a signal over passes it over. The line by which a person finds out whether
+//! a run is at work lists the one that is held.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -67,9 +68,14 @@ fn started(stand: &Stand, folder: &Path, before: &str) -> Child {
 
 /// Starts `skep import` with `args`.
 fn started_as(stand: &Stand, args: &[&str], before: &str) -> Child {
+    started_by(Path::new(env!("CARGO_BIN_EXE_skep")), stand, args, before)
+}
+
+/// Does so by the copy of the program that stands at `program`.
+fn started_by(program: &Path, stand: &Stand, args: &[&str], before: &str) -> Child {
     let words = [&["import"], args, &["--board", &stand.at, "--dir", s(&stand.store)]].concat().into_iter().map(shell_word).collect::<Vec<String>>().join(" ");
     let mut shell = Command::new("/bin/sh");
-    shell.args(["-c", &format!("{before} exec {} {words}", shell_word(env!("CARGO_BIN_EXE_skep")))]).envs(NO_GIT_SETTINGS).env("TMPDIR", stand.dir.path());
+    shell.args(["-c", &format!("{before} exec {} {words}", shell_word(s(program)))]).envs(NO_GIT_SETTINGS).env("TMPDIR", stand.dir.path());
     scrub(&mut shell).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("it starts")
 }
 
@@ -306,4 +312,31 @@ fn an_interrupt_at_a_public_write_makes_no_other_and_says_what_is_public() {
             assert_eq!((next.code, next.out.lines().next()), (3, Some("refused")), "it waits for a yes: {op} {n}: {next:?}");
         }
     }
+}
+
+/// THE LINE THAT TELLS WHETHER A RUN IS AT WORK lists one that is, by the folder that it
+/// reads, on the machine that it runs on; it lists neither itself nor a shell whose own
+/// line has the words, and it finds a program at a path with a space in it; and once the
+/// run has ended it lists that no more (TREE-RECORD-1425).
+#[test]
+fn the_line_that_lists_the_imports_at_work_lists_this_one_until_it_ends() {
+    let stand = Stand::new();
+    let folder = stand.folder("listed-while-at-work", &FILES);
+    let listed = || {
+        let line = "ps axwwo ucomm,command | grep '^skep .*skep import' # skep import listed-while-at-work";
+        let out = Command::new("/bin/sh").args(["-c", line]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().filter(|line| line.contains("listed-while-at-work")).map(str::to_string).collect::<Vec<String>>()
+    };
+    let door = Door::holds(&stand, 1, |_, op| WRITES.contains(&op));
+    let spaced = stand.dir.path().join("a path with spaces");
+    std::fs::create_dir(&spaced).unwrap();
+    let program = spaced.join("skep");
+    std::fs::copy(env!("CARGO_BIN_EXE_skep"), &program).unwrap();
+    let child = started_by(&program, &stand, &[s(&folder), "--private"], "");
+    door.came.recv_timeout(Duration::from_secs(30)).expect("the request comes");
+    let at_work = listed();
+    door.goes.send(()).unwrap();
+    assert_eq!(ended(child).code, 0);
+    assert!(at_work.len() == 1 && at_work[0].contains(" import ") && at_work[0].contains(s(&folder)), "{at_work:?}");
+    assert_eq!(listed(), Vec::<String>::new());
 }

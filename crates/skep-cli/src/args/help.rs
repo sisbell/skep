@@ -36,12 +36,14 @@ pub(super) fn reads_the_principal(command: Command) -> bool {
 
 /// What stands ahead of the import's own part: a line to type for each thing that
 /// people come for.
-const IMPORT_LEADS: &str = "\
-  To look first, with nothing sent or written:
+const IMPORT_LEADS: &str = "  To look first, with nothing sent or written:
       skep import . --published --git HEAD --dry-run --board <origin>
   To publish a git commit as a project, which shows its plan and waits for a yes:
       skep import . --published --git HEAD --board <origin>
-  To go on with one that stopped, in a clone that holds the commit:
+  To publish a folder as it stands, which does the same:
+      skep import . --published --board <origin>
+  To go on with one that stopped, in a clone that holds the commit, or, without
+  --git, in the folder that it was begun of:
       skep import . --git HEAD --continue --board <origin>
   To give one up that stopped (what is public of it stays public):
       skep import . --git HEAD --abandon --board <origin>

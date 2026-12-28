@@ -41,6 +41,7 @@ use crate::hex;
 use crate::leak_gate::{FileLook, Finds, Own};
 use crate::media::MAX_FILE_BYTES;
 use crate::tree::plan::addresses::Addresses;
+use crate::tree::typed::pattern_of;
 use crate::tree::state::NameFault;
 
 /// How many of a file's first bytes the binary test looks for a NUL in.
@@ -372,6 +373,26 @@ impl Rule {
     /// Returns the most bytes one file may have to go by the upload.
     pub fn per_file_cap(&self) -> u64 {
         self.per_file_cap
+    }
+
+    /// Returns the rule that takes in the folder at `prefix`, a path from the root of
+    /// its repository, what this one takes from that folder: for a line that reads the
+    /// whole repository. `None` where one of its patterns cannot be spelled so.
+    pub(in crate::tree) fn from_the_root(&self, prefix: &[u8]) -> Option<Rule> {
+        if prefix.is_empty() {
+            return Some(self.clone());
+        }
+        let folder = pattern_of(prefix, true);
+        let from_there = |pattern: &Vec<u8>| {
+            let (sign, own) = pattern.strip_prefix(b"!").map_or((&b""[..], &pattern[..]), |own| (b"!", own));
+            // One with a slash ahead of its end is held to the folder it is given in;
+            // any other takes a name in every folder beneath.
+            let held = own[..own.len().saturating_sub(1)].contains(&b'/');
+            let between: &[u8] = if held { b"" } else { b"**/" };
+            [sign, &folder, between, own.strip_prefix(b"/").unwrap_or(own)].concat()
+        };
+        let per_byte = self.per_byte.iter().map(|path| [prefix, b"/", path].concat()).collect();
+        Rule::new(self.exclude.iter().map(from_there).collect(), per_byte, self.per_file_cap).ok()
     }
 
     /// Returns the `--exclude` pattern that leaves `path` out, by its own

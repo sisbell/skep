@@ -7,6 +7,7 @@ use super::*;
 
 mod answers;
 mod checks;
+mod folder;
 mod gate;
 mod parts;
 mod stands;
@@ -333,7 +334,7 @@ fn tells_what_is_public(bench: &Bench, answer: &Ended, since: u64, what: &str) {
     assert!(!nothing || words.is_empty(), "{what}");
     assert!(!said.contains("No word of the project is public") || own == 0, "{what}");
     assert!(!said.replace("Whether it is listed", "").contains("is listed as a project of yours") || listed(bench).iter().any(|listed| listed.tree.published), "{what}");
-    if said.contains("of this commit, is whole") {
+    if said.contains("is whole, and is public for good") {
         assert!(listed(bench).iter().any(|listed| listed.tree.published && listed.came.snapshot().is_some()), "{what}");
         return;
     }

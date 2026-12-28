@@ -108,10 +108,18 @@ impl From<StoreError> for Stop {
 /// the program's help beneath a usage refusal, a halt's act beneath it
 /// where the library's rendering names none ([`act_beside`]); the exit
 /// code is 0, or the stop's.
+///
+/// A usage refusal is said again beneath the help, the last line of all: a terminal
+/// shows the end of what was printed, and the help is longer than it.
 pub fn finish(program: Program, outcome: Result<(), Stop>) -> i32 {
+    finish_with(program.name, program.help, outcome)
+}
+
+/// Finishes it so, a usage refusal with `help` beneath it.
+pub fn finish_with(name: &str, help: &str, outcome: Result<(), Stop>) -> i32 {
     let (block, code) = match outcome {
         Ok(()) => return 0,
-        Err(Stop::Usage(u)) => (format!("{u}\n\n{}", program.help), 2),
+        Err(Stop::Usage(u)) => (format!("{u}\n\n{}\n{name}: {u}", help.trim_end_matches('\n')), 2),
         Err(Stop::Halt(h)) => match act_beside(&h) {
             Some(act) => (format!("{h}\n  act: {act}"), h.exit_code()),
             None => (h.to_string(), h.exit_code()),
@@ -119,7 +127,7 @@ pub fn finish(program: Program, outcome: Result<(), Stop>) -> i32 {
         Err(Stop::Refusal(block)) => (block, 1),
         Err(Stop::Ended { said, code }) => (said, code),
     };
-    talk(format!("{}: {block}", program.name));
+    talk(format!("{name}: {block}"));
     code
 }
 

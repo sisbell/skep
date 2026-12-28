@@ -7,10 +7,10 @@
 //! a snapshot's address asks here which files it holds, what they are called,
 //! whether the state can be trusted, whether a newer one stands, and what a
 //! file's bytes are. Whoever has an account asks which trees it has; whoever
-//! has a project brings it in as a private tree, publishes a commit of it, or
-//! asks what an import of it would bring in; and whoever wants a tree's files
-//! on a disk has a state of it written into a folder, and that folder brought
-//! up to date.
+//! has a project brings it in as a private tree, publishes it, as its folder
+//! stands or by a commit, or asks what an import of it would bring in; and
+//! whoever wants a tree's files on a disk has a state of it written into a
+//! folder, and that folder brought up to date.
 //!
 //! Its twelve parts, each knowing the ones before it alone, but for one leaf of
 //! the ninth that the third uses:
@@ -37,9 +37,8 @@
 //!   commit's, for their owner to let one value of it past.
 //! - [`export`]: a state written into a folder, and what a person changed there
 //!   kept.
-//! - [`import`]: the import itself, of a folder or a commit as a private tree
-//!   and of a commit as a published one; the going on with one that stopped,
-//!   and the giving up.
+//! - [`import`]: the import itself, of a folder or a commit, as a private tree
+//!   or a published one; the going on with one that stopped, and the giving up.
 //!
 //! Beneath [`record`] and [`export`] stands `dir`, a folder held open and what
 //! is done in it by its handle: nothing of a working folder is changed by a path.

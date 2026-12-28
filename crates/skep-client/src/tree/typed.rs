@@ -60,17 +60,21 @@ pub struct Options<'o> {
     /// The folder that the proof of a published import is made in, where the
     /// line names one.
     pub proof: Option<&'o Path>,
+    /// Whether a folder is published as it stands, with what HEAD does not hold. No
+    /// line for a look and none over a commit gives it.
+    pub allow_dirty: bool,
 }
 
 impl Options<'_> {
     /// Returns their words, but the kind's, with a space ahead of each.
     fn words(&self) -> String {
+        let dirty = (self.allow_dirty && self.published).then(|| " --allow-dirty".to_string());
         let exclude = self.rule.exclude().iter().map(|pattern| format!(" --exclude {}", word(pattern)));
         let per_byte = self.rule.per_byte().iter().map(|path| format!(" --per-byte {}", word(path)));
         let name = self.name.map(|name| format!(" --name {}", word(name)));
         let reference = self.reference.filter(|_| self.published).map(|reference| format!(" --ref {}", word(reference)));
         let proof = self.proof.map(|proof| format!(" --proof {}", shell_path(proof)));
-        exclude.chain(per_byte).chain(name).chain(reference).chain(proof).collect()
+        dirty.into_iter().chain(exclude).chain(per_byte).chain(name).chain(reference).chain(proof).collect()
     }
 }
 
@@ -82,6 +86,8 @@ pub struct Typed {
     commit: Option<String>,
     /// What stands in the commit's place, as it is to be read.
     revision: Option<String>,
+    /// What stands in the folder's place so.
+    words: Option<String>,
     /// What stands behind each.
     pub settings: Settings,
 }
@@ -90,7 +96,7 @@ impl Typed {
     /// Returns the lines over the folder at `at`, or over the commit whose id
     /// is `commit` in the repository there.
     pub fn over(at: &Path, commit: Option<&str>, settings: Settings) -> Typed {
-        Typed { at: at.to_path_buf(), commit: commit.map(str::to_string), revision: None, settings }
+        Typed { at: at.to_path_buf(), commit: commit.map(str::to_string), revision: None, words: None, settings }
     }
 
     /// Returns the same lines over the commit whose id is `commit`.
@@ -104,9 +110,26 @@ impl Typed {
         Typed { revision: Some(words.to_string()), ..self.clone() }
     }
 
+    /// Returns the same lines over the folder at `at`, and no commit.
+    pub(super) fn over_folder(&self, at: &Path) -> Typed {
+        Typed { at: at.to_path_buf(), commit: None, revision: None, words: None, ..self.clone() }
+    }
+
+    /// Returns the same lines over the folder that `words` stand for, which a person
+    /// puts in, and no commit.
+    pub(super) fn over_words(&self, words: &str) -> Typed {
+        Typed { words: Some(words.to_string()), commit: None, revision: None, ..self.clone() }
+    }
+
     /// Returns the name of the folder that the lines are over.
     pub(super) fn name(&self) -> Vec<u8> {
         self.at.file_name().map_or_else(Vec::new, |name| name.as_bytes().to_vec())
+    }
+
+    /// Returns the same lines, each naming the board `origin`: for a folder whose record
+    /// names none, or another.
+    pub(super) fn on_board(&self, origin: &str) -> Typed {
+        Typed { settings: Settings { board: Some(origin.to_string()), ..self.settings.clone() }, ..self.clone() }
     }
 
     /// Returns the same lines as `principal`.
@@ -117,19 +140,22 @@ impl Typed {
     /// Returns an import's line of `words`, over the source.
     fn import(&self, words: &str) -> String {
         let commit = self.revision.clone().or_else(|| self.commit.as_ref().map(|id| shell_word(id))).map_or_else(String::new, |named| format!(" --git {named}"));
-        format!("skep import {}{commit}{words}{}", shell_path(&self.at), self.settings.words())
+        let at = self.words.clone().unwrap_or_else(|| shell_path(&self.at));
+        format!("skep import {at}{commit}{words}{}", self.settings.words())
     }
 
     /// Returns the line that makes an import of the source by `options`, or its
     /// plan alone where `plans`.
     pub fn makes(&self, options: Options<'_>, plans: bool) -> String {
         let kind = if options.published { " --published" } else { " --private" };
+        let options = Options { allow_dirty: options.allow_dirty && self.commit.is_none() && self.revision.is_none(), ..options };
         self.import(&format!("{kind}{}{}", if plans { " --dry-run" } else { "" }, options.words()))
     }
 
     /// Returns the same with `more` patterns left out too.
     pub fn makes_without(&self, options: Options<'_>, plans: bool, more: &[Vec<u8>]) -> String {
         let kind = if options.published { " --published" } else { " --private" };
+        let options = Options { allow_dirty: options.allow_dirty && self.commit.is_none() && self.revision.is_none(), ..options };
         let more: String = more.iter().map(|pattern| format!(" --exclude {}", word(pattern))).collect();
         self.import(&format!("{kind}{}{}{more}", if plans { " --dry-run" } else { "" }, options.words()))
     }
@@ -207,6 +233,11 @@ impl Typed {
         format!("skep claim{}", Settings { board, dir, ..Settings::default() }.words())
     }
 
+    /// Returns the line that exports `tree` into a new folder, which a person names.
+    pub(super) fn exports_anew(&self, tree: &str) -> String {
+        format!("skep export {} <a new folder>{}", shell_word(tree), self.settings.words())
+    }
+
     /// Returns the line that exports `tree` into the folder at `into`, at the
     /// snapshot `at` where one is named.
     pub fn exports(&self, tree: &str, into: &Path, at: Option<&str>) -> String {
@@ -265,7 +296,7 @@ mod tests {
         const BEHIND: &str = "--board http://127.0.0.1:4000 --dir '/keys of mine' --principal 3";
         let of_folder = Typed::over(Path::new("/it's here"), None, settings());
         let rule = rule(&["*.log", "a b"], &["c.bin"]);
-        let options = Options { published: false, rule: &rule, name: Some(b"x y"), reference: None, proof: None };
+        let options = Options { published: false, rule: &rule, name: Some(b"x y"), reference: None, proof: None, allow_dirty: false };
         assert_eq!(of_folder.makes(options, false), format!(r"skep import '/it'\''s here' --private --exclude '*.log' --exclude 'a b' --per-byte c.bin --name 'x y' {BEHIND}"));
         assert_eq!(of_folder.goes_on(), format!(r"skep import '/it'\''s here' --continue {BEHIND}"));
         assert_eq!(of_folder.gives_up_tree("1.1.0.7.0.4"), format!("skep import --abandon --tree 1.1.0.7.0.4 {BEHIND}"));
@@ -280,10 +311,13 @@ mod tests {
         assert_eq!(of_a_shell.trees(), "skep trees --board http://127.0.0.1:5000 --principal 4");
         assert_eq!(of_a_shell.goes_on(), "skep import /p --continue");
         let of_commit = Typed::over(Path::new("/r"), Some("abc123"), Settings::default());
-        let follows = Options { published: true, rule: &Rule::default(), name: None, reference: Some(b"refs/heads/a b"), proof: Some(Path::new("/disk")) };
-        assert_eq!(of_commit.makes(follows, false), "skep import /r --git abc123 --published --ref 'refs/heads/a b' --proof /disk");
+        let follows = Options { published: true, rule: &Rule::default(), name: None, reference: Some(b"refs/heads/a b"), proof: Some(Path::new("/disk")), allow_dirty: true };
+        assert_eq!(of_commit.makes(follows, false), "skep import /r --git abc123 --published --ref 'refs/heads/a b' --proof /disk", "a commit is as it is");
+        assert_eq!(of_commit.over_folder(Path::new("/r")).makes(Options { reference: None, ..follows }, true), "skep import /r --published --dry-run --allow-dirty --proof /disk");
+        assert_eq!(of_commit.over_words("<the copy>").makes(Options { reference: None, proof: None, allow_dirty: false, ..follows }, false), "skep import <the copy> --published");
         let look = Options { published: false, proof: None, ..follows };
         assert_eq!(of_commit.makes(look, false), "skep import /r --git abc123 --private", "a look follows no branch");
+        assert_eq!(of_commit.over_folder(Path::new("/r")).makes(look, false), "skep import /r --private", "and takes a folder as it stands anyway");
         assert_eq!(of_commit.gives_up(), "skep import /r --git abc123 --abandon");
         assert_eq!(of_commit.as_principal(9).goes_on(), "skep import /r --git abc123 --continue --principal 9");
         assert_eq!(of_commit.exports("1.1.0.7.0.4", Path::new("/new"), None), "skep export 1.1.0.7.0.4 /new");

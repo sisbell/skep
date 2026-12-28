@@ -54,6 +54,12 @@ const SUSPECT: f64 = 0.5;
 /// few files a person may well have edited most of them.
 const SUSPECT_FROM: usize = 8;
 
+/// Returns whether `differ` of the `stand` files of a record are more than it is believed
+/// with.
+pub(super) fn is_suspect(differ: usize, stand: usize) -> bool {
+    differ > SUSPECT_FROM && differ as f64 > stand as f64 * SUSPECT
+}
+
 /// Each path of the folder that its record names, with what stands there.
 pub(super) struct Recorded {
     /// The entries, by path.
@@ -109,7 +115,7 @@ impl Recorded {
         let told = |path: &&String| self.seen[*path].stands() && (!self.entries[*path].unknown || self.as_entered.contains(*path));
         let stand = self.entries.keys().filter(told).count();
         let differ = stand - self.as_entered.len();
-        (differ > SUSPECT_FROM && differ as f64 > stand as f64 * SUSPECT).then_some(Suspect { differ, stand })
+        is_suspect(differ, stand).then_some(Suspect { differ, stand })
     }
 
     /// Returns the paths at which a file stands that is not as its entry has

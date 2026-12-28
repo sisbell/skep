@@ -1,18 +1,20 @@
 //! `skep import`, the twenty-sixth command, over `skep_client::tree::import`:
-//! a project's files brought in as a private look, or a git commit published as a
-//! project, or the plan of either printed.
+//! a project's files brought in as a private look, or published as a project, or the
+//! plan of either printed.
 //!
 //! The library reads the files, makes every check, does the act and says how
 //! it ended; this file is the line, the key, the typed word and the two
 //! streams.
 //!
-//! **The forms.** With `--private` a folder, or with `--git` a commit, comes in
-//! as a look; with `--published` a commit is published, and a folder refused by
-//! name; `--dry-run` prints the plan of either and ends. `--continue` goes on
+//! **The forms.** A folder as it stands, or with `--git` a commit, comes in as a
+//! look with `--private` and is published with `--published`; `--dry-run` prints the
+//! plan of either and ends. A folder in git that holds what its commit does not is
+//! published with `--allow-dirty` alone. `--continue` goes on
 //! with an import that stopped, and `--abandon` gives one up; each takes the
 //! folder it is run in where none is given. With neither kind an import is into
-//! a tree that stands (SOURCE-CLIENT-1500), which a look refuses by its name
-//! and which does not stand yet elsewhere.
+//! a tree that stands (SOURCE-CLIENT-1500), an act that does not stand yet: in the
+//! folder of a project it says what stands, and writes the folder's record where that
+//! is lost, and a look it refuses by its name.
 //!
 //! **Whose board, and as whom** (`settled`). What a flag says, then what the
 //! record of the very folder that the line names says, then a variable: neither
@@ -52,7 +54,8 @@
 //!
 //! **The yes to a publication** (SOURCE-CLIENT-1291 to 1294) is a word that a
 //! person types at a terminal behind the whole plan, [`PUBLISH`] or, at a giving
-//! up, [`GIVE_UP`]; or the plan's digest on the line, `--yes=<digest>`. Off a
+//! up, [`GIVE_UP`], and [`IMPORT`] at a look that another account would read at once; or
+//! the plan's digest on the line, `--yes=<digest>`. Off a
 //! terminal with neither, the plan is the answer, with its digest, and is printed as
 //! a dry run's is: 3. No line that comes next holds a digest.
 //!
@@ -101,6 +104,9 @@ const END: &str = "end";
 /// The word a person types to publish, or to publish what is still to go.
 const PUBLISH: &str = "publish";
 
+/// The word a person types to bring in a look that another account reads at once.
+const IMPORT: &str = "import";
+
 /// The words a person types to give a published import up.
 const GIVE_UP: &str = "give up";
 
@@ -111,8 +117,8 @@ pub(super) const EVERY: Duration = Duration::from_secs(1);
 enum Does {
     /// It makes a tree of a source, goes on with one, or shows the plan.
     BringsIn(Wanted),
-    /// It brings files into the tree that stands at a folder.
-    WithNoKind(SourceAt),
+    /// It brings files into the tree that stands at a folder, or shows what it would do.
+    WithNoKind(SourceAt, bool),
     /// It gives up an import that stopped, by this yes where the line gives one.
     GivesUp(Stopped, Option<String>),
 }
@@ -199,25 +205,24 @@ impl Asked {
         let does = if gives_up {
             Does::GivesUp(by_address.map_or(Stopped::Of(source), |tree| Stopped::Tree(tree.to_string())), yes)
         } else if with_no_kind {
-            Does::WithNoKind(source)
+            Does::WithNoKind(source, plans)
         } else {
             let act = match (goes_on, plans) {
                 (true, _) => Act::Continue,
                 (_, true) => Act::Plan,
                 _ => Act::Make,
             };
-            Does::BringsIn(Wanted { source, published, rule, name: c.value("--name").map(|name| name.as_bytes().to_vec()), act, settings: settings.clone(), built_from: built_from().map(str::to_string), reference: c.value("--ref").map(str::to_string), yes, proof: c.proof() })
+            Does::BringsIn(Wanted { source, published, rule, name: c.value("--name").map(|name| name.as_bytes().to_vec()), act, settings: settings.clone(), built_from: built_from().map(str::to_string), reference: c.value("--ref").map(str::to_string), yes, proof: c.proof(), allow_dirty: c.switch("--allow-dirty") })
         };
-        // A folder is no source of a published import, and is refused with no request.
         let needs_a_board = match &does {
-            Does::BringsIn(wanted) => wanted.act != Act::Plan && !(wanted.published && matches!(wanted.source, SourceAt::Folder(_))),
-            Does::WithNoKind(_) => false,
+            Does::BringsIn(wanted) => wanted.act != Act::Plan,
+            Does::WithNoKind(..) => false,
             Does::GivesUp(..) => true,
         };
         let mut turned_away = settled.unknown_board(store.as_ref())?.map(|origin| {
             let skeps = std::fs::canonicalize(&at).unwrap_or(at.clone()).join(record::FOLDER);
             format!(
-                "This folder's own record names the board {origin}, which neither this line nor SKEP_BOARD names, and at which this key store has never signed in. Nothing was sent there. Where that board is meant, name it: `--board {origin}`. To bring the folder onto another board, move {} out of the folder, and run the same line again.",
+                "This folder's own record names the board {origin}, which neither this line nor SKEP_BOARD names, and at which this key store has never signed in. Nothing was sent there. Where that board is meant, name it: `--board {origin}`. To bring the folder onto another board, move {} out of the folder, and what is set aside in it goes with it and is named by nothing afterwards; then run the same line again with `--board` and that other board's address.",
                 shown(skeps.as_os_str().as_encoded_bytes())
             )
         });
@@ -271,7 +276,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
             }
             match does {
                 Does::BringsIn(wanted) => bring_in(board, wanted, &mut hand, &System),
-                Does::WithNoKind(source) => without_a_kind(board, source, &asked.settings, &own),
+                Does::WithNoKind(source, plans) => without_a_kind(board, source, *plans, &asked.settings, &mut hand, &System),
                 Does::GivesUp(which, yes) => abandon(&needed(&asked)?.board, which, yes.as_deref(), &asked.settings, &mut hand),
             }
         }
@@ -285,6 +290,10 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
         if let (true, Some(plan)) = (answer.answers_its_plan(), &answer.plan) {
             for row in plan.rows() {
                 data(row)?;
+            }
+            // Whoever keeps the plan alone has the yes to it too.
+            if let Ok(digest) = plan.digest() {
+                data(format!("The digest of this plan: {digest}"))?;
             }
         }
     }
@@ -300,7 +309,7 @@ impl Does {
     fn source(&self) -> Option<&SourceAt> {
         match self {
             Does::BringsIn(wanted) => Some(&wanted.source),
-            Does::WithNoKind(source) | Does::GivesUp(Stopped::Of(source), _) => Some(source),
+            Does::WithNoKind(source, _) | Does::GivesUp(Stopped::Of(source), _) => Some(source),
             Does::GivesUp(Stopped::Tree(_), _) => None,
         }
     }
@@ -499,6 +508,7 @@ impl Seat for Hand<'_> {
         let (what, expected, act) = match word {
             Word::Publishes => ("Type `publish` to publish all of this, for good, or `no` to publish nothing.", PUBLISH, "publication"),
             Word::GoesOn => ("Type `publish` to publish what is still to go, for good, or `no` to publish nothing more.", PUBLISH, "publication"),
+            Word::IsRead => ("Type `import` to bring this in all the same, or `no` to bring nothing in.", IMPORT, "import"),
             Word::GivesUp => ("Type `give up` to give this import up, or `no` to leave it as it is.", GIVE_UP, "giving up"),
         };
         confirm_by(&mut Terminal, &mut |line| talk(line), what, expected, act).is_ok()
@@ -550,7 +560,7 @@ impl Seat for Hand<'_> {
     }
 
     fn came(&mut self, files: u64, of: u64) {
-        self.count(files, of, "files are in", "");
+        self.count(files, of, "files have their page", "");
     }
 }
 

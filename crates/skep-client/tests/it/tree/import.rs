@@ -472,7 +472,7 @@ impl Seat for At<'_, '_> {
 
 /// A private import of the folder at `folder`, under no option.
 pub(super) fn look_at(folder: &Path) -> Wanted {
-    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: Rule::default(), name: None, act: Act::Make, settings: Settings::default(), built_from: None, reference: None, yes: None, proof: None }
+    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: Rule::default(), name: None, act: Act::Make, settings: Settings::default(), built_from: None, reference: None, yes: None, proof: None, allow_dirty: false }
 }
 
 pub(super) fn going_on(wanted: &Wanted) -> Wanted {
@@ -907,7 +907,8 @@ fn whose_a_folders_own_record_is_decides_what_an_import_may_do_there() {
         assert!(answer.ending == Ending::Refused && answer.said[0].contains(says) && answer.said[0].contains(".skep/config"), "{:?}", answer.said);
         // What gets past it stands beside it: the record out of the way, or the
         // build that wrote it.
-        assert_eq!(answer.said[0].contains(&format!("Move {} out of the folder, and run the same line again: name the board on it", odd.join(".skep").display())), !says.contains("newer"), "{:?}", answer.said);
+        let frees = format!("To free it, move {} to a place outside the folder; every other file stays as it is. Then type: `skep import {} --private --board ", odd.join(".skep").display(), odd.display());
+        assert_eq!(answer.said.join("\n").contains(&frees), !says.contains("newer"), "{:?}", answer.said);
         sent_nothing(&answer, &went);
     }
 }
@@ -960,7 +961,8 @@ fn an_import_stops_where_the_folders_record_could_not_be_told_or_is_half_written
         assert!(answer.said.iter().any(|line| line.contains(".skep/aside/1/a.txt")), "{act:?}: {:?}", answer.said);
         sent_nothing(&answer, &went);
     }
-    let answer = without_a_kind(Some(&bench.board()), &SourceAt::Folder(folder.clone()), &Settings::default(), &OwnSecrets::none());
+    let (board, mut hand) = (bench.board(), Hand::of(&bench));
+    let answer = without_a_kind(Some(&board), &SourceAt::Folder(folder.clone()), false, &Settings::default(), &mut hand.at(&board), &System);
     assert_eq!((answer.ending, &answer.next, copies(&answer)), (Ending::Refused, &next, vec![".skep/aside/1/a.txt".to_string()]), "{:?}", answer.said);
     // A folder beneath it that has no record of its own is as little brought
     // in.
@@ -1095,7 +1097,7 @@ struct WaitsAt<'b, 'h> {
 impl Seat for WaitsAt<'_, '_> {
     fn session(&mut self) -> Result<Opened, Halt> {
         let session = handshake(self.board, Scope::Content, self.waits.hand.device, self.waits.hand.principal, Site::Session)?;
-        Ok(opened(self.session.insert(session)))
+        Ok(Opened { signer: self.waits.hand.signer.clone(), ..opened(self.session.insert(session)) })
     }
 
     fn own_secrets(&self) -> OwnSecrets {
@@ -1113,30 +1115,6 @@ impl Seat for WaitsAt<'_, '_> {
             meanwhile();
         }
     }
-}
-
-/// A FOLDER IS PUBLISHED BY A COMMIT OF IT ALONE, so with no commit named the
-/// library itself refuses it, whoever calls it and whatever it holds: no request is
-/// made, and the refusal says that a commit comes first. Its plan is shown as it
-/// was, gives no digest, and ends as the act would.
-#[test]
-fn a_folder_with_no_commit_named_is_published_by_no_request() {
-    let bench = Bench::new();
-    let folder = bench.folder("made", &[("a.txt", b"one\n")]);
-    let wanted = Wanted { published: true, ..look_at(&folder) };
-    for wanted in [wanted.clone(), going_on(&wanted)] {
-        let (answer, went) = bench.made(&wanted);
-        assert_eq!((answer.ending, answer.exit_code(), went.len(), answer.next.as_ref()), (Ending::Refused, 3, 0, None), "{:?}", answer.said);
-        assert!(answer.said[0].contains("takes a git commit") && answer.said[1].contains("a commit comes first"), "{:?}", answer.said);
-        assert!(!folder.join(".skep").exists());
-    }
-    let (answer, went) = bench.made(&Wanted { act: Act::Plan, ..wanted });
-    assert_eq!((answer.ending, answer.exit_code()), (Ending::Refused, 3), "{:?}", answer.said);
-    sent_nothing(&answer, &went);
-    let plan = answer.plan.as_ref().expect("a plan");
-    let said = plan.said().join("\n");
-    assert!(said.contains("Published: anyone can read it") && said.contains(&format!("This writes to {}, as {ACCOUNT}.", bench.origin())), "{said}");
-    assert!(plan.digest().is_err() && !answer.said.join("\n").contains("--yes="), "{:?}", answer.said);
 }
 
 // ── WHAT THE CHECK FOR SECRETS FINDS ──────────────────────────────────────
@@ -1651,7 +1629,7 @@ fn an_import_is_gone_on_with_wherever_it_stopped() {
         let newest = again.trees[0].newest.expect("its newest write");
         assert!(newest.at > since && newest.at <= head(&bench) && newest.time.is_some());
         let goes_on = format!("`skep import {} --continue`", folder.display());
-        for part in [tree, again.record.as_deref().expect("a record"), &format!("Its newest write is at position {}, 20", newest.at), "No run holds this folder now.", "on another machine", &goes_on, &format!("`skep import --abandon --tree {tree}`")] {
+        for part in [tree, again.record.as_deref().expect("a record"), &format!("Its newest write is at position {}, 20", newest.at), "No run on this machine holds this folder now.", "on another machine", &goes_on, &format!("`skep import --abandon --tree {tree}`")] {
             assert!(said.contains(part), "after {step}, {part}: {said}");
         }
 
@@ -2079,7 +2057,7 @@ fn an_import_given_up_is_on_no_list_and_one_at_work_makes_no_state() {
     // the account has used, that no import goes on, and whether a run is at
     // work.
     let before = told.join("\n");
-    for part in [&format!("What this import brought in stays on this board for good, private: the tree {tree}, one empty page") as &str, &record, "whoever runs this board can read it", "To give it up frees none of their room: 1.0.1 has used 300 bytes in all, 0 bytes by what its records name and 300 bytes sent and not named yet.", "No import goes on with this tree afterwards. The next one of the same source begins anew.", "No run holds this folder now."] {
+    for part in [&format!("What this import brought in stays on this board for good, private: the tree {tree}, one empty page") as &str, &record, "whoever runs this board can read it", "To give it up frees none of their room: 1.0.1 has used 300 bytes in all, 0 bytes by what its records name and 300 bytes sent and not named yet.", "No import goes on with this tree afterwards. The next one of the same source begins anew.", "No run on this machine holds this folder now."] {
         let part = part.trim_end_matches(", one empty page");
         assert!(before.contains(part), "{part}: {before}");
     }
@@ -2180,11 +2158,64 @@ fn a_private_tree_is_told_of_to_its_owner_alone_and_read_by_a_grant() {
 
     // The next look's plan names who reads it from its first word.
     put(&folder.join("more.txt"), b"more\n");
-    let mut hand = Hand::holding(&owner.device, owner.principal);
+    let mut hand = Hand { says: Some([true].into()), ..Hand::holding(&owner.device, owner.principal) };
     let (answer, _) = bench.made_as(&look_at(&folder), passes(), &mut hand);
-    assert_eq!(answer.ending, Ending::Landed, "{:?}", answer.said);
+    assert_eq!((answer.ending, &hand.words[..], hand.plans.len()), (Ending::Landed, &[Word::IsRead][..], 1), "{:?}", answer.said);
     let said = hand.plans[0].said();
-    assert!(said.contains(&format!("{} holds a grant of this whole account and can read the look from its first word.", other.account)), "{said:?}");
+    let reads = format!("{} holds a grant of this whole account and can read the look from its first word. What was read by then no end of the grant takes back, so this import waits for a yes. To let nothing of it be read so, end the grant first: `skep share --list` names it, and `skep share --revoke <the grant>` ends it.", other.account);
+    assert!(said.contains(&reads), "{said:?}");
+}
+
+/// A LOOK THAT ANOTHER ACCOUNT READS AT ONCE WAITS FOR A YES (TREE-RECORD-1967): a word at a
+/// terminal, or the digest of the plan, which fits no more once another account holds such
+/// a grant too; and nothing is written before. One beneath the account that imports reads
+/// it anyway, and once the grant is ended nothing is asked, as nothing was before it.
+#[test]
+fn a_look_that_another_account_would_read_at_once_waits_for_a_yes() {
+    let bench = Bench::new();
+    let (owner, other, third) = (bench.another(2, true), bench.another(3, true), bench.another(4, true));
+    let folder = bench.folder("made", &[("a.txt", b"one\n")]);
+    let board = bench.board();
+    let session = handshake(&board, Scope::Content, &owner.device, owner.principal, Site::Session).expect("a session");
+    let issuer = Issuer { token: session.token(), account: session.account(), signer: &owner.device };
+    let whole = |to: &str| share(&board, &issuer, &addr(&owner.account), &addr(to)).expect("the whole account is granted");
+    let made = |wanted: &Wanted, says: Option<&[bool]>| {
+        let mut hand = Hand { says: says.map(|says| says.iter().copied().collect()), ..Hand::holding(&owner.device, owner.principal) };
+        let since = head(&bench);
+        let (answer, went) = bench.made_as(wanted, passes(), &mut hand);
+        if !matches!(answer.ending, Ending::Landed | Ending::Unchanged) {
+            sent_nothing(&answer, &went);
+            assert_eq!(head(&bench), since, "{:?}", answer.said);
+        }
+        (answer, hand.words.len())
+    };
+    let with = |yes: &str| Wanted { yes: Some(yes.to_string()), ..look_at(&folder) };
+
+    let beneath = format!("{}.1", owner.account);
+    crate::common::wire_delegate(&board, session.token(), &beneath, 790).expect("an account beneath");
+    whole(&beneath);
+    let (first, asked) = made(&look_at(&folder), Some(&[]));
+    assert_eq!((first.ending, asked), (Ending::Landed, 0), "{:?}", first.said);
+    put(&folder.join("a.txt"), b"two\n");
+
+    whole(&other.account);
+    let (waits, _) = made(&look_at(&folder), None);
+    let said = waits.said.join("\n");
+    assert_eq!((waits.ending, waits.exit_code(), waits.next.as_ref()), (Ending::Refused, 3, None), "{said}");
+    let digest = waits.plan.as_ref().expect("a plan").digest().expect("a digest");
+    assert!(said.contains(&other.account) && said.contains(&format!("`--yes={digest}`")) && waits.answers_its_plan(), "{said}");
+    assert_eq!(waits.document()["digest"], json!(digest));
+    let (planned, _) = made(&Wanted { act: Act::Plan, ..look_at(&folder) }, None);
+    assert!(planned.ending == Ending::Done && planned.said.join("\n").contains(&digest), "{:?}", planned.said);
+    assert_eq!(made(&look_at(&folder), Some(&[false])).0.ending, Ending::Refused);
+
+    let grant = whole(&third.account);
+    let (restated, _) = made(&with(&digest), None);
+    assert!(restated.ending == Ending::Restated && restated.said[0].starts_with("Nothing was written") && restated.plan.as_ref().expect("a plan").said().iter().any(|line| line.contains(&third.account)), "{:?}", restated.said);
+    skep_client::share::revoke(&board, &issuer, &grant.at).expect("it is ended");
+    let (landed, _) = made(&with(&digest), None);
+    assert_eq!(landed.ending, Ending::Landed, "of the plan that it was given to: {:?}", landed.said);
+    session.close().expect("it closes");
 }
 
 /// The page of `logo.png` in a state.

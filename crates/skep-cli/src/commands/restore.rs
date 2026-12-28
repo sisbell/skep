@@ -61,9 +61,10 @@ use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::Halt;
 use skep_client::history::{past, restore as make_current, written_ispans, Past, Restored};
+use skep_client::merge::Refusal as Refused;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree::home::{of_a_look, OfALook};
-use skep_client::tree::read::Refusal;
+use skep_client::tree::read::{Reader, Refusal};
 
 use super::{
     board_of, data_verbatim, key_named, principal_or_bound, refused, select_key, store_of, talk,
@@ -160,18 +161,37 @@ fn run(board: &Board, session: &Session<'_>, asked: &Asked) -> Result<(), Stop> 
         return Err(in_a_look(draft, &of).into());
     }
     talk(format!("restoring {draft} to how it stood at position {at}, at {}", board.dialed()));
-    let p = past(board, session.token(), draft, *at).map_err(|r| refused(r, Step::Restore))?;
+    let p = past(board, session.token(), draft, *at).map_err(|r| not_put_back(board, session, r))?;
     say_past(&p);
-    let restored = make_current(board, session.token(), &p).map_err(|r| refused(r, Step::Restore))?;
+    let restored = make_current(board, session.token(), &p).map_err(|r| not_put_back(board, session, r))?;
     say_restored(&p, &restored);
     data_verbatim(report(&p, &restored)?.to_string().as_bytes())?;
     Ok(())
 }
 
+/// Returns the refusal of a restore, as every command gives it but for a document that is
+/// published: of that one it says that it stays, and of a project that was given up, that
+/// it was (TREE-RECORD-1434).
+fn not_put_back(board: &Board, session: &Session<'_>, refusal: Refused) -> Stop {
+    let Refused::Published { doc } = &refusal else { return refused(refusal, Step::Restore) };
+    let mut detail = format!("{doc} is published (published_target), and what is published stays as it is, for good: a restore puts back a draft alone. Nothing was written");
+    if let Err(gone @ Refusal::GivenUp { .. }) = Reader::new(board, Some(session.token())).current(&doc.to_string()) {
+        detail.push_str(&format!(". And {gone}"));
+    }
+    Stop::Halt(Halt::Refused(skep_client::halt::Refused { status: 200, code: "published_target".to_string(), detail: Some(detail), op: None, body: Value::Null }))
+}
+
 /// Returns the refusal of a restore of a look's own draft, which names the look
-/// where the board says which it is.
+/// where the board says which it is, or of the draft that a project was gathered in.
 fn in_a_look(draft: &Address, of: &OfALook) -> Halt {
     let (what, look) = match of {
+        OfALook::Gathered => {
+            return Halt::face(
+                format!("{draft} is the private draft that an import gathered a published project in"),
+                "its words are that import's, and no other act writes in it",
+                "nothing was written; what is public of the project stays as it is",
+            )
+        }
         OfALook::Tree => (format!("{draft} is a private look at a project's files"), None),
         OfALook::Record(tree) => (format!("{draft} holds the words of a private look at a project's files"), tree.as_ref()),
         OfALook::File(tree) => (format!("{draft} is a file of a private look at a project"), Some(tree)),

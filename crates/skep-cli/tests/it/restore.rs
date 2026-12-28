@@ -14,7 +14,7 @@ use skep_client::tree::home::trees;
 use skep_client::tree::read::Reader;
 
 use crate::common::{s, skep, Passing, Run};
-use crate::import::{op_of, Stand};
+use crate::import::{committed, op_of, Stand};
 use crate::merge::{report, Rig};
 
 /// A port nothing listens at: a run that reaches it is exit 4, so a usage
@@ -43,7 +43,7 @@ fn the_usage_forms_are_refused_before_any_socket() {
         let r = skep(&args, &[], None);
         assert_eq!(r.code, 2, "{extra:?}: {r:?}");
         assert!(r.err.contains(words), "{extra:?}: {}", r.err);
-        assert!(r.err.contains("\n\nusage: skep <command> [flags]\n"), "the help beneath the refusal: {}", r.err);
+        assert!(r.err.contains("\n\nusage: skep restore"), "the help beneath the refusal: {}", r.err);
         assert!(r.out.is_empty(), "{extra:?}: {}", r.out);
     };
     refused(&["--at", "3"], "--draft <S> is required");
@@ -154,5 +154,38 @@ fn a_restore_writes_in_no_look() {
                 refused(document, &tree, what);
             }
         }
+    }
+}
+
+/// Nor in the draft that an import gathered a published project in, of a folder and of a
+/// commit: it is named as that and as no look, once the project stands whole and where its
+/// import stopped.
+#[test]
+fn a_restore_writes_in_no_draft_that_a_project_was_gathered_in() {
+    let stand = Stand::new();
+    for (stops, of_a_commit) in [(false, false), (true, false), (false, true), (true, true)] {
+        let folder = stand.folder(&format!("made-{stops}-{of_a_commit}"), &[("a.txt", b"one\n"), ("b.txt", b"two\n")]);
+        let mut wanted = vec![s(&folder), "--published"];
+        if of_a_commit {
+            committed(&folder);
+            wanted.extend(["--git", "HEAD"]);
+        }
+        let plan = stand.import(&wanted);
+        let yes = plan.err.split("--yes=").nth(1).map(|rest| rest.chars().take_while(char::is_ascii_hexdigit).collect::<String>()).unwrap_or_else(|| panic!("a digest: {plan:?}"));
+        if stops {
+            stand.under(|_, body| if op_of(body) == "publish" { Passing::Answered(503, r#"{"error":"write_busy"}"#.to_string()) } else { Passing::On });
+        }
+        let yes = format!("--yes={yes}");
+        wanted.extend([yes.as_str(), "--json"]);
+        let run = stand.import(&wanted);
+        assert_eq!(run.code, if stops { 3 } else { 0 }, "{run:?}");
+        stand.under(|_, _| Passing::On);
+        let answer: serde_json::Value = serde_json::from_str(&run.out).unwrap();
+        let draft = answer["public"]["draft"].as_str().unwrap_or_else(|| panic!("the draft: {answer}")).to_string();
+        let position = || stand.asked(|board, _| board.health().unwrap().log_position());
+        let before = position();
+        let run = skep(&["restore", "--board", &stand.at, "--dir", s(&stand.store), "--draft", &draft, "--at", "1"], &[], None);
+        assert!(run.code == 3 && run.out.is_empty() && run.err.contains(&format!("{draft} is the private draft that an import gathered a published project in")) && !run.err.contains("look"), "{run:?}");
+        assert_eq!(position(), before, "nothing is written in {draft}");
     }
 }

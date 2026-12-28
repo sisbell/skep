@@ -400,17 +400,6 @@ pub(in crate::tree) fn holds(folder: &Path, ids: &BTreeSet<String>) -> Result<BT
     Ok(held.intersection(ids).cloned().collect())
 }
 
-/// Returns the root of the repository that `folder` stands in, and the id of the
-/// commit that its HEAD names.
-///
-/// # Errors
-///
-/// [`named`]'s: [`Refused::NoCommit`] where there is none yet.
-pub(in crate::tree) fn head_of(folder: &Path) -> Result<(PathBuf, String), Refused> {
-    let Opened { git, root, .. } = opened(folder)?;
-    Ok((root, id_of(&git, "HEAD")?))
-}
-
 /// Returns what [`named`] does, with the full name of the branch that the revision
 /// goes through, where it goes through one.
 ///

@@ -16,6 +16,12 @@
 //! anything whether the folder is as it was. A commit needs none: its id names
 //! every file of it.
 //!
+//! **In the draft of a published folder the first atom of the list has the folder's
+//! key too** (TREE-RECORD-1771): its own name and the fingerprint of its path, which
+//! the public statement leaves out. The path itself stands in neither. A later line goes
+//! by that list, so it is read by the addresses that its words have for good
+//! ([`Run::begun_with`]), and never by where they stand in the draft.
+//!
 //! **A look that was given up takes no more words**: before each insert the
 //! tree's designation is read again, and where it was taken back the run stops
 //! there.
@@ -46,8 +52,10 @@ use crate::hex;
 use crate::publication::{StoredIspan, SOURCE_TOOK};
 use crate::tree::plan::editions::PathWords;
 use crate::tree::plan::Plan;
-use crate::tree::read::Refusal;
+use crate::tree::read::{OutsideKey, Refusal};
+use crate::tree::source::folder::Key;
 use crate::tree::source::{Content, Entry};
+use crate::tree::statement as word;
 
 /// The most values one insert holds (wire.md §Arrangement, `insert`).
 const MOST_VALUES: u64 = 262_144;
@@ -103,8 +111,9 @@ pub(super) fn took<'e>(entries: impl IntoIterator<Item = &'e Entry>) -> Took {
     entries.into_iter().map(|entry| (entry.path.clone(), Row::of(entry))).collect()
 }
 
-/// Writes a list as the atoms that hold it, one at the least.
-pub(super) fn list_of(took: &Took) -> Vec<String> {
+/// Writes a list as the atoms that hold it, one at the least; the first with `key`,
+/// where the tree's statement does not have it.
+pub(super) fn list_of(took: &Took, key: Option<&Key>) -> Vec<String> {
     let mut parts: Vec<Vec<String>> = vec![Vec::new()];
     let mut bytes = 0;
     for (path, Row { mode, cell, upload }) in took {
@@ -119,9 +128,17 @@ pub(super) fn list_of(took: &Took) -> Vec<String> {
         }
     }
     let of = parts.len();
+    let key = key.map_or_else(String::new, |key| {
+        let (name, text) = match std::str::from_utf8(&key.name) {
+            Ok(text) => (word::FOLDER_NAME.to_string(), text.to_string()),
+            Err(_) => (format!("{}{}", word::FOLDER_NAME, word::HEX), hex::encode(&key.name)),
+        };
+        format!("\"{name}\":{},\"{}\":\"{}\",", Value::from(text), word::FOLDER_PATH_SHA256, key.path_sha256)
+    });
+    let key_of = |k: usize| if k == 0 { key.as_str() } else { "" };
     // The number of parts stands in each, so that the first says where the
     // record begins.
-    parts.iter().enumerate().map(|(k, rows)| format!("{{\"type\":\"{SOURCE_TOOK}\",\"part\":{},\"of\":{of},\"files\":[{}]}}", k + 1, rows.join(","))).collect()
+    parts.iter().enumerate().map(|(k, rows)| format!("{{\"type\":\"{SOURCE_TOOK}\",\"part\":{},\"of\":{of},{}\"files\":[{}]}}", k + 1, key_of(k), rows.join(","))).collect()
 }
 
 /// Reads one atom of a list: how many there are, and its own rows. A hash of
@@ -157,6 +174,8 @@ pub(super) struct Draft {
 pub(super) struct Opening {
     /// The list of what the plan took; `None` where the draft has none.
     pub took: Option<Took>,
+    /// The key of the folder it was taken of, where the list gives it.
+    pub key: Option<OutsideKey>,
     /// How many positions the list takes: the statement stands after them.
     pub ahead: u64,
     /// The statement's words, where it stands.
@@ -287,6 +306,9 @@ impl Run<'_> {
             let value = self.values(address, opening.ahead, 1)?.pop().unwrap_or_default();
             match part_of(&value, opening.ahead + 1) {
                 Some((of, rows)) => {
+                    if opening.ahead == 0 {
+                        opening.key = OutsideKey::in_a_list(&value);
+                    }
                     took.extend(rows);
                     opening.ahead += 1;
                     if opening.ahead == of {
@@ -301,6 +323,35 @@ impl Run<'_> {
             }
         }
         Ok(opening)
+    }
+
+    /// Reads the list that the private draft `address` of a published folder was begun
+    /// with; one that does not read whole is `None`.
+    ///
+    /// It is read by the addresses of the first words that were ever put there, so it is
+    /// found wherever it stands by now: a word that another hand put ahead of it moves
+    /// it, and is no reason why its import could not be finished.
+    pub(super) fn begun_with(&self, address: &str) -> Result<Opening, Stop> {
+        let nth = |part: u64| [StoredIspan { chain: format!("{address}.0.1"), first: part, width: 1 }];
+        let words = |parts: std::ops::RangeInclusive<u64>| {
+            let each: Vec<[StoredIspan; 1]> = parts.map(nth).collect();
+            match self.reader().words("a project's private draft", 0, &each.iter().map(<[StoredIspan; 1]>::as_slice).collect::<Vec<_>>()) {
+                Ok(values) => Ok(values),
+                Err(Refusal::Withheld { .. } | Refusal::NoWords { .. }) => Ok(Vec::new()),
+                Err(refusal) => Err(Stop::from(refusal)),
+            }
+        };
+        let Some(first) = words(1..=1)?.pop() else { return Ok(Opening::default()) };
+        let key = OutsideKey::in_a_list(&first);
+        let Some((of, mut took)) = part_of(&first, 1) else { return Ok(Opening { key, ..Opening::default() }) };
+        let later = if of > 1 { words(2..=of)? } else { Vec::new() };
+        for (part, value) in (2..=of).zip(later.iter().map(Some).chain(std::iter::repeat(None))) {
+            match value.and_then(|value| part_of(value, part)) {
+                Some((same, rows)) if same == of => took.extend(rows),
+                _ => return Ok(Opening { key, ..Opening::default() }),
+            }
+        }
+        Ok(Opening { took: Some(took), key, ahead: of, statement: None })
     }
 
     /// Puts what was gathered into the draft, but for what stands there

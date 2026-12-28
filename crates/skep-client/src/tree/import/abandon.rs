@@ -22,7 +22,7 @@
 
 use std::collections::BTreeSet;
 
-use super::checks::{key_of_source, listed_with, open, read_source, rule_of};
+use super::checks::{key_of_source, listed_with, open, read_source, rule_of, LISTS_THE_RUNS};
 use super::ended::{ended, said_of_an_upload, Stop};
 use super::goes_on::{ends_of_the_words, laid_out};
 use super::public::{Of, THIS_RUN};
@@ -58,15 +58,14 @@ pub fn abandon(board: &Board, which: &Stopped, yes: Option<&str>, settings: &Set
         Stopped::Of(source) => (source.clone(), source.typed(settings)),
         Stopped::Tree(_) => (SourceAt::Folder(std::path::PathBuf::new()), Typed::over(std::path::Path::new(""), None, settings.clone())),
     };
-    let wanted = Wanted { source, published: false, rule: Rule::default(), name: None, act: Act::Continue, settings: settings.clone(), built_from: None, reference: None, yes: yes.map(str::to_string), proof: None };
+    let wanted = Wanted { source, published: false, rule: Rule::default(), name: None, act: Act::Continue, settings: settings.clone(), built_from: None, reference: None, yes: yes.map(str::to_string), proof: None, allow_dirty: false };
     let mut answer = Answer::new(typed, None);
     if let Stopped::Tree(tree) = which {
         answer.by_tree = Some(tree.clone());
     }
-    if !matches!(which, Stopped::Of(SourceAt::Folder(_))) {
-        // Its tree may be a project's: what is public of it is then not nothing.
-        answer.public.import = Of::NotRead;
-    }
+    // Its tree may be a project's: what is public of it is then not nothing.
+    answer.public.import = Of::NotRead;
+    answer.board = Some(board.dialed().to_string());
     let (health, session) = match open(board, seat) {
         Ok(opened) => opened,
         Err(none) => {
@@ -77,6 +76,7 @@ pub fn abandon(board: &Board, which: &Stopped, yes: Option<&str>, settings: &Set
     let trusts = health.body["auth"]["local_trust"].as_bool();
     answer.public.trusts_its_machine = trusts;
     let mut run = Run::new(board, &session, &wanted, &own, seat, &record::System, answer);
+    run.reached = Some((health.venue(board.dialed()).map_err(|halt| halt.in_a_line()), health.reached_at(board.dialed())));
     let given_up = run.given_up(which, trusts);
     if given_up.is_err() {
         run.looks_once_more();
@@ -205,14 +205,21 @@ impl Run<'_> {
         let digest = digest.end();
         self.answer.digest = Some(digest.clone());
 
-        let stands = self.stands_in_public(which, &tree)?;
+        let stands = self.stands_in_public(which, &tree, false)?;
         let used = deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault));
         let mut before = vec![format!("To give up the import of {address} takes it off the list of your projects, for good. What this import brought in stays on this board:")];
         before.extend(stands);
         before.extend(tree.record.is_none().then(|| NOTHING_LEADS_THERE.to_string()));
         before.push(format!("Any file that it uploaded and placed stays too, and to give it up frees none of their room. {}", self.used_in_all(&used)));
         before.push("No import goes on with this project afterwards. The next one of the same source begins anew, and publishes every word again.".to_string());
-        before.push(format!("Whether a run is still at work on it no read of the board tells; on the machine that began it, `ps ax | grep '[s]kep import'` lists one that is. {STILL_GOES_OUT}"));
+        before.push(match which {
+            Stopped::Of(SourceAt::Folder(folder)) => match record::is_held(folder) {
+                Ok(true) => format!("A run on this machine holds this folder now, so it is still at work here. {STILL_GOES_OUT}"),
+                Ok(false) => format!("No run on this machine holds this folder now. The import may be of a folder at this same path on another machine, where one can be at work still. {STILL_GOES_OUT}"),
+                Err(fault) => format!("Whether a run holds this folder now is not known: {fault}. {STILL_GOES_OUT}"),
+            },
+            _ => format!("Whether a run is still at work on it no read of the board tells; on the machine that began it, `{LISTS_THE_RUNS}` lists each import that is at work there. {STILL_GOES_OUT}"),
+        });
         match (&self.wanted.yes, self.seat.can_say_yes()) {
             (Some(yes), _) if *yes == digest => before.iter().for_each(|line| self.tell(line)),
             (Some(_), _) => return Err(Stop::GivingUpWaits { said: before, digest, restated: true }),
@@ -236,7 +243,7 @@ impl Run<'_> {
         self.answer.ending = Ending::Done;
         (self.answer.designated, self.designation) = (false, None);
         let mut said = vec![format!("The import is given up: the project {address} is on no list any more, and no import goes on with it. What it brought in stays on this board for good:")];
-        said.extend(self.stands_in_public(which, &tree).unwrap_or_else(|_| {
+        said.extend(self.stands_in_public(which, &tree, true).unwrap_or_else(|_| {
             let mut before = self.answer.public.said(Some(&address), false, tree.record.as_deref(), None);
             before.push("That was read ahead of the giving up: the read behind it got no answer.".to_string());
             before
@@ -244,7 +251,7 @@ impl Run<'_> {
         let counted = self.counted(&tree);
         said.extend(self.said_after(&counted));
         said.push(self.used_in_all(&deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault))));
-        said.push("The next import of the same commit begins anew, and publishes every word again.".to_string());
+        said.push(format!("The next import of the same {} begins anew, and publishes every word again.", if matches!(which, Stopped::Of(SourceAt::Folder(_))) { "folder" } else { "source" }));
         said.push(STILL_GOES_OUT.to_string());
         self.answer.stays = Some(counted);
         self.answer.trees = vec![tree];
@@ -254,23 +261,30 @@ impl Run<'_> {
 
     /// Says what of the published import `tree` is public and what stays private.
     ///
-    /// Which files' words are out is told where the line names the commit; from the
-    /// board alone the names of the files are read, and not where each one ends.
-    fn stands_in_public(&mut self, which: &Stopped, tree: &Listed) -> Result<Vec<String>, Stop> {
+    /// Which files' words are out is told where the line names the commit, and of a folder
+    /// by the list in its private draft; from the public record alone the names of the
+    /// files are read, and not where each one ends. `is_over` once the import is given up:
+    /// no line finds it by its commit then.
+    fn stands_in_public(&mut self, which: &Stopped, tree: &Listed, is_over: bool) -> Result<Vec<String>, Stop> {
         let on_the_list = self.answer.designated;
         let Some(record) = &tree.record else { return Ok(self.answer.public.said(Some(&tree.tree.address), on_the_list, None, None)) };
         let far = self.reads_how_far(&tree.tree.address, record)?;
         let statement = crate::tree::home::stated(&self.reader(), std::slice::from_ref(tree))?.pop().flatten().and_then(Result::ok);
         let own = self.own.beside(Some(self.token));
-        let source = match (which, &statement) {
-            (Stopped::Of(at @ SourceAt::Commit { .. }), Some(statement)) => read_source(&Wanted { source: at.clone(), ..self.wanted.clone() }, &rule_of(statement), own).ok(),
+        // A commit's draft has no list, and is not asked for one.
+        let listed = if statement.as_ref().is_none_or(|statement| statement.from_a_folder) { self.entries_taken(far.draft.as_deref())? } else { None };
+        let entries = match (listed, which, &statement) {
+            (Some(entries), ..) => Some(entries),
+            (None, Stopped::Of(at @ SourceAt::Commit { .. }), Some(statement)) => read_source(&Wanted { source: at.clone(), ..self.wanted.clone() }, &rule_of(statement), own).ok().map(|source| source.entries),
             _ => None,
         };
-        if let Some(source) = &source {
-            self.reaches_into(source, &laid_out(tree.label.as_deref().unwrap_or_default(), &source.entries), far.head.extent);
+        if let Some(entries) = &entries {
+            self.reaches_into(entries, &laid_out(tree.label.as_deref().unwrap_or_default(), entries), far.head.extent);
         }
         let mut said = self.answer.public.said(Some(&tree.tree.address), on_the_list, Some(record), None);
-        if source.is_none() {
+        if entries.is_none() && is_over {
+            said.push("Which files' words are among them was not read: this line names no commit.".to_string());
+        } else if entries.is_none() {
             said.push(format!(
                 "Which files' words are among them is not known from here: the line that names the commit, `{}`, says it.",
                 match statement.as_ref().and_then(|statement| statement.commit.as_deref()) {
@@ -278,6 +292,9 @@ impl Run<'_> {
                     None => "skep import <folder> --git <commit> --abandon".to_string(),
                 }
             ));
+        }
+        if let (true, Some((Ok(venue), _))) = (self.answer.public.has_words(), &self.reached) {
+            said.push(format!("Who reads what is public of it: {}.", venue.who_reads()));
         }
         Ok(said)
     }
@@ -320,8 +337,8 @@ impl Run<'_> {
         said.push("No import goes on with this tree afterwards. The next one of the same source begins anew.".to_string());
         said.push(match which {
             Stopped::Of(SourceAt::Folder(folder)) => match record::is_held(folder) {
-                Ok(true) => format!("A run holds this folder now, so it is still at work. {AT_WORK}"),
-                Ok(false) => "No run holds this folder now.".to_string(),
+                Ok(true) => format!("A run on this machine holds this folder now, so it is still at work. {AT_WORK}"),
+                Ok(false) => "No run on this machine holds this folder now.".to_string(),
                 Err(fault) => format!("Whether a run holds this folder now is not known: {fault}."),
             },
             _ => format!("Whether a run is still at work on it cannot be told from here. {AT_WORK}"),
@@ -379,8 +396,16 @@ impl Run<'_> {
     fn placed_in_public(&self, record: &str) -> Result<BTreeSet<Stored>, Stop> {
         // The first position is the statement.
         let head = self.head_of(record)?;
+        let draft = self.draft_of(record)?;
+        // Of a folder all of them were placed before its project was made, and the list in
+        // the draft, which was read by now, names them.
+        if let (true, Some(draft)) = (self.answer.public.lists > 0, &draft) {
+            if let Some(took) = self.begun_with(draft)?.took {
+                return Ok(took.values().filter(|row| row.upload).map(|row| (row.cell.hash, row.cell.size)).collect());
+            }
+        }
         let mut placed = if head.extent > 1 { self.cells_at(&head.member, 1, head.extent - 1)? } else { BTreeSet::new() };
-        if let Some(draft) = self.draft_of(record)? {
+        if let Some(draft) = draft {
             placed.extend(self.cells_of_its_own(&draft)?);
         }
         Ok(placed)

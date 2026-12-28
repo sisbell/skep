@@ -33,7 +33,7 @@ use std::path::Path;
 use crate::address::{account_of, doc_1_of, document_of};
 use crate::board::answers::{metadata, testimony};
 use crate::halt::Halt;
-use crate::board::frames::{self, T_EXECUTABLE, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
+use crate::board::frames::{self, T_CORRESPONDENCE, T_EXECUTABLE, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{link_values, read_list, whole_image, whole_image_read, Answer, Board, ChangesQuery, LinkValue, Rejection, Token, Walked};
 use crate::meta::{self, content, own_document, End, Form, FormFault};
 use crate::publication::{tree_records, Door, Fault, StoredIspan};
@@ -395,6 +395,55 @@ pub fn stated(reader: &Reader<'_>, listed: &[Listed]) -> Result<Vec<Option<Resul
     Ok(asked.iter().map(|span| span.as_ref().and_then(|_| read_all.next())).collect())
 }
 
+/// Finds the draft that the published record `record` of `account`'s goes out from:
+/// the home of the correspondence link whose end holds the record's first position
+/// (TREE-RECORD-1365). `None` where none is found.
+///
+/// # Errors
+///
+/// What fails of a read.
+pub(in crate::tree) fn staging_draft(reader: &Reader<'_>, account: &str, record: &str) -> Result<Option<String>, Refusal> {
+    let first = format!("{record}.0.1.1");
+    let own = |link: &str| home_of(link).and_then(account_of).as_deref() == Some(account);
+    let holds_the_first = |span: &StoredIspan| span.document().as_deref() == Some(record) && span.first <= 1 && 1 < span.reach();
+    let links = reader.every(Asked { to: Some(&first), ty: &[T_CORRESPONDENCE], ..Asked::default() }, |link, value| own(link) && value.typed_exactly(T_CORRESPONDENCE) && value.to.iter().filter_map(StoredIspan::of).any(|span| holds_the_first(&span)))?;
+    Ok(links.into_iter().next().and_then(|(link, _)| home_of(&link).map(str::to_string)))
+}
+
+/// Puts into each of `stated`, the statements of `listed`, which folder a published
+/// tree was made of: its public record says that it was one and no more, and the
+/// first words of its private draft say which (TREE-RECORD-1771, TREE-RECORD-1837).
+/// One whose draft does not say it is told as a tree whose record does not read
+/// (TREE-RECORD-1838).
+///
+/// **Precondition.** The reader reads as `account`, whose trees these are.
+///
+/// **Cost.** Three reads for each such tree, and none where there is none.
+///
+/// # Errors
+///
+/// What fails of a read.
+pub fn with_their_folders(reader: &Reader<'_>, account: &str, listed: &[Listed], stated: &mut [Option<Result<Statement, Unstated>>]) -> Result<(), Refusal> {
+    for (tree, stated) in listed.iter().zip(stated) {
+        let Some(Ok(statement)) = stated else { continue };
+        let (true, true, None, Some(record)) = (tree.tree.published, statement.from_a_folder, &statement.key, &tree.record) else { continue };
+        let draft = staging_draft(reader, account, record)?;
+        let first = match &draft {
+            Some(draft) => match reader.words("a project's private draft", 0, &[&[StoredIspan { chain: format!("{draft}.0.1"), first: 1, width: 1 }]]) {
+                Ok(values) => values.into_iter().next(),
+                Err(Refusal::Withheld { .. } | Refusal::NoWords { .. }) => None,
+                Err(refusal) => return Err(refusal),
+            },
+            None => None,
+        };
+        match first.and_then(|first| OutsideKey::in_a_list(&first)) {
+            Some(key) => statement.key = Some(key),
+            None => *stated = Some(Err(Unstated { fault: StatementFault::Folder { draft }, key: None, by: statement.by.clone() })),
+        }
+    }
+    Ok(())
+}
+
 /// What its owner can do with a tree whose import stopped, each as a line to
 /// type (TREE-RECORD-1338, SOURCE-CLIENT-1307).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,6 +498,9 @@ pub enum OfALook {
     /// It is the draft that holds every word of one; the tree where a link says
     /// which.
     Record(Option<String>),
+    /// It is no look's: the words of a published project were gathered in it, and what
+    /// stands in it is an import's all the same.
+    Gathered,
     /// It is the draft of one file of the look at this address.
     File(String),
     /// It holds nothing but words of the record of a look whose import stopped,
@@ -476,7 +528,7 @@ pub fn of_a_look(board: &Board, token: &Token, document: &str) -> Result<Option<
         return Ok(Some(OfALook::Tree));
     }
     if let Some(tree) = record_of_a_tree(board, token, document)? {
-        return Ok(Some(OfALook::Record(tree)));
+        return Ok(Some(if gathers_a_project(&reader, document)? { OfALook::Gathered } else { OfALook::Record(tree) }));
     }
     if let Some(Kept { tree, .. }) = words_of(&mut reader, document)? {
         return Ok(Some(OfALook::File(tree)));
@@ -504,6 +556,17 @@ pub fn of_a_look(board: &Board, token: &Token, document: &str) -> Result<Option<
     let of_it = reader.tree(&tree)?;
     let stands = !reader.every_in(std::slice::from_ref(&tree), &[T_SNAPSHOT])?.is_empty();
     Ok((!of_it.published && !stands).then_some(OfALook::Unnamed(tree)))
+}
+
+/// Returns whether the words of a published project were gathered in the draft
+/// `document`, which begins as a record does: its first word is the statement of one that
+/// is published, or the list of a folder's files with the folder's own key, which stands
+/// in no look's list (TREE-RECORD-1771).
+fn gathers_a_project(reader: &Reader<'_>, document: &str) -> Result<bool, Refusal> {
+    let first = [StoredIspan { chain: format!("{document}.0.1"), first: 1, width: 1 }];
+    let Some(first) = reader.words("the draft's first word", 0, &[&first[..]])?.into_iter().next() else { return Ok(false) };
+    let states_it = || Statement::of(&first).is_ok_and(|statement| statement.options.published == Some(true));
+    Ok(OutsideKey::in_a_list(&first).is_some() || states_it())
 }
 
 /// Returns whether `document` is a tree's record, and of which where a link

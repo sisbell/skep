@@ -124,7 +124,7 @@ use skep_client::sheet::{render_inert, Facts};
 use skep_client::store::{Binding, FileStore, KeyFacts, KeySelector, Purpose};
 use skep_identity::{Fingerprint, LabelError, PublicKey, MAX_RECORD_BYTES};
 
-use crate::args::HELP;
+use crate::args::{help_of, Command, HELP};
 use crate::shared::{
     self, act_beside, board_of, clipped, data, data_verbatim, key_named, principal_or_bound,
     require_no_key_file, select_key, store_of, Program, Stop,
@@ -143,6 +143,12 @@ const SKEP: Program = Program { name: "skep", help: HELP };
 /// or the stop's.
 pub fn finish(outcome: Result<(), Stop>) -> i32 {
     shared::finish(SKEP, outcome)
+}
+
+/// Finishes the outcome of `command` so: a usage refusal has that command's own help
+/// beneath it, and no other's.
+pub fn finish_of(command: Command, outcome: Result<(), Stop>) -> i32 {
+    shared::finish_with(SKEP.name, &help_of(command), outcome)
 }
 
 /// Prints `HELP` on stdout for `--help`, the data the run asked for.

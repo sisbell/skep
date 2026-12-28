@@ -103,6 +103,24 @@ impl Since {
         said
     }
 
+    /// Says what stops nothing at a published project: which files changed or are gone
+    /// since their words are public, and which are new, each with what brings the change
+    /// in afterwards (TREE-RECORD-1855, TREE-RECORD-1868).
+    pub(in crate::tree) fn beside_a_project(&self, follows: bool) -> Vec<String> {
+        let brings_in = if follows { "a commit of it on the branch, and then `skep sync`, which this build does not have yet" } else { "a change in skep that lands, which this build does not have yet" };
+        let mut said = Vec::new();
+        if !self.changed.is_empty() {
+            said.push(format!("Changed or gone since their words are public, which stops nothing: {}. The project has them as they were. What brings the change in afterwards is {brings_in}.", named(&self.changed)));
+        }
+        if !self.new.is_empty() {
+            said.push(format!("New since it began, and left out of it: {}. What brings one in afterwards is {brings_in}.", shown_all(&self.new)));
+        }
+        if !self.unseen.is_empty() {
+            said.push(format!("Not looked through for secrets again, since they are others here by now: {}. They were as they went out.", shown_all(&self.unseen)));
+        }
+        said
+    }
+
     /// Says the same of a look that stands, with the act that shows the folder
     /// as it is now (TREE-RECORD-1422).
     pub(in crate::tree) fn beside_the_look(&self, begins: &str) -> Vec<String> {

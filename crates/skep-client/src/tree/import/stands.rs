@@ -33,7 +33,7 @@ use crate::tree::plan::said::Struck;
 use crate::tree::plan::uploads::Stored;
 use crate::tree::read::{Reached, Statement};
 use crate::tree::record::Filesystem;
-use crate::tree::source::{shown, Source};
+use crate::tree::source::{shown, Entry};
 
 /// Returns `answer` with what is public, where the session that the act was to go under
 /// did not open for want of an answer, for the cause `stop`: another is opened for that
@@ -111,21 +111,21 @@ impl Run<'_> {
     }
 
     /// Notes which files' words are among the first `extent` positions of a record
-    /// that holds `source` as `words` lays it out.
-    pub(super) fn reaches_into(&mut self, source: &Source, words: &Words, extent: u64) {
-        let struck = Struck::scan(self.own.beside(Some(self.token)), source.entries.iter().map(|entry| entry.path.as_bytes()));
-        self.answer.public.reaches(&source.entries, words, extent, &|k| struck.over(&shown(source.entries[k].path.as_bytes())));
+    /// that holds `entries` as `words` lays them out.
+    pub(super) fn reaches_into(&mut self, entries: &[Entry], words: &Words, extent: u64) {
+        let struck = Struck::scan(self.own.beside(Some(self.token)), entries.iter().map(|entry| entry.path.as_bytes()));
+        self.answer.public.reaches(entries, words, extent, &|k| struck.over(&shown(entries[k].path.as_bytes())));
     }
 
-    /// Notes in the answer each stored file of `source` that lies on the board with
+    /// Notes in the answer each stored file of `entries` that lies on the board with
     /// nothing to name it yet, of the stopped import that has come so `far`: its cell
     /// stands in a later part than those that are public, and not in the draft.
     ///
     /// # Errors
     ///
     /// What fails of a read.
-    pub(super) fn sent_and_unnamed(&mut self, source: &Source, words: &Words, far: &Far) -> Result<(), Stop> {
-        let to_come = source.entries.iter().zip(&words.entries).filter(|(_, words)| words.content.end > far.head.extent).filter_map(|(entry, _)| Some((entry, uploaded(entry)?)));
+    pub(super) fn sent_and_unnamed(&mut self, entries: &[Entry], words: &Words, far: &Far) -> Result<(), Stop> {
+        let to_come = entries.iter().zip(&words.entries).filter(|(_, words)| words.content.end > far.head.extent).filter_map(|(entry, _)| Some((entry, uploaded(entry)?)));
         let mut to_come: Vec<_> = to_come.collect();
         if to_come.is_empty() {
             return Ok(());
@@ -173,10 +173,16 @@ impl Run<'_> {
         }
         let (Some(address), Some(record)) = (self.answer.tree.clone(), self.answer.record.clone()) else { return Ok(()) };
         let far = self.reads_how_far(&address, &record)?;
-        let (SourceAt::Commit { .. }, None, Some(begun)) = (&self.wanted.source, &self.answer.by_tree, self.answer.begun.clone()) else { return Ok(()) };
-        // Which files' words are out is said where this clone has them.
-        if let Ok(source) = read_source(self.wanted, &begun.rule, self.own.beside(Some(self.token))) {
-            self.reaches_into(&source, &laid_out(&begun.name, &source.entries), far.head.extent);
+        let Some(begun) = self.answer.begun.clone() else { return Ok(()) };
+        // Which files' words are out is said where this clone has them or, of a folder,
+        // where its private draft has the list.
+        let entries = if matches!(self.wanted.source, SourceAt::Commit { .. }) && self.answer.by_tree.is_none() {
+            read_source(self.wanted, &begun.rule, self.own.beside(Some(self.token))).ok().map(|source| source.entries)
+        } else {
+            self.entries_taken(far.draft.as_deref())?
+        };
+        if let Some(entries) = entries {
+            self.reaches_into(&entries, &laid_out(&begun.name, &entries), far.head.extent);
         }
         Ok(())
     }

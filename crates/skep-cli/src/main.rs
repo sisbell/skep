@@ -85,7 +85,11 @@ fn main() {
         Ok(Parsed::HelpOf(help)) => exit(commands::finish(shared::data_verbatim(help.as_bytes()).map_err(Into::into))),
         Ok(Parsed::Version(line)) => exit(commands::finish(shared::data(line).map_err(Into::into))),
         Ok(Parsed::CommandLine(line)) => line,
-        Err(u) => exit(commands::finish(Err(u.into()))),
+        // A line that names a command is refused with that command's help.
+        Err(u) => match std::env::args_os().nth(1).and_then(|first| args::command_of(first.to_str()?)) {
+            Some(command) => exit(commands::finish_of(command, Err(u.into()))),
+            None => exit(commands::finish(Err(u.into()))),
+        },
     };
     let outcome = match line.command {
         Command::Keygen => commands::keygen(&line),
@@ -118,5 +122,5 @@ fn main() {
         Command::Export => commands::export(&line),
         Command::Allow => commands::allow(&line),
     };
-    exit(commands::finish(outcome));
+    exit(commands::finish_of(line.command, outcome));
 }

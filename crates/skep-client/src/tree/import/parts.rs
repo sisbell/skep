@@ -20,7 +20,13 @@
 //! that its statement holds.
 //!
 //! **A run that goes on takes up what the draft holds** ([`Run::taken_up`]): as much
-//! of its own composition as stands there unpublished, held to it value by value.
+//! of its own composition as stands there unpublished, held to it value by value,
+//! wherever in a stretch it begins. So no word stands there twice, whatever another hand
+//! put between.
+//!
+//! **Of a folder each file is looked at right before its words go in**
+//! (TREE-RECORD-1023): one that changed or is gone since the plan ends the run there.
+//! What goes in is what the plan read, and never what stands there by then.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -29,6 +35,7 @@ use super::ask::Makes;
 use super::ended::Out;
 use super::signed::{Head, Part};
 use super::staging::{Draft, Stood};
+use super::uploads::Again;
 use super::{refusal_of, HowFar, Run, Stop};
 use crate::allow::Lines;
 use crate::board::answers;
@@ -48,6 +55,13 @@ const MOST_BYTES: u64 = 8 * 1024 * 1024 - 4096;
 
 /// How often in a row a draft or a record may move under a write of this run.
 const TRIES: u32 = 8;
+
+/// By how many values the place is told where the record's words go on in a draft that
+/// another hand wrote in.
+const PROBE: u64 = 64;
+
+/// How many values are read at a time where that place is looked for.
+const WINDOW: u64 = 65_536;
 
 /// The words of a record that stand in its draft and are not public, from the
 /// position that the public ones reach.
@@ -105,8 +119,12 @@ impl Run<'_> {
     pub(super) fn stage_part(&mut self, draft: &mut Draft, plan: &Plan, words: &RecordWords, positions: Range<u64>, staged: &mut Staged) -> Result<(), Stop> {
         let mut at = positions.start;
         self.placed_upto(plan, at);
+        let again = Again::of(&plan.source);
         while at < positions.end {
             let (values, taken) = one_insert(words, at..positions.end);
+            for k in with_words_in(plan, at..at + taken) {
+                again.stands_as_read(k)?;
+            }
             let mut tries = 0;
             loop {
                 let id = self.id();
@@ -170,8 +188,72 @@ impl Run<'_> {
         Ok(None)
     }
 
+    /// Mints a staging draft that begins with `list`, the atoms of what was taken of a
+    /// folder; one that holds nothing for a commit.
+    ///
+    /// By its first word a draft is told for an import's, and a folder's project is found
+    /// by the key that stands there, and gone on with by the list. So the list is read back,
+    /// and where another hand wrote in the draft before this run did, or anything else
+    /// stands there than was put in, it is left, and another is minted.
+    pub(super) fn new_draft(&mut self, list: &[String]) -> Result<Draft, Stop> {
+        for _ in 0..TRIES {
+            let id = self.id();
+            let (address, minted) = self.mint(&frames::create_document(&self.account, false, Some(&id)))?;
+            let mut draft = Draft { address, stands: 0, as_of: minted };
+            if !self.begins_with(&mut draft, list)? {
+                continue;
+            }
+            // From here on it is told, also by a run that ends at the reading back.
+            self.answer.public.lists = list.len() as u64;
+            self.answer.public.stages(&draft.address, 0);
+            if self.values(&draft.address, 0, list.len() as u64)?.iter().map(Vec::as_slice).eq(list.iter().map(String::as_bytes)) {
+                return Ok(draft);
+            }
+        }
+        Err(Stop::Failed("each private draft that this run made came to hold something else than what the run put there first: another hand wrote in it, or the words were altered on their way".to_string()))
+    }
+
+    /// Puts `list` into the draft, which nothing stands in yet; `false` where something
+    /// else came to stand there first.
+    fn begins_with(&mut self, draft: &mut Draft, list: &[String]) -> Result<bool, Stop> {
+        let mut rest = list;
+        while !rest.is_empty() {
+            let mut bytes = 0;
+            let fits = rest.iter().take_while(|atom| {
+                bytes += serde_json::Value::from(atom.as_str()).to_string().len() as u64 + 16;
+                bytes <= MOST_BYTES
+            });
+            let (now, later) = rest.split_at(fits.count().max(1));
+            let values: Vec<Value1<'_>> = now.iter().map(|atom| Value1::Atom(atom)).collect();
+            let id = self.id();
+            match self.ask(&frames::insert_values(&draft.address, draft.stands + 1, &values, draft.as_of, Some(&id)))? {
+                Ok(answer) => {
+                    draft.as_of = acked_at(&answer).ok_or_else(|| Stop::Unknown { why: off_the_wire("insert", "it names no position").in_a_line(), makes: Some(Makes::Words) })?;
+                    draft.stands += now.len() as u64;
+                }
+                // Another hand's words, or this run's own by an asking whose answer was
+                // lost.
+                Err(rejection) if rejection.key() == "arrangement_moved" => {
+                    let stood = draft.stands;
+                    *draft = self.draft(&draft.address)?;
+                    let there = draft.stands.saturating_sub(stood).min(now.len() as u64);
+                    if there < now.len() as u64 || !self.values(&draft.address, stood, there)?.iter().map(Vec::as_slice).eq(now.iter().map(String::as_bytes)) {
+                        return Ok(false);
+                    }
+                }
+                Err(rejection) => return Err(Stop::Board(format!("the board refused the list of what was taken of the folder: {}", refusal_of(&rejection)))),
+            }
+            rest = later;
+        }
+        Ok(true)
+    }
+
     /// Returns the words that stand in the draft unpublished and are the record's
     /// own from position `from` on, as far as they go on.
+    ///
+    /// Another hand's words may stand ahead of them in one stretch with them, or between
+    /// two of this run's: they are passed over, and where the record's next words go on is
+    /// looked for behind them.
     pub(super) fn taken_up(&mut self, draft: &Draft, words: &RecordWords, from: u64, upto: u64) -> Result<Staged, Stop> {
         let mut staged = Staged::default();
         let mut stands = 0;
@@ -179,18 +261,64 @@ impl Run<'_> {
             let at = stands;
             stands += span.width;
             // What was published stands there by the record's own addresses.
-            if span.document().as_deref() != Some(&draft.address) || from + staged.width >= upto {
+            if span.document().as_deref() != Some(&draft.address) {
                 continue;
             }
-            let reach = span.width.min(upto - from - staged.width);
-            let held = self.values(&draft.address, at, reach)?;
-            let own = values_of(&words.part(&(from + staged.width..from + staged.width + reach)));
-            let same = held.iter().zip(own).take_while(|(held, own)| held == own).count() as u64;
-            if same > 0 {
-                staged.push(StoredIspan { width: same, ..span });
+            let mut into = 0;
+            while into < span.width && from + staged.width < upto {
+                let next = from + staged.width;
+                let reach = (span.width - into).min(upto - next);
+                let same = self.go_on_alike(&draft.address, at + into, &words.part(&(next..next + reach)), reach)?;
+                if same > 0 {
+                    staged.push(StoredIspan { chain: span.chain.clone(), first: span.first + into, width: same });
+                    into += same;
+                    continue;
+                }
+                match self.begins_at(&draft.address, at + into, span.width - into, &words.part(&(next..(next + PROBE).min(upto))))? {
+                    Some(past) => into += past,
+                    None => break,
+                }
             }
         }
         Ok(staged)
+    }
+
+    /// Returns how many of the `reach` values that `document` holds after its first `past`
+    /// are those of `own`, up to the first that is another.
+    fn go_on_alike(&self, document: &str, past: u64, own: &[Thing<'_>], reach: u64) -> Result<u64, Stop> {
+        let mut own = own.iter().flat_map(each_of);
+        let (mut same, mut differs) = (0, false);
+        // A few first: a stretch that is another's is told by them, however long it is.
+        for part in [past..past + reach.min(PROBE), past + reach.min(PROBE)..past + reach] {
+            if differs || part.is_empty() {
+                break;
+            }
+            self.each_value(&[(document, part.start, part.end - part.start)], |_, value| {
+                differs |= own.next() != Some(&value[..]);
+                same += u64::from(!differs);
+            })?;
+        }
+        Ok(same)
+    }
+
+    /// Returns after how many of the `width` values that `document` holds after its first
+    /// `past` the values of `own` begin, or the first of them at the stretch's end; not
+    /// at its very first, which was tried.
+    fn begins_at(&self, document: &str, past: u64, width: u64, own: &[Thing<'_>]) -> Result<Option<u64>, Stop> {
+        let own: Vec<&[u8]> = own.iter().flat_map(each_of).collect();
+        let mut from = 1;
+        while from < width {
+            let held = self.values(document, past + from, (WINDOW + PROBE).min(width - from))?;
+            let begins = |k: &usize| held[*k..].iter().zip(&own).all(|(held, own)| held == own);
+            // One that begins in the last few is asked again with what stands behind it.
+            let whole = held.len() as u64 == width - from;
+            let last = if whole { held.len() } else { WINDOW as usize };
+            if let Some(k) = (0..last.min(held.len())).find(begins) {
+                return Ok(Some(from + k as u64));
+            }
+            from += WINDOW;
+        }
+        Ok(None)
     }
 
     /// Reads how far the record `record` reaches: its newest version, and how many
@@ -318,17 +446,28 @@ fn place_of(arranged: &Stood, span: &StoredIspan) -> Option<u64> {
     None
 }
 
+/// Returns the values of `thing`, one at a time.
+fn each_of<'t>(thing: &Thing<'t>) -> Box<dyn Iterator<Item = &'t [u8]> + 't> {
+    match *thing {
+        Thing::Text(text) => Box::new(text.chunks(1)),
+        Thing::Value(value) => Box::new(std::iter::once(value)),
+    }
+}
+
 /// Returns `things` one value at a time.
 fn values_of<'t>(things: &[Thing<'t>]) -> Vec<&'t [u8]> {
-    things
-        .iter()
-        .flat_map(|thing| -> Box<dyn Iterator<Item = &'t [u8]> + 't> {
-            match *thing {
-                Thing::Text(text) => Box::new(text.chunks(1)),
-                Thing::Value(value) => Box::new(std::iter::once(value)),
-            }
-        })
-        .collect()
+    things.iter().flat_map(each_of).collect()
+}
+
+/// Returns the places of the files and symlinks that have a word of their content among
+/// `positions` of the record; of one that has none, where it would stand.
+fn with_words_in(plan: &Plan, positions: Range<u64>) -> impl Iterator<Item = usize> + '_ {
+    let whole = plan.words.positions;
+    plan.words.entries.iter().enumerate().filter(move |(_, words)| {
+        let Range { start, end } = words.content;
+        let within = |at: u64| positions.contains(&at) || at == whole && positions.end == whole;
+        if start == end { within(start) } else { start < positions.end && positions.start < end }
+    }).map(|(k, _)| k)
 }
 
 /// Returns what one insert takes of the words at `positions`, and how many

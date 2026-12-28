@@ -79,12 +79,14 @@ fn help_is_data_and_a_refused_command_line_is_exit_2_with_the_help_beneath_on_st
     assert!(r.err.contains("unknown command"));
     assert!(r.out.is_empty(), "a refusal is talk: {}", r.out);
     assert!(r.err.starts_with("skep: unknown command `frobnicate`\n\nusage: skep <command> [flags]\n"), "the refusal, then the help beneath it: {}", r.err);
+    assert!(r.err.ends_with("\nskep: unknown command `frobnicate`\n"), "and the refusal again, where a terminal shows it: {}", r.err);
     let r = skep(&[], &[], None);
     assert_eq!(r.code, 2);
     let r = skep(&["health", "--board"], &[], None);
     assert_eq!(r.code, 2, "a flag without its value");
     let r = skep(&["health", "--frob"], &[], None);
     assert_eq!(r.code, 2, "an unknown flag");
+    assert!(r.err.contains("\n\nusage: skep health [flags]\n") && !r.err.contains("\n  import "), "a command's own help, and no other's: {}", r.err);
 }
 
 /// `--version` IS DATA on stdout — ONE line, `skep <crate version>
@@ -1221,7 +1223,7 @@ fn a_variable_set_empty_is_a_setting_not_given_and_a_flag_given_empty_is_refused
     ] {
         let r = skep_in(&cwd, &args, &[("HOME", s(&home))], None);
         assert_eq!(r.code, 2, "{args:?}: {r:?}");
-        assert!(r.err.starts_with(&format!("skep: {refusal}\n\nusage: skep <command> [flags]\n")), "{args:?}: {}", r.err);
+        assert!(r.err.starts_with(&format!("skep: {refusal}\n\nusage: skep {} ", args[0])), "{args:?}: {}", r.err);
         assert!(r.out.is_empty(), "{}", r.out);
         assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0, "nothing written in the working directory: {args:?}");
     }

@@ -304,13 +304,18 @@ anything that runs on the board's own machine where the board trusts that, and
 whoever runs the board. Before a write it checks what can be known, and says
 that plan: which board and account, what is left out and why, what a person
 would not guess, what goes by the upload, what stays on the board for good, and
-what a stop would leave. It asks nothing. Then it sends the files that are not
+what a stop would leave. It asks nothing, but where an account neither above nor
+beneath the one it writes to holds a grant of the whole account, and would read
+each word as it comes in: the plan names that account, and nothing is written
+before a person types `import`, or, off a terminal, the line has the plan's digest
+as a published import's has. Then it sends the files that are not
 text, writes the tree, reads all of it back against the files, and gives the
 tree a state only where they agree. A file that changes between the plan and
 the first write has the plan made and shown again, once. At a folder it ends by
 writing `.skep/` there, which says which look was made of it, on which board
 and by whom, and names no file: the folder stays the person's own to work in,
-and `export` refuses it. `--name` gives the tree a label of its own. Run again
+and `export` refuses it. In the folder of a published project it is refused, and
+the project named. `--name` gives the tree a label of its own. Run again
 where nothing has changed it writes nothing on the board, and where a file or
 an option has it makes another look beside the first, which stays.
 
@@ -328,16 +333,29 @@ how much, before and after. An interrupt, from the keyboard or by `SIGTERM` or
 `SIGHUP`, ends an import that has begun to send or to write with no other
 write, and with its answer; a second one ends it at once. A line with neither
 kind would bring files into a tree that stands, which a look refuses by its
-name and which does not stand yet elsewhere.
+name. In the folder of a project it says which project that is and which files
+differ, writes nothing on the board, and brings no file in, since no act of this
+build does.
 
 `skep import <folder> --published --git <revision>` publishes a git commit as a
 project that anyone reads, for good: the whole repository that `<folder>`
 stands in, as that commit has it, less what its `.skepignore` files and
-`--exclude` leave out. A folder with no `--git` is refused, with the line by
-the commit, and nothing is asked of the board. The project follows the branch
+`--exclude` leave out. The project follows the branch
 that the revision goes through, or the one that `--ref` names, which has to
 hold the commit on its line of first parents; named by an id, a tag, an
 expression or a HEAD on no branch it follows none.
+
+`skep import <folder> --published` publishes the folder as it stands, in git or
+not: the files that a private import of it takes. Where git has the folder and
+something stands there that HEAD's commit does not hold, an edit, a new file, or
+one whose filter leaves it unknown, it is refused before the yes, each file named,
+with the two ways on: the line with `--git HEAD`, and the one with
+`--allow-dirty`, which takes the folder as it stands. That flag is no yes and lets
+no secret by. The record says that the source is a folder. It names a commit, and
+the branch that HEAD is on, where the folder is all of that commit less what the
+rule leaves out, and else neither; the folder's path and its name stand in no
+public word of the import's own, and the name and a fingerprint of the path in the
+private draft alone.
 
 **The yes.** The plan says all that goes out for good, each file by its path
 and its size, and next to the yes what the choice turns on. At a terminal a
@@ -353,8 +371,10 @@ the digest stands for could not be asked, or a secret stops the import, none is
 given.
 
 **The act.** The files that are not text go by the upload. The words are
-gathered in one private draft, and all that would go out is judged for secrets
-once more. Then the project's page is made and listed, the record goes out part
+gathered in one private draft, a commit's part by part and a folder's all of them
+before one is public, and all that would go out is judged for secrets once more. A
+file of the folder that changes or goes before its own words are gathered stops
+the import, which names it, with nothing public. Then the project's page is made and listed, the record goes out part
 by part, its statement and the files' names first, and each file gets a page
 that shows its own words of it. Before the project has its state all of it is
 read back as a stranger reads it and written out into a folder of its own, and
@@ -362,14 +382,27 @@ both are held to the commit, byte for byte; at one difference no state is made,
 and it ends `mismatched`. That folder stands among the system's temporary
 files, or where `--proof <folder>` says; it is tried before anything is sent,
 so that two names which its disk takes for one are met there, and it is taken
-away at the end. The repository's folder is left as it was.
+away at the end; one that a killed run left is taken away by the next import with
+the same place for it. The folder of a commit's repository is left as it was.
+
+**The folder afterwards.** A folder that was published gets `.skep/`, which names
+the project, the board and the account, and no other file of it is written. From
+then on its files are skep's to write, by `skep export` alone, which loses no edit
+made there; or, where the project follows a branch, git's, and an export there is
+refused. It is the person's alone again once `.skep` is taken out. Every later
+`import` there names the project and makes neither a second one nor a look. Where
+a run was killed before it wrote that record, or it is gone, the same line writes
+it again, with nothing written on the board, unless so many files differ that it
+is most likely another folder.
 
 **A stop** says what is public by then, up to which file, and what stays in the
 private draft. Before a word is public the same line begins anew, and an empty
 page that was listed is given up by `--abandon --tree <address>`. From then on
-the same line writes nothing and names both ways on. `--continue` publishes
-what is still to go, from any clone that holds the commit, under the options
-that the record states, and no word twice; `--abandon` takes the project off
+the same line writes nothing, names both ways on, and says how to find out whether
+the first run is still at work. `--continue` publishes
+what is still to go, under the options that the record states, and no word twice:
+a commit's from any clone that holds the commit, a folder's at its own path, and
+with each file as it was whose words are not public yet; `--abandon` takes the project off
 its owner's list, and what was public stays so. Each waits for a yes of its
 own.
 
@@ -410,7 +443,9 @@ commit, with its kind and never the secret; a name that holds one is told by
 what it is. A private import tells them and goes on, and tells them again in
 its answer however it ended. A published dry run ends as the act would: at a
 match, or where something could not be judged, `refused` and exit 3, its whole
-plan printed all the same. What the owner lets pass (`allow`) stops nothing and
+plan printed all the same. The refusal stands on stderr behind the plan: what was
+found and where, that nothing went out, and each way on as a line to type, the one
+that leaves the files out among them; stdout names the kind and the place too. What the owner lets pass (`allow`) stops nothing and
 is told all the same, by its path, its line and their line, in the plan and in
 the answer. Where nothing was found the plan says which kinds
 were looked for, and never that there is none.
@@ -420,9 +455,12 @@ with the state's address, and `done`, exit 0; `refused`, `stopped`,
 `mismatched` and `unknown`, exit 3, but for a refusal of the board's own,
 exit 1, and a board out of reach before anything was written, exit 4. A plan
 prints beneath it a row a file, a row a path left out with the reason, and
-what the choice turns on. Stderr says the rest: at a good ending, last, the
+what the choice turns on, and last the plan's digest, where it has one. Stderr
+says the rest: at a good ending, last, the
 line that makes the import again with the build and git's version beside it,
-and at any other the line that comes next, where one does. Each line can be
+and of a project, ahead of that, its address, who can read it and the line by which
+another writes its files out; at any other ending the line that comes next, where
+one does. Each line can be
 typed from any folder, whatever the folder of the project is called: a path
 that is not text is spelled as bash and zsh read it. One that a secret was
 struck out of is said not to be whole. `--json` prints all of it as one
@@ -531,7 +569,8 @@ per command, a `Person` over the terminal, stdout DATA and stderr TALK,
 §2.3's exit codes (0 done, 1 the board refused, 2 usage, 3 halt and
 surface, 4 transport).
 
-`skep --help` lists each command's flags, and Settings, below, every
+`skep --help` lists each command's flags, `skep help <command>` and `skep <command>
+--help` give those of one command alone, and Settings, below, every
 value the two programs run with — its variable, its default and where it
 is read. The person doors, which refuse without a controlling terminal,
 are the commands marked so above; how the files fit is in the crate root,

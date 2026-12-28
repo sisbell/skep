@@ -123,6 +123,13 @@ pub(in crate::tree) fn kept_in(folder: &Path, chain: Option<&str>) -> Vec<Row> {
     aside::every(folder).into_iter().map(|copy| Row::with_no_state(copy, chain)).collect()
 }
 
+/// Returns whether so many of the files that a folder's record names, `differ` of
+/// `stand`, are others there that the record is taken for another folder's, or an old one
+/// (SOURCE-CLIENT-1068).
+pub(in crate::tree) fn is_suspect(differ: usize, stand: usize) -> bool {
+    plan::is_suspect(differ, stand)
+}
+
 /// How often what comes back to the folder at the end of a run is taken out
 /// before the run stops.
 const COMES_BACK: usize = 16;
@@ -759,6 +766,14 @@ impl Run<'_> {
             (Standing::Others { holds }, _) => Err(Stop::refused(format!("The `{FOLDER}` in {at} is no record of a working folder: it holds {holds}{}. It is left as it is. Export into a new folder, or an empty one.", if record::holds_keys(folder) { ", as the one that holds a person's keys does" } else { "" }))),
             (Standing::Record(record), Some(chain)) => {
                 let Config { origin, chain: theirs, tree: own, change, sealed, base, going, .. } = &record.config;
+                // A folder whose files git writes: a project that follows a branch was
+                // made of it, and that is what the record of no state says here too
+                // (TREE-RECORD-1948).
+                if base.is_none() && going.is_none() && theirs == chain && self.is_published(own)? {
+                    return Err(Stop::refused(format!(
+                        "{at} is the folder that your project {own} was made of, which follows a branch: git writes the files there, and no export writes among them. What brings a change in is a commit on that branch, and then `skep sync`, which this build does not have yet. For the project's own files, name a new folder: `skep export {own} <a new folder>`."
+                    )));
+                }
                 // The folder that a look was made of: the person works in it,
                 // and nothing there is known for skep's.
                 if base.is_none() && going.is_none() {
@@ -806,6 +821,17 @@ impl Run<'_> {
         }
     }
 
+    /// Asks the board whether `tree` is a published one: which a folder's record does not
+    /// say.
+    fn is_published(&self, tree: &str) -> Result<bool, Stop> {
+        match self.reader().metadata(tree) {
+            Ok(entry) => Ok(entry.as_ref().and_then(crate::board::answers::metadata).is_some_and(|meta| meta.published)),
+            // The board says so of a private document alone.
+            Err(Refusal::Withheld { .. }) => Ok(false),
+            Err(refusal) => Err(refusal.into()),
+        }
+    }
+
     /// Returns the folder that the line means: a new one is called what the
     /// tree is (SOURCE-CLIENT-1333).
     fn folder_of(&self, wanted: &Wanted) -> Result<PathBuf, Stop> {
@@ -817,6 +843,7 @@ impl Run<'_> {
         let label = self.reader().label(tree)?.map(|label| label.text).unwrap_or_default();
         match a_folders_name(&label) {
             Some(name) => Ok(within.join(name)),
+            None if label.is_empty() && self.reader().metadata(tree)?.is_none() => Err(Stop::refused(format!("No tree is at {}.", shown(tree.as_bytes())))),
             None if label.is_empty() => Err(Stop::refused(format!("The tree {tree} has no name to call a folder by. Name the folder: `skep export {tree} <folder>`."))),
             None => Err(Stop::refused(format!("The tree {tree} is called {}, which is no name for a new folder here. Name the folder: `skep export {tree} <folder>`.", shown(&label)))),
         }

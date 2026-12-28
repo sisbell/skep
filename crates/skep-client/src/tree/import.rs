@@ -2,14 +2,12 @@
 //!
 //! [`import`] reads a folder or a git commit, checks everything that can be
 //! known before a write, shows the plan, and then makes the tree: a private look,
-//! which its owner reads and nobody works in (TREE-RECORD-1749), or, of a commit, a
-//! published project, which anybody reads for good. [`abandon()`] gives up one that
-//! stopped.
+//! which its owner reads and nobody works in (TREE-RECORD-1749), or a published
+//! project, which anybody reads for good. [`abandon()`] gives up one that stopped.
 //!
-//! **A published import publishes a git commit alone**, once it has a yes to
-//! exactly its plan (`publish`). A folder is refused by name, whoever calls, before
-//! any request: the refusal gives the line by the commit. The plan of such a folder
-//! is still shown, and ends refused.
+//! **A published import is of a commit, or of a folder as it stands**, once it has a
+//! yes to exactly its plan (`publish`). A folder that holds what its commit does not is
+//! refused before the yes, unless the line says that it is meant so.
 //!
 //! **Everything that would come in is looked through for secrets** as it is
 //! read. A private import is told what was found and goes on (PUB-2841): where
@@ -18,6 +16,11 @@
 //! stands in a name among them, and none gives a fingerprint of a file that
 //! holds one (TREE-RECORD-1955). A published import is stopped by a match
 //! (PUB-2832).
+//!
+//! **A look asks nothing, but where another account would read it at once**
+//! (TREE-RECORD-1967): one that is neither above this account nor beneath it, and holds a
+//! grant of the whole of it, reads each word as it comes in. Such an import waits for a
+//! yes to exactly its plan, which says who that is.
 //!
 //! **The order of a look's act** (TREE-RECORD-1655). Each step stands on the one
 //! before it, and no write follows a failed one:
@@ -71,7 +74,8 @@
 //! and, of a published import alone, `ground`, its checks and its plan,
 //! `doing`, what a person is told that it is at, `publish`, its yes and its act, `parts`, how its record goes out, `signed`,
 //! its writes, `proof`, the folder that it is proven in, `stands`, what an earlier
-//! run left of it, and `public`, what is public of it by when.
+//! run left of it, `working`, the folder that a project was made of, and `public`, what
+//! is public of it by when.
 
 mod abandon;
 mod ask;
@@ -89,11 +93,12 @@ mod signed;
 mod staging;
 mod stands;
 mod uploads;
+mod working;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -215,6 +220,8 @@ pub struct Wanted {
     /// The folder that the proof of a published import is made in; one among the
     /// system's temporary files where none is given.
     pub proof: Option<PathBuf>,
+    /// Whether a folder is published as it stands, with what its commit does not hold.
+    pub allow_dirty: bool,
 }
 
 /// Which stopped tree is given up.
@@ -260,6 +267,8 @@ pub enum Word {
     GoesOn,
     /// To give up a published import.
     GivesUp,
+    /// To bring in a private look that another account reads at once.
+    IsRead,
 }
 
 /// What an import has of whoever makes it: a session, and what a person is
@@ -427,8 +436,6 @@ pub enum Next {
     Same,
     /// The same line as this principal.
     As(u64),
-    /// The same line with neither kind.
-    WithNoKind,
     /// The same line with these patterns left out too.
     Without(Vec<Vec<u8>>),
     /// `import --continue` of the same source.
@@ -540,11 +547,12 @@ struct Line {
     /// The branch that it names, or that its revision goes through.
     reference: Option<Vec<u8>>,
     proof: Option<PathBuf>,
+    allow_dirty: bool,
 }
 
 impl Line {
     fn options(&self) -> Options<'_> {
-        Options { published: self.published, rule: &self.rule, name: self.name.as_deref(), reference: self.reference.as_deref(), proof: self.proof.as_deref() }
+        Options { published: self.published, rule: &self.rule, name: self.name.as_deref(), reference: self.reference.as_deref(), proof: self.proof.as_deref(), allow_dirty: self.allow_dirty }
     }
 }
 
@@ -555,6 +563,9 @@ struct Begun {
     rule: Rule,
     name: Vec<u8>,
     reference: Option<Vec<u8>>,
+    /// Whether the folder it is of was taken with what its commit does not hold. No
+    /// record states it: the folder that is read says it, or the line.
+    allow_dirty: bool,
 }
 
 /// How far an act had come: what an answer says it stopped at
@@ -655,6 +666,10 @@ pub struct Answer {
     line: Option<Line>,
     /// The tree that a giving up names by its address.
     by_tree: Option<String>,
+    /// Whether the line is an import's that gives no kind.
+    gave_no_kind: bool,
+    /// The board that the run asked, by the origin it dialed.
+    board: Option<String>,
     /// The options of the import that this run is of, as its record has them or
     /// will: its tree's rule and name.
     begun: Option<Begun>,
@@ -721,8 +736,10 @@ impl Answer {
             of_a_folder: wanted.is_some_and(|wanted| matches!(wanted.source, SourceAt::Folder(_))),
             commit: None,
             typed,
-            line: wanted.map(|wanted| Line { act: wanted.act, published: wanted.published, rule: wanted.rule.clone(), name: wanted.name.clone(), reference: wanted.reference.as_ref().map(|reference| reference.clone().into_bytes()), proof: wanted.proof.clone() }),
+            line: wanted.map(|wanted| Line { act: wanted.act, published: wanted.published, rule: wanted.rule.clone(), name: wanted.name.clone(), reference: wanted.reference.as_ref().map(|reference| reference.clone().into_bytes()), proof: wanted.proof.clone(), allow_dirty: wanted.allow_dirty }),
             by_tree: None,
+            gave_no_kind: false,
+            board: None,
             begun: None,
             built: None,
             found: Vec::new(),
@@ -742,26 +759,43 @@ impl Answer {
     /// little to write it.
     pub fn line_of(&self, next: &Next) -> Option<String> {
         let typed = &self.typed;
-        let given = |typed: &Typed| {
-            Some(match &self.line {
-                Some(line) if line.act == Act::Continue => typed.goes_on_by(line.options()),
-                Some(line) => typed.makes(line.options(), line.act == Act::Plan),
-                None => self.by_tree.as_ref().map_or_else(|| typed.gives_up(), |tree| typed.gives_up_tree(tree)),
-            })
-        };
         match next {
-            Next::Same => given(typed),
-            Next::As(principal) => given(&typed.as_principal(*principal)),
-            Next::WithNoKind => Some(typed.into_the_tree()),
+            Next::Same => Some(self.given(typed)),
+            Next::As(principal) => Some(self.given(&typed.as_principal(*principal))),
             Next::Without(patterns) => self.line.as_ref().map(|line| typed.makes_without(line.options(), line.act == Act::Plan, patterns)),
             Next::Continue => Some(typed.goes_on()),
             Next::Abandon { tree } => Some(typed.gives_up_tree(tree)),
-            Next::Begin => self.begun.as_ref().map(|begun| typed.makes(Options { published: begun.published, rule: &begun.rule, name: Some(&begun.name[..]).filter(|name| self.takes_a_name(name)), reference: begun.reference.as_deref(), proof: None }, false)),
+            Next::Begin => self.begun.as_ref().map(|begun| typed.makes(Options { reference: begun.reference.as_deref().filter(|_| !self.of_a_folder), ..self.options_of(begun) }, false)),
             Next::Trees => Some(typed.trees()),
             Next::Bind { account, principal } => Some(typed.binds(account, *principal)),
             Next::Claim => Some(typed.claims()),
             Next::Look(at) => Some(typed.looks_at(at)),
             Next::Export { tree, folder, at } => Some(typed.exports(tree, folder, Some(at))),
+        }
+    }
+
+    /// Returns the line that this run was given, by the settings of `typed`.
+    fn given(&self, typed: &Typed) -> String {
+        match &self.line {
+            Some(line) if line.act == Act::Continue => typed.goes_on_by(line.options()),
+            Some(line) => typed.makes(line.options(), line.act == Act::Plan),
+            None if self.gave_no_kind => typed.into_the_tree(),
+            None => self.by_tree.as_ref().map_or_else(|| typed.gives_up(), |tree| typed.gives_up_tree(tree)),
+        }
+    }
+
+    /// Returns the options that `begun` was begun with, as a line gives them.
+    fn options_of<'b>(&self, begun: &'b Begun) -> Options<'b> {
+        Options { published: begun.published, rule: &begun.rule, name: Some(&begun.name[..]).filter(|name| self.takes_a_name(name)), reference: begun.reference.as_deref(), proof: None, allow_dirty: begun.allow_dirty }
+    }
+
+    /// Returns the line that makes the import again, on this board or another. A
+    /// published folder that is a commit, whole, is made again by that commit, which any
+    /// clone holds, and by its branch: so the folder may change, and be gone.
+    fn repeats(&self) -> Option<String> {
+        match (&self.commit, &self.begun) {
+            (Some(commit), Some(begun)) if self.of_a_folder && begun.published => Some(self.typed.over_commit(commit).makes(self.options_of(begun), false)),
+            _ => self.line_of(&Next::Begin),
         }
     }
 
@@ -789,7 +823,7 @@ impl Answer {
     /// kind and the options of its record, whatever line ended it
     /// (TREE-RECORD-1780). `None` where no look stands to be made again.
     pub fn repeat_line(&self) -> Option<String> {
-        matches!(self.ending, Ending::Landed | Ending::Unchanged).then(|| self.line_of(&Next::Begin)).flatten().map(|line| self.struck.over(&line))
+        matches!(self.ending, Ending::Landed | Ending::Unchanged).then(|| self.repeats()).flatten().map(|line| self.struck.over(&line))
     }
 
     /// Returns whether the run ended at its plan, which is then what it says:
@@ -827,7 +861,7 @@ impl Answer {
         self.said.append(&mut self.found);
         self.said.extend(self.says_how_to_repeat());
         self.said.extend(self.closes.iter().cloned());
-        let lines = [self.next.as_ref().and_then(|next| self.line_of(next)), self.line_of(&Next::Begin)];
+        let lines = [self.next.as_ref().and_then(|next| self.line_of(next)), self.line_of(&Next::Begin), self.repeats()];
         let paths = self.sent.iter().map(|sent| &sent.path).chain(&self.differing_files).chain(self.since.iter().flat_map(Since::paths));
         let rows = self.kept_files.iter().map(Row::line);
         let texts: Vec<String> = lines.into_iter().flatten().chain(self.said.iter().chain(&self.before).chain(paths).cloned()).chain(rows).collect();
@@ -868,11 +902,29 @@ impl Answer {
     }
 
     /// Says how the import is made again, and what else that takes
-    /// (TREE-RECORD-1780).
+    /// (TREE-RECORD-1780). Of a project it says what the line does where that stands
+    /// already: it finds it, and makes no second one.
     fn says_how_to_repeat(&self) -> Option<String> {
         let line = self.repeat_line()?;
         let built = self.built.as_ref().map_or_else(String::new, |(by, git)| format!(" Its record names the build {by}{}.", git.as_ref().map_or_else(String::new, |git| format!(", and git {git} read it"))));
-        Some(format!("To make this import again: `{line}`.{built} Nothing else outside this board keeps that line."))
+        // Of a folder that is a commit the line reads the commit, and no folder is made a
+        // working one by it (SOURCE-CLIENT-1110).
+        let no_folder = if self.of_a_folder && self.begun.as_ref().is_some_and(|begun| begun.published) && self.commit.is_some() {
+            " The project that it makes is of that commit and has no working folder: `skep export <its address> <a new folder>` makes one."
+        } else {
+            ""
+        };
+        let here = match (self.begun.as_ref().filter(|begun| begun.published), self.of_a_folder) {
+            (None, _) => String::new(),
+            (Some(_), false) => " On this board it finds the project that stands, and makes no second one; on another it makes one.".to_string(),
+            // By the folder itself it is found; by its commit the line makes one of the commit.
+            (Some(_), true) if self.commit.is_none() => " It finds the project that stands, and makes no second one.".to_string(),
+            (Some(begun), true) => {
+                let without = if begun.reference.is_some() { "`--git` and `--ref`" } else { "`--git`" };
+                format!(" It makes another project beside this one, on this board too, and publishes every word again; it shows its plan first. The same line without {without} finds the one that stands, and makes none.")
+            }
+        };
+        Some(format!("To make this import again: `{line}`.{here}{no_folder}{built} Nothing else outside this board keeps that line."))
     }
 
     /// Says which files stand set aside in the folder, however the run ended:
@@ -932,7 +984,7 @@ impl Answer {
         put("landed", json!(made(self.landed)));
         put("kept_files", json!(self.kept_files.iter().map(Row::value).collect::<Vec<Value>>()));
         if self.public.is_told() {
-            put("public", self.public.value(self.tree.is_some()));
+            put("public", self.public.value());
         }
         if let Some(digest) = &self.digest {
             put("digest", json!(digest));
@@ -946,7 +998,7 @@ impl Answer {
             put("stays", json!({"uploaded": stays.uploaded.map(of), "let_go": go}));
         }
         let repeat = self.repeat_line();
-        put("repeat_whole", json!(repeat.as_ref().map(|_| whole(&Next::Begin))));
+        put("repeat_whole", json!(repeat.as_ref().map(|repeat| self.repeats().as_ref() == Some(repeat))));
         put("repeat", json!(repeat));
         put("next", json!(self.next.as_ref().zip(self.next_line()).map(|(next, command)| json!({"command": command, "same": self.is_the_same(next), "whole": whole(next)}))));
         let (by, git) = self.built.clone().unwrap_or_else(|| (String::new(), None));
@@ -1057,6 +1109,8 @@ struct Run<'r> {
     /// Where the board stands for those who read it, and the origin that others reach
     /// it at, once a published import has asked.
     reached: Option<(Result<Venue, String>, String)>,
+    /// Whether this run holds the folder's lock.
+    holds_the_folder: bool,
     /// Whether a typed word ended uploads on the way to the plan.
     ended_uploads: bool,
     /// Whether this run sent a file, or may have.
@@ -1074,6 +1128,14 @@ struct Run<'r> {
     /// The first value of the board's chain, where a folder is read whose
     /// record is to name the board by it.
     chain: Option<String>,
+    /// The folder that a published import reads, as the system resolves it, with what of
+    /// skep's stood in it as the checks were made.
+    folder: Option<(PathBuf, Standing)>,
+    /// The bytes of each file whose words are public and that the folder does not hold any
+    /// more, by its place among the entries, as a continue reads them off the record.
+    held_there: BTreeMap<usize, Vec<u8>>,
+    /// The account's trees, where they were read just before the checks that need them.
+    trees_read: Option<checks::Stated>,
     /// What an earlier run made, and this one keeps.
     kept: Made,
     /// What this run made.
@@ -1118,6 +1180,7 @@ impl<'r> Run<'r> {
             designation: None,
             stranger: false,
             reached: None,
+            holds_the_folder: false,
             ended_uploads: false,
             sent_any: false,
             sent_now: BTreeSet::new(),
@@ -1127,6 +1190,9 @@ impl<'r> Run<'r> {
             filesystem,
             bounds: Bounds::default(),
             chain: None,
+            folder: None,
+            held_there: BTreeMap::new(),
+            trees_read: None,
             kept: Made::default(),
             made: Made::default(),
             before: String::new(),
@@ -1280,14 +1346,32 @@ impl Run<'_> {
             };
             if let Way::Make(plan) | Way::GoOn(_, plan) = &way {
                 let moved = shown.as_ref().map(|before| before.moved_to(plan)).unwrap_or_default();
-                if !moved.is_empty() {
+                // What another account reads at once waits for a yes to exactly this plan,
+                // and is planned afresh behind it, as what is published is
+                // (TREE-RECORD-1967).
+                let waits = !plan.read_at_once_by().is_empty();
+                if waits {
+                    let digest = plan.digest().map_err(|lacks| Stop::NotRead(format!("what the yes would be given to is not known whole: {}", lacks.join("; "))))?;
+                    if self.yes.as_ref() != Some(&digest) {
+                        if self.wanted.yes.is_some() {
+                            return Err(Stop::Restated { plan: plan.clone() });
+                        }
+                        self.asks_for_a_yes(plan, &moved, shown.is_some())?;
+                        self.yes = Some(digest);
+                        if let Way::Make(plan) | Way::GoOn(_, plan) = way {
+                            shown = Some(plan);
+                        }
+                        continue;
+                    }
+                }
+                if !moved.is_empty() && !waits {
                     if std::mem::replace(&mut moved_once, true) {
                         self.answer.plan = Some(plan.clone());
                         return Err(Stop::before(format!("What would come in changed a second time, so nothing of it comes in: {}.", moved.join("; ")), Next::Same));
                     }
                     self.tell(&format!("Since the plan was shown this has moved: {}. The plan as it is now:", plan.struck().over(&moved.join("; "))));
                 }
-                if shown.is_none() || !moved.is_empty() {
+                if shown.is_none() || !moved.is_empty() && !waits {
                     self.answer.before.extend(plan.ahead_of_the_act());
                     self.seat.shown(plan);
                 }
@@ -1299,6 +1383,7 @@ impl Run<'_> {
                     waited = true;
                     seat.waiting();
                 })?);
+                self.holds_the_folder = true;
                 if waited {
                     self.answer.before.push(WAITS.to_string());
                 }
@@ -1471,7 +1556,7 @@ impl Run<'_> {
         self.answer.record = Some(record.clone());
         let mut draft = Draft { address: record, stands: 0, as_of: minted };
         let list = match &plan.source.origin {
-            Origin::Folder(_) => list_of(&took(&plan.source.entries)),
+            Origin::Folder(_) => list_of(&took(&plan.source.entries), None),
             // Its id names every file of it.
             Origin::Commit(_) => Vec::new(),
         };

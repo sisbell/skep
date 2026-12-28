@@ -31,6 +31,9 @@ pub(super) const SENDS: Doing = Doing { words: "The files that go by the upload 
 /// While the words that go out first are gathered.
 pub(super) const GATHERS: Doing = Doing { words: "The words are being gathered in a private draft. None of this run's is public yet.", at_once: false };
 
+/// While all the words of a folder are gathered.
+pub(super) const GATHERS_ALL: Doing = Doing { words: "Every word of the folder is being gathered in a private draft, and none of this run's is public before the last of them is there. A file that changes before its own words are gathered stops the import.", at_once: false };
+
 /// While all of it is judged again.
 pub(super) const JUDGES: Doing = Doing { words: "All that would go out is being looked through for secrets once more, and your projects are looked at again. None of this run's words is public yet.", at_once: false };
 

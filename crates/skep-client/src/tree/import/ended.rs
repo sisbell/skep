@@ -29,12 +29,15 @@
 //! answer may have landed: each word on what stands, and on where a sent file
 //! lies, says so for that one write ([`Makes`], [`Lies`]).
 
+use std::path::{Path, PathBuf};
+
 use super::ask::Makes;
 use super::checks::STOPPED_BY_A_SECRET;
 use super::public::{Of, Stands, NOTHING, NOT_READ, THIS_RUN};
 use super::{first_line, record, Act, Answer, Base, Ending, Lies, Next, Sent};
 use crate::halt::Halt;
 use crate::media::upload::ActFault;
+use crate::tree::export::kept_in;
 use crate::tree::plan::said::{day, goes_on_with, sentence};
 use crate::tree::plan::{MetAt, Plan};
 use crate::tree::read::Refusal;
@@ -49,6 +52,9 @@ pub(super) enum Then {
     Next(Next),
     /// Nothing: whoever reads the answer has something to decide.
     Nothing,
+    /// The same line, once a person has taken skep's own folder out of this one: what
+    /// that takes with it is said, and nothing comes next by itself.
+    TakenOut(PathBuf),
 }
 
 /// Where a published import stood as the check for secrets stopped it.
@@ -178,8 +184,8 @@ impl From<record::Fault> for Stop {
             // With that record gone the import finds the folder's look by the
             // folder's own name, and writes the record anew.
             record::Fault::Older { path, .. } | record::Fault::Config { path, .. } => {
-                let skeps = path.parent().unwrap_or(path);
-                Stop::refused(format!("{fault}. Move {} out of the folder, and run the same line again: name the board on it, where no variable does.", shown(skeps.as_os_str().as_encoded_bytes())))
+                let at = fault.folder().map_or_else(|| path.clone(), std::path::Path::to_path_buf);
+                Stop::Refused { said: vec![format!("{fault}.")], then: Then::TakenOut(at) }
             }
             _ => Stop::refused(format!("{fault}.")),
         }
@@ -205,6 +211,12 @@ pub(super) fn said_of_an_upload(fault: &ActFault) -> String {
 /// Returns paths, joined for a person.
 pub(super) fn shown_all<'p>(paths: impl IntoIterator<Item = &'p String>) -> String {
     paths.into_iter().map(|path| shown(path.as_bytes())).collect::<Vec<String>>().join(", ")
+}
+
+/// Names who would read the look of `plan` at once.
+fn readers(plan: &Plan) -> String {
+    let named: Vec<String> = plan.read_at_once_by().iter().map(|reader| reader.account().map_or_else(|| "every account on this board".to_string(), |account| format!("the account {account}"))).collect();
+    named.join(" and ")
 }
 
 /// Returns the answer a run ends with where it went no further.
@@ -245,7 +257,8 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             (if is_public { Ending::Stopped } else { Ending::Refused }, said, then)
         }
         Stop::NoYes { plan } => {
-            let mut said = vec![format!("{nothing}: this act publishes for good, so it waits for a yes to exactly the plan that is shown, and this line gave none.")];
+            let why = if plan.published { "this act publishes for good".to_string() } else { format!("{} would read each word of this look as it comes in, for good", readers(&plan)) };
+            let mut said = vec![format!("{nothing}: {why}, so it waits for a yes to exactly the plan that is shown, and this line gave none.")];
             said.extend(plan.digest().ok().map(|digest| format!("The yes to this plan is the same line with `--yes={digest}`. Whoever gives it has read the plan.")));
             answer.states = true;
             answer.plan = Some(plan);
@@ -253,11 +266,12 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
         }
         Stop::Restated { plan } => {
             let nothing = match (wrote, answer.public.alone) {
+                _ if !plan.published => "Nothing was written",
                 (false, _) => nothing,
                 (true, true) => "Nothing was published, and no project was made",
                 (true, false) => "This run published nothing, and made no project",
             };
-            let mut said = vec![format!("{nothing}: what would go out is not what the yes of this line was given to. The plan as it is now is stated again.")];
+            let mut said = vec![format!("{nothing}: what would {} is not what the yes of this line was given to. The plan as it is now is stated again.", if plan.published { "go out" } else { "come in, or who would read it at once," })];
             said.extend(plan.digest().ok().map(|digest| format!("The yes to this plan is the same line with `--yes={digest}`. Whoever gives it has read the plan.")));
             answer.states = true;
             answer.plan = Some(plan);
@@ -292,6 +306,14 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
         Stop::Failed(why) => (stopped_or_refused, vec![sentence(&why)], if wrote { Then::AsItStands } else { Then::Nothing }),
         // A plan wrote nothing, so the read that comes next is the plan's own.
         Stop::Unknown { why, .. } => (Ending::Unknown, vec![sentence(&why)], Then::Next(if act == Act::Plan { Next::Same } else { Next::Trees })),
+        // Its words were being gathered: none is public, and no project was made of them
+        // (SOURCE-CLIENT-1675).
+        Stop::Changed(files) if publishes && wrote && !answer.titled => {
+            let it = if files.len() == 1 { "it" } else { "them" };
+            let said = vec![format!("Not as the plan read {it}: {}. The import stops here, and sent nothing of {it}: no word of it is public, and no project was made.", shown_all(&files))];
+            answer.differing_files = files;
+            (Ending::Stopped, said, Then::Next(Next::Begin))
+        }
         Stop::Changed(files) => {
             let it = if files.len() == 1 { "it" } else { "them" };
             let mut said = vec![format!("Not as the plan read {it}: {}. Nothing of {it} was sent.", shown_all(&files))];
@@ -312,7 +334,8 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             let state = answer.snapshot.as_ref().map_or("", |base| base.snapshot.as_str());
             let said = format!("The project was given up while its state was on its way to the board. That landed: the project {} is whole, with its state {state}, for everyone to read and for good, and is on no list of yours. This run published nothing after it.{}", answer.tree.as_deref().unwrap_or_default(), answer.publishes_again());
             answer.public.told = true;
-            (Ending::Stopped, vec![said], Then::Nothing)
+            let said = std::iter::once(said).chain(answer.public.stays_private(None)).collect();
+            (Ending::Stopped, said, Then::Nothing)
         }
         Stop::GivenUp if publishes => {
             (Ending::Stopped, vec![format!("The project was given up while this import went on. No word went out after that but what was on its way already, and no state was made.{}", answer.publishes_again())], Then::Nothing)
@@ -344,7 +367,7 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
         if (wrote || !answer.states) && !answer.public.told {
             // That nothing went out is said once, in whichever words come first; and a
             // refusal over a project that stands has told some of the rest.
-            let nothing_went = said.iter().any(|line| ["Nothing was sent", "Nothing was published", "This run published nothing"].iter().any(|says| line.contains(says)));
+            let nothing_went = said.iter().any(|line| ["Nothing was sent", "Nothing was published", "This run published nothing", "no word of it is public"].iter().any(|says| line.contains(says)));
             let says_it_again = |line: &str| nothing_went && (line == NOTHING || line == THIS_RUN);
             let more: Vec<String> = answer.what_is_public(ending).into_iter().filter(|line| !said.contains(line) && !says_it_again(line)).collect();
             said.extend(more);
@@ -366,6 +389,13 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
     answer.next = match then {
         Then::Next(next) => Some(next),
         Then::Nothing => None,
+        Then::TakenOut(at) => {
+            if answer.kept_files.is_empty() {
+                answer.kept_files = kept_in(&at, None);
+            }
+            said.push(answer.frees(&at));
+            None
+        }
         Then::AsItStands => answer.way_on(ending, act),
     };
     answer.said = said;
@@ -373,6 +403,22 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
 }
 
 impl Answer {
+    /// Says how the folder at `at` is freed of what skep keeps in it, what goes with
+    /// that, and the line that comes then: it names the board, since the record that
+    /// named one is gone by then (SOURCE-CLIENT-1663, SOURCE-CLIENT-1787).
+    fn frees(&self, at: &Path) -> String {
+        let with_it = match self.kept_files.len() {
+            0 => String::new(),
+            1 => " The file set aside in it, named below, goes with it, and nothing names it afterwards.".to_string(),
+            n => format!(" The {n} files set aside in it, each named below, go with it, and nothing names them afterwards."),
+        };
+        let line = match &self.board {
+            Some(board) => self.given(&self.typed.on_board(board)),
+            None => format!("{} --board <the board's address>", self.given(&self.typed)),
+        };
+        format!("To free it, move {}/{} to a place outside the folder; every other file stays as it is.{with_it} Then type: `{line}`.", shown(at.as_os_str().as_encoded_bytes()), record::FOLDER)
+    }
+
     /// Says of the line that began an import which was given up what it would do, as
     /// a sentence behind another: nobody is handed it as the next command.
     pub(super) fn publishes_again(&self) -> String {

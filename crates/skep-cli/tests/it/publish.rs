@@ -86,7 +86,7 @@ fn a_program_publishes_by_the_digest_and_each_line_it_is_given_can_be_typed() {
     let out = stand.dir.path().join("exported");
     let exported = as_a_guest(&stand, &tree, &out);
     assert_eq!(exported.code, 0, "{exported:?}");
-    assert!(exported.err.contains("The tree is published, and follows a git repository"), "{}", exported.err);
+    assert!(exported.err.contains("The tree is published, and follows a branch of a git repository") && exported.err.contains("which this build does not have yet"), "{}", exported.err);
     for (path, bytes) in FILES {
         assert!(fs::read(out.join(path)).unwrap() == bytes, "{path}");
     }
@@ -134,7 +134,7 @@ fn a_person_publishes_by_a_typed_word_and_by_no_other() {
     // From when on words are public, and how far, whatever was counted right before.
     let at = |part: &str| seen.find(part).unwrap_or_else(|| panic!("{part}: {seen}"));
     let (sent, goes, public) = (at("1 of 1 files sent by the upload"), at("From here on words go out, and each is public for good"), at(" positions are public, and 3 of 3 files' words are public whole"));
-    assert!(sent < goes && goes < public && public < at(" files are in"), "{seen}");
+    assert!(sent < goes && goes < public && public < at(" files have their page"), "{seen}");
     assert_eq!(seen.matches("From here on words go out").count(), 1, "{seen}");
 }
 

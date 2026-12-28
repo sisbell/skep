@@ -47,7 +47,12 @@ impl Seat for Nobody {
 }
 
 fn wanted(folder: &Path) -> Wanted {
-    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: no_rule(), name: None, act: Act::Make, settings: Settings::default(), built_from: None, reference: None, yes: None, proof: None }
+    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: no_rule(), name: None, act: Act::Make, settings: Settings::default(), built_from: None, reference: None, yes: None, proof: None, allow_dirty: false }
+}
+
+/// Asks an import with neither kind of `board`, as somebody who has no session.
+fn with_no_kind(board: Option<&Board>, folder: &Path) -> Answer {
+    without_a_kind(board, &SourceAt::Folder(folder.to_path_buf()), false, &Settings::default(), &mut Nobody, &record::System)
 }
 
 // ── THE SECOND READ ───────────────────────────────────────────────────────
@@ -91,7 +96,7 @@ fn two_files_of_one_git_id_are_told_apart() {
 fn a_list_reads_back_from_as_many_atoms_as_it_needs() {
     let many: Took = (0..20_000).map(|k| (format!("a folder \"{}\"/{k:05}/{}", k % 7, "é".repeat(20)), ListRow { mode: [0o100_644, 0o100_755, 0o120_000][k % 3], cell: skep_cell::Cell { hash: *blake3::hash(&k.to_le_bytes()).as_bytes(), size: k as u64 }, upload: k % 5 == 0 })).collect();
     for (took, atoms) in [(Took::new(), 1), (many, 4)] {
-        let list = list_of(&took);
+        let list = list_of(&took, None);
         assert_eq!(list.len(), atoms);
         let mut read = Took::new();
         for (k, atom) in list.iter().enumerate() {
@@ -104,7 +109,7 @@ fn a_list_reads_back_from_as_many_atoms_as_it_needs() {
         assert_eq!(read, took);
     }
     // Each row gives both figures as a cell gives them, by the function's name.
-    let row = |path: &str, row: ListRow| list_of(&Took::from([(path.to_string(), row)]))[0].clone();
+    let row = |path: &str, row: ListRow| list_of(&Took::from([(path.to_string(), row)]), None)[0].clone();
     let written: Value = serde_json::from_str(&row("a", ListRow { mode: 0o100_755, cell: skep_cell::Cell { hash: [7; 32], size: 9 }, upload: true })).expect("an atom is JSON");
     assert_eq!(written["files"], json!([{"path": "a", "mode": "100755", "size": 9, "hash": {"blake3": "07".repeat(32)}, "upload": true}]));
     // No record's statement is taken for one, nor a part that says too little.
@@ -117,7 +122,7 @@ fn a_list_reads_back_from_as_many_atoms_as_it_needs() {
 
 /// What a look was begun with.
 fn begun(rule: Rule, name: &[u8]) -> Begun {
-    Begun { published: false, rule, name: name.to_vec(), reference: None }
+    Begun { published: false, rule, name: name.to_vec(), reference: None, allow_dirty: false }
 }
 
 /// How far a run had come when it stopped, over a folder of a board's own.
@@ -222,13 +227,13 @@ fn what_an_unanswered_write_was_to_make_is_not_said_to_be_missing() {
         assert!(said.contains(says) && never.iter().all(|word| !said.contains(word)), "{makes:?}: {said}");
     }
     let sent = |path: &str, lies, expires| Sent { path: path.into(), size: 9, expires, lies, content: ([1; 32], 9) };
-    let answer = Answer { sent: vec![sent("a.png", Lies::PerhapsPlaced, Some(1_798_133_460_000)), sent("b.png", Lies::Unplaced, Some(1_798_133_460_000)), sent("c.png", Lies::PerhapsSent, None)], ..came(true, true, true, true) };
+    let answer = Answer { sent: vec![sent("a.png", Lies::PerhapsPlaced, Some(1_798_133_460_000)), sent("b.png", Lies::Unplaced, Some(1_798_133_460_000)), sent("c.png", Lies::PerhapsSent, None), sent("d.png", Lies::PerhapsAnothers, None)], ..came(true, true, true, true) };
     let ended = ended(answer, Act::Make, unknown(Makes::Words));
-    for line in ["Sent, and placed where the write that has no answer landed", "Sent and not yet placed, each counted against the account until the board lets it go: b.png until 2026-12-24.", "Whether the board took this one is not known"] {
+    for line in ["Sent, and placed where the write that has no answer landed", "Sent and not yet placed, each counted against the account until the board lets it go: b.png until 2026-12-24.", "Whether the board took this one is not known", "Sent, and named by nothing of this import: d.png. Whether a record of another tree of yours names it was not looked at"] {
         assert_eq!(ended.said.iter().filter(|said| said.contains(line)).count(), 1, "{line}: {:?}", ended.said);
     }
     let of = |name: &str| ended.document()["uploads"]["sent"].as_array().expect("a list").iter().find(|sent| sent["path"] == name).expect("it is told")["is"].clone();
-    assert_eq!([of("a.png"), of("b.png"), of("c.png")], [json!("perhaps_placed"), json!("unplaced"), json!("perhaps_sent")]);
+    assert_eq!([of("a.png"), of("b.png"), of("c.png"), of("d.png")], [json!("perhaps_placed"), json!("unplaced"), json!("perhaps_sent"), json!("perhaps_anothers")]);
 }
 
 /// THE LINE THAT BEGINS AN IMPORT AGAIN GIVES ITS NAME, but for a folder's own
@@ -341,11 +346,15 @@ fn a_plan_has_the_boards_own_word_on_its_machine_or_that_it_gave_none() {
 type Asked = fn(&Board, &Path) -> Answer;
 
 /// Every act that writes in a tree that stands.
-const WRITING: [(&str, Asked); 1] = [("an import with neither kind", |board, folder| without_a_kind(Some(board), &SourceAt::Folder(folder.to_path_buf()), &Settings::default(), &NO_SECRETS))];
+const WRITING: [(&str, Asked); 1] = [("an import with neither kind", |board, folder| with_no_kind(Some(board), folder))];
 
 /// A board that a guest asks of [`TREE`] alone: `answer` is what it says.
 fn asked_of_the_tree(answer: Value) -> (Arc<Fake>, Board) {
     let fake = Fake::new(move |req| {
+        // It has no claim, so nobody signs in.
+        if req.body.is_empty() {
+            return fake::json(200, json!({"ok": true}));
+        }
         let frame = fake::frame(req);
         assert!(!req.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("skepd-session")), "a guest asks");
         fake::json(200, if frame["op"] == "doc_metadata" { json!({"resp": "doc_metadata", "as_of": 9, "docs": [answer]}) } else { json!({"resp": "delivery", "items": [{"atom": json!({"type": "skep-head", "position": 1, "chain": "ab".repeat(32)}).to_string()}]}) })
@@ -380,8 +389,10 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
     for (what, act) in WRITING {
         let answer = act(&board, &folder);
         assert_eq!((answer.ending, answer.exit_code(), answer.next), (Ending::Refused, 3, None), "{what}");
-        assert!(["`--private` makes", "`--published`, of a git commit, makes"].iter().all(|kind| answer.said[0].contains(kind)), "{what}: {:?}", answer.said);
-        assert_eq!(fake.log(), [""; 0], "{what}");
+        assert!(["`--private` makes", "`--published` makes"].iter().all(|kind| answer.said[0].contains(kind)), "{what}: {:?}", answer.said);
+        // Which project may be this folder's, an account alone is told.
+        assert!(answer.said[1].contains("Whether a project of yours was made of this folder was not asked"), "{what}: {:?}", answer.said);
+        assert!(fake.log().iter().all(|line| line.contains("/health")), "{what}: {:?}", fake.log());
     }
 
     write("ab");
@@ -391,7 +402,7 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
             assert_eq!((answer.ending, answer.exit_code(), answer.tree.as_deref()), (Ending::Refused, 3, Some(TREE)), "{what}");
             assert_eq!(answer.next, Some(Next::Look(folder.clone())), "{what}: of the look's own folder");
             let again = format!("`skep import {} --private`", crate::sheet::shell_path(&folder));
-            for part in [TREE, "a private look", &again, "`--published --git HEAD`", "a published project on a board of your own"] {
+            for part in [TREE, "a private look", &again, "with `--published`", "a published project on a board of your own"] {
                 assert!(answer.said[0].contains(part), "{what}: {part} of {:?}", answer.said);
             }
             assert!(!answer.said[0].contains("becom"), "{what}: {:?}", answer.said);
@@ -403,13 +414,15 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
     // about here.
     let published = World::new().metadata(TREE);
     let (_, board) = asked_of_the_tree(published);
-    let answer = without_a_kind(Some(&board), &SourceAt::Folder(folder.clone()), &Settings::default(), &NO_SECRETS);
-    assert!(answer.exit_code() == 3 && answer.said[0].contains("which is published") && answer.said[0].contains("does not stand yet"), "{:?}", answer.said);
+    let answer = with_no_kind(Some(&board), &folder);
+    assert!(answer.exit_code() == 3 && answer.said[0].contains("which is published") && answer.said[0].contains("does not have yet"), "{:?}", answer.said);
     write("cd");
     let (fake, board) = asked_of_the_tree(withheld);
-    let answer = without_a_kind(Some(&board), &SourceAt::Folder(folder.clone()), &Settings::default(), &NO_SECRETS);
+    let answer = with_no_kind(Some(&board), &folder);
+    let there = format!("move {}/.skep to a place outside the folder", folder.display());
+    assert!(answer.said.iter().any(|line| line.contains(&there) && line.contains(&format!("skep import {} --board {}", crate::sheet::shell_path(&folder), fake::origin()))), "{:?}", answer.said);
     assert!(answer.exit_code() == 3 && answer.said[0].contains("on another board"), "{:?}", answer.said);
     assert!(!fake.log().iter().any(|line| line.ends_with(" doc_metadata")), "{:?}", fake.log());
-    let answer = without_a_kind(None, &SourceAt::Folder(folder), &Settings::default(), &NO_SECRETS);
+    let answer = with_no_kind(None, &folder);
     assert!(answer.exit_code() == 3 && answer.said[0].contains("no board was named"), "{:?}", answer.said);
 }

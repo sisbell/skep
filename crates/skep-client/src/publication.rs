@@ -654,9 +654,9 @@ pub(crate) fn tree_records(door: &Door<'_>, documents: &BTreeSet<String>) -> Res
     Ok(out)
 }
 
-/// The `type` of the atoms that hold the list of what an import took, which
-/// stands ahead of a look's record in the draft of its words
-/// (TREE-RECORD-1025).
+/// The `type` of the atoms that hold the list of what an import took of a folder,
+/// which stands ahead of the record's words in the draft that they are gathered in, a
+/// look's and a published project's (TREE-RECORD-1025).
 pub(crate) const SOURCE_TOOK: &str = "source_took";
 
 /// How many documents' first words one read asks for: a list's part is up to a

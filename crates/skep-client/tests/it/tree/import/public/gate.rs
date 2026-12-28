@@ -125,6 +125,35 @@ fn a_token_in_many_files_is_let_pass_by_one_line() {
     }
 }
 
+/// A FOLDER'S OWN NAME STOPS ITS PUBLISHING WHERE IT WOULD GO OUT, and nowhere else: where
+/// the project is called otherwise that name stands in the private draft alone. A token in
+/// it is told by its kind then, and spelled in nothing that is said or that a stranger
+/// reads. With no other name for the project it stops it, as ever.
+#[test]
+fn a_secret_in_the_name_of_a_folder_that_is_called_otherwise_stops_nothing() {
+    let (bench, token) = (Bench::new(), a_token());
+    let folder = bench.folder(&format!("in-{token}"), &[("a.txt", b"one\n")]);
+    let wanted = Wanted { published: true, ..look_at(&folder) };
+    let mut hand = owner(&bench);
+    let (stopped, went) = bench.made_as(&wanted, passes(), &mut hand);
+    assert_eq!((stopped.ending, stopped.exit_code()), (Ending::Refused, 3), "{:?}", stopped.said);
+    spells_none(&stopped, &hand, &token, "called by it");
+    sent_nothing(&stopped, &went);
+    let (since, named) = (head(&bench), Wanted { name: Some(b"plain".to_vec()), ..wanted });
+    let yes = with_yes(&named, &digest(&bench, &named));
+    let mut hand = owner(&bench);
+    let (answer, _) = bench.made_as(&yes, passes(), &mut hand);
+    assert_eq!(answer.ending, Ending::Landed, "{:?}", answer.said);
+    spells_none(&answer, &hand, &token, "called otherwise");
+    let plan = answer.plan.as_ref().expect("a plan").rows().join("\n");
+    assert!(plan.contains("The folder's own name holds a token of GitHub's, and stands in that draft and in no public word."), "{plan}");
+    let public = serde_json::Value::from(feed(&bench, since, None)).to_string();
+    assert!(!public.contains(&token), "{public}");
+    for (_, bytes) in a_stranger_reads(&bench, answer.tree.as_deref().expect("a tree")).into_values() {
+        assert!(!String::from_utf8_lossy(&bytes).contains(&token));
+    }
+}
+
 /// A secret in the name of the folder that was typed, which is no name of the
 /// commit's, stands in none of the lines that are given to be typed: neither for a
 /// look nor for a project.

@@ -482,7 +482,7 @@ fn a_flag_outside_its_form_is_refused_before_anything_runs() {
     ] {
         let r = skep(&args, &[], None);
         assert_eq!(r.code, 2, "{args:?}: {r:?}");
-        assert!(r.err.starts_with(&format!("skep: {refusal}\n\nusage: skep <command> [flags]\n")), "the refusal, the help beneath: {}", r.err);
+        assert!(r.err.starts_with(&format!("skep: {refusal}\n\nusage: skep {} ", args[0])), "the refusal, the help beneath: {}", r.err);
         assert!(r.out.is_empty(), "{}", r.out);
     }
     assert!(!store.exists(), "nothing generated");

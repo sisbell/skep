@@ -25,19 +25,21 @@ pub(in crate::tree) fn nothing_changes_it(again: &str) -> String {
     )
 }
 
-/// Says how a wrong file is taken out of a project that stands or is to stand: made of
-/// `commit` in the repository at `root`, following a branch or none; `tree` is its
-/// address, once it has one (TREE-RECORD-1825, PUB-2886).
+/// Says how a wrong file is taken out of a project that stands or is to stand; `tree`
+/// is its address, once it has one (TREE-RECORD-1825, PUB-2886). `commit` is the one
+/// that its record names, whether it follows a branch, and its repository's root;
+/// `None` where it names none.
 ///
-/// The word on a secret stands beside it, since what takes the file out of the next
-/// state takes it out of nobody's hands.
-pub(in crate::tree) fn taken_out_later(follows: bool, root: &Path, commit: &str, tree: Option<&str>) -> String {
-    let way = if follows {
-        "make a commit without it on the branch, and bring that in by `skep sync`".to_string()
-    } else {
-        format!("bring the same commit in again without it: `skep import {} --git {commit} --exclude <the file> --replace --tree {}`", shell_path(root), tree.unwrap_or("<the project's address>"))
+/// That this build cannot do it stands ahead of the act, and the word on a secret ahead
+/// of both, since what takes the file out of the next state takes it out of nobody's
+/// hands.
+pub(in crate::tree) fn taken_out_later(commit: Option<(&str, bool, &Path)>, tree: Option<&str>) -> String {
+    let way = match commit {
+        Some((_, true, _)) => "a commit without it on the branch, and then `skep sync`".to_string(),
+        Some((commit, false, root)) => format!("the same commit brought in again without it, `skep import {} --git {commit} --exclude <the file> --replace --tree {}`", shell_path(root), tree.unwrap_or("<the project's address>")),
+        None => "a change in skep that takes it out, and that lands".to_string(),
     };
-    format!("{STAYS_READABLE} To take one out of the project's next state, {way}. It takes a key of the account, and this build does not have that act yet: until it does nothing takes the file out of this project, and there is nothing to do but to wait.")
+    format!("{STAYS_READABLE} Nothing in this build takes a file out of the project, not even out of its next state, and there is nothing to do for that but to wait. The act that will is {way}: it takes a key of the account.")
 }
 
 /// What is so of a file that should not have gone out, whatever is done.

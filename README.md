@@ -49,8 +49,8 @@ the public world. On a board that is served under a name it is anyone, with an
 account there or with none. On either what is published can never be taken back.
 Publishing a project, below, has the lines.
 
-The page `skepd` serves is a READER: it
-holds no keys, opens no sessions, writes nothing, and does not verify
+The page that `skepd` serves, where it was built with its `client` feature, is a
+READER: it holds no keys, opens no sessions, writes nothing, and does not verify
 signatures. A person acts from the `skep` command (`crates/skep-cli`:
 `skep keygen` makes the device key, `skep claim` runs the ceremony) or
 from the bundled app, whose page acts through the shell's bridge over
@@ -62,9 +62,9 @@ are commands too: `skep enroll` adds a device from one already signed in,
 `skep retire` and `skep rotate` retire and replace a device key after a
 previewed, typed confirmation, `skep recover --anchor-lost` replaces a lost
 paper under the surviving one, and `skep handoff` with `skep accept` give a
-subdivision to another party. `skep import <folder> --published --git
-<revision>` publishes a git commit as a project, for good: it shows its whole
-plan and waits for a yes to exactly that. With `--private`
+subdivision to another party. `skep import <folder> --published` publishes a
+folder as a project, for good, and with `--git <revision>` a git commit: it shows
+its whole plan and waits for a yes to exactly that. With `--private`
 it brings a project's files, from a folder or a commit, onto a board as a
 private tree, a look to read and not to work in. `--dry-run` shows first what
 would come in, what would be left out and who could read it; `skep trees`
@@ -75,9 +75,14 @@ command, and `skep help <command>` says what one does and which flags it has.
 
 ## Publishing a project
 
-Typed in this order, in a clone of this repository, these lines make a board of
-your own on this machine and publish a project on it. The board is one to try
-with: `rm -rf ./board` throws it away, and with it all that was published there.
+Typed in this order at a terminal, in a clone of this repository, these lines make
+a board of your own on this machine and publish a project on it. The board is one
+to try with: once its daemon is stopped, `rm -rf ./board` throws it away, and with
+it your account there and all that was published. Your key stays under `~/.skep`.
+
+The board stands on port 8642. Where another stands there already, give this one
+a port of its own: `--port 8700` for the daemon, and 8700 in the place of 8642 in
+every address below.
 
 `--release` builds each program once, which takes some minutes, and the acts are
 quick from then on: without it a project the size of this one takes many times as
@@ -95,21 +100,25 @@ long to publish. The lines that skep itself prints begin with `skep`, which is
    refuses every signed act, a publication among them, until it is started with
    one.
 
-2. In a second terminal make this device's key. It asks for the device's name:
+2. In a second terminal, in the same clone, make this device's key. It asks for the
+   device's name. Where this machine has a key already, that one serves, and this
+   step is left out:
 
    ```
    cargo run --release -p skep-cli --bin skep -- keygen
    ```
 
-3. Claim the board, which makes your account there. It asks for two names and
-   two folders for the anchor files, the way back in where the key is lost: keep
-   the two apart, and never under `~/.skep`.
+3. Claim the board, which makes your account there. It asks for the names of two
+   anchor files and a folder for each, the way back in where the key is lost: keep
+   the two apart, and never under `~/.skep`. Then it asks for a name for you, which
+   can stay empty.
 
    ```
    cargo run --release -p skep-cli --bin skep -- claim --board http://127.0.0.1:8642
    ```
 
-   A claim that was cut short is finished by the same line.
+   It asks at a terminal, and a claim that was cut short is finished by the same
+   line.
 
 4. Look at what a project would publish, with nothing sent or written. The key
    that a test of this repository uses stops the check for secrets, so the line
@@ -127,10 +136,25 @@ long to publish. The lines that skep itself prints begin with `skep`, which is
    ```
 
 The answer ends with the project's address, who can read it, and the line by
-which anybody writes its files out, with no key and no account. This build can
-change nothing of a project once it stands: a later commit goes out as another
-project beside it. A file that should not have gone out stays readable, so a
-secret in it is to be made useless where it was issued.
+which anybody writes its files out, with no key and no account.
+
+A folder goes out as it stands by the same line without `--git`, here the folder
+`docs` of this clone, and any other folder in its place, in git or not:
+
+```
+cargo run --release -p skep-cli --bin skep -- import docs --published --board http://127.0.0.1:8642
+```
+
+Where git has the folder and HEAD lacks something that stands in it, an edit or a
+new file, the line is refused, and names the two ways on: the commit, or the folder
+as it stands. skep leaves a folder of its own there, `.skep`, which says which
+project was made of it, and changes none of your files; the plan says who writes
+them from then on, and how the folder is yours alone again.
+
+This build can change nothing of a project once it stands: a later commit goes out
+as another project beside it. A file that should not have gone out stays readable,
+so a secret in it is to be made useless where it was issued. An import that was
+stopped says which line goes on with it and which gives it up.
 
 ## Running a daemon for frontend development
 

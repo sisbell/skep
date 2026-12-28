@@ -234,7 +234,7 @@ impl Row {
         if let Some(note) = &self.note {
             line += &format!(" {note}{}", if self.acts.is_empty() { "." } else { ":" });
         }
-        line + &named(&self.acts, if self.note.is_some() { "" } else { "To bring it in: " })
+        line + &named(&self.acts, if self.note.is_some() { "" } else { "To bring it in: " }, "Until it does, the copy stays there, and is yours to take out.")
     }
 
     pub(in crate::tree) fn value(&self) -> Value {
@@ -257,16 +257,16 @@ fn board_of(made: &Made) -> String {
 }
 
 /// Returns ` To bring it in: a, or b.`, with the word that this build has none
-/// of them yet; nothing where there is none.
-fn named(acts: &[Act], opens: &str) -> String {
+/// of them yet and what a person can do `meanwhile`; nothing where there is none.
+fn named(acts: &[Act], opens: &str, meanwhile: &str) -> String {
     if acts.is_empty() {
         return String::new();
     }
     let commands: Vec<String> = acts.iter().map(|act| format!("`{}`", act.command)).collect();
     let lacks = match acts {
-        _ if acts.iter().all(|act| act.stands) => "",
-        [_] => ", which this build of skep does not have yet",
-        _ => ", neither of which this build of skep has yet",
+        _ if acts.iter().all(|act| act.stands) => String::new(),
+        [_] => format!(", which this build of skep does not have yet. {}", meanwhile.trim_end_matches('.')),
+        _ => format!(", neither of which this build of skep has yet. {}", meanwhile.trim_end_matches('.')),
     };
     format!(" {opens}{}{lacks}.", commands.join(", or "))
 }
@@ -387,7 +387,8 @@ impl Answer {
             let what = if left.unknown { "is not as the state has it, and whether it was edited here is not known, since the folder's list had been lost" } else { "was edited here, and is left as it stands: skep does not hold the edit" };
             let acts = self.acts_of(left);
             let opens = if acts.len() == 1 { "To take it back: " } else { "To take it back, or to bring it in: " };
-            format!("{} {what}.{}", shown(left.path.as_bytes()), named(&acts, opens))
+            let meanwhile = if self.published == Some(true) { "Until it does, move the file out of this folder, and the next `skep export` writes the tree's there again; what yours holds goes out as another project alone, made of a copy of the folder." } else { "Until it does, move the file out of this folder, and the next `skep export` writes the tree's there again." };
+            format!("{} {what}.{}", shown(left.path.as_bytes()), named(&acts, opens, meanwhile))
         };
         self.left.iter().map(line).collect()
     }
@@ -414,7 +415,7 @@ impl Answer {
         let look = !found.acted.tree.published;
         for Pair { gone, new } in &self.renamed {
             let (gone, new) = (shown(gone.as_bytes()), shown(new.as_bytes()));
-            let act = if look { String::new() } else { format!(" Where it is that file renamed, `skep mv {} {}` gives the file its new name, which this build of skep does not have yet.", shell_word(&gone), shell_word(&new)) };
+            let act = if look { String::new() } else { format!(" Where it is that file renamed, `skep mv {} {}` gives the file its new name, which this build of skep does not have yet: until it does, the tree has the file under the old name alone.", shell_word(&gone), shell_word(&new)) };
             said.push(format!("{new} holds what {gone} held, and {gone} was gone here and stands again.{act}"));
         }
         // A first export opens with what the folder is (SOURCE-CLIENT-1334).
@@ -498,12 +499,12 @@ impl Answer {
         }
         let mut lines = vec![OUTPUT.to_string()];
         if look {
-            lines.push("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files, for everyone to read: `skep import <folder> --published --git <revision>`, of a git commit that holds them.".to_string());
+            lines.push("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files, for everyone to read: `skep import <folder> --published`, or of a git commit that holds them, with `--git <revision>`.".to_string());
             lines.push("The tree is private, and this folder is not kept so by skep: whoever may read the folder can read the tree's files here.".to_string());
         } else if follows {
-            lines.push("The tree is published, and follows a git repository: it is changed there.".to_string());
+            lines.push("The tree is published, and follows a branch of a git repository: what is committed there comes in by `skep sync`, which this build does not have yet. Until it does, nothing changes the tree.".to_string());
         } else {
-            lines.push("The tree is published. It is changed through skep: by `skep edit-text`, on the page, and with a new file by `skep import <path>`, each time as a change of the whole project, which this build of skep cannot begin yet.".to_string());
+            lines.push("The tree is published, and this build of skep can change nothing of it. What will is a change of the whole project, made in skep: by `skep edit-text`, on the page, and with a new file by `skep import <path>`, none of which stands yet.".to_string());
         }
         lines
     }
@@ -534,7 +535,7 @@ impl Answer {
             let size = fs::symlink_metadata(&at).map_or(0, |seen| seen.len());
             if size > MAX_DRAFT_POSITIONS && opens_as_text(&at) {
                 lines.push(format!(
-                    "{} is {}, past the {} that a verb that edits takes. What is left for it is to edit it here and bring it in by `skep import --replace {}`, which this build of skep does not have yet.",
+                    "{} is {}, past the {} that a verb that edits takes. What is left for it is to edit it here and bring it in by `skep import --replace {}`, which this build of skep does not have yet: until it does, nothing brings it in.",
                     shown(path.as_bytes()),
                     bytes(size),
                     bytes(MAX_DRAFT_POSITIONS),

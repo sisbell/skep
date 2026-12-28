@@ -1,4 +1,4 @@
-//! The shell's suite: its cells in twelve children, its ground shared here.
+//! The shell's suite: its cells in thirteen children, its ground shared here.
 //!
 //! The ground is a real daemon spawned in-process over a temp data dir and
 //! started again at its port (`spawn`, `spawn_at`), a shell opened over it
@@ -32,7 +32,11 @@
 //! — a mark landing on its insert's words and an undo's delete taking them
 //! back, refused where its burst is held, a delete held at its dial's
 //! death, following a delete, overtaking its insert, and finished by the
-//! stop before its session closes — against the daemon; `text` the text
+//! stop before its session closes — against the daemon; `changed` a draft
+//! that changes between its opening and its confirm, in each way the shell
+//! tells apart, another publication that puts its words out meanwhile, and a
+//! merge landed over it — each answer read, and each page against the draft it
+//! is of; `text` the text
 //! edit — its members and its door before any read, and against the daemon
 //! the bytes that differ replaced alone, a held write answered as an error,
 //! and a death met mid-edit followed to its re-open; `classes` the held
@@ -61,6 +65,7 @@ use crate::sessions::SessionKind;
 
 mod boards;
 mod ceremonies;
+mod changed;
 mod changes;
 mod classes;
 mod door;

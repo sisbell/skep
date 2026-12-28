@@ -16,7 +16,7 @@
 //! (one read, `publish_cost`) and answers the panel
 //! `{rows, formatting, read_with, count, price, windows, parts, inherited,
 //! merge_records, edition_links, p3_stands, standing?, head?, left_behind,
-//! hold?}`
+//! hold?, restated?, not_chosen?, already_published?}`
 //! — each row with THE FOLD (E4 1.8): `unchanged` its links unchanged since
 //! the recorded base by the fold's test, by address, `fold` the two counts,
 //! links unchanged and not, and `changed_types` and `unchanged_types` the
@@ -64,12 +64,16 @@
 //! selection, or the held one, and every other member it passes the panel's
 //! (below), re-opens it as it stands — the switches and answers the page last
 //! sent it, the base its first open read and the family it left behind,
-//! `hold: {since}`, the base's standing typed again and the windows re-read,
-//! never from the read's cache — where a part's naming changed since, its
-//! origin published meanwhile, the open's reads run again and the answers
-//! carried onto the parts as they stand, one a part no longer admits asked
-//! again — while a differing selection ends the hold, the held answers lost, a
-//! fresh panel answered (item 1 (a)). Every panel records the session it was
+//! `hold: {since}`, the base's standing typed again and the draft and its
+//! windows re-read, never from the read's cache — where the draft changed the
+//! panel is of the draft as it stands by then and says what changed (**What was
+//! told**); where a part's naming alone did, its origin published meanwhile, the
+//! open's reads run again and the answers are carried onto the parts as they
+//! stand, one a part no longer admits asked again — while a differing selection
+//! ends the hold, the held answers lost, a fresh panel answered (item 1 (a)).
+//! A selection passed that names every word of a whole draft's panel makes it
+//! a panel of a part: what the draft gains after it is not chosen. Every panel
+//! records the session it was
 //! opened or last touched under and dies with it: the bus's watcher
 //! ([`Publications::ended`]) drops a dead session's panels and says `ended` for
 //! each, whichever thread met the death (§4b.1's one session rule; §4b.2), and
@@ -88,6 +92,42 @@
 //! keyed with: a landing's keying names the draft side in it (**The
 //! landing**), so after a `merge.land` re-statement a re-open passing the
 //! page's first `also` is refused, and one passing none re-opens.
+//!
+//! **What was told** (CLIENT-2375, CLIENT-2377, CLIENT-2947; PUB-2907). A panel
+//! keeps the draft's whole image as its publisher was last told of it, by an
+//! open or by a re-statement, and each open again and each confirm holds the
+//! draft against that image (`skep_client::publication::look_again`). A change
+//! is told once, by whichever of the two comes first, and nothing is sent with
+//! it. The words the draft GAINED are told as `added`, each stretch by its place
+//! in the draft, its width and the document its words were written in, and never
+//! by what it says: nothing has looked through it for a secret yet. A panel of
+//! the whole draft takes the draft again by the read that found the change, so
+//! the next confirm publishes it as it stands, the added words held to all that
+//! the rest is held to; the windows are then keyed anew, each answer goes with
+//! its own words and is asked again for any others, and where a key has come to
+//! name another passage the re-statement carries the `windows`. Words that reach
+//! the draft after that read are in no version of it: they stand in the draft,
+//! and the next open has them.
+//!
+//! A panel of a PART says so in every answer, by `not_chosen`: the stretches of
+//! the draft that are no part of it. What is added is not chosen; where it
+//! stands among the chosen words, or in the place of some, nothing is sent until
+//! that is told, and what then goes out is what is left of the chosen words. The
+//! whole draft is published instead by dropping the panel and opening the draft
+//! with no selection.
+//!
+//! **Put out meanwhile.** While a panel stands, another publication can put its
+//! words out: this draft's own, a first publication whose answer was lost or one
+//! another program of the account sent, or one of another draft that named this
+//! one in `also`. The draft then shows the published words under their new
+//! addresses, none of them added. A confirm over it is refused
+//! `already_published`, naming the version and what the draft holds beyond it,
+//! and a re-open says the same: a draft made into a new document is never made
+//! into a second one by the panel, whatever became of its words since, for the
+//! draft's own record of what it last published is asked (`published_since`) —
+//! what it gained goes out as the next version of that document, whose `open`
+//! takes the panel's place — and words another draft put out are not put out
+//! beside it a second time while this draft says nothing of its own.
 //!
 //! **Before any frame.** `open` and `confirm` meet the shell's one write
 //! door through `Shell::signed` (`Shell::write_door`): a bare session is
@@ -182,14 +222,14 @@
 //! PUB-3.108; `Restated.base`, `Restated.marker`); the re-read and the panel
 //! are then composed on the draft as it stands for the next confirm, the
 //! count's price taken again over them: the claim composed again off the
-//! marker (**The claim**) and, where the open read the whole draft, the
-//! selection re-taken from the draft as it stands, since the draft's text
-//! moved under "publish all of this draft" (P4's command; PUB-3.108's "what
-//! the draft now arranges") — the re-statement's `selection` then empty, the
-//! ispans' indices no longer lining up, its answers carried by word where the
-//! ispan index holds them and asked again where it does not, a draft emptied
-//! since keeping the held ispans, each re-stated absent, so the next confirm
-//! refuses `selection_not_arranged` and no empty version lands. A selection
+//! marker (**The claim**) and, where the whole draft was asked for, the draft
+//! taken again as it stands (**What was told**), since its text moved under
+//! "publish all of this draft" (P4's command; PUB-3.108's "what the draft now
+//! arranges") — the re-statement's `selection` then empty, the ispans' indices
+//! no longer lining up, a draft emptied since keeping the held ispans, each
+//! re-stated absent, so the next confirm refuses `selection_not_arranged` and
+//! no empty version lands, as none lands of a draft that was empty when it was
+//! opened. A selection
 //! the page passed stays held and re-stated over what is left of it. A
 //! standing moved since the panel — a sibling's shot landing while it
 //! stood, `at_head` → `behind`, `first` → `superseded_first`, or a newer
@@ -259,17 +299,24 @@
 //! marker the row tested, the row keys the panel on the draft as it stands
 //! before the shot (`Shell::landing_panel`), as a confirm on a moved base
 //! keys it: the base read and typed again, the claim composed again from the
-//! marker, a panel of the whole draft re-taking what the draft arranges, the
-//! draft side named `also` as a panel the row opens itself names it, and the
-//! panel read again whole. A panel of the whole draft then goes on to the shot
-//! in the one call, what the merge changed being the person's own act, save
-//! where the re-read's `came` names a link on a private row switched on: a
-//! row ON publishes every link it holds, and that one the panel never
-//! offered, so the re-statement goes first, `selection` and `parts` empty,
-//! the ispans' indices no longer lining up (PUB-3.108). A selection the page
-//! passed stays held, and any difference, a moved base or standing among
-//! them, is re-stated with nothing sent. A panel read under the marker the
-//! row tested lands as the open read it.
+//! marker, a panel of the whole draft taking the draft again, the draft side
+//! named `also` as a panel the row opens itself names it, and the panel read
+//! again whole. A panel of the whole draft then goes on to the shot in the one
+//! call, what the merge changed being the person's own act, which its report
+//! told (PUB-2909), save in two cases, in each of which the re-statement goes
+//! first and nothing is sent or recorded: where words stand in the draft that
+//! the panel was not told of and the merge did not bring, named in `added`; and
+//! where the re-read's `came` names a link on a private row switched on, a row
+//! ON publishing every link it holds, and that one never offered — `selection`
+//! and `parts` empty, the ispans' indices no longer lining up (PUB-3.108). A
+//! selection the page passed stays held, and is re-stated once whatever moved,
+//! with the marker, what is new to it and what it leaves behind: its landing
+//! marks the version merged in as superseded for good, though words of it may
+//! stand in no version of the document. A panel read under the marker the row
+//! tested — one opened after the merge, or one that a landing left standing
+//! where it was stopped or re-stated — is confirmed as any panel is, so what was
+//! put into the draft since is told at that landing. The answers a call gives go
+//! with the parts as the panel had numbered them, where it had.
 //!
 //! **The family left behind** (skep #744): every draft `also` names, then —
 //! where the publication becomes the head, its standing `at_head` or
@@ -301,7 +348,7 @@ use skep_client::board::{frames, merge_marker, publish_cost, sole_entry, whole_i
 use skep_client::halt::Halt;
 use skep_client::leak_gate::{self, LetPass, Out, OwnSecrets, Place, Said, Stopped};
 use skep_client::merge::Merger;
-use skep_client::publication::{self as lib, Ack, AckVia, Base, Built, Confirmed, Destination, Fault, Inert, LineageCause, Missing, OriginAnswer, OwedAnswer, OwnFault, PartKey, Placement, Publisher, RaceKey, Refusal as PubRefusal, Restatement, RowKind, Sent, Standing, SupersedeCause, Switches, Term, Unrecorded, Verdict};
+use skep_client::publication::{self as lib, Ack, AckVia, Asked, Base, Beyond, Built, Confirmed, Destination, DraftStretch, Fault, Inert, LineageCause, Look, Missing, OriginAnswer, OwedAnswer, OwnFault, PartKey, Placement, Publisher, RaceKey, Refusal as PubRefusal, Restatement, RowKind, Sent, Standing, SupersedeCause, Switches, Term, Unrecorded, Verdict};
 use skep_client::sheet::render_inert;
 use skep_client::sign::Signer;
 
@@ -353,11 +400,20 @@ pub(super) struct PanelState {
     /// The drafts of the family this publication leaves behind, as the open
     /// read them.
     left_behind: Vec<Address>,
-    /// Whether the open read the whole draft, no selection passed.
+    /// Whether the whole draft was asked for, no selection passed.
     ///
-    /// A base or a merge marker that moves re-takes it (the module doc,
-    /// **The base**).
+    /// A draft that changed is taken again whole (the module doc, **What was
+    /// told**).
     whole: bool,
+    /// The highest position the first open's reads answered: a publication of
+    /// the draft past it is one made since.
+    opened_at: u64,
+    /// Whether a send of this panel's ended with nobody knowing whether it
+    /// landed.
+    unanswered_send: bool,
+    /// The publication that put out words of this panel since it was opened,
+    /// where one did (the module doc, **Put out meanwhile**).
+    put_out: Option<PutOut>,
     /// The merge marker the draft carried when the selection was read.
     ///
     /// It is read before the selection; `None` at an unmarked draft and at
@@ -381,13 +437,39 @@ impl PanelState {
         self.marker.as_ref()
     }
 
-    /// Returns whether the open read the whole draft, no selection passed.
+    /// Returns whether the whole draft was asked for, no selection passed.
     ///
-    /// Such a panel re-takes the draft as it stands where its base or its
-    /// marker moves (the module doc, **The base** and **The landing**); a
-    /// selection the page passed stays held.
+    /// Such a panel takes the draft again as it stands wherever it changed (the
+    /// module doc, **What was told**); a selection the page passed stays held.
     pub(super) fn whole(&self) -> bool {
         self.whole
+    }
+
+    /// Returns what a look at this panel's draft is asked for: `again` where its
+    /// base or its marker moved, `based` where the base did not.
+    fn asked(&self, again: bool, based: bool) -> Asked {
+        if self.whole { Asked::Whole { again } } else { Asked::Part { based } }
+    }
+
+    /// Takes up what a look found: the publisher has been told of it, or is told
+    /// with this answer.
+    ///
+    /// # Errors
+    ///
+    /// The pricing build's faults.
+    fn take_up(&mut self, p: &Publisher<'_>, look: Look) -> Result<(), Fault> {
+        self.base = widest_arranged(p, &look.inputs, &look.enumeration, &look.panel)?;
+        self.answers = look.enumeration.answers.clone();
+        self.inputs = look.inputs;
+        self.enumeration = look.enumeration;
+        self.panel = look.panel;
+        Ok(())
+    }
+
+    /// Returns the words of the draft that were not chosen, `None` where the
+    /// whole of it was asked for.
+    fn not_chosen(&self) -> Option<Vec<DraftStretch>> {
+        (!self.whole).then(|| lib::not_chosen(&self.inputs, &self.enumeration))
     }
 
     /// Returns `other_panel`, the refusal of a call this panel's form refuses.
@@ -407,6 +489,42 @@ impl PanelState {
             detail["mint"] = json!(mint.to_string());
         }
         Refusal::shell(Name::OTHER_PANEL, detail)
+    }
+}
+
+/// A publication that put out words of a panel's draft while the panel stood.
+#[derive(Debug, Clone)]
+struct PutOut {
+    /// The version it made.
+    member: Address,
+    /// Whether it was this draft's own: its first publication, whose answer was
+    /// lost or which another program of the account made.
+    own: bool,
+    /// The version, held against what the draft holds.
+    version: Beyond,
+}
+
+impl PutOut {
+    /// Returns the document the version is of.
+    fn document(&self) -> String {
+        lib::trunk_of(&self.member.to_string()).unwrap_or_else(|| self.member.to_string())
+    }
+
+    /// Returns whether a publication would put the words out a second time: of the
+    /// whole draft or of a part of it, the draft being as `e` read it.
+    ///
+    /// A draft that was published as a new document is never made into a second
+    /// one by the same panel. Of another draft's publication: a part that was
+    /// chosen ahead of it is chosen again, and a whole draft goes out only where
+    /// it says something that the version does not ([`Beyond::says_it_all`]).
+    fn stands_in_the_way(&self, whole: bool, e: &lib::Enumeration) -> bool {
+        self.own || !whole || self.version.says_it_all(e)
+    }
+
+    /// Returns what is said of it: the version, its document, whether it is this
+    /// draft's own publication, and what the draft holds beyond it.
+    fn json(&self, e: &lib::Enumeration) -> Value {
+        json!({"member": self.member.to_string(), "doc": self.document(), "own": self.own, "lacks": stretches_json(&self.version.lacks(e))})
     }
 }
 
@@ -852,29 +970,23 @@ impl Shell {
     /// each read again. A confirm comes here where `base` or `marker` differs
     /// from the panel's (the module doc, **The base**), a landing where
     /// `marker` does (**The landing**). The claim is composed again off the
-    /// marker, the head probed as the open probes it; and where the open read
-    /// the whole draft the selection is the draft's whole arrangement as it
-    /// stands, a draft emptied since keeping the held ispans.
+    /// marker, the head probed as the open probes it. The selection is the
+    /// panel's: the look that follows takes a whole draft again by its own read
+    /// ([`lib::look_again`]).
     ///
     /// # Errors
     ///
-    /// The head probe's (`marker_claim`), then `whole_draft`'s.
+    /// The head probe's (`marker_claim`).
     fn inputs_keyed(&self, session: &SessionEntry, state: &PanelState, trunk: &Address, base: (Address, u64), marker: Option<&MergeMarker>) -> Result<lib::Inputs, Refusal> {
         let mut inputs = state.inputs.clone();
         inputs.base = Some(base);
         inputs.supersede = self.marker_claim(session, trunk, marker)?;
         inputs.merge_landing = inputs.merge_landing || marker.is_some();
-        if state.whole {
-            let selection = self.whole_draft(session, state.draft())?;
-            if !selection.is_empty() {
-                inputs.selection = selection;
-            }
-        }
         Ok(inputs)
     }
 
-    /// Returns the draft's whole arrangement as ispans: the selection where
-    /// the page passes none (P1's select-all).
+    /// Returns the draft's whole arrangement as ispans: what a landing reads
+    /// its gaps off.
     ///
     /// The image is read whole, in pages where the draft holds more ispans
     /// than one answer carries, as one state (`whole_image_read`): the ispans
@@ -970,12 +1082,14 @@ impl Shell {
     ///
     /// The panel is `{rows, formatting, read_with, count, price, windows,
     /// parts, inherited, merge_records, edition_links, p3_stands, standing?,
-    /// head?, left_behind, hold?}` (the module doc): a held or standing panel
-    /// of the draft re-opened as it stands where the selection is none or the
-    /// same and every other member passed is the panel's, one left out read
-    /// as the panel's (**The panels**), its base's standing typed again and
-    /// its windows re-read (the base and the family left behind as it held
-    /// them); else the draft's base read off the board and its standing
+    /// head?, left_behind, hold?, restated?, not_chosen?, already_published?}`
+    /// (the module doc): a held or standing panel of the draft re-opened as it
+    /// stands where the selection is none or the same and every other member
+    /// passed is the panel's, one left out read as the panel's (**The
+    /// panels**), its base's standing typed again and the draft and its windows
+    /// re-read, what changed told (**What was told**; the base and the family
+    /// left behind as it held them); else the draft's base read off the board
+    /// and its standing
     /// typed (**The base**), the family it leaves behind read (**The family
     /// left behind**) and the composition's first steps run afresh over the
     /// session's board, the shell's own lists where the page passes none,
@@ -1044,9 +1158,9 @@ impl Shell {
         let session = self.session(&args["session"])?;
         let signed = self.signed(&session, Write::unjudged("publication.open"))?;
         let key = self.family_key(&session);
-        let (state, hold) = self.open_panel(&session, &signed, OpenArgs { draft, also, doc, mint, claim, selection, notes, readable_drafts, published, merge_landing: false })?;
+        let (state, reopened) = self.open_panel(&session, &signed, OpenArgs { draft, also, doc, mint, claim, selection, notes, readable_drafts, published, merge_landing: false })?;
         let price = panel_price(&signed.publisher(&session), &state).map_err(|f| self.fault(&session, "publication.open", f))?;
-        let answer = panel_json(&state, &price, hold);
+        let answer = panel_json(&state, &price, reopened);
         self.publications.stand(key, state);
         Ok(answer)
     }
@@ -1195,7 +1309,7 @@ impl Shell {
     /// # Errors
     ///
     /// Steps 3 to 6 of [`Shell::publication_open`]'s.
-    pub(super) fn open_panel(&self, session: &Arc<SessionEntry>, signed: &Signed, args: OpenArgs) -> Result<(PanelState, Option<Value>), Refusal> {
+    pub(super) fn open_panel(&self, session: &Arc<SessionEntry>, signed: &Signed, args: OpenArgs) -> Result<(PanelState, Reopened), Refusal> {
         let key = self.family_key(session);
         let p = signed.publisher(session);
         let fault = |f: Fault| self.fault(session, "publication.open", f);
@@ -1205,31 +1319,40 @@ impl Shell {
         // where one is not (skep #979); its base's standing typed again and
         // its claim composed again off the marker as it stands now.
         if let Some(mut state) = self.publications.of_draft(&key, &args.draft) {
-            if args.selection.as_ref().is_none_or(|s| *s == state.inputs.selection) {
+            if self.goes_on_as_the_next_version(&p, &mut state, &args).map_err(fault)? {
+                self.publications.drop_draft(&key, &args.draft);
+            } else if args.selection.as_ref().is_none_or(|s| *s == state.inputs.selection) {
                 if args.differs_from(&state.inputs) {
                     return Err(state.other_panel());
                 }
+                // A selection that names every word is a part that was chosen:
+                // what the draft gains is not in it.
+                state.whole = state.whole && args.selection.is_none();
+                let mut based = true;
                 if let Some(trunk) = &state.inputs.doc {
-                    state.standing = Some(self.typed_base(session, &p, "publication.open", trunk, &args.draft)?.1);
+                    let (base, standing) = self.typed_base(session, &p, "publication.open", trunk, &args.draft)?;
+                    based = Some(&base) == state.inputs.base.as_ref();
+                    state.standing = Some(standing);
                     let marker = self.draft_marker(session, &args.draft)?;
                     state.inputs.supersede = self.marker_claim(session, trunk, marker.as_ref())?;
                     state.inputs.merge_landing = state.inputs.merge_landing || args.merge_landing || marker.is_some();
                 }
-                // The windows re-read: where a part's naming changed — its
-                // origin published meanwhile, or a merge landed since whose
-                // windows are asked — the open's reads run again and the
-                // answers are carried onto the parts as they stand, one no
-                // longer admitted asked again.
-                Self::reread_windows(&p, &mut state, fault)?;
+                // The draft and the windows re-read: where the draft changed, or a
+                // part's naming did — its origin published meanwhile, or a merge
+                // landed since whose windows are asked — the open's reads run
+                // again and the answers are carried onto the parts as they
+                // stand, one no longer admitted asked again.
+                let restated = Self::seen_again(&p, &mut state, based).map_err(fault)?;
                 let hold = state.since.map(|since| json!({"since": since}));
                 state.session = session.reference.clone();
                 state.since = None;
-                return Ok((state, hold));
+                return Ok((state, Reopened { hold, restated }));
+            } else {
+                // A differing selection ends the hold: the held answers lost.
+                self.publications.drop_draft(&key, &args.draft);
             }
-            // A differing selection ends the hold: the held answers lost.
-            self.publications.drop_draft(&key, &args.draft);
         }
-        Ok((self.composed_afresh(session, signed, args, "publication.open", true)?, None))
+        Ok((self.composed_afresh(session, signed, args, "publication.open", true)?, Reopened::default()))
     }
 
     /// Composes the panel of `args.draft` afresh under `session`, for the
@@ -1271,10 +1394,6 @@ impl Shell {
         let heads = family && matches!(standing, Some(Standing::AtHead | Standing::First));
         let (own_drafts, own_published) = if readable_drafts.is_none() || published.is_none() || heads { self.own_lists(session, signed)? } else { (Vec::new(), Vec::new()) };
         let whole = selection.is_none();
-        let selection = match selection {
-            Some(s) => s,
-            None => self.whole_draft(session, &draft)?,
-        };
         let readable = with_draft(readable_drafts.unwrap_or_else(|| own_drafts.clone()), &draft);
         let inputs = lib::Inputs {
             doc,
@@ -1283,7 +1402,7 @@ impl Shell {
             base,
             draft: draft.clone(),
             also: also.unwrap_or_default(),
-            selection,
+            selection: selection.unwrap_or_default(),
             notes: notes.unwrap_or_default(),
             readable_drafts: readable,
             published: published.unwrap_or(own_published),
@@ -1294,31 +1413,105 @@ impl Shell {
             (Some(trunk), Some((base, _)), Some(standing)) if family => lib::left_behind(&p, trunk, base, &inputs.draft, &inputs.also, standing, &own_drafts).map_err(fault)?,
             _ => Vec::new(),
         };
-        let enumeration = lib::enumerate(&p, &inputs).map_err(fault)?;
+        // A whole draft is selected by the read that the panel is composed over,
+        // so no word that comes between two reads is in the one and not in the
+        // other.
+        let (inputs, enumeration) = if whole { lib::enumerate_whole(&p, &inputs).map_err(fault)? } else { lib::enumerate(&p, &inputs).map(|e| (inputs, e)).map_err(fault)? };
         let panel = lib::panel(&p, &inputs, &enumeration).map_err(fault)?;
-        let base = widest(&p, &inputs, &enumeration, &panel).map_err(fault)?;
-        Ok(PanelState { board: session.board_reference.clone(), session: session.reference.clone(), inputs, enumeration, panel, base, switches: Switches::default(), answers: BTreeMap::new(), left_out: BTreeSet::new(), since: None, standing, left_behind, whole, marker })
+        // An empty draft has nothing to price, and its confirm is refused.
+        let base = widest_arranged(&p, &inputs, &enumeration, &panel).map_err(fault)?;
+        let opened_at = enumeration.as_of;
+        Ok(PanelState { board: session.board_reference.clone(), session: session.reference.clone(), inputs, enumeration, panel, base, switches: Switches::default(), answers: BTreeMap::new(), left_out: BTreeSet::new(), since: None, standing, left_behind, whole, opened_at, unanswered_send: false, put_out: None, marker })
     }
 
-    /// Re-reads the windows of `state`, the open's reads run again where a
-    /// part's naming changed (the module doc): the panel is re-composed
-    /// from those reads alone, the answers carried onto the parts as they
-    /// stand, an ispan a re-statement showed at several places staying carried
-    /// at as many.
+    /// Reads the draft and the windows of `state` again for a re-open, and
+    /// answers what is to be told of it.
+    ///
+    /// Where neither changed the panel stands as it stood, nothing further read.
+    /// Where the draft did, it is looked at as a confirm looks at it
+    /// ([`lib::look_again`]): the panel is then of the draft as it stands, and what
+    /// changed is told with it, so the next confirm says none of it again. Where a
+    /// part's naming alone did (the module doc), the open's reads run again and
+    /// the answers are carried onto the parts as they stand, an ispan a
+    /// re-statement showed at several places staying carried at as many.
+    ///
+    /// `based` says that the draft's base is the panel's: a base that moved is
+    /// re-stated at the confirm (CLIENT-2314), where the draft is taken again on
+    /// it.
     ///
     /// # Errors
     ///
-    /// The reads' faults, as `fault` maps them.
-    fn reread_windows(p: &Publisher<'_>, state: &mut PanelState, fault: impl Fn(Fault) -> Refusal) -> Result<(), Refusal> {
-        let windows = lib::windows(p, &state.inputs).map_err(&fault)?;
-        if !state.enumeration.renamed(&windows).is_empty() {
-            let read = lib::enumerate_again(p, &state.inputs, &state.enumeration).map_err(&fault)?;
-            state.answers = state.enumeration.answers_onto(&read.windows);
-            state.enumeration = read.composed(&state.inputs, &state.answers, &state.left_out);
-            state.panel = lib::panel(p, &state.inputs, &state.enumeration).map_err(&fault)?;
-            state.base = widest(p, &state.inputs, &state.enumeration, &state.panel).map_err(&fault)?;
+    /// The reads' faults.
+    fn seen_again(p: &Publisher<'_>, state: &mut PanelState, based: bool) -> Result<Option<Restatement>, Fault> {
+        let (image, windows) = lib::glance(p, &state.inputs)?;
+        if image == state.enumeration.image {
+            if state.unanswered_send && based {
+                state.put_out = Self::found_put_out(p, state, &[], false)?;
+            }
+            if !state.enumeration.renamed(&windows).is_empty() {
+                let read = lib::enumerate_again(p, &state.inputs, &state.enumeration)?;
+                state.answers = state.enumeration.answers_onto(&read.windows);
+                state.enumeration = read.composed(&state.inputs, &state.answers, &state.left_out);
+                state.panel = lib::panel(p, &state.inputs, &state.enumeration)?;
+                state.base = widest(p, &state.inputs, &state.enumeration, &state.panel)?;
+            }
+            return Ok(None);
         }
-        Ok(())
+        let look = lib::look_again(p, &state.inputs, state.asked(false, based), &state.enumeration, &state.panel, None)?;
+        if based {
+            state.put_out = Self::found_put_out(p, state, &look.put_out, look.changed)?;
+        }
+        let restated = look.restatement.clone();
+        state.take_up(p, look)?;
+        Ok(restated)
+    }
+
+    /// Returns the publication that put out words of `state` since it was opened,
+    /// where one did.
+    ///
+    /// `by` are the records by which the draft's words have a new address
+    /// ([`Look::put_out`]) and `changed` says whether the draft is otherwise than
+    /// it was told. A panel that makes a new document asks first whether the
+    /// draft was made into one since: by the draft's own record of what it last
+    /// published, which stands whatever became of the words, and only where the
+    /// draft changed or a send of the panel's was left unanswered. Else it is the
+    /// newest publication the records are of; at a part that was chosen, of the
+    /// chosen words alone.
+    ///
+    /// # Errors
+    ///
+    /// The reads' faults.
+    fn found_put_out(p: &Publisher<'_>, state: &PanelState, by: &[lib::Record], changed: bool) -> Result<Option<PutOut>, Fault> {
+        if state.put_out.as_ref().is_some_and(|known| known.own) {
+            return Ok(state.put_out.clone());
+        }
+        if state.inputs.mint.is_some() && (changed || state.unanswered_send) {
+            if let Some(member) = lib::published_since(p, state.draft(), state.opened_at)? {
+                let version = Beyond::of(p, &member)?;
+                return Ok(Some(PutOut { member, own: true, version }));
+            }
+        }
+        let chosen = |record: &&lib::Record| state.whole || state.inputs.selection.iter().any(|ispan| record.from.overlap(&ispan.chain(), ispan.i_start, ispan.reach()).is_some());
+        let Some(newest) = by.iter().filter(chosen).max_by_key(|record| record.at) else { return Ok(state.put_out.clone()) };
+        let Some(member) = lib::member_of(p, newest)? else { return Ok(state.put_out.clone()) };
+        let version = Beyond::of(p, &member)?;
+        Ok(Some(PutOut { member, own: false, version }))
+    }
+
+    /// Returns whether `args` asks for the next version of the document that
+    /// `state` made of the draft: its publication is over, whoever heard of it,
+    /// and a panel for the version after it takes its place.
+    ///
+    /// # Errors
+    ///
+    /// The reads' faults, made only where a send of the panel's was left
+    /// unanswered.
+    fn goes_on_as_the_next_version(&self, p: &Publisher<'_>, state: &mut PanelState, args: &OpenArgs) -> Result<bool, Fault> {
+        let Some(doc) = args.doc.as_ref().filter(|_| state.inputs.mint.is_some() && args.mint.is_none()) else { return Ok(false) };
+        if state.unanswered_send && state.put_out.is_none() {
+            state.put_out = Self::found_put_out(p, state, &[], false)?;
+        }
+        Ok(state.put_out.as_ref().is_some_and(|out| out.own && out.document() == doc.to_string()))
     }
 
     /// Reads a `count` or `confirm` call's `switches` and `answers` in their
@@ -1412,6 +1605,24 @@ impl Shell {
             bound.insert(key, answer);
         }
         Ok(bound)
+    }
+
+    /// Binds those of `answers` that `state` was told of a part for and that the
+    /// part admits: what a landing's caller answers at the parts as the panel
+    /// numbered them before the landing keys it anew.
+    pub(super) fn bound_where_told(state: &PanelState, answers: &Map<String, Value>) -> BTreeMap<PartKey, OriginAnswer> {
+        answers.iter().filter_map(|(key, answer)| Self::bound_answers(state, &Map::from_iter([(key.clone(), answer.clone())])).ok()).flatten().collect()
+    }
+
+    /// Returns whether an answer keyed `key` is for the part of `now` that has
+    /// that key: `told` had no part there, or one of the same words.
+    ///
+    /// Else it was given for other words, and what they are numbered now is not
+    /// for this key to say.
+    pub(super) fn names_the_same(told: &[lib::Window], now: &[lib::Window], key: &str) -> bool {
+        let Some(key) = part_key(key) else { return true };
+        let at = |windows: &[lib::Window]| windows.iter().find(|w| w.ispan == key.ispan).and_then(|w| w.parts.get(key.part)).map(|part| part.span.clone());
+        at(told).is_none_or(|span| Some(span) == at(now))
     }
 
     /// Answers `publication.count(session, {switches, answers})`.
@@ -1540,24 +1751,27 @@ impl Shell {
     /// Inside the one call: the standing hold asked before anything is
     /// composed; at the document form the draft's base read again, its
     /// standing typed again and its merge marker read again (**The base**);
-    /// the panel composed under the answers and the re-read composed under
+    /// the panel composed under the answers and the look composed under
     /// them as they carry onto its windows, keyed on a base or a marker that
-    /// moved, a difference — a moved base, standing or marker among them,
-    /// beside the enumeration's or alone, and a window part named since,
-    /// whose answer is asked again unless it left the words out — answered
-    /// as the re-statement with nothing sent and the panel re-stated, and
-    /// priced again, for the next confirm; the build, a selection the
-    /// draft has wholly left refused `selection_not_arranged` and an inert
-    /// request refused `inert`; the price's verdict, `over_cap`; a head
+    /// moved (**What was told**); words another publication put out since,
+    /// refused `already_published` (**Put out meanwhile**); a difference — a
+    /// moved base, standing or marker among them, beside the look's or alone,
+    /// words added, and a window part named since, whose answer is asked again
+    /// unless it left the words out — answered as the re-statement with nothing
+    /// sent and the panel re-stated, and priced again, for the next confirm;
+    /// the build, a selection the draft has wholly left, or a draft that is
+    /// empty, refused `selection_not_arranged` and an inert request refused
+    /// `inert`; the price's verdict, `over_cap`; a head
     /// record that stands and cannot be read, or a claimed board that serves
     /// none, `head_unreadable` with the refusal that says why (SP-14); then
     /// `sent`, the library's send with its one re-ask, its re-sign and its
     /// landed test, a lost answer the board holds nothing of re-sent once;
     /// the outcome's event; and at the board's `kept_place_moved` — naming
     /// the draft that moved, the rendering draft or one `also` names — the
-    /// re-read ispan again in this call, its difference answered as the
+    /// look taken again in this call, its difference answered as the
     /// re-statement with the race's key, the refusal, naming the draft,
-    /// crossing only where it finds none; and at a refusal of an entry by
+    /// crossing only where it finds none, and so at a signature refused over
+    /// words that another hand moved meanwhile; and at a refusal of an entry by
     /// its lineage, THE LINEAGE RE-STATEMENT (the module doc). A
     /// death at the write ends the session: where the restart arm re-opens
     /// it the landed test runs under the new session before any re-send,
@@ -1579,9 +1793,8 @@ impl Shell {
     /// `publication` event's `refused` naming it — then the marker's
     /// re-read's, as the base read's (a base, a standing or a marker moved
     /// since the panel, `first` → `superseded_first` among them, is the
-    /// re-statement, never a refusal, the re-keying's own reads — the head
-    /// probe, at a panel of the whole draft the draft's arrangement — failing
-    /// as `publication.open`'s steps 4 and 6 name them); then the faults of
+    /// re-statement, never a refusal, the re-keying's own read, the head
+    /// probe, failing as `publication.open`'s step 4 names it); then the faults of
     /// the reads, of the re-stated panel's pricing and of the send as
     /// `publication.open` names them,
     /// `selection_not_arranged` naming ispan 0 among them where the draft
@@ -1596,9 +1809,10 @@ impl Shell {
         let (switches, answers) = Self::confirmed_args(&state, on, &destinations, &raw_answers)?;
         let draft = state.draft().clone();
         match self.confirm_standing(&session, &key, &state, switches, answers, "publication.confirm")? {
-            Confirmation::Acknowledged { session, ack, said } => {
+            Confirmation::Acknowledged { session, ack, said, not_chosen } => {
                 let mut answer = self.acknowledged(&session, &key, &draft, &ack);
                 put_checked(&mut answer, said.as_ref());
+                put_not_chosen(&mut answer, not_chosen.as_deref());
                 Ok(answer)
             }
             Confirmation::Owed(owed) => Ok(refused_json("inert", json!({"inert": inert_json(&Inert::Unanswered(owed))}))),
@@ -1617,11 +1831,14 @@ impl Shell {
     /// place (the module doc, **The landing**). A panel read under `marker` is
     /// left as it stands. A panel read under another is keyed on the draft as
     /// it stands and read again whole, its answers carried onto what it reads
-    /// now, and stood for the row to confirm. Its re-statement, the difference
-    /// between the panel the page last held and this one, is owed where the
-    /// page passed the selection, and at a panel of the whole draft only where
-    /// the merge brought a link onto a private row the page switched on
-    /// (PUB-3.108). Nothing is sent here.
+    /// now, and stood for the row to confirm. `merged` is the merged words as
+    /// the merge put them into the draft. Its re-statement, the difference
+    /// between the panel the page last held and this one, is owed at a panel of
+    /// a part, wherever the part leaves a word of the draft behind or anything
+    /// moved, and at a panel of the whole draft only where the draft holds words
+    /// that the panel was not told of and that are not `merged`'s, or where the
+    /// merge brought a link onto a private row the page switched on (PUB-3.108).
+    /// Nothing is sent here.
     ///
     /// # Errors
     ///
@@ -1629,7 +1846,7 @@ impl Shell {
     /// refused as `publication.open` refuses them: the keying's — the base's
     /// and the standing's (`typed_base`), `base_unrecorded` with the
     /// `publication` event's `refused` naming it, the head probe's
-    /// (`marker_claim`), `whole_draft`'s, the re-read's and the pricing's.
+    /// (`marker_claim`), the look's and the pricing's.
     ///
     /// # Panics
     ///
@@ -1648,6 +1865,7 @@ impl Shell {
         trunk: &Address,
         side: Option<&Address>,
         marker: &MergeMarker,
+        merged: &[lib::Ispan],
     ) -> Result<Option<Value>, Refusal> {
         debug_assert_eq!(state.inputs.doc.as_ref(), Some(trunk), "a landing's panel publishes into the composition's document");
         let p = signed.publisher(session);
@@ -1668,8 +1886,9 @@ impl Shell {
         let held = Confirmed { switches: state.switches.clone(), answers: state.answers.clone(), left_out: state.left_out.clone() };
         let first = held.compose(&state.inputs, &state.enumeration);
         let first_panel = state.panel.composed(&state.inputs, &first);
-        let rr = lib::reread(&p, &inputs, &first, &first_panel).map_err(fault)?;
-        let mut restatement = rr.restatement;
+        let brought = state.whole.then_some(merged);
+        let look = lib::look_again(&p, &inputs, state.asked(true, inputs.base == state.inputs.base), &first, &first_panel, brought).map_err(fault)?;
+        let mut restatement = look.restatement.clone();
         if Some(&standing) != state.standing.as_ref() {
             restatement.get_or_insert_with(Restatement::default).standing = Some(standing.clone());
         }
@@ -1677,27 +1896,35 @@ impl Shell {
             restatement.get_or_insert_with(Restatement::default).base = inputs.base.as_ref().map(|(member, _)| member.clone());
         }
         let owed = if state.whole {
+            // What the merge brought is the person's own act, told by its report;
+            // a line that somebody put in since is not (PUB-2909).
             let switched_on = |row: &&lib::Row| !matches!(row.kind, RowKind::Public { .. }) && state.switches.on.contains(&row.home);
-            let brought = |came: &[Address]| rr.panel.rows.iter().filter(switched_on).any(|row| row.links.iter().any(|&i| came.contains(&rr.enumeration.candidates[i].link)));
-            restatement.filter(|r| brought(&r.came)).map(|mut r| {
+            let brought = |came: &[Address]| look.panel.rows.iter().filter(switched_on).any(|row| row.links.iter().any(|&i| came.contains(&look.enumeration.candidates[i].link)));
+            restatement.filter(|r| brought(&r.came) || !r.added.is_empty()).map(|mut r| {
                 r.selection.clear();
                 r.parts.clear();
                 r
             })
+        } else if lib::not_chosen(&look.inputs, &look.enumeration).is_empty() {
+            restatement
         } else {
+            // A part chosen ahead of the merge leaves words of it behind, and its
+            // landing would mark the version merged in as superseded for good.
+            let owed = restatement.get_or_insert_with(Restatement::default);
+            owed.marker = Some(Some(marker.clone()));
+            owed.added.clone_from(&look.added);
             restatement
         };
-        state.answers = rr.enumeration.answers.clone();
-        state.enumeration = rr.enumeration;
-        state.panel = rr.panel;
         state.inputs = inputs;
+        state.take_up(&p, look).map_err(fault)?;
         state.marker = Some(marker.clone());
         state.standing = Some(standing);
-        state.base = widest_arranged(&p, &state.inputs, &state.enumeration, &state.panel).map_err(fault)?;
         self.publications.stand(key.clone(), state.clone());
         Ok(owed.map(|restatement| {
             self.publication_event(session, &draft, "restated", json!({}));
-            restated_json(&restatement, None, None)
+            let mut answer = restated_json(&restatement, None, None);
+            put_not_chosen(&mut answer, state.not_chosen().as_deref());
+            answer
         }))
     }
 
@@ -1763,21 +1990,34 @@ impl Shell {
             }
             None => (None, None),
         };
-        // The panel composed under the answers confirmed, and the re-read
+        // The panel composed under the answers confirmed, and the look
         // composed under them as they carry onto its windows: the two
-        // diffed over one composition (B3-S11 P4). The re-read of a moved
-        // base or marker ispans over the inputs re-keyed on it, the panel's
+        // diffed over one composition (B3-S11 P4). The look at a moved
+        // base or marker goes over the inputs re-keyed on it, the panel's
         // own for the next confirm.
         let confirmed = Confirmed { switches, answers, left_out: state.left_out.clone() };
         let first = confirmed.compose(inputs, &state.enumeration);
         let first_panel = state.panel.composed(inputs, &first);
         let inputs_now = moved.as_ref().map_or(inputs, |(keyed, _)| keyed);
-        let rr = lib::reread(&p, inputs_now, &first, &first_panel).map_err(fault)?;
-        // A moved base, standing or marker rides the enumeration's
-        // re-statement where one stands, or is re-stated alone, so a re-key
-        // is always answered and never sent; a re-taken selection's own
-        // placements are no difference, its ispan indices the new list's.
-        let mut restatement = rr.restatement;
+        let based = inputs_now.base == inputs.base;
+        let look = lib::look_again(&p, inputs_now, state.asked(moved.is_some(), based), &first, &first_panel, None).map_err(fault)?;
+        // Words that another publication put out since are not put out twice: a
+        // first publication whose answer was lost is found here (the module doc,
+        // **Put out meanwhile**). A moved base says so by itself.
+        if based {
+            let put_out = Self::found_put_out(&p, state, &look.put_out, look.changed).map_err(fault)?;
+            self.publications.update(key, |s| s.put_out.clone_from(&put_out));
+            if let Some(out) = put_out.filter(|out| out.stands_in_the_way(state.whole, &look.enumeration)) {
+                self.publication_event(session, &draft, "refused", json!({"arm": "already_published"}));
+                let mut answer = refused_json("already_published", out.json(&look.enumeration));
+                put_not_chosen(&mut answer, (!state.whole).then(|| lib::not_chosen(&look.inputs, &look.enumeration)).as_deref());
+                return Ok(Confirmation::Answered(answer));
+            }
+        }
+        // A moved base, standing or marker rides the look's re-statement where
+        // one stands, or is re-stated alone, so a re-key is always answered and
+        // never sent.
+        let mut restatement = look.restatement.clone();
         if standing != state.standing {
             restatement.get_or_insert_with(Restatement::default).standing = standing.clone();
         }
@@ -1789,32 +2029,41 @@ impl Shell {
             if marker.as_ref() != state.marker() {
                 keyed.marker = Some(marker.clone());
             }
-            if moved.selection != inputs.selection {
-                keyed.selection.clear();
-            }
         }
-        if let Some(restatement) = restatement {
-            // The answers as they carry onto the re-read's parts: one at a
-            // part named, un-named or re-named since asked again, unless it
-            // left the words out; the count's price taken again over the
-            // panel re-composed.
-            let priced = widest_arranged(&p, inputs_now, &rr.enumeration, &rr.panel).map_err(fault)?;
-            let (enumeration, panel) = (rr.enumeration, rr.panel);
+        let not_chosen = (!state.whole).then(|| lib::not_chosen(&look.inputs, &look.enumeration));
+        if let Some(mut restatement) = restatement {
+            restatement.added.clone_from(&look.added);
+            // The panel follows what was found, for the next confirm: the answers
+            // as they carry onto the parts as they stand, one at a part named,
+            // un-named or re-named since asked again unless it left the words
+            // out, and the count's price taken again.
+            let mut told = state.clone();
+            told.take_up(&p, look).map_err(fault)?;
             self.publications.update(key, |s| {
-                s.answers = enumeration.answers.clone();
-                s.enumeration = enumeration;
-                s.panel = panel;
+                s.answers = told.answers;
+                s.enumeration = told.enumeration;
+                s.panel = told.panel;
+                s.inputs = told.inputs;
+                s.base = told.base;
                 s.standing = standing;
-                s.base = priced;
-                if let Some((moved, marker)) = moved {
-                    s.inputs = moved;
+                if let Some((_, marker)) = moved {
                     s.marker = marker;
                 }
             });
             self.publication_event(session, &draft, "restated", json!({}));
-            return Ok(Confirmation::Answered(restated_json(&restatement, None, None)));
+            let mut answer = restated_json(&restatement, None, None);
+            put_not_chosen(&mut answer, not_chosen.as_deref());
+            return Ok(Confirmation::Answered(answer));
         }
-        let mut request = match lib::build(&p, inputs, &rr.enumeration, &rr.panel, &confirmed).map_err(fault)? {
+        // The request is of the draft as this look read it, its answers at the
+        // parts as they are numbered now. Of an empty draft there is none: no
+        // empty page and no empty version goes out, whenever it was emptied.
+        let inputs = &look.inputs;
+        if inputs.selection.is_empty() {
+            return Err(fault(Fault::SelectionNotArranged { index: 0 }));
+        }
+        let confirmed = Confirmed { answers: look.enumeration.answers.clone(), ..confirmed };
+        let mut request = match lib::build(&p, inputs, &look.enumeration, &look.panel, &confirmed).map_err(fault)? {
             Built::Request(request) => *request,
             Built::Inert(inert) => {
                 self.publication_event(session, &draft, "refused", json!({"arm": "inert"}));
@@ -1837,6 +2086,7 @@ impl Shell {
             answer["let_pass"] = let_pass_json(&said.let_pass);
             // What nobody could look into is said with it, while it can be acted on.
             answer["not_looked_into"] = said.unlooked.iter().map(ToString::to_string).collect();
+            put_not_chosen(&mut answer, not_chosen.as_deref());
             return Ok(Confirmation::Answered(answer));
         }
         if !request.price.admits() {
@@ -1873,31 +2123,45 @@ impl Shell {
                     self.holds.note_shot(&current, ack.at);
                 }
             });
-            let sent = sent.map_err(|f| self.fault(&current, call, f))?;
+            // Whatever ends the call here, nobody knows whether the request
+            // landed: the next confirm looks before it sends.
+            let left_open = |s: &mut PanelState| s.unanswered_send = true;
+            let sent = sent.map_err(|f| {
+                self.publications.update(key, left_open);
+                self.fault(&current, call, f)
+            })?;
             match sent {
-                Sent::Acknowledged(ack) => return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said) }),
+                Sent::Acknowledged(ack) => return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said), not_chosen }),
                 Sent::NotLanded if sends < 2 => continue,
                 Sent::NotLanded => {
                     let face = Halt::face("the acknowledgment was lost twice and the board holds nothing of the request", "the landed test found no member holding the request's ispans after each lost answer", "confirm again: nothing was published");
                     let refusal = Refusal::from(face).to_value();
+                    self.publications.update(key, left_open);
                     self.publication_event(&current, &draft, "refused", json!({"arm": "other"}));
                     return Ok(Confirmation::Answered(refused_json("other", json!({"refusal": refusal}))));
                 }
                 Sent::Refused(PubRefusal::KeptPlaceMoved { index, draft: moved, race }) => {
                     let p = signed.publisher(&current);
-                    let again = lib::reread(&p, inputs, &first, &first_panel).map_err(|f| self.fault(&current, call, f))?;
-                    return Ok(Confirmation::Answered(match again.restatement {
-                        Some(restatement) => {
-                            let (enumeration, panel) = (again.enumeration, again.panel);
-                            self.publications.update(key, |s| {
-                                s.answers = enumeration.answers.clone();
-                                s.enumeration = enumeration;
-                                s.panel = panel;
-                            });
-                            self.publication_event(&current, &draft, "restated", json!({}));
-                            restated_json(&restatement, race.as_ref(), None)
-                        }
+                    let again = lib::look_again(&p, inputs, state.asked(false, true), &look.enumeration, &look.panel, None).map_err(|f| self.fault(&current, call, f))?;
+                    return Ok(Confirmation::Answered(match again.restatement.clone() {
+                        Some(restatement) => self.told_again(&current, key, &draft, again, |answer| {
+                            *answer = restated_json(&restatement, race.as_ref(), None);
+                        }),
                         None => self.refused(&current, &draft, PubRefusal::KeptPlaceMoved { index, draft: moved, race }),
+                    }));
+                }
+                // The words were signed as the draft showed them by then: where
+                // another hand moved them after the look, the board refuses the
+                // signature, and that is a change to tell and no fault of the
+                // composition's.
+                Sent::Refused(refusal @ PubRefusal::OwnFault(OwnFault::Attest { .. })) => {
+                    let p = signed.publisher(&current);
+                    let again = lib::look_again(&p, inputs, state.asked(false, true), &look.enumeration, &look.panel, None).map_err(|f| self.fault(&current, call, f))?;
+                    return Ok(Confirmation::Answered(match again.restatement.clone() {
+                        Some(restatement) => self.told_again(&current, key, &draft, again, |answer| {
+                            *answer = restated_json(&restatement, None, None);
+                        }),
+                        None => self.refused(&current, &draft, refusal),
                     }));
                 }
                 // THE LINEAGE RE-STATEMENT (B3-S11 P4): the board refused an
@@ -1910,19 +2174,14 @@ impl Shell {
                     let p = signed.publisher(&current);
                     let mut left_out = confirmed.left_out.clone();
                     left_out.insert(original.clone());
-                    let first = first.composed(inputs, &first.answers, &left_out);
-                    let first_panel = first_panel.composed(inputs, &first);
-                    let again = lib::reread(&p, inputs, &first, &first_panel).map_err(|f| self.fault(&current, call, f))?;
-                    let restatement = again.restatement.unwrap_or_default();
-                    let (enumeration, panel) = (again.enumeration, again.panel);
-                    self.publications.update(key, |s| {
-                        s.answers = enumeration.answers.clone();
-                        s.left_out = left_out;
-                        s.enumeration = enumeration;
-                        s.panel = panel;
-                    });
-                    self.publication_event(&current, &draft, "restated", json!({}));
-                    return Ok(Confirmation::Answered(restated_json(&restatement, race.as_ref(), Some((index, &original, cause)))));
+                    let first = look.enumeration.composed(inputs, &look.enumeration.answers, &left_out);
+                    let first_panel = look.panel.composed(inputs, &first);
+                    let again = lib::look_again(&p, inputs, state.asked(false, true), &first, &first_panel, None).map_err(|f| self.fault(&current, call, f))?;
+                    let restatement = again.restatement.clone().unwrap_or_default();
+                    self.publications.update(key, |s| s.left_out = left_out);
+                    return Ok(Confirmation::Answered(self.told_again(&current, key, &draft, again, |answer| {
+                        *answer = restated_json(&restatement, race.as_ref(), Some((index, &original, cause)));
+                    })));
                 }
                 Sent::Refused(PubRefusal::SessionEnded) if !reopened => {
                     reopened = true;
@@ -1956,16 +2215,44 @@ impl Shell {
                             // The shot the ended session dialed landed: that
                             // session is its row's writer.
                             self.holds.note_shot(&dialed, ack.at);
-                            return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said) });
+                            return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said), not_chosen });
                         }
                         Verdict::NotFound => continue,
                         Verdict::Anothers { member, missing } => return Ok(Confirmation::Answered(self.refused(&current, &draft, PubRefusal::Twin { member, missing: Some(missing) }))),
-                        Verdict::MayAlreadyStand => return Ok(Confirmation::Answered(self.refused(&current, &draft, PubRefusal::MayAlreadyStand))),
+                        Verdict::MayAlreadyStand => {
+                            self.publications.update(key, left_open);
+                            return Ok(Confirmation::Answered(self.refused(&current, &draft, PubRefusal::MayAlreadyStand)));
+                        }
                     }
                 }
-                Sent::Refused(refusal) => return Ok(Confirmation::Answered(self.refused(&current, &draft, refusal))),
+                Sent::Refused(refusal) => {
+                    if refusal == PubRefusal::MayAlreadyStand {
+                        self.publications.update(key, left_open);
+                    }
+                    return Ok(Confirmation::Answered(self.refused(&current, &draft, refusal)));
+                }
             }
         }
+    }
+
+    /// Answers a re-statement that follows a refusal of the board's: the panel
+    /// follows what `again` found, the event said, and the answer as `says`
+    /// writes it, with the words that were not chosen.
+    fn told_again(&self, session: &SessionEntry, key: &(String, u64), draft: &Address, again: Look, says: impl FnOnce(&mut Value)) -> Value {
+        let not_chosen = lib::not_chosen(&again.inputs, &again.enumeration);
+        let mut whole = true;
+        self.publications.update(key, |s| {
+            whole = s.whole;
+            s.answers = again.enumeration.answers.clone();
+            s.inputs = again.inputs;
+            s.enumeration = again.enumeration;
+            s.panel = again.panel;
+        });
+        self.publication_event(session, draft, "restated", json!({}));
+        let mut answer = json!({});
+        says(&mut answer);
+        put_not_chosen(&mut answer, (!whole).then_some(&not_chosen[..]));
+        answer
     }
 
     /// Answers the acknowledgment: the standing panel dropped, the event said.
@@ -2047,14 +2334,24 @@ fn with_draft(mut drafts: Vec<Address>, draft: &Address) -> Vec<Address> {
     drafts
 }
 
+/// What a re-open tells beside the panel; nothing at a fresh open.
+#[derive(Debug, Default)]
+pub(super) struct Reopened {
+    /// The hold it comes back from, `{since}`, where it was held.
+    hold: Option<Value>,
+    /// What changed in the draft since its publisher was last told of it.
+    restated: Option<Restatement>,
+}
+
 /// What [`Shell::confirm_standing`] answers.
 pub(super) enum Confirmation {
     /// The request was acknowledged under `session` — the one the confirm
     /// began under, or the one re-opened in its place after a death at the
     /// write — and the panel still stands for the caller to drop
     /// ([`Shell::acknowledged`]); with what the check for secrets says of the
-    /// words that went out.
-    Acknowledged { session: Arc<SessionEntry>, ack: Ack, said: Option<Said> },
+    /// words that went out, and, where a part was chosen, the words of the draft
+    /// that stay behind.
+    Acknowledged { session: Arc<SessionEntry>, ack: Ack, said: Option<Said>, not_chosen: Option<Vec<DraftStretch>> },
     /// The window parts that need an answer: the row's refusal to say
     /// (`publication.confirm`'s `inert`, `merge.land`'s own).
     Owed(Vec<OwedAnswer>),
@@ -2339,8 +2636,22 @@ fn unrecorded_json(why: Unrecorded) -> &'static str {
     }
 }
 
+/// Returns stretches of a draft as every answer tells them: `{ordinal, width,
+/// origin}`, and no word of them.
+fn stretches_json(stretches: &[DraftStretch]) -> Value {
+    stretches.iter().map(|s| json!({"ordinal": s.ordinal, "width": s.width, "origin": s.origin.to_string()})).collect()
+}
+
+/// Puts the words that were not chosen into an answer, where a part was: the
+/// member's standing there says that one was.
+pub(super) fn put_not_chosen(answer: &mut Value, not_chosen: Option<&[DraftStretch]>) {
+    if let Some(not_chosen) = not_chosen {
+        answer["not_chosen"] = stretches_json(not_chosen);
+    }
+}
+
 /// Returns the panel as `publication.open` answers it.
-fn panel_json(state: &PanelState, price: &lib::Price, hold: Option<Value>) -> Value {
+fn panel_json(state: &PanelState, price: &lib::Price, reopened: Reopened) -> Value {
     let e = &state.enumeration;
     let panel = &state.panel;
     let count = lib::count(panel, &state.switches, &state.inputs);
@@ -2362,8 +2673,14 @@ fn panel_json(state: &PanelState, price: &lib::Price, hold: Option<Value>) -> Va
     if let Some(standing) = &state.standing {
         put_standing(&mut v, standing);
     }
-    if let Some(hold) = hold {
+    if let Some(hold) = reopened.hold {
         v["hold"] = hold;
+    }
+    put_not_chosen(&mut v, state.not_chosen().as_deref());
+    if let Some(out) = state.put_out.as_ref().filter(|out| out.stands_in_the_way(state.whole, e)) {
+        v["already_published"] = out.json(e);
+    } else if let Some(restated) = &reopened.restated {
+        v["restated"] = restated_json(restated, None, None);
     }
     v
 }
@@ -2433,6 +2750,12 @@ pub(super) fn restated_json(r: &Restatement, race: Option<&RaceKey>, lineage: Op
     if let Some(marker) = &r.marker {
         v["marker"] = marker.as_ref().map_or(Value::Null, marker_json);
     }
+    if !r.added.is_empty() {
+        v["added"] = stretches_json(&r.added);
+    }
+    if !r.windows.is_empty() {
+        v["windows"] = r.windows.iter().map(window_json).collect();
+    }
     v
 }
 
@@ -2450,6 +2773,7 @@ fn inert_json(inert: &Inert) -> Value {
         Inert::Unanswered(owed) => json!({"unanswered": owed.iter().map(|o| json!({"ispan": o.part.ispan, "part": o.part.part, "named": o.named})).collect::<Vec<_>>()}),
         Inert::PublishFirst(parts) => json!({"publish_first": parts.iter().map(|k| json!({"ispan": k.ispan, "part": k.part})).collect::<Vec<_>>()}),
         Inert::Unchanged => json!("unchanged"),
+        Inert::Empty => json!("empty"),
     }
 }
 

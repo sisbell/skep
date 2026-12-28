@@ -126,11 +126,12 @@ use crate::leak_gate::{self, Judged, Matter, Unanswered};
 use super::around;
 use super::base::Standing;
 use super::enumerate::{disjoint_places, enumerate_with, is_formatting, place_selection, Enumeration, Placement, Record, RecordWalk, Via};
-use super::parts::{compose_part, Answer, OwedAnswer, PartComposition, PartKey};
+use super::parts::{compose_part, Answer, OwedAnswer, PartComposition, PartKey, Window};
 use super::landed::twin_precheck_with;
 use super::panel::{count, panel_with, Count, Destination, Panel, Removal, RowKind, Switches};
 use super::price::{self, Price, Shape};
 use super::send::Refusal;
+use super::since::DraftStretch;
 use super::{fresh_id, no_file_of_a_project, no_tree_record, own_claim_names, shape, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// What the caller confirmed.
@@ -170,6 +171,9 @@ pub enum Inert {
     /// The request changes nothing against its base: every ispan by reference
     /// to the base member's in its order and no entry.
     Unchanged,
+    /// The version would hold no word: every one that was asked for was left out
+    /// by an answer.
+    Empty,
 }
 
 /// What the re-read found changed since the panel's reads.
@@ -217,11 +221,26 @@ pub struct Restatement {
     /// none. `None` where it stands as it stood, and from [`restate`], which
     /// diffs the enumeration and the panel alone.
     pub marker: Option<Option<MergeMarker>>,
+    /// The words the draft gained since it was told, by where they stand and
+    /// never by what they say (`since`).
+    ///
+    /// Where the whole draft was asked for, the next confirm publishes them;
+    /// where a part was chosen, none of them is in it. Empty from [`restate`],
+    /// which places the held ispans alone.
+    pub added: Vec<DraftStretch>,
+    /// The windows as they are keyed now, where the selection was taken again
+    /// and a key no longer names the passage it named: every one of them.
+    ///
+    /// They say no difference by themselves. Empty from [`restate`], whose held
+    /// ispans keep their numbers.
+    pub windows: Vec<Window>,
 }
 
 impl Restatement {
-    fn is_empty(&self) -> bool {
-        self.left.is_empty() && self.superseded.is_empty() && self.came.is_empty() && self.removals_undone.is_empty() && self.removals_came.is_empty() && self.selection.is_empty() && self.parts.is_empty() && self.base.is_none() && self.standing.is_none() && self.marker.is_none()
+    /// Returns whether anything is told: the windows' keys, which go with what
+    /// moved them, are nothing by themselves.
+    pub(crate) fn says_something(&self) -> bool {
+        !(self.left.is_empty() && self.superseded.is_empty() && self.came.is_empty() && self.removals_undone.is_empty() && self.removals_came.is_empty() && self.selection.is_empty() && self.parts.is_empty() && self.added.is_empty() && self.base.is_none() && self.standing.is_none() && self.marker.is_none())
     }
 }
 
@@ -283,6 +302,19 @@ pub fn reread(p: &Publisher<'_>, inputs: &Inputs, first: &Enumeration, first_pan
 /// again, then the re-statement where it finds a difference, or the
 /// refusal, naming the draft, where it finds none.
 pub fn restate(first: &Enumeration, first_panel: &Panel, now: &Enumeration, now_panel: &Panel) -> Option<Restatement> {
+    let mut out = moved_links(first, first_panel, now, now_panel);
+    for (i, (a, b)) in first.placed.iter().zip(&now.placed).enumerate() {
+        if a != b {
+            out.selection.push((i, b.clone()));
+        }
+    }
+    out.parts = first.renamed(&now.windows);
+    out.says_something().then_some(out)
+}
+
+/// Diffs the links offered and the marks to be taken off, by their addresses:
+/// what of two answers' difference turns on no ispan's number.
+pub(crate) fn moved_links(first: &Enumeration, first_panel: &Panel, now: &Enumeration, now_panel: &Panel) -> Restatement {
     let offered = |e: &Enumeration| -> BTreeSet<Address> { e.offered().into_iter().map(|i| e.candidates[i].link.clone()).collect() };
     let (before, after) = (offered(first), offered(now));
     let mut out = Restatement::default();
@@ -299,13 +331,7 @@ pub fn restate(first: &Enumeration, first_panel: &Panel, now: &Enumeration, now_
     let (jobs_before, jobs_after) = (jobs(first_panel), jobs(now_panel));
     out.removals_undone = jobs_before.difference(&jobs_after).cloned().collect();
     out.removals_came = jobs_after.difference(&jobs_before).cloned().collect();
-    for (i, (a, b)) in first.placed.iter().zip(&now.placed).enumerate() {
-        if a != b {
-            out.selection.push((i, b.clone()));
-        }
-    }
-    out.parts = first.renamed(&now.windows);
-    (!out.is_empty()).then_some(out)
+    out
 }
 
 /// A `links` entry's home.
@@ -712,6 +738,14 @@ pub struct Request {
     pub as_of: u64,
 }
 
+/// Returns whether the address `next` is the one right behind the `width`
+/// addresses from `first` on.
+fn goes_on(first: &Address, width: u64, next: &Address) -> bool {
+    let (first, next) = (first.to_string(), next.to_string());
+    let split = |a: &str| a.rsplit_once('.').and_then(|(chain, n)| Some((chain.to_string(), n.parse::<u64>().ok()?)));
+    matches!((split(&first), split(&next)), (Some((chain, from)), Some((its, at))) if chain == its && from.checked_add(width) == Some(at))
+}
+
 impl Request {
     /// Returns the term the entry frame's `doc` row names: the trunk, or the
     /// account at the mint form.
@@ -724,33 +758,40 @@ impl Request {
     ///
     /// The pieces are pushed stretch by stretch, each stretch closed where
     /// its ispans end: a window is never one segment across two stretches and
-    /// the open value stretch ends with each, as the board composes it. A
-    /// request naming no stretch closes none, and spells no row.
+    /// the open value stretch ends with each, as the board composes it. Inside
+    /// one, a window that goes on where the window ahead of it ends is one with
+    /// it: the member holds the two as one ispan, and the board spells what the
+    /// member holds. A request naming no stretch closes none, and spells no row.
     pub fn shot_body(&self) -> EntryBody {
         let base_text = self.base.as_ref();
         let mut body = PublishBody::within(usize::MAX, base_text.map(|(member, extent)| ShotBase { member, extent: *extent })).expect("no bound refuses the body of no segments");
-        let push = |mut body: PublishBody, piece: &Piece| -> PublishBody {
-            match piece {
-                Piece::Values(values) => {
-                    for v in values {
-                        body = body.push(v).expect("no bound refuses a piece");
+        let window = |body: PublishBody, (start, width): (&Address, u64)| body.window(start, NonZeroU64::new(width).expect("an ispan has width")).expect("no bound refuses a window");
+        let push = |mut body: PublishBody, pieces: &[Piece]| -> PublishBody {
+            // The window not yet pushed: the next may go on from it.
+            let mut open: Option<(&Address, u64)> = None;
+            for piece in pieces {
+                match piece {
+                    Piece::Values(values) => {
+                        body = open.take().into_iter().fold(body, window);
+                        for v in values {
+                            body = body.push(v).expect("no bound refuses a piece");
+                        }
                     }
-                    body
+                    Piece::Window { start, width } => match &mut open {
+                        Some((first, held)) if goes_on(first, *held, start) => *held += width,
+                        _ => body = open.replace((start, *width)).into_iter().fold(body, window),
+                    },
                 }
-                Piece::Window { start, width } => body.window(start, NonZeroU64::new(*width).expect("an ispan has width")).expect("no bound refuses a window"),
             }
+            open.into_iter().fold(body, window)
         };
-        let mut pieces = self.pieces.iter();
+        let mut pieces = &self.pieces[..];
         for stretch in &self.stretches {
-            for piece in pieces.by_ref().take(stretch.count) {
-                body = push(body, piece);
-            }
-            body = body.stretch(stretch.start, stretch.width).expect("no bound refuses a stretch");
+            let (its, rest) = pieces.split_at(stretch.count.min(pieces.len()));
+            body = push(body, its).stretch(stretch.start, stretch.width).expect("no bound refuses a stretch");
+            pieces = rest;
         }
-        for piece in pieces {
-            body = push(body, piece);
-        }
-        body.finish()
+        push(body, pieces).finish()
     }
 
     /// Returns the signed body: the shot's rows, then the deposit rows in the
@@ -1388,6 +1429,9 @@ fn compose_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumera
     }
     if !publish_first.is_empty() {
         return Ok(Composed::Inert(Inert::PublishFirst(publish_first)));
+    }
+    if placed.is_empty() && !inputs.selection.is_empty() {
+        return Ok(Composed::Inert(Inert::Empty));
     }
 
     // The ispans in the draft's order, occurrence by occurrence, as the

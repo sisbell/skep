@@ -1625,6 +1625,17 @@ fn merge_atoms_of(door: &Door<'_>, d: &str, inputs: &Inputs, placed: &[Placement
 ///
 /// The reads' faults, as [`enumerate`]'s, and [`Fault::TreeRecord`] as its.
 pub fn windows(p: &Publisher<'_>, inputs: &Inputs) -> Result<Vec<Window>, Fault> {
+    Ok(glance(p, inputs)?.1)
+}
+
+/// Reads the draft's image, and the windows of the selection over it, each in its
+/// parts: what a held panel's re-open looks at, to say whether anything of either
+/// is otherwise than its publisher was told.
+///
+/// # Errors
+///
+/// [`windows`]'s.
+pub fn glance(p: &Publisher<'_>, inputs: &Inputs) -> Result<(Vec<ImageIspan>, Vec<Window>), Fault> {
     let door = Door::new(p.board, p.token);
     let d = inputs.draft.to_string();
     door.step("image");
@@ -1632,7 +1643,7 @@ pub fn windows(p: &Publisher<'_>, inputs: &Inputs) -> Result<Vec<Window>, Fault>
     let image = door.image(&d, 1, extent)?;
     let mut windows = windows_with(&door, p, inputs, &place_selection(&image, &inputs.selection))?;
     ask_tree_records(&door, inputs, &mut windows)?;
-    Ok(windows)
+    Ok((image, windows))
 }
 
 /// Asks whether a file tree's record is among the documents the publication
@@ -1863,12 +1874,42 @@ pub fn enumerate_again(p: &Publisher<'_>, inputs: &Inputs, first: &Enumeration) 
 /// kept and the base read never again — a published member's positions
 /// never change.
 pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, strict: bool, first: Option<&Enumeration>) -> Result<Enumeration, Fault> {
+    let read = read_drafts(door, inputs)?;
+    let placed = match first {
+        Some(first) => place_again(&read.image, &inputs.selection, first, !strict, &mut |_| {}),
+        None => place_selection(&read.image, &inputs.selection),
+    };
+    if strict {
+        if let Some(index) = placed.iter().position(|pl| !matches!(pl, Placement::Whole { .. } | Placement::Places(_))) {
+            return Err(Fault::SelectionNotArranged { index });
+        }
+    }
+    enumerate_over(door, p, inputs, read, placed, first.and_then(|f| f.base.as_ref()))
+}
+
+/// The named drafts as one step reads them: what the rest of an enumeration is
+/// made over.
+#[derive(Debug, Clone)]
+pub(crate) struct DraftsRead {
+    /// The rendering draft's content extent.
+    pub(crate) extent: u64,
+    /// Its image, whole, in V-order.
+    pub(crate) image: Vec<ImageIspan>,
+    /// Each draft `also` names, whole.
+    pub(crate) also: Vec<AlsoImage>,
+}
+
+/// Reads the rendering draft whole, and each `also` draft whole, for the kept
+/// places its own list carries: one extent and one image apiece, no other read.
+///
+/// # Errors
+///
+/// The reads' faults.
+pub(crate) fn read_drafts(door: &Door<'_>, inputs: &Inputs) -> Result<DraftsRead, Fault> {
     let d = inputs.draft.to_string();
     door.step("image");
     let extent = door.extent(&d)?;
     let image = door.image(&d, 1, extent)?;
-    // Each `also` draft whole, for the kept places its own list carries:
-    // one extent and one image apiece, no other read.
     let mut also: Vec<AlsoImage> = Vec::with_capacity(inputs.also.len());
     for draft in &inputs.also {
         let text = draft.to_string();
@@ -1876,15 +1917,21 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
         let image = door.image(&text, 1, extent)?;
         also.push(AlsoImage { draft: draft.clone(), extent, image });
     }
-    let placed = match first {
-        Some(first) => place_again(&image, &inputs.selection, first, !strict, &mut |_| {}),
-        None => place_selection(&image, &inputs.selection),
-    };
-    if strict {
-        if let Some(index) = placed.iter().position(|pl| !matches!(pl, Placement::Whole { .. } | Placement::Places(_))) {
-            return Err(Fault::SelectionNotArranged { index });
-        }
-    }
+    Ok(DraftsRead { extent, image, also })
+}
+
+/// Makes the enumeration's other reads over `read`, the held ispans standing as
+/// `placed` says, and answers their composition under no answer.
+///
+/// `known` is version ⟨k⟩ as an earlier read of this publication imaged it: it is
+/// kept where it is the request's `base` still, and never read again.
+///
+/// # Errors
+///
+/// [`enumerate`]'s from the atoms' reads on.
+pub(crate) fn enumerate_over(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, read: DraftsRead, placed: Vec<Placement>, known: Option<&BaseImage>) -> Result<Enumeration, Fault> {
+    let d = inputs.draft.to_string();
+    let DraftsRead { extent, image, also } = read;
 
     // The pieces a publication can carry and their region: each held ispan as
     // the draft places it, cut around its merge records — at the re-read,
@@ -2075,7 +2122,7 @@ pub(crate) fn enumerate_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
     // never changing.
     door.step("base");
     let base = match &inputs.base {
-        Some(base) if is_version_member(&base.0) => match first.and_then(|f| f.base.as_ref()).filter(|k| k.is_of(base)) {
+        Some(base) if is_version_member(&base.0) => match known.filter(|k| k.is_of(base)) {
             Some(known) => Some(known.clone()),
             None => {
                 let member = base.0.to_string();

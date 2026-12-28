@@ -206,10 +206,10 @@ fn family_with(g: &Ground, head: impl Fn(&str), side: impl Fn(&str)) -> Family {
 /// Its fields drop in the order they stand: the shell first, whose `Drop`
 /// runs `Shell::shutdown`, then the daemon, whose `Drop` runs the stop
 /// `Skepd::shutdown` runs, and the directory last.
-struct DaemonGround {
+pub(super) struct DaemonGround {
     g: Ground,
-    sd: Skepd,
-    dir: TempDir,
+    pub(super) sd: Skepd,
+    pub(super) dir: TempDir,
 }
 
 impl std::ops::Deref for DaemonGround {
@@ -229,7 +229,7 @@ fn daemon_ground() -> DaemonGround {
 }
 
 /// Stages the [`family`] over a [`daemon_ground`].
-fn family_ground() -> (DaemonGround, Family) {
+pub(super) fn family_ground() -> (DaemonGround, Family) {
     let g = daemon_ground();
     let f = family(&g);
     (g, f)
@@ -4104,12 +4104,12 @@ fn a_merge_taken_out_since_the_panel_is_re_stated_and_lands_no_claim() {
 
 /// Returns the page's panel over the whole of `draft`, before or after a
 /// merge lands in it.
-fn page_panel(g: &Ground, f: &Family, draft: &str) -> Value {
+pub(super) fn page_panel(g: &Ground, f: &Family, draft: &str) -> Value {
     g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": f.edition, "readable_drafts": [draft], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"))
 }
 
 /// Lands the merge of the head with the daughter `side` in `draft`.
-fn merged_into(g: &Ground, f: &Family, side: &str, draft: &str) -> Value {
+pub(super) fn merged_into(g: &Ground, f: &Family, side: &str, draft: &str) -> Value {
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": side, "into": draft})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!((landed["outcome"].as_str(), landed["into"].as_str()), (Some("landed"), Some(draft)), "{landed}");
     landed

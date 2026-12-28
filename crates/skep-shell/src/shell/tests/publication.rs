@@ -406,7 +406,7 @@ pub(super) fn ground(dir: &TempDir, sd: &Skepd) -> Ground {
 }
 
 /// Returns the [`ground`] over a daemon of its own and a published edition.
-fn published_ground() -> (OverDaemon<Ground>, String) {
+pub(super) fn published_ground() -> (OverDaemon<Ground>, String) {
     let g = over_daemon(ground);
     let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     (g, edition)
@@ -415,7 +415,7 @@ fn published_ground() -> (OverDaemon<Ground>, String) {
 /// Returns the [`published_ground`] and a draft staged from its edition.
 ///
 /// The draft holds `text` at its head (`Ground::staged`).
-fn staged_ground(text: &str) -> (OverDaemon<Ground>, String, String) {
+pub(super) fn staged_ground(text: &str) -> (OverDaemon<Ground>, String, String) {
     let (g, edition) = published_ground();
     let draft = g.staged(&edition, text);
     (g, edition, draft)
@@ -620,6 +620,20 @@ impl Ground {
             assert!(Instant::now() < deadline, "the index never listed {docs:?}: {places}");
             thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// Returns what writes a frame straight at the daemon on `port` under a bare
+/// session of the claimant's, at the draft's newest position: another hand, for a
+/// relay to act by while a call is under way.
+pub(super) fn another_hand(port: u16) -> impl Fn(&Value) + Send + 'static {
+    let board = Board::new(Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap(), skep_client::PlainHttp::new());
+    let Opened::Token(token) = board.session_open(SessionBody::Bare { principal: 1 }).unwrap() else { panic!("a bare session") };
+    move |frame| {
+        let mut frame = frame.clone();
+        frame["as_of"] = json!(board.health().unwrap().log_position());
+        let Answer::Document(v) = board.op(Some(&token), &frame).unwrap() else { panic!("the session stands") };
+        assert!(v["resp"].as_str().is_some_and(|r| r.starts_with("ack")), "{frame}: {v}");
     }
 }
 
@@ -1883,8 +1897,9 @@ fn a_sub_accounts_published_home_is_no_read_with_key_and_no_destination() {
 /// while it stands a SECOND DEVICE's shell publishes the first six as E.2,
 /// which moves S's recorded base to E.2: the head moved and the standing
 /// `at_head` both times. S's confirm reads the base again and answers
-/// `restated` with `base` E.2 and every other difference empty, its event
-/// `restated`, nothing sent — the board's position unmoved; the next confirm
+/// `restated` with `base` E.2, the words the part leaves behind and every other
+/// difference empty, its event `restated`, nothing sent — the board's position
+/// unmoved; the next confirm
 /// lands E.3 holding the held words, the request naming the member the
 /// panel tested against (the mutant that reads the standing alone sends
 /// against E.1 and lands the daughter E.1.1, the issue's own report; the one
@@ -1910,7 +1925,7 @@ fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_ag
     let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let restated = confirm();
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "base": e2}), "the base moved alone, at_head both times");
+    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "base": e2, "not_chosen": [{"ordinal": 1, "width": 6, "origin": edition}, {"ordinal": 13, "width": 19, "origin": edition}]}), "the base moved alone, at_head both times, and a part was chosen");
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.states_once(3), ["sent", "acknowledged", "restated"], "{:?}", g.states());
     // Confirmed again: sent against the base the re-read named.
@@ -2076,7 +2091,8 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
 /// A selection the page passes holds D's fresh words at a later version; a
 /// SECOND DEVICE publishes the whole draft as E.2, re-windowing them at
 /// their kept place, so the held ispan stands absent. The confirm is
-/// `restated` naming `base` E.2 with the ispan placed `absent`, nothing sent;
+/// `restated` naming `base` E.2 with the ispan placed `absent` and the words that
+/// were not chosen, nothing sent;
 /// the next confirm is refused `selection_not_arranged`, nothing sent. A
 /// panel of the whole draft over a draft EMPTIED while its base moved keeps
 /// the held ispans, each re-stated absent, and is refused the same at the next
@@ -2108,7 +2124,7 @@ fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
     let before = g.position();
     let restated = confirm(&g).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": "absent"}], "base": e2}), "the held ispan gone, its base moved, the standing at_head both times");
+    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": "absent"}], "base": e2, "not_chosen": [{"ordinal": 1, "width": 25, "origin": edition}]}), "the held ispan gone, its base moved, the standing at_head both times, and a part was chosen");
     assert_eq!(g.position(), before, "nothing sent");
     let refused = confirm(&g).unwrap_err();
     assert_eq!((refused.name(), refused.to_value()["index"].as_u64()), ("selection_not_arranged", Some(0)), "{refused}");
@@ -2259,8 +2275,9 @@ fn a_draft_placing_an_ispan_of_its_own_words_twice_publishes_whole() {
 ///
 /// A draft of the memberless edition reads `abcd`, one ispan the panel holds;
 /// the ispan is copied after itself while the panel stands. The confirm
-/// answers `restated`, the ispan's `places` under its declared shape, nothing
-/// sent; the next confirm is acknowledged and the member reads `abcdabcd`.
+/// answers `restated`, the ispan's `places` under its declared shape and the
+/// second of them as `added`, nothing sent; the next confirm is acknowledged and
+/// the member reads `abcdabcd`.
 #[test]
 fn an_ispan_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at_both() {
     use skep_client::board::frames::retrieve_v;
@@ -2271,7 +2288,7 @@ fn an_ispan_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("re-stated, never refused: {r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": {"places": [1, 5]}}]}), "the ispan re-stated at both places");
+    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": {"places": [1, 5]}}], "added": [{"ordinal": 5, "width": 4, "origin": draft}]}), "the ispan re-stated at both places, the second told as added");
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.states_once(1), ["restated"], "{:?}", g.states());
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));

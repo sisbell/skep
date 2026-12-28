@@ -1614,9 +1614,9 @@ fn the_publication_references_state_the_shells_shapes() {
     let catalog = Catalog::load(EMBEDDED).expect("embedded tools.json must validate");
     let entry = |name: &str| catalog.tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("the {name} card"));
     for (name, row, nested) in [
-        ("publication_open", "publication.open", &["PublicationRow", "TypeFold", "RowFold", "Formatting", "Count", "Price", "Window", "Part", "PartCounts", "Hold"][..]),
+        ("publication_open", "publication.open", &["PublicationRow", "TypeFold", "RowFold", "Formatting", "Count", "Price", "Window", "Part", "PartCounts", "Hold", "DraftStretch", "AlreadyPublished"][..]),
         ("publication_count", "publication.count", &["Count"][..]),
-        ("publication_confirm", "publication.confirm", &[][..]),
+        ("publication_confirm", "publication.confirm", &["DraftStretch", "AlreadyPublished"][..]),
         ("publication_cancel", "publication.cancel", &[][..]),
         ("publication_standing", "publication.standing", &[][..]),
         ("publication_price", "publication.price", &["Price"][..]),

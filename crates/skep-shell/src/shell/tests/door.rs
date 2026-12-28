@@ -891,6 +891,23 @@ pub(super) struct Relay {
     pub(super) origin: String,
     /// Every request's path and body, in order.
     asked: Arc<Mutex<Vec<(String, Value)>>>,
+    /// What is done at the next op of a kind, once ([`Relay::meets`]).
+    meets: Arc<Mutex<Option<Meeting>>>,
+    /// Whether no connection is relayed for now ([`Relay::up`]).
+    down: Arc<AtomicBool>,
+}
+
+/// The op a [`Relay`] waits for, and what is done as it arrives.
+type Meeting = (&'static str, Box<dyn FnOnce() -> After + Send>);
+
+/// What a [`Relay`] does with an op it met.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum After {
+    /// It is passed on, and its answer too.
+    Pass,
+    /// It is passed on and its answer is lost, the daemon out of reach from then
+    /// until [`Relay::up`].
+    Lose,
 }
 
 impl Relay {
@@ -898,7 +915,17 @@ impl Relay {
     pub(super) fn bind() -> Relay {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        Relay { listener: Some(listener), origin, asked: Arc::new(Mutex::new(Vec::new())) }
+        Relay { listener: Some(listener), origin, asked: Arc::new(Mutex::new(Vec::new())), meets: Arc::new(Mutex::new(None)), down: Arc::new(AtomicBool::new(false)) }
+    }
+
+    /// Does `act` as the next `op` arrives, before it is passed on.
+    pub(super) fn meets(&self, op: &'static str, act: impl FnOnce() -> After + Send + 'static) {
+        *self.meets.lock().unwrap() = Some((op, Box::new(act)));
+    }
+
+    /// Relays again after an answer was lost.
+    pub(super) fn up(&self) {
+        self.down.store(false, Ordering::SeqCst);
     }
 
     /// Returns the origins a daemon at `port` behind the relay is configured
@@ -910,16 +937,26 @@ impl Relay {
     /// Starts relaying to the daemon at `port`.
     pub(super) fn to(&mut self, port: u16) {
         let listener = self.listener.take().expect("a relay starts once");
-        let asked = Arc::clone(&self.asked);
+        let (asked, meets, down) = (Arc::clone(&self.asked), Arc::clone(&self.meets), Arc::clone(&self.down));
         thread::spawn(move || {
             for client in listener.incoming().flatten() {
+                if down.load(Ordering::SeqCst) {
+                    continue;
+                }
                 let Ok(daemon) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
                 let (Ok(mut answers_from), Ok(mut answers_to)) = (daemon.try_clone(), client.try_clone()) else { continue };
+                let lost = Arc::new(AtomicBool::new(false));
+                let answer_lost = Arc::clone(&lost);
                 thread::spawn(move || {
-                    let _ = std::io::copy(&mut answers_from, &mut answers_to);
-                    let _ = answers_to.shutdown(std::net::Shutdown::Write);
+                    let mut chunk = [0u8; 16 * 1024];
+                    while let Ok(read) = answers_from.read(&mut chunk) {
+                        if read == 0 || answer_lost.load(Ordering::SeqCst) || std::io::Write::write_all(&mut answers_to, &chunk[..read]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = answers_to.shutdown(if answer_lost.load(Ordering::SeqCst) { std::net::Shutdown::Both } else { std::net::Shutdown::Write });
                 });
-                let asked = Arc::clone(&asked);
+                let (asked, meets, down) = (Arc::clone(&asked), Arc::clone(&meets), Arc::clone(&down));
                 let (mut client, mut daemon) = (client, daemon);
                 thread::spawn(move || {
                     let (mut seen, mut chunk) = (Vec::new(), [0u8; 16 * 1024]);
@@ -941,8 +978,13 @@ impl Relay {
                             }
                             let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
                             let body = serde_json::from_slice::<Value>(&seen[head_end..head_end + declared]).unwrap_or(Value::Null);
+                            let met = meets.lock().unwrap().take_if(|(op, _)| body["op"] == *op);
                             asked.lock().unwrap().push((path, body));
                             seen.drain(..head_end + declared);
+                            if met.is_some_and(|(_, act)| act() == After::Lose) {
+                                lost.store(true, Ordering::SeqCst);
+                                down.store(true, Ordering::SeqCst);
+                            }
                         }
                         // Passed on only once it is kept: an answer in the
                         // caller's hands is then always one whose request

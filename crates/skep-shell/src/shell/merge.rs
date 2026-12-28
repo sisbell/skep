@@ -245,7 +245,12 @@
 //! the compose or over an earlier merge, is first keyed on the draft as it
 //! stands (`Shell::landing_panel`; `shell/publication.rs`, **The landing**),
 //! so the landing answers as it would over a panel opened on this draft and
-//! marker. The landing answers no window part for its caller: a part with no
+//! marker, save that what that panel was not told of is told first: words put
+//! into the draft that the merge did not bring, and, at a part that was chosen,
+//! what of the merge it leaves behind. Where the landing is stopped or
+//! re-stated the panel stands, the one the row opened itself too, and the next
+//! landing tells what the draft gained since. The landing answers no window
+//! part for its caller: a part with no
 //! answer refuses the row `window_parts_owed` (the merge record's §1.5),
 //! nothing sent, every part named whole by the library's one refusal
 //! (`owed_parts`), the same the `skep merge --publish` refusal comes from.
@@ -283,9 +288,8 @@
 //! refused `malformed_args`, nothing landed. A resolution changes no words,
 //! so it records only a choice the draft holds as it stands: past the
 //! marker's test each is read off the words the shot publishes
-//! (`draft_holds`) — the draft's image where the panel takes the whole
-//! draft as it stands, the row's own or the page's keyed on another marker,
-//! else the panel's selection as the draft arranges it, in the draft's
+//! (`draft_holds`) — the draft's image where the panel is of the whole
+//! draft, else the panel's selection as the draft arranges it, in the draft's
 //! order (`selected_image`) — some of each listed side's words still there,
 //! in the listed order, a word two sides placed alike read once, under the
 //! first side listed, none of a side left out or omitted but the words a
@@ -481,7 +485,7 @@ use skep_client::publication::{Ispan as SelectionIspan, Standing};
 use skep_client::sheet::render_inert;
 
 use super::history::marker_json;
-use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, put_checked, via_name, Confirmation, OpenArgs, Signed};
+use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, put_checked, put_not_chosen, via_name, Confirmation, OpenArgs, Signed};
 use super::{optional, Shell, Write, Writer};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
@@ -2116,9 +2120,9 @@ impl Shell {
         };
         // The words the shot publishes (the module doc), read where a choice
         // stands or a gap the rules did not settle: the draft's image where
-        // the panel takes the whole draft as it stands — the one the row
-        // opened, whose open read it, or the page's keyed below on another
-        // marker — else the panel's selection as the draft arranges it;
+        // the panel is of the whole draft — the one the row opened, whose open
+        // read it, or the page's — else the panel's selection as the draft
+        // arranges it;
         // beside them the whole draft, which a gap with spots is read over.
         // The choices are read off them first, and stand with the
         // composition once the draft holds them, so a re-statement carries
@@ -2129,9 +2133,9 @@ impl Shell {
             None
         } else {
             Some(match &keyed {
-                Some(marker) => {
+                Some(_) => {
                     let draft = self.whole_draft(&session, &into)?;
-                    let selected = (!state.whole() || state.marker() == Some(marker)).then(|| selected_image(&draft, &state.inputs.selection));
+                    let selected = (!state.whole()).then(|| selected_image(&draft, &state.inputs.selection));
                     Words { whole: Cow::Owned(draft), selected }
                 }
                 None => Words { whole: Cow::Borrowed(state.inputs.selection.as_slice()), selected: None },
@@ -2155,18 +2159,24 @@ impl Shell {
         if let Some(words) = words {
             settle_by_edit(&mut composition.merged, words.published(), self.surface());
         }
+        // The caller's answers, in the panel's form. The landing composes no
+        // answer of its own at any window part (the module doc). One given at a
+        // part of the panel as it was told goes with that part's words where the
+        // keying below numbers the parts anew.
+        let told = state.enumeration.windows.clone();
+        let mut raw_answers = raw_answers;
         match &keyed {
             Some(marker) => {
-                if let Some(restated) = self.landing_panel(&session, &signed, &key, &mut state, &doc, side.as_ref(), marker)? {
+                state.answers.extend(Self::bound_where_told(&state, &raw_answers));
+                if let Some(restated) = self.landing_panel(&session, &signed, &key, &mut state, &doc, side.as_ref(), marker, &MergedList::of(&composition.merged.composed.ispans).0)? {
                     return Ok(restated);
                 }
+                raw_answers.retain(|part, _| Self::names_the_same(&told, &state.enumeration.windows, part));
             }
             None => self.publications.stand(key.clone(), state.clone()),
         }
         let switches = state.switches.clone();
         let mut answers = state.answers.clone();
-        // The caller's answers, in the panel's form. The landing composes no
-        // answer of its own at any window part (the module doc).
         answers.extend(Self::bound_answers(&state, &raw_answers)?);
         let merger = signed.merger(&session.token);
         let given = lib::given_parts(&session.board, &composition.merged, merger, &into, &state.enumeration.windows, &answers).map_err(|r| self.merge_refusal(&session, r))?;
@@ -2175,7 +2185,7 @@ impl Shell {
         let defaults: Vec<Value> = composition.merged.record.gaps.iter().filter(|g| !g.settled).map(default_json).collect();
         let deduped = deduped_json(&composition.merged.record);
         match self.confirm_standing(&session, &key, &state, switches, answers, "merge.land")? {
-            Confirmation::Acknowledged { session: current, ack, said } => {
+            Confirmation::Acknowledged { session: current, ack, said, not_chosen } => {
                 // The record's two writes go into a private journal and sign
                 // nothing, so the call's own hand, taken at its door, serves:
                 // nothing is read past the acknowledgment that could answer
@@ -2202,6 +2212,7 @@ impl Shell {
                     "deduped": deduped,
                 });
                 put_checked(&mut v, said.as_ref());
+                put_not_chosen(&mut v, not_chosen.as_deref());
                 match recorded {
                     Ok(lib::Landed::Member { record, claims, retries, .. }) => {
                         v["record"] = json!(record.to_string());

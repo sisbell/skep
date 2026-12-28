@@ -222,6 +222,18 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `supersede_refused` race — are data; the shell's own refusals,
   `base_unknown`, `no_merge`, `nothing_to_undo`, `window_parts_owed`,
   `other_panel` and `held_lines` among them, are `isError`.
+- **A draft that changed is told before it goes out.** A draft published whole
+  goes out as it stands at the confirm, and never with words the agent was not
+  told of. Where it changed since, by the agent's hand or another's, the next
+  `publication_open` on it says so in `restated`, or `publication_confirm`
+  answers `restated` and sends nothing: `added` names each stretch it gained by
+  its place, its width and the document its words were written in, never by the
+  words. The confirm after that publishes. A part chosen by `selection` goes out
+  as it was chosen, and `not_chosen` in each answer names the words of the draft
+  that are not in it. `merge_land` tells what was put into the draft beside the
+  merge, or what a part leaves of the merge, before it lands. A first publication
+  whose answer was lost is never made twice by the same panel: the next confirm
+  is `refused`, arm `already_published`, with the version it became.
 - **A secret in the words is reported, not published.** What
   `publication_confirm` and `merge_land` would publish is looked through on
   this machine first. Where it holds a private key, a service's token, an

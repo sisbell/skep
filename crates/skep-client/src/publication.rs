@@ -99,6 +99,11 @@
 //!    every member, the kept places, the member-position end spelled
 //!    canonically from the client's own ispans, the signed body through the
 //!    one body builder, a fresh `id`.
+//!    [`since`](mod@since) is the same look for a caller that keeps what the
+//!    publisher was TOLD: the draft's image held against the one it was told
+//!    by, position by position, so the words the draft gained are named, a
+//!    whole draft is taken again as it stands by the one read, and each answer
+//!    goes with its words.
 //! 5. [`send`](mod@send) — THE SEND AND THE FACES (§5.7): the frame under the token,
 //!    never unsigned on a claimed board, the one re-ask under the same `id`,
 //!    the refusal family as typed arms with their sites — an entry the
@@ -152,18 +157,20 @@ pub mod parts;
 pub mod price;
 pub mod request;
 pub mod send;
+pub mod since;
 
 #[cfg(test)]
 mod tests;
 
 pub use base::{draft_base, left_behind, standing, Standing, Unrecorded};
-pub use enumerate::{enumerate, enumerate_again, is_formatting, is_formatting_type, is_merge_record, region_links, region_parts, windows, AlsoImage, BaseImage, Candidate, Enumeration, Placement, Record, RegionBound, Successor, Via, MAX_WIRE_LIST, MAX_WIRE_ISPANS, MERGE_RECORD_TYPE};
+pub use enumerate::{enumerate, enumerate_again, glance, is_formatting, is_formatting_type, is_merge_record, region_links, region_parts, windows, AlsoImage, BaseImage, Candidate, Enumeration, Placement, Record, RegionBound, Successor, Via, MAX_WIRE_LIST, MAX_WIRE_ISPANS, MERGE_RECORD_TYPE};
 pub use landed::{landed, twin_precheck, Base, Missing, Recomposed, Verdict};
 pub use parts::{answers_onto, compose_part, parts_of, renamed, Answer as OriginAnswer, OwedAnswer, Part, PartComposition, PartKey, Window};
 pub use panel::{count, inherited, panel, Count, Destination, FoldCounts, Formatting, Inherited, LineCounts, MergeRecords, Original, Panel, PartCounts, Removal, Row, RowKind, Switches, TypeFold};
 pub use price::{Budgets, Price, Shape, Term};
 pub use request::{build, build_unpriced, originals_of, price, reread, AlsoPlaces, Built, Confirmed, End, Entry, EntryHome, Inert, OriginalEntry, Piece, Reread, Request, Restatement, Stretch, Unspellable, WHOLE_FORM_EVERY};
 pub use send::{send, Ack, AckVia, LineageCause, OwnFault, RaceKey, Refusal, Sent, SupersedeCause};
+pub use since::{enumerate_whole, look_again, member_of, not_chosen, published_since, Asked, Beyond, DraftStretch, Look};
 
 /// One ispan of permanent content I-addresses — the selection's unit, and a
 /// request's.

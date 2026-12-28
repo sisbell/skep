@@ -7264,6 +7264,7 @@ fn the_door_images_a_long_document_whole_a_page_a_frame() {
     }
 }
 
+mod changed;
 mod walks;
 
 // ── THE CHANGE FORM ──────────────────────────────────────────────────────

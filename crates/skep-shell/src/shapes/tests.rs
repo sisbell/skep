@@ -163,6 +163,8 @@ fn samples() -> Vec<(&'static str, Value)> {
         ("Acknowledged", json!({"outcome": "acknowledged", "member": "1.0.1.0.64.2", "edition": null, "claim": false, "supersede": ["1.0.1.0.64.1.1"], "at": 412, "via": "answer"})),
         ("Restated", json!({"outcome": "restated", "left": [], "superseded": [], "came": ["1.0.1.0.68.0.2.3"], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 1, "placement": {"split": [[1, 2, 1], [3, 3, 1]]}}], "parts": [{"ispan": 2, "part": 0, "record": "1.0.1.0.69.0.2.1"}], "left_out": [{"entry": 3, "original": "1.0.1.0.68.0.2.1", "cause": "superseded"}], "race": {"at": 999, "key": "bare", "signed": false}, "base": "1.0.1.0.64.3", "standing": "behind", "head": "1.0.1.0.64.5", "marker": {"sides": ["1.0.1.0.64.1.1"], "head": "1.0.1.0.64.2", "head_copied": "13", "at": 412}})),
         ("RaceKey", json!({"at": 999, "key": "bare", "signed": false})),
+        ("DraftStretch", json!({"ordinal": 47, "width": 30, "origin": "1.0.1.0.67"})),
+        ("AlreadyPublished", json!({"member": "1.0.1.0.64.1", "doc": "1.0.1.0.64", "own": true, "lacks": [{"ordinal": 47, "width": 30, "origin": "1.0.1.0.67"}]})),
         ("LetPass", json!({"kind": "a token of GitHub's", "draft": "1.0.1.0.67", "line": 3, "position": 41, "by": "1.0.1.0.1.0.2.7"})),
         ("PublicationRefused", json!({"outcome": "refused", "arm": "claim_refused", "edition": "1.0.1.0.64"})),
         ("PublicationEvent", json!({"board": "b-0", "session": "s-0", "draft": "1.0.1.0.67", "state": "acknowledged", "member": "1.0.1.0.64.2", "edition": null, "at": 412})),

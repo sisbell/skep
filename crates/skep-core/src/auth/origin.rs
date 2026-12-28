@@ -221,11 +221,14 @@ pub(crate) fn signed_origins(cfg: &AuthConfig, claimed: bool) -> BTreeSet<Origin
 
 // ── startup warnings (AUTH-4.9–4.11) ─────────────────────────────────────
 
-/// The three config-lockout warnings, and beside them the dev setting's echo.
+/// The config-lockout warnings, and beside them the dev setting's echo.
 ///
-/// The three are evaluated at startup and at the claim flip, logged both
-/// times (RES-30: unconditionally at the flip). The echo (`operations.md`
-/// §1.1 m5) is a fourth kind, said at the same two points, so the one flag
+/// The rule's three are evaluated at startup and at the claim flip, logged both
+/// times (RES-30: unconditionally at the flip). A fourth is said while the board
+/// is unclaimed, at startup alone: that a claim would leave it with no signed
+/// session, since the claim is not made twice and the origins are read at start.
+/// The echo (`operations.md`
+/// §1.1 m5) is the last kind, said at the first two points, so the one flag
 /// with no variable, no `/health` member and no start line is echoed
 /// wherever it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +237,11 @@ pub enum Warning {
     ClaimedWithLocalTrust,
     /// The board is claimed with an empty configured origin set.
     ClaimedWithEmptyConfigured,
+    /// The board is unclaimed with an empty configured origin set.
+    ///
+    /// It carries the port, where one is bound, for the origin that a board on
+    /// this machine is reached at.
+    UnclaimedWithEmptyConfigured(Option<u16>),
     /// A configured loopback-host origin names a port not bound (AUTH-4.10).
     ///
     /// It carries the offending configured origin, one arm each.
@@ -262,6 +270,21 @@ impl fmt::Display for Warning {
                  write; restart with --origin <ORIGIN> (or SKEPD_ORIGIN) \
                  naming the origin this board is reached at",
             ),
+            Warning::UnclaimedWithEmptyConfigured(port) => {
+                f.write_str(
+                    "board has no configured origin: once it is claimed it will \
+                     refuse every signed act, a publication among them; before \
+                     anybody claims it, stop this daemon and type its line again \
+                     with --origin <ORIGIN> (or SKEPD_ORIGIN), naming the origin \
+                     this board is reached at, and without --create",
+                )?;
+                // At 80 a canonical origin leaves the port out.
+                match port {
+                    None => Ok(()),
+                    Some(80) => f.write_str("; for a board on this machine alone that is --origin http://127.0.0.1"),
+                    Some(port) => write!(f, "; for a board on this machine alone that is --origin http://127.0.0.1:{port}"),
+                }
+            }
             // The origin consequence alone (AUTH-4.9 as RES-206 amends it):
             // no key strands at an origin change — the frontend's keys are
             // its shell's, bound to no origin, and no per-origin key store is
@@ -288,7 +311,7 @@ impl fmt::Display for Warning {
 /// Returns the warnings `cfg` earns at a claim of `claimed` (AUTH-4.9).
 ///
 /// This is the one pure warnings function: arm 1 `ClaimedPermissive`, arm 2
-/// claimed-with-empty-configured, arm 3 the port change — pure set
+/// claimed-with-empty-configured, or the same ahead of the claim, arm 3 the port change — pure set
 /// membership over config, one arm per offending origin — and, beside the
 /// three the rule declares, the dev setting's arm (m5): `allow_preview_keys`
 /// on, whatever the claim, so a board that admits preview keys says so at
@@ -298,8 +321,8 @@ pub fn startup_warnings(cfg: &AuthConfig, claimed: bool) -> Vec<Warning> {
     if Mode::of(cfg, claimed) == Mode::ClaimedPermissive {
         out.push(Warning::ClaimedWithLocalTrust);
     }
-    if claimed && cfg.configured.is_empty() {
-        out.push(Warning::ClaimedWithEmptyConfigured);
+    if cfg.configured.is_empty() {
+        out.push(if claimed { Warning::ClaimedWithEmptyConfigured } else { Warning::UnclaimedWithEmptyConfigured(cfg.port()) });
     }
     let defaults = loopback_defaults(cfg.port());
     for o in &cfg.configured {
@@ -458,6 +481,25 @@ mod tests {
             ),
             "{moved_port}"
         );
+    }
+
+    /// A board with no configured origin says so while it is unclaimed too, with the
+    /// start that mends it: the claim is not made twice, and the board refuses every
+    /// signed act from the claim on.
+    #[test]
+    fn a_board_with_no_origin_says_so_before_it_is_claimed() {
+        let at = |port| startup_warnings(&cfg_with(port, true, &[]), false);
+        assert_eq!(at(8650), [Warning::UnclaimedWithEmptyConfigured(Some(8650))]);
+        assert!(startup_warnings(&cfg_with(8650, true, &["https://b.example"]), false).is_empty(), "one that has an origin");
+        for (port, ends) in [(8650, "that is --origin http://127.0.0.1:8650"), (80, "that is --origin http://127.0.0.1")] {
+            let said = at(port)[0].to_string();
+            assert!(said.ends_with(ends), "{said}");
+            for says in ["refuse every signed act", "before anybody claims it", "--origin <ORIGIN> (or SKEPD_ORIGIN)", "without --create"] {
+                assert!(said.contains(says), "{says:?} missing from {said:?}");
+            }
+        }
+        let unbound = Warning::UnclaimedWithEmptyConfigured(None).to_string();
+        assert!(unbound.ends_with("without --create"), "{unbound}");
     }
 
     /// Checks the dev setting's arm (m5).

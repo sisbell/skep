@@ -1473,6 +1473,7 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        ```
        warning (at start): board is claimed with --local-trust still on: any loopback party may write as any principal (CLAIMED-PERMISSIVE); where that is not meant, restart with --no-local-trust (SKEPD_LOCAL_TRUST=false)
        warning (at start): board is claimed with no configured origin: signed_origins is empty and every signed session will be refused — with --local-trust off, every bare one too, so no session can write; restart with --origin <ORIGIN> (or SKEPD_ORIGIN) naming the origin this board is reached at
+       warning (at start): board has no configured origin: once it is claimed it will refuse every signed act, a publication among them; before anybody claims it, stop this daemon and type its line again with --origin <ORIGIN> (or SKEPD_ORIGIN), naming the origin this board is reached at, and without --create; for a board on this machine alone that is --origin http://127.0.0.1:8642
        warning (at start): configured origin {origin} names a loopback host at a port this daemon is not bound to; re-issue the origin for the bound port: origins are read at start, so restart with --origin (or SKEPD_ORIGIN) naming that host at the port the serving line names
        warning (at start): the dev setting --allow-preview-keys is on: the enrollment of a preview key (the tag-3 row, fndsa512-preview-ed25519) is admitted, a genesis included — a served board runs without it; drop the flag and restart
        ```

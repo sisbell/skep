@@ -49,12 +49,12 @@
 //!
 //! **Whose the folder is, is looked at first** ([`look`]). A folder of this
 //! name stands in a person's home too, with their keys in it and a lock and no
-//! `config`. So one with no `config` is an import's that did not end only
-//! where it holds nothing but what an import puts there ahead of `config`
-//! (SOURCE-CLIENT-1596, SOURCE-CLIENT-1597); one with files staged in it is a
+//! `config`. So one with no `config` is an import's that did not end only where
+//! it holds nothing but what an import puts there ahead of `config`, or files
+//! that skep set aside, which keep no import out (SOURCE-CLIENT-1596,
+//! SOURCE-CLIENT-1597, SOURCE-CLIENT-1663); one with files staged in it is a
 //! first export's that did not end (SOURCE-CLIENT-1649); any other is left
-//! alone. The two files an import tries the disk with are no sign of an
-//! export.
+//! alone. The two files an import tries the disk with are no sign of an export.
 //!
 //! **One run at a time** ([`take`]). The lock is the operating system's: it
 //! goes with the run that holds it, however that run ends, and that a lock

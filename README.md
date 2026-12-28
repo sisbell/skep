@@ -213,9 +213,8 @@ to the person. On a claimed board it prints `claimed by 1.0.1` and exits
 0. From then on `GET /health` answers `auth.claimant` `"1.0.1"` and
 `auth.local_trust` `false`, and the proxy admits the route only while it
 does, on this start and every restart. The proxy's configuration, its
-health-conditioned route and the sign-up flow around the claim are the
-deployment notes' §4 (`_designs/deployment-notes.md`, in the design
-repository), not this file's. The sign-up behind the proxy, which runs
+health-conditioned route and the sign-up flow around the claim are each
+deployment's own, not this file's. The sign-up behind the proxy, which runs
 these steps for each person, is `skep-provision`'s
 ([crates/skep-provision/README.md](crates/skep-provision/README.md)); the
 operator's steps are RUNBOOK.md §10.

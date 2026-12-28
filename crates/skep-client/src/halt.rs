@@ -133,8 +133,8 @@ impl Refused {
 /// the answer carries — the takedown record's version address — and the
 /// ground read as a guest where it could be read, with its provenance
 /// ("this board named this address; read at ⟨board⟩"), else that it could
-/// not (RES-73). The face never names the lift, which is the operator's
-/// alone (AUTH-4.57 (g)).
+/// not (RES-73). The face names the lift as the act of the board's operator,
+/// who alone makes it (AUTH-4.57 (g), CLIENT-1206).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blocked {
     /// The takedown record's version address, as the refusal carried it.

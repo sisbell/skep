@@ -588,10 +588,9 @@ impl fmt::Display for Fault {
 impl std::error::Error for Fault {}
 
 /// How many times a `scan_busy` or a `history_busy` on a read is reissued,
-/// under a short backoff, before the step halts [`Fault::Busy`] (the
-/// link-sets design §5.7: "REISSUED in B1-S4's form a bounded number of
-/// times under a short backoff, nothing written between") — one bound for
-/// the two busy doors a read can meet.
+/// under a short backoff, before the step halts [`Fault::Busy`] (`PATTERNS.md`,
+/// a busy refusal is reissued within a bound) — one bound for the two busy
+/// doors a read can meet.
 pub const SCAN_BUSY_REISSUES: u32 = 6;
 
 /// Returns whether a refusal's code is one of the two busy doors a read is

@@ -74,7 +74,7 @@
 //! where its stored type is no record class, by the reader's own exact test
 //! (the correspondence subtype, the held removal, a mark's link, an issue's
 //! three records — `fixes`, `concerns`, `found-while` — a grant, a credential,
-//! a claim, the succession pair, a retraction, the `replaces` link, an edition claim, the journal
+//! a claim, a retraction, the `replaces` link, an edition claim, the journal
 //! designation, the consumption marker); (7) `counterparts` — THE COUNTERPART'S
 //! IDENTITY: the links on every named part's published words and on every stray
 //! stretch's by TWO batched four-set reads, `{from: […]}` and `{to: […]}`, up

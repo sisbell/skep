@@ -36,6 +36,11 @@
 //! comes in as git holds it. An export that did not finish such a folder stops
 //! the walk, unless a line or a pattern leaves the folder out.
 //!
+//! **The Mac's own `.DS_Store`** is left out by its name, at any depth, whatever a `!`
+//! line says: no person put it there, and it can hold the names of what stands or stood
+//! beside it. One that the commit of HEAD holds comes in as git has it, so that a clean
+//! checkout is its commit. What a pattern leaves out ahead of that is told by the pattern.
+//!
 //! **Before any open.** Every entry is classed by `lstat`; a symlink is taken
 //! as one and never followed, and a tracked path that stands beneath one is
 //! absent (TREE-RECORD-1017, TREE-RECORD-1359, TREE-RECORD-1018). A file is
@@ -610,7 +615,7 @@ impl Walk<'_> {
     /// Lists the folder and looks at all of it once.
     fn look(&self) -> Result<Listed, Refused> {
         let rules = self.above.as_ref().map(|(_, prefix)| Rules::beneath(prefix)).unwrap_or_default();
-        let mut looking = Looking { walk: self, rules, used: BTreeSet::new(), taken: BTreeSet::new(), verdicts: BTreeMap::new(), stands: BTreeMap::new(), git_directories: BTreeMap::new(), records: BTreeMap::new(), unread: Vec::new(), unfinished: None, considered: BTreeSet::new(), listed: Listed::default() };
+        let mut looking = Looking { walk: self, rules, used: BTreeSet::new(), taken: BTreeSet::new(), verdicts: BTreeMap::new(), stands: BTreeMap::new(), git_directories: BTreeMap::new(), records: BTreeMap::new(), unread: Vec::new(), unfinished: None, considered: BTreeSet::new(), committed: BTreeSet::new(), listed: Listed::default() };
         looking.above()?;
         match self.tree {
             None => looking.plain(),
@@ -676,7 +681,17 @@ struct Looking<'l> {
     /// The paths that no other list of this look tells of, by which a line of
     /// an ignore file can be told to match something.
     considered: BTreeSet<Vec<u8>>,
+    /// Each [`FINDERS`] that the commit of HEAD holds in the folder.
+    committed: BTreeSet<Vec<u8>>,
     listed: Listed,
+}
+
+/// The name of the file in which Finder keeps how it shows a folder.
+const FINDERS: &[u8] = b".DS_Store";
+
+/// Returns whether `path` ends in that name.
+fn is_finders(path: &[u8]) -> bool {
+    path.rsplit(|b| *b == b'/').next() == Some(FINDERS)
 }
 
 impl Looking<'_> {
@@ -890,7 +905,8 @@ impl Looking<'_> {
         } else {
             return self.leave(&path, false, Why::Special(special(&stands)));
         };
-        match self.by_pattern(&path, false, gits) {
+        let finders = (stands.is_file() && is_finders(&path) && !self.committed.contains(&path)).then_some(Why::Finders);
+        match self.by_pattern(&path, false, gits).or(finders) {
             Some(why) => self.leave(&path, false, why),
             None => self.take(path, Item { look: Look::of(seen), kind, by_index }, held.is_some()),
         }
@@ -1021,6 +1037,9 @@ impl Looking<'_> {
                 break (untracked, ignored);
             }
         };
+        if tracked.iter().map(|tracked| &tracked.path).chain(&untracked).chain(&ignored).any(|path| is_finders(path)) {
+            self.committed = tree.finders_at_head()?;
+        }
         for Tracked { path, mode, hushed, sparse } in tracked {
             if !self.enters_above(&path) {
                 self.considered.insert(path);
@@ -1358,6 +1377,12 @@ impl Tree {
         let commit = String::from_utf8_lossy(&id).trim().to_string();
         let listing = self.git.repository.listing(&commit).map_err(|failure| self.git.refusal(failure))?;
         Ok(Some(AtHead { reference: self.git.reference("HEAD", &commit)?.0, commit, listing }))
+    }
+
+    /// Returns each [`FINDERS`] that the commit HEAD names holds in the folder.
+    fn finders_at_head(&self) -> Result<BTreeSet<Vec<u8>>, Refused> {
+        let listing = self.head()?.map(|head| head.listing).unwrap_or_default();
+        Ok(listing.iter().filter_map(|entry| beneath(&entry.path, &self.prefix)).filter(|path| is_finders(path)).map(<[u8]>::to_vec).collect())
     }
 
     /// Returns how the working tree's modes are to be taken.

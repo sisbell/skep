@@ -354,7 +354,7 @@ fn rule_of(left: &LeftOutBy) -> String {
         rule.push(format!("those whose names git would not check out, and what stood under a folder called `{STORE_NAME}`"));
     }
     if arms.kind {
-        rule.push("those of a kind that an import does not take: a submodule, a pipe or an empty folder".to_string());
+        rule.push("those of a kind that an import does not take: a submodule, a pipe, an empty folder or, of a folder, a Mac's own `.DS_Store`".to_string());
     }
     if arms.exclude {
         let patterns = options.exclude.iter().flatten().map(|pattern| shown(pattern)).collect::<Vec<String>>().join(", ");

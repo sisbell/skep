@@ -943,7 +943,7 @@ usage: skep <command> [flags]
                Your keys: no import takes a folder that a person's keys stand
                in, your home folder mostly, nor one above it; one beneath can
                be imported. Nothing in a folder called .skep or .skep-folder
-               comes in.
+               comes in, nor, of a folder, a .DS_Store that no commit holds.
                Which files: in a git repository a folder is read by git's own
                set, its .gitignore files, its info/exclude and your own git
                settings: what git tracks comes in, and what it neither tracks

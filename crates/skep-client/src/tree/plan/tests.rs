@@ -951,6 +951,7 @@ fn a_plan_tells_each_thing_a_person_may_not_expect() {
     of_folder.left_out = vec![
         LeftOut { path: b".skep-folder".to_vec(), folder: true, why: Why::Skeps },
         LeftOut { path: b"home/.skep".to_vec(), folder: true, why: Why::KeyStore },
+        left(b"d/.DS_Store", Why::Finders),
         left(b"caf\xe9", Why::Name(NameFault::NotUtf8)),
         left(b"film", Why::PastCap { size: 90, cap: 80 }),
         LeftOut { path: b"target".to_vec(), folder: true, why: Why::Ignored(ignored(b".gitignore", 1, b"target/")) },
@@ -970,6 +971,7 @@ fn a_plan_tells_each_thing_a_person_may_not_expect() {
         "text      100644             2  tools/venv/lib/x.py",
         "left out  -        .skep-folder/  is skep's own folder",
         "left out  path     home/.skep/  is called as the folder is that a person's keys stand in, and nothing under that name comes in",
+        "left out  kind     d/.DS_Store  is Finder's own file, which a Mac puts into a folder by itself and which may name what stands there",
         r"left out  path     caf\xe9  its name is not UTF-8",
         "left out  binary   film  is a binary of 90 bytes, past the 80 one file may have",
         "left out  ignore   target/  .gitignore:1: target/",
@@ -1005,7 +1007,7 @@ fn a_plan_tells_each_thing_a_person_may_not_expect() {
         says(&published, line);
     }
     // Skep's own folder is in no count, and a folder that has the key store's name is.
-    assert_eq!(published.sentence(), "Nothing was written: this import would bring in 6 files, 274 bytes, as a published tree called made, and leave out 6 paths.");
+    assert_eq!(published.sentence(), "Nothing was written: this import would bring in 6 files, 274 bytes, as a published tree called made, and leave out 7 paths.");
     for unsaid in ["target", "film", ".skep-folder\"", "vendor", "caf"] {
         assert!(!plan.statement.contains(unsaid) && !published.statement.contains(unsaid), "{unsaid} stands in {}", plan.statement);
     }

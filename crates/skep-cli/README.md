@@ -332,7 +332,8 @@ whatever a pattern says: a `.skep` is told in the plan as left out, and the reco
 says that something was. A commit of a repository whose root is the home folder
 comes in all the same, with nothing of its `.skep`; one that holds a file of the
 person's own key store under another name is refused, with the line that leaves
-that folder out.
+that folder out. Of a folder the Mac's own `.DS_Store` stays out as well, at any
+depth, and is told, but for one that HEAD's commit holds.
 
 A start that meets an import of the same source that stopped, or one that is
 still at work, writes nothing and hands on no next command: it names the tree,

@@ -523,6 +523,9 @@ pub enum Why {
     EmptyFolder,
     /// It is neither a file, a symlink nor a folder, but this.
     Special(&'static str),
+    /// It is the file in which Finder keeps how a folder is shown, which a Mac puts there
+    /// by itself: of a folder, where no commit holds it.
+    Finders,
     /// It is a symlink whose target no checkout can write.
     Target(TargetFault),
     /// This `--exclude` pattern takes it.
@@ -557,7 +560,7 @@ impl Why {
         Some(match self {
             Why::Skeps => return None,
             Why::KeyStore | Why::Name(_) => Arm::Path,
-            Why::Gitlink | Why::Nested | Why::GitDirectory | Why::Exported | Why::RecordUnread | Why::EmptyFolder | Why::Special(_) | Why::Target(_) => Arm::Kind,
+            Why::Gitlink | Why::Nested | Why::GitDirectory | Why::Exported | Why::RecordUnread | Why::EmptyFolder | Why::Special(_) | Why::Finders | Why::Target(_) => Arm::Kind,
             Why::Excluded { .. } => Arm::Exclude,
             Why::Ignored(_) | Why::Git => Arm::Ignore,
             Why::PastCap { .. } => Arm::Binary,
@@ -578,6 +581,7 @@ impl fmt::Display for Why {
             Why::RecordUnread => f.write_str("this folder's `.skep-folder` says what it is a copy of, and does not read, so whether an export made it is not known: with that `.skep-folder` moved out of it, it comes in"),
             Why::EmptyFolder => f.write_str("is a folder that holds nothing"),
             Why::Special(kind) => write!(f, "is {kind}, and no file"),
+            Why::Finders => f.write_str("is Finder's own file, which a Mac puts into a folder by itself and which may name what stands there"),
             Why::Target(TargetFault::Empty) => f.write_str("is a symlink with an empty target"),
             Why::Target(TargetFault::Nul) => f.write_str("is a symlink whose target holds a NUL"),
             Why::Target(TargetFault::Long) => write!(f, "is a symlink whose target is past {TARGET_BYTES} bytes"),

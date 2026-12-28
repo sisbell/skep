@@ -1543,6 +1543,44 @@ fn each_path_left_out_is_counted_once_under_its_first_arm() {
     });
 }
 
+/// THE MAC'S OWN `.DS_Store` STAYS OUT OF A FOLDER, at any depth, whatever a line takes
+/// back, and is told. One that the commit of HEAD holds comes in, so that a clean checkout
+/// is its commit; one that git tracks and no commit holds does not. At a commit it comes in
+/// as git holds it.
+#[test]
+fn finders_own_file_stays_out_of_a_folder_and_not_of_a_commit() {
+    away_from_the_machine("finders_own_file_stays_out_of_a_folder_and_not_of_a_commit", || {
+        let files = [("a", "a"), (".DS_Store", "\0one"), ("d/.DS_Store", "\0two"), ("d/b", "b"), ("my.DS_Store", "mine"), (".skepignore", "!.DS_Store\n")];
+        let plain = tempfile::tempdir().expect("a temp dir");
+        put_all(plain.path(), &files);
+        let read = folder::read(plain.path(), &no_rule()).expect("a plain folder is read");
+        assert_eq!(paths(&read), [".skepignore", "a", "d/b", "my.DS_Store"]);
+        assert_eq!((why(&read, ".DS_Store"), why(&read, "d/.DS_Store")), (&Why::Finders, &Why::Finders));
+        assert_eq!(Arms::of(&read.left_out), Arms { kind: true, ..Arms::default() });
+        // One that a pattern takes is told by it, and a folder of that name is no file.
+        let read = folder::read(plain.path(), &excluding(&["/.DS_Store"])).expect("it is read");
+        assert!(matches!(why(&read, ".DS_Store"), Why::Excluded { .. }));
+        put(plain.path(), "e/.DS_Store/c", "c");
+        assert!(paths(&folder::read(plain.path(), &no_rule()).expect("it is read")).contains(&"e/.DS_Store/c"));
+
+        let tree = repository();
+        put_all(tree.path(), &[("a", "a"), ("d/.DS_Store", "\0two")]);
+        git(tree.path(), &["add", "-A"]);
+        git(tree.path(), &["commit", "-q", "-m", "a commit"]);
+        put(tree.path(), ".DS_Store", "\0one");
+        let whole = |read: &Source| head_of(read).whole;
+        for (stands, staged) in [("one beside git", false), ("one that git tracks and no commit holds", true)] {
+            if staged {
+                git(tree.path(), &["add", "-f", ".DS_Store"]);
+            }
+            let read = folder::read(tree.path(), &no_rule()).expect("a working tree is read");
+            assert_eq!((paths(&read), why(&read, ".DS_Store"), whole(&read)), (vec!["a", "d/.DS_Store"], &Why::Finders, true), "{stands}");
+        }
+        let commit = commit::read(tree.path(), "HEAD", &no_rule()).expect("the commit is read");
+        assert_eq!((paths(&commit), commit.left_out.len()), (vec!["a", "d/.DS_Store"], 0));
+    });
+}
+
 #[test]
 fn what_no_tree_holds_is_left_out_by_its_name_or_its_kind() {
     away_from_the_machine("what_no_tree_holds_is_left_out_by_its_name_or_its_kind", || {

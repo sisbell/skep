@@ -192,7 +192,7 @@ fn a_project_that_came_since_the_yes_states_the_act_again() {
         assert_eq!((answer.ending, answer.exit_code()), (Ending::Restated, 3), "{:?}", answer.said);
         assert!(writes(&went).iter().all(|went| went.frame["published"] != true && went.op() != "publish"), "nothing of it is public");
         let said = [answer.said.join("\n"), answer.plan.as_ref().expect("a plan").said().join("\n")].join("\n");
-        assert!(said.contains("Nothing was published, and no project was made") && said.contains("stays on this board for good, private") && said.contains(&stood.lock().unwrap().clone().expect("the other")[..]), "{said}");
+        assert!(said.contains("This run published nothing, and made no project") && said.contains("stays on this board for good, private") && said.contains(&stood.lock().unwrap().clone().expect("the other")[..]), "{said}");
         assert_eq!(listed(&bench).len(), 1);
     });
 }

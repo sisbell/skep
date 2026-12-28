@@ -85,6 +85,9 @@ pub(super) struct Found {
     pub links: Links,
     /// The pieces, by what they name.
     pub pieces: BTreeMap<Vec<String>, String>,
+    /// How many documents the tree names as files, those that name one twice among
+    /// them.
+    pub named: u64,
 }
 
 impl Found {
@@ -302,6 +305,7 @@ impl Run<'_> {
         for (link, value) in &links {
             match Link::of(value) {
                 Some(Link::Path { words, document }) => {
+                    found.named += 1;
                     if let Some(k) = whose.get(&spelled(&words)).filter(|k| found.links.path[**k].is_none() && matches!(entries[**k].content, Content::File { .. })) {
                         found.links.path[*k] = Some(link.clone());
                         found.documents[*k] = Some(document);
@@ -330,7 +334,7 @@ impl Run<'_> {
             found.links.executable[k] = document.as_ref().and_then(|document| executable.get(document).cloned());
         }
         self.kept.names += found.links.path.iter().chain(&found.links.executable).flatten().count() as u64;
-        if !self.answer.public.publishes {
+        if !self.answer.public.publishes() {
             self.unnamed(newest, plan, words, &mut found)?;
         }
         self.kept.files += found.documents.iter().flatten().count() as u64;

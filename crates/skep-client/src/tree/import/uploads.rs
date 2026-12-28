@@ -264,6 +264,7 @@ impl Run<'_> {
             is_told.then(|| Sent { path: entries[*k].path.clone(), size: content.1, expires, lies, content })
         };
         let now: Vec<Sent> = contents.iter().filter_map(standing).collect();
+        self.sent_any |= !done.is_empty() || trying.is_some() && !matches!(sent, Err(Stop::SessionEnded));
         self.answer.sent.retain(|sent| now.iter().all(|now| now.content != sent.content));
         self.answer.sent.extend(now);
         sent

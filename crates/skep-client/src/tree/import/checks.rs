@@ -22,7 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::ended::{ended, said_of_an_upload, shown_all, Stop, Then};
+use super::goes_on::laid_out;
+use super::public::Of;
 use super::staging::Row as ListRow;
+use super::stands::told_without_a_session;
 use super::uploads::uploaded;
 use super::{Act, Answer, Begun, Checked, Ending, Next, Opened, Run, Seat, SourceAt, Wanted, Way, is_a_name, NAME_BYTES, PLACES};
 use crate::address::{account_of, doc_1_of};
@@ -69,12 +72,16 @@ pub(super) fn imported(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets,
         }
         return answer;
     }
-    answer.public.publishes = wanted.published;
     if wanted.published || wanted.reference.is_some() {
         if let Err(stop) = resolved_commit(wanted, &mut answer) {
             return ended(answer, wanted.act, stop);
         }
     }
+    answer.public.import = match wanted.act {
+        _ if wanted.published => Of::AProject,
+        Act::Continue if of_a_commit => Of::NotRead,
+        _ => Of::ALook,
+    };
     planned_or_made(board, wanted, own, seat, filesystem, answer)
 }
 
@@ -159,12 +166,16 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
             let made = plain_plan(Some(board), wanted, own, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut answer);
             return done(answer, wanted.act, made.and_then(|()| unanswered(stop)).and_then(|()| unread.map_or(Ok(()), |why| Err(Stop::not_known(&why)))));
         }
-        Err(none) => return ended(answer, wanted.act, none.stop),
+        Err(none) => {
+            let answer = told_without_a_session(board, wanted, own, seat, filesystem, answer, &none.stop);
+            return ended(answer, wanted.act, none.stop);
+        }
     };
     let mut session = session;
     let mut health = health;
     let mut said_yes_to: Option<String> = None;
     let (made, mut answer) = loop {
+        answer.public.trusts_its_machine = said_of_itself(&health).1.ok();
         let mut run = Run::new(board, &session, wanted, own, seat, filesystem, answer);
         let again = said_yes_to.is_some();
         if again {
@@ -175,15 +186,20 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
                 return if wanted.published { run.planned_published(&health) } else { run.made(&health) };
             }
             let publishes = wanted.published || wanted.act == Act::Continue && run.continues_a_published_one()?;
-            if publishes { run.publishes(&health) } else { run.made(&health) }
+            if publishes {
+                return run.publishes(&health);
+            }
+            run.answer.public.import = Of::ALook;
+            run.made(&health)
         })();
         if made.is_err() {
             run.passes_over_what_others_name();
+            run.looks_once_more();
         }
-        let Run { yes, answer: mut so_far, .. } = run;
+        let Run { yes, sent_any, answer: mut so_far, .. } = run;
         // The session ended while a person read the plan: the yes stands for that
         // plan still, so another session is opened, and the plan made anew under it.
-        if let (Err(Stop::SessionEnded), Some(yes), None, false, false) = (&made, yes, &wanted.yes, so_far.wrote || !so_far.sent.is_empty(), again) {
+        if let (Err(Stop::SessionEnded), Some(yes), None, false, false) = (&made, yes, &wanted.yes, so_far.wrote || sent_any, again) {
             match open(board, seat) {
                 Ok(opened) => {
                     const AGAIN: &str = "The session had ended by the time the yes was given. Another was opened, and the plan is made anew under it.";
@@ -193,7 +209,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
                     said_yes_to = Some(yes);
                     let fresh = Answer::new(so_far.typed.clone(), Some(wanted));
                     let line = so_far.line.clone();
-                    answer = Answer { before: so_far.before, line, ..fresh };
+                    answer = Answer { before: so_far.before, line, public: so_far.public.anew(), ..fresh };
                     continue;
                 }
                 Err(none) => break (Err(none.stop), so_far),
@@ -206,7 +222,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
         // not asked for want of it.
         Err(stop) if planned && stop.is_unanswered() => {
             let why = format!("a read of the board's got no answer ({})", stop.said());
-            let mut again = Answer { halt: None, line: answer.line.clone(), ..Answer::new(answer.typed.clone(), Some(wanted)) };
+            let mut again = Answer { halt: None, line: answer.line.clone(), public: answer.public.anew(), ..Answer::new(answer.typed.clone(), Some(wanted)) };
             let told = Told { account: Ok(session.account.clone()), ..Told::nothing(&why) };
             match plain_plan(Some(board), wanted, own, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut again) {
                 Ok(()) => done(again, wanted.act, Err(Stop::not_known(&why))),
@@ -775,7 +791,7 @@ impl Run<'_> {
             }
             (None, true) => {
                 let Some((look, statement)) = looks.into_iter().next() else {
-                    return Err(Stop::refused("No import of this stopped, so there is none to go on with."));
+                    return Err(super::ground::none_to_go_on_with());
                 };
                 // The import that was to be gone on with is finished: nothing
                 // is compared, so the folder is not read, and nothing is said
@@ -914,8 +930,13 @@ impl Run<'_> {
         });
         let Some((listed, unread)) = of_it else { return Ok(()) };
         let address = &listed.tree.address;
-        self.answer.tree = Some(address.clone());
-        self.answer.record.clone_from(&listed.record);
+        if listed.tree.published {
+            self.stands_there(listed);
+        } else {
+            self.answer.tree = Some(address.clone());
+            self.answer.record.clone_from(&listed.record);
+            self.answer.public.import = Of::ALook;
+        }
         self.answer.trees = vec![listed.clone()];
         Err(unknown_member(address, listed.record.as_deref(), &unread.fault.to_string(), unread.by.as_deref(), &self.answer.typed.gives_up_tree(address)))
     }
@@ -968,6 +989,12 @@ impl Run<'_> {
         self.answer.tree = Some(tree.tree.address.clone());
         self.answer.record.clone_from(&tree.record);
         (self.answer.designated, self.answer.titled, self.answer.stood) = (true, true, true);
+        if tree.tree.published {
+            self.answer.titled = tree.record.is_some();
+            self.answer.public.stopped(tree.record.is_none());
+        } else {
+            self.answer.public.import = Of::ALook;
+        }
     }
 
     /// Holds `source` to what `look` took (TREE-RECORD-1763 to
@@ -1135,6 +1162,7 @@ impl Run<'_> {
         let Came::Short(reached) = tree.came else { return Err(Stop::Failed(format!("{address} has a state"))) };
         self.stands_there(tree);
         self.begun_by(statement, tree.label.as_deref());
+        let far = tree.record.as_ref().filter(|_| tree.tree.published).map(|record| self.reads_how_far(&address, record)).transpose()?;
         let mut said = vec![format!(
             "An import of this stopped {}, or still goes on: its {} is {address}, and its record {}.",
             reached.stopped().unwrap_or("on its way"),
@@ -1144,9 +1172,9 @@ impl Run<'_> {
         if let Some(newest) = tree.newest.or(tree.started) {
             said.push(format!("Its newest write is at position {}{}.", newest.at, newest.time.map_or_else(String::new, |time| format!(", {}", clock(time)))));
         }
-        let others: Vec<&str> = self.answer.trees.iter().skip(1).map(|tree| tree.tree.address.as_str()).collect();
+        let others: Vec<String> = self.answer.trees.iter().skip(1).map(|other| if other.tree.published { format!("{}, a published project, whose words are public as far as they had gone out", other.tree.address) } else { other.tree.address.clone() }).collect();
         if !others.is_empty() {
-            said.push(format!("Another of this source stopped too: {}.", others.join(", ")));
+            said.push(format!("Another of this source stopped too: {}.", others.join("; ")));
         }
         let rule = rule_of(statement);
         let own = self.own.beside(Some(self.token));
@@ -1159,8 +1187,13 @@ impl Run<'_> {
             said.push(format!("It was started under other options than this line gives: {}. To go on with it takes none of them.", named_options(&differs)));
         }
         self.answer.differing_options = differs.into_iter().map(|(option, _)| option.to_string()).collect();
+        if let (Some(far), Ok(source)) = (&far, &source) {
+            let words = laid_out(tree.label.as_deref().unwrap_or_default(), &source.entries);
+            self.reaches_into(source, &words, far.head.extent);
+            self.sent_and_unnamed(source, &words, far)?;
+        }
         if tree.tree.published {
-            said.extend(self.tells_what_is_public(tree, source.as_ref().ok())?);
+            said.extend(self.answer.public.said(Some(&address), true, tree.record.as_deref(), None));
         }
         if let Some(at) = folder {
             said.push(match record::is_held(at) {

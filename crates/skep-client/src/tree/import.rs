@@ -70,8 +70,8 @@
 //! read and the sending; `look`, the files' drafts to the snapshot; `abandon`;
 //! and, of a published import alone, `ground`, its checks and its plan,
 //! `publish`, its yes and its act, `parts`, how its record goes out, `signed`,
-//! its writes, `proof`, the folder that it is proven in, and `public`, what is
-//! public of it by when.
+//! its writes, `proof`, the folder that it is proven in, `stands`, what an earlier
+//! run left of it, and `public`, what is public of it by when.
 
 mod abandon;
 mod ask;
@@ -86,6 +86,7 @@ mod public;
 mod publish;
 mod signed;
 mod staging;
+mod stands;
 mod uploads;
 
 #[cfg(test)]
@@ -882,8 +883,8 @@ impl Answer {
         put("adopted", json!(made(self.adopted)));
         put("landed", json!(made(self.landed)));
         put("kept_files", json!(self.kept_files.iter().map(Row::value).collect::<Vec<Value>>()));
-        if self.public.publishes {
-            put("public", self.public.value());
+        if self.public.is_told() {
+            put("public", self.public.value(self.tree.is_some()));
         }
         if let Some(digest) = &self.digest {
             put("digest", json!(digest));
@@ -1002,6 +1003,8 @@ struct Run<'r> {
     stranger: bool,
     /// Whether a typed word ended uploads on the way to the plan.
     ended_uploads: bool,
+    /// Whether this run sent a file, or may have.
+    sent_any: bool,
     seat: &'r mut dyn Seat,
     filesystem: &'r dyn Filesystem,
     bounds: Bounds,
@@ -1052,6 +1055,7 @@ impl<'r> Run<'r> {
             designation: None,
             stranger: false,
             ended_uploads: false,
+            sent_any: false,
             seat,
             filesystem,
             bounds: Bounds::default(),

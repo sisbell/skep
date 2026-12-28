@@ -173,6 +173,39 @@ fn a_line_that_is_taken_back_stops_the_import_where_it_stands() {
     });
 }
 
+/// WHERE THE CHECK STOPS IT ONCE ITS PAGE IS LISTED, and before a word is out, the
+/// answer is a stop, and the giving up of that page comes next.
+#[test]
+fn a_line_that_is_taken_back_before_the_first_words_leaves_a_page_to_give_up() {
+    alone_of(module_path!(), "a_line_that_is_taken_back_before_the_first_words_leaves_a_page_to_give_up", || {
+        let (bench, token) = (Bench::new(), a_token());
+        let folder = bench.folder("allowed", &[("a.txt", format!("key {token} \n").as_bytes())]);
+        committed(&folder);
+        let since = head(&bench);
+        let (board, device) = (bench.board(), bench.device_again());
+        let session = handshake(&board, Scope::Content, &device, 1, Site::Session).expect("a session");
+        let draft = draft_of(&board, &bench.bare, &format!("a page {token} \n"));
+        let line = line_of(let_pass(&board, &session, &device, &draft, 0).unwrap_or_else(|fault| panic!("{fault}")));
+        let mut takes = Some(taking_back(&bench, &line));
+        let (mut wrote, wanted) = (0, publishes(&folder, "main"));
+        let judge: Judge = Box::new(move |_, frame| {
+            wrote += usize::from(is_a_write(frame));
+            // Right behind the listing.
+            if wrote == LISTED && !is_a_write(frame) {
+                takes.take().into_iter().for_each(|takes| takes());
+            }
+            Fate::Passes
+        });
+        let (stopped, _) = agreed(&bench, &wanted, judge);
+        let tree = stopped.tree.clone().expect("a page");
+        assert_eq!((stopped.ending, stopped.exit_code(), &stopped.next), (Ending::Stopped, 3, &Some(Next::Abandon { tree: tree.clone() })), "{:?}", stopped.said);
+        assert!(stopped.said[0].contains("The check for secrets stops this import"), "{:?}", stopped.said);
+        tells_what_is_public(&bench, &stopped, since, "stopped behind the listing");
+        given_up(&bench, &Stopped::Tree(tree), "the page");
+        session.close().expect("it closes");
+    });
+}
+
 /// Returns the taking back of `line`, by the owner in a session of their own.
 fn taking_back(bench: &Bench, line: &skep_address::Address) -> impl FnOnce() + Send + use<> {
     let (board, device, line) = (bench.board(), bench.device_again(), line.clone());

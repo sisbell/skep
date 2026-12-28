@@ -30,6 +30,7 @@
 //! lies, says so for that one write ([`Makes`], [`Lies`]).
 
 use super::ask::Makes;
+use super::public::{Of, Stands, NOTHING, NOT_READ, THIS_RUN};
 use super::{first_line, record, Act, Answer, Base, Ending, Lies, Next, Sent};
 use crate::halt::Halt;
 use crate::media::upload::ActFault;
@@ -211,7 +212,11 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
     if let Stop::Unknown { makes, .. } = &stop {
         answer.unanswered = *makes;
     }
-    let publishes = answer.public.publishes;
+    let publishes = answer.public.publishes();
+    if publishes && matches!(stop, Stop::GivenUp) {
+        // It is on its account's list no more, and there is no way on with it.
+        answer.designated = false;
+    }
     // What stops a published import before its tree is made refuses it: nothing but
     // private words stand (TREE-RECORD-1455).
     let made = if publishes { wrote && (answer.stood || answer.tree.is_some()) } else { wrote };
@@ -228,10 +233,11 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             answer.found_in(&plan);
             let said = vec![if out == Out::Nothing { format!("The check for secrets stops this import. {nothing}.") } else { "The check for secrets stops this import.".to_string() }];
             // Its person says what is done next.
-            let then = if out == Out::Taken { Then::AsItStands } else { Then::Nothing };
+            let is_public = out == Out::Taken || out == Out::Staged && answer.tree.is_some();
+            let then = if is_public { Then::AsItStands } else { Then::Nothing };
             answer.states = out == Out::Nothing;
             answer.plan = Some(plan);
-            (if out == Out::Taken { Ending::Stopped } else { Ending::Refused }, said, then)
+            (if is_public { Ending::Stopped } else { Ending::Refused }, said, then)
         }
         Stop::NoYes { plan } => {
             let mut said = vec![format!("{nothing}: this act publishes for good, so it waits for a yes to exactly the plan that is shown, and this line gave none.")];
@@ -241,7 +247,11 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             (Ending::Refused, said, Then::Nothing)
         }
         Stop::Restated { plan } => {
-            let nothing = if wrote { "Nothing was published, and no project was made" } else { nothing };
+            let nothing = match (wrote, answer.public.alone) {
+                (false, _) => nothing,
+                (true, true) => "Nothing was published, and no project was made",
+                (true, false) => "This run published nothing, and made no project",
+            };
             let mut said = vec![format!("{nothing}: what would go out is not what the yes of this line was given to. The plan as it is now is stated again.")];
             said.extend(plan.digest().ok().map(|digest| format!("The yes to this plan is the same line with `--yes={digest}`. Whoever gives it has read the plan.")));
             answer.states = true;
@@ -296,7 +306,7 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
         Stop::GivenUp if publishes && answer.snapshot.is_some() => {
             let state = answer.snapshot.as_ref().map_or("", |base| base.snapshot.as_str());
             let said = format!("The project was given up while its state was on its way to the board. That landed: the project {} is whole, with its state {state}, for everyone to read and for good, and is on no list of yours. This run published nothing after it.", answer.tree.as_deref().unwrap_or_default());
-            answer.states = true;
+            answer.public.told = true;
             (Ending::Stopped, vec![said], Then::Nothing)
         }
         Stop::GivenUp if publishes => {
@@ -326,12 +336,13 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
     };
     answer.ending = ending;
     if publishes && act != Act::Plan {
-        // What is stated again says it already, and so does a refusal ahead of the
-        // act: that nothing went out, or what of it is public.
-        let is_said = answer.states || said.iter().any(|line| line.contains("Nothing was sent or written"));
-        if (wrote || !is_said) && !(ending == Ending::Stopped && answer.states) {
-            // A refusal over a project that stopped has told some of it.
-            let more: Vec<String> = answer.what_is_public(ending).into_iter().filter(|line| !said.contains(line)).collect();
+        // What is stated again tells it already, with the plan that it states.
+        if (wrote || !answer.states) && !answer.public.told {
+            // That nothing went out is said once, in whichever words come first; and a
+            // refusal over a project that stands has told some of the rest.
+            let nothing_went = said.iter().any(|line| ["Nothing was sent", "Nothing was published", "This run published nothing"].iter().any(|says| line.contains(says)));
+            let says_it_again = |line: &str| nothing_went && (line == NOTHING || line == THIS_RUN);
+            let more: Vec<String> = answer.what_is_public(ending).into_iter().filter(|line| !said.contains(line) && !says_it_again(line)).collect();
             said.extend(more);
         }
     } else if act != Act::Plan {
@@ -339,8 +350,13 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             said.extend(answer.says_if_nothing_was_written(&said));
         }
         said.extend(answer.leavings(ending));
+        if answer.public.import == Of::NotRead && answer.public.stands == Stands::NotRead {
+            said.push(NOT_READ.to_string());
+        }
     }
-    said.extend(answer.unplaced());
+    // A plan that is stated has told them too.
+    let stated: Vec<String> = answer.plan.as_ref().filter(|_| answer.states).map(|plan| plan.so_far.clone()).unwrap_or_default();
+    said.extend(answer.unplaced().into_iter().filter(|line| !stated.contains(line)));
     let ways = answer.ways(ending, act, &then);
     said.extend(ways);
     answer.next = match then {
@@ -361,7 +377,7 @@ impl Answer {
             (Some(Base { snapshot, .. }), _) => said.push(format!("The project has its state, {snapshot}. What is still owed is {}: `{}` looks at it again.", self.owed, self.line_of(&Next::Begin).unwrap_or_default())),
             (None, Some(Makes::State)) => said.push("Whether the project has its state is not known, since the write that gives it one has no answer. Where it has, the project is whole.".to_string()),
             (None, Some(Makes::GivingUp)) => said.push("Whether the import is given up is not known: it is where the project is on the list of yours no more.".to_string()),
-            (None, _) if self.public.has_words() && self.designated => said.push("The project has no state yet, so nobody reads it as one.".to_string()),
+            (None, _) if self.public.has_words() && self.designated && self.public.stands != Stands::Whole => said.push("The project has no state yet, so nobody reads it as one.".to_string()),
             _ => {}
         }
         said
@@ -370,11 +386,11 @@ impl Answer {
     /// Says that nothing was written, where no write can have landed; of a
     /// continue, of its own run.
     fn says_if_nothing_was_written(&self, said: &[String]) -> Option<String> {
-        const NOTHING: &str = "Nothing was written";
-        if self.wrote || said.iter().any(|line| line.contains(NOTHING)) {
+        const NONE: &str = "Nothing was written";
+        if self.wrote || said.iter().any(|line| line.contains(NONE) || line.contains("Nothing was sent or written")) {
             return None;
         }
-        Some(if self.stood { format!("{NOTHING} by this run.") } else { format!("{NOTHING}.") })
+        Some(if self.stood { format!("{NONE} by this run.") } else { format!("{NONE}.") })
     }
 
     /// Says what stands on the board of the act: what a stop left, or what an
@@ -445,7 +461,7 @@ impl Answer {
             return Vec::new();
         }
         let gives_up = self.typed.gives_up_tree(tree);
-        if self.public.publishes && !self.designated {
+        if self.public.publishes() && !self.designated {
             return Vec::new();
         }
         if ending == Ending::Mismatched && act == Act::Continue && matches!(then, Then::Next(Next::Abandon { .. })) {

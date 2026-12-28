@@ -24,7 +24,9 @@ use std::collections::BTreeSet;
 
 use super::checks::{key_of_source, listed_with, open, read_source, rule_of};
 use super::ended::{ended, said_of_an_upload, Stop};
-use super::goes_on::ends_of_the_words;
+use super::goes_on::{ends_of_the_words, laid_out};
+use super::public::Of;
+use super::stands::told_without_a_session;
 use super::{record, Act, Answer, Ending, Run, Seat, SourceAt, Stays, Stopped, Wanted, Word};
 use crate::board::{frames, Board};
 use crate::media::upload::{deposits, Deposits};
@@ -60,14 +62,24 @@ pub fn abandon(board: &Board, which: &Stopped, yes: Option<&str>, settings: &Set
     if let Stopped::Tree(tree) = which {
         answer.by_tree = Some(tree.clone());
     }
+    if !matches!(which, Stopped::Of(SourceAt::Folder(_))) {
+        // Its tree may be a project's: what is public of it is then not nothing.
+        answer.public.import = Of::NotRead;
+    }
     let (health, session) = match open(board, seat) {
         Ok(opened) => opened,
-        Err(none) => return ended(answer, Act::Make, none.stop).told(own.beside(None)),
+        Err(none) => {
+            let answer = told_without_a_session(board, &wanted, &own, seat, &record::System, answer, &none.stop);
+            return ended(answer, Act::Make, none.stop).told(own.beside(None));
+        }
     };
     let trusts = health.body["auth"]["local_trust"].as_bool();
     answer.public.trusts_its_machine = trusts;
-    let mut run = Run::new(board, &session, &wanted, &own, seat, &super::record::System, answer);
+    let mut run = Run::new(board, &session, &wanted, &own, seat, &record::System, answer);
     let given_up = run.given_up(which, trusts);
+    if given_up.is_err() {
+        run.looks_once_more();
+    }
     let Run { answer, .. } = run;
     match given_up {
         Ok(()) => answer,
@@ -105,17 +117,23 @@ impl Run<'_> {
             }
         };
         let address = tree.tree.address.clone();
+        self.answer.public.import = if tree.tree.published { Of::AProject } else { Of::ALook };
         match &tree.came {
+            Came::Finished { snapshot, .. } if tree.tree.published => {
+                self.one_is_whole(&tree);
+                self.answer.public.told = true;
+                return Err(Stop::refused(format!("{address} is whole, with its state {snapshot}, and is public for good: only an import that stopped is given up.")));
+            }
             Came::Finished { snapshot, .. } => return Err(Stop::refused(format!("{address} is whole, with its state {snapshot}: only an import that stopped is given up."))),
             Came::Short(reached) if !reached.is_stopped() => return Err(Stop::refused(format!("The import of {address} did not stop: its state was taken back since, and there is nothing to give up."))),
             Came::Short(_) => {}
         }
         let designations = designated_by(&self.reader(), &tree.tree)?;
-        if designations.is_empty() {
-            return Err(Stop::Failed(format!("the designation of {address} is not there")));
-        }
         if tree.tree.published {
             return self.given_up_in_public(which, tree, &designations);
+        }
+        if designations.is_empty() {
+            return Err(Stop::Failed(format!("the designation of {address} is not there")));
         }
         let stays = self.what_stays(&tree)?;
         let used = deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault));
@@ -151,9 +169,11 @@ impl Run<'_> {
         if self.signer.is_none() {
             return Err(super::signed::no_signer());
         }
-        self.answer.public.publishes = true;
         self.stands_there(&tree);
-        self.answer.titled = tree.record.is_some();
+        if designations.is_empty() {
+            self.answer.designated = false;
+            return Err(Stop::refused(format!("The import of {address} was given up since the list of your projects was read, and is on it no more.")));
+        }
         let board = self.board.board_term().map_err(Stop::halt)?.ok_or_else(|| Stop::Failed("which board this is was not read".to_string()))?;
         let mut digest = Digest::of(GIVES_UP);
         digest.field(hex::encode(&board.chain));
@@ -191,7 +211,11 @@ impl Run<'_> {
         self.answer.ending = Ending::Done;
         (self.answer.designated, self.designation) = (false, None);
         let mut said = vec![format!("The import is given up: the project {address} is on no list any more, and no import goes on with it. What it brought in stays on this board for good:")];
-        said.extend(self.stands_in_public(which, &tree).unwrap_or_else(|_| self.answer.public.said(Some(&address), false, tree.record.as_deref(), None)));
+        said.extend(self.stands_in_public(which, &tree).unwrap_or_else(|_| {
+            let mut before = self.answer.public.said(Some(&address), false, tree.record.as_deref(), None);
+            before.push("That was read ahead of the giving up: the read behind it got no answer.".to_string());
+            before
+        }));
         let counted = self.counted(&tree);
         said.extend(self.said_after(&counted));
         said.push(self.room_stays_taken(&tree, &deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault))));
@@ -210,35 +234,25 @@ impl Run<'_> {
     fn stands_in_public(&mut self, which: &Stopped, tree: &Listed) -> Result<Vec<String>, Stop> {
         let on_the_list = self.answer.designated;
         let Some(record) = &tree.record else { return Ok(self.answer.public.said(Some(&tree.tree.address), on_the_list, None, None)) };
+        let far = self.reads_how_far(&tree.tree.address, record)?;
         let statement = crate::tree::home::stated(&self.reader(), std::slice::from_ref(tree))?.pop().flatten().and_then(Result::ok);
         let own = self.own.beside(Some(self.token));
         let source = match (which, &statement) {
             (Stopped::Of(at @ SourceAt::Commit { .. }), Some(statement)) => read_source(&Wanted { source: at.clone(), ..self.wanted.clone() }, &rule_of(statement), own).ok(),
             _ => None,
         };
-        let mut said = self.tells_what_is_public(tree, source.as_ref())?;
+        if let Some(source) = &source {
+            self.reaches_into(source, &laid_out(tree.label.as_deref().unwrap_or_default(), &source.entries), far.head.extent);
+        }
+        let mut said = self.answer.public.said(Some(&tree.tree.address), on_the_list, Some(record), None);
         if source.is_none() {
-            // The tree may be off its account's list by now.
-            let (head, draft) = (self.head_of(record)?, self.draft_of(record)?);
-            self.answer.public.words = head.extent;
-            self.answer.public.draft.clone_from(&draft);
-            let pages = self.reader().every_in(std::slice::from_ref(&tree.tree.address), &[frames::T_PATH])?.len();
-            said = vec![format!(
-                "Public for good, of the project {}: {} positions of its record {}, which begins with what it says of the project and with the names of its files, and {pages} {} of its files. Which files' words are among them is not known from here: the line that names the commit, `{}`, says it.",
-                tree.tree.address,
-                head.extent,
-                head.record,
-                if pages == 1 { "page" } else { "pages" },
+            said.push(format!(
+                "Which files' words are among them is not known from here: the line that names the commit, `{}`, says it.",
                 match statement.as_ref().and_then(|statement| statement.commit.as_deref()) {
                     Some(commit) => format!("skep import <a clone that holds it> --git {commit} --abandon"),
                     None => "skep import <folder> --git <commit> --abandon".to_string(),
                 }
-            )];
-            if let Some(draft) = &draft {
-                let stands = self.draft(draft)?.stands;
-                self.answer.public.staged = self.arranged(draft, stands)?.spans.iter().filter(|span| span.document().as_deref() == Some(draft)).map(|span| span.width).sum();
-            }
-            said.extend(self.answer.public.stays_private(None));
+            ));
         }
         Ok(said)
     }
@@ -340,29 +354,39 @@ impl Run<'_> {
     /// Returns the stored files whose cells stand in the public record `record`, and in
     /// the draft that it was published from.
     fn placed_in_public(&self, record: &str) -> Result<BTreeSet<Stored>, Stop> {
-        let mut placed = BTreeSet::new();
-        let mut cells = |values: &[(&str, u64, u64)]| {
-            self.each_value(values, |_, value| {
-                if value.len() > 1 {
-                    placed.extend(skep_cell::parse(&value).ok().map(|cell| (cell.hash, cell.size)));
-                }
-            })
-        };
         // The first position is the statement.
         let head = self.head_of(record)?;
-        if head.extent > 1 {
-            cells(&[(&head.member, 1, head.extent - 1)])?;
-        }
+        let mut placed = if head.extent > 1 { self.cells_at(&head.member, 1, head.extent - 1)? } else { BTreeSet::new() };
         if let Some(draft) = self.draft_of(record)? {
-            let mut at = 0;
-            for span in self.arranged(&draft, self.draft(&draft)?.stands)?.spans {
-                if span.document().as_deref() == Some(&draft) {
-                    cells(&[(&draft, at, span.width)])?;
-                }
-                at += span.width;
-            }
+            placed.extend(self.cells_of_its_own(&draft)?);
         }
         Ok(placed)
+    }
+
+    /// Returns the stored files whose cells stand in the draft `draft` and are not
+    /// public: what was published of it stands there by the record's addresses.
+    pub(super) fn cells_of_its_own(&self, draft: &str) -> Result<BTreeSet<Stored>, Stop> {
+        let (mut placed, mut at) = (BTreeSet::new(), 0);
+        for span in self.arranged(draft, self.draft(draft)?.stands)?.spans {
+            if span.document().as_deref() == Some(draft) {
+                placed.extend(self.cells_at(draft, at, span.width)?);
+            }
+            at += span.width;
+        }
+        Ok(placed)
+    }
+
+    /// Returns the stored files whose cells stand in `document` at the `width` positions
+    /// from `at` on.
+    fn cells_at(&self, document: &str, at: u64, width: u64) -> Result<BTreeSet<Stored>, Stop> {
+        let mut cells = BTreeSet::new();
+        self.each_value(&[(document, at, width)], |_, value| {
+            // A byte of a text is no cell.
+            if value.len() > 1 {
+                cells.extend(skep_cell::parse(&value).ok().map(|cell| (cell.hash, cell.size)));
+            }
+        })?;
+        Ok(cells)
     }
 
     /// Returns the stored files that the records of the account's other

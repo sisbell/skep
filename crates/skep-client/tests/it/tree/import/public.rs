@@ -10,6 +10,7 @@ mod checks;
 mod gate;
 mod parts;
 mod stands;
+mod told;
 
 /// The claims of the test of this name, in a child whose git goes by no settings of
 /// the machine's.
@@ -289,35 +290,62 @@ fn a_person_is_asked_again_where_the_plan_moved_while_they_read_it() {
 // ── WHERE IT STOPS ────────────────────────────────────────────────────────
 
 /// Asks that an answer says of what is public what a stranger finds: nothing, one
-/// empty page, or how many positions of the record and how many pages; and that
-/// "nothing was published" stands only where nothing is. What a write with no
-/// verdict was to make may stand beside it, where the answer says that this is not
-/// known.
+/// empty page, or how many positions of the record and how many pages; and of what
+/// stays private how many positions of its own the draft holds.
+///
+/// What a write with no verdict was to make may stand beside it, where the answer says
+/// that this is not known. What was not read is none in the document, and is said to be
+/// not read: never to be nothing.
 fn tells_what_is_public(bench: &Bench, answer: &Ended, since: u64, what: &str) {
     let words = public_words(bench, since);
     let said = answer.said.join("\n");
     let own: u64 = words.values().sum();
-    let nothing = said.contains("Nothing was published") || said.contains("Nothing was sent or written");
+    let told = answer.document()["public"].clone();
+    let what = format!("{what}: {told} beside {words:?} of {said}");
     // A stored file is told as not yet placed as long as the board counts it so.
     if said.contains("Sent and not yet placed") {
-        assert!(bench.deposits().pending > 0, "{what}: {said}");
+        assert!(bench.deposits().pending > 0, "{what}");
     }
-    let told = answer.document()["public"].clone();
-    let positions = told["positions"].as_u64().expect("a count");
-    if answer.ending == Ending::Unknown && said.contains("is not known") {
-        assert!(!(nothing && !words.is_empty()), "{what}: {words:?} of {said}");
-        assert!(positions == own || said.contains("public too is not known") && positions < own, "{what}: {told} beside {words:?} of {said}");
+    // One thing is told once.
+    let mut once = answer.said.clone();
+    once.sort();
+    once.dedup();
+    assert!(once.len() == answer.said.len() && said.matches("Nothing was ").count() <= 1, "{what}");
+    let lost = answer.ending == Ending::Unknown && said.contains("is not known");
+    let nothing = said.contains("Nothing was published") || said.contains("Nothing was sent or written");
+    let this_run = said.contains("This run published nothing");
+    assert!(!nothing || words.is_empty(), "{what}");
+    assert!(!said.contains("No word of the project is public") || own == 0, "{what}");
+    assert!(!said.replace("Whether it is listed", "").contains("is listed as a project of yours") || listed(bench).iter().any(|listed| listed.tree.published), "{what}");
+    if said.contains("of this commit, is whole") {
+        assert!(listed(bench).iter().any(|listed| listed.tree.published && listed.came.snapshot().is_some()), "{what}");
         return;
     }
-    assert_eq!(nothing, words.is_empty(), "{what}: {words:?} of {said}");
-    assert_eq!(positions, own, "{what}: {told} beside {words:?} of {said}");
-    if !words.is_empty() && own == 0 {
-        assert!(said.contains("An empty page is public") && said.contains("No word of the project is public"), "{what}: {said}");
+    let Some(positions) = told["positions"].as_u64() else {
+        assert!(told["positions"].is_null() && (this_run || said.contains("was not read")), "{what}");
+        return;
+    };
+    assert!(positions == own || lost && said.contains("public too is not known") && positions < own, "{what}");
+    if own > 0 && positions == own {
+        assert!(said.contains(&format!("That is {own} of ")) || said.contains(&format!("That is {own} positions")), "{what}");
     }
-    if own > 0 {
-        assert!(said.contains(&format!("That is {own} of ")), "{what}: {own} positions of {said}");
-        assert_eq!(told["pages"], json!(words.len() as u64 - 2), "{what}: the project, its record and the pages: {told} beside {words:?}");
+    if !lost {
+        assert!(nothing || this_run || !words.is_empty(), "{what}");
+        assert!(words.is_empty() || own > 0 || said.contains("An empty page is public") && said.contains("No word of the project is public"), "{what}");
+        assert!(own == 0 || told["pages"].is_null() && said.contains("was not read") || told["pages"] == json!(words.len() as u64 - 2), "the project, its record and the pages: {what}");
     }
+    let (Some(draft), Some(staged)) = (told["draft"].as_str(), told["staged"].as_u64()) else { return };
+    let holds = its_own(bench, draft);
+    assert!(staged == holds || lost, "the draft holds {holds}: {what}");
+    assert_eq!(said.contains(&format!("it holds {staged} positions")), staged > 0, "{what}");
+}
+
+/// Returns how many positions of its own the owner's draft `draft` holds: what was
+/// published of it stands there by another document's addresses.
+fn its_own(bench: &Bench, draft: &str) -> u64 {
+    let image = read(&bench.board(), Some(&bench.bare), &frames::image(draft, 1, 1 << 24));
+    let own = image["ispans"].as_array().into_iter().flatten().filter(|ispan| ispan["i_start"].as_str().is_some_and(|at| at.starts_with(&format!("{draft}.0.1."))));
+    own.map(|ispan| ispan["width"].as_str().and_then(|width| width.parse::<u64>().ok()).expect("a width")).sum()
 }
 
 /// AN IMPORT THAT STOPPED IS FINISHED OR GIVEN UP WHEREVER IT STOPPED. Before its
@@ -342,6 +370,8 @@ fn a_published_import_is_finished_wherever_it_stopped_and_no_word_goes_out_twice
             let wanted = publishes(&folder, "main");
             let (stopped, went) = agreed(&bench, &wanted, ended_after(n));
             assert_eq!((stopped.ending, stopped.exit_code(), writes(&went).len()), (Ending::Stopped, if n == 0 { 4 } else { 3 }, n), "{what}: {:?}", stopped.said);
+            // The fourth thing of the project is a symlink, which has no page.
+            assert!(n < WORDS || stopped.document()["public"]["of_pages"] == json!(3) && stopped.document()["public"]["of_files"] == json!(4), "{what}: {}", stopped.document()["public"]);
             tells_what_is_public(&bench, &stopped, since, &what);
             let next = match &stopped.tree {
                 Some(tree) if (LISTED..WORDS).contains(&n) => Next::Abandon { tree: tree.clone() },
@@ -352,6 +382,17 @@ fn a_published_import_is_finished_wherever_it_stopped_and_no_word_goes_out_twice
             assert!(stopped.next_line().is_none_or(|line| !line.contains("--yes")), "{what}: {:?}", stopped.next_line());
 
             if n < WORDS {
+                // Neither way on finds it by its source, and both name the page it left.
+                let (none, went) = bench.made_as(&going_on(&publishes(&folder, "main")), passes(), &mut owner(&bench));
+                sent_nothing(&none, &went);
+                let board = bench.board();
+                let neither = abandon(&board, &Stopped::Of(wanted.source.clone()), None, &Settings::default(), &mut owner(&bench).at(&board));
+                for (answer, says) in [(&none, "there is none to go on with"), (&neither, "there is none to give up")] {
+                    assert_eq!((answer.ending, answer.exit_code(), &answer.next), (Ending::Refused, 3, &None), "{what}: {:?}", answer.said);
+                    assert!(answer.said[0].contains(says), "{what}: {:?}", answer.said);
+                    let page = stopped.tree.as_ref().filter(|_| n == LISTED).map(|tree| format!("An empty page is public, {tree}, and is listed as a project of yours: an earlier run of this import may have left it."));
+                    assert!(page.is_none_or(|page| answer.said.contains(&page)), "{what}: {:?}", answer.said);
+                }
                 let mut hand = person(&bench, &[true]);
                 let (again, _) = bench.made_as(&wanted, passes(), &mut hand);
                 assert_eq!(again.ending, Ending::Landed, "{what}: {:?}", again.said);
@@ -435,6 +476,8 @@ fn a_published_import_is_given_up_wherever_it_stopped() {
             let (asked, done) = given_up(&bench, &which, &what);
             assert_eq!((done.tree.as_ref(), listed(&bench).len()), (Some(&tree), 0), "{what}");
             assert_eq!(public_words(&bench, since), of, "{what}: what was public is");
+            // Nor is a stop's own way on told once it is gone.
+            assert!(!done.said.join("\n").contains("--continue"), "{what}: {:?}", done.said);
             for said in [&asked.said, &done.said] {
                 let once = |part: &str| assert_eq!(said.join("\n").matches(part).count(), 1, "{what}, {part}: {said:#?}");
                 ["o import goes on with", " in all, ", "one publication more", if n < WORDS { "Nothing leads from the tree" } else { "Public for good" }].into_iter().for_each(once);
@@ -444,6 +487,7 @@ fn a_published_import_is_given_up_wherever_it_stopped() {
             let (gone, went) = bench.made_as(&going_on(&wanted), passes(), &mut owner(&bench));
             assert_eq!(gone.ending, Ending::Refused, "{what}: {:?}", gone.said);
             sent_nothing(&gone, &went);
+            assert!(gone.said.join("\n").contains("This run published nothing.") && !gone.said.join("\n").contains("Nothing was published"), "its words are public still: {what}: {:?}", gone.said);
             // The digest from before it was given up is of another plan.
             let (restated, went) = bench.made_as(&with_yes(&wanted, &old), passes(), &mut owner(&bench));
             assert_eq!(restated.ending, Ending::Restated, "{what}: {:?}", restated.said);

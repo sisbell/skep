@@ -28,7 +28,9 @@ use serde_json::Value;
 use super::checks::{commit_id, key_of_source, label_of, listed_with, named_options, nothing_comes_in, past, read_source, rule_of, unknown_member, Stated};
 use super::ended::{shown_all, Stop, Then};
 use super::goes_on::laid_out;
-use super::publish::{words_of, Planned, Resumes, Way};
+use super::public::Of;
+use super::publish::{words_of, Planned, Way};
+use super::stands::Far;
 use super::staging::took;
 use super::{Act, Next, Run, SourceAt};
 use crate::allow::Lines;
@@ -75,15 +77,26 @@ impl Run<'_> {
         self.of_this_one_and_unread(&stated, &key)?;
         let of_it: Vec<(Listed, Statement)> = listed_with(&stated, &key).collect();
         match (self.latest_stopped(&of_it)?, goes_on) {
-            (Some((tree, statement)), false) => return Err(self.stopped_already(&tree, &statement, None)?),
+            (Some((tree, statement)), false) => {
+                let mut stop = self.stopped_already(&tree, &statement, None)?;
+                // The one that this line would be answered with, were the other not there.
+                let whole = of_it.iter().find(|(listed, _)| listed.tree.published && listed.came.snapshot().is_some());
+                if let (Stop::Refused { said, .. }, Some((whole, _))) = (&mut stop, whole) {
+                    said.push(format!("A published project of this commit stands too, and is whole: {}.", whole.tree.address));
+                }
+                return Err(stop);
+            }
             (Some((tree, statement)), true) => return self.resumed_plan(health, &tree, &statement),
-            (None, _) => {}
+            (None, _) => self.none_stands(&stated),
         }
         // The newest is the one whose state landed last.
         let mut finished: Vec<(Listed, Statement)> = of_it.iter().filter(|(listed, _)| listed.tree.published && listed.came.snapshot().is_some()).cloned().collect();
         finished.sort_by_key(|(listed, _)| std::cmp::Reverse(listed.came.snapshot().and_then(|(_, at)| at)));
+        if let Some((listed, _)) = finished.first() {
+            self.one_is_whole(listed);
+        }
         if goes_on {
-            let Some((listed, statement)) = finished.first() else { return Err(Stop::refused("No import of this stopped, so there is none to go on with.")) };
+            let Some((listed, statement)) = finished.first() else { return Err(none_to_go_on_with()) };
             self.is_finished(listed, statement);
             return Ok(Way::Nothing);
         }
@@ -101,10 +114,12 @@ impl Run<'_> {
         let label = label_of(self.wanted, &source);
         let looks: Vec<(Listed, Statement)> = of_it.into_iter().filter(|(listed, _)| !listed.tree.published && listed.came.snapshot().is_some()).collect();
         let commit = commit_id(&source).unwrap_or_default().to_string();
+        let others = self.others(&stated, Some(&commit), &label)?;
+        self.answer.public.alone = others.iter().all(|other| other.commit.as_ref() != Some(&commit));
         let publishing = Publishing {
             venue: health.venue(self.board.dialed()).map_err(|halt| halt.in_a_line()),
             anchored: self.anchored(),
-            others: self.others(&stated, Some(&commit), &label).map(Ok)?,
+            others: Ok(others),
             look: self.beside_a_look(&stated, &commit, &source, own).map(Ok)?,
             branches: branches(&self.wanted.source, &commit, reference_of(&source)),
         };
@@ -233,9 +248,11 @@ impl Run<'_> {
         self.answer.tree = Some(address.clone());
         self.answer.record.clone_from(&listed.record);
         self.answer.trees = vec![listed.clone()];
+        self.answer.public.told = true;
         let commit = statement.commit.as_deref().unwrap_or_default();
         let name = listed.label.as_deref().map_or_else(String::new, |label| format!(" {},", shown(label)));
         let Some(first) = differs.into_iter().next().filter(|differs| !differs.is_empty()) else {
+            self.answer.public.told = false;
             return Err(unknown_member(address, listed.record.as_deref(), "holds a member that this build does not know, so it cannot say whether this line is of the same import", statement.by.as_deref(), &self.answer.typed.trees()));
         };
         self.answer.differing_options = first.iter().map(|(option, _)| option.to_string()).collect();
@@ -300,16 +317,20 @@ impl Run<'_> {
         let address = tree.tree.address.clone();
         self.stands_there(tree);
         self.begun_by_its_record(statement, tree);
+        let far = tree.record.as_ref().map(|record| self.reads_how_far(&address, record)).transpose()?;
         let gives_up = self.answer.typed.gives_up_tree(&address);
         if let Some(member) = statement.unknown.first() {
             return Err(unknown_member(&address, tree.record.as_deref(), &format!("holds a member that this build cannot go by, `{}`", shown(member.as_bytes())), statement.by.as_deref(), &gives_up));
         }
-        let resumes = self.resumes(tree)?;
+        let resumes = self.resumes(tree, far)?;
         let (own_secrets, token) = (self.own, self.token);
         let own = own_secrets.beside(Some(token));
         let rule = rule_of(statement);
         let mut source = self.read_by(&rule, own)?;
         following(&mut source, statement.reference.clone());
+        let label = tree.label.clone().unwrap_or_default();
+        let words = laid_out(&label, &source.entries);
+        self.reaches_into(&source, &words, resumes.head.extent);
         let differs = self.differing(statement, tree.label.as_deref(), &source, true);
         if !differs.is_empty() {
             let begun = self.answer.line_of(&Next::Begin).unwrap_or_default();
@@ -317,7 +338,7 @@ impl Run<'_> {
             self.answer.differing_options = differs.into_iter().map(|(option, _)| option.to_string()).collect();
             return Err(Stop::before(said, Next::Continue));
         }
-        let label = tree.label.clone().unwrap_or_default();
+        self.sent_and_unnamed(&source, &words, &Far { head: resumes.head.clone(), draft: resumes.draft.clone() })?;
         let (mut told, unread) = self.told(health);
         if let Some(recorded) = bound_of(&resumes.statement) {
             // The record goes on by the bounds that it was begun by.
@@ -334,7 +355,6 @@ impl Run<'_> {
             }
             told.bound = told.bound.map(|_| recorded);
         }
-        let words = laid_out(&label, &source.entries);
         let stored = source.entries.iter().zip(&words.entries).filter(|(_, words)| words.content.end <= resumes.head.extent).filter_map(|(entry, _)| super::uploads::uploaded(entry)).map(|cell| (cell.hash, cell.size)).collect();
         let publishing = Publishing { venue: health.venue(self.board.dialed()).map_err(|halt| halt.in_a_line()), anchored: Ok(true), others: Ok(Vec::new()), look: Ok(None), branches: Ok(Branches::default()) };
         let ground = Ground { stored, publishing: Some(publishing), ..self.ground(Err("only a private import's plan says it".to_string()), Ok(Vec::new()), None) };
@@ -350,8 +370,8 @@ impl Run<'_> {
         plan.takes_in(&words.looked_through(&plan, own_secrets, Some(token), 0, read_lines));
         plan.is_out(resumes.head.extent, &words.looked_through(&plan, own_secrets, Some(token), resumes.head.extent, read_lines));
         self.lines_unasked(&plan);
-        self.stands_so_far(&resumes, &plan.source, &plan.words)?;
         plan.so_far = self.answer.public.said(Some(&address), true, Some(&resumes.head.record), None);
+        plan.so_far.extend(self.answer.unplaced());
         if plan.told.uploads == Ok(false) && !plan.uploads.to_send.is_empty() {
             let said = format!(
                 "This board takes no uploads now, and the import of {address} still has to send {}: {}. It goes on once the board takes them again: `{}`. The other way is to give it up: `{gives_up}`.",
@@ -369,24 +389,29 @@ impl Run<'_> {
     /// one that stopped last is, or a finished one stands and none stopped.
     pub(super) fn continues_a_published_one(&mut self) -> Result<bool, Stop> {
         let key = key_of_source(&self.wanted.source)?;
-        let of_it: Vec<(Listed, Statement)> = listed_with(&self.trees()?, &key).collect();
+        let stated = self.trees()?;
+        let of_it: Vec<(Listed, Statement)> = listed_with(&stated, &key).collect();
         let stopped = self.latest_stopped(&of_it)?;
         self.answer.trees.clear();
+        if stopped.is_none() && of_it.iter().all(|(listed, _)| listed.came.snapshot().is_none()) {
+            self.of_this_one_and_unread(&stated, &key)?;
+            // A page that an import of it may have left is public, and says of nothing
+            // what it was begun for.
+            self.none_stands(&stated);
+            if self.answer.public.left_a_page() {
+                self.answer.public.import = Of::AProject;
+                return Err(none_to_go_on_with());
+            }
+        }
+        // Kept, so that a run whose next read gets no answer knows whose words are out.
+        stopped.iter().filter(|(listed, _)| listed.tree.published).for_each(|(listed, _)| self.stands_there(listed));
         Ok(stopped.map_or_else(|| of_it.iter().any(|(listed, _)| listed.tree.published && listed.came.snapshot().is_some()), |(listed, _)| listed.tree.published))
     }
+}
 
-    /// Notes in the answer what is public of the stopped published import `tree`, for
-    /// a line that does not go on with it; `source` is what its record's options take
-    /// of the commit, where that was read.
-    pub(super) fn tells_what_is_public(&mut self, tree: &Listed, source: Option<&Source>) -> Result<Vec<String>, Stop> {
-        let resumes: Resumes = self.resumes(tree)?;
-        self.answer.public.publishes = true;
-        if let Some(source) = source {
-            let words = laid_out(tree.label.as_deref().unwrap_or_default(), &source.entries);
-            self.stands_so_far(&resumes, source, &words)?;
-        }
-        Ok(self.answer.public.said(Some(&tree.tree.address), true, Some(&resumes.head.record), None))
-    }
+/// Returns the refusal of a continue where nothing of its source stopped.
+pub(super) fn none_to_go_on_with() -> Stop {
+    Stop::refused("No import of this stopped, so there is none to go on with.")
 }
 
 /// Returns the branch that the tree of `source` is to follow.

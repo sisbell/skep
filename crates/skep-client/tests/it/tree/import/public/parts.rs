@@ -165,6 +165,12 @@ fn a_continue_beside_a_live_public_run_leaves_one_state() {
             for answer in [&live, &beside] {
                 assert!(matches!(answer.ending, Ending::Landed | Ending::Unchanged | Ending::Stopped), "{what}");
             }
+            // More pages than files are told by whoever ends with them.
+            for answer in [&live, &beside].into_iter().filter(|answer| answer.ending == Ending::Landed) {
+                let told = &answer.document()["public"];
+                let twice = told["pages"].as_u64() > told["of_pages"].as_u64();
+                assert_eq!(answer.said.join("\n").contains("pages stand for its 4 files"), twice, "{told}: {what}");
+            }
             holds_all(&bench, live.tree.as_deref().expect("a tree"), &folder, &what);
             assert_eq!(public_words(&bench, since).into_values().filter(|own| *own > 0).count(), 1, "{what}");
             let states = feed(&bench, since, None).iter().filter(|row| row["op"] == "make_link").count();
@@ -203,11 +209,15 @@ fn a_public_run_that_is_given_up_brings_out_one_publication_more_at_the_most() {
             if let Some(state) = state {
                 // The one that was on its way was the state itself.
                 assert!(live.said[0].contains(&state) && live.said[0].contains("is whole") && live.said.len() == 1, "{what}");
+                assert!(!live.answers_its_plan() && live.document()["said"] == json!(live.said), "and its plan is not told again: {what}");
                 holds_all(&bench, tree, &folder, &what);
                 return true;
             }
             assert!(live.said[0].contains("was given up while this import went on"), "{what}");
             tells_what_is_public(&bench, &live, since, &what);
+            // No way on is named that is gone.
+            let said = live.said.join("\n");
+            assert!(!said.contains("--continue") && !said.contains("--abandon") && !said.contains("is listed as a project"), "{what}");
             true
         });
         assert!(cases > PARTS, "{cases}");

@@ -118,7 +118,7 @@ impl Run<'_> {
                 }
             }
             at += taken;
-            self.answer.public.staged = staged.width;
+            self.answer.public.stages(&draft.address, staged.width);
             self.placed_upto(plan, at);
         }
         Ok(())
@@ -195,6 +195,7 @@ impl Run<'_> {
             match self.publish_part(tree, label, head.as_ref(), &draft.address, &part)? {
                 Ok(landed) => {
                     staged.gone_out(landed.extent - from);
+                    self.answer.public.stages(&draft.address, staged.width);
                     (head, tries, moved) = (Some(landed), 0, true);
                     self.answer.titled = true;
                 }
@@ -210,6 +211,7 @@ impl Run<'_> {
                             }
                             // They went out by another asking, or by another run.
                             staged.gone_out(now.extent - from);
+                            self.answer.public.stages(&draft.address, staged.width);
                             (head, moved) = (Some(now), true);
                             self.answer.titled = true;
                         }
@@ -230,15 +232,15 @@ impl Run<'_> {
         let Some(head) = head else { return };
         self.answer.record = Some(head.record.clone());
         self.answer.public.reaches(&plan.source.entries, &plan.words, head.extent, &|k| plan.told_path(k));
-        let files = plan.source.entries.len() as u64;
-        self.seat.public(self.answer.public.files, files);
+        let public = &self.answer.public;
+        self.seat.public(public.files.unwrap_or_default(), plan.source.entries.len() as u64);
     }
 
     /// Reads the owner's lines again where one let something pass that is still to go
     /// out, and ends the run where it does no more. What went out by a line since
     /// taken back stops nothing: to stop there would save nothing (PUB-2851).
     fn lines_still_stand(&mut self, plan: &Plan, judged: &mut Judged) -> Result<(), Stop> {
-        let out = self.answer.public.words;
+        let out = self.answer.public.words.unwrap_or_default();
         if judged.let_pass().iter().all(|one| plan.has_gone_out(&one.place, out)) {
             return Ok(());
         }

@@ -40,7 +40,9 @@ use super::checks::rule_of;
 use super::ended::Out;
 use super::goes_on::Found;
 use super::proof::Proof;
+use super::public::Of;
 use super::signed::Head;
+use super::stands::Far;
 use super::staging::{Draft, Stood};
 use super::uploads::Again;
 use super::{Act, Ending, Next, Run, Step, Stop, Word};
@@ -51,13 +53,11 @@ use crate::board::Health;
 use crate::leak_gate::Answer as Judged;
 use crate::publication::StoredIspan;
 use crate::tree::home::{self, Listed};
-use crate::tree::plan::editions::Words;
 use crate::tree::plan::public::taken_out_later;
-use crate::tree::plan::said::Struck;
 use crate::tree::plan::whole::RecordWords;
 use crate::tree::plan::Plan;
 use crate::tree::read::{home_of, Asked, Statement};
-use crate::tree::source::{shown, Content, Origin, Source};
+use crate::tree::source::{shown, Content, Origin};
 use crate::tree::state::Tree;
 
 /// What a yes is given to, and what goes out under it.
@@ -94,8 +94,7 @@ pub(super) enum Way {
 impl Run<'_> {
     /// Makes a published import, goes on with one, or shows its plan.
     pub(super) fn publishes(&mut self, health: &Health) -> Result<(), Stop> {
-        self.answer.public.publishes = true;
-        self.answer.public.trusts_its_machine = health.body["auth"]["local_trust"].as_bool();
+        self.answer.public.import = Of::AProject;
         let mut before: Option<Box<Plan>> = None;
         let Planned { plan, words, resumes } = loop {
             let Way::Do(planned) = self.way_to_publish(health)? else { return Ok(()) };
@@ -227,8 +226,7 @@ impl Run<'_> {
                 (Draft { address, stands: 0, as_of: minted }, super::parts::Staged::default())
             }
         };
-        self.answer.public.draft = Some(draft.address.clone());
-        self.answer.public.staged = staged.width;
+        self.answer.public.stages(&draft.address, staged.width);
         Ok((draft, staged))
     }
 
@@ -269,7 +267,9 @@ impl Run<'_> {
             let before = plan.clone();
             if let Some(publishing) = &mut plan.ground.publishing {
                 let stated = self.trees()?;
-                publishing.others = Ok(self.others(&stated, plan.of_commit.as_deref(), &plan.label)?);
+                let others = self.others(&stated, plan.of_commit.as_deref(), &plan.label)?;
+                self.answer.public.alone = others.iter().all(|other| other.commit.is_none() || other.commit != plan.of_commit);
+                publishing.others = Ok(others);
             }
             let digest = plan.digest().map_err(|lacks| Stop::NotRead(format!("what the yes was given to is not known whole any more: {}", lacks.join("; "))))?;
             if self.yes.as_ref() == Some(&digest) {
@@ -308,7 +308,9 @@ impl Run<'_> {
         let entries = &plan.source.entries;
         let of = entries.iter().filter(|entry| matches!(entry.content, Content::File { .. })).count() as u64;
         let found = self.found(tree, 0, plan, words)?;
-        self.answer.public.pages = found.documents.iter().flatten().count() as u64;
+        // Every page that a name leads to, those of a run beside this one too.
+        self.answer.public.pages = Some(found.named);
+        let mut stand = found.documents.iter().flatten().count() as u64;
         for (k, entry) in entries.iter().enumerate() {
             let path = super::look::path_words(plan, words, k);
             match &entry.content {
@@ -317,8 +319,9 @@ impl Run<'_> {
                     self.publish_file(tree, &words.of(at.start, at.end - at.start), &path, *executable)?;
                     self.made.files += 1;
                     self.made.names += 1 + u64::from(*executable);
-                    self.answer.public.pages += 1;
-                    self.seat.came(self.answer.public.pages, of);
+                    stand += 1;
+                    self.answer.public.pages = self.answer.public.pages.map(|pages| pages + 1);
+                    self.seat.came(stand, of);
                 }
                 Content::Symlink { .. } if found.links.path[k].is_none() => {
                     let at = &plan.words.entries[k].content;
@@ -335,6 +338,7 @@ impl Run<'_> {
         let kept = std::mem::take(&mut self.kept);
         let stands = self.found(tree, 0, plan, words)?;
         self.kept = kept;
+        self.answer.public.pages = Some(stands.named);
         let lacks: Vec<String> = (0..entries.len()).filter(|k| stands.links.path[*k].is_none()).map(|k| plan.told_path(k)).collect();
         if !lacks.is_empty() {
             return Err(Stop::Mismatched { files: lacks, stands: true });
@@ -356,19 +360,19 @@ impl Run<'_> {
 
     // ── what an earlier run left ──────────────────────────────────────
 
-    /// Reads what stands of the published import `listed`, which stopped.
+    /// Reads what a run needs to go on with the published import `listed`, which stopped
+    /// and has come so `far`: to nothing that leads to its record, where that is `None`.
     ///
     /// # Errors
     ///
-    /// [`Stop::Refused`] where nothing can go on with it; what fails of a read.
-    pub(super) fn resumes(&mut self, listed: &Listed) -> Result<Resumes, Stop> {
+    /// [`Stop::GivenUp`] where it is on its account's list no more; [`Stop::Refused`]
+    /// where nothing can go on with it; what fails of a read.
+    pub(super) fn resumes(&mut self, listed: &Listed, far: Option<Far>) -> Result<Resumes, Stop> {
         let address = &listed.tree.address;
         let no = |what: &str| Stop::before(format!("The import of {address} cannot be gone on with: {what}. The way that is left is to give it up."), Next::Abandon { tree: address.clone() });
-        let record = listed.record.clone().ok_or_else(|| no("nothing leads to its record"))?;
-        let designation = home::designated_by(&self.reader(), &listed.tree)?.into_iter().next().ok_or_else(|| no("its designation is not there"))?;
-        let head = self.head_of(&record)?;
+        let Far { head, draft } = far.ok_or_else(|| no("nothing leads to its record"))?;
+        let designation = home::designated_by(&self.reader(), &listed.tree)?.into_iter().next().ok_or(Stop::GivenUp)?;
         let statement = self.values(&head.member, 0, 1)?.pop().and_then(|value| String::from_utf8(value).ok()).ok_or_else(|| no("its record does not begin with a statement"))?;
-        let draft = self.draft_of(&record)?;
         Ok(Resumes { tree: listed.tree.clone(), designation, head, draft, statement })
     }
 
@@ -381,23 +385,6 @@ impl Run<'_> {
         let holds_the_first = |span: &StoredIspan| span.document().as_deref() == Some(record) && span.first <= 1 && 1 < span.reach();
         let links = self.reader().every(Asked { to: Some(&first), ty: &[T_CORRESPONDENCE], ..Asked::default() }, |link, value| own(link) && value.typed_exactly(T_CORRESPONDENCE) && value.to.iter().filter_map(StoredIspan::of).any(|span| holds_the_first(&span)))?;
         Ok(links.into_iter().next().and_then(|(link, _)| home_of(&link).map(str::to_string)))
-    }
-
-    /// Notes in the answer what is public of the stopped import that `resumes` is of,
-    /// whose record holds `source` as `words` lays it out.
-    pub(super) fn stands_so_far(&mut self, resumes: &Resumes, source: &Source, words: &Words) -> Result<(), Stop> {
-        self.answer.public.publishes = true;
-        let struck = Struck::scan(self.own.beside(Some(self.token)), source.entries.iter().map(|entry| entry.path.as_bytes()));
-        self.answer.public.reaches(&source.entries, words, resumes.head.extent, &|k| struck.over(&shown(source.entries[k].path.as_bytes())));
-        self.answer.public.draft.clone_from(&resumes.draft);
-        let links = self.reader().every_in(std::slice::from_ref(&resumes.tree.address), &[frames::T_PATH])?;
-        self.answer.public.pages = links.len() as u64;
-        if let Some(draft) = &resumes.draft {
-            let stands = self.draft(draft)?.stands;
-            let own: u64 = self.arranged(draft, stands)?.spans.iter().filter(|span| span.document().as_deref() == Some(draft)).map(|span| span.width).sum();
-            self.answer.public.staged = own;
-        }
-        Ok(())
     }
 
     /// Goes by the record of the stopped `listed`: its options, its name and its
@@ -430,6 +417,7 @@ impl Run<'_> {
             let count = |made: super::Made| format!("{} pages, {} of the links that name them and {} of the pieces", made.files, made.names, made.pieces);
             said.push(format!("Found from the run before: the project, its record as far as it was public and {}. Made by this one: {}.", count(self.kept), count(self.made)));
         }
+        said.extend(self.answer.public.made_again().map(|line| format!("{line} The project's state names one for each file.")));
         said.push(match &read.reference {
             Some(reference) => format!("It follows {}: a commit there comes in when somebody runs `skep sync`, which this build does not have yet. While it follows that branch no change can be begun in it in skep.", shown(reference)),
             None => "It follows no branch, and is changed in skep.".to_string(),

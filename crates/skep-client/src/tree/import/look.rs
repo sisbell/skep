@@ -164,7 +164,7 @@ impl Run<'_> {
     /// its address.
     pub(super) fn link(&mut self, form: Result<Form, FormFault>) -> Result<String, Stop> {
         let form = form.map_err(|fault| uncomposed(&fault))?;
-        if self.answer.public.publishes {
+        if self.answer.public.publishes() {
             return self.signed_link(&form);
         }
         Ok(self.mint(&form.frame)?.0)
@@ -194,7 +194,7 @@ impl Run<'_> {
                 }
                 None => {
                     let id = self.id();
-                    let made = self.link(piece(tree, self.answer.public.publishes, &names, Some(&id)))?;
+                    let made = self.link(piece(tree, self.answer.public.publishes(), &names, Some(&id)))?;
                     self.made.pieces += 1;
                     made
                 }

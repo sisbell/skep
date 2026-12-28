@@ -22,11 +22,17 @@ enum Of {
     AStart,
     AContinue,
     AGivingUp,
+    /// The line that began an import that stopped, typed again.
+    TheSameLine,
 }
 
 /// Runs each act with its `n`th request going wrong, for every `n` there is.
 fn at_each_request(wrong: Wrong) {
-    for of in [Of::AStart, Of::AContinue, Of::AGivingUp] {
+    at_each_request_of(wrong, &[Of::AStart, Of::AContinue, Of::AGivingUp]);
+}
+
+fn at_each_request_of(wrong: Wrong, acts: &[Of]) {
+    for of in acts.iter().copied() {
         let cases = each(|n| at_the_request(wrong, of, n));
         assert!(cases >= if wrong.writes { if of == Of::AGivingUp { 1 } else { 6 } } else { 12 }, "{of:?} made {cases} requests");
     }
@@ -59,6 +65,7 @@ fn at_the_request(wrong: Wrong, of: Of, n: usize) -> bool {
     });
     let answer = match of {
         Of::AStart | Of::AContinue => agreed(&bench, &wanted, judge).0,
+        Of::TheSameLine => bench.made_as(&wanted, judge, &mut owner(&bench)).0,
         Of::AGivingUp => {
             let (which, plain) = (Stopped::Of(wanted.source.clone()), bench.board());
             let yes = abandon(&plain, &which, None, &Settings::default(), &mut owner(&bench).at(&plain)).digest.expect("a digest");
@@ -70,6 +77,11 @@ fn at_the_request(wrong: Wrong, of: Of, n: usize) -> bool {
     let Some((line, frame)) = met.lock().unwrap().clone() else { return false };
     let what = format!("{of:?}, request {n}, {line}: {:?} {:#?}", answer.ending, answer.said);
     is_so(&bench, of, &answer, since, &frame, &what);
+    // A line that is back by then is read by once more, unless the very first request
+    // reached no board.
+    let out_of_reach = line.contains("/health") && !answer.said[0].starts_with("No session was opened");
+    let is_read = wrong.cut || out_of_reach || !answer.document()["public"]["positions"].is_null();
+    assert!(is_read || matches!(answer.ending, Ending::Unchanged | Ending::Done), "{what}");
     follows(&bench, &folder, of, &answer, since, &what);
     true
 }
@@ -83,6 +95,7 @@ fn is_so(bench: &Bench, of: Of, answer: &Ended, since: u64, frame: &Value, what:
         Ending::Unknown => assert!(is_a_write(frame) && answer.next == Some(Next::Trees) && said.contains("is not known"), "{what}"),
         Ending::Stopped => assert_eq!(answer.exit_code(), if answer.wrote { 3 } else { 4 }, "{what}"),
         Ending::Done => assert!(of == Of::AGivingUp && listed(bench).is_empty(), "{what}"),
+        Ending::Refused if of == Of::TheSameLine => assert!(!answer.wrote, "{what}"),
         Ending::Refused | Ending::Mismatched | Ending::Restated => panic!("nothing was to be judged: {what}"),
     }
     if whole {
@@ -91,10 +104,7 @@ fn is_so(bench: &Bench, of: Of, answer: &Ended, since: u64, frame: &Value, what:
     assert!(answer.next_line().is_none_or(|line| !line.contains("--yes")), "{what}");
     let document = answer.document();
     assert_eq!(document["sentence"], json!(answer.said[0]), "{what}");
-    if of != Of::AGivingUp && !matches!(answer.ending, Ending::Landed | Ending::Unchanged) {
-        if answer.ending == Ending::Stopped && whole || of == Of::AContinue && !answer.wrote {
-            return;
-        }
+    if !matches!(answer.ending, Ending::Landed | Ending::Unchanged | Ending::Done) && !whole {
         tells_what_is_public(bench, answer, since, what);
     }
 }
@@ -138,6 +148,32 @@ fn follows(bench: &Bench, folder: &Path, of: Of, answer: &Ended, since: u64, wha
 #[test]
 fn a_public_line_that_is_cut_before_a_request_is_told_as_it_is() {
     alone_of(module_path!(), "a_public_line_that_is_cut_before_a_request_is_told_as_it_is", || at_each_request(Wrong { fate: || Fate::NotSent, cut: true, writes: false }));
+}
+
+/// The one request alone is lost.
+const LOST_ALONE: Wrong = Wrong { fate: || Fate::NotSent, cut: false, writes: false };
+
+/// ONE READ THAT IS LOST LEAVES NO WORD UNTOLD THAT IS PUBLIC. What a continue has not
+/// read by then it looks for once more, so none of its answers says that nothing is.
+#[test]
+fn a_continue_that_loses_one_read_tells_what_is_public() {
+    alone_of(module_path!(), "a_continue_that_loses_one_read_tells_what_is_public", || at_each_request_of(LOST_ALONE, &[Of::AContinue]));
+}
+
+/// The same of a giving up.
+#[test]
+fn a_giving_up_that_loses_one_read_tells_what_is_public() {
+    alone_of(module_path!(), "a_giving_up_that_loses_one_read_tells_what_is_public", || at_each_request_of(LOST_ALONE, &[Of::AGivingUp]));
+}
+
+/// The same of the line that began the import, typed again; and where no later read
+/// arrives either it says that it was not read.
+#[test]
+fn the_same_line_that_loses_a_read_tells_what_is_public_or_that_it_was_not_read() {
+    alone_of(module_path!(), "the_same_line_that_loses_a_read_tells_what_is_public_or_that_it_was_not_read", || {
+        at_each_request_of(LOST_ALONE, &[Of::TheSameLine]);
+        at_each_request_of(Wrong { cut: true, ..LOST_ALONE }, &[Of::TheSameLine]);
+    });
 }
 
 /// It is cut once the request was carried out.

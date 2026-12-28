@@ -1,5 +1,5 @@
 //! Tells the program which commit it is built from, for the records it writes
-//! (TREE-RECORD-1726).
+//! (TREE-RECORD-1726). `skepd`'s build takes this file for its own.
 //!
 //! `SKEP_GIT_SHA` says it where the build sets it, as a release's does. Else
 //! git is asked, where these sources stand in a repository of their own and
@@ -10,8 +10,10 @@
 use std::path::Path;
 use std::process::Command;
 
-fn main() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+pub fn main() {
+    // Cargo runs this in the package's own folder. The folder that it was compiled in
+    // may be another, where two checkouts share what is built.
+    let workspace = Path::new("../..");
     println!("cargo:rerun-if-env-changed=SKEP_GIT_SHA");
     // What is built, and what git says of it.
     for watched in ["crates", "Cargo.toml", "Cargo.lock", ".git/HEAD", ".git/index", ".git/refs"] {
@@ -23,7 +25,7 @@ fn main() {
     let commit = match std::env::var("SKEP_GIT_SHA") {
         // A commit with a word behind it is that of a tree that was changed.
         Ok(named) => Some(named).filter(|named| !named.is_empty() && named.bytes().all(|byte| byte.is_ascii_hexdigit())),
-        Err(_) => asked(&workspace),
+        Err(_) => asked(workspace),
     };
     println!("cargo:rustc-env=SKEP_BUILT_FROM={}", commit.unwrap_or_default());
 }

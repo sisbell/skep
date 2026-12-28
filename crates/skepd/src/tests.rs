@@ -24,9 +24,8 @@ fn help_is_an_answer_not_an_exit() {
 /// with what follows it unread as what follows `--help` is; among the
 /// daemon's flags it is refused naming the form, never called unknown; the
 /// line is `skepd <crate version> (<commit>)`, the version
-/// `CARGO_PKG_VERSION`'s and the commit `SKEP_GIT_SHA`'s at build time —
-/// `unknown` where the build set none, which this suite's build never does;
-/// and the usage names the flag.
+/// `CARGO_PKG_VERSION`'s and the commit the one that was built, or that none
+/// holds it; and the usage names the flag.
 #[test]
 fn version_is_an_answer_not_an_exit() {
     let asked = parse_command(argv(&["--version"])).expect("--version is not an error");
@@ -47,7 +46,7 @@ fn version_is_an_answer_not_an_exit() {
         format!(
             "skepd {} ({})",
             env!("CARGO_PKG_VERSION"),
-            option_env!("SKEP_GIT_SHA").unwrap_or("unknown")
+            BUILT_FROM
         )
     );
     assert!(

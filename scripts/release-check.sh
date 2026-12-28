@@ -75,8 +75,8 @@ tar -xzf "$ARCHIVE" -C "$TMP" || fail "could not unpack $NAME"
 
 # THE FOUR, each run: `<binary> <version> (<commit>)` on stdout, exit 0,
 # the name its own, and every line's version and commit the first line's.
-# A commit of `unknown` is a build that set no SKEP_GIT_SHA, which no
-# release build is.
+# A commit of `unknown`, or `of no commit`, is a build that set no
+# SKEP_GIT_SHA, which no release build is.
 VERSION=""
 COMMIT=""
 for b in skepd skep skep-mcp skep-provision; do
@@ -98,7 +98,7 @@ for b in skepd skep skep-mcp skep-provision; do
   [ "$c" = "$COMMIT" ] || fail "$b was built from commit $c where skepd was built from $COMMIT"
   pass "$line"
 done
-[ "$COMMIT" != "unknown" ] || fail "the binaries name no commit: built with SKEP_GIT_SHA unset"
+[ "$COMMIT" != "unknown" ] && [ "$COMMIT" != "of no commit" ] || fail "the binaries name no commit: built with SKEP_GIT_SHA unset"
 
 # THE NAME: the archive is named for the version its binaries carry.
 case $STEM in

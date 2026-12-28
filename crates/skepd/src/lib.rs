@@ -184,7 +184,7 @@ pub use skep_core::codec::JsonCodec;
 pub use server::{
     bind, body_cap, embed, serve, serve_bound, Body, Daemon, DaemonError, EmbedError, Fetch,
     HttpRequest, IndexNotReady, JournalReclamation, Listener, Peer, ReclaimingRoot, Reply, Routed,
-    Skepd, StartOptions, DEFAULT_PORT, DEFAULT_WORKERS, MIN_WORKERS, REGISTRY_ROOT_PREFIX,
+    Skepd, StartOptions, BUILT_FROM, DEFAULT_PORT, DEFAULT_WORKERS, MIN_WORKERS, REGISTRY_ROOT_PREFIX,
     UNIVERSAL_HEADERS,
 };
 /// Which arm of the parse set a setting, `skep-util`'s, re-exported too.

@@ -3484,8 +3484,7 @@ impl fmt::Display for Base {
 /// checkpoint format {SKC4} and world format {0x…}; built with {features}`
 /// — the build's version and commit as `skepd --version` names them
 /// (`CARGO_PKG_VERSION`, the workspace's one, which every build between two
-/// releases shares, and the commit the build named through `SKEP_GIT_SHA`,
-/// `unknown` where it named none), the three format stamps this build opens
+/// releases shares, and [`BUILT_FROM`]), the three format stamps this build opens
 /// under, each from its constant and never a literal here — the kernel's
 /// journal and checkpoint stamps ([`JOURNAL_FORMAT`], [`CHECKPOINT_FORMAT`])
 /// as the kernel's own refusal spells a stamp, four ASCII bytes, and the
@@ -3504,6 +3503,18 @@ impl fmt::Display for Base {
 /// `Class::Open` through [`say_open_line`].
 struct VersionLine;
 
+/// The commit that this daemon was built from, as `skepd --version` and its first line
+/// name it, or that no commit holds what was built (OPS-1421, OPS-1031).
+///
+/// It is what `skep --version` says of the same build, in the same words: the build
+/// script of both is one. Where `SKEP_GIT_SHA` names no commit, as a release rehearsed
+/// over a changed tree has it, it is what that says.
+pub const BUILT_FROM: &str = match (env!("SKEP_BUILT_FROM"), option_env!("SKEP_GIT_SHA")) {
+    (commit, _) if !commit.is_empty() => commit,
+    (_, Some(named)) if !named.is_empty() => named,
+    _ => "of no commit",
+};
+
 impl fmt::Display for VersionLine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -3511,7 +3522,7 @@ impl fmt::Display for VersionLine {
             "version {} ({}); this build reads journal format {}, checkpoint format {} and world \
              format {:#018x}; built with {}",
             env!("CARGO_PKG_VERSION"),
-            option_env!("SKEP_GIT_SHA").unwrap_or("unknown"),
+            BUILT_FROM,
             JOURNAL_FORMAT.escape_ascii(),
             CHECKPOINT_FORMAT.escape_ascii(),
             WORLD_FORMAT,

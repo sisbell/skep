@@ -856,8 +856,8 @@ fn the_leftover_files_line_names_the_cause_what_stands_and_what_clears_it() {
 
 /// THE VERSION LINE's WORDS (`operations.md` §3.4 step 6's gap, closed),
 /// pinned whole: the build's version — the workspace's one,
-/// `CARGO_PKG_VERSION` — and its commit, `SKEP_GIT_SHA`'s at build time and
-/// `unknown` where the build set none, as `skepd --version` names them, so
+/// `CARGO_PKG_VERSION` — and its commit, or that none holds it
+/// (`BUILT_FROM`), as `skepd --version` names them, so
 /// two builds of one version are told apart on the stream; and the three
 /// format stamps this build reads, the kernel's two as text and the engine's
 /// as its refusal renders it. The stamps are SPELLED here, and the literals
@@ -886,7 +886,7 @@ fn the_version_line_names_the_build_and_the_three_formats_it_reads() {
             "version {} ({}); this build reads journal format SKJ4, checkpoint format SKC4 and \
              world format 0x534b505700000001; built with {built}",
             env!("CARGO_PKG_VERSION"),
-            option_env!("SKEP_GIT_SHA").unwrap_or("unknown")
+            BUILT_FROM
         )
     );
     assert_eq!(

@@ -389,10 +389,11 @@ with a README and the two license texts:
 
 Each answers `--version` with the crate version and the commit it was
 built from — `skepd 0.1.0 (a1b2c3d4e5f6)`. In a developer's own build
-`skep` names the commit of the clone it was built in, or `(of no commit)`
-where the clone has changes that none holds, as the records it writes do;
-the other three answer `(unknown)`. Check a download before running anything
-from it:
+`skepd` and `skep` name the commit of the clone they were built in, or
+`(of no commit)` where the clone has changes that none holds, as the records
+that `skep` writes do; the other two answer `(unknown)`. The daemon says the
+same in its first line at each start. Check a download before running
+anything from it:
 
 ```
 scripts/release-check.sh skep-0.1.0-aarch64-apple-darwin.tar.gz SHA256SUMS

@@ -1040,7 +1040,7 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
       ```
 
       `{commit}` tells two builds of one version apart, and reads
-      `unknown` where the build named none. Then `{features}` lists
+      `of no commit` where no commit holds what was built. Then `{features}` lists
       `observe`, `client` and `test-hooks`, in that order, or reads
       `no optional feature`. Step 1's build reads `observe`. A binary
       you run never names `test-hooks` (step 1).

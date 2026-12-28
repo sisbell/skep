@@ -62,6 +62,7 @@ use skep_util::source::Source;
 // programs' defaults are written to meet it — `skep-mcp`'s `SKEPD_URL`,
 // `skep-dev serve --own`'s `--port` — and their suites read it there.
 use skepd::{
+    BUILT_FROM,
     bind, serve_bound, tools, AuthOptions, Daemon, JournalReclamation, MediaOptions, NodePrefix,
     Origin, StartOptions, DEFAULT_LIMIT_FLOOR_BYTES, DEFAULT_LIMIT_SHARE, DEFAULT_PORT,
     DEFAULT_WORKERS, DESIGNATION, MIN_WORKERS, REGISTRY_ROOT_PREFIX, STORE_DIR,
@@ -773,17 +774,16 @@ enum Command {
 
 /// Returns the version line (`--version`): `skepd <crate version> (<commit>)`.
 ///
-/// It names the version Cargo compiled in, and the commit the build named
-/// through `SKEP_GIT_SHA`, `unknown` where it named none, which a
-/// developer's own build never does. Both are read at compile time, so the
-/// run consults no file and no variable; the release scripts set the
-/// variable and hold the four shipped binaries to one version and one
-/// commit. A pure value the unit suite pins.
+/// It names the version Cargo compiled in and the commit that was built, or
+/// that none holds it ([`BUILT_FROM`]). Both are read at compile time, so the
+/// run consults no file and no variable; a release's scripts hold the four
+/// shipped binaries to one version and one commit. A pure value the unit suite
+/// pins.
 fn version_line() -> String {
     format!(
         "skepd {} ({})",
         env!("CARGO_PKG_VERSION"),
-        option_env!("SKEP_GIT_SHA").unwrap_or("unknown")
+        BUILT_FROM
     )
 }
 

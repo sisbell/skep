@@ -684,8 +684,7 @@ fn a_held_port_refuses_in_milliseconds_with_the_bind_line_and_creates_no_directo
 
 /// THE VERSION LINE ON THE REAL BINARY: `skepd --version` prints ONE line
 /// on stdout — `skepd <crate version> (<commit>)`, the version this test's
-/// own `CARGO_PKG_VERSION` and the commit `SKEP_GIT_SHA` named at build
-/// time, `unknown` where it named none, which the gate's build never does
+/// own `CARGO_PKG_VERSION` and the commit that was built, or that none holds it
 /// — nothing on stderr, exit 0; and it answers under a variable the
 /// daemon's own line refuses (`SKEPD_PORT` set to no port) and under
 /// `SKEPD_PORTS`, a name the daemon does not read, consulting no
@@ -696,7 +695,7 @@ fn the_version_line_is_one_line_on_stdout_under_any_environment() {
     let expected = format!(
         "skepd {} ({})\n",
         env!("CARGO_PKG_VERSION"),
-        option_env!("SKEP_GIT_SHA").unwrap_or("unknown")
+        skepd::BUILT_FROM
     );
     for refused_port in [None, Some("no port")] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_skepd"));
@@ -817,7 +816,7 @@ fn the_registry_root_under_the_reclaiming_default_stops_before_the_directory_is_
 /// stderr line is `open: version {v} ({commit}); this build reads journal
 /// format {SKJ4}, checkpoint format {SKC4} and world format {0x…}; built
 /// with {features}` — `{v}` this build's `CARGO_PKG_VERSION` and `{commit}`
-/// its `SKEP_GIT_SHA`, the two exactly as `skepd --version` names them, the
+/// its `BUILT_FROM`, the two exactly as `skepd --version` names them, the
 /// three stamps spelled FROM THE CRATES' CONSTANTS, the kernel's two as text
 /// and the engine's as its refusal renders it, and `{features}` the optional
 /// features the binary under test was built with: `observe` and `client` as
@@ -841,7 +840,7 @@ fn the_open_says_its_version_and_the_formats_it_reads_first_then_its_directory()
         "version {} ({}); this build reads journal format {}, checkpoint format {} and world \
          format {:#018x}; built with {}",
         env!("CARGO_PKG_VERSION"),
-        option_env!("SKEP_GIT_SHA").unwrap_or("unknown"),
+        skepd::BUILT_FROM,
         skep_kernel::JOURNAL_FORMAT.escape_ascii(),
         skep_kernel::CHECKPOINT_FORMAT.escape_ascii(),
         skep_engine::WORLD_FORMAT,

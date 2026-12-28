@@ -102,6 +102,7 @@ fn version_is_one_data_line_and_opens_no_socket() {
         let commit = [env!("SKEP_BUILT_FROM"), option_env!("SKEP_GIT_SHA").unwrap_or_default()].into_iter().find(|commit| !commit.is_empty());
         format!("{program} {} ({})\n", env!("CARGO_PKG_VERSION"), commit.unwrap_or("of no commit"))
     };
+    assert!(line("skepd").contains(&format!("({})", skepd::BUILT_FROM)), "the daemon of one build says the same: {}", skepd::BUILT_FROM);
     let dead = [("SKEP_BOARD", "http://127.0.0.1:1")];
     for at in [&["--version"][..], &["health", "--version"]] {
         let r = skep(at, &dead, None);

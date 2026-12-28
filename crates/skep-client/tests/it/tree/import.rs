@@ -766,8 +766,8 @@ fn a_looks_record_names_no_file_and_nothing_else_of_the_folder_moves() {
     fs::remove_file(folder.join("a.txt")).expect("it goes");
     put(&folder.join("run.sh"), b"#!/bin/sh\nexec false\n");
     let before = all_of(&folder);
-    let wanted = ExportWanted { tree: None, at: State::Current, into: Where::Folder(folder.clone()) };
-    let answer = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1 }), &wanted, &mut Unattended, &System);
+    let wanted = ExportWanted { tree: None, at: State::Current, into: Where::Folder(folder.clone()), settings: Settings::default() };
+    let answer = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1, account: ACCOUNT.to_string() }), &wanted, &mut Unattended, &System);
     assert_eq!(answer.exit_code(), 3, "{:?}", answer.said);
     let said = answer.said.join("\n");
     assert!(said.contains(&tree) && said.contains("Export the look into a new folder") && said.contains(&format!("`skep import {} --private`", folder.display())), "{said}");

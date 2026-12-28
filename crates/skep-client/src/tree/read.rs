@@ -440,14 +440,13 @@ impl fmt::Display for Refusal {
             Refusal::Broken { snapshot, fault } => write!(f, "the state {snapshot} is not well formed: {fault}"),
             Refusal::NoState { tree, reached } => {
                 write!(f, "the tree {tree} has no state: ")?;
-                let give_up = format!("`skep import --abandon --tree {tree}`");
                 match (reached, reached.stopped()) {
                     (Reached::TakenBack { at: Some(at) }, _) => write!(f, "its owner took its snapshot back, at position {at}"),
                     (Reached::TakenBack { at: None }, _) => f.write_str("its owner took its snapshot back"),
                     // Nothing of the tree says what it was made of, so no
                     // import can go on with it (TREE-RECORD-1430).
-                    (Reached::Tree, Some(stopped)) => write!(f, "its import stopped {stopped}, or still goes on. To give it up, {give_up}"),
-                    (_, Some(stopped)) => write!(f, "its import stopped {stopped}, or still goes on. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were. `skep trees` gives the line. To give it up, {give_up}"),
+                    (Reached::Tree, Some(stopped)) => write!(f, "its import stopped {stopped}, or still goes on"),
+                    (_, Some(stopped)) => write!(f, "its import stopped {stopped}, or still goes on. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were"),
                     (_, None) => f.write_str("none of its snapshots is honored"),
                 }
             }

@@ -133,7 +133,7 @@ fn a_working_folder_names_its_own_settings_wherever_in_it_the_line_is_typed() {
     let first = in_folder(&stand, &within, &[&tree, "--board", &stand.at], &[]);
     let out = within.join("project");
     assert_eq!(rows(&first, &format!("done {state}")), ["written    a.txt", "written    src/b.txt", "written    src/deep/c.txt"], "a new folder, called what the tree is");
-    assert!(first.err.contains("The folder is output") && first.err.contains("a look, for reading") && first.err.contains("`skep import <folder> --published`"), "{}", first.err);
+    assert!(first.err.contains("The folder is output") && first.err.contains("a look, for reading") && first.err.contains(&format!("`skep import <folder> --published --board {} ", stand.at)), "{}", first.err);
 
     let src = out.join("src");
     fs::remove_file(out.join("a.txt")).unwrap();

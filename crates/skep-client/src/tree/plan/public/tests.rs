@@ -28,7 +28,7 @@ fn publishing() -> Publishing {
 /// The ground of a plan that `publishing` is told of.
 fn ground(publishing: Publishing) -> Ground {
     Ground {
-        board: Some(Named { origin: "http://127.0.0.1:4000".to_string(), chain: Some("ab".repeat(32)) }),
+        board: Some(Named { origin: "http://127.0.0.1:4000".to_string(), reached_at: "http://127.0.0.1:4000".to_string(), chain: Some("ab".repeat(32)) }),
         readers: Ok(Vec::new()),
         trees: Ok(Vec::new()),
         publishing: Some(publishing),
@@ -373,7 +373,7 @@ fn a_digest_stands_for_all_that_the_yes_is_given_to() {
         ("the bound on a part", digest(&Asked { told: Told { account: Ok(ACCOUNT.to_string()), ..told_of(999, 1_000) }, ..asked(publishing()) }.plan(main()))),
     ];
     let board = |origin: &str, chain: String| {
-        let ground = Ground { board: Some(Named { origin: origin.to_string(), chain: Some(chain) }), ..ground(publishing()) };
+        let ground = Ground { board: Some(Named { origin: origin.to_string(), reached_at: "http://127.0.0.1:4000".to_string(), chain: Some(chain) }), ..ground(publishing()) };
         digest(&Asked { ground, ..asked(publishing()) }.plan(main()))
     };
     others.push(("the board", board("http://127.0.0.1:4000", "cd".repeat(32))));
@@ -430,7 +430,7 @@ fn a_plan_that_lacks_an_answer_or_holds_a_secret_has_no_digest() {
     assert!(why(&Asked { told: Told { bound: Err(failed()), ..told() }, ..asked(publishing()) }.plan(main())).contains("the board's bound"));
     let ground_of = |board| Ground { board, ..ground(publishing()) };
     assert!(why(&Asked { ground: ground_of(None), ..asked(publishing()) }.plan(main())).contains("which board"));
-    assert!(why(&Asked { ground: ground_of(Some(Named { origin: "http://127.0.0.1:4000".to_string(), chain: None })), ..asked(publishing()) }.plan(main())).contains("which board"));
+    assert!(why(&Asked { ground: ground_of(Some(Named { origin: "http://127.0.0.1:4000".to_string(), reached_at: "http://127.0.0.1:4000".to_string(), chain: None })), ..asked(publishing()) }.plan(main())).contains("which board"));
 
     let secret = crate::leak_gate::tests::throwaway_key(crate::leak_gate::tests::KEYS[2]);
     let entry = || file("a.txt", secret.as_bytes());
@@ -492,7 +492,7 @@ fn a_folders_plan_says_what_a_commits_does_and_what_the_folder_becomes() {
         silent(&plain, part);
     }
     // A later state goes out from a commit, or from a copy: this folder is one project's.
-    assert!(line(&clean, "Meanwhile a later state goes out").contains("--git HEAD --published") && line(&plain, "Meanwhile a later state goes out").contains("`skep import <the copy> --published`"));
+    assert!(line(&clean, "Meanwhile a later state goes out").contains("--git HEAD --published") && line(&plain, "Meanwhile a later state goes out").contains("`skep import <the copy> --published --board http://127.0.0.1:4000`"));
     // Which folder it is the yes is given to too, and nothing public says it.
     let elsewhere = Folder { key: crate::tree::source::folder::Key::of(b"/elsewhere/made"), ..crate::tree::plan::tests::plain() };
     assert_ne!(asked(publishing()).plan(source(Origin::Folder(elsewhere), two_files())).digest(), plain.digest());
@@ -552,5 +552,5 @@ fn what_head_does_not_hold_is_refused_with_both_ways_on() {
     assert!(meant.digest().is_ok());
     let later = meant.another_of_the_folder();
     assert!(later.starts_with("a commit of the whole repository that it is a part of (`skep import /somewhere/made/src --git HEAD --published --exclude /src/x.txt"), "{later}");
-    assert!(later.contains("by a copy of this folder at another path, without its `.skep-folder` (`skep import <the copy> --published --exclude /x.txt"), "{later}");
+    assert!(later.contains("by a copy of this folder at another path, without its `.skep-folder` (`skep import <the copy> --published --allow-dirty --exclude /x.txt") && later.contains("--per-byte b.bin --board http://127.0.0.1:4000`)"), "{later}");
 }

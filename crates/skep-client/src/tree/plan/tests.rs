@@ -29,7 +29,7 @@ use crate::tree::source::commit::{Branches, Committed, NamedBy};
 use crate::tree::source::folder::{self, By, Folder, Head, Key, Listing, WorkTree};
 use crate::tree::source::tests::{away_from_the_machine_in, bytes, commit_all, excluding, folder_of, git, no_rule, paths, put, put_all, repository, why};
 use crate::tree::source::{commit, Content, Entry, Idle, Origin, Source, Unreached};
-use crate::tree::typed::{Settings, Typed};
+use crate::tree::typed::{Besides, Settings, Typed};
 use crate::tree::state::{NameFault, Tree};
 
 /// The commit the made sources name.
@@ -133,9 +133,11 @@ impl Asked {
         if self.published && ground.publishing.is_none() {
             ground.publishing = Some(Publishing::nothing(NO_BOARD, Ok(Branches::default())));
         }
+        // A variable names the board, so most lines do not.
+        let settings = Settings { besides: Besides { board: Some("http://127.0.0.1:4000".to_string()), ..Besides::default() }, ..Settings::default() };
         let typed = match &source.origin {
-            Origin::Folder(folder) => Typed::over(&folder.real, None, Settings::default()),
-            Origin::Commit(read) => Typed::over(&read.root, Some(&read.commit), Settings::default()),
+            Origin::Folder(folder) => Typed::over(&folder.real, None, settings),
+            Origin::Commit(read) => Typed::over(&read.root, Some(&read.commit), settings),
         };
         plan(source, &Terms { published: self.published, rule: &self.rule, label: &self.label, ground: &ground, typed: &typed, commit: self.built_from, own: NO_SECRETS.beside(None), lines: &self.lines, named: self.named }, self.told.clone(), &self.before, &self.bounds)
     }
@@ -1042,7 +1044,7 @@ fn the_plan_of_an_act_says_the_board_the_readers_and_what_stands() {
     let state = |at| Came::Finished { snapshot: format!("1.1.0.7.0.4.0.2.{at}"), at: Some(at) };
     let look = listed(4, false, Some("made"), state(61));
     let ground = Ground {
-        board: Some(Named { origin: "http://127.0.0.1:4000".to_string(), chain: Some("ab".repeat(32)) }),
+        board: Some(Named { origin: "http://127.0.0.1:4000".to_string(), reached_at: "http://127.0.0.1:4000".to_string(), chain: Some("ab".repeat(32)) }),
         readers: Ok(vec![Grantee::Account(parse_address("1.1.0.9").expect("an address")), Grantee::Privashed]),
         trees: Ok(vec![listed(6, false, None, Came::Short(Reached::Tree)), listed(8, true, Some("theirs"), state(70)), look.clone()]),
         unread: vec![(listed(9, false, Some("odd"), state(80)), "its statement is no JSON object".to_string())],

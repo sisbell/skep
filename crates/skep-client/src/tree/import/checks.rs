@@ -28,6 +28,7 @@ use super::public::Of;
 use super::staging::Row as ListRow;
 use super::stands::{told_without_a_session, Far};
 use super::uploads::uploaded;
+use super::working::Look;
 use super::{Act, Answer, Begun, Checked, Ending, Next, Opened, Run, Seat, SourceAt, Wanted, Way, is_a_name, NAME_BYTES, PLACES, WAITS};
 use crate::address::{account_of, doc_1_of};
 use crate::allow::Lines;
@@ -69,6 +70,9 @@ pub(super) fn imported(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets,
         Act::Continue => Of::NotRead,
         _ => Of::ALook,
     };
+    if let Some(board) = board {
+        answer.typed.dials(board.dialed());
+    }
     planned_or_made(board, wanted, own, seat, filesystem, answer)
 }
 
@@ -116,11 +120,11 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
         let made = plain_plan(None, wanted, own, &stores, Told::nothing(NONE), Ground::nothing(NONE), &mut answer);
         return done(answer, wanted.act, made);
     };
-    let named = || Named { origin: board.dialed().to_string(), chain: None };
+    let named = |reached_at: String| Named { origin: board.dialed().to_string(), reached_at, chain: None };
     let (health, session) = match open(board, seat) {
         Ok(opened) => opened,
         Err(none) if planned => {
-            let NoSession { uploads, trusts_its_machine, claimant, why, stop } = *none;
+            let NoSession { uploads, trusts_its_machine, claimant, reached_at, why, stop } = *none;
             let mut unread = None;
             let bound = match claimant {
                 Some(claimant) => EditionBound::read(board, &claimant).map_err(|halt| {
@@ -131,7 +135,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
                 None => Err(why.clone()),
             };
             let told = Told { uploads, bound, trusts_its_machine, ..Told::nothing(&why) };
-            let made = plain_plan(Some(board), wanted, own, &stores, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut answer);
+            let made = plain_plan(Some(board), wanted, own, &stores, told, Ground { board: Some(named(reached_at)), ..Ground::nothing(&why) }, &mut answer);
             return done(answer, wanted.act, made.and_then(|()| unanswered(stop)).and_then(|()| unread.map_or(Ok(()), |why| Err(Stop::not_known(&why)))));
         }
         Err(none) => {
@@ -145,6 +149,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
     let (made, mut answer) = loop {
         answer.public.trusts_its_machine = said_of_itself(&health).1.ok();
         let mut run = Run::new(board, &session, wanted, own, seat, filesystem, answer);
+        run.reached = Some((health.venue(board.dialed()).map_err(|halt| halt.in_a_line()), health.reached_at(board.dialed())));
         let again = said_yes_to.is_some();
         if again {
             run.yes = said_yes_to.take();
@@ -189,7 +194,7 @@ fn planned_or_made(board: Option<&Board>, wanted: &Wanted, own: &OwnSecrets, sea
             let why = format!("a read of the board's got no answer ({})", stop.said());
             let mut again = Answer { halt: None, line: answer.line.clone(), public: answer.public.anew(), board: answer.board.clone(), ..Answer::new(answer.typed.clone(), Some(wanted)) };
             let told = Told { account: Ok(session.account.clone()), ..Told::nothing(&why) };
-            match plain_plan(Some(board), wanted, own, &stores, told, Ground { board: Some(named()), ..Ground::nothing(&why) }, &mut again) {
+            match plain_plan(Some(board), wanted, own, &stores, told, Ground { board: Some(named(health.reached_at(board.dialed()))), ..Ground::nothing(&why) }, &mut again) {
                 Ok(()) => done(again, wanted.act, Err(Stop::not_known(&why))),
                 refused => done(again, wanted.act, refused),
             }
@@ -242,7 +247,10 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, set
         answer.gave_no_kind = true;
         answer.of_a_folder = matches!(source, SourceAt::Folder(_));
         answer.own_name = Some(answer.typed.name());
-        answer.board = board.map(|board| board.dialed().to_string());
+        if let Some(board) = board {
+            answer.typed.dials(board.dialed());
+            answer.board = Some(board.dialed().to_string());
+        }
         answer
     };
     let mut answer = anew();
@@ -250,6 +258,7 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, set
         return ended(answer, act, stop).told(own.beside(None));
     }
     let mut not_asked = None;
+    let mut asked = false;
     if let (Some(board), SourceAt::Folder(folder)) = (board, source) {
         // Another board's record is met below, by nothing but a read.
         let is_anothers = std::fs::canonicalize(folder).ok().and_then(|at| record::own(&at).ok().flatten()).is_some_and(|config| !of_this_board(board, &config).unwrap_or(true));
@@ -262,9 +271,12 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, set
                 let ended_by = run.goes_on_with_no_kind(&health);
                 let Run { answer: so_far, .. } = run;
                 match ended_by {
-                    Ok(true) => return so_far.told(own.beside(None)),
+                    Ok(Look::Ended) => return so_far.told(own.beside(None)),
                     Err(stop) => return ended(so_far, act, stop).told(own.beside(None)),
-                    Ok(false) => answer = anew(),
+                    Ok(look) => {
+                        asked = matches!(look, Look::None);
+                        answer = anew();
+                    }
                 }
             }
             Some(Err(none)) => not_asked = Some(none.why),
@@ -275,11 +287,17 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, set
         let (SourceAt::Folder(folder) | SourceAt::Commit { folder, .. }) = source;
         let folder = resolved(folder)?;
         let Some((at, config)) = record::nearest(&folder)? else {
+            // What stands on a board is said only where one was asked.
+            let none = if asked { "no tree stands at this folder" } else { "neither this folder nor one above it has a record that names a tree" };
             let mut said = vec![format!(
-                "This line gives no kind, and no tree stands at this folder to bring its files into. `--private` makes a private tree of them, a look: {} can read it, and what it brings in stays on this board for good. `--published` makes a project of them that everyone reads, for good: it shows its plan first, and waits for a yes.",
+                "This line gives no kind, and {none} to bring its files into. `--private` makes a private tree of them, a look: {} can read it, and what it brings in stays on the board for good. `--published` makes a project of them that everyone reads, for good: it shows its plan first, and waits for a yes.",
                 who_reads(None)
             )];
+            let of_a_folder = matches!(source, SourceAt::Folder(_));
             said.extend(not_asked.as_ref().map(|why| format!("Whether a project of yours was made of this folder was not asked: {why}.")));
+            if board.is_none() && of_a_folder {
+                said.push(format!("Whether a project of yours was made of this folder was not asked, since no board was named: `{}` asks, and where one was, says which and writes the folder's record again.", answer.typed.with_no_record().into_the_tree()));
+            }
             return Err(Stop::Refused { said, then: Then::Nothing });
         };
         answer.tree = Some(config.tree.clone());
@@ -289,7 +307,7 @@ pub fn without_a_kind(board: Option<&Board>, source: &SourceAt, plans: bool, set
             return Err(Stop::refused(format!("{} is the folder of the tree {}, and whether that is a look was not asked: no board was named (`--board`, or SKEP_BOARD).", shown(at.as_os_str().as_encoded_bytes()), config.tree)));
         };
         writes_in(board, &at, &config, &answer.typed)?;
-        Err(into_a_tree(&at, &config))
+        Err(into_a_tree(&at, &config, &answer.typed))
     })();
     let stop: Result<(), Stop> = stop;
     done(answer, act, stop).told(own.beside(None))
@@ -414,10 +432,10 @@ fn published(reader: &Reader<'_>, at: &Path, config: &Config) -> Result<bool, St
 /// names the tree, what would bring the files here into it, and how another is made all
 /// the same. Nothing comes next by itself. An export there is named where skep writes the
 /// folder's files, and nowhere else: of any other it would be refused.
-pub(super) fn into_a_tree(at: &Path, config: &Config) -> Stop {
+pub(super) fn into_a_tree(at: &Path, config: &Config, typed: &Typed) -> Stop {
     let tree = &config.tree;
     let exports = if config.base.is_some() || config.going.is_some() {
-        format!(" `skep export {tree} {}` brings the folder to the tree's state, and loses nothing that was edited here.", crate::sheet::shell_path(at))
+        format!(" `{}` brings the folder to the tree's state, and loses nothing that was edited here.", typed.exports(tree, at, None))
     } else {
         String::new()
     };
@@ -438,6 +456,8 @@ pub(super) struct NoSession {
     trusts_its_machine: Result<bool, String>,
     /// The account that claimed it.
     claimant: Option<String>,
+    /// The origin that others reach it at.
+    reached_at: String,
     /// The reason, for a plan.
     why: String,
     /// The stop an act comes to.
@@ -448,13 +468,14 @@ pub(super) struct NoSession {
 pub(super) fn open(board: &Board, seat: &mut dyn Seat) -> Result<(Health, Opened), Box<NoSession>> {
     let health = board.health().map_err(|halt| {
         let why = format!("the board gave no answer that reads ({})", halt.in_a_line());
-        Box::new(NoSession { uploads: Err(why.clone()), trusts_its_machine: Err(why.clone()), claimant: None, why, stop: Stop::halt(halt) })
+        Box::new(NoSession { uploads: Err(why.clone()), trusts_its_machine: Err(why.clone()), claimant: None, reached_at: board.dialed().to_string(), why, stop: Stop::halt(halt) })
     })?;
     let (uploads, trusts_its_machine) = said_of_itself(&health);
+    let reached_at = health.reached_at(board.dialed());
     let Some(claimant) = health.claimant().map(str::to_string) else {
         let why = "this board has not been claimed, so no account can import into it yet".to_string();
         let stop = Stop::refused(format!("This board has not been claimed, so no account can import into it yet. On a board of your own `skep claim --board {}` claims it.", board.dialed()));
-        return Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: None, why, stop }));
+        return Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: None, reached_at, why, stop }));
     };
     match seat.session() {
         Ok(session) => Ok((health, session)),
@@ -466,7 +487,7 @@ pub(super) fn open(board: &Board, seat: &mut dyn Seat) -> Result<(Health, Opened
                 Stop::Lost(halt) => Stop::NotRead(format!("no session was opened: {}", halt.in_a_line())),
                 stop => stop,
             };
-            Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: Some(claimant), why, stop }))
+            Err(Box::new(NoSession { uploads, trusts_its_machine, claimant: Some(claimant), reached_at, why, stop }))
         }
     }
 }
@@ -745,7 +766,8 @@ impl Run<'_> {
                 None
             }
         });
-        Ground { board: Some(Named { origin: self.board.dialed().to_string(), chain }), readers, trees, unread: Vec::new(), stored: BTreeSet::new(), older_look, publishing: None }
+        let reached_at = self.reached.as_ref().map_or_else(|| self.board.dialed().to_string(), |(_, at)| at.clone());
+        Ground { board: Some(Named { origin: self.board.dialed().to_string(), reached_at, chain }), readers, trees, unread: Vec::new(), stored: BTreeSet::new(), older_look, publishing: None }
     }
 
     /// Returns the account's trees, as [`Run::trees`] reads them: those that this run read
@@ -808,7 +830,7 @@ impl Run<'_> {
             return Err(self.no_look_in_a_projects_folder(at, standing, &listed));
         }
         if let Some((at, config)) = a_projects {
-            return Err(into_a_tree(&at, &config));
+            return Err(into_a_tree(&at, &config, &self.answer.typed));
         }
         // A stopped one of the same source, before a finished one.
         let stopped = self.latest_stopped(&of_it)?;

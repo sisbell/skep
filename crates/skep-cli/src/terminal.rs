@@ -315,6 +315,10 @@ impl Person for Terminal {
         moment::say(self, &m.0);
     }
 
+    fn may_name_the_store(&self) -> bool {
+        true
+    }
+
     fn label(&mut self, m: Public<LabelBox>) -> Result<String, Abandoned> {
         moment::label(self, m.0)
     }

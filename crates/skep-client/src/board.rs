@@ -711,10 +711,10 @@ impl Venue {
     }
 
     /// Says to whoever is about to have an account there that one can publish on
-    /// it, and who can read what is.
-    pub fn published_here(self) -> String {
+    /// it, by `line`, and who can read what is.
+    pub fn published_here(self, line: &str) -> String {
         let never = if matches!(self, Venue::Notebook { .. }) { " The notebook is never part of the public world." } else { "" };
-        format!("you can publish on this board, a page or a whole project (`skep import <folder> --published`, which shows its plan first): {}, and it can never be taken back.{never}", self.who_reads())
+        format!("you can publish on this board, a page or a whole project (`{line}`, which shows its plan first): {}, and it can never be taken back.{never}", self.who_reads())
     }
 }
 

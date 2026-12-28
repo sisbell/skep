@@ -39,7 +39,7 @@ use crate::allow::Lines;
 use crate::board::Health;
 use crate::derive::walk_to_set;
 use crate::leak_gate::Own;
-use crate::sheet::{shell_path, shell_word};
+use crate::sheet::shell_word;
 use crate::tree::home::{self, Came, Listed, Unstated};
 use crate::tree::plan::afterwards::NOT_YET;
 use crate::tree::plan::editions::EditionBound;
@@ -52,6 +52,7 @@ use crate::tree::source::commit::{branches_of, holds, named_with_its_branch, Bra
 use crate::tree::source::folder::{By, Head, Key, WorkTree};
 use crate::tree::source::{shown, Origin, Source};
 use crate::tree::statement as word;
+use crate::tree::typed::Options;
 
 /// Gives `source` the branch that its tree is to follow, or none.
 pub(super) fn following(source: &mut Source, reference: Option<Vec<u8>>) {
@@ -408,7 +409,9 @@ impl Run<'_> {
             let (SourceAt::Folder(folder) | SourceAt::Commit { folder, .. }) = &self.wanted.source;
             if named_with_its_branch(folder, reference).is_ok_and(|(stands, _)| stands != commit) {
                 let at = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
-                said.push(format!("That branch stands at another commit. A project of it beside this one: `skep import {} --git {} --published`, which shows its plan first.", shell_path(&at), shell_word(reference)));
+                let options = Options { published: true, rule: &self.wanted.rule, name: self.wanted.name.as_deref(), reference: None, proof: None, allow_dirty: false };
+                let line = self.answer.typed.over_folder(&at).over_revision(&shell_word(reference)).makes(options, false);
+                said.push(format!("That branch stands at another commit. A project of it beside this one: `{line}`, which shows its plan first."));
             }
         }
         if has("--exclude") || has("--per-byte") {

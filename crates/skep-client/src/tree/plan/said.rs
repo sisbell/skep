@@ -180,14 +180,15 @@ impl Plan {
         };
         // The owner's key is in this store only where this account's owner it is.
         let own = self.lines.owner.as_ref().map(ToString::to_string).as_ref() == self.told.account.as_ref().ok();
+        let another = if own { None } else { self.ground.board.as_ref().map(|board| board.reached_at.as_str()) };
         let line = match &self.source.origin {
             Origin::Folder(folder) => {
                 let at = if spelled { folder.real.join(path) } else { folder.real.clone() };
-                self.typed.allows(at.to_str()?, None, own)
+                self.typed.allows(at.to_str()?, None, another)
             }
             Origin::Commit(read) => {
                 let path = if spelled { format!("{}{path}", if path.starts_with('-') { "./" } else { "" }) } else { ".".to_string() };
-                format!("cd {} && {}", shell_word(read.root.to_str()?), self.typed.allows(&path, Some(&read.commit), own))
+                format!("cd {} && {}", shell_word(read.root.to_str()?), self.typed.allows(&path, Some(&read.commit), another))
             }
         };
         (self.struck().over(&line) == line).then_some(line)
@@ -373,7 +374,12 @@ impl Plan {
                 if let Some(first) = named.get_mut(..1) {
                     first.make_ascii_uppercase();
                 }
-                let waits = if self.read_at_once_by().is_empty() { "" } else { " What was read by then no end of the grant takes back, so this import waits for a yes. To let nothing of it be read so, end the grant first: `skep share --list` names it, and `skep share --revoke <the grant>` ends it." };
+                let waits = if self.read_at_once_by().is_empty() {
+                    String::new()
+                } else {
+                    let [lists, ends] = self.typed.grants();
+                    format!(" What was read by then no end of the grant takes back, so this import waits for a yes. To let nothing of it be read so, end the grant first: `{lists}` names it, and `{ends}` ends it.")
+                };
                 Some(format!("{named} {} a grant of this whole account and can read the look from its first word.{waits}", told(readers.len() as u64, "holds", "hold")))
             }
         }

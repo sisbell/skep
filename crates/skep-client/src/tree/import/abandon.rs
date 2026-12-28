@@ -60,6 +60,7 @@ pub fn abandon(board: &Board, which: &Stopped, yes: Option<&str>, settings: &Set
     };
     let wanted = Wanted { source, published: false, rule: Rule::default(), name: None, act: Act::Continue, settings: settings.clone(), built_from: None, reference: None, yes: yes.map(str::to_string), proof: None, allow_dirty: false };
     let mut answer = Answer::new(typed, None);
+    answer.typed.dials(board.dialed());
     if let Stopped::Tree(tree) = which {
         answer.by_tree = Some(tree.clone());
     }
@@ -288,8 +289,8 @@ impl Run<'_> {
             said.push(format!(
                 "Which files' words are among them is not known from here: the line that names the commit, `{}`, says it.",
                 match statement.as_ref().and_then(|statement| statement.commit.as_deref()) {
-                    Some(commit) => format!("skep import <a clone that holds it> --git {commit} --abandon"),
-                    None => "skep import <folder> --git <commit> --abandon".to_string(),
+                    Some(commit) => self.answer.typed.over_words("<a clone that holds it>").over_commit(commit).gives_up(),
+                    None => self.answer.typed.over_words("<folder>").over_revision("<commit>").gives_up(),
                 }
             ));
         }

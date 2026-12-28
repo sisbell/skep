@@ -774,13 +774,18 @@ impl Answer {
             Next::Without(patterns) => self.line.as_ref().map(|line| typed.makes_without(line.options(), line.act == Act::Plan, patterns)),
             Next::Continue => Some(typed.goes_on()),
             Next::Abandon { tree } => Some(typed.gives_up_tree(tree)),
-            Next::Begin => self.begun.as_ref().map(|begun| typed.makes(Options { reference: begun.reference.as_deref().filter(|_| !self.of_a_folder), ..self.options_of(begun) }, false)),
+            Next::Begin => self.begins_by(typed),
             Next::Trees => Some(typed.trees()),
             Next::Bind { account, principal } => Some(typed.binds(account, *principal)),
             Next::Claim => Some(typed.claims()),
             Next::Look(at) => Some(typed.looks_at(at)),
             Next::Export { tree, folder, at } => Some(typed.exports(tree, folder, Some(at))),
         }
+    }
+
+    /// Returns the line that begins the import anew, by the settings of `typed`.
+    fn begins_by(&self, typed: &Typed) -> Option<String> {
+        self.begun.as_ref().map(|begun| typed.makes(Options { reference: begun.reference.as_deref().filter(|_| !self.of_a_folder), ..self.options_of(begun) }, false))
     }
 
     /// Returns the line that this run was given, by the settings of `typed`.
@@ -919,9 +924,9 @@ impl Answer {
         // Of a folder that is a commit the line reads the commit, and no folder is made a
         // working one by it (SOURCE-CLIENT-1110).
         let no_folder = if self.of_a_folder && self.begun.as_ref().is_some_and(|begun| begun.published) && self.commit.is_some() {
-            " The project that it makes is of that commit and has no working folder: `skep export <its address> <a new folder>` makes one."
+            format!(" The project that it makes is of that commit and has no working folder: `{}` makes one.", self.typed.exports_one_anew("its address"))
         } else {
-            ""
+            String::new()
         };
         let here = match (self.begun.as_ref().filter(|begun| begun.published), self.of_a_folder) {
             (None, _) => String::new(),
@@ -1173,8 +1178,10 @@ struct Run<'r> {
 static RUNS: AtomicU64 = AtomicU64::new(0);
 
 impl<'r> Run<'r> {
-    fn new(board: &'r Board, opened: &'r Opened, wanted: &'r Wanted, own: &'r OwnSecrets, seat: &'r mut dyn Seat, filesystem: &'r dyn Filesystem, answer: Answer) -> Run<'r> {
+    fn new(board: &'r Board, opened: &'r Opened, wanted: &'r Wanted, own: &'r OwnSecrets, seat: &'r mut dyn Seat, filesystem: &'r dyn Filesystem, mut answer: Answer) -> Run<'r> {
         let Opened { token, principal, account, signer } = opened;
+        answer.typed.dials(board.dialed());
+        answer.typed.signs_in_as(*principal);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
         let stem = format!("import-{}-{now}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
         Run {

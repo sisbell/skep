@@ -98,7 +98,6 @@ use crate::board::{Board, Token};
 use crate::halt::Halt;
 use crate::hex;
 use crate::media::fetch::{FetchFault, Fetcher, TRIES};
-use crate::sheet::shell_path;
 use crate::tree::dir::{Dir, Id};
 use crate::tree::names::{Entry, File as Named, Names};
 use crate::tree::plan::said::{bytes, lasted, sentence};
@@ -107,6 +106,7 @@ use crate::tree::record::{self, take, Base, Config, Doing, Fault, File, Filesyst
 use crate::tree::snapshot::read_back;
 use crate::tree::source::shown;
 use crate::tree::state::State;
+use crate::tree::typed::{for_another, Settings, Typed};
 
 use aside::Aside;
 use disk::Seen;
@@ -173,6 +173,9 @@ pub struct Wanted {
     pub at: At,
     /// The folder.
     pub into: Where,
+    /// What stands behind each line that the answer gives to be typed: what a flag of
+    /// the line gave, or the record of the folder that it goes by.
+    pub settings: Settings,
 }
 
 /// Who an export reads as.
@@ -182,6 +185,8 @@ pub struct Reads {
     pub token: Token,
     /// The principal it was opened as, which the folder's record names.
     pub principal: u64,
+    /// The account it acts as, by which a tree is told for the caller's own.
+    pub account: String,
 }
 
 /// What an export has of whoever runs it: what they are told on the way.
@@ -346,6 +351,8 @@ pub struct Answer {
     pub by_the_board: bool,
     /// The halt that stopped it, where one did.
     pub halt: Option<Halt>,
+    /// What makes the lines that it gives to be typed.
+    pub typed: Typed,
 }
 
 impl Answer {
@@ -376,6 +383,7 @@ impl Answer {
             out_of_reach: false,
             by_the_board: false,
             halt: None,
+            typed: Typed::default(),
         }
     }
 
@@ -400,6 +408,9 @@ impl Answer {
 enum Stop {
     /// A check of this client's own, with the paths it is of.
     Refused { said: Vec<String>, paths: Vec<RefusedPath> },
+    /// The import that was to make this tree stopped, or still goes on, so it has no state:
+    /// in these words.
+    NoState { tree: String, said: String },
     /// The board refused a read, in these words.
     Board(String),
     /// No answer came.
@@ -441,6 +452,7 @@ impl From<Refusal> for Stop {
         match refusal {
             Refusal::Halt(halt) => Stop::halt(halt),
             Refusal::SessionEnded => Stop::Busy("the session has ended".to_string()),
+            Refusal::NoState { ref tree, reached } if reached.stopped().is_some() => Stop::NoState { tree: tree.clone(), said: sentence(&refusal.to_string()) },
             refusal => Stop::refused(sentence(&refusal.to_string())),
         }
     }
@@ -464,6 +476,8 @@ struct Run<'r> {
     board: &'r Board,
     token: Option<&'r Token>,
     principal: Option<u64>,
+    /// The account that the board is read as; `None` for a guest.
+    account: Option<&'r str>,
     filesystem: &'r dyn Filesystem,
     seat: &'r mut dyn Seat,
     answer: Answer,
@@ -484,8 +498,10 @@ struct Run<'r> {
 /// the folder's record says was written there, and of no other, the reads of
 /// [`Reader::each_file`], with one fetch for each that the board keeps whole.
 pub fn export(board: &Board, reads: Option<&Reads>, wanted: &Wanted, seat: &mut dyn Seat, filesystem: &dyn Filesystem) -> Answer {
-    let mut run = Run { board, token: reads.map(|reads| &reads.token), principal: reads.map(|reads| reads.principal), filesystem, seat, answer: Answer::new(), chain: None, began: false };
-    let came_to = run.exported(wanted);
+    let mut answer = Answer { typed: wanted.typed(), ..Answer::new() };
+    answer.typed.dials(board.dialed());
+    let mut run = Run { board, token: reads.map(|reads| &reads.token), principal: reads.map(|reads| reads.principal), account: reads.map(|reads| reads.account.as_str()), filesystem, seat, answer, chain: None, began: false };
+    let came_to = run.exported(wanted).map_err(|stop| run.with_its_ways(stop));
     // Whatever it came to, and whoever set them aside.
     run.tells_of_every_copy(None);
     ended(run.answer, came_to, run.began)
@@ -501,7 +517,7 @@ pub fn export(board: &Board, reads: Option<&Reads>, wanted: &Wanted, seat: &mut 
 /// (TREE-RECORD-1135).
 pub fn prove(board: &Board, reads: Option<&Reads>, tree: &str, names: &[String], folder: &Path, filesystem: &dyn Filesystem) -> Answer {
     let mut seat = Unattended;
-    let mut run = Run { board, token: reads.map(|reads| &reads.token), principal: None, filesystem, seat: &mut seat, answer: Answer::new(), chain: None, began: false };
+    let mut run = Run { board, token: reads.map(|reads| &reads.token), principal: None, account: None, filesystem, seat: &mut seat, answer: Answer::new(), chain: None, began: false };
     let came_to = run.proven(tree, names, folder);
     ended(run.answer, came_to, run.began)
 }
@@ -567,7 +583,7 @@ pub fn turned_away(said: Vec<String>, wanted: &Wanted) -> Answer {
 
 /// Ends a run that did nothing, with what the line itself says.
 fn stopped_early(wanted: &Wanted, came_to: Result<Ending, Stop>) -> Answer {
-    let mut answer = Answer { tree: wanted.tree.clone(), folder: wanted.folder(), ..Answer::new() };
+    let mut answer = Answer { tree: wanted.tree.clone(), folder: wanted.folder(), typed: wanted.typed(), ..Answer::new() };
     let kept = answer.folder.iter().flat_map(|folder| {
         let chain = chain_of_the_record(folder);
         aside::every(folder).into_iter().map(move |copy| Row::with_no_state(copy, chain.as_deref()))
@@ -587,6 +603,11 @@ pub fn record_refused(fault: &Fault) -> String {
 }
 
 impl Wanted {
+    /// Returns the lines that its answer gives, each by its settings.
+    fn typed(&self) -> Typed {
+        Typed::over(Path::new(""), None, self.settings.clone())
+    }
+
     /// Returns the folder that the line names, by its whole path; `None` where
     /// it is to be called what the tree is.
     fn folder(&self) -> Option<PathBuf> {
@@ -686,6 +707,23 @@ impl Run<'_> {
         Reader::new(self.board, self.token)
     }
 
+    /// Returns `stop` with the lines by which a tree whose import stopped is gone on with
+    /// and given up, where that is what it is: to its owner by the settings of this line,
+    /// and to anybody else as the owner would type them, who reaches the board where others
+    /// do.
+    fn with_its_ways(&self, stop: Stop) -> Stop {
+        let Stop::NoState { tree, said } = stop else { return stop };
+        let own = account_of(&tree).is_some_and(|account| self.account == Some(&account));
+        let (lists, gives_up) = if own {
+            (self.answer.typed.trees(), self.answer.typed.gives_up_tree(&tree))
+        } else {
+            let at = self.board.health().map_or_else(|_| self.board.dialed().to_string(), |health| health.reached_at(self.board.dialed()));
+            (for_another("skep trees", &at), for_another(&format!("skep import --abandon --tree {tree}"), &at))
+        };
+        let whose = if own { "" } else { " Either is typed by the owner of the tree, at their own terminal." };
+        Stop::Refused { said: vec![said, format!("`{lists}` gives the line that goes on with it, where one does. To give it up: `{gives_up}`.{whose}")], paths: Vec::new() }
+    }
+
     // ── the folder ────────────────────────────────────────────────────
 
     /// Reads the first value of the board's chain, without which no folder's
@@ -774,15 +812,16 @@ impl Run<'_> {
                 // (TREE-RECORD-1948).
                 if base.is_none() && going.is_none() && theirs == chain && self.is_published(own)? {
                     return Err(Stop::refused(format!(
-                        "{at} is the folder that your project {own} was made of, which follows a branch: git writes the files there, and no export writes among them. What brings a change in is a commit on that branch, and then `skep sync`, which this build does not have yet. For the project's own files, name a new folder: `skep export {own} <a new folder>`."
+                        "{at} is the folder that your project {own} was made of, which follows a branch: git writes the files there, and no export writes among them. What brings a change in is a commit on that branch, and then `skep sync`, which this build does not have yet. For the project's own files, name a new folder: `{}`.",
+                        self.answer.typed.exports_anew(own)
                     )));
                 }
                 // The folder that a look was made of: the person works in it,
                 // and nothing there is known for skep's.
                 if base.is_none() && going.is_none() {
                     return Err(Stop::refused(format!(
-                        "{at} is the folder that the look {own} was made of, and its files are a person's own to work in: no export writes among them. Export the look into a new folder; or, to see this folder as it now is, make another look of it: `skep import {} --private`.",
-                        shell_path(&whole)
+                        "{at} is the folder that the look {own} was made of, and its files are a person's own to work in: no export writes among them. Export the look into a new folder; or, to see this folder as it now is, make another look of it: `{}`.",
+                        self.answer.typed.looks_at(&whole)
                     )));
                 }
                 if theirs != chain {
@@ -842,13 +881,13 @@ impl Run<'_> {
             Where::Folder(folder) => return Ok(folder.clone()),
             Where::NamedIn(within) => within,
         };
-        let tree = wanted.tree.as_deref().ok_or_else(no_tree)?;
+        let tree = wanted.tree.as_deref().ok_or_else(|| no_tree(&self.answer.typed))?;
         let label = self.reader().label(tree)?.map(|label| label.text).unwrap_or_default();
         match a_folders_name(&label) {
             Some(name) => Ok(within.join(name)),
             None if label.is_empty() && self.reader().metadata(tree)?.is_none() => Err(Stop::refused(format!("No tree is at {}.", shown(tree.as_bytes())))),
-            None if label.is_empty() => Err(Stop::refused(format!("The tree {tree} has no name to call a folder by. Name the folder: `skep export {tree} <folder>`."))),
-            None => Err(Stop::refused(format!("The tree {tree} is called {}, which is no name for a new folder here. Name the folder: `skep export {tree} <folder>`.", shown(&label)))),
+            None if label.is_empty() => Err(Stop::refused(format!("The tree {tree} has no name to call a folder by. Name the folder: `{}`.", self.answer.typed.exports_anew(tree)))),
+            None => Err(Stop::refused(format!("The tree {tree} is called {}, which is no name for a new folder here. Name the folder: `{}`.", shown(&label), self.answer.typed.exports_anew(tree)))),
         }
     }
 
@@ -890,7 +929,7 @@ impl Run<'_> {
 
     /// Finds the state, and brings the folder to it.
     fn go_on_in(&mut self, wanted: &Wanted, chain: &str, taken: &Taken) -> Result<Ending, Stop> {
-        let tree = wanted.tree.clone().or_else(|| taken.record.as_ref().map(|record| record.config.tree.clone())).ok_or_else(no_tree)?;
+        let tree = wanted.tree.clone().or_else(|| taken.record.as_ref().map(|record| record.config.tree.clone())).ok_or_else(|| no_tree(&self.answer.typed))?;
         self.answer.tree = Some(tree.clone());
         self.answer.before = taken.record.as_ref().and_then(|record| record.config.base.clone());
         self.answer.halfway = taken.record.as_ref().is_some_and(|record| record.config.going.is_some());
@@ -1644,6 +1683,7 @@ fn ended(mut answer: Answer, ended: Result<Ending, Stop>, began: bool) -> Answer
             answer.refused_paths = paths;
             (Ending::Refused, said)
         }
+        Err(Stop::NoState { said, .. }) => (Ending::Refused, vec![said]),
         Err(Stop::Board(why)) => {
             answer.by_the_board = !began;
             (Ending::Refused, vec![sentence(&format!("the board refused a read: {why}"))])
@@ -1694,8 +1734,8 @@ fn takes_no_folder(path: &Path, fault: Fault) -> Stop {
 
 // ── what the act goes by ──────────────────────────────────────────────────
 
-fn no_tree() -> Stop {
-    Stop::refused("No tree is named: no folder here has a record of one. `skep export <tree> [<folder>]` writes one out, and `skep trees` lists yours.")
+fn no_tree(typed: &Typed) -> Stop {
+    Stop::refused(format!("No tree is named: no folder here has a record of one. `{}` writes one out, and `{}` lists yours.", typed.exports_one_anew("the tree's address"), typed.trees()))
 }
 
 /// Returns the refusal of a state that was not found, with what a guest may do

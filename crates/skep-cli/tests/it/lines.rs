@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
+use skep_client::store::{Binding, FileStore, KeyStore};
 
 use crate::common::{s, skep_in, Passing, Run};
 use crate::import::{committed, document_of, git, next_of, op_of, put, typed, Stand, NO_GIT_SETTINGS};
@@ -245,6 +246,219 @@ fn a_line_can_be_typed_for_whatever_a_folder_is_called() {
         has(&in_a_bash(&line("To make this import again: `"), &elsewhere), "unchanged ", 0);
         has(&in_a_bash(&line("To check the look from outside: `"), &elsewhere), "done ", 0);
     }
+}
+
+/// Each whole line that an answer gives to be typed, once: of an act that this build has,
+/// and with what it acts on.
+fn given(said: &str) -> Vec<String> {
+    const NOT_BUILT: [&str; 4] = ["skep sync", "skep relabel", "skep mv", "--replace"];
+    let mut lines: Vec<String> = said.split('`').skip(1).step_by(2).filter(|line| line.starts_with("skep ") && line.split(' ').count() > 2).map(str::to_string).collect();
+    lines.retain(|line| !NOT_BUILT.iter().any(|act| line.contains(act)));
+    lines.sort();
+    lines.dedup();
+    lines
+}
+
+/// Returns the one line of an answer that opens with `opens`.
+fn the_line(run: &Run, opens: &str) -> String {
+    let all = [&run.out[..], &run.err].concat();
+    let lines: Vec<String> = given(&all).into_iter().filter(|line| line.starts_with(opens)).collect();
+    let [one] = &lines[..] else { panic!("{opens}: {lines:#?} in {all}") };
+    one.clone()
+}
+
+fn agreed(run: &Run) -> String {
+    run.err.split("--yes=").nth(1).and_then(|rest| rest.get(..64)).unwrap_or_else(|| panic!("a digest: {run:?}")).to_string()
+}
+
+/// How many trees the owner has.
+fn trees_of(stand: &Stand) -> usize {
+    stand.asked(|board, token| skep_client::tree::home::trees(&skep_client::tree::read::Reader::new(board, Some(token)), "1.0.1").unwrap().len())
+}
+
+/// A FOLDER WHOSE `.skep-folder` WAS TAKEN OUT FINDS ITS PROJECT AGAIN by the line that its
+/// answer gave, typed as it stands in another shell: with the board and the key store
+/// named by flags or by variables that this shell has no more, and with a second account
+/// in the store by then. It writes the record anew and makes no second project. In a
+/// folder that was renamed since, and in a copy, the line that is given there makes
+/// another, as is said of it.
+#[test]
+fn a_line_for_a_folder_with_no_record_works_in_another_shell() {
+    for by_variable in [false, true] {
+        let stand = Stand::new();
+        let folder = stand.folder("project", &[("a.txt", b"one\n"), ("d/b.txt", b"two\n"), ("own.log", b"kept out\n")]);
+        let flags = ["--board", &stand.at, "--dir", s(&stand.store)];
+        let variables = [NO_GIT_SETTINGS[0], NO_GIT_SETTINGS[1], ("SKEP_BOARD", stand.at.as_str()), ("SKEP_KEYSTORE", s(&stand.store))];
+        let import = |args: &[&str]| if by_variable { skep_in(stand.dir.path(), args, &variables, None) } else { skep_in(stand.dir.path(), &[args, &flags].concat(), &NO_GIT_SETTINGS, None) };
+        let line = ["import", s(&folder), "--published", "--exclude", "*.log"];
+        let landed = import(&[&line[..], &[&format!("--yes={}", agreed(&import(&line)))]].concat());
+        has(&landed, "landed ", 0);
+
+        // A second account, by the same key: the store alone tells nobody any more whose
+        // line one is.
+        let files = FileStore::open(&stand.store);
+        let first = files.all_bindings().unwrap().into_iter().find_map(|binding| match binding {
+            Binding::Enrollment { origin, principal: 1, fingerprint, .. } => Some((origin, fingerprint)),
+            _ => None,
+        });
+        let (origin, fingerprint) = first.expect("the claim's");
+        files.bind(&Binding::Enrollment { origin, principal: 7, account: "1.0.1.7".to_string(), fingerprint }).unwrap();
+        let behind = format!(" --board {} --dir {} --principal 1", stand.at, s(&stand.store));
+        let again = the_line(&landed, "skep import . ");
+        assert_eq!(again, format!("skep import .{behind}"));
+        fs::rename(folder.join(".skep-folder"), stand.dir.path().join("out")).unwrap();
+        let found = typed(&again, &folder, &[]);
+        has(&found, "unchanged ", 0);
+        assert!(found.err.contains("This run wrote the record") && folder.join(".skep-folder/config").is_file(), "{found:?}");
+        assert_eq!(trees_of(&stand), 1);
+
+        // Of a copy without the record it is said that another project comes of it.
+        let copy = stand.folder("copy", &[("a.txt", b"one\n"), ("own.log", b"kept out\n")]);
+        let of_a_copy = the_line(&landed, "skep import <the copy> ").replace("<the copy>", s(&copy));
+        assert!(of_a_copy.contains(" --published --exclude '*.log'") && of_a_copy.ends_with(&behind), "{of_a_copy}");
+        let plan = typed(&of_a_copy, Path::new("/"), &[]);
+        assert!(plan.code == 3 && !plan.out.contains("own.log\n") && plan.err.contains("--yes="), "{plan:?}");
+
+        // Renamed, it is the project's by its record alone, and that is said beforehand.
+        let renamed = folder.with_file_name("renamed");
+        fs::rename(&folder, &renamed).unwrap();
+        let there = import(&["import", s(&renamed), "--principal", "1"]);
+        let another = the_line(&there, "skep import . ");
+        assert!(there.err.contains(&format!("`{another}` makes another project of these files")) && another.contains(" --exclude '*.log'") && another.ends_with(&behind), "{another}: {there:?}");
+        fs::remove_dir_all(renamed.join(".skep-folder")).unwrap();
+        let plan = typed(&another, &renamed, &[]);
+        let made = typed(&format!("{another} --yes={}", agreed(&plan)), &renamed, &[]);
+        has(&made, "landed ", 0);
+        assert_eq!(trees_of(&stand), 2);
+    }
+}
+
+/// EACH LINE THAT IS GIVEN NAMES ITS BOARD, where a flag gave it, whatever answer it stands
+/// in: a plan's, a landing's and a refusal's, of a folder, a commit and a look, an export's
+/// and a giving up's. With no board named there is one word more to be filled in.
+#[test]
+fn each_line_that_is_given_names_its_board() {
+    let stand = Stand::new();
+    let project = stand.folder("project", &[("a.txt", b"one\n"), ("d/b.txt", b"two\n")]);
+    let repository = stand.folder("repository", &[("a.txt", b"one\n")]);
+    let first = committed(&repository);
+    git(&repository, &["checkout", "-q", "-b", "other"]);
+    put(&repository, "a.txt", b"two\n");
+    git(&repository, &["commit", "-q", "-am", "another"]);
+    let look = stand.folder("look", &[("a.txt", b"one\n")]);
+    let mut runs = Vec::new();
+    let mut lands = |line: &[&str]| {
+        let plan = stand.import(line);
+        let landed = stand.import(&[line, &[&format!("--yes={}", agreed(&plan))]].concat());
+        has(&landed, "landed ", 0);
+        let tree = landed.out.trim_start_matches("landed ").split(".0.2.").next().unwrap().to_string();
+        runs.extend([plan, landed]);
+        tree
+    };
+    let of_a_folder = lands(&[s(&project), "--published"]);
+    let of_a_commit = lands(&[s(&repository), "--published", "--git", &first]);
+    let of_a_checkout = lands(&[s(&repository), "--published"]);
+    // Of one that stopped, with a word of it public.
+    let stopped = stand.folder("stopped", &[("a.txt", b"one\n")]);
+    committed(&stopped);
+    let line = [s(&stopped), "--published", "--git", "HEAD"];
+    let yes = format!("--yes={}", agreed(&stand.import(&line)));
+    let mut published = 0;
+    stand.under(move |_, body| {
+        published += usize::from(op_of(body) == "publish");
+        if published > 1 { Passing::Lost } else { Passing::On }
+    });
+    runs.push(stand.import(&[&line[..], &[&yes]].concat()));
+    stand.under(|_, _| Passing::On);
+    let listed = skep_in(stand.dir.path(), &["trees", "--board", &stand.at, "--dir", s(&stand.store)], &NO_GIT_SETTINGS, None);
+    let half = listed.err.lines().find_map(|line| line.trim_start_matches("skep: ").split_once(" has no state")).expect("one stopped").0.trim().to_string();
+    let written = stand.dir.path().join("written");
+    let made = stand.import(&[s(&look), "--private"]);
+    let private = made.out.trim_start_matches("landed ").split(".0.2.").next().unwrap().to_string();
+    runs.extend([
+        listed,
+        made,
+        stand.import(&[s(&stopped), "--published", "--git", "HEAD"]),
+        stand.import(&["--abandon", "--tree", &half]),
+        stand.import(&["--abandon", "--tree", &of_a_folder]),
+        stand.import(&[s(&project), "--private"]),
+        stand.import(&[s(&project)]),
+        stand.import(&[s(&look)]),
+        stand.import(&[s(&repository), "--published", "--git", &first, "--ref", "other"]),
+        stand.export(&[&half, s(&written)]),
+        stand.export(&[&of_a_checkout, s(&repository)]),
+        stand.export(&[&private, s(&look)]),
+        stand.export(&[&private, s(&written)]),
+        stand.export(&[]),
+    ]);
+    assert_ne!(of_a_commit, of_a_checkout);
+    let mut met = std::collections::BTreeSet::new();
+    for run in &runs {
+        for line in given(&[&run.out[..], &run.err].concat()) {
+            assert!(line.contains(&format!(" --board {}", stand.at)), "{line}: {run:?}");
+            met.insert(line);
+        }
+    }
+    for act in ["skep import --abandon", "skep import .", "skep import <the copy>", "skep import <folder>", "skep import <a", "skep export <its", "skep export <the", "skep trees --board"] {
+        assert!(met.iter().any(|met| met.starts_with(act)), "{act} is among them: {met:#?}");
+    }
+
+    // To somebody else the line that gives it up is its owner's, who has the board alone in
+    // common with them.
+    let nowhere = stand.folder("nowhere", &[]);
+    let stranger = skep_in(&nowhere, &["export", &half, "there", "--board", &stand.at], &[NO_GIT_SETTINGS[0], NO_GIT_SETTINGS[1], ("HOME", s(&nowhere)), ("SKEP_PRINCIPAL", "")], None);
+    assert!(stranger.code == 3 && stranger.err.contains("Either is typed by the owner of the tree"), "{stranger:?}");
+    assert_eq!(given(&stranger.err), [format!("skep import --abandon --tree {half} --board {}", stand.at), format!("skep trees --board {}", stand.at)]);
+
+    // A plan that asks no board says which word is lacking; the line of a plan lacks none.
+    let plan = skep_in(stand.dir.path(), &["import", s(&stopped), "--published", "--dry-run"], &NO_GIT_SETTINGS, None);
+    let lines = given(&[&plan.out[..], &plan.err].concat());
+    assert!(lines.len() > 3 && lines.iter().all(|line| line.contains(" --board <the board's address>")), "{lines:#?}");
+}
+
+/// A CLAIM GIVES THE LINE THAT PUBLISHES, whole but for the folder: the board that was
+/// claimed, and the key store where the claim's own line named one. It works in a shell
+/// that knows of neither.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn the_line_that_a_claim_gives_publishes_a_folder() {
+    use crate::common::{on_a_terminal_typing, shell_word, spawn};
+
+    let dir = tempfile::tempdir().unwrap();
+    let board = spawn(&dir.path().join("board"), false);
+    let (store, at) = (dir.path().join("a store"), format!("http://127.0.0.1:{}", board.port()));
+    let made = skep_in(dir.path(), &["keygen", "--dir", s(&store), "--label", "a device"], &[], None);
+    assert_eq!(made.code, 0, "{made:?}");
+    let [out, code, a, b] = ["out", "code", "a", "b"].map(|name| dir.path().join(name));
+    let words = [env!("CARGO_BIN_EXE_skep"), "claim", "--board", &at, "--dir", s(&store), "--anchor-out", s(&a), "--anchor-out", s(&b), "--name", "a name"].map(shell_word);
+    let seen = on_a_terminal_typing(&format!("{} > {}; echo $? > {}", words.join(" "), shell_word(s(&out)), shell_word(s(&code))), "\n\n", &code);
+    assert_eq!(fs::read_to_string(&code).unwrap().trim(), "0", "{seen}");
+    let line = given(&seen).into_iter().find(|line| line.starts_with("skep import <folder>")).expect("the line that publishes");
+    put(&dir.path().join("project"), "a.txt", b"one\n");
+    let line = line.replace("<folder>", s(&dir.path().join("project")));
+    let shown = typed(&line, Path::new("/"), &[]);
+    assert!(shown.code == 3 && shown.err.contains("--yes="), "it waits for a yes alone: {shown:?}");
+    has(&typed(&format!("{line} --yes={}", agreed(&shown)), Path::new("/"), &[]), "landed 1.0.1.0.", 0);
+}
+
+/// WHAT STANDS ON A BOARD IS SAID ONLY WHERE ONE WAS ASKED: a line with no kind, in a folder
+/// of which a project was made and whose record is out, says with no board that none was
+/// asked, and gives the line that asks. A board that was asked and has no project of it is
+/// said to have none.
+#[test]
+fn a_line_with_no_kind_and_no_board_says_nothing_of_what_stands() {
+    let stand = Stand::new();
+    let folder = stand.folder("project", &[("a.txt", b"one\n")]);
+    let line = [s(&folder), "--published"];
+    has(&stand.import(&[&line[..], &[&format!("--yes={}", agreed(&stand.import(&line)))]].concat()), "landed ", 0);
+    fs::remove_dir_all(folder.join(".skep-folder")).unwrap();
+    let asked_nothing = skep_in(&folder, &["import", "."], &NO_GIT_SETTINGS, None);
+    assert!(asked_nothing.code == 3 && asked_nothing.err.contains("was not asked, since no board was named") && !asked_nothing.err.contains("no tree stands"), "{asked_nothing:?}");
+    let asks = the_line(&asked_nothing, "skep import /").replace("<the board's address>", &stand.at);
+    has(&typed(&format!("{asks} --dir {}", s(&stand.store)), Path::new("/"), &[]), "unchanged ", 0);
+    let fresh = stand.folder("fresh", &[("a.txt", b"one\n")]);
+    let none = stand.import(&[s(&fresh)]);
+    assert!(none.code == 3 && none.err.contains("no tree stands at this folder") && !none.err.contains("was not asked"), "{none:?}");
 }
 
 /// Pastes a line into a `bash` that stands at `at`: the words that hold what no

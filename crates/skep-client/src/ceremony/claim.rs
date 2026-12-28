@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use skep_identity::{Enrollment, Fingerprint};
 
-use super::say;
+use super::{publishes_a_folder, say};
 use crate::address::doc_1_of;
 use crate::board::{acked_addr, frames, Answer, Board, KeySetAnswer, Rejection, Scope, SessionBody, Opened, Token, T_CLAIM};
 use crate::ceremony::backup::{backup_moment, BackupOptions, Venue};
@@ -212,7 +212,8 @@ pub fn notebook(board: &Board, store: &FileStore, person: &mut dyn Person, opts:
     let device_label = key.label.clone();
 
     // S0′ statements before step 1 (RES-97).
-    statements_s0(person, local_trust, health.venue(board.dialed()).ok().map(|venue| venue.published_here()));
+    let line = publishes_a_folder(person, board, store);
+    statements_s0(person, local_trust, health.venue(board.dialed()).ok().map(|venue| venue.published_here(&line)));
 
     // S1 bare-0 → delegate, or the resume over the delegated account by
     // address (AUTH-5.56 boundary 1 as RES-118 amends it).

@@ -235,6 +235,11 @@ impl std::error::Error for Abandoned {}
 pub trait Person {
     /// Says a statement (public).
     fn say(&mut self, m: Public<Statement>);
+    /// Returns whether a line that is said here may name the folder that the person's
+    /// keys stand in: at their own terminal, where they type that line, and at no page.
+    fn may_name_the_store(&self) -> bool {
+        false
+    }
     /// Answers a name box (public).
     ///
     /// The box's own domain test is the walk's, which re-asks on a refusal.

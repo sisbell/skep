@@ -130,8 +130,8 @@ fn a_folder_with_somebodys_keys_at_its_top_is_refused_and_one_with_none_is_not()
     assert_eq!(landed.ending, Ending::Landed, "{:?}", landed.said);
     assert_eq!(bench.holds(landed.tree.as_deref().expect("a tree")).into_keys().collect::<Vec<_>>(), ["a.txt"]);
     assert!(all_of(&project) == before, "neither is another by then");
-    let wanted = ExportWanted { tree: landed.tree.clone(), at: State::Current, into: Where::Folder(bench.dir.path().join("out")) };
-    let out = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1 }), &wanted, &mut Unattended, &System);
+    let wanted = ExportWanted { tree: landed.tree.clone(), at: State::Current, into: Where::Folder(bench.dir.path().join("out")), settings: Settings::default() };
+    let out = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1, account: ACCOUNT.to_string() }), &wanted, &mut Unattended, &System);
     assert!(out.said.iter().any(|line| line.contains("This state leaves files out") && line.contains("what stood under a folder called `.skep`")), "{:?}", out.said);
 }
 

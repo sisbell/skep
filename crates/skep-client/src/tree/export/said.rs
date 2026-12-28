@@ -43,8 +43,9 @@ use crate::tree::plan::arm_word;
 use crate::tree::plan::said::{bytes, sentence};
 use crate::tree::read::{Found, LeftOutBy, Notice};
 use crate::tree::record::{Base, Fault, Hash, Held, Kind, CONFIG, FOLDER, NO_TREES};
-use crate::tree::source::class::{is_text, BINARY_FIRST_BYTES};
+use crate::tree::source::class::{is_text, Rule, BINARY_FIRST_BYTES};
 use crate::tree::source::shown;
+use crate::tree::typed::Options;
 
 /// A line that a person can run in the folder's root, and whether this build
 /// has the act.
@@ -484,7 +485,7 @@ impl Answer {
         }
         line += &format!(". Removed: {}.", several(self.removed.len(), "path", "paths"));
         match &self.before {
-            Some(before) if before.snapshot != state => line += &format!(" It was at {} before; to go back: `skep export --at {}` in this folder.", before.snapshot, before.snapshot),
+            Some(before) if before.snapshot != state => line += &format!(" It was at {} before; to go back: `{}` in this folder.", before.snapshot, self.typed.exports_here(&before.snapshot)),
             None if !first => line += " It was at no state before: its first export had not ended.",
             _ => {}
         }
@@ -500,7 +501,8 @@ impl Answer {
         }
         let mut lines = vec![OUTPUT.to_string()];
         if look {
-            lines.push("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files, for everyone to read: `skep import <folder> --published`, or of a git commit that holds them, with `--git <revision>`.".to_string());
+            let options = Options { published: true, rule: &Rule::default(), name: None, reference: None, proof: None, allow_dirty: false };
+            lines.push(format!("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files, for everyone to read: `{}`, or of a git commit that holds them, with `--git <revision>`.", self.typed.over_words("<folder>").makes(options, false)));
             lines.push("The tree is private, and this folder is not kept so by skep: whoever may read the folder can read the tree's files here.".to_string());
         } else if follows {
             lines.push("The tree is published, and follows a branch of a git repository: what is committed there comes in by `skep sync`, which this build does not have yet. Until it does, nothing changes the tree.".to_string());

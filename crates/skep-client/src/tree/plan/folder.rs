@@ -28,9 +28,10 @@ use super::said::against;
 use super::Plan;
 use crate::sheet::{shell_path, shell_word};
 use crate::tree::record::FOLDER;
+use crate::tree::source::class::Rule;
 use crate::tree::source::folder::{By, Folder, Head, WorkTree};
 use crate::tree::source::{shown, Origin, Source};
-use crate::tree::typed::Options;
+use crate::tree::typed::{Options, Typed};
 
 impl Plan {
     /// Returns the folder that is read as it stands; `None` where a commit is.
@@ -115,15 +116,15 @@ impl Plan {
                 "Once words go out, a stop leaves public what was published by then: first what the record says of the project, with the names of all its files, and then the files' words, in the order of their paths; then a page for each file. {} goes on from there, in this folder at this path alone, with each file whose words are not public yet as it was, and publishes no word twice.",
                 quoted(&self.typed.goes_on())
             ),
-            "Where it stops between the two, an empty page may stay listed as a project: `skep import --abandon --tree <address>` gives it up, with the address that the stop's answer gives.".to_string(),
+            format!("Where it stops between the two, an empty page may stay listed as a project: {} gives it up, with the address that the stop's answer gives.", quoted(&self.typed.gives_up_a_tree())),
         ]
     }
 
     /// Says how a later state of the folder goes out while no act changes the project
     /// (TREE-RECORD-1826): from this folder no second project is made.
     pub(in crate::tree) fn another_of_the_folder(&self) -> String {
-        let options = Options { published: true, rule: &self.rule, name: None, reference: None, proof: None, allow_dirty: false };
-        let copy = format!("a copy of this folder at another path, without its `{FOLDER}` ({})", quoted(&self.typed.over_words("<the copy>").makes(options, false)));
+        let options = Options { published: true, rule: &self.rule, name: None, reference: None, proof: None, allow_dirty: self.is_dirty() };
+        let copy = format!("a copy of this folder at another path, without its `{FOLDER}` ({})", quoted(&self.typed.with_no_record().over_words("<the copy>").makes(options, false)));
         let in_git = self.a_folder().filter(|folder| matches!(&folder.by, By::Git(WorkTree { head: Some(_), .. })));
         in_git.map_or_else(|| copy.clone(), |folder| format!("{}, or by {copy}", self.a_commit_of(folder)))
     }
@@ -161,10 +162,14 @@ pub(in crate::tree) fn is_dirty(source: &Source) -> bool {
 /// Says what a folder is once a project was made of it, following `follows` or no
 /// branch: whose its files are to write, what becomes of an edit there, and how the
 /// folder is the person's alone again (SOURCE-CLIENT-1795, SOURCE-CLIENT-1527).
-/// `tree` is the project, once it stands; `moved` is whether the folder is called
-/// otherwise, or stands elsewhere, than the one that it was made of: then its record alone
-/// leads to the project.
-pub(in crate::tree) fn becomes(at: &Path, follows: Option<&[u8]>, tree: Option<&str>, moved: bool) -> Vec<String> {
+/// `tree` is the project, once it stands, and `typed` the lines over the folder.
+///
+/// `moved` is whether the folder is called otherwise, or stands elsewhere, than the one
+/// that it was made of: then its record alone leads to the project, and what is said is by
+/// which line these files make another, that line leaving out what the project's rule
+/// does. Either line is for a folder whose record is out, and so names all that it goes by
+/// (SOURCE-CLIENT-1787, SOURCE-CLIENT-1798, SOURCE-CLIENT-1799).
+pub(in crate::tree) fn becomes(typed: &Typed, at: &Path, follows: Option<&[u8]>, tree: Option<&str>, moved: Option<(&Rule, bool)>) -> Vec<String> {
     let leaves = format!("skep leaves a folder of its own, `{FOLDER}`, in {}, of which git carries nothing, and changes no other file there.", path(at));
     let whose = match follows {
         Some(branch) => format!(
@@ -172,15 +177,19 @@ pub(in crate::tree) fn becomes(at: &Path, follows: Option<&[u8]>, tree: Option<&
             shown(branch)
         ),
         None => format!(
-            "From then on the files there are skep's to write: `skep export {} {}` brings them to the project's state. An edit made there is not taken into the project, and is not lost: an export leaves it where it has nothing new for that path, and else moves it whole to `{FOLDER}/aside` first, and names it. A new file, and one that was left out, it does not touch.",
+            "From then on the files there are skep's to write: `skep export {} {}{}` brings them to the project's state. An edit made there is not taken into the project, and is not lost: an export leaves it where it has nothing new for that path, and else moves it whole to `{FOLDER}/aside` first, and names it. A new file, and one that was left out, it does not touch.",
             tree.map_or_else(|| "<the project's address>".to_string(), shell_word),
-            shell_path(at)
+            shell_path(at),
+            typed.settings.words()
         ),
     };
-    let then = if moved {
-        "No line typed in this folder after that finds the project, which goes by the name and the path that the folder had then: `skep import . --published` makes another project of these files.".to_string()
-    } else {
-        format!("`skep import .`, typed in this folder after that with `--published` or with no kind, finds the project again and puts `{FOLDER}` back: another project of these files is made of a copy at another path.")
+    let here = typed.with_no_record().over_words(".");
+    let then = match moved {
+        Some((rule, allow_dirty)) => {
+            let options = Options { published: true, rule, name: None, reference: None, proof: None, allow_dirty };
+            format!("No line typed in this folder after that finds the project, which goes by the name and the path that the folder had then: {} makes another project of these files.", quoted(&here.makes(options, false)))
+        }
+        None => format!("{}, typed in this folder after that as it stands or with `--published`, finds the project again and puts `{FOLDER}` back: another project of these files is made of a copy at another path.", quoted(&here.into_the_tree())),
     };
     vec![leaves, whose, format!("The folder is yours alone again once `{FOLDER}` is taken out of it; the project stays as it is. {then}")]
 }

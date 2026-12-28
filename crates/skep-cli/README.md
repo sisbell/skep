@@ -411,7 +411,11 @@ refused. It is the person's alone again once `.skep-folder` is taken out. Every
 later `import` there names the project and makes neither a second one nor a look.
 Where a run was killed before it wrote that record, or it is gone, the same line
 writes it again, with nothing written on the board, unless so many files differ that
-it is most likely another folder.
+it is most likely another folder. With no kind and no board named, such a line says
+that no board was asked, and nothing of what stands on one. A line that is given for
+a folder with no such record, or for a copy without one, names the board and the
+person of the run that gave it (SOURCE-CLIENT-1787): it can be typed long after, in
+another shell.
 
 **A stop** says what is public by then, up to which file, and what stays in the
 private draft. Before a word is public the same line begins anew, and an empty

@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 
-use super::say;
+use super::{publishes_a_folder, say};
 use crate::address::{first_child, parent_account};
 use crate::board::{Board, KeySetAnswer};
 use crate::ceremony::backup::{backup_moment, AnchorArtifact, BackupOptions, Venue};
@@ -252,7 +252,8 @@ pub fn accept(board: &Board, store: &FileStore, person: &mut dyn Person, opts: &
         say(person, "AUTH-5.85", "every edit to this page, including what you later remove, is public history — and the records this page holds (your keys, the grants you issue) stand as records of their own, so removing the text one names does not remove it: the record stays in force, and the version you removed it from remains readable");
     }
     if let Ok(venue) = health.venue(board.dialed()) {
-        say(person, "PUB-1965", venue.published_here());
+        let line = publishes_a_folder(person, board, store);
+        say(person, "PUB-1965", venue.published_here(&line));
     }
     // The reply, string (vii) per arm, with `skep bind` and what skipping it
     // costs.

@@ -52,7 +52,6 @@
 //! (TREE-RECORD-1380, TREE-RECORD-1426); it waits for a yes of its own.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use super::checks::rule_of;
 use super::doing;
@@ -70,6 +69,7 @@ use super::{Act, Ending, Next, Run, Step, Stop, Word, REMADE};
 use crate::allow::Lines;
 use crate::board::{Health, Venue};
 use crate::leak_gate::Answer as Judged;
+use crate::sheet::shell_word;
 use crate::tree::home::{self, Listed};
 use crate::tree::export::a_folders_name;
 use crate::tree::plan::afterwards::{nothing_changes_it, taken_out_later};
@@ -80,7 +80,7 @@ use crate::tree::read::Statement;
 use crate::tree::record::{self, Held};
 use crate::tree::source::{shown, Content};
 use crate::tree::state::Tree;
-use crate::tree::typed::{Settings, Typed};
+use crate::tree::typed::for_another;
 
 /// What a yes is given to, and what goes out under it.
 pub(super) struct Planned {
@@ -521,7 +521,7 @@ impl Run<'_> {
         };
         let mut said = vec![format!("The project {}, {tree}, is published: {of}, whose state is {snapshot}. Its record is {}.", shown(&plan.label), self.answer.record.as_deref().unwrap_or_default())];
         match plan.a_folder() {
-            Some(folder) => said.extend(becomes(&folder.real, follows, Some(tree), false)),
+            Some(folder) => said.extend(becomes(&self.answer.typed, &folder.real, follows, Some(tree), None)),
             None => said.push(format!("Nothing was written in the repository or its folder, no `{}` among it: this project has no working folder until its files are written out.", record::FOLDER)),
         }
         if let Some(hand) = others {
@@ -555,9 +555,8 @@ impl Run<'_> {
     /// and no folder, but where what the project is called is no name for one.
     pub(super) fn tells_a_reader(&mut self, tree: &str, label: Option<&[u8]>) {
         let Some((venue, at)) = &self.reached else { return };
-        let board = Settings { board: Some(at.clone()), ..Settings::default() };
         let folder = label.and_then(a_folders_name);
-        let line = Typed::over(Path::new(""), None, board).exports_for_another(tree, if folder.is_some() { None } else { Some("project") });
+        let line = for_another(&format!("skep export {}{}", shell_word(tree), if folder.is_some() { "" } else { " project" }), at);
         let takes = format!("It takes no key and no account, only the skep command. {{who}} this line: `{line}`. It makes a folder called {} where it is typed.", folder.unwrap_or("project"));
         let name = label.map_or_else(String::new, |label| format!("{}, ", shown(label)));
         let who = match venue {

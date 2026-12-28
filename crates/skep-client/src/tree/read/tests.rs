@@ -1089,11 +1089,10 @@ fn a_question_that_finds_nothing_says_why() {
     assert_eq!(reader.current(&doc(4)), Err(Refusal::NoState { tree: doc(4), reached: Reached::Tree }));
     // Before its title nothing says what the tree was made of, so the one act
     // on it is the giving up.
-    let give_up = format!("`skep import --abandon --tree {TREE}`");
     let said = |reached: Reached| Refusal::NoState { tree: TREE.into(), reached }.to_string();
-    assert_eq!(said(Reached::Tree), format!("the tree {TREE} has no state: its import stopped before its files came in, or still goes on. To give it up, {give_up}"));
+    assert_eq!(said(Reached::Tree), format!("the tree {TREE} has no state: its import stopped before its files came in, or still goes on"));
     for (reached, where_) in [(Reached::Label, "while its files came in"), (Reached::Names, "while its files were being named"), (Reached::Pieces, "while its state was being made")] {
-        assert_eq!(said(reached), format!("the tree {TREE} has no state: its import stopped {where_}, or still goes on. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were. `skep trees` gives the line. To give it up, {give_up}"));
+        assert_eq!(said(reached), format!("the tree {TREE} has no state: its import stopped {where_}, or still goes on. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were"));
     }
     // A link typed at the parent of a step's kind is no step reached.
     scripted.land(|world| world.link(TREE, vec![], vec![span(&doc(1), 1)], vec![span("1.1.0.1.0.1.0.3.27", 1)]));

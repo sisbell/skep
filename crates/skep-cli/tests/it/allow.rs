@@ -40,6 +40,11 @@ impl Rig {
         ["--board".into(), self.ground.origin.clone(), "--dir".into(), s(&self.ground.store).into()]
     }
 
+    /// The line that takes back the line at `line`, as each answer gives it.
+    fn undoes(&self, line: &str) -> String {
+        format!("skep allow --undo {line} {}", self.settings().join(" "))
+    }
+
     /// `skep allow <args>` on pipes.
     fn piped(&self, args: &[&str]) -> Run {
         let settings = self.settings();
@@ -174,7 +179,8 @@ fn an_owner_who_was_stopped_lets_one_value_pass_and_takes_it_back() {
     }
     let answer = document(&out);
     let line = answer["line"].as_str().expect("a line").to_string();
-    assert_eq!((&answer["outcome"], &answer["kind"], &answer["undo"]), (&json!("done"), &json!("a token of GitHub's"), &json!(format!("skep allow --undo {line}"))));
+    assert_eq!((&answer["outcome"], &answer["kind"], &answer["undo"]), (&json!("done"), &json!("a token of GitHub's"), &json!(rig.undoes(&line))));
+    assert!(seen.contains(&format!("To take it back: `{}`.", rig.undoes(&line))), "{seen}");
     assert_eq!(rig.lines(), [(line.clone(), true)]);
     // Run again: nothing more is written, and no word is asked for.
     let head = rig.head();
@@ -193,7 +199,7 @@ fn an_owner_who_was_stopped_lets_one_value_pass_and_takes_it_back() {
     assert_eq!(undone.code, 0, "{undone:?}");
     let answer = document(&undone.out);
     assert_eq!((&answer["taken_back"], &answer["stopped"], &answer["kind"], &answer["places"][0]), (&json!(line), &json!(true), &json!("a token of GitHub's"), &json!(format!("draft {draft}, line 2, position 9"))));
-    let again = rig.piped(&["--undo", &line]);
+    let again = crate::import::typed(dead["undo"].as_str().expect("the line that takes it back"), Path::new("/"), &[]);
     assert_eq!((again.code, &document(&again.out)["outcome"]), (0, &json!("unchanged")), "{again:?}");
     let kept = answer_of(&rig, &draft);
     let (exit, out, _) = rig.allow(&[&draft, "--dead-since", "2026-11-03"], "allow\n");
@@ -316,7 +322,7 @@ fn twelve_of_one_kind_are_told_apart_and_one_is_picked() {
     assert_eq!((answer["let_pass"].as_array().map(Vec::len), &answer["next"]), (Some(2), &Value::Null), "{answer}");
     assert_eq!(rig.lines().iter().filter(|(_, stands)| *stands).count(), 2, "none was taken back");
     for (line, _) in rig.lines() {
-        assert!(several.err.contains(&format!("skep allow --undo {line}")), "{}", several.err);
+        assert!(several.err.contains(&rig.undoes(&line)) && several.out.contains(&rig.undoes(&line)), "{several:?}");
     }
     let (exit, out, picked) = rig.at_a_terminal(&folder, "allow", &["--undo", "keys.txt"], "2\n");
     assert_eq!((exit, &document(&out)["places"]), (0, &json!([format!("keys.txt, line 5")])), "{picked}");

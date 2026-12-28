@@ -12,14 +12,17 @@
 //!
 //! **What stands behind a line that is handed on** ([`Settings`]) is what a
 //! flag gave and what the folder's record gave, so that the line can be typed
-//! from any folder; what a variable gave holds there too, and is not spelled.
+//! from any folder; what a variable gave holds there too, and is not spelled, but in
+//! a line for where no record stands, which is to hold in another shell as well.
+
+use std::path::PathBuf;
 
 use skep_client::halt::Halt;
 use skep_client::origin::Origin;
 use skep_client::store::FileStore;
 use skep_client::tree::record::Config;
 use skep_client::tree::source::shown;
-use skep_client::tree::typed::Settings;
+use skep_client::tree::typed::{Besides, Settings};
 
 use super::{clipped, talk};
 use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE};
@@ -50,19 +53,38 @@ pub(super) fn told_apart(variable: &str, what: &str, folder: &str) -> String {
     said
 }
 
+/// Returns what the line of `c` itself gives to stand behind the lines that are handed on,
+/// and where the variables say that the keys are; `principal` is the one that it goes by.
+/// The board and the person that a variable gives are the caller's to add, since the
+/// folder's record comes first.
+///
+/// # Errors
+///
+/// A variable whose value is not UTF-8 text.
+pub(super) fn behind(c: &CommandLine, principal: Option<u64>) -> Result<Settings, Usage> {
+    let whole = |path: PathBuf| std::path::absolute(&path).unwrap_or(path);
+    let (dir, key) = (c.path("--dir").map(whole), c.path("--key").map(whole));
+    let besides = Besides {
+        dir: if dir.is_none() { c.store_by_variable()?.map(whole) } else { None },
+        key: if key.is_none() { c.key_file()?.map(whole) } else { None },
+        ..Besides::default()
+    };
+    Ok(Settings { board: c.value("--board").map(str::to_string), dir, key, principal: c.value("--principal").and(principal), besides })
+}
+
 impl Settled {
     /// Reads the settings of `c`, where `record` is what the folder it is on
     /// says of itself.
     ///
     /// # Errors
     ///
-    /// A setting that is given badly, and a record whose board is no origin.
+    /// A setting that is given badly, a variable whose value is not UTF-8 text among
+    /// them, and a record whose board is no origin.
     pub(super) fn of(c: &CommandLine, record: Option<&Config>) -> Result<Settled, Usage> {
         let (mut origin, mut principal) = (c.origin_given()?, c.principal()?);
         let (mut board_by_the_record, mut principal_by_the_record) = (false, false);
         let mut told = Vec::new();
-        let whole = |flag: &str| c.path(flag).map(|path| std::path::absolute(&path).unwrap_or(path));
-        let mut settings = Settings { board: c.value("--board").map(str::to_string), dir: whole("--dir"), key: whole("--key"), principal: c.value("--principal").and(principal), ..Settings::default() };
+        let mut settings = behind(c, principal)?;
         if let Some(config) = record {
             let theirs = shown(config.origin.as_bytes());
             let named = c.value("--board").is_some();
@@ -88,7 +110,8 @@ impl Settled {
                 principal = Some(theirs);
             }
         }
-        settings.by_variable = (origin.as_ref().filter(|_| settings.board.is_none()).map(ToString::to_string), principal.filter(|_| settings.principal.is_none()));
+        settings.besides.board = origin.as_ref().filter(|_| settings.board.is_none()).map(ToString::to_string);
+        settings.besides.principal = principal.filter(|_| settings.principal.is_none());
         Ok(Settled { origin, principal, board_by_the_record, principal_by_the_record, settings, told })
     }
 

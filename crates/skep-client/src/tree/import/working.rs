@@ -166,7 +166,7 @@ impl Run<'_> {
                 then: Then::TakenOut(at.to_path_buf()),
             });
         }
-        Err(checks::into_a_tree(at, &record.config))
+        Err(checks::into_a_tree(at, &record.config, &self.answer.typed))
     }
 
     /// Returns what a line comes to in the folder at `at`, of which the project `listed`
@@ -257,10 +257,11 @@ impl Run<'_> {
             ));
         }
         let moved = statement.key.is_some() && statement.key != key_of_source(&self.wanted.source).ok();
+        let rule = rule_of(&statement);
         if moved {
             said.push(format!("The folder was called otherwise, or stood elsewhere, when the project was made of it. Its `{}` says that it is the same one, or a copy of it.", record::FOLDER));
         }
-        said.extend(becomes(&at, statement.reference.as_deref(), Some(&address), moved));
+        said.extend(becomes(&self.answer.typed, &at, statement.reference.as_deref(), Some(&address), moved.then(|| (&rule, is_dirty(&source)))));
         let differs = !(since.changed.is_empty() && since.new.is_empty() && since.left_out.is_empty());
         if differs || !options.is_empty() {
             let mut refused = Vec::new();
@@ -317,8 +318,8 @@ impl Run<'_> {
     fn what_brings_it_in(&self, statement: &Statement, source: &Source) -> String {
         let commit = if let Origin::Folder(folder) = &source.origin { if let By::Git(tree @ WorkTree { head: Some(_), .. }) = &folder.by { Some(a_commit(&tree.prefix)) } else { None } } else { None };
         let act = if statement.reference.is_some() { "a commit on that branch, and then `skep sync`" } else { "a change made in skep that lands, or an import of these files into the project" };
-        let copy = "a copy of this folder at another path, without its `.skep`";
-        let meanwhile = commit.map_or_else(|| copy.to_string(), |commit| format!("{commit}, with `--git HEAD --published`, or {copy}"));
+        let copy = format!("a copy of this folder at another path, without its `{}`", record::FOLDER);
+        let meanwhile = commit.map_or_else(|| copy.clone(), |commit| format!("{commit}, with `--git HEAD --published`, or {copy}"));
         format!("What brings that into the project is {act}, which this build does not have yet. Meanwhile it goes out only as another project, whose every word is published again: by {meanwhile}.")
     }
 
@@ -332,33 +333,36 @@ impl Run<'_> {
         if !recorded {
             said.push(format!(
                 "The project was found by the folder's name and path alone, since no record of it stands here. It may be of a folder at this same path on another machine: then no act on it is this folder's, which comes in from another path. Where it is this folder's, `{}` writes the record again, and `--dry-run` with it shows first what it would do. It makes no look, and brings nothing of the folder into the project.",
-                self.answer.typed.into_the_tree()
+                self.answer.typed.with_no_record().into_the_tree()
             ));
         } else {
             said.push(format!("What stands is told, and nothing brought into the project, by the line with no kind: `{}`.", self.answer.typed.into_the_tree()));
         }
         let none = Rule::default();
         let options = self.answer.line.as_ref().map_or(Options { published: false, rule: &none, name: None, reference: None, proof: None, allow_dirty: false }, |line| Options { published: false, ..line.options() });
-        let line = self.answer.typed.on_board(&self.board.dialed().to_string()).over_words("<the copy>").makes(options, false);
-        said.push(format!("For a look at these files, import a copy of the folder at another path, without its `.skep`: `{line}`."));
+        let line = self.answer.typed.with_no_record().over_words("<the copy>").makes(options, false);
+        said.push(format!("For a look at these files, import a copy of the folder at another path, without its `{}`: `{line}`.", record::FOLDER));
         Stop::Refused { said, then: Then::Nothing }
     }
 
-    /// Ends a line that gives no kind over the project that stands of its folder; `false`
-    /// where none does.
+    /// Ends a line that gives no kind over the project that stands of its folder, and says
+    /// what came of the look for one.
     ///
     /// # Errors
     ///
     /// As [`Run::ends_over`]'s, and what fails of a read.
-    pub(super) fn goes_on_with_no_kind(&mut self, health: &Health) -> Result<bool, Stop> {
+    pub(super) fn goes_on_with_no_kind(&mut self, health: &Health) -> Result<Look, Stop> {
         let mut held: Option<Held> = None;
         let ended = loop {
-            let Some(working) = self.its_project(health)? else { break Ok(false) };
+            let working = match self.its_project(health)? {
+                Ok(working) => *working,
+                Err(none) => break Ok(none),
+            };
             if self.wanted.act == Act::Plan || !working.owes {
-                break self.ends_over(working, None).map(|()| true);
+                break self.ends_over(working, None).map(|()| Look::Ended);
             }
             if held.is_some() || !self.takes_the_folder(&mut held)? {
-                break self.ends_over(working, held.as_ref()).map(|()| true);
+                break self.ends_over(working, held.as_ref()).map(|()| Look::Ended);
             }
         };
         if let Some(held) = held {
@@ -367,28 +371,39 @@ impl Run<'_> {
         ended
     }
 
-    /// Returns the project that stands of the folder that the line names.
-    fn its_project(&mut self, health: &Health) -> Result<Option<Working>, Stop> {
-        let SourceAt::Folder(_) = &self.wanted.source else { return Ok(None) };
+    /// Returns the project that stands of the folder that the line names; or that none
+    /// does, or that nothing was asked of one, with nothing said of what stands then.
+    fn its_project(&mut self, health: &Health) -> Result<Result<Box<Working>, Look>, Stop> {
+        let SourceAt::Folder(_) = &self.wanted.source else { return Ok(Err(Look::NotAsked)) };
         match self.has_a_home(health) {
-            Err(Stop::Refused { .. }) => return Ok(None),
+            Err(Stop::Refused { .. }) => return Ok(Err(Look::NotAsked)),
             has_one => has_one?,
         }
         self.chain = Some(chain_of(self.board)?);
         // What stands there that no line could go by, the look for a record says.
         let (at, standing) = match self.looks_at_the_folder() {
             Ok(Some(found)) => found,
-            Ok(None) | Err(Stop::Refused { .. }) => return Ok(None),
+            Ok(None) | Err(Stop::Refused { .. }) => return Ok(Err(Look::NotAsked)),
             Err(stop) => return Err(stop),
         };
         let stated = self.trees()?;
         let key = key_of_source(&self.wanted.source)?;
         let way = match Run::made_of(&standing, &stated, &key) {
             Some((listed, statement)) => self.stands_here(&at, &standing, &listed, &statement)?,
-            None => return Ok(None),
+            None => return Ok(Err(Look::None)),
         };
-        Ok(if let Way::Stands(working) = way { Some(*working) } else { None })
+        Ok(if let Way::Stands(working) = way { Ok(working) } else { Err(Look::NotAsked) })
     }
+}
+
+/// What came of the look for the project that a folder is of, at a line that gives no kind.
+pub(super) enum Look {
+    /// The line ended over it.
+    Ended,
+    /// None stands of this folder.
+    None,
+    /// The board was not asked for one, so nobody knows.
+    NotAsked,
 }
 
 /// Returns the entry of a folder's record for a file that an import read: with no size and

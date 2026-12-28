@@ -48,8 +48,10 @@ use skep_client::person::{Confirmation, Consent, Person};
 use skep_client::sign::Signer;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree;
+use skep_client::tree::typed::{for_another, Settings, Typed};
 use skep_registry::Day;
 
+use super::settled::Settled;
 use super::{board_of, civil_date, clipped, data_verbatim, has_terminal, key_named, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::{answer, Terminal};
@@ -165,11 +167,15 @@ pub fn allow(c: &CommandLine) -> Result<(), Stop> {
     let store = store_of(c)?;
     let given = c.principal()?;
     let key_file = c.key_file()?;
+    // What stands behind each line that is given to be typed.
+    let settings = Settled::of(c, None)?.settings;
     if let Some(w) = plaintext_non_loopback_warning(board.dialed()) {
         talk(w);
     }
-    if board.health()?.claimant().is_none() {
-        return Err(no_place(NoPlace::Unclaimed, &asked));
+    let health = board.health()?;
+    let reached_at = health.reached_at(board.dialed());
+    if health.claimant().is_none() {
+        return Err(no_place(NoPlace::Unclaimed, &asked, &reached_at));
     }
     let principal = principal_or_bound(given, &store, &board)?;
     let key = select_key(key_file.as_deref(), &store, &board, principal, Purpose::Sign)?;
@@ -177,7 +183,7 @@ pub fn allow(c: &CommandLine) -> Result<(), Stop> {
     let own = store.own_secrets();
     let session = handshake(&board, Scope::Content, &*signer, principal, Site::Session)?;
     talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
-    let act = Act { board: &board, session: &session, signer: &*signer, own: &own, asked: &asked };
+    let act = Act { board: &board, session: &session, signer: &*signer, own: &own, asked: &asked, settings: &settings, reached_at: &reached_at };
     let outcome = if asked.undo { act.undo() } else { act.allow(&key_named(&key)) };
     // The session is closed on every exit; a close the board refuses speaks
     // only where the run itself passed.
@@ -190,16 +196,17 @@ pub fn allow(c: &CommandLine) -> Result<(), Stop> {
     }
 }
 
-/// Returns the refusal at an account whose own lines count for nothing.
-fn no_place(why: NoPlace, asked: &Asked) -> Stop {
+/// Returns the refusal at an account whose own lines count for nothing. The board is
+/// `reached_at` there by somebody else, whose act it may be.
+fn no_place(why: NoPlace, asked: &Asked, reached_at: &str) -> Stop {
     let undo = if asked.undo { " --undo" } else { "" };
     match why {
         NoPlace::Unclaimed => refused("this board is unclaimed, and takes no line of an owner's: claim it first, with `skep claim`. Nothing was written"),
         NoPlace::Older => refused("this board's skep is older than this one and does not know an owner's line, so nothing it holds could let a value pass. Whoever runs the board can bring it up to date. Nothing was written"),
         NoPlace::Anothers { account, owner } => refused(format!(
             "this is not account {account}'s to do: the lines that count for it are those of account {owner}, and one written here would be public for good and let nothing pass. \
-             Whoever holds a key of account {owner} does it, by `skep allow{undo} {}` at their own terminal. Nothing was written",
-            asked.typed
+             Whoever holds a key of account {owner} does it, by `{}` at their own terminal. Nothing was written",
+            for_another(&format!("skep allow{undo} {}", asked.typed), reached_at)
         )),
         NoPlace::Halt(halt) => halt.into(),
     }
@@ -221,9 +228,18 @@ struct Act<'a> {
     signer: &'a dyn Signer,
     own: &'a OwnSecrets,
     asked: &'a Asked,
+    /// What stands behind each line that is given to be typed.
+    settings: &'a Settings,
+    /// Where somebody else reaches the board.
+    reached_at: &'a str,
 }
 
 impl Act<'_> {
+    /// Returns the line that takes back the owner's line at `line`.
+    fn undoes(&self, line: &Address) -> String {
+        format!("skep allow --undo {line}{}", self.settings.words())
+    }
+
     /// Looks through what the command line names, and keeps the lines asked for.
     fn look(&self, lines: &Lines) -> Result<Values, Stop> {
         let token = self.session.token();
@@ -253,13 +269,14 @@ impl Act<'_> {
 
     /// Has the owner pick a value, tells them what follows, and writes the line.
     fn allow(&self, key: &str) -> Result<(), Stop> {
-        let place = Place::of(self.board, self.session.account()).map_err(|why| no_place(why, self.asked))?;
+        let place = Place::of(self.board, self.session.account()).map_err(|why| no_place(why, self.asked, self.reached_at))?;
         if !place.has_a_home(self.board, self.session.token())? {
             let account = place.account();
+            let typed = Typed::over(Path::new(""), None, self.settings.clone());
             let act = match makes_the_home(self.board, self.board.health()?.claimant(), account)? {
-                MakesTheHome::Claim => format!("the claim of this board was cut short before it made one: `skep claim --board {}`, typed again, finishes it", self.board.dialed()),
+                MakesTheHome::Claim => format!("the claim of this board was cut short before it made one: `{}`, typed again, finishes it", typed.claims()),
                 MakesTheHome::Hire(owner) => format!("its hire was cut short before it made one: the `skep hire` that began it, typed again by its owner {owner}, finishes it"),
-                MakesTheHome::Bind { account, principal } => format!("run `skep bind --account {account}{} --board {}` first; it makes one", principal.map_or_else(String::new, |principal| format!(" --principal {principal}")), self.board.dialed()),
+                MakesTheHome::Bind { account, principal } => format!("run `{}` first; it makes one", typed.binds(&account, principal)),
             };
             return Err(refused(format!("account {account} has no first document yet, which is where its owner's lines stand: {act}. Nothing was written")));
         }
@@ -282,7 +299,7 @@ impl Act<'_> {
         if self.asked.dead_since.is_some() && !picked.can_be_dead() {
             return Err(refused("`--dead-since` says that a secret was made useless, and nothing makes that one so. Nothing was written"));
         }
-        let unchanged = |line: &Address| answered("unchanged", line, picked, None);
+        let unchanged = |line: &Address| answered("unchanged", line, picked, None, self.undoes(line));
         if let Some(line) = picked.by.as_ref().filter(|_| self.asked.dead_since.is_none() || self.asked.dead_since == picked.dead_since) {
             talk(format!("The line {line} lets it pass already. Nothing was written."));
             return unchanged(line);
@@ -302,8 +319,8 @@ impl Act<'_> {
             }
             Written::Line { line, replaces, key } => {
                 talk(format!("The line is {line}: that value passes from now on, wherever you or an agent of yours publish it. The key of your lines stands in your private draft {key}."));
-                talk(format!("To take it back: `skep allow --undo {line}`. Keep that address: once the value is out of the text, naming the text leads to the line no more."));
-                answered("done", &line, picked, replaces.as_ref())
+                talk(format!("To take it back: `{}`. Keep that address: once the value is out of the text, naming the text leads to the line no more.", self.undoes(&line)));
+                answered("done", &line, picked, replaces.as_ref(), self.undoes(&line))
             }
         }
     }
@@ -317,7 +334,8 @@ impl Act<'_> {
                 Err(NotALine::None) => return Err(refused(format!("no owner's line stands at {line}. Nothing was written"))),
                 Err(NotALine::Anothers { owner }) => {
                     return Err(refused(format!(
-                        "the line {line} is account {owner}'s, and only its owner takes it back: whoever holds a key of account {owner} does it, by `skep allow --undo {line}`. Nothing was written"
+                        "the line {line} is account {owner}'s, and only its owner takes it back: whoever holds a key of account {owner} does it, by `{}`. Nothing was written",
+                        for_another(&format!("skep allow --undo {line}"), self.reached_at)
                     )))
                 }
             }
@@ -326,7 +344,7 @@ impl Act<'_> {
             (NoPlace::Anothers { owner, .. }, Thing::Line(line)) => refused(format!(
                 "the line {line} lets nothing pass, so there is nothing to take back: the lines that count for account {account} are those of account {owner}. Nothing was written"
             )),
-            (why, _) => no_place(why, self.asked),
+            (why, _) => no_place(why, self.asked, self.reached_at),
         })?;
         if let Thing::Line(line) = &self.asked.thing {
             return self.take_back(&place, Named::Line(line));
@@ -347,6 +365,7 @@ impl Act<'_> {
             several => {
                 talk(format!("{} values are let pass there, and one line is taken back at a time:", several.len()));
                 say_list(several, false);
+                let undo_line = |value: &Value| value.by.as_ref().map(|line| self.undoes(line)).unwrap_or_default();
                 if !has_terminal() {
                     let each: Vec<Json> = several.iter().map(|value| json!({"kind": value.told(), "places": places(value), "by": by(value), "undo": undo_line(value)})).collect();
                     data_verbatim(json!({"outcome": "refused", "let_pass": each, "next": null}).to_string().as_bytes())?;
@@ -363,7 +382,7 @@ impl Act<'_> {
     /// taken back, with the value it was for where that was found
     /// (SOURCE-CLIENT-1708).
     fn take_back(&self, place: &Place, named: Named<'_>) -> Result<(), Stop> {
-        let taken = take_back(self.board, self.session, self.signer, place, named).map_err(unfinished)?;
+        let taken = take_back(self.board, self.session, self.signer, place, named, &|line| self.undoes(line)).map_err(unfinished)?;
         let (value, asked) = match named {
             Named::Value(value) => (Some(value), None),
             // The one named counts no more: a newer line took its place.
@@ -413,15 +432,15 @@ fn taken_back_said(TakenBack { line, now, unlike }: &TakenBack, value: Option<&V
     )
 }
 
-/// Prints the answer of an act that ended with a line standing.
-fn answered(outcome: &str, line: &Address, value: &Value, replaces: Option<&Address>) -> Result<(), Stop> {
+/// Prints the answer of an act that ended with a line standing, which `undo` takes back.
+fn answered(outcome: &str, line: &Address, value: &Value, replaces: Option<&Address>, undo: String) -> Result<(), Stop> {
     let document = json!({
         "outcome": outcome,
         "line": line.to_string(),
         "kind": value.told(),
         "places": places(value),
         "replaces": replaces.map(ToString::to_string),
-        "undo": format!("skep allow --undo {line}"),
+        "undo": undo,
     });
     data_verbatim(document.to_string().as_bytes())?;
     Ok(())
@@ -433,10 +452,6 @@ fn places(value: &Value) -> Vec<String> {
 
 fn by(value: &Value) -> Option<String> {
     value.by.as_ref().map(ToString::to_string)
-}
-
-fn undo_line(value: &Value) -> String {
-    format!("skep allow --undo {}", by(value).unwrap_or_default())
 }
 
 /// Says each text that could not be judged, by its place, what was not looked into

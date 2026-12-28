@@ -515,11 +515,14 @@ fn counting(lines: &Lines, named: Named<'_>) -> Option<Counting> {
 /// [`Unfinished`], with what stands of the line and the words that go on from it: a
 /// write whose answer was lost is asked for once more, and what it did is read back
 /// before anything is said.
-pub fn take_back(board: &Board, session: &Session<'_>, signer: &dyn Signer, place: &Place, named: Named<'_>) -> Result<TakenBack, Unfinished> {
+///
+/// `undoes` is the line to type that takes back the line at an address, as it is given in
+/// those words.
+pub fn take_back(board: &Board, session: &Session<'_>, signer: &dyn Signer, place: &Place, named: Named<'_>, undoes: &dyn Fn(&Address) -> String) -> Result<TakenBack, Unfinished> {
     let token = session.token();
     // By the line's own address and no other words: the value may be gone from
     // what was named, and the same words would then find another one's line.
-    let again = |line: &Address| format!("`skep allow --undo {line}` takes it back, and writes nothing where it is taken back already.");
+    let again = |line: &Address| format!("`{}` takes it back, and writes nothing where it is taken back already.", undoes(line));
     let unread = |halt: Halt| {
         let what = match named {
             Named::Line(line) => format!("Whether the line {line} stands could not be read. {}", again(line)),
@@ -555,7 +558,7 @@ pub fn take_back(board: &Board, session: &Session<'_>, signer: &dyn Signer, plac
     // One written since for the same value lets it pass all the same.
     match counting(&now, named).filter(|other| other.passes) {
         Some(other) => Err(Unfinished {
-            halt: Halt::face(format!("the line {line} is taken back, and its value passes still"), format!("your line {} was written for the same value meanwhile", other.line), format!("`skep allow --undo {}` takes that one back", other.line)),
+            halt: Halt::face(format!("the line {line} is taken back, and its value passes still"), format!("your line {} was written for the same value meanwhile", other.line), format!("`{}` takes that one back", undoes(&other.line))),
             stands: vec![format!("The line {line} is taken back. The line {} lets the same value pass.", other.line)],
             wrote: true,
         }),

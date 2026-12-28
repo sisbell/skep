@@ -390,7 +390,7 @@ impl Plan {
         lines.push(nothing_changes_it(&self.another_beside_it()));
         lines.push(taken_out_later(named.as_ref().map(|(commit, root)| (commit.id, commit.reference.is_some(), *root)), None));
         if let Some(folder) = self.a_folder() {
-            lines.extend(becomes(&folder.real, named.as_ref().and_then(|(commit, _)| commit.reference), None, false));
+            lines.extend(becomes(&self.typed, &folder.real, named.as_ref().and_then(|(commit, _)| commit.reference), None, None));
         }
         lines.extend(self.with_no_anchor(publishing));
         match (&self.editions, &self.told.bound) {
@@ -484,8 +484,8 @@ impl Plan {
                 let goes_on = match (commit, held_here, made_of) {
                     (_, _, Some(at)) => format!("To go on with it: {}.", quoted(&self.typed.over_folder(at).goes_on())),
                     (Some(commit), true, None) => format!("To go on with it: {}.", quoted(&self.typed.over_commit(commit).goes_on())),
-                    (Some(commit), false, None) => format!("To go on with it, in a clone that holds that commit: `skep import . --git {commit} --continue`."),
-                    (None, _, None) => "It is gone on with in the folder that it was begun of, by `skep import . --continue`.".to_string(),
+                    (Some(commit), false, None) => format!("To go on with it, in a clone that holds that commit: {}.", quoted(&self.typed.over_words(".").over_commit(commit).goes_on())),
+                    (None, _, None) => format!("It is gone on with in the folder that it was begun of, by {}.", quoted(&self.typed.over_words(".").goes_on())),
                 };
                 format!("The import of your project {name}, of {of}, stopped with words of it public, or still goes on. {goes_on} To give it up: {gives_up}. This import makes another project beside it, and publishes every word again.")
             }
@@ -755,7 +755,8 @@ impl Plan {
                 quoted(&self.typed.goes_on())
             ),
             format!(
-                "Where it stops before any word is public, an empty page may stay listed as a project: `skep import --abandon --tree <address>` gives it up, with the address that the stop's answer gives. What it had gathered by then stays on this board for good, in a private draft: {read} can read it."
+                "Where it stops before any word is public, an empty page may stay listed as a project: {} gives it up, with the address that the stop's answer gives. What it had gathered by then stays on this board for good, in a private draft: {read} can read it.",
+                quoted(&self.typed.gives_up_a_tree())
             ),
         ]
     }

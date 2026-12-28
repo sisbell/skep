@@ -245,9 +245,11 @@ fn what_an_unanswered_write_was_to_make_is_not_said_to_be_missing() {
 /// that is not the folder's own is given whatever it is.
 #[test]
 fn a_name_that_no_line_can_give_is_left_to_the_folder() {
+    // No line spells the board that a variable names.
+    let by_a_variable = || Settings { besides: crate::tree::typed::Besides { board: Some("http://127.0.0.1:4000".to_string()), ..Default::default() }, ..Settings::default() };
     let begins = |folder: &str, name: &[u8]| {
         let at = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&[b"/somewhere/", folder.as_bytes()].concat()));
-        let answer = Answer { begun: Some(begun(no_rule(), name)), ..Answer::new(Typed::over(&at, None, Settings::default()), Some(&wanted(&at))) };
+        let answer = Answer { begun: Some(begun(no_rule(), name)), ..Answer::new(Typed::over(&at, None, by_a_variable()), Some(&wanted(&at))) };
         answer.line_of(&Next::Begin).expect("a line")
     };
     for own in ["two\nlines", "--name", "-n", "--private"] {

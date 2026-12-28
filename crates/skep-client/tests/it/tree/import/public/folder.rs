@@ -346,7 +346,7 @@ fn a_looks_record_gives_way_and_one_off_the_list_bars_its_own_folder_alone() {
     let (barred, went) = bench.made_as(&wanted, passes(), &mut owner(&bench));
     let said = barred.said.join("\n");
     assert_eq!((barred.ending, barred.next.as_ref()), (Ending::Refused, None), "{said}");
-    assert!(said.contains("you took off your list") && said.contains("The file set aside in it, named below, goes with it") && said.contains(".skep-folder/aside/1/a.txt") && said.contains(&format!("--published --board {}`", bench.origin())), "{said}");
+    assert!(said.contains("you took off your list") && said.contains("The file set aside in it, named below, goes with it") && said.contains(".skep-folder/aside/1/a.txt") && said.contains(&format!("--published --board {} --principal 1`", bench.origin())), "{said}");
     sent_nothing(&barred, &went);
     is_public_still(&barred, &tree);
     fs::remove_dir_all(folder.join(".skep-folder")).expect("the test's own");
@@ -703,8 +703,8 @@ fn a_folder_of_another_tree_is_told_with_what_is_public_of_it() {
     let folder = a_folder(&bench, "made");
     let (first, _) = published(&bench, &publishes_folder(&folder));
     let (tree, out) = (first.tree.clone().expect("a tree"), bench.dir.path().join("written-out"));
-    let wanted = ExportWanted { tree: Some(tree.clone()), at: State::Current, into: Where::Folder(out.clone()) };
-    let made = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1 }), &wanted, &mut Unattended, &System);
+    let wanted = ExportWanted { tree: Some(tree.clone()), at: State::Current, into: Where::Folder(out.clone()), settings: Settings::default() };
+    let made = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1, account: ACCOUNT.to_string() }), &wanted, &mut Unattended, &System);
     assert!(out.join(".skep-folder").is_dir(), "{:?}", made.said);
 
     let heads = (head(&bench), head(&other));

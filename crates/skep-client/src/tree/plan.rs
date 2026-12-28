@@ -152,8 +152,10 @@ pub struct Ground {
 /// A board, by its two names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
-    /// The origin it is reached at.
+    /// The origin it is dialed at.
     pub origin: String,
+    /// The origin that somebody else reaches it at ([`Health::reached_at`](crate::board::Health::reached_at)).
+    pub reached_at: String,
     /// The first value of its chain, in hexadecimal; `None` where it has none
     /// yet.
     pub chain: Option<String>,

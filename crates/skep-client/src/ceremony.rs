@@ -113,7 +113,9 @@ use crate::address::{parse_address, well_known_of, MAILBOX_SLOT, WELL_KNOWN_SLOT
 use crate::board::{acked_addr, acked_nothing, frames, Answer, Board, Rejection};
 use crate::halt::Halt;
 use crate::person::{Person, Public, Statement};
+use crate::sheet::{shell_path, shell_word};
 use crate::sign::{sig_hex, Signer};
+use crate::store::{default_store_dir, FileStore};
 
 use handshake::Session;
 
@@ -150,6 +152,15 @@ pub mod rotate;
 /// and composition speaks to the person.
 fn say(person: &mut dyn Person, rule: &'static str, text: impl Into<String>) {
     person.say(Public(Statement { rule, text: text.into() }));
+}
+
+/// Returns the line by which `person`, who has an account at `board` from now on with
+/// their keys in `store`, publishes a folder: nothing is left to fill in but the folder.
+/// It names a store that is not in its own place only where the person is told of one
+/// ([`Person::may_name_the_store`]).
+fn publishes_a_folder(person: &dyn Person, board: &Board, store: &FileStore) -> String {
+    let own = std::path::absolute(store.root()).ok().filter(|root| person.may_name_the_store() && default_store_dir().as_ref() != Some(root));
+    format!("skep import <folder> --published --board {}{}", shell_word(&board.dialed().to_string()), own.map_or_else(String::new, |root| format!(" --dir {}", shell_path(&root))))
 }
 
 /// Returns the `attest` member of a publish-class write (signed ops).

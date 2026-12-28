@@ -54,7 +54,7 @@ use skep_client::tree::source::shown;
 use skep_client::Origin;
 
 use super::import::{Asking, EVERY};
-use super::settled::told_apart;
+use super::settled::{behind, told_apart};
 use super::{clipped, data, data_verbatim, has_terminal, talk, Stop};
 use crate::args::{CommandLine, Usage, BOARD_VARIABLE, PRINCIPAL_VARIABLE, TREE_VARIABLE};
 
@@ -110,9 +110,13 @@ impl Asked {
         let (tree, folder) = operands(c)?;
         let at = state(c)?;
         let (given, principal) = (c.origin_given()?, c.principal()?);
+        let mut settings = behind(c, principal)?;
+        settings.besides.board = given.as_ref().filter(|_| settings.board.is_none()).map(ToString::to_string);
+        settings.besides.principal = principal.filter(|_| settings.principal.is_none());
+        let by_the_line = settings.clone();
         let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
         let ends = |folder: PathBuf, answer: &dyn Fn(&Wanted) -> Answer| {
-            let wanted = Wanted { tree: tree.clone(), at: at.clone(), into: Where::Folder(folder) };
+            let wanted = Wanted { tree: tree.clone(), at: at.clone(), into: Where::Folder(folder), settings: by_the_line.clone() };
             Ok(Line::Ends(Box::new(answer(&wanted)), wanted))
         };
 
@@ -153,6 +157,7 @@ impl Asked {
                     told_apart(BOARD_VARIABLE, "board", &shown(config.origin.as_bytes()));
                 }
                 origin = Some(config.origin.parse::<Origin>().map_err(|e| Usage(format!("the folder's record names the board '{}', which is {e}", clipped(&shown(config.origin.as_bytes())))))?);
+                settings.board = Some(config.origin.clone());
             }
             if let (None, Some(theirs)) = (c.value("--principal"), config.principal) {
                 if who.is_some_and(|who| who != theirs) {
@@ -160,6 +165,7 @@ impl Asked {
                 }
                 recorded = who.is_none_or(|who| who != theirs).then_some(theirs);
                 who = Some(theirs);
+                settings.principal = who;
             }
         }
         let variable = c.tree_named()?;
@@ -183,7 +189,7 @@ impl Asked {
             (None, None) => Where::NamedIn(here),
         };
         let asking = Asking::at(c, Board::new(origin, PlainHttp::new()), who)?;
-        Ok(Line::Asks(Box::new(Asked { wanted: Wanted { tree: named, at, into }, asking, recorded })))
+        Ok(Line::Asks(Box::new(Asked { wanted: Wanted { tree: named, at, into, settings }, asking, recorded })))
     }
 }
 
@@ -201,7 +207,7 @@ fn same_board(origin: &Origin, config: &Config) -> Result<bool, Halt> {
 /// A line that does not say what it must, exit 2; every ending but the two
 /// good ones, by its own exit; and the halt a write stdout refuses comes to.
 pub fn export(c: &CommandLine) -> Result<(), Stop> {
-    let Asked { wanted, asking, recorded } = match Asked::of(c)? {
+    let Asked { mut wanted, asking, recorded } = match Asked::of(c)? {
         Line::Asks(asked) => *asked,
         Line::Ends(answer, wanted) => return tells(c, &answer, &wanted, None),
     };
@@ -212,6 +218,8 @@ pub fn export(c: &CommandLine) -> Result<(), Stop> {
     let session = match recorded {
         Some(principal) if !asking.has_a_key() => {
             talk(format!("This folder's record names principal {principal}, whose key is not here, so the board is asked as a guest."));
+            // Nor is a line of the answer's to ask for that key.
+            wanted.settings.principal = None;
             Ok(None)
         }
         _ => asking.names_a_key().and_then(|named| if named { asking.session().map(Some) } else { Ok(None) }),
@@ -219,7 +227,7 @@ pub fn export(c: &CommandLine) -> Result<(), Stop> {
     let (answer, closed) = match session {
         Err(halt) => (halted(halt, &wanted), None),
         Ok(session) => {
-            let reads = session.as_ref().map(|session| Reads { token: session.token().clone(), principal: session.principal() });
+            let reads = session.as_ref().map(|session| Reads { token: session.token().clone(), principal: session.principal(), account: session.account().to_string() });
             let mut answer = write_out(&asking.board, reads.as_ref(), &wanted, &mut Counts { said: None }, &System);
             if wanted.tree.is_none() {
                 let account = session.as_ref().map(|session| session.account().to_string());

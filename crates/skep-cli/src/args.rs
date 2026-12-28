@@ -1599,6 +1599,16 @@ impl<C> Line<C> {
         })
     }
 
+    /// Returns the key store's directory where the variable names one, whatever the line
+    /// itself says.
+    ///
+    /// # Errors
+    ///
+    /// Returns a usage refusal where the variable's value is not UTF-8 text.
+    pub fn store_by_variable(&self) -> Result<Option<PathBuf>, Usage> {
+        Ok(env_text(STORE_VARIABLE)?.map(PathBuf::from))
+    }
+
     /// Returns each folder that this person's keys may stand in: the store that the
     /// line goes by, one that the variable names though the line names another, and the
     /// one of their home folder (SOURCE-CLIENT-1788). None of them need stand.
@@ -1607,7 +1617,7 @@ impl<C> Line<C> {
     ///
     /// Returns a usage refusal where the variable's value is not UTF-8 text.
     pub fn key_stores(&self) -> Result<Vec<PathBuf>, Usage> {
-        let named = [self.path("--dir"), env_text(STORE_VARIABLE)?.map(PathBuf::from), skep_client::store::default_store_dir().filter(|dir| dir.is_absolute())];
+        let named = [self.path("--dir"), self.store_by_variable()?, skep_client::store::default_store_dir().filter(|dir| dir.is_absolute())];
         let mut stores: Vec<PathBuf> = named.into_iter().flatten().collect();
         stores.dedup();
         Ok(stores)

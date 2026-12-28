@@ -110,9 +110,14 @@ pub(crate) fn let_pass(board: &Board, session: &Session<'_>, signer: &dyn Signer
     write(board, session, signer, &place, &found.values[n], None)
 }
 
+/// The line to type that takes back the line at `line`.
+fn undoes(line: &Address) -> String {
+    format!("skep allow --undo {line} --board there")
+}
+
 /// Takes back what counts for the value of the line at `line`.
 pub(crate) fn stopped_by(board: &Board, session: &Session<'_>, signer: &dyn Signer, line: &Address) -> Result<TakenBack, Unfinished> {
-    take_back(board, session, signer, &Place::of(board, session.account()).expect("the owner's own place"), Named::Line(line))
+    take_back(board, session, signer, &Place::of(board, session.account()).expect("the owner's own place"), Named::Line(line), &undoes)
 }
 
 /// What a take-back answers that this run made, or that was made before.
@@ -351,7 +356,7 @@ fn a_line_under_another_key_is_named_where_the_value_is_not_at_hand() {
     let place = Place::of(board, ACCOUNT).expect("the owner's");
     let draft = draft_of(board, &signed, &format!("a page {other} \n"));
     let found = values(board, &signed, &place, &draft);
-    assert_eq!(take_back(board, &session, &device, &place, Named::Value(&found.values[0])), back(&third, true));
+    assert_eq!(take_back(board, &session, &device, &place, Named::Value(&found.values[0]), &undoes), back(&third, true));
     assert_eq!(by(board, &signed, ACCOUNT, &other), None);
     session.close().expect("closed");
 }
@@ -565,7 +570,7 @@ fn a_key_that_could_not_be_read_is_never_taken_for_none() {
     let dead = Day::new("2026-01-02");
     let stopped = write(&cut, &session, &device, &place, &found.values[0], dead.as_ref()).expect_err("nothing to write on");
     assert!(!stopped.wrote && stopped.to_string().contains("Nothing was written."), "{stopped}");
-    let stopped = take_back(&cut, &session, &device, &place, Named::Value(&found.values[0])).expect_err("nothing to go by");
+    let stopped = take_back(&cut, &session, &device, &place, Named::Value(&found.values[0]), &undoes).expect_err("nothing to go by");
     assert!(!stopped.wrote && stopped.to_string().contains("could not be read"), "{stopped}");
     assert_eq!((lines_and_keys(board, &signed), board.health().expect("health").log_position()), before, "nothing was written");
 
@@ -816,7 +821,7 @@ fn stopped_at_each_write(later: bool) {
                 Fails::Once | Fails::AnswerOnce => assert_eq!(first, back(&line, true), "{stopped_at}"),
                 Fails::FromThenOn | Fails::AnswerAndFromThenOn => {
                     let said = first.expect_err("stopped").to_string();
-                    assert!(said.contains("was taken back is not known") && said.contains(&format!("`skep allow --undo {line}`")), "{stopped_at}: {said}");
+                    assert!(said.contains("was taken back is not known") && said.contains(&format!("`{}`", undoes(&line))), "{stopped_at}: {said}");
                 }
             }
             assert!(stopped_by(&cut, &through, &device, &line).is_ok());

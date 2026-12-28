@@ -42,6 +42,7 @@ use crate::tree::plan::said::{day, goes_on_with, sentence};
 use crate::tree::plan::{MetAt, Plan};
 use crate::tree::read::Refusal;
 use crate::tree::source::shown;
+use crate::tree::typed::A_BOARD;
 
 /// What comes next after a stop, where the stop itself says so.
 #[derive(Debug)]
@@ -404,18 +405,19 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
 
 impl Answer {
     /// Says how the folder at `at` is freed of what skep keeps in it, what goes with
-    /// that, and the line that comes then: it names the board, since the record that
-    /// named one is gone by then (SOURCE-CLIENT-1663, SOURCE-CLIENT-1787).
+    /// that, and the line that comes then: it names the board and the person, since the
+    /// record that named them is gone by then (SOURCE-CLIENT-1663, SOURCE-CLIENT-1787).
+    /// Where no board is known, as where that record does not read, it says that one is to
+    /// be named: also at a plan, which asks none, since the act behind it does.
     fn frees(&self, at: &Path) -> String {
         let with_it = match self.kept_files.len() {
             0 => String::new(),
             1 => " The file set aside in it, named below, goes with it, and nothing names it afterwards.".to_string(),
             n => format!(" The {n} files set aside in it, each named below, go with it, and nothing names them afterwards."),
         };
-        let line = match &self.board {
-            Some(board) => self.given(&self.typed.on_board(board)),
-            None => format!("{} --board <the board's address>", self.given(&self.typed)),
-        };
+        let typed = self.typed.with_no_record();
+        let line = self.given(&self.board.as_ref().map_or_else(|| typed.clone(), |board| typed.on_board(board)));
+        let line = if line.contains(" --board ") { line } else { format!("{line} --board {A_BOARD}") };
         format!("To free it, move {}/{} to a place outside the folder; every other file stays as it is.{with_it} Then type: `{line}`.", shown(at.as_os_str().as_encoded_bytes()), record::FOLDER)
     }
 

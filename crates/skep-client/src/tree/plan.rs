@@ -23,11 +23,15 @@
 //! what it is and never spelled. A private import is told what was found and
 //! goes on; a plan of a published one is judged as the act would be, and ends
 //! as a refusal of it ([`Plan::stops`]). What is told of a file that holds one
-//! has no fingerprint of it, git's own id among them (TREE-RECORD-1679).
+//! has no fingerprint of it, git's own id among them (TREE-RECORD-1955).
 //!
 //! **What a board alone knows is said as not known** where no board answered:
 //! no number of editions, and nothing of an account's room. An answer that is
 //! missing is never read as one that a board gave.
+//!
+//! **A commit that is to be published** has more said of it ([`public`]), and its
+//! plan has a digest, by which a yes names it. Its record is judged for secrets as
+//! one text besides (`whole`).
 //!
 //! **On a board that takes no uploads** the plan holds every file all the same.
 //! Whether the act stops there turns on whether one is still to be sent, which
@@ -39,11 +43,14 @@
 
 pub mod addresses;
 pub mod editions;
+pub mod public;
 pub mod said;
 pub mod since;
 pub mod uploads;
 
+pub(in crate::tree) mod digest;
 mod statement;
+pub(in crate::tree) mod whole;
 pub(in crate::tree) use statement::{arm_word, by};
 #[cfg(test)]
 mod tests;
@@ -70,6 +77,7 @@ use super::source::folder::By;
 use super::source::{shown, Content, Entry, Origin, Source};
 use super::state::divide::{divide, Division, Placed, PlacedKind};
 use super::typed::Typed;
+use public::Publishing;
 use since::Since;
 use editions::{runs_in, Edition, EditionBound, Record, Words};
 use uploads::{PastLimit, Stored, Uploads};
@@ -96,13 +104,15 @@ pub struct Terms<'t> {
     /// Asks for the lines by which the account's owner lets a value pass. It is
     /// asked once, and only where something was found.
     pub lines: &'t dyn Fn() -> Lines,
+    /// Whether the line gave the tree its name, and not the source.
+    pub named: bool,
 }
 
 /// It prints what it says of the import, and not how the lines are asked for.
 impl fmt::Debug for Terms<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Terms { published, rule, label, ground, typed, commit, own, lines: _ } = self;
-        f.debug_struct("Terms").field("published", published).field("rule", rule).field("label", label).field("ground", ground).field("typed", typed).field("commit", commit).field("own", own).finish_non_exhaustive()
+        let Terms { published, rule, label, ground, typed, commit, own, lines: _, named } = self;
+        f.debug_struct("Terms").field("published", published).field("rule", rule).field("label", label).field("ground", ground).field("typed", typed).field("commit", commit).field("own", own).field("named", named).finish_non_exhaustive()
     }
 }
 
@@ -131,6 +141,9 @@ pub struct Ground {
     /// The finished look of the same source that a second one would stand
     /// beside (TREE-RECORD-1768).
     pub older_look: Option<Listed>,
+    /// What the plan of a commit that is to be published is told besides; `None`
+    /// for any other.
+    pub publishing: Option<Publishing>,
 }
 
 /// A board, by its two names.
@@ -147,7 +160,7 @@ impl Ground {
     /// Returns what is known where the board was asked nothing, for the reason
     /// `why`.
     pub fn nothing(why: &str) -> Ground {
-        Ground { board: None, readers: Err(why.to_string()), trees: Err(why.to_string()), unread: Vec::new(), stored: BTreeSet::new(), older_look: None }
+        Ground { board: None, readers: Err(why.to_string()), trees: Err(why.to_string()), unread: Vec::new(), stored: BTreeSet::new(), older_look: None, publishing: None }
     }
 }
 
@@ -355,11 +368,40 @@ pub struct Plan {
     pub since: Option<Since>,
     /// The commit that the tree's record names, where it names one.
     pub of_commit: Option<String>,
+    /// The rule that the source was read by.
+    pub rule: Rule,
+    /// Whether the line gave the tree its name, and not the source.
+    pub named: bool,
+    /// The published tree that a continue goes on with.
+    pub goes_on_with: Option<String>,
+    /// What is public of the import that a continue goes on with, and what stays
+    /// private. It moves while another run is at work, and is no part of what the yes
+    /// is given to.
+    pub(in crate::tree) so_far: Vec<String>,
+    /// How many positions of the record are public already, at a continue: a secret
+    /// that lies in those alone is told, and stops nothing.
+    pub(in crate::tree) out: u64,
+    /// Whether the look over the rest of the record stops the act.
+    rest_stops: bool,
+    /// Where a run stood as it met what the check for secrets found.
+    pub(in crate::tree) met_at: MetAt,
     /// The places among the entries of the files of which no fingerprint is
     /// told: each that holds a secret, or could not be judged.
     unprinted: BTreeSet<usize>,
     /// What strikes out each secret that a name told here holds.
     hidden: said::Struck,
+}
+
+/// Where a run stood as it met what the check for secrets found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::tree) enum MetAt {
+    /// At its plan, with nothing written.
+    #[default]
+    ThePlan,
+    /// Once words were gathered in the draft, and before any was public.
+    TheDraft,
+    /// Once words were public.
+    ThePublicWords,
 }
 
 /// Returns the names that a plan tells beside those that come in, none of which
@@ -380,6 +422,7 @@ fn told_names<'n>(source: &'n Source, ground: &'n Ground) -> Vec<&'n [u8]> {
     }
     let trees = ground.trees.iter().flatten().chain(ground.unread.iter().map(|(tree, _)| tree)).chain(&ground.older_look);
     names.extend(trees.filter_map(|tree| tree.label.as_deref()));
+    names.extend(Plan::others_names(ground.publishing.as_ref()));
     names
 }
 
@@ -398,7 +441,10 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
     let Secrets { matches, let_pass, lines, not_judged, not_looked_into, unprinted, .. } = Secrets::of(&source, terms);
     // A name that holds a secret is spelled nowhere, by no refusal either.
     let in_names = said::Struck::of(matches.iter().filter_map(Match::in_a_name).chain(let_pass.iter().filter_map(LetPass::in_a_name)));
-    let hidden = said::Struck::scan(terms.own, told_names(&source, terms.ground)).and(&in_names);
+    // Nor by a line that is given to be typed: the folder that was named can stand
+    // beneath the root, and be no name of the source's.
+    let line = terms.typed.goes_on();
+    let hidden = said::Struck::scan(terms.own, told_names(&source, terms.ground).into_iter().chain([line.as_bytes()])).and(&in_names);
 
     let division = divide(&entries.iter().map(|entry| Placed { path: &entry.path, kind: kind_of(&entry.content) }).collect::<Vec<Placed<'_>>>());
     let (count, bound) = (division.addresses(), bounds.addresses);
@@ -470,6 +516,13 @@ pub fn plan(source: Source, terms: &Terms<'_>, told: Told, published: &BTreeMap<
         since: None,
         unprinted,
         hidden,
+        rule: terms.rule.clone(),
+        named: terms.named,
+        goes_on_with: None,
+        so_far: Vec::new(),
+        out: 0,
+        rest_stops: false,
+        met_at: MetAt::ThePlan,
         source,
     })
 }
@@ -509,6 +562,17 @@ impl Plan {
         let older = |plan: &Plan| plan.ground.older_look.as_ref().map(|look| look.tree.address.clone());
         if trees(self) != trees(later) || older(self) != older(later) {
             moved.push("which trees of yours stand".to_string());
+        }
+        let public = |plan: &Plan| plan.ground.publishing.as_ref().map(|publishing| (publishing.others.clone(), publishing.look.clone()));
+        let stand = |plan: &Plan| public(plan).map(|(others, look)| (others.ok().map(|others| others.into_iter().map(|other| (other.listed.tree.address, other.listed.label, other.stands, other.commit)).collect::<Vec<_>>()), look.ok().flatten().map(|look| (look.listed.tree.address, look.of))));
+        if stand(self) != stand(later) {
+            moved.push("which projects and looks of yours stand, or how".to_string());
+        }
+        if self.label != later.label {
+            moved.push("what the project is called".to_string());
+        }
+        if self.let_pass != later.let_pass {
+            moved.push("what the owner's lines let pass".to_string());
         }
         moved
     }

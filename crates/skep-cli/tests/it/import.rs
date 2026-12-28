@@ -45,12 +45,30 @@ fn dry_run(folder: &Path, extra: &[&str]) -> Run {
     skep(&[&["import", s(folder), "--dry-run"], extra].concat(), &NO_GIT_SETTINGS, None)
 }
 
+/// The rows of the plan of a folder with `--published`, which is refused: a commit
+/// alone is published. They stand beneath the line its word opens, and the refusal
+/// is on stderr behind the plan's sentence.
+fn refused_rows(run: &Run) -> Vec<&str> {
+    assert_eq!(run.code, 3, "{run:?}");
+    let said = said_of(run);
+    assert!(said[0].starts_with("Nothing was written: this import would bring in ") && said[1].starts_with("Nothing was sent or written: a published import takes a git commit"), "{}", run.err);
+    assert!(!run.err.contains("--yes="), "no digest is given: {}", run.err);
+    let mut lines = run.lines();
+    assert_eq!(lines.remove(0), "refused", "{}", run.out);
+    lines
+}
+
+/// What a run that did not end well says on stderr, a line each.
+fn said_of(run: &Run) -> Vec<&str> {
+    run.err.strip_prefix("skep: ").unwrap_or(&run.err).lines().map(|line| line.strip_prefix("  ").unwrap_or(line)).collect()
+}
+
 /// The rows of a plan that ended well, beneath the line its word opens, its
-/// sentence on stderr; and of a private one of a folder, what was not tried.
+/// sentence on stderr; and what was not tried, with the yes of a published one.
 fn rows(run: &Run) -> Vec<&str> {
     assert_eq!(run.code, 0, "{run:?}");
     assert!(run.err.starts_with("Nothing was written: this import would bring in "), "{}", run.err);
-    assert!(run.err.lines().skip(1).all(|line| line.ends_with(" was not tried.") || line.starts_with("The check for secrets") || line.starts_with("  ") || line.contains("goes on") || line.contains("agent") || line.starts_with("Judged")), "no more than that: {}", run.err);
+    assert!(run.err.lines().skip(1).all(|line| line.contains(" was not tried") || line.starts_with("No digest is given") || line.starts_with("The yes to this plan") || line.starts_with("The check for secrets") || line.starts_with("  ") || line.contains("goes on") || line.contains("agent") || line.starts_with("Judged")), "no more than that: {}", run.err);
     let mut lines = run.lines();
     assert_eq!(lines.remove(0), "done", "{}", run.out);
     lines
@@ -58,7 +76,8 @@ fn rows(run: &Run) -> Vec<&str> {
 
 /// Asserts that a run printed `row`.
 fn printed(run: &Run, row: &str) {
-    assert!(rows(run).contains(&row), "`{row}` is no row of:\n{}", run.out);
+    let rows = if run.code == 3 { refused_rows(run) } else { rows(run) };
+    assert!(rows.contains(&row), "`{row}` is no row of:\n{}", run.out);
 }
 
 /// The document of a run given `--json`.
@@ -174,7 +193,7 @@ fn a_dry_run_with_no_board_prints_the_plan_and_what_it_could_not_ask() {
     let dir = tempfile::tempdir().unwrap();
     let folder = project(dir.path());
     let run = dry_run(&folder, &["--published", "--exclude", "*.tmp"]);
-    let printed_rows = rows(&run);
+    let printed_rows = refused_rows(&run);
     assert_eq!(printed_rows[..5], PROJECT);
     for line in [
         "Published: anyone can read it, and it can never be taken back.",
@@ -192,10 +211,11 @@ fn a_dry_run_with_no_board_prints_the_plan_and_what_it_could_not_ask() {
     // `-n` is `--dry-run`, and the document holds what the rows and the
     // sentence say.
     let json = skep(&["import", s(&folder), "-n", "--published", "--exclude", "*.tmp", "--json"], &[], None);
-    let document = document(&json);
+    let document = document_of(&json);
+    assert_eq!((json.code, &document["ending"]), (3, &json!("refused")));
     assert!(run.err.contains(document["sentence"].as_str().unwrap()), "{}", run.err);
     let said: Vec<&str> = document["said"].as_array().unwrap().iter().map(|line| line.as_str().unwrap()).collect();
-    let of_the_screen: Vec<&str> = printed_rows[5..].iter().copied().chain(run.err.lines()).collect();
+    let of_the_screen: Vec<&str> = printed_rows[5..].iter().copied().chain(said_of(&run)).collect();
     assert_eq!(said, of_the_screen, "the plan's lines, and what is said beside it");
     assert_eq!(document["files"].as_array().unwrap().len(), 4);
     assert_eq!((&document["left_out_paths"][0]["path"], &document["left_out_paths"][0]["arm"]), (&"target".into(), &"ignore".into()));
@@ -215,16 +235,16 @@ fn a_revision_brings_in_its_commit_and_a_git_that_fails_stops_the_run() {
 
     let of_commit = dry_run(&folder.join("src"), &["--published", "--git", "HEAD"]);
     let real = fs::canonicalize(&folder).unwrap();
-    assert_eq!(
-        rows(&of_commit)[..5],
-        [
-            format!("Commit {commit}, under refs/heads/main, comes in as git stores it, with nothing of a working tree."),
-            format!("It comes in whole, from the root of the repository at {}.", s(&real)),
-            "It holds no `.skepignore`; its `.gitignore` files and git's other lists leave nothing out of a commit, which holds what git was told to keep.".to_string(),
-            PROJECT[0].to_string(),
-            PROJECT[1].to_string(),
-        ]
-    );
+    // The files stand first, and the lines of the choice together behind them.
+    assert_eq!(rows(&of_commit)[..2], [PROJECT[0].to_string(), format!("{}  (1 e-mail address)", PROJECT[1])]);
+    for line in [
+        format!("Commit {commit}, under refs/heads/main, comes in as git stores it, with nothing of a working tree."),
+        format!("It comes in whole, from the root of the repository at {}.", s(&real)),
+        "It holds no `.skepignore`; its `.gitignore` files and git's other lists leave nothing out of a commit, which holds what git was told to keep.".to_string(),
+    ] {
+        printed(&of_commit, &line);
+    }
+    assert!(of_commit.err.contains("No digest is given") && !of_commit.err.contains("--yes="), "no board says which one it is: {}", of_commit.err);
     assert!(of_commit.err.contains("4 files, 43 bytes, as a published tree called project"), "{}", of_commit.err);
 
     let of_folder = dry_run(&folder, &["--published"]);
@@ -234,7 +254,7 @@ fn a_revision_brings_in_its_commit_and_a_git_that_fails_stops_the_run() {
     for extra in [&["--published"][..], &["--published", "--git", "HEAD"]] {
         let run = dry_run(&folder, extra);
         assert_eq!((run.code, run.out.as_str()), (3, "refused\n"), "{run:?}");
-        assert!(run.err.contains("a git repository stands here, by ") && run.err.contains("bad config"), "{}", run.err);
+        assert!(run.err.contains("git repository stands here, by ") && run.err.contains("bad config"), "{}", run.err);
     }
 }
 
@@ -318,8 +338,8 @@ fn the_uploads_are_held_to_the_accounts_own_figures() {
         None => "which has no limit".to_string(),
     };
     printed(&printed_run, &format!("2 files, 15 bytes, go by upload. They are kept for as long as this board stands, and counted as long against {account}, {left}."));
-    printed(&printed_run, "Of that, 9 bytes are on this board already, sent and not yet placed, and would not be sent again.");
-    let document = document(&run(&["--json"]));
+    printed(&printed_run, "Of that, 9 bytes are on this board already, and would not be sent again.");
+    let document = document_of(&run(&["--json"]));
     assert_eq!((&document["uploads"]["files"], &document["uploads"]["bytes"], &document["uploads"]["held"]), (&2.into(), &6.into(), &9.into()));
     assert_eq!((&document["account"], &document["not_asked"]), (&account.as_str().into(), &json!({"readers": "only a private import's plan says it"})));
 }
@@ -412,7 +432,7 @@ fn a_board_that_tells_less_leaves_the_plan_standing_and_is_said() {
 
     // No one has claimed it.
     let daemon = spawn(&dir.path().join("unclaimed"), false);
-    let unclaimed = run(&origin(daemon.port()), "done", 0);
+    let unclaimed = run(&origin(daemon.port()), "refused", 3);
     unknown(&unclaimed, editions, "this board has not been claimed");
     unknown(&unclaimed, room, "this board has not been claimed");
     assert!(!unclaimed.out.contains(uploads), "it says that it takes them: {}", unclaimed.out);
@@ -421,7 +441,7 @@ fn a_board_that_tells_less_leaves_the_plan_standing_and_is_said() {
     let daemon = spawn(&dir.path().join("claimed"), false);
     let at = origin(daemon.port());
     claim_board(&at, &dir.path().join("another"), &dir.path().join("anchors"));
-    let no_key = run(&at, "done", 0);
+    let no_key = run(&at, "refused", 3);
     unknown(&no_key, "Whether unfinished uploads stand in this account is not known: ", "no session of an account's was opened");
     unknown(&no_key, room, "no session of an account's was opened (no principal for ");
     assert!(!no_key.out.contains(editions) && !no_key.out.contains(uploads), "{}", no_key.out);
@@ -436,7 +456,7 @@ fn a_board_that_tells_less_leaves_the_plan_standing_and_is_said() {
         }
     }
     // One that does not say whether it takes uploads is none that takes none.
-    let quiet = run(&canned(200, br#"{"auth":{"claimant":null},"log_position":0}"#), "done", 0);
+    let quiet = run(&canned(200, br#"{"auth":{"claimant":null},"log_position":0}"#), "refused", 3);
     unknown(&quiet, uploads, "the board does not say");
     unknown(&quiet, editions, "this board has not been claimed");
 }
@@ -463,7 +483,8 @@ fn a_dry_run_starts_git_as_often_for_many_files_as_for_few() {
         let _ = fs::remove_file(&log);
         let path = format!("{}:{}", s(&bin), std::env::var("PATH").unwrap());
         let run = skep(&[&["import", s(&folder), "--dry-run", "--published"], extra].concat(), &[&NO_GIT_SETTINGS[..], &[("PATH", &path)]].concat(), None);
-        assert_eq!(run.code, 0, "{run:?}");
+        // A folder is published by no line, and its plan is made all the same.
+        assert_eq!(run.code, if extra.is_empty() { 3 } else { 0 }, "{run:?}");
         fs::read_to_string(&log).expect("git was started").lines().count()
     };
     for extra in [&[][..], &["--git", "HEAD"]] {
@@ -797,22 +818,33 @@ fn a_tree_is_named_by_the_line_or_by_its_folder() {
     }
 }
 
-/// A PUBLISHED IMPORT is refused, since it is not built, and nothing is asked
-/// of the board: not at a start, and not at one gone on with. Its plan is
-/// still made.
+/// A FOLDER IS PUBLISHED BY A COMMIT OF IT ALONE. With no `--git` it is refused by
+/// name, whatever it holds, and nothing is asked of the board: not at a start, and
+/// not at one gone on with. The refusal gives the line by the commit, which says
+/// what it brings in, and that line shows its plan; where there is no commit it
+/// says that one comes first.
 #[test]
-fn a_published_import_is_refused_with_nothing_asked_of_the_board() {
+fn a_folder_with_no_commit_named_is_not_published_and_nothing_is_asked_of_the_board() {
     let dir = tempfile::tempdir().unwrap();
     let folder = project(dir.path());
+    let store = dir.path().join("store");
     let (_daemon, tap) = spawn_tapped(&dir.path().join("board"));
-    for extra in [&["--published"][..], &["--published", "--continue"], &["--published", "--json"]] {
-        let run = skep(&[&["import", s(&folder), "--board", &tap.origin, "--dir", s(&dir.path().join("store"))], extra].concat(), &NO_GIT_SETTINGS, None);
+    let asks = |extra: &[&str]| skep(&[&["import", s(&folder), "--published", "--board", &tap.origin, "--dir", s(&store)], extra].concat(), &NO_GIT_SETTINGS, None);
+    let refused = |run: &Run, says: &str| {
         assert_eq!(run.code, 3, "{run:?}");
-        assert!(run.out.starts_with(if extra.contains(&"--json") { "{" } else { "refused\n" }) && run.err.contains("does not have the published import yet") && !run.err.contains("waits for"), "{run:?}");
-    }
+        assert!(run.out == "refused\n" && run.err.contains("takes a git commit") && run.err.contains(says) && !run.err.contains("next: "), "{run:?}");
+    };
+    refused(&asks(&[]), "stands in no git repository, so a commit comes first");
+    refused(&asks(&["--continue"]), "stands in no git repository, so a commit comes first");
+    let init = Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&folder).envs(NO_GIT_SETTINGS).status().unwrap();
+    assert!(init.success());
+    refused(&asks(&[]), "has no commit yet, so a commit comes first");
+    let commit = committed(&folder);
+    refused(&asks(&[]), &format!("To publish commit {commit}, which HEAD names: `skep import {} --git {commit} --published --board {} --dir {}`", s(&fs::canonicalize(&folder).unwrap()), tap.origin, s(&store)));
     assert_eq!(tap.requests(), []);
-    assert!(!folder.join(".skep").exists() && !dir.path().join("store").exists());
-    rows(&dry_run(&folder, &["--published"]));
+    assert!(!folder.join(".skep").exists() && !store.exists());
+    assert!(refused_rows(&dry_run(&folder, &["--published"])).contains(&"text      100644             8  .gitignore"));
+    rows(&dry_run(&folder, &["--published", "--git", &commit]));
 }
 
 /// A token of a service's, put together as the test runs.
@@ -840,9 +872,10 @@ fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
         for at in [&[][..], &board] {
             let run = dry_run(&folder, &[&["--published"], &extra[..], at].concat());
             assert_eq!((run.code, run.lines()[0]), (3, "refused"), "{run:?}");
-            for row in ["text      100644             4  a.txt", "Published: anyone can read it, and it can never be taken back.", "The check for secrets found 1 secret in what would come in:"] {
+            for row in ["text      100644             4  a.txt", "The check for secrets found 1 secret in what would come in:"] {
                 assert!(run.lines().contains(&row), "`{row}` is printed: {}", run.out);
             }
+            assert!(run.lines().iter().any(|row| row.starts_with("Published")) && !run.err.contains("--yes="), "{run:?}");
             assert!(run.lines().contains(&format!("  {line}").as_str()), "{line}: {}", run.out);
             assert!(run.err.contains("Nothing was written: this import would bring in 2 files") && run.err.lines().any(|said| said.trim() == line), "{line}: {}", run.err);
             let document = document_of(&dry_run(&folder, &[&["--published", "--json"], &extra[..], at].concat()));
@@ -851,7 +884,7 @@ fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
             assert_eq!((&document["outcome"], &document["ending"], &document["stopped_by"]["check"]), (&json!("refused"), &json!("refused"), &json!("leak_gate")));
             assert!(["list", "version"].iter().all(|member| document["stopped_by"][member].is_string()), "{document}");
             let said: Vec<&str> = document["said"].as_array().expect("the plan's lines").iter().filter_map(Value::as_str).collect();
-            assert!(said.contains(&"Published: anyone can read it, and it can never be taken back.") && said.contains(&format!("  {line}").as_str()), "{said:?}");
+            assert!(said.iter().any(|line| line.starts_with("Published")) && said.contains(&format!("  {line}").as_str()), "{said:?}");
             assert!(![&run.out, &run.err, &document.to_string()].iter().any(|told| told.contains(&token)), "no word of it");
         }
     }
@@ -860,7 +893,8 @@ fn a_published_dry_run_over_a_secret_ends_three_and_prints_its_whole_plan() {
     assert_eq!((private.code, private.lines()[0]), (0, "done"), "{private:?}");
     assert!(private.err.lines().any(|said| said.trim() == of_a_folder), "{}", private.err);
     put(&folder, "src/key.txt", b"one\n");
-    rows(&dry_run(&folder, &["--published"]));
+    committed(&folder);
+    rows(&dry_run(&folder, &["--published", "--git", "HEAD"]));
 }
 
 /// NO TEXT SAYS THAT A CHECK FOR SECRETS IS STILL TO COME: the help of
@@ -988,7 +1022,7 @@ fn the_document_of_an_act_holds_these_members_and_no_others() {
     // file of the commit's.
     committed(&folder);
     put(&folder, "new.txt", b"new\n");
-    let plan = document(&dry_run(&folder, &["--published", "--json", "--dir", s(&stand.store)]));
+    let plan = document_of(&dry_run(&folder, &["--published", "--json", "--dir", s(&stand.store)]));
     assert_eq!(members(&plan["git"]), these(&[&["absent", "changed", "commit", "converted", "edited", "filtered", "folder", "hidden", "hidden_filtered", "in_place_of_a_submodule", "lacks", "new_files", "new_paths", "not_checked_out", "not_known", "ref", "root"]], &[]));
     assert_eq!((&plan["git"]["new_files"], &plan["git"]["new_paths"]), (&json!(1), &json!(["new.txt"])));
     assert_eq!(members(&plan), these(&[&OF_A_PLAN, &OF_AN_ACT], &[]));

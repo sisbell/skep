@@ -93,6 +93,7 @@ use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, T
 
 pub use bytes::{ExtentFault, FileBytes, FileCell};
 pub use many::{Came, FileRead, Lacks, Short};
+pub(in crate::tree) use bytes::extent;
 pub(in crate::tree) use find::{next_link, record_of};
 pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, LeftOutBy, LeftOutOf, Made, Name, NamesOf, Notice, Options, OutsideKey, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};
 
@@ -435,7 +436,7 @@ impl fmt::Display for Refusal {
                     // Nothing of the tree says what it was made of, so no
                     // import can go on with it (TREE-RECORD-1430).
                     (Reached::Tree, Some(stopped)) => write!(f, "its import stopped {stopped}. To give it up, {give_up}"),
-                    (_, Some(stopped)) => write!(f, "its import stopped {stopped}. To go on with it, the import's own line again with `--continue`; to give it up, {give_up}"),
+                    (_, Some(stopped)) => write!(f, "its import stopped {stopped}. Whoever began it can go on with it: by `--continue` and the commit that it came from, in any clone that holds it, or, where it came from a folder, at that folder's path alone, with the files that it still needs as they were. `skep trees` gives the line. To give it up, {give_up}"),
                     (_, None) => f.write_str("none of its snapshots is honored"),
                 }
             }

@@ -17,7 +17,7 @@ const WORKERS: usize = 4;
 
 /// Runs `case` for each number from 1, some side by side, until it answers that
 /// there is no such case.
-fn each(case: impl Fn(usize) -> bool + Sync) -> usize {
+pub(super) fn each(case: impl Fn(usize) -> bool + Sync) -> usize {
     let (next, last) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
     std::thread::scope(|scope| {
         for _ in 0..WORKERS {
@@ -169,7 +169,7 @@ fn the_record_of_a_look_is_published_by_nobody_at_any_moment() {
         if listed(&bench).iter().any(|listed| listed.came.snapshot().is_none()) {
             let board = bench.board();
             let tree = listed(&bench)[0].tree.address.clone();
-            let given_up = abandon(&board, &Stopped::Tree(tree), &Settings::default(), &mut Hand::of(&bench).at(&board));
+            let given_up = abandon(&board, &Stopped::Tree(tree), None, &Settings::default(), &mut Hand::of(&bench).at(&board));
             assert_eq!(given_up.ending, Ending::Done, "{:?}", given_up.said);
             refuses(&bench, &record, &own, &format!("given up after {stop} writes"));
         }

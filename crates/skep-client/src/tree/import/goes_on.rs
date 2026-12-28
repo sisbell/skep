@@ -13,11 +13,13 @@
 //! - *A file's draft*: by the name link that leads to it. A name goes out right
 //!   behind its file, so that one draft at the most stands without one, and it
 //!   is looked for from the newest name on, and no further back: by the stretch
-//!   of the record it windows.
+//!   of the record it windows (TREE-RECORD-1394).
 //! - *A draft that holds nothing* is adopted by nobody, whoever made it:
 //!   nothing in it says whose it is, and it may be a page that somebody has
 //!   just made. One that the stop may have left is told as that, and stays as
 //!   it is; one that a link leads to is somebody's, and is not told.
+//! - *A published file's page* always has its name, which is a part of the write
+//!   that makes it: so none is looked for.
 //!
 //! **What a folder is by now is held to what the first start took**
 //! (TREE-RECORD-1420, TREE-RECORD-1421, TREE-RECORD-1855), before anything is
@@ -115,7 +117,7 @@ fn stub(path: &str, row: &Row) -> Entry {
 
 /// Returns where the words of `entries` stand in their record. The statement is
 /// one position, whatever its length.
-fn laid_out(label: &[u8], entries: &[Entry]) -> Words {
+pub(super) fn laid_out(label: &[u8], entries: &[Entry]) -> Words {
     Record { statement: 1, label, entries, published: &BTreeMap::new() }.words()
 }
 
@@ -185,7 +187,7 @@ impl Run<'_> {
         let address = tree.tree.address.clone();
         let no = |what: &str| Stop::before(format!("The import of {address} cannot be gone on with: {what}. Give it up, and import again."), Next::Abandon { tree: address.clone() });
         let record = tree.record.clone().ok_or_else(|| no("nothing leads to its record"))?;
-        let designation = designated_by(&self.reader(), &address)?.ok_or_else(|| no("its designation is not there"))?;
+        let designation = designated_by(&self.reader(), &tree.tree)?.into_iter().next().ok_or_else(|| no("its designation is not there"))?;
         let opening = self.opening(&record)?;
         let text = opening.statement.clone().ok_or_else(|| no("its record does not begin with a statement"))?;
         if self.answer.of_a_folder && opening.took.is_none() {
@@ -328,7 +330,9 @@ impl Run<'_> {
             found.links.executable[k] = document.as_ref().and_then(|document| executable.get(document).cloned());
         }
         self.kept.names += found.links.path.iter().chain(&found.links.executable).flatten().count() as u64;
-        self.unnamed(newest, plan, words, &mut found)?;
+        if !self.answer.public.publishes {
+            self.unnamed(newest, plan, words, &mut found)?;
+        }
         self.kept.files += found.documents.iter().flatten().count() as u64;
         Ok(found)
     }

@@ -498,12 +498,12 @@ impl Answer {
         }
         let mut lines = vec![OUTPUT.to_string()];
         if look {
-            lines.push("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files with `skep import --published`, which this build of skep does not have yet.".to_string());
+            lines.push("The tree is a look, for reading: no act writes in it. For a tree that is worked in, make a published one of the same files, for everyone to read: `skep import <folder> --published --git <revision>`, of a git commit that holds them.".to_string());
             lines.push("The tree is private, and this folder is not kept so by skep: whoever may read the folder can read the tree's files here.".to_string());
         } else if follows {
             lines.push("The tree is published, and follows a git repository: it is changed there.".to_string());
         } else {
-            lines.push("The tree is published. It is changed through skep: by `skep edit-text`, on the page, and with a new file by `skep import <path>`; of these this build of skep has the page alone.".to_string());
+            lines.push("The tree is published. It is changed through skep: by `skep edit-text`, on the page, and with a new file by `skep import <path>`, each time as a change of the whole project, which this build of skep cannot begin yet.".to_string());
         }
         lines
     }

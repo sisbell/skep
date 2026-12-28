@@ -234,9 +234,9 @@ pub struct Statement {
     pub act: Option<Act>,
     /// The full id of the commit the state came from.
     pub commit: Option<String>,
-    /// Whether it names the ref that the commit was named through: the tree then
-    /// follows a repository.
-    pub reference: bool,
+    /// The full name of the branch that the tree follows; `None` where it follows
+    /// none (TREE-RECORD-1736).
+    pub reference: Option<Vec<u8>>,
     /// Where the tree's line of commits begins.
     pub start: Option<Start>,
     /// What the act took its files from; `None` where it took none, does not
@@ -344,7 +344,7 @@ impl Statement {
         };
         let base = text(statement::BASE)?.map(str::to_string);
         let left_out = held(statement::LEFT_OUT).map(|value| arms_of(value).ok_or(StatementFault::Member { name: statement::LEFT_OUT })).transpose()?;
-        let reference = held(statement::REF).or_else(|| held(&format!("{}{}", statement::REF, statement::HEX))).is_some();
+        let reference = bytes(statement::REF)?;
         let git_version = text(statement::GIT_VERSION)?.map(str::to_string);
         let by = text(statement::BY)?.map(str::to_string);
         let unknown = members.iter().filter(|(name, value)| !goes_by(name, value)).map(|(name, _)| name.clone()).collect();

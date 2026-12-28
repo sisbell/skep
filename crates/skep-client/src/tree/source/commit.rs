@@ -47,14 +47,32 @@ pub struct Committed {
     pub commit: String,
     /// The full name of the ref the revision came through, where it is one a
     /// later act may follow: a branch's, and none for a tag, an id, an
-    /// expression or a HEAD on no branch (TREE-RECORD-1736).
+    /// expression or a HEAD on no branch (TREE-RECORD-1736); or the branch that
+    /// the import's `--ref` names, in place of any other (TREE-RECORD-1961).
     pub reference: Option<Vec<u8>>,
+    /// What the revision was.
+    pub named_by: NamedBy,
     /// The version of the git that read it, where it says one that reads.
     pub git_version: Option<String>,
     /// Whether its tree holds a `.skepignore`, which was gone by.
     pub skepignore: bool,
     /// Whether it holds a `.gitignore`, which was not.
     pub gitignore: bool,
+}
+
+/// What a revision was that named a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedBy {
+    /// A branch, of the clone's own or a remote's, HEAD on one among them.
+    Branch,
+    /// The commit's id, or as much of it as tells it.
+    Id,
+    /// A tag.
+    Tag,
+    /// HEAD, which is on no branch.
+    Head,
+    /// Any other way git has to say a commit.
+    Expression,
 }
 
 /// Reads the commit `revision` names in the repository that `folder` stands
@@ -72,7 +90,7 @@ pub struct Committed {
 ///   [`Refused::NoCommit`] where `revision` names no commit.
 /// - [`Refused::Git`] where git fails.
 /// - [`Refused::Lacking`] where the repository lacks objects, each named by
-///   its path, and [`Refused::Unread`] at an ignore file that is a symlink.
+///   its path, and [`Refused::LinkedList`] at an ignore file that is a symlink.
 pub fn read(folder: &Path, revision: &str, rule: &Rule) -> Result<Source, Refused> {
     read_beside(folder, revision, rule, NO_SECRETS.beside(None))
 }
@@ -96,7 +114,7 @@ pub fn read_beside(folder: &Path, revision: &str, rule: &Rule, own: Own<'_>) -> 
 pub(in crate::tree) fn read_within(folder: &Path, revision: &str, rule: &Rule, own: Own<'_>, within: &[u8]) -> Result<Source, Refused> {
     let Opened { git, root, format, version: git_version, partial } = opened(folder)?;
     let commit = id_of(&git, revision)?;
-    let reference = git.reference(revision)?;
+    let (reference, named_by) = git.reference(revision, &commit)?;
     let listing = git.repository.listing(&commit).map_err(|failure| git.refusal(failure))?;
     let holds = |name: Name| listing.iter().any(|entry| last_of(&entry.path) == name.as_str().as_bytes());
     let (skepignore, gitignore) = (holds(Name::Skepignore), holds(Name::Gitignore));
@@ -169,7 +187,7 @@ pub(in crate::tree) fn read_within(folder: &Path, revision: &str, rule: &Rule, o
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let idle = if within.is_empty() { idle_of(&lists, &entries, &left_out, used) } else { Idle::default() };
-    let origin = Origin::Commit(Committed { root, commit, reference, git_version, skepignore, gitignore });
+    let origin = Origin::Commit(Committed { root, commit, reference, named_by, git_version, skepignore, gitignore });
     Ok(Source { entries, left_out: left_out.into_values().collect(), capped, idle, format: Some(format), origin })
 }
 
@@ -215,7 +233,7 @@ fn lists_of(git: &Git, listing: &[skep_git::Entry], rule: &Rule, root: &Path, pa
     };
     let lists: Vec<&skep_git::Entry> = listing.iter().filter(|entry| entry.kind == Kind::Blob && last_of(&entry.path) == Name::Skepignore.as_str().as_bytes() && reached(&entry.path)).collect();
     if let Some(linked) = lists.iter().find(|entry| is_symlink(entry)) {
-        return Err(unread(linked, "an ignore file that is a symlink is not followed"));
+        return Err(Refused::LinkedList { path: linked.path.clone() });
     }
     let mut ignores = Ignores::default();
     if lists.is_empty() {
@@ -292,6 +310,138 @@ fn idle_of(lists: &Ignores, entries: &[Entry], left_out: &BTreeMap<Vec<u8>, Left
 /// [`read`]'s, but those of the commit's files.
 pub fn named(folder: &Path, revision: &str) -> Result<String, Refused> {
     id_of(&opened(folder)?.git, revision)
+}
+
+/// Returns the full name of the branch that `reference` names, on whose line of
+/// first parents the commit `id` stands (TREE-RECORD-1831, TREE-RECORD-1961).
+///
+/// # Errors
+///
+/// [`Refused::SeveralRefs`]; [`Refused::NoBranch`] where it names no branch;
+/// [`Refused::NotOnBranch`] where its line lacks the commit, as a sync would find;
+/// and where git fails.
+pub(in crate::tree) fn branch_holding(folder: &Path, reference: &str, id: &str) -> Result<Vec<u8>, Refused> {
+    let git = opened(folder)?.git;
+    let full = branch_called(&git, reference)?;
+    let name = String::from_utf8(full.clone()).map_err(|_| Refused::NoBranch { reference: reference.to_string() })?;
+    if on_its_line(&git, &name, id)? { Ok(full) } else { Err(Refused::NotOnBranch { reference: name, commit: id.to_string() }) }
+}
+
+/// Returns whether the commit `id` stands on the line of first parents of the
+/// branch called `name` in full.
+fn on_its_line(git: &Git, name: &str, id: &str) -> Result<bool, Refused> {
+    let line = git.run(["rev-list", "--first-parent", "--end-of-options", name])?;
+    Ok(line.split(|byte| *byte == b'\n').any(|commit| commit == id.as_bytes()))
+}
+
+/// The branches of a repository, beside a commit of it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Branches {
+    /// Whether the repository has a remote.
+    pub has_a_remote: bool,
+    /// A branch of the clone's own that holds the commit on its line of first
+    /// parents, by its full name: the one that HEAD is on, where that does.
+    pub own: Option<String>,
+    /// One of a remote's that does so: the one that `own` is set to follow, where
+    /// that does.
+    pub remote: Option<String>,
+}
+
+/// How many branches at the most are asked for one that holds a commit.
+const ASKED: usize = 64;
+
+/// Returns which branches hold the commit `id`, `beside` being the one that is
+/// named already.
+///
+/// # Errors
+///
+/// Those of the look for the repository; and where git fails.
+pub(in crate::tree) fn branches_of(folder: &Path, id: &str, beside: Option<&[u8]>) -> Result<Branches, Refused> {
+    let git = opened(folder)?.git;
+    let has_a_remote = !git.run(["remote"])?.is_empty();
+    let lines = |said: Vec<u8>| String::from_utf8_lossy(&said).lines().filter(|line| !line.is_empty()).map(str::to_string).collect::<Vec<String>>();
+    let first_of = |above: &str, first: Option<String>| -> Result<Option<String>, Refused> {
+        let all = lines(git.run(["for-each-ref", "--format=%(refname)", "--contains", id, above])?);
+        // A remote's HEAD is another name of one of its branches.
+        let all = first.into_iter().filter(|name| all.contains(name)).chain(all.iter().filter(|name| !name.ends_with("/HEAD")).cloned());
+        for name in all.take(ASKED) {
+            if on_its_line(&git, &name, id)? {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    };
+    let quiet = |args: &[&str]| git.asked(args, b"").ok().flatten().and_then(|said| lines(said).into_iter().next());
+    let head = quiet(&["symbolic-ref", "-q", "HEAD"]);
+    let own = beside.filter(|name| name.starts_with(b"refs/heads/")).and_then(|name| String::from_utf8(name.to_vec()).ok());
+    let own = match own {
+        Some(own) => Some(own),
+        None => first_of("refs/heads/", head)?,
+    };
+    let followed = own.as_ref().and_then(|own| quiet(&["for-each-ref", "--format=%(upstream)", own]));
+    let remote = first_of("refs/remotes/", followed)?;
+    Ok(Branches { has_a_remote, own, remote })
+}
+
+/// Returns those of `ids`, full ids of commits, that the repository `folder`
+/// stands in holds.
+///
+/// # Errors
+///
+/// Those of the look for the repository; and where git fails.
+pub(in crate::tree) fn holds(folder: &Path, ids: &BTreeSet<String>) -> Result<BTreeSet<String>, Refused> {
+    if ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let git = opened(folder)?.git;
+    let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    let said = git.asked(&["cat-file", "--batch-check=%(objectname) %(objecttype)"], asked.as_bytes())?.unwrap_or_default();
+    let held = String::from_utf8_lossy(&said).lines().filter_map(|line| line.strip_suffix(" commit")).map(str::to_string).collect::<BTreeSet<String>>();
+    Ok(held.intersection(ids).cloned().collect())
+}
+
+/// Returns the root of the repository that `folder` stands in, and the id of the
+/// commit that its HEAD names.
+///
+/// # Errors
+///
+/// [`named`]'s: [`Refused::NoCommit`] where there is none yet.
+pub(in crate::tree) fn head_of(folder: &Path) -> Result<(PathBuf, String), Refused> {
+    let Opened { git, root, .. } = opened(folder)?;
+    Ok((root, id_of(&git, "HEAD")?))
+}
+
+/// Returns what [`named`] does, with the full name of the branch that the revision
+/// goes through, where it goes through one.
+///
+/// # Errors
+///
+/// [`named`]'s.
+pub(in crate::tree) fn named_with_its_branch(folder: &Path, revision: &str) -> Result<(String, Option<Vec<u8>>), Refused> {
+    let git = opened(folder)?.git;
+    let id = id_of(&git, revision)?;
+    let reference = git.reference(revision, &id)?.0;
+    Ok((id, reference))
+}
+
+/// Returns the full name of the branch that `reference` names, whatever it holds.
+///
+/// # Errors
+///
+/// [`Refused::SeveralRefs`]; [`Refused::NoBranch`]; and where git fails.
+pub(in crate::tree) fn full_name(folder: &Path, reference: &str) -> Result<Vec<u8>, Refused> {
+    let git = opened(folder)?.git;
+    branch_called(&git, reference)
+}
+
+fn branch_called(git: &Git, reference: &str) -> Result<Vec<u8>, Refused> {
+    git.one_ref(reference)?;
+    let no_branch = || Refused::NoBranch { reference: reference.to_string() };
+    match git.reference(reference, "") {
+        Ok((Some(full), _)) => Ok(full),
+        Ok((None, _)) | Err(Refused::Git { failure: skep_git::Error::Failed { .. }, .. }) => Err(no_branch()),
+        Err(refused) => Err(refused),
+    }
 }
 
 fn id_of(git: &Git, revision: &str) -> Result<String, Refused> {

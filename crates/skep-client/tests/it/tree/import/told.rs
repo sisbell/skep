@@ -152,3 +152,27 @@ fn a_dry_run_that_lost_any_read_ends_unknown() {
         assert!(!answer.said.join(" ").contains("the board refused") && answer.said.join(" ").contains("504 that is not its own"), "{what}");
     }
 }
+
+/// A FILE THAT ANOTHER TREE OF THE ACCOUNT HOLDS is there for good, and no stop calls it
+/// sent and not yet placed, though the board lists it while its lease lasts: the one
+/// beside it, which nothing names, is told alone. So it is where the board refuses the
+/// next write, and where no answer comes to it.
+#[test]
+fn a_file_that_another_tree_holds_is_not_called_unplaced() {
+    for refuses in [true, false] {
+        let bench = Bench::new();
+        bench.landed(&look_at(&bench.folder("first", &[("logo.png", &binary(300, 7))])));
+        let folder = bench.folder("second", &[("a.txt", b"one\n"), ("logo.png", &binary(300, 7)), ("other.png", &binary(200, 9))]);
+        let judge: Judge = Box::new(move |_, frame| match (is_a_write(frame), refuses) {
+            (true, true) => Fate::Instead { status: 503, name: Some("write_busy"), taken: false },
+            (true, false) => Fate::NotSent,
+            _ => Fate::Passes,
+        });
+        let (answer, _) = bench.made_as(&look_at(&folder), judge, &mut Hand::of(&bench));
+        assert_eq!(answer.ending, Ending::Stopped, "{:?}", answer.said);
+        let sent: Vec<&str> = answer.sent.iter().map(|sent| sent.path.as_str()).collect();
+        assert_eq!(sent, ["other.png"], "the board refuses {refuses}: {:?}", answer.said);
+        let told = answer.said.iter().find(|line| line.starts_with("Sent and not yet placed")).unwrap_or_else(|| panic!("{:?}", answer.said));
+        assert!(told.contains("other.png until 20") && !told.contains("logo.png"), "{told}");
+    }
+}

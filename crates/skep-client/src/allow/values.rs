@@ -106,7 +106,7 @@ fn line_of(place: &Place) -> Option<u64> {
     match place {
         Place::Draft { line, .. } | Place::File { line, .. } => *line,
         Place::Text { line, .. } => Some(*line),
-        Place::Thing(_) => None,
+        Place::Between { .. } | Place::Thing(_) => None,
     }
 }
 
@@ -193,6 +193,7 @@ fn order(spot: &Spot) -> (String, u64, u64) {
         Place::Draft { position, .. } => (String::new(), 0, position.unwrap_or(0)),
         Place::File { path, line, .. } => (path.clone(), line.unwrap_or(0), spot.at),
         Place::Text { what, line } => (what.clone(), *line, spot.at),
+        Place::Between { first, .. } => (first.clone(), 0, spot.at),
         Place::Thing(what) => (what.clone(), 0, spot.at),
     }
 }

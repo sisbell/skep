@@ -22,7 +22,7 @@ const SIGNALS: [(&str, i32); 3] = [("INT", 2), ("TERM", 15), ("HUP", 1)];
 const COMES_IN: Duration = Duration::from_millis(150);
 
 /// The `op`s that write.
-const WRITES: [&str; 4] = ["create_new_document", "insert", "make_link", "reinstate"];
+const WRITES: [&str; 5] = ["create_new_document", "insert", "make_link", "publish", "reinstate"];
 
 /// A door that holds one request until it is told to let it go.
 struct Door {
@@ -62,9 +62,14 @@ impl Door {
 /// Starts `skep import <folder> --private` over `stand`; with `before`, a
 /// shell's words ahead of it.
 fn started(stand: &Stand, folder: &Path, before: &str) -> Child {
-    let words = ["import", s(folder), "--private", "--board", &stand.at, "--dir", s(&stand.store)].map(shell_word).join(" ");
+    started_as(stand, &[s(folder), "--private"], before)
+}
+
+/// Starts `skep import` with `args`.
+fn started_as(stand: &Stand, args: &[&str], before: &str) -> Child {
+    let words = [&["import"], args, &["--board", &stand.at, "--dir", s(&stand.store)]].concat().into_iter().map(shell_word).collect::<Vec<String>>().join(" ");
     let mut shell = Command::new("/bin/sh");
-    shell.args(["-c", &format!("{before} exec {} {words}", shell_word(env!("CARGO_BIN_EXE_skep")))]).envs(NO_GIT_SETTINGS);
+    shell.args(["-c", &format!("{before} exec {} {words}", shell_word(env!("CARGO_BIN_EXE_skep")))]).envs(NO_GIT_SETTINGS).env("TMPDIR", stand.dir.path());
     scrub(&mut shell).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("it starts")
 }
 
@@ -96,7 +101,11 @@ fn signals() -> impl Iterator<Item = (&'static str, i32)> {
 /// Holds one request of a run, sends it a signal, and once more where `twice`
 /// says so; returns how the run ended, with what it sent after that request.
 fn interrupted(stand: &Stand, folder: &Path, door: &Door, signal: &str, twice: bool) -> (Run, Vec<String>) {
-    let child = started(stand, folder, "");
+    interrupted_as(started(stand, folder, ""), door, signal, twice)
+}
+
+/// Does the same to a run that has been started.
+fn interrupted_as(child: Child, door: &Door, signal: &str, twice: bool) -> (Run, Vec<String>) {
     door.came.recv_timeout(Duration::from_secs(30)).expect("the request comes");
     send(&child, signal);
     if twice {
@@ -262,4 +271,39 @@ fn a_signal_that_the_run_was_started_to_pass_over_is_passed_over() {
     send(&child, "TERM");
     door.goes.send(()).unwrap();
     assert_eq!(ended(child).out, "stopped\n");
+}
+
+/// A PUBLICATION INTERRUPTED at each kind of its writes, once: that one lands, no
+/// other goes out, the answer says what is public, and its next line goes on under a
+/// yes of its own; twice, the run ends at once.
+#[test]
+fn an_interrupt_at_a_public_write_makes_no_other_and_says_what_is_public() {
+    let stand = Stand::new();
+    let cases = [(1, "create_new_document", "Nothing was published."), (2, "create_new_document", "An empty page is public"), (1, "make_link", "is listed as a project of yours"), (1, "publish", "Public for good, of the project"), (2, "publish", "1 of 2 files has a page."), (2, "make_link", "2 of 2 files have a page.")];
+    for (k, (n, op, says)) in cases.into_iter().enumerate() {
+        for twice in [false, true] {
+            let (signal, number) = signals().nth(k % signals().count()).unwrap();
+            let folder = stand.folder(&format!("public-{k}-{twice}"), &FILES);
+            committed(&folder);
+            let line = [s(&folder), "--published", "--git", "main"];
+            let yes = format!("--yes={}", crate::publish::digest_of(&stand.import(&line)));
+            let door = Door::holds(&stand, n, move |_, asked| asked == op);
+            let child = started_as(&stand, &[&line[..], &[&yes]].concat(), "");
+            let (run, after) = interrupted_as(child, &door, signal, twice);
+            no_other_write(&after, &run);
+            // The folder of the proof stands while it is tried and while it is written.
+            let left = std::fs::read_dir(stand.dir.path()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with("skep-proof")).count();
+            assert_eq!(left, 0, "{op} {n}, twice {twice}");
+            stand.under(|_, _| Passing::On);
+            if twice {
+                assert_eq!((run.code, run.out.as_str()), (128 + number, ""), "{op} {n}: {run:?}");
+                continue;
+            }
+            assert_eq!((run.code, run.out.as_str()), (3, "stopped\n"), "{op} {n}: {run:?}");
+            assert!(run.err.contains("This run was interrupted, and made no other write.") && run.err.contains(says), "{op} {n}: {}", run.err);
+            assert!(!run.err.contains("--yes="), "{op} {n}: {}", run.err);
+            let next = typed(&next_of(&run), stand.dir.path(), &[]);
+            assert_eq!((next.code, next.out.lines().next()), (3, Some("refused")), "it waits for a yes: {op} {n}: {next:?}");
+        }
+    }
 }

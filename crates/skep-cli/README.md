@@ -294,8 +294,8 @@ registrar's key store, so that store's other commands at this board name
 `--principal`.
 
 And three over the library's `tree` module. `import` brings a project's files
-in as a private tree (SOURCE-CLIENT-1126). `skep import <folder> --private`
-reads a folder, and with `--git <revision>` the commit that revision names, as
+in as a tree, private or published (SOURCE-CLIENT-1126). `skep import <folder>
+--private` reads a folder, and with `--git <revision>` the commit that revision names, as
 git stores it, in the repository the folder stands in, less what a
 `.skepignore` of the commit's leaves out. It makes a look, for reading and not
 for work, and publishes nothing. Its plan says who can read one: its owner and
@@ -326,11 +326,52 @@ takes the tree off the account's list, by the folder it was made of or by
 `--tree <address>`. What had landed stays on the board, private, and it says
 how much, before and after. An interrupt, from the keyboard or by `SIGTERM` or
 `SIGHUP`, ends an import that has begun to send or to write with no other
-write, and with its answer; a second one ends it at once. `--published`, which
-would make a tree that everyone reads for good, is refused, since this build
-does not have that act yet, with nothing asked of the board; a line with
-neither kind would bring files into a tree that stands, which a look refuses by
-its name and which does not stand yet elsewhere.
+write, and with its answer; a second one ends it at once. A line with neither
+kind would bring files into a tree that stands, which a look refuses by its
+name and which does not stand yet elsewhere.
+
+`skep import <folder> --published --git <revision>` publishes a git commit as a
+project that anyone reads, for good: the whole repository that `<folder>`
+stands in, as that commit has it, less what its `.skepignore` files and
+`--exclude` leave out. A folder with no `--git` is refused, with the line by
+the commit, and nothing is asked of the board. The project follows the branch
+that the revision goes through, or the one that `--ref` names, which has to
+hold the commit on its line of first parents; named by an id, a tag, an
+expression or a HEAD on no branch it follows none.
+
+**The yes.** The plan says all that goes out for good, each file by its path
+and its size, and next to the yes what the choice turns on. At a terminal a
+person then types `publish`. A program gives the plan's digest on the line,
+`--yes=<digest>`: with none, off a terminal, nothing is sent or written, the
+answer is the plan with its digest, and it ends 3, `refused`. The digest stands
+for all that the yes is given to, the files' bytes, the record's words, the
+board, the account and the projects that the plan names. The plan is made
+afresh behind the yes, and where any of it has moved the act is stated again: a
+person is asked again, and an old digest ends 3, `restated`. A bare `--yes` is
+a wrong line, and no line that comes next holds a digest. Where something that
+the digest stands for could not be asked, or a secret stops the import, none is
+given.
+
+**The act.** The files that are not text go by the upload. The words are
+gathered in one private draft, and all that would go out is judged for secrets
+once more. Then the project's page is made and listed, the record goes out part
+by part, its statement and the files' names first, and each file gets a page
+that shows its own words of it. Before the project has its state all of it is
+read back as a stranger reads it and written out into a folder of its own, and
+both are held to the commit, byte for byte; at one difference no state is made,
+and it ends `mismatched`. That folder stands among the system's temporary
+files, or where `--proof <folder>` says; it is tried before anything is sent,
+so that two names which its disk takes for one are met there, and it is taken
+away at the end. The repository's folder is left as it was.
+
+**A stop** says what is public by then, up to which file, and what stays in the
+private draft. Before a word is public the same line begins anew, and an empty
+page that was listed is given up by `--abandon --tree <address>`. From then on
+the same line writes nothing and names both ways on. `--continue` publishes
+what is still to go, from any clone that holds the commit, under the options
+that the record states, and no word twice; `--abandon` takes the project off
+its owner's list, and what was public stays so. Each waits for a yes of its
+own.
 
 The board and the person come from the line; else from the `.skep/` of the very
 folder that the line names; else from the variables. A variable that names
@@ -348,8 +389,10 @@ command ends 4, `stopped`, and where another read got no answer 3, `unknown`.
 No form of the import starts a program that a repository's settings or
 attributes name, a filter or a file monitor among them. Of a file with a filter
 it says that nobody knows without one whether it was edited, and brings in what
-stands. In a git repository the files are the set git itself keeps, with every
-`.skepignore` from its root down read over it, and a git that fails, or that
+stands. In a git repository what git tracks comes in, and what it neither tracks
+nor ignores, by its `.gitignore` files, its `info/exclude` and the person's own
+git settings, with every `.skepignore` from its root down read over both; and a
+git that fails, or that
 says a word beside its list, stops the command: a folder of a repository is
 never read as one that has none, since the files git keeps out would then come
 in. In a folder of no repository, and in one that a repository ignores and

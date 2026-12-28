@@ -1254,6 +1254,26 @@ fn a_commit_comes_in_as_git_stores_it() {
     });
 }
 
+/// An ignore file of a commit that is a symlink is not followed, and what gets past
+/// that is a new commit: nothing of a commit can be put in another's place.
+#[test]
+fn a_commit_whose_ignore_file_is_a_symlink_is_refused_with_a_way_past() {
+    away_from_the_machine("a_commit_whose_ignore_file_is_a_symlink_is_refused_with_a_way_past", || {
+        let tmp = repository();
+        put_all(tmp.path(), &[("a", "a\n"), ("rules", "a\n")]);
+        symlink("rules", tmp.path().join(".skepignore")).expect("a symlink");
+        commit_all(tmp.path());
+        let refused = commit::read(tmp.path(), "HEAD", &no_rule()).expect_err("it is not followed");
+        assert_eq!(refused, Refused::LinkedList { path: b".skepignore".to_vec() });
+        let said = refused.to_string();
+        assert!(said.contains("by a commit, and import that commit") && !said.contains("take it out of the folder"), "{said}");
+        fs::remove_file(tmp.path().join(".skepignore")).expect("the symlink goes");
+        put(tmp.path(), ".skepignore", "a\n");
+        commit_all(tmp.path());
+        assert_eq!(paths(&commit::read(tmp.path(), "HEAD", &no_rule()).expect("it is read")), [".skepignore", "rules"]);
+    });
+}
+
 #[test]
 fn the_ref_a_revision_came_through_is_a_branchs_alone() {
     away_from_the_machine("the_ref_a_revision_came_through_is_a_branchs_alone", || {

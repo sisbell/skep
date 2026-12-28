@@ -21,6 +21,10 @@
 //! more, and only where it differs again, at a run that went on with a stopped
 //! import, is the look held for one that no line can finish.
 //!
+//! **Of a published import the answer says what is public**, wherever the run ends
+//! ([`Public`](super::Public)), in the place of what stands on the board of a look.
+//! That nothing was published is said only where nothing can be.
+//!
 //! **What a lost write was to make is not said to be missing.** A write with no
 //! answer may have landed: each word on what stands, and on where a sent file
 //! lies, says so for that one write ([`Makes`], [`Lies`]).
@@ -30,6 +34,7 @@ use super::{first_line, record, Act, Answer, Base, Ending, Lies, Next, Sent};
 use crate::halt::Halt;
 use crate::media::upload::ActFault;
 use crate::tree::plan::said::{day, goes_on_with, sentence};
+use crate::tree::plan::{MetAt, Plan};
 use crate::tree::read::Refusal;
 use crate::tree::source::shown;
 
@@ -42,6 +47,17 @@ pub(super) enum Then {
     Next(Next),
     /// Nothing: whoever reads the answer has something to decide.
     Nothing,
+}
+
+/// Where a published import stood as the check for secrets stopped it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Out {
+    /// At its plan.
+    Nothing,
+    /// With words in the draft, and none public.
+    Staged,
+    /// With words public.
+    Taken,
 }
 
 /// Why a run went no further.
@@ -79,6 +95,17 @@ pub(super) enum Stop {
     SessionEnded,
     /// Something of this machine, or of the source, failed on the way.
     Failed(String),
+    /// The check for secrets stops the import, as this plan tells.
+    Secrets { plan: Box<Plan>, out: Out },
+    /// The act waits for a yes to this plan, and nobody is there to ask.
+    NoYes { plan: Box<Plan> },
+    /// What would go out is not what the yes was given to: this plan is.
+    Restated { plan: Box<Plan> },
+    /// A person was asked, and typed no yes.
+    Declined,
+    /// The giving up of a published import waits for a yes, which `digest` gives;
+    /// `restated` where the line gave another's.
+    GivingUpWaits { said: Vec<String>, digest: String, restated: bool },
 }
 
 impl Stop {
@@ -126,6 +153,9 @@ impl Stop {
             Stop::GivenUp => "the tree was given up".to_string(),
             Stop::Interrupted => "the run was interrupted".to_string(),
             Stop::SessionEnded => "the session has ended".to_string(),
+            Stop::Secrets { .. } => "the check for secrets stops it".to_string(),
+            Stop::NoYes { .. } | Stop::GivingUpWaits { .. } | Stop::Declined => "it has no yes".to_string(),
+            Stop::Restated { .. } => "what the yes was given to has moved".to_string(),
         }
     }
 }
@@ -181,8 +211,51 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
     if let Stop::Unknown { makes, .. } = &stop {
         answer.unanswered = *makes;
     }
-    let stopped_or_refused = if wrote { Ending::Stopped } else { Ending::Refused };
+    let publishes = answer.public.publishes;
+    // What stops a published import before its tree is made refuses it: nothing but
+    // private words stand (TREE-RECORD-1455).
+    let made = if publishes { wrote && (answer.stood || answer.tree.is_some()) } else { wrote };
+    let stopped_or_refused = if made { Ending::Stopped } else { Ending::Refused };
+    // Of what an earlier run published the plan tells: this is of the run alone.
+    let nothing = if answer.stood { "This run sent and wrote nothing" } else { "Nothing was sent or written" };
     let (ending, mut said, then) = match stop {
+        Stop::Secrets { mut plan, out } => {
+            plan.met_at = match out {
+                Out::Nothing => MetAt::ThePlan,
+                Out::Staged => MetAt::TheDraft,
+                Out::Taken => MetAt::ThePublicWords,
+            };
+            answer.found_in(&plan);
+            let said = vec![if out == Out::Nothing { format!("The check for secrets stops this import. {nothing}.") } else { "The check for secrets stops this import.".to_string() }];
+            // Its person says what is done next.
+            let then = if out == Out::Taken { Then::AsItStands } else { Then::Nothing };
+            answer.states = out == Out::Nothing;
+            answer.plan = Some(plan);
+            (if out == Out::Taken { Ending::Stopped } else { Ending::Refused }, said, then)
+        }
+        Stop::NoYes { plan } => {
+            let mut said = vec![format!("{nothing}: this act publishes for good, so it waits for a yes to exactly the plan that is shown, and this line gave none.")];
+            said.extend(plan.digest().ok().map(|digest| format!("The yes to this plan is the same line with `--yes={digest}`. Whoever gives it has read the plan.")));
+            answer.states = true;
+            answer.plan = Some(plan);
+            (Ending::Refused, said, Then::Nothing)
+        }
+        Stop::Restated { plan } => {
+            let nothing = if wrote { "Nothing was published, and no project was made" } else { nothing };
+            let mut said = vec![format!("{nothing}: what would go out is not what the yes of this line was given to. The plan as it is now is stated again.")];
+            said.extend(plan.digest().ok().map(|digest| format!("The yes to this plan is the same line with `--yes={digest}`. Whoever gives it has read the plan.")));
+            answer.states = true;
+            answer.plan = Some(plan);
+            (Ending::Restated, said, Then::Nothing)
+        }
+        Stop::GivingUpWaits { said: stated, digest, restated } => {
+            let mut said = vec![if restated { "Nothing was given up: the yes of this line was given to something else than this. What it would do is stated again.".to_string() } else { "Nothing was given up yet: this waits for a yes, and this line gave none.".to_string() }];
+            said.extend(stated);
+            said.push(format!("The yes to this is the same line with `--yes={digest}`."));
+            answer.states = true;
+            (if restated { Ending::Restated } else { Ending::Refused }, said, Then::Nothing)
+        }
+        Stop::Declined => (Ending::Refused, vec!["No yes was given, so this ends here.".to_string()], Then::Nothing),
         Stop::Refused { said, then } => (stopped_or_refused, said, then),
         Stop::Board(why) => {
             answer.by_the_board = !wrote;
@@ -220,6 +293,16 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
             answer.differing_files = files;
             (stopped_or_refused, said, then)
         }
+        Stop::GivenUp if publishes && answer.snapshot.is_some() => {
+            let state = answer.snapshot.as_ref().map_or("", |base| base.snapshot.as_str());
+            let said = format!("The project was given up while its state was on its way to the board. That landed: the project {} is whole, with its state {state}, for everyone to read and for good, and is on no list of yours. This run published nothing after it.", answer.tree.as_deref().unwrap_or_default());
+            answer.states = true;
+            (Ending::Stopped, vec![said], Then::Nothing)
+        }
+        Stop::GivenUp if publishes => {
+            let line = answer.line_of(&Next::Begin).map_or_else(String::new, |line| format!(" `{line}` would begin a new one, and publish every word again."));
+            (Ending::Stopped, vec![format!("The project was given up while this import went on. No word went out after that but what was on its way already, and no state was made.{line}")], Then::Nothing)
+        }
         Stop::GivenUp => {
             let line = answer.line_of(&Next::Begin).map_or_else(String::new, |line| format!(" `{line}` began it, and begins a new one."));
             (Ending::Stopped, vec![format!("The tree was given up while this import went on. It brought in no words after that but those already on their way, and no state was made.{line}")], Then::Next(Next::Begin))
@@ -242,10 +325,19 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
         }
     };
     answer.ending = ending;
-    if act != Act::Plan && ending != Ending::Unknown {
-        said.extend(answer.says_if_nothing_was_written(&said));
-    }
-    if act != Act::Plan {
+    if publishes && act != Act::Plan {
+        // What is stated again says it already, and so does a refusal ahead of the
+        // act: that nothing went out, or what of it is public.
+        let is_said = answer.states || said.iter().any(|line| line.contains("Nothing was sent or written"));
+        if (wrote || !is_said) && !(ending == Ending::Stopped && answer.states) {
+            // A refusal over a project that stopped has told some of it.
+            let more: Vec<String> = answer.what_is_public(ending).into_iter().filter(|line| !said.contains(line)).collect();
+            said.extend(more);
+        }
+    } else if act != Act::Plan {
+        if ending != Ending::Unknown {
+            said.extend(answer.says_if_nothing_was_written(&said));
+        }
         said.extend(answer.leavings(ending));
     }
     said.extend(answer.unplaced());
@@ -261,6 +353,20 @@ pub(super) fn ended(mut answer: Answer, act: Act, stop: Stop) -> Answer {
 }
 
 impl Answer {
+    /// Says what is public of a published import, and what stays private.
+    fn what_is_public(&self, ending: Ending) -> Vec<String> {
+        let unanswered = self.unanswered.filter(|_| ending == Ending::Unknown);
+        let mut said = self.public.said(self.tree.as_deref(), self.designated, self.record.as_deref(), unanswered);
+        match (&self.snapshot, unanswered) {
+            (Some(Base { snapshot, .. }), _) => said.push(format!("The project has its state, {snapshot}. What is still owed is {}: `{}` looks at it again.", self.owed, self.line_of(&Next::Begin).unwrap_or_default())),
+            (None, Some(Makes::State)) => said.push("Whether the project has its state is not known, since the write that gives it one has no answer. Where it has, the project is whole.".to_string()),
+            (None, Some(Makes::GivingUp)) => said.push("Whether the import is given up is not known: it is where the project is on the list of yours no more.".to_string()),
+            (None, _) if self.public.has_words() && self.designated => said.push("The project has no state yet, so nobody reads it as one.".to_string()),
+            _ => {}
+        }
+        said
+    }
+
     /// Says that nothing was written, where no write can have landed; of a
     /// continue, of its own run.
     fn says_if_nothing_was_written(&self, said: &[String]) -> Option<String> {
@@ -339,6 +445,9 @@ impl Answer {
             return Vec::new();
         }
         let gives_up = self.typed.gives_up_tree(tree);
+        if self.public.publishes && !self.designated {
+            return Vec::new();
+        }
         if ending == Ending::Mismatched && act == Act::Continue && matches!(then, Then::Next(Next::Abandon { .. })) {
             return vec![format!("It was gone on with already, and what stands is still another. To give it up: `{gives_up}`.")];
         }
@@ -366,6 +475,8 @@ impl Answer {
         }
         Some(match &self.tree {
             Some(_) if self.titled => Next::Continue,
+            // Nothing can be finished: the page that is listed is given up, and the
+            // line that began the import begins it anew (SOURCE-CLIENT-1671).
             Some(tree) if self.designated => Next::Abandon { tree: tree.clone() },
             _ => Next::Same,
         })

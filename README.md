@@ -52,9 +52,11 @@ are commands too: `skep enroll` adds a device from one already signed in,
 `skep retire` and `skep rotate` retire and replace a device key after a
 previewed, typed confirmation, `skep recover --anchor-lost` replaces a lost
 paper under the surviving one, and `skep handoff` with `skep accept` give a
-subdivision to another party. `skep import <folder> --private` brings a
-project's files, from a folder or a git commit, onto a board as a private
-tree, a look to read and not to work in, and `--dry-run` shows first what
+subdivision to another party. `skep import <folder> --published --git
+<revision>` publishes a git commit as a project that anyone reads for good:
+it shows its whole plan and waits for a yes to exactly that. With `--private`
+it brings a project's files, from a folder or a commit, onto a board as a
+private tree, a look to read and not to work in. `--dry-run` shows first what
 would come in, what would be left out and who could read it; `skep trees`
 lists the trees an account holds; and
 `skep export <tree> <folder>` writes a tree's files out again, for a build or

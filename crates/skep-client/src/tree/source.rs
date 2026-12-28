@@ -66,6 +66,7 @@ use skep_git::Repository;
 
 use crate::sheet::{render_inert, shell_path};
 use class::{Format, IgnoredBy, LeftOut, Reading};
+use commit::NamedBy;
 
 /// What a source holds for an import.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,6 +329,19 @@ pub enum Refused {
         /// The full name of each.
         refs: Vec<String>,
     },
+    /// What `--ref` names is no branch (TREE-RECORD-1831).
+    NoBranch {
+        /// What was given.
+        reference: String,
+    },
+    /// The branch that `--ref` names does not hold the commit on its line of
+    /// first parents, so no sync could go on from it (TREE-RECORD-1831).
+    NotOnBranch {
+        /// The branch's full name.
+        reference: String,
+        /// The commit.
+        commit: String,
+    },
     /// The repository is a partial clone, and this git may fetch what it
     /// lacks (TREE-RECORD-1100).
     MayFetch {
@@ -353,6 +367,11 @@ pub enum Refused {
     Unread {
         /// Each path, with why.
         paths: Vec<(Vec<u8>, String)>,
+    },
+    /// An ignore file of the commit is a symlink, which is not followed.
+    LinkedList {
+        /// Its path.
+        path: Vec<u8>,
     },
     /// The repository lacks objects that the commit names (TREE-RECORD-1002).
     Lacking {
@@ -429,6 +448,11 @@ impl fmt::Display for Refused {
             }
             Refused::NoRepository { path } => write!(f, "no git repository stands at {} or above it, so `--git` names no commit: without `--git` the folder comes in as it stands", path.display()),
             Refused::NoCommit { revision, said } => write!(f, "`{revision}` names no commit here: {said}. `git log --all` lists the commits there are"),
+            Refused::NoBranch { reference } => write!(f, "`--ref {reference}` names no branch here, and a tree follows a branch alone. `git branch --all` lists them. Without `--ref` the tree follows none"),
+            Refused::NotOnBranch { reference, commit } => write!(
+                f,
+                "{reference} does not hold commit {commit} on its line of first parents, so a tree of that commit could never be brought on by a sync of that branch. Name a commit that `git log --first-parent {reference}` lists, or leave `--ref` out: the tree then follows no branch"
+            ),
             Refused::SeveralRefs { revision, refs } => {
                 write!(f, "`{revision}` goes by a name that {} refs bear, and git would take one of them unsaid. Give the full name of the one that is meant: {}", refs.len(), refs.join(", "))
             }
@@ -467,6 +491,7 @@ impl fmt::Display for Refused {
                 }
                 Ok(())
             }
+            Refused::LinkedList { path } => write!(f, "{} is a symlink in this commit, and an ignore file that is one is not followed, though its lines were to be gone by. Put a file in its place by a commit, and import that commit", shown(path)),
             Refused::Lacking { root, paths, partial } => {
                 write!(f, "the repository lacks the objects of these files, so none of them can be read: {}. ", Names(paths))?;
                 if *partial {
@@ -806,11 +831,21 @@ impl Git {
 
     /// Returns the full name of the ref that `revision` is, where a later act
     /// may follow it: a branch's or a remote's, and none for a tag, an id, an
-    /// expression or a HEAD that is on no branch (TREE-RECORD-1736).
-    fn reference(&self, revision: &str) -> Result<Option<Vec<u8>>, Refused> {
+    /// expression or a HEAD that is on no branch (TREE-RECORD-1736); and what the
+    /// revision is, `id` being the commit that it names.
+    fn reference(&self, revision: &str, id: &str) -> Result<(Option<Vec<u8>>, NamedBy), Refused> {
         let mut named = self.run(["rev-parse", "--verify", "--symbolic-full-name", "--end-of-options", revision])?;
         named.pop_if(|last| *last == b'\n');
-        Ok(Some(named).filter(|name| name.starts_with(b"refs/heads/") || name.starts_with(b"refs/remotes/")))
+        if named.starts_with(b"refs/heads/") || named.starts_with(b"refs/remotes/") {
+            return Ok((Some(named), NamedBy::Branch));
+        }
+        let by = match &named[..] {
+            [] if !revision.is_empty() && id.starts_with(&revision.to_ascii_lowercase()) => NamedBy::Id,
+            b"HEAD" => NamedBy::Head,
+            named if named.starts_with(b"refs/tags/") => NamedBy::Tag,
+            _ => NamedBy::Expression,
+        };
+        Ok((None, by))
     }
 }
 

@@ -87,7 +87,7 @@ fn act(bench: &Bench, folder: &Path, of: Of, judge: Judge) -> Ended {
         Of::AContinue => bench.made_as(&going_on(&look_at(folder)), judge, &mut Hand::of(bench)).0,
         Of::AGivingUp => {
             let (board, _) = bench.wired(judge);
-            let answer = abandon(&board, &Stopped::Of(SourceAt::Folder(folder.to_path_buf())), &Settings::default(), &mut Hand::of(bench).at(&board));
+            let answer = abandon(&board, &Stopped::Of(SourceAt::Folder(folder.to_path_buf())), None, &Settings::default(), &mut Hand::of(bench).at(&board));
             answer
         }
     }
@@ -110,7 +110,7 @@ fn is_so(bench: &Bench, folder: &Path, (of, cut): (Of, bool), answer: &Ended, si
         Ending::Stopped => assert_eq!(answer.exit_code(), if answer.wrote { 3 } else { 4 }, "{what}"),
         Ending::Done => assert!(of == Of::AGivingUp && !listed(bench).iter().any(|listed| Some(&listed.tree.address) == answer.tree.as_ref()), "{what}"),
         Ending::Refused => assert!(!answer.wrote, "{what}"),
-        Ending::Mismatched => panic!("nothing was altered: {what}"),
+        Ending::Mismatched | Ending::Restated => panic!("nothing was altered: {what}"),
     }
     // A state that stands is told, and with it no going on or giving up.
     if whole {
@@ -151,7 +151,7 @@ fn follows(bench: &Bench, folder: &Path, answer: &Ended, what: &str) {
             Some(Next::Continue) => going_on(&look_at(folder)),
             Some(Next::Abandon { tree }) => {
                 let board = bench.board();
-                let given_up = abandon(&board, &Stopped::Tree(tree.clone()), &Settings::default(), &mut Hand::of(bench).at(&board));
+                let given_up = abandon(&board, &Stopped::Tree(tree.clone()), None, &Settings::default(), &mut Hand::of(bench).at(&board));
                 assert_eq!(given_up.ending, Ending::Done, "{:?}: {what}", given_up.said);
                 return;
             }

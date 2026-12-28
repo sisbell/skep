@@ -64,7 +64,7 @@ fn ssh_key(end: &str) -> String {
 }
 
 /// The draft of the claimant's that holds `text`.
-fn draft_of(board: &Board, bare: &Token, text: &str) -> String {
+pub(crate) fn draft_of(board: &Board, bare: &Token, text: &str) -> String {
     let draft = mint(board, bare, ACCOUNT, false);
     insert_text(board, bare, &draft, 1, text);
     draft
@@ -104,14 +104,14 @@ fn values(board: &Board, token: &Token, place: &Place, document: &str) -> Values
 }
 
 /// Lets the `n`th value of `document` pass by the owner's own act.
-fn let_pass(board: &Board, session: &Session<'_>, signer: &dyn Signer, document: &str, n: usize) -> Result<Written, Unfinished> {
+pub(crate) fn let_pass(board: &Board, session: &Session<'_>, signer: &dyn Signer, document: &str, n: usize) -> Result<Written, Unfinished> {
     let place = Place::of(board, session.account()).expect("the owner's own place");
     let found = values(board, session.token(), &place, document);
     write(board, session, signer, &place, &found.values[n], None)
 }
 
 /// Takes back what counts for the value of the line at `line`.
-fn stopped_by(board: &Board, session: &Session<'_>, signer: &dyn Signer, line: &Address) -> Result<TakenBack, Unfinished> {
+pub(crate) fn stopped_by(board: &Board, session: &Session<'_>, signer: &dyn Signer, line: &Address) -> Result<TakenBack, Unfinished> {
     take_back(board, session, signer, &Place::of(board, session.account()).expect("the owner's own place"), Named::Line(line))
 }
 
@@ -120,7 +120,7 @@ fn back(line: &Address, now: bool) -> Result<TakenBack, Unfinished> {
     Ok(TakenBack { line: line.clone(), now, unlike: Vec::new() })
 }
 
-fn line_of(written: Written) -> Address {
+pub(crate) fn line_of(written: Written) -> Address {
     let Written::Line { line, .. } = written else { panic!("{written:?}") };
     line
 }

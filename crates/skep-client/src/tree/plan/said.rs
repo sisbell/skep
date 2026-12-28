@@ -42,7 +42,7 @@ use serde_json::{json, Map, Value};
 
 use super::statement::{arm_word, commit_of};
 use super::uploads::Room;
-use super::{Plan, THE_PATH, THE_TARGET};
+use super::{MetAt, Plan, THE_PATH, THE_TARGET};
 use crate::hex;
 use crate::leak_gate::{judged_by, lines_read, look_at_name, none_found, LetPass, Match, Out, Own, Place, Stopped, Unjudged, Unlooked, LIST, UNSPELLED, VERSION};
 use crate::media::upload::Upload;
@@ -56,16 +56,16 @@ use crate::tree::source::{shown, Content, Entry, Origin};
 use crate::tree::statement as word;
 
 /// Returns `one` where `n` is 1, and else `more`.
-fn told<'t>(n: u64, one: &'t str, more: &'t str) -> &'t str {
+pub(super) fn told<'t>(n: u64, one: &'t str, more: &'t str) -> &'t str {
     if n == 1 { one } else { more }
 }
 
 /// Returns `n` of a thing, as `3 files`.
-fn several(n: u64, one: &str, more: &str) -> String {
+pub(super) fn several(n: u64, one: &str, more: &str) -> String {
     format!("{n} {}", told(n, one, more))
 }
 
-fn files(n: u64) -> String {
+pub(in crate::tree) fn files(n: u64) -> String {
     several(n, "file", "files")
 }
 
@@ -114,8 +114,12 @@ impl Plan {
     /// Returns whether the check for secrets stops the act that this plan is
     /// of: a published import at a match, and at anything it could not judge.
     /// A private one it never stops (PUB-2841).
+    ///
+    /// At a continue a match in words that are public already stops nothing: to stop
+    /// there would save nothing (PUB-2851).
     pub fn stops(&self) -> bool {
-        self.published && !(self.matches.is_empty() && self.not_judged.is_empty())
+        let still_to_go = |place: Option<&Place>| place.is_none_or(|place| !self.is_public(place));
+        self.published && (self.rest_stops || self.matches.iter().any(|one| still_to_go(Some(&one.place))) || self.not_judged.iter().any(|one| still_to_go(one.place())))
     }
 
     /// Says what the check for secrets found and what it could not judge, a
@@ -149,20 +153,41 @@ impl Plan {
             0 => "The check for secrets could not judge all of what would come in:".to_string(),
             n => format!("The check for secrets found {} in what would come in:", several(n, "secret", "secrets")),
         });
-        lines.extend(self.matches.iter().map(|one| format!("  {one}")));
-        lines.extend(self.not_judged.iter().map(|one| format!("  not judged: {one}")));
+        let out = |place: Option<&Place>| if place.is_some_and(|place| self.is_public(place)) { ", which is public already" } else { "" };
+        lines.extend(self.matches.iter().map(|one| format!("  {one}{}", out(Some(&one.place)))));
+        lines.extend(self.not_judged.iter().map(|one| format!("  not judged: {one}{}", out(one.place()))));
         lines.push(sentence(&judged_by()));
         lines.extend(self.lines.told().map(|told| sentence(&told)));
         if self.published {
-            lines.push("A published import is stopped by this, and nothing of it is published.".to_string());
-            lines.push("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and that it has not gone out. What is done next is that person's to say.".to_string());
+            let (what, gone) = match (self.stops(), self.met_at) {
+                (true, MetAt::ThePlan) if self.out == 0 => ("A published import is stopped by this, and nothing of it is published.", "that it has not gone out"),
+                (true, MetAt::ThePlan) => ("The import is stopped by this, and this run publishes nothing more of it.", "which of it is public already"),
+                (true, MetAt::TheDraft) => ("The import is stopped by this before any word of it was public. What was gathered stays in the private draft for good, this with it.", "that it has not gone out, and stays in a private draft"),
+                (true, MetAt::ThePublicWords) => ("The import is stopped by this where it stands, and this run publishes nothing more of it.", "which of it is public already"),
+                (false, _) => ("All of it stands in words that are public already, so it stops nothing: to stop there would save nothing.", "that it is public already"),
+            };
+            lines.push(what.to_string());
+            lines.push(format!("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and {gone}. What is done next is that person's to say."));
         } else {
             lines.push("A private import is told this and goes on: what it brings in stays on this board for good, for whoever can read the tree.".to_string());
             lines.push("An agent first reports this to the person who answers for it: each kind and place above and nothing else of the secret, and that the import is a private one. What is done next is that person's to say.".to_string());
         }
         let stopped = Stopped { matches: self.matches.clone(), unjudged: self.not_judged.clone(), unlooked: Vec::new(), let_pass: Vec::new(), lines: self.lines.clone(), out: Out::Nothing, only_merged: false };
-        lines.extend(stopped.acts_on_files(&|place| self.to_allow(place)).iter().enumerate().map(|(n, act)| format!("  {}. {act}", n + 1)));
+        lines.extend(stopped.acts_on_files(self.takes_out(), &|place| self.to_allow(place)).iter().enumerate().map(|(n, act)| format!("  {}. {act}", n + 1)));
         lines
+    }
+
+    /// Says how a secret is taken out of what comes in. Of a commit that the public
+    /// record will name, leaving the file out is not enough: the commit holds it
+    /// still, and its id says so to everyone (TREE-RECORD-1680).
+    fn takes_out(&self) -> &'static str {
+        if self.publishes_a_commit() && !self.stops() {
+            "where nothing makes it useless, publish the project's next state without it: what is public now stays readable for good"
+        } else if self.publishes_a_commit() {
+            "take the secret out by a new commit, and import that commit: the record names the commit it is made of, so to leave the file out with `--exclude` still tells every reader which commit holds it. Do this after it is useless, since the older commits hold it still"
+        } else {
+            "take the secret out of the files, or leave the file out with `--exclude`; a commit that held it holds it still, so do this after it is useless"
+        }
     }
 
     /// Returns the line by which `skep allow` finds what stands at `place`, to be
@@ -193,7 +218,7 @@ impl Plan {
     }
 
     /// Says all that the check for secrets has to say of the plan.
-    fn secrets(&self) -> Vec<String> {
+    pub(super) fn secrets(&self) -> Vec<String> {
         let mut lines = self.found();
         if lines.is_empty() {
             lines.push(sentence(&none_found()));
@@ -232,12 +257,32 @@ impl Plan {
     pub(in crate::tree) fn ahead_of_the_act(&self) -> Vec<String> {
         let mut lines = vec![match &self.since {
             None => format!("This import {}.", self.brings(["brings in", "leaves out"])),
+            Some(_) if self.published => format!("This import goes on: its project, called {}, will have {}, {}, as they were when it began.", shown(&self.label), files(self.source.entries.len() as u64), bytes(self.size())),
             Some(_) => format!("This import goes on: its look, called {}, has {}, {}, as they were when it began.", shown(&self.label), files(self.source.entries.len() as u64), bytes(self.size())),
         }];
-        lines.extend(self.opening());
+        if self.publishes_a_commit() {
+            // Each file by itself, and the lines of the choice behind them, next to
+            // the yes: a terminal shows the end of what was printed.
+            lines.extend(self.files());
+        } else {
+            lines.extend(self.opening());
+        }
         lines.extend(self.left_out());
         lines.extend(self.closing());
         self.struck().over_all(lines)
+    }
+
+    /// Returns a row for each file and each symlink that comes in; at the continue of
+    /// a published import, for each whose words are still to go.
+    fn files(&self) -> impl Iterator<Item = String> + '_ {
+        self.still_to_go().map(|entry| {
+            let (how, target) = match &entry.content {
+                Content::File { upload: false, .. } => ("text", String::new()),
+                Content::File { upload: true, .. } => ("upload", String::new()),
+                Content::Symlink { target } => ("symlink", format!(" -> {}", shown(target))),
+            };
+            format!("{how:<8}  {:06o}  {:>12}  {}{target}{}", entry.mode(), entry.size(), shown(entry.path.as_bytes()), self.beside_the_row(entry))
+        })
     }
 
     /// Says where each key file lies that could not be read, for the person's
@@ -249,14 +294,15 @@ impl Plan {
 
     /// Returns a row for each path left out.
     fn left_out(&self) -> impl Iterator<Item = String> + '_ {
-        self.source.left_out.iter().map(|left| {
+        // What a published import left out was told before its first yes.
+        self.source.left_out.iter().filter(|_| self.goes_on_with.is_none()).map(|left| {
             let arm = left.why.arm().map_or("-", arm_word);
             format!("left out  {arm:<7}  {}{}  {}", shown(&left.path), if left.folder { "/" } else { "" }, left.why)
         })
     }
 
     /// Returns the lines that stand ahead of everything else.
-    fn opening(&self) -> Vec<String> {
+    pub(super) fn opening(&self) -> Vec<String> {
         let Origin::Commit(read) = &self.source.origin else { return Vec::new() };
         let under = read.reference.as_ref().map_or_else(String::new, |reference| format!(", under {},", shown(reference)));
         let mut lines = vec![
@@ -271,6 +317,9 @@ impl Plan {
 
     /// Returns the lines said after the files: what the choice turns on.
     fn closing(&self) -> Vec<String> {
+        if let Some(choice) = self.choice() {
+            return choice;
+        }
         let mut lines = Vec::new();
         lines.extend(self.writes_to());
         if self.published {
@@ -315,7 +364,7 @@ impl Plan {
     fn private(&self) -> String {
         format!(
             "A private look, for reading and not for work: {} can read it. Everyone else can see how many documents it makes and that they are yours, and nothing of their words. \
-             What it brings in stays on this board for good. It keeps no history: an older state shows what its files hold now. A dry run shows first what would come in.",
+             What it brings in stays on this board for good. It keeps no history. A dry run shows first what would come in.",
             who_reads(self.told.trusts_its_machine.as_ref().ok().copied())
         )
     }
@@ -333,7 +382,7 @@ impl Plan {
     }
 
     /// Says which board the act writes to, and as whom (TREE-RECORD-1686).
-    fn writes_to(&self) -> Option<String> {
+    pub(super) fn writes_to(&self) -> Option<String> {
         let origin = shown(self.ground.board.as_ref()?.origin.as_bytes());
         Some(match &self.told.account {
             Ok(account) => format!("This writes to {origin}, as {account}."),
@@ -388,7 +437,7 @@ impl Plan {
             Came::Finished { .. } if tree.tree.published => {
                 let commit = commit_of(&self.source.origin)?;
                 let label = tree.label.as_deref().map_or_else(|| address.clone(), shown);
-                Some(format!("{label} already holds commit {} of this repository. To bring it up to date: `skep sync --tree {address}`, which this build does not have yet.", commit.id))
+                Some(format!("{label} already holds commit {} of this repository. To bring it up to date: `skep sync {address}`, which this build does not have yet.", commit.id))
             }
             _ => None,
         }
@@ -396,7 +445,7 @@ impl Plan {
 
     /// Says of each unfinished upload of the account, with the day it lapses
     /// (TREE-RECORD-1668).
-    fn unfinished(&self) -> Vec<String> {
+    pub(super) fn unfinished(&self) -> Vec<String> {
         let open = match &self.told.deposits {
             Ok(deposits) => &deposits.uploads,
             Err(why) => return vec![format!("Whether unfinished uploads stand in this account is not known: {why}.")],
@@ -459,7 +508,7 @@ impl Plan {
     }
 
     /// Says what goes by the upload, and what that leaves the account.
-    fn uploaded(&self) -> Vec<String> {
+    pub(super) fn uploaded(&self) -> Vec<String> {
         let uploads = &self.uploads;
         let mut lines = Vec::new();
         if let Err(why) = &self.told.uploads {
@@ -486,7 +535,7 @@ impl Plan {
             lines.push(format!("Of that, {} {} on this board already, in a record of the same source, and would not be sent again.", bytes(uploads.placed), told(uploads.placed, "is", "are")));
         }
         if uploads.held > 0 {
-            lines.push(format!("Of that, {} {} on this board already, sent and not yet placed, and would not be sent again.", bytes(uploads.held), told(uploads.held, "is", "are")));
+            lines.push(format!("Of that, {} {} on this board already, and would not be sent again.", bytes(uploads.held), told(uploads.held, "is", "are")));
         }
         match (&uploads.room, &self.told.deposits) {
             (Room::Doubtful(room), _) => lines.push(format!(
@@ -553,7 +602,7 @@ impl Plan {
 
     /// Says what comes in that a person may take for something else, or not
     /// expect.
-    fn stands_for(&self) -> Vec<String> {
+    pub(super) fn stands_for(&self) -> Vec<String> {
         let mut lines = Vec::new();
         let entries = &self.source.entries;
         let pointers = |is: bool| entries.iter().filter(move |entry| matches!(&entry.content, Content::File { reading, .. } if reading.lfs) == is).map(|entry| entry.path.as_str());
@@ -581,7 +630,7 @@ impl Plan {
     }
 
     /// Says what of the names and the options a person may not expect.
-    fn names(&self) -> Vec<String> {
+    pub(super) fn names(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Origin::Folder(folder) = &self.source.origin {
             if std::str::from_utf8(&folder.key.name).is_err() {
@@ -624,7 +673,7 @@ impl Plan {
 
     /// Returns the lines said before the act, in their order.
     pub fn said(&self) -> Vec<String> {
-        let mut lines = self.opening();
+        let mut lines = if self.publishes_a_commit() { Vec::new() } else { self.opening() };
         lines.extend(self.closing());
         self.struck().over_all(lines)
     }
@@ -635,15 +684,8 @@ impl Plan {
     /// of what is left out gives the arm, the path, a folder's with a slash
     /// after it, and the reason.
     pub fn rows(&self) -> Vec<String> {
-        let mut rows = self.opening();
-        rows.extend(self.source.entries.iter().map(|entry| {
-            let (how, target) = match &entry.content {
-                Content::File { upload: false, .. } => ("text", String::new()),
-                Content::File { upload: true, .. } => ("upload", String::new()),
-                Content::Symlink { target } => ("symlink", format!(" -> {}", shown(target))),
-            };
-            format!("{how:<8}  {:06o}  {:>12}  {}{target}", entry.mode(), entry.size(), shown(entry.path.as_bytes()))
-        }));
+        let mut rows = if self.publishes_a_commit() { Vec::new() } else { self.opening() };
+        rows.extend(self.files());
         rows.extend(self.left_out());
         rows.extend(self.closing());
         rows.extend(self.where_keys_lie());
@@ -716,6 +758,7 @@ impl Plan {
             if let Some(git) = self.git() {
                 members.insert("git".to_string(), git);
             }
+            self.put_what_is_public(members);
         }
         self.struck().over_value(&mut document);
         document
@@ -983,7 +1026,7 @@ fn at_time_of(moment: Option<Moment>, done: &str) -> String {
 }
 
 /// Returns ` on <day> at <time>`, or nothing where the board gives no time.
-fn at_time(moment: Option<Moment>) -> String {
+pub(in crate::tree) fn at_time(moment: Option<Moment>) -> String {
     moment.and_then(|moment| moment.time).map_or_else(String::new, |time| format!(" on {}", clock(time)))
 }
 
@@ -1067,7 +1110,7 @@ fn against(head: &Head, tree: &WorkTree, published: bool) -> Vec<String> {
     let converted = head.converted.len() as u64;
     if converted > 0 {
         lines.push(format!(
-            "{converted} of them {} only because git converted {} at checkout. The converted bytes would {come}; `--git` brings in the commit as git stores it.",
+            "{converted} of them {} only because git converted {} at checkout. The converted bytes would {come}; `--git HEAD` brings in the commit as git stores it.",
             told(converted, "differs", "differ"),
             told(converted, "it", "them"),
         ));

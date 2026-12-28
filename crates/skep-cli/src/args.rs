@@ -259,7 +259,7 @@ const FOLDER: &str = "<folder>";
 /// The arguments that may be a path which is no text, at a command whose
 /// operand is a folder: a disk like Linux's keeps such names, and a line that
 /// this program prints over such a folder has to be one that it reads.
-const PATHS: [&str; 3] = [FOLDER, "--dir", "--key"];
+const PATHS: [&str; 4] = [FOLDER, "--dir", "--key", "--proof"];
 
 /// The `skep` command's line: one of the twenty-nine, and its flags.
 pub type CommandLine = Line<Command>;
@@ -336,6 +336,12 @@ enum Form {
     /// state are given a point by `--at` (SOURCE-CLIENT-1227); and a tree's
     /// name by `--name`, `--label` being a byline (SOURCE-CLIENT-1550).
     Instead(&'static str, &'static str),
+    /// The flag's value is joined to it by `=` and never stands behind it: its
+    /// refusal, where it is bare, says what the value is.
+    ///
+    /// `import --yes=<digest>` names the statement that it answers, and a bare
+    /// `--yes` names none (SOURCE-CLIENT-1294).
+    Joined(&'static str, &'static str),
 }
 
 impl Form {
@@ -358,6 +364,7 @@ impl Form {
                 format!("`{flag}` and `{}` belong to two forms of `{command}`: give one", line.operand().unwrap_or_default())
             }
             Form::Instead(flag, words) if line.given(flag) => format!("`{flag}` is not read by `{command}`: {words}"),
+            // A bare one is refused as it is read.
             _ => return None,
         };
         Some(Usage(text))
@@ -587,7 +594,7 @@ const GRAMMAR: [Row<Command>; 29] = [
     Row {
         command: Command::Import,
         operands: &["<folder>"],
-        once: &["--git", "--name", "--tree"],
+        once: &["--git", "--name", "--tree", "--ref", "--yes", "--proof"],
         repeated: &["--exclude", "--per-byte"],
         switches: &["--published", "--private", "--dry-run", "-n", "--continue", "--abandon"],
         forms: &[
@@ -607,6 +614,17 @@ const GRAMMAR: [Row<Command>; 29] = [
             Form::Within("--tree", "--abandon"),
             Form::Apart("--tree", "--git"),
             Form::NoOperand("--tree"),
+            Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that the plan gives"),
+            // A look asks for no yes, follows no branch and is proven nowhere; and
+            // a plan alone is given none.
+            Form::Apart("--yes", "--private"),
+            Form::Apart("--yes", "--dry-run"),
+            Form::Apart("--yes", "-n"),
+            Form::Apart("--ref", "--private"),
+            Form::Apart("--ref", "--abandon"),
+            Form::Within("--ref", "--git"),
+            Form::Apart("--proof", "--private"),
+            Form::Apart("--proof", "--abandon"),
             Form::Instead("--at", "`--git <revision>` brings in a commit"),
             Form::Instead("--label", "a label is a key's byline, and `--name <words>` names the tree"),
         ],
@@ -822,7 +840,33 @@ usage: skep <command> [flags]
                and the file is published as its next version, which you
                confirm by typing publish; where the version standing
                already holds the file, nothing is published
-  import       bring a project's files in as a private tree: skep import
+  import       bring a project's files in as a tree, published or private.
+               published: skep import <folder> --published --git
+               <revision>, a project that anyone reads for good, from a git
+               commit alone, the whole repository at <folder> as that
+               commit has it; it shows its whole plan and waits for a yes to
+               exactly that: the word publish typed at a terminal, or on the
+               line --yes=<digest>, the digest that the plan gives; off a
+               terminal with no digest it writes nothing, answers the plan
+               with its digest and ends 3; where anything of it has moved
+               since, it is stated again, and an old digest ends restated;
+               all that would go out is looked through for secrets, at the
+               plan and again before the first public write, and a match
+               publishes nothing; before the project has its state all of it
+               is read back as a stranger reads it, and written out into a
+               folder of its own, and both are held to the commit: that
+               folder stands among the system's temporary files or where
+               --proof <folder> says, is tried before anything is sent, and
+               is taken away at the end; the project follows the branch that
+               the revision goes through, or the one that --ref names, and
+               none where the commit is named by its id or a tag; a folder
+               given with --published and no --git is refused, with the line
+               by the commit; once a word is public --continue goes on,
+               after a yes of its own, from any clone that holds the commit,
+               and publishes no word twice; before, the same line begins
+               anew; --abandon gives it up after a yes too, and what was
+               public stays so; wherever it ends it says what is public;
+               private: skep import
                <folder> --private, a look, for reading and not for work:
                you, your agents, the accounts above and beneath yours,
                anyone you ever grant it, anything running on the machine
@@ -860,9 +904,7 @@ usage: skep <command> [flags]
                way on;
                on a board that takes no uploads an import that has a file to
                send is refused, with the line that goes on without it;
-               with --published, a tree that everyone reads for good, the
-               plan alone is made, since this build does not have the act
-               yet; with neither it would bring files into a tree that
+               with neither kind it would bring files into a tree that
                stands, which does not stand yet; --dry-run prints the plan
                and ends as the act would: a row a file, a row a path left
                out with the reason, what goes by upload, and what a person
@@ -872,9 +914,10 @@ usage: skep <command> [flags]
                or attributes name, a filter among them: of a file with a
                filter it says that nobody knows whether it was edited; in a
                git repository a folder is read by git's own set, its
-               .gitignore files, its info/exclude and your own git settings,
-               and by the .skepignore files over it, whichever act made the
-               folder, unless the repository ignores it and tracks nothing
+               .gitignore files, its info/exclude and your own git settings:
+               what git tracks comes in, and what it neither tracks nor
+               ignores; and a .skepignore is read over both, whichever act
+               made the folder, unless the repository ignores it and tracks nothing
                in it; where git fails, or says a word beside its list, the
                import stops; in a folder of no repository the .gitignore and
                .skepignore files in it are gone by, and none of git's other
@@ -1092,8 +1135,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
             16384 bytes)  --board <origin>  [--principal <n>]
             [--key <path>]
   import:   <folder> (or any folder of a repository, beside --git)
-            --private | --published (which makes no tree yet)
-            [--dry-run] (or -n: the plan alone, no board required)
+            --private | --published (with --git: a commit alone is
+            published)  [--dry-run] (or -n: the plan alone, no board required)
             [--git <revision>] (a branch, a tag, an id or HEAD, whose
             commit comes in)  [--name <words>] (the tree's label, else the
             folder's or the repository's own name)  [--exclude
@@ -1102,12 +1145,17 @@ flags (a flag beats its env variable; a variable set empty is unset):
             file)  [--per-byte <path>]... (a file that is not text, taken
             a byte at a time and sent by no upload)  [--board <origin>]
             (else the one that the .skep in the folder names)
-            [--principal <n>]  [--key <path>]; or
-            [<folder>]  --continue  [--git <revision>] (an option that it is
-            given and that is not the first start's stops it);
-            or [<folder>]  --abandon  [--git <revision>]; or --abandon
-            --tree <address> (one that stopped before its tree was tied to
-            its files, or any other of yours)
+            [--principal <n>]  [--key <path>]; with --published
+            [--ref <branch>] (the branch that the project follows)
+            [--yes=<digest>] (the yes to the plan with that digest)
+            [--proof <folder>] (where the folder of the proof is made); or
+            [<folder>]  --continue  [--git <revision>]  [--yes=<digest>]
+            [--proof <folder>] (an option that it is given and that is not
+            the first start's stops it);
+            or [<folder>]  --abandon  [--git <revision>]  [--yes=<digest>];
+            or --abandon --tree <address>  [--yes=<digest>] (one that
+            stopped before its tree was tied to its files, or any other of
+            yours)
   trees:    <account> (its address; else your own)  [--board <origin>]
             (in a folder with a record the board that it names)
             [--principal <n>]  [--key <path>]
@@ -1146,8 +1194,10 @@ exit codes: 0 done, 1 the board refused, 2 usage, 3 halt and surface,
 stopped: it found one in what the act would publish, or could not judge
 all of it, and nothing was published. stdout carries data; stderr carries
 talk. A retirement's confirmation is typed at the terminal, and allow's
-too, and no --yes stands for either; only share takes --yes, for a share,
-a privash or a revoke off a terminal.
+too, and no --yes stands for either. share takes a bare --yes, for a share, a
+privash or a revoke off a terminal; import takes --yes=<digest>, for a
+published import, its --continue and its --abandon, and never a bare one.
+Any flag's value may be joined to it by a =, as --board=<origin>.
 ";
 
 /// One program's grammar: its name, its rows, its global flags and switches.
@@ -1207,6 +1257,10 @@ pub fn parse(argv: impl IntoIterator<Item = OsString>) -> Result<Parsed, Usage> 
 /// text, or refused naming it, but for the paths of [`PATHS`] at a command
 /// that takes a folder.
 ///
+/// A flag that takes a value takes it as the next argument or joined to it by a
+/// `=`, as `--board=<origin>`: what stands after the first `=` is the value, whole,
+/// so one that opens as a flag does can be given so.
+///
 /// # Errors
 ///
 /// Returns a [`Usage`] refusal. The line is judged in two passes, and where
@@ -1253,8 +1307,12 @@ fn parse_under<C: Copy + fmt::Display>(
     };
     while let Some(arg) = argv.next() {
         let at = row.operands.get(line.operands.len()).filter(|_| !arg.as_encoded_bytes().starts_with(b"-"));
+        let (arg, joined) = split_at_the_sign(arg);
         let arg = path(at.copied().unwrap_or_default(), arg)?;
         let flag = arg.as_str();
+        if joined.is_some() && (["--help", "-h", "--version"].contains(&flag) || grammar.every.contains(&flag) || row.switches.contains(&flag)) {
+            return Err(Usage(format!("`{arg}` takes no value")));
+        }
         if flag == "--help" || flag == "-h" {
             return Ok(Parsed::Help);
         }
@@ -1267,14 +1325,22 @@ fn parse_under<C: Copy + fmt::Display>(
         }
         let repeats = row.repeated.contains(&flag);
         if repeats || row.once.contains(&flag) || grammar.global.contains(&flag) {
-            let Some(value) = argv.next() else {
+            let is_joined = joined.is_some();
+            let bare = row.forms.iter().find_map(|form| match *form {
+                Form::Joined(of, words) if of == flag && !is_joined => Some(words),
+                _ => None,
+            });
+            if let Some(words) = bare {
+                return Err(Usage(format!("`{arg}` needs its value joined to it: {words}")));
+            }
+            let Some(value) = joined.or_else(|| argv.next()) else {
                 return Err(Usage(format!("{arg} needs a value")));
             };
             let value = path(&arg, value)?;
             if value.is_empty() {
                 return Err(Usage(format!("{arg}: an empty value names nothing")));
             }
-            if grammar.names_flag(&value) {
+            if !is_joined && grammar.names_flag(&value) {
                 return Err(Usage(format!("{arg} needs a value, and `{value}` is a flag")));
             }
             if !repeats && line.values.contains_key(&arg) {
@@ -1312,6 +1378,16 @@ fn parse_under<C: Copy + fmt::Display>(
     match row.forms.iter().find_map(|form| form.refusal(&line)) {
         Some(refusal) => Err(refusal),
         None => Ok(Parsed::CommandLine(line)),
+    }
+}
+
+/// Parts an argument that opens as a flag does at its first `=`, where it has one.
+fn split_at_the_sign(arg: OsString) -> (OsString, Option<OsString>) {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let bytes = arg.as_bytes();
+    match bytes.iter().position(|byte| *byte == b'=').filter(|_| bytes.starts_with(b"--")) {
+        Some(at) => (OsString::from_vec(bytes[..at].to_vec()), Some(OsString::from_vec(bytes[at + 1..].to_vec()))),
+        None => (arg, None),
     }
 }
 
@@ -1487,6 +1563,11 @@ impl Line<Command> {
         let row = GRAMMAR.iter().find(|row| row.command == self.command)?;
         let at = row.operands.iter().position(|name| *name == FOLDER)?;
         self.paths.get(FOLDER).cloned().or_else(|| self.operands.get(at).map(PathBuf::from))
+    }
+
+    /// Returns the folder that `--proof` names, whatever its name is made of.
+    pub fn proof(&self) -> Option<PathBuf> {
+        self.paths.get("--proof").cloned().or_else(|| self.value("--proof").map(PathBuf::from))
     }
 
     /// Returns the tree that `SKEP_TREE` names, as text: what a verb on a tree

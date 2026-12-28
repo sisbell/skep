@@ -1,0 +1,290 @@
+//! What the check for secrets keeps from going out with a published project, where
+//! it is met and what is said of it; and that what stands is the source, byte for
+//! byte, or no state is made.
+
+use super::parts::{in_parts, parts_of, yes_to};
+use super::*;
+use crate::allow::{draft_of, let_pass, line_of, stopped_by};
+
+/// Asks that nothing that was told of an import holds `secret`, whole or by its
+/// hash.
+fn spells_none(answer: &Ended, hand: &Hand<'_>, secret: &str, what: &str) {
+    let all = [answer.said.join("\n"), answer.document().to_string(), hand.told.join("\n"), hand.plans.iter().map(|plan| plan.rows().join("\n") + &plan.document().to_string()).collect::<String>()].join("\n");
+    let hash = blake3::hash(secret.as_bytes()).to_hex().to_string();
+    for part in [secret, &secret[8..], &hash, &hash[..16]] {
+        assert!(!all.contains(part), "{what}: {part} is told");
+    }
+    assert!(!all.contains("there are no secrets"), "{what}");
+}
+
+/// A SECRET ANYWHERE IN WHAT WOULD GO OUT STOPS IT BEFORE ANYTHING IS SENT: in a
+/// file, a path, what a symlink points to, the project's name, the branch's and a
+/// pattern. It is told by its kind and its place and spelled nowhere, no digest is
+/// given, and a dry run ends as the act does.
+#[test]
+fn a_secret_anywhere_in_what_would_go_out_stops_it_before_anything_is_sent() {
+    alone_of(module_path!(), "a_secret_anywhere_in_what_would_go_out_stops_it_before_anything_is_sent", || {
+        let (bench, token) = (Bench::new(), a_token());
+        let made = |name: &str, path: &str, text: &str| {
+            let at = bench.folder(name, &[("z.txt", b"one\n"), (path, text.as_bytes())]);
+            committed(&at);
+            at
+        };
+        let pointing = made("target", "a.txt", "one\n");
+        symlink(format!("../{token}"), pointing.join("to")).expect("a symlink");
+        commits(&pointing);
+        let branch = made("branch", "a.txt", "one\n");
+        git(&branch, &["checkout", "-q", "-b", &token]);
+        let plain = made("plain", "a.txt", "one\n");
+        let cases = [
+            ("a file", publishes(&made("file", "a.txt", &format!("one\nkey {token}\n")), "main"), "a.txt, line 2"),
+            ("a path", publishes(&made("path", &format!("d/{token}"), "one\n"), "main"), "the path"),
+            ("a symlink's target", publishes(&pointing, "main"), "the target of the symlink to"),
+            ("the project's name", Wanted { name: Some(token.clone().into_bytes()), ..publishes(&plain, "main") }, "name"),
+            ("the branch's", publishes(&branch, "HEAD"), "branch"),
+            ("a pattern", excluding(&publishes(&plain, "main"), &[&token]), "pattern"),
+        ];
+        for (what, wanted, place) in cases {
+            for wanted in [dry(&wanted), wanted.clone(), with_yes(&wanted, &"ab".repeat(32))] {
+                let mut hand = owner(&bench);
+                let (answer, went) = bench.made_as(&wanted, passes(), &mut hand);
+                assert_eq!((answer.ending, answer.exit_code(), &answer.next), (Ending::Refused, 3, &None), "{what}: {:?}", answer.said);
+                sent_nothing(&answer, &went);
+                spells_none(&answer, &hand, &token, what);
+                let all = answer.document();
+                let told = [answer.said.join("\n"), all.to_string()].concat();
+                assert!(told.contains("a token of GitHub's") && told.contains(place), "{what}: {told}");
+                assert!(all["digest"].is_null() && !told.contains("--yes="), "{what}: {told}");
+                assert!(told.contains("An agent first reports this to the person who answers for it"), "{what}: {told}");
+            }
+        }
+        // Of a commit that is named, to leave the file out is not told as enough.
+        let (answer, _) = bench.made_as(&publishes(&bench.dir.path().join("file"), "main"), passes(), &mut owner(&bench));
+        let told = answer.document().to_string();
+        assert!(told.contains("the record names the commit it is made of") && told.contains("make it useless") | told.contains("useless"), "{told}");
+    });
+}
+
+/// A secret in the name of the folder that was typed, which is no name of the
+/// commit's, stands in none of the lines that are given to be typed: neither for a
+/// look nor for a project.
+#[test]
+fn a_secret_in_the_typed_folders_name_is_spelled_in_no_line() {
+    alone_of(module_path!(), "a_secret_in_the_typed_folders_name_is_spelled_in_no_line", || {
+        let (bench, token) = (Bench::new(), a_token());
+        let (folder, _) = little_project(&bench, "made");
+        let beneath = folder.join(format!("in-{token}"));
+        fs::create_dir(&beneath).expect("a folder that git does not track");
+        for wanted in [publishes(&beneath, "main"), Wanted { published: false, ..publishes(&beneath, "main") }] {
+            for wanted in [dry(&wanted), wanted.clone()] {
+                let mut hand = owner(&bench);
+                let (answer, _) = bench.made_as(&wanted, passes(), &mut hand);
+                assert_ne!(answer.ending, Ending::Stopped, "{:?}", answer.said);
+                spells_none(&answer, &hand, &token, &format!("published {}, {:?}", wanted.published, wanted.act));
+            }
+        }
+    });
+}
+
+/// WHAT TWO NEIGHBOURING FILES MAKE BETWEEN THEM IS MET once the words are gathered,
+/// also over the place where the record is cut: nothing is public, both files are
+/// named, and the answer says that the words stay in the private draft.
+#[test]
+fn a_secret_that_two_files_make_between_them_publishes_nothing() {
+    alone_of(module_path!(), "a_secret_that_two_files_make_between_them_publishes_nothing", || {
+        for (parts, ahead) in [(false, 3), (true, 3), (true, 24), (true, 40)] {
+            let (bench, token) = (Bench::new(), a_token());
+            let (one, other) = token.split_at(20);
+            let folder = bench.folder("met", &[("a.txt", format!("{}\n {one}", "x".repeat(ahead)).as_bytes()), ("b.txt", format!("{other} \n").as_bytes())]);
+            committed(&folder);
+            let since = head(&bench);
+            let judge = || if parts { in_parts(passes()) } else { passes() };
+            let wanted = publishes(&folder, "main");
+            let (shown, _) = bench.made_as(&wanted, judge(), &mut owner(&bench));
+            let what = format!("in parts: {parts}, {ahead} bytes ahead: {:?}", shown.said);
+            let mut hand = owner(&bench);
+            let answer = match shown.plan.as_ref().expect("a plan").digest() {
+                Ok(yes) => bench.made_as(&with_yes(&wanted, &yes), judge(), &mut hand).0,
+                // The plan may meet it already.
+                Err(_) => shown,
+            };
+            assert_eq!((answer.ending, answer.exit_code(), &answer.next), (Ending::Refused, 3, &None), "{what}: {:?}", answer.said);
+            assert!(public_words(&bench, since).is_empty(), "{what}");
+            spells_none(&answer, &hand, &token, &what);
+            let told = answer.document().to_string();
+            assert!(told.contains("a.txt") && told.contains("b.txt") && told.contains("a token of GitHub's"), "{what}: {told}");
+            if answer.wrote {
+                let said = answer.said.join("\n");
+                assert!(said.contains("Nothing was published") && said.contains("stays on this board for good, private"), "{what}: {said}");
+            }
+        }
+    });
+}
+
+/// WHAT THE OWNER LET PASS GOES OUT, IS TOLD, AND IS ASKED FOR AGAIN before each part
+/// that gives it out: once they took their line back the run stops there and says
+/// what is public. The continue then meets it again in what is still to go; and where
+/// it stands in words that are public already, it is told and stops nothing.
+#[test]
+fn a_line_that_is_taken_back_stops_the_import_where_it_stands() {
+    alone_of(module_path!(), "a_line_that_is_taken_back_stops_the_import_where_it_stands", || {
+        // The first part holds the names, and the second all of `a.txt`.
+        for (path, behind, in_what_is_out) in [("z.txt", 1, false), ("a.txt", 2, true)] {
+            let (bench, token) = (Bench::new(), a_token());
+            let long = "y".repeat(100);
+            let folder = bench.folder("allowed", &[("m.txt", long.as_bytes()), (path, format!("key {token} \n").as_bytes())]);
+            committed(&folder);
+            let since = head(&bench);
+            let (board, device) = (bench.board(), bench.device_again());
+            let session = handshake(&board, Scope::Content, &device, 1, Site::Session).expect("a session");
+            let draft = draft_of(&board, &bench.bare, &format!("a page {token} \n"));
+            let line = line_of(let_pass(&board, &session, &device, &draft, 0).unwrap_or_else(|fault| panic!("{fault}")));
+            let wanted = publishes(&folder, "main");
+            let yes = yes_to(&bench, &wanted);
+            let told = |answer: &Ended| assert!(answer.document()["let_pass"].to_string().contains(&line.to_string()), "it is told, by the line: {:?}", answer.said);
+
+            // The owner takes it back once that many are out.
+            let (mut out, mut takes) = (0, Some(taking_back(&bench, &line)));
+            let judge: Judge = Box::new(move |_, frame| {
+                if out == behind {
+                    takes.take().into_iter().for_each(|takes| takes());
+                }
+                out += usize::from(frame["op"] == "publish" && frame["draft"].is_string());
+                Fate::Passes
+            });
+            let mut hand = owner(&bench);
+            let (stopped, went) = bench.made_as(&yes, in_parts(judge), &mut hand);
+            spells_none(&stopped, &hand, &token, path);
+            if in_what_is_out {
+                told(&stopped);
+                assert_eq!(stopped.ending, Ending::Landed, "{path}: it was out by then: {:?}", stopped.said);
+                continue;
+            }
+            assert_eq!((stopped.ending, stopped.exit_code(), parts_of(&went).len()), (Ending::Stopped, 3, 1), "{path}: {:?}", stopped.said);
+            tells_what_is_public(&bench, &stopped, since, path);
+            let (again, went) = bench.made_as(&going_on(&wanted), in_parts(passes()), &mut owner(&bench));
+            assert_eq!((again.ending, again.exit_code()), (Ending::Refused, 3), "{path}: {:?}", again.said);
+            assert!(again.said[0].contains("This run sent and wrote nothing") && !again.said.join("\n").contains("Nothing was"), "words are public: {:?}", again.said);
+            sent_nothing(&again, &went);
+            session.close().expect("it closes");
+        }
+    });
+}
+
+/// Returns the taking back of `line`, by the owner in a session of their own.
+fn taking_back(bench: &Bench, line: &skep_address::Address) -> impl FnOnce() + Send + use<> {
+    let (board, device, line) = (bench.board(), bench.device_again(), line.clone());
+    move || {
+        let session = handshake(&board, Scope::Content, &device, 1, Site::Session).expect("a session");
+        stopped_by(&board, &session, &device, &line).unwrap_or_else(|fault| panic!("{fault}"));
+        session.close().expect("it closes");
+    }
+}
+
+/// A MATCH IN WORDS THAT ARE PUBLIC ALREADY is told at a continue and stops nothing:
+/// the project is finished, and the run ends 3.
+#[test]
+fn a_match_in_words_that_are_public_already_is_told_and_stops_no_continue() {
+    alone_of(module_path!(), "a_match_in_words_that_are_public_already_is_told_and_stops_no_continue", || {
+        let (bench, token) = (Bench::new(), a_token());
+        let folder = bench.folder("out", &[("a.txt", format!("key {token} \n").as_bytes()), ("m.txt", "y".repeat(100).as_bytes())]);
+        committed(&folder);
+        let (board, device) = (bench.board(), bench.device_again());
+        let session = handshake(&board, Scope::Content, &device, 1, Site::Session).expect("a session");
+        let draft = draft_of(&board, &bench.bare, &format!("a page {token} \n"));
+        let line = line_of(let_pass(&board, &session, &device, &draft, 0).unwrap_or_else(|fault| panic!("{fault}")));
+        let wanted = publishes(&folder, "main");
+        // Its two first parts are out, and with them all of `a.txt`.
+        let (stopped, went) = bench.made_as(&yes_to(&bench, &wanted), in_parts(ended_after(8)), &mut owner(&bench));
+        assert_eq!((stopped.ending, parts_of(&went).len() >= 2), (Ending::Stopped, true), "{:?}", stopped.said);
+        stopped_by(&board, &session, &device, &line).unwrap_or_else(|fault| panic!("{fault}"));
+        let mut hand = owner(&bench);
+        let (whole, _) = bench.made_as(&yes_to(&bench, &going_on(&wanted)), in_parts(passes()), &mut hand);
+        assert_eq!((whole.ending, whole.exit_code()), (Ending::Landed, 3), "{:?}", whole.said);
+        let told = whole.document().to_string();
+        assert!(told.contains("which is public already") && told.contains("a.txt, line 1"), "{told}");
+        spells_none(&whole, &hand, &token, "the continue");
+        session.close().expect("it closes");
+    });
+}
+
+/// A key file of this machine's that does not read stops it, since what would go out
+/// was not compared with what it may hold.
+#[test]
+fn a_key_file_that_does_not_read_stops_a_published_import() {
+    alone_of(module_path!(), "a_key_file_that_does_not_read_stops_a_published_import", || {
+        let bench = Bench::new();
+        let (folder, _) = little_project(&bench, "made");
+        let store = bench.dir.path().join("store");
+        let hand = || Hand { store: Some(FileStore::open(store.clone())), ..owner(&bench) };
+        let wanted = publishes(&folder, "main");
+        let (answer, _) = bench.made_as(&wanted, passes(), &mut hand());
+        let yes = answer.plan.as_ref().expect("a plan").digest().expect("each key file reads");
+        fs::write(store.join("keys/old.key"), "{\"type\":").expect("a key file cut short");
+        let (answer, went) = bench.made_as(&with_yes(&wanted, &yes), passes(), &mut hand());
+        assert_eq!((answer.ending, answer.exit_code()), (Ending::Refused, 3), "{:?}", answer.said);
+        sent_nothing(&answer, &went);
+        assert!(answer.document().to_string().contains("not judged"), "{:?}", answer.said);
+    });
+}
+
+// ── WHAT STANDS IS THE SOURCE ─────────────────────────────────────────────
+
+/// ONE BYTE ALTERED ON ITS WAY to the board, at each write that carries words or
+/// names, gives the project no state: the board takes no public write that is not
+/// what was signed, and what it holds otherwise is met before the state is made.
+#[test]
+fn a_byte_altered_on_its_way_makes_no_state() {
+    alone_of(module_path!(), "a_byte_altered_on_its_way_makes_no_state", || {
+        let cases = each(|n| {
+            let bench = Bench::new();
+            let folder = bench.folder("made", &[("alpha.txt", b"alpha\n"), ("beta.txt", b"beta\n")]);
+            committed(&folder);
+            let since = head(&bench);
+            let (mut wrote, met) = (0, Arc::new(Mutex::new(None)));
+            let kept = met.clone();
+            let judge: Judge = Box::new(move |_, frame| {
+                // All but the last one, which makes the state.
+                if !is_a_write(frame) || frame.to_string().contains(T_SNAPSHOT) {
+                    return Fate::Passes;
+                }
+                wrote += 1;
+                let text = frame.to_string();
+                let altered = [("alpha", "alphX"), ("\"width\":\"6\"", "\"width\":\"5\""), ("\"width\":\"9\"", "\"width\":\"8\"")].into_iter().find(|(one, _)| text.contains(one)).map(|(one, other)| text.replacen(one, other, 1));
+                let (true, Some(altered)) = (wrote == n, altered) else { return Fate::Passes };
+                *kept.lock().unwrap() = Some(frame["op"].clone());
+                Fate::Becomes(serde_json::from_str(&altered).expect("a frame"))
+            });
+            let (answer, went) = agreed(&bench, &publishes(&folder, "main"), judge);
+            if n > writes(&went).len() + 1 {
+                return false;
+            }
+            let Some(op) = met.lock().unwrap().clone() else { return true };
+            let what = format!("write {n}, {op}: {:?} {:?}", answer.ending, answer.said);
+            assert!(!matches!(answer.ending, Ending::Landed | Ending::Unchanged) && answer.exit_code() != 0, "{what}");
+            assert!(listed(&bench).iter().all(|listed| listed.came.snapshot().is_none()), "no state: {what}");
+            tells_what_is_public(&bench, &answer, since, &what);
+            true
+        });
+        assert!(cases > 4, "{cases}");
+    });
+}
+
+/// ONE READING THAT COMES OTHERWISE gives it no state either, and names the file. The
+/// going on reads all of it anew, and finishes it.
+#[test]
+fn a_byte_altered_on_its_way_back_makes_no_state_and_names_the_file() {
+    alone_of(module_path!(), "a_byte_altered_on_its_way_back_makes_no_state_and_names_the_file", || {
+        let bench = Bench::new();
+        let folder = bench.folder("made", &[("a.txt", b"alpha\n"), ("b.txt", b"beta\n")]);
+        committed(&folder);
+        let wanted = publishes(&folder, "main");
+        let judge: Judge = Box::new(|line, _| if line.starts_with("POST /op retrieve") { Fate::Garbled("alpha", "alphX") } else { Fate::Passes });
+        let (answer, went) = agreed(&bench, &wanted, judge);
+        assert_eq!((answer.ending, answer.exit_code(), &answer.next), (Ending::Mismatched, 3, &Some(Next::Continue)), "{:?}", answer.said);
+        assert_eq!(answer.differing_files, ["a.txt"], "{:?}", answer.said);
+        assert!(!went.iter().any(|went| went.op() == "make_link" && went.frame.to_string().contains(T_SNAPSHOT)), "no state was made");
+        let (whole, _) = published(&bench, &going_on(&wanted));
+        assert_eq!(a_stranger_reads(&bench, whole.tree.as_deref().expect("a tree"))["a.txt"].1, b"alpha\n");
+    });
+}

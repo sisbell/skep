@@ -1,12 +1,13 @@
 //! The two links that say whose a tree is and what it is called, and the list
 //! of the trees an account has.
 //!
-//! **The two links** ([`designation`], [`title`]). A private tree is
-//! designated in itself: the link stands in the tree's own list and leads from
-//! its owner's document 1 to it (TREE-RECORD-1198). In that document, which is
-//! published, it would tell everyone that the tree is there and whose it is. A
-//! title leads from the label's words, where the tree's record holds them, to
-//! the tree (TREE-RECORD-1204).
+//! **The two links** ([`designation`], [`title`]). A published tree is
+//! designated from its owner's document 1, where the link stands
+//! (TREE-RECORD-1197). A private tree is designated in itself: the link stands
+//! in the tree's own list and leads from that document to it
+//! (TREE-RECORD-1198), since in a published one it would tell everyone that the
+//! tree is there and whose it is. A title leads from the label's words, where
+//! the tree's record holds them, to the tree (TREE-RECORD-1204).
 //!
 //! **The list** ([`trees`]). A tree of an account is one its designation
 //! names, and both kinds are answered by one query: every designation that
@@ -15,7 +16,8 @@
 //! link that leads from a published document. A private tree's row is answered
 //! to no one who may not read the tree, so the list a stranger is given has no
 //! gap in it and no count of what was kept back. A tree whose designation was
-//! taken back is not on it.
+//! taken back is not on it; the published ones among those are found by what
+//! took them back (`taken_back`).
 //!
 //! **What the list costs.** One query for the designations; and, where there
 //! are any, one list of `doc_metadata` for all the trees, one query for all
@@ -32,7 +34,7 @@ use crate::address::{account_of, doc_1_of};
 use crate::board::answers::{metadata, testimony};
 use crate::halt::Halt;
 use crate::board::frames::{self, T_EXECUTABLE, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
-use crate::board::{link_values, read_list, whole_image, whole_image_read, Answer, Board, ChangesQuery, LinkValue, Rejection, Token, Walked};
+use crate::board::{link_values, read_list, whole_image, whole_image_read, Answer, Board, ChangesQuery, LinkValue, Rejection, Token, Walked, T_RETRACTION};
 use crate::meta::{self, content, own_document, End, Form, FormFault};
 use crate::publication::{tree_records, Door, Fault, StoredIspan};
 
@@ -46,19 +48,21 @@ pub const FINISHED: &str = "finished";
 
 // ── the two links ─────────────────────────────────────────────────────────
 
-/// Composes the designation of the private tree `tree` of the account `owner`:
-/// homed in the tree, from the owner's document 1 to the tree
-/// (TREE-RECORD-1198).
+/// Composes the designation of the tree `tree` of the account `owner`, from the
+/// owner's document 1 to the tree: homed in that document where the tree is
+/// `published`, and in the tree itself where it is not (TREE-RECORD-1197,
+/// TREE-RECORD-1198).
 ///
 /// # Errors
 ///
 /// In this order: [`FormFault::Home`] where `tree` is no document's own
 /// address, [`FormFault::Document`] where `owner` is no account.
-pub fn designation(tree: &str, owner: &str, id: Option<&str>) -> Result<Form, FormFault> {
-    let home = own_document(tree).ok_or_else(|| FormFault::Home(tree.to_string()))?;
-    let from = End::document(&doc_1_of(owner))?;
-    let to = End::document(&home)?;
-    Ok(meta::form(&home, from, to, T_TREE_DESIGNATION, id))
+pub fn designation(tree: &str, owner: &str, published: bool, id: Option<&str>) -> Result<Form, FormFault> {
+    let tree = own_document(tree).ok_or_else(|| FormFault::Home(tree.to_string()))?;
+    let owner = doc_1_of(owner);
+    let from = End::document(&owner)?;
+    let to = End::document(&tree)?;
+    Ok(meta::form(if published { &owner } else { &tree }, from, to, T_TREE_DESIGNATION, id))
 }
 
 /// Composes the title of the tree `tree`: homed in the tree, from the label's
@@ -75,15 +79,18 @@ pub fn title(tree: &str, words: &[StoredIspan], id: Option<&str>) -> Result<Form
     Ok(meta::form(&home, from, to, T_TITLE, id))
 }
 
-/// Returns the link that designates the private tree `tree`, the first where
-/// there are several; `None` where none stands.
+/// Returns the links that designate the tree `tree`, in their order: none where
+/// none stands.
 ///
 /// # Errors
 ///
 /// What fails of a read.
-pub(in crate::tree) fn designated_by(reader: &Reader<'_>, tree: &str) -> Result<Option<String>, Refusal> {
-    let links = reader.every_in(&[tree.to_string()], &[T_TREE_DESIGNATION])?;
-    Ok(links.into_iter().find(|(_, value)| one_document(&value.to).as_deref() == Some(tree)).map(|(link, _)| link))
+pub(in crate::tree) fn designated_by(reader: &Reader<'_>, tree: &Tree) -> Result<Vec<String>, Refusal> {
+    let home = if tree.published { doc_1_of(&tree.owner) } else { tree.address.clone() };
+    let links = reader.every(Asked { home: Some(&home), to: Some(&tree.address), ty: &[T_TREE_DESIGNATION], ..Asked::default() }, |link, value| {
+        value.typed_exactly(T_TREE_DESIGNATION) && home_of(link) == Some(&home) && one_document(&value.to).as_deref() == Some(&tree.address)
+    })?;
+    Ok(links.into_iter().map(|(link, _)| link).collect())
 }
 
 // ── the list ──────────────────────────────────────────────────────────────
@@ -192,10 +199,53 @@ pub fn trees(reader: &Reader<'_>, account: &str) -> Result<Vec<Listed>, Refusal>
             named.push(tree);
         }
     }
+    described(reader, &owner, named)
+}
+
+/// Lists the published trees of `account` whose designation was taken back and
+/// that no other one names, in the order of those retractions: each was given
+/// up before it had a state, or taken off the list since (TREE-RECORD-1956).
+///
+/// They are found by the retractions in the account's document 1, where a
+/// published tree is designated: that read finds every one, whatever the
+/// document holds and however old it is, and no stranger's link makes it longer.
+/// `listed` are the trees that are on the list.
+///
+/// **Cost.** One query for the retractions, whose links come with it; one list
+/// of links for what each took back; and [`trees`]' own reads for those found.
+///
+/// # Errors
+///
+/// What fails of a read.
+pub(in crate::tree) fn taken_back(reader: &Reader<'_>, account: &str, listed: &[Listed]) -> Result<Vec<Listed>, Refusal> {
+    let owner = doc_1_of(account);
+    let retractions = reader.every(Asked { home: Some(&owner), ty: &[T_RETRACTION], ..Asked::default() }, |link, value| value.typed_exactly(T_RETRACTION) && home_of(link) == Some(&owner))?;
+    let mut targets: Vec<String> = Vec::new();
+    for (_, value) in &retractions {
+        if let [span] = &value.to[..] {
+            if home_of(&span.start) == Some(&owner) && !targets.contains(&span.start) {
+                targets.push(span.start.clone());
+            }
+        }
+    }
+    let values = link_values(&targets, |frame| reader.list(frame), too_large)?;
+    let mut named: Vec<String> = Vec::new();
+    for value in values.into_iter().flatten() {
+        let Some(tree) = one_document(&value.to).filter(|_| value.typed_exactly(T_TREE_DESIGNATION)) else { continue };
+        let of_the_account = account_of(&tree).as_deref() == Some(account);
+        if of_the_account && !named.contains(&tree) && listed.iter().all(|listed| listed.tree.address != tree) {
+            named.push(tree);
+        }
+    }
+    Ok(described(reader, &owner, named)?.into_iter().filter(|listed| listed.tree.published).collect())
+}
+
+/// Reads the trees at `named`, documents of one account: its state, its label
+/// and how far its import came, of each. `owner` is that account's document 1.
+fn described(reader: &Reader<'_>, owner: &str, named: Vec<String>) -> Result<Vec<Listed>, Refusal> {
     if named.is_empty() {
         return Ok(Vec::new());
     }
-
     let mut described: Vec<Option<(Tree, Option<Moment>)>> = named.iter().map(|_| None).collect();
     let mut refused = None;
     read_list(&named, frames::doc_metadata, |frame| reader.list(frame), too_large, |index, entry, _| {
@@ -237,7 +287,7 @@ pub fn trees(reader: &Reader<'_>, account: &str) -> Result<Vec<Listed>, Refusal>
     }
 
     let titled: Vec<usize> = (0..listed.len()).filter(|k| !listed[*k].title.is_empty()).collect();
-    let labels = reader.words(&owner, 0, &titled.iter().map(|k| listed[*k].title.as_slice()).collect::<Vec<_>>())?;
+    let labels = reader.words(owner, 0, &titled.iter().map(|k| listed[*k].title.as_slice()).collect::<Vec<_>>())?;
     for (k, label) in titled.into_iter().zip(labels) {
         listed[k].label = Some(label);
     }
@@ -392,7 +442,7 @@ pub fn ways_on(listed: &Listed, stated: Option<&Result<Statement, Unstated>>, se
     }
     let here = |commit: Option<&str>| Typed::over(Path::new("."), commit, settings.clone());
     let goes_on = match stated {
-        Some(Ok(statement)) if !listed.tree.published && statement.unknown.is_empty() => statement.key.as_ref().map(|key| match key {
+        Some(Ok(statement)) if statement.unknown.is_empty() => statement.key.as_ref().map(|key| match key {
             OutsideKey::Folder { name, .. } => (TypedIn::Folder { name: name.clone(), commit: statement.commit.clone() }, here(None).goes_on()),
             OutsideKey::Commit { id } => (TypedIn::Clone(id.clone()), here(Some(id)).goes_on()),
         }),

@@ -1,7 +1,8 @@
-//! A project's files brought onto the running board as a private tree by
-//! `skep_client::tree::import`, and read back: the act whole, each check that
-//! refuses it, each request of it lost in turn, the run that goes on after a
-//! stop, the giving up, and the second look.
+//! A project's files brought onto the running board by
+//! `skep_client::tree::import`, as a private tree and (`public`) as a
+//! published one, and read back: the act whole, each check that refuses it,
+//! each request of it lost in turn, the run that goes on after a stop, the
+//! giving up, and the second look.
 //!
 //! [`Bench`] is a claimed board with its owner's key; [`Wire`] is a dialer
 //! that keeps every request with its frame and its answer, and loses the ones
@@ -24,7 +25,7 @@ use skep_client::media::upload::{self, Upload};
 use skep_client::share::{share, Issuer};
 use skep_client::store::FileStore;
 use skep_client::tree::export::{export, At as State, Reads, Unattended, Wanted as ExportWanted, Where};
-use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Ending, Next, Opened, Seat, SourceAt, Stays, Stopped, Wanted};
+use skep_client::tree::import::{abandon, import, without_a_kind, Act, Answer as Ended, Ending, Next, Opened, Seat, SourceAt, Stays, Stopped, Wanted, Word};
 use skep_client::tree::names::Entry;
 use skep_client::tree::home::trees;
 use skep_client::tree::plan::Plan;
@@ -33,7 +34,7 @@ use skep_client::tree::record::{self, Filesystem, Spot, System};
 use skep_client::tree::source::class::Rule;
 use skep_client::tree::typed::Settings;
 use skep_client::{Halt, Origin};
-use skep_client::sign::signer_from_seed;
+use skep_client::sign::{signer_from_seed, Signer};
 use skep_identity::Fingerprint;
 
 use skepd::MediaOptions;
@@ -43,6 +44,7 @@ use crate::common::{bare, board, claim, keyed_sub_account, keygen, origin_of, sp
 
 mod answers;
 mod beside;
+mod public;
 mod told;
 
 // ── THE WIRE ──────────────────────────────────────────────────────────────
@@ -88,6 +90,12 @@ pub(super) enum Fate {
     /// The board's answer comes with the first of these in the place of the
     /// other, for as long as no answer of the wire's has come so.
     Garbled(&'static str, &'static str),
+    /// Every answer to a request that is judged so comes with the first of these in
+    /// the place of the other.
+    Respelled(&'static str, &'static str),
+    /// The board answers that the session has ended; a guest, who has none, is
+    /// answered as ever.
+    Ended,
 }
 
 /// What [`Fate::Instead`] answers.
@@ -139,6 +147,12 @@ impl Dialer for Wire {
                 }
                 Ok(instead(status, name))
             }
+            Fate::Ended if !req.headers.iter().any(|(name, _)| name == "Skepd-Session") => self.inner.exchange(origin, req),
+            Fate::Ended => Ok(Response { headers: Headers(vec![("Skepd-Session".to_string(), "closed".to_string())]), ..instead(401, Some("session_rejected")) }),
+            Fate::Respelled(one, other) => {
+                let answer = self.inner.exchange(origin, req)?;
+                Ok(Response { body: String::from_utf8_lossy(&answer.body).replace(one, other).into_bytes(), ..answer })
+            }
             Fate::Garbled(one, other) => {
                 let answer = self.inner.exchange(origin, req)?;
                 let text = String::from_utf8_lossy(&answer.body).into_owned();
@@ -159,7 +173,7 @@ impl Dialer for Wire {
                 Err(DialError::Io("the answer was lost".into()))
             }
             Fate::NotSent => Err(DialError::Connect("no connection".into())),
-            Fate::Becomes(_) | Fate::Garbled(..) => panic!("a stream carries no frame"),
+            Fate::Becomes(_) | Fate::Garbled(..) | Fate::Respelled(..) | Fate::Ended => panic!("a stream carries no frame"),
             Fate::Instead { status, name, taken } => {
                 if taken {
                     self.inner.stream(origin, head, body, on_interim)?.whole(1 << 20)?;
@@ -315,7 +329,12 @@ pub(super) fn may_run(at: &Path) {
 
 /// Reads the current state of `tree` under `token`.
 pub(super) fn held(board: &Board, token: &Token, tree: &str) -> BTreeMap<String, (String, Vec<u8>)> {
-    let mut reader = Reader::new(board, Some(token));
+    held_by(board, Some(token), tree)
+}
+
+/// Reads it as whoever has `token` does, or with none somebody with no account.
+fn held_by(board: &Board, token: Option<&Token>, tree: &str) -> BTreeMap<String, (String, Vec<u8>)> {
+    let mut reader = Reader::new(board, token);
     let found = reader.current(tree).unwrap_or_else(|refusal| panic!("the state of {tree}: {refusal}"));
     let row = |entry: &Entry| match entry {
         Entry::File(file) => {
@@ -337,6 +356,8 @@ pub(super) type AtThePlan<'h> = Box<dyn FnMut() + 'h>;
 pub(super) struct Hand<'h> {
     device: &'h HybridSigner,
     principal: u64,
+    /// What signs their public writes; `None` for one who makes none.
+    signer: Option<Arc<dyn Signer>>,
     /// The key store whose keys what comes in is compared with.
     store: Option<FileStore>,
     /// The plans shown.
@@ -347,6 +368,11 @@ pub(super) struct Hand<'h> {
     asked: Vec<Vec<String>>,
     /// Whether they end the uploads they are asked about.
     ends: bool,
+    /// What they answer each time that they are asked for a yes, a no once there is
+    /// none left; `None` where nobody is there to be asked.
+    says: Option<std::collections::VecDeque<bool>>,
+    /// What they were asked a yes to.
+    words: Vec<Word>,
     pub(super) told: Vec<String>,
     sent: Vec<(u64, u64)>,
     came: Vec<(u64, u64)>,
@@ -361,7 +387,7 @@ impl<'h> Hand<'h> {
     }
 
     pub(super) fn holding(device: &'h HybridSigner, principal: u64) -> Hand<'h> {
-        Hand { device, principal, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, told: Vec::new(), sent: Vec::new(), came: Vec::new(), begun: Shared::default(), interrupted: Arc::default() }
+        Hand { device, principal, signer: None, store: None, plans: Vec::new(), at_the_plan: None, waited: 0, asked: Vec::new(), ends: false, says: None, words: Vec::new(), told: Vec::new(), sent: Vec::new(), came: Vec::new(), begun: Shared::default(), interrupted: Arc::default() }
     }
 
     pub(super) fn at<'b>(&'b mut self, board: &'b Board) -> At<'b, 'h> {
@@ -371,7 +397,7 @@ impl<'h> Hand<'h> {
 
 /// What an import is told of a session.
 pub(super) fn opened(session: &Session<'_>) -> Opened {
-    Opened { token: session.token().clone(), principal: session.principal(), account: session.account().to_string() }
+    Opened { token: session.token().clone(), principal: session.principal(), account: session.account().to_string(), signer: None }
 }
 
 /// A hand at one board, with its session, which ends where this does.
@@ -384,7 +410,16 @@ pub(super) struct At<'b, 'h> {
 impl Seat for At<'_, '_> {
     fn session(&mut self) -> Result<Opened, Halt> {
         let session = handshake(self.board, Scope::Content, self.hand.device, self.hand.principal, Site::Session)?;
-        Ok(opened(self.session.insert(session)))
+        Ok(Opened { signer: self.hand.signer.clone(), ..opened(self.session.insert(session)) })
+    }
+
+    fn can_say_yes(&self) -> bool {
+        self.hand.says.is_some()
+    }
+
+    fn says_yes(&mut self, word: Word) -> bool {
+        self.hand.words.push(word);
+        self.hand.says.as_mut().and_then(std::collections::VecDeque::pop_front).unwrap_or(false)
     }
 
     fn own_secrets(&self) -> OwnSecrets {
@@ -431,7 +466,7 @@ impl Seat for At<'_, '_> {
 
 /// A private import of the folder at `folder`, under no option.
 pub(super) fn look_at(folder: &Path) -> Wanted {
-    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: Rule::default(), name: None, act: Act::Make, settings: Settings::default(), built_from: None }
+    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: Rule::default(), name: None, act: Act::Make, settings: Settings::default(), built_from: None, reference: None, yes: None, proof: None }
 }
 
 pub(super) fn going_on(wanted: &Wanted) -> Wanted {
@@ -830,7 +865,7 @@ fn whose_a_folders_own_record_is_decides_what_an_import_may_do_there() {
     let published = folder("published");
     put_config(&published, &bench, LISTING, 1);
     let (answer, went) = bench.made(&look_at(&published));
-    assert_eq!((answer.ending, answer.tree.as_deref(), answer.next.as_ref()), (Ending::Refused, Some(LISTING), Some(&Next::WithNoKind)), "{:?}", answer.said);
+    assert_eq!((answer.ending, answer.tree.as_deref(), answer.next.as_ref()), (Ending::Refused, Some(LISTING), None), "{:?}", answer.said);
     assert!(answer.said[0].contains(LISTING), "{:?}", answer.said);
     sent_nothing(&answer, &went);
 
@@ -1074,25 +1109,28 @@ impl Seat for WaitsAt<'_, '_> {
     }
 }
 
-/// What is published is published for good, so the library itself makes no
-/// published tree and goes on with none, whoever calls it: no request is made.
-/// Its plan is shown all the same.
+/// A FOLDER IS PUBLISHED BY A COMMIT OF IT ALONE, so with no commit named the
+/// library itself refuses it, whoever calls it and whatever it holds: no request is
+/// made, and the refusal says that a commit comes first. Its plan is shown as it
+/// was, gives no digest, and ends as the act would.
 #[test]
-fn a_published_import_is_refused_before_any_request() {
+fn a_folder_with_no_commit_named_is_published_by_no_request() {
     let bench = Bench::new();
     let folder = bench.folder("made", &[("a.txt", b"one\n")]);
     let wanted = Wanted { published: true, ..look_at(&folder) };
     for wanted in [wanted.clone(), going_on(&wanted)] {
         let (answer, went) = bench.made(&wanted);
         assert_eq!((answer.ending, answer.exit_code(), went.len(), answer.next.as_ref()), (Ending::Refused, 3, 0, None), "{:?}", answer.said);
-        assert!(answer.said[0].contains("does not have the published import yet") && !answer.said[0].contains("the check"), "{:?}", answer.said);
+        assert!(answer.said[0].contains("takes a git commit") && answer.said[1].contains("a commit comes first"), "{:?}", answer.said);
         assert!(!folder.join(".skep").exists());
     }
     let (answer, went) = bench.made(&Wanted { act: Act::Plan, ..wanted });
-    assert_eq!((answer.ending, answer.exit_code()), (Ending::Done, 0), "{:?}", answer.said);
+    assert_eq!((answer.ending, answer.exit_code()), (Ending::Refused, 3), "{:?}", answer.said);
     sent_nothing(&answer, &went);
-    let said = answer.plan.expect("a plan").said().join("\n");
+    let plan = answer.plan.as_ref().expect("a plan");
+    let said = plan.said().join("\n");
     assert!(said.contains("Published: anyone can read it") && said.contains(&format!("This writes to {}, as {ACCOUNT}.", bench.origin())), "{said}");
+    assert!(plan.digest().is_err() && !answer.said.join("\n").contains("--yes="), "{:?}", answer.said);
 }
 
 // ── WHAT THE CHECK FOR SECRETS FINDS ──────────────────────────────────────
@@ -1456,7 +1494,7 @@ pub(super) const TITLED: usize = 6;
 
 /// Whether a request is a write of a tree's.
 pub(super) fn is_a_write(frame: &Value) -> bool {
-    matches!(frame["op"].as_str(), Some("create_new_document" | "make_link" | "insert" | "reinstate" | "nullify"))
+    matches!(frame["op"].as_str(), Some("create_new_document" | "make_link" | "insert" | "reinstate" | "publish" | "nullify"))
 }
 
 /// A judge that lets `n` writes pass, and then no request at all: the run has
@@ -1593,7 +1631,7 @@ fn an_import_is_gone_on_with_wherever_it_stopped() {
             if n > 1 {
                 let which = Stopped::Tree(stopped.tree.clone().expect("a tree"));
                 let (board, _) = bench.wired(passes());
-                let given_up = abandon(&board, &which, &Settings::default(), &mut Hand::of(&bench).at(&board));
+                let given_up = abandon(&board, &which, None, &Settings::default(), &mut Hand::of(&bench).at(&board));
                 assert_eq!((given_up.ending, given_up.exit_code()), (Ending::Done, 0), "after {step}: {:?}", given_up.said);
                 assert_eq!(listed(&bench).len(), before + 1, "after {step}");
             }
@@ -2015,7 +2053,7 @@ fn an_import_given_up_is_on_no_list_and_one_at_work_makes_no_state() {
     let give_up = |which: &Stopped| {
         let (board, went) = bench.wired(passes());
         let mut hand = Hand::of(&bench);
-        let answer = abandon(&board, which, &Settings::default(), &mut hand.at(&board));
+        let answer = abandon(&board, which, None, &Settings::default(), &mut hand.at(&board));
         let went = went.lock().unwrap().clone();
         (answer, went, hand.told)
     };
@@ -2355,13 +2393,18 @@ const CHILD: &str = "SKEP_TREE_IMPORT_TEST_CHILD";
 /// Makes the claims of the test `name` in a child of this binary, whose git
 /// goes by no settings of the machine's.
 fn away_from_the_machine(name: &str, claims: impl FnOnce()) {
+    away_from_the_machine_in(module_path!(), name, claims);
+}
+
+/// Does the same for the test `name` of `module`.
+fn away_from_the_machine_in(module: &str, name: &str, claims: impl FnOnce()) {
     const HELD: &str = "the child's claims held";
     if std::env::var_os(CHILD).is_some() {
         claims();
         println!("{HELD}");
         return;
     }
-    let module = module_path!().split_once("::").expect("a module of the suite").1;
+    let module = module.split_once("::").expect("a module of the suite").1;
     let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
         .args([&format!("{module}::{name}"), "--exact", "--nocapture", "--test-threads=1"])
         .envs([(CHILD, "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")])
@@ -2372,7 +2415,7 @@ fn away_from_the_machine(name: &str, claims: impl FnOnce()) {
 }
 
 /// Runs the suite's own git in the repository at `at`.
-fn git(at: &Path, args: &[&str]) -> String {
+pub(super) fn git(at: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(at)
@@ -2430,13 +2473,14 @@ fn a_commit_is_one_look_unless_the_options_differ() {
         assert_eq!(bench.made(&at("main")).0.next, None);
         assert!(stopped.next_line().expect("a line").contains(&format!("--git {} --continue", git(&folder, &["rev-parse", "HEAD"]))), "by its id: {:?}", stopped.next_line());
         let (whole, _) = bench.made(&going_on(&at("main")));
-        assert_eq!((whole.ending, whole.tree), (Ending::Landed, stopped.tree), "{:?}", whole.said);
+        assert_eq!((whole.ending, &whole.tree), (Ending::Landed, &stopped.tree), "{:?}", whole.said);
+        assert!(whole.repeat_line().is_some_and(|line| line.contains("--private") && !line.contains("--ref")), "a look follows no branch: {:?}", whole.repeat_line());
         no_record();
 
         git(&folder, &["commit", "-q", "--allow-empty", "-m", "three"]);
         let (stopped, _) = bench.made_as(&at("main"), ended_after(8), &mut Hand::of(&bench));
         let (board, _) = bench.wired(passes());
-        let given_up = abandon(&board, &Stopped::Of(at("HEAD").source), &Settings::default(), &mut Hand::of(&bench).at(&board));
+        let given_up = abandon(&board, &Stopped::Of(at("HEAD").source), None, &Settings::default(), &mut Hand::of(&bench).at(&board));
         assert_eq!((given_up.ending, given_up.tree), (Ending::Done, stopped.tree), "{:?}", given_up.said);
         no_record();
     });

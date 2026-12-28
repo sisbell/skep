@@ -199,6 +199,26 @@ impl Health {
         self.list("origins")
     }
 
+    /// Returns where the board stands for those who read it, by its own origins
+    /// and `dialed`, the one it is reached at: no read is made (CLIENT-1518).
+    ///
+    /// A loopback dial with only loopback origins configured is a notebook that
+    /// no other device reaches; one with another origin configured is a notebook
+    /// that its owner has put on a network; and any other dial is a served board.
+    ///
+    /// # Errors
+    ///
+    /// A loopback dial whose `auth.origins` do not read: they are never read as
+    /// naming no other (SP-14).
+    pub fn venue(&self, dialed: &Origin) -> Result<Venue, Halt> {
+        if !dialed.names_loopback_host() {
+            return Ok(Venue::Served);
+        }
+        let origins = self.origins().ok_or_else(|| off_the_wire("`/health`", "its `auth.origins` is no list of origins"))?;
+        let on_a_network = origins.iter().any(|origin| Origin::parse(origin).is_some_and(|origin| !origin.names_loopback_host()));
+        Ok(Venue::Notebook { on_a_network })
+    }
+
     /// Returns `auth.signed_origins` — the signed arm's set (AUTH-6.14).
     ///
     /// `None` where the answer does not say it, as [`Health::origins`].
@@ -650,6 +670,18 @@ pub struct Owner {
     pub prefix: String,
     /// The principal seated at `prefix`.
     pub principal: u64,
+}
+
+/// Where a board stands, for those who read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Venue {
+    /// It is served, to whoever can reach it.
+    Served,
+    /// It is a notebook, on its owner's own machine.
+    Notebook {
+        /// Whether its owner has it answer at an origin of a network's too.
+        on_a_network: bool,
+    },
 }
 
 /// One board, as this client addresses it.

@@ -1188,3 +1188,65 @@ fn a_key_named_by_hand_from_another_folder_is_beside_the_store_and_changes_nothi
     let own = other.own_secrets();
     assert!(look(Matter::of_text("the page", seed.as_bytes(), &own)).is_ok(), "the other store holds no key: {}", facts.fingerprint);
 }
+
+// ── a record, in parts ────────────────────────────────────────────────────
+
+/// A part of a record is let out by the answer over the whole, wherever it is cut,
+/// and by it alone: another byte, the same words at another place, a part that runs
+/// past the end, and words that were judged as public already are each refused.
+#[cfg(feature = "tree")]
+#[test]
+fn a_part_of_a_record_goes_out_by_the_answer_over_the_whole() {
+    let own = OwnSecrets::none();
+    let place = |_: std::ops::Range<u64>| Place::Thing("the record".to_string());
+    let things = || [(0, Thing::Value(b"{}"), true), (1, Thing::Text(b"name\n"), true), (6, Thing::Text(b"one two"), true), (13, Thing::Text(b"three"), true)];
+    let answer = look(Matter::of_a_record(&place, things(), &own)).expect("nothing stops it");
+    let whole: Vec<Option<u8>> = std::iter::once(None).chain(b"name\none twothree".iter().copied().map(Some)).collect();
+    for from in 0..whole.len() {
+        for upto in from + 1..=whole.len() {
+            let text: Vec<u8> = whole[from..upto].iter().flatten().copied().collect();
+            let mut part = Vec::new();
+            if from == 0 {
+                part.push(Thing::Value(b"{}"));
+            }
+            part.extend((!text.is_empty()).then_some(Thing::Text(&text)));
+            assert!(answer.over_part(from as u64, part, Vec::new()).is_ok(), "{from}..{upto}");
+            if let Some(last) = text.len().checked_sub(1) {
+                let mut other = text.clone();
+                other[last] ^= 1;
+                let words = Vec::from_iter((from == 0).then_some(Thing::Value(b"{}")).into_iter().chain([Thing::Text(&other)]));
+                assert_eq!(answer.over_part(from as u64, words, Vec::new()).err(), Some(Unanswered), "another byte: {from}..{upto}");
+            }
+        }
+    }
+    let refused = |from: u64, things: Vec<Thing<'_>>| assert_eq!(answer.over_part(from, things, Vec::new()).err(), Some(Unanswered));
+    refused(2, vec![Thing::Text(b"name")]);
+    refused(13, vec![Thing::Text(b"three more")]);
+    refused(0, vec![Thing::Value(b"[]")]);
+    refused(0, vec![Thing::Text(b"{}")]);
+
+    let mut out = things();
+    out[1].2 = false;
+    let answer = look(Matter::of_a_record(&place, out, &own)).expect("nothing stops it");
+    assert!(answer.over_part(6, [Thing::Text(b"one")], Vec::new()).is_ok());
+    assert_eq!(answer.over_part(1, [Thing::Text(b"name")], Vec::new()).err(), Some(Unanswered), "what was judged as public is let out by nothing");
+}
+
+/// A secret that two things make between them is met once in the record, by the
+/// places of both.
+#[cfg(feature = "tree")]
+#[test]
+fn a_secret_between_two_things_of_a_record_is_told_by_both() {
+    let own = OwnSecrets::none();
+    let value = made("gh{}p_{an:36}");
+    let (one, other) = value.split_at(18);
+    let (first, second) = ([b"a ", one].concat(), [other, b" b"].concat());
+    let cut = 2 + 18;
+    let place = move |at: std::ops::Range<u64>| match (at.start < cut, at.end > cut) {
+        (true, true) => Place::Between { first: "a.txt".to_string(), last: "b.txt".to_string(), commit: None },
+        _ => Place::Thing("one of them".to_string()),
+    };
+    let stopped = look(Matter::of_a_record(&place, [(0, Thing::Text(&first), true), (cut, Thing::Text(&second), true)], &own)).expect_err("a token between them");
+    assert_eq!(stopped.matches.len(), 1);
+    assert!(matches!(&stopped.matches[0].place, Place::Between { first, last, .. } if first == "a.txt" && last == "b.txt"), "{:?}", stopped.matches);
+}

@@ -262,7 +262,7 @@ impl Reader<'_> {
 ///
 /// [`ExtentFault`], whole: a length reckoned from part of the terms would be
 /// a wrong one that says nothing (SP-14).
-pub(super) fn extent(entry: &Value) -> Result<u64, ExtentFault> {
+pub(in crate::tree) fn extent(entry: &Value) -> Result<u64, ExtentFault> {
     let meta = answers::metadata(entry).ok_or(ExtentFault::NoTerms)?;
     let placed = meta.placed.ok_or(ExtentFault::NoTerms)?;
     match answers::shot_stretches(entry) {

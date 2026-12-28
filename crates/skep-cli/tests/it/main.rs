@@ -76,6 +76,7 @@ mod import;
 mod interrupts;
 mod lines;
 mod merge;
+mod publish;
 mod register;
 mod resolve;
 mod restore;

@@ -26,9 +26,12 @@
 //! Where that is another run's, it is held to the source as this run's own is,
 //! and is the state that was asked for.
 //!
-//! **A look that was given up gets no state** (TREE-RECORD-1434): the
-//! designation is read again before the snapshot, and between the files once a
-//! second.
+//! **A tree that was given up gets no state** (TREE-RECORD-1434): the
+//! designation is read again before the snapshot, and between a look's files once
+//! a second.
+//!
+//! **A published tree is read back here too**, as a stranger reads it, and proven in
+//! a folder of its own before its snapshot goes out (`proof`).
 
 use std::collections::BTreeSet;
 use std::io;
@@ -37,6 +40,7 @@ use std::time::{Duration, Instant};
 use skep_cell::Cell;
 
 use super::goes_on::Found;
+use super::proof::Proof;
 use super::staging::Stood;
 use super::uploads::uploaded;
 use super::{first_line, Run, Stop};
@@ -52,7 +56,7 @@ use crate::publication::StoredIspan;
 use crate::tree::names::Entry as Name;
 use crate::tree::plan::said::{bytes, lasted};
 use crate::tree::plan::Plan;
-use crate::tree::read::{Reader, Refusal};
+use crate::tree::read::Refusal;
 use crate::tree::record::{Base, Config, Held, MadeBy, Standing};
 use crate::tree::snapshot::{piece, read_back, snapshot};
 use crate::tree::source::{shown, Content};
@@ -156,19 +160,23 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Sends one link of the tree, and returns its address.
+    /// Sends one link of the tree, signed where the tree is published, and returns
+    /// its address.
     pub(super) fn link(&mut self, form: Result<Form, FormFault>) -> Result<String, Stop> {
         let form = form.map_err(|fault| uncomposed(&fault))?;
+        if self.answer.public.publishes {
+            return self.signed_link(&form);
+        }
         Ok(self.mint(&form.frame)?.0)
     }
 
     /// Writes the pieces, each after the ones it names, those that do not
-    /// stand; and returns what the snapshot is to name.
+    /// stand; and returns what the snapshot is to name. `documents` are the files, by
+    /// their versions where the tree is published.
     pub(super) fn make_pieces(&mut self, tree: &str, plan: &Plan, documents: &[Option<String>], links: &Links, found: &Found) -> Result<Vec<String>, Stop> {
         let mut pieces: Vec<String> = Vec::with_capacity(plan.division.pieces.len());
         let addresses = |names: &[Named], pieces: &[String]| -> Result<Vec<String>, Stop> {
             let address = |name: &Named| match name {
-                // A private tree names the files' documents (TREE-RECORD-1755).
                 Named::Version(k) => documents[*k].clone(),
                 Named::Path(k) | Named::Symlink(k) => links.path[*k].clone(),
                 Named::Executable(k) => links.executable[*k].clone(),
@@ -186,7 +194,7 @@ impl Run<'_> {
                 }
                 None => {
                     let id = self.id();
-                    let made = self.link(piece(tree, &names, Some(&id)))?;
+                    let made = self.link(piece(tree, self.answer.public.publishes, &names, Some(&id)))?;
                     self.made.pieces += 1;
                     made
                 }
@@ -205,7 +213,7 @@ impl Run<'_> {
     /// [`Stop::Mismatched`] with each path that is not as the source has it;
     /// what no reader would take; what fails of a read.
     fn read_state_back(&self, tree: &Tree, plan: &Plan, words: &Stood, documents: &[Option<String>], names: &[String]) -> Result<(), Stop> {
-        let mut reader = Reader::new(self.board, Some(self.token)).with_budget(self.bounds.addresses);
+        let mut reader = self.reader().with_budget(self.bounds.addresses);
         let state = read_back(&mut reader, tree, names)?;
         self.hold_state(&state, plan, words, Some(documents), true)
     }
@@ -217,11 +225,13 @@ impl Run<'_> {
         let entries = &plan.source.entries;
         let mut wrong: BTreeSet<String> = BTreeSet::new();
         let mut files: Vec<(usize, String)> = Vec::new();
+        // A published state names each file by its version.
+        let named = |file: &crate::tree::names::File| file.version.clone().unwrap_or_else(|| file.document.clone());
         for (k, entry) in entries.iter().enumerate() {
             let same = match (state.names().at(&entry.path), &entry.content) {
                 (Some(Name::File(file)), Content::File { executable, .. }) => {
-                    let own = documents.is_none_or(|documents| documents[k].as_ref() == Some(&file.document));
-                    files.push((k, file.document.clone()));
+                    let own = documents.is_none_or(|documents| documents[k].as_ref() == Some(&named(file)));
+                    files.push((k, named(file)));
                     own && file.executable.is_some() == *executable
                 }
                 (Some(Name::Symlink(symlink)), Content::Symlink { target }) => symlink.target == *target,
@@ -290,7 +300,7 @@ impl Run<'_> {
             self.goes_on()?;
             let began = Instant::now();
             let not_read = |why: &dyn std::fmt::Display| format!("the file {}, {}, was not read back after {}: {}", shown(entry.path.as_bytes()), bytes(cell.size), lasted(began.elapsed()), first_line(&why));
-            match self.fetched(self.token, &at, cell) {
+            match self.fetched(self.reads_by(), &at, cell) {
                 Ok(()) => {}
                 Err(FetchFault::Halt(halt @ Halt::Dial(_))) => return Err(Stop::NotRead(not_read(&halt))),
                 Err(FetchFault::Halt(halt)) => return Err(Stop::halt(halt)),
@@ -310,11 +320,11 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn fetched(&self, token: &Token, at: &skep_address::Address, cell: &Cell) -> Result<(), FetchFault> {
+    fn fetched(&self, token: Option<&Token>, at: &skep_address::Address, cell: &Cell) -> Result<(), FetchFault> {
         // The fetch hashes what comes and holds it to the cell, which the
         // record's words were held to: nothing of it need be kept, and one that
         // the line broke under is made anew.
-        let fetcher = Fetcher::new(self.board, Some(token)).with_patience(Patience::of_an_act());
+        let fetcher = Fetcher::new(self.board, token).with_patience(Patience::of_an_act());
         let mut fetched = fetcher.fetch(at, cell, &mut io::sink());
         for _ in 1..TRIES {
             if !fetched.as_ref().is_err_and(FetchFault::is_the_line) {
@@ -330,15 +340,16 @@ impl Run<'_> {
     /// Reads the whole state back, and only then writes the snapshot that
     /// makes it one: `names` is what the snapshot is to name. It returns, where
     /// another run's snapshot is the one that counts, when that was made and by
-    /// whose hand.
+    /// whose hand. A published tree has `proof`, the folder that its files are
+    /// written into and held to the source first.
     ///
     /// # Errors
     ///
     /// As [`Run::read_state_back`]'s, with no snapshot sent; [`Stop::GivenUp`];
     /// and what fails of a request.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn seal(&mut self, tree: &str, designation: &str, plan: &Plan, words: &Stood, documents: &[Option<String>], names: &[String]) -> Result<Option<String>, Stop> {
-        let made = Tree { address: tree.to_string(), owner: self.account.clone(), published: false };
+    pub(super) fn seal(&mut self, tree: &str, designation: &str, plan: &Plan, words: &Stood, documents: &[Option<String>], names: &[String], proof: Option<&Proof>) -> Result<Option<String>, Stop> {
+        let made = Tree { address: tree.to_string(), owner: self.account.clone(), published: proof.is_some() };
         if let Err(stop) = self.read_state_back(&made, plan, words, documents, names) {
             return Err(match stop {
                 // No state is made of it either way. What a second reading does
@@ -350,23 +361,32 @@ impl Run<'_> {
                 stop => stop,
             });
         }
+        if let Some(proof) = proof {
+            self.proves(proof, tree, names, plan)?;
+        }
         self.not_given_up(designation)?;
         // Another run of this import may have come first.
         if !self.reader().every_in(&[tree.to_string()], &[T_SNAPSHOT])?.is_empty() {
             return self.current(tree, None, plan, words);
         }
         let id = self.id();
-        let form = snapshot(tree, words.all(), names, Some(&id)).map_err(|fault| uncomposed(&fault))?;
-        let (address, at) = self.mint(&form.frame)?;
+        let form = snapshot(tree, proof.is_some(), words.all(), names, Some(&id)).map_err(|fault| uncomposed(&fault))?;
+        let frame = if proof.is_some() { self.attested(form.frame, tree, &form.body)? } else { form.frame };
+        let (address, at) = self.mint(&frame)?;
         // Taken by the board, and no state till a reader finds it.
         self.answer.snapshot = Some(Base { snapshot: address.clone(), position: Some(at) });
+        if proof.is_some() {
+            // A giving up that landed while the state was on its way kept nothing
+            // back: the project is whole, on no list, and is said to be so.
+            self.not_given_up(designation)?;
+        }
         self.current(tree, Some(&address), plan, words)
     }
 
     /// Reads which snapshot of the tree counts, and holds it to the source
     /// where it is not `own`, the one that this run wrote.
     fn current(&mut self, tree: &str, own: Option<&str>, plan: &Plan, words: &Stood) -> Result<Option<String>, Stop> {
-        let found = Reader::new(self.board, Some(self.token)).with_budget(self.bounds.addresses).current(tree)?;
+        let found = self.reader().with_budget(self.bounds.addresses).current(tree)?;
         let base = Base { snapshot: found.acted.snapshot.clone(), position: found.state.at() };
         let others = own != Some(&base.snapshot);
         if others {

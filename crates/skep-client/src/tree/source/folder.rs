@@ -1334,7 +1334,7 @@ impl Tree {
         };
         let commit = String::from_utf8_lossy(&id).trim().to_string();
         let listing = self.git.repository.listing(&commit).map_err(|failure| self.git.refusal(failure))?;
-        Ok(Some(AtHead { reference: self.git.reference("HEAD")?, commit, listing }))
+        Ok(Some(AtHead { reference: self.git.reference("HEAD", &commit)?.0, commit, listing }))
     }
 
     /// Returns how the working tree's modes are to be taken.

@@ -161,6 +161,16 @@ pub enum Place {
         /// The line.
         line: u64,
     },
+    /// Over the end of one file of a project and the beginning of another, which
+    /// stand side by side in the project's record.
+    Between {
+        /// The file it begins in, or what else stands there in the record.
+        first: String,
+        /// The one it ends in.
+        last: String,
+        /// The commit the two were read from, where they were.
+        commit: Option<String>,
+    },
     /// In a thing with no lines, by what it is.
     Thing(String),
 }
@@ -179,6 +189,10 @@ impl fmt::Display for Place {
                 commit.as_ref().map_or(Ok(()), |commit| write!(f, ", at commit {commit}"))
             }
             Place::Text { what, line } => write!(f, "{what}, line {line}"),
+            Place::Between { first, last, commit } => {
+                write!(f, "over the end of {first} and the beginning of {last}, which stand side by side in the project's record")?;
+                commit.as_ref().map_or(Ok(()), |commit| write!(f, ", at commit {commit}"))
+            }
             Place::Thing(what) => f.write_str(what),
         }
     }
@@ -196,7 +210,7 @@ impl Place {
         match self {
             Place::Draft { draft, .. } => Some(format!("skep allow {draft}")),
             Place::File { path, commit: None, .. } => Some(format!("skep allow {}", shell_word(path))),
-            Place::File { .. } | Place::Text { .. } | Place::Thing(_) => None,
+            Place::File { .. } | Place::Text { .. } | Place::Between { .. } | Place::Thing(_) => None,
         }
     }
 
@@ -244,6 +258,15 @@ impl Match {
     /// Returns how far into its text it stands.
     pub(crate) fn at(&self) -> u64 {
         self.at
+    }
+
+    /// Returns whether both are of one kind and one value lies in the other: a
+    /// secret that two looks met is told once.
+    #[cfg(feature = "tree")]
+    pub(crate) fn is_one_with(&self, other: &Match) -> bool {
+        let [own, others] = [self, other].map(|one| one.whole.as_ref().unwrap_or(&one.secret).bytes());
+        let lies_in = |part: &[u8], of: &[u8]| !part.is_empty() && of.windows(part.len()).any(|words| words == part);
+        self.kind == other.kind && (lies_in(own, others) || lies_in(others, own))
     }
 
     /// Returns the bytes of a value that a name holds, for whoever says that
@@ -496,11 +519,11 @@ impl Stopped {
 
     /// Returns the same for files of a project, which an import would bring in:
     /// what is taken out of them still stands in the commits that held it.
-    /// `to_allow` is the line that finds what stands at a place, for whoever
-    /// knows where the files are.
+    /// `take_out` says how that is done, and `to_allow` is the line that finds what
+    /// stands at a place, for whoever knows where the files are.
     #[cfg(feature = "tree")]
-    pub(crate) fn acts_on_files(&self, to_allow: &dyn Fn(&Place) -> Option<String>) -> Vec<String> {
-        self.acts_by("take the secret out of the files, or leave the file out with `--exclude`; a commit that held it holds it still, so do this after it is useless", to_allow)
+    pub(crate) fn acts_on_files(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> Option<String>) -> Vec<String> {
+        self.acts_by(take_out, to_allow)
     }
 
     fn acts_by(&self, take_out: &str, to_allow: &dyn Fn(&Place) -> Option<String>) -> Vec<String> {
@@ -742,29 +765,82 @@ impl Passage {
     fn is_new(&self) -> bool {
         matches!(self.words, Words::New(_))
     }
+
+    /// Returns how many positions its words fill, where they are at hand.
+    #[cfg(feature = "tree")]
+    fn width(&self) -> u64 {
+        match &self.words {
+            Words::New(values) | Words::Beside(values) => values.width(),
+            Words::Withheld | Words::Apart => 0,
+        }
+    }
 }
 
 /// What a passage's place is told by.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub enum Of<'a> {
     /// A draft, whose lines the board counts.
     Draft(&'a Address),
     /// A text of the caller's, by what it is in words, such as `the policy`.
     Text(&'a str),
+    /// The record of a project, whose own positions say what stands there: the
+    /// caller tells the place of a stretch of them.
+    #[cfg(feature = "tree")]
+    Record(&'a dyn Fn(Range<u64>) -> Place),
 }
 
-/// A stored file that a new cell names, with its bytes.
+impl fmt::Debug for Of<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Of::Draft(draft) => f.debug_tuple("Draft").field(draft).finish(),
+            Of::Text(what) => f.debug_tuple("Text").field(what).finish(),
+            #[cfg(feature = "tree")]
+            Of::Record(_) => f.write_str("Record"),
+        }
+    }
+}
+
+/// A stored file that a new cell names, with its bytes, or as the check looked it
+/// through before.
 pub struct File<'a> {
     cell: Cell,
-    bytes: &'a [u8],
+    holds: Holds<'a>,
+}
+
+/// What is handed in of a stored file.
+enum Holds<'a> {
+    /// Its bytes, to be looked through.
+    Bytes(&'a [u8]),
+    /// What one reading of them gave, beside the hash and the size that make its
+    /// cell, and where that cell stands in the record.
+    #[cfg(feature = "tree")]
+    Seen(&'a Finds, u64),
 }
 
 impl<'a> File<'a> {
+    /// Returns the file whose one reading gave `cell` and `finds`, its cell at the
+    /// position `at` of a project's record: such a file is looked through as it is
+    /// read, and held by nobody.
+    #[cfg(feature = "tree")]
+    pub(crate) fn seen(cell: &Cell, finds: &'a Finds, at: u64) -> File<'a> {
+        File { cell: cell.clone(), holds: Holds::Seen(finds, at) }
+    }
+
     /// Returns the file that holds `bytes`, its hash worked out from them.
     #[cfg(feature = "tree")]
     pub fn of(bytes: &'a [u8]) -> File<'a> {
-        File { cell: Cell { hash: *blake3::hash(bytes).as_bytes(), size: bytes.len() as u64 }, bytes }
+        File { cell: Cell { hash: *blake3::hash(bytes).as_bytes(), size: bytes.len() as u64 }, holds: Holds::Bytes(bytes) }
     }
+}
+
+/// One thing that stands in a project's record.
+#[cfg(feature = "tree")]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Thing<'t> {
+    /// A text, a byte a position.
+    Text(&'t [u8]),
+    /// One value at one position: a statement, or a cell.
+    Value(&'t [u8]),
 }
 
 /// What one act would make public, as the check is handed it.
@@ -800,6 +876,26 @@ impl<'a> Matter<'a> {
     /// byte ([`Matter::of_values`]).
     pub fn of_text(what: &'a str, text: &[u8], own: &'a OwnSecrets) -> Matter<'a> {
         Matter::of_values(what, text.chunks(1), own)
+    }
+
+    /// Returns the matter of a project's record, whose words are to go public in
+    /// parts: `things`, each a text or one value of its own, by the position it
+    /// stands at, in the order they stand in with nothing between, and whether it is
+    /// still to go public.
+    ///
+    /// They are judged as the one text they will be (TREE-RECORD-1821), so a
+    /// match that two neighbours make between them is met. `place` says what
+    /// stands at a stretch of the positions.
+    #[cfg(feature = "tree")]
+    pub(crate) fn of_a_record<'t>(place: &'a dyn Fn(Range<u64>) -> Place, things: impl IntoIterator<Item = (u64, Thing<'t>, bool)>, own: &'a OwnSecrets) -> Matter<'a> {
+        let passages = things.into_iter().map(|(at, thing, new)| {
+            let values = Values(vec![match thing {
+                Thing::Text(text) => Stretch::Text(text.to_vec()),
+                Thing::Value(value) => Stretch::Composite(value.to_vec()),
+            }]);
+            Passage { ispan: None, at: Some(at), words: if new { Words::New(values) } else { Words::Beside(values) } }
+        });
+        Matter { of: Of::Record(place), passages: passages.collect(), files: &[], own, token: None }
     }
 
     /// Adds the session the act is made under, whose token is looked for too.
@@ -1181,7 +1277,7 @@ impl Seen<'_> {
         let placed = met.into_iter().map(|found| {
             let stands = found.stands();
             let at = run.under(&stands).find_map(|part| part.at.map(|at| at + stands.start.saturating_sub(part.stands.start) as u64));
-            let place = self.place(at, before + found.line);
+            let place = self.place_of(at, found.stands_whole().map_or(stands.len() as u64, |whole| whole.end.saturating_sub(stands.start as u64)), before + found.line);
             (found, place)
         });
         let met = placed.collect();
@@ -1217,9 +1313,23 @@ impl Seen<'_> {
     /// Judges a stored file by its bytes.
     fn file(&mut self, file: &File<'_>) {
         let what = format!("the stored file {}:{}", skep_cell::DESIGNATION, crate::hex::encode(&file.cell.hash));
-        let mut through = FileLook::new(self.own);
-        through.part(file.bytes);
-        match through.end() {
+        let finds = match file.holds {
+            Holds::Bytes(bytes) => {
+                let mut through = FileLook::new(self.own);
+                through.part(bytes);
+                through.end()
+            }
+            #[cfg(feature = "tree")]
+            Holds::Seen(finds, at) => {
+                let place = self.place_of(Some(at), 1, 1);
+                if finds.failed {
+                    self.failed.push((place.clone(), finds.whole.clone()));
+                }
+                self.met.push(Group { one_text: false, met: finds.found.iter().map(|found| (found.clone(), place.clone())).collect() });
+                return;
+            }
+        };
+        match finds {
             Finds { failed: true, whole, .. } => self.failed.push((Place::Thing(what), whole)),
             Finds { found, .. } => {
                 let placed = found.into_iter().map(|found| {
@@ -1234,7 +1344,16 @@ impl Seen<'_> {
     /// Returns the place at `at`, on `line` of a text whose lines are counted
     /// here.
     fn place(&self, at: Option<u64>, line: u64) -> Place {
+        self.place_of(at, 1, line)
+    }
+
+    /// Returns the place of what stands at `width` positions from `at` on.
+    fn place_of(&self, at: Option<u64>, width: u64, line: u64) -> Place {
+        #[cfg(not(feature = "tree"))]
+        let _ = width;
         match self.of {
+            #[cfg(feature = "tree")]
+            Of::Record(place) => at.map_or_else(|| Place::Thing("the project's record".to_string()), |at| place(at..at + width.max(1))),
             Of::Draft(draft) => Place::Draft { draft: draft.clone(), line: None, position: at },
             Of::Text(what) => Place::Text { what: what.to_string(), line },
         }
@@ -1488,6 +1607,20 @@ impl fmt::Display for Unanswered {
 
 impl std::error::Error for Unanswered {}
 
+/// Holds what was let pass against `lines` as they are read again: what one lets
+/// pass still, by the line that does now, and what none does any more.
+pub(crate) fn still_let_pass(held: Vec<LetPass>, lines: &Lines) -> (Vec<LetPass>, Vec<Match>, Vec<Unjudged>) {
+    let (mut let_pass, mut matches, mut unjudged) = (Vec::new(), Vec::new(), Vec::new());
+    for one in held {
+        match (lines.by(one.secret.bytes()), one.kind) {
+            (Some(by), _) => let_pass.push(LetPass { by, ..one }),
+            (None, Some(kind)) => matches.push(Match { kind, place: one.place, secret: one.secret.clone(), whole: Some(one.secret), at: one.at }),
+            (None, None) => unjudged.push(Unjudged::Failed(one.place)),
+        }
+    }
+    (let_pass, matches, unjudged)
+}
+
 /// The ispans of one publication, whose words an [`Answer`] was compared with.
 ///
 /// The frame of a publication takes its ispans from it and from nowhere else,
@@ -1534,14 +1667,7 @@ impl Answer {
     /// then what it was: a send before this one may have given the words out, and
     /// what it gave out is told by it.
     pub fn still(&mut self, lines: &Lines) -> Result<(), Stopped> {
-        let (mut let_pass, mut matches, mut unjudged) = (Vec::new(), Vec::new(), Vec::new());
-        for one in self.let_pass.clone() {
-            match (lines.by(one.secret.bytes()), one.kind) {
-                (Some(by), _) => let_pass.push(LetPass { by, ..one }),
-                (None, Some(kind)) => matches.push(Match { kind, place: one.place, secret: one.secret.clone(), whole: Some(one.secret), at: one.at }),
-                (None, None) => unjudged.push(Unjudged::Failed(one.place)),
-            }
-        }
+        let (let_pass, matches, unjudged) = still_let_pass(self.let_pass.clone(), lines);
         if matches.is_empty() && unjudged.is_empty() {
             (self.let_pass, self.lines) = (let_pass, lines.read());
             return Ok(());
@@ -1575,6 +1701,48 @@ impl Answer {
         let [Passage { ispan: None, words: Words::New(judged), .. }] = self.passages.as_slice() else { return Err(Unanswered) };
         let same = *judged == Values::of(values) && self.has_files(judged);
         same.then_some(Judged { ispans }).ok_or(Unanswered)
+    }
+
+    /// Returns `ispans` as a part of what this answer judged: `things`, the new
+    /// words that they place, which stand in a record from position `from` on.
+    ///
+    /// A record goes out in parts, and was judged as the one text it will be.
+    ///
+    /// # Errors
+    ///
+    /// [`Unanswered`] where other words were judged at those positions, or a
+    /// cell's file was not.
+    #[cfg(feature = "tree")]
+    pub(crate) fn over_part<'t>(&self, from: u64, things: impl IntoIterator<Item = Thing<'t>>, ispans: Vec<Value>) -> Result<Judged, Unanswered> {
+        let mut at = from;
+        // The passage that a position stands in, by where it begins.
+        let mut k = self.passages.partition_point(|passage| passage.at.is_some_and(|start| start + passage.width() <= from));
+        for thing in things {
+            let mut left = match thing {
+                Thing::Text(text) => text,
+                Thing::Value(value) => {
+                    let Some(Passage { at: Some(start), words: Words::New(Values(judged)), .. }) = self.passages.get(k) else { return Err(Unanswered) };
+                    let same = *start == at && matches!(&judged[..], [Stretch::Composite(own)] if own == value);
+                    if !same || !self.has_files(&Values(vec![Stretch::Composite(value.to_vec())])) {
+                        return Err(Unanswered);
+                    }
+                    (at, k) = (at + 1, k + 1);
+                    continue;
+                }
+            };
+            while !left.is_empty() {
+                let Some(passage @ Passage { at: Some(start), words: Words::New(Values(judged)), .. }) = self.passages.get(k) else { return Err(Unanswered) };
+                let [Stretch::Text(own)] = &judged[..] else { return Err(Unanswered) };
+                let into = at.checked_sub(*start).and_then(|into| usize::try_from(into).ok()).filter(|into| *into < own.len()).ok_or(Unanswered)?;
+                let taken = left.len().min(own.len() - into);
+                if own[into..into + taken] != left[..taken] {
+                    return Err(Unanswered);
+                }
+                (at, left) = (at + taken as u64, &left[taken..]);
+                k += usize::from(at == start + passage.width());
+            }
+        }
+        Ok(Judged { ispans })
     }
 
     /// Returns `ispans` as what this answer judged, for a text of a value a

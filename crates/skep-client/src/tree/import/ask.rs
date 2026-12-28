@@ -17,8 +17,10 @@
 //!
 //! **A verdict after a loss is no verdict on the first asking**: what refuses
 //! the second may be what the first one wrote. So a refusal there leaves it
-//! unknown too, but for the word that a draft has moved, which a read of the
-//! draft settles.
+//! unknown too, but for the three that a read settles: that a draft has moved;
+//! that the words of a part are published already, with the version they went into
+//! ([`TWINS`], TREE-RECORD-1400); and that another part stands where this one was
+//! to.
 
 use serde_json::Value;
 
@@ -27,12 +29,22 @@ use crate::board::frames::{T_PIECE, T_SNAPSHOT, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{acked_addr, acked_at, off_the_wire, Answer as Answered, Rejection};
 use crate::halt::{Halt, Refused};
 
+/// The refusals of a part that has met its own words, or those of another run of
+/// the same import.
+pub(super) const TWINS: [&str; 2] = ["already_published", "head_moved"];
+
 /// What a write makes, by which an answer says what may stand where the board
 /// gave no verdict on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Makes {
-    /// A page.
+    /// A private page: the tree's own, or a draft.
     Page,
+    /// The page of a published tree.
+    PublicPage,
+    /// A part of a published record, whose words it makes public.
+    Part,
+    /// The page of a file, with its name, onto words that are public.
+    File,
     /// What stands in one: the record's words, or a file's.
     Words,
     /// The tree's place on the list of the account's trees.
@@ -53,7 +65,10 @@ impl Makes {
     /// Reads it off the write's frame.
     fn of(frame: &Value) -> Makes {
         match (frame["op"].as_str().unwrap_or_default(), frame["ty"]["addrs"][0].as_str().unwrap_or_default()) {
+            ("create_new_document", _) if frame["published"] == true => Makes::PublicPage,
             ("create_new_document", _) => Makes::Page,
+            ("publish", _) if frame["draft"].is_string() => Makes::Part,
+            ("publish", _) => Makes::File,
             ("nullify", _) => Makes::GivingUp,
             ("make_link", T_TREE_DESIGNATION) => Makes::Listing,
             ("make_link", T_TITLE) => Makes::Title,
@@ -111,7 +126,7 @@ impl Run<'_> {
                     }
                     Some(rejection) if rejection.says_to_wait() => Missed::Busy(refusal_of(&rejection)),
                     Some(rejection) => match &lost {
-                        Some(why) if rejection.key() != "arrangement_moved" => return unknown(self, &format!("{why}; asked again, it refused it with {}", refusal_of(&rejection))),
+                        Some(why) if rejection.key() != "arrangement_moved" && !TWINS.contains(&rejection.key()) => return unknown(self, &format!("{why}; asked again, it refused it with {}", refusal_of(&rejection))),
                         _ => return Ok(Err(rejection)),
                     },
                 },
@@ -149,21 +164,30 @@ impl Run<'_> {
     /// Sends a write that mints, and returns the address with the position.
     pub(super) fn mint(&mut self, frame: &Value) -> Result<(String, u64), Stop> {
         let answer = self.write(frame)?;
-        match (acked_addr(&answer), acked_at(&answer)) {
-            (Some(address), Some(at)) => Ok((address.to_string(), at)),
-            _ => Err(Stop::Unknown { why: off_the_wire("write", "it names no address").in_a_line(), makes: Some(Makes::of(frame)) }),
-        }
+        acknowledged(frame, &answer)
     }
 
     /// Sends a read, and returns its document.
     pub(super) fn read(&self, frame: &Value) -> Result<Value, Stop> {
-        match self.board.op(Some(self.token), frame).map_err(Stop::halt)? {
+        match self.board.op(self.reads_by(), frame).map_err(Stop::halt)? {
             Answered::Document(answer) => match Rejection::of(&answer) {
                 Some(rejection) => Err(Stop::Board(format!("the board refused a read: {}", refusal_of(&rejection)))),
                 None => Ok(answer),
             },
             Answered::Closed => Err(Stop::SessionEnded),
         }
+    }
+}
+
+/// Returns the address and the position that `answer` gives to the write `frame`.
+///
+/// # Errors
+///
+/// [`Stop::Unknown`] where it gives none: the write may have landed.
+pub(super) fn acknowledged(frame: &Value, answer: &Value) -> Result<(String, u64), Stop> {
+    match (acked_addr(answer), acked_at(answer)) {
+        (Some(address), Some(at)) => Ok((address.to_string(), at)),
+        _ => Err(Stop::Unknown { why: off_the_wire("write", "it names no address").in_a_line(), makes: Some(Makes::of(frame)) }),
     }
 }
 

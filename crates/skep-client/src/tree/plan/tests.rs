@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::addresses::{find, Addresses};
 use super::editions::{Edition, EditionBound, PathWords};
+use super::public::Publishing;
 use super::statement::UNTOLD;
 use super::uploads::{PastLimit, Room, Uploads};
 use super::{plan, Bounds, Ground, Named, Past, Plan, Terms, Told, BESIDE};
@@ -24,7 +25,7 @@ use crate::share::Grantee;
 use crate::tree::home::{Came, Listed, Moment};
 use crate::tree::read::Reached;
 use crate::tree::source::class::{Form, Format, IgnoredBy, LeftOut, Reading, Rule, Why};
-use crate::tree::source::commit::Committed;
+use crate::tree::source::commit::{Branches, Committed, NamedBy};
 use crate::tree::source::folder::{self, By, Folder, Head, Key, Listing, WorkTree};
 use crate::tree::source::tests::{away_from_the_machine_in, bytes, commit_all, excluding, folder_of, git, no_rule, paths, put, put_all, repository, why};
 use crate::tree::source::{commit, Content, Entry, Idle, Origin, Source, Unreached};
@@ -32,15 +33,15 @@ use crate::tree::typed::{Settings, Typed};
 use crate::tree::state::{NameFault, Tree};
 
 /// The commit the made sources name.
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+pub(super) const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// The reason the made plans ask nothing of a board.
-const NO_BOARD: &str = "no board was named";
+pub(super) const NO_BOARD: &str = "no board was named";
 
 // ── A SOURCE MADE BY HAND ─────────────────────────────────────────────────
 
 /// A file that holds `bytes`, going by the upload where they are a binary's.
-fn file(path: &str, bytes: &[u8]) -> Entry {
+pub(super) fn file(path: &str, bytes: &[u8]) -> Entry {
     let reading = Reading::of(bytes, bytes.len() as u64, Some(Format::Sha1), false, NO_SECRETS.beside(None), false).expect("bytes are read").expect("whole");
     Entry { path: path.to_string(), id: reading.id.clone(), content: Content::File { executable: false, upload: reading.form == Form::Binary, reading }, seen: None }
 }
@@ -52,19 +53,19 @@ fn reading_of(bytes: &[u8]) -> Reading {
 }
 
 /// A binary of `size` bytes, each its last byte `last`.
-fn binary(path: &str, size: usize, last: u8) -> Entry {
+pub(super) fn binary(path: &str, size: usize, last: u8) -> Entry {
     let mut held = vec![0; size];
     held[size - 1] = last;
     file(path, &held)
 }
 
 /// A symlink to `target`.
-fn link(path: &str, target: &[u8]) -> Entry {
+pub(super) fn link(path: &str, target: &[u8]) -> Entry {
     Entry { path: path.to_string(), id: None, content: Content::Symlink { target: target.to_vec() }, seen: None }
 }
 
 /// A path left out.
-fn left(path: &[u8], why: Why) -> LeftOut {
+pub(super) fn left(path: &[u8], why: Why) -> LeftOut {
     LeftOut { path: path.to_vec(), folder: false, why }
 }
 
@@ -74,7 +75,7 @@ fn plain() -> Folder {
 }
 
 /// A clean checkout of a commit, whole.
-fn head() -> Head {
+pub(super) fn head() -> Head {
     Head { commit: COMMIT.to_string(), reference: Some(b"refs/heads/main".to_vec()), whole: true, ..Head::default() }
 }
 
@@ -84,18 +85,18 @@ fn listing(paths: &[&str]) -> Listing {
 }
 
 /// The working tree at the root of a repository, standing so to its commit.
-fn work_tree(head: Option<Head>) -> Folder {
+pub(super) fn work_tree(head: Option<Head>) -> Folder {
     let tree = WorkTree { root: "/somewhere/made".into(), prefix: Vec::new(), git_version: Some("2.54.0".to_string()), absent: Listing::default(), sparse: Listing::default(), head };
     Folder { by: By::Git(tree), ..plain() }
 }
 
 /// A commit read under a branch.
-fn committed() -> Committed {
-    Committed { root: "/somewhere/made".into(), commit: COMMIT.to_string(), reference: Some(b"refs/heads/main".to_vec()), git_version: Some("2.54.0".to_string()), skepignore: false, gitignore: false }
+pub(super) fn committed() -> Committed {
+    Committed { root: "/somewhere/made".into(), commit: COMMIT.to_string(), reference: Some(b"refs/heads/main".to_vec()), named_by: NamedBy::Branch, git_version: Some("2.54.0".to_string()), skepignore: false, gitignore: false }
 }
 
 /// These files, from `origin`.
-fn source(origin: Origin, entries: Vec<Entry>) -> Source {
+pub(super) fn source(origin: Origin, entries: Vec<Entry>) -> Source {
     Source { entries, left_out: Vec::new(), capped: Vec::new(), idle: Idle::default(), format: Some(Format::Sha1), origin }
 }
 
@@ -105,20 +106,22 @@ fn of_a_folder(entries: Vec<Entry>) -> Source {
 }
 
 /// What a plan is asked with beside its source.
-struct Asked {
-    published: bool,
-    rule: Rule,
-    label: Vec<u8>,
-    told: Told,
-    ground: Ground,
-    before: BTreeMap<String, LinkSpan>,
-    bounds: Bounds,
-    built_from: Option<&'static str>,
+pub(super) struct Asked {
+    pub(super) published: bool,
+    pub(super) rule: Rule,
+    pub(super) label: Vec<u8>,
+    pub(super) named: bool,
+    pub(super) told: Told,
+    pub(super) ground: Ground,
+    pub(super) lines: fn() -> Lines,
+    pub(super) before: BTreeMap<String, LinkSpan>,
+    pub(super) bounds: Bounds,
+    pub(super) built_from: Option<&'static str>,
 }
 
 impl Default for Asked {
     fn default() -> Asked {
-        Asked { published: true, rule: no_rule(), label: b"made".to_vec(), told: Told::nothing(NO_BOARD), ground: Ground::nothing(NO_BOARD), before: BTreeMap::new(), bounds: Bounds::default(), built_from: None }
+        Asked { published: true, rule: no_rule(), label: b"made".to_vec(), named: false, told: Told::nothing(NO_BOARD), ground: Ground::nothing(NO_BOARD), lines: Lines::none, before: BTreeMap::new(), bounds: Bounds::default(), built_from: None }
     }
 }
 
@@ -129,17 +132,17 @@ impl Asked {
             Origin::Folder(folder) => Typed::over(&folder.real, None, Settings::default()),
             Origin::Commit(read) => Typed::over(&read.root, Some(&read.commit), Settings::default()),
         };
-        plan(source, &Terms { published: self.published, rule: &self.rule, label: &self.label, ground: &self.ground, typed: &typed, commit: self.built_from, own: NO_SECRETS.beside(None), lines: &Lines::none }, self.told.clone(), &self.before, &self.bounds)
+        plan(source, &Terms { published: self.published, rule: &self.rule, label: &self.label, ground: &self.ground, typed: &typed, commit: self.built_from, own: NO_SECRETS.beside(None), lines: &self.lines, named: self.named }, self.told.clone(), &self.before, &self.bounds)
     }
 
     /// Plans `source`, which passes no bound.
-    fn plan(&self, source: Source) -> Plan {
+    pub(super) fn plan(&self, source: Source) -> Plan {
         self.of(source).expect("no bound is passed")
     }
 }
 
 /// What a board of this bound told, one that takes uploads.
-fn told_of(positions: u64, units: u64) -> Told {
+pub(super) fn told_of(positions: u64, units: u64) -> Told {
     Told { uploads: Ok(true), bound: Ok(EditionBound { positions, units }), ..Told::nothing(NO_BOARD) }
 }
 
@@ -159,12 +162,12 @@ fn cell_of(entry: &Entry) -> ([u8; 32], u64) {
 }
 
 /// Reads a statement as any reader of JSON does.
-fn read_back(statement: &str) -> Value {
+pub(super) fn read_back(statement: &str) -> Value {
     serde_json::from_str(statement).expect("a statement is JSON")
 }
 
 /// Asserts that a plan says `line`.
-fn says(plan: &Plan, line: &str) {
+pub(super) fn says(plan: &Plan, line: &str) {
     let said = plan.said();
     assert!(said.iter().any(|said| said == line), "`{line}` is not said in:\n{}", said.join("\n"));
     assert!(plan.rows().iter().any(|row| row == line), "`{line}` is no row");
@@ -472,7 +475,7 @@ fn uploads_are_summed_once_a_content_and_held_to_the_accounts_limit() {
     };
     let fits = planned(400, Some(1_000)).expect("it fits");
     says(&fits, "3 files, 450 bytes, go by upload. They are kept for as long as this board stands, and counted as long against 1.1.0.7, which has at least 100 bytes left after them.");
-    says(&fits, "Of that, 50 bytes are on this board already, sent and not yet placed, and would not be sent again.");
+    says(&fits, "Of that, 50 bytes are on this board already, and would not be sent again.");
     says(&fits, "That is the most it can come to: a file the account's own records name already adds nothing.");
     let may_not = planned(600, Some(1_000)).expect("it may fit");
     says(&may_not, "They may not fit: 600 bytes would be sent, and 1.1.0.7 has 500 bytes left. That is the most it can come to, since a file the account's own records name already adds nothing, and which of these are such files is not known.");
@@ -673,7 +676,7 @@ fn the_line_of_a_private_import_names_the_boards_machine_by_what_the_board_says(
 }
 
 /// NO FINGERPRINT OF WHAT HOLDS A SECRET is told, git's own id of it among
-/// them, in a file's bytes, its path or a symlink's target (TREE-RECORD-1679);
+/// them, in a file's bytes, its path or a symlink's target (TREE-RECORD-1955);
 /// of any other file the document gives git's id. And no path left out spells
 /// one.
 #[test]
@@ -769,7 +772,7 @@ fn the_lines_said_before_an_import_are_these() {
     let private = Asked { published: false, ..Asked::default() }.plan(of_folder);
     says(
         &private,
-        "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever grant it, anything running on the machine this board runs on, where the board trusts that machine, and whoever runs this board can read it. Everyone else can see how many documents it makes and that they are yours, and nothing of their words. What it brings in stays on this board for good. It keeps no history: an older state shows what its files hold now. A dry run shows first what would come in.",
+        "A private look, for reading and not for work: you, your agents, the accounts above and beneath yours, anyone you ever grant it, anything running on the machine this board runs on, where the board trusts that machine, and whoever runs this board can read it. Everyone else can see how many documents it makes and that they are yours, and nothing of their words. What it brings in stays on this board for good. It keeps no history. A dry run shows first what would come in.",
     );
     says(&private, "To show it to one other person takes a grant of your whole account, with every draft written there later, or a grant for each document of the look, one by one. Each grant is a public record, for good.");
     assert!(!private.rows().join("\n").contains("every reader"), "a private record tells no reader but these");
@@ -799,7 +802,7 @@ fn the_lines_said_before_an_import_are_these() {
     for (published, come) in [(true, "be published"), (false, "come in")] {
         let checkout = Asked { published, ..Asked::default() }.plan(source(Origin::Folder(stands.clone()), vec![file("a.txt", b"one\n")]));
         says(&checkout, &format!("104 files differ from commit {COMMIT}. Edited here, 1 of them: e.txt. Not in it at all, 3 files: new.txt, notes/. In it, and not in this folder: gone.txt. Tracked by git, and in neither: staged.txt."));
-        says(&checkout, &format!("100 of them differ only because git converted them at checkout. The converted bytes would {come}; `--git` brings in the commit as git stores it."));
+        says(&checkout, &format!("100 of them differ only because git converted them at checkout. The converted bytes would {come}; `--git HEAD` brings in the commit as git stores it."));
         says(&checkout, "Edited here, and git was told not to show it: a.txt.");
         says(&checkout, &format!("Nobody knows whether a filter alone made these differ or an edit did, since skep runs no filter that the repository names: f.ipynb. Their bytes as they stand here would {come}, any secret that the filter keeps out of git among them; `--git HEAD` brings in what git stores of them."));
         says(&checkout, "Differs here, and git was told not to show it; whether it is an edit is not known: g.key.");
@@ -860,6 +863,9 @@ fn an_exclude_that_matches_nothing_is_said() {
 
 /// Each member with what a line tells of it, over the two sources whose
 /// statements hold every member between them.
+///
+/// A yes is given to a commit's plan alone, so two lines stand there and in no
+/// folder's: that no authors are named, and that the build is.
 #[test]
 fn each_member_of_a_statement_is_told_or_named_as_untold() {
     let left_out = || vec![left(b"x.log", Why::Excluded { pattern: b"*.log".to_vec() })];
@@ -876,8 +882,12 @@ fn each_member_of_a_statement_is_told_or_named_as_untold() {
             "ref" => format!("its branch, {}", text(&statement[member])),
             "git_version" => format!("git's version, {}", text(&statement[member])),
             "exclude" => format!("the patterns you left files out by, {}", text(&statement[member][0])),
+            "published" if statement["source"] == "git" => "Published: anyone who can reach this board can read it".to_string(),
             "published" => "Published: anyone can read it".to_string(),
+            "left_out" if statement["source"] == "git" => "that files were left out by your patterns, without their names or their number".to_string(),
             "left_out" => "that something was left out, and by which part of the rule: exclude".to_string(),
+            "authors_recorded" => "The record says that it names no authors".to_string(),
+            "by" => "which build of skep wrote it".to_string(),
             _ => return false,
         };
         plan.said().iter().any(|line| line.contains(&words))
@@ -886,9 +896,11 @@ fn each_member_of_a_statement_is_told_or_named_as_untold() {
     for origin in [Origin::Commit(committed()), Origin::Folder(work_tree(Some(head())))] {
         let mut of = source(origin, vec![file("a.txt", b"one\n")]);
         of.left_out = left_out();
-        let plan = Asked { rule: rule(), told: told_of(1_000, 1_000), ..Asked::default() }.plan(of);
+        let of_a_commit = matches!(of.origin, Origin::Commit(_));
+        let publishing = of_a_commit.then(|| Publishing::nothing(NO_BOARD, Ok(Branches::default())));
+        let plan = Asked { rule: rule(), told: told_of(1_000, 1_000), ground: Ground { publishing, ..Ground::nothing(NO_BOARD) }, ..Asked::default() }.plan(of);
         let Value::Object(members) = read_back(&plan.statement) else { panic!("a statement is an object") };
-        for member in members.keys() {
+        for member in members.keys().filter(|member| of_a_commit || !["authors_recorded", "by"].contains(&&member[..])) {
             assert_ne!(told_by(&plan, member), UNTOLD.contains(&&member[..]), "`{member}` is told by a line or named among the untold, and never both:\n{}", plan.said().join("\n"));
             seen.insert(member.clone(), ());
         }
@@ -985,10 +997,10 @@ fn a_plan_tells_each_thing_a_person_may_not_expect() {
 }
 
 /// 2026-12-24 17:31 in UTC, in milliseconds since the Unix epoch.
-const AFTERNOON: u64 = 1_798_133_460_000;
+pub(super) const AFTERNOON: u64 = 1_798_133_460_000;
 
 /// A tree of the account `1.1.0.7`, minted at `AFTERNOON`.
-fn listed(document: u64, published: bool, label: Option<&str>, came: Came) -> Listed {
+pub(super) fn listed(document: u64, published: bool, label: Option<&str>, came: Came) -> Listed {
     let tree = Tree { address: format!("1.1.0.7.0.{document}"), owner: "1.1.0.7".to_string(), published };
     let label = label.map(|label| label.as_bytes().to_vec());
     Listed { tree, label, title: Vec::new(), came, from: Vec::new(), record: None, started: Some(Moment { at: 40, time: Some(AFTERNOON) }), newest: None }
@@ -1007,6 +1019,7 @@ fn the_plan_of_an_act_says_the_board_the_readers_and_what_stands() {
         unread: vec![(listed(9, false, Some("odd"), state(80)), "its statement is no JSON object".to_string())],
         stored: BTreeSet::new(),
         older_look: Some(look),
+        publishing: None,
     };
     let asked = |published, ground: &Ground| {
         let told = Told { deposits: Ok(account.clone()), account: Ok("1.1.0.7".to_string()), ..told_of(1_000, 1_000) };
@@ -1026,7 +1039,7 @@ fn the_plan_of_an_act_says_the_board_the_readers_and_what_stands() {
         says(&plan, line);
     }
     says(&plan, &format!("If it stops after its first write, a private tree with no state stays on this board, with what came in until then: `skep import /somewhere/made --git {COMMIT} --continue` goes on with it, by this commit's id, and `skep import /somewhere/made --git {COMMIT} --abandon` gives it up."));
-    says(&plan, &format!("theirs already holds commit {COMMIT} of this repository. To bring it up to date: `skep sync --tree 1.1.0.7.0.8`, which this build does not have yet."));
+    says(&plan, &format!("theirs already holds commit {COMMIT} of this repository. To bring it up to date: `skep sync 1.1.0.7.0.8`, which this build does not have yet."));
 
     let document = plan.document();
     let moment = json!({"position": 40, "time": AFTERNOON});

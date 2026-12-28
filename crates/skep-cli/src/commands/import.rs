@@ -1,17 +1,18 @@
 //! `skep import`, the twenty-sixth command, over `skep_client::tree::import`:
-//! a project's files brought in as a private tree, or the plan of it printed.
+//! a project's files brought in as a private look, or a git commit published as a
+//! project, or the plan of either printed.
 //!
 //! The library reads the files, makes every check, does the act and says how
 //! it ended; this file is the line, the key, the typed word and the two
 //! streams.
 //!
 //! **The forms.** With `--private` a folder, or with `--git` a commit, comes in
-//! as a look; `--dry-run` prints the plan and ends. With `--published` the plan
-//! alone is made: the library refuses the act, which is not built yet.
-//! `--continue` goes on with an import that stopped, and `--abandon`
-//! gives one up; each takes the folder it is run in where none is given. With
-//! neither kind an import is into a tree that stands (SOURCE-CLIENT-1500),
-//! which a look refuses by its name and which does not stand yet elsewhere.
+//! as a look; with `--published` a commit is published, and a folder refused by
+//! name; `--dry-run` prints the plan of either and ends. `--continue` goes on
+//! with an import that stopped, and `--abandon` gives one up; each takes the
+//! folder it is run in where none is given. With neither kind an import is into
+//! a tree that stands (SOURCE-CLIENT-1500), which a look refuses by its name
+//! and which does not stand yet elsewhere.
 //!
 //! **Whose board, and as whom** (`settled`). What a flag says, then what the
 //! record of the very folder that the line names says, then a variable: neither
@@ -48,6 +49,12 @@
 //! one ends the command at once. One that the command was started to pass over,
 //! as by `nohup`, it passes over still.
 //!
+//! **The yes to a publication** (SOURCE-CLIENT-1291 to 1294) is a word that a
+//! person types at a terminal behind the whole plan, [`PUBLISH`] or, at a giving
+//! up, [`GIVE_UP`]; or the plan's digest on the line, `--yes=<digest>`. Off a
+//! terminal with neither, the plan is the answer, with its digest, and is printed as
+//! a dry run's is: 3. No line that comes next holds a digest.
+//!
 //! **The word that ends uploads** is typed at a terminal and nowhere else
 //! (TREE-RECORD-1676): off one the refusal says when a place is free.
 //!
@@ -69,8 +76,9 @@ use skep_client::halt::Halt;
 use skep_client::leak_gate::OwnSecrets;
 use skep_client::media::upload::Upload;
 use skep_client::media::MAX_FILE_BYTES;
+use skep_client::sign::Signer;
 use skep_client::store::{FileStore, KeySelector, KeyStore, Purpose};
-use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Ending, Opened, Seat, SourceAt, Stopped, Wanted, WAITS};
+use skep_client::tree::import::{abandon, import as bring_in, turned_away, without_a_kind, Act, Answer, Ending, Opened, Seat, SourceAt, Stopped, Wanted, Word, WAITS};
 use skep_client::tree::plan::Plan;
 use skep_client::tree::record::{self, Config, System};
 use skep_client::tree::source::class::Rule;
@@ -86,6 +94,12 @@ use crate::terminal::Terminal;
 /// The word a person types to end the uploads that take every place.
 const END: &str = "end";
 
+/// The word a person types to publish, or to publish what is still to go.
+const PUBLISH: &str = "publish";
+
+/// The words a person types to give a published import up.
+const GIVE_UP: &str = "give up";
+
 /// How often a count is said while the files come in.
 pub(super) const EVERY: Duration = Duration::from_secs(1);
 
@@ -95,8 +109,8 @@ enum Does {
     BringsIn(Wanted),
     /// It brings files into the tree that stands at a folder.
     WithNoKind(SourceAt),
-    /// It gives up an import that stopped.
-    GivesUp(Stopped),
+    /// It gives up an import that stopped, by this yes where the line gives one.
+    GivesUp(Stopped, Option<String>),
 }
 
 /// What the command line asks, judged whole before anything is read.
@@ -157,8 +171,17 @@ impl Asked {
         let bytes = |values: &[String]| values.iter().map(|value| value.as_bytes().to_vec()).collect::<Vec<Vec<u8>>>();
         let rule = Rule::new(bytes(c.values("--exclude")), bytes(c.values("--per-byte")), MAX_FILE_BYTES).map_err(|fault| Usage(format!("--exclude: {fault}")))?;
         let (published, plans) = (c.switch("--published"), c.switch("--dry-run") || c.switch("-n"));
+        let yes = c.value("--yes").map(str::to_string);
+        if yes.as_ref().is_some_and(|yes| yes.len() != 64 || !yes.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))) {
+            return Err(Usage("--yes: the digest of a plan is 64 of the digits 0 to 9 and a to f, whole as the plan gives it".into()).into());
+        }
         let by_address = c.value("--tree").filter(|_| gives_up);
         let with_no_kind = !(gives_up || published || c.switch("--private") || goes_on);
+        if with_no_kind {
+            if let Some(flag) = ["--yes", "--ref", "--proof"].into_iter().find(|flag| c.value(flag).is_some()) {
+                return Err(Usage(format!("`{flag}` belongs to an import with --published{}, and is refused without it", if flag == "--ref" { "" } else { ", or to --continue" })).into());
+            }
+        }
         // A record that does not read is the library's to tell of.
         let own: Option<(PathBuf, Config)> = match by_address {
             Some(_) => None,
@@ -170,7 +193,7 @@ impl Asked {
         let (settings, told) = (settled.settings.clone(), settled.told.clone());
         let store = c.store_dir_if_any()?.map(FileStore::open);
         let does = if gives_up {
-            Does::GivesUp(by_address.map_or(Stopped::Of(source), |tree| Stopped::Tree(tree.to_string())))
+            Does::GivesUp(by_address.map_or(Stopped::Of(source), |tree| Stopped::Tree(tree.to_string())), yes)
         } else if with_no_kind {
             Does::WithNoKind(source)
         } else {
@@ -179,13 +202,13 @@ impl Asked {
                 (_, true) => Act::Plan,
                 _ => Act::Make,
             };
-            Does::BringsIn(Wanted { source, published, rule, name: c.value("--name").map(|name| name.as_bytes().to_vec()), act, settings: settings.clone(), built_from: built_from().map(str::to_string) })
+            Does::BringsIn(Wanted { source, published, rule, name: c.value("--name").map(|name| name.as_bytes().to_vec()), act, settings: settings.clone(), built_from: built_from().map(str::to_string), reference: c.value("--ref").map(str::to_string), yes, proof: c.proof() })
         };
-        // A published import is refused with no request, so it wants no board.
+        // A folder is no source of a published import, and is refused with no request.
         let needs_a_board = match &does {
-            Does::BringsIn(wanted) => !wanted.published && wanted.act != Act::Plan,
+            Does::BringsIn(wanted) => wanted.act != Act::Plan && !(wanted.published && matches!(wanted.source, SourceAt::Folder(_))),
             Does::WithNoKind(_) => false,
-            Does::GivesUp(_) => true,
+            Does::GivesUp(..) => true,
         };
         let mut turned_away = settled.unknown_board(store.as_ref())?.map(|origin| {
             let skeps = std::fs::canonicalize(&at).unwrap_or(at.clone()).join(record::FOLDER);
@@ -245,7 +268,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
             match does {
                 Does::BringsIn(wanted) => bring_in(board, wanted, &mut hand, &System),
                 Does::WithNoKind(source) => without_a_kind(board, source, &asked.settings, &own),
-                Does::GivesUp(which) => abandon(&needed(&asked)?.board, which, &asked.settings, &mut hand),
+                Does::GivesUp(which, yes) => abandon(&needed(&asked)?.board, which, yes.as_deref(), &asked.settings, &mut hand),
             }
         }
     };
@@ -255,7 +278,7 @@ pub fn import(c: &CommandLine) -> Result<(), Stop> {
     } else {
         data(opening(&answer))?;
         // The whole plan, however a run that ends at it ended.
-        if let (Does::BringsIn(Wanted { act: Act::Plan, .. }), Some(plan)) = (&asked.does, &answer.plan) {
+        if let (true, Some(plan)) = (answer.answers_its_plan(), &answer.plan) {
             for row in plan.rows() {
                 data(row)?;
             }
@@ -273,8 +296,8 @@ impl Does {
     fn source(&self) -> Option<&SourceAt> {
         match self {
             Does::BringsIn(wanted) => Some(&wanted.source),
-            Does::WithNoKind(source) | Does::GivesUp(Stopped::Of(source)) => Some(source),
-            Does::GivesUp(Stopped::Tree(_)) => None,
+            Does::WithNoKind(source) | Does::GivesUp(Stopped::Of(source), _) => Some(source),
+            Does::GivesUp(Stopped::Tree(_), _) => None,
         }
     }
 }
@@ -342,7 +365,7 @@ impl Hand<'_> {
 impl Seat for Hand<'_> {
     fn session(&mut self) -> Result<Opened, Halt> {
         let Some(asking) = self.asking else { return Err(Halt::face("no session was opened", "no board was named", "name one with --board, or SKEP_BOARD")) };
-        let opened = asking.session().map_err(|halt| match (halt, self.theirs) {
+        let opened = asking.session_with_its_key().map_err(|halt| match (halt, self.theirs) {
             // The key that stands here is not one of that account's.
             (Halt::Halt(mut face), Some(theirs)) => {
                 face.state = format!("{}. {theirs}", face.state.trim_end_matches('.'));
@@ -350,8 +373,9 @@ impl Seat for Hand<'_> {
             }
             (halt, _) => halt,
         })?;
+        let (opened, signer) = opened;
         let session = self.session.insert(opened);
-        Ok(Opened { token: session.token().clone(), principal: session.principal(), account: session.account().to_string() })
+        Ok(Opened { token: session.token().clone(), principal: session.principal(), account: session.account().to_string(), signer: Some(signer) })
     }
 
     fn own_secrets(&self) -> OwnSecrets {
@@ -373,6 +397,19 @@ impl Seat for Hand<'_> {
         said.iter().for_each(talk);
         let what = format!("Type `{END}` to end them. Nothing they had sent is kept.");
         confirm_by(&mut Terminal, &mut |line| talk(line), &what, END, "ending of the uploads").is_ok()
+    }
+
+    fn can_say_yes(&self) -> bool {
+        has_terminal()
+    }
+
+    fn says_yes(&mut self, word: Word) -> bool {
+        let (what, expected, act) = match word {
+            Word::Publishes => ("Type `publish` to publish all of this, for good, or `no` to publish nothing.", PUBLISH, "publication"),
+            Word::GoesOn => ("Type `publish` to publish what is still to go, for good, or `no` to publish nothing more.", PUBLISH, "publication"),
+            Word::GivesUp => ("Type `give up` to give this import up, or `no` to leave it as it is.", GIVE_UP, "giving up"),
+        };
+        confirm_by(&mut Terminal, &mut |line| talk(line), what, expected, act).is_ok()
     }
 
     fn told(&mut self, line: &str) {
@@ -400,6 +437,10 @@ impl Seat for Hand<'_> {
 
     fn sent(&mut self, files: u64, of: u64) {
         self.count(files, of, "files sent by the upload");
+    }
+
+    fn public(&mut self, files: u64, of: u64) {
+        self.count(files, of, "files' words are public");
     }
 
     fn came(&mut self, files: u64, of: u64) {
@@ -448,11 +489,22 @@ impl Asking {
     ///
     /// The halt of the selection or of the handshake.
     pub(super) fn session(&self) -> Result<Session<'_>, Halt> {
+        self.session_with_its_key().map(|(session, _)| session)
+    }
+
+    /// Opens one so, and returns the key that opened it beside it: each public write
+    /// of an import is signed by that.
+    ///
+    /// # Errors
+    ///
+    /// [`Asking::session`]'s.
+    fn session_with_its_key(&self) -> Result<(Session<'_>, Arc<dyn Signer>), Halt> {
         let Asking { board, store, .. } = self;
         let principal = principal_or_bound(self.principal, store, board)?;
         let key = select_key(self.key_file.as_deref().map(Path::new), store, board, principal, Purpose::Sign)?;
-        let signer = store.signer(&KeySelector::Path(&key.path))?;
-        handshake(board, Scope::Content, &*signer, principal, Site::Session)
+        let signer: Arc<dyn Signer> = Arc::from(store.signer(&KeySelector::Path(&key.path))?);
+        let session = handshake(board, Scope::Content, &*signer, principal, Site::Session)?;
+        Ok((session, signer))
     }
 }
 

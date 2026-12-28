@@ -181,7 +181,7 @@ pub(crate) fn form(home: &str, from: End, to: End, ty: &str, id: Option<&str>) -
 
 /// Returns the span the board stores for `words`, or `None` where they start
 /// at no content position or hold none.
-fn stored(words: &StoredIspan) -> Option<Span> {
+pub(crate) fn stored(words: &StoredIspan) -> Option<Span> {
     let start = parse_address(&start_of(words, 0))?;
     if words.width == 0 || start.element_field()?.len() != 2 || start.subspace() != Some(&skep_address::content_subspace()) {
         return None;

@@ -20,8 +20,9 @@ use core::fmt;
 /// chosen in other documents (AUTH-1.17) are declared here when chosen: the
 /// constant and its row in [`TAGS`], one edit in one place — the entry
 /// frame's ([`ENTRY_TAG`]), the realm fingerprint's ([`REALM_TAG`]), the
-/// admission request's ([`REGISTRATION_TAG`]) and the owner's line's
-/// ([`ALLOW_LINE_TAG`]) so far, the invite payload's when its document chooses
+/// admission request's ([`REGISTRATION_TAG`]), the owner's line's
+/// ([`ALLOW_LINE_TAG`]) and the digest's that a yes names its statement by
+/// ([`STATEMENT_TAG`]) so far, the invite payload's when its document chooses
 /// one.
 ///
 /// `Copy`, because a tag is two words that [`framed`] only reads: a caller
@@ -125,6 +126,15 @@ pub const REGISTRATION_TAG: Tag = Tag(b"skep-registration-v1");
 /// (PUB-2998). The client composes and hashes it; nothing in this crate does.
 pub const ALLOW_LINE_TAG: Tag = Tag(b"skep-allow-line-v1");
 
+/// The tag of the digest by which a yes names the statement it answers.
+///
+/// It is declared in AUTH-1.11's block as AUTH-1.17 binds one (SOURCE-CLIENT-1291,
+/// TREE-RECORD-1959). Its first field is the act, and the rest are all that the
+/// yes is given to, each in a field of its own; the digest is BLAKE3 over that,
+/// given and compared whole. The client composes and hashes it; nothing in this
+/// crate does, and nothing is signed over it.
+pub const STATEMENT_TAG: Tag = Tag(b"skep-statement-v1");
+
 /// The declared tag set (AUTH-1.11).
 ///
 /// Every tag begins `skep-` and no tag is a prefix of another (AUTH-1.15);
@@ -139,6 +149,7 @@ pub const TAGS: &[Tag] = &[
     REALM_TAG,
     REGISTRATION_TAG,
     ALLOW_LINE_TAG,
+    STATEMENT_TAG,
 ];
 
 /// Returns `tag ‖ (per field f, in order: be32(len(f)) ‖ f)` (AUTH-1.12).

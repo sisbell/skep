@@ -1,25 +1,25 @@
-//! An import of a project's files as a private tree: the act, its checks, and
-//! how it ends.
+//! An import of a project's files as a tree: the act, its checks, and how it ends.
 //!
 //! [`import`] reads a folder or a git commit, checks everything that can be
-//! known before a write, shows the plan, and then makes the tree: a look, which
-//! its owner reads and nobody works in (TREE-RECORD-1749). [`abandon`] gives up
-//! one that stopped. Neither publishes anything and neither signs anything.
+//! known before a write, shows the plan, and then makes the tree: a private look,
+//! which its owner reads and nobody works in (TREE-RECORD-1749), or, of a commit, a
+//! published project, which anybody reads for good. [`abandon()`] gives up one that
+//! stopped.
 //!
-//! **A published import is refused**, here and whoever calls, before any
-//! request ([`publishes_nothing_yet`]): the act that publishes one is not
-//! built. Its plan is still shown, and judged as the act would be: where the
-//! check for secrets finds one in it, the run ends as a refusal
-//! (TREE-RECORD-1682, TREE-RECORD-1709).
+//! **A published import publishes a git commit alone**, once it has a yes to
+//! exactly its plan (`publish`). A folder is refused by name, whoever calls, before
+//! any request: the refusal gives the line by the commit. The plan of such a folder
+//! is still shown, and ends refused.
 //!
 //! **Everything that would come in is looked through for secrets** as it is
 //! read. A private import is told what was found and goes on (PUB-2841): where
 //! its plan is shown, and in its answer however it ended, since a run that
 //! finds nothing changed shows no plan. No answer repeats a secret, one that
 //! stands in a name among them, and none gives a fingerprint of a file that
-//! holds one (TREE-RECORD-1679).
+//! holds one (TREE-RECORD-1955). A published import is stopped by a match
+//! (PUB-2832).
 //!
-//! **The order of the act** (TREE-RECORD-1655). Each step stands on the one
+//! **The order of a look's act** (TREE-RECORD-1655). Each step stands on the one
 //! before it, and no write follows a failed one:
 //!
 //! 1. each file that goes by the media upload is read a second time, held to
@@ -67,15 +67,24 @@
 //! Its parts: `ask`, how a request is made; `ended`, how a run ends; `checks`,
 //! all that comes before a write; `goes_on`, what a stop left and what the
 //! source is beside it; `staging`, the record's draft; `uploads`, the second
-//! read and the sending; `look`, the files' drafts to the snapshot; and
-//! `abandon`.
+//! read and the sending; `look`, the files' drafts to the snapshot; `abandon`;
+//! and, of a published import alone, `ground`, its checks and its plan,
+//! `publish`, its yes and its act, `parts`, how its record goes out, `signed`,
+//! its writes, `proof`, the folder that it is proven in, and `public`, what is
+//! public of it by when.
 
 mod abandon;
 mod ask;
 mod checks;
 mod ended;
 mod goes_on;
+mod ground;
 mod look;
+mod parts;
+mod proof;
+mod public;
+mod publish;
+mod signed;
 mod staging;
 mod uploads;
 
@@ -86,6 +95,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -95,10 +105,11 @@ use crate::halt::Halt;
 use crate::leak_gate::{Own, OwnSecrets};
 use crate::media::upload::Upload;
 use crate::media::MAX_FILE_BYTES;
+use crate::sign::Signer;
 
 use super::export::Row;
 use super::home::{self, Listed};
-use super::plan::said::{clock, row, the_check, who_reads, Struck};
+use super::plan::said::{clock, row, the_check, Struck};
 use super::plan::since::Since;
 use super::plan::uploads::Stored;
 use super::plan::{Bounds, Plan};
@@ -115,14 +126,7 @@ use uploads::Again;
 
 pub use abandon::abandon;
 pub use checks::{turned_away, without_a_kind};
-
-/// Says why a published import is refused: the act is not built.
-pub fn publishes_nothing_yet() -> String {
-    format!(
-        "This build does not have the published import yet, so nothing was published. `--dry-run` shows its plan, with each secret found in what it would publish, and `--private` brings the same files in as a private look: {} can read it.",
-        who_reads(None)
-    )
-}
+pub use public::Public;
 
 /// The most unfinished uploads a board keeps of one principal (wire.md
 /// §Media, the standing bound). No answer states it.
@@ -200,6 +204,14 @@ pub struct Wanted {
     /// The commit that this build is of; `None` where no commit holds what was
     /// built.
     pub built_from: Option<String>,
+    /// The branch that a published tree is to follow, as `--ref` names it; the one
+    /// that the revision goes through where none is given.
+    pub reference: Option<String>,
+    /// The digest that `--yes=` gives, of the plan that a yes is given to.
+    pub yes: Option<String>,
+    /// The folder that the proof of a published import is made in; one among the
+    /// system's temporary files where none is given.
+    pub proof: Option<PathBuf>,
 }
 
 /// Which stopped tree is given up.
@@ -215,7 +227,7 @@ pub enum Stopped {
 ///
 /// The session itself stays with whoever opened it, who closes it once the
 /// import has ended.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Opened {
     /// Its token, which every request presents.
     pub token: Token,
@@ -223,17 +235,41 @@ pub struct Opened {
     pub principal: u64,
     /// The account it acts as.
     pub account: String,
+    /// The key that opened it, by which each public write is signed; `None` where
+    /// there is none to sign by, and nothing is published then.
+    pub signer: Option<Arc<dyn Signer>>,
+}
+
+/// It prints whether there is a key, and nothing of it.
+impl fmt::Debug for Opened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Opened { token, principal, account, signer } = self;
+        f.debug_struct("Opened").field("token", token).field("principal", principal).field("account", account).field("signs", &signer.is_some()).finish()
+    }
+}
+
+/// What a yes is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word {
+    /// To publish a project.
+    Publishes,
+    /// To publish what is still to go of one whose import stopped.
+    GoesOn,
+    /// To give up a published import.
+    GivesUp,
 }
 
 /// What an import has of whoever makes it: a session, and what a person is
 /// shown and asked.
 ///
 /// Everything but the session and the client's own secrets has a silent answer:
-/// a program is asked nothing and ends no upload (TREE-RECORD-1676).
+/// a program is asked nothing, ends no upload (TREE-RECORD-1676) and says no yes,
+/// which it gives by a digest.
 pub trait Seat {
     /// Opens a session of the content scope for the import to write under, and
-    /// keeps it. It is asked for once at the most, after the board has
-    /// answered that it stands and is claimed.
+    /// keeps it. It is asked for after the board has answered that it stands and is
+    /// claimed; and once more at the most, where the first one ended while a person
+    /// was asked for a yes.
     ///
     /// # Errors
     ///
@@ -263,6 +299,17 @@ pub trait Seat {
         false
     }
 
+    /// Returns whether a person is there who can be asked for a yes.
+    fn can_say_yes(&self) -> bool {
+        false
+    }
+
+    /// Is asked for the yes to what was just shown: a word that a person types.
+    fn says_yes(&mut self, word: Word) -> bool {
+        let _ = word;
+        false
+    }
+
     /// Is told something the run did on its way.
     fn told(&mut self, line: &str) {
         let _ = line;
@@ -282,6 +329,11 @@ pub trait Seat {
     /// Is told how many of the files that go by the upload are sent, of how
     /// many.
     fn sent(&mut self, files: u64, of: u64) {
+        let _ = (files, of);
+    }
+
+    /// Is told how many files' words are public by now, of how many.
+    fn public(&mut self, files: u64, of: u64) {
         let _ = (files, of);
     }
 
@@ -309,6 +361,8 @@ pub enum Ending {
     Stopped,
     /// What was read back differs from the source, and no state was made.
     Mismatched,
+    /// What would be published has moved since the yes, and is stated again.
+    Restated,
     /// A write was sent and no verdict on it came; or a read of a plan got no
     /// answer.
     Unknown,
@@ -324,6 +378,7 @@ impl Ending {
             Ending::Refused => "refused",
             Ending::Stopped => "stopped",
             Ending::Mismatched => "mismatched",
+            Ending::Restated => "restated",
             Ending::Unknown => "unknown",
         }
     }
@@ -333,7 +388,7 @@ impl Ending {
         match self {
             Ending::Landed | Ending::Done => "done",
             Ending::Mismatched | Ending::Stopped => "stopped",
-            Ending::Unchanged | Ending::Refused | Ending::Unknown => self.word(),
+            Ending::Unchanged | Ending::Refused | Ending::Restated | Ending::Unknown => self.word(),
         }
     }
 }
@@ -443,12 +498,24 @@ struct Line {
     published: bool,
     rule: Rule,
     name: Option<Vec<u8>>,
+    /// The branch that it names, or that its revision goes through.
+    reference: Option<Vec<u8>>,
+    proof: Option<PathBuf>,
 }
 
 impl Line {
     fn options(&self) -> Options<'_> {
-        Options { published: self.published, rule: &self.rule, name: self.name.as_deref() }
+        Options { published: self.published, rule: &self.rule, name: self.name.as_deref(), reference: self.reference.as_deref(), proof: self.proof.as_deref() }
     }
+}
+
+/// What the import that a run is of was begun with, as its record has it or will.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Begun {
+    published: bool,
+    rule: Rule,
+    name: Vec<u8>,
+    reference: Option<Vec<u8>>,
 }
 
 /// How far an act had come: what an answer says it stopped at
@@ -503,6 +570,8 @@ pub struct Answer {
     pub sent: Vec<Sent>,
     /// The files set aside in the folder, which stay.
     pub kept_files: Vec<Row>,
+    /// What is public of a published import, and what stays in its private draft.
+    pub public: Public,
     /// The files that are not as they were.
     pub differing_files: Vec<String>,
     /// The options that are not the first start's.
@@ -529,6 +598,14 @@ pub struct Answer {
     step: Step,
     /// What the act still owes once its snapshot stands.
     owed: &'static str,
+    /// Whether a run that went on met a secret in words that are public already.
+    leaked: bool,
+    /// Whether the line gave a digest for a yes.
+    gave_a_yes: bool,
+    /// Whether the run ended for want of a yes, so that its plan is what it says.
+    states: bool,
+    /// The digest of a giving up, which a yes to it is given by.
+    pub digest: Option<String>,
     /// Whether no answer came from the board, with nothing written.
     out_of_reach: bool,
     /// Whether the source is a folder, and which commit its record names.
@@ -541,7 +618,7 @@ pub struct Answer {
     by_tree: Option<String>,
     /// The options of the import that this run is of, as its record has them or
     /// will: its tree's rule and name.
-    begun: Option<(Rule, Vec<u8>)>,
+    begun: Option<Begun>,
     /// The build and the git that its record names.
     built: Option<(String, Option<String>)>,
     /// What the check for secrets found in the newest plan, as it is said.
@@ -579,6 +656,7 @@ impl Answer {
             landed: None,
             sent: Vec::new(),
             kept_files: Vec::new(),
+            public: Public::default(),
             differing_files: Vec::new(),
             differing_options: Vec::new(),
             since: None,
@@ -591,11 +669,15 @@ impl Answer {
             stood: false,
             step: Step::Opening,
             owed: "the read that confirms it",
+            leaked: false,
+            gave_a_yes: wanted.is_some_and(|wanted| wanted.yes.is_some()),
+            states: false,
+            digest: None,
             out_of_reach: false,
             of_a_folder: wanted.is_some_and(|wanted| matches!(wanted.source, SourceAt::Folder(_))),
             commit: None,
             typed,
-            line: wanted.map(|wanted| Line { act: wanted.act, published: wanted.published, rule: wanted.rule.clone(), name: wanted.name.clone() }),
+            line: wanted.map(|wanted| Line { act: wanted.act, published: wanted.published, rule: wanted.rule.clone(), name: wanted.name.clone(), reference: wanted.reference.as_ref().map(|reference| reference.clone().into_bytes()), proof: wanted.proof.clone() }),
             by_tree: None,
             begun: None,
             built: None,
@@ -616,7 +698,7 @@ impl Answer {
         let typed = &self.typed;
         let given = |typed: &Typed| {
             Some(match &self.line {
-                Some(line) if line.act == Act::Continue => typed.goes_on_by(&line.rule, line.name.as_deref()),
+                Some(line) if line.act == Act::Continue => typed.goes_on_by(line.options()),
                 Some(line) => typed.makes(line.options(), line.act == Act::Plan),
                 None => self.by_tree.as_ref().map_or_else(|| typed.gives_up(), |tree| typed.gives_up_tree(tree)),
             })
@@ -628,7 +710,7 @@ impl Answer {
             Next::Without(patterns) => self.line.as_ref().map(|line| typed.makes_without(line.options(), line.act == Act::Plan, patterns)),
             Next::Continue => Some(typed.goes_on()),
             Next::Abandon { tree } => Some(typed.gives_up_tree(tree)),
-            Next::Begin => self.begun.as_ref().map(|(rule, name)| typed.makes(Options { published: false, rule, name: Some(&name[..]).filter(|name| self.takes_a_name(name)) }, false)),
+            Next::Begin => self.begun.as_ref().map(|begun| typed.makes(Options { published: begun.published, rule: &begun.rule, name: Some(&begun.name[..]).filter(|name| self.takes_a_name(name)), reference: begun.reference.as_deref(), proof: None }, false)),
             Next::Trees => Some(typed.trees()),
             Next::Bind => Some(typed.binds()),
             Next::Look(at) => Some(typed.looks_at(at)),
@@ -644,9 +726,11 @@ impl Answer {
         self.own_name.as_deref() != Some(name) || is_a_name(name) && std::str::from_utf8(name).is_ok() && !name.starts_with(b"-")
     }
 
-    /// Returns whether `next` is the line that was typed.
+    /// Returns whether `next` is the line that was typed. One that gave a yes is
+    /// none that is handed on: it stands in the answer without its digest
+    /// (TREE-RECORD-1957).
     fn is_the_same(&self, next: &Next) -> bool {
-        *next == Next::Same || self.line_of(next) == self.line_of(&Next::Same)
+        !self.gave_a_yes && (*next == Next::Same || self.line_of(next) == self.line_of(&Next::Same))
     }
 
     /// Returns the line that comes next, with no secret in it.
@@ -667,9 +751,10 @@ impl Answer {
         self.plan.as_ref().is_some_and(|plan| self.ending == Ending::Done || self.ending == Ending::Refused && plan.stops())
     }
 
-    /// Returns whether the line asked for the plan alone.
-    fn is_a_dry_run(&self) -> bool {
-        self.line.as_ref().is_some_and(|line| line.act == Act::Plan)
+    /// Returns whether the plan is what the run answers: the line asked for it
+    /// alone, or the act waits for a yes that is given to it.
+    pub fn answers_its_plan(&self) -> bool {
+        self.states || self.line.as_ref().is_some_and(|line| line.act == Act::Plan)
     }
 
     /// Keeps what the check for secrets found in `plan`, the newest one, for
@@ -688,7 +773,7 @@ impl Answer {
         self.said.extend(self.left_over.take());
         // A plan that is shown names what the owner let pass, once; what stops
         // the act, or would, is said again behind it.
-        if let Some(plan) = self.plan.as_ref().filter(|_| self.is_a_dry_run()) {
+        if let Some(plan) = self.plan.as_ref().filter(|_| self.answers_its_plan()) {
             self.found = plan.met();
         }
         self.said.append(&mut self.found);
@@ -755,10 +840,13 @@ impl Answer {
     /// of reach is 4 there; after a write either is a stop like any other.
     pub fn exit_code(&self) -> i32 {
         match self.ending {
+            // It went on past a secret in words that are public: what is left to do
+            // is a person's (SOURCE-CLIENT-1558).
+            _ if self.leaked => 3,
             Ending::Landed | Ending::Unchanged | Ending::Done => 0,
             Ending::Refused if self.by_the_board => 1,
             Ending::Stopped if self.out_of_reach => 4,
-            Ending::Refused | Ending::Stopped | Ending::Mismatched | Ending::Unknown => 3,
+            Ending::Refused | Ending::Stopped | Ending::Mismatched | Ending::Restated | Ending::Unknown => 3,
         }
     }
 
@@ -794,6 +882,12 @@ impl Answer {
         put("adopted", json!(made(self.adopted)));
         put("landed", json!(made(self.landed)));
         put("kept_files", json!(self.kept_files.iter().map(Row::value).collect::<Vec<Value>>()));
+        if self.public.publishes {
+            put("public", self.public.value());
+        }
+        if let Some(digest) = &self.digest {
+            put("digest", json!(digest));
+        }
         put("differing_files", json!(self.differing_files));
         put("differing_options", json!(self.differing_options));
         put("since", json!(self.since.as_ref().map(Since::value)));
@@ -810,7 +904,7 @@ impl Answer {
         put("by", if by.is_empty() { Value::Null } else { json!(by) });
         put("git_version", json!(git.or_else(|| self.git_version().map(str::to_string))));
         put("stopped_by", if self.ending == Ending::Refused && self.ends_at_its_plan() { the_check() } else { Value::Null });
-        let mut said: Vec<String> = self.plan.as_ref().filter(|_| self.is_a_dry_run()).map(|plan| plan.said()).unwrap_or_default();
+        let mut said: Vec<String> = self.plan.as_ref().filter(|_| self.answers_its_plan()).map(|plan| plan.said()).unwrap_or_default();
         said.extend(self.said.iter().filter(|line| !said.contains(line)).cloned().collect::<Vec<String>>());
         put("said", json!(said));
         put("said_before", json!(self.before));
@@ -819,7 +913,7 @@ impl Answer {
         match members.get_mut("uploads") {
             Some(Value::Object(uploads)) => {
                 uploads.insert("sent".to_string(), json!(sent));
-                if let Some(plan) = self.plan.as_ref().filter(|_| !self.is_a_dry_run()) {
+                if let Some(plan) = self.plan.as_ref().filter(|_| !self.answers_its_plan()) {
                     self.uploads_now(plan, uploads);
                 }
             }
@@ -897,6 +991,17 @@ struct Run<'r> {
     wanted: &'r Wanted,
     /// The secrets the client itself holds.
     own: &'r OwnSecrets,
+    /// The key that signs what is public.
+    signer: Option<Arc<dyn Signer>>,
+    /// The digest that a yes was given to: the line's, or that of the plan a person
+    /// said yes to.
+    yes: Option<String>,
+    /// The link that lists a published tree, once it stands.
+    designation: Option<String>,
+    /// Whether the board is read as a stranger reads it.
+    stranger: bool,
+    /// Whether a typed word ended uploads on the way to the plan.
+    ended_uploads: bool,
     seat: &'r mut dyn Seat,
     filesystem: &'r dyn Filesystem,
     bounds: Bounds,
@@ -932,7 +1037,7 @@ static RUNS: AtomicU64 = AtomicU64::new(0);
 
 impl<'r> Run<'r> {
     fn new(board: &'r Board, opened: &'r Opened, wanted: &'r Wanted, own: &'r OwnSecrets, seat: &'r mut dyn Seat, filesystem: &'r dyn Filesystem, answer: Answer) -> Run<'r> {
-        let Opened { token, principal, account } = opened;
+        let Opened { token, principal, account, signer } = opened;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
         let stem = format!("import-{}-{now}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
         Run {
@@ -942,6 +1047,11 @@ impl<'r> Run<'r> {
             principal: *principal,
             wanted,
             own,
+            signer: signer.clone(),
+            yes: wanted.yes.clone(),
+            designation: None,
+            stranger: false,
+            ended_uploads: false,
             seat,
             filesystem,
             bounds: Bounds::default(),
@@ -959,8 +1069,14 @@ impl<'r> Run<'r> {
         }
     }
 
+    /// Returns whom the board is read as: this account, or a stranger with no
+    /// session while what was published is read back.
+    fn reads_by(&self) -> Option<&'r Token> {
+        if self.stranger { None } else { Some(self.token) }
+    }
+
     fn reader(&self) -> Reader<'r> {
-        Reader::new(self.board, Some(self.token))
+        Reader::new(self.board, self.reads_by())
     }
 
     /// Returns the `id` of the next write.
@@ -1262,7 +1378,7 @@ impl Run<'_> {
         let (documents, links) = self.make_files(&tree, &designation, plan, &words, &mut found)?;
         self.answer.step = Step::State;
         let names = self.make_pieces(&tree, plan, &documents, &links, &found)?;
-        let others = self.seal(&tree, &designation, plan, &words, &documents, &names)?;
+        let others = self.seal(&tree, &designation, plan, &words, &documents, &names, None)?;
         if let Some((standing, held)) = folder {
             self.answer.owed = "the folder's record";
             self.write_record(&tree, standing, held)?;
@@ -1277,7 +1393,7 @@ impl Run<'_> {
         let (tree, at) = self.mint(&frames::create_document(&self.account, false, Some(&id)))?;
         self.answer.tree = Some(tree.clone());
         let id = self.id();
-        let designation = self.link(home::designation(&tree, &self.account, Some(&id)))?;
+        let designation = self.link(home::designation(&tree, &self.account, false, Some(&id)))?;
         self.answer.designated = true;
         let id = self.id();
         let (record, minted) = self.mint(&frames::create_document(&self.account, false, Some(&id)))?;

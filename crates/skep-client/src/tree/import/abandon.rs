@@ -2,7 +2,8 @@
 //!
 //! **To give one up is to take its tree's designation back**
 //! (TREE-RECORD-1432). Nothing else is taken back, and nothing can be: what
-//! landed stays, private, and counts against the account. So that is said
+//! landed stays, private at a look and public at a published project as far as it
+//! had gone out, and counts against the account. So that is said
 //! before the act (TREE-RECORD-1433), with who can read what stays, what the
 //! account has used in all and that none of it comes free; and once more after
 //! it, as it then stands, with how many uploaded files are among it
@@ -13,16 +14,23 @@
 //! it brings in more words and before it makes a state, and stops where it is
 //! gone (TREE-RECORD-1434): what is on its way by then is all that comes in,
 //! and whoever gives the import up is told so.
+//!
+//! **A published import waits for a yes to it** (TREE-RECORD-1844): a word typed by a
+//! person, or the digest of the act, the board and the tree. How much of the import
+//! stands is told and is no part of that, since a run still at work adds to it at
+//! every moment, and to give it up is the one thing that stops such a run.
 
 use std::collections::BTreeSet;
 
-use super::checks::{key_of_source, listed_with, open};
+use super::checks::{key_of_source, listed_with, open, read_source, rule_of};
 use super::ended::{ended, said_of_an_upload, Stop};
 use super::goes_on::ends_of_the_words;
-use super::{record, Act, Answer, Ending, Run, Seat, SourceAt, Stays, Stopped, Wanted};
+use super::{record, Act, Answer, Ending, Run, Seat, SourceAt, Stays, Stopped, Wanted, Word};
 use crate::board::{frames, Board};
 use crate::media::upload::{deposits, Deposits};
+use crate::hex;
 use crate::tree::home::{designated_by, Came, Listed};
+use crate::tree::plan::digest::{Digest, GIVES_UP};
 use crate::tree::plan::said::{bytes, day, unfinished, who_reads};
 use crate::tree::plan::uploads::Stored;
 use crate::tree::read::{home_of, Statement};
@@ -37,9 +45,9 @@ use crate::tree::typed::{Settings, Typed};
 /// and so says nothing of a source. `seat` is told what stays before anything
 /// is written.
 ///
-/// A published tree is refused: its designation stands in a published
-/// document, and to take one back there is signed.
-pub fn abandon(board: &Board, which: &Stopped, settings: &Settings, seat: &mut dyn Seat) -> Answer {
+/// A published one is given up once a person has typed the word for it, or where
+/// `yes` is the digest of this giving up; a look is with neither.
+pub fn abandon(board: &Board, which: &Stopped, yes: Option<&str>, settings: &Settings, seat: &mut dyn Seat) -> Answer {
     let own = seat.own_secrets();
     let _patiently = board.patiently();
     // The options play no part: a tree is given up whatever it was made under.
@@ -47,7 +55,7 @@ pub fn abandon(board: &Board, which: &Stopped, settings: &Settings, seat: &mut d
         Stopped::Of(source) => (source.clone(), source.typed(settings)),
         Stopped::Tree(_) => (SourceAt::Folder(std::path::PathBuf::new()), Typed::over(std::path::Path::new(""), None, settings.clone())),
     };
-    let wanted = Wanted { source, published: false, rule: Rule::default(), name: None, act: Act::Continue, settings: settings.clone(), built_from: None };
+    let wanted = Wanted { source, published: false, rule: Rule::default(), name: None, act: Act::Continue, settings: settings.clone(), built_from: None, reference: None, yes: yes.map(str::to_string), proof: None };
     let mut answer = Answer::new(typed, None);
     if let Stopped::Tree(tree) = which {
         answer.by_tree = Some(tree.clone());
@@ -57,6 +65,7 @@ pub fn abandon(board: &Board, which: &Stopped, settings: &Settings, seat: &mut d
         Err(none) => return ended(answer, Act::Make, none.stop).told(own.beside(None)),
     };
     let trusts = health.body["auth"]["local_trust"].as_bool();
+    answer.public.trusts_its_machine = trusts;
     let mut run = Run::new(board, &session, &wanted, &own, seat, &super::record::System, answer);
     let given_up = run.given_up(which, trusts);
     let Run { answer, .. } = run;
@@ -99,10 +108,15 @@ impl Run<'_> {
         match &tree.came {
             Came::Finished { snapshot, .. } => return Err(Stop::refused(format!("{address} is whole, with its state {snapshot}: only an import that stopped is given up."))),
             Came::Short(reached) if !reached.is_stopped() => return Err(Stop::refused(format!("The import of {address} did not stop: its state was taken back since, and there is nothing to give up."))),
-            Came::Short(_) if tree.tree.published => return Err(Stop::refused(format!("{address} is a published tree, whose designation is taken back under a signature. This build gives up private ones alone."))),
             Came::Short(_) => {}
         }
-        let designation = designated_by(&self.reader(), &address)?.ok_or_else(|| Stop::Failed(format!("the designation of {address} is not there")))?;
+        let designations = designated_by(&self.reader(), &tree.tree)?;
+        if designations.is_empty() {
+            return Err(Stop::Failed(format!("the designation of {address} is not there")));
+        }
+        if tree.tree.published {
+            return self.given_up_in_public(which, tree, &designations);
+        }
         let stays = self.what_stays(&tree)?;
         let used = deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault));
         for line in self.said_before(&tree, &stays, &used, trusts_its_machine, which) {
@@ -110,11 +124,13 @@ impl Run<'_> {
         }
 
         self.seat.begins();
-        let id = self.id();
-        let home = home_of(&designation).unwrap_or(&address).to_string();
         self.answer.tree = Some(address.clone());
         self.answer.record.clone_from(&tree.record);
-        self.write(&frames::nullify(&home, &designation, Some(&id)))?;
+        for designation in &designations {
+            let id = self.id();
+            let home = home_of(designation).unwrap_or(&address).to_string();
+            self.write(&frames::nullify(&home, designation, Some(&id)))?;
+        }
         // From here on the giving up stands, whatever a read says.
         self.answer.ending = Ending::Done;
         let stays = self.what_stays(&tree).unwrap_or(stays);
@@ -126,6 +142,115 @@ impl Run<'_> {
         self.answer.trees = vec![tree];
         self.answer.said = said;
         Ok(())
+    }
+
+    /// Gives up the published import of `tree`, which `designations` list, once it has
+    /// a yes.
+    fn given_up_in_public(&mut self, which: &Stopped, tree: Listed, designations: &[String]) -> Result<(), Stop> {
+        let address = tree.tree.address.clone();
+        if self.signer.is_none() {
+            return Err(super::signed::no_signer());
+        }
+        self.answer.public.publishes = true;
+        self.stands_there(&tree);
+        self.answer.titled = tree.record.is_some();
+        let board = self.board.board_term().map_err(Stop::halt)?.ok_or_else(|| Stop::Failed("which board this is was not read".to_string()))?;
+        let mut digest = Digest::of(GIVES_UP);
+        digest.field(hex::encode(&board.chain));
+        digest.field(self.board.dialed().to_string());
+        digest.field(&address);
+        let digest = digest.end();
+        self.answer.digest = Some(digest.clone());
+
+        let stands = self.stands_in_public(which, &tree)?;
+        let used = deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault));
+        let mut before = vec![format!("To give up the import of {address} takes it off the list of your projects, for good. What this import brought in stays on this board:")];
+        before.extend(stands);
+        before.extend(tree.record.is_none().then(|| NOTHING_LEADS_THERE.to_string()));
+        before.push(self.room_stays_taken(&tree, &used));
+        before.push("No import goes on with this project afterwards. The next one of the same source begins anew, and publishes every word again.".to_string());
+        before.push(format!("Whether a run is still at work on it cannot be told from here. {STILL_GOES_OUT}"));
+        match (&self.wanted.yes, self.seat.can_say_yes()) {
+            (Some(yes), _) if *yes == digest => before.iter().for_each(|line| self.tell(line)),
+            (Some(_), _) => return Err(Stop::GivingUpWaits { said: before, digest, restated: true }),
+            (None, false) => return Err(Stop::GivingUpWaits { said: before, digest, restated: false }),
+            (None, true) => {
+                before.iter().for_each(|line| self.tell(line));
+                if !self.seat.says_yes(Word::GivesUp) {
+                    return Err(Stop::Declined);
+                }
+            }
+        }
+
+        self.seat.begins();
+        for designation in designations {
+            let home = home_of(designation).unwrap_or_default().to_string();
+            self.take_back(&home, designation)?;
+        }
+        // From here on the giving up stands, whatever a read says.
+        self.answer.ending = Ending::Done;
+        (self.answer.designated, self.designation) = (false, None);
+        let mut said = vec![format!("The import is given up: the project {address} is on no list any more, and no import goes on with it. What it brought in stays on this board for good:")];
+        said.extend(self.stands_in_public(which, &tree).unwrap_or_else(|_| self.answer.public.said(Some(&address), false, tree.record.as_deref(), None)));
+        let counted = self.counted(&tree);
+        said.extend(self.said_after(&counted));
+        said.push(self.room_stays_taken(&tree, &deposits(self.board, Some(self.token)).map_err(|fault| said_of_an_upload(&fault))));
+        said.push("The next import of the same commit begins anew, and publishes every word again.".to_string());
+        said.push(STILL_GOES_OUT.to_string());
+        self.answer.stays = Some(counted);
+        self.answer.trees = vec![tree];
+        self.answer.said = said;
+        Ok(())
+    }
+
+    /// Says what of the published import `tree` is public and what stays private.
+    ///
+    /// Which files' words are out is told where the line names the commit; from the
+    /// board alone the names of the files are read, and not where each one ends.
+    fn stands_in_public(&mut self, which: &Stopped, tree: &Listed) -> Result<Vec<String>, Stop> {
+        let on_the_list = self.answer.designated;
+        let Some(record) = &tree.record else { return Ok(self.answer.public.said(Some(&tree.tree.address), on_the_list, None, None)) };
+        let statement = crate::tree::home::stated(&self.reader(), std::slice::from_ref(tree))?.pop().flatten().and_then(Result::ok);
+        let own = self.own.beside(Some(self.token));
+        let source = match (which, &statement) {
+            (Stopped::Of(at @ SourceAt::Commit { .. }), Some(statement)) => read_source(&Wanted { source: at.clone(), ..self.wanted.clone() }, &rule_of(statement), own).ok(),
+            _ => None,
+        };
+        let mut said = self.tells_what_is_public(tree, source.as_ref())?;
+        if source.is_none() {
+            // The tree may be off its account's list by now.
+            let (head, draft) = (self.head_of(record)?, self.draft_of(record)?);
+            self.answer.public.words = head.extent;
+            self.answer.public.draft.clone_from(&draft);
+            let pages = self.reader().every_in(std::slice::from_ref(&tree.tree.address), &[frames::T_PATH])?.len();
+            said = vec![format!(
+                "Public for good, of the project {}: {} positions of its record {}, which begins with what it says of the project and with the names of its files, and {pages} {} of its files. Which files' words are among them is not known from here: the line that names the commit, `{}`, says it.",
+                tree.tree.address,
+                head.extent,
+                head.record,
+                if pages == 1 { "page" } else { "pages" },
+                match statement.as_ref().and_then(|statement| statement.commit.as_deref()) {
+                    Some(commit) => format!("skep import <a clone that holds it> --git {commit} --abandon"),
+                    None => "skep import <folder> --git <commit> --abandon".to_string(),
+                }
+            )];
+            if let Some(draft) = &draft {
+                let stands = self.draft(draft)?.stands;
+                self.answer.public.staged = self.arranged(draft, stands)?.spans.iter().filter(|span| span.document().as_deref() == Some(draft)).map(|span| span.width).sum();
+            }
+            said.extend(self.answer.public.stays_private(None));
+        }
+        Ok(said)
+    }
+
+    /// Says that the room of the uploaded files stays taken, and what the account has
+    /// used in all.
+    fn room_stays_taken(&self, tree: &Listed, used: &Result<Deposits, String>) -> String {
+        let files = if tree.record.is_none() { "Any files that it uploaded and placed stay too." } else { "The files that it uploaded and placed stay too." };
+        match used {
+            Ok(Deposits { base, pending, .. }) => format!("{files} To give it up frees none of their room: {} has used {} in all, {} by what its records name and {} sent and not named yet.", self.account, bytes(base.saturating_add(*pending)), bytes(*base), bytes(*pending)),
+            Err(why) => format!("{files} To give it up frees none of their room. How much {} has used in all was not read: {why}.", self.account),
+        }
     }
 
     /// Says what documents of the import stand.
@@ -170,7 +295,7 @@ impl Run<'_> {
     /// Counts the uploaded files that the record of `tree` names, and those of
     /// the account that nothing names.
     fn counted(&self, tree: &Listed) -> Stays {
-        let own = tree.record.as_ref().map(|record| self.placed_in(record, tree.label.as_deref().unwrap_or_default()));
+        let own = tree.record.as_ref().map(|record| if tree.tree.published { self.placed_in_public(record) } else { self.placed_in(record, tree.label.as_deref().unwrap_or_default()) });
         let named = match &own {
             Some(Ok(named)) => named.clone(),
             _ => BTreeSet::new(),
@@ -212,11 +337,43 @@ impl Run<'_> {
         Ok(placed)
     }
 
-    /// Returns the stored files that the records of the account's other private
+    /// Returns the stored files whose cells stand in the public record `record`, and in
+    /// the draft that it was published from.
+    fn placed_in_public(&self, record: &str) -> Result<BTreeSet<Stored>, Stop> {
+        let mut placed = BTreeSet::new();
+        let mut cells = |values: &[(&str, u64, u64)]| {
+            self.each_value(values, |_, value| {
+                if value.len() > 1 {
+                    placed.extend(skep_cell::parse(&value).ok().map(|cell| (cell.hash, cell.size)));
+                }
+            })
+        };
+        // The first position is the statement.
+        let head = self.head_of(record)?;
+        if head.extent > 1 {
+            cells(&[(&head.member, 1, head.extent - 1)])?;
+        }
+        if let Some(draft) = self.draft_of(record)? {
+            let mut at = 0;
+            for span in self.arranged(&draft, self.draft(&draft)?.stands)?.spans {
+                if span.document().as_deref() == Some(&draft) {
+                    cells(&[(&draft, at, span.width)])?;
+                }
+                at += span.width;
+            }
+        }
+        Ok(placed)
+    }
+
+    /// Returns the stored files that the records of the account's other
     /// trees name, as far as they read.
-    fn placed_elsewhere(&self, but: &str) -> BTreeSet<Stored> {
+    pub(super) fn placed_elsewhere(&self, but: &str) -> BTreeSet<Stored> {
         let others = self.trees().unwrap_or_default().into_iter().map(|(listed, _)| listed).filter(|listed| listed.tree.address != but);
-        others.filter_map(|listed| self.placed_in(listed.record.as_ref()?, listed.label.as_deref().unwrap_or_default()).ok()).flatten().collect()
+        let of = |listed: Listed| {
+            let record = listed.record.as_ref()?;
+            if listed.tree.published { self.placed_in_public(record) } else { self.placed_in(record, listed.label.as_deref().unwrap_or_default()) }.ok()
+        };
+        others.filter_map(of).flatten().collect()
     }
 
     /// Says what stays of the uploaded files, and what the board lets go
@@ -244,11 +401,14 @@ impl Run<'_> {
 /// What a run that is still at work does once its tree is given up.
 const AT_WORK: &str = "A run of it that is still at work brings in no words after the giving up but those already on their way, and gives the tree no state.";
 
+/// The same of a published import, whose every write is public.
+const STILL_GOES_OUT: &str = "A run of it that is still at work can bring out one publication more after the giving up, the one that is on its way by then, and names no next command. It makes no state, unless that one was its state: the project is then whole, and on no list of yours.";
+
 /// What may stand where a stop left no title.
 const NOTHING_LEADS_THERE: &str = "Nothing leads from the tree to a draft of its record, so words and uploaded files of this import may stand on the board that nothing leads to.";
 
 /// Returns `text` with a capital first.
-fn capital(text: &str) -> String {
+pub(super) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }

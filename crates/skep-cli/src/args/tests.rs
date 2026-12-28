@@ -414,6 +414,10 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
                     assert!(!row.operands.is_empty(), "{form:?} names the operand of `{}`, a command that takes one", row.command);
                     (vec![a], None)
                 }
+                Form::Joined(a, _) => {
+                    assert!(row.once.contains(&a), "{form:?} names a flag that takes one value");
+                    (vec![a], None)
+                }
                 Form::Instead(other, _) => {
                     assert!((SKEP.rows_name(other) || GLOBAL.contains(&other)) && !row.once.contains(&other) && !row.repeated.contains(&other) && !row.switches.contains(&other), "{form:?} names a flag of another command's, or one of every command's");
                     (Vec::new(), None)
@@ -466,6 +470,12 @@ fn every_flag_help_shows_at_a_command_is_one_its_parser_takes() {
             Ok(_) => true,
             Err(Usage(text)) if text == format!("{flag} needs a value") => {
                 line.push("x");
+                parse(argv(&line)).is_ok()
+            }
+            Err(Usage(text)) if text.starts_with(&format!("`{flag}` needs its value joined to it")) => {
+                let joined = format!("{flag}=x");
+                line.pop();
+                line.push(&joined);
                 parse(argv(&line)).is_ok()
             }
             Err(_) => false,
@@ -655,11 +665,42 @@ fn the_dev_grammar_parses_seed_with_its_flags_and_their_defaults() {
 /// flags, any command's or `--help`, the next flag read where a value was
 /// forgotten; `-`, the value that names stdin, stands, as does a value
 /// that merely opens with a dash.
+/// A VALUE MAY BE JOINED TO ITS FLAG BY A `=`: all that stands behind the first one
+/// is the value, one that opens as a flag does among it, and a switch takes none.
+/// The yes of an import takes its value so and in no other way.
+#[test]
+fn a_value_joined_to_its_flag_is_the_flags_value() {
+    let line = |args: &[&str]| match parse(argv(args)) {
+        Ok(Parsed::CommandLine(line)) => line,
+        other => panic!("{other:?}"),
+    };
+    let import = line(&["import", "/f", "--published", "--git=main", "--exclude=a=b", "--exclude=--keep", "--name=--private", "--yes=ab"]);
+    assert_eq!((import.value("--git"), import.value("--name"), import.value("--yes"), import.folder()), (Some("main"), Some("--private"), Some("ab"), Some(PathBuf::from("/f"))));
+    assert_eq!(import.values("--exclude"), ["a=b", "--keep"]);
+    assert!(import.switch("--published") && !import.switch("--private"));
+    assert_eq!(refusal(&["import", "/f", "--published=yes"]), "`--published` takes no value");
+    assert_eq!(refusal(&["share", "--list", "--yes=ab"]), "`--yes` takes no value");
+    assert_eq!(refusal(&["import", "/f", "--gti=main"]), "unknown argument `--gti`");
+    for bare in [&["import", "/f", "--published", "--yes"][..], &["import", "/f", "--yes", "--published"], &["import", "/f", "--published", "--yes", "ab"]] {
+        assert!(refusal(bare).starts_with("`--yes` needs its value joined to it: "), "{bare:?}: {}", refusal(bare));
+    }
+    for (apart, other) in [("--yes=ab", "--private"), ("--yes=ab", "--dry-run"), ("--ref=main", "--private"), ("--proof=/p", "--private")] {
+        assert!(refusal(&["import", "/f", "--git", "HEAD", other, apart]).contains("belong to two forms of `import`"), "{apart} {other}");
+    }
+    assert!(refusal(&["import", "/f", "--published", "--ref", "main"]).contains("`--ref` belongs to `import --git`"));
+}
+
 #[test]
 fn a_flag_given_an_empty_value_or_another_flag_is_refused() {
     let mut checked = 0;
     for row in &GRAMMAR {
         for &flag in row.once.iter().chain(row.repeated).chain(&GLOBAL) {
+            assert_eq!(refusal(&[row.command.verb(), &format!("{flag}=")]), format!("{flag}: an empty value names nothing"), "at `{}`", row.command);
+            // One whose value is joined to it alone has none behind it.
+            if row.forms.iter().any(|form| matches!(form, Form::Joined(joined, _) if *joined == flag)) {
+                assert!(refusal(&[row.command.verb(), flag, ""]).starts_with(&format!("`{flag}` needs its value joined to it: ")));
+                continue;
+            }
             assert_eq!(
                 refusal(&[row.command.verb(), flag, ""]),
                 format!("{flag}: an empty value names nothing"),

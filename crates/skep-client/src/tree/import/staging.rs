@@ -259,7 +259,7 @@ impl Run<'_> {
         let about = |at: &Stretch| stretches[at.span].0.to_string();
         let read = |frame: &Value| {
             self.goes_on().map_err(|_| Gone::Interrupted)?;
-            match self.board.op(Some(self.token), frame).map_err(Gone::Halt)? {
+            match self.board.op(self.reads_by(), frame).map_err(Gone::Halt)? {
                 Answer::Document(answer) => Ok(answer),
                 Answer::Closed => Err(Gone::Closed),
             }
@@ -504,7 +504,7 @@ impl Run<'_> {
         if held == 0 {
             return Ok(Stood::default());
         }
-        let answer = match answers::whole_image_read(self.board, Some(self.token), &frames::image(document, 1, held)).map_err(Stop::halt)? {
+        let answer = match answers::whole_image_read(self.board, self.reads_by(), &frames::image(document, 1, held)).map_err(Stop::halt)? {
             Answer::Document(answer) => answer,
             Answer::Closed => return Err(Stop::SessionEnded),
         };

@@ -2477,7 +2477,7 @@ fn placed(place: Option<&Place>) -> (Option<String>, Option<u64>, Option<u64>) {
         Some(Place::Draft { draft, line, position }) => (Some(draft.to_string()), *line, *position),
         Some(Place::File { line, .. }) => (None, *line, None),
         Some(Place::Text { line, .. }) => (None, Some(*line), None),
-        Some(Place::Thing(_)) | None => (None, None, None),
+        Some(Place::Between { .. } | Place::Thing(_)) | None => (None, None, None),
     }
 }
 

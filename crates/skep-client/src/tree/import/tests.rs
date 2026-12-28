@@ -47,7 +47,7 @@ impl Seat for Nobody {
 }
 
 fn wanted(folder: &Path) -> Wanted {
-    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: no_rule(), name: None, act: Act::Make, settings: Settings::default(), built_from: None }
+    Wanted { source: SourceAt::Folder(folder.to_path_buf()), published: false, rule: no_rule(), name: None, act: Act::Make, settings: Settings::default(), built_from: None, reference: None, yes: None, proof: None }
 }
 
 // ── THE SECOND READ ───────────────────────────────────────────────────────
@@ -115,12 +115,17 @@ fn a_list_reads_back_from_as_many_atoms_as_it_needs() {
 
 // ── THE ENDINGS ───────────────────────────────────────────────────────────
 
+/// What a look was begun with.
+fn begun(rule: Rule, name: &[u8]) -> Begun {
+    Begun { published: false, rule, name: name.to_vec(), reference: None }
+}
+
 /// How far a run had come when it stopped, over a folder of a board's own.
 fn came(tree: bool, designated: bool, titled: bool, wrote: bool) -> Answer {
     let wanted = wanted(Path::new("/somewhere/made"));
     let settings = Settings { board: Some("http://127.0.0.1:4000".into()), ..Settings::default() };
     let typed = Typed::over(Path::new("/somewhere/made"), None, settings);
-    let begun = Some((Rule::new(vec![b"*.log".to_vec()], Vec::new(), PER_FILE_CAP).expect("a pattern"), b"made".to_vec()));
+    let begun = Some(begun(Rule::new(vec![b"*.log".to_vec()], Vec::new(), PER_FILE_CAP).expect("a pattern"), b"made"));
     Answer { tree: tree.then(|| TREE.to_string()), record: titled.then(|| RECORD.to_string()), designated, titled, wrote, stood: titled && !wrote, begun, ..Answer::new(typed, Some(&wanted)) }
 }
 
@@ -233,7 +238,7 @@ fn what_an_unanswered_write_was_to_make_is_not_said_to_be_missing() {
 fn a_name_that_no_line_can_give_is_left_to_the_folder() {
     let begins = |folder: &str, name: &[u8]| {
         let at = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&[b"/somewhere/", folder.as_bytes()].concat()));
-        let answer = Answer { begun: Some((no_rule(), name.to_vec())), ..Answer::new(Typed::over(&at, None, Settings::default()), Some(&wanted(&at))) };
+        let answer = Answer { begun: Some(begun(no_rule(), name)), ..Answer::new(Typed::over(&at, None, Settings::default()), Some(&wanted(&at))) };
         answer.line_of(&Next::Begin).expect("a line")
     };
     for own in ["two\nlines", "--name", "-n", "--private"] {
@@ -252,7 +257,7 @@ fn a_secret_in_a_name_is_told_in_no_answer() {
     let token = ["gh", "p_", &"a1B2c3".repeat(6)].concat();
     let folder = format!("/somewhere/it's {token}");
     let wanted = Wanted { name: Some(format!("a {token}").into_bytes()), ..wanted(Path::new(&folder)) };
-    let answer = Answer { begun: Some((no_rule(), format!("a {token}").into_bytes())), ..Answer::new(Typed::over(Path::new(&folder), None, Settings::default()), Some(&wanted)) };
+    let answer = Answer { begun: Some(begun(no_rule(), format!("a {token}").as_bytes())), ..Answer::new(Typed::over(Path::new(&folder), None, Settings::default()), Some(&wanted)) };
     for stop in [Stop::before(format!("{folder} is no folder."), Next::Same), Stop::GivenUp, Stop::Changed(vec![format!("{token}.txt")])] {
         let ended = ended(answer.clone(), Act::Make, stop).told(NO_SECRETS.beside(None));
         let printed = [ended.on_the_screen().join("\n"), ended.next_line().unwrap_or_default(), ended.document().to_string()].join("\n");
@@ -280,21 +285,21 @@ fn no_snapshot_is_sent_that_a_reader_would_refuse() {
             fake::json(200, if frame["op"] == "make_link" { rejected("make_link", "ill_formed_link", None) } else { world.answer(&frame) })
         });
         let board = fake::board(&fake);
-        let opened = Opened { token: Token::parse(&"a".repeat(32)).expect("a token"), principal: 3, account: ACCOUNT.into() };
+        let opened = Opened { token: Token::parse(&"a".repeat(32)).expect("a token"), principal: 3, account: ACCOUNT.into(), signer: None };
         let wanted = wanted(Path::new("/somewhere/made"));
 
         let folder = Folder { real: "/somewhere/made".into(), key: Key::of(b"/somewhere/made"), nested: Vec::new(), taken_back: Vec::new(), came: Default::default(), by: By::ItsFiles };
         let source = Source { entries: Vec::new(), left_out: Vec::new(), capped: Vec::new(), idle: Idle::default(), format: None, origin: Origin::Folder(folder) };
         let typed = Typed::default();
         let ground = Ground::nothing("no board was asked");
-        let terms = Terms { published: false, rule: &wanted.rule, label: b"made", ground: &ground, typed: &typed, commit: None, own: NO_SECRETS.beside(None), lines: &Lines::none };
+        let terms = Terms { published: false, rule: &wanted.rule, label: b"made", ground: &ground, typed: &typed, commit: None, own: NO_SECRETS.beside(None), lines: &Lines::none, named: false };
         let plan = plan(source, &terms, Told::nothing("no board was asked"), &BTreeMap::new(), &Bounds::default()).expect("no bound is passed");
 
         let mut seat = Nobody;
         let mut run = Run::new(&board, &opened, &wanted, &NO_SECRETS, &mut seat, &record::System, Answer::new(Typed::default(), None));
         run.bounds.addresses = most.unwrap_or(run.bounds.addresses);
         let words = Stood { spans: vec![StoredIspan { chain: format!("{RECORD}.0.1"), first: 1, width: 1 }] };
-        let sealed = run.seal(TREE, &designation, &plan, &words, &[], &[root]);
+        let sealed = run.seal(TREE, &designation, &plan, &words, &[], &[root], None);
         assert!(matches!(&sealed, Err(Stop::Failed(said)) if said.contains(why)), "{sealed:?}");
         assert!(!fake.log().iter().any(|line| line.ends_with(" make_link")), "{:?}", fake.log());
     }
@@ -323,7 +328,7 @@ fn a_plan_has_the_boards_own_word_on_its_machine_or_that_it_gave_none() {
         assert_eq!(plan.told.trusts_its_machine, word);
         assert_eq!(plan.said().iter().any(|line| line.contains("anything running on the machine this board runs on")), word != Ok(false), "{word:?}");
 
-        let opened = Opened { token: Token::parse(&"a".repeat(32)).expect("a token"), principal: 3, account: ACCOUNT.into() };
+        let opened = Opened { token: Token::parse(&"a".repeat(32)).expect("a token"), principal: 3, account: ACCOUNT.into(), signer: None };
         let mut seat = Nobody;
         let mut run = Run::new(&board, &opened, &asked, &NO_SECRETS, &mut seat, &record::System, Answer::new(Typed::default(), None));
         assert_eq!(run.told(&board.health().expect("its health")).0.trusts_its_machine, word, "under a session");
@@ -375,7 +380,7 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
     for (what, act) in WRITING {
         let answer = act(&board, &folder);
         assert_eq!((answer.ending, answer.exit_code(), answer.next), (Ending::Refused, 3, None), "{what}");
-        assert!(["`--private` makes", "`--published` makes"].iter().all(|kind| answer.said[0].contains(kind)), "{what}: {:?}", answer.said);
+        assert!(["`--private` makes", "`--published`, of a git commit, makes"].iter().all(|kind| answer.said[0].contains(kind)), "{what}: {:?}", answer.said);
         assert_eq!(fake.log(), [""; 0], "{what}");
     }
 
@@ -386,11 +391,11 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
             assert_eq!((answer.ending, answer.exit_code(), answer.tree.as_deref()), (Ending::Refused, 3, Some(TREE)), "{what}");
             assert_eq!(answer.next, Some(Next::Look(folder.clone())), "{what}: of the look's own folder");
             let again = format!("`skep import {} --private`", crate::sheet::shell_path(&folder));
-            for part in [TREE, "a private look", &again, "`--published`", "a board of your own"] {
+            for part in [TREE, "a private look", &again, "`--published --git HEAD`", "a published project on a board of your own"] {
                 assert!(answer.said[0].contains(part), "{what}: {part} of {:?}", answer.said);
             }
             assert!(!answer.said[0].contains("becom"), "{what}: {:?}", answer.said);
-            assert!(answer.said[0].contains("which this build does not have yet") && !answer.said[0].contains("secrets"), "{what}: a published import waits for its own building: {:?}", answer.said);
+            assert!(!answer.said[0].contains("does not have yet"), "{what}: {:?}", answer.said);
         }
     }
 

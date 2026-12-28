@@ -45,7 +45,7 @@ impl Settings {
     }
 }
 
-/// The options of a private import, as a line gives them.
+/// The options of an import, as a line gives them.
 #[derive(Debug, Clone, Copy)]
 pub struct Options<'o> {
     /// Whether the tree is published, or private.
@@ -54,6 +54,24 @@ pub struct Options<'o> {
     pub rule: &'o Rule,
     /// What the tree is called, where the line says so.
     pub name: Option<&'o [u8]>,
+    /// The branch that a published tree is to follow, where `--ref` names it. A look
+    /// follows none, whatever its record says, and no line for one gives it.
+    pub reference: Option<&'o [u8]>,
+    /// The folder that the proof of a published import is made in, where the
+    /// line names one.
+    pub proof: Option<&'o Path>,
+}
+
+impl Options<'_> {
+    /// Returns their words, but the kind's, with a space ahead of each.
+    fn words(&self) -> String {
+        let exclude = self.rule.exclude().iter().map(|pattern| format!(" --exclude {}", word(pattern)));
+        let per_byte = self.rule.per_byte().iter().map(|path| format!(" --per-byte {}", word(path)));
+        let name = self.name.map(|name| format!(" --name {}", word(name)));
+        let reference = self.reference.filter(|_| self.published).map(|reference| format!(" --ref {}", word(reference)));
+        let proof = self.proof.map(|proof| format!(" --proof {}", shell_path(proof)));
+        exclude.chain(per_byte).chain(name).chain(reference).chain(proof).collect()
+    }
 }
 
 /// The lines of one run.
@@ -71,6 +89,11 @@ impl Typed {
     /// is `commit` in the repository there.
     pub fn over(at: &Path, commit: Option<&str>, settings: Settings) -> Typed {
         Typed { at: at.to_path_buf(), commit: commit.map(str::to_string), settings }
+    }
+
+    /// Returns the same lines over the commit whose id is `commit`.
+    pub fn over_commit(&self, commit: &str) -> Typed {
+        Typed { commit: Some(commit.to_string()), ..self.clone() }
     }
 
     /// Returns the name of the folder that the lines are over.
@@ -93,14 +116,14 @@ impl Typed {
     /// plan alone where `plans`.
     pub fn makes(&self, options: Options<'_>, plans: bool) -> String {
         let kind = if options.published { " --published" } else { " --private" };
-        self.import(&format!("{kind}{}{}", if plans { " --dry-run" } else { "" }, given(options.rule, options.name)))
+        self.import(&format!("{kind}{}{}", if plans { " --dry-run" } else { "" }, options.words()))
     }
 
     /// Returns the same with `more` patterns left out too.
     pub fn makes_without(&self, options: Options<'_>, plans: bool, more: &[Vec<u8>]) -> String {
         let kind = if options.published { " --published" } else { " --private" };
         let more: String = more.iter().map(|pattern| format!(" --exclude {}", word(pattern))).collect();
-        self.import(&format!("{kind}{}{}{more}", if plans { " --dry-run" } else { "" }, given(options.rule, options.name)))
+        self.import(&format!("{kind}{}{}{more}", if plans { " --dry-run" } else { "" }, options.words()))
     }
 
     /// Returns the line that goes on with the stopped import of the source: it
@@ -111,8 +134,8 @@ impl Typed {
 
     /// Returns the line that goes on with it under the options that a line
     /// gave.
-    pub fn goes_on_by(&self, rule: &Rule, name: Option<&[u8]>) -> String {
-        self.import(&format!(" --continue{}", given(rule, name)))
+    pub fn goes_on_by(&self, options: Options<'_>) -> String {
+        self.import(&format!(" --continue{}", options.words()))
     }
 
     /// Returns the line that gives up the stopped import of the source.
@@ -155,13 +178,6 @@ impl Typed {
         let at = at.map_or_else(String::new, |at| format!(" --at {}", shell_word(at)));
         format!("skep export {} {}{at}{}", shell_word(tree), shell_path(into), self.settings.words())
     }
-}
-
-/// Returns the options of a line, with a space ahead of each.
-fn given(rule: &Rule, name: Option<&[u8]>) -> String {
-    let exclude = rule.exclude().iter().map(|pattern| format!(" --exclude {}", word(pattern)));
-    let per_byte = rule.per_byte().iter().map(|path| format!(" --per-byte {}", word(path)));
-    exclude.chain(per_byte).chain(name.map(|name| format!(" --name {}", word(name)))).collect()
 }
 
 /// Returns `bytes` as one word of a shell's line.
@@ -214,7 +230,7 @@ mod tests {
         const BEHIND: &str = "--board http://127.0.0.1:4000 --dir '/keys of mine' --principal 3";
         let of_folder = Typed::over(Path::new("/it's here"), None, settings());
         let rule = rule(&["*.log", "a b"], &["c.bin"]);
-        let options = Options { published: false, rule: &rule, name: Some(b"x y") };
+        let options = Options { published: false, rule: &rule, name: Some(b"x y"), reference: None, proof: None };
         assert_eq!(of_folder.makes(options, false), format!(r"skep import '/it'\''s here' --private --exclude '*.log' --exclude 'a b' --per-byte c.bin --name 'x y' {BEHIND}"));
         assert_eq!(of_folder.goes_on(), format!(r"skep import '/it'\''s here' --continue {BEHIND}"));
         assert_eq!(of_folder.gives_up_tree("1.1.0.7.0.4"), format!("skep import --abandon --tree 1.1.0.7.0.4 {BEHIND}"));
@@ -226,6 +242,10 @@ mod tests {
         assert_eq!(of_a_shell.trees(), "skep trees --board http://127.0.0.1:5000 --principal 4");
         assert_eq!(of_a_shell.goes_on(), "skep import /p --continue");
         let of_commit = Typed::over(Path::new("/r"), Some("abc123"), Settings::default());
+        let follows = Options { published: true, rule: &Rule::default(), name: None, reference: Some(b"refs/heads/a b"), proof: Some(Path::new("/disk")) };
+        assert_eq!(of_commit.makes(follows, false), "skep import /r --git abc123 --published --ref 'refs/heads/a b' --proof /disk");
+        let look = Options { published: false, proof: None, ..follows };
+        assert_eq!(of_commit.makes(look, false), "skep import /r --git abc123 --private", "a look follows no branch");
         assert_eq!(of_commit.gives_up(), "skep import /r --git abc123 --abandon");
         assert_eq!(of_commit.as_principal(9).goes_on(), "skep import /r --git abc123 --continue --principal 9");
         assert_eq!(of_commit.exports("1.1.0.7.0.4", Path::new("/new"), None), "skep export 1.1.0.7.0.4 /new");

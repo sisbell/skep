@@ -64,14 +64,14 @@ pub(super) struct Commit<'c> {
     pub git_version: Option<&'c str>,
 }
 
-/// The members no line of a plan tells, since none holds a word of the
-/// person's: the act's own fixed words, the numbers it was read and cut by,
-/// and the hand that wrote it.
+/// The members no line of a published plan tells, since none holds a word of
+/// the person's: the act's own fixed words, and the numbers it was read and cut
+/// by.
 ///
 /// A member that is neither here nor told would be published for good unsaid
 /// (TREE-RECORD-1699 to TREE-RECORD-1702).
 #[cfg(test)]
-pub(super) const UNTOLD: [&str; 16] = [
+pub(super) const UNTOLD: [&str; 14] = [
     word::TYPE,
     word::ACT,
     word::START,
@@ -88,8 +88,6 @@ pub(super) const UNTOLD: [&str; 16] = [
     word::OBJECT_FORMAT,
     word::POSITION_BUDGET,
     word::UNIT_BUDGET,
-    word::AUTHORS_RECORDED,
-    word::BY,
 ];
 
 /// Returns the commit that the statement of a source from `origin` names.

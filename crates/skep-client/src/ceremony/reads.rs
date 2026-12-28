@@ -19,7 +19,7 @@ use skep_identity::{Fingerprint, PublicKey};
 
 use super::say;
 use crate::address::{doc_1_of, parent_account};
-use crate::board::{off_the_wire, Board, Health};
+use crate::board::{Board, Health, Venue};
 use crate::ceremony::first_session::document_present;
 use crate::derive::records::{credential_records, Records};
 use crate::derive::{origin_arm, principal_of, walk_to_set, Mode, Walk};
@@ -74,12 +74,11 @@ impl A4Cell {
     /// A loopback dial whose `auth.origins` do not read: they are never read
     /// as naming no override (SP-14).
     pub fn venue(board: &Board, health: &Health) -> Result<A4Cell, Halt> {
-        if board.dialed().names_loopback_host() {
-            let origins = health.origins().ok_or_else(|| off_the_wire("`/health`", "its `auth.origins` is no list of origins"))?;
-            let overridden = origins.iter().any(|o| crate::origin::Origin::parse(o).is_some_and(|x| !x.names_loopback_host()));
-            return Ok(if overridden { A4Cell::BindOverrideNotebook } else { A4Cell::LoopbackNotebook });
-        }
-        Ok(A4Cell::Served)
+        Ok(match health.venue(board.dialed())? {
+            Venue::Served => A4Cell::Served,
+            Venue::Notebook { on_a_network: false } => A4Cell::LoopbackNotebook,
+            Venue::Notebook { on_a_network: true } => A4Cell::BindOverrideNotebook,
+        })
     }
 
     /// Returns whether the board is the person's own.

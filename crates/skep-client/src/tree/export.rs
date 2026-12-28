@@ -499,6 +499,52 @@ pub fn prove(board: &Board, reads: Option<&Reads>, tree: &str, names: &[String],
     ended(run.answer, came_to, run.began)
 }
 
+/// Tries whether a state of `names` could be written into `folder`, a new or an
+/// empty one, by all that would refuse it: the exchange of two files, and each
+/// name, mode and symlink (TREE-RECORD-1898).
+///
+/// It is the trial of [`prove`]'s folder, made while nothing is public yet, by the
+/// same checks as the write goes by. It asks no board, and leaves the folder as it
+/// was.
+///
+/// # Errors
+///
+/// What the folder or its filesystem refuses, in sentences, with each path that it
+/// would not keep.
+pub(in crate::tree) fn tried(names: &Names, folder: &Path, filesystem: &dyn Filesystem) -> Result<(), (String, Vec<RefusedPath>)> {
+    let said = |fault: Fault| (sentence(&fault.to_string()), Vec::new());
+    let mut made = MadeFolders::default();
+    let tried = (|| {
+        made.to(folder).map_err(said)?;
+        let folder = fs::canonicalize(folder).map_err(record::disk(folder, "found")).map_err(said)?;
+        let held = take(&folder, &mut || {}).map_err(said)?;
+        let refused = (|| {
+            held.trial(filesystem, std::iter::empty())?;
+            let recorded = Recorded::looked_at(&held, Vec::new(), held.moment()?)?;
+            let plan = plan::plan(names, &recorded, &|_, _| false, &held)?;
+            let staging = Staging::open(&held, filesystem)?;
+            let refused = keeps::refused(staging.dir(), names, filesystem).and_then(|mut refused| {
+                refused.extend(plan.refused(names, &held, staging.dir(), filesystem)?.refused);
+                Ok(refused)
+            });
+            staging.abandon();
+            refused
+        })();
+        held.leave();
+        refused.map_err(said)
+    })();
+    made.leave();
+    match tried {
+        Ok(refused) if refused.is_empty() => Ok(()),
+        Ok(mut refused) => {
+            refused.sort_by(|a, b| a.path.cmp(&b.path));
+            refused.dedup_by(|a, b| a.path == b.path);
+            Err((String::new(), refused))
+        }
+        Err(refused) => Err(refused),
+    }
+}
+
 /// Returns the answer of an export that `halt` ended before it asked the board
 /// for anything of the tree: a session that was not opened, say.
 pub fn halted(halt: Halt, wanted: &Wanted) -> Answer {
@@ -841,7 +887,7 @@ impl Run<'_> {
         self.answer.snapshot = Some(target.clone());
         let (left_out, statement) = reader.left_out(&found)?;
         self.answer.left_out = left_out;
-        let follows = statement.as_ref().is_some_and(|statement| statement.reference);
+        let follows = statement.as_ref().is_some_and(|statement| statement.reference.is_some());
 
         let first = taken.record.is_none();
         let old = taken.record.as_ref().map(|record| &record.config);

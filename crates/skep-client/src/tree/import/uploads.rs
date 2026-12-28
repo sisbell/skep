@@ -269,6 +269,45 @@ impl Run<'_> {
         sent
     }
 
+    /// Takes each stored file whose cell stands in the first `reach` positions of the
+    /// record for placed: nothing lists it as sent and not yet placed any more.
+    pub(super) fn placed_upto(&mut self, plan: &Plan, reach: u64) {
+        let by_then = plan.source.entries.iter().zip(&plan.words.entries).filter(|(_, words)| words.content.end <= reach).filter_map(|(entry, _)| uploaded(entry));
+        self.answer.placed.extend(by_then.map(|cell| (cell.hash, cell.size)));
+        let placed = &self.answer.placed;
+        self.answer.sent.retain(|sent| !placed.contains(&sent.content));
+    }
+
+    /// Says of each stored file whose cell stands in the first `reach` positions of the
+    /// record, and which is not placed yet, that a write with no verdict was to
+    /// place it.
+    pub(super) fn perhaps_placed(&mut self, plan: &Plan, reach: u64) {
+        let ends = |path: &str| plan.source.entries.iter().position(|entry| entry.path == path).map(|k| plan.words.entries[k].content.end);
+        self.answer.sent.iter_mut().filter(|sent| ends(&sent.path).is_some_and(|end| end <= reach)).for_each(|sent| sent.lies = Lies::PerhapsPlaced);
+    }
+
+    /// Strikes from what the answer lists as not yet placed each file that a
+    /// record of another tree of the account names: it is there for good, and no
+    /// lease of it counts any more (MEDIA-1369).
+    ///
+    /// The board lists such a file while its lease lasts, and its own sum of what
+    /// is not placed says whether there is any. Where that does not read, nothing
+    /// is struck.
+    pub(super) fn passes_over_what_others_name(&mut self) {
+        if !self.answer.sent.iter().any(|sent| sent.lies == Lies::Unplaced && sent.expires.is_some()) {
+            return;
+        }
+        let Ok(now) = deposits(self.board, Some(self.token)) else { return };
+        let begun: u64 = now.uploads.iter().map(|open| open.offset).sum();
+        let listed: u64 = now.deposits.iter().filter(|deposit| !deposit.lapsed).map(|deposit| deposit.size).sum();
+        if listed == now.pending.saturating_sub(begun) {
+            return;
+        }
+        let others = self.placed_elsewhere(self.answer.tree.as_deref().unwrap_or_default());
+        self.answer.sent.retain(|sent| sent.lies != Lies::Unplaced || !others.contains(&sent.content));
+        self.answer.placed.extend(others);
+    }
+
     /// Sends the files at `to_send`: each that the board took goes to `done`,
     /// and `trying` holds the one whose sending came to no end.
     fn send_each(&mut self, plan: &Plan, to_send: &[usize], done: &mut BTreeSet<usize>, trying: &mut Option<usize>) -> Result<(), Stop> {
@@ -318,7 +357,7 @@ impl Run<'_> {
 
 /// Returns the stop of a send that failed, `what` being what it was of.
 ///
-/// No hash of the file is told: it may hold a secret (TREE-RECORD-1679).
+/// No hash of the file is told: it may hold a secret (TREE-RECORD-1955).
 fn not_sent(fault: SendFault, what: &str) -> Stop {
     match fault {
         SendFault::Halt(halt) => Stop::halt(halt),

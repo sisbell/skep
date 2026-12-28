@@ -233,7 +233,8 @@ impl Writer<'_> {
     /// # Errors
     ///
     /// [`windows::no_tree_record`]'s, where the document, the draft named or a
-    /// draft side is a file tree's record, nothing sent; the head's
+    /// draft side is a file tree's record, nothing sent;
+    /// [`windows::no_file_of_a_project`]'s, nothing sent; the head's
     /// `doc_metadata` read's refusal, where its depth is read;
     /// [`Refusal::OverCap`] over the ispans the frame would carry — the
     /// change's, or the whole list's where the whole is sent — the list the
@@ -273,6 +274,7 @@ impl Writer<'_> {
             _ => None,
         });
         windows::no_tree_record(self, std::iter::once(doc).chain(draft).chain(sides))?;
+        windows::no_file_of_a_project(self, doc)?;
         // The form: the change against the head, or the whole list. What
         // one write sends is held to the cap, never the merged list's count.
         let form = self.form_of(merged, &sent)?;

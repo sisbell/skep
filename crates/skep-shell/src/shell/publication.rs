@@ -799,6 +799,7 @@ impl Shell {
             Fault::SelectionNotArranged { index } => Refusal::shell(Name::SELECTION_NOT_ARRANGED, json!({"index": index})),
             Fault::OnlyMergeRecords { draft } => Refusal::shell(Name::ONLY_MERGE_RECORDS, json!({"draft": draft.to_string()})),
             Fault::TreeRecord { draft, tree } => Refusal::shell(Name::TREE_RECORD, json!({"draft": draft.to_string(), "tree": tree.map(|tree| tree.to_string())})),
+            Fault::FileOfAProject { ref document, ref project, ref follows } => Refusal::shell(Name::PROJECT_FILE, json!({"doc": document.to_string(), "project": project.to_string(), "follows": follows, "why": fault.to_string()})),
             Fault::Shape { op, body } => Refusal::shell(Name::SHAPE, json!({"op": op, "body": body})),
             Fault::Halt(h) => Refusal::from(h),
             // A request that is not the one judged is the library's own fault.
@@ -1017,9 +1018,11 @@ impl Shell {
     ///    `no_such_document`, `busy`, `selection_not_arranged`,
     ///    `only_merge_records` naming the draft where every position of the
     ///    selection holds a merge record, `tree_record` naming the draft and
-    ///    the tree where the draft is a file tree's record, `shape`, the
-    ///    board's own verdicts verbatim, `unreachable`, and `session_died`
-    ///    where a read met the death signal.
+    ///    the tree where the draft is a file tree's record, `project_file`
+    ///    naming `doc` and the project where that is a file of a published
+    ///    project of the same account, `shape`, the board's own verdicts
+    ///    verbatim, `unreachable`, and `session_died` where a read met the
+    ///    death signal.
     pub(super) fn publication_open(&self, args: &Value) -> Result<Value, Refusal> {
         // The row's own members first, each refused in another form before
         // the session is looked up — the order every row keeps.

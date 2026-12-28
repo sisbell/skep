@@ -785,6 +785,17 @@ pub(super) fn no_tree_record<'d>(writer: &Writer<'_>, documents: impl IntoIterat
     publication::no_tree_record(&door, documents).map_err(|fault| refused(fault, writer))
 }
 
+/// Refuses a landing that would publish a version of `document`, a file of a
+/// published project of its own account, by itself (CHANGE-SETS-1218).
+///
+/// # Errors
+///
+/// [`Refusal::Halt`] naming the file and its project; the searches' refusals.
+pub(super) fn no_file_of_a_project(writer: &Writer<'_>, document: &Address) -> Result<(), Refusal> {
+    let door = Door::new(writer.board, writer.merger.token);
+    publication::no_file_of_a_project(&door, document).map_err(|fault| refused(fault, writer))
+}
+
 /// Reads the correspondence records homed in `origin` whose `from` covers
 /// part of `ispans`, M's ispans onto it, held to `owner` — the origin's own
 /// account, since only its owner's commit mints a record homed in it (the
@@ -1211,6 +1222,7 @@ fn refused(fault: Fault, writer: &Writer<'_>) -> Refusal {
         Fault::Halt(h) => Refusal::Halt(h),
         Fault::Busy => Refusal::Halt(Halt::face("the board was busy reading a window's records", "scan_busy or history_busy past the bounded reissues", "run this again in a moment")),
         Fault::TreeRecord { .. } => Refusal::Halt(Halt::face(fault.to_string(), "a merge writes into no file tree's record: its words are the import's, and stand as they were read", "import the project again")),
+        Fault::FileOfAProject { .. } => Refusal::Halt(Halt::face(fault.to_string(), "a merge into such a file goes into a change of the project, and never out by itself", "nothing was written")),
         Fault::Shape { op, body } => Refusal::Halt(Halt::face(format!("`{op}` answered a document this client cannot read"), body, "this board is not speaking the wire this client expects")),
         other => own_fault_face("a window read met a fault it does not expect", format!("{other}")),
     }

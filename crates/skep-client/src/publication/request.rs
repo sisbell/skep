@@ -131,7 +131,7 @@ use super::landed::twin_precheck_with;
 use super::panel::{count, panel_with, Count, Destination, Panel, Removal, RowKind, Switches};
 use super::price::{self, Price, Shape};
 use super::send::Refusal;
-use super::{fresh_id, no_tree_record, own_claim_names, shape, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
+use super::{fresh_id, no_file_of_a_project, no_tree_record, own_claim_names, shape, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// What the caller confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1242,14 +1242,18 @@ pub(crate) fn price_with(door: &Door<'_>, request: &Request) -> Result<Price, Fa
 /// once all of it is settled, before its price is asked and before any write.
 /// Where the check stops it nothing is priced and no request is handed out.
 ///
-/// Whether a document it draws on is a file tree's record is asked again
-/// here, once a request stands and before its price is, whatever the
-/// enumeration it is built over answered: this is the request that is sent.
+/// Whether a document it draws on is a file tree's record, and whether the one
+/// it adds a version to is a file of a published project, is asked again here,
+/// once a request stands and before its price is, whatever the enumeration it
+/// is built over answered: this is the request that is sent.
 pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     Ok(match compose_with(door, p, inputs, e, panel, confirmed)? {
         Composed::Request(mut request, at) => {
             door.step("tree_record");
             no_tree_record(door, inputs.named_drafts().chain(&inputs.doc))?;
+            if let Some(doc) = &inputs.doc {
+                no_file_of_a_project(door, doc)?;
+            }
             door.step("lines");
             match judge(door, p, inputs, &request, &at)? {
                 Ok(answer) => request.answer = Some(answer),

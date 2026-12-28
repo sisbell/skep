@@ -45,7 +45,10 @@
 //! draws on is a file tree's record, which an import alone publishes: a draft
 //! named, or the document it adds a version to, is refused
 //! [`Fault::TreeRecord`], and at a window's part whose words such a record
-//! holds publish-first is no answer (`tree_records`); (4) `twins` — THE TWINS
+//! holds publish-first is no answer (`tree_records`); and `project_file` —
+//! whether the document it adds a version to is a file of a published project
+//! of its own account, which goes out with the project alone
+//! ([`Fault::FileOfAProject`]); (4) `twins` — THE TWINS
 //! (the link-sets design §5.1, the stray words; §5.5): each named draft's
 //! correspondence records whose `from` the selection's carried pieces hold —
 //! words an earlier shot published, shown as a draft's own again by an act the
@@ -71,14 +74,14 @@
 //! where its stored type is no record class, by the reader's own exact test
 //! (the correspondence subtype, the held removal, a mark's link, an issue's
 //! three records — `fixes`, `concerns`, `found-while` — a grant, a credential,
-//! a claim, the succession pair, a retraction, the `replaces` link, an edition
-//! claim, the journal designation, the consumption marker); (7) `counterparts`
-//! — THE COUNTERPART'S IDENTITY: the links on every named part's published
-//! words and on every stray stretch's by TWO batched four-set reads,
-//! `{from: […]}` and `{to: […]}`, up to the cap a read, each answered link kept
-//! as (6) keeps one, so an answer at a part needs no read and a link the person
-//! made on published words the draft no longer shows is a candidate as it was
-//! while the draft showed them; (8) `records` — THE READ-THROUGH's first hop:
+//! a claim, the succession pair, a retraction, the `replaces` link, an edition claim, the journal
+//! designation, the consumption marker); (7) `counterparts` — THE COUNTERPART'S
+//! IDENTITY: the links on every named part's published words and on every stray
+//! stretch's by TWO batched four-set reads, `{from: […]}` and `{to: […]}`, up
+//! to the cap a read, each answered link kept as (6) keeps one, so an answer at
+//! a part needs no read and a link the person made on published words the draft
+//! no longer shows is a candidate as it was while the draft showed them; (8)
+//! `records` — THE READ-THROUGH's first hop:
 //! the twins, then the counterpart records whose `to` lies in the publishable
 //! words — a named part's own record among them — one four-set read
 //! `{home: "any", ty: [the subtype], to: [their I-spans]}` in chunks of the
@@ -236,7 +239,7 @@ use crate::board::{T_CLAIM, T_ENROLL, T_RETIRE, T_RETRACTION, T_SUPERSEDES};
 
 use super::landed::{recompose, twin_records};
 use super::parts::{self, compose_part, first_origins, in_tree_records, origin_state, parts_of, window_records, Answer, OriginState, Part, PartComposition, PartKey, Window};
-use super::{first_record, home_of_link, owned_by, tree_records, trunk_of, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
+use super::{first_record, home_of_link, no_file_of_a_project, owned_by, tree_records, trunk_of, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// The most elements one wire array may carry — the codec's `MAX_WIRE_LIST`,
 /// 4,096, which every list of a request and every four-set slot is held to
@@ -1640,8 +1643,9 @@ pub fn windows(p: &Publisher<'_>, inputs: &Inputs) -> Result<Vec<Window>, Fault>
 ///
 /// # Errors
 ///
-/// [`Fault::TreeRecord`] where a named draft or that document is one; else
-/// the reads' faults.
+/// [`Fault::TreeRecord`] where a named draft or that document is one;
+/// [`Fault::FileOfAProject`] where that document is a file of a published
+/// project; else the reads' faults.
 fn ask_tree_records(door: &Door<'_>, inputs: &Inputs, windows: &mut [Window]) -> Result<(), Fault> {
     door.step("tree_record");
     let own: Vec<String> = inputs.named_drafts().chain(&inputs.doc).filter_map(|document| trunk_of(&document.to_string())).collect();
@@ -1650,7 +1654,8 @@ fn ask_tree_records(door: &Door<'_>, inputs: &Inputs, windows: &mut [Window]) ->
     let records = tree_records(door, &asked)?;
     first_record(&own, &records)?;
     in_tree_records(windows, &records);
-    Ok(())
+    // A file of a published project goes out with it, and never by itself.
+    inputs.doc.as_ref().map_or(Ok(()), |doc| no_file_of_a_project(door, doc))
 }
 
 /// Reads the windows through `door`, over the held ispans as `placed` places

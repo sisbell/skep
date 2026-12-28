@@ -1232,6 +1232,32 @@ fn a_trees_record_is_refused_by_name_at_the_open_and_at_the_confirm() {
     assert_eq!(g.position(), before, "nothing was published");
 }
 
+/// Checks that no file of a published project is published by itself
+/// (CHANGE-SETS-1218), at the door that the editor and an agent's tools ask.
+///
+/// A published document has a draft staged from it. While no project holds it the
+/// panel opens; once a published tree of the account names it by a path link and
+/// has a state that holds that link, the standing panel's confirm and a new open are
+/// refused `project_file`, naming the document, the project and what comes first,
+/// and nothing is published.
+#[test]
+fn a_projects_file_is_refused_by_name_at_the_open_and_at_the_confirm() {
+    let (g, edition, draft) = staged_ground("words of a file");
+    let open = || g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition]}));
+    open().unwrap_or_else(|r| panic!("no project holds it yet: {r}"));
+    let tree = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let words = || frames::spans_end(&[frames::end_span(&format!("{draft}.0.1.1"), 1)]);
+    let path = g.addr(frames::make_link_ends(&tree, words(), frames::addrs_end(&[&edition]), frames::T_PATH, None));
+    g.addr(frames::make_link_ends(&tree, words(), frames::addrs_end(&[&path]), frames::T_SNAPSHOT, None));
+    let before = g.position();
+    for refused in [g.call("publication.confirm", json!({"session": g.session})), open()] {
+        let v = refused.expect_err("a project's file").to_value();
+        assert_eq!((v["name"].as_str(), v["kind"].as_str(), v["doc"].as_str(), v["project"].as_str(), v["follows"].is_null()), (Some("project_file"), Some("shell"), Some(edition.as_str()), Some(tree.as_str()), true), "{v}");
+        assert!(v["why"].as_str().is_some_and(|why| why.contains("a change of the project")), "{v}");
+    }
+    assert_eq!(g.position(), before, "nothing was published");
+}
+
 /// Checks the refused answers that name a draft, as `confirm` composes
 /// them and as the declaration spells them (skep #739): `kept_place_moved
 /// {index, draft, race}` — `draft` the draft that no longer honours the

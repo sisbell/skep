@@ -17,8 +17,9 @@
 //! before the act's first write where named, `journal::check` the
 //! landing's check alone; and a landing write's id, its stem the digest of
 //! its text, admitted by the wire however many sides; a file tree's record,
-//! into which nothing is landed and whose words no landing publishes; and a
-//! shot that the check for secrets stops, with nothing written.
+//! into which nothing is landed and whose words no landing publishes; a file of
+//! a published project, which no shot publishes by itself; and a shot that the
+//! check for secrets stops, with nothing written.
 
 use super::*;
 use crate::leak_gate::tests::{throwaway_key, KEYS};
@@ -497,6 +498,38 @@ fn no_merge_lands_in_a_file_trees_record() {
             assert!(said.contains(named) && said.contains(tree.expect("planted")), "{said}");
             let writes: Vec<String> = dialer.ops().into_iter().filter(|op| ["publish", "set_arrangement", "insert", "make_link", "stage"].contains(&op.as_str())).collect();
             assert!(writes.is_empty(), "{named}, into the draft {into_the_draft}: {writes:?}");
+        }
+    }
+}
+
+/// No merge publishes a file of a project of one's own by itself
+/// (CHANGE-SETS-1218).
+///
+/// `D`, the trunk, is a file of a published project of the merger's account: the
+/// shot is refused naming both and what comes first, with nothing written. The
+/// merge into a draft lands as it does with no project, since it publishes nothing;
+/// so does the shot onto a trunk that no project holds.
+#[test]
+fn no_merge_publishes_a_projects_file_by_itself() {
+    for file in [None, Some(D), Some(S)] {
+        for into_the_draft in [false, true] {
+            let mut w = draft_landing_world();
+            let project = file.map(|file| plant_project(&mut w, file));
+            let (dialer, board, signer, session) = signed_in(w);
+            let merged = compose(board, Some(session.token()), &draft_inputs()).expect("composed");
+            let landing = if into_the_draft { draft_landing(&session, &signer, Some(a(S))) } else { shot(&session, &signer) };
+            dialer.clear();
+            let landed = land(board, &merged, landing);
+            if into_the_draft || file != Some(D) {
+                landed.unwrap_or_else(|e| panic!("{file:?}, into the draft {into_the_draft}: {e}"));
+                continue;
+            }
+            let refused = landed.expect_err("a project's file");
+            assert!(matches!(&refused, Refusal::Halt(h) if h.exit_code() == 3), "{refused:?}");
+            let said = refused.to_string();
+            assert!(said.contains(D) && said.contains(project.expect("planted")) && said.contains("a change of the project"), "{said}");
+            let writes: Vec<String> = dialer.ops().into_iter().filter(|op| ["publish", "set_arrangement", "insert", "make_link", "stage"].contains(&op.as_str())).collect();
+            assert!(writes.is_empty(), "{writes:?}");
         }
     }
 }

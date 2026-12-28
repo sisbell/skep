@@ -2436,6 +2436,20 @@ fn plant_tree(w: &mut World, record: &str) -> &'static str {
     TREE
 }
 
+/// Plants a published project of the merger's, on its list, one of whose files is
+/// `file`: the tree.
+fn plant_project(w: &mut World, file: &str) -> &'static str {
+    const TREE: &str = "1.0.1.0.78";
+    w.doc(TREE, true, ACCOUNT, Vec::new());
+    let mut link = |home: &str, n: u32, from: &str, to: String, ty: &str| {
+        w.links.push(LinkRow { addr: format!("{home}.0.2.{n}"), home: home.into(), from: vec![from.into()], to: vec![to], ty: ty.into(), width: 1, at: None });
+    };
+    link("1.0.1.0.1", 901, "1.0.1.0.1", TREE.into(), frames::T_TREE_DESIGNATION);
+    link(TREE, 1, TREE, file.into(), frames::T_PATH);
+    link(TREE, 2, TREE, format!("{TREE}.0.2.1"), frames::T_SNAPSHOT);
+    TREE
+}
+
 /// Plants another account's publication of its draft's words.
 ///
 /// `THEIR_DRAFT` holds "abc", `THEIR_EDITION` the same words as published,

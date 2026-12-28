@@ -136,7 +136,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::{account_of, document_of, parse_address};
-use crate::board::frames::{Slot, T_TITLE, T_TREE_DESIGNATION};
+use crate::board::frames::{Slot, T_PATH, T_PIECE, T_SNAPSHOT, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::answers::{self, ImageIspan, LinkValue, ListAnswer, ListFault, Metadata};
 use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::halt::Halt;
@@ -520,6 +520,18 @@ pub enum Fault {
         /// The tree whose record it is, where a link of the board's says so.
         tree: Option<Address>,
     },
+    /// The document that the publication would add a version to is a file of a
+    /// published project of the same account, which no act publishes by itself:
+    /// nothing was sent (CHANGE-SETS-1218). `file_of_a_project` says how one is
+    /// told.
+    FileOfAProject {
+        /// The file's document.
+        document: Address,
+        /// The project's tree.
+        project: Address,
+        /// The branch that the project follows, where it follows one.
+        follows: Option<String>,
+    },
     /// The board answered a document this client cannot read as the frame's
     /// answer; `op` the frame, `body` the answer, clipped, or what of it does
     /// not read.
@@ -559,6 +571,13 @@ impl fmt::Display for Fault {
             Fault::OnlyMergeRecords { draft } => write!(f, "{draft} holds only merge records, and they stay private — there is nothing in it to publish"),
             Fault::TreeRecord { draft, tree: Some(tree) } => write!(f, "{draft} is the record of the file tree {tree}, which only an import publishes; nothing was published"),
             Fault::TreeRecord { draft, tree: None } => write!(f, "{draft} is the record of an import's file tree, which only an import publishes; nothing was published"),
+            Fault::FileOfAProject { document, project, follows } => {
+                write!(f, "{document} is a file of your published project {project}, and no file of a project is published by itself: the project's state would not have it, and whoever reads the file alone would. ")?;
+                match follows {
+                    Some(branch) => write!(f, "The project follows {branch}, so make the change there by a commit, and bring that in by `skep sync {project}`; or end the following first, and make it in skep. Neither act stands in this build yet; nothing was published"),
+                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build cannot begin one yet; nothing was published"),
+                }
+            }
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
             Fault::Unanswered(unanswered) => write!(f, "{unanswered}; nothing was published"),
             Fault::Halt(h) => h.fmt(f),
@@ -695,6 +714,62 @@ pub(crate) fn no_tree_record<'d>(door: &Door<'_>, documents: impl IntoIterator<I
     let documents: Vec<String> = documents.into_iter().filter_map(|document| trunk_of(&document.to_string())).collect();
     let records = tree_records(door, &documents.iter().cloned().collect())?;
     first_record(&documents, &records)
+}
+
+/// Refuses a version of `document` where that is a file of a published project of
+/// its own account ([`file_of_a_project`]): such a file changes with its project,
+/// whose states name versions (CHANGE-SETS-1218).
+///
+/// # Errors
+///
+/// [`Fault::FileOfAProject`]; else the reads'.
+pub(crate) fn no_file_of_a_project(door: &Door<'_>, document: &Address) -> Result<(), Fault> {
+    door.step("project_file");
+    let Some(trunk) = trunk_of(&document.to_string()) else { return Ok(()) };
+    let Some((project, follows)) = file_of_a_project(door, &trunk)? else { return Ok(()) };
+    let parsed = |text: &str| parse_address(text).ok_or_else(|| Fault::Shape { op: "find_links_ftt".to_string(), body: format!("{text} is no address") });
+    Err(Fault::FileOfAProject { document: parsed(&trunk)?, project: parsed(&project)?, follows })
+}
+
+/// Returns the published project of the same account that `document` is a file of,
+/// with the branch that it follows; `None` where it is of none.
+///
+/// It is told by the path link that leads to the document, homed in a published
+/// tree of that account: one that a piece or a snapshot of the tree names, or, while
+/// the tree has no state, any one where the tree is on its account's list, since its
+/// import goes on with that very page. A tree of another account's says nothing of
+/// the document: anyone may write one.
+///
+/// **Cost.** One search; for a document that a path link of the account's leads to,
+/// three or four reads more.
+fn file_of_a_project(door: &Door<'_>, document: &str) -> Result<Option<(String, Option<String>)>, Fault> {
+    let account = account_of(document);
+    let hits = door.addrs(document, &frames::find_links_ftt(T_PATH, document))?;
+    for hit in hits {
+        let Some(tree) = home_of_link(&hit).filter(|tree| account_of(tree) == account) else { continue };
+        let names_it = door.link(&hit)?.is_some_and(|value| value.typed_exactly(T_PATH) && value.to_exactly(document));
+        if !names_it || !door.metadata(tree)?.published {
+            continue;
+        }
+        let homed_there = |ty: &str| -> Result<bool, Fault> { Ok(door.addrs(tree, &frames::find_links_ftt(ty, &hit))?.iter().any(|link| home_of_link(link) == Some(tree))) };
+        let holds_it = homed_there(T_PIECE)? || homed_there(T_SNAPSHOT)?;
+        if holds_it || door.addrs(tree, &frames::find_links_ftt_home(T_SNAPSHOT, tree))?.is_empty() && designated(door, tree)? {
+            return Ok(Some((tree.to_string(), branch_of(door, tree)?)));
+        }
+    }
+    Ok(None)
+}
+
+/// Reads the branch that the published tree `tree` follows, off the statement ahead
+/// of its label; `None` where it follows none, or nothing says so.
+fn branch_of(door: &Door<'_>, tree: &str) -> Result<Option<String>, Fault> {
+    let Some(title) = door.addrs(tree, &frames::find_links_ftt_home(T_TITLE, tree))?.into_iter().next() else { return Ok(None) };
+    let Some(label) = door.link(&title)?.and_then(|value| value.from.first().and_then(StoredIspan::of)) else { return Ok(None) };
+    let Some(first) = label.first.checked_sub(1).filter(|first| *first > 0) else { return Ok(None) };
+    let frame = frames::retrieve_i(&[(&format!("{}.{first}", label.chain), 1)]);
+    let answer = door.read(&frame)?;
+    let statement = answers::i_delivery_values(&answer).and_then(|values| values.into_iter().next().flatten());
+    Ok(statement.and_then(|value| serde_json::from_slice::<Value>(&value).ok()).and_then(|value| value["ref"].as_str().map(str::to_string)))
 }
 
 /// Refuses the first of `documents` that `records` names.

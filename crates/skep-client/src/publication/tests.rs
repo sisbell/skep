@@ -1604,17 +1604,18 @@ fn the_enumeration_reads_in_order_and_keeps_the_owned_homes_links_on_the_words()
     let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).expect("enumerated");
     let steps: Vec<&str> = e.frames.iter().map(|(s, _)| *s).collect();
-    assert_eq!(steps, ["image", "merge_records", "windows", "tree_record", "twins", "find_links_v", "links", "records", "read_through", "claims", "base"], "no named part and no stray words: the counterparts step sends nothing");
+    assert_eq!(steps, ["image", "merge_records", "windows", "tree_record", "project_file", "twins", "find_links_v", "links", "records", "read_through", "claims", "base"], "no named part and no stray words: the counterparts step sends nothing");
     assert_eq!(e.frames[0], ("image", 2), "the extent and one image");
     assert_eq!(e.frames[1], ("merge_records", 1), "the atoms of the draft's own ispan, one read; the edition's words and the window's none");
     assert_eq!(e.frames[2], ("windows", 2), "the window's origin's state and one four-set over the records homed in O, which finds none");
     assert_eq!(e.frames[3], ("tree_record", 2), "one search for a title link leading from the draft, the edition or the window's origin, which finds none, and one read of the first word of each");
-    assert_eq!(e.frames[4], ("twins", 1), "one four-set over D's records from its own ispan, D's alone: no record names those words");
+    assert_eq!(e.frames[4], ("project_file", 1), "one search for a path link leading to the edition, which finds none");
+    assert_eq!(e.frames[5], ("twins", 1), "one four-set over D's records from its own ispan, D's alone: no record names those words");
     assert!(e.twins.is_empty(), "{:?}", e.twins);
-    assert_eq!(e.frames[5], ("find_links_v", 1), "ONE region read");
-    assert_eq!(e.frames[7], ("records", 1), "the records read; the record's own read_link was cached when the region read answered it");
-    assert_eq!(e.frames[8].1, 4, "two batched reads, the link's read_link and its home's metadata");
-    assert_eq!(e.frames[10], ("base", 2), "version ⟨k⟩, `E.1`: its position and one image of the positions the copy took");
+    assert_eq!(e.frames[6], ("find_links_v", 1), "ONE region read");
+    assert_eq!(e.frames[8], ("records", 1), "the records read; the record's own read_link was cached when the region read answered it");
+    assert_eq!(e.frames[9].1, 4, "two batched reads, the link's read_link and its home's metadata");
+    assert_eq!(e.frames[11], ("base", 2), "version ⟨k⟩, `E.1`: its position and one image of the positions the copy took");
     let base = e.base.as_ref().expect("`E.1` is a version member");
     assert_eq!((base.member.to_string(), base.extent, base.at, base.image.len()), (format!("{E}.1"), 19, Some(dialer.world().docs[&format!("{E}.1")].at), 1), "the member, its extent, its position, its one ispan");
     assert_eq!(e.merge_atoms, vec![Vec::<u64>::new(); 3], "no merge record");
@@ -1840,6 +1841,9 @@ fn a_trees_links_are_no_candidates_and_an_authored_link_beside_them_is_offered()
 /// The home of a file tree in the cells below: an empty document, private.
 const TREE: &str = "1.0.1.0.76";
 
+/// The record of [`TREE`], where a cell gives it one.
+const OTHER_RECORD: &str = "1.0.1.0.77";
+
 /// Returns `world` with a private tree at [`TREE`], designated in itself.
 fn with_a_tree(mut world: World) -> World {
     world.doc(TREE, false, ACCOUNT, Vec::new());
@@ -1904,6 +1908,100 @@ fn a_trees_record_is_published_by_no_hand() {
     title_from(&mut world, D);
     let (_, _, _, _, p) = publisher_over(world);
     enumerate(&p, &inputs).expect("no tree's record");
+}
+
+/// Returns the base world with a tree at [`TREE`], designated in `DOC1` where
+/// `listed`, that `published` says is public, and with its path link to `E`; and
+/// that link.
+fn with_a_project(published: bool, listed: bool) -> (World, String) {
+    let (mut world, _) = World::base();
+    world.doc(TREE, published, ACCOUNT, Vec::new());
+    if listed {
+        world.typed(DOC1, vec![unit(DOC1)], vec![unit(TREE)], T_TREE_DESIGNATION);
+    }
+    let path = world.typed(TREE, vec![iextent(D, 1, 3)], vec![unit(E)], T_PATH);
+    (world, path)
+}
+
+/// No file of a published project is published by itself (CHANGE-SETS-1218).
+///
+/// A version of `E`, which a published tree of the same account holds, is refused
+/// `FileOfAProject` naming both: at the panel's opening, with nothing read past the
+/// search that tells; at a read again; at a build over an enumeration that did not
+/// have it; and at the windows read alone. The tree holds the file by a piece, by a
+/// snapshot, or, with no state yet, by being on its account's list. What the tree
+/// follows is read off the statement ahead of its label, and says what comes first.
+#[test]
+fn no_file_of_a_project_is_published_by_itself() {
+    let refused = |follows: Option<&str>| Fault::FileOfAProject { document: a(E), project: a(TREE), follows: follows.map(str::to_string) };
+    let inputs = inputs();
+    let said = |world: World| {
+        let (dialer, _, _, _, p) = publisher_over(world);
+        let answer = enumerate(&p, &inputs).map(drop);
+        (answer, dialer.frames("find_links_v").len() + dialer.frames("publish").len())
+    };
+    for ty in [T_PIECE, T_SNAPSHOT] {
+        for listed in [true, false] {
+            let (mut world, path) = with_a_project(true, listed);
+            world.typed(TREE, Vec::new(), vec![unit(&path)], ty);
+            assert_eq!(said(world), (Err(refused(None)), 0), "{ty}, on the list: {listed}");
+        }
+    }
+    assert_eq!(said(with_a_project(true, true).0), (Err(refused(None)), 0), "its import goes on with that page");
+
+    // At each later read, where the state landed since.
+    let (world, path) = with_a_project(true, false);
+    let (dialer, _, _, _, p) = publisher_over(world);
+    let (e, first) = enumeration_and_panel(&p, &inputs);
+    dialer.world().typed(TREE, Vec::new(), vec![unit(&path)], T_PIECE);
+    assert_eq!(reread(&p, &inputs, &e, &first).unwrap_err(), refused(None), "read again");
+    assert_eq!(build(&p, &inputs, &e, &first, &switched(None)).unwrap_err(), refused(None), "at the build");
+    assert_eq!(windows(&p, &inputs).unwrap_err(), refused(None), "at the windows read alone");
+
+    // The branch, off the record's statement, one atom ahead of the label.
+    for (statement, follows) in [(r#"{"type":"snapshot","ref":"refs/heads/main"}"#, Some("refs/heads/main")), (r#"{"type":"snapshot"}"#, None), ("no JSON", None)] {
+        let (mut world, path) = with_a_project(true, true);
+        world.typed(TREE, vec![iextent(OTHER_RECORD, 1, 1)], vec![unit(&path)], T_SNAPSHOT);
+        world.doc(OTHER_RECORD, true, ACCOUNT, vec![ispan(OTHER_RECORD, 1, 4)]);
+        world.atom(OTHER_RECORD, 1, statement);
+        world.typed(TREE, vec![iextent(OTHER_RECORD, 2, 3)], vec![unit(TREE)], T_TITLE);
+        assert_eq!(said(world), (Err(refused(follows)), 0), "{statement}");
+    }
+    let (branch, none) = (refused(Some("refs/heads/main")).to_string(), refused(None).to_string());
+    for said in [&branch, &none] {
+        assert!(said.contains(E) && said.contains(TREE) && said.contains("nothing was published"), "{said}");
+    }
+    assert!(branch.contains("refs/heads/main") && branch.contains("a commit") && branch.contains(&format!("`skep sync {TREE}`")) && branch.contains("end the following"), "{branch}");
+    assert!(none.contains("a change of the project") && none.contains("cannot begin one yet") && !none.contains("skep sync"), "{none}");
+}
+
+/// What is no file of a published project of one's own stops nothing
+/// (CHANGE-SETS-1218): a page that a private look holds; one that a project given
+/// up before its state left; one that another account's tree names; and a link in
+/// the project that leads to the page and is no path link.
+#[test]
+fn a_page_that_no_project_of_ones_own_holds_is_published_as_before() {
+    let theirs = "1.0.2.0.9";
+    let passes = |what: &str, world: World| {
+        let (_, _, _, _, p) = publisher_over(world);
+        enumerate(&p, &inputs()).unwrap_or_else(|fault| panic!("{what}: {fault}"));
+    };
+    let (mut world, path) = with_a_project(false, false);
+    world.typed(TREE, vec![iextent(OTHER_RECORD, 1, 1)], vec![unit(&path)], T_SNAPSHOT);
+    passes("a private look", world);
+    passes("a project given up with no state", with_a_project(true, false).0);
+
+    let (mut world, _) = World::base();
+    world.doc(theirs, true, "1.0.2", Vec::new());
+    let path = world.typed(theirs, vec![iextent(D, 1, 3)], vec![unit(E)], T_PATH);
+    world.typed(theirs, vec![iextent(D, 1, 1)], vec![unit(&path)], T_SNAPSHOT);
+    passes("another account's tree", world);
+
+    let (mut world, _) = World::base();
+    world.doc(TREE, true, ACCOUNT, Vec::new());
+    world.typed(DOC1, vec![unit(DOC1)], vec![unit(TREE)], T_TREE_DESIGNATION);
+    world.typed(TREE, vec![iextent(D, 1, 3)], vec![unit(E)], T_TITLE);
+    passes("a link of another kind", world);
 }
 
 /// A LOOK'S RECORD IS KNOWN BY ITS OWN FIRST WORD, before any link ties it to a
@@ -2354,7 +2452,7 @@ fn a_busy_region_read_is_reissued_and_halts_past_the_bound() {
     let (dialer, _, _, _, p) = publisher_over(world);
     dialer.world().busy = 2;
     let e = enumerate(&p, &inputs()).expect("reissued");
-    assert_eq!(e.frames[5], ("find_links_v", 3), "two refusals and the answer");
+    assert_eq!(e.frames[6], ("find_links_v", 3), "two refusals and the answer");
     dialer.world().busy = SCAN_BUSY_REISSUES as usize + 1;
     assert_eq!(enumerate(&p, &inputs()).unwrap_err(), Fault::Busy);
     // `history_busy` at the same door: the panel's first metadata read
@@ -8301,7 +8399,7 @@ fn the_lines_around_new_words_cost_a_build_one_read() {
         let (e, panel) = enumeration_and_panel(&p, &inputs);
         let door = Door::new(p.board, p.token);
         let Built::Request(_) = request::build_with(&door, &p, &inputs, &e, &panel, &Confirmed::default()).expect("built") else { panic!("built") };
-        assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 2), ("lines", 1), ("price", 1)], "{n} new stretches");
+        assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 2), ("project_file", 1), ("lines", 1), ("price", 1)], "{n} new stretches");
     }
 }
 

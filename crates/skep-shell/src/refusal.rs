@@ -238,6 +238,14 @@ impl Name {
     /// at the confirm, nothing sent; the detail names the `draft` and the
     /// `tree`, `null` where no link of the board's says which that is.
     pub const TREE_RECORD: Name = Name("tree_record");
+    /// The document that the publication would add a version to is a file of a
+    /// published project of the same account, which goes out with its project alone.
+    ///
+    /// The library's `Fault::FileOfAProject`, at the open, at each read again and at
+    /// the confirm, nothing sent; the detail names the `doc`, the `project`, the
+    /// branch it `follows`, `null` where it follows none, and in `why` the words that
+    /// say what comes first.
+    pub const PROJECT_FILE: Name = Name("project_file");
     /// A board answer the publication's reader cannot read.
     ///
     /// Brief 1's `Fault::Shape`; the detail names the frame's `op` and the

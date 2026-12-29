@@ -1171,9 +1171,10 @@ fn every_journal_refusal_the_feeds_open_meets_is_said_in_the_kernels_words() {
     // The hole the walk's fence left is said once at the reopen, and no
     // refusal is: nothing is uncovered, nothing asked of the journal.
     let hole = format!(
-        "open: the change feed's files hold no line at or below position {fence}: an earlier \
-         build's compaction, or a walk the journal refused, left the fence there; /changes \
-         answers 410 history_reclaimed for every since below position {head}, the first line held"
+        "open: the change feed can tell nothing at or below position {fence}: an earlier build's \
+         compaction, or a walk the journal refused, left the fence there, and what the files \
+         still hold below it is served by no page; /changes answers 410 history_reclaimed for \
+         every since below position {fence}, and serves every row from position {head} on"
     );
     assert_eq!(said.iter().filter(|l| **l == hole).count(), 1, "the hole, said once:\n{all}");
     assert!(

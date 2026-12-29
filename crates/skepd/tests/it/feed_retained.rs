@@ -520,9 +520,10 @@ fn k4_a_hole_an_earlier_build_left_is_said_once_and_kept() {
         .expect(name);
     }
     let hole = format!(
-        "open: the change feed's files hold no line at or below position {fence}: an earlier \
-         build's compaction, or a walk the journal refused, left the fence there; /changes answers \
-         410 history_reclaimed for every since below position {first_held}, the first line held"
+        "open: the change feed can tell nothing at or below position {fence}: an earlier build's \
+         compaction, or a walk the journal refused, left the fence there, and what the files still \
+         hold below it is served by no page; /changes answers 410 history_reclaimed for every \
+         since below position {fence}, and serves every row from position {first_held} on"
     );
     for reopen in 0..2 {
         let sd = spawn(dir.path());

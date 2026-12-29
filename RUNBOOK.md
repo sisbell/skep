@@ -736,11 +736,13 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 
    Put back `commits.log` from the copy, whole, and start again.
 
-   A copy with no `feed-index.log`, or one cut short, loses nothing.
+   A copy with no `feed-index.log`, or one cut short, loses no row.
    The open rebuilds it while the board serves. Until the rebuild
    lands, `/changes` may refuse a page `503 feed_rebuilding`
-   (Restart, step 3). Where the copy holds a `feed-index.log`,
-   restoring it beside `commits.log` spares the rebuild.
+   (Restart, step 3). But who may see a bare entry at or below the
+   reclaim floor stands in that file alone. Without it, each such
+   entry is shown to everyone. So put back `feed-index.log` beside
+   `commits.log`, from the same copy.
 
    A copy taken while the daemon ran may hold lines past its own
    journal's head. The open drops them and keeps them as
@@ -1395,7 +1397,7 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
        says so once (Restart, step 3):
 
        ```
-       open: the change feed's files hold no line at or below position {fence}: an earlier build's compaction, or a walk the journal refused, left the fence there; /changes answers 410 history_reclaimed for every since below position {floor}, the first line held
+       open: the change feed can tell nothing at or below position {fence}: an earlier build's compaction, or a walk the journal refused, left the fence there, and what the files still hold below it is served by no page; /changes answers 410 history_reclaimed for every since below position {fence}, and serves every row from position {floor} on
        ```
 
        The fence is kept as found: nothing below it comes back.

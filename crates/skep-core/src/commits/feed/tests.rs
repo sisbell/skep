@@ -195,16 +195,18 @@ fn the_walks_sort_lines_and_the_opens_lines_render_the_ruled_words() {
          alone"
     );
     assert_eq!(
-        OpenHoleLine { fence: 2048, floor: Some(2049) }.to_string(),
-        "the change feed's files hold no line at or below position 2048: an earlier build's \
-         compaction, or a walk the journal refused, left the fence there; /changes answers 410 \
-         history_reclaimed for every since below position 2049, the first line held"
+        OpenHoleLine { fence: 2048, floor: Some(2051) }.to_string(),
+        "the change feed can tell nothing at or below position 2048: an earlier build's \
+         compaction, or a walk the journal refused, left the fence there, and what the files \
+         still hold below it is served by no page; /changes answers 410 history_reclaimed for \
+         every since below position 2048, and serves every row from position 2051 on"
     );
     assert_eq!(
         OpenHoleLine { fence: 2048, floor: None }.to_string(),
-        "the change feed's files hold no line at or below position 2048: an earlier build's \
-         compaction, or a walk the journal refused, left the fence there; no line is held above \
-         it"
+        "the change feed can tell nothing at or below position 2048: an earlier build's \
+         compaction, or a walk the journal refused, left the fence there, and what the files \
+         still hold below it is served by no page; /changes answers 410 history_reclaimed for \
+         every since below position 2048; no line is held above it yet"
     );
 }
 

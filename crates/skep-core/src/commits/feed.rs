@@ -2522,15 +2522,19 @@ impl std::fmt::Display for ClassificationRefusedLine {
 
 /// The open's line for the hole its files opened with.
 ///
-/// The words: `the change feed's files hold no line at or below position
+/// The words: `the change feed can tell nothing at or below position
 /// {fence}: an earlier build's compaction, or a walk the journal refused,
-/// left the fence there; /changes answers 410 history_reclaimed for every
-/// since below position {floor}, the first line held` — or, where no line
-/// stands above the fence, `…left the fence there; no line is held above
-/// it`. Said once per open where the fence stands above genesis, which this
-/// build keeps as it found it and never moves for the journal's
-/// reclamation. A pure value, pinned by `to_string()` in the unit suite;
-/// emitted under `Class::Open` by [`Feed::open`] once the files are closed.
+/// left the fence there, and what the files still hold below it is served
+/// by no page; /changes answers 410 history_reclaimed for every since
+/// below position {fence}, and serves every row from position {floor} on` —
+/// or, where no line stands above the fence, `…for every since below position
+/// {fence}; no line is held above it yet`. The fence and the first line
+/// held are two positions: a `since` between them is answered
+/// ([`CommitsLog::admits_since`]). Said once per open where the fence
+/// stands above genesis, which this build keeps as it found it and never
+/// moves for the journal's reclamation. A pure value, pinned by
+/// `to_string()` in the unit suite; emitted under `Class::Open` by
+/// [`Feed::open`] once the files are closed.
 struct OpenHoleLine {
     fence: u64,
     floor: Option<u64>,
@@ -2540,17 +2544,15 @@ impl std::fmt::Display for OpenHoleLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the change feed's files hold no line at or below position {}: an earlier build's \
-             compaction, or a walk the journal refused, left the fence there; ",
-            self.fence
+            "the change feed can tell nothing at or below position {}: an earlier build's \
+             compaction, or a walk the journal refused, left the fence there, and what the files \
+             still hold below it is served by no page; /changes answers 410 history_reclaimed for \
+             every since below position {}",
+            self.fence, self.fence
         )?;
         match self.floor {
-            Some(floor) => write!(
-                f,
-                "/changes answers 410 history_reclaimed for every since below position {floor}, \
-                 the first line held"
-            ),
-            None => f.write_str("no line is held above it"),
+            Some(floor) => write!(f, ", and serves every row from position {floor} on"),
+            None => f.write_str("; no line is held above it yet"),
         }
     }
 }

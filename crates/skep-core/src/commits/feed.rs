@@ -3113,9 +3113,12 @@ impl Inner {
     /// THE EXEMPTION, as the link-sets design §5.7 widens PUB-6.47's: a row
     /// keeps its `attest` where THE PREIMAGE NAMES NO MEMBER THE REDUCTION
     /// WITHHOLDS. The shot's preimage is the member, the runs by value and
-    /// the base, never `D` — the records ride outside it — so a reader of
-    /// the member composes it from public reads alone, and the signature
-    /// confirms nothing about the draft. A home mint's preimage is its
+    /// the base — the records ride outside it — and, at a first publication,
+    /// the edition claim's origin, which is `D`'s own address and public by
+    /// the deposit that names it: so a reader of the member composes all that
+    /// a shot signs from public reads alone (SIGNED-OPS-1450), and the
+    /// signature confirms nothing the reader could not already read. A home
+    /// mint's preimage is its
     /// parent account over an empty body, never the mailbox its commit
     /// creates beside it (M3's mailbox rule), so a reader of the home
     /// composes it from the home's `effective_owner` alone, and the

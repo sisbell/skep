@@ -727,8 +727,9 @@ impl Commits {
     /// is read: `/health`'s `conditions` member and the standing line's
     /// clause, the two readers outside the door, so the operator stream and
     /// the wire say one fact. Empty on a healthy board. A refusal is no
-    /// halt: `halted_at` stands beside this as today, and a halted board's
-    /// producers stand refused `poisoned` here beside it.
+    /// halt: `halted_at` stands beside this, and of a halted board's
+    /// producers the one that shoots after the halt stands refused `poisoned`
+    /// here beside it, one that has had no shot due since standing in nothing.
     ///
     /// [`halted_at`]: Commits::halted_at
     pub fn producer_refusals(&self) -> Vec<ProducerRefusal> {
@@ -1211,11 +1212,13 @@ impl Commits {
     /// Once the write path has halted (the module doc; SO-I5 (d)), none of
     /// it: `execute` never runs, and the answer is M10's `Poisoned` (`Halt`),
     /// built as M10 builds it, so the bytes are M10's own. Being this door's,
-    /// the refusal follows the write sequence's admission — and the
-    /// credential memo's recall — and precedes M10's whole `execute`, its
-    /// retry memo included: a plain write repeated after its ack was lost
-    /// meets the halt and not its original ack. A guest's write never reaches
-    /// the door, and M10 refuses it `Unauthenticated`, committing nothing.
+    /// the refusal follows the write sequence's admission and whatever that
+    /// sequence answers from a memo ahead of the door — the credential memo's
+    /// recall, and the plain sequence's of a write repeated after its ack was
+    /// lost, which so gets its original ack on a halted board — and precedes
+    /// M10's whole `execute`: a repeat no memo answers meets the halt. A
+    /// guest's write never reaches the door, and M10 refuses it
+    /// `Unauthenticated`, committing nothing.
     ///
     /// **And the kernel's own halt** (m10), told from the write path's by the
     /// arm it comes through: the attest halt returns above, before `execute`,
@@ -2689,11 +2692,12 @@ pub fn write_meta(op: &Op) -> Option<FrameMeta> {
             // The record's home and the target link's home (PUB-6.46): a
             // retraction lands at its target, so a draft-homed record
             // against a public link shows to a guest as the target's entry.
-            // A set, each document once — a same-home retraction reduces to
-            // one name identically, and the entry alone distinguishes
-            // nothing. `document_of` is address arithmetic (PUB-6.38); a
-            // target with no document is not a link a committed nullify
-            // could have named, and contributes nothing.
+            // A set, each document once, so a guest's `docs` of the one read
+            // as a same-home retraction's do. On a claimed board the row's
+            // `attest` tells them apart: a row that lost a document to its
+            // class's mask serves none (SO-I5 (e)). `document_of` is address
+            // arithmetic (PUB-6.38); a target with no document is not a link
+            // a committed nullify could have named, and contributes nothing.
             let mut docs = vec![home.clone()];
             if let Some(t) = document_of(target) {
                 if &t != home {

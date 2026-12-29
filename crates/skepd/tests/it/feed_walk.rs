@@ -26,11 +26,10 @@
 //! * T9 — the walk's death: the catch's line once, the board serving, the
 //!   region refused, a write admitted, the standing line's clause, and a
 //!   reopen walking again.
-//! * T10 — a checkpoint during the walk: no file is written and no fence
-//!   moves, line 25 saying what the feed holds; the landing's fence is the
-//!   walk's own, the journal having refused the boundaries the checkpoint
-//!   reclaimed, written after every line the file held, positions below it
-//!   `410 history_reclaimed` with the floor, those above served.
+//! * T10 — a checkpoint during the walk: no file is written, no fence
+//!   moves, and the journal the region is walked from stays, line 25 saying
+//!   so; the landing takes in every position of the region, and the next
+//!   checkpoint gives up what was held back for it.
 //! * T11 — a derived file's landing rewrite refused before its rename: said
 //!   once with the fence the file stands at, the file stopped there, the
 //!   walk's landing after it, the feed served from memory.
@@ -56,9 +55,9 @@
 //!   pends the rest, serves at once, and lands them once each.
 //! * T16 — a supervisor restarting before the sort finishes sees `/health`
 //!   each time, and the sort completes across the restarts.
-//! * T17 — a checkpoint during the sort rewrites nothing and moves no
-//!   fence; the positions it reclaimed land unclassified, served to every
-//!   class.
+//! * T17 — a checkpoint during the sort rewrites nothing, moves no fence and
+//!   gives up nothing the set is sorted from; every position lands
+//!   classified, none shown to a class that may not see it.
 //! * T18 — a torn log and a lost index pend together: one walk, one landing
 //!   with a line per file, the pages as never lost.
 //!
@@ -89,7 +88,7 @@ static HOLD: Mutex<()> = Mutex::new(());
 /// How long a claim waits on a line, a landing or a wedge: a walk over a
 /// test-sized region is milliseconds; a minute is the room machine weather
 /// gets.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// The claimed board's head as the claim leaves it: the registry seed's
 /// commits (`common::SEED_HEAD`), the ceremony's five and `H.1`'s two, the
@@ -100,7 +99,7 @@ const CLAIMED_HEAD: u64 = SEED_HEAD + 23;
 
 /// The hold, taken for a test's span and RELEASED at its end, pass or
 /// fail, so a red leaves no later walk parked.
-struct Held(#[allow(dead_code)] MutexGuard<'static, ()>);
+pub(crate) struct Held(#[allow(dead_code)] MutexGuard<'static, ()>);
 
 impl Drop for Held {
     fn drop(&mut self) {
@@ -108,7 +107,7 @@ impl Drop for Held {
     }
 }
 
-fn hold() -> Held {
+pub(crate) fn hold() -> Held {
     Held(HOLD.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
@@ -225,7 +224,7 @@ fn spawn_under_the_hold(dir: &Path) -> Skepd {
 
 /// Release the hold and wait for the landing: the region landed, the set
 /// sorted and the four files rewritten.
-fn release_and_land(sd: &Skepd) {
+pub(crate) fn release_and_land(sd: &Skepd) {
     Daemon::release_the_feed_walk();
     wait_until("the walk's landing", PATIENCE, || !sd.daemon().feed_walk_pending());
 }
@@ -773,7 +772,8 @@ fn the_walks_death_is_said_once_and_the_board_serves_with_the_region_pending() {
          the feed walk; positions ({low}, {head}] stay uncovered — /changes refuses pages into \
          them until a restart, which walks again; until that restart commits.log takes no line: \
          every write since this open is held in memory alone, and the restart's walk re-covers \
-         each as a bare entry, its key and its time lost — restart soon"
+         each as a bare entry, its key and its time lost, the journal held back for that walk and \
+         growing — restart soon"
     );
     wait_until("the catch's line", PATIENCE, || !lines_with(&sd, "failure: the feed walk ended").is_empty());
     assert_eq!(lines_with(&sd, "failure: the feed walk ended"), std::slice::from_ref(&ended), "FINDING (row 41)");
@@ -852,22 +852,41 @@ fn two_checkpoints_and_three_commits_above(dir: &Path) -> (u64, u64, u64) {
     (a, b, head)
 }
 
-/// T10 — A CHECKPOINT DURING THE WALK DOES NOT REWRITE THE FILE (§3.3
-/// step 2: "a checkpoint landing meanwhile moves the floor and
-/// `walk_min_since` drops what the journal reclaimed"). A board with two
-/// checkpoints, A then B, inside what becomes the region; the walk held, a
-/// third checkpoint serviced as the checkpoint thread services one — the
-/// floor moves to B — and the file's bytes do not change, no fence moves
-/// at the checkpoint, and a page into the region stays refused
-/// retry-class; the landing's fence is the walk's own, the journal having
-/// refused the boundaries below B: written after the lines the file held,
-/// every one kept, positions below B answer `410 history_reclaimed` naming
-/// B as the floor, B itself and everything above serve.
+/// The checkpoints in `dir`, by position.
+pub(crate) fn checkpoints_in(dir: &Path) -> Vec<u64> {
+    let mut kept: Vec<u64> = std::fs::read_dir(dir)
+        .expect("read the board")
+        .filter_map(|e| e.expect("an entry").file_name().to_str()?.strip_prefix("checkpoint.")?.parse().ok())
+        .collect();
+    kept.sort_unstable();
+    kept
+}
+
+/// The landing line of the checkpoint at `at`.
+fn landing_line(sd: &Skepd, at: u64) -> String {
+    let landed = format!("landing: checkpoint at position {at} landed");
+    sd.daemon()
+        .checkpoint_lines()
+        .into_iter()
+        .rfind(|line| line.starts_with(&landed))
+        .expect("the checkpoint's landing line")
+}
+
+/// T10 — A CHECKPOINT DURING THE WALK KEEPS WHAT THE WALK READS (§3.3 step
+/// 2). A board with two checkpoints, A then B, inside what becomes the
+/// region; the walk held, a third checkpoint serviced as the checkpoint
+/// thread services one. The file's bytes do not change, no fence moves, a
+/// page into the region stays refused retry-class, and A stays beside the
+/// two checkpoints the settings name, the journal above it with it, line 25
+/// saying so and why. So the landing walks the region whole: no boundary
+/// refused, no fence written, every position from the claim on served as it
+/// was before the tear. The next checkpoint gives A up.
 #[test]
 fn a_checkpoint_during_the_walk_defers_its_rewrite_to_the_landing() {
     let _held = hold();
     let dir = tempfile::tempdir().expect("tempdir");
     let (a, b, head) = two_checkpoints_and_three_commits_above(dir.path());
+    let positions_held = positions(&json(&pages_of(dir.path()).owner));
     let low = a + 1;
     tear_to(dir.path(), low);
 
@@ -884,81 +903,61 @@ fn a_checkpoint_during_the_walk_defers_its_rewrite_to_the_landing() {
     let doc = acked_addr(&op(port, Some(&owner), &format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#)));
     rotate_a_segment(port, &owner, &doc);
     sd.daemon().service_the_checkpoint_now();
-    let floor = sd.daemon().newest_checkpoint().expect("a third checkpoint landed").seq;
-    assert!(floor.0 > head, "the third checkpoint lies above the head");
+    let third = sd.daemon().newest_checkpoint().expect("a third checkpoint landed").seq.0;
+    assert!(third > head, "the third checkpoint lies above the head");
     assert_eq!(
         std::fs::read(dir.path().join("commits.log")).expect("read"),
         as_opened,
-        "FINDING: the checkpoint's compaction rewrote the file under the pending region"
+        "FINDING: the checkpoint rewrote the file under the pending region"
     );
     assert!(sd.daemon().feed_pending_region().is_some(), "still pending");
-    // Line 25 says what the feed holds — every line from position
-    // `SEED_FIRST_AT` — and never that anything compacted or waits on the
-    // landing: the feed's files are kept whole, and a landing moves nothing
-    // of them.
-    let landed = format!("landing: checkpoint at position {} landed", floor.0);
-    let line_25 = sd
-        .daemon()
-        .checkpoint_lines()
-        .into_iter()
-        .rfind(|line| line.starts_with(&landed))
-        .expect("the third checkpoint's landing line");
+    assert_eq!(checkpoints_in(dir.path()), [a, b, third], "A stays: the region is walked from it");
+    // Line 25 says how far the feed's lines on file reach, and what the
+    // landing held back for the region.
+    let line_25 = landing_line(&sd, third);
     assert!(
         line_25.contains(&format!(
-            "; the change feed holds every line from position {SEED_FIRST_AT}: commits.log "
+            "; the change feed holds every line from position {SEED_FIRST_AT} to position \
+             {region_low}, and none on file above it yet: commits.log "
         )),
         "line 25 says what the feed holds: {line_25}"
     );
-    assert!(!line_25.contains("compacted below"), "no file was compacted: {line_25}");
-    assert!(!line_25.contains("wait on the walk"), "no file waits on the landing: {line_25}");
-    // No fence moves at a checkpoint: a page from A reaches the pending
-    // region and is refused retry-class, as every page into it is, and the
-    // feed holds its lines below A as ever.
+    assert!(
+        line_25.contains(&format!("; HELD BACK: checkpoint.{a} and "))
+            && line_25.contains(&format!(
+                "the change feed is still being rebuilt over positions ({region_low}, {head}], and \
+                 what is held goes as that ends"
+            )),
+        "…and what stays for it: {line_25}"
+    );
     let (st, v) = changes(port, Some(&owner), &format!("since={}", a));
     assert_eq!((st, v["error"].as_str()), (503, Some("feed_rebuilding")), "into the region: {v}");
     let (st, v) = changes(port, Some(&owner), &format!("since={}", b - 1));
-    assert_eq!((st, v["error"].as_str()), (503, Some("feed_rebuilding")), "from the floor, into the region: {v}");
+    assert_eq!((st, v["error"].as_str()), (503, Some("feed_rebuilding")), "from B, into the region: {v}");
 
     // The pruner's own landing line on the record before the walk's.
     after_the_first_pass(&sd);
     release_and_land(&sd);
     let landing = walk_landings(&sd);
     let (walked, unclassified, ms) = landing_figures(&landing[0]);
-    assert_eq!(
-        unclassified, 1,
-        "B, the floor's own boundary, is proved from the base embodying it and unclassifiable: \
-         {landing:?}"
-    );
-    assert!(
-        landing[0].ends_with(&format!(
-            "; the fence stands at position {}: /changes answers 410 history_reclaimed for every \
-             since below it",
-            b - 1
-        )),
-        "the landing says the fence the checkpoint moved inside the region: {landing:?}"
-    );
-    // B, the three mints above it and the cadence head the checkpoint
-    // triggered (its draft insert and its publish): six boundaries, no
-    // more than the positions from B to the head.
-    assert!((4..=head - b + 1).contains(&walked), "B and every boundary above it to the head: {landing:?}");
+    assert_eq!(unclassified, 0, "every boundary is classified: {landing:?}");
+    assert!(!landing[0].contains("the fence stands at"), "no fence is written: {landing:?}");
     println!("feed walk over a bulk-written world: {walked} boundaries in {ms} ms ({:.0} ms per boundary)", ms as f64 / walked as f64);
-    // The landing keeps every line the file held and writes the walk's
-    // fence after them — the journal refused the boundaries below B once
-    // the third checkpoint reclaimed them — then the landed lines.
     let text = std::fs::read(dir.path().join("commits.log")).expect("commits.log");
     assert!(text.starts_with(&as_opened), "the torn file's own lines first, verbatim");
+    assert!(!text.windows(9).any(|w| w == b"min_since"), "no fence");
+    let served = positions(&json(&owner_feed_bytes(port, 0)));
     assert!(
-        text[as_opened.len()..].starts_with(format!("{{\"min_since\":{}}}\n", b - 1).as_bytes()),
-        "the landing's fence is the walk's own, after the kept lines: {}",
-        String::from_utf8_lossy(&text)
+        served.starts_with(&positions_held),
+        "every position served before the tear is served again: {served:?} against {positions_held:?}"
     );
-    let (st, v) = changes(port, Some(&owner), &format!("since={}", b - 2));
-    assert_eq!((st, v["error"].as_str(), v["floor"].as_u64()), (410, Some("history_reclaimed"), Some(b)), "{v}");
-    let (st, v) = changes(port, Some(&owner), &format!("since={}", b - 1));
-    assert_eq!(st, 200, "{v}");
-    let served = positions(&v);
-    assert_eq!(served.first(), Some(&b), "the floor itself serves: {served:?}");
-    assert!(served.contains(&head), "and the feed runs past the head: {served:?}");
+
+    commit(port, &owner);
+    sd.daemon().service_the_checkpoint_now();
+    let fourth = sd.daemon().newest_checkpoint().expect("a fourth checkpoint landed").seq.0;
+    assert_eq!(checkpoints_in(dir.path()), [third, fourth], "the next checkpoint gives A and B up");
+    let line_25 = landing_line(&sd, fourth);
+    assert!(!line_25.contains("HELD BACK"), "{line_25}");
     sd.shutdown();
 }
 
@@ -1383,27 +1382,23 @@ fn a_supervisor_restarting_before_the_sort_finishes_sees_health_each_time_and_th
     sd.shutdown();
 }
 
-/// T17 — A CHECKPOINT DURING THE SORT MOVES NOTHING OF THE FEED. T10's
+/// T17 — A CHECKPOINT DURING THE SORT KEEPS WHAT THE SORT READS. T10's
 /// board — two checkpoints, A then B, inside what becomes the set — its
 /// tail above A bared and its index lost; the walk held, a third checkpoint
-/// serviced as the checkpoint thread services one: the floor moves to B,
-/// and `commits.log` and the four derived files do not change by a byte;
-/// line 25 says what the feed holds; no fence moves, the set stays whole,
-/// and a page into it stays refused retry-class. Released, the sort lands
-/// every position: those the reclamation put below B, and B itself, proved
-/// from the base embodying it, the journal refuses to classify — said once
-/// with their count — and each is served to every class, its position
-/// alone, no index record naming it; the log as the open found it, appended
-/// to, no fence written.
+/// serviced as the checkpoint thread services one: `commits.log` and the
+/// four derived files do not change by a byte, no fence moves, the set stays
+/// whole, a page into it stays refused retry-class, and A stays with the
+/// journal above it, line 25 saying so. Released, the sort classifies every
+/// position: nothing refused, an index record for each, and every class's
+/// pages as the board served them before the index was lost — so no bare row
+/// is shown to a class that may not see it.
 #[test]
 fn a_checkpoint_during_the_sort_defers_its_rewrite_to_the_landing() {
     let _held = hold();
     let dir = tempfile::tempdir().expect("tempdir");
     let (a, b, head) = two_checkpoints_and_three_commits_above(dir.path());
-    // The tail above A bared by a reopen's walk — the floor stands at A, so
-    // no page from 0 is read here — then the index lost.
-    tear_to(dir.path(), a + 1);
-    spawn(dir.path()).shutdown();
+    // The tail above A bared by a reopen's walk, then the index lost.
+    let before = bare_the_tail(dir.path(), a + 1);
     lose_the_index(dir.path());
 
     let sd = spawn_holding_the_walk(dir.path());
@@ -1423,8 +1418,8 @@ fn a_checkpoint_during_the_sort_defers_its_rewrite_to_the_landing() {
     ));
     rotate_a_segment(port, &owner, &doc);
     sd.daemon().service_the_checkpoint_now();
-    let floor = sd.daemon().newest_checkpoint().expect("a third checkpoint landed").seq;
-    assert!(floor.0 > head, "the third checkpoint lies above the head");
+    let third = sd.daemon().newest_checkpoint().expect("a third checkpoint landed").seq.0;
+    assert!(third > head, "the third checkpoint lies above the head");
     for (name, before) in DERIVED.iter().zip(&as_opened) {
         assert_eq!(
             &std::fs::read(dir.path().join(name)).expect(name),
@@ -1440,74 +1435,47 @@ fn a_checkpoint_during_the_sort_defers_its_rewrite_to_the_landing() {
         "FINDING (F8): commits.log was rewritten under the pending set, not appended to"
     );
     assert!(sd.daemon().feed_walk_pending(), "still pending");
-    let landed = format!("landing: checkpoint at position {} landed", floor.0);
-    let line_25 = sd
-        .daemon()
-        .checkpoint_lines()
-        .into_iter()
-        .rfind(|line| line.starts_with(&landed))
-        .expect("the third checkpoint's landing line");
+    assert_eq!(checkpoints_in(dir.path()), [a, b, third], "A stays: the set is sorted from it");
+    let line_25 = landing_line(&sd, third);
     assert!(
         line_25.contains(&format!(
             "; the change feed holds every line from position {SEED_FIRST_AT}: commits.log "
         )),
         "line 25 says what the feed holds: {line_25}"
     );
-    assert!(!line_25.contains("compacted below"), "no file was compacted: {line_25}");
-    assert!(!line_25.contains("wait on the walk"), "no file waits on the landing: {line_25}");
-    // No fence moves at a checkpoint, and the set stays whole: a page from
-    // A reaches the set and is refused retry-class.
+    assert!(
+        line_25.contains(&format!("; HELD BACK: checkpoint.{a} and "))
+            && line_25.contains("the change feed is still being rebuilt over "),
+        "…and what stays for the set: {line_25}"
+    );
+    // The set stays whole: a page from A reaches it and is refused
+    // retry-class.
     let (st, v) = changes(port, Some(&owner), &format!("since={a}"));
     assert_eq!((st, v["error"].as_str()), (503, Some("feed_rebuilding")), "into the set: {v}");
     assert_eq!(sd.daemon().feed_pending_set(), set, "the set is whole: nothing drops it");
-    let below_the_floor: Vec<u64> = set.iter().copied().filter(|&at| at <= b).collect();
-    let (st, v) = changes(port, Some(&owner), &format!("since={}", b - 1));
-    assert_eq!(
-        (st, v["error"].as_str()),
-        (503, Some("feed_rebuilding")),
-        "from the floor, reaching the set: {v}"
-    );
 
     release_and_land(&sd);
-    // No region pended, so no fence is written and the log is as it stood,
-    // appended to: the positions the journal refused to classify — those
-    // the third checkpoint reclaimed below B, and B itself, proved from the
-    // base embodying it — are landed unclassified, served to every class,
-    // and no index record names them; the refusal is said once with their
-    // count and the first of them.
     let text = std::fs::read(dir.path().join("commits.log")).expect("commits.log");
     assert!(text.starts_with(&log_as_opened), "the log as the open found it, appended to");
     assert!(!text.windows(9).any(|w| w == b"min_since"), "no fence: no region pended");
+    let refused = lines_with(&sd, "failure: feed-index.log: the journal refused to classify ");
+    assert!(refused.is_empty(), "nothing the checkpoint kept is refused: {refused:?}");
     let records = index_records(dir.path());
     assert!(
-        records.iter().all(|at| !below_the_floor.contains(at)),
-        "no index record names a refused position: {records:?} against {below_the_floor:?}"
+        set.iter().all(|at| records.contains(at)),
+        "an index record for every position of the set: {records:?} against {set:?}"
     );
-    assert!(
-        records.iter().any(|&at| at < a) && records.iter().any(|&at| at > b),
-        "the records below A, re-derived from their lines, and those sorted above B: {records:?}"
-    );
-    let refused = lines_with(&sd, "failure: feed-index.log: the journal refused to classify ");
-    assert_eq!(refused.len(), 1, "the refusal, said once: {refused:?}");
-    assert!(
-        refused[0].contains(&format!(
-            "the journal refused to classify {} bare positions, the first at position {} (",
-            below_the_floor.len(),
-            below_the_floor[0]
-        )),
-        "every position the reclamation put below B, and B itself: {refused:?}"
-    );
-    let (st, v) = changes(port, Some(&owner), &format!("since={a}"));
-    assert_eq!(st, 200, "{v}");
-    let served = positions(&v);
-    assert!(
-        below_the_floor.iter().all(|at| served.contains(at)),
-        "every refused position serves, bare: {served:?} against {below_the_floor:?}"
-    );
-    assert!(
-        served.contains(&b) && served.contains(&head),
-        "and the feed runs to the head: {served:?}"
-    );
+    // The rows the board served before are served as they were, each class
+    // seeing what it saw; the writes since stand above them.
+    for (token, was) in [(Some(owner.as_str()), &before.owner), (None, &before.guest)] {
+        let was = json(was);
+        let (st, now) = changes(port, token, "since=0&limit=4096");
+        assert_eq!(st, 200, "{now}");
+        let rows = |v: &Value| v["changes"].as_array().expect("changes").clone();
+        let now: Vec<Value> =
+            rows(&now).into_iter().filter(|row| row["at"].as_u64() <= Some(head)).collect();
+        assert_eq!(now, rows(&was), "a class's rows through the head, as before the loss");
+    }
     sd.shutdown();
 }
 

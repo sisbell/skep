@@ -106,8 +106,11 @@
 //! `commits.log` — the wire-v6 commit-metadata sidecar — its four derived
 //! sidecars (`feed-index.log`, `feed-offsets.log`, `feed-masked.log`,
 //! `feed-streams.log`; wire v7.8, PUB-7.19), the attest store
-//! `feed-attest.log` (wire v7.11; signed ops), and, transiently while any
-//! of them is compacted, its `.compact` twin.
+//! `feed-attest.log` (wire v7.11; signed ops), and beside any of them,
+//! transiently, its `.compact` twin while it is rewritten and an empty
+//! `.unsafe` note while the disk is waited for, which stays where a wait
+//! failed until a start has written the file anew. The kernel leaves the
+//! same note beside a checkpoint whose name the disk may not hold.
 //! None persists anything about the world (two daemons replaying one
 //! journal still converge byte-identically): the sidecar is the daemon's
 //! own testimony about when and for whom it committed, the same standing

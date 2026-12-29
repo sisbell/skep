@@ -39,8 +39,8 @@
 //! edge they lie above and the floor, or above the floor where the journal
 //! refused the rebuild — save where the open witnesses that the cut took no
 //! signature at all, which it then says in place of a side: the cut is one
-//! torn coverage fence alone, the open's own cut short before its sync, or
-//! the board is unclaimed and attests no write. The edge is the greatest of
+//! torn coverage fence alone, an open's own with nothing after it, or the
+//! board is unclaimed and attests no write. The edge is the greatest of
 //! what the open can witness: the last trusted position, the file being
 //! position-ordered; the position before the one a torn line at the file's
 //! end names, where its `at` stands whole; the board term's, at or below
@@ -72,37 +72,39 @@
 //! an unattested commit, so the reopen after a run of unattested commits
 //! loads no base for the store.
 //!
-//! **Durable before the next commit, and a failed line halts writes**
-//! (SO-I5 (d): no signature the board keeps is lost by a crash, a power loss or
-//! a failed write). The checkpoint that reclaims a position's journal segment
-//! is triggered by a later commit than the position's own and runs on the
-//! daemon's checkpoint thread — the kernel's cadence crosses within a commit
-//! and sets the flag that thread services, the thread notified after that
-//! commit's record step, and the backstop running inline within the later
-//! commit itself — and it reclaims only below the oldest checkpoint the kernel
-//! retains, which is strictly below the root it embodies; and every commit
-//! opens after the previous write's record step, under the write path's
-//! serialization lock. So the record step syncs the line before it returns —
-//! [`AttestStore::record`] appends it under the feed's lock, owing its sync
-//! ([`LineFile::append_owing_sync`]), and the feed makes it durable through the
-//! file's own [`SyncHandle`] once that lock is released, under the
-//! serialization guard the record step holds (`Feed::record`), so no page or
-//! `/health` probe waits on the fsync — and the line is on disk before any
-//! commit that could take the journal's copy away can begin; the open syncs
-//! what it rebuilt before the first commit, for the same reason. The four
-//! derived files' appends are not synced: what they lose, the next open
-//! re-derives. A write or a sync that fails stops this file as a failed
-//! append stops theirs, and — the file being primary where theirs are
+//! **Safe before the journal's copy goes, and a failed line halts writes**
+//! (SO-I5 (d): no signature the board keeps is lost by a crash, a power loss
+//! or a failed write). A line is written at its commit's record step and is
+//! not waited for there: the commit's own marker, which the write did wait
+//! for, holds the same signature. What takes the marker away is a landing —
+//! a checkpoint that has its name — which reclaims the journal's closed
+//! segments up to the oldest checkpoint it keeps. From a board's second
+//! landing on that is an older one than its own; at the first landing, and
+//! at every one under a retention of one, it is the landing's own, so a
+//! landing can reach every marker written before it. So each landing waits
+//! for this file before it gives anything up, and gives up no marker above
+//! what the wait made safe (`safe.rs`, which holds the rule for the feed's
+//! files and what a wait that fails leaves in doubt). A loss of power then
+//! takes no line the journal cannot give back: it may leave the file torn in
+//! its midst, each line written since the last landing whole, torn or gone,
+//! and the open cuts it at the first and writes back what it cut. The four
+//! derived files' appends are waited for no more than this one's: what they
+//! lose, the next open re-derives. A write that fails stops this file as a
+//! failed append stops theirs, and — the file being primary where theirs are
 //! projections — it halts the write path: the record answers
 //! [`super::AttestStoreFailed`], and the daemon refuses every later write
-//! until a restart, since any commit could trigger the checkpoint that
-//! deletes the journal copy the lost line depends on. The restart's open
-//! rebuilds the line from the journal, which the halt kept.
+//! until a restart, so that no line lands after a missing one and the fence
+//! passes over no hole, the rebuild being sound because what is missing is
+//! always the file's tail. The restart's open rebuilds the line from the
+//! journal, which no landing meanwhile gave up. A wait that fails halts
+//! nothing: every line was written, and the journal keeps what is in doubt.
 //!
 //! What keeps the class is this card's privacy: [`AttestStore`]'s file is its
-//! own, and nothing rewrites it but [`LineFile::open`]'s purge of the lines
-//! above the head — another journal's — which copies every entry line of
-//! this journal verbatim, so no other card can compact it.
+//! own, and two acts alone rewrite it, each at an open and each copying every
+//! entry line of this journal verbatim — [`LineFile::open`]'s purge of the
+//! lines above the head, another journal's, and the rewrite of a file whose
+//! last wait failed ([`AttestStore::write_anew`]) — so no other card can
+//! compact it.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -119,11 +121,11 @@ use skep_util::notice::Class;
 
 use super::super::board_term;
 use super::super::sidecar::{
-    CommitMeta, CommitsLog, Cut, CutHead, EntryLines, ForeignLinesLine, IoCause, KeptName,
-    SIDECAR_FILE,
+    read_again, CommitMeta, CommitsLog, Cut, CutHead, EntryLines, FileNow, ForeignLinesLine,
+    IoCause, KeptName, SIDECAR_FILE,
 };
 use super::super::Lines;
-use super::derived::{LineFile, OwedSync, SyncHandle};
+use super::derived::LineFile;
 use super::{AttestStoreFailed, AttestStoreFigures, LogLines};
 use crate::codec::parse_lower_hex_bytes;
 
@@ -168,18 +170,16 @@ pub(super) struct AttestStore {
 }
 
 impl AttestStore {
-    /// Opens the store beside the replayed `log`, and its file's sync handle.
+    /// Opens the store beside the replayed `log`.
     ///
     /// It replays every line at or below the head, a line at a time, holding
     /// resident the window's slots alone — the lines below the feed's
     /// resident window are read past and stay in the file, untouched, read
     /// by position when a page reaches them — then rebuilds the missing tail
     /// from the journal's markers in one scan, writing back every slot of a
-    /// position the log holds above its fence, then fences at the head and
-    /// syncs, so every line the open rebuilt is on disk before the first
-    /// commit can begin (SO-I5 (d)). Beside the store it answers the file's
-    /// [`SyncHandle`], duplicated once the replay is done: what the record
-    /// step makes each line durable through, off the feed's lock.
+    /// position the log holds above its fence, then fences at the head. What
+    /// it wrote back is waited for at the first landing, as every line is: the
+    /// journal it came from stands until then (SO-I5 (d); `safe.rs`).
     ///
     /// A served position's line this daemon cannot read (a tag of no
     /// signature, a blob of none, hex it did not write) is counted and not
@@ -253,8 +253,8 @@ impl AttestStore {
     ///
     /// Every failure names its file, the kind kept (`operations.md` §1.1 row
     /// 2): this file's — the replay's through `LineFile::open`; the rebuilt
-    /// lines' appends, the fence, the sync, the size and the handle's
-    /// duplication through one closure here — and `commits.log`'s, the read
+    /// lines' appends, the fence and the size through one closure here — and
+    /// `commits.log`'s, the read
     /// a loss line's span takes ([`LogWitness::read`]), fatal as every read
     /// of that file at the open is, never a span read as one holding no
     /// signature (SP-14).
@@ -263,7 +263,7 @@ impl AttestStore {
         engine: &Engine,
         log: &CommitsLog,
         lines: &Lines,
-    ) -> io::Result<(AttestStore, SyncHandle)> {
+    ) -> io::Result<AttestStore> {
         let started = Instant::now();
         let with_file = |e: io::Error| io::Error::new(e.kind(), format!("{ATTEST_FILE}: {e}"));
         let head = log.open_head();
@@ -335,7 +335,6 @@ impl AttestStore {
             }
         }
         file.fence(head).map_err(with_file)?;
-        file.sync().map_err(with_file)?;
         if let Some(account) = &refused {
             lines.say(Class::Failure, RebuildRefusedLine { coverage, head, account });
         }
@@ -383,13 +382,37 @@ impl AttestStore {
             }
         }
         let bytes = file.len().map_err(with_file)?;
-        let sync = file.sync_handle().map_err(with_file)?;
         let elapsed_ms = started.elapsed().as_millis();
         let slots = served.len();
         let rebuild =
             if asked { Rebuild::Asked(rebuilt) } else { Rebuild::NotAsked { above: coverage } };
         lines.say(Class::Open, AttestOpenLine { bytes, slots, rebuild, elapsed_ms });
-        Ok((AttestStore { file, served, lines: lines.clone() }, sync))
+        Ok(AttestStore { file, served, lines: lines.clone() })
+    }
+
+    /// Writes the store's file anew ([`LineFile::write_anew`]).
+    ///
+    /// # Errors
+    ///
+    /// The outer failure names this file: no line could be written to it.
+    pub(super) fn write_anew(&mut self) -> io::Result<Result<u64, io::Error>> {
+        let with_file = |e: io::Error| io::Error::new(e.kind(), format!("{ATTEST_FILE}: {e}"));
+        self.file.write_anew().map_err(with_file)
+    }
+
+    /// Returns the store's file as a landing reads it, under the feed's lock.
+    ///
+    /// `recorded` is the last position the feed recorded, whose slot, where it
+    /// filled one, has its line here: every signature at or below it is held,
+    /// up to the first line the file did not take.
+    pub(super) fn at_a_landing(&self, recorded: u64) -> FileNow {
+        let stopped = self.file.stopped_since();
+        FileNow {
+            handle: self.file.sync_handle(),
+            holds_through: stopped.map_or(recorded, |at| at.saturating_sub(1)),
+            needed_through: Some(u64::MAX),
+            stopped,
+        }
     }
 
     /// Returns what the store holds: its file's size and the slots resident.
@@ -421,11 +444,9 @@ impl AttestStore {
     ///
     /// The slot is the attestation the plain sequence's check admitted and
     /// handed the kernel, mirrored at record time (SO-I5 (d)): into the file,
-    /// its sync owed ([`OwedSync`]: the record step makes it through the file's
-    /// [`SyncHandle`] before it returns, off the feed's lock), and into the
-    /// served window. This uptime serves the slot whatever the file answers,
-    /// and where the line is lost the restart's open rebuilds it from the
-    /// journal.
+    /// written and not waited for (the module doc), and into the served
+    /// window. This uptime serves the slot whatever the file answers, and
+    /// where the line is lost the restart's open rebuilds it from the journal.
     ///
     /// # Errors
     ///
@@ -434,45 +455,14 @@ impl AttestStore {
     /// (`operations.md` §1.1 row 33) — this file, the position, the cause
     /// ([`IoCause`]), what still serves and the act, the cause cleared before
     /// the restart — and the write path halts on the answer, so no later commit
-    /// runs to say it twice. A failed sync is said and answered alike
-    /// ([`AttestStore::sync_failed`]).
-    pub(super) fn record(
-        &mut self,
-        at: u64,
-        slot: Attestation,
-    ) -> Result<OwedSync, AttestStoreFailed> {
-        let appended = self.file.append_owing_sync(at, attest_fields(&slot));
+    /// runs to say it twice.
+    pub(super) fn record(&mut self, at: u64, slot: Attestation) -> Result<(), AttestStoreFailed> {
+        let appended = self.file.append_or_refuse(at, attest_fields(&slot));
         self.served.insert(at, Arc::new(slot));
         appended.map_err(|e| {
-            self.lines.say(Class::Failure, NotDurableLine { at, error: &e });
+            self.lines.say(Class::Failure, NotWrittenLine { at, error: &e });
             AttestStoreFailed
         })
-    }
-
-    /// Stops the file where `owed`'s sync failed, and says row 33 once.
-    ///
-    /// It is [`AttestStore::record`]'s failure, met after the record step
-    /// released the feed's lock: the line, the halt it answers and the act,
-    /// as a failed write says them ([`NotDurableLine`]).
-    pub(super) fn sync_failed(&mut self, owed: OwedSync, error: &io::Error) {
-        let at = owed.at;
-        self.file.stop_after_a_failed_sync(owed);
-        self.lines.say(Class::Failure, NotDurableLine { at, error });
-    }
-
-    /// Settles `owed`, its sync made: the test seam's mark moves to it.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub(super) fn settle(&mut self, owed: OwedSync) {
-        self.file.settle(owed);
-    }
-
-    /// The test seam behind `skepd::Daemon::attest_store_synced_through`.
-    ///
-    /// It answers the coverage the file's last successful sync made durable.
-    /// Not a stable API.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub(super) fn synced_through(&self) -> u64 {
-        self.file.synced()
     }
 
     /// The test seam behind `skepd::Daemon::fail_the_attest_stores_next_write`.
@@ -495,43 +485,41 @@ impl AttestStore {
     }
 }
 
-/// Row 33's words: the line the store could not make durable, and its cost.
+/// Row 33's words: the line the store could not write, and its cost.
 ///
 /// It is `operations.md` §1.1 row 33's line (SO-I5 (d)): the line and what
 /// the halt it answers costs. The words: `feed-attest.log: position {at}'s
-/// line is not durable ({cause}); every later write is refused until a
+/// line could not be written ({cause}); every later write is refused until a
 /// restart, whose open rebuilds the line from the journal`, `{cause}` as
 /// [`IoCause`] words it.
 /// On a full volume it adds `; free room on the volume first: the restart's
-/// open writes the line back and syncs it, and on a full volume it refuses
-/// and reads stop with it`, and for every other cause `; check the volume,
-/// its device and the board user's quota first: the restart's open writes
-/// the line back and syncs it, and where its cause stands it refuses and
-/// reads stop with it` — a restart before the cause clears would take down a
-/// board that still serves reads. A pure value, pinned by `to_string()` in
-/// the unit suite; emitted under `Class::Failure` by [`AttestStore::record`]
-/// and [`AttestStore::sync_failed`].
-struct NotDurableLine<'a> {
+/// open writes the line back, and on a full volume it refuses and reads stop
+/// with it`, and for every other cause `; check the volume, its device and
+/// the board user's quota first: the restart's open writes the line back,
+/// and where its cause stands it refuses and reads stop with it` — a restart
+/// before the cause clears would take down a board that still serves reads.
+/// A pure value, pinned by `to_string()` in the unit suite; emitted under
+/// `Class::Failure` by [`AttestStore::record`].
+struct NotWrittenLine<'a> {
     at: u64,
     error: &'a io::Error,
 }
 
-impl std::fmt::Display for NotDurableLine<'_> {
+impl std::fmt::Display for NotWrittenLine<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let cause = IoCause(self.error);
         write!(
             f,
-            "{ATTEST_FILE}: position {}'s line is not durable ({cause}); every later write is \
-             refused until a restart, whose open rebuilds the line from the journal",
+            "{ATTEST_FILE}: position {}'s line could not be written ({cause}); every later write \
+             is refused until a restart, whose open rebuilds the line from the journal",
             self.at
         )?;
         f.write_str(if cause.is_full() {
-            "; free room on the volume first: the restart's open writes the line back and syncs \
-             it, and on a full volume it refuses and reads stop with it"
+            "; free room on the volume first: the restart's open writes the line back, and on a \
+             full volume it refuses and reads stop with it"
         } else {
             "; check the volume, its device and the board user's quota first: the restart's open \
-             writes the line back and syncs it, and where its cause stands it refuses and reads \
-             stop with it"
+             writes the line back, and where its cause stands it refuses and reads stop with it"
         })
     }
 }
@@ -607,8 +595,9 @@ impl Attested {
 /// **The side.** An edge at or above the floor reads rebuilt where the
 /// rebuild answered: the rebuild covers `(coverage, head]` above the floor,
 /// the floor's own slot no retained base answers ([`rebuilt_tail`]). A crash
-/// tears a line above the floor, the store's durable-before-the-next-commit
-/// premise, so its cut reads as rebuilt wherever a witness names its side.
+/// tears a line above the floor, since no landing gives up a marker whose
+/// line it has not made safe (`safe.rs`), so its cut reads as rebuilt
+/// wherever a witness names its side.
 /// Otherwise the lines between the edge and the floor may be entry
 /// signatures' only copies, LOST to the feed — standing in the file the open
 /// kept the cut bytes in, where the cut was a damaged line's
@@ -646,9 +635,9 @@ impl AttestCutLine {
     /// Returns the words of a witness that the cut took no signature.
     ///
     /// The open has two: the cut is one torn coverage fence and nothing else
-    /// ([`Cut`]'s `fence_alone`) — the one fence this file writes in place is
-    /// its open's, synced before any line follows, so every line before the
-    /// torn one stands whole and the cut held no slot; or the board is
+    /// ([`Cut`]'s `fence_alone`) — every line before the torn one reads whole,
+    /// and a fence, which an open alone writes in place, holds no slot; or the
+    /// board is
     /// unclaimed ([`Attested::Nowhere`]), and no write of this journal is
     /// attested, so no line the cut took was a signature this board made.
     /// `None` where neither holds, and the cut's side decides its ending.
@@ -1083,18 +1072,19 @@ impl std::fmt::Display for AttestOpenLine {
 /// `Reclaimed` naming no floor, at-rest damage, I/O — rebuilds nothing: the
 /// fence still closes over the tail, the journal will not answer it at a
 /// later open either, and each row's own line says lost — the refusal
-/// answered beside the list, in the kernel's words, for the open to say. No
-/// retry: the feed opens before the listener and the checkpoint thread, so
-/// nothing appends or reclaims under this read and its two transient
-/// refusals cannot occur here.
+/// answered beside the list, in the kernel's words, for the open to say.
+/// Since one refusal costs that much, it is believed only once the journal
+/// has given it several times over ([`read_again`]): nothing appends or
+/// reclaims under this read, the feed opening before the listener and the
+/// checkpoint thread, but the system can still refuse one read of many.
 fn rebuilt_tail(engine: &Engine, coverage: u64) -> (Vec<(u64, Attestation)>, Option<String>) {
     let kernel = engine.kernel();
     if coverage >= kernel.current_seq().0 {
         return (Vec::new(), None);
     }
-    let listed = match kernel.boundaries_above(Seq(coverage)) {
+    let listed = match read_again(|| kernel.boundaries_above(Seq(coverage))) {
         Err(HistoryError::Reclaimed { floor: Some(floor), .. }) if floor.0 > coverage => {
-            kernel.boundaries_above(floor)
+            read_again(|| kernel.boundaries_above(floor))
         }
         answered => answered,
     };

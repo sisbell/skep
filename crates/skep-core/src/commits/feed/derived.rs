@@ -61,9 +61,12 @@
 //!   `feed-index.log` is a `[]`-docs entry, and those are never masked.
 //! * appends are flushed to the OS, not fsynced (the trade `commits.log`
 //!   makes: testimony never doubles a write's fsync) — the attest store's
-//!   alone excepted, each of its lines synced before its record step returns
-//!   ([`LineFile::append_owing_sync`], through the file's [`SyncHandle`];
-//!   SO-I5 (d), which `attest.rs` states); a rewrite goes to
+//!   among them, whose line the journal's marker holds too until a landing
+//!   gives it up; each landing waits for the files it takes a source from
+//!   first (`safe.rs`), `commits.log`, the attest store and, where a bare
+//!   position rests on it, `feed-index.log`, through a second handle on the
+//!   file ([`LineFile::sync_handle`]); the other three are never waited for,
+//!   any open deriving what they lost; a rewrite goes to
 //!   `<file>.compact` and is renamed over the original — whole old file or
 //!   whole new one, never half of either — and keeps every record the file
 //!   held ([`LineFile::rewrite_keeping`]): the files are kept whole from
@@ -106,11 +109,13 @@ use skep_util::file::{publish_by, Appender, Fsync, LineReader, Next, OnStale, On
 use skep_util::json::obj;
 use skep_util::notice::Class;
 
+use super::super::doubt::Doubts;
 use super::super::sidecar::{
-    keep_dropped_lines, line_bytes, say_a_compact_twin, whole_lines_after, Cut, EntryLines,
-    IoCause, KeptName, RewriteFail, MAX_LINE_BYTES,
+    keep_dropped_lines, line_bytes, say_a_compact_twin, whole_lines_after, write_anew, Cut,
+    EntryLines, IoCause, KeptName, RewriteFail, MAX_LINE_BYTES,
 };
 use super::super::Lines;
+use super::safe::WAITED_FOR;
 use super::window::Cursor;
 
 // Each file below is named beside the field its records carry, because this
@@ -180,18 +185,18 @@ pub(super) struct LineFile {
     lines: Lines,
     /// Where this file stopped this uptime, `None` while it takes lines.
     ///
-    /// It is set by the first failed [`LineFile::append`] of this uptime — or
-    /// failed [`LineFile::sync`], or an owed sync that failed
-    /// ([`LineFile::stop_after_a_failed_sync`]), or a [`LineFile::rewrite`]
-    /// that failed past its rename, or the walk's landing over a rewrite that
-    /// failed before it ([`LineFile::stop_at`]) — after which this file takes
-    /// no further append and no fence. `Some` carries the position the stop was
-    /// set at — the position the stop's own line names, an ordering the
-    /// standing line re-says the stop by (`operations.md` §1 the rates,
-    /// `{file} stopped since position {p}`): the failed append's position; the
-    /// coverage a failed sync was asked to make durable; the fence a rewrite
-    /// failed past its rename at, or the region's lower edge a landing left the
-    /// file fenced at, which is what the next open re-derives from.
+    /// It is set by the first failed [`LineFile::append`] of this uptime, or a
+    /// [`LineFile::rewrite`] that failed past its rename, or the walk's landing
+    /// over a rewrite that failed before it ([`LineFile::stop_at`]) — after
+    /// which this file takes no further append and no fence. `Some` carries
+    /// the position the stop was set at — the position the stop's own line
+    /// names, an ordering the standing line re-says the stop by
+    /// (`operations.md` §1 the rates, `{file} stopped since position {p}`): the
+    /// failed append's position; the fence a rewrite failed past its rename
+    /// at, or the region's lower edge a landing left the file fenced at, which
+    /// is what the next open re-derives from. A wait for the file that failed
+    /// stops nothing: its lines go on being written, and what the wait was for
+    /// is in doubt (`safe.rs`).
     ///
     /// [`LineFile::rewrite`] is not guarded by it: it writes the file whole
     /// — every record it held and the new ones — and fences at the coverage
@@ -219,13 +224,6 @@ pub(super) struct LineFile {
     /// append, so this uptime still answers correctly; what stops is the
     /// testimony, which is what the next open reads.
     stopped: Option<u64>,
-    /// The coverage the last successful sync made durable.
-    ///
-    /// It is set in [`LineFile::sync`]'s own success arm, or where an owed sync
-    /// that succeeded is settled ([`LineFile::settle`]), so no line reads as
-    /// synced that no `sync_data` covered.
-    #[cfg(any(test, feature = "test-hooks"))]
-    synced: u64,
     /// The test seam that fails the next rewrite past its rename.
     ///
     /// It is behind `skepd::Daemon::fail_the_feeds_next_rewrite_past_rename`:
@@ -243,41 +241,6 @@ pub(super) struct LineFile {
     /// test can produce from a disk.
     #[cfg(any(test, feature = "test-hooks"))]
     unwritable: bool,
-}
-
-/// A line appended and its sync owed, [`LineFile::append_owing_sync`]'s answer.
-///
-/// It names the position whose line is written and not yet durable. The
-/// caller makes it durable through the file's [`SyncHandle`] and then spends
-/// this: where the sync failed, on [`LineFile::stop_after_a_failed_sync`];
-/// where it was made, by dropping it — under the test seam, on
-/// `LineFile::settle`, which moves the seam's mark to it.
-#[must_use = "the line is not durable until its sync is made and settled"]
-pub(super) struct OwedSync {
-    /// The position whose line awaits its sync.
-    pub(super) at: u64,
-}
-
-/// A second handle on a line file, for its sync alone.
-///
-/// It is the file's own open handle duplicated ([`LineFile::sync_handle`]),
-/// one open file, so a sync through it makes durable every line the file's
-/// handle wrote; and it syncs through a shared borrow, so the attest store's
-/// line is made durable off the change feed's lock (`Feed::record`). The
-/// attest store's file is rewritten at its open alone, ahead of the
-/// handle's duplication, so the handle names that file for the uptime.
-pub(super) struct SyncHandle(File);
-
-impl SyncHandle {
-    /// Syncs the file's data to disk (`sync_data`).
-    ///
-    /// # Errors
-    ///
-    /// The OS refused the sync; whether the lines reached the disk is then
-    /// unknown.
-    pub(super) fn sync(&self) -> io::Result<()> {
-        self.0.sync_data()
-    }
 }
 
 /// The entries a line file replays, which its caller *keeps*.
@@ -486,8 +449,6 @@ impl LineFile {
             lines: lines.clone(),
             stopped: None,
             #[cfg(any(test, feature = "test-hooks"))]
-            synced: 0,
-            #[cfg(any(test, feature = "test-hooks"))]
             fail_next_rewrite_past_rename: false,
             #[cfg(any(test, feature = "test-hooks"))]
             unwritable: false,
@@ -496,7 +457,13 @@ impl LineFile {
         if foreign {
             // Purge what is not this journal's, once, so it cannot come back
             // — its entry lines kept beside the file first.
-            foreign_kept = this.purge_foreign(head, first_foreign).map_err(with_file)?;
+            let mut purge = || this.purge_foreign(head, first_foreign);
+            foreign_kept = if WAITED_FOR.contains(&name) {
+                Doubts::new(dir).through_the_open(name, purge)
+            } else {
+                purge()
+            }
+            .map_err(with_file)?;
         }
         let replayed = Replayed { cut, kept, foreign: foreign_entries, foreign_kept, disordered };
         Ok((this, entries, replayed))
@@ -571,8 +538,7 @@ impl LineFile {
     /// first — the rule's own, which a line this file writes never meets,
     /// the open having cut the file — and a write that fails cut back to the
     /// whole lines, so the next open reads no half-written line. Not fsynced
-    /// (the module doc); the attest store's sync follows through the file's
-    /// second handle. The test seam refuses the write inside the module's
+    /// (the module doc). The test seam refuses the write inside the module's
     /// own closure, so the failure takes the path a disk's takes.
     ///
     /// # Errors
@@ -627,100 +593,59 @@ impl LineFile {
         }
     }
 
-    /// Appends one record whose sync the caller owes, refusing a stopped file.
+    /// Appends one record, refusing a stopped file.
     ///
-    /// It is the attest store's record-time append (SO-I5 (d)): there a line
-    /// below the reclaim floor is an entry signature's only copy, so it must
-    /// be on disk before any later commit, which could reclaim the journal's
-    /// copy, can begin. The line is written here and made durable through
-    /// the file's [`SyncHandle`] — off any lock the caller holds over this
-    /// file — and the answer ([`OwedSync`]) is the sync owed, which a failed
-    /// sync spends on [`LineFile::stop_after_a_failed_sync`]. The four
-    /// derived files never take it; what they lose the next open re-derives.
+    /// It is the attest store's record-time append (SO-I5 (d)): its line is an
+    /// entry signature's second copy until a landing gives the journal's up,
+    /// and its only one after that, so a line it did not take is a failure
+    /// whichever file's stop it is, and never `Ok`. The four derived files
+    /// never take it; what they lose the next open re-derives.
     ///
     /// # Errors
     ///
-    /// A failed write, which stops the file, or a file already stopped: a
-    /// stopped file takes nothing and answers an error, never `Ok` — a line
-    /// it did not write is no durable line. Either is answered, never
-    /// reported here: the caller owes the failure a disposition of its own.
-    pub(crate) fn append_owing_sync(
+    /// A failed write, which stops the file, or a file already stopped.
+    /// Either is answered, never reported here: the caller owes the failure a
+    /// disposition of its own.
+    pub(crate) fn append_or_refuse(
         &mut self,
         at: u64,
         fields: Vec<(&'static str, Value)>,
-    ) -> io::Result<OwedSync> {
+    ) -> io::Result<()> {
         if self.stopped.is_some() {
             return Err(io::Error::other(format!("{} stopped at an earlier failure", self.name)));
         }
-        self.append(at, fields)?;
-        Ok(OwedSync { at })
+        self.append(at, fields)
     }
 
-    /// Returns a second handle on this file, for its sync alone.
+    /// Returns a second handle on this file, for a wait made off any lock.
     ///
-    /// It is this file's open handle duplicated ([`SyncHandle`]), the
-    /// module's second handle (`skep_util::file::Appender::sync_handle`).
+    /// It is this file's open handle duplicated, the module's second handle
+    /// (`skep_util::file::Appender::sync_handle`), so a wait through it makes
+    /// safe every line written so far. It names the file that stands at the
+    /// name now: a rewrite puts another there, so a landing takes one afresh
+    /// each time (`safe.rs`).
     ///
     /// # Errors
     ///
     /// The OS refused to duplicate the handle.
-    pub(crate) fn sync_handle(&self) -> io::Result<SyncHandle> {
-        self.file.sync_handle().map(SyncHandle)
+    pub(crate) fn sync_handle(&self) -> io::Result<File> {
+        self.file.sync_handle()
     }
 
-    /// Settles `owed`, its sync through the file's [`SyncHandle`] made.
+    /// Writes the file anew, its bytes as they stand, and answers how many.
     ///
-    /// It moves the test seam's mark ([`LineFile::synced`]) and nothing else.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub(crate) fn settle(&mut self, owed: OwedSync) {
-        self.synced = owed.at;
-    }
-
-    /// Stops the file after `owed`'s sync failed, as a failed sync stops it.
-    ///
-    /// Whether the lines reached the disk is then unknown, so the file takes
-    /// no further line from the position the sync was owed for
-    /// ([`LineFile::sync`]'s failure arm); a file already stopped keeps its
-    /// stop.
-    pub(crate) fn stop_after_a_failed_sync(&mut self, owed: OwedSync) {
-        self.stopped.get_or_insert(owed.at);
-    }
-
-    /// Syncs the file's data to disk (`sync_data`).
-    ///
-    /// Every line appended so far is made durable — through the file's
-    /// second handle, taken for the call: the attest store's open asks it
-    /// once, for the lines it rebuilt.
+    /// It is the open's act on a file whose last wait failed (`safe.rs`):
+    /// every line verbatim, fences among them, through the twin
+    /// ([`super::super::sidecar::write_anew`]). Nothing of the file changes
+    /// but the bytes' own safety, and the file stops for no failure of it.
     ///
     /// # Errors
     ///
-    /// The OS refused the sync, which stops the file as a failed append does
-    /// — whether the lines reached the disk is then unknown, and the next
-    /// open's replay is what decides what it covers.
-    pub(crate) fn sync(&mut self) -> io::Result<()> {
-        match self.file.sync_handle().and_then(|handle| handle.sync_data()) {
-            Ok(()) => {
-                #[cfg(any(test, feature = "test-hooks"))]
-                {
-                    self.synced = self.coverage;
-                }
-                Ok(())
-            }
-            Err(e) => {
-                self.stopped = Some(self.coverage);
-                Err(e)
-            }
-        }
-    }
-
-    /// The test seam behind `skepd::Daemon::attest_store_synced_through`.
-    ///
-    /// It answers the coverage the last successful sync made durable — every
-    /// position at or below it whose line this file holds is on disk. Not a
-    /// stable API.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub(crate) fn synced(&self) -> u64 {
-        self.synced
+    /// The inner failure is the rewrite's, the file standing as it was or
+    /// whole and new at its name; the outer that the file could not be opened
+    /// again, so that no line can be written to it.
+    pub(crate) fn write_anew(&mut self) -> io::Result<Result<u64, io::Error>> {
+        write_anew(&self.dir, self.name, &mut self.file)
     }
 
     /// The test seam behind `skepd::Daemon::fail_the_attest_stores_next_write`.
@@ -1277,7 +1202,6 @@ impl LineFile {
             coverage,
             lines: Lines::new(),
             stopped: None,
-            synced: 0,
             fail_next_rewrite_past_rename: false,
             unwritable: true,
         }

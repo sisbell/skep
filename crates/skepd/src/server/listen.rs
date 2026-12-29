@@ -360,10 +360,11 @@ pub fn bind(at: impl Into<ListenAt>) -> io::Result<Listener> {
 /// pruner's, on its cadence, and the checkpoint thread, which waits on the
 /// write path's signal and runs the checkpoint the kernel's deferred cadence
 /// calls for — every 1024 commits or the byte bound, whichever first — off
-/// the write path's guard, so no write waits for it; it re-reads the byte
-/// bound and the media floor from the checkpoint that landed, compacts the
-/// change feed's files to the journal's reclaim floor, and says a failure
-/// once (`Daemon::service_the_checkpoint`). They are a served daemon's: an
+/// the write path's guard, so no write waits for it; before it gives up an
+/// older checkpoint or the journal below it, it waits for the change feed's
+/// files, and keeps what they may still have to be made from; it re-reads the
+/// byte bound and the media floor from the checkpoint that landed, and says
+/// the landing and each failure once (`Daemon::service_the_checkpoint`). They are a served daemon's: an
 /// embedder routing by hand through [`Daemon::route`] gets no thread and
 /// services the flag itself — `Daemon::checkpoint_now` through the test
 /// seam, or its own call to the kernel's `checkpoint` — or takes the
@@ -815,9 +816,12 @@ pub(super) fn wake_addr(bound: Ipv4Addr) -> Ipv4Addr {
 /// stood — so a wake with no flag is that landing's, and the thread takes
 /// the landing's re-reads and says the backstop's line off the kernel's
 /// inline count; a wake the flag's arm has just answered with a landing
-/// finds the count said and does nothing. Then it waits on the write path's
-/// signal for the next crossing or inline run, the head retry's deadline,
-/// the standing interval's tick, or the stop. A flag set, or a count moved,
+/// finds the count said and does nothing. And it lets go of what a landing
+/// held back for the change feed, where nothing needs it now
+/// (`Daemon::let_go_once_nothing_needs_it`): the walk that rebuilds the feed
+/// raises the signal as it lands. Then it waits on that signal for the next
+/// crossing, inline run or walk's landing, the head retry's deadline, the
+/// standing interval's tick, or the stop. A flag set, or a count moved,
 /// before the thread existed (a crossing inside the open's own commits) is
 /// read at the first pass, before any wait, and a retry the open armed at
 /// the first wait. A failure is the operator's line per attempt, and the
@@ -866,6 +870,7 @@ fn checkpoint_on_due(daemon: &Daemon, signal: &CheckpointSignal) {
         }
         if !signal.is_stopped() {
             daemon.follow_the_backstop();
+            daemon.let_go_once_nothing_needs_it();
         }
         match signal.wait() {
             Woken::Due => {}
@@ -1209,9 +1214,9 @@ fn say_accept_recovered_if_due(daemon: &Daemon, accepts: &EdgeTracker) {
 /// The pool is the request workers, the budget [`DEFAULT_WORKERS`] sizes
 /// the six permit pools against, and what fills it is unpooled as often as
 /// pooled: a slow peer holds a worker to its transfer deadlines, a `/health`
-/// probe or a `/changes` page waits on the change feed's lock while a sync
-/// holds it, and in an `observe` build a plain `/dump` walks the whole world
-/// under no permit. A connection that took the LAST free worker —
+/// probe or a `/changes` page waits on the change feed's lock while a write's
+/// lines are written or the feed's walk lands under it, and in an `observe`
+/// build a plain `/dump` walks the whole world under no permit. A connection that took the LAST free worker —
 /// `free_after` zero, every live worker serving, so the next connection
 /// waits in the listen backlog, `/health` among them — is the pool's
 /// refusal: the first of an episode says `the worker pool is saturated`

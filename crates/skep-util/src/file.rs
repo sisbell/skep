@@ -480,9 +480,9 @@ impl Appender {
     /// It is the appender's own open file duplicated (`try_clone`): one open
     /// file description, so a sync through the handle makes durable every
     /// line the appender wrote before it, and a failure there is the file's.
-    /// The attest store's way: its line is written under the feed's lock and
-    /// made durable through this handle once that lock is released, so no
-    /// page waits on the fsync. The handle names the file the appender holds
+    /// The change feed's way: a checkpoint's landing takes one on each file it
+    /// waits for under the feed's lock, and makes the wait once that lock is
+    /// released, so no page waits on it. The handle names the file the appender holds
     /// now — the one it was opened on, which a rewrite's rename replaces — so
     /// a caller that reopens after a rename takes the handle anew.
     ///

@@ -160,7 +160,13 @@
 
 mod attest;
 mod derived;
+mod safe;
 mod window;
+
+pub use safe::{FileInDoubt, HeldFor};
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub use safe::MadeSafe;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -179,22 +185,24 @@ use skep_kernel::{Attestation, HistoryError, Kernel, Seq, Snapshot};
 use skep_namespace::{HasM3, PrincipalId};
 use skep_util::notice::Class;
 
-use self::attest::{attest_of_record, AttestStore};
+use self::attest::{attest_of_record, AttestStore, ATTEST_FILE};
 use self::derived::{
-    LineFile, OwedSync, Records, SyncHandle, INDEX_DOCS, INDEX_FILE, MASKED_FILE, OFFSETS_FILE,
+    LineFile, Records, INDEX_DOCS, INDEX_FILE, MASKED_FILE, OFFSETS_FILE,
     OFFSETS_OFFSET, STREAMS_FILE, STREAMS_OWNERS,
 };
+use self::safe::{FeedNow, Safety};
 use self::window::Cursor;
 #[cfg(any(test, feature = "test-hooks"))]
 use super::sidecar::{fire_the_feed_walks_fault, FEED_WALK_HOLD};
 use super::sidecar::{
-    demoted, line_bytes, list_boundaries, parse_line as parse_log_line, reconstruct, Carrier,
-    CommitMeta, CommitsLog, Cut, CutHead, FeedPending, IoCause, JournalTerms, MalformedCase,
-    MalformedNamesLine, OpTerms, ProgressCadence, Record as LogRecord, Recorded, RewriteFail,
-    Unsorted, WalkControl, WalkLandingLine, WalkOpenLine, WalkOutcome, WalkRefusedLine,
+    demoted, line_bytes, list_boundaries, parse_line as parse_log_line, read_again, reconstruct,
+    Carrier, CommitMeta, CommitsLog, Cut, CutHead, FeedPending, FileNow, IoCause, JournalTerms,
+    MalformedCase, MalformedNamesLine, OpTerms, ProgressCadence, Record as LogRecord, Recorded,
+    RewriteFail, Unsorted, WalkControl, WalkLandingLine, WalkOpenLine, WalkOutcome, WalkRefusedLine,
     SIDECAR_FILE,
 };
 use super::classify::{classify, derived_docs, parse_dotted, Doc};
+use super::doubt::Doubts;
 use super::{Lines, Signed};
 use crate::codec::append_bytes;
 use crate::limits::MAX_CHANGES_PAGE_BYTES;
@@ -376,6 +384,12 @@ impl<'a> FeedClass<'a> {
 pub struct FeedFigures {
     /// The first position the feed's files hold a line for, or `None` for none.
     pub first: Option<u64>,
+    /// The last position `commits.log` holds a line for, where it is behind.
+    ///
+    /// `None` while the file holds a line for every position recorded. It
+    /// falls behind while the feed is being rebuilt and once the file has
+    /// stopped: what lies above is served from memory, or waits on the walk.
+    pub behind: Option<u64>,
     /// `commits.log`'s size in bytes, as the feed last wrote it.
     pub bytes: u64,
     /// The entries the resident window holds now.
@@ -500,17 +514,16 @@ pub enum ChangesAnswer {
 
 /// The feed: `commits.log`, the four derived twins and the attest store.
 ///
-/// They sit under one lock.
+/// They sit under one lock, and what of them is safe on the disk under
+/// another, which a landing holds while it waits.
 pub(super) struct Feed {
     inner: Mutex<Inner>,
-    /// The attest store's second handle, its lines' syncs made through it.
+    /// What of the files a landing has made safe (`safe.rs`).
     ///
-    /// The record step makes each attest line durable through it once the
-    /// feed's lock is released ([`Feed::sync_the_attest_line`]).
-    attest_sync: SyncHandle,
-    /// The test seam's hold on the attest line's sync ([`SyncHold`]).
-    #[cfg(test)]
-    pub(super) attest_sync_hold: SyncHold,
+    /// Its lock is taken by a landing and by the lines that say why one held
+    /// back, never by a page or by the record step. Where both locks are
+    /// taken, [`Feed::inner`] is released first.
+    safety: Safety,
 }
 
 /// A feed file stopped this uptime, with the position its stop was set at.
@@ -522,9 +535,11 @@ pub(super) struct Feed {
 /// edge, where a landing's failed rewrite left the file short of the region
 /// (each file's `stopped` field says which). It is what the standing line
 /// re-says a stopped file by, once an hour while it stands (`operations.md`
-/// §1 the rates, `{file} stopped since position {p}`); the attest store is
-/// never among them — its stop halts the write path, which the halt's own
-/// clause carries.
+/// §1 the rates, `{file} stopped since position {p}`), and what a landing
+/// that holds the journal back for one names ([`HeldFor::Stopped`]). The
+/// attest store is never among the standing line's — its stop halts the
+/// write path, which the halt's own clause carries — and may be the
+/// landing's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoppedFile {
     /// The file's name, as its own lines name it.
@@ -535,13 +550,12 @@ pub struct StoppedFile {
     pub since: u64,
 }
 
-/// The attest store's failure (SO-I5 (d)): a line it could not make durable.
+/// The attest store's failure (SO-I5 (d)): a line it could not write.
 ///
-/// The line is [`AttestStore::record`]'s — its write failed, said once on
-/// the operator stream there, or its sync, said by
-/// [`AttestStore::sync_failed`] — and the failure is answered through
-/// [`Feed::record`] or [`Feed::record_bare`] to the write path, which refuses
-/// every later write for the uptime on it. The attest store's alone: a
+/// The line is [`AttestStore::record`]'s, its failure said once on the
+/// operator stream there, and it is answered through [`Feed::record`] or
+/// [`Feed::record_bare`] to the write path, which refuses every later write
+/// for the uptime on it. The attest store's alone: a
 /// derived file's failed append is reported and fails no op (P22), so it is
 /// never answered as this.
 #[derive(Debug)]
@@ -735,7 +749,9 @@ impl Feed {
         lines: &Lines,
     ) -> io::Result<(Feed, Option<Snapshot<World>>)> {
         let started = Instant::now();
-        let log = CommitsLog::open(dir, engine, lines)?;
+        let safety = Safety::new(dir, lines);
+        let mut log = CommitsLog::open(dir, engine, lines)?;
+        safety.write_anew(SIDECAR_FILE, || log.write_anew())?;
         let head = log.open_head();
         let pending = log.pending_region();
         let resident_from = log.resident_from();
@@ -753,7 +769,10 @@ impl Feed {
         let (mut f_index, _, replayed) = LineFile::open(dir, INDEX_FILE, head, nothing, lines)?;
         say_derived_cut(lines, INDEX_FILE, replayed.cut);
         if replayed.disordered {
-            f_index.sort_in_place().map_err(with_file(INDEX_FILE))?;
+            safety
+                .doubts
+                .through_the_open(INDEX_FILE, || f_index.sort_in_place())
+                .map_err(with_file(INDEX_FILE))?;
         }
         let (mut f_offsets, _, replayed) = LineFile::open(dir, OFFSETS_FILE, head, nothing, lines)?;
         say_derived_cut(lines, OFFSETS_FILE, replayed.cut);
@@ -959,9 +978,11 @@ impl Feed {
             f_offsets.fence(covered).map_err(with_file(OFFSETS_FILE))?;
         }
 
-        // ── the attest store, on its own card, and the handle its lines are
-        //    made durable through ──
-        let (attest, attest_sync) = AttestStore::open(dir, engine, &log, lines)?;
+        safety.write_anew(INDEX_FILE, || f_index.write_anew().map_err(with_file(INDEX_FILE)))?;
+
+        // ── the attest store, on its own card ──
+        let mut attest = AttestStore::open(dir, engine, &log, lines)?;
+        safety.write_anew(ATTEST_FILE, || attest.write_anew())?;
 
         let landing_owed = pending.is_some() || !unsorted.is_empty();
         let mut inner = Inner {
@@ -1008,12 +1029,7 @@ impl Feed {
             elapsed_ms: started.elapsed().as_millis(),
         };
         lines.say(Class::Open, reach);
-        let feed = Feed {
-            inner: Mutex::new(inner),
-            attest_sync,
-            #[cfg(test)]
-            attest_sync_hold: SyncHold::new(),
-        };
+        let feed = Feed { inner: Mutex::new(inner), safety };
         Ok((feed, (!pending.is_empty()).then_some(snap)))
     }
 
@@ -1357,7 +1373,8 @@ impl Feed {
             .copied()
             .or(region.map(|(_, fence)| fence))
             .unwrap_or_else(|| inner.files.index.coverage());
-        let classified = inner.rewrite_classified_files(covered, true, world);
+        let doubts = &self.safety.doubts;
+        let classified = inner.rewrite_classified_files(covered, true, world, doubts);
         say_the_landings_refusals(lines, classified);
         #[cfg(test)]
         if CUT_THE_NEXT_LANDING.swap(false, std::sync::atomic::Ordering::AcqRel) {
@@ -1369,7 +1386,8 @@ impl Feed {
         // recorded. The resident entries are complete either way.
         let in_memory_alone = match region {
             Some(((low, _), _)) => {
-                matches!(inner.log.write_the_landing(low), Err(RewriteFail::BeforeRename(_)))
+                let landed = inner.log.write_the_landing(low, doubts);
+                matches!(landed, Err(RewriteFail::BeforeRename(_)))
             }
             None => false,
         };
@@ -1407,6 +1425,59 @@ impl Feed {
         }
     }
 
+    /// Answers a landing: the position at or below which nothing is needed.
+    ///
+    /// It is what the kernel asks once a checkpoint has its name and before
+    /// it gives up an older one or a segment (`Kernel::ask_before_giving_up`),
+    /// `landed` the position the checkpoint embodies. The feed is read under
+    /// its lock — what each file holds, with a handle on it — and the waits
+    /// are made with that lock released ([`Safety::needed_above`]), so a page
+    /// and a write's record step go on meanwhile. Everything a position's row
+    /// could still be made from, and what says who may see it, stays readable
+    /// above the answer: the walk behind the listener finds its journal there
+    /// however many landings come while it runs, and so does the next open
+    /// after a loss.
+    pub(super) fn needed_above(&self, landed: Seq) -> Seq {
+        let now = self.inner.lock().at_a_landing();
+        Seq(self.safety.needed_above(now, landed.0))
+    }
+
+    /// Returns why the last landing's answer lay below its checkpoint.
+    ///
+    /// It is [`Safety::held_for`], empty where every row was safe.
+    pub(super) fn held_for(&self) -> Vec<HeldFor> {
+        self.safety.held_for()
+    }
+
+    /// Returns the files a failed wait left in doubt ([`Safety::in_doubt`]).
+    pub(super) fn in_doubt(&self) -> Vec<FileInDoubt> {
+        self.safety.in_doubt()
+    }
+
+    /// The test seam behind `skepd::Daemon::fail_the_feeds_waits`.
+    ///
+    /// The next wait for `name`, or every one from here on, fails. Not a
+    /// stable API.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fn fail_waits(&self, name: &str, for_good: bool) {
+        self.safety.fail_waits(name, for_good);
+    }
+
+    /// The test seam behind `skepd::Daemon::feed_file_made_safe`.
+    ///
+    /// It answers what the last wait that ended well made safe of `name`.
+    /// Not a stable API.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fn made_safe(&self, name: &str) -> Option<MadeSafe> {
+        self.safety.made_safe(name)
+    }
+
+    /// The test seam: the hold on a landing's waits ([`SyncHold`]).
+    #[cfg(test)]
+    pub(super) fn wait_hold(&self) -> &SyncHold {
+        &self.safety.hold
+    }
+
     /// Returns what the feed holds ([`FeedFigures`]).
     ///
     /// It is what the daemon's checkpoint thread reads after each landing
@@ -1418,7 +1489,14 @@ impl Feed {
     pub(super) fn figures(&self) -> FeedFigures {
         let inner = self.inner.lock();
         let (resident, resident_most) = inner.log.resident_figures();
-        FeedFigures { first: inner.log.floor(), bytes: inner.log.len(), resident, resident_most }
+        let on_file = inner.log.on_file();
+        FeedFigures {
+            first: inner.log.floor(),
+            behind: (on_file < inner.log.last_recorded()).then_some(on_file),
+            bytes: inner.log.len(),
+            resident,
+            resident_most,
+        }
     }
 
     /// The test seam that fails the next rewrite past its rename.
@@ -1478,10 +1556,12 @@ impl Feed {
     /// The derived appends are testimony too: a failed one is reported and the
     /// resident twin stays right, so this uptime answers correctly and the next
     /// open's tail check re-derives what the file missed. The attest store's
-    /// line is the exception (SO-I5 (d)): synced before this returns, off the
-    /// feed's lock ([`Feed::sync_the_attest_line`]), and where its write or its
-    /// sync fails the slot is still served this uptime, the line rebuilt from
-    /// the journal by the restart's open.
+    /// line is the exception (SO-I5 (d)): where its write fails the slot is
+    /// still served this uptime, the line rebuilt from the journal by the
+    /// restart's open, and the write path halts. No line is waited for here,
+    /// a signed write's among them: the journal holds what each could be made
+    /// from again until a landing has waited for the files
+    /// ([`Feed::needed_above`]).
     ///
     /// `docs` arrives as addresses and is rendered once, here, for the
     /// authority file alone: the classification reads them as addresses, so
@@ -1492,8 +1572,8 @@ impl Feed {
     ///
     /// # Errors
     ///
-    /// [`AttestStoreFailed`] where the attest store's line could not be written
-    /// or synced, on which the write path halts.
+    /// [`AttestStoreFailed`] where the attest store's line could not be
+    /// written, on which the write path halts.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record(
         &self,
@@ -1506,24 +1586,20 @@ impl Feed {
         terms: Option<OpTerms>,
         world: &World,
     ) -> Result<(), AttestStoreFailed> {
-        let owed = {
-            let mut inner = self.inner.lock();
-            let rendered: Vec<String> = docs.iter().map(|a| a.tumbler().to_string()).collect();
-            let (carrier, attest) = match signed {
-                Some(Signed::Marker(a)) => (Some(Carrier::Marker), Some(a)),
-                Some(Signed::RecordSig) => (Some(Carrier::RecordSig), None),
-                None => (None, None),
-            };
-            let Some(recorded) =
-                inner.log.record(serial, at, op, rendered, testimony, carrier, terms)
-            else {
-                return Ok(());
-            };
-            let owed = inner.fold_position(at, recorded, classify(world, docs), attest);
-            inner.trim_to_the_window();
-            owed?
+        let mut inner = self.inner.lock();
+        let rendered: Vec<String> = docs.iter().map(|a| a.tumbler().to_string()).collect();
+        let (carrier, attest) = match signed {
+            Some(Signed::Marker(a)) => (Some(Carrier::Marker), Some(a)),
+            Some(Signed::RecordSig) => (Some(Carrier::RecordSig), None),
+            None => (None, None),
         };
-        self.sync_the_attest_line(serial, owed)
+        let Some(recorded) = inner.log.record(serial, at, op, rendered, testimony, carrier, terms)
+        else {
+            return Ok(());
+        };
+        let stored = inner.fold_position(at, recorded, classify(world, docs), attest);
+        inner.trim_to_the_window();
+        stored
     }
 
     /// Records the bare entry of a write that panicked past its commit.
@@ -1542,14 +1618,16 @@ impl Feed {
     /// walk's landing would, at the commit rather than at the next open.
     /// `attest` is the marker slot the write filled, where it filled one —
     /// the value the plain sequence admitted and handed the kernel — mirrored
-    /// into the attest store and synced as every admitted marker is
-    /// (SO-I5 (d)). Declined exactly when the log declines.
+    /// into the attest store as every admitted marker is (SO-I5 (d)). A
+    /// position that touched no document takes the index's fence in place of
+    /// a record: what a landing needs that file for is each bare position's
+    /// class, the empty one too. Declined exactly when the log declines.
     ///
     /// # Errors
     ///
     /// The store's refusal, answered as [`Feed::record`] answers it:
     /// [`AttestStoreFailed`] where the attest store's line could not be
-    /// written or synced.
+    /// written.
     pub(super) fn record_bare(
         &self,
         serial: &SerialGuard<'_>,
@@ -1559,62 +1637,16 @@ impl Feed {
         attest: Option<Attestation>,
         world: &World,
     ) -> Result<(), AttestStoreFailed> {
-        let owed = {
-            let mut inner = self.inner.lock();
-            let Some(recorded) = inner.log.record_bare(serial, at, journal) else {
-                return Ok(());
-            };
-            let owed = inner.fold_position(at, recorded, classify(world, docs), attest);
-            inner.trim_to_the_window();
-            owed?
+        let mut inner = self.inner.lock();
+        let Some(recorded) = inner.log.record_bare(serial, at, journal) else {
+            return Ok(());
         };
-        self.sync_the_attest_line(serial, owed)
-    }
-
-    /// Makes the attest line the record step appended durable, off the lock.
-    ///
-    /// The line was written under the feed's lock ([`AttestStore::record`]),
-    /// its sync owed; it is synced here through the store's second handle
-    /// ([`SyncHandle`]) with that lock released, so a page, a `/health` probe
-    /// or a landing that comes meanwhile waits on no fsync. The guard
-    /// argument is what keeps the line durable before the next commit
-    /// (SO-I5 (d)): the record step's caller holds the serialization guard
-    /// across this, and every commit — the one whose crossing calls for the
-    /// checkpoint that reclaims the line's journal copy among them — opens
-    /// under it.
-    ///
-    /// # Errors
-    ///
-    /// [`AttestStoreFailed`] where the sync failed: the failure is said and the
-    /// file stopped, under the lock again ([`AttestStore::sync_failed`]).
-    fn sync_the_attest_line(
-        &self,
-        _serial: &SerialGuard<'_>,
-        owed: Option<OwedSync>,
-    ) -> Result<(), AttestStoreFailed> {
-        let Some(owed) = owed else { return Ok(()) };
-        #[cfg(test)]
-        self.attest_sync_hold.park();
-        match self.attest_sync.sync() {
-            Ok(()) => {
-                #[cfg(any(test, feature = "test-hooks"))]
-                self.inner.lock().attest.settle(owed);
-                Ok(())
-            }
-            Err(e) => {
-                self.inner.lock().attest.sync_failed(owed, &e);
-                Err(AttestStoreFailed)
-            }
+        let stored = inner.fold_position(at, recorded, classify(world, docs), attest);
+        if matches!(recorded, Recorded::Appended(_)) && !inner.landing_owed {
+            inner.files.index.fence_or_report(at);
         }
-    }
-
-    /// The test seam behind `skepd::Daemon::attest_store_synced_through`.
-    ///
-    /// It answers the coverage the attest store's last successful sync made
-    /// durable. Not a stable API.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub(super) fn attest_store_synced_through(&self) -> u64 {
-        self.inner.lock().attest.synced_through()
+        inner.trim_to_the_window();
+        stored
     }
 
     /// The test seam behind `skepd::Daemon::fail_the_attest_stores_next_write`.
@@ -2180,16 +2212,24 @@ struct Unwritten {
 /// held, then `new`, fenced at `covered`. Where `stop` — the walk's
 /// landing's — and the rewrite failed before its rename, the file stands
 /// fenced where it was, short of what the walk landed, and is stopped there
-/// ([`LineFile::stop_at`]). Answers the failure, with the fence the file
-/// stands at ([`Unwritten`]).
+/// ([`LineFile::stop_at`]). `doubts` is given for the index alone, the one
+/// of the four a landing waits for: what a failure past the rename leaves of
+/// it is in doubt ([`Doubts::around`]). Answers the failure, with the fence
+/// the file stands at ([`Unwritten`]).
 fn rewrite_or_stop(
     file: &mut LineFile,
     name: &'static str,
     new: impl Iterator<Item = Vec<u8>>,
     covered: u64,
     stop: bool,
+    doubts: Option<&Doubts>,
 ) -> Option<Unwritten> {
-    let failed = file.rewrite_keeping(new, covered).err()?;
+    let rewrite = || file.rewrite_keeping(new, covered);
+    let failed = match doubts {
+        Some(doubts) => doubts.around(name, rewrite),
+        None => rewrite(),
+    }
+    .err()?;
     if stop && matches!(failed, RewriteFail::BeforeRename(_)) {
         file.stop_at(file.coverage());
     }
@@ -2207,20 +2247,20 @@ fn rewrite_or_stop(
 pub(super) static CUT_THE_NEXT_LANDING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// The test seam: a hold on the attest line's sync, one per feed.
+/// The test seam: a hold on a landing's waits, one per feed.
 ///
-/// Armed, a record step that owes an attest line its sync parks between the
-/// feed's lock and the sync ([`Feed::sync_the_attest_line`]), so a suite
-/// reads the feed while it stands there; [`SyncHold::parked`] answers once
-/// one does.
-#[cfg(test)]
+/// Armed, a landing parks as it begins its next wait for one of the feed's
+/// files ([`Safety::needed_above`]), so a suite reads the feed and writes to
+/// the board while it stands there; [`SyncHold::parked`] answers once one
+/// does.
+#[cfg(any(test, feature = "test-hooks"))]
 pub(super) struct SyncHold {
     held: Mutex<bool>,
     released: parking_lot::Condvar,
     parked: std::sync::atomic::AtomicBool,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 impl SyncHold {
     fn new() -> SyncHold {
         SyncHold {
@@ -2230,23 +2270,26 @@ impl SyncHold {
         }
     }
 
-    /// Arms the hold: the next record step that owes a sync parks.
+    /// Arms the hold: a landing's next wait parks.
+    #[cfg(test)]
     pub(super) fn hold(&self) {
         *self.held.lock() = true;
     }
 
-    /// Releases the hold: a parked record step makes its sync.
+    /// Releases the hold: a parked landing makes its wait.
+    #[cfg(test)]
     pub(super) fn release(&self) {
         *self.held.lock() = false;
         self.released.notify_all();
     }
 
-    /// Returns whether a record step stands parked at the hold.
+    /// Returns whether a landing stands parked at the hold.
+    #[cfg(test)]
     pub(super) fn parked(&self) -> bool {
         self.parked.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Parks the record step while the hold is armed.
+    /// Parks the landing while the hold is armed.
     fn park(&self) {
         let mut held = self.held.lock();
         while *held {
@@ -2551,10 +2594,33 @@ impl Inner {
     ///
     /// It is the region, the set, or the landing's own rewrite once every
     /// position is sorted ([`Inner::landing_owed`]) — what the record step's
-    /// appends wait on, and what the test seam `Feed::walk_pending` reads.
-    #[cfg(any(test, feature = "test-hooks"))]
+    /// appends wait on, what a landing reads, and what the test seam
+    /// `Feed::walk_pending` does.
     fn pends(&self) -> bool {
         self.landing_owed || self.log.pending_region().is_some() || !self.unsorted.is_empty()
+    }
+
+    /// Returns the feed as a landing reads it ([`FeedNow`]).
+    ///
+    /// The three files a landing waits for, each with what it holds and how
+    /// far it is needed: the index only through the last bare position, whose
+    /// class no other file holds, and it claims a position by its coverage.
+    fn at_a_landing(&self) -> FeedNow {
+        let index = &self.files.index;
+        let index = FileNow {
+            handle: index.sync_handle(),
+            holds_through: index.coverage(),
+            needed_through: self.log.last_bare(),
+            stopped: index.stopped_since(),
+        };
+        FeedNow {
+            files: [
+                self.log.at_a_landing(),
+                self.attest.at_a_landing(self.log.last_recorded()),
+                index,
+            ],
+            rebuilding: self.pends().then(|| self.pending()),
+        }
     }
 
     /// Returns the first position above `since` the walk has yet to land.
@@ -2699,12 +2765,14 @@ impl Inner {
     /// answered with how. `stop` is the walk's landing's (`Feed::land`): a
     /// file whose rewrite failed before its rename is stopped at the fence it
     /// stands at ([`rewrite_or_stop`]); a read the OS refused ahead of the
-    /// rewrites is each file's failure before its rename.
+    /// rewrites is each file's failure before its rename. `doubts` notes the
+    /// index's waits, the one of the three a landing waits for.
     fn rewrite_classified_files(
         &mut self,
         covered: u64,
         stop: bool,
         world: &World,
+        doubts: &Doubts,
     ) -> Vec<Unwritten> {
         let from = [
             self.files.index.coverage(),
@@ -2741,13 +2809,15 @@ impl Inner {
             .filter(|(at, _)| *at > c)
             .map(|(at, docs)| derived::record_object(*at, vec![(INDEX_DOCS, doc_strings(docs))]))
             .map(|r| line_bytes(&r));
-        failures.extend(rewrite_or_stop(&mut self.files.index, INDEX_FILE, new, covered, stop));
+        let index = &mut self.files.index;
+        failures.extend(rewrite_or_stop(index, INDEX_FILE, new, covered, stop, Some(doubts)));
         let c = self.files.masked.coverage();
         let new = classified
             .iter()
             .filter(|(at, docs)| *at > c && masked_at_commit(docs))
             .map(|(at, _)| line_bytes(&derived::record_object(*at, Vec::new())));
-        failures.extend(rewrite_or_stop(&mut self.files.masked, MASKED_FILE, new, covered, stop));
+        let masked = &mut self.files.masked;
+        failures.extend(rewrite_or_stop(masked, MASKED_FILE, new, covered, stop, None));
         let c = self.files.streams.coverage();
         let new = classified.iter().filter(|(at, _)| *at > c).filter_map(|(at, docs)| {
             let owners = owners_of(docs);
@@ -2758,7 +2828,8 @@ impl Inner {
                 ))
             })
         });
-        failures.extend(rewrite_or_stop(&mut self.files.streams, STREAMS_FILE, new, covered, stop));
+        let streams = &mut self.files.streams;
+        failures.extend(rewrite_or_stop(streams, STREAMS_FILE, new, covered, stop, None));
         failures
     }
 
@@ -2848,7 +2919,8 @@ impl Inner {
                 return vec![Unwritten { name: OFFSETS_FILE, failed, fence }];
             }
         };
-        rewrite_or_stop(&mut self.files.offsets, OFFSETS_FILE, new.into_iter(), covered, stop)
+        let offsets = &mut self.files.offsets;
+        rewrite_or_stop(offsets, OFFSETS_FILE, new.into_iter(), covered, stop, None)
             .into_iter()
             .collect()
     }
@@ -2935,16 +3007,15 @@ impl Inner {
     /// closes. (The attest store owes its own two, on its own card, and by its
     /// class no third.)
     ///
-    /// Answers the attest line's sync, owed where this write filled its marker
-    /// slot ([`OwedSync`]: the caller makes it off the lock); the four twins
-    /// and their files are folded whatever it answers.
+    /// The four twins and their files are folded whatever the attest store
+    /// answers.
     ///
     /// **While the walk's region is pending** (`Recorded::Held`) the twins
     /// alone take the position and the four files take no line — the offset the
     /// array's line would carry does not exist until the landing's rewrite
     /// assigns it, and the landing rewrites the four files whole from the
-    /// twins, this position among them; the attest store's line is appended and
-    /// its sync owed all the same, the store's file being its own. **While the
+    /// twins, this position among them; the attest store's line is appended all
+    /// the same, the store's file being its own. **While the
     /// bare positions the index lost are pending**, and until the landing has
     /// rewritten the files ([`Inner::landing_owed`]), the log took the line
     /// and the four files take none, for the same reason: each is fenced
@@ -2962,8 +3033,8 @@ impl Inner {
         recorded: Recorded,
         docs: Vec<Doc>,
         attest: Option<Attestation>,
-    ) -> Result<Option<OwedSync>, AttestStoreFailed> {
-        let stored = attest.map(|slot| self.attest.record(at, slot)).transpose();
+    ) -> Result<(), AttestStoreFailed> {
+        let stored = attest.map_or(Ok(()), |slot| self.attest.record(at, slot));
         let folded = self.fold_into_maps(at, docs);
         let Recorded::Appended(offset) = recorded else {
             return stored;
@@ -3467,7 +3538,7 @@ impl<'a> BareClassifier<'a> {
     /// The journal's refusal of the world (reclaimed, corrupt, I/O), which
     /// is not counted.
     fn rebuild(&mut self, at: u64) -> Result<World, HistoryError> {
-        let world = self.kernel.world_at(Seq(at))?;
+        let world = read_again(|| self.kernel.world_at(Seq(at)))?;
         self.reconstructions += 1;
         Ok(world)
     }

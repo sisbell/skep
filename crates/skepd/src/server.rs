@@ -40,7 +40,10 @@
 //! (`server/listen.rs`), which runs the checkpoint off the write path's
 //! guard, says a failure once on the operator stream, and after each
 //! landing reads what the change feed holds for its line; and two retained
-//! checkpoints by default, the journal reclaimed below the oldest of them —
+//! checkpoints by default, the journal reclaimed below the oldest of them,
+//! save what the change feed may still have to be made from: a landing waits
+//! for the feed's files first, and where one is not safe on the disk it keeps
+//! one older checkpoint and the journal above it, and says so ([`Held`]) —
 //! the cadence's count, the retained count and the reclamation are the
 //! start's three settings ([`StartOptions`]), read once at the open, said
 //! there and persisted nowhere, the registry root's board `1.1` opened under
@@ -58,10 +61,12 @@
 //! `feed-streams.log`), the attest store `feed-attest.log` — the marker
 //! slot mirrored per attested commit, primary state below the reclaim floor
 //! as the five beside it now are — and, transiently while the walk's
-//! landing rewrites any, its `.compact` twin — all opened here through
-//! `Commits::open` and owned by `skep-core`'s `commits/sidecar.rs` and
-//! `commits/feed/`; nothing here writes any file of the world's, which is
-//! why two daemons replaying one journal still converge byte-identically.
+//! landing rewrites any, its `.compact` twin, and while the disk is waited
+//! for its empty `.unsafe` note, which outlives a wait that failed — all
+//! opened here through `Commits::open` and owned by `skep-core`'s
+//! `commits/sidecar.rs`, `commits/doubt.rs` and `commits/feed/`; nothing
+//! here writes any file of the world's, which is why two daemons replaying
+//! one journal still converge byte-identically.
 //!
 //! **Identity is the AUTH session layer** (`skep-core`'s `auth/`):
 //! `GET /challenge` and `POST /session` mint a session by one of two arms —
@@ -243,8 +248,8 @@ use skep_identity::HasIdentity;
 use skep_blobs::{LogRead, Opened, Store};
 use skep_kernel::{
     BurnedSeqPolicy, CheckpointError, CheckpointHeader, CheckpointPolicy, DamagedTail,
-    Durability, InlineCheckpoint, KernelConfig, LandedStep, Reclaim, SaltSource, Seq,
-    CHECKPOINT_FORMAT, JOURNAL_FORMAT,
+    Durability, GivenUp, HeldBack, InlineCheckpoint, KernelConfig, LandedStep, Reclaim,
+    SaltSource, Seq, CHECKPOINT_FORMAT, JOURNAL_FORMAT,
 };
 use skep_media::gate::{MediaGate, UnreadDeposit, STORE_DIR};
 use skep_media::index;
@@ -275,8 +280,8 @@ use skep_core::limits::{EDGE_HOLD_DOWN, MAX_REQUEST_BODY};
 #[cfg(any(test, feature = "test-hooks"))]
 use skep_core::commits::LinesSaid;
 use skep_core::commits::{
-    AttestStoreFigures, Commits, FeedFigures, FeedPending, FirstHead, ProducerRefusal, Seeded,
-    StoppedFile,
+    AttestStoreFigures, Commits, FeedFigures, FeedPending, FileInDoubt, FirstHead, HeldFor,
+    ProducerRefusal, Seeded, StoppedFile,
 };
 use skep_namespace::ghost_home_document;
 use skep_core::serial::SerialFigures;
@@ -325,7 +330,12 @@ const CHECKPOINT_EVERY_COMMITS: NonZeroU64 = NonZeroU64::new(1024).expect("1024 
 /// crossover the constant half of the media floor covers C + 3·B + one
 /// segment at 24 MiB with room; above it [`CHECKPOINT_BYTES_SHARE`] holds.
 /// The grace of the deferred cadence (one window, the backstop's) doubles
-/// the window the floor must cover, which the share's slack absorbs.
+/// the window the floor must cover, which the share's slack absorbs. While
+/// the landings hold the journal back for the change feed ([`Held`]), the
+/// floor keeps the room of the next checkpoint and its window as ever, and
+/// what earlier windows left stands beside it: the journal then grows past
+/// any bound of this one's, which is what the landing's line and the standing
+/// line name.
 const CHECKPOINT_BYTES_FLOOR: u64 = 24 * 1024 * 1024;
 
 /// The cadence's byte bound's share, 4.
@@ -578,7 +588,9 @@ pub struct StartOptions {
     /// The kernel's `retain_checkpoints`; `RETAINED_CHECKPOINTS`, two, by
     /// default. Each is a whole copy of the world on the volume, and the
     /// oldest is where `BadCheckpoint` recovery falls back to; whether the
-    /// journal below it stands is `reclaim_journal`'s.
+    /// journal below it stands is `reclaim_journal`'s. One older checkpoint
+    /// stands beside them for as long as the change feed may have to be made
+    /// again from the journal above it, and never a second.
     pub retain_checkpoints: NonZeroUsize,
     /// Whether a landing reclaims the journal below the oldest kept base.
     ///
@@ -620,7 +632,8 @@ pub enum JournalReclamation {
     /// The default: at every landing the closed journal segments wholly
     /// below the oldest retained checkpoint are removed, so the journal
     /// holds the retained window and no more, and a history read below it
-    /// answers `history_reclaimed`.
+    /// answers `history_reclaimed`. What the change feed is not safe on the
+    /// disk for is kept until it is.
     #[default]
     BelowOldestCheckpoint,
     /// `never`: reclaim nothing, every segment since genesis kept.
@@ -2323,7 +2336,7 @@ impl Daemon {
     /// Says the standing line (`operations.md` §1, the rates; §1.1 m11).
     ///
     /// It is what the checkpoint thread runs at each tick of its timed wait
-    /// ([`Woken::Tick`](skep_core::commits::Woken::Tick)): the fourteen reads
+    /// ([`Woken::Tick`](skep_core::commits::Woken::Tick)): the sixteen reads
     /// — each atomic loads or one lock, save the floor's fresh read of the
     /// volume, the unread deposit's fresh read of its file and the kept
     /// files' listing of the data directory, and none under the
@@ -2334,7 +2347,10 @@ impl Daemon {
     /// producers' standing refusals, each producer's memo under its own
     /// lock, (4) the journal damage a history read met this uptime, by the
     /// site its line named (`Daemon::history_damage`; RUNBOOK §2), (5) the
-    /// feed's stopped files with theirs, (6) the pruner's liveness flag, (7)
+    /// feed's stopped files with theirs, (5a) the feed's files a failed wait
+    /// left in doubt (`Commits::feed_files_in_doubt`), (5b) the journal the
+    /// landings hold back until a restart
+    /// ([`Daemon::held_back_until_a_restart`]), (6) the pruner's liveness flag, (7)
     /// the workers' count of deaths beside the count served, (8) the feed
     /// walk's liveness flag with the region its death left uncovered, (9)
     /// the panics the hook counted and has not said
@@ -2366,6 +2382,8 @@ impl Daemon {
             refused_producers: self.commits.producer_refusals(),
             history_damaged: self.history_damage.get().cloned(),
             stopped_files: self.commits.stopped_feed_files(),
+            files_in_doubt: self.commits.feed_files_in_doubt(),
+            held_back: self.held_back_until_a_restart(),
             pruner_gone: self.threads.pruner_ended.load(Ordering::Acquire),
             workers_gone: self.workers_gone(),
             feed_walk_gone: self.commits.feed_walk_gone(),
@@ -2388,6 +2406,25 @@ impl Daemon {
         if line.stands() {
             self.say(Class::Standing, line);
         }
+    }
+
+    /// Returns the position the journal is held back above until a restart.
+    ///
+    /// It is the standing line's read of what the last landing held back
+    /// (`Kernel::last_held_back`), answered where one of the feed's reasons
+    /// is one no later landing outlives ([`HeldFor`]): a file that stopped,
+    /// one in doubt, a rebuilding that ended short. `None` while nothing is
+    /// held back, and while what is held waits on a rebuilding that still
+    /// runs or on the next landing, which is no bad state.
+    fn held_back_until_a_restart(&self) -> Option<Seq> {
+        let held = self.engine.kernel().last_held_back()?;
+        let until_a_restart = self.commits.held_for().iter().any(|why| {
+            matches!(
+                why,
+                HeldFor::Stopped(_) | HeldFor::InDoubt(_) | HeldFor::RebuildingEnded(_)
+            )
+        });
+        until_a_restart.then_some(held.needed_above)
     }
 
     /// Returns the workers that ended on a caught panic and the count served.
@@ -2752,6 +2789,57 @@ impl Daemon {
         }
     }
 
+    /// Lets go of what a landing held back, where nothing needs it now.
+    ///
+    /// It is `Kernel::give_up_what_was_held`, which asks the change feed
+    /// again and answers at once where the last landing held nothing. `None`
+    /// where nothing went. A failure of it is passed over: the next landing
+    /// takes the same steps ahead of its own base, and says what stops them.
+    fn let_go_of_what_was_held(&self) -> Option<Reclaimed> {
+        let given_up = self.engine.kernel().give_up_what_was_held().ok()?;
+        Reclaimed::from(given_up).if_any()
+    }
+
+    /// Returns what the last whole landing gave up, and what it still holds.
+    ///
+    /// A landing holds back what the write in hand needs as its base lands,
+    /// and by the time a line is said of it that write's own lines are
+    /// written: so the change feed is asked once more, and what goes counts
+    /// as the landing's.
+    fn settle_the_last_landing(&self) -> (Reclaimed, Option<Held>) {
+        let mut reclaimed = self.reclaimed_by_the_last_landing();
+        if let Some(gone) = self.let_go_of_what_was_held() {
+            reclaimed.bytes = reclaimed.bytes.saturating_add(gone.bytes);
+            reclaimed.removed.extend(gone.removed);
+        }
+        (reclaimed, self.held_back_by_the_last_landing())
+    }
+
+    /// Says what the landings held back once it has gone without one.
+    ///
+    /// It is the checkpoint thread's act at the end of each turn, and does
+    /// something where the reason ended since the last landing: the walk that
+    /// rebuilt the change feed landed, and woke the thread. Kept until the
+    /// next landing it would stand for as long as no write brings one, which
+    /// on a full volume none does. One line, [`HeldGoneLine`], and none where
+    /// nothing went.
+    pub(crate) fn let_go_once_nothing_needs_it(&self) {
+        if let Some(gone) = self.let_go_of_what_was_held() {
+            let line = HeldGoneLine { gone, free_space: self.media.free_space().ok() };
+            self.say_checkpoint_line(Class::Landing, line.to_string());
+        }
+    }
+
+    /// Returns what the kernel's last whole landing held back, and why.
+    ///
+    /// The kernel says what stands (`Kernel::last_held_back`) and the change
+    /// feed why (`Commits::held_for`); `None` where all is given up that the
+    /// settings name, whatever of the feed was not safe above it.
+    fn held_back_by_the_last_landing(&self) -> Option<Held> {
+        let HeldBack { checkpoint, journal_bytes, .. } = self.engine.kernel().last_held_back()?;
+        Some(Held { checkpoint, journal_bytes, why: self.commits.held_for() })
+    }
+
     /// Says one line of the checkpoint thread's on the operator stream.
     ///
     /// It goes with its class word — the classed door, so no line of this
@@ -2775,7 +2863,8 @@ impl Daemon {
     /// the position and the size, the run's duration, the journal bytes the
     /// kernel reclaimed and the checkpoint files its retention removed, each
     /// by name and length (`Kernel::last_reclaimed_bytes`,
-    /// `Kernel::last_removed_checkpoints`, read after the `Ok`), what the
+    /// `Kernel::last_removed_checkpoints`, read after the `Ok`), what it held
+    /// back of either for the change feed and why ([`Held`]), what the
     /// re-reads answered — both bounds in force, the volume's free space as
     /// the media floor reads it (the gate's one door, so the floor's refusal
     /// and this line never disagree), the resident set, what the feed holds
@@ -2801,7 +2890,7 @@ impl Daemon {
         match outcome {
             Ok(landed) => {
                 let newest = kernel.newest_checkpoint();
-                let reclaimed = self.reclaimed_by_the_last_landing();
+                let (reclaimed, held) = self.settle_the_last_landing();
                 let after = self.re_read_after_a_landing(newest.as_ref().map(|h| h.len));
                 let runs = kernel.inline_checkpoints();
                 let line = {
@@ -2818,6 +2907,7 @@ impl Daemon {
                         bytes: newest.map(|h| h.len),
                         duration_ms,
                         reclaimed,
+                        held,
                         after,
                         inline,
                     }
@@ -2825,6 +2915,7 @@ impl Daemon {
                 self.say_checkpoint_line(Class::Landing, line.to_string());
             }
             Err(e) => {
+                let made_room = MadeRoom::from(kernel.last_made_room());
                 let line = match &e {
                     CheckpointError::Landed { step, cause } => {
                         let newest = kernel.newest_checkpoint();
@@ -2836,13 +2927,14 @@ impl Daemon {
                             base: newest.map(LandedBase::from),
                             step: *step,
                             cause,
+                            made_room,
                             after: Box::new(after),
                         }
                     }
                     CheckpointError::Io(_)
                     | CheckpointError::Serialize(_)
                     | CheckpointError::Poisoned => {
-                        FailureLine::Unlanded { at, duration_ms, error: &e }
+                        FailureLine::Unlanded { at, duration_ms, error: &e, made_room }
                     }
                 };
                 self.say_checkpoint_line(Class::Failure, line.to_string());
@@ -2892,10 +2984,11 @@ impl Daemon {
                     &last,
                     Some(LastInlineRun { outcome: Ok(at), .. }) if Some(*at) == newest_seq
                 );
-                let reclaimed = whole.then(|| self.reclaimed_by_the_last_landing());
+                let settled = whole.then(|| self.settle_the_last_landing());
+                let (reclaimed, held) = settled.map_or((None, None), |(r, held)| (Some(r), held));
                 let after = self.re_read_after_a_landing(newest.as_ref().map(|h| h.len));
                 looked.newest = newest_seq;
-                Some(NewestLanded { base: newest.map(LandedBase::from), reclaimed, after })
+                Some(NewestLanded { base: newest.map(LandedBase::from), reclaimed, held, after })
             };
             let line = BackstopLine {
                 runs: runs.saturating_sub(looked.inline_said),
@@ -2955,6 +3048,8 @@ struct LandingLine {
     ///
     /// The call landed whole, so the kernel stored them for it.
     reclaimed: Reclaimed,
+    /// What the landing held back, and why; `None` where nothing.
+    held: Option<Held>,
     /// What the landing moved: the thread's re-reads off its base.
     after: AfterLanding,
     /// The inline count where it moved since the thread last said it.
@@ -2989,6 +3084,105 @@ struct Reclaimed {
     removed: Vec<(Seq, u64)>,
 }
 
+impl From<GivenUp> for Reclaimed {
+    fn from(given_up: GivenUp) -> Reclaimed {
+        Reclaimed { bytes: given_up.journal_bytes, removed: given_up.checkpoints }
+    }
+}
+
+impl Reclaimed {
+    /// Returns itself where anything went, `None` where nothing did.
+    fn if_any(self) -> Option<Reclaimed> {
+        (self.bytes > 0 || !self.removed.is_empty()).then_some(self)
+    }
+}
+
+/// What went, named one after another: the checkpoints, then the journal.
+///
+/// It renders `checkpoint.{n} ({len} bytes)` for each, then `{bytes} journal
+/// bytes`, joined by ` and `, either left out where none went: the lines that
+/// name what went apart from a landing's own figures say it so
+/// ([`HeldGoneLine`], [`MadeRoom`]).
+struct Gone<'a>(&'a Reclaimed);
+
+impl fmt::Display for Gone<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Reclaimed { bytes, removed } = self.0;
+        let mut gone: Vec<String> = removed
+            .iter()
+            .map(|(seq, len)| format!("checkpoint.{} ({len} bytes)", seq.0))
+            .collect();
+        if *bytes > 0 {
+            gone.push(format!("{bytes} journal bytes"));
+        }
+        f.write_str(&gone.join(" and "))
+    }
+}
+
+/// What the landings held back for the change feed, gone without one.
+///
+/// The words: `what was held back for the change feed is given up, nothing
+/// needing it now: {gone}; the volume's free space {f}`, `unread` in the
+/// figure's place where the host refused the read. A pure value, pinned by
+/// `to_string()`; emitted under `Class::Landing` by the checkpoint thread
+/// ([`Daemon::let_go_once_nothing_needs_it`]).
+struct HeldGoneLine {
+    gone: Reclaimed,
+    free_space: Option<u64>,
+}
+
+impl fmt::Display for HeldGoneLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "what was held back for the change feed is given up, nothing needing it now: {}; the \
+             volume's free space ",
+            Gone(&self.gone)
+        )?;
+        match self.free_space {
+            Some(free_space) => write!(f, "{free_space}"),
+            None => f.write_str("unread"),
+        }
+    }
+}
+
+/// What a checkpoint that failed had given up ahead of its own base.
+///
+/// It renders `; it had made room first, and {gone} went`, or `; nothing went
+/// to make room for it, since no checkpoint that would have stayed was sure to
+/// open the board` where something was to go and none of it could, and nothing
+/// where nothing was to go: a failure's line says what the board holds after
+/// it (`Kernel::last_made_room`).
+#[derive(Default)]
+struct MadeRoom {
+    /// What went, where anything did.
+    gone: Option<Reclaimed>,
+    /// Whether what was to go stayed for the next open's sake.
+    kept_to_open: bool,
+}
+
+impl From<GivenUp> for MadeRoom {
+    fn from(given_up: GivenUp) -> MadeRoom {
+        let kept_to_open = given_up.kept_to_open;
+        MadeRoom { gone: Reclaimed::from(given_up).if_any(), kept_to_open }
+    }
+}
+
+impl fmt::Display for MadeRoom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(gone) = &self.gone {
+            write!(f, "; it had made room first, and {} went", Gone(gone))?;
+        }
+        if self.kept_to_open {
+            f.write_str(
+                "; nothing went to make room for it, since no checkpoint that would have stayed \
+                 was sure to open the board",
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Display for Reclaimed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.bytes {
@@ -3000,6 +3194,53 @@ impl fmt::Display for Reclaimed {
         for (i, (seq, len)) in self.removed.iter().enumerate() {
             f.write_str(if i == 0 { "; " } else { ", " })?;
             write!(f, "checkpoint.{} removed ({len} bytes)", seq.0)?;
+        }
+        Ok(())
+    }
+}
+
+/// What a landing held back of what its settings give up, and why.
+///
+/// It renders `HELD BACK: checkpoint.{n} and {bytes} journal bytes stay,
+/// since the change feed may still have to be made from them: {why}`, either
+/// figure left out where it is none — a checkpoint alone `stays`, since the
+/// feed may have to be made `from it` — and `{why}` each of the feed's reasons
+/// ([`HeldFor`]) joined by `; ` — each ending on what lets it go, the end of
+/// what it waits on or a restart. Line 25 and the backstop's line carry it
+/// beside what was reclaimed, so a landing that gave up nothing because a row
+/// was not safe never reads as one that had nothing to give up.
+///
+/// What stands is the kernel's record ([`HeldBack`], which only the kernel
+/// makes, `Kernel::last_held_back`) carried in the figures the line renders,
+/// and why the feed's own (`Commits::held_for`).
+struct Held {
+    /// The older checkpoint kept past the retained count, where one is.
+    checkpoint: Option<Seq>,
+    /// The journal bytes that would have been reclaimed.
+    journal_bytes: u64,
+    /// The feed's reasons.
+    why: Vec<HeldFor>,
+}
+
+impl fmt::Display for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HELD BACK: ")?;
+        let mut kept = Vec::new();
+        if let Some(seq) = self.checkpoint {
+            kept.push(format!("checkpoint.{}", seq.0));
+        }
+        if self.journal_bytes > 0 {
+            kept.push(format!("{} journal bytes", self.journal_bytes));
+        }
+        // A checkpoint alone is one thing; the journal's bytes are many.
+        let (stay, them) = if self.journal_bytes > 0 { ("stay", "them") } else { ("stays", "it") };
+        write!(
+            f,
+            "{} {stay}, since the change feed may still have to be made from {them}",
+            kept.join(" and ")
+        )?;
+        for (i, why) in self.why.iter().enumerate() {
+            write!(f, "{}{why}", if i == 0 { ": " } else { "; " })?;
         }
         Ok(())
     }
@@ -3027,10 +3268,13 @@ impl fmt::Display for Reclaimed {
 /// moves — the floor a deposit is refused at — moves with no line naming
 /// it. It renders `the cadence's byte bound {b}, the media floor in force
 /// {F}, the volume's free space {f}; {resident}; {guard}; the change feed
-/// {holds every line from position {p} | holds no line yet}: commits.log
-/// {bytes} bytes, {n} entries resident, the most this uptime {m};
-/// feed-attest.log {bytes} bytes, {s} slots resident` — `unread` for the
-/// free space where the host refused the read, its cause said by the
+/// {holds every line from position {p} | holds every line from position {p}
+/// to position {q}, and none on file above it yet | holds no line on file yet
+/// | holds no line yet}: commits.log {bytes} bytes, {n} entries resident, the
+/// most this uptime {m}; feed-attest.log {bytes} bytes, {s} slots resident` —
+/// the second while the feed is being rebuilt or its file has stopped, `{q}`
+/// the last position whose line the file holds — `unread` for the free space
+/// where the host refused the read, its cause said by the
 /// floor's own line and the standing line; `size unread` for the attest
 /// store's bytes where the file's metadata did not answer.
 struct AfterLanding {
@@ -3065,9 +3309,15 @@ impl fmt::Display for AfterLanding {
             None => f.write_str("unread")?,
         }
         write!(f, "; {}; {}; the change feed ", self.resident, self.guard)?;
-        match self.feed.first {
-            Some(first) => write!(f, "holds every line from position {first}")?,
-            None => f.write_str("holds no line yet")?,
+        match (self.feed.first, self.feed.behind) {
+            (Some(first), None) => write!(f, "holds every line from position {first}")?,
+            (Some(first), Some(last)) if last >= first => write!(
+                f,
+                "holds every line from position {first} to position {last}, and none on file above \
+                 it yet"
+            )?,
+            (Some(_), Some(_)) => f.write_str("holds no line on file yet")?,
+            (None, _) => f.write_str("holds no line yet")?,
         }
         write!(
             f,
@@ -3128,7 +3378,11 @@ impl fmt::Display for LandingLine {
             Some(bytes) => write!(f, "{bytes} bytes")?,
             None => f.write_str("size unread")?,
         }
-        write!(f, ") in {} ms; {}; {}", self.duration_ms, self.reclaimed, self.after)?;
+        write!(f, ") in {} ms; {}; ", self.duration_ms, self.reclaimed)?;
+        if let Some(held) = &self.held {
+            write!(f, "{held}; ")?;
+        }
+        write!(f, "{}", self.after)?;
         if let Some(inline) = &self.inline {
             write!(
                 f,
@@ -3178,6 +3432,8 @@ enum FailureLine<'a> {
         duration_ms: u128,
         /// What the kernel answered.
         error: &'a CheckpointError,
+        /// What the run had given up ahead of its base.
+        made_room: MadeRoom,
     },
     /// A run whose base landed before the step after its rename failed.
     Landed {
@@ -3196,6 +3452,8 @@ enum FailureLine<'a> {
         step: LandedStep,
         /// The step's cause.
         cause: &'a std::io::Error,
+        /// What the run had given up ahead of its base.
+        made_room: MadeRoom,
         /// What the thread's re-reads off the landed base moved.
         ///
         /// Boxed: the re-reads' figures outweigh the other arm's by far,
@@ -3205,14 +3463,28 @@ enum FailureLine<'a> {
 }
 
 /// The trailer of a failure whose next attempt is the cadence's next crossing.
-const RETRIED_AT_THE_NEXT_CROSSING: &str =
-    "; the journal is not reclaimed and holds every commit; the next attempt is at the \
-     cadence's next crossing";
+///
+/// What the run had given up first is said ahead of it ([`MadeRoom`]), and
+/// where some of the journal went with that, what the journal still holds is
+/// said by the checkpoint it reaches down to.
+struct RetriedAtTheNextCrossing<'a>(&'a MadeRoom);
+
+impl fmt::Display for RetriedAtTheNextCrossing<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)?;
+        f.write_str(if self.0.gone.as_ref().is_some_and(|gone| gone.bytes > 0) {
+            "; the journal holds every commit above the oldest checkpoint that stands"
+        } else {
+            "; the journal is not reclaimed and holds every commit"
+        })?;
+        f.write_str("; the next attempt is at the cadence's next crossing")
+    }
+}
 
 impl fmt::Display for FailureLine<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FailureLine::Landed { at, duration_ms, base, step, cause, after } => {
+            FailureLine::Landed { at, duration_ms, base, step, cause, made_room, after } => {
                 match base {
                     Some(base) => write!(
                         f,
@@ -3234,9 +3506,9 @@ impl fmt::Display for FailureLine<'_> {
                     " in {duration_ms} ms but {step} failed: {}; {after}",
                     VolumeWords(cause)
                 )?;
-                f.write_str(RETRIED_AT_THE_NEXT_CROSSING)
+                write!(f, "{}", RetriedAtTheNextCrossing(made_room))
             }
-            FailureLine::Unlanded { at, duration_ms, error } => {
+            FailureLine::Unlanded { at, duration_ms, error, made_room } => {
                 write!(
                     f,
                     "checkpoint FAILED after {duration_ms} ms (the head stood at position {at} \
@@ -3253,18 +3525,18 @@ impl fmt::Display for FailureLine<'_> {
                 // The trailer, keyed to the cause: what still serves and when
                 // the next attempt comes — a promise of a crossing only where
                 // one can.
-                f.write_str(match error {
+                match error {
                     CheckpointError::Io(_) | CheckpointError::Landed { .. } => {
-                        RETRIED_AT_THE_NEXT_CROSSING
+                        write!(f, "{}", RetriedAtTheNextCrossing(made_room))
                     }
-                    CheckpointError::Poisoned => {
-                        "; no checkpoint is taken until a restart (the kernel's halt, said above)"
-                    }
-                    CheckpointError::Serialize(_) => {
+                    CheckpointError::Poisoned => f.write_str(
+                        "; no checkpoint is taken until a restart (the kernel's halt, said above)",
+                    ),
+                    CheckpointError::Serialize(_) => f.write_str(
                         "; every crossing refuses the same way until the world encodes: the \
-                         build's to fix"
-                    }
-                })
+                         build's to fix",
+                    ),
+                }
             }
         }
     }
@@ -3344,6 +3616,8 @@ struct BackstopLine {
 struct NewestLanded {
     base: Option<LandedBase>,
     reclaimed: Option<Reclaimed>,
+    /// What that landing held back, and why; `None` where nothing.
+    held: Option<Held>,
     after: AfterLanding,
 }
 
@@ -3359,6 +3633,9 @@ impl fmt::Display for NewestLanded {
         }
         if let Some(reclaimed) = &self.reclaimed {
             write!(f, "{reclaimed}; ")?;
+        }
+        if let Some(held) = &self.held {
+            write!(f, "{held}; ")?;
         }
         write!(f, "{}", self.after)
     }
@@ -3376,11 +3653,18 @@ struct LastInlineRun {
     held_ms: u128,
     /// Where it landed, or its failure in the kernel's rendered words.
     outcome: Result<Seq, String>,
+    /// What the run had given up ahead of its base.
+    made_room: MadeRoom,
 }
 
 impl From<InlineCheckpoint> for LastInlineRun {
     fn from(run: InlineCheckpoint) -> LastInlineRun {
-        LastInlineRun { after: run.after, held_ms: run.held.as_millis(), outcome: run.outcome }
+        LastInlineRun {
+            after: run.after,
+            held_ms: run.held.as_millis(),
+            outcome: run.outcome,
+            made_room: MadeRoom::from(run.made_room),
+        }
     }
 }
 
@@ -3402,7 +3686,7 @@ impl fmt::Display for BackstopLine {
                 )?;
                 match &last.outcome {
                     Ok(landed) => write!(f, "landed at position {landed}")?,
-                    Err(cause) => write!(f, "FAILED: {cause}")?,
+                    Err(cause) => write!(f, "FAILED: {cause}{}", last.made_room)?,
                 }
             }
         }
@@ -4332,7 +4616,11 @@ impl fmt::Display for JournalDamageSite<'_> {
 /// found the journal unreadable at position {p}` or `… ({error})` (the damage
 /// [`HistoryDamageLine`] said, which the next open reads, by its site —
 /// [`JournalDamageSite`]; RUNBOOK §2); `{file} stopped since position {p}` once
-/// per stopped file; `the pruner's thread is gone`; `{k} of {n} worker threads
+/// per stopped file; `{file} may lack on the disk what it holds above position
+/// {p} ({cause})` once per feed file a failed wait left in doubt; `the journal
+/// is held back above position {p} until a restart`, which one of the two, or
+/// a rebuilding that ended, brings about once a landing keeps something for
+/// it; `the pruner's thread is gone`; `{k} of {n} worker threads
 /// are gone`, `{k}` the workers that ended on a caught panic and `{n}` the
 /// count served; `the feed walk's thread is gone; positions ({low}, {head}]
 /// stay uncovered` and, or instead, `; {n} bare positions the index lost stay
@@ -4377,6 +4665,12 @@ pub(super) struct StandingLine {
     pub(super) history_damaged: Option<String>,
     /// The feed's stopped files, each with its position.
     pub(super) stopped_files: Vec<StoppedFile>,
+    /// The feed's files a failed wait left in doubt, each with what is safe.
+    pub(super) files_in_doubt: Vec<FileInDoubt>,
+    /// The position the journal is held back above until a restart.
+    ///
+    /// It is [`Daemon::held_back_until_a_restart`]'s read.
+    pub(super) held_back: Option<Seq>,
     /// The pruner's liveness flag.
     pub(super) pruner_gone: bool,
     /// The workers that ended on a caught panic, and the count served.
@@ -4434,6 +4728,8 @@ impl StandingLine {
             || !self.refused_producers.is_empty()
             || self.history_damaged.is_some()
             || !self.stopped_files.is_empty()
+            || !self.files_in_doubt.is_empty()
+            || self.held_back.is_some()
             || self.pruner_gone
             || self.workers_gone.is_some()
             || self.feed_walk_gone.is_some()
@@ -4467,6 +4763,17 @@ impl fmt::Display for StandingLine {
         }
         for file in &self.stopped_files {
             clauses.push(format!("{} stopped since position {}", file.name, file.since));
+        }
+        for file in &self.files_in_doubt {
+            clauses.push(format!(
+                "{} may lack on the disk what it holds above position {} ({})",
+                file.name, file.safe_through, file.cause
+            ));
+        }
+        if let Some(above) = self.held_back {
+            clauses.push(format!(
+                "the journal is held back above position {above} until a restart"
+            ));
         }
         if self.pruner_gone {
             clauses.push("the pruner's thread is gone".to_string());

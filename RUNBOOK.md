@@ -92,17 +92,15 @@ states of it apart.
      refuses every write `poisoned` until a restart. Reads serve:
 
      ```
-     failure: feed-attest.log: position {position}'s line is not durable ({error}); every later write is refused until a restart, whose open rebuilds the line from the journal
+     failure: feed-attest.log: position {position}'s line could not be written ({error}); every later write is refused until a restart, whose open rebuilds the line from the journal
      ```
 
      On a full volume `{error}` reads `the volume is full (…)`, and
      the line goes on: `; free room on the volume first: the
-     restart's open writes the line back and syncs it, and on a full
-     volume it refuses and reads stop with it`. For every other
-     cause it goes on: `; check the volume, its device and the board
-     user's quota first: the restart's open writes the line back and
-     syncs it, and where its cause stands it refuses and reads stop
-     with it`.
+     restart's open writes the line back, and on a full volume it
+     refuses and reads stop with it`. For every other cause it asks
+     for a check first, of the volume, its device and the board
+     user's quota.
 
    - A change-feed file stops taking lines. The board serves on from
      what it holds in memory. `{file}` is one of the four index
@@ -110,17 +108,26 @@ states of it apart.
      or `feed-streams.log`.
 
      ```
-     failure: commits.log append failed at position {position}: {error}; this file takes no further line, so the next open re-derives from {position} as bare entries; every write until then is held in memory alone, its key and its time lost at that open — restart soon
+     failure: commits.log append failed at position {position}: {error}; this file takes no further line, so the next open re-derives from {position} as bare entries; every write until then is held in memory alone, its key and its time lost at that open, the journal held back for it and growing — restart soon
      failure: {file} append failed at position {position}: {error}; this file takes no further line until a restart, whose open re-derives it — the board serves from memory, and nothing is lost
-     failure: commits.log rewrite failed past its rename: {error}; this file takes no further line, so the next open re-derives above position {position} as bare entries; every write until then is held in memory alone, its key and its time lost at that open — restart soon
+     failure: commits.log rewrite failed past its rename: {error}; this file takes no further line, so the next open re-derives above position {position} as bare entries; every write until then is held in memory alone, its key and its time lost at that open, the journal held back for it and growing — restart soon
      failure: {file} rewrite failed past its rename: {error}; this file takes no further line, so the next open re-derives above its fence at position {position}
      ```
 
      A full volume's `{error}` reads `the volume is full ({the OS's
-     text})`. An append's line then goes on `; free room before
-     that restart: its open writes this file`. For every other cause
-     it goes on `; check the volume, its device and the board user's
-     quota before that restart: its open writes this file`.
+     text})`. An append's line ends on the act owed before that
+     restart: `; free room before that restart: …`, or a check of the
+     volume, its device and the board user's quota.
+
+   - A checkpoint's wait for the disk fails for `commits.log`,
+     `feed-attest.log` or `feed-index.log`:
+
+     ```
+     failure: {file}: the wait for the disk at the landing at position {position} failed: {error}; what the file holds above position {above} may not be on the disk, whatever a later wait answers; no write is refused for it, and the journal it can be made from again is held back and grows until a restart, whose open writes the file anew — restart soon
+     failure: {file}: the landing at position {position} could not wait for the disk: {error}; it gave up nothing the file's lines could still be made from, and the next landing tries again
+     ```
+
+     The first goes on with the act owed, as an append's line does.
 
    - An upload is answered `500 blob_io`, its detail naming the
      file, the act and the OS's cause. The pruner's hourly line ends
@@ -326,23 +333,23 @@ states of it apart.
      below. Where the device lost the file, put it back (Restore,
      step 6). Room and the pass clear nothing.
    - `feed-attest.log`'s line: make room, or clear the cause its line
-     names, then restart. Where the cause still stands, the open
-     fails, and reads stop with it. While the walk behind the
-     listener has positions to re-cover, let its `landing:` line come
-     first (Restart, step 3).
+     names, then restart. Where the cause still stands, that open
+     refuses, and reads stop. While the walk behind the listener has
+     positions to re-cover, let its `landing:` line come first
+     (Restart, step 3).
    - A change-feed file's stop: make room, or clear the cause its line
      names, then restart. Restart soon where the file is
-     `commits.log`. Every write after its stop is held in memory
-     alone. The next open re-covers each as a bare entry, its key and
-     its time lost.
+     `commits.log`. The journal grows meanwhile (step 6).
+   - A checkpoint's failed wait: clear its cause, then restart soon.
+     The open writes the file anew and says so (Start, step 3, item
+     11).
    - The checkpoint's failure: make room, and nothing more. The next
-     attempt comes by itself, after whichever comes first:
-     - another `--checkpoint-every` commits, 1,024 by default (Start,
-       step 2);
-     - another quarter of the newest checkpoint's size in journal
-       bytes, never less than 24 MiB.
-   - The write refused at a full volume: make room. The next write
-     succeeds by itself, and no restart is owed (step 4).
+     attempt comes by itself, after another `--checkpoint-every`
+     commits (Start, step 2) or a quarter of the newest checkpoint's
+     size in journal bytes, never less than 24 MiB. Where the run had
+     made room first, its line names what went. Where nothing
+     could go without a risk to the next start, it says so.
+   - The write refused at a full volume: make room (step 4).
    - A write refused `durability` for a cause but room (step 1): act
      on the cause its line names. Treat a quota as step 2 says, and
      `Input/output error` as for `500 blob_io` below. Do not restart
@@ -408,6 +415,22 @@ states of it apart.
    daemon keeps as many checkpoints as `--retain-checkpoints` names,
    two by default (Start, step 2).
 
+   Where some of the change feed is not safe on the disk yet, the
+   landing keeps what it can be made from again, and says what stays:
+
+   ```
+   ; HELD BACK: checkpoint.{n} and {bytes} journal bytes stay, since the change feed may still have to be made from them: {why}
+   ```
+
+   `{why}` ends on what lets it go: by itself, or a restart once a
+   cause is cleared. Until that restart the journal grows with every
+   write, past what the floor keeps room for. Where it goes before
+   the next landing, a line says so:
+
+   ```
+   landing: what was held back for the change feed is given up, nothing needing it now: checkpoint.{n} ({bytes} bytes) and {bytes} journal bytes; the volume's free space {free}
+   ```
+
    Further on, `the write guard taken {n} times since position
    {position}, {n} of them after a wait` says how busy writing is. A
    share of waits that climbs from landing to landing means writing
@@ -416,7 +439,9 @@ states of it apart.
    Next, `the change feed holds every line from position {position}:
    commits.log {bytes} bytes, {n} entries resident, the most this
    uptime {n}` gives `commits.log`'s size and the feed's entries in
-   memory. Those entries stay within a window of 2,048 positions. A
+   memory. Where the file lacks the last positions, the clause goes
+   on `to position {position}, and none on file above it yet`. Those
+   entries stay within a window of 2,048 positions. A
    figure above it is the writes a walk behind the listener held
    until its landing (Start, step 3, item 11). The line ends with
    `; feed-attest.log {bytes} bytes, {n} slots resident`.
@@ -433,9 +458,8 @@ states of it apart.
 
    Size the volume for the board's whole history of events and its
    signed history. The feed's memory stays within the window step 6
-   names, whatever the files' size. Each landing line names the
-   files' size and the entries resident. So a resident set that
-   climbs from landing to landing is told apart from a leak.
+   names, whatever the files' size. Each landing line names both, so
+   a resident set that climbs is told apart from a leak.
 
 8. **Watch between the lines.** `GET /health` answers
    `writes.halted` as `true` while either halt stands. Its
@@ -452,6 +476,8 @@ states of it apart.
    the {producer} producer's last shot was refused at its {act} ({cause}) at position {position}, {n} attempts refused since its last landing
    a history read found the journal unreadable at position {position}
    {file} stopped since position {position}
+   {file} may lack on the disk what it holds above position {above} ({cause})
+   the journal is held back above position {above} until a restart
    the pruner's thread is gone
    {n} of {workers} worker threads are gone
    the feed walk's thread is gone; positions ({low}, {head}] stay uncovered
@@ -483,8 +509,9 @@ states of it apart.
      lead names.
    - a stopped file: a restart once there is room (step 5). Restart
      soon where the file is `commits.log`: every write after its stop
-     is held in memory alone. An index file's stop loses nothing by
-     the wait.
+     is held in memory alone.
+   - a file that may lack lines on the disk, and the journal held
+     back: a restart soon, once the cause is cleared (step 5).
    - the pruner's thread: a restart. The blob logs' stops stand until
      it.
    - the worker threads: a restart. The board serves on the workers
@@ -939,19 +966,19 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
      the open falls back to when a newer one refuses (step 3, item
      5). Under the default, the journal is reclaimed below it. Each
      retained checkpoint is also held in memory, so a larger N costs
-     resident memory too.
+     resident memory too. One older stays beside them while the
+     change feed may need it (The full volume, step 6).
    - `--reclaim-journal <POLICY>`, variable `SKEPD_RECLAIM_JOURNAL`:
      what a checkpoint's landing does to the journal below the oldest
-     kept checkpoint. `below-oldest-checkpoint`, the default,
-     reclaims it. A history read below that checkpoint then answers
-     `410 history_reclaimed`. `never` keeps every journal segment
-     since genesis. Every past state then stays readable, at the cost
-     of the whole journal on disk. Each checkpoint's landing line
-     then reads `nothing reclaimed` (The full volume, step 6). Any
-     other word is refused, exit 2. The three checkpoint settings are
-     read at every start and kept nowhere. So a board run under
-     `never` and restarted without the word reclaims at its next
-     landing. The open names the three in force (step 3, item 4).
+     kept checkpoint. `below-oldest-checkpoint`, the default, reclaims
+     it. A history read below that checkpoint then answers `410
+     history_reclaimed`. `never` keeps every journal segment since
+     genesis. Every past state then stays readable, at the cost of the
+     whole journal on disk. Any other word is refused, exit 2. The
+     three checkpoint settings are read at every start and kept
+     nowhere. So a board run under `never` and restarted without the
+     word reclaims at its next landing. The open names the three in
+     force (step 3, item 4).
      Board `1.1`, the registry root, keeps its journal from genesis
      and starts under `never` alone. A start with `--node-prefix 1.1`
      under the default or any other word is refused, exit 2, before
@@ -1323,8 +1350,13 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 
        ```
        open: {file}.compact stands ({bytes} bytes): a rewrite cut short before its rename left it, {file} as it stood before that rewrite; its next rewrite overwrites it
+       open: {file}: a wait for the disk failed or was cut short before this start, so the file was written anew: {bytes} bytes, safe on the disk, in {ms} ms
+       failure: {file}: a wait for the disk failed or was cut short before this start, and the file could not be written anew: {error}; what it holds may not be on the disk; …
        failure: {file}: trust ends at position {last} (byte {n} of {length}); the {k} bytes after it are cut; {what follows}
        ```
+
+       The third goes on as a failed wait's line does. Act as it does
+       (The full volume, step 5).
 
        Where trust ended at a damaged line, a whole line that does
        not read, the open first keeps the cut bytes beside the file.
@@ -1789,6 +1821,9 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
      whole, as it was before that rewrite. The next open says the
      `.compact` file with its size (Start, step 3, item 11). The next
      rewrite of the file overwrites it.
+   - A checkpoint waiting for the disk leaves an empty
+     `{file}.unsafe` beside a change-feed file or its own. Never
+     remove one. The next open writes a feed file anew and says so.
    - An upload being finished: the next open reconciles the blob
      store with what the stop left.
    - The pruner's pass may leave an aside, a `.retired-` file under
@@ -1812,6 +1847,12 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
      Writes made during the walk come back as bare entries. Their key
      and their time are lost. So is their operation, save where the
      journal names it.
+   - A loss of power may take what the change feed's files gained
+     since the last checkpoint landed. No write is lost, nor its row,
+     nor its signature: the next open writes them back from the
+     journal. Such a row may come back as a bare entry, its key, its
+     time and its operation lost. Before you cut the power on purpose,
+     stop the daemon, then shut the machine down or run `sync`.
 
 3. **Know how it ends on its own.** The binary ends by itself only
    once every worker thread has ended.
@@ -1887,7 +1928,9 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    both by walking the journal behind the listener. Reads are served
    and writes accepted meanwhile. A page of `GET /changes` that reaches
    into the positions not yet covered or not yet sorted is answered
-   `503 feed_rebuilding`. The `/events` stream is untouched.
+   `503 feed_rebuilding`. The `/events` stream is untouched. A
+   checkpoint that lands meanwhile keeps the journal the walk reads
+   (The full volume, step 6).
 
    A torn file is cut first, said as a `failure:` line. A damaged one
    is kept beside the file before the cut (Start, step 3, item 11). An
@@ -1949,12 +1992,10 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    landing: feed-index.log: {c} of {n} bare positions classified from the journal, {k} world reconstructions, in {ms} ms; the landing held the change feed's lock {ms} ms
    ```
 
-   Until a position lands, a `/changes` page that would reach it is
-   refused `503 feed_rebuilding`. The sorted positions on either side
-   of it serve. A write made meanwhile is not lost, and nothing comes
-   back bare. Where the journal refuses a position's classification,
-   that position is served to every class, its position alone. That is
-   said once, after the sort:
+   The positions sorted so far serve. A write made meanwhile is not
+   lost, and nothing comes back bare. Where the journal refuses a
+   position's classification, that position is served to every class,
+   its position alone. That is said once, after the sort:
 
    ```
    failure: feed-index.log: the journal refused to classify {n} bare positions, the first at position {position} ({account}): each is served to every class, its position alone
@@ -1964,7 +2005,7 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
    file, and the file takes no further line:
 
    ```
-   failure: commits.log: the walk's landing rewrite failed before its rename: {error}; the file stands as it was and takes no further line, so the next open walks again from position {covered}; every write since this open is held in memory alone, its key and its time lost at that open — restart soon
+   failure: commits.log: the walk's landing rewrite failed before its rename: {error}; the file stands as it was and takes no further line, so the next open walks again from position {covered}; every write since this open is held in memory alone, its key and its time lost at that open, the journal held back for the walk and growing — restart soon
    failure: {file}: the walk's landing rewrite failed before its rename: {error}; the file stands fenced at position {fence}, short of what the walk landed, and takes no further line, so the next open re-derives above it — the board serves from memory, and nothing is lost
    ```
 
@@ -1973,23 +2014,20 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
 
    A restart while the walk has positions to re-cover walks them
    again. Every write made since the open then comes back as a bare
-   entry, its key and its time lost. Until the landing, those writes
-   are held in memory alone. A line may ask for a restart while the
-   walk runs, such as `feed-attest.log`'s or the kernel's halt. Let the
-   walk's `landing:` line come first, after making room where the
-   volume is full. Neither halt stops the walk.
+   entry, its key and its time lost. A line may ask for a restart
+   while the walk runs, such as `feed-attest.log`'s or the kernel's
+   halt. Let the walk's `landing:` line come first, after making room
+   where the volume is full. Neither halt stops the walk.
 
    Where the walk's thread dies, what it had left stays uncovered or
    unsorted until a restart:
 
    ```
-   failure: the feed walk ended: a panic at {location}: {message}; positions ({low}, {head}] stay uncovered — /changes refuses pages into them until a restart, which walks again; until that restart commits.log takes no line: every write since this open is held in memory alone, and the restart's walk re-covers each as a bare entry, its key and its time lost — restart soon
-   failure: the feed walk ended: a panic at {location}: {message}; {n} bare positions the index lost stay unsorted — /changes refuses pages reaching them until a restart, which sorts them again; until that restart the change feed's index files take no line: every write since this open enters the feed's memory alone, which the restart's open re-derives from commits.log — restart soon
+   failure: the feed walk ended: a panic at {location}: {message}; positions ({low}, {head}] stay uncovered — /changes refuses pages into them until a restart, which walks again; until that restart commits.log takes no line: every write since this open is held in memory alone, and the restart's walk re-covers each as a bare entry, its key and its time lost, the journal held back for that walk and growing — restart soon
+   failure: the feed walk ended: a panic at {location}: {message}; {n} bare positions the index lost stay unsorted — /changes refuses pages reaching them until a restart, which sorts them again; until that restart the change feed's index files take no line: every write since this open enters the feed's memory alone, which the restart's open re-derives from commits.log, the journal held back for the sort and growing — restart soon
    ```
 
-   Restart soon, as the first line says. Every write meanwhile is held
-   in memory alone, as after `commits.log`'s stop (The full volume,
-   step 5). Under the second line alone, nothing is lost, and the
+   Restart soon, as the first line says. Under the second alone, the
    restart sorts what is left. Where both pended, the first line names
    the set after the region. The `{location}` is where the walk died,
    as the hook's line before it names it (Stop, step 3). The panic's
@@ -2108,17 +2146,13 @@ checkpoint left to stand in, are answered in Upgrade, steps 3 and 4.
      - `blobs/`: its designation directories, such as `blobs/blake3/`,
        first, then `blobs/uploads.log`, then `blobs/leases.log`.
 
-   In a live copy, once the journal's files are copied, check that no
-   checkpoint landed while they were:
+   In a live copy, list the directory before the journal's files are
+   copied and again after. Check that each `checkpoint.<n>` and
+   `seg-<n>.wal` of the first list is in the second.
 
-   - the `checkpoint.<n>` names in the directory are still the ones
-     you copied;
-   - no `landing: checkpoint at position …` line fell between the
-     copy's start and its end.
-
-   Where one did, take the journal's files again. A copy across a
-   landing opens, and fails only later, when a read or a fallback
-   reaches below the newest checkpoint.
+   Where one is not, take the journal's files again. Such a copy opens,
+   and fails only later, when a read or a fallback reaches below the
+   newest checkpoint.
 
    A copy taken while a checkpoint lands may hold a `checkpoint.tmp`,
    and a `feed-attest.log` with lines past the journal's head. Both

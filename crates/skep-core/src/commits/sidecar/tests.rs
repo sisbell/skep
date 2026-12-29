@@ -617,8 +617,9 @@ fn a_failed_append_stops_the_log_so_the_reopen_walk_starts_below_the_gap() {
         said[0].ends_with(
             "; this file takes no further line, so the next open re-derives from 10 as bare \
              entries; every write until then is held in memory alone, its key and its time lost \
-             at that open — restart soon; check the volume, its device and the board user's \
-             quota before that restart: its open writes this file"
+             at that open, the journal held back for it and growing — restart soon; check the \
+             volume, its device and the board user's quota before that restart: the walk behind \
+             its listener writes this file, and where the cause stands the file stops again"
         ),
         "the stop, the recovery, what it costs until the restart and, no full volume, the \
          cause checked before it: {}",
@@ -633,6 +634,12 @@ fn a_failed_append_stops_the_log_so_the_reopen_walk_starts_below_the_gap() {
     log.record(&serial, 11, "insert", vec!["1.0.1.0.64".into()], "bare".into(), None, None)
         .expect("a stopped log still records: the ack is owed either way");
     assert_eq!(log.lines.said().lock().len(), 1, "the stop takes the next line in silence");
+    let landing = log.at_a_landing();
+    assert_eq!(
+        (landing.holds_through, landing.stopped),
+        (9, Some(10)),
+        "and a landing counts on the file through the position before the gap"
+    );
     assert_eq!(
         std::fs::read(&path).expect("read"),
         Vec::<u8>::new(),
@@ -703,7 +710,7 @@ fn the_landing_is_one_rewrite_in_position_order_keeping_every_line() {
     assert_eq!((log.min_since, log.entries.contains_key(&20)), (25, false), "the fence moved");
     assert_eq!(log.floor(), Some(26), "the first line held above the fence");
     assert_eq!(log.counts(), (4, 3), "the three walked and the held write");
-    log.write_the_landing(24).expect("the landing's one rewrite");
+    log.write_the_landing(24, &Doubts::new(dir.path())).expect("the landing's one rewrite");
     let bytes = std::fs::read(&path).expect("read");
     assert!(bytes.starts_with(&old), "the file's own lines first, verbatim");
     let (records, valid_end) = parse_records(&bytes);
@@ -799,12 +806,13 @@ fn the_walks_three_lines_and_the_landings_refusal_render_the_ruled_words() {
     let refused = |e: &io::Error| LandingRefusedLine { low: 24, error: e }.to_string();
     let lost = "the file stands as it was and takes no further line, so the next open walks again \
                 from position 24; every write since this open is held in memory alone, its key and \
-                its time lost at that open — restart soon";
+                its time lost at that open, the journal held back for the walk and growing — restart soon";
     assert_eq!(
         refused(&io::Error::new(io::ErrorKind::StorageFull, "no room")),
         format!(
             "commits.log: the walk's landing rewrite failed before its rename: the volume is full \
-             (no room); {lost}; free room before that restart: its open writes this file"
+             (no room); {lost}; free room before that restart: the walk behind its listener writes \
+             this file, and on a full volume the file stops again"
         )
     );
     assert_eq!(
@@ -812,7 +820,8 @@ fn the_walks_three_lines_and_the_landings_refusal_render_the_ruled_words() {
         format!(
             "commits.log: the walk's landing rewrite failed before its rename: Input/output error \
              (os error 5); {lost}; check the volume, its device and the board user's quota before \
-             that restart: its open writes this file"
+             that restart: the walk behind its listener writes this file, and where the cause \
+             stands the file stops again"
         )
     );
 }
@@ -832,6 +841,11 @@ fn the_cause_and_the_foreign_lines_render_the_ruled_words() {
     assert_eq!(
         cause.before_the_restart(),
         "; free room before that restart: its open writes this file"
+    );
+    assert_eq!(
+        cause.before_the_walk(),
+        "; free room before that restart: the walk behind its listener writes this file, and on a \
+         full volume the file stops again"
     );
     let other = io::Error::other("Input/output error (os error 5)");
     assert_eq!(IoCause(&other).to_string(), "Input/output error (os error 5)");
@@ -1375,7 +1389,9 @@ fn a_rewrite_failed_past_its_rename_is_said_once_and_later_ones_run_in_silence()
     let stop_line = "failure: commits.log rewrite failed past its rename: test seam: the rewritten \
                      file's reopen refused; this file takes no further line, so the next open \
                      re-derives above position 4 as bare entries; every write until then is held \
-                     in memory alone, its key and its time lost at that open — restart soon";
+                     in memory alone, its key and its time lost at that open, the journal held \
+                     back for it and growing — \
+                     restart soon";
     assert_eq!(log.lines.said().lock().as_slice(), [stop_line]);
     assert_eq!(
         std::fs::read_to_string(dir.path().join(SIDECAR_FILE)).expect("read"),
@@ -1560,7 +1576,8 @@ fn a_rewrite_whose_directory_sync_is_refused_stands_at_its_name_and_stops_the_lo
     let stop_line = "failure: commits.log rewrite failed past its rename: Permission denied (os \
                      error 13); this file takes no further line, so the next open re-derives \
                      above position 4 as bare entries; every write until then is held in memory \
-                     alone, its key and its time lost at that open — restart soon";
+                     alone, its key and its time lost at that open, the journal held back for \
+                     it and growing — restart soon";
     assert_eq!(log.lines.said().lock().as_slice(), [stop_line], "the stop, said once");
     let serial = crate::serial::Serial::new();
     let held = log.record(&serial.lock(), 10, "insert", vec![], "bare".into(), None, None);
@@ -1690,4 +1707,35 @@ fn landing_terms(meta: &CommitMeta) -> Option<OpTerms> {
         CommitMeta::Recorded { terms, .. } => terms.clone(),
         CommitMeta::Bare { .. } => None,
     }
+}
+
+/// Checks when a rebuilding's journal read is believed.
+///
+/// A refusal that may pass is asked again until the journal answers, and is
+/// believed at the last try; a base that is gone is believed at once.
+#[test]
+fn a_rebuildings_read_is_asked_again_where_it_may_answer_yet() {
+    let tries = std::cell::Cell::new(0);
+    let refused_at_first = |refusals: u32| {
+        tries.set(0);
+        read_again(|| {
+            tries.set(tries.get() + 1);
+            if tries.get() <= refusals {
+                Err(HistoryError::Io(io::Error::other("too many open files")))
+            } else {
+                Ok(tries.get())
+            }
+        })
+    };
+    assert_eq!(refused_at_first(2).expect("answered at the third try"), 3);
+    assert!(matches!(refused_at_first(u32::MAX), Err(HistoryError::Io(_))));
+    assert_eq!(tries.get(), 3, "and no more");
+
+    tries.set(0);
+    let gone = read_again(|| -> Result<(), HistoryError> {
+        tries.set(tries.get() + 1);
+        Err(HistoryError::Reclaimed { floor: None, cause: None })
+    });
+    assert!(matches!(gone, Err(HistoryError::Reclaimed { .. })));
+    assert_eq!(tries.get(), 1);
 }

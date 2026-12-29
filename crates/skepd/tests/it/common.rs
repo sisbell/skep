@@ -1079,8 +1079,7 @@ fn spawn_under(
     let fixtures = |port: u16| {
         let mut opts = AuthOptions::default();
         opts.local_trust = local_trust;
-        opts.configured = vec![Origin::parse(&format!("http://127.0.0.1:{port}"))
-            .expect("a canonical loopback origin")];
+        opts.configured = vec![loopback_origin(port)];
         opts.blocked_supply_path = blocked_prefixes.map(Path::to_path_buf);
         opts.node_prefix = node_prefix.clone();
         opts.allow_preview_keys = allow_preview_keys;
@@ -1098,6 +1097,11 @@ fn spawn_under(
     }
     wait_for_the_feed_walk(&sd);
     sd
+}
+
+/// The origin of a daemon served on `port`, as a signed session binds to it.
+fn loopback_origin(port: u16) -> Origin {
+    Origin::parse(&format!("http://127.0.0.1:{port}")).expect("a canonical loopback origin")
 }
 
 /// The session layer's options of the spawns that configure no origin, at
@@ -1542,8 +1546,9 @@ pub fn spawn_with_workers(dir: &Path, workers: usize) -> Skepd {
 /// retained count and the journal's reclamation, read once at this open and
 /// persisted nowhere, so a board spawned here and respawned through
 /// [`spawn`] runs at the defaults again. The board is claimed as
-/// [`spawn`]'s is — a reopened claimed board keeps its claim — every other
-/// option the fixtures' default. The one start sequence (`skepd::embed`'s:
+/// [`spawn`]'s is — a reopened claimed board keeps its claim — with the
+/// loopback origin a signed session binds to, every other option the
+/// fixtures' default. The one start sequence (`skepd::embed`'s:
 /// the port bound first, the open retried where the journal lock of a
 /// daemon just stopped is not yet re-acquirable, the serve over the bound
 /// port) is run here through the started door, `Daemon::open_started`, the
@@ -1551,6 +1556,16 @@ pub fn spawn_with_workers(dir: &Path, workers: usize) -> Skepd {
 pub fn spawn_with_checkpoint_settings(dir: &Path, start: StartOptions) -> Skepd {
     // The walk's fence, from before the open until the index is ready.
     let _unheld = WalkUnheld::take();
+    let sd = open_with_checkpoint_settings(dir, start);
+    wait_for_the_index(&sd);
+    wait_for_the_feed_walk(&sd);
+    claim_board(sd.port());
+    sd
+}
+
+/// [`spawn_with_checkpoint_settings`] over a claimed board, nothing waited
+/// for: a caller that holds the feed's walk is answered while it stands.
+pub fn open_with_checkpoint_settings(dir: &Path, start: StartOptions) -> Skepd {
     let lock_held = |err: &skepd::DaemonError| {
         let mut source: Option<&(dyn std::error::Error + 'static)> = Some(err);
         while let Some(e) = source {
@@ -1564,7 +1579,8 @@ pub fn spawn_with_checkpoint_settings(dir: &Path, start: StartOptions) -> Skepd 
     let mut attempt = 1;
     let sd = loop {
         let listener = bind(0).expect("bind an ephemeral port");
-        let opts = unconfigured(listener.port());
+        let mut opts = unconfigured(listener.port());
+        opts.configured = vec![loopback_origin(listener.port())];
         match Daemon::open_started(dir, opts, MediaOptions::default(), start) {
             Ok(daemon) => {
                 break serve_bound(daemon, listener, DEFAULT_WORKERS)
@@ -1579,9 +1595,6 @@ pub fn spawn_with_checkpoint_settings(dir: &Path, start: StartOptions) -> Skepd 
         }
     };
     forget_port(sd.port());
-    wait_for_the_index(&sd);
-    wait_for_the_feed_walk(&sd);
-    claim_board(sd.port());
     sd
 }
 

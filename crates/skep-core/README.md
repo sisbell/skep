@@ -100,13 +100,17 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   listener has yet to land: the region a lost or torn `commits.log` left
   uncovered, and the bare positions a lost `feed-index.log` left unsorted,
   counted as `Unsorted`), `feed_figures` (`FeedFigures`: what the change
-  feed holds — the first position its files hold a line for, `commits.log`'s
-  size, the resident window's count and the most it has held — the files
+  feed holds — the first position its files hold a line for, how far
+  `commits.log` holds one where it is behind, `commits.log`'s size, the resident window's count and the most it has held — the files
   being kept whole from genesis, a resident window of
   `FEED_RESIDENT_WINDOW` positions over them and the rest read from disk by
   position), `feed_first_held`, the same first position read off a data
   directory's `commits.log` with no feed opened, for the inventory,
-  `stopped_feed_files` (`StoppedFile`), `attest_store_figures`
+  `stopped_feed_files` (`StoppedFile`), `held_for` (`HeldFor`), why the
+  last checkpoint's landing kept an older checkpoint and the journal above
+  it — what of the feed was not safe on the disk yet — and
+  `feed_files_in_doubt` (`FileInDoubt`), the files a failed wait left so
+  until a restart writes them anew, `attest_store_figures`
   (`AttestStoreFigures`), what the never compacted `feed-attest.log` holds
   on disk and in memory, `checkpoint_signal`
   (`CheckpointSignal`: `wait`, `stop`, `is_stopped`, `Woken` — a raise,

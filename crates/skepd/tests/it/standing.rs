@@ -280,8 +280,9 @@ fn the_write_paths_halt_is_re_said_with_its_position_and_health_says_halted_unti
 /// after a torn `commits.log`); the next tick names each file with its
 /// position — `commits.log` the last entry its rewritten file holds, the
 /// head, which the next open re-derives above, the four derived files the
-/// coverage they fenced at, the head too — beside the board's permissive
-/// clause.
+/// coverage they fenced at, the head too — then the two whose new names a
+/// landing would count on, what they hold in doubt since no wait made them
+/// safe, beside the board's permissive clause.
 #[test]
 fn a_stopped_feed_file_is_re_said_with_the_position_its_stop_names() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -306,13 +307,21 @@ fn a_stopped_feed_file_is_re_said_with_the_position_its_stop_names() {
     assert_eq!(head_position(sd.port()), top, "the landing wrote the region to the head");
     sd.daemon().set_standing_interval_millis(50);
     wait_until("the stopped files' clauses", WAIT, || !standing_lines(&sd).is_empty());
+    let in_doubt = |file: &str| {
+        format!(
+            "{file} may lack on the disk what it holds above position 0 (test seam: the rewritten \
+             file's reopen refused)"
+        )
+    };
     assert_eq!(
         standing_lines(&sd)[0],
         format!(
             "standing: commits.log stopped since position {top}; feed-index.log stopped \
              since position {top}; feed-offsets.log stopped since position {top}; \
              feed-masked.log stopped since position {top}; feed-streams.log stopped since \
-             position {top}; CLAIMED-PERMISSIVE"
+             position {top}; {}; {}; CLAIMED-PERMISSIVE",
+            in_doubt("commits.log"),
+            in_doubt("feed-index.log")
         ),
         "FINDING (m11): the five files, each with the position its stop names"
     );

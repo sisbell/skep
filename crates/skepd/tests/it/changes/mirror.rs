@@ -1037,16 +1037,10 @@ fn a_lost_attest_store_is_rebuilt_in_one_scan_loading_one_base_and_none_at_the_h
         lines_before.len() >= ATTESTED as usize,
         "a line per attested link, at least: {lines_before:?}"
     );
-    // One reopen, its base-load count read: the reopen commits nothing and
-    // syncs the store through the head before any write (SO-I5 (d)).
+    // One reopen, its base-load count read: the reopen commits nothing.
     let reopen = |ctx: &str| -> u64 {
         let sd = spawn(dir.path());
         assert_eq!(head_position(sd.port()), head_at, "{ctx}: the reopen commits nothing");
-        assert_eq!(
-            sd.daemon().attest_store_synced_through(),
-            head_at,
-            "{ctx}: synced through the head"
-        );
         let loaded = sd.daemon().bases_loaded();
         sd.shutdown();
         loaded
@@ -1085,7 +1079,7 @@ fn a_lost_attest_store_is_rebuilt_in_one_scan_loading_one_base_and_none_at_the_h
 /// reopen after it loads, the fence then at the head. The open says so,
 /// naming the fence it measured from; the lines are what they were — no
 /// slot is filled, so none is written — and the fence closes over the tail
-/// at the head, synced before the first commit.
+/// at the head.
 #[test]
 fn a_reopen_after_unattested_commits_loads_no_base_for_the_store() {
     const UNATTESTED: u64 = 30;
@@ -1111,11 +1105,6 @@ fn a_reopen_after_unattested_commits_loads_no_base_for_the_store() {
     let reopen = |ctx: &str| -> (u64, Vec<String>) {
         let sd = spawn(dir.path());
         assert_eq!(head_position(sd.port()), head_at, "{ctx}: the reopen commits nothing");
-        assert_eq!(
-            sd.daemon().attest_store_synced_through(),
-            head_at,
-            "{ctx}: the fence at the head, synced"
-        );
         let loaded = sd.daemon().bases_loaded();
         let reports = sd
             .daemon()

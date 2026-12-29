@@ -2154,7 +2154,8 @@ fn a_feed_rewrite_failed_past_its_rename_stops_the_file_and_fails_no_op() {
             "failure: commits.log rewrite failed past its rename: test seam: the rewritten file's \
              reopen refused; this file takes no further line, so the next open re-derives above \
              position {last} as bare entries; every write until then is held in memory alone, its \
-             key and its time lost at that open — restart soon"
+             key and its time lost at that open, the journal held back for it and growing — \
+             restart soon"
         )
     );
     assert_eq!(said[4], derived_line("feed-offsets.log"));
@@ -2438,32 +2439,33 @@ fn kill_reclaim_crash_child(after: &str) -> (tempfile::TempDir, Crash) {
 /// 1. the write commits — its marker, the signature in the slot, fsynced in
 ///    the journal — under the write path's serialization guard;
 /// 2. inside that commit, once it is durable, the kernel's on-commit cadence
-///    (every 1,024 commits) may checkpoint: the file written, two retained,
-///    then every closed segment wholly below the OLDEST retained unlinked
-///    and the directory fsynced;
-/// 3. under the same guard, `commits.log`'s line, then the store's —
-///    written, then synced to disk before the step goes on — then the four
-///    derived files'.
+///    (every 1,024 commits) may checkpoint: the file written and named, and
+///    the feed asked what it still needs — it waits here for the disk to
+///    hold its lines, this write's not yet among them — and then two
+///    checkpoints retained, with one older where the feed needs it, and
+///    every closed segment wholly below the OLDEST kept unlinked and the
+///    directory fsynced;
+/// 3. under the same guard, `commits.log`'s line, then the store's, then the
+///    four derived files' — each written, none waited for.
 ///
-/// The checkpoint that reclaims a write's segment is a LATER commit's step
-/// 2, since the oldest retained checkpoint must lie above that segment, and
-/// every later commit opens after the write's step 3: the line is on disk
-/// before any checkpoint that could reclaim its segment begins, and the open
-/// takes no checkpoint, so it rebuilds a missing line from the journal
-/// first. So a process killed anywhere loses no signature, and power lost
-/// after the sync loses none either. What no kill shows is the sync itself —
-/// the OS holds a killed process's line whether or not it was synced — which
-/// is why [`each_attest_store_line_is_synced_before_the_next_commit_begins`]
-/// observes it through its seam.
+/// A checkpoint unlinks a write's segment only where the store's line for it
+/// is written and waited for: a line not yet written, or not yet on disk, is
+/// one the feed still needs, and the kernel keeps the base and the segments
+/// it can be made from. The open takes no checkpoint, so it rebuilds a
+/// missing line from the journal first. So a process killed anywhere loses
+/// no signature. What no kill shows is the wait itself — the OS holds a
+/// killed process's line whether or not it was waited for — which is why
+/// [`a_landing_gives_up_a_signatures_segment_only_once_its_line_is_on_disk`]
+/// reads it through its seam, and `feed_kept.rs` leaves of a board what a
+/// loss of power leaves.
 ///
 /// Each boundary is judged on a copy of a SIGKILLed child's board (this
 /// binary re-exec'd, as `hazard.rs` does), its checkpoints the kernel's own,
 /// taken between writes through `checkpoint_now`: STORE APPEND, the write
 /// committed and its line not yet appended — the lines the record step had
 /// not reached cut off the files' ends, `commits.log`, written first,
-/// keeping its own; STORE SYNC, the line written and its sync not yet
-/// returned — to a kill, the board the ack leaves, the OS holding the line
-/// either way; CHECKPOINT, the reclaiming checkpoint written, its unlink not
+/// keeping its own; STORE LINE, NOT WAITED FOR, the board the ack leaves,
+/// the OS holding the line; CHECKPOINT, the reclaiming checkpoint written, its unlink not
 /// reached — the segments it unlinked restored from a copy taken before it;
 /// SEGMENT UNLINK, after it. Each reopens, is driven until the signed write
 /// lies below the floor, and reopens again: every attested position, read
@@ -2480,7 +2482,7 @@ fn a_kill_at_each_boundary_keeps_every_signature_below_the_floor() {
     let checkpointed = kill_reclaim_crash_child("checkpoint");
     for (boundary, (crashed, crash)) in [
         ("store append", &appended),
-        ("store sync", &appended),
+        ("store line, not waited for", &appended),
         ("checkpoint", &checkpointed),
         ("segment unlink", &checkpointed),
     ] {
@@ -2568,51 +2570,59 @@ fn a_kill_at_each_boundary_keeps_every_signature_below_the_floor() {
     }
 }
 
-/// EACH STORE LINE IS DURABLE BEFORE THE NEXT COMMIT BEGINS (SO-I5 (d)):
+/// A SIGNATURE'S SEGMENT GOES ONLY ONCE ITS LINE IS ON DISK (SO-I5 (d)):
 /// below the reclaim floor a store line is an entry signature's only copy,
-/// and the checkpoint that reclaims the journal's copy runs inside a LATER
-/// commit — so each attested commit's line is synced before its record step
-/// returns, and the open syncs the lines it rebuilds before the first
-/// commit. No kill can show either, the OS holding a killed process's line
-/// whether or not it was synced, so the sync is observed through its own
-/// seam: the coverage the store's last successful `sync_data` made durable,
-/// read between commits. After each attested write, before the next is
-/// sent, the store holds the write's line and the synced coverage has
-/// reached its position; after a reopen that lost the file, the rebuilt
-/// lines are synced through the head before any write.
+/// and what deletes the journal's copy is a landing — so the landing waits
+/// for the store's lines before it gives anything up, and the write that
+/// wrote them does not. No kill can show the wait, the OS holding a killed
+/// process's line whether or not it was waited for, so it is read through
+/// its seam: what the last good wait made safe of the file.
+///
+/// Three attested writes leave their lines written and none waited for. A
+/// landing over them has waited for the file whole before it unlinks their
+/// segment. Then the next wait is refused: the landing after it unlinks
+/// nothing the lines it was refused for could be made from, so the journal
+/// still answers their markers.
 #[test]
-fn each_attest_store_line_is_synced_before_the_next_commit_begins() {
+fn a_landing_gives_up_a_signatures_segment_only_once_its_line_is_on_disk() {
     let (dir, sd, port, signed) = claimant_signed();
-    let mut sigs = BTreeMap::new();
-    for n in 1..=3 {
-        let (at, attest) = signed_ghost_link(port, &signed, n);
-        assert_eq!(
-            sd.daemon().attest_store_synced_through(),
-            at,
-            "write {n}: the store's synced coverage reaches its position before the next commit"
-        );
-        let sig = attest["sig"].as_str().expect("sig").to_string();
-        assert_eq!(
-            attest_store_lines(dir.path()).get(&at).map(|(_, held)| held),
-            Some(&sig),
-            "write {n}: the line the sync covers is the row's signature"
-        );
-        sigs.insert(at, sig);
-    }
-    let head_at = head_position(port);
-    sd.shutdown();
+    let doc = seed_flow(port);
+    let made_safe = || sd.daemon().feed_file_made_safe("feed-attest.log").map(|safe| safe.bytes);
+    let length = || std::fs::metadata(dir.path().join("feed-attest.log")).expect("the store").len();
+    let held_by_the_journal =
+        |at: u64| matches!(sd.daemon().attestation_at(Seq(at)), Ok(Some(_)));
 
-    std::fs::remove_file(dir.path().join("feed-attest.log")).expect("lose the store");
-    let sd = spawn(dir.path());
-    assert_eq!(head_position(sd.port()), head_at, "the reopen commits nothing");
-    assert_eq!(
-        sd.daemon().attest_store_synced_through(),
-        head_at,
-        "the open synced the lines it rebuilt, through the head, before any write"
+    let signed_write = |n: u64| {
+        let ty = ghost_ty(CLAIMANT_DOC1, n);
+        let frame = link_frame(CLAIMANT_DOC1, r#"{"addrs":[]}"#, r#"{"addrs":[]}"#, &ty);
+        acked_at(&op(port, Some(&signed), &frame))
+    };
+
+    let first: Vec<u64> = (1..=3).map(&signed_write).collect();
+    assert!(
+        first.iter().all(|at| attest_store_lines(dir.path()).contains_key(at)),
+        "each write's line is in the file"
     );
-    let rebuilt: BTreeMap<u64, String> =
-        attest_store_lines(dir.path()).into_iter().map(|(at, (_, sig))| (at, sig)).collect();
-    assert_eq!(rebuilt, sigs, "every attested position's line is rebuilt from the journal");
+    assert_eq!(made_safe(), None, "no write waited for its line");
+    rotate_a_segment(port, &open_session(port, 1), &doc);
+    let written = length();
+    sd.daemon().checkpoint_now();
+    assert_eq!(made_safe(), Some(written), "the landing waited for every line in the file");
+    assert!(!first.iter().any(|at| held_by_the_journal(*at)), "…and then unlinked their segment");
+
+    let later: Vec<u64> = (4..=6).map(&signed_write).collect();
+    rotate_a_segment(port, &open_session(port, 1), &doc);
+    sd.daemon().fail_the_feeds_waits("feed-attest.log", false);
+    for landing in 1..=3 {
+        small_commit(port, &open_session(port, 1), &doc);
+        sd.daemon().checkpoint_now();
+        assert!(
+            later.iter().all(|at| held_by_the_journal(*at)),
+            "landing {landing} after the refused wait keeps the segment their lines are made from"
+        );
+    }
+    assert_eq!(made_safe(), Some(written), "and no later wait is taken for theirs");
+    assert!(!writes_halted(port), "a refused wait halts no write");
     sd.shutdown();
 }
 

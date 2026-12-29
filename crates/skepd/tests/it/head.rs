@@ -71,7 +71,7 @@ fn head_record(port: u16, doc: &str) -> Option<Value> {
 /// The latest head (bare `H`), asserting it is present and well-formed:
 /// `type: "skep-head"`, `position` a number, `chain` 64 lowercase hex, no
 /// `sig`.
-fn expect_latest_head(port: u16) -> Value {
+pub(crate) fn expect_latest_head(port: u16) -> Value {
     let rec = head_record(port, H).expect("H has a head member");
     assert_eq!(rec["type"].as_str(), Some("skep-head"), "kind: {rec}");
     assert_eq!(rec["format"].as_str(), Some(FORMAT), "the stamp in force: {rec}");

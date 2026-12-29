@@ -126,8 +126,15 @@
 //! one operation — so file order is position order and recorded times are
 //! monotone non-decreasing in position (wall-clock reads are additionally
 //! clamped against the last recorded time). Appends are flushed to the OS
-//! but not fsynced — a lost tail answers bare, which is the honest trade for
-//! not doubling every write's fsync cost on testimony.
+//! and waited for at no write — a lost tail answers bare, which is the honest
+//! trade for not doubling every write's fsync cost on testimony. It answers
+//! bare because the journal still names its positions, and the journal is
+//! what a landing gives up: so each landing waits for this file first, and
+//! gives up nothing above the position it made safe (`feed/safe.rs`), nor
+//! above the last one whose line the file holds ([`CommitsLog::on_file`]) —
+//! which stands still while the region is pending or the file is stopped. A
+//! wait that fails is answered there, and the next open writes the file anew
+//! ([`CommitsLog::write_anew`]).
 //!
 //! **The file's acts are the support crate's** (`skep_util::file`, the one
 //! tail rule the blob store's logs and the client's files keep): the open's
@@ -161,6 +168,7 @@ use skep_util::json::obj;
 use skep_util::notice::Class;
 
 use super::classify::{derived_journal, parse_dotted};
+use super::doubt::Doubts;
 use super::Lines;
 use crate::codec::{j_attest, to_bytes};
 use crate::limits::{
@@ -821,6 +829,21 @@ pub(super) struct CommitsLog {
     count: u64,
     /// How many of `count` are bare.
     bare: u64,
+    /// The last bare position above the fence, `None` where none stands.
+    ///
+    /// Which documents it touched is `feed-index.log`'s alone to say once the
+    /// journal is gone, so it is what a landing needs that file for
+    /// ([`CommitsLog::last_bare`]).
+    last_bare: Option<u64>,
+    /// The position through which the file holds a line for every commit.
+    ///
+    /// It is the head at the open where the file covered it, else the
+    /// region's lower edge until the landing's rewrite; then the last line
+    /// appended or landed. It stands still while a position is held in memory
+    /// alone ([`Recorded::Held`]) and once the file has stopped, whatever is
+    /// recorded after: what a landing may give up of the journal ends here
+    /// ([`CommitsLog::on_file`]).
+    on_file: u64,
     /// The first position the file holds a line for above the fence.
     ///
     /// It is the wire's `floor` on a board whose walk has nothing pending
@@ -1106,14 +1129,19 @@ impl CommitsLog {
             foreign_kept = Some(kept);
         }
         if scanned.stale_fence {
-            file = purge_the_other_journals(dir, head).map_err(with_file)?;
+            let purge = || purge_the_other_journals(dir, head);
+            file = Doubts::new(dir).through_the_open(SIDECAR_FILE, purge).map_err(with_file)?;
             rewritten = true;
             scanned = scan(&path, head, window).map_err(with_file)?.unwrap_or_default();
         } else if let Some(foreign) = &scanned.foreign {
             // Whole lines, kept above: the file cut back to the first of
-            // them, the module trusting that count from here.
+            // them, the module trusting that count from here. The one cut
+            // that is waited for: were these lines back after a loss of
+            // power, this journal would by then have given their positions
+            // to writes of its own.
             file = Appender::open_at(&path, foreign.first).map_err(with_file)?;
-            file.cut(Fsync::None).map_err(with_file)?;
+            let cut = || file.cut(Fsync::Data);
+            Doubts::new(dir).through_the_open(SIDECAR_FILE, cut).map_err(with_file)?;
         }
         let Scanned {
             window: entries,
@@ -1125,6 +1153,7 @@ impl CommitsLog {
             min_since,
             malformed,
             last_possibly_attested,
+            last_bare,
             last_time,
             ..
         } = scanned;
@@ -1170,6 +1199,8 @@ impl CommitsLog {
             resident_most: 0,
             count,
             bare,
+            last_bare,
+            on_file: pending.map_or(head, |(low, _)| low),
             first_held,
             min_since,
             fence_owed: None,
@@ -1278,6 +1309,7 @@ impl CommitsLog {
             });
             self.count = count;
             self.bare = bare;
+            self.last_bare = self.last_bare.filter(|&at| at > fence);
         }
         for w in walked.iter().filter(|w| w.at > fence) {
             // A position the walk proved; never over one recorded meanwhile,
@@ -1287,6 +1319,7 @@ impl CommitsLog {
                 slot.insert(CommitMeta::Bare { journal: w.journal.clone() });
                 self.count += 1;
                 self.bare += 1;
+                self.last_bare = self.last_bare.max(Some(w.at));
             }
         }
         if self.first_held.is_none() {
@@ -1309,15 +1342,21 @@ impl CommitsLog {
     /// # Errors
     ///
     /// The rewrite's failure ([`RewriteFail`]), each side with its stop.
-    /// Before its rename the old file stands whole — torn at `low`, the held
-    /// positions unwritten — and this file stops at `low`, said once
-    /// ([`LandingRefusedLine`]): a later append would raise the file's
-    /// highest entry past the region, which the next open's walk could then
-    /// never re-cover (the `stopped` field's card), where a stopped file
-    /// keeps `low` where it was and the next open walks again from it. Past
-    /// its rename the stop is [`CommitsLog::rewrite_whole`]'s, said there.
-    pub(super) fn write_the_landing(&mut self, low: u64) -> Result<(), RewriteFail> {
-        match self.rewrite_whole(low.saturating_add(1)) {
+    /// Before its rename — or where the note its waits owe was refused,
+    /// the rewrite not begun ([`Doubts::around`]) — the old file stands
+    /// whole — torn at `low`, the held positions unwritten — and this file
+    /// stops at `low`, said once ([`LandingRefusedLine`]): a later append
+    /// would raise the file's highest entry past the region, which the
+    /// next open's walk could then never re-cover (the `stopped` field's
+    /// card), where a stopped file keeps `low` where it was and the next
+    /// open walks again from it. Past its rename the stop is
+    /// [`CommitsLog::rewrite_whole`]'s, said there.
+    pub(super) fn write_the_landing(
+        &mut self,
+        low: u64,
+        doubts: &Doubts,
+    ) -> Result<(), RewriteFail> {
+        match doubts.around(SIDECAR_FILE, || self.rewrite_whole(low.saturating_add(1))) {
             Err(RewriteFail::BeforeRename(e)) => {
                 let first = self.stopped.is_none();
                 self.stopped = Some(low);
@@ -1370,6 +1409,7 @@ impl CommitsLog {
                 self.offsets.extend(offsets);
                 self.len = len;
                 self.fence_owed = None;
+                self.on_file = self.last_recorded();
             }
             Err(RewriteFail::PastRename(e)) => {
                 // Said where the stop is set, not where it is set again: a
@@ -1387,7 +1427,8 @@ impl CommitsLog {
                             "commits.log rewrite failed past its rename: {}; this file takes no \
                              further line, so the next open re-derives above position {last} as \
                              bare entries; every write until then is held in memory alone, its \
-                             key and its time lost at that open — restart soon",
+                             key and its time lost at that open, the journal held back for \
+                             it and growing — restart soon",
                             IoCause(&e)
                         ),
                     );
@@ -1442,9 +1483,9 @@ impl CommitsLog {
     /// **The cost**, stated: a crash before the landing loses the line — the
     /// file is as the open found it — and the next open's walk re-covers the
     /// position bare, classified from the journal (PUB-6.45), its key and
-    /// time null and its op the journal's where it names one; the attest
-    /// store's line for it is appended and synced at once regardless
-    /// (`feed/attest.rs`, SO-I5 (d)), the store's file being its own.
+    /// time null and its op the journal's where it names one, which no
+    /// landing gives up meanwhile (`feed/safe.rs`); the attest store's line
+    /// for it is appended at once regardless, the store's file being its own.
     ///
     /// **Caller contract** — call only while holding the daemon's
     /// write-serialization guard, between a commit and its ack; the guard
@@ -1538,7 +1579,10 @@ impl CommitsLog {
     /// window's edge moves up behind it ([`CommitsLog::evict`]).
     fn admit(&mut self, at: u64, meta: CommitMeta) -> Recorded {
         self.count += 1;
-        self.bare += u64::from(matches!(meta, CommitMeta::Bare { .. }));
+        if matches!(meta, CommitMeta::Bare { .. }) {
+            self.bare += 1;
+            self.last_bare = Some(at);
+        }
         self.first_held.get_or_insert(at);
         if self.pending.is_some() {
             // The region pending: the entry alone, the file untouched until
@@ -1557,11 +1601,14 @@ impl CommitsLog {
         // door (`operations.md` §1.1 row 31) — once, since the stop takes
         // every later line — which states why a notice may not panic. The
         // line names what the stop costs until the restart, and the act
-        // owed before it, since the restart's open writes this file.
+        // owed before it, since the restart's walk writes this file.
         let line = entry_line(at, &meta);
         if self.stopped.is_none() {
             match self.append_line(&line) {
-                Ok(()) => self.len = self.file.whole(),
+                Ok(()) => {
+                    self.len = self.file.whole();
+                    self.on_file = at;
+                }
                 Err(e) => {
                     self.stopped = Some(at);
                     let cause = IoCause(&e);
@@ -1571,8 +1618,9 @@ impl CommitsLog {
                             "commits.log append failed at position {at}: {cause}; this file \
                              takes no further line, so the next open re-derives from {at} as \
                              bare entries; every write until then is held in memory alone, its \
-                             key and its time lost at that open — restart soon{}",
-                            cause.before_the_restart()
+                             key and its time lost at that open, the journal held back for \
+                             it and growing — restart soon{}",
+                            cause.before_the_walk()
                         ),
                     );
                 }
@@ -1745,6 +1793,56 @@ impl CommitsLog {
         self.resident_from
     }
 
+    /// Returns the last position recorded, or the head at open where none was.
+    ///
+    /// Every commit of this uptime at or below it has its entry here, on the
+    /// file or in memory alone.
+    pub(crate) fn last_recorded(&self) -> u64 {
+        self.entries.keys().next_back().copied().unwrap_or(0).max(self.open_head)
+    }
+
+    /// Returns the position through which the file holds every commit's line.
+    ///
+    /// It is the `on_file` field's: the landing's own measure of the file, and
+    /// what its line says where the file is behind.
+    pub(crate) fn on_file(&self) -> u64 {
+        self.on_file
+    }
+
+    /// Returns the file as a landing reads it, under the feed's lock.
+    ///
+    /// It holds a line for every commit through `on_file`, and every commit
+    /// needs one.
+    pub(super) fn at_a_landing(&self) -> FileNow {
+        FileNow {
+            handle: self.file.sync_handle(),
+            holds_through: self.on_file,
+            needed_through: Some(u64::MAX),
+            stopped: self.stopped,
+        }
+    }
+
+    /// Returns the last bare position above the fence, `None` where none is.
+    ///
+    /// It is the last one `feed-index.log` is needed for (`feed/safe.rs`).
+    pub(crate) fn last_bare(&self) -> Option<u64> {
+        self.last_bare
+    }
+
+    /// Writes the file anew, its lines as they stand ([`write_anew`]).
+    ///
+    /// It is the open's act where a wait for this file failed or was cut
+    /// short before it, ahead of any line of this uptime. No line's offset
+    /// moves.
+    ///
+    /// # Errors
+    ///
+    /// The outer failure names this file: no line could be written to it.
+    pub(super) fn write_anew(&mut self) -> io::Result<Result<u64, io::Error>> {
+        write_anew(&self.dir, SIDECAR_FILE, &mut self.file)
+            .map_err(|e| io::Error::new(e.kind(), format!("{SIDECAR_FILE}: {e}")))
+    }
+
     /// Returns how many entries the window holds, and the most it has held.
     ///
     /// The checkpoint thread's landing line carries both beside the window's
@@ -1906,6 +2004,22 @@ pub fn set_feed_resident_window(dir: &Path, positions: u64) {
     FEED_RESIDENT_WINDOW_SEAM.lock().insert(dir.to_path_buf(), positions);
 }
 
+/// One of the feed's files as a landing reads it, under the feed's lock.
+///
+/// It is what the landing's wait is made with and measured by, one for each
+/// file that is waited for (`feed/safe.rs`): `commits.log`'s
+/// ([`CommitsLog::at_a_landing`]), the attest store's and the index's.
+pub(super) struct FileNow {
+    /// A second handle on the file at its name, for the wait.
+    pub handle: io::Result<File>,
+    /// The position through which the file holds all that it is to hold.
+    pub holds_through: u64,
+    /// The last position the file is needed for; `None` where for none.
+    pub needed_through: Option<u64>,
+    /// Where the file stopped this uptime, if it did.
+    pub stopped: Option<u64>,
+}
+
 /// The cut a feed file's replay made (`operations.md` §1.1 row 9).
 ///
 /// Trust ended at a line that was torn or did not parse, and the file was
@@ -1953,9 +2067,10 @@ pub(super) struct Cut {
     /// begin as a fence `{"covered":N}` does, three bytes of it or more —
     /// where a fence and every entry line, `{"a…`, part. Every line before a
     /// torn tail stands whole, so such a cut took no entry line. The attest
-    /// store reads it: the one fence it writes in place is its open's, synced
-    /// before any line follows, so a torn fence there is that open's own, cut
-    /// short. `commits.log`'s open passes `false`: its fence,
+    /// store reads it: the one fence it writes in place is an open's, so a
+    /// torn fence there is that open's own, and what followed it, where
+    /// anything did, is gone from the file and no part of the cut.
+    /// `commits.log`'s open passes `false`: its fence,
     /// `{"min_since":N}`, is written only through a whole-file rename, and is
     /// never torn.
     pub fence_alone: bool,
@@ -2154,18 +2269,37 @@ impl IoCause<'_> {
         self.0.kind() == io::ErrorKind::StorageFull
     }
 
-    /// Returns the act a stopped file's line ends with, ahead of the restart.
+    /// Returns the act a file's line ends with, where the restart's open
+    /// writes the file.
     ///
-    /// The restart that re-derives the file writes it first, so where the
-    /// cause still stands that open refuses and reads stop with it: on a full
-    /// volume the act is room, and for every other cause the volume, its
-    /// device and the board user's quota, checked first.
+    /// It is a derived file's, whose tail that open derives, and any file's
+    /// whose wait failed, which that open writes anew: on a full volume the
+    /// act is room, and for every other cause the volume, its device and the
+    /// board user's quota, checked first. `commits.log`'s own stop is not
+    /// among them ([`IoCause::before_the_walk`]).
     pub(super) fn before_the_restart(&self) -> &'static str {
         if self.is_full() {
             "; free room before that restart: its open writes this file"
         } else {
             "; check the volume, its device and the board user's quota before that restart: its \
              open writes this file"
+        }
+    }
+
+    /// Returns the act a stopped `commits.log`'s line ends with.
+    ///
+    /// No open writes the positions that file lacks: the walk behind the
+    /// restart's listener does, once the board serves, so where the cause
+    /// still stands the start is not refused for them and the file stops
+    /// again ([`LandingRefusedLine`]).
+    pub(super) fn before_the_walk(&self) -> &'static str {
+        if self.is_full() {
+            "; free room before that restart: the walk behind its listener writes this file, and \
+             on a full volume the file stops again"
+        } else {
+            "; check the volume, its device and the board user's quota before that restart: the \
+             walk behind its listener writes this file, and where the cause stands the file stops \
+             again"
         }
     }
 }
@@ -2482,8 +2616,9 @@ impl std::fmt::Display for WalkRefusedLine<'_> {
 /// rewrite failed before its rename: {cause}; the file stands as it was and
 /// takes no further line, so the next open walks again from position {low};
 /// every write since this open is held in memory alone, its key and its time
-/// lost at that open — restart soon`, then the act owed before that restart
-/// ([`IoCause::before_the_restart`]). A pure value, pinned by `to_string()`;
+/// lost at that open, the journal held back for the walk and growing —
+/// restart soon`, then the act owed before that restart
+/// ([`IoCause::before_the_walk`]). A pure value, pinned by `to_string()`;
 /// emitted under `Class::Failure`, once per uptime.
 pub(super) struct LandingRefusedLine<'a> {
     pub low: u64,
@@ -2498,9 +2633,10 @@ impl std::fmt::Display for LandingRefusedLine<'_> {
             "commits.log: the walk's landing rewrite failed before its rename: {cause}; the file \
              stands as it was and takes no further line, so the next open walks again from \
              position {}; every write since this open is held in memory alone, its key and its \
-             time lost at that open — restart soon{}",
+             time lost at that open, the journal held back for the walk and growing — restart \
+             soon{}",
             self.low,
-            cause.before_the_restart()
+            cause.before_the_walk()
         )
     }
 }
@@ -2642,6 +2778,44 @@ pub struct Unsorted {
     /// The highest of them.
     pub last: u64,
 }
+
+/// Makes one of a rebuilding's journal reads, again where it may answer yet.
+///
+/// The board writes and lands checkpoints while the walk reads, and a read
+/// that meets one of those acts half-way refuses though the journal is
+/// sound: a segment or a base gone between the listing and the read, a
+/// commit's tail cut back under it, a handle the system had none left for
+/// (`Kernel::world_at` states the first two). The walk takes a refusal for
+/// good — its fence moves and the rows below it are served no more — and so
+/// does the open that writes signatures back, so each asks [`READ_TRIES`]
+/// times, [`READ_AGAIN_AFTER`] apart, before it believes one. `Reclaimed`
+/// alone is believed at once: no read brings a base back.
+///
+/// # Errors
+///
+/// The last refusal, where every try met one.
+pub(super) fn read_again<T>(
+    mut read: impl FnMut() -> Result<T, HistoryError>,
+) -> Result<T, HistoryError> {
+    for _ in 1..READ_TRIES {
+        match read() {
+            Err(HistoryError::Io(_) | HistoryError::Corruption { .. }) => {
+                std::thread::sleep(READ_AGAIN_AFTER)
+            }
+            answered => return answered,
+        }
+    }
+    read()
+}
+
+/// How often [`read_again`] asks in all.
+const READ_TRIES: u32 = 3;
+
+/// How long [`read_again`] waits between two tries.
+///
+/// It is longer than a commit's failed barrier takes to cut its tail back,
+/// and short beside the reconstruction of a world.
+const READ_AGAIN_AFTER: Duration = Duration::from_millis(20);
 
 /// What one walk of the region came to ([`reconstruct`]).
 ///
@@ -2894,7 +3068,7 @@ fn rewrite(
     let mut offsets = Vec::with_capacity(new.len());
     let mut len = 0u64;
     let published = publish_by(&path, &twin, 0o600, OnStale::Replace, |out| {
-        len = io::copy(&mut File::open(&path)?, out)?;
+        len = copy_by_reading(&path, u64::MAX, out)?;
         if let Some(fence) = fence {
             let line = min_since_line(fence);
             out.write_all(&line)?;
@@ -2922,6 +3096,72 @@ fn rewrite(
     }
     let file = Appender::open_at(&path, len).map_err(RewriteFail::PastRename)?;
     Ok((file, offsets, len))
+}
+
+/// Copies `path`'s first `most` bytes into `out`, and answers how many.
+///
+/// They are read into memory and written from it, never handed to the
+/// system as a copy between two files: a file system may answer such a copy
+/// by sharing what lies on the disk, and where a wait for the file failed
+/// that may not be what a read of it answers.
+///
+/// # Errors
+///
+/// The OS refused the open, a read or a write.
+fn copy_by_reading(path: &Path, most: u64, out: &mut dyn Write) -> io::Result<u64> {
+    let mut from = File::open(path)?.take(most);
+    let mut chunk = vec![0u8; 1 << 16];
+    let mut copied = 0u64;
+    loop {
+        let read = match from.read(&mut chunk) {
+            Ok(0) => return Ok(copied),
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        out.write_all(&chunk[..read])?;
+        copied += read as u64;
+    }
+}
+
+/// Writes a feed file anew, byte for byte, and answers how many bytes.
+///
+/// It is the open's act on a file whose last wait failed or was cut short
+/// (`feed/safe.rs`): the whole lines `handle` counts copied to
+/// `{name}.compact`, synced, renamed over the file and the directory synced
+/// — the module's publish (`skep_util::file::publish_by`) — so every byte is
+/// written to the disk once more, and until it is the old file stands at its
+/// name. `handle` is opened again on the new one.
+///
+/// # Errors
+///
+/// The inner failure is the rewrite's: before the rename the old file stands
+/// and `handle` names it; at the directory's sync the new one stands whole at
+/// the name, `handle` on it, and a loss of power may yet bring the old one
+/// back. The outer failure is that the file could not be opened again, so
+/// that a later line would go to a file no name leads to.
+pub(super) fn write_anew(
+    dir: &Path,
+    name: &str,
+    handle: &mut Appender,
+) -> io::Result<Result<u64, io::Error>> {
+    let path = dir.join(name);
+    let twin = dir.join(format!("{name}.compact"));
+    let whole = handle.whole();
+    let published = publish_by(&path, &twin, 0o600, OnStale::Replace, |out| {
+        if copy_by_reading(&path, whole, out)? == whole {
+            Ok(())
+        } else {
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the file ended short of its lines"))
+        }
+    });
+    let failed = match published {
+        Ok(()) => None,
+        Err(failed) if matches!(failed.step, PublishStep::DirSync) => Some(failed.error),
+        Err(failed) => return Ok(Err(failed.error)),
+    };
+    *handle = Appender::open_at(&path, whole)?;
+    Ok(failed.map_or(Ok(whole), Err))
 }
 
 /// Rewrites `commits.log` without the lines of another journal.
@@ -3004,6 +3244,8 @@ struct Scanned {
     foreign: Option<Foreign>,
     /// The entries with malformed names: how many, and the first.
     malformed: Option<(usize, u64)>,
+    /// The highest bare entry above the fence.
+    last_bare: Option<u64>,
     /// The highest entry above the fence whose marker slot can be filled.
     ///
     /// It is the last line recording the `marker` carrier, or bare
@@ -3093,6 +3335,7 @@ fn scan(path: &Path, head: u64, window: u64) -> io::Result<Option<Scanned>> {
                 s.count = 0;
                 s.bare = 0;
                 s.first_held = None;
+                s.last_bare = None;
                 s.last_possibly_attested = None;
             }
             Record::Entry(at, _) if at > head => {
@@ -3118,7 +3361,10 @@ fn scan(path: &Path, head: u64, window: u64) -> io::Result<Option<Scanned>> {
                     s.malformed = Some((count + 1, first.min(at)));
                 }
                 s.count += 1;
-                s.bare += u64::from(matches!(meta, CommitMeta::Bare { .. }));
+                if matches!(meta, CommitMeta::Bare { .. }) {
+                    s.bare += 1;
+                    s.last_bare = Some(at);
+                }
                 s.first_held.get_or_insert(at);
                 s.last_entry = Some(at);
                 if meta.slot_may_be_filled() {
@@ -3318,7 +3564,7 @@ pub(super) fn reconstruct(
     // The world below the boundary in hand: `low`'s where the journal
     // answers it, none where the list already stopped below the first.
     let mut below: Option<World> =
-        if min_since.is_some() { None } else { kernel.world_at(Seq(low)).ok() };
+        if min_since.is_some() { None } else { read_again(|| kernel.world_at(Seq(low))).ok() };
     // Boundaries below this are known unanswerable (a mid-walk reclamation
     // named it), and are passed without a replay each.
     let mut skip_below = 0u64;
@@ -3336,7 +3582,7 @@ pub(super) fn reconstruct(
         let proved: Option<World> = if at == head {
             None
         } else {
-            match kernel.world_at(Seq(at)) {
+            match read_again(|| kernel.world_at(Seq(at))) {
                 Ok(w) => Some(w),
                 Err(HistoryError::Reclaimed { floor: Some(floor), .. }) if floor.0 > at => {
                     min_since = Some(min_since.map_or(floor.0 - 1, |m| m.max(floor.0 - 1)));
@@ -3405,13 +3651,13 @@ pub(super) fn list_boundaries(kernel: &Kernel<World>, low: u64, head: u64) -> Li
         let refusal = WalkRefusal { at, list: true, account: e.to_string() };
         listing(vec![head], Some(head.saturating_sub(1)), Some(refusal))
     };
-    match kernel.boundaries_above(Seq(low)) {
+    match read_again(|| kernel.boundaries_above(Seq(low))) {
         Ok(list) => listing(at_or_below_head(list), None, None),
         Err(HistoryError::Reclaimed { floor: Some(floor), .. }) if floor.0 > low => {
             if floor.0 > head {
                 return listing(Vec::new(), Some(floor.0 - 1), None);
             }
-            match kernel.boundaries_above(floor) {
+            match read_again(|| kernel.boundaries_above(floor)) {
                 Ok(above) => {
                     let mut list = vec![floor.0];
                     list.extend(at_or_below_head(above));
@@ -3720,6 +3966,8 @@ impl CommitsLog {
             resident_most: 0,
             count: 0,
             bare: 0,
+            last_bare: None,
+            on_file: open_head,
             first_held: None,
             min_since: 0,
             fence_owed: None,
@@ -3764,6 +4012,8 @@ impl CommitsLog {
             resident_most: 0,
             count,
             bare,
+            last_bare: None,
+            on_file: low,
             first_held,
             min_since: 0,
             fence_owed: None,

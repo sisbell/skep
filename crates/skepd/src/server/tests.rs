@@ -1725,6 +1725,7 @@ fn after_a_landing() -> AfterLanding {
         guard: GuardTakes { figures: SerialFigures { takes: 1_204, waits: 17 }, since: Seq(3100) },
         feed: FeedFigures {
             first: Some(1),
+            behind: None,
             bytes: 4_210_000,
             resident: 2_048,
             resident_most: 2_048,
@@ -1776,6 +1777,7 @@ fn the_landing_line_carries_row_25s_figures_in_its_words() {
             bytes: 2_097_152,
             removed: vec![(Seq(1024), 900_000), (Seq(2048), 950_000)],
         },
+        held: None,
         after: after_a_landing(),
         inline: Some(InlineRuns { runs: 2, since: Seq(3100) }),
     };
@@ -1791,9 +1793,46 @@ fn the_landing_line_carries_row_25s_figures_in_its_words() {
          2048; feed-attest.log 20700 bytes, 3 slots resident; 2 checkpoints ran inline on a \
          writer since position 3100"
     );
+    // What was held back stands beside what was reclaimed, with each reason,
+    // so a landing that gave nothing up for a row's sake never reads as one
+    // that had nothing to give up.
+    let held = LandingLine {
+        reclaimed: Reclaimed { bytes: 0, removed: vec![] },
+        held: Some(Held {
+            checkpoint: Some(Seq(1024)),
+            journal_bytes: 1_048_610,
+            why: vec![
+                HeldFor::Stopped(StoppedFile { name: "commits.log", since: 1_400 }),
+                HeldFor::Rebuilding(FeedPending { region: Some((9, 12)), unsorted: None }),
+            ],
+        }),
+        inline: None,
+        ..full
+    };
+    let said = held.to_string();
+    assert!(
+        said.starts_with(
+            "checkpoint at position 4200 landed (1048576 bytes) in 17 ms; nothing reclaimed; HELD \
+             BACK: checkpoint.1024 and 1048610 journal bytes stay, since the change feed may \
+             still have to be made from them: commits.log takes no line since position 1400, and \
+             a restart makes it whole — clear its cause, then restart soon; the change feed is \
+             still being rebuilt over positions (9, 12], and what is held goes as that ends; \
+             the cadence's byte bound 25165824, "
+        ),
+        "{said}"
+    );
+    for (first, behind, words) in [
+        (1, 1_399, "holds every line from position 1 to position 1399, and none on file above it yet"),
+        (10, 9, "holds no line on file yet"),
+    ] {
+        let feed = FeedFigures { first: Some(first), behind: Some(behind), ..after_a_landing().feed };
+        let said = AfterLanding { feed, ..after_a_landing() }.to_string();
+        assert!(said.contains(&format!("the change feed {words}: commits.log ")), "{said}");
+    }
     let hole = AfterLanding {
         feed: FeedFigures {
             first: Some(2_049),
+            behind: None,
             bytes: 310_000,
             resident: 1_200,
             resident_most: 2_312,
@@ -1814,6 +1853,7 @@ fn the_landing_line_carries_row_25s_figures_in_its_words() {
         bytes: None,
         duration_ms: 0,
         reclaimed: Reclaimed { bytes: 0, removed: vec![] },
+        held: None,
         after: AfterLanding {
             bytes_bound: 24 * 1024 * 1024,
             floor: 256 * 1024 * 1024,
@@ -1860,7 +1900,8 @@ fn the_failure_line_keys_its_trailer_to_the_cause_and_names_a_landed_bases_step(
     use std::io::{Error, ErrorKind};
 
     let at = Seq(90);
-    let unlanded = |error| FailureLine::Unlanded { at, duration_ms: 2400, error };
+    let unlanded =
+        |error| FailureLine::Unlanded { at, duration_ms: 2400, error, made_room: MadeRoom::default() };
     let retry = "; the journal is not reclaimed and holds every commit; the next attempt is at \
                  the cadence's next crossing";
     let full = CheckpointError::Io(Error::new(ErrorKind::StorageFull, "No space left on device"));
@@ -1905,6 +1946,7 @@ fn the_failure_line_keys_its_trailer_to_the_cause_and_names_a_landed_bases_step(
             base: Some(LandedBase { position: Seq(96), bytes: 1_048_576 }),
             step,
             cause: &full_volume,
+            made_room: MadeRoom::default(),
             after: Box::new(after_a_landing()),
         }
         .to_string();
@@ -1928,6 +1970,7 @@ fn the_failure_line_keys_its_trailer_to_the_cause_and_names_a_landed_bases_step(
             base: None,
             step: LandedStep::Retention,
             cause: &squatted,
+            made_room: MadeRoom::default(),
             after: Box::new(after_a_landing()),
         }
         .to_string(),
@@ -1936,6 +1979,64 @@ fn the_failure_line_keys_its_trailer_to_the_cause_and_names_a_landed_bases_step(
              retention failed: a directory stands on the name; {AFTER_A_LANDING}\
              {FEED_FIGURES}{ATTEST_FIGURES}{retry}"
         )
+    );
+    // A run that gave something up ahead of its base says so, and says of the
+    // journal what is so once some of it went.
+    let went = |gone| MadeRoom { gone: Some(gone), kept_to_open: false };
+    let made_room = |bytes| FailureLine::Unlanded {
+        at,
+        duration_ms: 2400,
+        error: &full,
+        made_room: went(Reclaimed { bytes, removed: vec![(Seq(40), 900_000)] }),
+    };
+    let head = "checkpoint FAILED after 2400 ms (the head stood at position 90 when the run \
+                began): the volume is full (No space left on device); it had made room first, and ";
+    assert_eq!(
+        made_room(0).to_string(),
+        format!("{head}checkpoint.40 (900000 bytes) went{retry}")
+    );
+    assert_eq!(
+        made_room(2_097_152).to_string(),
+        format!(
+            "{head}checkpoint.40 (900000 bytes) and 2097152 journal bytes went; the journal holds \
+             every commit above the oldest checkpoint that stands; the next attempt is at the \
+             cadence's next crossing"
+        )
+    );
+    // One that could give nothing up without a risk to the next open says why
+    // no room was made.
+    let kept = FailureLine::Unlanded {
+        at,
+        duration_ms: 2400,
+        error: &full,
+        made_room: MadeRoom { gone: None, kept_to_open: true },
+    };
+    assert_eq!(
+        kept.to_string(),
+        format!(
+            "checkpoint FAILED after 2400 ms (the head stood at position 90 when the run began): \
+             the volume is full (No space left on device); nothing went to make room for it, \
+             since no checkpoint that would have stayed was sure to open the board{retry}"
+        )
+    );
+}
+
+/// Checks the words said once what was held back has gone without a landing.
+#[test]
+fn the_line_of_what_was_held_back_names_what_went_and_the_room_it_left() {
+    let gone = |bytes, removed| Reclaimed { bytes, removed };
+    let said = |gone, free_space| HeldGoneLine { gone, free_space }.to_string();
+    let head = "what was held back for the change feed is given up, nothing needing it now: ";
+    assert_eq!(
+        said(gone(2_097_152, vec![(Seq(12_723), 90_000_000)]), Some(41_000_000)),
+        format!(
+            "{head}checkpoint.12723 (90000000 bytes) and 2097152 journal bytes; the volume's free \
+             space 41000000"
+        )
+    );
+    assert_eq!(
+        said(gone(1_048_576, vec![]), None),
+        format!("{head}1048576 journal bytes; the volume's free space unread")
     );
 }
 
@@ -1958,7 +2059,12 @@ fn the_backstop_line_counts_the_inline_runs_from_a_position_and_says_how_the_las
     let landed = |newest| BackstopLine {
         runs: 1,
         since: Seq(0),
-        last: Some(LastInlineRun { after: Seq(1026), held_ms: 412, outcome: Ok(Seq(1026)) }),
+        last: Some(LastInlineRun {
+            after: Seq(1026),
+            held_ms: 412,
+            outcome: Ok(Seq(1026)),
+            made_room: MadeRoom::default(),
+        }),
         newest,
     };
     assert_eq!(landed(None).to_string(), head, "a wake that took no re-read says none");
@@ -1966,13 +2072,20 @@ fn the_backstop_line_counts_the_inline_runs_from_a_position_and_says_how_the_las
         landed(Some(NewestLanded {
             base: Some(LandedBase { position: Seq(1026), bytes: 1_048_576 }),
             reclaimed: Some(Reclaimed { bytes: 2_097_152, removed: vec![(Seq(0), 4_096)] }),
+            held: Some(Held {
+                checkpoint: Some(Seq(512)),
+                journal_bytes: 0,
+                why: vec![HeldFor::InHand],
+            }),
             after: after_a_landing(),
         }))
         .to_string(),
         format!(
             "{head}; the newest checkpoint at position 1026 (1048576 bytes): 2097152 journal \
-             bytes reclaimed; checkpoint.0 removed (4096 bytes); {AFTER_A_LANDING}\
-             {FEED_FIGURES}{ATTEST_FIGURES}"
+             bytes reclaimed; checkpoint.0 removed (4096 bytes); HELD BACK: checkpoint.512 stays, \
+             since the change feed may still have to be made from it: {}; {AFTER_A_LANDING}\
+             {FEED_FIGURES}{ATTEST_FIGURES}",
+            HeldFor::InHand
         )
     );
     let failed = |newest| BackstopLine {
@@ -1982,18 +2095,24 @@ fn the_backstop_line_counts_the_inline_runs_from_a_position_and_says_how_the_las
             after: Seq(2050),
             held_ms: 3,
             outcome: Err("checkpoint I/O failure: No space left on device".to_string()),
+            made_room: MadeRoom {
+                gone: Some(Reclaimed { bytes: 0, removed: vec![(Seq(512), 700)] }),
+                kept_to_open: false,
+            },
         }),
         newest,
     };
     let failed_head = "checkpoint: the cadence outran the checkpoint thread; 3 checkpoints ran \
                        inline on a writer since position 512, the last run by the commit at \
                        position 2050, holding every write 3 ms, FAILED: checkpoint I/O \
-                       failure: No space left on device";
+                       failure: No space left on device; it had made room first, and \
+                       checkpoint.512 (700 bytes) went";
     assert_eq!(failed(None).to_string(), failed_head);
     assert_eq!(
         failed(Some(NewestLanded {
             base: Some(LandedBase { position: Seq(2048), bytes: 1_048_576 }),
             reclaimed: None,
+            held: None,
             after: after_a_landing(),
         }))
         .to_string(),
@@ -2004,7 +2123,7 @@ fn the_backstop_line_counts_the_inline_runs_from_a_position_and_says_how_the_las
         "a base whose run then failed: what moved, and no reclaim figure"
     );
     assert_eq!(
-        failed(Some(NewestLanded { base: None, reclaimed: None, after: after_a_landing() }))
+        failed(Some(NewestLanded { base: None, reclaimed: None, held: None, after: after_a_landing() }))
             .to_string(),
         format!(
             "{failed_head}; the newest checkpoint's header unread: {AFTER_A_LANDING}\
@@ -2178,6 +2297,12 @@ fn the_standing_line_carries_each_clause_in_the_rates_words_and_order() {
             StoppedFile { name: "commits.log", since: 9 },
             StoppedFile { name: "feed-index.log", since: 12 },
         ],
+        files_in_doubt: vec![skep_core::commits::FileInDoubt {
+            name: "feed-attest.log",
+            safe_through: 8,
+            cause: "Input/output error (os error 5)".to_string(),
+        }],
+        held_back: Some(Seq(8)),
         pruner_gone: true,
         workers_gone: Some((2, 24)),
         feed_walk_gone: Some(FeedPending { region: Some((20, 48)), unsorted: None }),
@@ -2212,7 +2337,9 @@ fn the_standing_line_carries_each_clause_in_the_rates_words_and_order() {
              last landing; the registry producer's last shot was refused at its make_link \
              (poisoned) at position 16, 1 attempts refused since its last landing; a history read \
              found the journal unreadable at position 9; \
-             commits.log stopped since position 9; feed-index.log stopped since position 12; the \
+             commits.log stopped since position 9; feed-index.log stopped since position 12; \
+             feed-attest.log may lack on the disk what it holds above position 8 (Input/output \
+             error (os error 5)); the journal is held back above position 8 until a restart; the \
              pruner's thread is gone; 2 of 24 worker threads are gone; the feed walk's thread is \
              gone; positions (20, 48] stay uncovered; 59 more panics at \
              crates/skep-core/src/auth/entropy.rs:46:9 while serving POST /session since its last \
@@ -2228,6 +2355,8 @@ fn the_standing_line_carries_each_clause_in_the_rates_words_and_order() {
         refused_producers: Vec::new(),
         history_damaged: None,
         stopped_files: Vec::new(),
+        files_in_doubt: Vec::new(),
+        held_back: None,
         pruner_gone: true,
         workers_gone: None,
         feed_walk_gone: None,
@@ -2271,6 +2400,8 @@ fn the_standing_line_carries_each_clause_in_the_rates_words_and_order() {
         refused_producers: Vec::new(),
         history_damaged: None,
         stopped_files: Vec::new(),
+        files_in_doubt: Vec::new(),
+        held_back: None,
         pruner_gone: false,
         workers_gone: None,
         feed_walk_gone: None,
@@ -2291,6 +2422,8 @@ fn the_standing_line_carries_each_clause_in_the_rates_words_and_order() {
         refused_producers: Vec::new(),
         history_damaged: None,
         stopped_files: Vec::new(),
+        files_in_doubt: Vec::new(),
+        held_back: None,
         pruner_gone: false,
         workers_gone: None,
         feed_walk_gone: None,
@@ -2362,7 +2495,7 @@ fn the_standing_line_carries_each_clause_in_the_rates_words_and_order() {
 /// runbook is read at test runtime, as `tests/it/runbook_doc.rs` reads it.
 #[test]
 fn runbook_lists_the_standing_line_as_the_binary_writes_it() {
-    use skep_core::commits::StoppedFile;
+    use skep_core::commits::{FileInDoubt, StoppedFile};
 
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../RUNBOOK.md");
     let runbook = std::fs::read_to_string(&path)
@@ -2390,6 +2523,12 @@ fn runbook_lists_the_standing_line_as_the_binary_writes_it() {
         }],
         history_damaged: Some("at position 9001".to_string()),
         stopped_files: vec![StoppedFile { name: "{file}", since: 9001 }],
+        files_in_doubt: vec![FileInDoubt {
+            name: "{file}",
+            safe_through: 9009,
+            cause: "{cause}".to_string(),
+        }],
+        held_back: Some(Seq(9009)),
         pruner_gone: true,
         workers_gone: Some((9006, 9008)),
         feed_walk_gone: Some(FeedPending { region: Some((9002, 9003)), unsorted: None }),
@@ -2416,6 +2555,7 @@ fn runbook_lists_the_standing_line_as_the_binary_writes_it() {
         ("9006", "{n}"),
         ("9007", "{ms}"),
         ("9008", "{workers}"),
+        ("9009", "{above}"),
         // The route a panic's thread was serving, one route standing in for
         // any the router names.
         ("POST /op", "{route}"),

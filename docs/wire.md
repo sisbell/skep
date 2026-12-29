@@ -1860,8 +1860,8 @@ Transport and lifecycle:
   request.
 - `poisoned`: the board has stopped accepting writes. The kernel halted
   its write paths, or the attest store (§The change feed) failed to write
-  or sync a signature's line. Disposition halt: every write is refused
-  until a restart. Reads are served throughout.
+  a signature's line. Disposition halt: every write is refused until a
+  restart. Reads are served throughout.
 
   Undecided: today a write repeated after its acknowledgement was lost can
   get that acknowledgement from a memo, ahead of the halt. A repeat that
@@ -6577,6 +6577,13 @@ and its `detail` says the walk ended.
 and by which carrier, never the signature itself. A bare line of it
 carries the journal's answer for its row under one `journal` member.
 
+A checkpoint waits for the disk to hold these files, before it lets go of
+the journal their lines could be made from again. A write waits for them
+only where it makes a checkpoint itself. So a loss of power costs no row
+and no signature. But a write made since the last checkpoint, or while the
+feed was being rebuilt, may come back as a bare entry, though a page served
+its `op`, `docs`, `key` and `time` before.
+
 `/events` and `/health`'s `head_time` move on masked commits too.
 
 ## The other endpoints
@@ -6672,7 +6679,8 @@ members are, in this order and no other:
 - `position` and `chain` (64 lowercase hex): the commit chain at the
   head's own position;
 - `base`: the newest retained checkpoint at or below `position`, as `seq`,
-  `chain` and `body_hash`, or `null` before the first;
+  `chain` and `body_hash`, or `null` before the first. One that went to
+  make room for the next is named until that one stands;
 - `prev`: the previous head's `position` and `chain`, or `null` at the
   first.
 

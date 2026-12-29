@@ -206,15 +206,17 @@ impl Daemon {
         // true of.
         //
         // One read does wait: `head_time` takes the change feed's own lock,
-        // which the write path's record step holds across a commit's lines —
-        // through the attest store's `sync_data` on every attested commit —
-        // and the checkpoint thread across the feed's figures after a
-        // landing. A millisecond on a healthy volume; on one that stops
-        // answering mid-sync, this probe waits with it, holding its worker,
-        // as every `/changes` page does, while a read at the head, which
-        // reads no file, still answers. Neither waiter is pooled, so enough
-        // of them park every worker; the head's time behind no lock is the
-        // change feed's to offer.
+        // which the write path's record step holds while it writes a
+        // commit's lines, the checkpoint thread while it reads the feed's
+        // figures, and the feed's walk while it lands what a loss took, that
+        // landing's own waits for the disk within it. No wait of a write or
+        // of a checkpoint is made under it (`feed/safe.rs`). A millisecond on
+        // a healthy volume; on one that stops answering a write, or the
+        // walk's landing, this probe waits with it, holding its worker, as
+        // every `/changes` page does, while a read at the head, which reads
+        // no file, still answers. Neither waiter is pooled, so enough of them
+        // park every worker; the head's time behind no lock is the change
+        // feed's to offer.
         //
         // `log_position` and `chain_head` do not straddle each other: the
         // kernel's root carries the seq and the chain together, and

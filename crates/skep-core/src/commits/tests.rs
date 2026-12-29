@@ -741,7 +741,8 @@ fn the_feed_walks_catch_and_refusal_lines_render_the_ruled_words() {
             "{said} positions (24, 30] stay uncovered — /changes refuses pages into them until a \
              restart, which walks again; until that restart commits.log takes no line: every write \
              since this open is held in memory alone, and the restart's walk re-covers each as a \
-             bare entry, its key and its time lost — restart soon"
+             bare entry, its key and its time lost, the journal held back for that walk and \
+             growing — restart soon"
         )
     );
     assert_eq!(
@@ -752,7 +753,8 @@ fn the_feed_walks_catch_and_refusal_lines_render_the_ruled_words() {
              unsorted — /changes refuses pages into them until a restart, which walks again; until \
              that restart commits.log takes no line: every write since this open is held in \
              memory alone, and the restart's walk re-covers each as a bare entry, its key and its \
-             time lost — restart soon"
+             time lost, the journal held back for that walk and growing \
+             — restart soon"
         )
     );
     assert_eq!(
@@ -762,7 +764,8 @@ fn the_feed_walks_catch_and_refusal_lines_render_the_ruled_words() {
             "{said} 5 bare positions the index lost stay unsorted — /changes refuses pages \
              reaching them until a restart, which sorts them again; until that restart the change \
              feed's index files take no line: every write since this open enters the feed's \
-             memory alone, which the restart's open re-derives from commits.log — restart soon"
+             memory alone, which the restart's open re-derives from commits.log, the journal held \
+             back for the sort and growing — restart soon"
         )
     );
     let e = io::Error::other("Resource temporarily unavailable");
@@ -1916,8 +1919,9 @@ fn commits_logs_landing_refusal_leaves_the_region_to_the_next_opens_walk() {
     let tail = format!(
         "; the file stands as it was and takes no further line, so the next open walks again from \
          position {low}; every write since this open is held in memory alone, its key and its \
-         time lost at that open — restart soon; check the volume, its device and the board \
-         user's quota before that restart: its open writes this file"
+         time lost at that open, the journal held back for the walk and growing — restart soon; check the volume, its device and the board user's quota \
+         before that restart: the walk behind its listener writes this file, and where the cause \
+         stands the file stops again"
     );
     let head_words = "failure: commits.log: the walk's landing rewrite failed before its rename: ";
     let refused = said.iter().filter(|l| l.starts_with(head_words) && l.ends_with(&tail)).count();
@@ -2575,17 +2579,17 @@ fn a_principals_page_merges_one_stream_per_owner_account_whatever_its_drafts() {
     }
 }
 
-/// Checks that an attested write's sync holds no lock a page takes.
+/// Checks that a landing's waits hold up no page and no write.
 ///
-/// The record step writes the attest line under the change feed's lock and
-/// makes it durable once that lock is released, under the serialization
-/// guard alone (SO-I5 (d); `Feed::sync_the_attest_line`). With the record
-/// step held between the two by the feed's test seam, `head_time` and a page
-/// answer — the page serving the held write's row and its `attest`, the
-/// journal's marker already durable — and, the hold released, the line is
-/// synced through the write's own position and the write path admits writes.
+/// The landing reads the feed under its lock and waits for its files with
+/// that lock released (`Feed::needed_above`). With a landing held at its
+/// first wait by the feed's test seam, an attested write is recorded and
+/// acked — a write waits for the journal alone — and `head_time` and a page
+/// answer, the page serving the write's row with its `attest`; and, the hold
+/// released, the landing lands and gives nothing up that the write's row is
+/// needed for.
 #[test]
-fn an_attested_writes_sync_holds_no_lock_a_page_takes() {
+fn a_landings_waits_hold_up_no_page_and_no_write() {
     use skep_namespace::SYSTEM_PRINCIPAL;
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -2593,32 +2597,34 @@ fn an_attested_writes_sync_holds_no_lock_a_page_takes() {
     let wp = open_the_write_path(dir.path(), &engine);
     let stores = engine.stores();
     let slot = Attestation::new(1, vec![0xab; 8]).expect("tag 1 and a non-empty blob");
-    let hold = &wp.feed.attest_sync_hold;
+    let (_, first) = mint_a_draft_attested(&wp, &stores, Some(&slot));
+    let hold = wp.feed.wait_hold();
     hold.hold();
-    let (answered, at) = thread::scope(|s| {
-        let writer = s.spawn(|| mint_a_draft_attested(&wp, &stores, Some(&slot)).1);
-        wait_until("the record step parks at the attest line's sync", || hold.parked());
+    let (answered, landed) = thread::scope(|s| {
+        let landing = s.spawn(|| engine.kernel().checkpoint());
+        wait_until("the landing parks at its first wait", || hold.parked());
         let (tx, rx) = std::sync::mpsc::channel();
-        let (wp, engine) = (&wp, &engine);
-        let reader = s.spawn(move || {
+        let (wp, engine, stores, slot) = (&wp, &engine, &stores, &slot);
+        let writer = s.spawn(move || {
+            let (_, at) = mint_a_draft_attested(wp, stores, Some(slot));
             let snap = engine.kernel().snapshot();
             let class = FeedClass::of(snap.world(), Some(SYSTEM_PRINCIPAL));
-            let _ = tx.send((wp.head_time(), page_from(wp, &class, 0)));
+            let _ = tx.send((at, wp.head_time(), page_from(wp, &class, 0)));
         });
         let answered = rx.recv_timeout(Duration::from_secs(10));
         hold.release();
-        reader.join().expect("the reader returns");
-        (answered, writer.join().expect("the attested mint is acked"))
+        writer.join().expect("the writer returns");
+        (answered, landing.join().expect("the landing returns"))
     });
-    let (head_time, page) = answered.expect("head_time and a page answer while the sync is owed");
-    assert!(head_time.is_some(), "the held write is the head, its time recorded");
+    let (at, head_time, page) = answered.expect("a write and a page answer while a landing waits");
+    assert!(head_time.is_some(), "the write is the head, its time recorded");
     assert_eq!(
         served(page)[&at]["attest"],
         serde_json::json!({"alg": "mldsa65-ed25519", "sig": "ab".repeat(8)}),
-        "the held write's row, served"
+        "its row, served"
     );
-    assert_eq!(wp.attest_store_synced_through(), at, "the line synced once the hold released");
-    assert_eq!(wp.halted_at(), None, "and the write path admits writes");
+    assert_eq!(landed.expect("the checkpoint lands"), Seq(first));
+    assert_eq!(wp.held_for(), [], "and every row it embodied was safe");
 }
 
 /// Returns the positions `feed-attest.log` holds a line for, off the data dir.
@@ -2638,8 +2644,7 @@ fn attest_store_positions(dir: &std::path::Path) -> Vec<u64> {
 /// names its slot empty, so the store's open loads no base: the reopen loads
 /// what the reopen after it loads, the fence then at the head
 /// (`Kernel::bases_loaded`). Each open says it asked nothing, naming the
-/// fence it measured from, and syncs the store through the head before the
-/// first commit (SO-I5 (d)).
+/// fence it measured from.
 #[test]
 fn a_reopen_after_unattested_commits_asks_the_journal_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -2656,7 +2661,6 @@ fn a_reopen_after_unattested_commits_asks_the_journal_nothing() {
         let before = engine.kernel().bases_loaded();
         let wp = open_the_write_path(dir.path(), &engine);
         let loaded = engine.kernel().bases_loaded() - before;
-        assert_eq!(wp.attest_store_synced_through(), head, "synced through the head");
         let said = wp.lines_said().lock().clone();
         let reports = said.into_iter().filter(|l| l.starts_with("open: feed-attest.log: "));
         (loaded, reports.collect())

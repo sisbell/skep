@@ -1545,25 +1545,40 @@ impl Daemon {
         self.engine.kernel().held_bases_stood_on()
     }
 
-    /// Returns the position the attest store's file was last synced through.
+    /// Fails the next wait of a landing for the feed file `name`.
     ///
-    /// **Test hook** (the same standing: `#[doc(hidden)]`, not a stable
-    /// API). It is the coverage the store's last successful `sync_data` made
-    /// durable, so a suite can pin that each attested commit's line is on
-    /// disk before the next commit begins (SO-I5 (d)), which no kill can
-    /// show: a killed process loses nothing the OS already holds.
+    /// **Test hook** (the same standing: `#[doc(hidden)]`, not a stable API).
+    /// `for_good` fails every later one too. The file is `commits.log`,
+    /// `feed-attest.log` or `feed-index.log`, the three a landing waits for,
+    /// and the failure is answered as the disk's is: what the wait was for is
+    /// in doubt until a start writes the file anew.
+    ///
+    /// # Panics
+    ///
+    /// Panics where `name` is no such file.
     #[doc(hidden)]
-    pub fn attest_store_synced_through(&self) -> u64 {
-        self.commits.attest_store_synced_through()
+    pub fn fail_the_feeds_waits(&self, name: &str, for_good: bool) {
+        self.commits.fail_the_feeds_waits(name, for_good);
+    }
+
+    /// Returns what the last wait that ended well made safe of `name`.
+    ///
+    /// **Test hook** (the same standing). It is the file's inode and its
+    /// length as that wait began, so a suite can leave of a copied board what
+    /// a loss of power may leave: no kill shows it, since a killed process
+    /// loses nothing the OS already holds. `None` before the first such wait.
+    #[doc(hidden)]
+    pub fn feed_file_made_safe(&self, name: &str) -> Option<skep_core::commits::MadeSafe> {
+        self.commits.feed_file_made_safe(name)
     }
 
     /// Fails the attest store's next write.
     ///
-    /// **Test hook** (the same standing). Its file's handle is swapped for a
-    /// read-only one, so the next line's write fails at the OS — answered as
-    /// every store failure is (SO-I5 (d)): that commit acked, every later
-    /// write refused `poisoned` until a restart, whose open rebuilds the line
-    /// from the journal. Not disarmable.
+    /// **Test hook** (the same standing). The next line's write is refused
+    /// where the file's module makes it — answered as every store failure is
+    /// (SO-I5 (d)): that commit acked, every later write refused `poisoned`
+    /// until a restart, whose open rebuilds the line from the journal. Not
+    /// disarmable.
     ///
     /// # Panics
     ///

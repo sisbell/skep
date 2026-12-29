@@ -69,14 +69,28 @@
 //! **And the halt** (SO-I5 (d): no signature the board keeps is lost by a
 //! crash, a power loss or a failed write). Below the reclaim floor the
 //! attest store (`feed/attest.rs`) holds an entry signature's only copy, and
-//! the record step syncs each of its lines before it returns. Where one
-//! fails — its write or its sync — the commit it records stands and is
-//! acked, and from then on `Commits::commit_recorded` refuses every commit,
-//! a session's and the head writer's alike, for the rest of the uptime: any
-//! commit can trigger the checkpoint that deletes the journal copy the lost
-//! line depends on. The refusal is M10's own for a board that cannot commit,
+//! the record step writes each of its lines. Where one cannot be written the
+//! commit it records stands and is acked, and from then on
+//! `Commits::commit_recorded` refuses every commit, a session's and the head
+//! writer's alike, for the rest of the uptime, so that no line lands after a
+//! missing one. The refusal is M10's own for a board that cannot commit,
 //! `poisoned` (`halt`). Reads are served throughout, and the restart's open
-//! rebuilds the line from the journal.
+//! rebuilds the line from the journal, which no landing gives up meanwhile
+//! (below).
+//!
+//! **And what a landing asks** (`feed/safe.rs`). A write waits for the disk
+//! once, for the journal, and the feed's lines behind it are written and not
+//! waited for: until a checkpoint's landing gives the journal's copy up,
+//! each can be made from it again. So [`Commits::open`] sets the kernel's
+//! question (`Kernel::ask_before_giving_up`): each landing, the checkpoint
+//! thread's or one a writer runs inside its own commit, first waits for the
+//! feed's files, off the feed's lock, and then gives up no more than what
+//! they hold safely. While the feed is rebuilt, a file has stopped or a wait
+//! has failed, the landings hold back what is still needed — one older
+//! checkpoint and the journal above it — and say why
+//! ([`Commits::held_for`]). It is kept no longer than that: the walk's
+//! landing raises the checkpoint thread's signal, and the thread has the
+//! kernel let it go (`Kernel::give_up_what_was_held`).
 //!
 //! **And the panic past the commit** (`operations.md` §4 row 34;
 //! SO-I5 (d)'s carried-by clause). The kernel propagates a panic that comes
@@ -112,9 +126,9 @@
 //! guard. This card is where the two meet: after each commit's record step
 //! (`Commits::commit_recorded`) the flag is read and, where it stands, the
 //! thread is woken through [`CheckpointSignal`] — after the record step and
-//! never before it, so a checkpoint the thread begins never runs beside the
-//! attest line of the commit that triggered it (`feed/attest.rs`'s
-//! premise). A landing moves nothing of the feed: its six files are kept
+//! never before it, so a landing the thread begins finds the lines of the
+//! commit that triggered it in the feed's files (`feed/safe.rs`). A
+//! landing moves nothing of the feed: its six files are kept
 //! whole from genesis (wire.md §The change feed, Retention), the journal's
 //! reclamation bounding the board's STATES and never its record of events,
 //! so after a landing the thread reads what the feed holds for its line
@@ -191,6 +205,7 @@ use skep_util::notice::{self, Class};
 // The change feed behind `GET /changes`: its authority file, and the one
 // question it asks the world.
 mod classify;
+mod doubt;
 mod feed;
 mod sidecar;
 
@@ -207,8 +222,12 @@ mod registry;
 mod time;
 
 pub use feed::{
-    AttestStoreFigures, ChangesAnswer, ChangesQuery, FeedClass, FeedFigures, StoppedFile,
+    AttestStoreFigures, ChangesAnswer, ChangesQuery, FeedClass, FeedFigures, FileInDoubt, HeldFor,
+    StoppedFile,
 };
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub use feed::MadeSafe;
 pub(crate) use head::board_term;
 pub use registry::Seeded;
 pub use sidecar::{FeedPending, Unsorted};
@@ -510,10 +529,11 @@ pub struct Commits {
     ///
     /// Raised after the record step of a commit that finds the kernel's due
     /// flag set, or whose execute ran a checkpoint inline — the kernel's
-    /// backstop — and moved the inline count; its head retry armed by the
-    /// head writer at each refused first head and disarmed where the debt
-    /// ends; waited on by the thread `serve` spawns, stopped at shutdown.
-    checkpoint_signal: CheckpointSignal,
+    /// backstop — and moved the inline count, and by the walk's thread once
+    /// it has landed; its head retry armed by the head writer at each refused
+    /// first head and disarmed where the debt ends; waited on by the thread
+    /// `serve` spawns, stopped at shutdown.
+    checkpoint_signal: Arc<CheckpointSignal>,
     /// The inline count as this card last saw it (m13).
     ///
     /// It is the kernel's `inline_checkpoints` after the last commit's record
@@ -560,6 +580,14 @@ impl Commits {
         let said = Lines::new();
         let (feed, pending) = Feed::open(data_dir, engine, &said)?;
         let feed = Arc::new(feed);
+        // What a landing asks before it gives anything up, set before any
+        // commit of this card's can cross the cadence. Held weakly: the
+        // kernel outlives this card where an embedder drops the one and keeps
+        // the other, and a feed that is gone answers for nothing.
+        let asked = Arc::downgrade(&feed);
+        engine.kernel().ask_before_giving_up(move |landed| {
+            asked.upgrade().map_or(Seq(0), |feed| feed.needed_above(landed))
+        });
         // Opened after the feed, at the same head, and before any febe
         // exists to commit between the two: the stream's first announced
         // position is therefore one `/changes` already carries — or, where
@@ -584,8 +612,12 @@ impl Commits {
         let time_writer = TimeWriter::open(engine.stores(), &feed, &said);
         // The walk, last (the module doc): over what the feed's open left
         // pending, on a thread of its own, the board serving meanwhile.
+        // Its landing wakes the checkpoint thread, which lets go of what the
+        // landings meanwhile kept for it.
+        let checkpoint_signal = Arc::new(CheckpointSignal::new());
         let walk = pending.map(|snapshot| {
-            FeedWalk::spawn(Arc::clone(&feed), engine.stores(), snapshot, said.clone())
+            let signal = Arc::clone(&checkpoint_signal);
+            FeedWalk::spawn(Arc::clone(&feed), engine.stores(), snapshot, said.clone(), signal)
         });
         Ok(Commits {
             serial: Serial::new(),
@@ -602,7 +634,7 @@ impl Commits {
             refused: Mutex::new(RefusedStretch::default()),
             seed_refusal: Mutex::new(None),
             said,
-            checkpoint_signal: CheckpointSignal::new(),
+            checkpoint_signal,
             inline_runs_seen: AtomicU64::new(0),
             data_dir: data_dir.to_path_buf(),
         })
@@ -906,14 +938,54 @@ impl Commits {
         self.head_writer.refuse_next_head_once(detail);
     }
 
-    /// The test seam behind `skepd::Daemon::attest_store_synced_through`.
+    /// Returns why the last landing could not give up all it may.
     ///
-    /// It answers the coverage the attest store's last successful sync made
-    /// durable. Not a stable API.
+    /// It is what of the feed was not safe on the disk, or not on file at
+    /// all, below the position the checkpoint embodies ([`HeldFor`]), and
+    /// empty where every row was. Whether anything was held back for it is
+    /// the kernel's to say (`Kernel::last_held_back`). A rebuilding whose
+    /// thread has ended reads as one that ended, which no landing outlives.
+    /// Under the landings' own lock and no guard: a caller waits where a
+    /// landing is waiting for the disk.
+    pub fn held_for(&self) -> Vec<HeldFor> {
+        let ended = self.feed_walk_gone().is_some();
+        let mut held_for = self.feed.held_for();
+        for why in &mut held_for {
+            if let (HeldFor::Rebuilding(pending), true) = (&*why, ended) {
+                *why = HeldFor::RebuildingEnded(*pending);
+            }
+        }
+        held_for
+    }
+
+    /// Returns the feed files a failed wait left in doubt, as a read.
+    ///
+    /// Each may lack on the disk what it holds above a position, whatever a
+    /// later wait answers, until a start writes it anew ([`FileInDoubt`]) —
+    /// the standing line's read, once an hour while any stands. Under the
+    /// landings' own lock, as [`Commits::held_for`] is.
+    pub fn feed_files_in_doubt(&self) -> Vec<FileInDoubt> {
+        self.feed.in_doubt()
+    }
+
+    /// The test seam behind `skepd::Daemon::fail_the_feeds_waits`.
+    ///
+    /// The next wait for the feed file `name`, or every one from here on,
+    /// fails. Not a stable API.
     #[cfg(any(test, feature = "test-hooks"))]
     #[doc(hidden)]
-    pub fn attest_store_synced_through(&self) -> u64 {
-        self.feed.attest_store_synced_through()
+    pub fn fail_the_feeds_waits(&self, name: &str, for_good: bool) {
+        self.feed.fail_waits(name, for_good);
+    }
+
+    /// The test seam behind `skepd::Daemon::feed_file_made_safe`.
+    ///
+    /// It answers what the last wait that ended well made safe of the feed
+    /// file `name`. Not a stable API.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn feed_file_made_safe(&self, name: &str) -> Option<MadeSafe> {
+        self.feed.made_safe(name)
     }
 
     /// The test seam that refuses the attest store's next write.
@@ -1249,8 +1321,8 @@ impl Commits {
     /// ([`Feed::record_bare`]), then announced as a recorded commit is, a
     /// stretch of durability refusals closed as after any landed write, and
     /// the checkpoint thread woken as after any record step. An attest line
-    /// the store cannot make durable halts the write path exactly as it does
-    /// under [`Commits::record`]: the store's own cause, not the panic's.
+    /// the store cannot write halts the write path exactly as it does under
+    /// [`Commits::record`]: the store's own cause, not the panic's.
     /// Nothing else moves — no halt for the panic, no line of the position's
     /// (the hook's line is the binary's, said at the panic site; the caller's
     /// re-raise runs no hook).
@@ -1666,12 +1738,15 @@ impl FeedWalk {
     /// later rather than never covering — said, and under the same catch: a
     /// panic on the opening thread marks the walk ended and what it left
     /// pending, said, and the open goes on, where an uncaught one would end
-    /// the process with the open.
+    /// the process with the open. Where the walk came to its landing, `landed`
+    /// is raised: what the landings of checkpoints kept for it is kept no
+    /// longer than it takes ([`Commits::held_for`]).
     fn spawn(
         feed: Arc<Feed>,
         stores: EngineStores,
         snapshot: Snapshot<World>,
         lines: Lines,
+        landed: Arc<CheckpointSignal>,
     ) -> FeedWalk {
         let pending = feed.pending();
         let shared = Arc::new(WalkShared {
@@ -1684,6 +1759,7 @@ impl FeedWalk {
             let shared = Arc::clone(&shared);
             let stores = stores.clone();
             let lines = lines.clone();
+            let landed = Arc::clone(&landed);
             move || {
                 let walked = caught::catch(AssertUnwindSafe(|| {
                     feed.walk_and_land(stores.kernel(), &snapshot, &shared.control, &lines)
@@ -1694,6 +1770,8 @@ impl FeedWalk {
                         Class::Failure,
                         FeedWalkEndedLine { caught: &caught, pending: shared.pending },
                     );
+                } else {
+                    landed.raise();
                 }
             }
         };
@@ -1737,16 +1815,18 @@ impl FeedWalk {
 /// refuses pages into them until a restart, which walks again; until that
 /// restart commits.log takes no line: every write since this open is held in
 /// memory alone, and the restart's walk re-covers each as a bare entry, its
-/// key and its time lost — restart soon` — `and {n} bare positions the index
-/// lost stay unsorted` after the region where both pend; with the region
+/// key and its time lost, the journal held back for that walk and growing —
+/// restart soon` — `and {n} bare positions the index lost stay unsorted`
+/// after the region where both pend; with the region
 /// pending for the uptime, `CommitsLog::admit` holds every write in memory,
 /// so the cost grows with each write until the restart. With the set alone
 /// pending: `the feed walk ended: {caught}; {n} bare positions the index
 /// lost stay unsorted — /changes refuses pages reaching them until a
 /// restart, which sorts them again; until that restart the change feed's
 /// index files take no line: every write since this open enters the feed's
-/// memory alone, which the restart's open re-derives from commits.log —
-/// restart soon` — nothing is lost there, the log taking every line.
+/// memory alone, which the restart's open re-derives from commits.log, the
+/// journal held back for the sort and growing — restart soon` — nothing is
+/// lost there, the log taking every line.
 /// `{caught}` is the panic as [`Caught`] renders it, `a panic at
 /// {location}: {literal}`: the location the hook noted at the panic, on the
 /// walk's thread, or `an unknown location` under a hook that noted none,
@@ -1774,7 +1854,8 @@ impl fmt::Display for FeedWalkEndedLine<'_> {
                     " — /changes refuses pages into them until a restart, which walks again; \
                      until that restart commits.log takes no line: every write since this open \
                      is held in memory alone, and the restart's walk re-covers each as a bare \
-                     entry, its key and its time lost — restart soon"
+                     entry, its key and its time lost, the journal held back for that walk and \
+                     growing — restart soon"
                 )
             }
             (None, Some(set)) => write!(
@@ -1782,8 +1863,8 @@ impl fmt::Display for FeedWalkEndedLine<'_> {
                 "{} bare positions the index lost stay unsorted — /changes refuses pages \
                  reaching them until a restart, which sorts them again; until that restart the \
                  change feed's index files take no line: every write since this open enters \
-                 the feed's memory alone, which the restart's open re-derives from commits.log \
-                 — restart soon",
+                 the feed's memory alone, which the restart's open re-derives from commits.log, \
+                 the journal held back for the sort and growing — restart soon",
                 set.count
             ),
             (None, None) => f.write_str("nothing was left to land"),

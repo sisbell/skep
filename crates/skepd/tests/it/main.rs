@@ -28,6 +28,8 @@ mod effective_owner;
 mod embed;
 mod events;
 mod feed_class;
+#[cfg(unix)]
+mod feed_kept;
 mod feed_retained;
 mod feed_walk;
 mod fuzz_codec;

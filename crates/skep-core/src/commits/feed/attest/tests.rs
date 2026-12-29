@@ -3,9 +3,8 @@ use super::*;
 /// Checks that a recorded slot is served and replays from its line as itself.
 ///
 /// [`attest_fields`] and [`attest_of_record`] are one spelling in both
-/// directions, the line owing a sync the store's second handle makes and the
-/// store settles; and a line [`attest_fields`] could not have spelled replays
-/// as no slot: an uppercase blob, a tag of no signature, a tag past a byte, an
+/// directions; and a line [`attest_fields`] could not have spelled replays as
+/// no slot: an uppercase blob, a tag of no signature, a tag past a byte, an
 /// empty blob. A tag no `SIG_ALGS` row names is a slot all the same: the table
 /// is its consumer's to ask.
 #[test]
@@ -18,13 +17,8 @@ fn a_recorded_slot_is_served_and_replays_from_its_line_as_itself() {
             LineFile::open(dir.path(), ATTEST_FILE, 9, |_| true, &lines)
                 .expect("a fresh store opens");
         assert!(entries.is_empty() && replayed.cut.is_none() && replayed.foreign.is_none());
-        let sync = file.sync_handle().expect("the store's second handle");
         let mut store = AttestStore { file, served: BTreeMap::new(), lines: lines.clone() };
-        let owed = store.record(5, slot.clone()).expect("a writable store takes the line");
-        assert_eq!(store.synced_through(), 0, "written, its sync owed");
-        sync.sync().expect("the second handle syncs the line the store wrote");
-        store.settle(owed);
-        assert_eq!(store.synced_through(), 5, "the sync settled with the store");
+        store.record(5, slot.clone()).expect("a writable store takes the line");
         assert_eq!(store.slot(5).as_deref(), Some(&slot), "served at once");
         assert_eq!(store.slot(4).as_deref(), None, "and only where recorded");
         assert_eq!(store.figures().slots, 1, "one slot resident");
@@ -58,16 +52,16 @@ fn a_recorded_slot_is_served_and_replays_from_its_line_as_itself() {
 }
 
 /// ROW 33 ON THE DOOR (`operations.md` §1.1 row 33; SO-I5 (d)): a line
-/// the store cannot make durable — its handle read-only, the seam
-/// `fail_next_write` — is answered [`AttestStoreFailed`] and said
+/// the store cannot write — the seam `fail_next_write` — is answered [`AttestStoreFailed`] and said
 /// through the classed door under `failure:`, in the ruled words: the
 /// file, the position, the cause, what still serves and the act. The
 /// slot is served this uptime all the same. ONCE by the halt above: the
 /// write path refuses every later commit on the answer, so no later
 /// `record` runs — the file's own refusal of a later line is the halt's
-/// premise, not this card's rate.
+/// premise, not this card's rate. To a landing the store then holds every
+/// signature below the line it did not take, and no more.
 #[test]
-fn a_line_the_store_cannot_make_durable_is_said_through_the_door_and_answered() {
+fn a_line_the_store_cannot_write_is_said_through_the_door_and_answered() {
     let dir = tempfile::tempdir().expect("tempdir");
     let lines = Lines::new();
     let (file, _, _) =
@@ -76,11 +70,13 @@ fn a_line_the_store_cannot_make_durable_is_said_through_the_door_and_answered() 
     store.fail_next_write();
     let slot = Attestation::new(1, vec![0xab, 0x01]).expect("a slot");
     assert!(store.record(5, slot.clone()).is_err(), "answered, so the write path halts");
+    let now = store.at_a_landing(5);
+    assert_eq!((now.holds_through, now.stopped), (4, Some(5)), "what a landing may count on");
     assert_eq!(store.slot(5).as_deref(), Some(&slot), "served this uptime all the same");
     let said = lines.said().lock().clone();
     assert_eq!(said.len(), 1, "one line for the failure:\n{}", said.join("\n"));
     assert!(
-        said[0].starts_with("failure: feed-attest.log: position 5's line is not durable ("),
+        said[0].starts_with("failure: feed-attest.log: position 5's line could not be written ("),
         "the class word, the file and the position: {}",
         said[0]
     );
@@ -88,42 +84,12 @@ fn a_line_the_store_cannot_make_durable_is_said_through_the_door_and_answered() 
         said[0].ends_with(
             "); every later write is refused until a restart, whose open rebuilds the line \
              from the journal; check the volume, its device and the board user's quota first: \
-             the restart's open writes the line back and syncs it, and where its cause stands \
-             it refuses and reads stop with it"
+             the restart's open writes the line back, and where its cause stands it refuses and \
+             reads stop with it"
         ),
         "what still serves and the act: {}",
         said[0]
     );
-}
-
-/// Checks that a failed sync is said as a failed write is, and stops the file.
-///
-/// The sync is made off the feed's lock and its failure met there, so the
-/// store hears of it after its record: row 33, in the ruled words, with the
-/// position the sync was owed for and the cause — a full volume's act among
-/// them — and the file stopped there, as a failed write stops it.
-#[test]
-fn a_failed_sync_is_said_through_the_door_and_stops_the_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let lines = Lines::new();
-    let (file, _, _) =
-        LineFile::open(dir.path(), ATTEST_FILE, 9, |_| true, &lines).expect("a fresh store opens");
-    let mut store = AttestStore { file, served: BTreeMap::new(), lines: lines.clone() };
-    let slot = Attestation::new(1, vec![0xab, 0x01]).expect("a slot");
-    let owed = store.record(5, slot.clone()).expect("the line is written");
-    store.sync_failed(owed, &io::Error::new(io::ErrorKind::StorageFull, "no room"));
-    let said = lines.said().lock().clone();
-    assert_eq!(
-        said,
-        [format!(
-            "failure: {}",
-            NotDurableLine { at: 5, error: &io::Error::new(io::ErrorKind::StorageFull, "no room") }
-        )],
-        "row 33, once, for the sync that failed"
-    );
-    assert!(said[0].contains("(the volume is full (no room))"), "the cause: {}", said[0]);
-    assert_eq!(store.file.stopped_since(), Some(5), "the file stops where the sync was owed");
-    assert_eq!(store.slot(5).as_deref(), Some(&slot), "served this uptime all the same");
 }
 
 /// Row 9's attest words, all three sides, and row 10's. With the last
@@ -368,7 +334,7 @@ fn a_cut_the_open_witnesses_took_no_signature_says_so_whatever_its_side() {
 /// Checks the fence witness end to end, the rebuild refused beside it.
 ///
 /// The store holds one torn coverage fence and nothing else — the bytes an
-/// open's fence leaves where a crash cuts it short before its sync — on a
+/// open's fence leaves where a crash cuts it short — on a
 /// board claimed through M10 in memory, whose kernel keeps no journal and so
 /// refuses every history read, the rebuild among them; `commits.log` is
 /// absent, so its open leaves the region to walk and the store asks the
@@ -383,8 +349,7 @@ fn a_cut_that_took_an_opens_fence_line_alone_says_it_took_no_signature() {
     let lines = Lines::new();
     let log = CommitsLog::open(dir.path(), &engine, &lines).expect("the log opens");
     assert!(log.pending_region().is_some(), "the premise: the store asks the journal");
-    let (_store, _sync) =
-        AttestStore::open(dir.path(), &engine, &log, &lines).expect("the store opens");
+    let _store = AttestStore::open(dir.path(), &engine, &log, &lines).expect("the store opens");
     let said = lines.said().lock().clone();
     let cuts: Vec<&String> = said.iter().filter(|l| l.contains("trust ends at")).collect();
     assert_eq!(
@@ -520,25 +485,25 @@ fn the_open_and_the_halt_say_what_the_store_holds_and_what_is_lost() {
          asked: no line of commits.log above position 30 records a filled slot, in 4 ms",
         "the open that read no base says so, and the coverage it measured from"
     );
-    let durable =
-        |kind| NotDurableLine { at: 5, error: &io::Error::new(kind, "no room") }.to_string();
-    let halt = "feed-attest.log: position 5's line is not durable";
+    let unwritten =
+        |kind| NotWrittenLine { at: 5, error: &io::Error::new(kind, "no room") }.to_string();
+    let halt = "feed-attest.log: position 5's line could not be written";
     let rest = "every later write is refused until a restart, whose open rebuilds the line \
                 from the journal";
     assert_eq!(
-        durable(io::ErrorKind::Other),
+        unwritten(io::ErrorKind::Other),
         format!(
             "{halt} (no room); {rest}; check the volume, its device and the board user's quota \
-             first: the restart's open writes the line back and syncs it, and where its cause \
-             stands it refuses and reads stop with it"
+             first: the restart's open writes the line back, and where its cause stands it \
+             refuses and reads stop with it"
         )
     );
     assert_eq!(
-        durable(io::ErrorKind::StorageFull),
+        unwritten(io::ErrorKind::StorageFull),
         format!(
             "{halt} (the volume is full (no room)); {rest}; free room on the volume first: \
-             the restart's open writes the line back and syncs it, and on a full volume it \
-             refuses and reads stop with it"
+             the restart's open writes the line back, and on a full volume it refuses and \
+             reads stop with it"
         )
     );
 }

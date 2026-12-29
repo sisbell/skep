@@ -632,18 +632,20 @@ usage: skepd --data-dir <DIR> [--create] [--bind <ADDR>] [--port <PORT>]
                      keep the newest N checkpoints, each a whole copy of the
                      board on the volume (env: SKEPD_RETAIN_CHECKPOINTS;
                      default {retain_checkpoints}); the oldest is where the
-                     open falls back to when a newer one refuses. 0 is
-                     refused
+                     open falls back to when a newer one refuses. One older
+                     stands beside them while the change feed's lines are not
+                     yet safe on the disk without it. 0 is refused
   --reclaim-journal <POLICY>
                      what a checkpoint's landing does to the journal below
                      the oldest kept checkpoint (env: SKEPD_RECLAIM_JOURNAL;
                      default {reclaim_journal}): below-oldest-checkpoint
-                     reclaims it, so a history read below the oldest kept
-                     checkpoint answers 410 history_reclaimed; never keeps
-                     every journal segment since genesis while the usual
-                     checkpoints stand, so every past state stays readable
-                     at the journal's cost on disk. Read at every start,
-                     like the two above: a board run under never and
+                     reclaims it, once the change feed's lines made from it
+                     are safe on the disk, so a history read below the
+                     oldest kept checkpoint answers 410 history_reclaimed;
+                     never keeps every journal segment since genesis while
+                     the usual checkpoints stand, so every past state stays
+                     readable at the journal's cost on disk. Read at every
+                     start, like the two above: a board run under never and
                      restarted without it reclaims at its next landing.
                      Board {registry_root}, the registry root, keeps its journal
                      from genesis and starts under never alone: a start

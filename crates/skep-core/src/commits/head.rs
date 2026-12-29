@@ -457,6 +457,9 @@ struct HeadRecord {
     position: u64,
     chain: [u8; 32],
     /// The newest retained checkpoint at or below `position`, or `None`.
+    ///
+    /// One that went to make room for the next is the newest until that one
+    /// stands (`Kernel::newest_checkpoint`).
     base: Option<CheckpointBase>,
     /// The previous head's committed pair, or `None` at the first.
     prev: Option<CommittedPair>,

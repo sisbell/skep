@@ -46,7 +46,20 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   every landing, and `Reclaim::Never` keeps every segment since
   genesis while the usual bases stand, so a history read below the
   oldest base folds from genesis through the kept journal — read once
-  at the open and persisted nowhere, as every knob is.
+  at the open and persisted nowhere, as every knob is. An embedder that
+  derives something from the journal sets what each landing asks before
+  it gives anything up (`ask_before_giving_up`): the position through
+  which it needs nothing more. Every position above the answer stays
+  readable, from one base past the retained count and the journal above
+  it, until nothing needs it: the next landing lets it go before it
+  writes its own base, or the embedder does (`give_up_what_was_held`).
+  Before its own base stands a landing gives up no base that an open
+  could need: as many stay as are kept, and another that stays has just
+  been read whole, with the journal up to the newest that goes. Where
+  none has, all stays, and a volume without the room fails the
+  checkpoint. An empty `checkpoint.<n>.unsafe` beside a base says that
+  the disk may not hold its name, and nothing goes on the strength of
+  that one.
 - **The journal's tail, decided once** — the bytes after the last
   committed marker are a crash's where they are one interrupted
   append's, at most `MAX_CRASH_TAIL_BYTES`, and every open cuts those;
@@ -74,11 +87,16 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   with the account of the first); `poison_cause` why the write paths
   halted, where they have, a panic's words only where the code wrote
   them; `last_reclaimed_bytes` the journal bytes the last landing
-  reclaimed, and `last_removed_checkpoints` the checkpoint files its
-  retention removed, each with its length; `inline_checkpoints` and
-  `last_inline_checkpoint` how many checkpoints `transact` ran on a
+  reclaimed, `last_removed_checkpoints` the checkpoint files its
+  retention removed, each with its length, `last_held_back`
+  (`HeldBack`) what it kept past its settings because the embedder still
+  needs it, and `last_made_room` (`GivenUp`) what the last checkpoint
+  call, a failed one too, gave up ahead of its base, and whether
+  something was to go and stayed (`kept_to_open`); `inline_checkpoints`
+  and `last_inline_checkpoint` how many checkpoints `transact` ran on a
   writer and, of the last, the commit that ran it, how long it held
-  that commit's caller and how it ended; `checkpoint_header` one
+  that commit's caller, how it ended and what it gave up first;
+  `checkpoint_header` one
   base's header by its seq; a checkpoint that fails after its base
   landed is `CheckpointError::Landed`, naming the step (`LandedStep`);
   and `boundaries_above` answers every committed boundary above a

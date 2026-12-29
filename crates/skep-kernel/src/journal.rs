@@ -51,6 +51,7 @@ pub(crate) use segment::acquire_journal_lock;
 pub(crate) use segment::dir_builder;
 pub(crate) use segment::file_options;
 pub(crate) use segment::fsync_dir;
+pub(crate) use segment::closed_bytes_below;
 pub(crate) use segment::list_segments;
 pub(crate) use segment::reaches_genesis;
 pub(crate) use segment::reclaim_below;

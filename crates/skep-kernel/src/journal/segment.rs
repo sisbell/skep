@@ -178,6 +178,31 @@ pub(crate) fn reclaim_below(dir: &Path, floor: u64) -> io::Result<u64> {
     Ok(reclaimed)
 }
 
+/// Returns the bytes of the closed segments covering nothing above `floor`.
+///
+/// They are what [`reclaim_below`] would remove at that floor, by its own
+/// rule, and nothing is removed: the figure a landing answers for the journal
+/// it held back ([`crate::HeldBack`]).
+///
+/// # Errors
+///
+/// The listing's failure, named `the journal directory: list`, or a segment
+/// whose length cannot be read, named `{segment}: stat`.
+pub(crate) fn closed_bytes_below(dir: &Path, floor: u64) -> io::Result<u64> {
+    let segs = list_segments(dir)?;
+    let mut bytes = 0u64;
+    for (i, seg) in segs.iter().enumerate() {
+        match inferred_last_seq(&segs, i) {
+            Some(last) if last <= floor => {
+                let len = fs::metadata(&seg.path).map_err(at_file(seg.name(), "stat"))?.len();
+                bytes = bytes.saturating_add(len);
+            }
+            _ => break,
+        }
+    }
+    Ok(bytes)
+}
+
 /// Fsyncs a directory so entry creations, deletions and renames are durable.
 ///
 /// On non-unix targets this is a no-op (v1 targets unix; the design's

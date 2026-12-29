@@ -23,7 +23,20 @@ fn write<W: Serialize>(
     world: &W,
     chain_head: &[u8; 32],
 ) -> Result<(), WriteFail> {
-    super::write(dir, seq, world, chain_head, &Seam::default())
+    super::write(dir, seq, world, chain_head, &Seam::default(), || ())
+}
+
+/// The retention of a landing with nothing needed past the count.
+fn landed(count: usize, skipped: &[u64]) -> Retention {
+    Retention {
+        count,
+        most: count + 1,
+        skipped: skipped.to_vec(),
+        unsure: vec![],
+        needed_above: u64::MAX,
+        reaches_genesis: false,
+        landed: true,
+    }
 }
 
 /// A directory holding [`world`]'s checkpoint at `seq` alone, and that file.
@@ -558,7 +571,7 @@ fn checkpoints_list_in_seq_order_across_a_digit_boundary() {
     let len = fs::metadata(checkpoint_path(dir.path(), 1)).unwrap().len();
     // …so retention keeps the numerically newest, names the floor from
     // them, and answers every base it removed with its length, oldest first.
-    let retained = retain(dir.path(), 2, &[]).unwrap();
+    let retained = retain(dir.path(), &landed(2, &[])).unwrap();
     assert_eq!(retained.floor, Some(99));
     assert_eq!(retained.removed, vec![(1, len), (9, len), (10, len)]);
     assert_eq!(
@@ -586,7 +599,7 @@ fn retain_passes_over_the_skipped_names_and_keeps_the_newest_bases_that_load() {
     // The newest, 100, and an old one, 9, were passed over by the open: of
     // the loadable {1, 10, 99} the newest two stand, and the floor is 10 —
     // where counting by name would keep {99, 100} and reclaim below 99.
-    let retained = retain(dir.path(), 2, &[100, 9]).unwrap();
+    let retained = retain(dir.path(), &landed(2, &[100, 9])).unwrap();
     assert_eq!(retained.floor, Some(10));
     assert_eq!(
         retained.removed,
@@ -596,15 +609,95 @@ fn retain_passes_over_the_skipped_names_and_keeps_the_newest_bases_that_load() {
     assert_eq!(seqs_in(dir.path()), vec![10, 99], "the loadable newest two, no skipped base");
     // A skipped name that stands no longer, and a window wider than the
     // bases: everything loadable stays, and the floor is the oldest of it.
-    let retained = retain(dir.path(), 4, &[100]).unwrap();
+    let retained = retain(dir.path(), &landed(4, &[100])).unwrap();
     assert_eq!(retained.floor, Some(10));
     assert_eq!(retained.removed, vec![], "nothing removed is nothing answered");
     assert_eq!(seqs_in(dir.path()), vec![10, 99]);
     // Every base skipped: nothing loadable remains, and the answer says so.
-    let retained = retain(dir.path(), 2, &[10, 99]).unwrap();
+    let retained = retain(dir.path(), &landed(2, &[10, 99])).unwrap();
     assert_eq!(retained.floor, None);
     assert_eq!(retained.removed, vec![(10, len), (99, len)]);
     assert_eq!(seqs_in(dir.path()), Vec::<u64>::new());
+}
+
+/// Checks what stands after each kind of give-up, and down to which floor.
+///
+/// Of bases 1 to 5, or fewer. With something needed, the older base is the
+/// newest at or below it whose name the disk holds, or an unsure one where no
+/// other serves, and it stands past the count. Ahead of a landing the counted
+/// make room for the new base in its stead, down to none. With nothing needed
+/// the older base goes ahead of a landing or between two, but only past the
+/// count: as many stand as are kept, where so many do. A base that was
+/// skipped, or that landed above the newest sure one, is counted for nothing
+/// until a landing, and left alone.
+#[test]
+fn retain_keeps_one_older_base_where_one_is_needed_and_makes_room_ahead_of_a_landing() {
+    let ahead = |count| Retention { most: count, landed: false, ..landed(count, &[]) };
+    let between = |count| Retention { landed: false, ..landed(count, &[]) };
+    let needs = |needed_above, by| Retention { needed_above, ..by };
+    let unsure = |seqs: &[u64], by| Retention { unsure: seqs.to_vec(), ..by };
+    let cases: [(&str, &[u64], Retention, &[u64], Option<u64>); 19] = [
+        ("landed, needed", &[1, 2, 3, 4], needs(1, landed(2, &[])), &[1, 3, 4], Some(1)),
+        ("landed, newest at or below", &[1, 2, 4, 5], needs(3, landed(1, &[])), &[2, 5], Some(2)),
+        ("landed, below all of them", &[2, 3, 4], needs(1, landed(1, &[])), &[2, 4], Some(2)),
+        (
+            "landed, genesis stands in",
+            &[2, 3, 4],
+            Retention { reaches_genesis: true, ..needs(1, landed(1, &[])) },
+            &[4],
+            Some(0),
+        ),
+        (
+            "landed, the counted base's name is not sure",
+            &[2, 3, 4],
+            unsure(&[3], needs(3, landed(2, &[]))),
+            &[2, 3, 4],
+            Some(2),
+        ),
+        (
+            "landed, none but an unsure one serves",
+            &[2, 3, 4],
+            unsure(&[2], needs(2, landed(1, &[]))),
+            &[2, 4],
+            Some(2),
+        ),
+        (
+            "landed, and that one is counted",
+            &[3, 4],
+            unsure(&[3], needs(3, landed(2, &[]))),
+            &[3, 4],
+            Some(3),
+        ),
+        ("ahead, needed, two kept", &[1, 3, 4], needs(1, ahead(2)), &[1, 4], Some(1)),
+        ("ahead, needed, one kept", &[1, 4], needs(1, ahead(1)), &[1], Some(1)),
+        ("ahead, nothing needed", &[1, 3, 4], ahead(2), &[3, 4], Some(3)),
+        ("ahead, the count short", &[1, 4], ahead(2), &[1, 4], Some(1)),
+        ("ahead, the last that stands", &[1], ahead(1), &[1], Some(1)),
+        ("ahead, the newest not sure", &[3, 4], unsure(&[4], ahead(1)), &[3, 4], Some(3)),
+        ("ahead, the count short of it", &[2, 3, 4], unsure(&[4], ahead(2)), &[2, 3, 4], Some(2)),
+        ("ahead, an older one not sure", &[2, 3, 4], unsure(&[3], ahead(2)), &[3, 4], Some(3)),
+        (
+            "ahead, one skipped",
+            &[2, 3, 4],
+            Retention { skipped: vec![4], ..ahead(1) },
+            &[3, 4],
+            Some(3),
+        ),
+        ("between, needed", &[1, 3, 4], needs(1, between(2)), &[1, 3, 4], Some(1)),
+        ("between, nothing needed", &[1, 3, 4], between(2), &[3, 4], Some(3)),
+        ("between, the count short", &[1, 4], between(2), &[1, 4], Some(1)),
+    ];
+    for (name, standing, by, left, floor) in cases {
+        let dir = tempdir().unwrap();
+        for seq in standing {
+            fs::write(checkpoint_path(dir.path(), *seq), b"a base").unwrap();
+        }
+        let past = by.passes(standing);
+        let retained = retain(dir.path(), &by).unwrap();
+        let stands: Vec<u64> = list(dir.path()).unwrap().iter().map(|cp| cp.seq).collect();
+        assert_eq!((stands.as_slice(), retained.floor), (left, floor), "{name}");
+        assert!(past || retained.removed.is_empty(), "{name}: asked for wherever something goes");
+    }
 }
 
 /// A header read by seq — [`header_at`] — answers the file of that name
@@ -656,7 +749,7 @@ fn each_checkpoint_step_fires_its_arm_once_and_leaves_what_its_card_says() {
         let tmp = dir.path().join("checkpoint.tmp");
         let base = checkpoint_path(dir.path(), 7);
         seam.fail_the_next(step, io::ErrorKind::StorageFull);
-        let refused = super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam)
+        let refused = super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam, || ())
             .expect_err("the armed step fails the write");
         // Before the rename the failure is `Io`; after it, `Landed` — the
         // one arm says the base is on disk.
@@ -682,7 +775,7 @@ fn each_checkpoint_step_fires_its_arm_once_and_leaves_what_its_card_says() {
         assert!(!tmp.exists(), "{step:?}: no temp file survives a failure");
         assert_eq!(base.exists(), landed, "{step:?}: the base is on disk iff the rename ran");
         assert!(seam.armed_steps().is_empty(), "{step:?}: fired and disarmed");
-        super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam)
+        super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam, || ())
             .expect("the step, unarmed, runs for real");
         assert!(!tmp.exists());
         assert_eq!(list(dir.path()).unwrap()[0].load::<Vec<u64>>().unwrap().world, world());
@@ -693,7 +786,7 @@ fn each_checkpoint_step_fires_its_arm_once_and_leaves_what_its_card_says() {
         let base = checkpoint_path(dir.path(), 7);
         seam.panic_at_the_next(step);
         let unwound = catch_unwind(AssertUnwindSafe(|| {
-            super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam)
+            super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam, || ())
         }));
         assert!(unwound.is_err(), "{step:?}: the armed step unwinds the write");
         match step {
@@ -712,9 +805,50 @@ fn each_checkpoint_step_fires_its_arm_once_and_leaves_what_its_card_says() {
             }
         }
         assert!(seam.armed_steps().is_empty(), "{step:?}: fired and disarmed");
-        super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam)
+        super::write(dir.path(), 7, &world(), &CHAIN_HEAD, &seam, || ())
             .expect("the step, unarmed, runs for real over what the unwind left");
         assert!(!tmp.exists());
         assert_eq!(list(dir.path()).unwrap()[0].load::<Vec<u64>>().unwrap().world, world());
     }
+}
+
+/// Checks the note that says of a checkpoint that the disk may not hold its name.
+///
+/// It stands after a directory sync that failed, past any later call that
+/// writes nothing under that name, and goes with the next one that ends well
+/// or with the checkpoint. None is left by a write that ended well, or that
+/// failed before the rename. Where it cannot be made no checkpoint lands.
+#[test]
+fn a_note_stands_beside_a_checkpoint_whose_name_the_disk_may_not_hold() {
+    let dir = tempdir().unwrap();
+    let write = |seq, fails: Option<Step>| {
+        let seam = Seam::default();
+        if let Some(step) = fails {
+            seam.fail_the_next(step, io::ErrorKind::Other);
+        }
+        super::write(dir.path(), seq, &world(), &CHAIN_HEAD, &seam, || ())
+    };
+    let note = |seq| dir.path().join(format!("checkpoint.{seq}.unsafe"));
+    write(1, None).unwrap();
+    write(2, Some(Step::CheckpointSync)).unwrap_err();
+    assert_eq!(noted(dir.path()).unwrap(), Vec::<u64>::new());
+    assert!(matches!(write(2, Some(Step::CheckpointDirSync)), Err(WriteFail::Landed(_))));
+    assert_eq!(fs::metadata(note(2)).unwrap().len(), 0, "an empty file");
+    write(2, Some(Step::CheckpointSync)).unwrap_err();
+    assert_eq!(noted(dir.path()).unwrap(), [2], "2 stands, and is no surer");
+    let seqs: Vec<u64> = list(dir.path()).unwrap().iter().map(|cp| cp.seq).collect();
+    assert_eq!(seqs, [1, 2], "a note is no checkpoint");
+    write(2, None).unwrap();
+    assert_eq!(noted(dir.path()).unwrap(), Vec::<u64>::new());
+
+    write(3, Some(Step::CheckpointDirSync)).unwrap_err();
+    fs::write(note(4), b"").unwrap(); // an end before the rename
+    retain(dir.path(), &landed(1, &[3])).unwrap();
+    assert_eq!(noted(dir.path()).unwrap(), Vec::<u64>::new(), "each goes with its checkpoint");
+
+    fs::create_dir(note(5)).unwrap();
+    let refused = write(5, None).unwrap_err();
+    let WriteFail::Io(refused) = refused else { panic!("before the rename: {refused:?}") };
+    assert!(refused.to_string().starts_with("checkpoint.5.unsafe: create: "), "{refused}");
+    assert!(!checkpoint_path(dir.path(), 5).exists() && !tmp_path(dir.path()).exists());
 }

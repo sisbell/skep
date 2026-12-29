@@ -92,12 +92,28 @@
 //! under either arm and reclaims the journal below the oldest of them under
 //! [`Reclaim::BelowOldestRetained`] alone; under [`Reclaim::Never`] every
 //! segment since genesis stands and a history read below the oldest base
-//! folds from genesis through it. **The retained bases are held in memory
-//! too**: each landing keeps the root it wrote, and the open the base it
-//! loaded, beside the header the checkpoint's file carried, so a history read
-//! at or above the oldest stands on that root while the file still answers
-//! that header — no checkpoint read, decoded or seeded — and takes its base
-//! from the directory otherwise ([`Kernel::world_at`]).
+//! folds from genesis through it. **A landing asks first**: what an embedder
+//! derives from the journal may not be safe elsewhere yet, so once the new
+//! base stands, and before a checkpoint or a segment goes, a landing asks it
+//! through which position it needs nothing more
+//! ([`Kernel::ask_before_giving_up`]), and keeps every position above that
+//! one readable — one base past the count, and the journal above it — saying
+//! what it so held back through [`Kernel::last_held_back`]. It goes as soon
+//! as nothing needs it: ahead of the next landing's own base, so that it
+//! never stands in the room of that one ([`Kernel::last_made_room`]), or
+//! before any landing, where the embedder says that its need has ended
+//! ([`Kernel::give_up_what_was_held`]). **Nothing goes that an open could
+//! need** before a landing's own base stands: as many bases stay as are kept,
+//! and one that stays, its name on the disk, has just been read whole then,
+//! with the journal from it to the newest that goes. Where none has, nothing
+//! goes ([`GivenUp`]'s `kept_to_open`). An embedder
+//! that sets no such question is held to the two policies alone, and only
+//! once the new base stands. **The retained bases are held
+//! in memory too**: each landing keeps the root it wrote, and the open the
+//! base it loaded, beside the header the checkpoint's file carried, so a
+//! history read at or above the oldest stands on that root while the file
+//! still answers that header — no checkpoint read, decoded or seeded — and
+//! takes its base from the directory otherwise ([`Kernel::world_at`]).
 //!
 //! The `test-hooks` feature compiles in the test seam (`hooks.rs`). It holds
 //! the write-fault seam, under which a test makes the next checkpoint write —
@@ -235,7 +251,7 @@ pub use journal::{
     journal_stands, Attestation, AttestationError, JOURNAL_FORMAT, MAX_CRASH_TAIL_BYTES,
     MAX_SEGMENT_LEN, MAX_SIG_BYTES, MAX_TXN_BYTES,
 };
-pub use kernel::{InlineCheckpoint, Kernel, Recovery, Snapshot, Staging};
+pub use kernel::{GivenUp, HeldBack, InlineCheckpoint, Kernel, Recovery, Snapshot, Staging};
 pub use replay::SkippedBase;
 
 use std::fmt;

@@ -187,15 +187,17 @@ pub enum Durability {
         /// kernel touches afterwards lies in the directory the path named
         /// then, wherever the process's working directory moves.
         ///
-        /// **Precondition.** The kernel owns five names in this directory:
-        /// `seg-<n>.wal`, `checkpoint.<n>`, `checkpoint.tmp`, `kernel.lock`
-        /// and `seg-<n>.wal.cut-<b>` (`seg-<n>.wal.cut-<b>.<k>` where that
-        /// one already stands). `open()` creates the directory if absent, and
-        /// the kernel creates, reads and deletes files under the first four:
-        /// checkpoint retention and journal reclamation are deletions, and a
-        /// foreign file bearing one of those names is, as far as the kernel
-        /// is concerned, a segment, a base, the stray temp file the open
-        /// removes, or the lock. The fifth is the tail cut's keep — the bytes
+        /// **Precondition.** The kernel owns six names in this directory:
+        /// `seg-<n>.wal`, `checkpoint.<n>`, `checkpoint.<n>.unsafe`,
+        /// `checkpoint.tmp`, `kernel.lock` and `seg-<n>.wal.cut-<b>`
+        /// (`seg-<n>.wal.cut-<b>.<k>` where that one already stands).
+        /// `open()` creates the directory if absent, and the kernel creates,
+        /// reads and deletes files under the first five: checkpoint retention
+        /// and journal reclamation are deletions, and a foreign file bearing
+        /// one of those names is, as far as the kernel is concerned, a
+        /// segment, a base, the word that the disk may not hold a base's
+        /// name, the stray temp file the open removes, or the lock. The sixth
+        /// is the tail cut's keep — the bytes
         /// an open cut from a damaged tail under `cut_damaged_tail`
         /// ([`crate::Recovery`]'s `tail_cut_kept`) — which the kernel
         /// creates and never writes over, removing one only where the keep
@@ -219,7 +221,9 @@ pub enum Durability {
         /// older retained base. `N = 1` ⇒ newest is the sole base, no
         /// fallback (§6/§7). Retention alone: how many copies of the world
         /// stand is this count's, and whether the journal below them stands
-        /// is `reclaim`'s.
+        /// is `reclaim`'s. One older base stands beside them while the
+        /// embedder still needs what lies above it
+        /// ([`crate::Kernel::ask_before_giving_up`]).
         retain_checkpoints: usize,
         /// Whether a landing reclaims the journal below the oldest kept base.
         ///
@@ -367,7 +371,8 @@ pub enum Reclaim {
     /// At every landing, after retention: the journal holds the retained
     /// window and no more, and a history read below the oldest retained
     /// base refuses [`crate::HistoryError::Reclaimed`] naming that base as
-    /// the floor. The default.
+    /// the floor. The embedder is asked first what it still needs of the
+    /// journal ([`crate::Kernel::ask_before_giving_up`]). The default.
     #[default]
     BelowOldestRetained,
     /// Reclaims nothing: every segment since genesis stands.

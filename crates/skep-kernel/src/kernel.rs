@@ -687,11 +687,46 @@ struct Journaled<W> {
     /// this uptime and after a landing that removed none. Stored beside
     /// `last_reclaimed`, at the end of a landed call, read lock-free.
     last_removed: ArcSwap<Vec<(Seq, u64)>>,
+    /// What is held back past the two policies, `None` where nothing.
+    ///
+    /// It is [`Kernel::last_held_back`]'s, stored whenever something was given
+    /// up or asked for, a landing or none, and read lock-free; `None` before
+    /// the first landing of this uptime.
+    last_held_back: ArcSwapOption<HeldBack>,
+    /// What the last call of [`Kernel::checkpoint`] gave up ahead of its base.
+    ///
+    /// It is [`Kernel::last_made_room`]'s: emptied as a call begins and set
+    /// before its base is written, so a call that failed answers it too.
+    last_made_room: ArcSwap<GivenUp>,
+    /// The bases whose name the disk may not hold.
+    ///
+    /// Each is one whose directory's sync failed after its rename, or never
+    /// ended, in this uptime or an earlier: it stands under its name to every
+    /// reader, and a loss of power can take it, whatever a later sync
+    /// answers. So nothing goes on the strength of one, and one is kept for
+    /// what the embedder needs only where no other serves
+    /// (`checkpoint::Retention::unsure`).
+    /// Read off the notes beside them at the open (`checkpoint::noted`);
+    /// changed only under the checkpoint mutex.
+    unsure_bases: Mutex<Vec<u64>>,
+    /// The base of an earlier uptime's that this one has opened from, if any.
+    ///
+    /// It is one an open that loaded a newer one never looked at, and which
+    /// has been loaded and folded since as an open does it
+    /// ([`Kernel::opens_from`]). Changed only under the checkpoint mutex.
+    seen_to_open: Mutex<Option<u64>>,
+    /// The newest base, where it went ahead of a landing that has not landed.
+    ///
+    /// Its header, read before its removal: [`Kernel::newest_checkpoint`]'s
+    /// answer until a newer one stands.
+    newest_gone: ArcSwapOption<CheckpointHeader>,
     /// The bases this kernel holds, ascending by seq (§6).
     ///
-    /// At most `retain_checkpoints` of them: the start base the open loaded
-    /// from a checkpoint, and the root each landing wrote, each beside the
-    /// header its file carried then ([`HeldBase`]). A landing retires those
+    /// One for each checkpoint that stands, and at most: the start base the
+    /// open loaded from a checkpoint, and the root each landing wrote, each
+    /// beside the header its file carried then ([`HeldBase`]) — at most
+    /// `retain_checkpoints` of them, and one more while a landing holds an
+    /// older base back ([`HeldBack`]). A landing retires those
     /// its retention removed or left below its floor before it reclaims a
     /// segment, so no held base stands over a segment reclamation took; the
     /// rest go at the kernel's drop. A history read at or above the oldest
@@ -708,15 +743,22 @@ impl<W: WorldState> Journaled<W> {
     /// Holds `base` beside the bases already held, ascending by seq.
     ///
     /// A base held at its seq already is replaced, and past
-    /// `retain_checkpoints` the oldest held is dropped. The caller holds the
-    /// checkpoint mutex.
+    /// `retain_checkpoints` the oldest held is dropped, save the one an
+    /// earlier landing held back: what still reads the journal above it reads
+    /// it at each step, and from its file would read a whole checkpoint each
+    /// time. [`Journaled::retire_held`] lets it go with its file. The caller
+    /// holds the checkpoint mutex.
     fn hold(&self, base: HeldBase<W>) {
         let mut held = Vec::clone(&self.held.load());
         held.retain(|standing| standing.root.seq != base.root.seq);
         let at = held.partition_point(|standing| standing.root.seq < base.root.seq);
         held.insert(at, base);
         let excess = held.len().saturating_sub(self.retain_checkpoints);
-        held.drain(..excess);
+        let mut place = 0;
+        held.retain(|_| {
+            place += 1;
+            place > excess || place == 1
+        });
         self.held.store(Arc::new(held));
     }
 
@@ -754,6 +796,8 @@ struct Recovered<W> {
     lock: File,
     recovery: Recovery,
     stray_checkpoint_removed: Option<u64>,
+    /// The bases whose name an earlier uptime was not sure of.
+    unsure: Vec<u64>,
     /// The order's floor ([`Kernel::order_floor`]): the root's seq, or the
     /// position an accepted cut's tail claimed where that lies above it.
     order_floor: u64,
@@ -791,7 +835,88 @@ pub struct InlineCheckpoint {
     /// The position is [`Kernel::checkpoint`]'s `Ok`; the failure is rendered
     /// as text — never the error value, which does not clone.
     pub outcome: Result<Seq, String>,
+    /// What the run gave up ahead of its own base, landed or not.
+    ///
+    /// It is [`Kernel::last_made_room`]'s answer for this run.
+    pub made_room: GivenUp,
 }
+
+/// What a landing kept that its two policies alone would have given up (§6).
+///
+/// It is [`Kernel::last_held_back`]'s answer: the embedder said that it still
+/// needs what lies above a position ([`Kernel::ask_before_giving_up`]), and
+/// that position lay below the oldest base the retention count keeps.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldBack {
+    /// The position the embedder answered: it needs what lies above it.
+    pub needed_above: Seq,
+    /// The older base kept past the retained count, by its seq.
+    ///
+    /// `None` where none stood, or where the journal still reaches back to
+    /// genesis, which stands in for it.
+    pub checkpoint: Option<Seq>,
+    /// The journal bytes the landing would have reclaimed and did not.
+    ///
+    /// They are the lengths of the closed segments wholly below the oldest
+    /// base the count keeps, `0` under [`Reclaim::Never`], which gives none
+    /// up whatever is needed.
+    pub journal_bytes: u64,
+}
+
+/// What went of the checkpoints and the journal, by one act of the kernel's.
+///
+/// It is the answer of [`Kernel::give_up_what_was_held`] and of
+/// [`Kernel::last_made_room`]: what an earlier landing had kept past the two
+/// policies because the embedder still needed it, or what stood in the room
+/// of the next base.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GivenUp {
+    /// The bytes of the journal segments reclaimed.
+    pub journal_bytes: u64,
+    /// Each checkpoint removed, oldest first, by its seq and its length.
+    pub checkpoints: Vec<(Seq, u64)>,
+    /// Whether something was to go and stayed, for the next open's sake.
+    ///
+    /// No base that would have stayed was sure to open the board in the place
+    /// of what was to go, so nothing went: none was seen to, or the disk may
+    /// not hold the name of the one that would have.
+    pub kept_to_open: bool,
+}
+
+impl GivenUp {
+    /// Returns whether nothing went.
+    pub fn is_empty(&self) -> bool {
+        self.journal_bytes == 0 && self.checkpoints.is_empty()
+    }
+}
+
+/// When the kernel gives something up, which says what it may rely on.
+#[derive(Clone, Copy)]
+enum When {
+    /// Once this landing's base has its name, synced: it can be relied on.
+    Landed(Seq),
+    /// Ahead of a landing's own base, room made for it.
+    Ahead,
+    /// Between two landings, at the embedder's word.
+    Between,
+}
+
+/// What one act of the kernel's may give up ([`Kernel::may_go`]).
+enum MayGo {
+    /// Nothing, and whether something was to go and stays ([`GivenUp`]'s own).
+    Nothing { kept_to_open: bool },
+    /// What this leaves no reason to keep.
+    By(checkpoint::Retention),
+}
+
+/// What a landing asks its embedder: the position it needs nothing at or
+/// below of.
+///
+/// It is handed the position the landing's base embodies
+/// ([`Kernel::ask_before_giving_up`]).
+type NeededAbove = Box<dyn Fn(Seq) -> Seq + Send + Sync>;
 
 /// The transactional kernel over an engine-supplied `W` (§Public interface).
 ///
@@ -849,6 +974,11 @@ pub struct Kernel<W: WorldState> {
     /// count moves, so a reader that sees the count move reads a record at
     /// least as new as that run's ([`Kernel::last_inline_checkpoint`]).
     last_inline: ArcSwapOption<InlineCheckpoint>,
+    /// What each landing asks before it gives anything up, where one is set.
+    ///
+    /// [`Kernel::ask_before_giving_up`] sets it; `None` is an embedder that
+    /// needs nothing past the two policies.
+    needed_above: ArcSwapOption<NeededAbove>,
     cfg: KernelConfig,
     /// The order's floor, fixed at the open ([`Kernel::order_floor`]).
     order_floor: Seq,
@@ -1119,6 +1249,11 @@ impl<W: WorldState> Kernel<W> {
                         skipped_bases: Mutex::new(skipped_bases),
                         last_reclaimed: AtomicU64::new(NO_LANDING),
                         last_removed: ArcSwap::from_pointee(Vec::new()),
+                        last_held_back: ArcSwapOption::empty(),
+                        last_made_room: ArcSwap::default(),
+                        unsure_bases: Mutex::new(recovered.unsure),
+                        seen_to_open: Mutex::new(None),
+                        newest_gone: ArcSwapOption::empty(),
                         held: ArcSwap::from_pointee(recovered.held.into_iter().collect()),
                         _lock: recovered.lock,
                     }),
@@ -1180,6 +1315,10 @@ impl<W: WorldState> Kernel<W> {
         let stray_checkpoint_removed = checkpoint::remove_stray_tmp(dir)?;
         let segs = journal::list_segments(dir)?;
         let checkpoints = checkpoint::list(dir)?;
+        // A name the disk may not hold is a base to load from all the same:
+        // what may not be given up for it is the landings' to know.
+        let mut unsure = checkpoint::noted(dir)?;
+        unsure.retain(|seq| checkpoints.iter().any(|cp| cp.seq == *seq));
         // No journal stood here: what this open begins is a journal at
         // genesis, which the report says ([`Recovery::began`]) — right on a
         // fresh board, and the one tell of a directory that is not where the
@@ -1368,6 +1507,7 @@ impl<W: WorldState> Kernel<W> {
             lock,
             recovery,
             stray_checkpoint_removed,
+            unsure,
             order_floor,
             held,
         })
@@ -1396,6 +1536,7 @@ impl<W: WorldState> Kernel<W> {
             checkpoint_due: AtomicBool::new(false),
             inline_checkpoints: AtomicU64::new(0),
             last_inline: ArcSwapOption::empty(),
+            needed_above: ArcSwapOption::empty(),
             cfg,
             order_floor: Seq(order_floor),
             seam,
@@ -1815,7 +1956,8 @@ impl<W: WorldState> Kernel<W> {
                         // unreclaimed journal).
                         let began = Instant::now();
                         let outcome = self.checkpoint();
-                        self.note_inline_run(Seq(last), began.elapsed(), outcome);
+                        let made_room = self.last_made_room();
+                        self.note_inline_run(Seq(last), began.elapsed(), outcome, made_room);
                     }
                 }
                 Ok((value, Seq(last))) // commit-before-acknowledge (A7, MIC-3)
@@ -1826,14 +1968,21 @@ impl<W: WorldState> Kernel<W> {
     /// Records one checkpoint [`Kernel::transact`] ran inline.
     ///
     /// It ran on a committing thread ([`InlineCheckpoint`]): the commit at
-    /// `after` that ran it, the run's duration `held`, and how it ended — its
-    /// failure as text — stored first, then the count moved, so a reader that
-    /// sees the count move reads a record at least as new as that run's. The
-    /// error value itself goes no further: it is not `Clone`, and the caller
-    /// above wants the sentence.
-    fn note_inline_run(&self, after: Seq, held: Duration, outcome: Result<Seq, CheckpointError>) {
+    /// `after` that ran it, the run's duration `held`, how it ended — its
+    /// failure as text — and what it gave up first, stored first, then the
+    /// count moved, so a reader that sees the count move reads a record at
+    /// least as new as that run's. The error value itself goes no further: it
+    /// is not `Clone`, and the caller above wants the sentence.
+    fn note_inline_run(
+        &self,
+        after: Seq,
+        held: Duration,
+        outcome: Result<Seq, CheckpointError>,
+        made_room: GivenUp,
+    ) {
         let outcome = outcome.map_err(|e| e.to_string());
-        self.last_inline.store(Some(Arc::new(InlineCheckpoint { after, held, outcome })));
+        let run = InlineCheckpoint { after, held, outcome, made_room };
+        self.last_inline.store(Some(Arc::new(run)));
         self.inline_checkpoints.fetch_add(1, Ordering::AcqRel);
     }
 
@@ -1936,6 +2085,358 @@ impl<W: WorldState> Kernel<W> {
             NO_LANDING => None,
             bytes => Some(bytes),
         }
+    }
+
+    /// Returns what is held back past the two policies, `None` where nothing.
+    ///
+    /// It is what the embedder's last answer
+    /// ([`Kernel::ask_before_giving_up`]) kept past the retention count and
+    /// the reclamation: `Some` only where a base or a segment stands for it
+    /// that would have gone. A landing says it, and so does whatever gives
+    /// something up without one: a call ahead of its own base, though that
+    /// base failed, and [`Kernel::give_up_what_was_held`]. `None` before any
+    /// landing of this uptime and under [`Durability::InMemory`]. Lock-free.
+    pub fn last_held_back(&self) -> Option<HeldBack> {
+        self.journaled.as_ref()?.last_held_back.load_full().map(|held| *held)
+    }
+
+    /// Sets what every landing asks before it gives anything up.
+    ///
+    /// An embedder that derives something from the journal and keeps it
+    /// elsewhere can lose it there while the journal it came from is already
+    /// gone. So each [`Kernel::checkpoint`] — a caller's, or one
+    /// [`Kernel::transact`] runs inline — calls `needed_above` with the
+    /// position its new base embodies, once that base stands under its name
+    /// and the directory is synced, and before a checkpoint or a segment is
+    /// removed. The answer is the position through which the embedder needs
+    /// nothing more: every committed position above it stays readable after
+    /// the landing, its world, its slot and the world of the boundary before
+    /// it alike, from one base at or below the answer and the journal above
+    /// that base. An answer at or past the oldest base the retention count
+    /// keeps holds nothing back.
+    ///
+    /// **What is held back is bounded and never forgotten**: one base past
+    /// `retain_checkpoints` and no more ([`HeldBack`]), and it goes once the
+    /// answer needs it no more — ahead of the next landing's own base, whose
+    /// call asks before it writes where an earlier one held something, or
+    /// sooner, where the embedder says that its need has ended
+    /// ([`Kernel::give_up_what_was_held`]). But it goes only past the count:
+    /// where a landing that failed had made room and as many stand as are
+    /// kept, it is one of those until a base lands.
+    ///
+    /// **And it takes no room that the settings do not name.** While
+    /// something is still needed, a call makes room before it writes: the
+    /// older base stays with the journal above it, and as many of the newest
+    /// go, oldest first, that with the new one no more than
+    /// `retain_checkpoints` and one stand, as at any landing.
+    ///
+    /// **But the board that opens goes before the room.** Ahead of its own
+    /// base a call gives up nothing a later open could need, whatever count
+    /// is kept: only what a base that stays was just seen to stand in for,
+    /// read whole, with the journal from it to the newest that goes. Where
+    /// none was, nothing goes ([`GivenUp`]'s `kept_to_open`), and a volume
+    /// without the room for one base more fails the call. With no such
+    /// question set nothing goes ahead of a landing at all.
+    ///
+    /// **Precondition.** `needed_above` runs under the checkpoint mutex and
+    /// may block for as long as the embedder's own files take; it must not
+    /// call [`Kernel::checkpoint`], nor take a lock that a caller of either
+    /// holds. An inline landing runs it on the committing thread, after the
+    /// commit installed and with no applier lock held, so what the embedder
+    /// records behind that commit is not recorded yet. A panic out of it
+    /// unwinds out of the checkpoint with nothing given up.
+    ///
+    /// A second call replaces the first's. Nothing is asked under
+    /// [`Durability::InMemory`], whose checkpoint is a no-op, and by a call
+    /// that lands no base only ahead of it, of the newest base that stands.
+    pub fn ask_before_giving_up(&self, needed_above: impl Fn(Seq) -> Seq + Send + Sync + 'static) {
+        self.needed_above.store(Some(Arc::new(Box::new(needed_above))));
+    }
+
+    /// Gives up what the last landing held back, where nothing needs it now.
+    ///
+    /// The embedder calls it once its need may have ended, so that what was
+    /// kept for it stands no longer than that: the next landing would let it go
+    /// too, and a volume that is full takes no write to bring one. It asks as a
+    /// landing does ([`Kernel::ask_before_giving_up`]), of the newest base that
+    /// stands, and removes what that answer and the two policies leave no
+    /// reason for; as many bases as are kept stay, where so many stand. Answers
+    /// what went, which is nothing where the last landing held nothing back, at
+    /// once and with no question, where the need stands, on a poisoned kernel,
+    /// and under [`Durability::InMemory`]. Takes the checkpoint mutex and no
+    /// applier lock: it waits for a landing in progress and holds up no commit
+    /// but one that runs a checkpoint itself.
+    ///
+    /// # Errors
+    ///
+    /// The I/O failure of a listing, a removal or the directory's sync, named
+    /// by its file. What went before it is gone, and the next landing takes
+    /// up the rest.
+    pub fn give_up_what_was_held(&self) -> io::Result<GivenUp> {
+        let Some(journaled) = &self.journaled else {
+            return Ok(GivenUp::default());
+        };
+        if journaled.last_held_back.load().is_none() || self.poisoned.load(Ordering::Acquire) {
+            return Ok(GivenUp::default());
+        }
+        let _serial = self.checkpoint_mutex.lock();
+        match self.may_go(journaled, When::Between).map_err(|(_, cause)| cause)? {
+            MayGo::Nothing { kept_to_open } => {
+                Ok(GivenUp { kept_to_open, ..GivenUp::default() })
+            }
+            MayGo::By(by) => self.give_up(journaled, &by).map_err(|(_, cause)| cause),
+        }
+    }
+
+    /// Returns what the last checkpoint call gave up ahead of its own base.
+    ///
+    /// It is what an earlier landing had held back, or what stood in the room
+    /// of the new base while that is still needed
+    /// ([`Kernel::ask_before_giving_up`]). A call that landed counts it among
+    /// its own figures ([`Kernel::last_reclaimed_bytes`],
+    /// [`Kernel::last_removed_checkpoints`]); of one that failed this alone
+    /// says it. Empty where nothing went, and under
+    /// [`Durability::InMemory`]. Lock-free, read after the call.
+    pub fn last_made_room(&self) -> GivenUp {
+        match &self.journaled {
+            Some(journaled) => GivenUp::clone(&journaled.last_made_room.load()),
+            None => GivenUp::default(),
+        }
+    }
+
+    /// Returns what may go now, by the two policies and the embedder's word.
+    ///
+    /// `when` says how many bases may stand ([`When`]), and but at a landing
+    /// nothing may go, and nobody is asked, unless something stands past the
+    /// policies. Run under the checkpoint mutex. Nothing is given up here: a
+    /// base removed before the embedder's answer would leave the journal above
+    /// it unread, though its segments stood. But at a landing it then sees
+    /// that the board still opens ([`Kernel::still_opens`]), and nothing may
+    /// go where it does not. And ahead of a landing nothing may go where no
+    /// embedder asks: nothing was held back then, and the two policies are
+    /// applied once the base stands.
+    ///
+    /// # Errors
+    ///
+    /// The step that failed, and its cause.
+    fn may_go(
+        &self,
+        journaled: &Journaled<W>,
+        when: When,
+    ) -> Result<MayGo, (LandedStep, io::Error)> {
+        let nothing = Ok(MayGo::Nothing { kept_to_open: false });
+        let landed = matches!(when, When::Landed(_));
+        if !landed && self.needed_above.load().is_none() {
+            return nothing;
+        }
+        let retention = |cause| (LandedStep::Retention, cause);
+        let count = journaled.retain_checkpoints;
+        let mut by = checkpoint::Retention {
+            count,
+            most: if matches!(when, When::Ahead) { count } else { count + 1 },
+            skipped: journaled.skipped_bases.lock().clone(),
+            unsure: journaled.unsure_bases.lock().clone(),
+            needed_above: u64::MAX,
+            reaches_genesis: journal::list_segments(&journaled.dir)
+                .map(|segs| journal::reaches_genesis(&segs))
+                .map_err(retention)?,
+            landed,
+        };
+        let ask = |of: Seq| match &*self.needed_above.load() {
+            Some(ask) => ask(of).0,
+            None => u64::MAX,
+        };
+        if let When::Landed(landed) = when {
+            by.needed_above = ask(landed);
+            return Ok(MayGo::By(by));
+        }
+        let standing: Vec<u64> =
+            checkpoint::list(&journaled.dir).map_err(retention)?.iter().map(|cp| cp.seq).collect();
+        let Some((oldest, newest)) = by.span(&standing) else {
+            return nothing;
+        };
+        let journal_past = matches!(journaled.reclaim, Reclaim::BelowOldestRetained)
+            && journal::closed_bytes_below(&journaled.dir, oldest)
+                .map_err(|cause| (LandedStep::Reclamation, cause))?
+                > 0;
+        if !by.passes(&standing) && !journal_past {
+            return nothing;
+        }
+        by.needed_above = ask(Seq(newest));
+        if self.still_opens(journaled, &by, &standing) {
+            Ok(MayGo::By(by))
+        } else {
+            Ok(MayGo::Nothing { kept_to_open: true })
+        }
+    }
+
+    /// Gives up what `by` leaves no reason to keep ([`Kernel::may_go`]).
+    ///
+    /// Run under the checkpoint mutex: the retention, then the release of the
+    /// held bases, then the reclamation. What it held back is kept for its
+    /// readers ([`Kernel::last_held_back`]).
+    ///
+    /// # Errors
+    ///
+    /// The step that failed, and its cause.
+    fn give_up(
+        &self,
+        journaled: &Journaled<W>,
+        by: &checkpoint::Retention,
+    ) -> Result<GivenUp, (LandedStep, io::Error)> {
+        let retention = |cause| (LandedStep::Retention, cause);
+        let reclamation = |cause| (LandedStep::Reclamation, cause);
+        let reclaims = matches!(journaled.reclaim, Reclaim::BelowOldestRetained);
+        if !by.landed {
+            // The newest may be one of those that go. It is named still until
+            // the landing's own stands: an older one was named before it.
+            let standing: Vec<u64> = checkpoint::list(&journaled.dir)
+                .map_err(retention)?
+                .iter()
+                .map(|cp| cp.seq)
+                .collect();
+            if by.plan(&standing).goes.iter().any(|seq| Some(seq) == standing.last()) {
+                let newest = checkpoint::newest_header(&journaled.dir);
+                journaled.newest_gone.store(newest.map(Arc::new));
+            }
+        }
+        // Retention policy — how many bases to keep, and the one older that
+        // is needed — applied to the bases the open did not pass over, which
+        // answers with the floor. A landing leaves a base:
+        // `retain_checkpoints ≥ 1` is validated at `open`, and the call has
+        // just added to the set the retention is applied to. Another process
+        // can still take it between the rename and the listing — the flock
+        // excludes other kernels and nothing else (the `journal_path`
+        // contract) — and an auto-triggered call runs after its commit is
+        // acknowledged, so that is answered as the I/O failure it is, over a
+        // base that landed, never as a panic in place of the commit's `Ok`.
+        let retained = checkpoint::retain(&journaled.dir, by).map_err(retention)?;
+        // The held bases retention did not keep are retired before any
+        // segment is reclaimed: a held base stands only where its checkpoint
+        // does, at or above the floor, and reclamation takes segments wholly
+        // below the floor, so every segment a held base's scan reads survives
+        // it.
+        journaled.retire_held(&retained);
+        let gone = |seq: &u64| retained.removed.iter().any(|(removed, _)| removed == seq);
+        journaled.unsure_bases.lock().retain(|seq| !gone(seq));
+        if by.landed {
+            // Every file the open passed over is gone, so nothing stands to
+            // pass over at the next landing.
+            journaled.skipped_bases.lock().clear();
+        }
+        let (Some(floor), Some(by_count)) = (retained.floor, retained.by_count) else {
+            return Err(retention(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the checkpoint this call wrote was gone before retention listed it: something \
+                 other than this kernel removed it from the journal directory",
+            )));
+        };
+        // Reclamation policy — whether the journal below the bases stands —
+        // applied after retention, under its own arm: below the floor — the
+        // oldest kept checkpoint, never the newest, which is what keeps the
+        // BadCheckpoint fallback real (§6) — or not at all, every segment
+        // kept whatever the bases, a landing that reclaimed nothing.
+        let journal_bytes = if reclaims {
+            journal::reclaim_below(&journaled.dir, floor).map_err(reclamation)?
+        } else {
+            0
+        };
+        let held_bytes = if reclaims && floor < by_count {
+            journal::closed_bytes_below(&journaled.dir, by_count).map_err(reclamation)?
+        } else {
+            0
+        };
+        let held_back = (retained.older.is_some() || held_bytes > 0).then(|| {
+            Arc::new(HeldBack {
+                needed_above: Seq(by.needed_above),
+                checkpoint: retained.older.map(Seq),
+                journal_bytes: held_bytes,
+            })
+        });
+        journaled.last_held_back.store(held_back);
+        let checkpoints = retained.removed.into_iter().map(|(seq, len)| (Seq(seq), len)).collect();
+        Ok(GivenUp { journal_bytes, checkpoints, kept_to_open: false })
+    }
+
+    /// Returns whether the board still opens with what `by` leaves of `standing`.
+    ///
+    /// Asked where no base of the call's own stands yet, so that whatever
+    /// cuts the call short leaves a board that opens. One base that stays,
+    /// and whose name the disk holds, is seen to stand in for all that goes
+    /// ([`Kernel::opens_from`]): any of them, the newest first. Where the
+    /// older base an embedder needs takes the place of a counted one it is
+    /// that base, so that as many open the board as before.
+    fn still_opens(
+        &self,
+        journaled: &Journaled<W>,
+        by: &checkpoint::Retention,
+        standing: &[u64],
+    ) -> bool {
+        let plan = by.plan(standing);
+        let goes = plan.goes.last().copied();
+        let mut stays = plan.stays.iter().rev().filter(|seq| !by.doubtful(seq));
+        if let Some(older) = plan.older.filter(|&older| goes > Some(older)) {
+            // One this uptime has opened from, or landed, may stay beside it.
+            let held = journaled.held.load();
+            let alone = !stays.any(|&seq| seq != older && held.iter().any(|b| b.root.seq.0 == seq));
+            return !by.doubtful(&older) && self.opens_from(journaled, older, goes, alone);
+        }
+        stays.any(|&stays| self.opens_from(journaled, stays, goes, true))
+    }
+
+    /// Returns whether an open from the base at `stays` reads all it needs.
+    ///
+    /// That is all that an open from `goes`, the newest of the bases to go,
+    /// could read. The base's file is read whole, each time: it may have been
+    /// damaged since it was last read. Where `goes` lies above it, so is the
+    /// journal between the two, which nothing but this base rests on and
+    /// nobody may have read for long. The journal above both is no matter
+    /// here, since an open from either meets it.
+    ///
+    /// Where the base is `alone`, no other staying that this uptime knows, and
+    /// this uptime has neither loaded nor landed it, it is opened from as an
+    /// open does it, decoded and folded, once: a whole world more in memory
+    /// for as long as that takes. A panic out of that fold is an open that
+    /// fails, and costs the call nothing: another build may have written the
+    /// base.
+    fn opens_from(
+        &self,
+        journaled: &Journaled<W>,
+        stays: u64,
+        goes: Option<u64>,
+        alone: bool,
+    ) -> bool {
+        let through = goes.filter(|&goes| goes > stays);
+        let Ok(segs) = journal::list_segments(&journaled.dir) else {
+            return false;
+        };
+        let mut seen_to_open = journaled.seen_to_open.lock();
+        let base = checkpoint::named_at(&journaled.dir, stays);
+        let known = journaled.held.load().iter().any(|held| held.root.seq.0 == stays);
+        if known || !alone || *seen_to_open == Some(stays) {
+            return base.chain_read_whole().is_some_and(|chain| {
+                let base = replay::Base::held(stays, (), chain);
+                through.is_none_or(|at| {
+                    base.scan_boundaries(&segs).is_ok_and(|scan| scan.reads_through(at))
+                })
+            });
+        }
+        let opens = catch_unwind(AssertUnwindSafe(|| {
+            let Ok(base) = replay::select_base(&[base], &segs, None, &journaled.genesis) else {
+                return false;
+            };
+            base.s_load() == stays
+                && through.is_none_or(|at| {
+                    base.scan(&segs, Some(at)).is_ok_and(|scan| {
+                        scan.reads_through(at) && replay::fold_to(base, &scan, at).is_ok()
+                    })
+                })
+        }))
+        .unwrap_or(false);
+        if opens {
+            *seen_to_open = Some(stays);
+        }
+        opens
     }
 
     /// Returns what [`Kernel::open`] found in the journal directory and did.
@@ -2161,6 +2662,9 @@ impl<W: WorldState> Kernel<W> {
     /// the oldest base kept.
     /// A base this call writes over a skipped name is a base again and is
     /// counted. With nothing skipped, the newest `retain_checkpoints` stand.
+    /// A base whose directory's sync failed after its rename is counted as any
+    /// other, and nothing goes on the strength of it: an empty
+    /// `checkpoint.<n>.unsafe` beside it says so, to a later open too.
     ///
     /// **The root it wrote is held** (§6). Once the rename has published the
     /// base — on `Ok`, and on the [`CheckpointError::Landed`] of a failed
@@ -2171,6 +2675,20 @@ impl<W: WorldState> Kernel<W> {
     /// oldest held is released. A `Serialize` or `Io` failure holds nothing.
     /// After retention, and before any segment is reclaimed, every held base
     /// whose checkpoint retention removed or left below its floor is released.
+    ///
+    /// **What an embedder still needs is kept** (§6). Between the base's
+    /// landing and the retention the call asks through which position nothing
+    /// more is needed ([`Kernel::ask_before_giving_up`]); where that lies
+    /// below the oldest base the count keeps, one older base and the journal
+    /// above it stay, and [`Kernel::last_held_back`] says so. What stands past
+    /// the two policies goes ahead of the base, once the world is encoded, and
+    /// with something still needed so does a base of the count's, so that the
+    /// new one finds its room ([`Kernel::last_made_room`], which a failed
+    /// call answers too). Nothing goes ahead that a base which stays was not
+    /// just seen to stand in for at an open. Where `retain_checkpoints` is one
+    /// that can be an older base alone until the new one lands, and an open in
+    /// that moment replays the journal above it. With nothing past the
+    /// policies, or no question set, nothing goes ahead.
     ///
     /// The journal bytes a landing reclaimed — `0` at every landing under
     /// [`Reclaim::Never`] — and the checkpoints its retention removed, are
@@ -2206,18 +2724,52 @@ impl<W: WorldState> Kernel<W> {
             return Ok(self.current_seq()); // nothing to persist or reclaim (§6)
         };
         let _serial = self.checkpoint_mutex.lock();
+        journaled.last_made_room.store(Arc::default());
         let snap = self.root.load_full();
         let s = snap.seq;
+        // What an earlier landing held back goes before this base is written,
+        // where nothing needs it now, and room is made where something does:
+        // kept until this base had landed, it would stand in the room that
+        // the settings leave for this base, and on a volume with no more than
+        // that no base would land again. What may go is seen ahead of the
+        // encode, since an older base may have to be opened for it and is out
+        // of memory again by then; it goes after the encode, so that a world
+        // that will not serialize gives up nothing. A failure of either is
+        // the landing's to meet, which takes the same steps again.
+        let may_go = self.may_go(journaled, When::Ahead);
+        let make_room = || {
+            let made_room = match &may_go {
+                Ok(MayGo::By(by)) => self.give_up(journaled, by).ok(),
+                Ok(MayGo::Nothing { kept_to_open }) => {
+                    Some(GivenUp { kept_to_open: *kept_to_open, ..GivenUp::default() })
+                }
+                Err(_) => None,
+            };
+            journaled.last_made_room.store(Arc::new(made_room.unwrap_or_default()));
+        };
         // The seq, the world and the chain head off one root: a checkpoint
         // names the chain at its own coordinate, never a later root's.
-        let written = checkpoint::write(&journaled.dir, s.0, &snap.world, &snap.chain, &self.seam);
+        let written = checkpoint::write(
+            &journaled.dir,
+            s.0,
+            &snap.world,
+            &snap.chain,
+            &self.seam,
+            make_room,
+        );
         // The rename has published the base on `Ok` and on `Landed` alike:
         // the root it was written from is held, beside the header its file
         // answers now, before either is answered. A header that cannot be
-        // read back holds nothing, and the answer is still the write's.
+        // read back holds nothing, and the answer is still the write's. On
+        // `Landed` its name is none to rely on.
         if matches!(written, Ok(()) | Err(checkpoint::WriteFail::Landed(_))) {
             if let Some(header) = checkpoint::header_at(&journaled.dir, s.0) {
                 journaled.hold(HeldBase { root: Arc::clone(&snap), header });
+            }
+            let mut unsure = journaled.unsure_bases.lock();
+            unsure.retain(|&seq| seq != s.0);
+            if written.is_err() {
+                unsure.push(s.0);
             }
         }
         written.map_err(|fail| match fail {
@@ -2231,55 +2783,20 @@ impl<W: WorldState> Kernel<W> {
         // file of that name the open passed over is a base again, and
         // retention counts it. What the open skipped and still stands is
         // what retention passes over.
-        let skipped: Vec<u64> = {
-            let mut standing = journaled.skipped_bases.lock();
-            standing.retain(|&seq| seq != s.0);
-            standing.clone()
+        journaled.skipped_bases.lock().retain(|&seq| seq != s.0);
+        let past_the_landing = |(step, cause)| CheckpointError::Landed { step, cause };
+        let may_go = self.may_go(journaled, When::Landed(s)).map_err(past_the_landing)?;
+        let mut given_up = match may_go {
+            MayGo::By(by) => self.give_up(journaled, &by).map_err(past_the_landing)?,
+            MayGo::Nothing { .. } => GivenUp::default(),
         };
-        // Retention policy — how many bases to keep — applied to the bases
-        // the open did not pass over, which answers with the oldest survivor.
-        // This kernel leaves one: `retain_checkpoints ≥ 1` is validated at
-        // `open`, and this call has just added to the set the retention is
-        // applied to. Another process can still take it between the rename and
-        // the listing — the flock excludes other kernels and nothing else (the
-        // `journal_path` contract) — and an auto-triggered call runs after its
-        // commit is acknowledged, so that is answered as the I/O failure it is,
-        // over a base that landed, never as a panic in place of the commit's
-        // `Ok`.
-        let landed = |step: LandedStep| move |cause| CheckpointError::Landed { step, cause };
-        let retained = checkpoint::retain(&journaled.dir, journaled.retain_checkpoints, &skipped)
-            .map_err(landed(LandedStep::Retention))?;
-        // The held bases retention did not keep are retired before any
-        // segment is reclaimed: a held base stands only where its checkpoint
-        // does, at or above the floor, and reclamation takes segments wholly
-        // below the floor, so every segment a held base's scan reads survives
-        // it.
-        journaled.retire_held(&retained);
-        let s_old = retained.floor.ok_or_else(|| {
-            landed(LandedStep::Retention)(io::Error::new(
-                io::ErrorKind::NotFound,
-                "the checkpoint this call wrote was gone before retention listed it: something \
-                 other than this kernel removed it from the journal directory",
-            ))
-        })?;
-        // Every file retention passed over is gone, so nothing stands to
-        // pass over at the next landing.
-        journaled.skipped_bases.lock().clear();
-        // Reclamation policy — whether the journal below the bases stands —
-        // applied after retention, under its own arm: below the oldest kept
-        // checkpoint — that floor, not the newest, is what keeps the
-        // BadCheckpoint fallback real (§6) — or not at all, every segment
-        // kept whatever the bases, a landing that reclaimed nothing. Keep
-        // what it reclaimed, and the bases retention removed, for the
-        // landing's reader.
-        let reclaimed = match journaled.reclaim {
-            Reclaim::BelowOldestRetained => journal::reclaim_below(&journaled.dir, s_old)
-                .map_err(landed(LandedStep::Reclamation))?,
-            Reclaim::Never => 0,
-        };
+        // Keep what it reclaimed and the bases retention removed, what went
+        // ahead of the base among them, for the landing's reader.
+        let ahead = journaled.last_made_room.load();
+        let reclaimed = given_up.journal_bytes.saturating_add(ahead.journal_bytes);
+        given_up.checkpoints.splice(..0, ahead.checkpoints.iter().copied());
         journaled.last_reclaimed.store(reclaimed.min(NO_LANDING - 1), Ordering::Release);
-        let removed = retained.removed.into_iter().map(|(seq, len)| (Seq(seq), len)).collect();
-        journaled.last_removed.store(Arc::new(removed));
+        journaled.last_removed.store(Arc::new(given_up.checkpoints));
         Ok(s)
     }
 
@@ -2334,9 +2851,20 @@ impl<W: WorldState> Kernel<W> {
     /// a checkpoint racing this read is at worst not-yet-seen — or, removed by
     /// a racing retention between the listing and the read, `None` — and
     /// never a torn one (a checkpoint is renamed into place whole).
+    ///
+    /// Where the newest went ahead of a landing, to make room for that
+    /// landing's own ([`Kernel::last_made_room`]), it is answered still, from
+    /// its header as last read, until a newer one stands. So the answer never
+    /// goes back to an older base, and a reader that acts where it moved acts
+    /// once a landing.
     pub fn newest_checkpoint(&self) -> Option<CheckpointHeader> {
         let journaled = self.journaled.as_ref()?;
-        checkpoint::newest_header(&journaled.dir)
+        let stands = checkpoint::newest_header(&journaled.dir);
+        let gone = journaled.newest_gone.load();
+        match gone.as_deref() {
+            Some(gone) if stands.is_none_or(|stands| stands.seq < gone.seq) => Some(*gone),
+            _ => stands,
+        }
     }
 
     /// Runs the shutdown/checkpoint hook, which has nothing to flush.

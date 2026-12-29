@@ -700,6 +700,27 @@ impl ScanOutcome {
         self.halt_on(self.fatal_run(None))
     }
 
+    /// Returns whether a recovery from this base reads all through `at`.
+    ///
+    /// So it is where a committed marker closes `at` and none of the at-rest
+    /// verdicts ([`ScanOutcome::halt_to_head`]) lands at or below it. What
+    /// lands above is no matter here: a recovery from a base at `at` meets it
+    /// too, so that base is worth no more for it than this one. Asked of a
+    /// boundary scan, or of a scan collected to `at`: any other holds no
+    /// marker of `at`, and answers `false`.
+    pub(crate) fn reads_through(&self, at: u64) -> bool {
+        let closed = match self.collect {
+            Collect::Records { bound } => bound == Some(at) && self.closing_at_bound.is_some(),
+            Collect::Boundaries => self.boundaries.iter().any(|&(closed, _)| closed == at),
+        };
+        let run = self.runs.iter().any(|run| match run.end {
+            RunEnd::Landed { inferred_max, at: lands } => inferred_max > self.s_load && lands <= at,
+            RunEnd::Eof => false,
+        });
+        let link = [self.base_mismatch(), self.uncommitted_intact(), self.chain_break()];
+        closed && !run && !link.into_iter().flatten().any(|named| named <= at)
+    }
+
     /// Applies the order both halts share, once each has classified its run.
     ///
     /// The run first, with the account of where its bytes lie and the act

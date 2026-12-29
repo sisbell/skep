@@ -6,13 +6,14 @@
 use std::io;
 use std::num::NonZeroU64;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use super::*;
-use crate::mutilate::{ckpt_file, flip_last_byte, seg_file};
+use crate::mutilate::{append_bytes, ckpt_file, flip_last_byte, seg_file};
+use sha2::{Digest, Sha256};
 use skep_kernel::{CheckpointError, HistoryError, LandedStep, Reclaim};
 use tempfile::tempdir;
 
@@ -673,6 +674,614 @@ fn never_keeps_every_segment_while_the_usual_bases_stand_and_folds_from_genesis_
         matches!(err, HistoryError::Reclaimed { floor: Some(Seq(13)), .. }),
         "the floor is the oldest base kept: {err:?}"
     );
+}
+
+/// Checks that a landing asks what is still needed before it gives it up.
+///
+/// One base is kept by the count, so each landing would otherwise take the
+/// base before it and every segment below its own. While the embedder
+/// answers a position below the new base, that position's older base and the
+/// journal above it stay, and every position past the answer is read with
+/// its world and its slot, whatever landings come: never more than one base
+/// past the count, the bases between going. A first landing has no older
+/// base, and genesis stands in for it. The first landing whose answer needs
+/// nothing gives up all that was held, and says that it held nothing. Where
+/// no base lies at or below the answer and genesis is gone, the oldest base
+/// is the one that stays.
+#[test]
+fn a_landing_keeps_what_its_embedder_still_needs_and_the_next_one_gives_it_up() {
+    let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+    let needed = Arc::new(AtomicU64::new(2));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (answer, heard) = (Arc::clone(&needed), Arc::clone(&asked));
+    k.ask_before_giving_up(move |landed| {
+        heard.lock().unwrap().push(landed);
+        Seq(answer.load(Ordering::Relaxed))
+    });
+    let bases = |dir: &Path| -> Vec<u64> {
+        (0..=20).filter(|&seq| ckpt_file(dir, seq).exists()).collect()
+    };
+    // The first position past the answer, which stands on the most.
+    let reads_past = |k: &Kernel<TestWorld>, answer: u64| {
+        let at = answer + 1;
+        assert_eq!(world_items(&k.world_at(Seq(at)).unwrap()).len() as u64, at);
+        assert!(k.world_at(Seq(answer)).is_ok(), "the boundary before {at}");
+        assert!(k.attestation_at(Seq(at)).is_ok(), "the slot of {at}");
+    };
+
+    // The first landing: no older base, and genesis stands in for it.
+    assert_eq!(k.last_held_back(), None, "no landing yet");
+    commit_blobs(&k, 5); // 1..=4 fill seg-1, 5 rotates into seg-5
+    assert_eq!(k.checkpoint().unwrap(), Seq(5));
+    let held = k.last_held_back().expect("the journal is held back");
+    assert_eq!((held.needed_above, held.checkpoint), (Seq(2), None), "genesis is the base");
+    assert_eq!(held.journal_bytes, fs::metadata(seg_file(dir.path(), 1)).unwrap().len());
+    assert_eq!(k.last_reclaimed_bytes(), Some(0));
+    reads_past(&k, 2);
+
+    // The base at 5 is the older one from here on, whatever lands above it.
+    needed.store(6, Ordering::Relaxed);
+    for landing in [9, 13] {
+        commit_blobs(&k, 4);
+        assert_eq!(k.checkpoint().unwrap(), Seq(landing));
+        assert_eq!(bases(dir.path()), [5, landing], "one base past the count, never a second");
+        assert_eq!(k.last_held_back().and_then(|held| held.checkpoint), Some(Seq(5)));
+        assert!(!seg_file(dir.path(), 1).exists(), "below the older base the journal goes");
+        assert!(seg_file(dir.path(), 5).exists(), "above it the journal stays");
+        reads_past(&k, 6);
+    }
+
+    // Nothing needed: the next landing gives up what the two before held.
+    needed.store(u64::MAX, Ordering::Relaxed);
+    commit_blobs(&k, 1);
+    assert_eq!(k.checkpoint().unwrap(), Seq(14));
+    assert_eq!(k.last_held_back(), None);
+    assert_eq!(bases(dir.path()), [14]);
+    assert!(!seg_file(dir.path(), 5).exists() && !seg_file(dir.path(), 9).exists());
+    let heard = asked.lock().unwrap().clone();
+    assert_eq!(
+        heard,
+        [5, 5, 9, 9, 13, 13, 14].map(Seq),
+        "each landing asks by its own base, and ahead of it by the one that held something"
+    );
+
+    // An answer below every base with genesis gone: the oldest base stays.
+    needed.store(3, Ordering::Relaxed);
+    commit_blobs(&k, 4);
+    assert_eq!(k.checkpoint().unwrap(), Seq(18));
+    assert_eq!(bases(dir.path()), [14, 18]);
+}
+
+/// Checks that what was held back never stands in the next base's room.
+///
+/// A call whose base finds no room on the volume, its first step refused, has
+/// let go ahead of it of what nothing needs any more, base and journal, and
+/// says so though it failed: so the call after it finds that room.
+#[test]
+fn what_was_held_back_goes_before_the_next_base_is_written() {
+    for (count, held) in [(1, vec![5, 9]), (2, vec![5, 9, 13])] {
+        let (dir, k, needed) = board_holding_one_back(count);
+        assert_eq!(bases_in(dir.path()), held, "{count} kept, and one older");
+        assert!(k.last_made_room().is_empty(), "no landing but the last held anything");
+        needed.store(u64::MAX, Ordering::Relaxed);
+        no_room(&k);
+        assert_eq!(bases_in(dir.path()), held[1..], "{count} kept");
+        assert!(!seg_file(dir.path(), 5).exists(), "and the journal below the kept ones");
+        let made_room = k.last_made_room();
+        assert_eq!(made_room.checkpoints.len(), 1, "said of a call that failed");
+        assert!(made_room.journal_bytes > 0);
+        commit_blobs(&k, 1);
+        let at = k.checkpoint().unwrap();
+        assert_eq!(bases_in(dir.path()).last(), Some(&at.0));
+        assert_eq!(k.last_held_back(), None);
+    }
+}
+
+/// Checks that room is made while something is needed, and of no more than one.
+///
+/// The older base stays and a counted one goes, so that with the new base no
+/// more stand than the settings name and one. The call fails, and nothing is
+/// needed after it: the older one is then one of as many as are kept, and
+/// stays with them until a base lands, whatever call fails meanwhile.
+#[test]
+fn a_landing_that_finds_no_room_leaves_as_many_bases_as_are_kept() {
+    for (count, room_made) in [(1, vec![5]), (2, vec![5, 13]), (3, vec![5, 13, 17])] {
+        let (dir, k, needed) = board_holding_one_back(count);
+        let newest = k.newest_checkpoint();
+        no_room(&k);
+        assert_eq!(bases_in(dir.path()), room_made, "{count} kept: no more ahead of a base");
+        assert_eq!(k.last_made_room().checkpoints.len(), 1, "said of a call that failed");
+        assert_eq!(k.newest_checkpoint(), newest, "{count} kept: the newest is named still");
+        assert!(k.world_at(Seq(7)).is_ok(), "the first position past the answer still reads");
+
+        needed.store(u64::MAX, Ordering::Relaxed);
+        no_room(&k);
+        assert!(k.give_up_what_was_held().unwrap().is_empty(), "nor between two landings");
+        assert_eq!(bases_in(dir.path()), room_made, "{count} kept, and as many stand");
+        assert!(k.last_made_room().is_empty() && !k.last_made_room().kept_to_open);
+        commit_blobs(&k, 1);
+        let at = k.checkpoint().unwrap();
+        let left: Vec<u64> = [&room_made[1..], &[at.0]].concat();
+        let left = &left[left.len() - count..];
+        assert_eq!(bases_in(dir.path()), left, "{count} kept: it goes with the next that lands");
+        assert_eq!(k.last_held_back(), None);
+    }
+}
+
+/// Checks that no base goes on the strength of one whose name is not sure.
+///
+/// The directory's sync failed after that base's rename, so a loss of power
+/// may take it. The call after it, whose own base is refused, leaves the base
+/// before it alone; and where an embedder needs what lies above it, the older
+/// base kept for that is one whose name the disk holds.
+#[test]
+fn a_base_whose_name_is_not_sure_stands_in_for_no_other() {
+    let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+    let stands = |seq| ckpt_file(dir.path(), seq).exists();
+    commit_blobs(&k, 5);
+    assert_eq!(k.checkpoint().unwrap(), Seq(5));
+    commit_blobs(&k, 4);
+    k.fail_the_next(Step::CheckpointDirSync, io::ErrorKind::Other);
+    assert!(matches!(k.checkpoint(), Err(CheckpointError::Landed { .. })), "9 is not sure");
+    k.fail_the_next(Step::CheckpointCreate, io::ErrorKind::StorageFull);
+    assert!(k.checkpoint().is_err());
+    assert!(stands(5) && stands(9), "5 is what a loss of power leaves");
+
+    commit_blobs(&k, 4);
+    k.ask_before_giving_up(|_| Seq(10));
+    assert_eq!(k.checkpoint().unwrap(), Seq(13));
+    assert!(stands(5) && !stands(9), "what lies above 10 is read from 5, never from 9");
+    assert_eq!(k.last_held_back().and_then(|held| held.checkpoint), Some(Seq(5)));
+}
+
+/// The seqs of the bases that stand in `dir`, ascending.
+fn bases_in(dir: &Path) -> Vec<u64> {
+    (0..=60).filter(|&seq| ckpt_file(dir, seq).exists()).collect()
+}
+
+/// A landing of `k`'s whose own base finds no room on the volume.
+#[track_caller]
+fn no_room<W: WorldState>(k: &Kernel<W>) {
+    k.fail_the_next(Step::CheckpointCreate, io::ErrorKind::StorageFull);
+    assert!(k.checkpoint().is_err(), "its base finds no room");
+}
+
+/// Checks what an unsure base is worth where no other serves the need.
+///
+/// The name of the base at 6 is not sure, and what the embedder needs lies
+/// right above it, with no sure base and no genesis below. It stays past the
+/// count, so that every position needed reads. But it takes no counted base's
+/// place, since a loss of power can take it: the call that finds no room
+/// leaves all three, and says so.
+#[test]
+fn an_unsure_base_serves_a_need_and_makes_no_room() {
+    let (dir, k) = board_under(2, CheckpointPolicy::Manual);
+    let needed = Arc::new(AtomicU64::new(u64::MAX));
+    let answer = Arc::clone(&needed);
+    k.ask_before_giving_up(move |_| Seq(answer.load(Ordering::Relaxed)));
+    commit_blobs(&k, 5); // seg-1 is closed, and goes with 7's landing
+    assert_eq!(k.checkpoint().unwrap(), Seq(5));
+    commit(&k, 1);
+    k.fail_the_next(Step::CheckpointDirSync, io::ErrorKind::Other);
+    assert!(k.checkpoint().is_err(), "6 is not sure");
+    commit(&k, 1);
+    assert_eq!(k.checkpoint().unwrap(), Seq(7));
+    assert!(!seg_file(dir.path(), 1).exists(), "genesis is out of reach");
+    needed.store(6, Ordering::Relaxed);
+    commit(&k, 1);
+    assert_eq!(k.checkpoint().unwrap(), Seq(8));
+    assert_eq!(bases_in(dir.path()), [6, 7, 8]);
+    assert_eq!(k.last_held_back().and_then(|held| held.checkpoint), Some(Seq(6)));
+    commit(&k, 1);
+    no_room(&k);
+    assert_eq!(bases_in(dir.path()), [6, 7, 8], "7 is worth more to an open than 6");
+    assert!(k.last_made_room().kept_to_open);
+    assert!(k.world_at(Seq(6)).is_ok() && k.attestation_at(Seq(7)).is_ok());
+}
+
+/// Checks that nothing goes ahead of a landing where no embedder asks.
+///
+/// The board stands with one base more than this run keeps, and with room or
+/// without, both policies are applied once the new base stands.
+#[test]
+fn where_nobody_asks_nothing_goes_ahead_of_a_landing() {
+    let (dir, k) = board_under(2, CheckpointPolicy::Manual);
+    for commits in [5, 4] {
+        commit_blobs(&k, commits);
+        k.checkpoint().unwrap();
+    }
+    drop(k);
+    let k = reopen_under(dir.path(), 1);
+    commit_blobs(&k, 1);
+    no_room(&k);
+    assert_eq!(bases_in(dir.path()), [5, 9]);
+    assert!(k.last_made_room().is_empty() && !k.last_made_room().kept_to_open);
+    assert_eq!(k.checkpoint().unwrap(), Seq(10));
+    assert_eq!(bases_in(dir.path()), [10]);
+}
+
+/// A journal in `dir` that keeps `retain` bases, under `policy`.
+fn cfg_reclaiming(dir: &Path, retain: usize, policy: Reclaim) -> KernelConfig {
+    let mut cfg = cfg_under(dir, retain, CheckpointPolicy::Manual);
+    let Durability::Fsync { reclaim, .. } = &mut cfg.durability else { unreachable!("journaled") };
+    *reclaim = policy;
+    cfg
+}
+
+/// Checks that what an earlier run held back makes room under either policy.
+///
+/// Nothing needs it in this run, which opened from the newest base: it goes
+/// ahead of the first landing, which so finds its room, also where the whole
+/// journal is kept and an open reaches back to genesis.
+#[test]
+fn what_an_earlier_run_held_back_makes_room_under_either_policy() {
+    for reclaim in [Reclaim::BelowOldestRetained, Reclaim::Never] {
+        let (dir, k, _) = board_holding_one_back_under(2, reclaim);
+        drop(k);
+        let k = Kernel::open(cfg_reclaiming(dir.path(), 2, reclaim), genesis()).unwrap();
+        k.ask_before_giving_up(|_| Seq(u64::MAX));
+        commit_blobs(&k, 1);
+        no_room(&k);
+        assert_eq!(bases_in(dir.path()), [9, 13], "{reclaim:?}");
+        assert!(!k.last_made_room().kept_to_open, "{reclaim:?}");
+        assert_eq!(seg_file(dir.path(), 5).exists(), matches!(reclaim, Reclaim::Never));
+    }
+}
+
+/// What nobody has noticed of a board: what an older base cannot be opened by.
+#[derive(Clone, Copy, Debug)]
+enum Unseen {
+    /// A bit has rotted in a closed segment between it and the newest.
+    Rot,
+    /// A bit has rotted in its own body, its header whole.
+    Body,
+    /// Bytes no writer left follow a closed segment's last commit.
+    Junk,
+    /// A segment between the two is not there, as in a copy taken meanwhile.
+    Missing,
+    /// Its own bytes are whole and hold no world this build reads.
+    OfAnotherLayout,
+}
+
+impl Unseen {
+    /// Does it to the board in `dir`, whose oldest base is the one at 5.
+    fn befall(self, dir: &Path) {
+        let between = seg_file(dir, 5); // 5 to 8, closed by 9
+        match self {
+            Unseen::Rot => rot_frame(&between, frame_spans(&between)[4]),
+            Unseen::Body => drop(flip_last_byte(&ckpt_file(dir, 5))),
+            Unseen::Junk => append_bytes(&between, &[7; 64]),
+            Unseen::Missing => fs::remove_file(between).unwrap(),
+            Unseen::OfAnotherLayout => put_a_body_in(&ckpt_file(dir, 5), &[]),
+        }
+    }
+}
+
+/// Puts `body` in the place of the checkpoint's at `path`, its header held to it.
+///
+/// The header (§6): the magic and the seq, then the body's checksum, its
+/// length, the chain and the body's hash.
+fn put_a_body_in(path: &Path, body: &[u8]) {
+    let mut data = fs::read(path).unwrap()[..88].to_vec();
+    data[12..16].copy_from_slice(&crc32c::crc32c(body).to_le_bytes());
+    data[16..24].copy_from_slice(&(body.len() as u64).to_le_bytes());
+    data[56..88].copy_from_slice(&Sha256::digest(body));
+    data.extend_from_slice(body);
+    fs::write(path, data).unwrap();
+}
+
+/// Checks that nothing a later open could need goes ahead of a landing.
+///
+/// The board has one base more than this run keeps, and the oldest opens no
+/// board, for one reason or another that nobody has noticed; so it is too
+/// where the damage came while the kernel ran. The run was opened from the
+/// newest. Where the oldest is needed, a newer one would make the room of the
+/// next in its stead, and does not: all stay, and the call says that it kept
+/// what was to go. Where nothing is needed the oldest goes, which the board
+/// opens without. Either way it opens with every commit after a landing that
+/// found no room, for each count.
+#[test]
+fn a_base_goes_ahead_of_a_landing_only_where_the_board_opens_without_it() {
+    let settings =
+        [(1, 6, false), (2, u64::MAX, false), (1, u64::MAX, false), (2, 6, false), (1, 6, true)];
+    for (unseen, settings) in [
+        (Unseen::Rot, &settings[..]),
+        (Unseen::Body, &settings[..1]),
+        (Unseen::Junk, &settings[..1]),
+        (Unseen::Missing, &settings[..2]),
+        (Unseen::OfAnotherLayout, &settings[..2]),
+    ] {
+        for &(count, needed, while_it_runs) in settings {
+            let case = format!(
+                "{unseen:?}, {count} kept, needed above {needed}, while it runs: {while_it_runs}"
+            );
+            let (dir, k) = board_under(count + 1, CheckpointPolicy::Manual);
+            commit_blobs(&k, 1);
+            for _ in 0..=count {
+                commit_blobs(&k, 4);
+                k.checkpoint().unwrap();
+            }
+            let commits = world_items(k.snapshot().world()).len();
+            drop(k);
+            let bases = bases_in(dir.path());
+            assert_eq!((bases[0], bases.len()), (5, count + 1), "{case}");
+            assert!(!seg_file(dir.path(), 1).exists(), "genesis is out of reach");
+            if !while_it_runs {
+                unseen.befall(dir.path());
+            }
+
+            let k = reopen_under(dir.path(), count);
+            k.ask_before_giving_up(move |_| Seq(needed));
+            if while_it_runs {
+                unseen.befall(dir.path());
+            }
+            commit_blobs(&k, 1);
+            no_room(&k);
+            let goes = usize::from(needed == u64::MAX);
+            assert_eq!(bases_in(dir.path()), bases[goes..], "{case}");
+            assert_eq!(k.last_made_room().kept_to_open, goes == 0, "{case}: it is said");
+            drop(k);
+
+            let k = reopen_under(dir.path(), count);
+            assert_eq!(world_items(k.snapshot().world()).len(), commits + 1, "{case}");
+            k.checkpoint().unwrap();
+            assert_eq!(bases_in(dir.path()).len(), count, "{case}: with room it goes");
+        }
+    }
+}
+
+/// A world that takes its records in their order alone, and panics at another.
+#[derive(Clone, Serialize, Deserialize)]
+struct InOrder {
+    next: u64,
+}
+
+impl WorldState for InOrder {
+    type Record = (u64, Vec<u8>);
+
+    fn apply(&self, _at: Seq, record: &(u64, Vec<u8>)) -> Self {
+        assert_eq!(record.0, self.next, "a record out of its order");
+        InOrder { next: self.next + 1 }
+    }
+}
+
+/// Checks that an older base an open would panic over costs a landing nothing.
+///
+/// The base at 5 is needed. It reads whole and decodes, and its world is not
+/// the one the journal goes on from. Nothing goes ahead, and the landing
+/// itself is made.
+#[test]
+fn an_older_base_whose_fold_panics_is_one_the_board_does_not_open_from() {
+    let dir = tempdir().unwrap();
+    let open = |retain| {
+        let cfg = cfg_under(dir.path(), retain, CheckpointPolicy::Manual);
+        Kernel::open(cfg, InOrder { next: 1 }).unwrap()
+    };
+    let commit = |k: &Kernel<InOrder>, n| (1..=n).for_each(|_| {
+        let next = k.snapshot().world().next;
+        try_commit(k, (next, vec![7; BLOB])).unwrap();
+    });
+    let k = open(2);
+    commit(&k, 5);
+    k.checkpoint().unwrap();
+    commit(&k, 4);
+    k.checkpoint().unwrap();
+    drop(k);
+    let later = fs::read(ckpt_file(dir.path(), 9)).unwrap();
+    put_a_body_in(&ckpt_file(dir.path(), 5), &later[88..]);
+
+    let k = open(1);
+    k.ask_before_giving_up(|_| Seq(6));
+    commit(&k, 1);
+    no_room(&k);
+    assert_eq!(bases_in(dir.path()), [5, 9]);
+    assert!(k.last_made_room().kept_to_open);
+    assert_eq!(k.checkpoint().unwrap(), Seq(10));
+    assert_eq!(bases_in(dir.path()), [5, 10]);
+}
+
+/// [`board_holding_one_back_under`] the policy that reclaims the journal.
+fn board_holding_one_back(count: usize) -> (TempDir, Kernel<TestWorld>, Arc<AtomicU64>) {
+    board_holding_one_back_under(count, Reclaim::BelowOldestRetained)
+}
+
+/// A board that keeps `count` bases and landed one more, with its embedder's
+/// answer: 5, held for what lies above 6, and 9, 13 and so on.
+fn board_holding_one_back_under(
+    count: usize,
+    reclaim: Reclaim,
+) -> (TempDir, Kernel<TestWorld>, Arc<AtomicU64>) {
+    let dir = tempdir().unwrap();
+    let k = Kernel::open(cfg_reclaiming(dir.path(), count, reclaim), genesis()).unwrap();
+    let needed = Arc::new(AtomicU64::new(6));
+    let answer = Arc::clone(&needed);
+    k.ask_before_giving_up(move |_| Seq(answer.load(Ordering::Relaxed)));
+    for landing in 0..=count as u64 {
+        commit_blobs(&k, if landing == 0 { 5 } else { 4 });
+        assert_eq!(k.checkpoint().unwrap(), Seq(5 + 4 * landing));
+    }
+    assert_eq!(bases_in(dir.path()).len(), count + 1);
+    (dir, k, needed)
+}
+
+/// Checks the same of the bases that one run landed, damaged since.
+///
+/// While something is needed the newer makes the room, the older opening the
+/// board. Both are read again at each landing, whole, and the journal between
+/// them: once a bit has rotted in either the newer stays, and the board opens
+/// from it.
+#[test]
+fn a_held_base_is_read_again_before_a_newer_one_makes_room() {
+    for unseen in [Unseen::Rot, Unseen::Body] {
+        let (dir, k, _) = board_holding_one_back(1);
+        no_room(&k);
+        assert_eq!(bases_in(dir.path()), [5], "9 made the room");
+        assert_eq!(k.checkpoint().unwrap(), Seq(9));
+
+        unseen.befall(dir.path());
+        commit_blobs(&k, 1);
+        no_room(&k);
+        assert_eq!(bases_in(dir.path()), [5, 9], "{unseen:?}: from 5 the board opens no more");
+        drop(k);
+        assert_eq!(items(&reopen_under(dir.path(), 1)).len(), 10, "{unseen:?}");
+    }
+}
+
+/// Checks that the base held goes only once one that stays has read whole.
+///
+/// Nothing needs it any more, and a bit has rotted in the newest since that
+/// landed. With one kept it stays, and the board opens from it; with two the
+/// one between them opens the board as well, and it goes.
+#[test]
+fn a_base_held_back_goes_once_one_that_stays_has_read_whole() {
+    for (count, left) in [(1, vec![5, 9]), (2, vec![9, 13])] {
+        let (dir, k, needed) = board_holding_one_back(count);
+        flip_last_byte(&ckpt_file(dir.path(), 5 + 4 * count as u64));
+        needed.store(u64::MAX, Ordering::Relaxed);
+        let commits = items(&k).len();
+        no_room(&k);
+        assert_eq!(bases_in(dir.path()), left, "{count} kept");
+        drop(k);
+        let k = reopen_under(dir.path(), count);
+        assert_eq!(k.recovery().unwrap().start_point, Seq(left[0]), "{count} kept");
+        assert_eq!(items(&k).len(), commits, "{count} kept");
+    }
+}
+
+/// Checks that as many bases open the board as are kept, room made or not.
+///
+/// Two are kept, and an older one held. It takes the place of the middle one
+/// only while the board opens from it: with a segment between the two gone it
+/// does not, and the middle one stays, from which the board opens once the
+/// newest is damaged.
+#[test]
+fn a_held_base_takes_the_place_of_a_counted_one_only_where_it_opens_the_board() {
+    for unseen in [None, Some(Unseen::Missing)] {
+        let (dir, k, _) = board_holding_one_back(2);
+        assert_eq!(bases_in(dir.path()), [5, 9, 13]);
+        if let Some(unseen) = unseen {
+            unseen.befall(dir.path());
+        }
+        no_room(&k);
+        drop(k);
+        flip_last_byte(&ckpt_file(dir.path(), 13));
+        let k = reopen_under(dir.path(), 2);
+        let start = if unseen.is_none() { 5 } else { 9 };
+        assert_eq!(k.recovery().unwrap().start_point, Seq(start), "{unseen:?}");
+        assert_eq!(items(&k).len(), 13, "{unseen:?}");
+    }
+}
+
+/// Checks that damage above both bases keeps no room from the next one.
+///
+/// No base that stands opens the board then, so either is worth no more than
+/// the other: the one that is needed stays, or the newer where nothing is.
+/// The next base finds its room, and the board opens from that.
+#[test]
+fn damage_above_every_base_holds_nothing_back() {
+    for (still_needed, left) in [(6, [5]), (u64::MAX, [9])] {
+        let (dir, k, needed) = board_holding_one_back(1);
+        commit_blobs(&k, 2);
+        let above = seg_file(dir.path(), 9);
+        rot_frame(&above, frame_spans(&above)[2]); // the record at 10
+        needed.store(still_needed, Ordering::Relaxed);
+        no_room(&k);
+        assert_eq!(bases_in(dir.path()), left, "needed above {still_needed}");
+        assert_eq!(k.checkpoint().unwrap(), Seq(11));
+        drop(k);
+        assert_eq!(items(&reopen_under(dir.path(), 1)).len(), 11);
+    }
+}
+
+/// Checks that no run relies on a base whose name an earlier one was unsure of.
+///
+/// In some landings of the runs before, each a list here, the directory's
+/// sync failed, and later ones ended well. This run's first landing finds no
+/// room, and then the power goes and takes every such name that still stands.
+/// The board opens with every commit, for each count kept, a lowered one too.
+#[test]
+fn a_loss_of_power_takes_no_name_that_room_was_made_on_the_strength_of() {
+    let (ok, no) = (true, false);
+    for (count, runs, last) in [
+        (1, vec![vec![ok, no]], 1),
+        (2, vec![vec![ok, ok, no, no]], 2),
+        (2, vec![vec![ok, ok, no], vec![ok, no]], 2),
+        (2, vec![vec![ok, ok, no], vec![ok]], 1),
+        (2, vec![vec![ok, ok, no, ok, no]], 2),
+        (3, vec![vec![ok, ok, ok, no, no], vec![ok], vec![no]], 3),
+        (2, vec![vec![no]], 2),
+        (2, vec![vec![no, ok, no]], 2),
+        (2, vec![vec![no], vec![ok, no]], 1),
+    ] {
+        let case = format!("{count} kept, then {last}, the syncs of each run {runs:?}");
+        let dir = tempdir().unwrap();
+        let mut unsure = Vec::new();
+        for (run, syncs) in runs.iter().enumerate() {
+            let k = reopen_under(dir.path(), count);
+            k.ask_before_giving_up(|_| Seq(u64::MAX));
+            if run == 0 {
+                commit_blobs(&k, 5); // seg-1 is closed, and goes with the first sound one
+            }
+            for &ends_well in syncs {
+                commit(&k, 1);
+                if !ends_well {
+                    k.fail_the_next(Step::CheckpointDirSync, io::ErrorKind::Other);
+                    unsure.push(k.current_seq().0);
+                }
+                assert_eq!(k.checkpoint().is_ok(), ends_well, "{case}");
+            }
+        }
+
+        let k = reopen_under(dir.path(), last);
+        k.ask_before_giving_up(|_| Seq(u64::MAX));
+        commit(&k, 1);
+        let commits = items(&k).len();
+        no_room(&k);
+        drop(k);
+        for seq in unsure {
+            let _ = fs::remove_file(ckpt_file(dir.path(), seq));
+        }
+        let k = reopen_under(dir.path(), last);
+        assert_eq!(items(&k).len(), commits, "{case}: every commit is there");
+    }
+}
+
+/// The board in `dir` opened again, keeping `retain` bases.
+#[track_caller]
+fn reopen_under(dir: &Path, retain: usize) -> Kernel<TestWorld> {
+    Kernel::open(cfg_under(dir, retain, CheckpointPolicy::Manual), genesis()).unwrap()
+}
+
+/// Checks that what was held back goes without a landing, once asked.
+///
+/// It goes where the embedder's answer needs it no more, at its word and with
+/// no base written, and stays while the answer needs it. With nothing held
+/// back nobody is asked.
+#[test]
+fn what_was_held_back_goes_at_the_embedders_word() {
+    let (dir, k) = board_under(1, CheckpointPolicy::Manual);
+    let needed = Arc::new(AtomicU64::new(6));
+    let asked = Arc::new(AtomicU64::new(0));
+    let (answer, count) = (Arc::clone(&needed), Arc::clone(&asked));
+    k.ask_before_giving_up(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Seq(answer.load(Ordering::Relaxed))
+    });
+    commit_blobs(&k, 5);
+    assert_eq!(k.checkpoint().unwrap(), Seq(5));
+    assert!(k.give_up_what_was_held().unwrap().is_empty(), "nothing held");
+    assert_eq!(asked.load(Ordering::Relaxed), 1, "and nobody asked but by the landing");
+    commit_blobs(&k, 4);
+    assert_eq!(k.checkpoint().unwrap(), Seq(9));
+    assert!(k.give_up_what_was_held().unwrap().is_empty(), "still needed");
+    assert!(ckpt_file(dir.path(), 5).exists());
+
+    needed.store(9, Ordering::Relaxed);
+    let gone = k.give_up_what_was_held().unwrap();
+    assert_eq!(gone.checkpoints.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), [Seq(5)]);
+    assert!(gone.journal_bytes > 0 && !seg_file(dir.path(), 5).exists());
+    assert_eq!(k.last_held_back(), None);
+    assert!(ckpt_file(dir.path(), 9).exists());
 }
 
 /// Retention keeps the newest `N` — and KEEPS THE BASES THAT LOAD (§6):

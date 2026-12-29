@@ -588,7 +588,7 @@ fn a_chain_break_halts_the_open_and_the_history_read_and_cuts_nothing() {
     // break — the base embodies the rewrite, so the open succeeds — halts
     // on the same break when asked for a boundary below the base.
     fs::write(&seg, &data[..data.len() - 3]).unwrap();
-    checkpoint::write(dir.path(), 3, &vec![10u64, 20, 30], &chain_at_3, &Seam::default())
+    checkpoint::write(dir.path(), 3, &vec![10u64, 20, 30], &chain_at_3, &Seam::default(), || ())
         .expect("fixture base");
     let k = try_open(dir.path()).expect("the base embodies the rewritten transaction");
     assert_eq!(k.current_seq(), Seq(3));
@@ -868,8 +868,15 @@ fn world_at_carries_the_serializers_account_of_a_record_only_history_reaches() {
             })
             .expect("fixture commit");
     }
-    checkpoint::write(dir.path(), 2, &NarrowWorld(Vec::new()), &chain_at_2, &Seam::default())
-        .expect("fixture base");
+    checkpoint::write(
+        dir.path(),
+        2,
+        &NarrowWorld(Vec::new()),
+        &chain_at_2,
+        &Seam::default(),
+        || (),
+    )
+    .expect("fixture base");
 
     let k = Kernel::open(cfg(dir.path()), NarrowWorld(Vec::new()))
         .expect("the newest base embodies the record this build cannot read");
@@ -967,6 +974,7 @@ fn an_exhausted_fallback_chain_says_why_its_newest_base_refused() {
         &"not this world".to_string(),
         &journal::CHAIN_GENESIS,
         &Seam::default(),
+        || (),
     )
     .expect("fixture base");
 

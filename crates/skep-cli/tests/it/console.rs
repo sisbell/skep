@@ -15,7 +15,7 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -360,10 +360,12 @@ fn out_of(rig: &Rig, request: &str) -> String {
     format!("account {}\n", approved.node_address)
 }
 
-/// A running `skep approve --auto`: its process, and its stdout by line.
+/// A running `skep approve --auto`: its process, its stdout by line, and word of
+/// when it says that it watches the door.
 struct Auto {
     child: Child,
     lines: Receiver<String>,
+    watching: Receiver<()>,
     err: std::thread::JoinHandle<String>,
 }
 
@@ -385,13 +387,24 @@ impl Auto {
                 let _ = tx.send(line);
             }
         });
-        let mut stderr = child.stderr.take().unwrap();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap());
+        let (watches, watching) = channel();
         let err = std::thread::spawn(move || {
             let mut said = String::new();
-            let _ = stderr.read_to_string(&mut said);
+            while stderr.read_line(&mut said).is_ok_and(|read| read > 0) {
+                if said.contains("is watching the door") {
+                    let _ = watches.send(());
+                }
+            }
             said
         });
-        Auto { child, lines, err }
+        Auto { child, lines, watching, err }
+    }
+
+    /// Waits until it says that it watches the door, within a minute: it takes its
+    /// stop signals just before, and one that comes sooner ends it as any program.
+    fn watches(&self) {
+        self.watching.recv_timeout(Duration::from_secs(60)).expect("it watches the door within a minute");
     }
 
     /// The next line it prints on stdout, within a minute.
@@ -500,6 +513,7 @@ fn the_unattended_hand_runs_on_pipes_and_stops_between_requests_and_the_person_d
 
     // SIGINT, the same, with nothing waiting.
     let mut auto = Auto::start(&rig, &key, &[]);
+    auto.watches();
     std::thread::sleep(Duration::from_millis(1500));
     assert!(auto.running(), "it runs until it is stopped");
     auto.signal("INT");

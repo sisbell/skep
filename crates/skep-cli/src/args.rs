@@ -1161,10 +1161,12 @@ usage: skep <command> [flags]
                stand; or skep read-lines <address>, by the address of a
                version or of a draft, with no project named; --lines gives
                some of them, and --at reads the file as it stood
-               With --change <change> the file is given as that change of
-               yours has it, edited or not, and it says which; that needs a
-               key. It says too where the change is not whole, and where the
-               project has a later state than the change is over
+               With --change <change> the file is given as that change of yours
+               has it, edited or not, and it says which; that needs a key.
+               Where the record of the folder names the change, --change can be
+               left out, and --at reads the project. It says too where the
+               change is not whole, and where the project has a later state
+               than the change is over
                First comes a line that names the file, the project, the
                state, the version and the position that it was read at; then
                a row a line, its number, a tab and its words. A line ends at

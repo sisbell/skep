@@ -73,10 +73,11 @@ pub(super) fn asked(c: &CommandLine) -> Result<Option<String>, Usage> {
     }
 }
 
-/// Returns the change that the record of the folder names, where the line is typed in
-/// it.
+/// Returns the change that the folder is in by its record, where the line is typed in it;
+/// or the one that an export which has not ended was bringing it into, so that nobody is
+/// sent to begin another.
 pub(super) fn of_the_folder(reading: &Reading) -> Option<String> {
-    reading.inside.as_ref()?.config.change.clone()
+    reading.inside.as_ref()?.config.in_change().map(str::to_string)
 }
 
 /// Returns the refusal of a path with no change named: what is `done` in one alone, and

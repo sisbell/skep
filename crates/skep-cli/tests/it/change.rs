@@ -625,6 +625,52 @@ fn the_folder_shows_the_change_by_the_line_that_begins_it_gives() {
     assert!(run.code == 3 && run.err.contains("So write the project out first") && fs::read_dir(&nowhere).unwrap().count() == 0, "{run:?}");
 }
 
+/// In a folder that is in a change the lines name none: an edit, what the change did and
+/// a file as it has it are of the folder's own, from beneath the root too. Each edit
+/// stands in the folder once `skep export` is typed, which writes that one file. In a
+/// folder of the same project that is in no change they are refused, or are of the
+/// project.
+#[test]
+fn in_a_folder_of_a_change_the_lines_that_work_in_it_name_none() {
+    let (stand, folder, project) = project();
+    let within = |at: &Path, args: &[&str]| skep_in(at, &[args, &["--dir", s(&stand.store)]].concat(), &[], None);
+    let first = within(&folder, &["change", "new", "--hidden", "-m", "Mend the red door"]);
+    let change = begun(&first);
+    let src = folder.join("src");
+    // Before the folder is in it, an edit without its name is of none.
+    let none = within(&src, &["edit-text", "b.txt", "--old", "two", "--new", "2"]);
+    assert!(none.code == 2 && none.err.contains("no change is named"), "{none:?}");
+    edits(&stand, &change, "src/b.txt", "two", "two, mended");
+    let line = lines_of(&first.err).into_iter().find(|line| line.starts_with("skep export ")).expect("the line");
+    assert_eq!(typed(&line, &folder, &[]).code, 0, "{line}");
+
+    let seen = || ["a.txt", "src/b.txt"].map(|path| (fs::read_to_string(folder.join(path)).unwrap(), fs::metadata(folder.join(path)).unwrap().modified().unwrap()));
+    let was = seen();
+    let edited = within(&src, &["edit-text", "../a.txt", "--old", "one", "--new", "one, mended"]);
+    assert!(edited.code == 0 && edited.lines()[0].starts_with(&format!("../a.txt in the change {change}, over the state ")), "{edited:?}");
+    assert_eq!(seen(), was, "the edit is in the change, and in no file here");
+    let did = within(&src, &["diff"]);
+    assert!(did.code == 0 && did.lines()[0].starts_with(&format!("change {change} of the project {project}, ")) && did.lines()[0].ends_with("it edits 2 files"), "{did:?}");
+    let one = within(&src, &["diff", "b.txt"]);
+    assert!(one.code == 0 && one.out.contains("+1\ttwo, mended") && !one.out.contains("one, mended"), "{one:?}");
+    let read = within(&folder, &["read-lines", "a.txt"]);
+    assert!(read.code == 0 && read.out.contains("1\tone, mended\n") && read.err.contains(&format!("a.txt is given as the change {change} has it")) && !read.err.contains("has nothing of the change"), "{read:?}");
+    let state = stand.asked(|board, token| Reader::new(board, Some(token)).current(&project).unwrap().acted.snapshot);
+    let own = within(&folder, &["read-lines", "a.txt", "--at", &state]);
+    assert!(own.code == 0 && own.out.contains("1\tone\n") && own.err.contains("has nothing of the change"), "{own:?}");
+
+    let written = within(&src, &["export"]);
+    assert_eq!((written.code, written.out), (0, format!("done {state} {change}\nwritten    ../a.txt\n")), "{}", written.err);
+    let now = seen();
+    assert_eq!((now[0].0.as_str(), &now[1]), ("one, mended\n", &was[1]));
+
+    // Another folder of the project is in none.
+    let other = stand.dir.path().join("other");
+    assert_eq!(stand.export(&[&project, s(&other)]).code, 0);
+    assert!(within(&other, &["read-lines", "a.txt"]).out.contains("1\tone\n"));
+    assert_eq!(within(&other, &["diff"]).code, 2);
+}
+
 /// A change of one project is not written into the folder of another, and a line that is
 /// spelled wrong is refused before a board is asked.
 #[test]
@@ -660,6 +706,9 @@ fn an_import_of_a_folder_half_way_into_a_change_names_the_line_that_finishes_it(
     fs::write(&at, config.to_string()).unwrap();
     let list = within(&["list-tree"]);
     assert!(list.err.contains("the files here may be of two states") && !list.err.contains("shows the change"), "{}", list.err);
+    // Nobody is sent to begin another: a line that names no change is on that one.
+    let edited = within(&["edit-text", "a.txt", "--old", "one", "--new", "one more"]);
+    assert!(edited.code == 0 && edited.out.contains(&format!("a.txt in the change {change}, ")) && edited.err.contains("the files here may be of two states"), "{edited:?}");
     let run = stand.import(&[s(&folder), "--private"]);
     let next = run.err.lines().find_map(|line| line.trim().strip_prefix("next: ")).unwrap_or_else(|| panic!("{run:?}"));
     assert!(run.code == 3 && !next.contains("--at"), "{run:?}");

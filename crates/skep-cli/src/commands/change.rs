@@ -90,7 +90,7 @@ fn begins(c: &CommandLine) -> Result<(), Unread> {
 fn asked(c: &CommandLine) -> Result<&str, Unread> {
     match c.operand() {
         Some("new") => {}
-        Some(act) if LATER.contains(&act) => return Err(refused(format!("`skep change {act}` is not built yet: this build begins a change, by `{FORM}`, and does nothing more with one."))),
+        Some(act) if LATER.contains(&act) => return Err(refused(format!("`skep change {act}` is not built yet: `skep change` begins a change, by `{FORM}`, and does nothing else with one."))),
         Some(other) => return Err(Usage(format!("{} is nothing that is done with a change: one is begun by `{FORM}`", named(clipped(other).as_bytes()))).into()),
         None => return Err(Usage(format!("what is to be done is required: a change is begun by `{FORM}`")).into()),
     }

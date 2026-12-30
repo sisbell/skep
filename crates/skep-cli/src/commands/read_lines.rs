@@ -383,7 +383,7 @@ fn gives(c: &CommandLine, reading: &Reading, of: Of, came: Came, asked: Option<(
     let (from, upto) = asked.unwrap_or((1, count));
     if from > count && asked.is_some() {
         let has = if count == 0 { "is empty, and has no line".to_string() } else { format!("has {has}") };
-        return Err(Unread::refused(format!("{name} {has}, so there is no {}.", span(from, upto))).of(&opens, &said).knowing(joined(facts, json!({"count": count, "asked": [from, upto]}))));
+        return Err(Unread::refused(format!("{name} {has}, so there {} no {}.", if from == upto { "is" } else { "are" }, span(from, upto))).of(&opens, &said).knowing(joined(facts, json!({"count": count, "asked": [from, upto]}))));
     }
     let given = &lines[(from.saturating_sub(1) as usize).min(lines.len())..upto.min(count) as usize];
     let lacks = (upto > count).then(|| format!("{name} has {has}, and no {}, so not all that was asked for is given", span(count + 1, upto)));
@@ -426,7 +426,7 @@ fn gives(c: &CommandLine, reading: &Reading, of: Of, came: Came, asked: Option<(
         };
         let cut = if is_cut { ", the last with no line end" } else { "" };
         let marked = if otherwise > 0 { format!(", {otherwise} with `*` not printed as they stand") } else { String::new() };
-        let lacking = if upto > count { format!("; there is no {}", span(count + 1, upto)) } else { String::new() };
+        let lacking = if upto > count { format!("; there {} no {}", if count + 1 == upto { "is" } else { "are" }, span(count + 1, upto)) } else { String::new() };
         prints(&format!("{opens}: {which}{cut}{marked}{lacking}\n{rows}"))?;
     }
     said.iter().for_each(talk);

@@ -181,9 +181,9 @@ fn not_put_back(board: &Board, session: &Session<'_>, refusal: Refused) -> Stop 
     Stop::Halt(Halt::Refused(skep_client::halt::Refused { status: 200, code: "published_target".to_string(), detail: Some(detail), op: None, body: Value::Null }))
 }
 
-/// Returns the refusal of a restore of a look's own draft, which names the look
+/// Returns the refusal of a write in a look's own draft, which names the look
 /// where the board says which it is, or of the draft that a project was gathered in.
-fn in_a_look(draft: &Address, of: &OfALook) -> Halt {
+pub(super) fn in_a_look(draft: &Address, of: &OfALook) -> Halt {
     let (what, look) = match of {
         OfALook::Gathered => {
             return Halt::face(

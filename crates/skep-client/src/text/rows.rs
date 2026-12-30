@@ -70,7 +70,7 @@
 //! **The diff's rows** ([`diffed`]). `text.diff` draws two texts: the draft
 //! as it stands, and the text it is compared with, told from the draft's
 //! text and the values read by identity. The lines are the plan's
-//! (`skep_client::text::diff`), over the two line tables this module makes
+//! (`super::diff`), over the two line tables this module makes
 //! ([`line_table`]): a line of text alone is compared by its bytes, and a
 //! line holding a value that is no text is equal to no other. Each hunk
 //! stands under `@@ -a,b +c,d @@`, the first line and the count of its lines
@@ -103,10 +103,10 @@
 use std::fmt::Write as _;
 use std::ops::{Range, RangeInclusive};
 
-use skep_client::text::diff::{Hunk, Line, Lines as Planned, Op};
-use skep_client::text::Change;
-
-use super::Text;
+use super::diff::{Hunk, Line, Lines as Planned, Op};
+use super::draft::Text;
+use super::Change;
+use crate::board::Image;
 
 /// The unchanged lines the rows show either side of a change.
 pub const ROWS_CONTEXT_LINES: usize = 2;
@@ -128,6 +128,27 @@ pub const ROWS_MAX_LINE_CHARS: usize = 2000;
 
 /// The most bytes the rows take, bar the row that counts what they leave out.
 pub const ROWS_MAX_BYTES: usize = 40_000;
+
+/// How much of a text the rows show before they leave some out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    /// The most `+`, `-` or `>` rows in a row that a run shows whole.
+    pub run: usize,
+    /// The most characters of its line that a row shows.
+    pub chars: usize,
+    /// The most bytes that the rows take.
+    pub bytes: usize,
+}
+
+impl Bounds {
+    /// Those of an answer to a call: [`ROWS_MAX_RUN`], [`ROWS_MAX_LINE_CHARS`]
+    /// and [`ROWS_MAX_BYTES`].
+    pub const CALL: Bounds = Bounds { run: ROWS_MAX_RUN, chars: ROWS_MAX_LINE_CHARS, bytes: ROWS_MAX_BYTES };
+
+    /// None: every row is shown, and whole. The texts are held to a draft's cap
+    /// before a row is drawn.
+    pub const NONE: Bounds = Bounds { run: usize::MAX, chars: usize::MAX, bytes: usize::MAX };
+}
 
 /// A run of the text's positions, and where it came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,7 +249,7 @@ impl Walk<'_> {
 /// side by side make one; each removed run is of positions no piece keeps,
 /// and no position is in two.
 #[derive(Debug)]
-pub(super) struct Pieces<'a> {
+pub struct Pieces<'a> {
     /// The pieces, in the text's order.
     pieces: Vec<Piece>,
     /// The runs of bytes the call removed of the draft as read.
@@ -242,10 +263,26 @@ pub(super) struct Pieces<'a> {
 
 impl<'a> Pieces<'a> {
     /// Returns the pieces of a draft read whole, `read` positions of it.
-    pub(super) fn of(read: u64) -> Pieces<'a> {
+    pub fn of(read: u64) -> Pieces<'a> {
         let mut pieces = Vec::new();
         push(&mut pieces, Piece::Kept { from: 1, len: read });
         Pieces { pieces, removed: Vec::new(), read }
+    }
+
+    /// Returns the draft as read and the text as the call leaves it, as two images
+    /// to compare: the positions that the pieces keep are of one chain in both,
+    /// and the bytes that the call inserted of another.
+    pub fn images(&self) -> Option<(Image, Image)> {
+        let mut minted = 1;
+        let is = self.pieces.iter().map(|piece| match *piece {
+            Piece::Kept { from, len } => ("read".to_string(), from, len),
+            Piece::New { len } => {
+                minted += len;
+                ("new".to_string(), minted - len, len)
+            }
+        });
+        let is = Image::tiled(is)?;
+        Some((Image::tiled((self.read > 0).then(|| ("read".to_string(), 1, self.read)))?, is))
     }
 
     /// Splices the pieces as a pair's text is spliced.
@@ -259,7 +296,7 @@ impl<'a> Pieces<'a> {
     /// **Precondition.** `old` stands at `found` in the text the pieces are
     /// of, as a `Found::Once` of it says, and `changes` are
     /// `minimal_changes(old, …)`'s.
-    pub(super) fn splice(&mut self, found: u64, old: &'a str, changes: &[Change]) {
+    pub fn splice(&mut self, found: u64, old: &'a str, changes: &[Change]) {
         let first = self.cut(found);
         let last = self.cut(found.saturating_add(old.len() as u64));
         let taken: Vec<Piece> = self.pieces.drain(first..last).collect();
@@ -322,7 +359,7 @@ impl<'a> Pieces<'a> {
     /// between two that pieces do. They ascend in the draft as read and lie
     /// apart, a kept position between any two, and are the changes an edit's
     /// one frame makes (`edit::net`).
-    pub(super) fn changed(&self) -> Vec<Changed> {
+    pub fn changed(&self) -> Vec<Changed> {
         let (mut all, mut open, mut kept_to, mut at) = (Vec::new(), None::<Changed>, 1, 1);
         for piece in &self.pieces {
             match *piece {
@@ -350,15 +387,15 @@ impl<'a> Pieces<'a> {
 
 /// One stretch of the call's changes in the text it leaves.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Changed {
+pub struct Changed {
     /// The positions of the bytes it inserted.
     ///
     /// Where it inserted none, it is empty at the place its removal left.
-    pub(super) new: Range<u64>,
+    pub new: Range<u64>,
     /// The positions it removed, as the draft held them when read.
     ///
     /// Empty where it removed none, at the position its bytes stand before.
-    pub(super) gone: Range<u64>,
+    pub gone: Range<u64>,
 }
 
 /// The runs of bytes the call removed, ascending by position as read.
@@ -409,7 +446,7 @@ impl Draft<'_> {
 
 /// A text's lines, counted as the module doc's *The lines* counts them.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Lines<'t> {
+pub struct Lines<'t> {
     /// The text.
     text: &'t Text,
     /// How many lines it holds.
@@ -420,7 +457,7 @@ pub(super) struct Lines<'t> {
 
 impl<'t> Lines<'t> {
     /// Returns the lines of `text`, counted by one walk of it.
-    pub(super) fn of(text: &'t Text) -> Lines<'t> {
+    pub fn of(text: &'t Text) -> Lines<'t> {
         let breaks = text.bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
         let positions = text.positions();
         let closed = Draft { text }.byte(positions) == Some(b'\n');
@@ -428,7 +465,7 @@ impl<'t> Lines<'t> {
     }
 
     /// Returns how many lines the text holds.
-    pub(super) fn count(&self) -> u64 {
+    pub fn count(&self) -> u64 {
         self.count
     }
 
@@ -436,7 +473,7 @@ impl<'t> Lines<'t> {
     ///
     /// A text that ends in none, and holds any position, ends in a line no
     /// line break closes; an empty text ends in neither.
-    pub(super) fn closed(&self) -> bool {
+    pub fn closed(&self) -> bool {
         self.closed
     }
 
@@ -446,7 +483,7 @@ impl<'t> Lines<'t> {
     /// has it, and the line one past the count one position past the text's
     /// last, where a line appended would start; any other line starts
     /// nowhere.
-    pub(super) fn starts<const N: usize>(&self, lines: [u64; N]) -> [Option<u64>; N] {
+    pub fn starts<const N: usize>(&self, lines: [u64; N]) -> [Option<u64>; N] {
         let end = self.text.positions() + 1;
         let mut starts = lines.map(|line| match line {
             1 => Some(1),
@@ -628,6 +665,11 @@ impl<'t> Numbering<'t> {
     }
 }
 
+/// Returns the line of `text` that `position` is on.
+pub fn line_of(text: &Text, position: u64) -> u64 {
+    Numbering::of(text).line(position)
+}
+
 /// A `-` row: where whole lines went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Gone {
@@ -798,7 +840,7 @@ impl Shown {
     /// stands on or before a line they show.
     fn drawn(&self, text: &Text) -> Rows {
         let total = self.changed.iter().map(|run| run.end() - run.start() + 1).sum::<u64>() + self.gone.len() as u64;
-        let mut walk = LineWalk::of(text);
+        let mut walk = LineWalk::of(text, ROWS_MAX_LINE_CHARS);
         let (mut lines, mut used, mut told, mut reach) = (Vec::new(), 0, 0, 0);
         for spec in self.specs() {
             let (row, changes, line) = match spec {
@@ -853,11 +895,14 @@ struct LineWalk<'t> {
     into: usize,
     /// The line the walk stands at the start of.
     number: u64,
+    /// The most characters of a line that a row shows.
+    most: usize,
 }
 
 impl<'t> LineWalk<'t> {
-    /// Returns a walk of `text` from its first line.
-    fn of(text: &'t Text) -> LineWalk<'t> {
+    /// Returns a walk of `text` from its first line, a row showing `most`
+    /// characters of a line.
+    fn of(text: &'t Text, most: usize) -> LineWalk<'t> {
         let mut segments = Vec::with_capacity(text.stretches.len() + text.gaps.len());
         let (mut stretches, mut gaps) = (text.stretches.iter().peekable(), text.gaps.iter().peekable());
         loop {
@@ -877,7 +922,7 @@ impl<'t> LineWalk<'t> {
                 (None, None) => break,
             }
         }
-        LineWalk { bytes: &text.bytes, segments, k: 0, into: 0, number: 1 }
+        LineWalk { bytes: &text.bytes, segments, k: 0, into: 0, number: 1, most }
     }
 
     /// Walks past the line it stands at, handing `each` its values, the line
@@ -917,7 +962,7 @@ impl<'t> LineWalk<'t> {
         while self.number < number {
             self.pass(|_| {});
         }
-        let mut drawing = Drawing::default();
+        let mut drawing = Drawing { most: self.most, ..Drawing::default() };
         self.pass(|part| drawing.part(part));
         drawing.done()
     }
@@ -934,6 +979,8 @@ struct Drawing {
     past: u64,
     /// The bytes that are no UTF-8 waiting to be drawn, as hex.
     hex: String,
+    /// The most characters drawn.
+    most: usize,
 }
 
 impl Drawing {
@@ -957,7 +1004,7 @@ impl Drawing {
     /// Draws one character: a UTF-8 character, a byte that is none, or
     /// (`None`) a value that is no text.
     fn unit(&mut self, unit: Option<Result<char, u8>>) {
-        if self.drawn == ROWS_MAX_LINE_CHARS {
+        if self.drawn == self.most {
             self.past += 1;
             return;
         }
@@ -997,16 +1044,16 @@ impl Drawing {
 
 /// The rows of a call that landed, and whether a withheld ispan numbers them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Rows {
+pub struct Rows {
     /// The rows, in the text's order.
-    pub(super) lines: Vec<String>,
+    pub lines: Vec<String>,
     /// Whether a withheld ispan stands on or before a line they show.
-    pub(super) masked: bool,
+    pub masked: bool,
 }
 
 /// Returns the rows of `text`, the text the call leaves, whose positions
 /// came from `pieces`.
-pub(super) fn rows(text: &Text, pieces: &Pieces<'_>) -> Rows {
+pub fn rows(text: &Text, pieces: &Pieces<'_>) -> Rows {
     let draft = Draft { text };
     let mut runs = pieces.removed.clone();
     runs.sort_unstable_by_key(|(from, _)| *from);
@@ -1021,7 +1068,7 @@ pub(super) fn rows(text: &Text, pieces: &Pieces<'_>) -> Rows {
 /// where the move left them the text's last line break, which is no line —
 /// and one `-` row says where they left, after the line `after`, or after
 /// the text's last line where `after` is past it.
-pub(super) fn moved(text: &Text, from: (u64, u64), to: (u64, u64), after: u64) -> Rows {
+pub fn moved(text: &Text, from: (u64, u64), to: (u64, u64), after: u64) -> Rows {
     let lines = Lines::of(text).count();
     let changed = (to.0 <= lines).then(|| to.0..=to.1.min(lines)).into_iter().collect();
     let gone = vec![Gone { after: after.min(lines), went: Went::Moved { from, to } }];
@@ -1030,7 +1077,7 @@ pub(super) fn moved(text: &Text, from: (u64, u64), to: (u64, u64), after: u64) -
 
 /// A line's text as a diff's plan compares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Key<'t> {
+pub enum Key<'t> {
     /// The bytes of a line of text alone, its line break left out.
     Text(&'t [u8]),
     /// A line holding a value that is no text: equal to no other line.
@@ -1050,7 +1097,7 @@ pub(super) enum Key<'t> {
 /// `now` and its number — where it holds a value that is no text. `solid`
 /// counts a text line's characters that are no whitespace, a byte that is no
 /// UTF-8 being one.
-pub(super) fn line_table(text: &Text, now: bool) -> Vec<Line<Key<'_>>> {
+pub fn line_table(text: &Text, now: bool) -> Vec<Line<Key<'_>>> {
     /// Returns one line of the table, the next after `count` lines.
     fn line(count: usize, now: bool, start: u64, past: u64, bytes: Option<&[u8]>, closed: bool) -> Line<Key<'_>> {
         let (key, solid) = match bytes {
@@ -1081,13 +1128,13 @@ pub(super) fn line_table(text: &Text, now: bool) -> Vec<Line<Key<'_>>> {
 
 /// The rows of a diff, and what is told beside them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct DiffRows {
+pub struct DiffRows {
     /// The rows, hunk by hunk.
-    pub(super) rows: Vec<String>,
+    pub rows: Vec<String>,
     /// Whether a withheld ispan stands on or before a line they show.
-    pub(super) masked: bool,
+    pub masked: bool,
     /// The hunk to ask next, from 1, where the rows stopped before the last.
-    pub(super) next_hunk: Option<u64>,
+    pub next_hunk: Option<u64>,
 }
 
 /// One row of a hunk, before it is drawn.
@@ -1161,9 +1208,9 @@ impl Drawn {
 /// Returns the rows a hunk's ops show, in order, long runs cut.
 ///
 /// Lines that moved away one after another, to lines one after another, are
-/// one row; a run of more than [`ROWS_MAX_RUN`] gone, new or moved-in lines
-/// shows its two ends.
-fn diff_specs(ops: &[Op]) -> Vec<DiffSpec> {
+/// one row; a run of more than `most` gone, new or moved-in lines shows its two
+/// ends.
+fn diff_specs(ops: &[Op], most: usize) -> Vec<DiffSpec> {
     let row = |sign: char, number: u64| if sign == '-' { DiffSpec::Before { number } } else { DiffSpec::Now { sign, number } };
     let (mut specs, mut k) = (Vec::new(), 0);
     while let Some(op) = ops.get(k) {
@@ -1183,7 +1230,7 @@ fn diff_specs(ops: &[Op]) -> Vec<DiffSpec> {
             Drawn::Changed(sign, first) => {
                 let count = ops[k..].iter().take_while(|next| matches!(Drawn::of(next), Drawn::Changed(next, _) if next == sign)).count();
                 let (run, head, tail) = (count as u64, ROWS_RUN_HEAD as u64, ROWS_RUN_TAIL as u64);
-                if count > ROWS_MAX_RUN {
+                if count > most {
                     specs.extend((first..first + head).map(|number| row(sign, number)));
                     specs.push(DiffSpec::More { sign, lines: run - head - tail, through: first + run - tail - 1 });
                     specs.extend((first + run - tail..first + run).map(|number| row(sign, number)));
@@ -1203,23 +1250,24 @@ const NO_LINE_BREAK: &str = "\\ no line break at the end";
 /// Returns the rows of a diff from its hunk of index `from` on.
 ///
 /// `before` is the text before and `now` the draft's, whose lines `plan`
-/// was made over. The rows are the module doc's *The diff's rows*: each
-/// hunk under its header, whole hunks while they fit [`ROWS_MAX_BYTES`], the
+/// was made over. The rows are the module doc's *The diff's rows*, held to
+/// `bounds`, a call's as it says: each
+/// hunk under its header, whole hunks while they fit the bytes, the
 /// hunk to ask next told where they stop; a first hunk that does not fit
 /// alone is cut, its last row counting the changed lines it leaves out.
-pub(super) fn diffed(before: &Text, now: &Text, plan: &Planned, from: usize) -> DiffRows {
+pub fn diffed(before: &Text, now: &Text, plan: &Planned, from: usize, bounds: Bounds) -> DiffRows {
     let open_line = |text: &Text| {
         let lines = Lines::of(text);
         (text.positions() > 0 && !lines.closed()).then_some(lines.count())
     };
     let withheld = |text: &Text| text.gaps.iter().find(|gap| gap.kind == "withheld").map(|gap| Numbering::of(text).line(gap.ordinal));
     let (open_before, open_now) = (open_line(before), open_line(now));
-    let (mut was, mut is) = (LineWalk::of(before), LineWalk::of(now));
+    let (mut was, mut is) = (LineWalk::of(before, bounds.chars), LineWalk::of(now, bounds.chars));
     let (mut rows, mut used, mut next_hunk) = (Vec::new(), 0usize, None);
     // The last line of each text the rows reach.
     let mut reach = (0u64, 0u64);
     for (index, Hunk { ops, before: in_before, now: in_now }) in plan.hunks.iter().enumerate().skip(from) {
-        let specs = diff_specs(plan.ops.get(ops.clone()).unwrap_or_default());
+        let specs = diff_specs(plan.ops.get(ops.clone()).unwrap_or_default(), bounds.run);
         let total: u64 = specs.iter().map(DiffSpec::changed).sum();
         let mut drawn = vec![format!("@@ -{},{} +{},{} @@", in_before.0, in_before.1, in_now.0, in_now.1)];
         let (mut bytes, mut told, mut reached, mut fits) = (drawn[0].len(), 0u64, reach, true);
@@ -1247,7 +1295,7 @@ pub(super) fn diffed(before: &Text, now: &Text, plan: &Planned, from: usize) -> 
                 }
             };
             let len = row.len() + if open { NO_LINE_BREAK.len() } else { 0 };
-            if used + bytes + len > ROWS_MAX_BYTES {
+            if used + bytes + len > bounds.bytes {
                 fits = false;
                 break;
             }

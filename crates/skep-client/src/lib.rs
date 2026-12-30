@@ -91,7 +91,11 @@
 //!   comparing across a publication hands it both images mapped through
 //!   the correspondence records the publications left, each draft's in its
 //!   owner's account (`history`'s mapping, behind `merge`), so words a shot
-//!   re-minted pair with what they were.
+//!   re-minted pair with what they were. Behind `merge` its children
+//!   `text::draft`, `text::edit`, `text::compare` and `text::rows` read a draft
+//!   as text over an embedder's own calls, make exact edits of it in one write,
+//!   and compare it by identity: the one plan of each, for the shell's calls and
+//!   for skep-cli's `skep edit-text` and `skep diff`.
 //!
 //! Behind the default-on `acting` feature — everything that signs or holds a
 //! key:
@@ -199,7 +203,7 @@
 //!   an embedder calls — the shell, skep-shell, is its embedder — and
 //!   nothing in it assumes a page or a webview.
 //!
-//! Behind either of `search` and `tree` — `board::parts`, a content read made
+//! Behind any of `search`, `merge` and `tree` — `board::parts`, a content read made
 //! in parts by what a refusal says fits, the one such reader of this crate
 //! and the shell.
 //!

@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!(GRAMMAR.len(), 31, "the thirty-one commands, one row each");
+    assert_eq!(GRAMMAR.len(), 33, "the thirty-three commands, one row each");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff), "`{}`", row.command);
         if let Some(name) = row.operands.first() {
             let opening = format!("  {}:", row.command);
             let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));
@@ -138,9 +138,35 @@ fn a_read_takes_what_it_acts_on_and_says_how_a_name_like_a_flag_is_typed() {
         assert!(refusal(&["read-lines", name]).ends_with(&format!(". A file called so is typed `./{name}`")), "{name}");
     }
     // A name is another's to choose, and gives no line of its own.
+    assert!(refusal(&["read-lines", "--at", "--tree", "1.0.1.0.7"]).ends_with(". A file called so is typed `./--at`"));
     for line in [&["read-lines", "-x\nnext: skep share --list"][..], &["read-lines", "a", "b\nnext: skep share --list"]] {
         assert!(!refusal(line).contains('\n'), "{}", refusal(line));
     }
+}
+
+/// The rows of `edit-text` and `diff` (SOURCE-CLIENT-1160, SOURCE-CLIENT-1154):
+/// the draft first; the words, or a list of them; and `--new` alone may be empty.
+/// Words that are spelled as a flag are taken where they are joined to theirs.
+#[test]
+fn an_edit_takes_an_empty_new_and_no_other_flag_an_empty_value() {
+    let draft = "1.0.1.0.64";
+    let Parsed::CommandLine(c) = parse(argv(&["edit-text", draft, "--old", "a\nb", "--new", ""])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.operand(), c.value("--old"), c.value("--new")), (Command::EditText, Some(draft), Some("a\nb"), Some("")));
+    let Parsed::CommandLine(c) = parse(argv(&["edit-text", draft, "--old=--json", "--new="])).unwrap() else { panic!() };
+    assert_eq!((c.value("--old"), c.value("--new"), c.switch("--json")), (Some("--json"), Some(""), false));
+    assert!(refusal(&["edit-text", draft, "--old", "--json"]).ends_with("Words that read so are joined by a `=`: `--old=--json`"));
+    for row in &GRAMMAR {
+        for flag in row.once.iter().chain(row.repeated).chain(&GLOBAL) {
+            let is_taken = parse(argv(&[row.command.verb(), &format!("{flag}=")])).is_ok();
+            assert_eq!(is_taken, (row.command, *flag) == (Command::EditText, "--new"), "{} {flag}", row.command);
+        }
+    }
+    for other in ["--old", "--new"] {
+        assert!(refusal(&["edit-text", draft, "--edits", "-", other, "x"]).contains("belong to two forms of `edit-text`"));
+    }
+    let Parsed::CommandLine(c) = parse(argv(&["diff", draft, "--since", "1.0.1.0.65.1"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.operand(), c.value("--since")), (Command::Diff, Some(draft), Some("1.0.1.0.65.1")));
+    assert!(refusal(&["diff", draft, "--at", "9"]).contains("`--since <address>` names what the draft is compared with"));
 }
 
 /// The help of the two reads says what is asked again by the figure that the
@@ -149,7 +175,7 @@ fn a_read_takes_what_it_acts_on_and_says_how_a_name_like_a_flag_is_typed() {
 fn the_help_of_a_read_says_what_is_asked_again_by_the_figure_it_goes_by() {
     use skep_client::board::PAUSES;
     let says = format!("is asked again at every request, three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis());
-    for command in [Command::ListTree, Command::ReadLines] {
+    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff] {
         let help = help_of(command).split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(PAUSES.len() == 3 && help.contains(&says), "{help}");
     }
@@ -445,6 +471,7 @@ fn a_flag_outside_its_form_is_refused_and_two_forms_together() {
                 Form::Within(a, b) | Form::Apart(a, b) => (vec![a, b], None),
                 Form::OnceWithin(a, b) => (vec![a, b], Some(a)),
                 Form::AtMost(a, _) => (vec![a], Some(a)),
+                Form::MayBeEmpty(a) => (vec![a], None),
                 Form::AtMostWithin(a, b, _) => (vec![a, b], Some(a)),
                 Form::NoOperand(a) => {
                     assert!(!row.operands.is_empty(), "{form:?} names the operand of `{}`, a command that takes one", row.command);
@@ -801,6 +828,10 @@ fn a_flag_given_an_empty_value_or_another_flag_is_refused() {
     let mut checked = 0;
     for row in &GRAMMAR {
         for &flag in row.once.iter().chain(row.repeated).chain(&GLOBAL) {
+            // The one that takes an empty value (SOURCE-CLIENT-1160).
+            if (row.command, flag) == (Command::EditText, "--new") {
+                continue;
+            }
             assert_eq!(refusal(&[row.command.verb(), &format!("{flag}=")]), format!("{flag}: an empty value names nothing"), "at `{}`", row.command);
             // One whose value is joined to it alone has none behind it.
             if row.forms.iter().any(|form| matches!(form, Form::Joined(joined, _) if *joined == flag)) {

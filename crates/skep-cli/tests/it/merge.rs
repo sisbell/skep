@@ -179,7 +179,7 @@ fn ispans_of(report: &Value) -> Vec<(String, String)> {
 
 /// One ispan of a shot as the test stages it: the document's own positions by
 /// reference, or a staging draft's fresh text.
-enum Staged<'a> {
+pub(crate) enum Staged<'a> {
     /// `text.len()` positions of the document's own I-space from ordinal
     /// `from`, whose bytes are `text`.
     Own { from: u64, text: &'a str },
@@ -280,14 +280,14 @@ impl Rig {
     /// A private draft STAGED from `from` by the bare session — the board's
     /// `stage`, which copies `from` by identity and records the draft's base
     /// (wire.md §Namespace).
-    fn stage(&self, from: &Address) -> Address {
+    pub(crate) fn stage(&self, from: &Address) -> Address {
         let v = Rig::acked(self.board.op(Some(&self.bare), &frames::stage(&from.to_string(), None)));
         addr(acked_addr(&v).expect("the staged draft's address"))
     }
 
     /// The forker's bare session: its account delegated from the claimant's
     /// full-scope session first.
-    fn forker(&self) -> Token {
+    pub(crate) fn forker(&self) -> Token {
         let full = handshake(&self.board, Scope::Full, &self.device, PRINCIPAL, Site::Session)
             .expect("a full session");
         let v = Rig::acked(full.op(&frames::delegate(FORKER_ACCOUNT, FORKER, None)));
@@ -376,7 +376,7 @@ impl Rig {
     /// mints its home, then the draft, and fills it. The claimant, the
     /// account above it, reads the draft; the forker, beside it, does not
     /// (wire.md §The read predicate).
-    fn siblings_draft(&self, text: &str) -> Address {
+    pub(crate) fn siblings_draft(&self, text: &str) -> Address {
         let prefix = self.board.next_account_prefix(ACCOUNT).expect("the read").expect("a prefix under the claimant's");
         let mut principal = FORKER + 1;
         while self.board.principal_prefix(principal).expect("the read").is_some() {
@@ -407,7 +407,7 @@ impl Rig {
     }
 
     /// A published document minted into the account from `session`, attested.
-    fn document(&self, session: &Session<'_>) -> Address {
+    pub(crate) fn document(&self, session: &Session<'_>) -> Address {
         let account = addr(ACCOUNT);
         let mut frame = json!({"op": "create_new_document", "account": ACCOUNT, "published": true});
         frame["attest"] = self.attest(&account, &entry_body_empty(ContentFreeOp::CreateNewDocument));
@@ -418,7 +418,7 @@ impl Rig {
     /// in V-order, each own ispan by reference and each fresh ispan through a
     /// staging draft, the body the values one per position with the base
     /// group, attested; the member minted.
-    fn shot(&self, session: &Session<'_>, doc: &Address, base: Option<(&Address, u64)>, staged: &[Staged<'_>]) -> Address {
+    pub(crate) fn shot(&self, session: &Session<'_>, doc: &Address, base: Option<(&Address, u64)>, staged: &[Staged<'_>]) -> Address {
         let mut ispans = Vec::new();
         let mut values: Vec<u8> = Vec::new();
         let mut draft: Option<Address> = None;
@@ -474,7 +474,7 @@ impl Rig {
 
     /// A draft of the claimant's own holding `text`, the merge's window
     /// origin.
-    fn draft_with(&self, text: &str) -> Address {
+    pub(crate) fn draft_with(&self, text: &str) -> Address {
         let o = self.draft();
         let as_of = self.board.health().unwrap().log_position();
         let insert = json!({"op": "insert", "doc": o.to_string(), "at": {"subspace": "1", "ordinal": "1"}, "values": [text], "as_of": as_of});
@@ -485,7 +485,7 @@ impl Rig {
     /// Publishes the draft `o`, holding `text`, as `e`'s first member, so a
     /// correspondence record homed in `o` names its words as published
     /// there — the record `--window` answers.
-    fn publish_draft(&self, session: &Session<'_>, e: &Address, o: &Address, text: &str) -> Address {
+    pub(crate) fn publish_draft(&self, session: &Session<'_>, e: &Address, o: &Address, text: &str) -> Address {
         let (e_s, o_s) = (e.to_string(), o.to_string());
         let ispans = [frames::shot_ispan(&o_s, &format!("{o}.0.1.1"), text.len() as u64)];
         let places = [frames::place(1)];

@@ -14,8 +14,9 @@
 //! (SOURCE-CLIENT-1687), or `export`, the twenty-eighth
 //! (SOURCE-CLIENT-1127), or `list-tree`, the thirtieth
 //! (SOURCE-CLIENT-1159), or `read-lines`, the thirty-first
-//! (SOURCE-CLIENT-1155), and is judged against
-//! `GRAMMAR`, one
+//! (SOURCE-CLIENT-1155), or `edit-text`, the thirty-second
+//! (SOURCE-CLIENT-1160), or `diff`, the thirty-third (SOURCE-CLIENT-1154),
+//! and is judged against `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
 //! row, a flag of another command's, a missing value, a value that is
 //! empty or is itself one of the grammar's flags, a second value of a flag
@@ -31,7 +32,8 @@
 //! for one given badly, a variable whose value is not UTF-8 text among
 //! them, so no command reads a refused value as an absent one. A variable
 //! set empty is unset — the way a shell unsets one for a single run —
-//! while a flag given an empty value is refused: an empty value, or a flag
+//! while a flag given an empty value is refused, but for `edit-text --new`, whose
+//! empty words take others out (SOURCE-CLIENT-1160): an empty value, or a flag
 //! where the value stands, is what a wrapper's unset variable leaves on its
 //! line, and read as absent it would fall to a default the line never
 //! named, read as given it would name the working directory. The
@@ -147,9 +149,9 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the thirty-one commands: the verb a command line opens with.
+/// One of the thirty-three commands: the verb a command line opens with.
 ///
-/// The thirty-one are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The thirty-three are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -172,8 +174,11 @@ fn clipped(text: &str) -> &str {
 /// holds), `export`, the twenty-eighth (SOURCE-CLIENT-1127: a tree written
 /// into a folder), `allow`, the twenty-ninth (SOURCE-CLIENT-1687: one
 /// exact value let past the check for secrets by its owner, or stopped again),
-/// `list-tree`, the thirtieth (SOURCE-CLIENT-1159: the paths of a tree), and
-/// `read-lines`, the thirty-first (SOURCE-CLIENT-1155: the lines of a file).
+/// `list-tree`, the thirtieth (SOURCE-CLIENT-1159: the paths of a tree),
+/// `read-lines`, the thirty-first (SOURCE-CLIENT-1155: the lines of a file),
+/// `edit-text`, the thirty-second (SOURCE-CLIENT-1160: exact words of a draft put
+/// in the place of others), and `diff`, the thirty-third (SOURCE-CLIENT-1154: what
+/// a draft changed).
 /// A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
@@ -210,6 +215,8 @@ pub enum Command {
     Allow,
     ListTree,
     ReadLines,
+    EditText,
+    Diff,
 }
 
 impl Command {
@@ -247,6 +254,8 @@ impl Command {
             Command::Allow => "allow",
             Command::ListTree => "list-tree",
             Command::ReadLines => "read-lines",
+            Command::EditText => "edit-text",
+            Command::Diff => "diff",
         }
     }
 }
@@ -288,7 +297,7 @@ const PATH: &str = "<path>";
 /// this program prints over such a folder has to be one that it reads.
 const PATHS: [&str; 4] = [FOLDER, "--dir", "--key", "--proof"];
 
-/// The `skep` command's line: one of the thirty-one, and its flags.
+/// The `skep` command's line: one of the thirty-three, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -369,6 +378,11 @@ enum Form {
     /// `import --yes=<digest>` names the statement that it answers, and a bare
     /// `--yes` names none (SOURCE-CLIENT-1294).
     Joined(&'static str, &'static str),
+    /// The flag's value may be empty.
+    ///
+    /// `edit-text --new ''` takes the old words out (SOURCE-CLIENT-1160). No
+    /// other flag is given one.
+    MayBeEmpty(&'static str),
 }
 
 impl Form {
@@ -391,7 +405,7 @@ impl Form {
                 format!("`{flag}` and `{}` belong to two forms of `{command}`: give one", line.operand().unwrap_or_default())
             }
             Form::Instead(flag, words) if line.given(flag) => format!("`{flag}` is not read by `{command}`: {words}"),
-            // A bare one is refused as it is read.
+            // A bare one is refused as it is read, and an empty one taken so.
             _ => return None,
         };
         Some(Usage(text))
@@ -404,12 +418,12 @@ const NO_COMMIT: &str = "`--at <state>` names a state, by its address or by a po
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-one commands, each with its flags and its forms.
+/// The grammar: the thirty-three commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
-/// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`
-/// and `read-lines`, each with the flags
+/// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`,
+/// `read-lines`, `edit-text` and `diff`, each with the flags
 /// §2.2 gives it and `HELP` documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -462,7 +476,9 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// is its two operands, the tree and the folder, and `--at` and `--commit`,
 /// once each and apart: which state is written; `list-tree`'s is its operand,
 /// the project, and `--at`; and `read-lines`' is its operand, the path or an
-/// address, and `--tree`, `--at` and `--lines`, once each. An operand is the one argument
+/// address, and `--tree`, `--at` and `--lines`, once each; `edit-text`'s is its operand, the draft, and
+/// `--old` with `--new`, whose value alone of all may be empty, apart from
+/// `--edits`; and `diff`'s is its operand, the draft, and `--since`. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
 /// required at `merge`, a reader at `share`, both flags at `restore`, the board
@@ -472,7 +488,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 31] = [
+const GRAMMAR: [Row<Command>; 33] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -703,6 +719,22 @@ const GRAMMAR: [Row<Command>; 31] = [
         switches: &[],
         forms: &[Form::Instead("--commit", NO_COMMIT), Form::Instead("--git", NO_COMMIT), Form::Instead("--label", NO_LABEL)],
     },
+    Row {
+        command: Command::EditText,
+        operands: &["<draft>"],
+        once: &["--old", "--new", "--edits"],
+        repeated: &[],
+        switches: &[],
+        forms: &[Form::Apart("--edits", "--old"), Form::Apart("--edits", "--new"), Form::MayBeEmpty("--new"), Form::Instead("--draft", "the draft is typed as the first argument"), Form::Instead("--label", NO_LABEL)],
+    },
+    Row {
+        command: Command::Diff,
+        operands: &["<draft>"],
+        once: &["--since"],
+        repeated: &[],
+        switches: &[],
+        forms: &[Form::Instead("--draft", "the draft is typed as the first argument"), Form::Instead("--at", "`--since <address>` names what the draft is compared with"), Form::Instead("--label", NO_LABEL)],
+    },
     // No `--yes`: it would be a word an agent gives itself (SOURCE-CLIENT-1689).
     Row {
         command: Command::Allow,
@@ -714,7 +746,7 @@ const GRAMMAR: [Row<Command>; 31] = [
     },
 ];
 
-/// The help text: the thirty-one commands and the flags each takes.
+/// The help text: the thirty-three commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// above, documented beside it.
@@ -1127,6 +1159,74 @@ usage: skep <command> [flags]
                answer came
                A published project is read with no key; it writes nothing;
                no person door
+  edit-text    put exact words of a private draft in the place of others: skep
+               edit-text <draft> --old <words> --new <words>, the draft by its
+               address. The old words stand exactly once in it, or nothing is
+               written, and how often they stand is said. Give enough of the
+               words around them; they may run over several lines. An empty
+               --new takes the old words out. Words that are spelled as a flag
+               of skep's are joined by a =, as --old=--json
+               --edits <file> makes a list of such edits, or --edits - one from
+               standard input: in their order, each on what those before it
+               leave, and all of them in one write or none. A list is JSON,
+               each sign of it in UTF-8, a line end within words as \\n and a
+               double quote as \\\":
+               [{\"old\": \"a red door\", \"new\": \"a green door\"},
+                {\"old\": \" and a bell\", \"new\": \"\"}]
+               What nobody changed keeps its place and its address, and each
+               link on it leads there still, the words between two edits too
+               It shows the lines that changed as diff does, and the line that
+               puts the draft back. Nothing is written into what is published,
+               into another account's draft, into a private look, or where
+               the draft changed between the read and the write
+               What it reads: six requests to open and close a session, some
+               five that tell whether the draft is a look's, and the draft,
+               131072 bytes a request; and it writes once. A board that is
+               busy, which it says by a 503 of any name but index_failed, is
+               asked again at every request, three times, after 200, 500 and
+               1000 milliseconds. Where no answer comes to the write, the same
+               request goes out once more, which is said: the board takes it
+               once at most
+               It ends 0 where the edit is in, or the new words are the old
+               ones; 1 where the board refuses, as another account's draft or
+               one that changed meanwhile; 2 where the line is wrong; 3 where
+               skep refuses, and where the edit is in and whoever reads the
+               output goes away; 4 where no answer came: it says that nothing
+               was written, or that this is not known. The same line can be
+               typed again: where its edit is in, nothing is written, it says
+               so and ends 3
+               It publishes nothing and asks for no yes; no person door
+  diff         show all that a draft changed: skep diff <draft>, by its
+               address, against the version that it was made from, or with
+               --since <address> against another version, a mark or a draft.
+               A draft that was made from nothing has no such version: --since
+               is then asked for, and nothing is picked
+               First comes a line that names the two, the position and how
+               many lines are new, gone and moved. Beneath it each part that
+               changed stands under a line that opens with @@, with two lines
+               around it: + is a line that is new, - one that is gone, > one
+               that was moved here with its words the same, < says where lines
+               went that were moved, and a line that opens with a space is
+               unchanged. Behind the sign is the line's number, in the draft
+               or, at -, in the other; then a tab and the words. Every line is
+               shown. Where the two share no word none is, and it says how each
+               is read. A sign that a terminal acts on is written by its
+               number, as <U+001B>, with * before the line's number; --json
+               has the words themselves
+               It says too what the lines do not show: which were moved, and
+               which were typed again word for word, on whose old words a link
+               does not lead here
+               What it reads: six requests to open and close a session, some
+               ten for the two texts and what was published of them, and the
+               words, 131072 bytes a request. A board that is busy, which it
+               says by a 503 of any name but index_failed, is asked again at
+               every request, three times, after 200, 500 and 1000
+               milliseconds
+               It ends 0 where all is shown, or nothing changed; 1 where the
+               board refuses; 2 where the line is wrong; 3 where skep refuses,
+               as where no version is known to compare with, and where whoever
+               reads the output goes away; 4 where no answer came
+               It writes nothing; no person door
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
                <draft>, or a file's or a folder's path; you never type the
@@ -1153,8 +1253,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         SKEP_KEY): read at session, verify, bind,
                         fingerprint, merge, share, restore, deposit,
                         register, approve, deny, set-policy, import,
-                        trees, list-tree, read-lines, export, allow and
-                        accept --reprint, an anchor file
+                        trees, list-tree, read-lines, edit-text, diff,
+                        export, allow and accept --reprint, an anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -1164,10 +1264,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
   --principal <n>       the principal (env SKEP_PRINCIPAL), read at
                         session, verify, enroll, recover, retire, rotate,
                         handoff, hire, merge, share, restore, import,
-                        trees, list-tree, read-lines, allow and export (at an
+                        trees, list-tree, read-lines, edit-text, diff,
+                        allow and export (at an
                         import's plan beside a board alone; at export,
-                        list-tree and read-lines in a working folder, the one its
-                        record names where omitted) — where omitted, the store's one binding at the
+                        list-tree, read-lines, edit-text and diff in a
+                        working folder, the one its record names where omitted) — where omitted, the store's one binding at the
                         board (a store that has hired holds its agents'
                         lines too, and then names its own); at bind, the
                         reply's where omitted; at claim, the new account's
@@ -1180,11 +1281,12 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         the device key it makes, refused where the store
                         already holds one; refused at import, where --name
                         names the tree, and refused at export, whose folder
-                        is typed; refused at list-tree and
-                        refused at read-lines, which name nothing)
+                        is typed; refused at list-tree,
+                        refused at read-lines, refused at edit-text and
+                        refused at diff, which name nothing)
   --json                one JSON document on stdout (verify, health,
                         fingerprint, resolve, import, trees, list-tree,
-                        read-lines, export; merge, share, restore and allow print one always, so the flag
+                        read-lines, edit-text, diff, export; merge, share, restore and allow print one always, so the flag
                         changes nothing there)
   --version             this program's version and the commit it was
                         built from, the one that a record it writes names;
@@ -1352,6 +1454,14 @@ flags (a flag beats its env variable; a variable set empty is unset):
             folder's own; else env SKEP_TREE)  [--at <state>] (as at
             list-tree)  [--lines <n> | <n>-<m>] (those lines alone, counted
             from 1)  [--board <origin>]  [--principal <n>]  [--key <path>]
+  edit-text: <draft> (its address)  --old <words>  --new <words> (empty takes
+            the old ones out), or --edits <file|-> (a list of such pairs)
+            [--board <origin>] (in a project's folder the board its record
+            names)  [--principal <n>]  [--key <path>]
+  diff:     <draft> (its address)  [--since <address>] (a version, a mark or a
+            draft; else the version that the draft was made from)
+            [--board <origin>] (as at edit-text)  [--principal <n>]
+            [--key <path>]
   allow:    <draft> (its address), or <path> (a file or a folder here), or
             <path> --git <revision> (as that commit stores it, from the
             repository's root)  [--lines <n> | <n>-<m>] (the values that
@@ -1544,11 +1654,12 @@ fn parse_under<C: Copy + fmt::Display>(
                 return Err(Usage(format!("{arg} needs a value{}", or_a_path(row.operands, &arg))));
             };
             let value = path(&arg, value)?;
-            if value.is_empty() {
+            let may_be_empty = row.forms.iter().any(|form| matches!(*form, Form::MayBeEmpty(of) if of == arg));
+            if value.is_empty() && !may_be_empty {
                 return Err(Usage(format!("{arg}: an empty value names nothing")));
             }
             if !is_joined && grammar.names_flag(&value) {
-                return Err(Usage(format!("{arg} needs a value, and `{value}` is a flag")));
+                return Err(Usage(format!("{arg} needs a value, and `{value}` is a flag{}{}", or_joined(row.once, &arg, &value), or_a_path(row.operands, &arg))));
             }
             if !repeats && line.values.contains_key(&arg) {
                 return Err(Usage(format!("`{arg}` is given at most once at `{}`", row.command)));
@@ -1599,6 +1710,12 @@ fn echoed(operands: &[&str], arg: &str) -> String {
 /// a dash, at a command whose operand is a file's path; nothing at any other.
 fn or_a_path(operands: &[&str], arg: &str) -> String {
     if operands.contains(&PATH) && arg.starts_with('-') { format!(". A file called so is typed `{}`", shell_word(&format!("./{arg}"))) } else { String::new() }
+}
+
+/// Returns how words are given that are spelled as a flag of skep's, at the two
+/// flags that take any words; nothing at any other.
+fn or_joined(once: &[&str], arg: &str, value: &str) -> String {
+    if once.contains(&"--old") && ["--old", "--new"].contains(&arg) { format!(". Words that read so are joined by a `=`: `{arg}={value}`") } else { String::new() }
 }
 
 /// Parts an argument that opens as a flag does at its first `=`, where it has one.

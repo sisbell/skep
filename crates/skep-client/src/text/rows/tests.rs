@@ -5,14 +5,13 @@
 //! by the pieces it spliced in step; the last cells count a text's lines and
 //! their starts, and draw the rows of a text whose lines a move set in
 //! another order. The rows an `edited` answer carries, through the call's
-//! own writes, are held in `edit/tests.rs`, a `moved` one's in
-//! `moving/tests.rs`, and both against the board's own `line_numbers` in
-//! `shell/tests/text.rs`.
+//! own writes, are held in the shell's suites, and against the board's own
+//! `line_numbers` there.
 
 use serde_json::{json, Value};
 
+use super::super::draft::tests::{text_of, DOC, READ_AT};
 use super::super::edit::{plan, Pair};
-use super::super::tests::{text_of, DOC, READ_AT};
 use super::*;
 
 /// Returns the rows the pairs `edits` leave of a draft holding `items`.
@@ -333,7 +332,7 @@ enum Typed<'t> {
 ///
 /// A piece typed twice — the same ordinal and text — is the same bytes by
 /// identity, wherever it stands.
-fn typed(pieces: &[Typed<'_>]) -> (Text, skep_client::board::Image) {
+fn typed(pieces: &[Typed<'_>]) -> (Text, crate::board::Image) {
     let chain = format!("{DOC}.0.1");
     let (mut items, mut runs) = (Vec::new(), Vec::new());
     for piece in pieces {
@@ -345,7 +344,7 @@ fn typed(pieces: &[Typed<'_>]) -> (Text, skep_client::board::Image) {
         items.push(item);
         runs.push(json!({"i_start": format!("{chain}.{first}"), "width": width.to_string()}));
     }
-    (text_of(Value::Array(items)), skep_client::board::whole_image(&json!({"resp": "ispans", "ispans": runs})).expect("an image"))
+    (text_of(Value::Array(items)), crate::board::whole_image(&json!({"resp": "ispans", "ispans": runs})).expect("an image"))
 }
 
 /// Returns the lines `lines`, each typed apart.
@@ -360,9 +359,9 @@ fn lines_typed<'t>(lines: &[&'t str]) -> Vec<Typed<'t>> {
 /// They start at the hunk of index `from`.
 fn diff_of(before: &[Typed<'_>], now: &[Typed<'_>], from: usize) -> DiffRows {
     let ((was, was_image), (is, is_image)) = (typed(before), typed(now));
-    let identity = skep_client::text::diff::Identity::of(&was_image, &is_image).expect("a plan");
+    let identity = crate::text::diff::Identity::of(&was_image, &is_image).expect("a plan");
     let plan = identity.lines(&line_table(&was, false), &line_table(&is, true), ROWS_CONTEXT_LINES);
-    diffed(&was, &is, &plan, from)
+    diffed(&was, &is, &plan, from, Bounds::CALL)
 }
 
 /// Returns the pieces of `all` at the indexes `picked`, in that order.

@@ -9,10 +9,13 @@
 //! keeps and the door it meets run against the daemon in
 //! `shell/tests/text.rs`.
 
-use super::super::tests::{died, edit_frame, feed_page, feed_read, less_id, lost, ordinal_of, own_key, read_frames, reads_of, refused_edit, text_of, Rowed, Script, CODE, DOC, READ_AT};
+use super::super::tests::{died, edit_frame, feed_page, feed_read, less_id, lost, ordinal_of, own_key, read_frames, reads_of, refused_edit, Rowed, Script, CODE, DOC, READ_AT};
 use super::super::{Rows, Under};
 use super::*;
+use serde_json::json;
+use skep_client::board::frames;
 use skep_client::halt::Refused;
+use skep_client::text::draft::MAX_NEW_BYTES;
 
 /// The draft's own content I-address at `ordinal`.
 fn own(ordinal: u64) -> String {
@@ -358,17 +361,6 @@ fn a_pair_over_an_earlier_pairs_new_text_mints_only_what_stands() {
     let listed = answer.expect("an answer").value["pairs"].clone();
     assert_eq!(listed[0][0].get("addr"), None, "the first pair's bytes stand in two parts, the second's between them: {listed}");
     assert!(listed[1][0]["addr"].is_string(), "the second pair's stand whole: {listed}");
-}
-
-/// New bytes that are no text go as hex, a value a byte.
-#[test]
-fn new_bytes_that_are_no_text_go_as_hex() {
-    let text = text_of(json!([{"content": "ab"}, {"hex": "c328"}, {"content": "cd"}]));
-    let cut = Net { at: 3, width: 1, new: 3..5 };
-    assert_eq!(cut.frame(&text), json!({"at": frames::place(3), "width": "1", "values": [{"hex": "c328"}]}));
-    let whole = Net { at: 1, width: 0, new: 5..7 };
-    assert_eq!(whole.frame(&text), frames::minted(1, 0, "cd"));
-    assert_eq!((cut.minted(), whole.minted()), (2, 2));
 }
 
 // ── the answers ─────────────────────────────────────────────────────────

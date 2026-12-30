@@ -1,4 +1,5 @@
-//! What `list-tree` and `read-lines` share: which project, on which board and
+//! What `list-tree` and `read-lines` share, and `edit-text` and `diff` with
+//! them (`texting`): which project, on which board and
 //! as whom; which state of it; how a name and a word of a file are printed; and
 //! how a read ends that got no answer.
 //!
@@ -37,6 +38,7 @@ use std::path::{Component, PathBuf};
 use serde_json::{json, Map, Value};
 use skep_client::address::{account_of, document_of, is_address_text, parse_address};
 use skep_client::board::{Board, PAUSES};
+use skep_client::ceremony::handshake::Session;
 use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
 use skep_client::halt::Halt;
 use skep_client::sheet::{by_its_bytes, shell_word};
@@ -94,6 +96,12 @@ impl Unread {
         Stop::Ended { said: said.into(), code: 1 }.into()
     }
 
+    /// Returns the end of an act that may have been done, and to which no answer
+    /// came: it ends 4.
+    pub(super) fn not_known(said: impl Into<String>) -> Unread {
+        Stop::Ended { said: said.into(), code: 4 }.into()
+    }
+
     /// Returns the end of an answer that is printed, and lacks something.
     pub(super) fn in_part(said: impl Into<String>) -> Unread {
         Unread { printed: true, ..Unread::refused(said) }
@@ -146,7 +154,9 @@ pub(super) fn ended(c: &CommandLine, came: Result<(), Unread>) -> Result<(), Sto
             Stop::Ended { said, code: 4 } => ("no_answer", said.clone()),
             Stop::Ended { said, .. } => ("refused", said.clone()),
         };
-        let document = joined(facts, json!({"outcome": word, "ending": word, "said": before.iter().map(String::as_str).chain(said.lines().map(str::trim)).collect::<Vec<&str>>()}));
+        // An edit and a comparison have an outcome of their own.
+        let outcome = facts["outcome"].as_str().unwrap_or(word).to_string();
+        let document = joined(facts, json!({"outcome": outcome, "ending": word, "said": before.iter().map(String::as_str).chain(said.lines().map(str::trim)).collect::<Vec<&str>>()}));
         prints(&document_text(&document))?;
     }
     Err(*stop)
@@ -370,7 +380,36 @@ impl Reading {
         read
     }
 
-    fn no_answer(&self, halt: Halt) -> Unread {
+    /// Returns the board that the line reads of.
+    pub(super) fn board(&self) -> &Board {
+        &self.asking.board
+    }
+
+    /// Opens a session for what no guest is given: a private draft.
+    ///
+    /// # Errors
+    ///
+    /// Where the board would be asked as a guest, which ends 3; and what the
+    /// session comes to.
+    pub(super) fn signed_in(&self) -> Result<Session<'_>, Unread> {
+        if let Some(why) = &self.guest {
+            return Err(Unread::refused(format!("{}: a draft is given to nobody who does not sign in, and {why}. A key is named by `--dir` or `--key`.", self.undone)));
+        }
+        self.asking.session().map_err(|halt| self.no_answer(halt))
+    }
+
+    /// Opens another in the place of one that the board has ended.
+    ///
+    /// # Errors
+    ///
+    /// The halt of the selection or of the handshake.
+    pub(super) fn session_again(&self) -> Result<Session<'_>, Halt> {
+        self.asking.session()
+    }
+
+    /// Returns how a line ends whose request `halt` stopped, with nothing
+    /// changed.
+    pub(super) fn no_answer(&self, halt: Halt) -> Unread {
         no_answer(halt, self.undone, &self.asking.board.dialed().to_string())
     }
 

@@ -16,6 +16,12 @@
 //! identity does not settle by this module's own match, under its bound,
 //! and says a block re-typed by this module's own threshold.
 //!
+//! Behind `merge` stand the modules that read a draft as text and write in it,
+//! over calls that their caller makes: `draft`, the text, its find and the one
+//! write; `edit`, the one plan of an exact edit; `compare`, the one of a
+//! comparison, over [`diff`]; and `rows`, the lines that both show. The shell's
+//! calls and the `skep` command go by the same.
+//!
 //! **The match.** The texts are matched by lines first — a line is its
 //! bytes through its `\n`, a last line that has none among them — and a
 //! line that stands in both is unchanged. Each run of lines that changed on
@@ -48,7 +54,15 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Range;
 
+#[cfg(feature = "merge")]
+pub mod compare;
 pub mod diff;
+#[cfg(feature = "merge")]
+pub mod draft;
+#[cfg(feature = "merge")]
+pub mod edit;
+#[cfg(feature = "merge")]
+pub mod rows;
 
 /// The most content positions of a draft that an edit of its text reads.
 ///

@@ -63,7 +63,11 @@
 //! its files' lines held to what an export of it writes, an earlier state, a
 //! look that changes under a read, what is no text and what is not there, names
 //! and words that try to pass for skep's own, and a board that is busy or does
-//! not answer; `tidy` reads the crate's own source for the
+//! not answer; `editing` drives the thirty-second and the thirty-third, `skep
+//! edit-text` and `skep diff` — a draft edited beside a like one that the shell's
+//! own calls edit, each refusal with the draft and the board as they were, a
+//! list whole or not at all, and an edit cut off before the write, after it and
+//! before its answer; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
@@ -73,6 +77,7 @@ mod common;
 mod console;
 mod deposit;
 mod dev;
+mod editing;
 mod export;
 mod hint;
 mod hire;

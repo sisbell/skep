@@ -1,4 +1,4 @@
-//! The thirty-one commands, one file each beneath this one, and what they
+//! The thirty-three commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -22,8 +22,11 @@
 //! the twenty-eighth, a tree written into a folder (SOURCE-CLIENT-1127),
 //! `allow`, the twenty-ninth, one exact value let past the check for secrets
 //! by its owner, or stopped again (SOURCE-CLIENT-1687), `list-tree`, the
-//! thirtieth, the paths of a tree (SOURCE-CLIENT-1159), and `read-lines`, the
-//! thirty-first, the lines of one file (SOURCE-CLIENT-1155) — each a `pub fn` that
+//! thirtieth, the paths of a tree (SOURCE-CLIENT-1159), `read-lines`, the
+//! thirty-first, the lines of one file (SOURCE-CLIENT-1155), `edit-text`, the
+//! thirty-second, exact words of a draft put in the place of others
+//! (SOURCE-CLIENT-1160), and `diff`, the thirty-third, what a draft changed
+//! (SOURCE-CLIENT-1154) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -57,6 +60,8 @@ mod bind;
 mod claim;
 mod deny;
 mod deposit;
+mod diff;
+mod edit_text;
 mod enroll;
 mod export;
 mod fingerprint;
@@ -81,6 +86,7 @@ mod session;
 mod settled;
 mod set_policy;
 mod share;
+mod texting;
 mod trees;
 mod verify;
 
@@ -91,6 +97,8 @@ pub use bind::bind;
 pub use claim::claim;
 pub use deny::deny;
 pub use deposit::deposit;
+pub use diff::diff;
+pub use edit_text::edit_text;
 pub use enroll::enroll;
 pub use export::export;
 pub use fingerprint::fingerprint;

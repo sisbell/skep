@@ -658,6 +658,17 @@ impl Stand {
         read
     }
 
+    /// The board as it is reached past the door, and a session there that stays
+    /// open: for a second program that writes while the door is asked.
+    pub fn past_the_door(&self) -> (Board, Token) {
+        let board = Board::new(Origin::parse(&crate::common::origin(self._daemon.port())).unwrap(), PlainHttp::new());
+        let files = FileStore::open(&self.store);
+        let fingerprint = files.all_bindings().unwrap().iter().find_map(|binding| if let Binding::Enrollment { principal: 1, fingerprint, .. } = binding { Some(*fingerprint) } else { None }).expect("the claim bound its key");
+        let signer = files.load(&files.key_path(&fingerprint)).unwrap().signer();
+        let token = handshake(&board, Scope::Content, &signer, 1, Site::Session).unwrap().into_token();
+        (board, token)
+    }
+
     /// Every path of the tree `tree`, with whether it may be run, its bytes,
     /// and the document that holds them; and the tree's label.
     pub fn holds(&self, tree: &str) -> (Vec<(String, bool, Vec<u8>)>, String) {

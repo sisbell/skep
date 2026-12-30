@@ -83,7 +83,7 @@ use crate::origin::Origin;
 
 pub(crate) mod answers;
 pub mod frames;
-#[cfg(any(feature = "search", feature = "tree"))]
+#[cfg(any(feature = "search", feature = "merge", feature = "tree"))]
 pub mod parts;
 #[cfg(test)]
 pub(crate) mod fake;

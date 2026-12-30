@@ -72,7 +72,7 @@ use skep_client::address::is_address_text;
 use skep_client::board::frames;
 
 use super::super::optional;
-use super::rows::{moved as moved_rows, Lines, Rows};
+use skep_client::text::rows::{moved as moved_rows, Lines, Rows};
 use super::{held, read_draft, refused, refused_write, settle, write, Answer, Calls, Read, Settled, Text, Wrote};
 use crate::refusal::Refusal;
 

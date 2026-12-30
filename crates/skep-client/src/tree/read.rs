@@ -490,7 +490,7 @@ impl Refusal {
 
     /// Returns the refusal a board's rejection is, `about` the address the
     /// read was of where the rejection names none.
-    pub(in crate::tree) fn of(rejection: &Rejection, about: &str, answer: &Value) -> Refusal {
+    pub(crate) fn of(rejection: &Rejection, about: &str, answer: &Value) -> Refusal {
         if rejection.code() == "withheld" {
             return Refusal::Withheld { address: rejection.site().addr.clone().unwrap_or_else(|| about.to_string()) };
         }
@@ -498,7 +498,7 @@ impl Refusal {
     }
 
     /// Returns the refusal of an answer that is none the wire gives to `op`.
-    pub(in crate::tree) fn shape(op: &str) -> Refusal {
+    pub(crate) fn shape(op: &str) -> Refusal {
         Refusal::Halt(Halt::Dial(DialError::Response(format!("no answer to {op} the wire gives"))))
     }
 
@@ -527,7 +527,7 @@ impl From<ListFault<Refusal>> for Refusal {
 }
 
 /// Returns whether a refusal is the dialer's of an answer past its cap.
-pub(in crate::tree) fn too_large(refusal: &Refusal) -> bool {
+pub(crate) fn too_large(refusal: &Refusal) -> bool {
     matches!(refusal, Refusal::Halt(halt) if answer_too_large(halt))
 }
 
@@ -632,11 +632,11 @@ impl Folded {
 
 /// The four-set of a query, each slot one address or open.
 #[derive(Default, Clone, Copy)]
-pub(in crate::tree) struct Asked<'q> {
-    pub(in crate::tree) home: Option<&'q str>,
-    pub(in crate::tree) from: Option<&'q str>,
-    pub(in crate::tree) to: Option<&'q str>,
-    pub(in crate::tree) ty: &'q [&'q str],
+pub(crate) struct Asked<'q> {
+    pub(crate) home: Option<&'q str>,
+    pub(crate) from: Option<&'q str>,
+    pub(crate) to: Option<&'q str>,
+    pub(crate) ty: &'q [&'q str],
 }
 
 impl<'a> Reader<'a> {
@@ -671,7 +671,7 @@ impl<'a> Reader<'a> {
     // ── the dial ──────────────────────────────────────────────────────
 
     /// Sends one frame and answers its document.
-    pub(in crate::tree) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
+    pub(crate) fn op(&self, frame: &Value) -> Result<Value, Refusal> {
         match patiently(self.board, || self.board.op(self.token, frame))? {
             Answer::Document(answer) => {
                 self.answered_at(&answer);
@@ -682,7 +682,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Sends one frame and answers it as a list, its entries left as bytes.
-    pub(in crate::tree) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
+    pub(crate) fn list(&self, frame: &Value) -> Result<ListAnswer, Refusal> {
         let answer = patiently(self.board, || self.board.op_list(self.token, frame))?.ok_or(Refusal::SessionEnded)?;
         self.answered_at(answer.document());
         Ok(answer)
@@ -843,7 +843,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Reads every link `asked` matches that `keep` keeps, in address order.
-    pub(in crate::tree) fn every(&self, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
+    pub(crate) fn every(&self, asked: Asked<'_>, mut keep: impl FnMut(&str, &LinkValue) -> bool) -> Result<Vec<(String, LinkValue)>, Refusal> {
         let (mut rows, mut cur) = (Vec::new(), None);
         loop {
             let page = self.page(asked, cur.as_deref(), MAX_WIRE_LIST as u64)?;
@@ -890,7 +890,7 @@ impl<'a> Reader<'a> {
 
     /// Reads how the board describes the document or version at `address`:
     /// `None` where it holds none.
-    pub(in crate::tree) fn metadata(&self, address: &str) -> Result<Option<Value>, Refusal> {
+    pub(crate) fn metadata(&self, address: &str) -> Result<Option<Value>, Refusal> {
         let answer = self.op(&frames::doc_metadata(&[address]))?;
         match Rejection::of_one(&answer) {
             Some(rejection) if rejection.code() == "doc_not_registered" => Ok(None),
@@ -1061,7 +1061,7 @@ impl<'a> Reader<'a> {
     ///
     /// [`Refusal::PastWords`], before a read; [`Refusal::TooHeavy`], before a
     /// read where `held` alone passes the bound; then what fails of a read.
-    pub(in crate::tree) fn words(&self, about: &str, held: u64, slots: &[&[StoredIspan]]) -> Result<Vec<Vec<u8>>, Refusal> {
+    pub(crate) fn words(&self, about: &str, held: u64, slots: &[&[StoredIspan]]) -> Result<Vec<Vec<u8>>, Refusal> {
         let positions = slots.iter().flat_map(|slot| slot.iter()).fold(0u64, |sum, span| sum.saturating_add(span.width));
         if positions > MAX_WORDS {
             return Err(Refusal::PastWords { address: about.to_string(), positions });
@@ -1137,7 +1137,7 @@ fn slot(spans: &Option<Vec<Value>>) -> Slot<'_> {
 
 /// Returns the home of the link at `address`, or `None` where it is no
 /// link's.
-pub(in crate::tree) fn home_of(address: &str) -> Option<&str> {
+pub(crate) fn home_of(address: &str) -> Option<&str> {
     address.rsplit_once(".0.2.").map(|(home, _)| home)
 }
 

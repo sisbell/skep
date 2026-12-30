@@ -67,11 +67,15 @@
 //! edit-text` and `skep diff` — a draft edited beside a like one that the shell's
 //! own calls edit, each refusal with the draft and the board as they were, a
 //! list whole or not at all, and an edit cut off before the write, after it and
-//! before its answer; `tidy` reads the crate's own source for the
+//! before its answer; `change` drives the thirty-fourth, `skep change new` — a
+//! change begun and found again, what everybody else can see of it, who is said to
+//! read it, each refusal with the board as it was, and a start that is cut off at
+//! each of its writes; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
 mod ceremonies;
+mod change;
 mod cli;
 mod common;
 mod console;

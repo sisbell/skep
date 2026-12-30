@@ -38,6 +38,7 @@ use tempfile::TempDir;
 
 use crate::common::{claimed_and_signed_in, mint, sole, typed_at, NO_KEYS};
 
+mod changing;
 mod export;
 mod import;
 mod reading;

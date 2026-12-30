@@ -191,6 +191,23 @@ pub const T_TITLE: &str = "1.1.0.1.0.1.0.3.100";
 /// passages of it the named author wrote.
 pub const T_AUTHOR: &str = "1.1.0.1.0.1.0.3.101";
 
+/// The type of the link from an account's staging draft for a file tree to that
+/// tree (the registry's vocabulary, `3.65.1`).
+///
+/// The vocabulary's row: "The private draft in which an account stages words for
+/// a file tree, homed in that draft" — `from` the draft and `to` the tree, each
+/// by its own address.
+pub const T_STAGES_FOR: &str = "1.1.0.1.0.1.0.3.65.1";
+
+/// The type of the link from a change's document to the file tree that it is a
+/// change of (the registry's vocabulary, `3.65.2`).
+///
+/// The vocabulary's row: "A change of a file tree, by the private document that
+/// says what belongs to it, whatever became of the change; homed in the draft in
+/// which its maker stages words for that tree" — `from` the document and `to`
+/// the tree, each by its own address.
+pub const T_WORKS_ON: &str = "1.1.0.1.0.1.0.3.65.2";
+
 /// The registry document the commons types are defined in (wire.md §Link
 /// discovery reads, "The name of a type").
 ///
@@ -947,6 +964,14 @@ pub fn edit(doc: &str, changes: &[Value], as_of: u64, id: Option<&str>) -> Value
 /// where `width` is 0.
 pub fn minted(at: u64, width: u64, text: &str) -> Value {
     let values: Vec<&str> = if text.is_empty() { Vec::new() } else { vec![text] };
+    json!({"at": place(at), "width": width.to_string(), "values": values})
+}
+
+/// Builds one change of an [`edit`] frame that mints whole values: it removes
+/// `width` content positions from ordinal `at` on, and mints each of `atoms`
+/// there as one composite value, a position each.
+pub fn minted_atoms(at: u64, width: u64, atoms: &[String]) -> Value {
+    let values: Vec<Value> = atoms.iter().map(|atom| json!({"atom": atom})).collect();
     json!({"at": place(at), "width": width.to_string(), "values": values})
 }
 

@@ -6219,11 +6219,11 @@ Every event has this framing (`data` is compact JSON, the position alone):
 <!-- wire: sse commit_event -->
 ```
 event: commit
-data: {"log_position":472}
+data: {"log_position":481}
 ```
 
-A worked exchange on a board at 471, where a write elsewhere then commits
-at 472:
+A worked exchange on a board at 480, where a write elsewhere then commits
+at 481:
 
 ```
 GET /events HTTP/1.1
@@ -6237,12 +6237,12 @@ Content-Type: text/event-stream
 Cache-Control: no-cache
 
 event: commit
-data: {"log_position":471}
+data: {"log_position":480}
 
 :ka
 
 event: commit
-data: {"log_position":472}
+data: {"log_position":481}
 ```
 
 Rules:
@@ -6424,42 +6424,42 @@ mailbox, a draft, so the account holder's `drafts=true` page carries it.
 The two narrowings compose.
 
 The examples below are live daemon bytes; only the `time` values are
-illustrative. A fresh board stands at 448 before any client writes, and at
-471 once claimed:
+illustrative. A fresh board stands at 457 before any client writes, and at
+480 once claimed:
 
 - the link-type registry's seed (§Registry) inserts into the system
   account's staging draft at 3, masked at every class but the system's;
 - it publishes into `1.1.0.1.0.1` at 10, the row naming the member alone
   to every class but the system's;
-- one `defines` link per type follows, three records apart, to 448, each
+- one `defines` link per type follows, three records apart, to 457, each
   a public entry with `key: "system"`;
-- the claim ceremony's five commits (§A first board) stand at 450, 452,
-  455, 458 and 461;
-- the first head `H.1` (below) inserts into the staging draft at 464 and
-  publishes into `H` at 471, with `key: "system"`.
+- the claim ceremony's five commits (§A first board) stand at 459, 461,
+  464, 467 and 470;
+- the first head `H.1` (below) inserts into the staging draft at 473 and
+  publishes into `H` at 480, with `key: "system"`.
 
-The flow then runs from 471 in bare sessions on a CLAIMED-PERMISSIVE
+The flow then runs from 480 in bare sessions on a CLAIMED-PERMISSIVE
 board, so every `key` reads `"bare"` and no row carries `attest`:
 
-- `delegate` at 473, its row carrying the minted pair;
-- the home mint at 475, its row naming the home and then the mailbox;
-- a second, private document at 476;
-- a two-byte `insert` at 479;
-- `make_link` at 482, its row carrying the minted link's address.
+- `delegate` at 482, its row carrying the minted pair;
+- the home mint at 484, its row naming the home and then the mailbox;
+- a second, private document at 485;
+- a two-byte `insert` at 488;
+- `make_link` at 491, its row carrying the minted link's address.
 
-The feed past 471, `GET /changes?since=471`, read AS PRINCIPAL 1, the
+The feed past 480, `GET /changes?since=480`, read AS PRINCIPAL 1, the
 owner of the private documents:
 
 <!-- wire: changes feed -->
 ```json
-{"changes":[{"at":473,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":475,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":476,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":479,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":482,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":482,"more":false}
+{"changes":[{"at":482,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":484,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":485,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":488,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":491,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":491,"more":false}
 ```
 
-The first page of the same feed, `GET /changes?since=471&limit=2`:
+The first page of the same feed, `GET /changes?since=480&limit=2`:
 
 <!-- wire: changes feed_page -->
 ```json
-{"changes":[{"at":473,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":475,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":475,"more":true}
+{"changes":[{"at":482,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":484,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":484,"more":true}
 ```
 
 The same feed read as the GUEST, with no token. The home mint's row is
@@ -6468,7 +6468,7 @@ are masked, so `last` is the last visible position and `more` is false:
 
 <!-- wire: changes feed_guest -->
 ```json
-{"changes":[{"at":473,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":475,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":475,"more":false}
+{"changes":[{"at":482,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":484,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":484,"more":false}
 ```
 
 A SIGNED entry's row, for contrast: a grant link deposited into the

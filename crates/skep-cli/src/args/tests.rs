@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!(GRAMMAR.len(), 33, "the thirty-three commands, one row each");
+    assert_eq!(GRAMMAR.len(), 34, "the thirty-four commands, one row each");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change), "`{}`", row.command);
         if let Some(name) = row.operands.first() {
             let opening = format!("  {}:", row.command);
             let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));
@@ -169,13 +169,30 @@ fn an_edit_takes_an_empty_new_and_no_other_flag_an_empty_value() {
     assert!(refusal(&["diff", draft, "--at", "9"]).contains("`--since <address>` names what the draft is compared with"));
 }
 
+/// The row of `change` (SOURCE-CLIENT-1139): what is done first, and a title by
+/// `-m`. A digest is joined to `--yes`; and what a person may type for a title or a
+/// state says what does it here.
+#[test]
+fn a_change_takes_what_is_done_a_title_and_a_joined_yes() {
+    let Parsed::CommandLine(c) = parse(argv(&["change", "new", "--hidden", "-m", "Mend the door", "--tree", "1.0.1.0.64", "--yes=ab"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.operand(), c.value("-m"), c.value("--tree"), c.value("--yes"), c.switch("--hidden")), (Command::Change, Some("new"), Some("Mend the door"), Some("1.0.1.0.64"), Some("ab"), true));
+    assert!(refusal(&["change", "new", "--hidden", "-m", "x", "--yes", "ab"]).contains("needs its value joined to it"));
+    assert!(refusal(&["change", "new", "--at", "9"]).contains("over the project's current state"));
+    assert!(refusal(&["change", "new", "--name", "x"]).contains("`-m <title>`"));
+    let Parsed::CommandLine(c) = parse(argv(&["change", "new", "-m=--json"])).unwrap() else { panic!() };
+    assert_eq!((c.value("-m"), c.switch("--json")), (Some("--json"), false));
+    assert!(refusal(&["change", "new", "-m", "--json"]).ends_with("Words that read so are joined by a `=`: `-m=--json`"));
+    // Each new flag's name is a flag's wherever a value stands.
+    assert!(refusal(&["edit-text", "1.0.1.0.64", "--old", "--hidden"]).ends_with("`--old=--hidden`"));
+}
+
 /// The help of the two reads says what is asked again by the figure that the
 /// library goes by.
 #[test]
 fn the_help_of_a_read_says_what_is_asked_again_by_the_figure_it_goes_by() {
     use skep_client::board::PAUSES;
     let says = format!("is asked again at every request, three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis());
-    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff] {
+    for command in [Command::ListTree, Command::ReadLines, Command::EditText, Command::Diff, Command::Change] {
         let help = help_of(command).split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(PAUSES.len() == 3 && help.contains(&says), "{help}");
     }

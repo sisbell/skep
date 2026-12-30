@@ -26,7 +26,7 @@ const FILES: [(&str, &[u8]); 3] = [("a.txt", b"one\n"), ("docs/b.md", b"write to
 
 /// `skep <verb> <args>` at a pseudo-terminal over `stand`, `keys` typed at it: the
 /// exit, stdout, and what the terminal showed.
-fn at_a_terminal(stand: &Stand, args: &[&str], keys: &str) -> (i32, String, String) {
+pub fn at_a_terminal(stand: &Stand, args: &[&str], keys: &str) -> (i32, String, String) {
     let (out, code) = (stand.dir.path().join("stdout"), stand.dir.path().join("code"));
     let _ = (fs::remove_file(&out), fs::remove_file(&code));
     let words = [args, &["--board", &stand.at, "--dir", s(&stand.store)]].concat().into_iter().map(shell_word).collect::<Vec<String>>().join(" ");
@@ -47,7 +47,7 @@ fn as_a_guest(stand: &Stand, tree: &str, into: &Path) -> Run {
 }
 
 /// The project's address, off the answer of a landing.
-fn project_of(run: &Run) -> String {
+pub fn project_of(run: &Run) -> String {
     let said = run.err.lines().find(|line| line.starts_with("The project ")).unwrap_or_else(|| panic!("{run:?}"));
     said.split(", ").nth(1).expect("its address").to_string()
 }

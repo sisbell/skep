@@ -6,7 +6,7 @@
 //! library walk with the terminal as its `Person`; `bind` and `keygen`
 //! sequence the library's compositions themselves.
 //!
-//! **The thirty-three commands.** `keygen`, `claim`, `session`, `fingerprint`,
+//! **The thirty-four commands.** `keygen`, `claim`, `session`, `fingerprint`,
 //! `verify`, `health`, `bind` — the ceremonies over the library's seams:
 //! `enroll`, `recover`, `retire`, `rotate`, `handoff`, `accept` — `merge`,
 //! the editor's act on a daughter over `skep_client::merge` (the merge
@@ -48,8 +48,9 @@
 //! (SOURCE-CLIENT-1127), `list-tree`, the paths of a tree
 //! (SOURCE-CLIENT-1159), `read-lines`, the lines of one file of it
 //! (SOURCE-CLIENT-1155), `edit-text`, exact words of a private draft put in the
-//! place of others (SOURCE-CLIENT-1160), and `diff`, what a draft changed
-//! (SOURCE-CLIENT-1154).
+//! place of others (SOURCE-CLIENT-1160), `diff`, what a draft changed
+//! (SOURCE-CLIENT-1154), and `change`, a change of a project begun
+//! (SOURCE-CLIENT-1139).
 //!
 //! The modules are declared in dependency order, each naming only those
 //! above it (`tests/it/tidy.rs`). The crate's second binary, `skep-dev`
@@ -58,7 +59,7 @@
 
 #![forbid(unsafe_code)]
 
-// The thirty-three `Command`s and the grammar — each command's flags and
+// The thirty-four `Command`s and the grammar — each command's flags and
 // switches and the rules its forms hold them to, one row per command —
 // beside `HELP`, and the settings, each flag beating its environment
 // variable; and, in its `dev` module, the dev binary's grammar over the
@@ -73,7 +74,7 @@ mod terminal;
 // `finish`), data's two writers, and the plumbing from the flags to a
 // board, a store, a principal and a key.
 mod shared;
-// The thirty-three commands, one file each beneath it, and what they share
+// The thirty-four commands, one file each beneath it, and what they share
 // among themselves alone: the person doors' check, the payload's read, the
 // anchor boxes' default, the three facts' spelling, the whole-set compare,
 // the registrar's principal.
@@ -127,6 +128,7 @@ fn main() {
         Command::ReadLines => commands::read_lines(&line),
         Command::EditText => commands::edit_text(&line),
         Command::Diff => commands::diff(&line),
+        Command::Change => commands::change(&line),
         Command::Export => commands::export(&line),
         Command::Allow => commands::allow(&line),
     };

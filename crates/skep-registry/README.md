@@ -134,8 +134,10 @@ back — is this crate:
   classification `3.61`, the code-link family `3.63`, the links on code
   held in a tree, with its six kinds `3.63.1`–`3.63.6` (`fixes`,
   `concerns`, `tests`, `explains`, `guides`, `found-while`), the owner's
-  line past the check for secrets `3.64` (`allow-line`), the two media
-  cell kinds `3.88` and `3.89`, the grant `3.90` and the consumption marker
+  line past the check for secrets `3.64` (`allow-line`), the own-work
+  family `3.65`, where an account's own private work on a file tree
+  stands, with its kinds `3.65.1` and `3.65.2` (`stages-for`,
+  `works-on`), the two media cell kinds `3.88` and `3.89`, the grant `3.90` and the consumption marker
   `3.91`; nothing at an ordinal nobody allocated, nor at `3.26` and
   `3.63.7`, whose pins the commons map holds. The daemon writes one
   section (`Definition::section`: the name alone on the first line, then

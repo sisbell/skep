@@ -1,5 +1,5 @@
-//! What `list-tree` and `read-lines` share, and `edit-text` and `diff` with
-//! them (`texting`): which project, on which board and
+//! What `list-tree` and `read-lines` share, `edit-text` and `diff` with
+//! them (`texting`), and `change new`: which project, on which board and
 //! as whom; which state of it; how a name and a word of a file are printed; and
 //! how a read ends that got no answer.
 //!
@@ -51,7 +51,7 @@ use super::export::{same_board, spelled};
 use super::import::Asking;
 use super::settled::{told_apart, Settled};
 use super::{clipped, data_verbatim, store_of, talk, Stop};
-use crate::args::{CommandLine, Usage, TREE_VARIABLE};
+use crate::args::{Command, CommandLine, Usage, TREE_VARIABLE};
 
 // ── how a read ends that gives nothing, or not all ────────────────────────
 
@@ -324,7 +324,8 @@ impl Reading {
         });
         // It holds for a path, whose root is then another.
         if let (Some(tree), None, true, true) = (&tree, &inside, in_a_folder, c.operands().first() != tree.as_ref()) {
-            let line = format!("This folder is that of another project than {tree}, so this line is read as outside of it, its path from the root of {tree}.");
+            let paths = if c.command == Command::Change { String::new() } else { format!(", its path from the root of {tree}") };
+            let line = format!("This folder is that of another project than {tree}, so this line is read as outside of it{paths}.");
             talk(&line);
             said.push(line);
         }
@@ -565,6 +566,25 @@ impl Reading {
             said.push(format!("An export into this folder was stopped, or still goes on: it was bringing the folder to {}, so the files here may be of two states. This answer is of what skep holds at {state}.", going.snapshot));
         } else if let Some(base) = config.base.as_ref().filter(|base| base.snapshot != *state) {
             said.push(format!("This folder holds another state than the one that was read: {}, by its record. `--at {}` reads that one.", base.snapshot, base.snapshot));
+        }
+        said
+    }
+
+    /// Returns what is to be said beside a change that is begun over `found`, the current
+    /// state: that the project is off its owner's list, and what the folder that the line
+    /// is typed in shows instead.
+    pub(super) fn beside_a_change(&self, found: &Found) -> Vec<String> {
+        let (tree, state) = (&found.acted.tree.address, &found.acted.snapshot);
+        let mut said = Vec::new();
+        if found.acted.notices.contains(&Notice::OffTheListing) {
+            said.push(format!("The owner of {tree} has taken it off their list."));
+        }
+        let Some(Inside { config, .. }) = &self.inside else { return said };
+        if let Some(going) = &config.going {
+            said.push(format!("An export into this folder was stopped, or still goes on: it was bringing the folder to {}, so the files here may be of two states. The change is over {state}.", going.snapshot));
+        } else if let Some(base) = config.base.as_ref().filter(|base| base.snapshot != *state) {
+            let is_older = base.position.zip(found.state.at()).is_some_and(|(shown, current)| shown < current);
+            said.push(format!("This folder shows {} state of the project, {}, by its record. The change is over the current one, {state}, and not over what this folder shows.", if is_older { "an older" } else { "another" }, base.snapshot));
         }
         said
     }

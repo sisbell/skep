@@ -50,7 +50,7 @@ pub mod said;
 pub mod since;
 pub mod uploads;
 
-pub(in crate::tree) mod digest;
+pub(crate) mod digest;
 mod statement;
 mod stopped;
 pub(in crate::tree) mod whole;

@@ -415,6 +415,8 @@ fn every_type_constant_is_the_tables_row_of_its_name() {
         ("T_TREE_DESIGNATION", frames::T_TREE_DESIGNATION, "tree-designation"),
         ("T_TITLE", frames::T_TITLE, "title"),
         ("T_AUTHOR", frames::T_AUTHOR, "author"),
+        ("T_STAGES_FOR", frames::T_STAGES_FOR, "stages-for"),
+        ("T_WORKS_ON", frames::T_WORKS_ON, "works-on"),
     ];
     let declared: Vec<&str> = include_str!("frames.rs")
         .lines()

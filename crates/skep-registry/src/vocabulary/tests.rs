@@ -18,7 +18,7 @@ const PATHS: &[&str] = &[
     "50", "54", "54.1", "54.1.1", "54.1.2", "54.2", "54.2.1", "54.2.2", "54.2.3", "54.3", "54.4",
     "55", "56", "57", "57.1",
     "57.2", "58", "58.1", "58.2", "58.3", "58.4", "58.5", "59", "60", "61", "63", "63.1", "63.2",
-    "63.3", "63.4", "63.5", "63.6", "64", "70", "71", "88", "89", "90", "91", "100", "101", "102", "102.1", "103", "104", "104.1", "105",
+    "63.3", "63.4", "63.5", "63.6", "64", "65", "65.1", "65.2", "70", "71", "88", "89", "90", "91", "100", "101", "102", "102.1", "103", "104", "104.1", "105",
 ];
 
 /// The ordinals the table must not name.
@@ -31,7 +31,8 @@ const PATHS: &[&str] = &[
 /// is the registration kind's, and the reserve's others name nothing), the
 /// ordinals under the registration no row takes yet — past its approval, past
 /// the request's two kinds and past the reply's three answers — the code-link
-/// family's `3.63.7`, held for uses until its pin, the proxy kind's `3.87`,
+/// family's `3.63.7`, held for uses until its pin, the own-work family's next
+/// kind `3.65.3` and the ordinal after it, `3.66`, the proxy kind's `3.87`,
 /// the test-only `3.90.1`, the file-metadata family's reserved `3.27.4`, the
 /// reader-state family's reserved `3.46.2`, the literary set's free `3.106`,
 /// and the unallocated ranges' first ordinals (`3.71` read-with now seeded
@@ -54,6 +55,8 @@ const NOT_SEEDED: &[&[u32]] = &[
     &[54, 2, 4],
     &[62],
     &[63, 7],
+    &[65, 3],
+    &[66],
     &[80],
     &[87],
     &[90, 1],
@@ -447,6 +450,42 @@ fn the_code_link_family_stands_at_3_63_with_its_words() {
         "in path order, between the steward's classification and the owner's line"
     );
     assert_eq!(definition_at(&commons_type(&[63, 7])), None, "uses: its pin held");
+}
+
+/// Checks that the own-work family stands at `3.65` with its words.
+///
+/// A board keeps a row as it was first given (LINK-TYPES-1021), so each is held
+/// word for word: neither kind says that a change is open, or landed, and each
+/// names its two ends by their own addresses (CODE-ORGANIZATION-1403). They
+/// stand under a parent of their own (CODE-ORGANIZATION-1211,
+/// CODE-ORGANIZATION-1212).
+#[test]
+fn the_own_work_family_stands_at_3_65_with_its_words() {
+    let rows: [(&[u32], &str, &str, &str); 3] = [
+        (
+            &[65],
+            "own-work",
+            "The own-work family's parent: where an account's own private work on a file tree stands — the draft it stages words in, and each change it began — each a kind under this one; a link typed at the parent itself is written by nothing.",
+            "from and to: as the rows under it say.",
+        ),
+        (
+            &[65, 1],
+            "stages-for",
+            "The private draft in which an account stages words for a file tree, homed in that draft.",
+            "from: the draft, by its own address; to: the tree, by its own address.",
+        ),
+        (
+            &[65, 2],
+            "works-on",
+            "A change of a file tree, by the private document that says what belongs to it, whatever became of the change; homed in the draft in which its maker stages words for that tree.",
+            "from: the change's document, by its own address; to: the tree, by its own address.",
+        ),
+    ];
+    for (ordinals, name, purpose, endsets) in rows {
+        let row = definition_at(&commons_type(ordinals)).unwrap_or_else(|| panic!("3.{ordinals:?}: a row"));
+        assert_eq!((row.name, row.purpose, row.endsets), (name, purpose, endsets));
+    }
+    assert_eq!(vocabulary().iter().filter(|row| row.ordinals[0] == 65).count(), rows.len(), "the family is the rows held above");
 }
 
 /// Checks that the tree-state family stands at `3.31` with its words.

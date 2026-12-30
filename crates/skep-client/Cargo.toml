@@ -91,6 +91,8 @@ merge = ["acting", "dep:sha2"]
 # And A STATE, WRITTEN OUT: `tree::export` writes a state of a tree into a
 # folder and brings that folder up to date, setting aside what somebody else
 # wrote in its way, and writes nothing on a board.
+# And A CHANGE OF A PROJECT, BEGUN, the `change` module: its private document, its
+# links to the project, and what its maker is told before; it publishes nothing.
 # And A FILE THAT IS NOT TEXT, the `media` module: it sends one by the board's
 # media upload, hashed from the bytes this client holds, finds what was sent
 # and not placed, and fetches one back held to its cell. It stands here for
@@ -98,7 +100,7 @@ merge = ["acting", "dep:sha2"]
 # tree.
 # OFF BY DEFAULT, as `search` and `merge` are: it reads content, which the
 # default build of the library does not. The `skep` command turns it on, for
-# its import and its export. Implies `acting`: a link's form gives the body a signer signs.
+# its import, its export and its `change new`. Implies `acting`: a link's form gives the body a signer signs.
 # Its dependencies of its own are `skep-git`, the one start of git; `sha1`,
 # git's id of a file; and `unicode-normalization`, which tells a name that is not in NFC.
 # The parser of a cell, and `blake3`, the hash a cell carries and a wide folder

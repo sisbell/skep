@@ -91,7 +91,8 @@ The third, `media`, moves A FILE THAT IS NOT TEXT,
 which a board keeps whole beside its journal with a cell in a document in its
 place (`skep-cell`, which `acting` links): it sends one and fetches one back, writes nothing into a
 document, and knows nothing of a tree. The import sends by it, and the tree's
-reader and the export fetch by it:
+reader and the export fetch by it. The fourth, `change`, begins a change of a
+project in private and finds it again, for the `skep` command's `change new`:
 
 | module | holds |
 |---|---|
@@ -114,7 +115,40 @@ reader and the export fetch by it:
 | `tree::export` | a state of a tree written into a folder: `export(board, reads, &Wanted, seat, filesystem) → Answer`, into a new or an empty folder, or into the tree's working folder, brought from what stands there to the state; it plans every write and removal, tries on the folder's own filesystem what the state needs of it, and has every file staged before it touches one; puts each in its place by an exchange, sets aside whole what somebody else wrote and stands in the way (`Kept`, with its base), leaves an edited file that nothing new is written over, enters what it did batch by batch, looks at every path once more, and moves the folder's base last, so that a run killed anywhere, and the next one too, is finished by one left alone; takes out what came back while it ran at a path that was to go; is refused before any write at a file or a folder that the system lets nobody move, and by a board that lacks what the folder's record names; it tells of every copy set aside that still stands, whichever run set it aside; `prove(board, reads, tree, names, folder, filesystem)`, a state written out before its snapshot stands, with no record left; `halted` and `turned_away`, the answer of a line that ended before the board was asked, `record_refused` the words over a record that is not gone by; `Seat`, what whoever runs it is told; and `Answer`, with its `Ending`, its `exit_code()`, `Next`, `rows` and `document()`, the files set aside each with the acts that bring it in (`Row`, `Act`) |
 | `tree::plan` | `plan(source, &Terms, Told, published, &Bounds) → Plan`: the record of a first import, its statement among it, its editions, its pieces' addresses and what goes by upload, worked out with nothing sent, refused past a bound with the bound and the count (`Past`); `Told`, what a board answered, or the reason it did not; `Ground`, what stands on the board that the act bears on; what the check for secrets found in all that would come in, the names among it, `matches`, `not_judged` and `not_looked_into`, what a line of the owner's lets pass, `let_pass`, and `stops()`, whether it stops the act; and the plan as it is printed, `rows`, `sentence`, `found`, `before_the_act` and `document`, no secret in a name spelled, with `said::row` and `said::line`, a listed tree's; and, of what is to be published, and of a private import that another account would read at once, `Plan::digest`, by which a yes to exactly this plan is given, or why there is none. Its parts: `public`, what is said before a commit or a folder is published, over what `Publishing` holds, the projects that may be this one (`Other`, `Stands`) and the newest look among it; `folder`, how a folder stands to HEAD's commit and what it is once it is published; `editions`, the record's words and where they are cut, with `EditionBound::read`, the bound a board gives by `publish_cost`; `uploads`, each stored file's content once, held to what the account has left; `addresses`, the test for an e-mail address |
 | `tree::import` | the import of a folder or a commit, as a private tree or a published one: `import(board, &Wanted, seat, filesystem) → Answer`, which checks, shows its plan, sends the files, writes the tree, reads it back against the source and gives it a state last, or goes on with one that stopped (`Act::Continue`) or ends at its plan (`Act::Plan`), judged as the act would be; a folder that a person's keys stand in it refuses before the board is asked for anything (`Seat::key_stores`), and a publishing as the space that an account keeps for its agents before anything is sent; a published one waits for a yes to exactly its plan, a word that a person types (`Word`) or the plan's digest in `Wanted::yes`, signs each public write by `Opened::signer`, proves the project in a folder of its own before it has a state, and says of each end what is public (`Public`), by what this run made and what it read of an earlier one, and of what was not read that it was not; a folder's words are all gathered before one is public, a file that changes ahead of its own ends the run with none public, and the folder is left with its record; one that holds what HEAD does not is refused, but by `Wanted::allow_dirty`; a private one waits for the same yes where another account would read it at once (`Word::IsRead`); each secret found, and each value its owner lets pass, told where the plan is shown and in the answer however a private one ended; `abandon(board, &Stopped, yes, &Settings, seat)`, one given up, a published one under a yes of its own, with what stays (`Stays`); `without_a_kind`, the answer of a line that names no kind, which finds the project that was made of the folder and writes a lost record of it again, and `turned_away`, the answer of a line that ended before the board was asked; `Seat`, whoever runs it: their session, the secrets their key store holds, where their key stores stand, what they are shown and told, whether they interrupted it, the yes to a publication, and whether to end the uploads that take every place; and `Answer`, with its `Ending`, its `exit_code()`, `Next`, each as a line that can be typed (`line_of`), each file that was `Sent` with what is known of where it lies (`Lies`), and `document()`, which holds every line of the screen, those of the caller's own among them where it gives them by `behind` or `with`; and `WAITS`, what a run says that waits for another |
+| `change` | a change of a project, begun in private: `plan(board, token, reader, account, found, title) → Plan`, all that its maker is told before, refused in a look and where the current state's record names a branch; `Plan::read_at_once_by`, for whom the start waits for a yes, and `Plan::digest`; `begin(board, token, reader, plan) → Begun`, whose last write is the link that lists the change; `open(reader, account, tree) → Vec<Open>`, the changes that an account has open there; `staging_draft`, the draft that its new words are typed in; `stages_for` and `works_on`, the two links, each `→ Form`; and `read(reader, address) → Kept`, a change that this build knows whole, with `Kept::enter`, the one write into its document |
+| `change::document` | the form of a change's document, `Document {state, title, files}`: `values`, what it holds, and `of`, which reads it whole or names the `Fault` (*The document of a change*, below) |
 | `tree::typed` | the lines that an import, a list of trees and an export hand on to be typed, each from any folder: `Typed`, over a folder's whole path and a commit's id, with the `Settings` that stand behind each and what else the run goes by (`Besides`), which a line for a folder with no record of skep's names too; `for_another`, a line for somebody else, who is given the board where they reach it and nothing else; `makes`, `goes_on`, `gives_up`, `trees` and the rest; and `pattern_of`, the pattern that leaves one path out |
+
+## The document of a change
+
+A change has one private document (CODE-ORGANIZATION-1122), which holds composite
+values alone, a position each. Each is one JSON object that opens with its `type`,
+its members in this order and no other. The first is the head:
+
+| member | JSON type | what it says |
+|---|---|---|
+| `type` | string | `works-on` |
+| `schema` | number | `1` |
+| `state` | string | the state that the change is over, by its snapshot's address |
+| `title` | object | where its title stands in the maker's staging draft: `address`, a string, the first position, and `width`, a number, how many |
+
+Behind it stands one entry for each file that the change edits:
+
+| member | JSON type | what it says |
+|---|---|---|
+| `type` | string | `file` |
+| `file` | string | the file's own document in the project, by its address |
+| `draft` | string | the private draft that holds the file as the change has it |
+| `position` | number | the position of the board at which that draft stood |
+
+```json
+{"type":"works-on","schema":1,"state":"1.0.1.0.64.0.2.9","title":{"address":"1.0.1.0.70.0.1.1","width":13}}
+{"type":"file","file":"1.0.1.0.66","draft":"1.0.1.0.72","position":412}
+```
+
+A build that meets another kind, schema, member or value, a file or a draft twice, or
+a value spelled in another way writes nothing in that change and names what it met
+(CODE-ORGANIZATION-1128). An addition is another schema.
 
 ## Features
 
@@ -149,8 +183,9 @@ reader and the export fetch by it:
   the `meta` module, the links that name them. OFF by default so the default
   build reads no project's names and no file; the `skep` command turns it on
   for its import and its export, and the crate's own tests through the self dev-dependency.
-  And the `media` module, a file that is not text sent to a board and fetched
-  back. Its own dependencies are `blake3`, `skep-git`, the one start of git,
+  And the `change` module, a change of a project begun in private, which its
+  `change new` runs; and the `media` module, a file that is not text sent to a
+  board and fetched back. Its own dependencies are `blake3`, `skep-git`, the one start of git,
   `sha1`, git's id of a file, and `unicode-normalization`, with `sha2` beside
   `merge`; it links no crate of the daemon's. The parser of a cell,
   `skep-cell`, which the daemon reads by too, comes with `acting`: every build

@@ -261,6 +261,10 @@
 //!   And the export: `tree::export` writes a state into a folder and brings
 //!   that folder up to date, and sets aside what somebody else wrote in its
 //!   way. The `skep` command's `import`, `trees` and `export` run them.
+//! * `change` — a change of a project, begun in private: its own document, whose form
+//!   `change::document` spells; its two links to the project; the changes that an
+//!   account has open there; and what its maker is told before one is begun. The
+//!   `skep` command's `change new` runs it.
 //!
 //! No async runtime, no HTTP crate, no argument-parsing crate (§1.1's
 //! dependency paragraph). The fence (§1.1): this crate reads no content save
@@ -270,8 +274,8 @@
 //! `Board::op` is a general frame pipe for its embedders. The fence is a
 //! statement about the default build: the `search` module, off by default,
 //! is §4e's consumer and makes its reads only where an embedder turns the
-//! feature on, as the frontend's shell does; and the `media`, `meta` and
-//! `tree` modules, off by default too, read a project's names and files, on a
+//! feature on, as the frontend's shell does; and the `media`, `meta`,
+//! `tree` and `change` modules, off by default too, read a project's names and files, on a
 //! board or on the disk, only where an embedder turns theirs on.
 
 #![forbid(unsafe_code)]
@@ -317,6 +321,8 @@ pub mod history;
 #[cfg(feature = "merge")]
 pub mod merge;
 
+#[cfg(feature = "tree")]
+pub mod change;
 #[cfg(feature = "tree")]
 pub mod media;
 #[cfg(feature = "tree")]

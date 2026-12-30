@@ -21,17 +21,17 @@ const SHARED: [(&str, &str, fn(Command) -> bool); 6] = [
     ("--key <path>", "one key file, in the place of the store's (env SKEP_KEY)", reads_a_key_file),
     ("--principal <n>", "the principal (env SKEP_PRINCIPAL); else the store's one at the board", reads_the_principal),
     ("--label <text>", "a byline, the name of the device's key", |command| matches!(command, Command::Keygen | Command::Rotate | Command::Accept | Command::Register)),
-    ("--json", "one JSON document on stdout", |command| matches!(command, Command::Verify | Command::Health | Command::Fingerprint | Command::Resolve | Command::Import | Command::Trees | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Export)),
+    ("--json", "one JSON document on stdout", |command| matches!(command, Command::Verify | Command::Health | Command::Fingerprint | Command::Resolve | Command::Import | Command::Trees | Command::ListTree | Command::ReadLines | Command::EditText | Command::Diff | Command::Change | Command::Export)),
 ];
 
 pub(super) fn reads_a_key_file(command: Command) -> bool {
     use Command::*;
-    matches!(command, Session | Verify | Bind | Fingerprint | Merge | Share | Restore | Deposit | Register | Approve | Deny | SetPolicy | Import | Trees | ListTree | ReadLines | EditText | Diff | Export | Allow | Accept)
+    matches!(command, Session | Verify | Bind | Fingerprint | Merge | Share | Restore | Deposit | Register | Approve | Deny | SetPolicy | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Export | Allow | Accept)
 }
 
 pub(super) fn reads_the_principal(command: Command) -> bool {
     use Command::*;
-    matches!(command, Session | Verify | Enroll | Recover | Retire | Rotate | Handoff | Hire | Merge | Share | Restore | Import | Trees | ListTree | ReadLines | EditText | Diff | Allow | Export | Bind | Claim | Deposit | Approve | Deny | SetPolicy)
+    matches!(command, Session | Verify | Enroll | Recover | Retire | Rotate | Handoff | Hire | Merge | Share | Restore | Import | Trees | ListTree | ReadLines | EditText | Diff | Change | Allow | Export | Bind | Claim | Deposit | Approve | Deny | SetPolicy)
 }
 
 /// What stands ahead of the import's own part: a line to type for each thing that

@@ -1,4 +1,4 @@
-//! The thirty-three commands, one file each beneath this one, and what they
+//! The thirty-four commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -25,8 +25,9 @@
 //! thirtieth, the paths of a tree (SOURCE-CLIENT-1159), `read-lines`, the
 //! thirty-first, the lines of one file (SOURCE-CLIENT-1155), `edit-text`, the
 //! thirty-second, exact words of a draft put in the place of others
-//! (SOURCE-CLIENT-1160), and `diff`, the thirty-third, what a draft changed
-//! (SOURCE-CLIENT-1154) — each a `pub fn` that
+//! (SOURCE-CLIENT-1160), `diff`, the thirty-third, what a draft changed
+//! (SOURCE-CLIENT-1154), and `change`, the thirty-fourth, a change of a project
+//! begun (SOURCE-CLIENT-1139) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -57,6 +58,7 @@ mod accept;
 mod allow;
 mod approve;
 mod bind;
+mod change;
 mod claim;
 mod deny;
 mod deposit;
@@ -94,6 +96,7 @@ pub use accept::accept;
 pub use allow::allow;
 pub use approve::approve;
 pub use bind::bind;
+pub use change::change;
 pub use claim::claim;
 pub use deny::deny;
 pub use deposit::deposit;

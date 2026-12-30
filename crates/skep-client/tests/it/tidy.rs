@@ -429,23 +429,23 @@ fn no_file_of_the_merge_names_the_history_module() {
     assert!(faults.is_empty(), "the restore rides the merge, never the merge the restore; these lines name `history`:\n{}", faults.join("\n"));
 }
 
-/// Checks that `media`, `meta` and `tree` compile only under the `tree`
+/// Checks that `change`, `media`, `meta` and `tree` compile only under the `tree`
 /// feature, which nothing turns on by default.
 ///
 /// The library's default build reads no content but credential records
-/// (`src/lib.rs`), and these three read a project's names and its files. Each
+/// (`src/lib.rs`), and these four read a project's names and its files. Each
 /// stands behind the feature on its own `mod` line. The manifest leaves the
 /// feature out of `default` and out of every other feature, so an embedder
 /// gets them by its name alone; it implies `acting`, whose signed body a
 /// link's form gives. The gate's `--features tree` check proves that the
 /// library compiles with it alone; this one that a build without it holds
-/// none of the three.
+/// none of the four.
 #[test]
-fn the_tree_meta_and_media_modules_compile_only_under_the_tree_feature_which_is_off_by_default() {
+fn the_tree_meta_media_and_change_modules_compile_only_under_the_tree_feature_which_is_off_by_default() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    for module in ["media", "meta", "tree"] {
+    for module in ["change", "media", "meta", "tree"] {
         assert!(root.join(format!("src/{module}.rs")).is_file(), "src/{module}.rs: the module this check reads has moved");
         let declared = format!("pub mod {module};");
         let at = lines.iter().position(|l| l.trim() == declared).unwrap_or_else(|| panic!("src/lib.rs declares `{declared}`: the declaration this check reads has moved"));

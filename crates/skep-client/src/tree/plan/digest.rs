@@ -28,32 +28,32 @@ use crate::hex;
 use crate::tree::home::Listed;
 
 /// The fields of one act's digest, taken one after another.
-pub(in crate::tree) struct Digest(Vec<Vec<u8>>);
+pub(crate) struct Digest(Vec<Vec<u8>>);
 
 impl Digest {
     /// Begins the digest of the act called `act`.
-    pub(in crate::tree) fn of(act: &str) -> Digest {
+    pub(crate) fn of(act: &str) -> Digest {
         Digest(vec![act.as_bytes().to_vec()])
     }
 
     /// Takes the next field.
-    pub(in crate::tree) fn field(&mut self, bytes: impl AsRef<[u8]>) {
+    pub(crate) fn field(&mut self, bytes: impl AsRef<[u8]>) {
         self.0.push(bytes.as_ref().to_vec());
     }
 
     /// Takes a number as a field.
-    pub(in crate::tree) fn number(&mut self, number: u64) {
+    pub(crate) fn number(&mut self, number: u64) {
         self.field(number.to_be_bytes());
     }
 
     /// Takes a list: how many there are, and then each by `each`.
-    pub(in crate::tree) fn list<T>(&mut self, of: impl ExactSizeIterator<Item = T>, mut each: impl FnMut(&mut Digest, T)) {
+    pub(crate) fn list<T>(&mut self, of: impl ExactSizeIterator<Item = T>, mut each: impl FnMut(&mut Digest, T)) {
         self.number(of.len() as u64);
         of.for_each(|one| each(self, one));
     }
 
     /// Takes what may not be there, told apart from what is empty.
-    pub(in crate::tree) fn maybe(&mut self, bytes: Option<impl AsRef<[u8]>>) {
+    pub(crate) fn maybe(&mut self, bytes: Option<impl AsRef<[u8]>>) {
         match bytes {
             Some(bytes) => {
                 self.number(1);
@@ -70,7 +70,7 @@ impl Digest {
     }
 
     /// Returns the digest, as a line gives it.
-    pub(in crate::tree) fn end(self) -> String {
+    pub(crate) fn end(self) -> String {
         let fields: Vec<&[u8]> = self.0.iter().map(Vec::as_slice).collect();
         hex::encode(blake3::hash(&framed(STATEMENT_TAG, &fields)).as_bytes())
     }
@@ -87,6 +87,10 @@ pub(in crate::tree) const LOOKS: &str = "import --private";
 
 /// The act of the going on with one that stopped.
 pub(in crate::tree) const LOOKS_ON: &str = "import --private --continue";
+
+/// The act of a change that is begun hidden, where another account would read
+/// it at once.
+pub(crate) const BEGINS_A_CHANGE: &str = "change new --hidden";
 
 /// The act of the giving up of one.
 pub(in crate::tree) const GIVES_UP: &str = "import --abandon";

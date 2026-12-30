@@ -74,16 +74,16 @@ fn document(r: &Run) -> Value {
 
 /// A claimed PERMISSIVE board (the bare session mints the drafts), its
 /// store, and the two accounts the claimant shares with.
-struct Rig {
+pub struct Rig {
     _daemon: Skepd,
-    origin: String,
-    store: PathBuf,
-    board: Board,
-    bare: Token,
+    pub origin: String,
+    pub store: PathBuf,
+    pub board: Board,
+    pub bare: Token,
 }
 
 impl Rig {
-    fn new(dir: &Path) -> Rig {
+    pub fn new(dir: &Path) -> Rig {
         let daemon = spawn(&dir.join("board"), true);
         let origin = origin(daemon.port());
         let store = dir.join("store");
@@ -115,7 +115,7 @@ impl Rig {
 
     /// `skep share --board … --dir …` with `extra`; `--principal` omitted,
     /// the store's one binding standing in for it.
-    fn share(&self, extra: &[&str]) -> Run {
+    pub fn share(&self, extra: &[&str]) -> Run {
         let mut args = vec!["share", "--board", &self.origin, "--dir", s(&self.store)];
         args.extend_from_slice(extra);
         skep(&args, &[], None)
@@ -143,7 +143,7 @@ impl Rig {
     }
 
     /// The committed head, for "nothing written".
-    fn position(&self) -> u64 {
+    pub fn position(&self) -> u64 {
         self.board.health().unwrap().log_position()
     }
 }

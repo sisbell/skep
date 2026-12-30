@@ -16,7 +16,7 @@
 //! (SOURCE-CLIENT-1159), or `read-lines`, the thirty-first
 //! (SOURCE-CLIENT-1155), or `edit-text`, the thirty-second
 //! (SOURCE-CLIENT-1160), or `diff`, the thirty-third (SOURCE-CLIENT-1154),
-//! and is judged against `GRAMMAR`, one
+//! or `change`, the thirty-fourth (SOURCE-CLIENT-1139), and is judged against `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
 //! row, a flag of another command's, a missing value, a value that is
 //! empty or is itself one of the grammar's flags, a second value of a flag
@@ -149,9 +149,9 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the thirty-three commands: the verb a command line opens with.
+/// One of the thirty-four commands: the verb a command line opens with.
 ///
-/// The thirty-three are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The thirty-four are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -177,8 +177,9 @@ fn clipped(text: &str) -> &str {
 /// `list-tree`, the thirtieth (SOURCE-CLIENT-1159: the paths of a tree),
 /// `read-lines`, the thirty-first (SOURCE-CLIENT-1155: the lines of a file),
 /// `edit-text`, the thirty-second (SOURCE-CLIENT-1160: exact words of a draft put
-/// in the place of others), and `diff`, the thirty-third (SOURCE-CLIENT-1154: what
-/// a draft changed).
+/// in the place of others), `diff`, the thirty-third (SOURCE-CLIENT-1154: what
+/// a draft changed), and `change`, the thirty-fourth (SOURCE-CLIENT-1139: a change
+/// of a project begun).
 /// A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
@@ -217,6 +218,7 @@ pub enum Command {
     ReadLines,
     EditText,
     Diff,
+    Change,
 }
 
 impl Command {
@@ -256,6 +258,7 @@ impl Command {
             Command::ReadLines => "read-lines",
             Command::EditText => "edit-text",
             Command::Diff => "diff",
+            Command::Change => "change",
         }
     }
 }
@@ -297,7 +300,7 @@ const PATH: &str = "<path>";
 /// this program prints over such a folder has to be one that it reads.
 const PATHS: [&str; 4] = [FOLDER, "--dir", "--key", "--proof"];
 
-/// The `skep` command's line: one of the thirty-three, and its flags.
+/// The `skep` command's line: one of the thirty-four, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -418,12 +421,12 @@ const NO_COMMIT: &str = "`--at <state>` names a state, by its address or by a po
 /// What a label is, where nothing takes one.
 const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
 
-/// The grammar: the thirty-three commands, each with its flags and its forms.
+/// The grammar: the thirty-four commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
 /// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`,
-/// `read-lines`, `edit-text` and `diff`, each with the flags
+/// `read-lines`, `edit-text`, `diff` and `change`, each with the flags
 /// §2.2 gives it and `HELP` documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -478,7 +481,9 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// the project, and `--at`; and `read-lines`' is its operand, the path or an
 /// address, and `--tree`, `--at` and `--lines`, once each; `edit-text`'s is its operand, the draft, and
 /// `--old` with `--new`, whose value alone of all may be empty, apart from
-/// `--edits`; and `diff`'s is its operand, the draft, and `--since`. An operand is the one argument
+/// `--edits`; `diff`'s is its operand, the draft, and `--since`; and `change`'s is its
+/// operand, what is done, and `-m`, the title, `--tree`, `--for`, `--yes` and
+/// `--hidden`. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
 /// required at `merge`, a reader at `share`, both flags at `restore`, the board
@@ -488,7 +493,7 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 33] = [
+const GRAMMAR: [Row<Command>; 34] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -735,6 +740,20 @@ const GRAMMAR: [Row<Command>; 33] = [
         switches: &[],
         forms: &[Form::Instead("--draft", "the draft is typed as the first argument"), Form::Instead("--at", "`--since <address>` names what the draft is compared with"), Form::Instead("--label", NO_LABEL)],
     },
+    // `--for` is taken so that the refusal can say that it is not built.
+    Row {
+        command: Command::Change,
+        operands: &["new"],
+        once: &["-m", "--tree", "--for", "--yes"],
+        repeated: &[],
+        switches: &["--hidden"],
+        forms: &[
+            Form::Joined("--yes", "it names the statement that it answers, as `--yes=<digest>`, by the digest that is given with it"),
+            Form::Instead("--at", "a change is begun over the project's current state"),
+            Form::Instead("--name", "the title is given by `-m <title>`"),
+            Form::Instead("--label", NO_LABEL),
+        ],
+    },
     // No `--yes`: it would be a word an agent gives itself (SOURCE-CLIENT-1689).
     Row {
         command: Command::Allow,
@@ -746,7 +765,7 @@ const GRAMMAR: [Row<Command>; 33] = [
     },
 ];
 
-/// The help text: the thirty-three commands and the flags each takes.
+/// The help text: the thirty-four commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// above, documented beside it.
@@ -1227,6 +1246,47 @@ usage: skep <command> [flags]
                as where no version is known to compare with, and where whoever
                reads the output goes away; 4 where no answer came
                It writes nothing; no person door
+  change       begin a change of a project, in private: skep change new
+               --hidden -m <title>, in the project's folder or with --tree
+               <project>. A change is one piece of work on the project's files,
+               and the place that later edits of them go into. The title says
+               what it is for, in one line
+               --hidden is required: nobody else is told of the change, not its
+               title, nor whose it is. Without it a change is one that everybody
+               sees from its start, and with --for it names the issue that it is
+               for: neither is built yet, and each is refused, with the line that
+               works
+               It is over the project's current state, also where your folder
+               shows an older one. The folder is not touched, and is not in the
+               change
+               Before it writes it says the title, the project and the account
+               whose name the change bears; the changes that you have open there
+               already, of which the new one holds nothing; who can read it all
+               the same: the accounts above and beneath yours, every agent of
+               yours among them, whoever runs the board, and each account that
+               you shared your whole account with. Where there is one of those it
+               waits for the word begin, typed at a terminal, or for
+               --yes=<digest>, the digest that it gives
+               What it cannot do yet: this build edits nothing in a change,
+               shows none, seals none and lands none. Until a later build does,
+               it stays a private draft
+               It is refused in a private look, where the project follows a git
+               branch, and where its import has not ended
+               What it prints is begun and the address of the change, by which
+               later commands name it. The same line typed again begins another
+               What it reads: six requests to open and close a session, some
+               twenty of the project, its state and your account, and three for
+               each change that you have open there; and it writes four times,
+               the first time in a project six. A board that is busy, which it
+               says by a 503 of any name but index_failed, is asked again at
+               every request, three times, after 200, 500 and 1000 milliseconds.
+               Where no answer comes to a write, the same request goes out once
+               more: the board takes it once at most
+               It ends 0 where the change is begun; 1 where the board refuses;
+               2 where the line is wrong or names no project; 3 where skep
+               refuses, and where it waits for a yes; 4 where no answer came: it
+               says that no change was begun, or that this is not known
+               It publishes nothing; no person door
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
                <draft>, or a file's or a folder's path; you never type the
@@ -1254,7 +1314,7 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         fingerprint, merge, share, restore, deposit,
                         register, approve, deny, set-policy, import,
                         trees, list-tree, read-lines, edit-text, diff,
-                        export, allow and accept --reprint, an anchor file
+                        change, export, allow and accept --reprint, an anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -1265,9 +1325,9 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         session, verify, enroll, recover, retire, rotate,
                         handoff, hire, merge, share, restore, import,
                         trees, list-tree, read-lines, edit-text, diff,
-                        allow and export (at an
+                        change, allow and export (at an
                         import's plan beside a board alone; at export,
-                        list-tree, read-lines, edit-text and diff in a
+                        list-tree, read-lines, edit-text, diff and change in a
                         working folder, the one its record names where omitted) — where omitted, the store's one binding at the
                         board (a store that has hired holds its agents'
                         lines too, and then names its own); at bind, the
@@ -1282,11 +1342,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         already holds one; refused at import, where --name
                         names the tree, and refused at export, whose folder
                         is typed; refused at list-tree,
-                        refused at read-lines, refused at edit-text and
-                        refused at diff, which name nothing)
+                        refused at read-lines, refused at edit-text,
+                        refused at diff and refused at change, which name nothing)
   --json                one JSON document on stdout (verify, health,
                         fingerprint, resolve, import, trees, list-tree,
-                        read-lines, edit-text, diff, export; merge, share, restore and allow print one always, so the flag
+                        read-lines, edit-text, diff, change, export; merge, share, restore and allow print one always, so the flag
                         changes nothing there)
   --version             this program's version and the commit it was
                         built from, the one that a record it writes names;
@@ -1462,6 +1522,12 @@ flags (a flag beats its env variable; a variable set empty is unset):
             draft; else the version that the draft was made from)
             [--board <origin>] (as at edit-text)  [--principal <n>]
             [--key <path>]
+  change:   new  --hidden  -m <title> (one line)  [--tree <project>] (its address,
+            as trees lists it; in its folder the folder's own; else env
+            SKEP_TREE)  [--yes=<digest>] (the yes to what is said, where another
+            account would read the change at once)  [--for <issue>] (not built
+            yet)  [--board <origin>] (in a project's folder the board its record
+            names)  [--principal <n>]  [--key <path>]
   allow:    <draft> (its address), or <path> (a file or a folder here), or
             <path> --git <revision> (as that commit stores it, from the
             repository's root)  [--lines <n> | <n>-<m>] (the values that
@@ -1492,7 +1558,7 @@ talk. A retirement's confirmation is typed at the terminal, and allow's
 too, and no --yes stands for either. share takes a bare --yes, for a share, a
 privash or a revoke off a terminal; import takes --yes=<digest>, for a
 published import, its --continue and its --abandon, and for a private one
-that another account would read at once, and never a bare one.
+that another account would read at once, as change does, and never a bare one.
 Any flag's value may be joined to it by a =, as --board=<origin>.
 ";
 
@@ -1624,7 +1690,7 @@ fn parse_under<C: Copy + fmt::Display>(
     };
     while let Some(arg) = argv.next() {
         let at = row.operands.get(line.operands.len()).filter(|_| !arg.as_encoded_bytes().starts_with(b"-"));
-        let (arg, joined) = split_at_the_sign(arg);
+        let (arg, joined) = split_at_the_sign(arg, row.once);
         let arg = path(at.copied().unwrap_or_default(), arg)?;
         let flag = arg.as_str();
         if joined.is_some() && (["--help", "-h", "--version"].contains(&flag) || grammar.every.contains(&flag) || row.switches.contains(&flag)) {
@@ -1712,17 +1778,18 @@ fn or_a_path(operands: &[&str], arg: &str) -> String {
     if operands.contains(&PATH) && arg.starts_with('-') { format!(". A file called so is typed `{}`", shell_word(&format!("./{arg}"))) } else { String::new() }
 }
 
-/// Returns how words are given that are spelled as a flag of skep's, at the two
+/// Returns how words are given that are spelled as a flag of skep's, at the three
 /// flags that take any words; nothing at any other.
 fn or_joined(once: &[&str], arg: &str, value: &str) -> String {
-    if once.contains(&"--old") && ["--old", "--new"].contains(&arg) { format!(". Words that read so are joined by a `=`: `{arg}={value}`") } else { String::new() }
+    if ["--old", "--new", "-m"].iter().any(|flag| *flag == arg && once.contains(flag)) { format!(". Words that read so are joined by a `=`: `{arg}={value}`") } else { String::new() }
 }
 
-/// Parts an argument that opens as a flag does at its first `=`, where it has one.
-fn split_at_the_sign(arg: OsString) -> (OsString, Option<OsString>) {
+/// Parts an argument that opens as a flag does at its first `=`, where it has one: one
+/// of two dashes, or one of one that is of `once`, the command's own that take a value.
+fn split_at_the_sign(arg: OsString, once: &[&str]) -> (OsString, Option<OsString>) {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let bytes = arg.as_bytes();
-    match bytes.iter().position(|byte| *byte == b'=').filter(|_| bytes.starts_with(b"--")) {
+    match bytes.iter().position(|byte| *byte == b'=').filter(|at| bytes.starts_with(b"--") || once.iter().any(|flag| flag.as_bytes() == &bytes[..*at])) {
         Some(at) => (OsString::from_vec(bytes[..at].to_vec()), Some(OsString::from_vec(bytes[at + 1..].to_vec()))),
         None => (arg, None),
     }

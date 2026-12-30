@@ -29,7 +29,7 @@ use crate::common::{origin, s, skep, spawn, tree};
 /// A board its owner claimed through the library, on an ENFORCING daemon:
 /// the owner's store holds their device key, their line and the agent
 /// space's.
-fn claimed(board_origin: &str, store: &Path, anchors: &Path) -> Board {
+pub fn claimed(board_origin: &str, store: &Path, anchors: &Path) -> Board {
     let board = Board::new(Origin::parse(board_origin).unwrap(), PlainHttp::new());
     let store = FileStore::open(store);
     store.generate(Some(Label::new("owner laptop").unwrap())).unwrap();
@@ -41,7 +41,7 @@ fn claimed(board_origin: &str, store: &Path, anchors: &Path) -> Board {
 
 /// An agent's host through the binary: `skep keygen --payload` into a store
 /// of its own. Answers the record it printed and the key's fingerprint.
-fn agent_keygen(store: &Path, label: &str) -> (String, String) {
+pub fn agent_keygen(store: &Path, label: &str) -> (String, String) {
     let r = skep(&["keygen", "--label", label, "--payload", "--dir", s(store)], &[], None);
     assert_eq!(r.code, 0, "{r:?}");
     assert!(r.err.contains("Where it is an AGENT's working key: hand this payload to the owner hiring the agent, who runs `skep hire --payload`"), "keygen names the hire's arm: {}", r.err);
@@ -116,7 +116,7 @@ fn hire_is_a_person_door_and_refuses_without_a_terminal() {
 }
 
 /// One hire through the library, as the owner at a terminal makes it.
-fn hired(board: &Board, owner: &Path, payload: &str, custody: &Path) -> Hired {
+pub fn hired(board: &Board, owner: &Path, payload: &str, custody: &Path) -> Hired {
     let mut person = Scripted::new(vec![Script::LabelDefault, Script::LabelDefault, Script::Confirm(true)]);
     let opts = HireOptions {
         principal: 1,

@@ -38,8 +38,10 @@
 //! in a tree (commons-map decision 11 (a)) — `3.63` its parent, written by
 //! nothing, with six kinds under it, `3.63.1` fixes, `3.63.2` concerns,
 //! `3.63.3` tests, `3.63.4` explains, `3.63.5` guides and `3.63.6`
-//! found-while; and `3.64` allow-line, the owner's line past the check for
-//! secrets, which `allow_line.rs` spells.
+//! found-while; `3.64` allow-line, the owner's line past the check for
+//! secrets, which `allow_line.rs` spells; and the own-work family, where an
+//! account's own private work on a file tree stands — `3.65` its parent,
+//! written by nothing, with `3.65.1` stages-for and `3.65.2` works-on.
 //!
 //! **What it does not.** The reserved ordinals of `3.22` to `3.29` and
 //! `3.46` to `3.49`
@@ -1009,6 +1011,32 @@ const SPELLINGS: &[Spelling] = &[
         purpose: "The owner's line past the check for secrets: an account's owner lets one exact \
                   value be published, named by a keyed fingerprint and never spelled.",
         endsets: "from: the record's atom, in the account's first document; to: empty.",
+    },
+    // The own-work family: where an account's own work on a file tree stands,
+    // as links in a private draft of its own.
+    Spelling {
+        ordinals: &[65],
+        name: "own-work",
+        purpose: "The own-work family's parent: where an account's own private work on a file \
+                  tree stands — the draft it stages words in, and each change it began — each a \
+                  kind under this one; a link typed at the parent itself is written by nothing.",
+        endsets: "from and to: as the rows under it say.",
+    },
+    Spelling {
+        ordinals: &[65, 1],
+        name: "stages-for",
+        purpose: "The private draft in which an account stages words for a file tree, homed in \
+                  that draft.",
+        endsets: "from: the draft, by its own address; to: the tree, by its own address.",
+    },
+    Spelling {
+        ordinals: &[65, 2],
+        name: "works-on",
+        purpose: "A change of a file tree, by the private document that says what belongs to it, \
+                  whatever became of the change; homed in the draft in which its maker stages \
+                  words for that tree.",
+        endsets: "from: the change's document, by its own address; to: the tree, by its own \
+                  address.",
     },
     // ── the presentation tier (3.70–3.79): layout (LM 4/54) ─────────────
     Spelling {

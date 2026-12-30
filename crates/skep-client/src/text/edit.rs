@@ -69,7 +69,9 @@
 //!   `stands_already` (`has_it`). `cat` made `cat and dog` stands once in its
 //!   own result, and typed again would else be written twice;
 //! * where the old words are not there, `new_at` names the lines at which the
-//!   new ones stand, five at most;
+//!   new ones stand, five at most; and where the old words stand more than once,
+//!   the lines at which this edit may have put them (`made_at`), as `red` made
+//!   `a red and red` does;
 //! * where the board's word on the write was lost, the draft is read once more
 //!   (`read_back`). It is `edited` where the draft reads as the edit leaves it,
 //!   and `answer_lost` else, whatever the change feed's row says: another program
@@ -364,6 +366,21 @@ fn lines_with(text: &Text, words: &str) -> Vec<u64> {
     text.places(words.as_bytes(), 5).into_iter().map(|ordinal| line_of(text, ordinal)).collect()
 }
 
+/// Returns the lines at which `text` reads as `pair` leaves a text, of the first
+/// five places of its new words.
+///
+/// It is so where the old words, put back at that place, stand once in all of the
+/// text: the pair would then have gone in there.
+fn made_at(text: &Text, pair: &Pair<'_>) -> Vec<u64> {
+    let (old, new) = (pair.old.as_bytes(), pair.new.as_bytes());
+    let went_in = |place: &u64| {
+        let mut earlier = text.clone();
+        earlier.splice(*place, new.len(), old);
+        matches!(earlier.find(old), Found::Once(_))
+    };
+    text.places(new, 5).into_iter().filter(went_in).map(|place| line_of(text, place)).collect()
+}
+
 /// Returns the edit as the rows of a comparison: `before` the draft as read,
 /// and `after` as the edit leaves it, of `pieces`.
 fn compared(before: &Text, after: &Text, pieces: &Pieces<'_>) -> Option<(Vec<String>, bool)> {
@@ -454,8 +471,12 @@ pub fn prepare<'a>(doc: &str, read: Read, pairs: &[Pair<'a>], to: To) -> Result<
         Ok(plan) => plan,
         Err(mut answer) => {
             // `text` is as the pairs before the one that failed leave it.
-            if let (Some(pair), "not_found", To::Person) = (answer.value["pair"].as_u64().and_then(|k| pairs.get(k as usize)), answer.value["cause"].as_str().unwrap_or_default(), to) {
-                answer.value["new_at"] = json!(lines_with(&text, pair.new));
+            if let (Some(pair), To::Person) = (answer.value["pair"].as_u64().and_then(|k| pairs.get(k as usize)), to) {
+                match answer.value["cause"].as_str() {
+                    Some("not_found") => answer.value["new_at"] = json!(lines_with(&text, pair.new)),
+                    Some("not_unique") => answer.value["new_at"] = json!(made_at(&text, pair)),
+                    _ => {}
+                }
             }
             return Err(answer);
         }

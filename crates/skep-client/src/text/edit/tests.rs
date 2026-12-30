@@ -58,6 +58,29 @@ fn an_edit_that_a_draft_lacks_is_not_taken_for_one_it_has() {
     assert!(!has_it(DOC, &same, &same, &[], &[Pair { old: "a", new: "a" }]), "no change is none that it has");
 }
 
+/// Returns the lines that a person is told, where `old` is to be made `new` in a
+/// draft that reads `now` and holds `old` more than once.
+fn told(now: &str, old: &str, new: &str) -> Value {
+    let read = Read { text: text_of(json!([{"content": now}])), as_of: READ_AT };
+    let answer = prepare(DOC, read, &[Pair { old, new }], To::Person).expect_err("old words that stand more than once").value;
+    assert_eq!(answer["cause"], "not_unique", "{answer}");
+    answer["new_at"].clone()
+}
+
+/// Where the new words hold the old ones more than once, an edit that is made is
+/// told by its line when it is typed again.
+///
+/// It is not told where the old words would stand more than once without it too:
+/// the edit was never made there, since it would have been refused.
+#[test]
+fn an_edit_whose_new_words_hold_the_old_twice_is_told_where_it_stands() {
+    assert_eq!(told("one\na red and red door\n", "red", "a red and red"), json!([2]));
+    assert_eq!(told("red red", "red", "red red"), json!([1]));
+    for (now, new) in [("a red door, a red wall", "a red and red"), ("red, or a red and red door", "a red and red"), ("red red blue", "blue"), ("red red", "")] {
+        assert_eq!(told(now, "red", new), json!([]), "{now}");
+    }
+}
+
 /// The rows of an edit show what went beside what came, whole.
 #[test]
 fn an_edits_rows_show_what_went_and_what_came() {

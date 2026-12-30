@@ -365,7 +365,7 @@ fn an_edit_that_is_cut_off_is_told_as_the_draft_stands() {
     let stand = Stand::new();
     let (board, token) = stand.past_the_door();
     let reads = |draft: &str| text(&board, &token, draft);
-    for (old, new) in [("red door", "blue door"), ("red door", "red door and a bell"), ("red", "(red)")] {
+    for (old, new) in [("red door", "blue door"), ("red door", "red door and a bell"), ("red", "(red)"), ("red", "a red and red")] {
         let after = TEXT.replacen(old, new, 1);
         // The answer lost: it is asked for again, by the same frame, and is in.
         let draft = typed(&board, &token, TEXT);

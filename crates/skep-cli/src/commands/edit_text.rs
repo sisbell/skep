@@ -30,7 +30,8 @@
 //! to the write, the same request goes out once more, which is said, and then the
 //! draft is read: it is told as in only where the draft reads so. Else it is said
 //! not to be known, exit 4. A line that is typed again puts nothing in twice: the
-//! old words are gone, or the draft reads as the edit leaves it, and that is said.
+//! old words are gone, or stand more than once by the edit itself, or the draft
+//! reads as the edit leaves it, and that is said.
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -199,6 +200,9 @@ pub(super) fn refused(draft: &str, pairs: &[(String, String)], answer: &Value, n
     let now = if k > 0 { ", as the pairs before it leave it" } else { "" };
     let lines = |member: &str| answer[member].as_array().into_iter().flatten().map(Value::to_string).collect::<Vec<String>>();
     let at = |lines: &[String]| format!("{} {}", if lines.len() == 1 { "line" } else { "lines" }, lines.join(", "));
+    // Of an edit that may be in already, where its new words stand.
+    let new_at = lines("new_at");
+    let there = if new_at.is_empty() { String::new() } else { format!(" The new words stand there already, at {}: where this line was typed before, it is in.", at(&new_at)) };
     if !answer["refusal"].is_null() {
         let code = answer["cause"].as_str().unwrap_or_default();
         return Unread::by_the_board(match code {
@@ -209,14 +213,13 @@ pub(super) fn refused(draft: &str, pairs: &[(String, String)], answer: &Value, n
     }
     Unread::refused(match answer["cause"].as_str().unwrap_or_default() {
         "published" => format!("{draft} is published, and what is published stays as it is, for good: an edit is of a private draft. {nothing}"),
-        "not_found" => {
-            let new_at = lines("new_at");
-            let there = if new_at.is_empty() { String::new() } else { format!(" The new words stand there already, at {}: where this line was typed before, it is in.", at(&new_at)) };
-            format!("{of}the old words stand 0 times in {draft}{now}: {old}. {nothing}{there}")
+        "not_found" => format!("{of}the old words stand 0 times in {draft}{now}: {old}. {nothing}{there}"),
+        "not_unique" => {
+            let more = if there.is_empty() { "Give more of the words around the one that is meant." } else { "Where another edit is meant, give more of the words around the old ones." };
+            format!("{of}the old words stand {} times in {draft}{now}, and are to stand once: {old}. {nothing}{there} {more}", answer["count"])
         }
-        "not_unique" => format!("{of}the old words stand {} times in {draft}{now}, and are to stand once: {old}. {nothing} Give more of the words around the one that is meant.", answer["count"]),
         "crosses_atom" => format!("{of}the old words stand in {draft}{now} only across something that is no text, at position {}: {old}. {nothing}", answer["ordinal"].as_str().unwrap_or("?")),
-        "stands_already" => format!("{draft} reads already as this edit leaves it, at {}: where this line was typed before, it is in. {nothing} Where the words are to go in once more, give more of the words around them.", at(&lines("new_at"))),
+        "stands_already" => format!("{draft} reads already as this edit leaves it, at {}: where this line was typed before, it is in. {nothing} Where the words are to go in once more, give more of the words around them.", at(&new_at)),
         "arrangement_moved" => format!("{}. {nothing} The same line can be typed again.", cause_of(answer)),
         _ => format!("{}. {nothing}", cause_of(answer)),
     })

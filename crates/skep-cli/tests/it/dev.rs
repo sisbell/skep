@@ -1210,6 +1210,7 @@ fn spawn_also_at(dir: &Path, also: &[String]) -> Skepd {
             .collect();
         opts
     };
+    crate::common::seeded::lay(dir);
     let sd = embed(dir, 0, configured, MediaOptions::default(), DEFAULT_WORKERS)
         .unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
     sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));

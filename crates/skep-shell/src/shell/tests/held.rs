@@ -1805,7 +1805,7 @@ fn probe_answers_the_halt_the_daemon_event_said() {
 /// behind a held line says nothing until a write is held for it).
 #[test]
 fn a_head_that_will_not_read_is_told_before_any_write_and_probe_answers_it() {
-    let (dir, sd) = daemon();
+    let (dir, sd) = unclaimed_daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let store = dir.path().join("store");
     let (library, bare) = claim_with_the_head_refused(&sd, &origin, &store);
@@ -1917,7 +1917,7 @@ fn claim_with_the_head_refused(sd: &Skepd, origin: &str, store: &Path) -> (Board
 #[test]
 fn a_burst_held_while_the_head_will_not_read_survives_a_relaunch_and_is_sent_once_it_reads() {
     use sha2::{Digest, Sha256};
-    let (dir, sd) = daemon();
+    let (dir, sd) = unclaimed_daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let store = dir.path().join("store");
     let (library, bare) = claim_with_the_head_refused(&sd, &origin, &store);
@@ -2127,7 +2127,7 @@ fn a_second_shell_is_told_another_shells_store_at_the_open_and_at_each_edge() {
 /// a lock A holds).
 #[test]
 fn two_windows_across_a_boards_two_locks_leave_one_writer_and_never_none() {
-    let (dir, sd) = daemon();
+    let (dir, sd) = unclaimed_daemon();
     let origin = format!("http://127.0.0.1:{}", sd.port());
     let store = dir.path().join("store");
     let (library, bare) = claim_with_the_head_refused(&sd, &origin, &store);

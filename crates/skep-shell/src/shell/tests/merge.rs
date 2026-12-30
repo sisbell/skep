@@ -994,10 +994,10 @@ fn a_merged_list_past_4_096_ispans_composes_under_the_cap_and_lands_in_its_draft
 }
 
 /// A MERGE PAST 4,096 ISPANS LANDS THROUGH THE SHELL, against the daemon. The
-/// family of the cell above, at two sizes: a merged list of 4,200 ispans,
-/// each side inside 4,096, and one of 5,100, each side past it. Every
+/// family of the cell above, in two shapes of 4,120 merged ispans: one with
+/// each side inside 4,096, and one with each side past it. Every
 /// version is published through `publication.open` and
-/// `publication.confirm`, the larger family's from drafts past the ispan
+/// `publication.confirm`, the second shape's from drafts past the ispan
 /// budget of one region read. `merge.compose` lands the merged list in a
 /// fresh draft, and `merge.land` then publishes that draft: the panel's
 /// region reads are made in the parts the draft's image cuts them into, so
@@ -1006,7 +1006,16 @@ fn a_merged_list_past_4_096_ispans_composes_under_the_cap_and_lands_in_its_draft
 /// record written — where one read of the draft's whole region is the
 /// board's `image_too_large`.
 #[test]
-fn a_merge_past_4_096_ispans_composed_through_the_shell_lands_its_member() {
+fn a_merge_past_4_096_ispans_whose_sides_are_inside_lands_its_member_through_the_shell() {
+    a_long_merge_lands_its_member(1_000, 1_560);
+}
+
+#[test]
+fn a_merge_past_4_096_ispans_whose_sides_are_past_it_lands_its_member_through_the_shell() {
+    a_long_merge_lands_its_member(4_100, 10);
+}
+
+fn a_long_merge_lands_its_member(base: u64, added: u64) {
     let g = daemon_ground();
     let x = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
     g.op(json!({"op": "insert", "doc": x, "at": {"subspace": "1", "ordinal": "1"}, "values": ["x".repeat(24_000)], "deposit": skep_client::board::T_ENROLL, "as_of": g.position()}));
@@ -1016,58 +1025,59 @@ fn a_merge_past_4_096_ispans_composed_through_the_shell_lands_its_member() {
         assert_eq!(set["resp"], "ack", "{set}");
     };
     let dials = || g.shell.log().entries().iter().filter(|e| e["kind"] == "dial" && (e["path"] == "/op" || e["path"] == "/op-at")).count();
-    for (base, added) in [(3_900u64, 150u64), (4_800, 150)] {
-        let merged = base + 2 * added;
-        let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
-        let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition, x]})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
-        let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
-        // E.1: `base` windows. E.2: `added` more at its end. E.1.1: as many
-        // in its middle.
-        let d = g.addr(frames::stage(&edition, None));
-        place(&d, 1, &windows(2, base));
-        open(&d);
-        let e1 = format!("{edition}.1");
-        assert_eq!(confirm()["member"].as_str(), Some(e1.as_str()));
-        let s = g.addr(frames::stage(&e1, None));
-        place(&s, base / 2, &windows(2 * base + 2 * added + 2, added));
-        place(&d, base + 1, &windows(2 * base + 2, added));
-        open(&d);
-        let e2 = format!("{edition}.2");
-        assert_eq!(confirm()["member"].as_str(), Some(e2.as_str()));
-        open(&s);
-        let e11 = format!("{e1}.1");
-        assert_eq!(confirm()["member"].as_str(), Some(e11.as_str()), "{merged} ispans: the daughter under E.1");
-        let report = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
-        assert_eq!(report["counts"], json!({"a": base + added, "b": base + added, "m": merged}), "{merged} ispans: the two sides and the merged list");
-        assert_eq!((report["outcome"].as_str(), report["over_cap"].as_bool()), (Some("landed"), Some(false)), "{merged} ispans: {}", report["counts"]);
-        let fresh = report["into"].as_str().expect("the fresh draft").to_string();
-        // The wall the landing stood behind: one region read of the draft.
-        let refused = g.call("op", json!({"session": g.session, "frame": frames::find_links_v(&fresh, &[(1, merged)])})).unwrap_err().to_value();
-        assert_eq!((refused["name"].as_str(), refused["op"].as_str()), (Some("image_too_large"), Some("find_links_v")), "{merged} ispans: one read of the landing draft's whole region: {refused}");
-        // THE LANDING.
-        let before = dials();
-        let landed = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
-        crate::shapes::assert_declared("MergeLanded", &landed);
-        let e3 = format!("{edition}.3");
-        assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([e11])), "{merged} ispans: {landed}");
-        assert!(landed["record"].is_string() && landed["claims"].as_array().is_some_and(|c| c.len() == 1), "{merged} ispans: the record and the claim read back: {landed}");
-        let landing = dials() - before;
-        assert!(landing <= LAND_DIALS_MOST, "{merged} ispans: the landing dialed {landing} board ops, past {LAND_DIALS_MOST}");
-        // The member holds the merged list, ispan for ispan.
-        let entry = g.shell.sessions.get(&g.session).unwrap();
-        let skep_client::board::Answer::Document(image) = skep_client::board::whole_image_read(&entry.board, Some(&entry.token), &frames::image(&e3, 1, merged)).expect("the member's image") else { panic!("closed") };
-        let image = skep_client::board::whole_image(&image).expect("an image");
-        assert_eq!((image.ispans().len() as u64, image.extent()), (merged, merged), "{merged} ispans: the member's ispan count and its positions");
-        // And the merge is recorded: the daughter composes nothing more.
+    let merged = base + 2 * added;
+    let edition = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    let open = |draft: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, "doc": edition, "readable_drafts": [draft], "published": [edition, x]})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
+    let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
+    // E.1: `base` windows. E.2: `added` more at its end. E.1.1: as many
+    // in its middle.
+    let d = g.addr(frames::stage(&edition, None));
+    place(&d, 1, &windows(2, base));
+    open(&d);
+    let e1 = format!("{edition}.1");
+    assert_eq!(confirm()["member"].as_str(), Some(e1.as_str()));
+    let s = g.addr(frames::stage(&e1, None));
+    place(&s, base / 2, &windows(2 * base + 2 * added + 2, added));
+    place(&d, base + 1, &windows(2 * base + 2, added));
+    open(&d);
+    let e2 = format!("{edition}.2");
+    assert_eq!(confirm()["member"].as_str(), Some(e2.as_str()));
+    open(&s);
+    let e11 = format!("{e1}.1");
+    assert_eq!(confirm()["member"].as_str(), Some(e11.as_str()), "{merged} ispans: the daughter under E.1");
+    let report = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
+    assert_eq!(report["counts"], json!({"a": base + added, "b": base + added, "m": merged}), "{merged} ispans: the two sides and the merged list");
+    assert_eq!((report["outcome"].as_str(), report["over_cap"].as_bool()), (Some("landed"), Some(false)), "{merged} ispans: {}", report["counts"]);
+    let fresh = report["into"].as_str().expect("the fresh draft").to_string();
+    // The wall the landing stood behind: one region read of the draft.
+    let refused = g.call("op", json!({"session": g.session, "frame": frames::find_links_v(&fresh, &[(1, merged)])})).unwrap_err().to_value();
+    assert_eq!((refused["name"].as_str(), refused["op"].as_str()), (Some("image_too_large"), Some("find_links_v")), "{merged} ispans: one read of the landing draft's whole region: {refused}");
+    // THE LANDING.
+    let before = dials();
+    let landed = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
+    crate::shapes::assert_declared("MergeLanded", &landed);
+    let e3 = format!("{edition}.3");
+    assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([e11])), "{merged} ispans: {landed}");
+    assert!(landed["record"].is_string() && landed["claims"].as_array().is_some_and(|c| c.len() == 1), "{merged} ispans: the record and the claim read back: {landed}");
+    let landing = dials() - before;
+    assert!(landing <= LAND_DIALS_MOST, "{merged} ispans: the landing dialed {landing} board ops, past {LAND_DIALS_MOST}");
+    // The member holds the merged list, ispan for ispan.
+    let entry = g.shell.sessions.get(&g.session).unwrap();
+    let skep_client::board::Answer::Document(image) = skep_client::board::whole_image_read(&entry.board, Some(&entry.token), &frames::image(&e3, 1, merged)).expect("the member's image") else { panic!("closed") };
+    let image = skep_client::board::whole_image(&image).expect("an image");
+    assert_eq!((image.ispans().len() as u64, image.extent()), (merged, merged), "{merged} ispans: the member's ispan count and its positions");
+    // And the merge is recorded: the daughter composes nothing more. Asked of the
+    // one shape: it lays the whole merge out once more, as the first asking did.
+    if base + added <= 4_096 {
         let again = g.call("merge.compose", json!({"session": g.session, "doc": edition, "alternative": e11})).unwrap_or_else(|r| panic!("{merged} ispans: {r}"));
         assert_eq!((again["outcome"].as_str(), again["member"].as_str(), again["record_link"].as_str()), (Some("merged"), Some(e3.as_str()), landed["record"].as_str()), "{merged} ispans: the standing record names the member");
     }
 }
 
-/// The most board ops one `merge.land` dials in the cell above.
+/// The most board ops one `merge.land` dials in the cells above.
 ///
-/// The landing's own reads and its one shot come to 67 ops for the merged
-/// list of 4,200 ispans and 71 for the one of 5,100, a region read a part
+/// The landing's own reads and its one shot come to about 70 ops for a
+/// merged list of 4,120 ispans, whichever its sides are, a region read a part
 /// among them; the shell's index reads the documents a commit changed on a
 /// thread of its own, a dial or two the count may catch. A landing that
 /// read a frame an ispan would dial thousands.

@@ -41,6 +41,10 @@ use skep_client::{Origin, Token};
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skepd::{embed, AuthOptions, Daemon, MediaOptions, Skepd, Step, DEFAULT_WORKERS};
 
+/// The daemon suite's own: a fresh board whose registry is seeded already.
+#[path = "../../../skepd/tests/it/common/seeded.rs"]
+mod seeded;
+
 // ── a self-owned temp dir (kept dependency-free) ────────────────────────
 
 pub struct TempDir(PathBuf);
@@ -89,6 +93,7 @@ fn spawn_signing_at(dir: &Path, port: u16, signed: impl Fn(u16) -> String) -> Sk
         opts.configured = vec![skepd::Origin::parse(&signed(port)).expect("a canonical origin")];
         opts
     };
+    seeded::lay(dir);
     let daemon = embed(dir, port, configured, MediaOptions::default(), DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
     daemon.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     daemon

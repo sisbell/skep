@@ -76,6 +76,9 @@ mod history;
 mod merge;
 mod modes;
 mod publication;
+/// The daemon suite's own: a fresh board whose registry is seeded already.
+#[path = "../../../skepd/tests/it/common/seeded.rs"]
+mod seeded;
 mod text;
 mod unsettled;
 
@@ -94,6 +97,7 @@ fn spawn_at(dir: &Path, local_trust: bool, port: u16) -> Skepd {
         opts.configured = vec![skepd::Origin::parse(&format!("http://127.0.0.1:{port}")).unwrap()];
         opts
     };
+    seeded::lay(dir);
     let sd = embed(dir, port, own, MediaOptions::default(), DEFAULT_WORKERS).expect("the daemon starts");
     sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     sd
@@ -103,10 +107,57 @@ fn spawn_at(dir: &Path, local_trust: bool, port: u16) -> Skepd {
 ///
 /// Bound in one pattern, `let (dir, sd) = daemon();`, the daemon drops
 /// before its directory: a pattern's bindings drop last first.
+///
+/// Its board is claimed: a copy of the one that
+/// [`a_claimed_board_opens_to_the_store_that_claimed_it`] made ([`seeded`]).
+/// The store that claimed it stands once [`claim_board`] has put it where
+/// a test wants it. A test that claims a board itself takes
+/// [`unclaimed_daemon`].
 fn daemon() -> (TempDir, Skepd) {
+    let dir = TempDir::new().unwrap();
+    lay_claimed(dir.path());
+    let sd = spawn(&dir.path().join("board"), true);
+    (dir, sd)
+}
+
+/// Returns a fresh directory and the daemon over an unclaimed board in it.
+fn unclaimed_daemon() -> (TempDir, Skepd) {
     let dir = TempDir::new().unwrap();
     let sd = spawn(&dir.path().join("board"), true);
     (dir, sd)
+}
+
+/// Where [`lay_claimed`] leaves the store that claimed the board, beside it.
+const LAID: &str = "laid";
+
+/// Lays a claimed board at `dir`'s `board`, and beside it, out of the way,
+/// what claimed it.
+fn lay_claimed(dir: &Path) {
+    let laid = dir.join(LAID);
+    seeded::lay_made_by("shell::tests::a_claimed_board_opens_to_the_store_that_claimed_it", &laid);
+    std::fs::rename(laid.join("board"), dir.join("board")).unwrap();
+}
+
+/// Checks a claimed board started again, at another port, opens to its store.
+///
+/// It is also the test that makes the board of [`lay_claimed`].
+#[test]
+fn a_claimed_board_opens_to_the_store_that_claimed_it() {
+    if let Some(at) = seeded::made_at() {
+        let sd = spawn(&at.join("board"), true);
+        let origin = format!("http://127.0.0.1:{}", sd.port());
+        claim_board(&origin, &at.join("store"));
+        sd.shutdown();
+        seeded::note_where_it_was_claimed(&at, &origin);
+        return;
+    }
+    let (dir, sd) = daemon();
+    let (origin, store) = claimed(&dir, &sd);
+    let (shell, lines) = open_shell(&origin, &store, SessionMode::Signed { principal: 1 });
+    let board = shell.board_references().remove(0);
+    shell.call("session", &json!({"board": board})).unwrap_or_else(|r| panic!("{r}\n{}", lines.lock().unwrap().join("\n")));
+    shell.shutdown();
+    sd.shutdown();
 }
 
 /// A suite's ground over a [`daemon`] of its own: it reads as that ground.
@@ -329,7 +380,18 @@ fn notebook_shell_in(control: &Arc<Control>, store: &Path, session_mode: Session
 /// The board at `origin` claimed by the store at `store` through a
 /// bare-mode shell's own `claim` call — the mode names the session kind,
 /// not the walk's.
+///
+/// Beside a board that [`daemon`] laid, the store that claimed it is moved to
+/// `store`, its claim said to be made at `origin`, and no walk is run.
 fn claim_board(origin: &str, store: &Path) {
+    let laid = store.with_file_name(LAID);
+    if laid.join("store").is_dir() {
+        let beside = |store: &Path| PathBuf::from(format!("{}-anchors", store.display()));
+        std::fs::rename(beside(&laid.join("store")), beside(store)).unwrap();
+        std::fs::rename(laid.join("store"), store).unwrap();
+        seeded::claimed_at(&laid, store, &beside(store), origin);
+        return;
+    }
     let (shell, lines) = open_shell(origin, store, SessionMode::Bare { principal: 1 });
     let seen = Arc::new(Mutex::new(Vec::new()));
     let answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), seen);

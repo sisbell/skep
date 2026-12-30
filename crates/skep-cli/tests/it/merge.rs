@@ -155,6 +155,9 @@ pub(crate) fn addr(text: &str) -> Address {
 /// notebook arm is a person door the binary refuses without a terminal):
 /// the store holds the device key, whose fingerprint is answered.
 fn claim_board(board_origin: &str, store: &Path, anchors: &Path) -> Fingerprint {
+    if crate::common::claimed_already(board_origin, store, anchors) {
+        return FileStore::open(store).list().unwrap()[0].fingerprint;
+    }
     let board = Board::new(Origin::parse(board_origin).unwrap(), PlainHttp::new());
     let store = FileStore::open(store);
     let fp = store.generate(Some(Label::new("notebook").unwrap())).unwrap().0;
@@ -209,6 +212,7 @@ pub(crate) struct Rig {
 
 impl Rig {
     pub(crate) fn new(dir: &Path) -> Rig {
+        crate::common::lay_claimed(dir);
         let daemon = spawn(&dir.join("board"), true);
         let origin = origin(daemon.port());
         let store = dir.join("store");

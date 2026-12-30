@@ -277,8 +277,9 @@ fn no_way_publishes_a_gap_that_nobody_settled_and_each_publishes_a_settled_one()
 /// merge was withdrawn from, a merge made anew since, a side that quotes, a second copy of
 /// the line in the merged draft, and lines that were moved together: none hides it, and none
 /// stops it once it is settled.
-#[test]
-fn a_gap_is_met_wherever_its_words_were_quoted_copied_or_moved() {
+///
+/// The ways are gone through by a third of them a test.
+fn met_wherever_its_words_stand(third: usize) {
     let (g, _) = published_ground();
     let line = |doc: &str| {
         let text = words(&g, doc);
@@ -470,7 +471,7 @@ fn a_gap_is_met_wherever_its_words_were_quoted_copied_or_moved() {
             land()
         })),
     ];
-    for (way, go) in &ways {
+    for (way, go) in ways.iter().skip(third).step_by(3) {
         for settled in [false, true] {
             let before = g.position();
             let answer = go(settled);
@@ -491,6 +492,21 @@ fn a_gap_is_met_wherever_its_words_were_quoted_copied_or_moved() {
             }
         }
     }
+}
+
+#[test]
+fn a_gap_is_met_wherever_its_words_were_quoted_copied_or_moved_a_first_third() {
+    met_wherever_its_words_stand(0);
+}
+
+#[test]
+fn a_gap_is_met_wherever_its_words_were_quoted_copied_or_moved_a_second_third() {
+    met_wherever_its_words_stand(1);
+}
+
+#[test]
+fn a_gap_is_met_wherever_its_words_were_quoted_copied_or_moved_a_last_third() {
+    met_wherever_its_words_stand(2);
 }
 
 /// A gap that is settled in the merge that stands in the draft is not asked a second time
@@ -1230,21 +1246,33 @@ fn stopped_and_then_out(g: &Ground, way: &str, draft: &str, form: Value) {
 /// merge leaves the place to a choice, though one side alone has words there. Quoted out of
 /// the merged draft it goes out by no way until somebody chooses, and then as it stands.
 #[test]
-fn what_a_side_took_out_is_asked_wherever_the_place_was_quoted() {
+fn a_line_that_a_side_took_out_is_asked_wherever_the_place_was_quoted() {
+    asked_wherever_it_was_quoted(TAKEN_OUT[0]);
+}
+
+#[test]
+fn words_that_a_side_took_out_are_asked_wherever_the_place_was_quoted() {
+    asked_wherever_it_was_quoted(TAKEN_OUT[1]);
+}
+
+#[test]
+fn the_last_line_that_a_side_took_out_is_asked_wherever_the_place_was_quoted() {
+    asked_wherever_it_was_quoted(TAKEN_OUT[2]);
+}
+
+fn asked_wherever_it_was_quoted((out, writes): (&'static str, (&'static str, &'static str))) {
     let (g, _) = published_ground();
-    for (out, writes) in TAKEN_OUT {
-        for first in [true, false] {
-            let (m, into) = taken_out(&g, out, writes, first);
-            let what = format!("{out:?} taken out by the {}", if first { "head" } else { "other" });
-            let page = g.addr(json!({"op": "create_new_document", "account": OWN}));
-            quote(&g, &page, 1, &into, 1, words(&g, &into).len());
-            stopped_and_then_out(&g, &format!("{what}, on a page of its own"), &page, json!({"mint": OWN}));
-            let draft = quoted_whole(&g, &m, &into);
-            let copy = stage(&g, &draft);
-            g.call("merge.withdraw", json!({"session": g.session, "draft": into})).unwrap_or_else(|r| panic!("{r}"));
-            for (way, draft) in [("in the page's place, the merge withdrawn", &draft), ("in a copy", &copy)] {
-                stopped_and_then_out(&g, &format!("{what}, {way}"), draft, json!({"mint": OWN}));
-            }
+    for first in [true, false] {
+        let (m, into) = taken_out(&g, out, writes, first);
+        let what = format!("{out:?} taken out by the {}", if first { "head" } else { "other" });
+        let page = g.addr(json!({"op": "create_new_document", "account": OWN}));
+        quote(&g, &page, 1, &into, 1, words(&g, &into).len());
+        stopped_and_then_out(&g, &format!("{what}, on a page of its own"), &page, json!({"mint": OWN}));
+        let draft = quoted_whole(&g, &m, &into);
+        let copy = stage(&g, &draft);
+        g.call("merge.withdraw", json!({"session": g.session, "draft": into})).unwrap_or_else(|r| panic!("{r}"));
+        for (way, draft) in [("in the page's place, the merge withdrawn", &draft), ("in a copy", &copy)] {
+            stopped_and_then_out(&g, &format!("{what}, {way}"), draft, json!({"mint": OWN}));
         }
     }
 }

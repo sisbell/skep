@@ -73,7 +73,13 @@ const COMMANDS: [&str; 35] = [
 /// A claimed board through the LIBRARY (the notebook arm is a person door
 /// the binary refuses without a terminal): the store holds the device key,
 /// the account's line and the agent space's persist-first line.
+///
+/// Where the board was laid claimed ([`crate::common::lay_claimed`]) the store
+/// is put there and no walk is run.
 pub(crate) fn claim_board(board_origin: &str, store: &Path, anchors: &Path) {
+    if crate::common::claimed_already(board_origin, store, anchors) {
+        return;
+    }
     FileStore::open(store).generate(Some(Label::new("notebook").unwrap())).unwrap();
     claim_under_the_key(board_origin, store, anchors);
 }

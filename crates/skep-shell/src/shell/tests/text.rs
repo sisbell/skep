@@ -1493,6 +1493,7 @@ fn a_diff_of_ispans_answers_the_rows_of_the_draft_that_arranges_them() {
         let by_position = frames.iter().filter(|frame| [&frame["doc"], &frame["specs"][0]["doc"]].iter().any(|doc| **doc == draft.as_str() || **doc == mark.as_str())).count();
         (of_the_diff, by_position)
     };
+    g.index_caught_up();
     let from = relay.frames().len();
     let answer = call("text.diff", json!({"session": g.session, "ispans": ispans, "since": mark}));
     crate::shapes::assert_declared("TextDiffed", &answer);

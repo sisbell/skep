@@ -22,6 +22,62 @@ use std::time::Duration;
 use skep_client::address::FIRST_ORDINARY_DOCUMENT;
 use skepd::{embed, AuthOptions, MediaOptions, Skepd, DEFAULT_WORKERS};
 
+/// The daemon suite's own: a fresh board whose registry is seeded already.
+#[path = "../../../skepd/tests/it/common/seeded.rs"]
+pub mod seeded;
+
+/// Where [`lay_claimed`] leaves the store that claimed the board, beside it.
+const LAID: &str = "laid";
+
+/// Lays a claimed board at `dir`'s `board`, no daemon at work over it yet, and
+/// beside it, out of the way, what claimed it: [`claimed_already`] puts that
+/// where a test wants it.
+///
+/// It is a copy of one that [`a_claimed_board_is_served_again`] made
+/// ([`seeded`]).
+pub fn lay_claimed(dir: &Path) {
+    let laid = dir.join(LAID);
+    seeded::lay_made_by("common::a_claimed_board_is_served_again", &laid);
+    std::fs::rename(laid.join("board"), dir.join("board")).expect("the test's own");
+}
+
+/// Returns whether the board served at `origin` was laid claimed beside `store`:
+/// the store that claimed it then stands there, with the claim's anchors at
+/// `anchors`, and says that it was claimed at `origin`.
+pub fn claimed_already(origin: &str, store: &Path, anchors: &Path) -> bool {
+    let laid = store.with_file_name(LAID);
+    if !laid.join("store").is_dir() {
+        return false;
+    }
+    std::fs::rename(laid.join("store"), store).expect("the test's own");
+    std::fs::rename(laid.join("anchors"), anchors).expect("the test's own");
+    seeded::claimed_at(&laid, store, anchors, origin);
+    std::fs::remove_dir_all(&laid).expect("the test's own");
+    true
+}
+
+/// A claimed board served again, at another port, is its store's.
+///
+/// It is also the test that makes the board of [`lay_claimed`].
+#[test]
+fn a_claimed_board_is_served_again() {
+    if let Some(at) = seeded::made_at() {
+        let sd = spawn(&at.join("board"), true);
+        crate::ceremonies::claim_board(&origin(sd.port()), &at.join("store"), &at.join("anchors"));
+        seeded::note_where_it_was_claimed(&at, &origin(sd.port()));
+        sd.shutdown();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    lay_claimed(dir.path());
+    let sd = spawn(&dir.path().join("board"), true);
+    let (at, store) = (origin(sd.port()), dir.path().join("store"));
+    crate::ceremonies::claim_board(&at, &store, &dir.path().join("anchors"));
+    let run = skep(&["verify", "--board", &at, "--dir", store.to_str().unwrap()], &[], None);
+    assert_eq!(run.code, 0, "{run:?}");
+    sd.shutdown();
+}
+
 pub fn spawn(dir: &Path, local_trust: bool) -> Skepd {
     spawn_also_at(dir, local_trust, &[])
 }
@@ -37,6 +93,7 @@ fn spawn_also_at(dir: &Path, local_trust: bool, also: &[String]) -> Skepd {
         opts.configured = std::iter::once(origin(port)).chain(also.iter().cloned()).map(|o| skepd::Origin::parse(&o).expect("a canonical origin")).collect();
         opts
     };
+    seeded::lay(dir);
     let sd = embed(dir, 0, configured, MediaOptions::default(), DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
     sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     sd

@@ -154,7 +154,7 @@ fn a_working_folder_names_its_own_settings_wherever_in_it_the_line_is_typed() {
     // leaves it, which is said.
     let run = in_folder(&stand, &src, &["1.0.1.0.99"], &[]);
     assert!(run.code == 3 && run.out == "refused\n" && run.err.contains(&tree) && run.err.contains("1.0.1.0.99") && run.err.contains("into a new folder"), "{run:?}");
-    let other = Stand::new();
+    let other = Stand::of_its_own();
     let run = in_folder(&other, &src, &["--board", &other.at], &[]);
     assert!(run.code == 3 && run.err.contains("so this line is run as outside of it") && run.err.contains("No tree is named"), "{run:?}");
     let run = in_folder(&other, &src, &["1.0.1.0.99", s(&out), "--board", &other.at], &[]);

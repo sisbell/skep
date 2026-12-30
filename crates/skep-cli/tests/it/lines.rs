@@ -126,7 +126,7 @@ fn a_line_goes_to_the_board_of_the_folder_that_it_names() {
 /// nothing goes there until the line names it.
 #[test]
 fn a_board_that_a_folders_record_alone_names_is_sent_nothing() {
-    let (theirs, mine) = (Stand::new(), Stand::new());
+    let (theirs, mine) = (Stand::of_its_own(), Stand::new());
     let folder = theirs.folder("a-gift", &[("a.txt", b"one\n")]);
     has(&theirs.import(&[s(&folder), "--private"]), "landed ", 0);
     let (of_theirs, of_mine) = (listening(&theirs), listening(&mine));

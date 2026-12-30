@@ -1847,6 +1847,12 @@ fn the_throwaway_store_is_removed_at_the_clean_stop_and_a_named_one_kept() {
 /// limit the connections held open exhaust, every accept past it fails at
 /// once and again; the provider says its listener's refusal once, keeps
 /// accepting, says when it accepts again once they close, and serves on.
+///
+/// The provider's own dials to its board take descriptors under the same limit. One
+/// that ends while the connections are held lets one of them in, and the next
+/// is refused: an edge back and an edge again, each said. So the lines are held
+/// to be the edges, a refusal and an acceptance in turn, however many there
+/// are, and never a line for each refused accept.
 #[cfg(unix)]
 #[test]
 fn a_listener_out_of_descriptors_says_so_once_and_when_it_accepts_again() {
@@ -1854,43 +1860,43 @@ fn a_listener_out_of_descriptors_says_so_once_and_when_it_accepts_again() {
     let sd = spawn(&dir.path().join("board"), true);
     let board = origin(sd.port());
     let provider = Provider::start_under(&["--board", &board, "--session", "bare", "--principal", "1", "--dir", s(&dir.path().join("store"))], Some(48));
-    let refused = "the provider's listener refused a connection: ";
+    let (refused, again) = ("the provider's listener refused a connection: ", "the provider's listener accepts connections again, after ");
+    // The listener's lines so far: of a refusal none, of an acceptance how
+    // many accepts were refused before it.
+    let edges = || -> Vec<Option<u64>> {
+        let talk = provider.talk();
+        let refusals = |line: &str| line.split(" s and ").nth(1).and_then(|rest| rest.split(' ').next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("the episode's refused accepts: {line}"));
+        let edges: Vec<Option<u64>> = talk.lines().filter(|line| line.contains(refused) || line.contains(again)).map(|line| line.contains(again).then(|| refusals(line))).collect();
+        assert!(edges.iter().enumerate().all(|(k, edge)| edge.is_some() == (k % 2 == 1)), "a refusal and an acceptance in turn, each said once:\n{talk}");
+        edges
+    };
     let mut held = Vec::new();
-    while !provider.talk().contains(refused) {
+    while edges().is_empty() {
         assert!(held.len() < 100, "{} connections held, and no accept refused:\n{}", held.len(), provider.talk());
         held.push(TcpStream::connect(("127.0.0.1", provider.port)).expect("the listener's queue takes the connect"));
         thread::sleep(Duration::from_millis(5));
     }
     // Every connection past the limit meets a refused accept — on every retry
-    // while it waits, where the platform keeps it queued; the line stands
-    // once.
+    // while it waits, where the platform keeps it queued; no line is said of
+    // it.
     for _ in 0..20 {
         held.push(TcpStream::connect(("127.0.0.1", provider.port)).expect("the listener's queue takes the connect"));
         thread::sleep(Duration::from_millis(15));
     }
     thread::sleep(Duration::from_millis(300));
-    assert_eq!(provider.talk().matches(refused).count(), 1, "{}", provider.talk());
+    edges();
     // The held connections closed, the next request is accepted and served,
     // and the edge back is said.
     drop(held);
     let deadline = Instant::now() + Duration::from_secs(30);
-    while provider.get("/bridge/log").0 != 200 {
-        assert!(Instant::now() < deadline, "the provider serves again:\n{}", provider.talk());
+    while provider.get("/bridge/log").0 != 200 || edges().last().is_none_or(Option::is_none) {
+        assert!(Instant::now() < deadline, "the provider serves again, and says so:\n{}", provider.talk());
         thread::sleep(Duration::from_millis(20));
     }
-    let said = talk_holding(&provider, &["the provider's listener accepts connections again"]);
-    assert_eq!(said.matches(refused).count(), 1, "{said}");
-    // The edge back carries the episode's size: its seconds, and the
-    // accepts refused across it — the one the first line said and those the
-    // twenty connections past it met, said on no line of their own.
-    let back = said.lines().find(|l| l.contains("the provider's listener accepts connections again")).unwrap();
-    let refusals: u64 = back
-        .split(" s and ")
-        .nth(1)
-        .and_then(|rest| rest.split(' ').next())
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("the episode's refused accepts: {back}"));
-    assert!(back.contains("accepts connections again, after ") && back.contains(" refused accepts") && refusals > 1, "{back}");
+    // Each edge back carries its episode's size: the accepts refused across
+    // it, the one the first line said and those said on no line of their own.
+    let sizes: Vec<u64> = edges().into_iter().flatten().collect();
+    assert!(sizes.iter().all(|size| *size >= 1) && sizes.iter().sum::<u64>() > sizes.len() as u64, "accepts refused past the ones that were said: {sizes:?}\n{}", provider.talk());
     assert_eq!(provider.stop(), 0);
     sd.shutdown();
 }

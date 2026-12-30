@@ -392,6 +392,7 @@ fn taking_none(dir: &Path) -> Skepd {
     };
     let mut media = MediaOptions::default();
     media.uploads = false;
+    crate::common::seeded::lay(dir);
     let daemon = embed(dir, 0, configured, media, DEFAULT_WORKERS).unwrap();
     daemon.wait_for_the_index(Duration::from_secs(60)).unwrap();
     daemon
@@ -584,17 +585,26 @@ pub struct Stand {
 
 impl Stand {
     pub fn new() -> Stand {
-        Stand::under_the_store(None)
+        Stand::under_the_store(None, true)
+    }
+
+    /// A board that shares nothing with another's, its claim made here: two
+    /// copies of one are the same board to whatever tells boards apart.
+    pub fn of_its_own() -> Stand {
+        Stand::under_the_store(None, false)
     }
 
     /// Another board, claimed under the key of this one's.
     pub fn another(&self) -> Stand {
-        Stand::under_the_store(Some(&self.store))
+        Stand::under_the_store(Some(&self.store), false)
     }
 
-    fn under_the_store(store: Option<&Path>) -> Stand {
+    fn under_the_store(store: Option<&Path>, laid: bool) -> Stand {
         let dir = tempfile::tempdir().unwrap();
         let judge: Arc<Mutex<Judge>> = Arc::new(Mutex::new(Box::new(|_, _| Passing::On)));
+        if laid {
+            crate::common::lay_claimed(dir.path());
+        }
         let (_daemon, at) = spawn_behind_a_door(&dir.path().join("board"), {
             let judge = Arc::clone(&judge);
             move |line, body| judge.lock().unwrap()(line, body)
@@ -801,7 +811,7 @@ fn the_last_line_run_again_on_another_board_makes_the_same_tree() {
 
     // A folder is one tree's, and this one is the first board's until its
     // record is moved out of it.
-    let two = Stand::new();
+    let two = Stand::of_its_own();
     let again = |stand: &Stand| {
         let mut shell = Command::new("/bin/sh");
         shell.args(["-c", &line.replacen("skep", &shell_word(env!("CARGO_BIN_EXE_skep")), 1)]).envs(settings(stand));

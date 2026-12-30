@@ -221,9 +221,8 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
 
     use crate::auth::policy::{publication_read_refusal, PublicationReadRefusal};
 
-    /// The maker's link-holding homes, and the wire's cap on one list: the
+    /// The wire's cap on one list: with the maker's link-holding homes, the
     /// entries' hold is their product.
-    const HOMES: usize = 16;
     const LIST: usize = 4096;
     assert_eq!(HOMES * LIST, MAX_PUBLICATION_ENTRY_READS, "the premise: sixteen homes of 4,096 entries are the entries' hold");
 
@@ -381,8 +380,8 @@ fn a_publications_reads_priced_past_the_budget_are_refused_ahead_of_the_lock() {
 }
 
 /// THE PRICE READ AND THE REFUSAL ARE ONE PRICE. A publication naming more
-/// daughters than the reads' budget holds, over the maker's one
-/// link-holding home, is refused ahead of the lock with every term named;
+/// daughters than the reads' budget holds, over the maker's sixteen
+/// link-holding homes, is refused ahead of the lock with every term named;
 /// the read door's `publish_cost` of the same members answers those terms
 /// figure for figure — the homes, each daughter an entry, the re-window's
 /// steps, the fence's stabs, a claim staged a daughter — beside the three
@@ -402,7 +401,7 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
     let (maker_id, maker) = board.maker;
     let draft = crate::codec::wire_address(&board.draft).expect("the draft's address");
     let home = crate::codec::wire_address(&board.home).expect("the home's address");
-    exec(&board.febe, maker, json!({"op": "make_link", "home": board.home, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
+    hold_links_in_sixteen(&board, maker, "1.0.1", &board.home, false);
     exec(&board.febe, maker, json!({"op": "insert", "doc": board.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["a"], "as_of": board.febe.log_position().0}));
     // The draft's one ispan, placed, and `daughters` members superseded.
     let members = |daughters: usize| {
@@ -424,8 +423,9 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
         let snap = board.engine.kernel().snapshot();
         publication_read_refusal(snap.world(), &Op::Publish { target, shot, places, also_places: Vec::new(), deposits }, maker_id)
     };
-    let over = MAX_PUBLICATION_READS;
-    let refusal = refused(over).expect("one home × the daughters, past the budget with the ispan's steps");
+    let over = MAX_PUBLICATION_READS / HOMES;
+    assert_eq!(over * HOMES, MAX_PUBLICATION_READS, "the premise: the homes times the daughters are the budget");
+    let refusal = refused(over).expect("the homes × the daughters, past the budget with the ispan's steps");
     let (price, as_of) = priced(over);
     assert_eq!(
         (price.homes, price.entries, price.rewindow, price.fence, price.by_reference, price.staged_bytes),
@@ -434,8 +434,8 @@ fn the_price_read_answers_the_figures_the_refusal_names_daughters_among_them() {
     );
     assert_eq!(price.units, 1, "and the read's seventh, no term of the refusal: the draft's one typed byte, one unit");
     assert_eq!((price.total(), ReadPrice::BUDGET, ReadPrice::ENTRY_BUDGET, ReadPrice::BYTE_BUDGET), (refusal.total, refusal.budget, refusal.entry_budget, refusal.byte_budget), "and its total and budgets");
-    assert!(refusal.entries_over() && refusal.reads_over() && price.entry_reads() == refusal.entry_reads(), "so many daughters over the one home are past the entries' hold and the reads' budget both, by the price's own judgment");
-    assert_eq!((price.homes, price.entries, price.rewindow, price.fence, price.by_reference), (1, over, 60, 1, 0), "each daughter an entry over the one home; the draft's one place, in a list of one leaf; its fence stab; no ispan placed by reference");
+    assert!(refusal.entries_over() && refusal.reads_over() && price.entry_reads() == refusal.entry_reads(), "so many daughters over the sixteen homes are past the entries' hold and the reads' budget both, by the price's own judgment");
+    assert_eq!((price.homes, price.entries, price.rewindow, price.fence, price.by_reference), (HOMES, over, 60, 1, 0), "each daughter an entry over each home; the draft's one place, in a list of one leaf; its fence stab; no ispan placed by reference");
     assert_eq!(as_of, board.febe.log_position().0, "read at the head, and nothing written");
     // Inside the budgets: no refusal, and the same read.
     assert_eq!(refused(2), None);
@@ -497,20 +497,20 @@ fn the_refusal_ahead_of_the_lock_prices_a_stray_place_at_the_callers_class() {
     };
     let boards = [published(0), published(1), published(3)];
     // The request: a stray ispan of the home's three published words, placed
-    // at the first position of a document of the caller's, beside five
-    // hundred `links` entries whose slots spell enough spans to pass the
-    // transaction budget — so the refusal speaks, and names every term.
+    // at the first position of a document of the caller's, beside four
+    // `links` entries whose slots spell enough spans, of numbers so long, to pass
+    // the transaction budget — so the refusal speaks, and names every term.
     let request = |board: &TwoAccounts, into: &str| {
         let (home, into) = (crate::codec::wire_address(&board.home).expect("the home"), crate::codec::wire_address(into).expect("the caller's document"));
         let words = Ispan::new(crate::codec::wire_address(&format!("{}.0.1.1", board.home)).expect("the home's first word"), Nat::from(3u32)).expect("an ispan");
-        let spans: Vec<_> = (1..=4096u32).map(|k| skep_address::subtree_of(addr_of(&[1, 0, 1, 0, 1, 0, 1, k]).tumbler())).collect();
+        let spans = heavy_spans();
         let wide = LinkEntry { home: NamedAddress::Member, from: EndArg::Spans(spans.clone()), to: EndArg::Spans(spans), ty: EndArg::Addrs(vec![NamedAddress::Address(addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 13]))]), old: None };
         Op::Publish {
             target: PublishTarget::Document(into.clone()),
             shot: Shot { base: None, draft: Some(into), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: home, ispan: words }], stretches: Vec::new() },
             places: vec![Some(VPos::content(Nat::from(1u32)))],
             also_places: Vec::new(),
-            deposits: PublishDeposits { links: vec![wide; 500], ..PublishDeposits::default() },
+            deposits: PublishDeposits { links: vec![wide; 4], ..PublishDeposits::default() },
         }
     };
     let refused = |board: &TwoAccounts, caller: PrincipalId, into: &str| {
@@ -567,20 +567,20 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
         holding(vec![Val::new(*b"a")]),
     ];
     // The request: the maker's draft named, its first three positions
-    // re-inserted into a document of the caller's, beside five hundred
-    // `links` entries whose slots spell enough spans to pass the transaction
-    // budget — so the refusal speaks, and its bytes are stated.
+    // re-inserted into a document of the caller's, beside four
+    // `links` entries whose slots spell enough spans, of numbers so long, to pass
+    // the transaction budget — so the refusal speaks, and its bytes are stated.
     let request = |board: &TwoAccounts, into: &str| {
         let (draft, into) = (crate::codec::wire_address(&board.draft).expect("the draft"), crate::codec::wire_address(into).expect("the caller's document"));
         let words = Ispan::new(crate::codec::wire_address(&format!("{}.0.1.1", board.draft)).expect("the draft's first position"), Nat::from(3u32)).expect("an ispan");
-        let spans: Vec<_> = (1..=4096u32).map(|k| skep_address::subtree_of(addr_of(&[1, 0, 1, 0, 1, 0, 1, k]).tumbler())).collect();
+        let spans = heavy_spans();
         let wide = LinkEntry { home: NamedAddress::Member, from: EndArg::Spans(spans.clone()), to: EndArg::Spans(spans), ty: EndArg::Addrs(vec![NamedAddress::Address(addr_of(&[1, 1, 0, 1, 0, 1, 0, 3, 13]))]), old: None };
         Op::Publish {
             target: PublishTarget::Document(into),
             shot: Shot { base: None, draft: Some(draft.clone()), also: vec![], keep_base: false, ispans: vec![ShotIspan { origin: draft, ispan: words }], stretches: Vec::new() },
             places: Vec::new(),
             also_places: Vec::new(),
-            deposits: PublishDeposits { links: vec![wide; 500], ..PublishDeposits::default() },
+            deposits: PublishDeposits { links: vec![wide; 4], ..PublishDeposits::default() },
         }
     };
     let refused = |board: &TwoAccounts, caller: PrincipalId| {
@@ -603,7 +603,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_unit_of_a_draft_the_caller_may_not_re
 /// The maker's private draft holds one content ispan, then seventeen — an
 /// insert at its first position each, so its list stands one leaf and then
 /// two levels. The other account, which may not read that draft and holds
-/// one link-holding home, sends a publication whose reads pass the budget
+/// sixteen link-holding homes, sends a publication whose reads pass the budget
 /// on a read-with list, and NAMES the maker's draft — as its `draft`, or
 /// among `also` — with one stray ispan placed in it: the refusal is answered
 /// ahead of the lock, before the store has asked who owns the draft, and it
@@ -623,11 +623,12 @@ fn the_refusal_ahead_of_the_lock_counts_no_ispan_of_a_draft_the_caller_may_not_r
 
     let wire = |text: &str| crate::codec::wire_address(text).expect("an address");
     // The board whose maker's draft holds `ispans` content ispans, each account
-    // holding one link in its home.
+    // holding a link in sixteen homes.
     let holding = |ispans: usize| -> TwoAccounts {
         let board = TwoAccounts::open();
         for (session, home) in [(board.maker.1, &board.home), (board.other.1, &board.other_home)] {
-            exec(&board.febe, session, json!({"op": "make_link", "home": home, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
+            let account = home.split(".0.").take(2).collect::<Vec<_>>().join(".0.");
+            hold_links_in_sixteen(&board, session, &account, home, false);
         }
         for _ in 0..ispans {
             exec(&board.febe, board.maker.1, json!({"op": "insert", "doc": board.draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["a"], "as_of": board.febe.log_position().0}));
@@ -638,7 +639,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_ispan_of_a_draft_the_caller_may_not_r
     // The request: one stray ispan of the maker's home, placed at the first
     // position of the maker's draft — the rendering draft, or an `also`
     // draft beside a document of the caller's — and a read-with list that
-    // brings the caller's one home to the reads' budget, so the one placed
+    // brings the caller's sixteen homes to the reads' budget, so the one placed
     // piece is past it and the refusal names every term.
     let request = |board: &TwoAccounts, among_also: bool| {
         let (draft, home, theirs) = (wire(&board.draft), wire(&board.home), wire(&board.other_home));
@@ -649,7 +650,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_ispan_of_a_draft_the_caller_may_not_r
         } else {
             (Shot { base: None, draft: Some(draft), also: vec![], keep_base: false, ispans: vec![stray], stretches: Vec::new() }, vec![place], Vec::new())
         };
-        let deposits = PublishDeposits { read_with: vec![home; MAX_PUBLICATION_READS], ..PublishDeposits::default() };
+        let deposits = PublishDeposits { read_with: vec![home; MAX_PUBLICATION_READS / HOMES], ..PublishDeposits::default() };
         Op::Publish { target: PublishTarget::Document(theirs), shot, places, also_places, deposits }
     };
     let refused = |board: &TwoAccounts, caller: PrincipalId, among_also: bool| {
@@ -664,8 +665,8 @@ fn the_refusal_ahead_of_the_lock_counts_no_ispan_of_a_draft_the_caller_may_not_r
         assert_eq!(unread[1], unread[0], "sixteen more ispans in a draft the caller may not read move no term of the detail (among `also`: {among_also})");
         assert_eq!(
             (unread[0].homes, unread[0].rewindow, unread[0].by_reference, unread[0].total),
-            (1, 1, 1, MAX_PUBLICATION_READS + 2),
-            "its one home's entries, the one placed piece and the stray's one lookup: nothing of the draft (among `also`: {among_also})"
+            (HOMES, 1, 1, MAX_PUBLICATION_READS + 2),
+            "its homes' entries, the one placed piece and the stray's one lookup: nothing of the draft (among `also`: {among_also})"
         );
         // The maker, who reads its own draft, is priced the place at the
         // height its draft's tree stands: one leaf, and two levels.
@@ -789,11 +790,11 @@ fn the_refusal_ahead_of_the_lock_counts_no_home_the_caller_may_not_read() {
     let link_in = |board: &TwoAccounts, home: &str| {
         exec(&board.febe, board.maker.1, json!({"op": "make_link", "home": home, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
     };
-    // The board whose maker holds a link in its published home, and in
+    // The board whose maker holds a link in sixteen published homes, and in
     // `linked` of the two private drafts it mints beside its first.
     let holding = |linked: usize| -> (TwoAccounts, Vec<Address>) {
         let board = TwoAccounts::open();
-        link_in(&board, &board.home);
+        hold_links_in_sixteen(&board, board.maker.1, "1.0.1", &board.home, true);
         let drafts: Vec<Address> = (0..2).map(|_| exec(&board.febe, board.maker.1, json!({"op": "create_new_document", "account": "1.0.1"}))).collect();
         for draft in &drafts[..linked] {
             link_in(&board, &draft.to_string());
@@ -801,7 +802,9 @@ fn the_refusal_ahead_of_the_lock_counts_no_home_the_caller_may_not_read() {
         (board, drafts)
     };
     // The request: the maker's published home named, no shot ispan, and a
-    // read-with list one entry past the reads' budget — past it on one home.
+    // read-with list one entry past a sixteenth of the reads' budget — past it
+    // on sixteen homes.
+    let entries = MAX_PUBLICATION_READS / HOMES + 1;
     let request = |board: &TwoAccounts| {
         let home = wire(&board.home);
         Op::Publish {
@@ -809,7 +812,7 @@ fn the_refusal_ahead_of_the_lock_counts_no_home_the_caller_may_not_read() {
             shot: Shot { base: None, draft: None, also: vec![], keep_base: false, ispans: vec![], stretches: Vec::new() },
             places: Vec::new(),
             also_places: Vec::new(),
-            deposits: PublishDeposits { read_with: vec![home; MAX_PUBLICATION_READS + 1], ..PublishDeposits::default() },
+            deposits: PublishDeposits { read_with: vec![home; entries], ..PublishDeposits::default() },
         }
     };
     let refused = |(board, _): &(TwoAccounts, Vec<Address>), caller: PrincipalId| {
@@ -824,15 +827,49 @@ fn the_refusal_ahead_of_the_lock_counts_no_home_the_caller_may_not_read() {
         assert!(drafts.iter().all(|draft| !world.readable(Some(BOOTSTRAP_PRINCIPAL), draft)), "premise: it reads no draft of the maker's");
         assert!(world.readable(Some(BOOTSTRAP_PRINCIPAL), &wire(&board.home)), "premise: and reads the published home");
     }
-    // The node's principal: one home on both boards, the published one.
+    // The node's principal: sixteen homes on both boards, the published ones.
     let unread: Vec<_> = boards.iter().map(|board| refused(board, BOOTSTRAP_PRINCIPAL)).collect();
     assert!(unread[0].reads_over(), "premise: the reads speak: {:?}", unread[0]);
     assert_eq!(unread[1], unread[0], "two private drafts holding a link move no term of the detail");
-    assert_eq!((unread[0].homes, unread[0].total), (1, MAX_PUBLICATION_READS + 1), "the one home it may read, and its entries");
+    assert_eq!((unread[0].homes, unread[0].total), (HOMES, HOMES * entries), "the homes it may read, and their entries");
     // The maker, who reads its own drafts, is priced each home it holds.
     let read: Vec<_> = boards.iter().map(|board| refused(board, board.0.maker.0)).collect();
-    assert_eq!(read.iter().map(|refusal| refusal.homes).collect::<Vec<_>>(), [1, 3], "its home, and its two drafts once they hold a link");
-    assert_eq!(read[1].total, 3 * (MAX_PUBLICATION_READS + 1), "every home times every entry");
+    assert_eq!(read.iter().map(|refusal| refusal.homes).collect::<Vec<_>>(), [HOMES, HOMES + 2], "its homes, and its two drafts once they hold a link");
+    assert_eq!(read[1].total, (HOMES + 2) * entries, "every home times every entry");
+}
+
+/// The most spans a slot holds, each from an ordinal of some two thousand
+/// bytes: what they store is counted by their bytes, and so a few such slots
+/// weigh what hundreds of ordinary ones do.
+fn heavy_spans() -> Vec<skep_address::Span> {
+    use skep_address::{validate, Nat, Tumbler};
+
+    (1..=4096u32)
+        .map(|k| {
+            let ordinal = Nat::from_bytes_le(&[&k.to_le_bytes()[..], &[1; 2_000]].concat());
+            let parts: Vec<Nat> = [1u32, 0, 1, 0, 1, 0, 1].map(Nat::from).into_iter().chain([ordinal]).collect();
+            subtree_of(validate(Tumbler::new(parts).expect("a tumbler")).expect("an address").tumbler())
+        })
+        .collect()
+}
+
+/// The link-holding homes the tests below give an account, so that a list of a
+/// sixteenth of the reads' budget is past it: every home is asked of every
+/// entry, and it is the product that is priced.
+const HOMES: usize = 16;
+
+/// Has `session` hold a link in `home`, and in as many documents minted under
+/// `account` beside it as make [`HOMES`] of them.
+fn hold_links_in_sixteen(board: &TwoAccounts, session: skep_febe::SessionId, account: &str, home: &str, published: bool) {
+    use serde_json::json;
+
+    let link_in = |home: &str| {
+        exec(&board.febe, session, json!({"op": "make_link", "home": home, "from": {"addrs": []}, "to": {"addrs": []}, "ty": {"addrs": ["1.1.0.1.0.1.0.3.13"]}}));
+    };
+    link_in(home);
+    for _ in 1..HOMES {
+        link_in(&exec(&board.febe, session, json!({"op": "create_new_document", "account": account, "published": published})).to_string());
+    }
 }
 
 /// Executes `frame` through M10 as `sid`, answering the ack's address.

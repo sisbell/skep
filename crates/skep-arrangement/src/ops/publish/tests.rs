@@ -596,13 +596,14 @@ fn positions_named_one_by_one_and_then_together_are_counted_portion_by_portion()
 #[test]
 fn a_portion_of_single_byte_pieces_is_one_unit_staged_as_two_records_and_walked_once() {
     // THE UNIT IS THE BYTE-RUN, NOT THE PIECE. A draft written a byte an
-    // insert holds a stored piece a position: here the positions' budget of
-    // them, 2^20, alternately a one-byte stretch and a one-byte value. The
-    // shot naming them all re-inserts ONE unit — one range mint and one
-    // stretch of 2^20 bytes — after a walk of every piece, which the commit
-    // makes once: the count reads them, and the placement stages from what
-    // the count read.
-    let positions = MAX_REINSERTED_VALUES as u32;
+    // insert holds a stored piece a position: here 2^18 of them, twice as
+    // many as the units' budget holds, alternately a one-byte stretch and a
+    // one-byte value. The shot naming them all re-inserts ONE unit — one
+    // range mint and one stretch of 2^18 bytes — after a walk of every piece,
+    // which the commit makes once: the count reads them, and the placement
+    // stages from what the count read.
+    let positions = 1u32 << 18;
+    assert!(positions as usize >= 2 * MAX_REINSERTED_UNITS, "premise: counted a piece a unit, they are past the units' budget twice over");
     let mut content = ContentStore::default();
     for k in 1..=positions {
         let byte = [b'a' + (k % 26) as u8];

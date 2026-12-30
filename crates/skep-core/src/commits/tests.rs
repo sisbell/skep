@@ -1853,12 +1853,15 @@ fn a_derived_file_whose_landing_rewrite_fails_takes_no_line_after_it() {
     for obstacle in &obstacles {
         std::fs::remove_dir(obstacle).expect("the obstacle goes");
     }
+    // Held, so that the walk has sorted none of them as the set is read.
+    FEED_WALK_HOLD.hold();
     let wp = open_the_write_path(dir.path(), &engine);
     assert_eq!(
         wp.feed_pending_set(),
         [board[1], board[2], board[3]],
         "the next open pends the region's bare positions, which the stopped index never took"
     );
+    FEED_WALK_HOLD.release();
     wait_until("the sort's landing", || !wp.feed_walk_pending());
     let classifying = format!(
         "open: feed-index.log covers to position {low}: 3 bare positions are classified from the \

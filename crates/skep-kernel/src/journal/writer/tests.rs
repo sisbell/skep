@@ -67,10 +67,17 @@ fn commit_txn_refuses_what_no_mode_may_accept() {
         other => panic!("expected OverBudget, got {other:?}"),
     }
 
-    // …and a staging FAR past the budget still reports the whole accounted
-    // size. The charge runs on past the crossing precisely so the figure a
+    assert_eq!(installs, 1, "only the at-budget transaction installs");
+}
+
+#[test]
+fn a_staging_far_past_the_budget_reports_the_whole_accounted_size() {
+    // The charge runs on past the crossing precisely so the figure a
     // caller's split must get under is the one they staged, where a charge
     // that stopped where it refused would name a number they already met.
+    let prefix = encode_record(&Vec::<u8>::new()).unwrap().len();
+    let mut journal = Journal::InMemory;
+    let mut installs = 0u32;
     let half = (MAX_TXN_BYTES / 2) as usize;
     let far_over = vec![vec![0u8; half], vec![0u8; half], vec![0u8; 8]];
     let expected = {
@@ -84,7 +91,7 @@ fn commit_txn_refuses_what_no_mode_may_accept() {
         other => panic!("expected the whole staging accounted, got {other:?}"),
     }
 
-    assert_eq!(installs, 1, "only the at-budget transaction installs");
+    assert_eq!(installs, 0, "nothing of it installs");
 }
 
 #[test]

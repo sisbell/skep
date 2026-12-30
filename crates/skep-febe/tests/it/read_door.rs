@@ -1436,30 +1436,17 @@ fn wide_links(fx: &Fixture, fill: usize, count: u32) -> (Address, Vec<Address>) 
 /// the one that would begin with a link whose value alone weighs more than
 /// an answer may, as a list of that one link is; the plain window steps
 /// past it, and the pass goes on.
-#[test]
-fn a_link_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh() {
+///
+/// The cells below are a depth in components, the components it adds, and as
+/// many links as show the bound there: the most a list may name at eight and
+/// ten components, a dozen at forty, three at 256.
+fn held_to_what_an_answer_may_weigh(cells: &[(usize, usize, u32)]) -> Vec<(usize, usize, u32)> {
     let fx = setup();
-    let weigh = |links: &[Address]| -> Result<usize, RejectCode> {
-        match ex(&fx.febe, fx.user, Op::ReadLink { links: links.to_vec() }) {
-            answer @ Response::LinkValue { .. } => {
-                let Response::LinkValue { links: entries, .. } = &answer else { unreachable!("matched above") };
-                assert_eq!(entries.len(), links.len(), "an entry an address");
-                assert!(entries.iter().all(|entry| entry.link.is_some()), "every link reads");
-                Ok(answer.weight().expect("a link list is weighed"))
-            }
-            Response::Rejected(rej) => {
-                assert_eq!(rej.op, OpKind::ReadLink);
-                Err(rej.code)
-            }
-            other => panic!("expected a link list or its refusal, got {other:?}"),
-        }
-    };
+    let weigh = |links: &[Address]| list_weight(&fx, links);
     // What a list of no link weighs: the answer's own frame.
     let empty = Response::LinkValue { links: Vec::new(), as_of: head(&fx) }.weight().expect("a link list is weighed");
     let mut admitted = Vec::new();
-    // As many links a depth as show the bound there: the most a list may
-    // name at eight and ten components, a dozen at forty, three at 256.
-    for (depth, fill, count) in [(8usize, 0usize, 32u32), (10, 2, 32), (40, 32, 12), (256, 248, 3)] {
+    for &(depth, fill, count) in cells {
         let (home, links) = wide_links(&fx, fill, count);
         // Every link of a depth weighs alike, so the longest list the
         // budget admits follows from one link's weight.
@@ -1515,6 +1502,55 @@ fn a_link_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh() {
             _ => assert_eq!(pages, [1, 1, 1], "at 256 components a page is one such link"),
         }
     }
+    admitted
+}
+
+/// Returns the bytes a list read of `links` weighs, or the code it is refused
+/// with.
+fn list_weight(fx: &Fixture, links: &[Address]) -> Result<usize, RejectCode> {
+    match ex(&fx.febe, fx.user, Op::ReadLink { links: links.to_vec() }) {
+        answer @ Response::LinkValue { .. } => {
+            let Response::LinkValue { links: entries, .. } = &answer else { unreachable!("matched above") };
+            assert_eq!(entries.len(), links.len(), "an entry an address");
+            assert!(entries.iter().all(|entry| entry.link.is_some()), "every link reads");
+            Ok(answer.weight().expect("a link list is weighed"))
+        }
+        Response::Rejected(rej) => {
+            assert_eq!(rej.op, OpKind::ReadLink);
+            Err(rej.code)
+        }
+        other => panic!("expected a link list or its refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh_at_eight_components() {
+    assert_eq!(held_to_what_an_answer_may_weigh(&[(8, 0, 32)]), [(8, 32, 32)], "the most spans a list may carry are answered at eight components");
+}
+
+#[test]
+fn a_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh_at_ten_components() {
+    let admitted = held_to_what_an_answer_may_weigh(&[(10, 2, 32)]);
+    assert!(admitted[0].1 < 32, "and refused whole from ten components on: {admitted:?}");
+}
+
+#[test]
+fn a_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh_at_forty_components() {
+    let admitted = held_to_what_an_answer_may_weigh(&[(40, 32, 12)]);
+    assert!(admitted[0].1 < 12, "refused whole: {admitted:?}");
+}
+
+#[test]
+fn a_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh_at_256_components() {
+    assert_eq!(held_to_what_an_answer_may_weigh(&[(256, 248, 3)]), [(256, 1, 3)], "one such link is a list's whole answer");
+}
+
+/// One link whose value alone weighs more than an answer may is refused as a
+/// list and as the page that would begin with it, and the pass steps past it.
+#[test]
+fn a_link_heavier_than_an_answer_is_refused_and_a_pass_steps_past_it() {
+    let fx = setup();
+    let weigh = |links: &[Address]| list_weight(&fx, links);
     // One link whose value alone weighs more than an answer may: three
     // slots of 4,096 addresses at 256 components, between two small links.
     let home = create_doc(&fx);
@@ -1535,9 +1571,6 @@ fn a_link_list_and_a_page_of_values_are_held_to_what_an_answer_may_weigh() {
     assert_eq!(stepped.batch, vec![heavy.clone()], "the plain window steps past it");
     let Response::LinkValuePage { links: last, exhausted, .. } = values(Some(heavy)) else { panic!("the page past it") };
     assert_eq!((last.iter().map(|row| row.a.clone()).collect::<Vec<_>>(), exhausted), (vec![after], true), "and the pass goes on");
-    assert_eq!(admitted[0], (8, 32, 32), "the most spans a list may carry are answered at eight components");
-    assert!(admitted[1..].iter().all(|&(_, longest, count)| longest < count as usize), "and refused whole from ten components on: {admitted:?}");
-    assert_eq!(admitted[3].1, 1, "at 256 components one such link is a list's whole answer");
 }
 
 /// A window's page of values answers what a list read of its addresses

@@ -3979,18 +3979,19 @@ fn a_reinsert_of_atoms_or_of_long_byte_runs_is_priced_at_or_above_what_it_stages
 }
 
 /// A PORTION OF SINGLE-BYTE PIECES IS PRICED AS THE ONE UNIT IT IS. doc1
-/// holds the positions' budget of typed bytes, a stored piece a byte — a
-/// draft written a byte an insert. The price of the shot naming them all
-/// walks every piece once, answers ONE unit, and prices the re-insert at the
-/// table's figure and the bytes themselves: inside the transaction budget,
-/// where a price of a position an atom was twice past it.
+/// holds a quarter of the positions' budget of typed bytes, a stored piece a
+/// byte — a draft written a byte an insert. The price of the shot naming them
+/// all walks every piece once, answers ONE unit, and prices the re-insert at
+/// the table's figure and the bytes themselves. So a shot of the whole
+/// positions' budget is inside the transaction budget, where a price of a
+/// position an atom was twice past it.
 #[test]
 fn a_portion_of_single_byte_pieces_is_priced_at_one_unit_and_its_bytes() {
     use std::sync::Arc;
 
     use skep_content::stage_stretch;
     use skep_links::{price_publication_reads, stored_tumbler_bytes, ReadPrice, CORRESPONDENCE_RECORD_BYTES, PLACED_ISPAN_BYTES, REINSERTED_UNIT_BYTES, SHOT_BYTES};
-    let positions = ReadPrice::POSITION_BUDGET as u32;
+    let positions = ReadPrice::POSITION_BUDGET as u32 / 4;
     let mut world = edition_world();
     for at in 1..=positions {
         let stretch = stage_stretch(&world.content, ca(at), Arc::from(&[b'a' + (at % 26) as u8][..])).expect("a fresh one-byte stretch");
@@ -4009,8 +4010,13 @@ fn a_portion_of_single_byte_pieces_is_priced_at_one_unit_and_its_bytes() {
     );
     assert!(spelled::record(&ispan(&ca(1), positions)) < CORRESPONDENCE_RECORD_BYTES, "the record's `from` a piece of the request's ispan, three bytes its ordinal and its width");
     assert!(!price.over_budget(), "inside both budgets: {price:?}");
+    // A position more is a byte more, and up to three for its spelling in the
+    // record: so priced, the whole of the positions' budget is inside the
+    // bytes'.
+    let whole = price.staged_bytes + (ReadPrice::POSITION_BUDGET - u64::from(positions)) + 3;
+    assert!(whole < ReadPrice::BYTE_BUDGET, "the positions' budget at a byte a position: {whole}");
     assert!(
-        u64::from(positions) * (REINSERTED_UNIT_BYTES + 1) > 2 * ReadPrice::BYTE_BUDGET,
+        ReadPrice::POSITION_BUDGET * (REINSERTED_UNIT_BYTES + 1) > 2 * ReadPrice::BYTE_BUDGET,
         "priced a position an atom, the same shot was past the bytes' budget twice over"
     );
 }

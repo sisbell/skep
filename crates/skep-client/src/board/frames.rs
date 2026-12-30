@@ -1452,6 +1452,12 @@ pub fn window_ftt(ty: &str, to: &str, cur: Option<&str>, n: u64) -> Value {
     json!({"op": "window_ftt", "q": {"home": "any", "from": "any", "to": unit_span(to), "ty": unit_span(ty)}, "cur": cur, "n": n})
 }
 
+/// Builds [`window_ftt`] over `ty` and any of `to`.
+pub fn window_ftt_any(ty: &str, to: &[String], cur: Option<&str>, n: u64) -> Value {
+    let to: Vec<Value> = to.iter().flat_map(|to| unit_span(to).as_array().cloned().unwrap_or_default()).collect();
+    json!({"op": "window_ftt", "q": {"home": "any", "from": "any", "to": to, "ty": unit_span(ty)}, "cur": cur, "n": n})
+}
+
 /// Builds `find_links_ftt` over `ty` and `from`.
 ///
 /// It is the claim link's shape, and the supersession trail's resume read

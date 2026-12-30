@@ -117,7 +117,7 @@ use skep_identity::{
 use skep_signature::HybridSigner;
 use skepd::Skepd;
 
-use crate::common::{origin, s, skep, spawn, Run};
+use crate::common::{origin, s, skep, skep_in, spawn, Run};
 
 /// The one entry of a list answer of one — a `read_link`'s or a
 /// `doc_metadata`'s — as the read of the one address answers it.
@@ -763,11 +763,12 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     assert_eq!((gap["after"].as_str(), gap["before"].as_str()), (Some(format!("{d2}.0.1.4").as_str()), Some(format!("{d2}.0.1.5").as_str())));
     assert_eq!(gap["ispans"].as_array().map(Vec::len), Some(2));
     assert!(r.err.contains(&format!("1 place needs a choice: gap 1 (order) after {d2}.0.1.4, default order:0,1")), "the gap named where it stands: {}", r.err);
-    assert!(r.err.contains("--resolve <gap>=<choice>"), "{}", r.err);
+    assert!(r.err.contains("--resolve 1=keep:1 makes it: the fat cat sat"), "each choice, with how the place reads by it: {}", r.err);
 
     // RESOLVED the other way round and published: the merger is the AGENT
     // under the runner, where stdin and stderr are no terminal.
-    let r = rig.merge(&["--doc", &d2_s, "--alternative", &daughter2_s, "--kind", &kind_s, "--resolve", "1=order:1,0", "--publish"]);
+    let as_of = v["as_of"].to_string();
+    let r = rig.merge(&["--doc", &d2_s, "--alternative", &daughter2_s, "--kind", &kind_s, "--as-of", &as_of, "--resolve", "1=order:1,0", "--publish"]);
     let v = report(&r);
     let expected = vec![(format!("{d2}.0.1.1"), "4".into()), (format!("{d2}.0.1.16"), "4".into()), (format!("{d2}.0.1.12"), "4".into()), (format!("{d2}.0.1.5"), "7".into())];
     assert_eq!(ispans_of(&v), expected, "the fat big cat sat");
@@ -845,8 +846,8 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     // another list, so the landing above is no landing of this run's: a draft
     // of its own staged, holding the resolved order. The default order run
     // again still finds its own landing above, nothing staged.
-    let before = position();
-    let r = rig.merge(&["--doc", &d2_s, "--alternative", &daughter2_s, "--kind", &kind_s, "--head", &head2_s, "--new", "--resolve", "1=order:1,0"]);
+    let (before, as_of) = (position(), v["as_of"].to_string());
+    let r = rig.merge(&["--doc", &d2_s, "--alternative", &daughter2_s, "--kind", &kind_s, "--head", &head2_s, "--new", "--as-of", &as_of, "--resolve", "1=order:1,0"]);
     let v = report(&r);
     let resolved = addr(v["landed"]["draft"].as_str().expect("a draft of its own"));
     assert_ne!(resolved, fresh, "a draft of its own: {}", v["landed"]);
@@ -875,9 +876,10 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
 /// `D.1.1` "ABECRD" reorder overlapping letters and both drop "F", so the
 /// report numbers the daughter's reorder 1, the `order` gap of "r" and "R"
 /// inside "CD" 2 and the `collision` at "F" 3. `--resolve 1=order:1
-/// --resolve 2=omit --publish` takes the daughter's order and leaves both
-/// words out — gap 2 the `order` gap, `omitted` by the agent, nothing
-/// ignored — and the member holds "ABECD" (skep #1155; the mutant that
+/// --resolve 2=omit --resolve 3=both --publish` takes the daughter's order
+/// and leaves both words out — gap 2 the `order` gap, `omitted` by the agent,
+/// nothing ignored — and the member holds "ABECD"; without the choice at gap 3
+/// nothing goes out, and that gap alone is named (skep #1155; the mutant that
 /// numbers the gaps by their places under the chosen order omits the
 /// collision and publishes both words).
 #[test]
@@ -902,7 +904,12 @@ fn every_choice_beside_a_spines_order_lands_at_the_gap_the_report_numbered() {
     assert_eq!(numbered, vec![(Some(1), Some("moves")), (Some(2), Some("order")), (Some(3), Some("collision"))], "{}", v["gaps"]);
     // The list: the daughter's order chosen at gap 1 and gap 2 omitted,
     // published in the one ispan.
-    let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind, "--resolve", "1=order:1", "--resolve", "2=omit", "--publish"]);
+    let as_of = v["as_of"].to_string();
+    let chosen = ["--doc", d_s.as_str(), "--alternative", &daughter_s, "--kind", &kind, "--as-of", &as_of, "--resolve", "1=order:1", "--resolve", "2=omit", "--publish"];
+    let r = rig.merge(&chosen);
+    assert_eq!((r.code, r.out.as_str()), (3, ""), "gap 3 is open: {r:?}");
+    assert!(r.err.contains("\ngap 3: ") && !r.err.contains("\ngap 1: ") && !r.err.contains("\ngap 2: "), "gap 3 alone is told: {}", r.err);
+    let r = rig.merge(&[chosen.as_slice(), &["--resolve", "3=both"]].concat());
     let v = report(&r);
     let gap = &v["gaps"][1];
     assert_eq!((gap["id"].as_u64(), gap["kind"].as_str(), gap["placed"].clone(), gap["resolved_by"].as_str()), (Some(2), Some("order"), json!("omitted"), Some("agent")), "{}", v["gaps"]);
@@ -912,6 +919,222 @@ fn every_choice_beside_a_spines_order_lands_at_the_gap_the_report_numbered() {
     assert_eq!(ispans_of(&v), abecd, "ABECD: the daughter's order, neither word");
     let member = addr(v["landed"]["member"].as_str().expect("the member"));
     assert_eq!(rig.image(&token, &member, 5), abecd, "the member holds ABECD");
+    session.close().expect("close");
+}
+
+/// Each kind of gap stops a publication, and a line that the command prints publishes it.
+///
+/// Two versions of a list meet in each way that a report tells apart. `--publish` ends
+/// with 3, nothing on stdout and nothing published, no version marked superseded, and so
+/// it does with a choice that names no gap. The line printed for the alternative's words
+/// everywhere is then typed as it stands, in a folder of its own with nothing of this
+/// run's about it: it publishes the merge, the page has each place as the choice was
+/// shown, and the record says that the agent chose (CHANGE-SETS-1070, CLIENT-2470).
+#[test]
+fn each_kind_of_gap_is_published_by_a_line_that_the_command_prints_and_by_nothing_less() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let session = rig.session();
+    let token = session.token().clone();
+    let kind = rig.draft().to_string();
+    let elsewhere = tempfile::tempdir().unwrap();
+    // The list "abcdef" by lines, each a letter and a break: line n stands at 2n - 1.
+    let list = "a\nb\nc\nd\ne\nf\n";
+    let line = |n: usize| Staged::Own { from: 2 * n as u64 - 1, text: &list[2 * n - 2..2 * n] };
+    let new = |text: &'static str| Staged::Fresh { text };
+    let kinds: Vec<(&str, Vec<Staged>, Vec<Staged>)> = vec![
+        ("order", vec![line(1), line(2), line(3), new("M\n"), line(4), line(5), line(6)], vec![line(1), line(2), line(3), new("B\n"), line(4), line(5), line(6)]),
+        ("collision", vec![line(1), new("red\n"), line(3), line(4), line(5), line(6)], vec![line(1), new("blue\n"), line(3), line(4), line(5), line(6)]),
+        ("corner", vec![line(1), line(4), line(5), line(6)], vec![line(1), line(2), new("N\n"), line(3), line(4), line(5), line(6)]),
+        ("cut", vec![line(1), line(3), line(2), line(4), line(5), line(6)], vec![line(1), line(2), new("N\n"), line(3), line(4), line(5), line(6)]),
+        ("line", vec![line(1), line(2), new("M\n"), line(3), line(4), line(5), line(6)], vec![line(1), Staged::Own { from: 3, text: "b" }, new(", two"), Staged::Own { from: 4, text: "\n" }, line(3), line(4), line(5), line(6)]),
+        ("moves", vec![line(3), line(4), line(1), line(2), line(5), line(6)], vec![line(1), line(4), line(5), line(6), line(2), line(3)]),
+    ];
+    for (what, head, side) in &kinds {
+        let d = rig.document(&session);
+        let base = rig.shot(&session, &d, None, &[Staged::Fresh { text: list }]);
+        let headed = rig.shot(&session, &d, Some((&base, 12)), head);
+        let alternative = rig.shot(&session, &d, Some((&base, 12)), side).to_string();
+        let d_s = d.to_string();
+        let merge = ["--doc", d_s.as_str(), "--alternative", &alternative, "--kind", &kind];
+        let publishes = rig.publishes_under(&token, &d);
+        let report = report(&rig.merge(&merge));
+        let as_of = report["as_of"].to_string();
+        let none = ["--as-of", as_of.as_str(), "--resolve", "9=both"];
+        let mut stopped = None;
+        for given in [&[][..], &none[..]] {
+            let r = rig.merge(&[&merge[..], given, &["--publish"]].concat());
+            assert_eq!((r.code, r.out.as_str()), (3, ""), "{what}: {r:?}");
+            assert!(r.err.contains("nothing was published"), "{what}: {}", r.err);
+            assert_eq!(rig.publishes_under(&token, &d), publishes, "{what}: nothing went out");
+            assert_eq!(rig.read(&token, &frames::in_claims(&alternative))["claims"], json!([]), "{what}: nothing is superseded");
+            stopped = stopped.or(Some(r.err));
+        }
+        assert_eq!(report["unsettled"]["gaps"][0]["kind"].as_str(), Some(*what), "{report}");
+        // Landed in a draft first, that draft is published no sooner, by a line of its own
+        // or as the side of the next merge.
+        let landed = self::report(&rig.merge(&[&merge[..], &["--new"]].concat()));
+        let draft = landed["landed"]["draft"].as_str().unwrap();
+        let r = rig.merge(&["--doc", &d_s, "--draft", draft, "--kind", &kind, "--publish"]);
+        assert_eq!((r.code, r.out.as_str()), (3, ""), "{what}: {r:?}");
+        assert!(r.err.contains("a side of this merge was itself made by a merge") && r.err.contains("\ngap 1: "), "{what}: {}", r.err);
+        assert_eq!(rig.publishes_under(&token, &d), publishes, "{what}: nothing went out");
+        // Nor is a draft that quotes the merged text, which no line can settle there: where
+        // to write is said, by the run that composes it as by the one that would publish.
+        let quoting = rig.stage(&headed).to_string();
+        let whole = |doc: &str| rig.read(&token, &frames::retrieve_v(doc, 1, 99))["items"].as_array().unwrap().iter().map(|item| item["content"].as_str().unwrap().len() as u64).sum::<u64>();
+        let now = || rig.board.health().unwrap().log_position();
+        Rig::acked(rig.board.op(Some(&rig.bare), &frames::delete(&quoting, 1, whole(&quoting), now(), None)));
+        Rig::acked(rig.board.op(Some(&rig.bare), &frames::copy(&quoting, 1, &[(draft, 1, whole(draft))], now(), None)));
+        for publish in [&[][..], &["--publish"][..]] {
+            let r = rig.merge(&[&["--doc", &d_s, "--draft", &quoting, "--kind", &kind], publish].concat());
+            assert_eq!(r.code, if publish.is_empty() { 0 } else { 3 }, "{what}: {r:?}");
+            assert!(r.err.contains(&format!("to settle it, write in {quoting}")), "{what}: {}", r.err);
+            if publish.is_empty() {
+                let brought = &self::report(&r)["brought"][0];
+                assert_eq!((brought["landed_in"].as_str(), brought["gaps"][0]["kind"].as_str()), (Some(draft), Some(*what)), "{brought}");
+            }
+        }
+        assert_eq!(rig.publishes_under(&token, &d), publishes, "{what}: nothing went out");
+        let told = stopped.unwrap();
+        // The head's words everywhere are the page as it is: no line is printed for them.
+        assert!(told.contains("  side 0's everywhere: that is the page as it is"), "{what}: {told}");
+        let printed = told.lines().skip_while(|l| !l.contains("side 1's everywhere:")).nth(1).unwrap_or_else(|| panic!("{what}: {told}")).trim();
+        let words: Vec<&str> = printed.split_whitespace().collect();
+        assert_eq!(words[..2], ["skep", "merge"], "{printed}");
+        // A choice of one side's order can bring changes together that did not meet: the
+        // lines printed then are typed in turn.
+        let mut r = skep_in(elsewhere.path(), &words[1..], &[], None);
+        while r.code == 3 {
+            let next = r.err.lines().skip_while(|l| !l.contains("side 1's everywhere:")).nth(1).unwrap_or_else(|| panic!("{what}: {}", r.err)).trim().to_string();
+            assert_ne!(next, printed, "{what}: no circle");
+            r = skep_in(elsewhere.path(), &next.split_whitespace().skip(1).collect::<Vec<_>>(), &[], None);
+        }
+        let landed = self::report(&r);
+        let member = landed["landed"]["member"].as_str().unwrap_or_else(|| panic!("{what}: {landed}")).to_string();
+        let page: String = rig.read(&token, &frames::retrieve_v(&member, 1, 99))["items"].as_array().unwrap().iter().map(|item| item["content"].as_str().unwrap()).collect();
+        for gap in report["unsettled"]["gaps"].as_array().unwrap() {
+            // Where a side's words are all that the merge has there, taking them is what it
+            // reads already, and no answer of their own is offered.
+            let reads = &gap["sides"][1]["reads"]["text"];
+            assert!(gap["choices"].as_array().unwrap().iter().any(|choice| choice["reads"]["text"] == *reads), "{what}: {gap}");
+            assert!(page.contains(reads.as_str().unwrap()), "{what}: {page:?} has {reads}");
+        }
+        assert!(landed["record"]["gaps"].as_array().unwrap().iter().all(|gap| gap["resolved_by"] == "agent" || gap["resolved_by"] == "rule"), "{what}: {landed}");
+    }
+    session.close().expect("close");
+}
+
+/// Both sides added the same line. A merge has it once by the rules, and with `--no-dedup`
+/// twice, which is a gap. A draft in which the first stands and that quotes the second is
+/// asked for that one: what the rules settled in one merge settles nothing of another.
+#[test]
+fn a_line_that_the_rules_took_once_is_asked_where_another_merge_has_it_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let session = rig.session();
+    let token = session.token().clone();
+    let kind = rig.draft().to_string();
+    let d = rig.document(&session);
+    let base = rig.shot(&session, &d, None, &[Staged::Fresh { text: "a\nb\n" }]);
+    let added = [Staged::Own { from: 1, text: "a\n" }, Staged::Fresh { text: "new\n" }, Staged::Own { from: 3, text: "b\n" }];
+    let headed = rig.shot(&session, &d, Some((&base, 4)), &added);
+    let alternative = rig.shot(&session, &d, Some((&base, 4)), &added).to_string();
+    let d_s = d.to_string();
+    let merge = ["--doc", d_s.as_str(), "--alternative", &alternative, "--kind", &kind];
+    let twice = report(&rig.merge(&[&merge[..], &["--no-dedup", "--new"]].concat()));
+    assert_eq!(twice["unsettled"]["gaps"][0]["now"]["text"], "new\nnew\n", "{twice}");
+    let into = rig.stage(&headed).to_string();
+    let once = report(&rig.merge(&[&merge[..], &["--into", &into]].concat()));
+    assert!(once.get("unsettled").is_none_or(serde_json::Value::is_null), "{once}");
+    let publishes = rig.publishes_under(&token, &d);
+    let now = rig.board.health().unwrap().log_position();
+    Rig::acked(rig.board.op(Some(&rig.bare), &frames::copy(&into, 9, &[(twice["landed"]["draft"].as_str().unwrap(), 3, 8)], now, None)));
+    let r = rig.merge(&["--doc", &d_s, "--draft", &into, "--kind", &kind, "--publish"]);
+    assert_eq!((r.code, r.out.as_str()), (3, ""), "{r:?}");
+    assert!(r.err.contains(&format!("to settle it, write in {into}")), "{}", r.err);
+    // So is one in which the merge stood twice over, was then landed with the line once, and
+    // that was put back to how it stood.
+    let into = rig.stage(&headed);
+    let into_s = into.to_string();
+    report(&rig.merge(&[&merge[..], &["--no-dedup", "--into", &into_s]].concat()));
+    let stood: Vec<Value> = rig.image(&token, &into, 12).iter().map(|(i, w)| frames::shot_ispan(&d_s, i, w.parse().unwrap())).collect();
+    report(&rig.merge(&[&merge[..], &["--into", &into_s]].concat()));
+    let now = rig.board.health().unwrap().log_position();
+    Rig::acked(rig.board.op(Some(&rig.bare), &frames::set_arrangement(&into_s, &[frames::placed(1, 8, &stood)], now, None, None, None, None)));
+    let r = rig.merge(&["--doc", &d_s, "--draft", &into_s, "--kind", &kind, "--publish"]);
+    assert_eq!((r.code, r.out.as_str()), (3, ""), "{r:?}");
+    assert_eq!(rig.publishes_under(&token, &d), publishes, "nothing went out");
+    session.close().expect("close");
+}
+
+/// What was settled in a draft stays settled when the merge is landed there again.
+///
+/// The page is "a" to "d" by lines. The head and the draft `S` each change "a" and each
+/// put a line in after "b". Landed in `L` with `--new`, gap 1 is answered there with `S`'s
+/// words. `S` is then written on: `--into L`, and `--new` as well, take in what `S` gained
+/// and ask gap 2 alone, gap 1 as it was answered. A choice that moves the words of a gap
+/// (`after:`) lands in a draft alone, and the version published from it has the words
+/// where they were put, its record too (CHANGE-SETS-1137, CLIENT-2588).
+#[test]
+fn what_was_settled_in_a_draft_stays_so_when_a_side_moves_on_or_words_are_moved_by_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let session = rig.session();
+    let token = session.token().clone();
+    let kind = rig.draft().to_string();
+    let text = |doc: &str| -> String { rig.read(&token, &frames::retrieve_v(doc, 1, 99))["items"].as_array().unwrap().iter().map(|item| item["content"].as_str().unwrap_or("")).collect() };
+    let write = |doc: &str, at: u64, removed: u64, words: &str| {
+        let now = || rig.board.health().unwrap().log_position();
+        if removed > 0 {
+            Rig::acked(rig.board.op(Some(&rig.bare), &frames::delete(doc, at, removed, now(), None)));
+        }
+        Rig::acked(rig.board.op(Some(&rig.bare), &json!({"op": "insert", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "values": [words], "as_of": now()})));
+    };
+    for new in [false, true] {
+        let d = rig.document(&session);
+        let base = rig.shot(&session, &d, None, &[Staged::Fresh { text: "a\nb\nc\nd\n" }]);
+        let red = rig.shot(&session, &d, Some((&base, 8)), &[Staged::Fresh { text: "red" }, Staged::Own { from: 2, text: "\nb\nc\nd\n" }]);
+        rig.shot(&session, &d, Some((&red, 10)), &[Staged::Own { from: 9, text: "red" }, Staged::Own { from: 2, text: "\nb\n" }, Staged::Fresh { text: "M\n" }, Staged::Own { from: 5, text: "c\nd\n" }]);
+        let s = rig.stage(&base).to_string();
+        write(&s, 5, 0, "B\n");
+        write(&s, 1, 1, "blue");
+        let d_s = d.to_string();
+        let merge = ["--doc", d_s.as_str(), "--draft", &s, "--kind", &kind];
+        let first = report(&rig.merge(&[&merge[..], &["--new"]].concat()));
+        let l = first["landed"]["draft"].as_str().unwrap().to_string();
+        let as_of = first["unsettled"]["as_of"].to_string();
+        let answered = report(&rig.merge(&[&merge[..], &["--into", &l, "--as-of", &as_of, "--resolve", "1=keep:1"]].concat()));
+        assert_eq!(answered["unsettled"]["gaps"].as_array().map(Vec::len), Some(1), "{answered}");
+        assert_eq!(text(&l), "blue\nb\nM\nB\nc\nd\n");
+        // `S` moves on: a word at its end.
+        write(&s, text(&s).len() as u64, 0, ", now");
+        let into: &[&str] = if new { &["--new"] } else { &["--into", &l] };
+        let again = report(&rig.merge(&[&merge[..], into].concat()));
+        assert_eq!((again["landed"]["draft"].as_str(), text(&l).as_str()), (Some(l.as_str()), "blue\nb\nM\nB\nc\nd, now\n"), "{again}");
+        assert_eq!((&again["gaps"][0]["placed"], &again["gaps"][0]["resolved_by"]), (&json!([1]), &json!("agent")), "{again}");
+        let open = again["unsettled"]["gaps"].as_array().unwrap();
+        assert!(open.len() == 1 && open[0]["gap"] == "2", "{again}");
+    }
+
+    // The head puts a line in after "a" and one after "b", the alternative one after "b":
+    // both lines of that gap are put behind "a".
+    let d = rig.document(&session);
+    let base = rig.shot(&session, &d, None, &[Staged::Fresh { text: "a\nb\nc\n" }]);
+    let one = rig.shot(&session, &d, Some((&base, 6)), &[Staged::Own { from: 1, text: "a\n" }, Staged::Fresh { text: "N\n" }, Staged::Own { from: 3, text: "b\nc\n" }]);
+    rig.shot(&session, &d, Some((&one, 8)), &[Staged::Own { from: 1, text: "a\n" }, Staged::Own { from: 7, text: "N\n" }, Staged::Own { from: 3, text: "b\n" }, Staged::Fresh { text: "M\n" }, Staged::Own { from: 5, text: "c\n" }]);
+    let alternative = rig.shot(&session, &d, Some((&base, 6)), &[Staged::Own { from: 1, text: "a\nb\n" }, Staged::Fresh { text: "B\n" }, Staged::Own { from: 5, text: "c\n" }]).to_string();
+    let d_s = d.to_string();
+    let merge = ["--doc", d_s.as_str(), "--alternative", &alternative, "--kind", &kind];
+    let as_of = report(&rig.merge(&merge))["as_of"].to_string();
+    let behind_a = format!("1=after:{d}.0.1.2");
+    let moved = ["--as-of", as_of.as_str(), "--resolve", &behind_a];
+    let r = rig.merge(&[&merge[..], &moved, &["--publish"]].concat());
+    assert_eq!((r.code, r.out.as_str()), (3, ""), "a place that no report has shown: {r:?}");
+    let l = report(&rig.merge(&[&merge[..], &moved, &["--new"]].concat()))["landed"]["draft"].as_str().unwrap().to_string();
+    assert_eq!(text(&l), "a\nN\nM\nB\nb\nc\n");
+    let landed = report(&rig.merge(&["--doc", &d_s, "--draft", &l, "--kind", &kind, "--publish"]));
+    assert_eq!(text(landed["landed"]["member"].as_str().unwrap()), "a\nN\nM\nB\nb\nc\n");
     session.close().expect("close");
 }
 
@@ -925,7 +1148,9 @@ fn every_choice_beside_a_spines_order_lands_at_the_gap_the_report_numbered() {
 /// the count in its record and its claim marking the daughter. Where the
 /// `--publish` named a `--resolve`, the refusal sends the merger to the new
 /// head's report with no `--publish` and no `--resolve`, never to the same
-/// line again (the mutant that says the same line again fails it).
+/// line again (the mutant that says the same line again fails it). A choice
+/// read from a report made before the head moved is taken for no gap: exit 3,
+/// and the newer head's report is named (CHANGE-SETS-1136).
 #[test]
 fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
     let dir = tempfile::tempdir().unwrap();
@@ -981,6 +1206,9 @@ fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
     let base2 = rig.shot(&session, &d2, None, &[Staged::Fresh { text: "the cat sat" }]);
     let head2 = rig.shot(&session, &d2, Some((&base2, 11)), &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "big " }, Staged::Own { from: 5, text: "cat sat" }]);
     let daughter2 = rig.shot(&session, &d2, Some((&base2, 11)), &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "fat " }, Staged::Own { from: 5, text: "cat sat" }]);
+    let on_head2 = ["--doc", &d2.to_string(), "--alternative", &daughter2.to_string(), "--kind", &kind, "--head", &head2.to_string()].map(str::to_string);
+    let line = |rest: &[&str]| rig.merge(&[on_head2.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), rest].concat());
+    let before_it_moved = report(&line(&[]))["as_of"].to_string();
     let third2 = rig.shot(
         &session,
         &d2,
@@ -989,7 +1217,16 @@ fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
     );
     assert_eq!(third2.to_string(), format!("{d2}.3"), "the head moved");
     let publishes = rig.publishes_under(&token, &d2);
-    let r = rig.merge(&["--doc", &d2.to_string(), "--alternative", &daughter2.to_string(), "--kind", &kind, "--head", &head2.to_string(), "--resolve", "1=order:1,0", "--publish"]);
+    let r = line(&["--as-of", &before_it_moved, "--resolve", "1=order:1,0", "--publish"]);
+    assert_eq!((r.code, r.out.as_str()), (3, ""), "{r:?}");
+    assert!(
+        r.err.contains(&format!("the report at position {before_it_moved} was of another state")) && r.err.contains(&format!("the head is {third2} now: run this again with --head {third2}, or with no --head")),
+        "the state it was read at, and the head's own report: {}",
+        r.err
+    );
+    assert_eq!(rig.publishes_under(&token, &d2), publishes, "nothing published");
+    let since = report(&line(&[]))["as_of"].to_string();
+    let r = line(&["--as-of", &since, "--resolve", "1=order:1,0", "--publish"]);
     assert_eq!(r.code, 1, "{r:?}");
     assert!(r.out.is_empty(), "nothing on stdout: {}", r.out);
     assert!(r.err.contains(&format!("the board refused: supersede_refused:the head moved under the merge: the trunk's head is now {third2}")), "{}", r.err);
@@ -1009,8 +1246,8 @@ fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
 /// The draft `S` is staged from the base `D.1` with "fat " typed where the
 /// head `D.2` added "big ": composed, one `order` gap, the talk naming the
 /// draft as what stands where nothing lands. The head then moves (`D.3`),
-/// and `--draft S --head D.2 --publish` lands as the head's daughter
-/// `D.2.1`, exit 0, `landed.daughter` naming it and the talk naming
+/// and `--draft S --head D.2 --publish`, both words kept at the gap, lands as
+/// the head's daughter `D.2.1`, exit 0, `landed.daughter` naming it and the talk naming
 /// `--alternative D.2.1` in place of `--draft S`, `--retries 1` and no
 /// `--head`. Followed, that run composes `D.2.1` with `D.3` — no gap — and
 /// lands `D.4`, its claim marking `D.2.1` superseded and its record keeping
@@ -1034,7 +1271,7 @@ fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
     let v = report(&r);
     let kinds: Vec<Value> = v["gaps"].as_array().expect("gaps").iter().map(|g| g["kind"].clone()).collect();
     assert_eq!(kinds, vec![json!("order")], "{}", v["gaps"]);
-    assert!(r.err.contains(&format!("or land nothing and the draft {s} stands")), "{}", r.err);
+    assert!(r.err.contains(&format!("settle none, and the draft {s} stands")), "{}", r.err);
     assert!(!r.err.contains("the alternative stands"), "{}", r.err);
 
     // THE HEAD MOVES, then --PUBLISH on the head it was composed on: the
@@ -1046,7 +1283,9 @@ fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
         &[Staged::Own { from: 1, text: "the " }, Staged::Fresh { text: "new " }, Staged::Own { from: 12, text: "big " }, Staged::Own { from: 5, text: "cat sat" }],
     );
     assert_eq!(third.to_string(), format!("{d}.3"));
-    let r = rig.merge(&["--doc", &d_s, "--draft", &s_s, "--head", &head_s, "--kind", &kind, "--publish"]);
+    let on_the_head = ["--doc", d_s.as_str(), "--draft", &s_s, "--head", &head_s, "--kind", &kind];
+    let as_of = report(&rig.merge(&on_the_head))["as_of"].to_string();
+    let r = rig.merge(&[on_the_head.as_slice(), &["--as-of", &as_of, "--resolve", "1=both", "--publish"]].concat());
     let v = report(&r);
     let daughter = v["landed"]["daughter"].as_str().expect("the daughter").to_string();
     assert_eq!(daughter, format!("{head}.1"), "{}", v["landed"]);
@@ -1367,19 +1606,20 @@ impl Edited {
     ///
     /// `r` is a landing over `L`: it is in `L`, `fresh` false, its
     /// `landed.replaced` the person's insertion — ordinal 1 and width 3 — and
-    /// the talk names the stretch, as the earlier landing's words and
-    /// whatever was written in `L` since, and the `--undo` that puts it back.
+    /// the talk names the stretch, its words, and the whole line of the
+    /// `--undo` that puts it back.
     ///
     /// # Panics
     ///
     /// Panics where `r` is no report, or the report or the talk says other.
-    fn replaced(&self, r: &Run) -> Value {
+    fn replaced(&self, rig: &Rig, r: &Run) -> Value {
         let (l, kind) = (self.l.as_str(), self.kind.as_str());
         let v = report(r);
         assert_eq!((v["landed"]["draft"].as_str(), v["landed"]["fresh"].clone()), (Some(l), json!(false)), "landed in L: {v}");
         assert_eq!(v["landed"]["replaced"], json!([{"ordinal": 1, "width": 3, "origin": l, "i_start": 1}]), "the person's insertion: {v}");
         assert!(r.err.contains(&format!("this landing replaced 1 stretch of {l} as it stood at position {}", v["as_of"])), "{}", r.err);
-        assert!(r.err.contains(&format!("— the earlier landing's words and whatever was written in it since: ordinals 1–3; skep merge --undo {l} --kind {kind} puts them back")), "{}", r.err);
+        assert!(r.err.contains(": ordinals 1–3\n") && r.err.contains("put aside, 3 positions from 1: zz"), "{}", r.err);
+        assert!(r.err.contains(&format!("skep merge --board {} --dir {} --principal 1 --kind {kind} --undo {l}\n", rig.origin, s(&rig.store))), "the whole line: {}", r.err);
         v
     }
 }
@@ -1404,7 +1644,7 @@ fn a_fork_edited_since_its_landing_lands_over_the_draft_naming_what_it_replaced(
     let e = Edited::new(&rig, &session, None);
 
     // `--new` again: landed over L, naming the person's insertion.
-    let v = e.replaced(&e.merge(&rig, &["--new"]));
+    let v = e.replaced(&rig, &e.merge(&rig, &["--new"]));
     assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "L holds the new M: the big cat now");
     assert_ne!(v["record"]["sides"][1]["arranged"], e.first["record"]["sides"][1]["arranged"], "the fork's state moved: {v}");
 
@@ -1464,8 +1704,8 @@ fn a_new_landing_stopped_in_an_earlier_draft_names_into_in_place_of_new() {
 /// `--undo` that puts it back, and `--undo L` puts it back (skep #1153; the
 /// mutant that reads the merger's newest record of the merge says nothing
 /// was replaced). A landing of another merge in L — the daughter `D.1.1`
-/// over the same head — says nothing replaced (the mutant that keeps a
-/// record of another merge reports L's words).
+/// over the same head — names the insertion alone, which no version holds (the
+/// mutant that keeps a record of another merge reports L's other words).
 #[test]
 fn a_landing_into_a_draft_names_what_it_replaces_after_the_merge_landed_elsewhere() {
     let dir = tempfile::tempdir().unwrap();
@@ -1478,19 +1718,17 @@ fn a_landing_into_a_draft_names_what_it_replaces_after_the_merge_landed_elsewher
     assert_eq!(elsewhere["landed"]["draft"].as_str(), Some(l2.as_str()), "{elsewhere}");
     assert!(elsewhere["landed"].get("replaced").is_none(), "no landing stood in L2: {elsewhere}");
 
-    let v = e.replaced(&e.merge(&rig, &["--into", &e.l]));
+    let v = e.replaced(&rig, &e.merge(&rig, &["--into", &e.l]));
     assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "L holds the new M: the big cat now");
     let undone = report(&rig.merge(&["--undo", &e.l, "--kind", &e.kind]));
     assert_eq!(undone["draft"].as_str(), Some(e.l.as_str()), "{undone}");
     assert_eq!(rig.image(&token, &addr(&e.l), 14), e.held, "L as it stood before the landing, \"zz \" and all");
 
-    // Another merge landed in L: nothing of it replaced is said.
+    // Another merge landed in L: the person's insertion is put aside by it too, and
+    // named; of the words that the merge itself takes out nothing is said.
     let daughter = rig.shot(&session, &e.d, Some((&e.base, 11)), &[Staged::Own { from: 1, text: "the cat" }]);
     let r = rig.merge(&["--doc", &e.d.to_string(), "--alternative", &daughter.to_string(), "--kind", &e.kind, "--into", &e.l]);
-    let v = report(&r);
-    assert_eq!(v["landed"]["draft"].as_str(), Some(e.l.as_str()), "{v}");
-    assert!(v["landed"].get("replaced").is_none(), "a landing of another merge: {v}");
-    assert!(!r.err.contains("this landing replaced"), "{}", r.err);
+    e.replaced(&rig, &r);
     session.close().expect("close");
 }
 
@@ -1512,7 +1750,7 @@ fn a_landing_into_a_draft_names_what_it_replaces_after_a_landing_elsewhere_was_t
     let undone = report(&rig.merge(&["--undo", &l2, "--kind", &e.kind]));
     assert_eq!(undone["draft"].as_str(), Some(l2.as_str()), "the premise: L2's landing taken back: {undone}");
 
-    let v = e.replaced(&e.merge(&rig, &["--into", &e.l]));
+    let v = e.replaced(&rig, &e.merge(&rig, &["--into", &e.l]));
     assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "L holds the new M: the big cat now");
     report(&rig.merge(&["--undo", &e.l, "--kind", &e.kind]));
     assert_eq!(rig.image(&token, &addr(&e.l), 14), e.held, "L as it stood before the landing, \"zz \" and all");
@@ -1542,7 +1780,7 @@ fn a_landing_into_a_draft_with_no_recorded_base_names_what_it_replaces() {
     let a2 = rig.draft().to_string();
     report(&e.merge(&rig, &["--into", &a2]));
 
-    let v = e.replaced(&e.merge(&rig, &["--into", &e.l]));
+    let v = e.replaced(&rig, &e.merge(&rig, &["--into", &e.l]));
     assert_eq!(rig.image(&token, &addr(&e.l), 15), ispans_of(&v), "A holds the new M: the big cat now");
     report(&rig.merge(&["--undo", &e.l, "--kind", &e.kind]));
     assert_eq!(rig.image(&token, &addr(&e.l), 14), e.held, "A as it stood before the landing, \"zz \" and all");
@@ -2671,9 +2909,9 @@ fn a_window_withheld_in_the_text_the_line_rule_reads_is_refused_naming_its_place
 /// `D·4` and `D·7` under `removed` — the record's gap the same — and M is
 /// the composition the rule leaves as it was, "the t\nbig sat\n"; the talk
 /// names the removal beside the gap and says it stands whatever is chosen.
-/// `keep:0`, the remover's, and `both` are no choice there, each not
-/// applied and said so; `omit` with `--publish`, the agent's, lands "the
-/// t\nsat\n", the removal standing and the gap still naming it (the mutant
+/// `keep:0`, the remover's side, reads as that side does there, with no words
+/// of the daughter's, and `both` as the merge was laid; each settles the gap.
+/// `omit` with `--publish`, the agent's, lands "the t\nsat\n", the removal standing and the gap still naming it (the mutant
 /// that weighs no removal reports no gap).
 #[test]
 fn a_removal_inside_a_line_beside_an_addition_after_its_break_asks_naming_the_removal() {
@@ -2716,23 +2954,22 @@ fn a_removal_inside_a_line_beside_an_addition_after_its_break_asks_naming_the_re
         at(8)
     );
     assert!(r.err.contains(&named), "the gap and its removal named: {}", r.err);
-    // The remover's side kept, or both: no choice the gap takes.
-    for choice in ["1=keep:0", "1=both"] {
+    // The remover's side kept, or both: what each side of the merge has there, by the
+    // command as by the tools. The removal stands by either.
+    let removers = vec![(at(1), "4".into()), (at(7), "6".into())];
+    for (choice, reads) in [("1=keep:0", removers), ("1=both", ispans_of(&v))] {
         let mut args = merge.to_vec();
         args.extend_from_slice(&["--resolve", choice]);
         let r = rig.merge(&args);
-        let v = report(&r);
-        assert_eq!(v["ignored"], json!([1]), "{choice}: {}", r.err);
-        assert!(
-            r.err.contains("not applied: the resolution of gap 1 — it names no gap of this report, a gap the rules settled, a choice the gap cannot take"),
-            "{choice}: {}",
-            r.err
-        );
+        let kept = report(&r);
+        assert_eq!((&kept["ignored"], &kept["gaps"][0]["settled"]), (&json!([]), &json!(true)), "{choice}: {}", r.err);
+        assert_eq!(ispans_of(&kept), reads, "{choice}");
     }
     // Omitted and published as the agent: the daughter's words out, the
     // removal standing.
     let mut args = merge.to_vec();
-    args.extend_from_slice(&["--resolve", "1=omit", "--publish"]);
+    let as_of = v["as_of"].to_string();
+    args.extend_from_slice(&["--as-of", &as_of, "--resolve", "1=omit", "--publish"]);
     let r = rig.merge(&args);
     let v = report(&r);
     let member = addr(v["landed"]["member"].as_str().expect("the member"));

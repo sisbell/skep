@@ -8,13 +8,16 @@
 //! THE FAMILY runs the merge library for the page: the page composes no
 //! write. Every write this family makes is the library's — the landing's
 //! one `set_arrangement` into the draft (`stage` first at a fresh one), the
-//! shot, the record, the undo's and the withdrawal's one write each —
-//! signed by the session's hand as the publication family's are; and every
+//! shot, the record, the undo's and the withdrawal's one write each. The
+//! shot alone is signed, by the session's hand as the publication family's
+//! are: it makes words public. What stays in a private draft or in the
+//! private journal goes under the session and carries no signature. Every
 //! answer is DATA with a code or a kind, never a string a person reads (the
 //! strings `ux/copy.md`'s and the UI lane's).
 //!
 //! **`merge.compose`** — `{doc, alternative, into?}`, THE DRAFT SIDE
-//! `{doc, draft, into?}`, or THE FORK `{doc, fork, into?}` — composes the
+//! `{doc, draft, into?}`, or THE FORK `{doc, fork, into?}`, with
+//! `resolutions` and `as_of` where it answers gaps (**The gaps**) — composes the
 //! merge of the trunk's head with a daughter of the person's own, with a
 //! draft of the family behind the head, or with a fork of one of the
 //! document's versions — a document outside the chain the board records
@@ -84,16 +87,10 @@
 //! the composition's so read — a landing no record of theirs names there
 //! staying as read at the mark's position — and a
 //! fork as it stands, in the state the draft's landing composed it from —
-//! and each unsettled gap's state read off the draft as it stands, settled
-//! by the merger where the draft holds another of the gap's choices than
-//! its default — every ispan removed whole, a side's ispans removed whole, or
-//! the sides' ispans reordered whole — `placed` that choice (`edit_choice`);
-//! an edit that holds none of them — inside an ispan's words, a side's ispans
-//! split or interleaved with another's — settles nothing, nor does any
-//! edit at a spine's `moves` gap, whose ispans tell no side's order of the
-//! spine from another's. The report carries that reading and the
-//! composition stands as composed, each gap read again off the words a
-//! landing publishes (**`merge.land`**). At a `moves` gap with spots — one
+//! and each gap's state read off the draft as it stands: settled by the
+//! rules, by an answer on record that the draft still holds, or by the
+//! draft's words, and else open (`skep_client::merge::settle`; **The
+//! gaps**). At a `moves` gap with spots — one
 //! identity two sides placed apart (CM-I33) — words the draft holds at
 //! exactly one other holding side's spot, and neither at the default's nor
 //! where the composition lays the default's words — after the left anchor
@@ -123,10 +120,12 @@
 //! against the state the person's own record of that landing keeps, where
 //! one stands, else against the mark's `at`, and a fork that moved is
 //! composed again on the trunk's head as it stands and landed over `into`,
-//! `outcome` `landed`, replacing the earlier landing's words and any edits
-//! made in `into` since: the report's `replaced` names each stretch it
-//! replaced, positions of `into` as of the report's `as_of`, which
-//! `merge.undo` puts back. At a fork landed in itself the fork's changes
+//! `outcome` `landed`, replacing the earlier landing's words and the edits
+//! made in `into` since. What was settled there stays settled at every gap
+//! that the new composition has as the landing had it
+//! (`skep_client::merge::gate::Stood::carried_into`), and the report's
+//! `replaced` names each stretch it replaced, positions of `into` as of the
+//! report's `as_of`. At a fork landed in itself the fork's changes
 //! are edits in the draft landed in, and it re-opens. The person's record
 //! of the landing is read once at a re-open, for the draft side's position
 //! and the fork's state alike, through the links of the kind to `into`
@@ -141,11 +140,13 @@
 //! record of the person's names that merge — another account's record of
 //! the kind naming it stands for none — the record is written then through
 //! the library's `record_published`, the resume of a stop between the shot
-//! and its record (P14): every gap read off the member's image as THE
-//! RE-OPEN reads a draft, and the record written only where the member
-//! verifies against it (`skep_client::merge::verify` answering `Equal`).
-//! A member that does not — edited past its gaps' choices, or holding window
-//! parts its shot answered, which no read recovers — is answered with
+//! and its record (P14). A draft side that a version of the document took in
+//! is answered so too, found by the board's rows of that publication. No gap
+//! of a public merge is asked again: each is on the record as the member
+//! holds it, by whom an answer on record names, and by nobody that is known
+//! (`unknown`) where nothing says who chose; words that no side wrote are
+//! `own`. A member holding window parts its shot answered, which no read
+//! recovers, is answered with
 //! `record_link` null and `unrecorded` naming why (`merge_refused` with
 //! `member_differs` and the first position it differs at, `unreadable`
 //! naming a document the verification could not read), nothing written: no
@@ -155,7 +156,8 @@
 //! standing in a draft their own records of the key name, each draft's
 //! newest such record that no take-back's record replaces, newest first,
 //! so a landing of the key in another draft since, or the undo of one,
-//! hides none — never the composition's `prior`, which can be another
+//! hides none, and one that was answered since among them, its answers kept —
+//! never the composition's `prior`, which can be another
 //! account's, else their newest record of the merge with the states ignored
 //! that names a draft landing no take-back of theirs replaces
 //! (`skep_client::merge::landed_draft`), where its key is another than the
@@ -196,8 +198,20 @@
 //! was named. So another account's record of the kind never decides where a
 //! merge lands.
 //!
-//! **`merge.land`** — `{resolutions?, answers?}` — publishes the merge from
-//! the draft the standing composition landed in, THE SHOT CARRYING THE
+//! **The gaps** (the `gaps` and `answered` modules). A gap that nobody
+//! settled is open, and no merge is published with one (CHANGE-SETS-1070):
+//! by this family's landing, by a publication's own confirm of the draft or
+//! of another that has its words, or in part. The report names each open one
+//! whole under `unsettled`, those of another merge that a private side brings
+//! among them, with the calls that settle it. `merge.compose`
+//! with `resolutions` lays an answer in the draft and records it; an edit of
+//! the draft that leaves another of the gap's choices there settles it too;
+//! and `merge.land` takes an answer that the draft holds as it stands. An
+//! answer goes by the report that `as_of` names (CHANGE-SETS-1136).
+//!
+//! **`merge.land`** — `{resolutions?, as_of?, into?, answers?}` — publishes
+//! the merge from the draft the standing composition landed in, once every
+//! gap of it is settled, THE SHOT CARRYING THE
 //! SUPERSESSION CLAIM, then the record: ONE PATH for the shot, the
 //! publication family's — the panel the page opened over the draft at the
 //! composition's document, standing or held, with the switches and answers
@@ -269,55 +283,31 @@
 //! null, `unrecorded` the refusal and `claims` empty, the claims the shot
 //! filed standing all the same. The answer is the landing with the
 //! acknowledgment's data, the answers as given, each private row OFF named
-//! with its count, each gap left at its default, each place the merge kept
-//! once (**Kept once**), the panel's
+//! with its count, each place the merge kept once (**Kept once**), the panel's
 //! re-statement, or its typed refusal: the race, `supersede_refused` with
 //! `head_moved`, crosses as the board answered it, nothing re-sent, the
 //! composition gone, to be made again on the head it names (skep #806).
-//! `resolutions`, `{⟨gap⟩: ⟨choice⟩}`, are UNTRUSTED: each gap id and
-//! choice checked against the composition the shell holds, before the door
-//! (`checked_resolutions`) — a gap of the report the rules left unsettled,
-//! named once (never one they settled, `resolved_by` `rule`: an `anchor`
-//! gap, or an `order` gap kept once, whose placement is no merger's to
-//! record), a side among the gap's ispans, an anchor the gap names, at a
-//! `moves` gap with spots only the side whose placement the composition
-//! took, since the draft holds the words where it holds them, and at a
-//! spine's `moves` gap — one with no spots, a side's reorder the spine did
-//! not take (R4 iii) — none, its ispans the base material each side moved,
-//! which tell no side's order of the spine from another's — anything else
-//! refused `malformed_args`, nothing landed. A resolution changes no words,
-//! so it records only a choice the draft holds as it stands: past the
-//! marker's test each is read off the words the shot publishes
-//! (`draft_holds`) — the draft's image where the panel is of the whole
-//! draft, else the panel's selection as the draft arranges it, in the draft's
-//! order (`selected_image`) — some of each listed side's words still there,
-//! in the listed order, a word two sides placed alike read once, under the
-//! first side listed, none of a side left out or omitted but the words a
-//! listed side lays, and at a gap with spots the words within the spot of
-//! the side named, or where the composition lays them, in that side's
-//! order; one the draft
-//! does not hold is refused `malformed_args` naming `resolutions`, nothing
-//! sent, the way on an edit of the draft to the choice first. A checked
-//! choice stands with the composition for the calls after it — a
-//! re-statement, or a refusal of the shot the composition outlives,
-//! answered in its place — and is read off the draft again at each, a
-//! choice a call names at its gap taking its place; a re-open and a new
-//! compose stand a composition that carries none. Every other gap the rules
-//! left unsettled is read off the same words as THE RE-OPEN reads the draft
-//! (`settle_by_edit`), whether or not the draft was composed again since
-//! its edits: settled where they hold another of its choices, at that
-//! choice, else left at its default. A `moves` gap with spots no choice
-//! names is read over the whole draft as the re-open reads it
-//! (`spots_edited`): where its words stand at one other holder's spot alone,
-//! neither at the default's nor where the composition lays them, or no
-//! longer stand within the spot of the holder whose placement the merger's
-//! edit took nor where the composition lays them,
-//! the row is refused `merge_refused` with `gap_edited` naming the `gap`,
-//! nothing keyed or sent, the composition as it stood and the panel the row
-//! opened dropped — only a composition places those words, and composing
-//! again reads them. The shot's record settles each gap a choice names, or
-//! the words settle, as the merger's, `resolved_by` `person` at the editor
-//! and `agent` with no person present ([`Surface`]).
+//! A gap that is open stops the landing once every window part is answered:
+//! `refused` with the arm `unsettled_gaps`, each open gap told whole, nothing
+//! sent, no version marked superseded and no record written.
+//! `resolutions`, `{⟨gap⟩: ⟨choice⟩}`, are UNTRUSTED: each names a gap of the
+//! report that `as_of` names and a choice that the gap has, or is refused
+//! `malformed_args`, nothing landed. A landing changes no words, so it takes
+//! an answer where the words that the shot publishes read as that choice was
+//! shown (CLIENT-2587) — of a chosen part, the part's words — and one that
+//! they do not hold is named in `not_taken`; `as_it_reads` takes what stands
+//! there, whatever it is. An answer that was taken stands with the
+//! composition for the calls after it, a re-statement or a refusal of the
+//! shot among them, and is read off the draft again at each. Where the words
+//! of a `moves` gap with spots stand elsewhere than the composition placed
+//! them, and no answer names them, the row is refused `merge_refused` with
+//! `gap_edited` naming the `gap` (`spots_edited`): only a composition places
+//! those words, and composing again reads them. The shot's record settles
+//! each gap by whom an answer on record names, and what the call or the words
+//! settle as the merger's, `resolved_by` `person` at the editor and `agent`
+//! with no person present ([`Surface`]). Where the draft was published by a
+//! call whose answer was lost, the version is named, nothing is sent again,
+//! and its record is written then (`Shell::landed_already`).
 //!
 //! **Kept once** (the merge record's §5, case (g)): words two sides added
 //! alike at one spot are kept once, the earlier side's copy, the value
@@ -475,21 +465,26 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use skep_address::{validate, Address, Nat, Tumbler};
 use skep_client::address::{account_of, doc_1_of, document_of};
 use skep_client::board::{claims, frames, merge_marker, ChangesAnswer, ChangesQuery, MergeMarker, Rejection};
 use skep_client::halt::Halt;
-use skep_client::merge::{self as lib, Family, Gap, GapId, GapKind, Misfit, NoUndo, Placement, ResolvedBy, Role, Ispan, SideAt, SideIx, SideState, WindowPart};
+use skep_client::merge::held::{edit_choice, holders_moved, spots_edited, MergedList};
+use skep_client::merge::settle::State;
+use skep_client::merge::{self as lib, Family, Gap, GapKind, Misfit, NoUndo, Placement, ResolvedBy, Role, Ispan, SideAt, SideIx, SideState, WindowPart};
 use skep_client::publication::{Ispan as SelectionIspan, Standing};
 use skep_client::sheet::render_inert;
 
+use super::gaps::{Doing, Given, Reports, Settled, Sources};
 use super::history::marker_json;
 use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, put_checked, put_lacks, put_not_chosen, via_name, Confirmation, OpenArgs, Signed};
 use super::{optional, Shell, Write, Writer};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
 use crate::wire::bounded_address;
+
+mod answered;
 
 /// Returns the merge record kind's type address this shell names for
 /// `account`: the account's own doc 1.
@@ -504,7 +499,7 @@ use crate::wire::bounded_address;
 /// so a record this shell writes on one device is found on every other.
 /// The `skep merge` command names its kind by `--kind`; one naming this
 /// account's doc 1 reads and writes the same journal.
-fn merge_kind(account: &str) -> Option<Address> {
+pub(super) fn merge_kind(account: &str) -> Option<Address> {
     bounded_address(&doc_1_of(account))
 }
 
@@ -517,7 +512,7 @@ fn merge_kind(account: &str) -> Option<Address> {
 /// (the merge record §4's `resolved_by`), and the position a take-back is
 /// typed against (R6 with P3, the undo's `as_of` per surface).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Surface {
+pub(super) enum Surface {
     /// A person at the page.
     ///
     /// A gap the person settles is `person`'s, and a take-back is typed
@@ -538,7 +533,7 @@ enum Surface {
 impl Surface {
     /// Returns who a gap this surface's merger settles is recorded as
     /// settled by.
-    fn settler(self) -> ResolvedBy {
+    pub(super) fn settler(self) -> ResolvedBy {
         match self {
             Surface::Editor => ResolvedBy::Person,
             Surface::Agent => ResolvedBy::Agent,
@@ -649,16 +644,15 @@ struct Composition {
     /// landings of one merge in one draft share their head and their sides
     /// (`Composition::marks`).
     at: Option<u64>,
-    /// The merger's choices `merge.land` named, by the index of the gap each
-    /// settles in `merged`'s gaps: the placement each asks.
+    /// The merger's answers that `merge.land` named.
     ///
-    /// Each was checked against the gaps (`checked_resolutions`) and is read
-    /// off the draft again at every landing call while it stands
-    /// (`draft_holds`). The gaps keep their placements as composed, and the
-    /// shot's record is settled from them under these choices
-    /// (`settle_resolutions`), then by the words the shot publishes
-    /// (`settle_by_edit`). Empty at a compose and at a re-open.
-    chosen: BTreeMap<usize, Placement>,
+    /// Each is held against the draft again at every landing call while the
+    /// composition stands (`Shell::gate`), so an answer given at a call that a
+    /// re-statement ended is given still. Empty at a compose and at a re-open.
+    given: Given,
+    /// Whether a landing of it was sent: where its answer is lost, the version that it
+    /// made is this merger's.
+    sent: bool,
 }
 
 impl Composition {
@@ -768,11 +762,20 @@ pub(super) struct Merges {
     standing: Mutex<BTreeMap<(String, u64), Composition>>,
     withdrawn: Mutex<BTreeMap<SetAside, Composition>>,
     replaced: Mutex<BTreeMap<SetAside, Composition>>,
+    /// What the gap reports of these sessions told (the `gaps` module).
+    pub(super) reports: Reports,
+    /// What each draft that was read was made from (the `gaps` module).
+    pub(super) sources: Sources,
 }
 
 impl Merges {
     fn standing(&self, key: &(String, u64)) -> Option<Composition> {
         self.standing.lock().expect("the compositions' lock").get(key).cloned()
+    }
+
+    /// Returns the composition standing in `draft`, with the position of its landing.
+    pub(super) fn held_for(&self, key: &(String, u64), draft: &Address) -> Option<(u64, lib::Merged)> {
+        self.standing(key).filter(|c| c.into == *draft).and_then(|c| c.at.map(|at| (at, c.merged)))
     }
 
     fn stand(&self, key: (String, u64), composition: Composition) {
@@ -898,6 +901,7 @@ impl Merges {
         self.standing.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
         self.withdrawn.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
         self.replaced.lock().expect("the compositions' lock").retain(|_, c| !gone(&c.session));
+        self.reports.drop_under(&gone);
     }
 }
 
@@ -932,11 +936,6 @@ pub(super) fn is_daughter(doc: &Address, a: &Address) -> bool {
 /// Returns the trunk member after `head`: its last component plus one.
 pub(super) fn next_trunk_member(head: &Address) -> Option<Address> {
     with_last(head, |n| n.checked_add(1))
-}
-
-/// Returns the trunk member before `member`, where it is not the first.
-fn trunk_member_before(member: &Address) -> Option<Address> {
-    with_last(member, |n| (n > 1).then(|| n - 1))
 }
 
 /// Returns `a` with its last component mapped by `f`.
@@ -1093,7 +1092,7 @@ impl Shell {
 
     /// Returns the surface this shell's merges are made through: the
     /// editor where a person is present, else an agent ([`Surface`]).
-    fn surface(&self) -> Surface {
+    pub(super) fn surface(&self) -> Surface {
         if self.arm.person_present() {
             Surface::Editor
         } else {
@@ -1275,6 +1274,9 @@ impl Shell {
             R::Published { doc } => Refusal::shell(Name::NOT_OWNER, json!({"addr": s(&doc), "published": true})),
             R::PublishedJournal { journal } => other("published_journal", json!({"journal": s(&journal)})),
             R::AlreadyPublished { draft, member } => other("already_published", json!({"draft": s(&draft), "member": s(&member)})),
+            // The library's own landing on the trunk asks these; the shell lands a merge
+            // through its publication, which asks the gate itself (the `gaps` module).
+            r @ (R::UnsettledGaps { .. } | R::GapsUnknown(_)) => Refusal::from(Halt::face("a merge with a gap that nobody settled met the library's own landing", r.to_string(), "nothing was published; report it: the shell's merge row is behind the library")),
             R::HeadHolds { head } => other("head_holds", json!({"head": s(&head)})),
             R::LeakGate(stopped) => other("leak_gate", leak_gate_json(&stopped)),
             R::BodyOverBudget { bytes, budget } => other("body_over_budget", json!({"bytes": bytes, "budget": budget})),
@@ -1314,7 +1316,7 @@ impl Shell {
                 };
                 other("supersede_refused", json!({"index": index, "detail": cause.token(), "head": head}))
             }
-            R::WindowPartsOwed { parts, misfits, given } => Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &misfits, json!([]), json!([]))),
+            R::WindowPartsOwed { parts, misfits, given } => Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &misfits, json!([]))),
             R::SessionEnded(_) => self.died(session),
             R::Halt(h) | R::OfAProject(h) => Refusal::from(h),
         }
@@ -1395,14 +1397,18 @@ impl Shell {
     /// Answers `merge.compose(session, {doc, alternative, into?})`, THE
     /// DRAFT SIDE's `merge.compose(session, {doc, draft, into?})` or THE
     /// FORK's `merge.compose(session, {doc, fork, into?})`, with the report
-    /// (the module doc; `shapes`' `MergeReport`).
+    /// (the module doc; `shapes`' `MergeReport`). With `resolutions` it lays
+    /// each answer in the draft `into`, which carries the merge
+    /// (`Shell::merge_answered`).
     ///
     /// # Errors
     ///
     /// In this order:
     ///
     /// 1. `malformed_args` naming an optional member present in another
-    ///    form — `alternative`, `draft`, `fork`, `into` — then `doc` where
+    ///    form — `alternative`, `draft`, `fork`, `into`, `resolutions`,
+    ///    `as_of`, an answer with no `as_of` among them, and `into` where an
+    ///    answer is given and it is absent — then `doc` where
     ///    it is no bare document address; then the side's: `alternative`
     ///    where it is no daughter of `doc`'s chain, `into` where it is the
     ///    draft side itself, `fork` where it lies in `doc`'s own tree —
@@ -1420,8 +1426,9 @@ impl Shell {
     ///    `no_account`;
     /// 3. at a daughter, the `in_claims` read's: `unreadable`,
     ///    `no_such_document`, the board's verdicts, `unreachable`,
-    ///    `session_died`; then the merged arm's composition and record, as
-    ///    step 5's and `merge.land`'s record;
+    ///    `session_died`; then the merged arm's (`Shell::merged_arm`), as it is
+    ///    of a draft side that a version took in, `gaps_unknown` among them
+    ///    where the board's rows do not say whether one did;
     /// 4. `into`'s read, as step 3's reads, and `not_owner` naming it where
     ///    it is published or another account's; where the board records no
     ///    base for it, the walk of its rows for the landing standing in it
@@ -1517,6 +1524,11 @@ impl Shell {
         let draft = optional(args, "draft", address_arg)?;
         let fork = optional(args, "fork", address_arg)?;
         let into = optional(args, "into", address_arg)?;
+        let given = Given::of(args)?;
+        // An answer is laid in the draft that carries the merge it was told of.
+        if !given.is_empty() && into.is_none() {
+            return Err(Refusal::malformed("into"));
+        }
         let doc = address_arg(&args["doc"]).ok_or_else(|| Refusal::malformed("doc"))?;
         let doc_text = doc.to_string();
         if document_of(&doc_text).as_deref() != Some(doc_text.as_str()) {
@@ -1563,7 +1575,7 @@ impl Shell {
         // names, nothing composed into a draft and nothing landed.
         if let Form::Daughter(daughter) = &form {
             if let Some((member, claims)) = self.own_claim_naming(&session, daughter, &signed.account)? {
-                return self.merged_arm(&session, &signed, &doc, daughter, &member, claims, &kind);
+                return self.merged_arm(&session, &signed, &doc, &form, &member, claims, &kind);
             }
         }
         // `into`, UNTRUSTED: read before anything is composed, with the mark
@@ -1577,6 +1589,17 @@ impl Shell {
             }
             None => None,
         };
+        if let (false, Some(into)) = (given.is_empty(), &into) {
+            return self.merge_answered(&session, &signed, key, form, &doc, into, over.as_ref(), &given, &kind);
+        }
+        // A draft side whose merge is public already is answered as a daughter is that
+        // a claim names: nothing is composed into a draft again.
+        if let Form::Draft(side) = &form {
+            let unsure = |unsure| self.gaps_unsure(&session, side, unsure);
+            if let Some(member) = lib::gate::went_in(&session.board, Some(&session.token), &doc, side).map_err(unsure)? {
+                return self.merged_arm(&session, &signed, &doc, &form, &member, Vec::new(), &kind);
+            }
+        }
         // Where the head read starts: the trunk member a daughter's address
         // lies under, a draft side's recorded base's, or a fork's recorded
         // base's, else its source's, or `doc` itself for a side begun from
@@ -1605,6 +1628,8 @@ impl Shell {
         // What a landing over an earlier landing of the merge replaces, where
         // a fork moved since it (the owner's ruling of 2026-11-20).
         let mut replaced = None;
+        // What the merger had settled in that landing, which the merge composed anew keeps.
+        let mut carried = None;
         if let (Some(marker), Some(into)) = (&reopen, &into) {
             // The person's own record of the landing, read once: a draft
             // side composed again as it names it where a write landed under
@@ -1624,7 +1649,7 @@ impl Shell {
                 if !matches!(&form, Form::Fork(f) if f == into) {
                     lib::resume(&session.board, &merged, lib::Landing::Draft { merger, into: Some(into.clone()), journal: None }).map_err(|r| self.merge_refusal(&session, r))?;
                 }
-                return self.reopened(&session, key, form, merged, into, marker.at);
+                return self.reopened(&session, &signed, key, form, merged, into, marker.at);
             }
             // The moved fork: composed again on the trunk's head as it
             // stands, and landed over `into`.
@@ -1632,7 +1657,9 @@ impl Shell {
             if head != merged.inputs.head {
                 merged = self.composed(&session, &doc, &form, head, None, &kind)?;
             }
-            replaced = Some(self.replaced(&session, into, &merged)?);
+            let kept = self.settled_before(&session, &signed, &kind, into, marker, &merged)?;
+            replaced = Some(self.replaced(&session, into, &kept.laid(&merged))?);
+            carried = Some(kept);
         }
         if merged.composed.counts.m > merged.cap {
             return Err(Refusal::shell(Name::OVER_CAP, json!({"n": merged.composed.counts.m, "cap": merged.cap})));
@@ -1681,7 +1708,7 @@ impl Shell {
                     )));
                 };
                 self.landing_target(&session, &signed.account, &prior)?;
-                return self.reopened(&session, key, form, merged, &prior, Some(position));
+                return self.reopened(&session, &signed, key, form, merged, &prior, Some(position));
             } else if let Some(prior) = self.landed_draft(&session, &signed.account, &kind, &merged)?.filter(|record| record.key() != merged.key).as_ref().and_then(draft_landing).map(|(draft, _)| draft.clone()) {
                 let facts = self.landing_target(&session, &signed.account, &prior)?;
                 let mark = self.standing_mark(&session, &prior, facts, MarkRead::Land)?;
@@ -1697,13 +1724,15 @@ impl Shell {
                     let landed = self.reopened_by(&session, &signed.account, &kind, &form, &prior, &marker)?;
                     let composed = self.as_landed(&session, &form, composed, &prior, &marker, landed.as_ref())?;
                     if !fork_moved(&form, &composed, &prior, &marker, landed.as_ref()) {
-                        return self.reopened(&session, key, form, composed, &prior, marker.at);
+                        return self.reopened(&session, &signed, key, form, composed, &prior, marker.at);
                     }
+                    carried = Some(self.settled_before(&session, &signed, &kind, &prior, &marker, &merged)?);
                 }
                 // Landed over whatever stands in `prior` — the merge's
                 // earlier landing with a moved fork, another merge's landing,
                 // the person's own edits — the landing names what it replaces.
-                replaced = Some(self.replaced(&session, &prior, &merged)?);
+                let laid = carried.as_ref().map_or_else(|| merged.clone(), |kept: &lib::gate::Carried| kept.laid(&merged));
+                replaced = Some(self.replaced(&session, &prior, &laid)?);
                 over = mark;
                 landing_into = Some(prior);
             }
@@ -1713,6 +1742,20 @@ impl Shell {
         // asked now, before the landing's write, as the named draft was.
         if let Some(prior) = landing_into.as_ref().filter(|prior| into.as_ref() != Some(*prior)) {
             self.write_door(Writer::Session(&session), &Write::call("merge.compose", "set_arrangement").over([prior.to_string()]))?;
+        }
+        let carried = carried.unwrap_or_else(|| lib::gate::Carried::nothing(&merged));
+        let (plain, merged) = (merged.clone(), carried.laid(&merged));
+        // What stood in the draft that the landing goes over, told with how it comes
+        // back (the `answered` module).
+        let taken_out = match (&replaced, &landing_into) {
+            (Some(replaced), _) => replaced.clone(),
+            (None, Some(over)) => lib::put_aside(&session.board, Some(&session.token), over, &merged).map_err(|r| self.merge_refusal(&session, r))?,
+            (None, None) => Vec::new(),
+        };
+        let mut aside = None;
+        if let Some(over) = &landing_into {
+            let came = lib::gate::Came::landed(merged.clone(), over.clone(), merged.as_of);
+            aside = self.put_aside(&session, &signed, &came, over, &taken_out, merged.as_of)?;
         }
         // The write out until its position is noted, let go before a death
         // at it ends the session (`hold::WriteOut`; skep #1000).
@@ -1725,12 +1768,16 @@ impl Shell {
         let lib::Landed::Draft { into: landed_in, position, record, head_moved, staged } = landed.map_err(|r| self.merge_refusal(&session, r))? else {
             return Err(Refusal::from(Halt::face("the draft landing answered no draft", "`skep_client::merge::land` with a draft landing answers `Landed::Draft` on every path", "report it: the shell's merge row is behind the library")));
         };
-        let composition = Composition { session: session.reference.clone(), form, merged, into: landed_in.clone(), at: Some(position), chosen: BTreeMap::new() };
+        let came = carried.landed(plain, landed_in.clone(), position).map_err(|r| self.merge_refusal(&session, r))?;
+        let composition = Composition { session: session.reference.clone(), form, merged: came.merged.clone(), into: landed_in.clone(), at: Some(position), given: Given::default(), sent: false };
         let mut extra = json!({"into": landed_in.to_string(), "position": position, "fresh": staged, "head_moved": head_moved.map(|h| h.to_string()), "record_link": record.to_string()});
-        if let Some(replaced) = replaced {
+        if let Some(replaced) = &replaced {
             extra["replaced"] = replaced.iter().map(replaced_json).collect();
         }
-        let answer = report_json(&composition.merged, &composition.form, "landed", extra);
+        answered::put_aside(&mut extra, &taken_out, aside);
+        let doing = Doing { keep: "merge.land", statement: None, draft: &landed_in, as_of: composition.merged.as_of, marked: None };
+        self.tell_unsettled(&session, &signed, &key, doing, came, &mut extra)?;
+        let answer = report_json(&merged, &composition.form, "landed", extra);
         self.merges.stand_over(key, composition, over.as_ref());
         Ok(answer)
     }
@@ -1875,13 +1922,43 @@ impl Shell {
     ///
     /// The draft's image read's (`whole_draft`); the composition's again,
     /// through `merge_refusal`, where a holder's placement was moved.
-    fn reopened(&self, session: &SessionEntry, key: (String, u64), form: Form, merged: lib::Merged, into: &Address, at: Option<u64>) -> Result<Value, Refusal> {
-        let (merged, image) = self.held_in(session, merged, into)?;
-        let mut read = merged.clone();
-        settle_by_edit(&mut read, &image, self.surface());
+    #[allow(clippy::too_many_arguments)]
+    fn reopened(&self, session: &SessionEntry, signed: &Signed, key: (String, u64), form: Form, merged: lib::Merged, into: &Address, at: Option<u64>) -> Result<Value, Refusal> {
+        let (mut merged, image) = self.held_in(session, merged, into)?;
         let position = at.unwrap_or(merged.as_of);
-        let answer = report_json(&read, &form, "reopened", json!({"into": into.to_string(), "position": position, "fresh": false, "head_moved": Value::Null}));
-        self.merges.stand(key, Composition { session: session.reference.clone(), form, merged, into: into.clone(), at, chosen: BTreeMap::new() });
+        let mut extra = json!({"into": into.to_string(), "position": position, "fresh": false, "head_moved": Value::Null});
+        let mut read = merged.clone();
+        let mark = self.mark_of(session, into)?.filter(|mark| mark.at == at);
+        if mark.is_none() {
+            settle_by_edit(&mut read, &image, self.surface());
+        }
+        // The landing as it was made, by the switches and with the answers that its
+        // record keeps, read in the draft as it stands: a gap that is told open under
+        // `unsettled` is settled nowhere else in the answer.
+        if let Some(mark) = mark {
+            let unsure = |unsure| self.gaps_unsure(session, into, unsure);
+            let faced = |r: lib::Refusal| self.merge_refusal(session, r);
+            let stood = lib::gate::stood(&session.board, Some(&session.token), &signed.account, &merged.inputs.kind, into, &mark).map_err(unsure)?;
+            let made = &stood.came.merged;
+            if (made.record.values.dedup, made.record.values.retype) != (merged.record.values.dedup, merged.record.values.retype) {
+                merged = made.clone();
+                read = merged.clone();
+            }
+            let reading = stood.came.reading().map_err(faced)?;
+            let states = lib::told::states(&session.board, Some(&session.token), &stood.came, &reading, Some(into)).map_err(faced)?;
+            for (ix, state) in states.into_iter().enumerate() {
+                let State::Settled { placed, by } = state else { continue };
+                let id = reading.gaps()[ix].id;
+                if let Some(ix) = read.record.gaps.iter().position(|gap| gap.id == id) {
+                    read.settle(ix, &placed, &by.unwrap_or_else(|| self.settler()));
+                }
+            }
+            let doing = Doing { keep: "merge.land", statement: None, draft: into, as_of: stood.as_of, marked: Some(&mark) };
+            self.tell_unsettled(session, signed, &key, doing, stood.came.clone(), &mut extra)?;
+            self.merges.reports.known_by(&key, into, stood.as_of, merged.as_of);
+        }
+        let answer = report_json(&read, &form, "reopened", extra);
+        self.merges.stand(key, Composition { session: session.reference.clone(), form, merged, into: into.clone(), at, given: Given::default(), sent: false });
         Ok(answer)
     }
 
@@ -1916,31 +1993,35 @@ impl Shell {
     /// person's own standing one, or written now through the library's
     /// `record_published` where none of theirs names it (the module doc).
     ///
-    /// The record written is the member's testimony: every gap read off the
-    /// member's image as THE RE-OPEN reads a draft (`held_in`,
-    /// `settle_by_edit`), and the record written only where the member
-    /// verifies against it (`skep_client::merge::verify` answering `Equal`)
-    /// — a member edited past its gaps' choices, or holding window parts the
-    /// shot answered, which no read recovers, is answered with no record,
+    /// The record written is the member's testimony: every gap as the member's
+    /// words hold it, by whom an answer on record names, and by nobody that is
+    /// known where nothing does (`Shell::as_published`). A member with another
+    /// document's words in it is held to that record first
+    /// (`skep_client::merge::verify`): one holding window parts the shot
+    /// answered, which no read recovers, is answered with no record,
     /// `unrecorded` naming why, so no record claims what the member does not
     /// hold.
     ///
     /// # Errors
     ///
-    /// The composition's, as `merge.compose`'s step 5; where no record of
-    /// the person's names the member, the member's image read's and the
-    /// composition's again where a holder's placement moved (`held_in`), the
-    /// member's `doc_metadata` read's, the verification's, through
-    /// `merge_refusal`, and the record's, as `merge.land`'s record.
-    fn merged_arm(&self, session: &SessionEntry, signed: &Signed, doc: &Address, daughter: &Address, member: &Address, claims: Vec<Address>, kind: &Address) -> Result<Value, Refusal> {
-        // The head the merge was composed on: the member's predecessor on
-        // the trunk, or the trunk member a daughter member lies under.
-        let head = if is_trunk_member(doc, member) { trunk_member_before(member) } else { trunk_member_above(doc, member) };
-        let Some(head) = head.filter(|h| is_trunk_member(doc, h)) else {
+    /// `gaps_unknown` where the board's rows do not say how the merge was
+    /// landed; `merge_refused` with `claim_names_no_member`; the composition's,
+    /// as `merge.compose`'s step 5; where no record of the person's names the
+    /// member, the member's `doc_metadata` read's and the verification's,
+    /// through `merge_refusal`. The record's own refusal is `unrecorded`.
+    #[allow(clippy::too_many_arguments)]
+    fn merged_arm(&self, session: &SessionEntry, signed: &Signed, doc: &Address, form: &Form, member: &Address, claims: Vec<Address>, kind: &Address) -> Result<Value, Refusal> {
+        let faced = |r: lib::Refusal| self.merge_refusal(session, r);
+        let unsure = |unsure| self.gaps_unsure(session, form.side(), unsure);
+        // The merge as it was landed, where the board's rows name the draft that the
+        // version was published from; else as the version's own head and this side
+        // compose.
+        let landed = lib::gate::of_version(&session.board, Some(&session.token), &signed.account, kind, doc, &form.library_side(), member).map_err(unsure)?;
+        let Some((came, _)) = landed else {
             return Err(Refusal::shell(Name::MERGE_REFUSED, json!({"arm": "claim_names_no_member", "member": member.to_string()})));
         };
-        let inputs = lib::Inputs { doc: doc.clone(), head, base: None, sides: vec![lib::Side::Member(daughter.clone())], options: lib::Options::default(), kind: kind.clone() };
-        let mut merged = lib::compose(&session.board, Some(&session.token), &inputs).map_err(|r| self.merge_refusal(session, r))?;
+        // The gaps as the version holds them: none is asked, its words are public.
+        let (mut merged, _) = self.as_published(session, &self.family_key(session), &came, &Given::default(), &ResolvedBy::Unknown)?;
         // The person's own standing record naming the member: the
         // composition's `prior` only where its link lies in their account,
         // exactly. The claim's home is the trunk, theirs, and the currency
@@ -1949,45 +2030,50 @@ impl Shell {
         // the person holds none.
         let own = |p: &&lib::Record| p.link.as_ref().and_then(|l| account_of(&l.to_string())).is_some_and(|a| a == signed.account);
         let standing = merged.prior.as_ref().filter(own).filter(|p| matches!(&p.landed, Some(lib::RecordLanding::Member { member: m, .. }) if m == member)).map(|p| (p.link.clone(), p.to_value()));
+        // What stands on record says who settled each gap.
+        if let Some(record) = merged.prior.as_ref().filter(own).filter(|_| standing.is_some()) {
+            let gaps = record.gaps.clone();
+            for gap in gaps.iter().filter(|gap| gap.settled) {
+                let at = merged.record.gaps.iter().position(|g| g.id == gap.id && g.ispans == gap.ispans);
+                if let (Some(ix), Some(by)) = (at, &gap.resolved_by) {
+                    merged.settle(ix, &gap.placed, by);
+                }
+            }
+        }
         // The record: the standing one, its body the report's, else written
         // now — the resume of a stop between the shot and its record — with
-        // the gaps as the member holds them, where the member verifies.
+        // the gaps as the member holds them.
         let (record_link, claims, body, unrecorded) = match standing {
             Some((link, body)) => (link, claims, Some(body), None),
             None => {
-                let (held, image) = self.held_in(session, merged, member)?;
-                merged = held;
-                settle_by_edit(&mut merged, &image, self.surface());
                 let position = self.metadata_read(session, member)?["at"].as_u64().unwrap_or(merged.as_of);
-                let mut testimony = merged.record.clone();
-                testimony.landed = Some(lib::RecordLanding::Member { member: member.clone(), position });
-                match lib::verify(&session.board, Some(&session.token), &testimony).map_err(|r| self.merge_refusal(session, r))? {
-                    lib::Verdict::Equal => {
-                        let merger = signed.merger(&session.token);
-                        // The answers the shot was given are not known here,
-                        // so none are recorded: a member holding answered
-                        // window parts verifies against none and is never
-                        // recorded here.
-                        match lib::record_published(&session.board, &merged, merger, member, position, None, &[]).map_err(|r| self.merge_refusal(session, r))? {
-                            lib::Landed::Member { record, claims, .. } => (Some(record), claims, None, None),
-                            _ => (None, claims, None, None),
-                        }
+                // The answers that a window's parts were given are not known here, and
+                // a version that holds them says otherwise than the record would: it is
+                // held to the record where the merge brought another document's words.
+                let differs = if merged.families.contains(&Family::Window) {
+                    let mut testimony = merged.record.clone();
+                    testimony.landed = Some(lib::RecordLanding::Member { member: member.clone(), position });
+                    match lib::verify(&session.board, Some(&session.token), &testimony).map_err(faced)? {
+                        lib::Verdict::Equal => None,
+                        lib::Verdict::Differs { at } => Some(Refusal::shell(Name::MERGE_REFUSED, json!({"arm": "member_differs", "member": member.to_string(), "at": at}))),
+                        lib::Verdict::Unreadable(doc) => Some(Refusal::shell(Name::UNREADABLE, json!({"doc": doc.to_string()}))),
+                        lib::Verdict::SideMoved { side, .. } => Some(Refusal::shell(Name::MERGE_REFUSED, json!({"arm": "side_moved", "side": side.to_string()}))),
                     }
-                    // The member holds otherwise than the record would say:
-                    // the residue named, no record written.
-                    lib::Verdict::Differs { at } => {
-                        let why = Refusal::shell(Name::MERGE_REFUSED, json!({"arm": "member_differs", "member": member.to_string(), "at": at}));
-                        (None, claims, None, Some(why))
-                    }
-                    lib::Verdict::Unreadable(doc) => (None, claims, None, Some(Refusal::shell(Name::UNREADABLE, json!({"doc": doc.to_string()})))),
-                    lib::Verdict::SideMoved { side, .. } => {
-                        let why = Refusal::shell(Name::MERGE_REFUSED, json!({"arm": "side_moved", "side": side.to_string()}));
-                        (None, claims, None, Some(why))
-                    }
+                } else {
+                    None
+                };
+                match differs {
+                    Some(why) => (None, claims, None, Some(why)),
+                    None => match lib::record_published(&session.board, &merged, signed.merger(&session.token), member, position, None, &[]) {
+                        Ok(lib::Landed::Member { record, claims, .. }) => (Some(record), claims, None, None),
+                        Ok(_) => (None, claims, None, None),
+                        Err(lib::Refusal::SessionEnded(ended)) => return Err(faced(lib::Refusal::SessionEnded(ended))),
+                        // The version stands, and that its record does not is said.
+                        Err(refused) => (None, claims, None, Some(faced(refused))),
+                    },
                 }
             }
         };
-        let form = Form::Daughter(daughter.clone());
         let mut extra = json!({"member": member.to_string(), "claims": claims.iter().map(ToString::to_string).collect::<Vec<_>>(), "record_link": record_link.map(|l| l.to_string())});
         if let Some(body) = body {
             extra["record"] = body;
@@ -1995,28 +2081,29 @@ impl Shell {
         if let Some(unrecorded) = unrecorded {
             extra["unrecorded"] = unrecorded.to_value();
         }
-        Ok(report_json(&merged, &form, "merged", extra))
+        Ok(report_json(&merged, form, "merged", extra))
     }
 
-    /// Answers `merge.land(session, {resolutions?, answers?})` with the
-    /// landing, the panel's re-statement or its typed refusal (the module
-    /// doc; `shapes`' `MergeLanded`).
+    /// Answers `merge.land(session, {resolutions?, as_of?, into?, answers?})`
+    /// with the landing, the panel's re-statement or its typed refusal, an open
+    /// gap's among them (the module doc; `shapes`' `MergeLanded`).
     ///
     /// # Errors
     ///
     /// In this order: `malformed_args` naming `resolutions` where it is
-    /// present and no object, naming `answers` where it is present and no
-    /// object of strings; `malformed_args` naming `session`, then
+    /// present and no object of choices, `as_of` where that is no position or a
+    /// choice is given and it is absent, `into` where that is no address, and
+    /// `answers` where it is present and no object of strings;
+    /// `malformed_args` naming `session`, then
     /// `session_ended`; `no_merge` naming the session where no composition
     /// stands under its board and principal and none is set aside — where
     /// one is, the write door's as below, naming `publish` and no draft, then
     /// each such draft's marker read's, as the marker read's below, and
     /// `no_merge` naming the session where none stands again
-    /// (`Shell::standing_or_set_aside`); `malformed_args` naming
-    /// `resolutions` where a gap id names no gap of the composition, one
-    /// another id names too, one the rules settled (`resolved_by` `rule`) or
-    /// a spine's `moves` gap, or a choice is none the gap admits
-    /// (`checked_resolutions`); the write door's, in its order —
+    /// (`Shell::standing_or_set_aside`); `malformed_args` naming `into` where
+    /// the report that `as_of` names was told of two drafts and the call names
+    /// neither, and `no_merge` naming `into` where the composition stands in
+    /// another draft; the write door's, in its order —
     /// `write_in_bare_session`, `another_window`, `stopped`, `poisoned` or
     /// `halted` naming `publish`, `held_lines` naming the draft the
     /// composition landed in or the draft side and the lines of the
@@ -2036,17 +2123,12 @@ impl Shell {
     /// composition's or the draft carries none, the composition dropped and
     /// nothing keyed (skep #992); or, where the shell opens one, the panel's
     /// open's (`publication.open`'s steps 4 to 6), then `no_merge` naming the
-    /// draft as above, the panel opened dropped; then, where a gap stands
-    /// that the rules did not settle, the draft's image read's where a panel
-    /// stands or is held (`Shell::whole_draft`) — `unreadable` or
-    /// `no_such_document` naming the draft, the board's verdicts verbatim,
-    /// `unreachable`, `session_died`, `shape` — then `malformed_args` naming
-    /// `resolutions` where the words the shot would publish do not hold a
-    /// choice standing, the call's or an earlier call's (`draft_holds`),
-    /// then `merge_refused` with `gap_edited` naming the `gap` where the
-    /// draft holds a `moves` gap with spots' words elsewhere than the
-    /// composition placed them (`spots_edited`), each nothing keyed, the
-    /// composition as it stood and the panel opened dropped; then the
+    /// draft as above, the panel opened dropped; then, where the merge has a
+    /// `moves` gap with spots, `merge_refused` with `gap_edited` naming the
+    /// `gap` where the draft holds its words elsewhere than the composition
+    /// placed them (`spots_edited`), the draft's image read's before it where a
+    /// panel stands or is held (`Shell::whole_draft`), nothing keyed and the
+    /// composition as it stood; then the
     /// standing panel's keying's on the draft as it stands
     /// (`Shell::landing_panel`);
     /// `malformed_args` naming `answers` where one is no `⟨ispan⟩.⟨part⟩` of a
@@ -2056,25 +2138,34 @@ impl Shell {
     /// `write_in_bare_session` on — the door asked again over the panel's
     /// drafts, a draft the page's panel names `also` among them, nothing
     /// composed — and `window_parts_owed` where a window part is unanswered
-    /// when the shot would be composed, every part named, nothing sent. The
-    /// record's refusal after an acknowledgment is no error: the member
+    /// when the shot would be composed, every part named, nothing sent, and
+    /// then the gate's (`Shell::gate`): `malformed_args` naming `resolutions`
+    /// where an answer names no gap of its report, one the rules settled, or a
+    /// choice the gap has none of, and `gaps_unknown` where a gap cannot be told
+    /// open or settled. The record's refusal after an acknowledgment is no error: the member
     /// stands, and the answer carries it as `unrecorded`.
     pub(super) fn merge_land(&self, args: &Value) -> Result<Value, Refusal> {
-        let resolutions = optional(args, "resolutions", |v| v.as_object().cloned())?;
+        let given = Given::of(args)?;
+        let named_draft = optional(args, "into", address_arg)?;
         let raw_answers = optional(args, "answers", |v| v.as_object().filter(|m| m.values().all(Value::is_string)).cloned())?.unwrap_or_default();
         let session = self.session(&args["session"])?;
         let key = self.family_key(&session);
         // The composition standing, or one set aside whose landing its draft
         // carries again, read by its marker as this row's gate reads it.
         let mut composition = self.standing_or_set_aside(&session, &key, Write::call("merge.land", "publish"), |draft| self.draft_marker(&session, draft))?;
-        // The merger's choices: the call's own, checked against the
-        // composition before the door, over those an earlier call of the
-        // composition named, a choice the call names at a gap taking the
-        // earlier one's place.
-        let named = resolutions.as_ref().map(|r| checked_resolutions(&composition.merged.record.gaps, r)).transpose()?;
-        let mut chosen = composition.chosen.clone();
-        chosen.extend(named.iter().flatten().map(|(ix, placed)| (*ix, placed.clone())));
         let into = composition.into.clone();
+        // An answer goes by the report it was read from: where two drafts' reports
+        // were told at one position, the call says which it is of.
+        if named_draft.is_none() && given.reports().iter().any(|as_of| !self.merges.reports.others(&key, &into, *as_of).is_empty()) {
+            return Err(Refusal::malformed("into"));
+        }
+        if let Some(other) = named_draft.filter(|named| *named != into) {
+            return Err(Refusal::shell(Name::NO_MERGE, json!({"draft": other.to_string()})));
+        }
+        // The merger's answers: the call's own over those an earlier call of the
+        // composition named.
+        let mut answered = composition.given.clone();
+        answered.then(&given);
         // The one write door, over the shot's drafts: the draft the
         // composition landed in and, at the draft side, the side the shot
         // names `also`; the panel's own `also` drafts are asked again as the
@@ -2088,11 +2179,18 @@ impl Shell {
         // composition's merge, tested before any keying: the page's panel
         // against the marker read now — keyed on the draft as it stands,
         // below, where it was read under another — and the opened one
-        // against the marker its open read.
+        // against the marker its open read. A draft that carries it no more may
+        // have been published by a call whose answer was lost
+        // (`Shell::landed_already`).
         let doc = composition.merged.inputs.doc.clone();
         let (mut state, keyed) = match self.publications.stood_for(&key, &into, &doc, &session.reference)? {
             Some(state) => {
                 let read = self.draft_marker(&session, &into)?;
+                if !read.as_ref().is_some_and(|m| composition.marks(&into, m)) {
+                    if let Some(landed) = self.landed_already(&session, &signed, &key, &composition, &answered)? {
+                        return Ok(landed);
+                    }
+                }
                 let marker = self.carried(&key, &composition, read.as_ref())?.clone();
                 (state, Some(marker))
             }
@@ -2114,51 +2212,34 @@ impl Shell {
                         merge_landing: true,
                     },
                 )?;
+                if !state.marker().is_some_and(|m| composition.marks(&into, m)) {
+                    if let Some(landed) = self.landed_already(&session, &signed, &key, &composition, &answered)? {
+                        return Ok(landed);
+                    }
+                }
                 self.carried(&key, &composition, state.marker())?;
                 (state, None)
             }
         };
-        // The words the shot publishes (the module doc), read where a choice
-        // stands or a gap the rules did not settle: the draft's image where
-        // the panel is of the whole draft — the one the row opened, whose open
-        // read it, or the page's — else the panel's selection as the draft
-        // arranges it;
-        // beside them the whole draft, which a gap with spots is read over.
-        // The choices are read off them first, and stand with the
-        // composition once the draft holds them, so a re-statement carries
-        // them to the next call, which reads them again; every other gap is
-        // read off them as the re-open reads the draft.
-        let rules_alone = composition.merged.record.gaps.iter().all(|g| g.resolved_by == Some(ResolvedBy::Rule));
-        let words = if chosen.is_empty() && rules_alone {
-            None
-        } else {
-            Some(match &keyed {
-                Some(_) => {
-                    let draft = self.whole_draft(&session, &into)?;
-                    let selected = (!state.whole()).then(|| selected_image(&draft, &state.inputs.selection));
-                    Words { whole: Cow::Owned(draft), selected }
-                }
-                None => Words { whole: Cow::Borrowed(state.inputs.selection.as_slice()), selected: None },
-            })
-        };
-        if let Some(words) = &words {
+        // Words that two sides placed apart are placed by a composition alone
+        // (CM-I33): where the draft has them elsewhere than this one put them, and
+        // no answer names them, the merge is composed again first.
+        if composition.merged.record.gaps.iter().any(|gap| !gap.spots.is_empty()) {
+            let whole = match &keyed {
+                Some(_) => Cow::Owned(self.whole_draft(&session, &into)?),
+                None => Cow::Borrowed(state.inputs.selection.as_slice()),
+            };
             let gaps = &composition.merged.record.gaps;
             let laid = MergedList::of(&composition.merged.composed.ispans);
-            if !chosen.iter().all(|(ix, placed)| gaps.get(*ix).is_some_and(|gap| draft_holds(gap, placed, words.published(), &laid))) {
-                return Err(Refusal::malformed("resolutions"));
-            }
-            if let Some(gap) = spots_edited(gaps, &chosen, &words.whole, &laid) {
+            let numbers = answered.numbers();
+            let named: BTreeMap<usize, Placement> = gaps.iter().enumerate().filter(|(_, gap)| numbers.contains(&gap.id)).map(|(ix, gap)| (ix, gap.placed.clone())).collect();
+            if let Some(gap) = spots_edited(gaps, &named, &whole, &laid) {
                 return Err(Refusal::shell(Name::MERGE_REFUSED, json!({"arm": "gap_edited", "gap": gap.0})));
             }
         }
-        if named.is_some() {
-            composition.chosen = chosen;
-            self.merges.stand(key.clone(), composition.clone());
-        }
-        settle_resolutions(&mut composition.merged, &composition.chosen, self.surface());
-        if let Some(words) = words {
-            settle_by_edit(&mut composition.merged, words.published(), self.surface());
-        }
+        let before = std::mem::replace(&mut composition.given, answered.clone());
+        composition.sent = true;
+        self.merges.stand(key.clone(), composition.clone());
         // The caller's answers, in the panel's form. The landing composes no
         // answer of its own at any window part (the module doc). One given at a
         // part of the panel as it was told goes with that part's words where the
@@ -2168,7 +2249,7 @@ impl Shell {
         match &keyed {
             Some(marker) => {
                 state.answers.extend(Self::bound_where_told(&state, &raw_answers));
-                if let Some(restated) = self.landing_panel(&session, &signed, &key, &mut state, &doc, side.as_ref(), marker, &MergedList::of(&composition.merged.composed.ispans).0)? {
+                if let Some(restated) = self.landing_panel(&session, &signed, &key, &mut state, &doc, side.as_ref(), marker, MergedList::of(&composition.merged.composed.ispans).list())? {
                     return Ok(restated);
                 }
                 raw_answers.retain(|part, _| Self::names_the_same(&told, &state.enumeration.windows, part));
@@ -2182,16 +2263,28 @@ impl Shell {
         let given = lib::given_parts(&session.board, &composition.merged, merger, &into, &state.enumeration.windows, &answers).map_err(|r| self.merge_refusal(&session, r))?;
         let part_answers = lib::part_answers(&state.enumeration.windows, &answers);
         let left_private = left_private_json(&state, &answers, &switches);
-        let defaults: Vec<Value> = composition.merged.record.gaps.iter().filter(|g| !g.settled).map(default_json).collect();
-        let deduped = deduped_json(&composition.merged.record);
-        match self.confirm_standing(&session, &key, &state, switches, answers, "merge.land")? {
-            Confirmation::Acknowledged { session: current, ack, said, not_chosen, lacks } => {
+        let confirmation = self.confirm_standing(&session, &key, &state, switches, answers, &answered, "merge.land");
+        // Answers that a refusal of the call met are no answers of the next one's.
+        if confirmation.is_err() && self.merges.standing(&key).is_some_and(|c| c.at == composition.at) {
+            composition.given.clone_from(&before);
+            self.merges.stand(key.clone(), composition.clone());
+        }
+        // Nor does a panel that this row opened outlive an answer that was none.
+        if keyed.is_none() && matches!(&confirmation, Err(refusal) if [Name::MALFORMED_ARGS, Name::GAPS_UNKNOWN].map(|name| name.to_string()).contains(&refusal.name().to_string())) {
+            self.publications.drop_draft(&key, &into);
+        }
+        match confirmation? {
+            Confirmation::Acknowledged { session: current, ack, said, not_chosen, lacks, merges } => {
+                // The merge as it went out: each gap as the gate read it settled.
+                let settled = merges.iter().find(|merge| merge.came.into == into && Some(merge.came.at) == composition.at);
+                let merged = settled.map_or_else(|| composition.merged.clone(), Settled::on_record);
+                let deduped = deduped_json(&merged.record);
                 // The record's two writes go into a private journal and sign
                 // nothing, so the call's own hand, taken at its door, serves:
                 // nothing is read past the acknowledgment that could answer
                 // the landing as an error.
                 let merger = signed.merger(&current.token);
-                let recorded = lib::record_published(&current.board, &composition.merged, merger, &ack.member, ack.at, None, &part_answers);
+                let recorded = lib::record_published(&current.board, &merged, merger, &ack.member, ack.at, None, &part_answers);
                 self.merges.take(&key);
                 self.acknowledged(&current, &key, &into, &ack);
                 let daughter = !is_trunk_member(&composition.merged.inputs.doc, &ack.member);
@@ -2208,7 +2301,7 @@ impl Shell {
                     "retries": composition.merged.inputs.options.retries,
                     "answers": given.iter().map(window_part_json).collect::<Vec<_>>(),
                     "left_private": left_private,
-                    "defaults": defaults,
+                    "defaults": Vec::<Value>::new(),
                     "deduped": deduped,
                 });
                 put_checked(&mut v, said.as_ref());
@@ -2230,13 +2323,22 @@ impl Shell {
             Confirmation::Owed(owed) => {
                 let merger = signed.merger(&session.token);
                 let parts = lib::owed_parts(&session.board, &composition.merged, merger, &into, &state.enumeration.windows, &owed).map_err(|r| self.merge_refusal(&session, r))?;
-                Err(Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &[], left_private, Value::Array(defaults))))
+                Err(Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &[], left_private)))
             }
             Confirmation::Answered(answer) => {
                 // The race: the composition made again on the head the
                 // refusal names.
                 if answer["arm"] == "supersede_refused" && answer["detail"] == "head_moved" {
                     self.merges.take(&key);
+                } else if !answer["not_taken"].is_null() {
+                    // An answer that was not taken is no answer of the next call's.
+                    composition.given.drop_named(&answer["not_taken"]);
+                    // A panel that this row opened goes with the landing it was for: the
+                    // merger settles the gap in the draft and lands it as it then stands.
+                    if keyed.is_none() {
+                        self.publications.drop_draft(&key, &into);
+                    }
+                    self.merges.stand(key, composition);
                 }
                 Ok(answer)
             }
@@ -2470,126 +2572,6 @@ impl Shell {
 
 // ── the resolutions, and the gaps' state at a re-open ─────────────────────
 
-/// The draft's words a landing reads its gaps off (the module doc,
-/// **`merge.land`**): the draft as it stands and the words its shot
-/// publishes from it.
-struct Words<'a> {
-    /// The draft's whole image, which a gap with spots is read over
-    /// (`spots_edited`).
-    whole: Cow<'a, [SelectionIspan]>,
-    /// The panel's selection cut from `whole` in the draft's order
-    /// (`selected_image`), `None` where the shot publishes the whole draft.
-    selected: Option<Vec<SelectionIspan>>,
-}
-
-impl Words<'_> {
-    /// Returns the words the shot publishes, which the choices and every
-    /// other gap are read off (`draft_holds`, `settle_by_edit`).
-    fn published(&self) -> &[SelectionIspan] {
-        self.selected.as_deref().unwrap_or(&self.whole)
-    }
-}
-
-/// Returns the caller's `resolutions` checked as UNTRUSTED input against the
-/// composition's `gaps` (the module doc; SP-18): the placement each asks, by
-/// the index of the gap it names.
-///
-/// Each is `⟨gap id⟩: ⟨choice⟩` — `keep_both` (the gap's placement as
-/// composed, [`kept`]), `omit`, `{order: [sides]}` (each a side among the
-/// gap's ispans, none twice), `{keep_only: side}`, `{after: anchor}` or
-/// `{before: anchor}` (the gap's own anchor) — naming each gap once, at a
-/// gap the rules left unsettled. A gap the rules settled, `resolved_by`
-/// `rule` — an `anchor` gap, or an `order` gap the value rule's dedup kept
-/// once — takes none: its placement is the rules', which the library's own
-/// composition never lets a resolution move, and a record naming a merger
-/// there would say the merger placed it. A spine's `moves` gap takes none
-/// either: its ispans are the base material each side moved, so no reading of
-/// the draft can show which side's order of the spine it holds
-/// (`draft_holds`). At a `moves` gap with spots (CM-I33) the one choice is
-/// `{order: [side]}` or `{keep_only: side}` naming the side whose placement
-/// the composition took, a confirmation: the words are where the draft
-/// holds them, and another holder's placement is reached by moving them to
-/// its spot and composing again (`holders_moved`). Nothing is settled here:
-/// a choice is recorded only where the draft holds it (`draft_holds`,
-/// `settle_resolutions`).
-///
-/// # Errors
-///
-/// `malformed_args` naming `resolutions` at the first that fails its check
-/// — a gap named twice (`"1"` and `"01"` name one), a gap the rules
-/// settled, a spine's `moves` gap, and at a gap with spots every choice but
-/// its confirmation, among them.
-pub(super) fn checked_resolutions(gaps: &[Gap], resolutions: &Map<String, Value>) -> Result<BTreeMap<usize, Placement>, Refusal> {
-    let malformed = || Refusal::malformed("resolutions");
-    let mut chosen = BTreeMap::new();
-    for (gap, choice) in resolutions {
-        let id: u32 = gap.parse().map_err(|_| malformed())?;
-        let ix = gaps.iter().position(|g| g.id.0 == id).ok_or_else(malformed)?;
-        let gap = &gaps[ix];
-        if gap.resolved_by == Some(ResolvedBy::Rule) || (gap.kind == GapKind::Moves && gap.spots.is_empty()) {
-            return Err(malformed());
-        }
-        let sides: Vec<u8> = gap.ispans.iter().map(|(s, _)| s.0).collect();
-        let side_of = |v: &Value| v.as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| sides.contains(n)).map(SideIx);
-        let anchor_of = |v: &Value, anchor: &Option<Address>| v.as_str().and_then(bounded_address).filter(|a| anchor.as_ref() == Some(a)).map(|_| ());
-        let placed = match choice {
-            Value::String(s) if s == "keep_both" => None,
-            Value::String(s) if s == "omit" => Some(Placement::Omitted),
-            Value::Object(o) if o.len() == 1 => {
-                if let Some(order) = o.get("order") {
-                    let order: Vec<SideIx> = order.as_array().ok_or_else(malformed)?.iter().map(side_of).collect::<Option<_>>().ok_or_else(malformed)?;
-                    if order.is_empty() || order.iter().enumerate().any(|(k, s)| order[..k].contains(s)) {
-                        return Err(malformed());
-                    }
-                    Some(Placement::Order(order))
-                } else if let Some(side) = o.get("keep_only") {
-                    Some(Placement::Order(vec![side_of(side).ok_or_else(malformed)?]))
-                } else if let Some(after) = o.get("after") {
-                    anchor_of(after, &gap.after).ok_or_else(malformed)?;
-                    Some(Placement::After)
-                } else if let Some(before) = o.get("before") {
-                    anchor_of(before, &gap.before).ok_or_else(malformed)?;
-                    Some(Placement::Before)
-                } else {
-                    return Err(malformed());
-                }
-            }
-            _ => return Err(malformed()),
-        };
-        if !gap.spots.is_empty() && placed.as_ref() != Some(&gap.placed) {
-            return Err(malformed());
-        }
-        if chosen.insert(ix, placed.unwrap_or_else(|| kept(gap))).is_some() {
-            return Err(malformed());
-        }
-    }
-    Ok(chosen)
-}
-
-/// Returns the placement `keep_both` confirms at `gap`: its placement as
-/// composed, spelled as the merge record re-states it (`Record::options`).
-///
-/// A gap of one side placed by an anchor is that side's order, the same
-/// words at the same place, which the record re-states as itself wherever
-/// the gap lies — at an end of M, over an empty spine — where an anchor's
-/// placement is re-stated by the anchor that stands, or not at all; a gap
-/// that holds no ispans, a collision no side filled, places nothing,
-/// `omitted`. Every other gap keeps the placement it was composed with.
-fn kept(gap: &Gap) -> Placement {
-    let (Placement::After | Placement::Before) = gap.placed else { return gap.placed.clone() };
-    let mut sides: Vec<SideIx> = Vec::new();
-    for (side, _) in &gap.ispans {
-        if !sides.contains(side) {
-            sides.push(*side);
-        }
-    }
-    match sides.len() {
-        0 => Placement::Omitted,
-        1 => Placement::Order(sides),
-        _ => gap.placed.clone(),
-    }
-}
-
 /// Settles each gap `chosen` names at the placement it asks (the module
 /// doc) — the merger's resolutions, or the choices the draft's words hold
 /// (`settle_by_edit`) — in the record as the merger's who acts through
@@ -2606,364 +2588,6 @@ fn settle_resolutions(merged: &mut lib::Merged, chosen: &BTreeMap<usize, Placeme
     }
 }
 
-/// Returns whether `image` holds `placed` at `gap` (the module doc,
-/// **`merge.land`**): the words a landing's shot publishes, or the draft as
-/// it stands, read for a choice the merger names or an edit made.
-///
-/// `m` is the merged list of the composition `gap` is one of. A gap with no
-/// spots is read off the image alone (`ispans_hold`). At a `moves` gap with
-/// spots (CM-I33) the order of one holder holds where every ispan of that
-/// holder's stands, in that holder's order, and the words lie within its
-/// spot (`spot_holds`) — or, where `placed` is the gap's own placement,
-/// within the spot `m` lays them at (`MergedList::spot`), which a holder's
-/// own spot misses where the other side's move parts its anchors and the
-/// composition lays the words after the left one (R4 i) — and an omission
-/// never, the library leaving the words where a holder placed them.
-pub(super) fn draft_holds(gap: &Gap, placed: &Placement, image: &[SelectionIspan], m: &MergedList) -> bool {
-    if gap.spots.is_empty() {
-        return ispans_hold(gap, placed, image);
-    }
-    let Placement::Order(sides) = placed else { return false };
-    let [side] = sides.as_slice() else { return false };
-    let Some(spot) = gap.spots.iter().find(|s| s.side == *side) else { return false };
-    let (mut words, mut prev): (Option<(u64, u64)>, Option<u64>) = (None, None);
-    for (_, ispan) in gap.ispans.iter().filter(|(s, _)| s == side) {
-        let Some((first, last)) = held_ordinals(image, ispan) else { return false };
-        // The holder's ispans come in its own order (`Gap::ispans`).
-        if prev.is_some_and(|p| p >= first) {
-            return false;
-        }
-        prev = Some(first);
-        words = Some(words.map_or((first, last), |(lo, hi)| (lo.min(first), hi.max(last))));
-    }
-    let laid = if placed == &gap.placed { m.spot(gap) } else { None };
-    words.is_some_and(|words| spot_holds(image, spot, words) || laid.is_some_and(|laid| spot_holds(image, &laid, words)))
-}
-
-/// Returns whether `image` holds `placed` at `gap`, a gap with no spots.
-///
-/// It is `draft_holds`' reading off the ispans alone. An ispan stands where the
-/// image holds any of its words, an edit inside them included, and is gone
-/// where it holds none; standing ispans are ordered by their first ordinals
-/// (`first_ordinal`). The library lays a word two sides
-/// placed alike once, where the first side laid takes it, and lists it under
-/// each side that keeps it (`Gap::ispans`): so each listed side's ispans are read
-/// less the words a side listed before it lays (`Ispan::without`). An order of
-/// sides holds where every such ispan of a listed side stands, their first
-/// ordinals rising side by side in the listed order, each side's ispans in the
-/// gap's order, and every ispan of a side left out is gone, save the words a
-/// listed side lays; an omission where every ispan of the gap is gone; a
-/// placement `after` or `before` the gap's own anchor, which lays the ispans
-/// as the landing did, where every ispan stands, in the gap's order. At a
-/// spine's `moves` gap nothing holds: its ispans are only the base material
-/// each side moved, and no reading of them off the draft tells one side's
-/// order of the spine from another's.
-fn ispans_hold(gap: &Gap, placed: &Placement, image: &[SelectionIspan]) -> bool {
-    if gap.kind == GapKind::Moves {
-        return false;
-    }
-    let gone = |ispan: &Ispan| first_ordinal(image, ispan).is_none();
-    // The ispans taken in turn, each standing, their first ordinals rising.
-    let rising = |ispans: Vec<&Ispan>| -> bool {
-        let firsts: Option<Vec<u64>> = ispans.into_iter().map(|ispan| first_ordinal(image, ispan)).collect();
-        firsts.is_some_and(|firsts| firsts.windows(2).all(|w| w[0] < w[1]))
-    };
-    match placed {
-        Placement::Omitted => gap.ispans.iter().all(|(_, ispan)| gone(ispan)),
-        Placement::After | Placement::Before => rising(gap.ispans.iter().map(|(_, ispan)| ispan).collect()),
-        Placement::Order(sides) => {
-            // Each listed side's ispans less the words a side before it lays:
-            // the library lays a word once (`Ispan::without`).
-            let (mut laid, mut listed): (Vec<&Ispan>, Vec<Ispan>) = (Vec::new(), Vec::new());
-            for s in sides {
-                let own: Vec<&Ispan> = gap.ispans.iter().filter(|(side, _)| side == s).map(|(_, ispan)| ispan).collect();
-                listed.extend(own.iter().flat_map(|ispan| ispan.without(laid.iter().copied())));
-                laid.extend(own);
-            }
-            let mut left_out = gap.ispans.iter().filter(|(side, _)| !sides.contains(side)).flat_map(|(_, ispan)| ispan.without(laid.iter().copied()));
-            rising(listed.iter().collect()) && left_out.all(|ispan| gone(&ispan))
-        }
-    }
-}
-
-/// Returns the first ordinal at which `image` holds any of `ispan`'s words,
-/// `None` where it holds none (`held_ordinals`).
-///
-/// It is the one reading of an ispan, a choice's at the landing and an edit's
-/// at the re-open and the landing alike (`draft_holds`, `edit_choice`): the
-/// ispan stands where this is some, an edit inside its words included, and
-/// the standing ispans are ordered by it.
-fn first_ordinal(image: &[SelectionIspan], ispan: &Ispan) -> Option<u64> {
-    held_ordinals(image, ispan).map(|(first, _)| first)
-}
-
-/// Returns the lowest and the highest ordinal at which `image` holds any
-/// position of `ispan`, `None` where it holds none of them.
-///
-/// The image's ispans are laid from ordinal 1 in their order, so the first
-/// of the image's ispans holding any of them gives the lowest, and the last
-/// the highest.
-fn held_ordinals(image: &[SelectionIspan], ispan: &Ispan) -> Option<(u64, u64)> {
-    let mut at = 1u64;
-    let mut held: Option<(u64, u64)> = None;
-    for r in image {
-        if r.origin == ispan.origin {
-            let (lo, hi) = (r.i_start.max(ispan.i_start), r.reach().min(ispan.reach()));
-            if lo < hi {
-                let (first, last) = (at.saturating_add(lo - r.i_start), at.saturating_add(hi - 1 - r.i_start));
-                held = Some(held.map_or((first, last), |(lowest, _)| (lowest, last)));
-            }
-        }
-        at = at.saturating_add(r.width);
-    }
-    held
-}
-
-/// Returns the ordinal at which `image` first holds the content position
-/// of `origin` at the ordinal `i`, `None` where it holds it nowhere.
-///
-/// The image's ispans are laid from ordinal 1 in their order.
-fn ordinal_in(image: &[SelectionIspan], origin: &Address, i: u64) -> Option<u64> {
-    let mut at = 1u64;
-    for r in image {
-        if r.origin == *origin && i >= r.i_start && i < r.reach() {
-            return Some(at + (i - r.i_start));
-        }
-        at = at.saturating_add(r.width);
-    }
-    None
-}
-
-/// Returns the ordinal at which `image` holds the position `anchor` names.
-///
-/// `None` where it holds it nowhere, or `anchor` names no content position.
-fn anchored(image: &[SelectionIspan], anchor: &Address) -> Option<u64> {
-    let doc = skep_address::document_of(anchor)?;
-    let field = anchor.element_field()?;
-    if field.len() != 2 || field[0] != skep_address::content_subspace() {
-        return None;
-    }
-    ordinal_in(image, &doc, u64::try_from(&field[1]).ok()?)
-}
-
-/// Returns whether `spot` holds the words `image` lays from ordinal `first`
-/// to `last` (CM-I33): after its `after` anchor and before its `before`.
-///
-/// Each anchor is read where the image holds the content position it
-/// names (`anchored`); one the image no longer holds bounds nothing, as an
-/// end of the document does. It is the one reading of a spot — a holder's
-/// own, or the one the composition lays its words at (`MergedList::spot`)
-/// — for the words' holder (`moved_to`) and a holder's placement
-/// (`draft_holds`) alike.
-fn spot_holds(image: &[SelectionIspan], spot: &lib::Spot, (first, last): (u64, u64)) -> bool {
-    let at = |anchor: &Address| anchored(image, anchor);
-    spot.after.as_ref().and_then(at).is_none_or(|p| p < first) && spot.before.as_ref().and_then(at).is_none_or(|p| p > last)
-}
-
-/// The merged list M as a composition lays it.
-///
-/// It is held in the publication family's spelling, and a `moves` gap with
-/// spots' placement is read against it beside the draft (CM-I33). A
-/// holder's spot is read off its own sequence, so where the other side
-/// moved a position out from between the spot's anchors the spine parts
-/// them, and the composition lays the holder's words after the left anchor
-/// (R4 i) — outside its own spot, and possibly inside another holder's.
-/// The draft holding the words where M lays them holds the composition's
-/// placement, whichever spot it reads as (`MergedList::spot`).
-pub(super) struct MergedList(Vec<SelectionIspan>);
-
-impl MergedList {
-    /// Returns the merged list a composition's `ispans` lay.
-    pub(super) fn of(ispans: &[lib::PlacedIspan]) -> MergedList {
-        MergedList(ispans.iter().map(|p| SelectionIspan::new(p.ispan.origin.clone(), p.ispan.i_start, p.ispan.width)).collect())
-    }
-
-    /// Returns the spot M lays the words of `gap`'s placed holder at.
-    ///
-    /// It is the anchors M holds nearest before the words and nearest after
-    /// them, of every `after` and `before` the gap's spots name, as a `Spot`
-    /// of that holder (CM-I33). The spots' anchors are the base positions
-    /// every holder keeps, so it is read as a holder's own spot is
-    /// (`spot_holds`): where M holds no named anchor on one side of the
-    /// words, that side is open, as an end of the document is. `None` at a
-    /// gap with no spots, at one placed by no one holder, and where M holds
-    /// none of that holder's words.
-    fn spot(&self, gap: &Gap) -> Option<lib::Spot> {
-        if gap.spots.is_empty() {
-            return None;
-        }
-        let Placement::Order(placed) = &gap.placed else { return None };
-        let [holder] = placed.as_slice() else { return None };
-        let mut words: Option<(u64, u64)> = None;
-        for (_, ispan) in gap.ispans.iter().filter(|(side, _)| side == holder) {
-            let (first, last) = held_ordinals(&self.0, ispan)?;
-            words = Some(words.map_or((first, last), |(lo, hi)| (lo.min(first), hi.max(last))));
-        }
-        let (first, last) = words?;
-        let mut after: Option<(u64, &Address)> = None;
-        let mut before: Option<(u64, &Address)> = None;
-        for anchor in gap.spots.iter().flat_map(|s| s.after.iter().chain(&s.before)) {
-            let Some(at) = anchored(&self.0, anchor) else { continue };
-            if at < first && after.is_none_or(|(nearest, _)| at > nearest) {
-                after = Some((at, anchor));
-            }
-            if at > last && before.is_none_or(|(nearest, _)| at < nearest) {
-                before = Some((at, anchor));
-            }
-        }
-        Some(lib::Spot { side: *holder, after: after.map(|(_, a)| a.clone()), before: before.map(|(_, a)| a.clone()) })
-    }
-}
-
-/// Returns the words of `draft`'s image that `selection` holds, in the
-/// draft's order: each of its ispans cut to the positions some ispan of the
-/// selection holds by identity (the module doc, **`merge.land`**).
-///
-/// It is what a shot of `selection` publishes from the draft, its ispans
-/// placed where the draft arranges them and laid in the draft's order,
-/// whatever order the selection names them in
-/// (`skep_client::publication::place_selection`).
-pub(super) fn selected_image(draft: &[SelectionIspan], selection: &[SelectionIspan]) -> Vec<SelectionIspan> {
-    let mut out = Vec::new();
-    for r in draft {
-        let mut held: Vec<(u64, u64)> = selection.iter().filter(|s| s.origin == r.origin).map(|s| (r.i_start.max(s.i_start), r.reach().min(s.reach()))).filter(|(lo, hi)| lo < hi).collect();
-        held.sort_unstable();
-        let mut cut: Vec<(u64, u64)> = Vec::new();
-        for (lo, hi) in held {
-            match cut.last_mut() {
-                Some(last) if last.1 >= lo => last.1 = last.1.max(hi),
-                _ => cut.push((lo, hi)),
-            }
-        }
-        out.extend(cut.into_iter().map(|(lo, hi)| SelectionIspan::new(r.origin.clone(), lo, hi - lo)));
-    }
-    out
-}
-
-/// Returns the holder's placement the draft's image now holds at each
-/// unsettled `moves` gap with spots among `gaps`, where it is another
-/// side's than the default's (`moved_to`), as the resolution of the merger
-/// `by` names (CM-I33; the module doc, THE RE-OPEN).
-///
-/// `m` is the merged list of the composition `gaps` are.
-pub(super) fn holders_moved(gaps: &[Gap], image: &[SelectionIspan], m: &MergedList, by: &ResolvedBy) -> Vec<lib::Resolution> {
-    gaps.iter()
-        .filter(|g| !g.settled)
-        .filter_map(|gap| moved_to(gap, image, m).map(|side| lib::Resolution { gap: gap.id, choice: lib::Choice::Order(vec![side]), by: by.clone() }))
-        .collect()
-}
-
-/// Returns the other holder at whose spot a `moves` gap with spots' words
-/// stand in `image` (CM-I33), `None` where they stand at the default's, at
-/// no holder's or at more than one other's, and at every other gap.
-///
-/// The gap's words are one identity whoever holds them, so they are found
-/// by the default holder's ispans, and they stand at a holder's spot where
-/// they lie whole after its `after` anchor and before its `before` in the
-/// image (`spot_holds`); words not whole there, gone or cut, stand at no
-/// spot. A spot is read by the anchors the draft still holds: one it no
-/// longer holds bounds nothing, as an end of the document does. The words
-/// stand at the default where the default holder's own spot holds them, or
-/// the spot `m`, the composition's merged list, lays them at
-/// (`MergedList::spot`): a default its spot's anchors parted in the spine
-/// is laid after the left one (R4 i), which another holder's spot can
-/// hold. The words are a holder's placement only where its spot is the one
-/// other holder's that holds them and the default's does not: a deleted
-/// neighbour leaves the default's spot open, and the words stand at the
-/// default.
-fn moved_to(gap: &Gap, image: &[SelectionIspan], m: &MergedList) -> Option<SideIx> {
-    if gap.spots.is_empty() {
-        return None;
-    }
-    let Placement::Order(placed) = &gap.placed else { return None };
-    let [default] = placed.as_slice() else { return None };
-    let mut words: Option<(u64, u64)> = None;
-    for (_, ispan) in gap.ispans.iter().filter(|(side, _)| side == default) {
-        let first = ordinal_in(image, &ispan.origin, ispan.i_start)?;
-        let last = ordinal_in(image, &ispan.origin, ispan.reach().saturating_sub(1))?;
-        words = Some(words.map_or((first, last), |(lo, hi)| (lo.min(first), hi.max(last))));
-    }
-    let words = words?;
-    let holds = |spot: &lib::Spot| spot_holds(image, spot, words);
-    if gap.spots.iter().any(|s| s.side == *default && holds(s)) || m.spot(gap).is_some_and(|laid| holds(&laid)) {
-        return None;
-    }
-    match gap.spots.iter().filter(|s| s.side != *default && holds(s)).map(|s| s.side).collect::<Vec<SideIx>>().as_slice() {
-        [side] => Some(*side),
-        _ => None,
-    }
-}
-
-/// Returns the first `moves` gap with spots among `gaps` whose words the
-/// whole draft's image holds elsewhere than the composition placed them, a
-/// gap no choice in `chosen` names (the module doc, **`merge.land`**).
-///
-/// `m` is the merged list of the composition `gaps` are. The words are read
-/// over the whole draft as THE RE-OPEN reads them: at an unsettled gap they
-/// stand elsewhere where they lie at one other holder's spot alone and
-/// neither at the default's spot nor where `m` lays them (`moved_to`), and
-/// at a gap the merger settled where the holder's placement it took no
-/// longer holds them (`draft_holds`). Only a composition places the words
-/// at another holder's spot, so a landing over either would record a
-/// placement the draft no longer holds, and composing again reads the gap
-/// as the draft holds it. A gap a choice names is read by that choice
-/// (`draft_holds`); words gone, or at no holder's spot, leave an unsettled
-/// gap at its default.
-pub(super) fn spots_edited(gaps: &[Gap], chosen: &BTreeMap<usize, Placement>, whole: &[SelectionIspan], m: &MergedList) -> Option<GapId> {
-    gaps.iter()
-        .enumerate()
-        .filter(|(ix, g)| !g.spots.is_empty() && !chosen.contains_key(ix))
-        .find(|(_, g)| if g.settled { g.resolved_by != Some(ResolvedBy::Rule) && !draft_holds(g, &g.placed, whole, m) } else { moved_to(g, whole, m).is_some() })
-        .map(|(_, g)| g.id)
-}
-
-/// Returns the choice `image` holds at `gap` in place of its default,
-/// `None` where the default still holds or the image holds none of the
-/// gap's choices (the module doc, THE RE-OPEN).
-///
-/// The candidates are read off the ispans as a landing's choice is
-/// (`first_ordinal`): the omission where every ispan of the gap is gone, else
-/// the order of the sides with an ispan standing, each side placed by the
-/// lowest first ordinal among the words it alone lists — a word two sides
-/// placed alike is listed under each that keeps it (`Gap::ispans`) — or among
-/// its ispans where it lists none alone; then each side alone, which is the
-/// reading where the sides list the same words in two orders. The first
-/// candidate the image holds is the gap's choice (`ispans_hold`) — every ispan
-/// of a listed side standing, the listed sides' ispans rising side after side,
-/// and every ispan of a side left out gone, save the words a listed side lays —
-/// so an edit that interleaves two sides' ispans, reorders one side's own, or
-/// leaves some of a side's ispans and not others holds none. At a gap of one
-/// side placed `after` or `before`, its ispans standing in order hold the
-/// default, so the one choice read there is the omission. A `moves` gap is
-/// read by none: one with spots by where its words stand (`moved_to`),
-/// which the re-open composes again, and a spine's by nothing the draft
-/// holds (`ispans_hold`). The shell composes the head and one side, so a gap
-/// holds two sides at most and at most three candidates are read.
-pub(super) fn edit_choice(gap: &Gap, image: &[SelectionIspan]) -> Option<Placement> {
-    if gap.kind == GapKind::Moves || ispans_hold(gap, &gap.placed, image) {
-        return None;
-    }
-    let mut sides: Vec<SideIx> = Vec::new();
-    for (side, _) in &gap.ispans {
-        if !sides.contains(side) {
-            sides.push(*side);
-        }
-    }
-    // A side's lowest first ordinal, among the words it alone lists where it
-    // lists any.
-    let lowest = |s: SideIx| -> Option<u64> {
-        let others: Vec<&Ispan> = gap.ispans.iter().filter(|(side, _)| *side != s).map(|(_, ispan)| ispan).collect();
-        let own: Vec<&Ispan> = gap.ispans.iter().filter(|(side, _)| *side == s).map(|(_, ispan)| ispan).collect();
-        let alone: Vec<Ispan> = own.iter().flat_map(|ispan| ispan.without(others.iter().copied())).collect();
-        let read: Vec<&Ispan> = if alone.is_empty() { own } else { alone.iter().collect() };
-        read.into_iter().filter_map(|ispan| first_ordinal(image, ispan)).min()
-    };
-    let mut standing: Vec<(SideIx, u64)> = sides.iter().filter_map(|&s| Some((s, lowest(s)?))).collect();
-    standing.sort_by_key(|&(_, first)| first);
-    let read = if standing.is_empty() { Placement::Omitted } else { Placement::Order(standing.into_iter().map(|(side, _)| side).collect()) };
-    std::iter::once(read).chain(sides.into_iter().map(|s| Placement::Order(vec![s]))).find(|candidate| ispans_hold(gap, candidate, image))
-}
-
 /// Settles each gap the rules left unsettled where `image` holds another
 /// of its choices than its default (`edit_choice`), `placed` that choice
 /// (the module doc, THE RE-OPEN and **`merge.land`**).
@@ -2973,7 +2597,8 @@ pub(super) fn edit_choice(gap: &Gap, image: &[SelectionIspan]) -> Option<Placeme
 /// landing — is the one recorded, who acts through `surface`: `person` or
 /// `agent` (`settle_resolutions`). A gap whose default still holds, one the
 /// image holds none of the choices of, and a `moves` gap stand as
-/// composed, unsettled at the default.
+/// composed, open unless the draft is read otherwise with its words
+/// (`skep_client::merge::told::states`).
 fn settle_by_edit(merged: &mut lib::Merged, image: &[SelectionIspan], surface: Surface) {
     let read: BTreeMap<usize, Placement> = merged.record.gaps.iter().enumerate().filter(|(_, g)| !g.settled).filter_map(|(ix, g)| Some((ix, edit_choice(g, image)?))).collect();
     settle_resolutions(merged, &read, surface);
@@ -3019,31 +2644,16 @@ fn misfit_json(m: &Misfit) -> Value {
 }
 
 /// Returns the `window_parts_owed` detail: the parts that need an answer,
-/// the answers that stand beside them, what fits nothing, and each default
-/// the landing takes (`shapes`' `WindowPartsOwedRefusal`).
-fn owed_detail(parts: &[WindowPart], given: &[WindowPart], misfits: &[Misfit], left_private: Value, defaults: Value) -> Value {
+/// the answers that stand beside them and what fits nothing (`shapes`'
+/// `WindowPartsOwedRefusal`).
+fn owed_detail(parts: &[WindowPart], given: &[WindowPart], misfits: &[Misfit], left_private: Value) -> Value {
     json!({
         "parts": parts.iter().map(window_part_json).collect::<Vec<_>>(),
         "answers": given.iter().map(window_part_json).collect::<Vec<_>>(),
         "misfits": misfits.iter().map(misfit_json).collect::<Vec<_>>(),
         "left_private": left_private,
-        "defaults": defaults,
+        "defaults": [],
     })
-}
-
-/// Returns one gap left at its default (`shapes`' `MergeDefault`).
-///
-/// A gap with spots names them, and a `line` gap a removal meets names
-/// that removal, as the report's gap does.
-pub(super) fn default_json(g: &Gap) -> Value {
-    let v = gap_json(g);
-    let mut default = json!({"id": v["id"], "kind": v["kind"], "after": v["after"], "before": v["before"], "placed": v["placed"]});
-    for member in ["spots", "removed"] {
-        if let Some(named) = v.get(member) {
-            default[member] = named.clone();
-        }
-    }
-    default
 }
 
 /// Returns the report as `merge.compose` answers it (`shapes`' `MergeReport`).
@@ -3123,18 +2733,14 @@ pub(super) fn gap_json(g: &Gap) -> Value {
         GapKind::Moves => "moves",
         GapKind::Line => "line",
     };
-    let placed = match &g.placed {
-        Placement::Order(sides) => Value::from(sides.iter().map(|s| s.0).collect::<Vec<u8>>()),
-        Placement::After => Value::from("after"),
-        Placement::Before => Value::from("before"),
-        Placement::Omitted => Value::from("omitted"),
-    };
+    let placed = lib::record::placed_value(&g.placed);
     let resolved_by = match &g.resolved_by {
         None => Value::Null,
         Some(ResolvedBy::Rule) => Value::from("rule"),
         Some(ResolvedBy::Person) => Value::from("person"),
         Some(ResolvedBy::Agent) => Value::from("agent"),
         Some(ResolvedBy::Answer(a)) => Value::from(format!("answer:{a}")),
+        Some(ResolvedBy::Unknown) => Value::from("unknown"),
     };
     let mut gap = json!({
         "id": g.id.0,

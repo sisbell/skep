@@ -21,7 +21,7 @@ use skep_address::Address;
 
 use crate::address::parse_address;
 use crate::board::answers::{self, ImageIspan, MergeMarker, Metadata};
-use crate::board::{frames, guest_closed, Answer, AtAnswer, Board, Image, Rejection, Token};
+use crate::board::{frames, guest_closed, Answer, AtAnswer, Board, ChangesAnswer, ChangesQuery, Image, Rejection, Token};
 use crate::dial::{DialError, MAX_ANSWER_BYTES};
 use crate::halt::Halt;
 use crate::merge::compose::Item;
@@ -123,6 +123,15 @@ impl<'a> Reader<'a> {
     /// for an act whose session's end leaves `on_end`.
     pub(crate) fn new(board: &'a Board, token: Option<&'a Token>, on_end: OnEnd) -> Reader<'a> {
         Reader { board, token, as_of: Cell::new(0), on_end }
+    }
+
+    /// Reads one page of the change feed.
+    ///
+    /// # Errors
+    ///
+    /// A transport halt, and the board's refusal of the page.
+    pub(in crate::merge) fn changes(&self, query: &ChangesQuery<'_>) -> Result<ChangesAnswer, Halt> {
+        self.board.changes(self.token, query)
     }
 
     /// Returns the highest `as_of` answered so far.

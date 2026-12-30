@@ -18,12 +18,18 @@ with what can be done, one that its owner lets pass (`allow`) said in the
 answer with their line, on stderr and in the report's `checked`, a `--draft` side's own words taken from the draft in
 the same commit so it reads them as published, its base unchanged, so a later merge from it
 composes against the base it was staged from (a draft changed since the
-composition refused with nothing published), `--into` sets a draft's whole
-text to it in one write, what the draft held replaced, `--new` lands it in
+composition refused with nothing published), nothing published while a gap is
+open, a place that neither the rules nor you settled, in this merge or in one
+that a private side was made by or quotes: that ends with exit 3,
+each open gap told on stderr with what every side has there, what each choice
+would make of it and whole lines to type — `--into` sets a draft's whole
+text to it in one write, what the draft held replaced and named, or goes on
+from a draft that carries this merge as it stands, `--new` lands it in
 a fresh draft staged from the head or finds this composition's landing
 standing in a draft of yours and says so, `--resolve ⟨gap⟩=⟨choice⟩`
-settles a gap the rules left open by its number in the report of the same
-head, which a new head numbers afresh, `--undo
+settles a gap by its number in one report, which a run that lands names by
+its position, `--as-of ⟨P⟩`, no choice taken where the head or a side changed
+since, `--undo
 ⟨S⟩` puts a draft back as it stood before the merge landed in it (with
 `--withdrawal ⟨P⟩` a withdrawal taken back) and `--withdraw ⟨S⟩` takes the
 merge out keeping the words — a `--publish` whose head already holds the

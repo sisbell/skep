@@ -183,34 +183,50 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   recording a landing no merge record names, and reading each gap's
   state off it — save at a fork changed since the
   landing, which is composed again on the head and lands over the draft,
-  the answer's `replaced` naming each stretch of the earlier landing's
-  words and the edits made in it since that it replaced, and `merge_undo`
-  putting them back — or names the version a merged
-  daughter went into. A fork composed by its own owner lands in a fresh
-  draft of theirs staged from the head, re-basing it for the document's
-  owner to merge; the fork itself as `into` takes the merge at any head
+  what was settled at a gap that is as it was kept. Whatever a landing
+  takes out of a draft is told under `put_aside`, with its words: first
+  that `merge_undo` puts it back until something else is written there,
+  then the `restore_text` that does after that. Of a merge that is public
+  already the answer names the version it went into, and no gap is asked. A
+  fork composed by its own owner lands in a fresh draft of theirs staged
+  from the head, re-basing it for the document's owner to merge; the fork itself as `into` takes the merge at any head
   where its owner staged it, and where a `version` minted it is refused
   `fork_base_moved` unless its source is the head. With no `into`, a
   merge that landed in a draft of the agent's no merge record names — a
   call cut off before its record — is refused `merge_refused`
   `landing_begun` naming the draft, nothing staged: naming that draft as
-  `into` re-opens it with its record. A gap is settled by editing the
-  draft. Words both sides added alike at one spot are kept once, the
+  `into` re-opens it with its record.
+  A gap that nobody settled is open, and nothing publishes a merge with
+  one: not `merge_land`, and not `publication_confirm` of the draft, of a
+  part of it or of another draft that its words were brought into, wherever
+  they were quoted there; nor does a merge whose private side brings it. Each
+  answer that meets one tells it whole under `unsettled`, so that the agent
+  can decide by that alone: what stood there before, what each side has and
+  whose it is, how it reads merged, each choice with what it would make of
+  the place, and the calls that settle it. `merge_compose` with
+  `resolutions` and the report's `as_of` lays an answer in the draft; an
+  edit of the draft that leaves another of the gap's choices there, or the
+  agent's own words, settles it too, and one that only moves the words of both
+  sides does not; `as_it_reads` takes what stands there. A gap of another merge,
+  which a side brought or the draft quotes, offers the answers alone that the
+  words hold already.
+  An answer to a report that the head or a side has changed since is not
+  taken. Words both sides added alike at one spot are kept once, the
   other side's copy staying in that side with any links on it: both
   answers name each such place in `deduped`, and a `resolutions` choice
   there, or at an `anchor` gap, is refused `malformed_args`, the rules
   having placed it.
-  `merge_land {resolutions?, answers?}` is the shell's `merge.land`: the
-  draft published through the publication family's one signed write with
+  `merge_land {resolutions?, as_of?, into?, answers?}` is the shell's
+  `merge.land`: the draft published through the publication family's one signed write with
   the supersession claim on the daughter — none at the draft or fork
   side — then the merge record, every window part — at the fork side the
   fork's own words — answered by the agent or the landing refused
-  `window_parts_owed`. A `resolutions` choice records only what the
+  `window_parts_owed`. With a gap open it is refused `unsettled_gaps`,
+  nothing sent. A `resolutions` choice records only what the
   draft holds: one it does not hold, read off the draft at every call
-  while the choice stands, is refused `malformed_args`, nothing sent, and
-  a `moves` gap without spots takes none. Every other gap the rules left
-  unsettled is read off the words published as a re-open reads the
-  draft, recorded at another of its choices they hold, and a `moves` gap
+  while the choice stands, is named in `not_taken`, nothing sent. Every
+  other gap the rules left is recorded as the words published hold it, by
+  whom an answer on record names, and a `moves` gap
   with spots whose words the draft holds elsewhere than the composition
   placed them is refused `merge_refused` `gap_edited`, nothing sent:
   compose again.
@@ -312,8 +328,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   yet (skep #502). Nor does `search` take `opts.reindex`: the index's
   refresh, the person's act, re-reads every document the index holds while
   the call waits; the index follows the board's commits without it. A merge
-  is the agent's: a gap it settles, by an edit a re-open reads or an
-  edit its `resolutions` name, is recorded `resolved_by: "agent"`, and
+  is the agent's: a gap it settles, by an edit a re-open reads or by an
+  answer in its `resolutions`, is recorded `resolved_by: "agent"`, and
   `merge_undo` is typed against the write it takes back — the landing, or
   the withdrawal — so any change since, the agent's own among them,
   refuses it `arrangement_moved`, nothing wiped, where a person's editor

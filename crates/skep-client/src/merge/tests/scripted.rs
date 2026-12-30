@@ -2234,6 +2234,14 @@ fn merger<'s>(session: &'s Session<'_>, signer: &'s HybridSigner) -> Merger<'s> 
     Merger::new(session.token(), session.account(), signer, &NO_KEYS)
 }
 
+/// Returns `merged` with every open gap settled by the agent as the composition laid
+/// it, both sides' words kept: a merge that a shot publishes.
+fn keeping_both(merged: Merged) -> Merged {
+    let open = merged.composed.gaps.iter().filter(|gap| !gap.settled);
+    let choices = open.map(|gap| Resolution { gap: gap.id, choice: settle::Answer::Both.choice(gap).expect("both are kept"), by: ResolvedBy::Agent }).collect();
+    merged.answered(choices).expect("composed with the choices")
+}
+
 fn shot<'s>(session: &'s Session<'_>, signer: &'s HybridSigner) -> Landing<'s> {
     Landing::Shot { merger: merger(session, signer), draft: None, answers: Answers::default(), journal: None }
 }

@@ -87,21 +87,21 @@ fn board_said(stop: Stop) -> (String, String) {
     }
 }
 
-/// A default's line says where the gap stands (§1.5): a `moves` gap
-/// with spots at each side's place for the one set of words, a spine's
-/// `moves` gap in the order of the side the spine took and never "at
-/// the document's start", and every other gap by its anchor, a `line`
-/// gap (skep #1173) among them (the mutants that keep the anchors' line
-/// for a `moves` gap say the start).
+/// A gap is told where it stands (§1.5): a `moves` gap with spots at each side's
+/// place for the one set of words, a spine's `moves` gap in the order of the side
+/// the spine took and never "at the document's start", and every other gap by its
+/// anchor, a `line` gap (skep #1173) among them (the mutants that keep the anchors'
+/// line for a `moves` gap say the start).
 #[test]
-fn a_default_line_names_each_sides_place_and_no_place_for_the_spines_order() {
+fn a_gap_is_told_at_each_sides_place_and_at_none_for_the_spines_order() {
+    let default_line = |gap: &Gap| format!("gap {} ({}) {}, placed {}", gap.id.0, kind_name(gap.kind), place_of(gap), default_of(gap));
     assert_eq!(
         default_line(&gap_at(GapKind::Moves, None, Placement::Order(vec![SideIx(0)]), spots_apart())),
-        "left at its default: gap 2 (moves) side 0 after 1.0.1.0.1.0.1.4, side 1 before 1.0.1.0.1.0.1.1, placed order:0"
+        "gap 2 (moves) side 0 after 1.0.1.0.1.0.1.4, side 1 before 1.0.1.0.1.0.1.1, placed order:0"
     );
     assert_eq!(
         default_line(&gap_at(GapKind::Moves, None, Placement::Order(vec![SideIx(1)]), Vec::new())),
-        "left at its default: gap 2 (moves) in side 1's order, placed order:1"
+        "gap 2 (moves) in side 1's order, placed order:1"
     );
     assert_eq!(
         default_line(&gap_at(
@@ -110,11 +110,11 @@ fn a_default_line_names_each_sides_place_and_no_place_for_the_spines_order() {
             Placement::After,
             Vec::new()
         )),
-        "left at its default: gap 2 (cut) after 1.0.1.0.1.0.1.4, placed after:1.0.1.0.1.0.1.4"
+        "gap 2 (cut) after 1.0.1.0.1.0.1.4, placed after:1.0.1.0.1.0.1.4"
     );
     assert_eq!(
         default_line(&gap_at(GapKind::Corner, None, Placement::After, Vec::new())),
-        "left at its default: gap 2 (corner) at the document's start, placed order:0"
+        "gap 2 (corner) at the document's start, placed order:0"
     );
     assert_eq!(
         default_line(&gap_at(
@@ -123,7 +123,7 @@ fn a_default_line_names_each_sides_place_and_no_place_for_the_spines_order() {
             Placement::After,
             Vec::new()
         )),
-        "left at its default: gap 2 (line) after 1.0.1.0.1.0.1.25, placed after:1.0.1.0.1.0.1.25"
+        "gap 2 (line) after 1.0.1.0.1.0.1.25, placed after:1.0.1.0.1.0.1.25"
     );
 }
 
@@ -187,10 +187,6 @@ fn a_line_gap_beside_a_removal_names_the_words_removed_and_that_they_stand() {
     assert_eq!(
         choice_named(&one),
         "gap 2 (line) after 1.0.1.0.1.0.1.8, beside the words side 0 removed between 1.0.1.0.1.0.1.4 and 1.0.1.0.1.0.1.7, default after:1.0.1.0.1.0.1.8 — the removal stands whatever is chosen"
-    );
-    assert_eq!(
-        default_line(&one),
-        "left at its default: gap 2 (line) after 1.0.1.0.1.0.1.8, beside the words side 0 removed between 1.0.1.0.1.0.1.4 and 1.0.1.0.1.0.1.7, placed after:1.0.1.0.1.0.1.8"
     );
     let at_start = line(vec![removal(None, Some("1.0.1.0.1.0.1.3"))]);
     assert_eq!(
@@ -487,8 +483,9 @@ fn an_undo_by_a_drafts_rows_says_what_they_leave_standing() {
 fn the_help_says_what_into_replaces_and_which_side_is_refused() {
     let help = crate::args::HELP.split_whitespace().collect::<Vec<_>>().join(" ");
     for said in [
-        "--into sets a draft's whole text to the merged text in one write — what the draft held is replaced, and --undo <draft> puts it back while nothing else is written there",
-        "--into <draft> (the draft's whole text set to the merged text, what it held replaced: --undo <draft> puts it back while nothing else is written there)",
+        "--publish lands it as the next version with its record once every gap has a choice (while one is open nothing is published)",
+        "--into sets a draft's whole text to the merged text in one write — what the draft held is replaced and named, and --undo <draft> puts it back while nothing else is written there",
+        "--into <draft> (the draft's whole text set to the merged text, what it held replaced and named: --undo <draft> puts it back while nothing else is written there, and restore after that; one that carries this merge already keeps what was written in it)",
         "a draft of another account is refused (another account's fork goes as --fork)",
     ] {
         assert!(help.contains(said), "the help says {said:?}");

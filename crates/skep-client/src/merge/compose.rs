@@ -247,9 +247,18 @@ pub enum Choice {
     /// Only this side's material placed; the other sides' is left out.
     ///
     /// Every word the side placed at the gap is its material, a word another
-    /// side placed alike among them (`Gap::ispans`). At a `moves` gap with
-    /// spots, as `Order` of this one side.
+    /// side placed alike among them (`Gap::ispans`). What another side took out
+    /// there stays out. At a `moves` gap with spots, as `Order` of this one side.
     KeepOnly(SideIx),
+    /// The place as this side reads it.
+    ///
+    /// Its material is placed as by `KeepOnly`, and base text that it kept there and
+    /// another side took out comes back with it ([`Placement::Whole`]), so the place
+    /// holds what this side has, and no line that neither side wrote. A removal that
+    /// meets a `line` gap's words ([`Gap::removed`]) lies beside the place and stands
+    /// (CLIENT-2939). A side that has nothing at the place leaves it empty. No choice
+    /// at a `moves` gap.
+    Whole(SideIx),
     /// Every group placed as composed, confirmed.
     ///
     /// It confirms the gap's placement as the composition left it — an
@@ -274,6 +283,11 @@ pub enum ResolvedBy {
     Agent,
     /// An answer record at this address, read by an agent under its brief.
     Answer(Address),
+    /// The words are public, and nobody can know any more who chose them.
+    ///
+    /// It stands in a record written after the landing by a program that has
+    /// neither the answers nor a record of them.
+    Unknown,
 }
 
 /// The seven kinds of gap (merge record §2, §4; skep #1173).
@@ -368,6 +382,17 @@ pub enum Placement {
     Before,
     /// Nothing placed: the merger's `Omit`.
     Omitted,
+    /// The place as this side reads it, with base text another side took out.
+    ///
+    /// It is the merger's `Whole` where another side had removed text there that
+    /// this side kept.
+    Whole(SideIx),
+    /// Words of the merger's own stand there, or an arrangement of theirs that
+    /// is no choice of the gap's: neither side's.
+    ///
+    /// The composition never places it. A landing records it of words that it
+    /// read in the draft.
+    Own,
 }
 
 /// One gap of the report (merge record §1.4 step 7, §4).
@@ -869,7 +894,8 @@ fn walk(walking: &Walking<'_>, order: SpineOrder<'_>) -> (Composed, Numbering) {
         );
         number_as(&mut entries, &mut applied, &at_defaults, &claimed.moved(), first);
     }
-    let ignored = resolve(r, &mut entries, &mut moves, &claimed.claims, &options.resolutions, &in_base, &spine_pos);
+    let read = SideReads { r, seqs, in_side: &in_side, in_base: &in_base, removed: &removed, spine: &spine };
+    let ignored = resolve(&read, &mut entries, &mut moves, &claimed.claims, &options.resolutions, &spine_pos);
     let ispans = splice(r, &entries, &spine);
     let gaps = report(r, &entries, &moves, &claimed.claims, &spine);
     let counts = IspanCounts {
@@ -1155,7 +1181,7 @@ impl Refinement {
         let (addr, shift) = match choice {
             Choice::After(addr) => (addr, 1),
             Choice::Before(addr) => (addr, 0),
-            Choice::Order(_) | Choice::KeepOnly(_) | Choice::KeepBoth | Choice::Omit => {
+            Choice::Order(_) | Choice::KeepOnly(_) | Choice::Whole(_) | Choice::KeepBoth | Choice::Omit => {
                 return None
             }
         };
@@ -1261,7 +1287,7 @@ impl Claim {
                 _ => return None,
             },
             Choice::KeepOnly(side) => *side,
-            Choice::After(_) | Choice::Before(_) | Choice::KeepBoth | Choice::Omit => return None,
+            Choice::After(_) | Choice::Before(_) | Choice::Whole(_) | Choice::KeepBoth | Choice::Omit => return None,
         };
         self.holders.iter().position(|h| r.side_ix[h.side] == side)
     }
@@ -2385,6 +2411,9 @@ struct Entry {
     settled: bool,
     resolved_by: Option<ResolvedBy>,
     removed: Vec<LoneRemoval>,
+    /// What the one side whose reading was chosen has there ([`Choice::Whole`]), with
+    /// that side.
+    whole: Option<(usize, Vec<usize>)>,
 }
 
 /// Returns step 5's gaps (merge record §1.4, §2 R1, §5; skep #1173,
@@ -2441,6 +2470,7 @@ fn gaps(
                     settled: false,
                     resolved_by: None,
                     removed: Vec::new(),
+                    whole: None,
                 });
                 entries.len() - 1
             }
@@ -2482,6 +2512,7 @@ fn gaps(
                 settled: false,
                 resolved_by: None,
                 removed: Vec::new(),
+                whole: None,
             });
         }
     }
@@ -3107,6 +3138,45 @@ impl Numbering {
 
 // ── step 7's resolutions, applied before the splice ───────────────────────
 
+/// What the reading of a gap by one side goes by (`SideReads::of`).
+struct SideReads<'a> {
+    r: &'a Refinement,
+    /// The sides' sequences, once each shared identity is kept by one of them.
+    seqs: &'a [Vec<usize>],
+    in_side: &'a [Vec<Option<usize>>],
+    in_base: &'a [Option<usize>],
+    removed: &'a [bool],
+    spine: &'a [usize],
+}
+
+impl SideReads<'_> {
+    /// Returns what side `side` reads at the gap `entry`, composed at `home`.
+    ///
+    /// It is the side's own sequence between the gap's two anchors: the words it
+    /// placed at the gap, and the base text there that another side removed. Text
+    /// that survives stands in the spine, and words that another gap lays are
+    /// that gap's, so neither is among them. The second answer is whether any base
+    /// text comes back.
+    fn of(&self, entry: &Entry, home: usize, side: usize) -> (Vec<usize>, bool) {
+        let group: &[usize] = entry.groups.iter().find(|g| g.side == side).map_or(&[], |g| &g.frags);
+        let at = |p: usize| self.in_side[side][self.r.base[self.spine[p]]];
+        let from = home.checked_sub(1).map_or(Some(0), |p| at(p).map(|i| i + 1));
+        let to = if home < self.spine.len() { at(home) } else { Some(self.seqs[side].len()) };
+        let between: Vec<usize> = match (from, to) {
+            (Some(from), Some(to)) if from <= to => self.seqs[side][from..to]
+                .iter()
+                .copied()
+                .filter(|&f| self.in_base[f].map_or_else(|| group.contains(&f), |bi| self.removed[bi]))
+                .collect(),
+            _ => Vec::new(),
+        };
+        // The anchors stand otherwise in this side's own order: its words alone.
+        let frags = if group.iter().all(|f| between.contains(f)) { between } else { group.to_vec() };
+        let back = frags.iter().any(|&f| self.in_base[f].is_some());
+        (frags, back)
+    }
+}
+
 /// Applies the merger's resolutions to the gaps they name.
 ///
 /// Each overrides the gap's default and sets who resolved it (merge record
@@ -3127,14 +3197,14 @@ impl Numbering {
 /// sets what is placed, `KeepBoth` the placement as composed; of two that
 /// set the same, the later stands.
 fn resolve(
-    r: &Refinement,
+    read: &SideReads<'_>,
     entries: &mut [Entry],
     moves: &mut [Moves],
     claims: &[Claim],
     resolutions: &[Resolution],
-    in_base: &[Option<usize>],
     spine_pos: &[Option<usize>],
 ) -> Vec<Resolution> {
+    let (r, in_base) = (read.r, read.in_base);
     let composed: Vec<(usize, Placement)> =
         entries.iter().map(|e| (e.home, e.placed.clone())).collect();
     for (entry, (home, _)) in entries.iter_mut().zip(&composed) {
@@ -3216,6 +3286,19 @@ fn resolve(
                 }
                 fits
             }
+            Choice::Whole(side) => match r.side_ix.iter().position(|s| s == side) {
+                None => false,
+                Some(of) => {
+                    let (whole, back) = read.of(entry, composed[i].0, of);
+                    entry.placed = match (back, sides.contains(side)) {
+                        (true, _) => Placement::Whole(*side),
+                        (false, true) => Placement::Order(vec![*side]),
+                        (false, false) => Placement::Omitted,
+                    };
+                    entry.whole = Some((of, whole));
+                    true
+                }
+            },
             Choice::KeepBoth => {
                 let fits = sides.len() >= 2;
                 if fits {
@@ -3247,8 +3330,10 @@ fn resolve(
 /// as placed — then coalesced by I-adjacency with the daemon's own rule, so
 /// `ispans(M)` is what the member will hold. A fragment two groups list, a
 /// word two sides placed alike (`Kept::of`), is laid once, where the first
-/// group laid takes it.
+/// group laid takes it. A gap read as one side reads it lays that side's words and
+/// the base text it kept there ([`Placement::Whole`]).
 fn splice(r: &Refinement, entries: &[Entry], spine: &[usize]) -> Vec<PlacedIspan> {
+    let in_base = r.in_base();
     let mut by_home: Vec<Vec<usize>> = vec![Vec::new(); spine.len() + 1];
     for (i, e) in entries.iter().enumerate() {
         by_home[e.home.min(spine.len())].push(i);
@@ -3275,6 +3360,13 @@ fn splice(r: &Refinement, entries: &[Entry], spine: &[usize]) -> Vec<PlacedIspan
                     }
                 }
                 Placement::After | Placement::Before => entry.groups.iter().for_each(&mut lay),
+                Placement::Whole(_) => {
+                    if let Some((side, frags)) = &entry.whole {
+                        let fresh = frags.iter().filter(|&&f| once.insert(f));
+                        laid.extend(fresh.map(|&f| (f, in_base[f].is_none().then_some(*side))));
+                    }
+                }
+                Placement::Own => {}
             }
         }
         if g < spine.len() {
@@ -3459,6 +3551,24 @@ fn ancestry(mut versions: Vec<Nat>) -> Vec<Vec<Nat>> {
             return out;
         }
     }
+}
+
+/// Returns whether `text` is `other` with nothing but words taken out: each of its
+/// words is one of `other`'s, in `other`'s order, and none stands twice for one.
+pub(super) fn is_part_of(text: &[Ispan], other: &[Ispan]) -> bool {
+    let r = Refinement::of(other, &[(SideIx(0), text.to_vec())]);
+    let in_other = r.in_base();
+    let at: Vec<Option<usize>> = r.sides[0].iter().map(|&f| in_other[f]).collect();
+    at.iter().all(Option::is_some) && at.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+/// Returns whether the words that `text` and `other` both hold stand in one order
+/// in the two.
+pub(super) fn same_order(text: &[Ispan], other: &[Ispan]) -> bool {
+    let r = Refinement::of(text, &[(SideIx(0), other.to_vec())]);
+    let (here, there) = (r.in_base(), r.presence(&r.sides[0]));
+    let shared = |seq: &[usize]| -> Vec<usize> { seq.iter().copied().filter(|&f| here[f].is_some() && there[f].is_some()).collect() };
+    shared(&r.base) == shared(&r.sides[0])
 }
 
 // ── the in-place script ───────────────────────────────────────────────────

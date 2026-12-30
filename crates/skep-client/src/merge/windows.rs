@@ -112,7 +112,8 @@ use crate::publication::{self, answers_onto, compose_part, owned_by, renamed, tr
 use super::compose::{Item, PlacedIspan, Ispan, SideIx};
 use super::land::{own_fault_face, Merger, Writer};
 use super::reads::{content_prefix, records_of, session_ended, values_for, values_of, Family, Merged, Refusal, Side};
-use super::record::{PartAnswer, RecordedAnswer};
+use super::record::{choices_text, PartAnswer, RecordedAnswer};
+use super::told;
 
 /// The positions read for a part's first words, or for the words before it.
 const WORDS_READ: u64 = 64;
@@ -149,7 +150,8 @@ pub struct WindowPart {
     /// The part: `ispan` the ispan of M, or of the draft's selection at the
     /// panel's route, and `part` its place in the ispan's window.
     pub key: PartKey,
-    /// The part's first words; `None` where this merger may not read them.
+    /// The part's first words; `None` where this merger may not read them. A value that
+    /// the check for secrets stops is told by its kind, here and in `after`.
     pub words: Option<String>,
     /// The words it stands after in the merged text.
     ///
@@ -238,12 +240,13 @@ pub(super) struct ShotParts {
 impl ShotParts {
     /// Returns the text naming the shot's writes (the `land` module's doc).
     ///
-    /// It is the key's text, and the answers' where any was given: a merge
-    /// composed again with other answers is a write of its own. The twins
+    /// It is the key's text, then the choices that a merger made at its gaps
+    /// (CLIENT-2605), then the answers' where any was given: a merge composed again
+    /// with other choices or other answers is a write of its own. The twins
     /// are no part of it: a retry after the shot landed reads the shot's own
     /// records, and its ids are the first call's.
     pub(super) fn text(&self, merged: &Merged) -> String {
-        let key = merged.key.text();
+        let key = format!("{}{}", merged.key.text(), choices_text(&merged.record.gaps));
         if self.recorded.is_empty() {
             return key;
         }
@@ -1082,15 +1085,17 @@ impl PartReads<'_> {
     }
 
     /// Returns one part as a refusal or an acknowledgment names it, its
-    /// first words `words` and the words before it `after`.
+    /// first words `words` and the words before it `after`, a value that the check for
+    /// secrets stops told by its kind in either.
     fn named(&self, w: &Wanted<'_>, words: Option<String>, after: Option<String>) -> WindowPart {
         let (window, part) = (w.window, &w.window.parts[w.k]);
         let record = part.record.as_ref().map(|r| r.link.clone());
         let version = part.record.as_ref().and_then(|r| self.versions.get(&r.link.to_string()).cloned());
+        let shown = |text: Option<String>| text.map(|text| told::without_secrets(&text, self.writer.merger.own));
         WindowPart {
             key: window.key(w.k),
-            words,
-            after,
+            words: shown(words),
+            after: shown(after),
             ordinal: part.ordinal,
             origin: window.origin.clone(),
             owner: (window.owner != self.writer.merger.account).then(|| window.owner.clone()),

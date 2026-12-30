@@ -691,6 +691,8 @@ fn refused(r: Refusal, step: Step) -> Stop {
         Refusal::SupersedeRefused { .. } => "supersede_refused",
         Refusal::AlreadyPublished { .. } => "already_published",
         Refusal::HeadHolds { .. } => "head_holds",
+        // The client's own refusals, the board having refused nothing: they end 3.
+        Refusal::UnsettledGaps { .. } | Refusal::GapsUnknown(_) => return Stop::Ended { said: r.to_string(), code: 3 },
         Refusal::LandingBegun { .. } => "landing_begun",
         Refusal::WindowPartsOwed { .. } => "window_parts_owed",
     };

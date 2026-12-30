@@ -1468,7 +1468,7 @@ fn a_many_sided_merge_lands_in_every_arm_under_ids_the_wire_admits() {
     };
     for cell in ["the shot", "into T", "a fresh draft"] {
         let (dialer, board, signer, session) = signed_in(world());
-        let merged = compose(board, Some(session.token()), &inputs).expect("composed");
+        let merged = keeping_both(compose(board, Some(session.token()), &inputs).expect("composed"));
         let text = merged.key.text();
         assert!(text.len() > MAX_REQ_ID_BYTES, "the premise: the key's text alone passes the cap, {} bytes", text.len());
         let landing = || match cell {
@@ -1535,6 +1535,29 @@ fn over_words(base: &str, more: &str, typed: &str) -> World {
     w
 }
 
+/// A SHOT WITH A PLACE THAT NOBODY SETTLED WRITES NOTHING (CHANGE-SETS-1070). The
+/// refusal names the gap; the same merge with both kept there is published, and a merge
+/// landed in a draft is not stopped by it, since a draft is where a gap is settled.
+#[test]
+fn a_shot_with_an_open_gap_writes_nothing() {
+    let world = || {
+        let mut w = World::race();
+        w.text(D, 16, "fat ");
+        w.member(&format!("{D}.1.2"), vec![ispan(D, 1, 4), ispan(D, 16, 4), ispan(D, 5, 7)], Some(11));
+        w
+    };
+    let (dialer, board, signer, session) = signed_in(world());
+    let inputs = Inputs { sides: vec![Side::Member(a(&format!("{D}.1.2")))], ..race_inputs() };
+    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
+    dialer.clear();
+    let stopped = land(board, &merged, shot(&session, &signer));
+    assert_eq!(stopped, Err(Refusal::UnsettledGaps { own: vec![GapId(1)], brought: Vec::new() }));
+    assert!(["publish", "insert", "make_link", "create_new_document"].iter().all(|op| dialer.frames(op).is_empty()), "nothing written: {:?}", dialer.ops());
+    assert!(matches!(land(board, &merged, draft_landing(&session, &signer, None)), Ok(Landed::Draft { .. })), "a draft takes it open");
+    let landed = land(board, &keeping_both(merged), shot(&session, &signer));
+    assert!(matches!(&landed, Ok(Landed::Member { .. })), "{landed:?}");
+}
+
 /// A SHOT THE CHECK FOR SECRETS STOPS WRITES NOTHING. The words a shot makes
 /// public are the draft side's, looked through on the lines they will stand
 /// on in the merged list: a token typed there refuses the shot, told by its
@@ -1550,7 +1573,7 @@ fn a_shot_the_check_for_secrets_stops_writes_nothing() {
     let inputs = Inputs { sides: vec![Side::Draft { at: a(S), position: None }], ..race_inputs() };
     let landed = |w: World, changed: &dyn Fn(&mut World)| {
         let (dialer, board, signer, session) = signed_in(w);
-        let merged = compose(board, Some(session.token()), &inputs).expect("composed");
+        let merged = keeping_both(compose(board, Some(session.token()), &inputs).expect("composed"));
         changed(&mut dialer.world());
         dialer.clear();
         // The window kept private, where the merger may not read it.

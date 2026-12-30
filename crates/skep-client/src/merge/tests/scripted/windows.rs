@@ -238,7 +238,7 @@ fn another_accounts_words_are_asked_naming_their_owner_and_withheld_ones_with_no
     };
     let (dialer, board, signer, session) = signed_in(fork_world().whole_form_due());
     let inputs = Inputs { sides: vec![Side::Fork(a(f2))], ..race_inputs() };
-    let merged = compose(board, Some(session.token()), &inputs).expect("composed");
+    let merged = keeping_both(compose(board, Some(session.token()), &inputs).expect("composed"));
     dialer.clear();
     let err = land(board, &merged, shot(&session, &signer)).expect_err("asked");
     let (parts, _, _) = owed(err);

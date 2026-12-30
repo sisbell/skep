@@ -243,8 +243,10 @@ impl Writer<'_> {
     /// [`SHOT_BODY_BUDGET`] at four bytes each, nothing read; then the head's
     /// refusal and halts ([`Writer::signing_term`]), read before the values,
     /// nothing sent, and read again after a claim, nothing sent past it; the
-    /// skip reads' refusals at the daughters; [`Refusal::HeadHolds`] where no
+    /// skip reads' refusals at the daughters; [`Writer::check_brought`]'s, where
+    /// a private side brings an open gap, nothing sent; [`Refusal::HeadHolds`] where no
     /// daughter is left and the head holds the list, nothing sent;
+    /// [`Writer::check_settled`]'s, where a gap of the merge is open, nothing sent;
     /// [`Refusal::WindowPartsOwed`] naming a part a record names since its
     /// answer was given; the value reads' refusals;
     /// [`Refusal::BodyOverBudget`] where the composed body passes the budget,
@@ -307,11 +309,13 @@ impl Writer<'_> {
         }
         let term = self.signing_term()?;
         let supersede = self.daughters(merged)?;
+        self.check_brought(merged)?;
         // A shot that supersedes nothing and places the head's own list
         // would mint a version identical to the head.
         if supersede.is_empty() && head_holds(merged, &shot.ispans)? {
             return Err(Refusal::HeadHolds { head: head.clone() });
         }
+        self.check_settled(merged)?;
         // Every copied ispan's values, read at the head through the side that
         // holds it, each holder's ispans in as few reads as the budgets allow.
         let through: Vec<(Option<usize>, &Ispan)> = sent

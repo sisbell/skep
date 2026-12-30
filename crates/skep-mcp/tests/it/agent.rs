@@ -546,7 +546,7 @@ fn a3_a_merge_lands_settles_by_the_agents_edit_and_publishes_with_its_claim() {
         "the re-open reads the gap settled by the agent's edit: {reopened}"
     );
     // The landing, its claim and the record.
-    let landed = mcp.call_json("merge_land", json!({"resolutions": {gap.to_string(): "omit"}}));
+    let landed = mcp.call_json("merge_land", json!({"resolutions": {gap.to_string(): "omit"}, "as_of": reopened["as_of"]}));
     assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), &landed["supersede"]), (Some("landed"), Some(e3.as_str()), &json!([e11])), "{landed}");
     assert_eq!(text_of(&mut mcp, &e3, 20), "the fox");
     let merged = mcp.call_json("merge_compose", json!({"doc": edition, "alternative": e11}));

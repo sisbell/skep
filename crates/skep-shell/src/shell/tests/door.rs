@@ -485,7 +485,7 @@ fn every_declared_optional_argument_is_read_in_its_form() {
             asked += 1;
         }
     }
-    assert_eq!(asked, 46, "the optional members of the eighteen rows of one form that declare any: the publication family's fifteen and the merge family's six among them, `publication.open`'s and `publication.standing`'s `also`, `merge.compose`'s `fork` and `into`, `merge.land`'s `answers`, `close`'s `after` and `frames` and `text.move`'s `last` and `before` included");
+    assert_eq!(asked, 52, "the optional members of the eighteen rows of one form that declare any: the publication family's seventeen and the merge family's ten among them, `publication.open`'s and `publication.standing`'s `also`, `merge.compose`'s `fork` and `into`, `merge.land`'s `answers`, the `resolutions` and the `as_of` of the three acts that take a choice at a gap, `close`'s `after` and `frames` and `text.move`'s `last` and `before` included");
 }
 
 /// Checks that a close's list of another form is refused, nothing sent.
@@ -982,7 +982,7 @@ impl Relay {
                             }
                             let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
                             let body = serde_json::from_slice::<Value>(&seen[head_end..head_end + declared]).unwrap_or(Value::Null);
-                            let is = |op: &str| if op.starts_with('/') { op.split('*').all(|part| path.contains(part)) } else { body["op"] == op };
+                            let is = |op: &str| arrives(op, &path, &body);
                             let met = meets.lock().unwrap().take_if(|(op, _)| is(op));
                             asked.lock().unwrap().push((path, body));
                             seen.drain(..head_end + declared);
@@ -1024,6 +1024,16 @@ impl Relay {
     /// Returns every board op asked so far, each frame as it was sent.
     pub(super) fn frames(&self) -> Vec<Value> {
         self.asked.lock().unwrap().iter().filter(|(path, _)| path == "/op" || path == "/op-at").map(|(_, body)| body.clone()).collect()
+    }
+}
+
+/// Returns whether the request for `path` with `body` is the one that `awaited` names: a
+/// board op by its name, or a path by the parts of it between its `*`s.
+fn arrives(awaited: &str, path: &str, body: &Value) -> bool {
+    if awaited.starts_with('/') {
+        awaited.split('*').all(|part| path.contains(part))
+    } else {
+        body["op"] == awaited
     }
 }
 

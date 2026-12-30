@@ -350,6 +350,20 @@
 //! put into the draft since is told at that landing. The answers a call gives go
 //! with the parts as the panel had numbered them, where it had.
 //!
+//! **A merge that came in** (CHANGE-SETS-1070; the `gaps` module). A draft can
+//! hold a merge whichever way it is published: it was landed there, or its words
+//! were copied or quoted from where it was. The open tells each gap of one that
+//! nobody settled, under `unsettled`, and every confirm asks again of the words
+//! that its own look read, once each part has its answer and before anything is
+//! signed: with a gap open nothing is sent, by the arm `unsettled_gaps`, with
+//! each open gap and what settles it. A confirm takes `resolutions` as the
+//! landing does. Of a draft with no word in it from elsewhere than its own
+//! hand and the version it goes on from, that is one read of its own rows. The
+//! confirm that publishes a draft carrying a merge, whole, as the next version
+//! or as a page of its own, writes the merge's record too (CLIENT-2521), and
+//! says in `unrecorded` where it could not. Where it cannot be told whether a
+//! merge came in, the call is refused `gaps_unknown`, nothing sent (SP-14).
+//!
 //! **The family left behind** (skep #744): every draft `also` names, then —
 //! where the publication becomes the head, its standing `at_head` or
 //! `first` — every other draft of the person's own whose recorded base is
@@ -384,6 +398,7 @@ use skep_client::publication::{self as lib, Ack, AckVia, Asked, Base, Beyond, Bu
 use skep_client::sheet::render_inert;
 use skep_client::sign::Signer;
 
+use super::gaps::{Doing, Gate, Given, Settled};
 use super::history::marker_json;
 use super::merge::{is_daughter, is_trunk_member, next_trunk_member};
 use super::{optional, Shell, Write, Writer};
@@ -459,6 +474,9 @@ pub(super) struct PanelState {
     /// Another draft's publication that put out words of this panel since it was
     /// opened, where one did (the module doc, **Put out meanwhile**).
     put_out: Option<PutOut>,
+    /// What is told of the open gaps of a merge that came into the draft, as this
+    /// panel's opening found them (the `gaps` module).
+    unsettled: Option<Value>,
     /// The merge marker the draft carried when the selection was read.
     ///
     /// It is read before the selection; `None` at an unmarked draft and at
@@ -474,20 +492,17 @@ impl PanelState {
         &self.inputs.draft
     }
 
+    /// Returns the name that a call of `call` gives its yes by, where it gives one.
+    fn named_for(&self, call: &str) -> Option<&str> {
+        (call == "publication.confirm").then_some(self.statement.as_str())
+    }
+
     /// Returns the merge marker the panel is keyed on.
     ///
     /// It is the one the draft carried when the selection was read; `None`
     /// at an unmarked draft and at the mint form.
     pub(super) fn marker(&self) -> Option<&MergeMarker> {
         self.marker.as_ref()
-    }
-
-    /// Returns whether the whole draft was asked for, no selection passed.
-    ///
-    /// Such a panel takes the draft again as it stands wherever it changed (the
-    /// module doc, **What was told**); a selection the page passed stays held.
-    pub(super) fn whole(&self) -> bool {
-        self.whole
     }
 
     /// Returns what a look at this panel's draft is asked for: `again` where its
@@ -547,6 +562,8 @@ struct Unanswered {
     request: lib::Request,
     /// The words of the draft that its part left out, where a part was chosen.
     not_chosen: Option<Vec<DraftStretch>>,
+    /// The merges that go out with it, whose record is written once it is found.
+    merges: Vec<Settled>,
 }
 
 /// Another draft's publication that put out words of a panel's draft while the
@@ -722,7 +739,7 @@ impl Publications {
     }
 
     /// Drops the panel of `draft` in `key`'s family, standing or held.
-    fn drop_draft(&self, key: &(String, u64), draft: &Address) {
+    pub(super) fn drop_draft(&self, key: &(String, u64), draft: &Address) {
         let mut families = self.families.lock().expect("the panels' lock");
         if let Some(family) = families.get_mut(key) {
             if family.standing.as_ref().is_some_and(|s| s.draft() == draft) {
@@ -863,7 +880,7 @@ pub(super) struct Signed {
     pub(super) account: String,
     /// The secrets the store holds, which nothing the session publishes
     /// carries. It is read at the first act judged, and dropped with the call.
-    own: OwnSecrets,
+    pub(super) own: OwnSecrets,
 }
 
 impl Signed {
@@ -1057,6 +1074,7 @@ impl Shell {
     /// its answer is no `doc_metadata` answer.
     pub(super) fn draft_marker(&self, session: &SessionEntry, draft: &Address) -> Result<Option<MergeMarker>, Refusal> {
         let v = self.metadata_read(session, draft)?;
+        self.merges.sources.note(&session.board_reference, draft, &v);
         merge_marker(&v).ok_or_else(|| Refusal::shell(Name::SHAPE, json!({"op": "doc_metadata", "body": clipped(&v.to_string(), 200)})))
     }
 
@@ -1338,9 +1356,18 @@ impl Shell {
         let signed = self.signed(&session, Write::unjudged("publication.open"))?;
         let key = self.family_key(&session);
         let _alone = self.publications.confirming(&key, &draft);
-        let (state, reopened) = self.open_panel(&session, &signed, OpenArgs { draft, also, doc, mint, claim, selection, notes, readable_drafts, published, merge_landing: false })?;
+        let (mut state, reopened) = self.open_panel(&session, &signed, OpenArgs { draft, also, doc, mint, claim, selection, notes, readable_drafts, published, merge_landing: false })?;
         let price = panel_price(&signed.publisher(&session), &state).map_err(|f| self.fault(&session, "publication.open", f))?;
-        let answer = panel_json(&state, &price, reopened);
+        state.unsettled = None;
+        let mut answer = panel_json(&state, &price, reopened);
+        // A draft that has gone out is told that instead, also where nobody can say whether
+        // a merge came into it: nothing of it goes out as asked.
+        if answer["already_published"].is_null() {
+            self.look_for_gaps(&session, &signed, &key, &mut state)?;
+            if let Some(unsettled) = &state.unsettled {
+                answer["unsettled"] = unsettled.clone();
+            }
+        }
         self.publications.stand(key, state);
         Ok(answer)
     }
@@ -1437,6 +1464,21 @@ impl Shell {
         state.panel = state.panel.composed(&state.inputs, &state.enumeration);
         let price = panel_price(&signed.publisher(&session), &state).map_err(|f| self.fault(&session, CALL, f))?;
         Ok(priced_json(&price))
+    }
+
+    /// Reads whether a merge with an open gap came into `state`'s draft, for its opening
+    /// to tell (the `gaps` module).
+    ///
+    /// # Errors
+    ///
+    /// `gaps_unknown` where it cannot be told; the reads' refusals of the words.
+    fn look_for_gaps(&self, session: &SessionEntry, signed: &Signed, key: &(String, u64), state: &mut PanelState) -> Result<(), Refusal> {
+        state.unsettled = None;
+        let draft = state.draft().clone();
+        let doing = Doing { keep: "publication.confirm", statement: state.named_for("publication.confirm"), draft: &draft, as_of: state.enumeration.as_of, marked: state.marker.as_ref() };
+        let came = self.going_out(session, signed, doing, &state.inputs, &state.enumeration, !state.whole)?;
+        state.unsettled = self.unsettled(session, signed, key, doing, &came)?;
+        Ok(())
     }
 
     /// Prices a publication given as its own frame: `args`' members but
@@ -1646,7 +1688,7 @@ impl Shell {
         let panel = lib::panel(&p, &inputs, &enumeration).map_err(fault)?;
         // An empty draft has nothing to price, and its confirm is refused.
         let base = widest_arranged(&p, &inputs, &enumeration, &panel).map_err(fault)?;
-        let mut state = PanelState { board: session.board_reference.clone(), session: session.reference.clone(), inputs, enumeration, panel, base, switches: Switches::default(), answers: BTreeMap::new(), left_out: BTreeSet::new(), since: None, standing, left_behind, whole, statement: String::new(), unanswered: None, outings, gone_out: None, put_out: None, marker };
+        let mut state = PanelState { board: session.board_reference.clone(), session: session.reference.clone(), inputs, enumeration, panel, base, switches: Switches::default(), answers: BTreeMap::new(), left_out: BTreeSet::new(), since: None, standing, left_behind, whole, statement: String::new(), unanswered: None, outings, gone_out: None, put_out: None, unsettled: None, marker };
         state.gone_out = Self::said_of_the_page(&p, &state, &state.inputs, &state.enumeration).map_err(fault)?;
         Ok(state)
     }
@@ -2119,6 +2161,7 @@ impl Shell {
     pub(super) fn publication_confirm(&self, args: &Value) -> Result<Value, Refusal> {
         let named = optional(args, "statement", |v| v.as_str().map(str::to_string))?;
         let (on, destinations, raw_answers) = Self::confirmed_form(args)?;
+        let given = Given::of(args)?;
         let session = self.session(&args["session"])?;
         let key = self.family_key(&session);
         // The yes is to the statement that it names, and to nothing else: neither
@@ -2134,9 +2177,10 @@ impl Shell {
         let _alone = self.publications.confirming(&key, &draft);
         let Some(state) = self.publications.stated(&key, &name) else { return told(self.became(&session, &key, &name)?) };
         let (switches, answers) = Self::confirmed_args(&state, on, &destinations, &raw_answers)?;
-        match self.confirm_standing(&session, &key, &state, switches, answers, "publication.confirm")? {
-            Confirmation::Acknowledged { session, ack, said, not_chosen, lacks } => {
+        match self.confirm_standing(&session, &key, &state, switches, answers, &given, "publication.confirm")? {
+            Confirmation::Acknowledged { session, ack, said, not_chosen, lacks, merges } => {
                 let mut answer = self.acknowledged(&session, &key, &draft, &ack);
+                self.record_merges(&session, &draft, &ack.member, ack.at, not_chosen.as_deref().is_some_and(|left| !left.is_empty()), &merges, &mut answer);
                 put_checked(&mut answer, said.as_ref());
                 put_not_chosen(&mut answer, not_chosen.as_deref());
                 put_lacks(&mut answer, &lacks);
@@ -2362,7 +2406,8 @@ impl Shell {
     /// # Errors
     ///
     /// [`Shell::publication_confirm`]'s from `write_in_bare_session` on.
-    pub(super) fn confirm_standing(&self, session: &Arc<SessionEntry>, key: &(String, u64), state: &PanelState, switches: Switches, answers: BTreeMap<PartKey, OriginAnswer>, call: &str) -> Result<Confirmation, Refusal> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn confirm_standing(&self, session: &Arc<SessionEntry>, key: &(String, u64), state: &PanelState, switches: Switches, answers: BTreeMap<PartKey, OriginAnswer>, given: &Given, call: &str) -> Result<Confirmation, Refusal> {
         {
             let (switches, answers, reference) = (switches.clone(), answers.clone(), session.reference.clone());
             self.publications.update(key, &state.statement, |s| {
@@ -2403,7 +2448,7 @@ impl Shell {
                     let lacks = lib::lacked_by(&p, &sent.inputs, &ack.member).map_err(fault)?;
                     let part = sent.not_chosen.as_ref().is_some_and(|left| !left.is_empty());
                     let (lacks, not_chosen) = if part { (Vec::new(), Some(lacks)) } else { (lacks, sent.not_chosen.clone()) };
-                    return Ok(Confirmation::Acknowledged { session: Arc::clone(session), ack, said: sent.request.answer.as_ref().map(leak_gate::Answer::said), not_chosen, lacks });
+                    return Ok(Confirmation::Acknowledged { session: Arc::clone(session), ack, said: sent.request.answer.as_ref().map(leak_gate::Answer::said), not_chosen, lacks, merges: sent.merges.clone() });
                 }
             }
             Some(_) if self.landed_unheard(&p, state).map_err(fault)? => self.publications.update(key, &state.statement, |s| s.unanswered = None),
@@ -2519,9 +2564,34 @@ impl Shell {
             return Err(fault(Fault::SelectionNotArranged { index: 0 }));
         }
         let confirmed = Confirmed { answers: look.enumeration.answers.clone(), ..confirmed };
+        // No merge goes out with a gap that nobody settled (the `gaps` module). It is
+        // asked of the words that this look read, so a merge that came in meanwhile is
+        // met too: once every other thing the caller has to answer is answered, and before
+        // it is said that there is nothing to publish.
+        let gate = || -> Result<Result<Vec<Settled>, Value>, Refusal> {
+            let doing = Doing { keep: call, statement: state.named_for(call), draft: &draft, as_of: look.enumeration.as_of, marked: state.marker() };
+            let (arm, members) = match self.publication_gate(session, &signed, key, doing, inputs, &look.enumeration, !state.whole, given)? {
+                Gate::Settled(merges) => return Ok(Ok(merges)),
+                Gate::Stopped(arm, members) => (arm, members),
+            };
+            // A merge made on an older head is made again on the newer one before any gap
+            // of it is settled: the board would refuse its claim, and the whole write
+            // with it.
+            if let (Some(Standing::Behind { head }), false) = (&standing, inputs.supersede.is_empty()) {
+                let cause = lib::SupersedeCause::HeadMoved { head: Some(head.clone()) };
+                return Ok(Err(self.refused(session, &draft, PubRefusal::SupersedeRefused { index: 0, cause })));
+            }
+            self.publication_event(session, &draft, "refused", json!({"arm": arm}));
+            Ok(Err(refused_json(arm, members)))
+        };
         let mut request = match lib::build(&p, inputs, &look.enumeration, &look.panel, &confirmed).map_err(fault)? {
             Built::Request(request) => *request,
             Built::Inert(inert) => {
+                if !matches!(inert, Inert::Unanswered(_)) {
+                    if let Err(stopped) = gate()? {
+                        return Ok(Confirmation::Answered(stopped));
+                    }
+                }
                 self.publication_event(session, &draft, "refused", json!({"arm": "inert"}));
                 return Ok(match inert {
                     Inert::Unanswered(owed) => Confirmation::Owed(owed),
@@ -2551,6 +2621,10 @@ impl Shell {
             self.publication_event(session, &draft, "refused", json!({"arm": "over_cap"}));
             return Ok(Confirmation::Answered(refused_json("over_cap", json!({"over": over_json(&request.price)}))));
         }
+        let merges = match gate()? {
+            Ok(merges) => merges,
+            Err(stopped) => return Ok(Confirmation::Answered(stopped)),
+        };
         // Never unsigned where a signature is owed (SP-14): the library
         // refuses it too, but the check here keeps `sent` from being said of
         // a frame that never leaves.
@@ -2583,13 +2657,13 @@ impl Shell {
             });
             // Whatever ends the call here, nobody knows whether the request
             // landed: the next confirm looks for it before it sends another.
-            let left_open = |request: &lib::Request| self.publications.left_unanswered(key, &state.statement, Unanswered { statement: state.statement.clone(), inputs: inputs.clone(), request: request.clone(), not_chosen: not_chosen.clone() });
+            let left_open = |request: &lib::Request| self.publications.left_unanswered(key, &state.statement, Unanswered { statement: state.statement.clone(), inputs: inputs.clone(), request: request.clone(), not_chosen: not_chosen.clone(), merges: merges.clone() });
             let sent = sent.map_err(|f| {
                 left_open(&request);
                 self.fault(&current, call, f)
             })?;
             match sent {
-                Sent::Acknowledged(ack) => return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said), not_chosen, lacks: Vec::new() }),
+                Sent::Acknowledged(ack) => return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said), not_chosen, lacks: Vec::new(), merges }),
                 Sent::NotLanded if sends < 2 => continue,
                 Sent::NotLanded => {
                     let face = Halt::face(
@@ -2667,7 +2741,7 @@ impl Shell {
                             // The shot the ended session dialed landed: that
                             // session is its row's writer.
                             self.holds.note_shot(&dialed, ack.at);
-                            return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said), not_chosen, lacks: Vec::new() });
+                            return Ok(Confirmation::Acknowledged { session: current, ack, said: request.answer.as_ref().map(leak_gate::Answer::said), not_chosen, lacks: Vec::new(), merges });
                         }
                         Verdict::NotFound => continue,
                         Verdict::Anothers { member, missing } => return Ok(Confirmation::Answered(self.refused(&current, &draft, PubRefusal::Twin { member, missing: Some(missing) }))),
@@ -2804,8 +2878,8 @@ pub(super) enum Confirmation {
     /// ([`Shell::acknowledged`]); with what the check for secrets says of the
     /// words that went out, and, where a part was chosen, the words of the draft
     /// that stay behind; `lacks` what was typed into a draft published whole since a
-    /// request whose answer was lost, and that is found now.
-    Acknowledged { session: Arc<SessionEntry>, ack: Ack, said: Option<Said>, not_chosen: Option<Vec<DraftStretch>>, lacks: Vec<DraftStretch> },
+    /// request whose answer was lost, and that is found now, and each merge that went out in them, its gaps settled.
+    Acknowledged { session: Arc<SessionEntry>, ack: Ack, said: Option<Said>, not_chosen: Option<Vec<DraftStretch>>, lacks: Vec<DraftStretch>, merges: Vec<Settled> },
     /// The window parts that need an answer: the row's refusal to say
     /// (`publication.confirm`'s `inert`, `merge.land`'s own).
     Owed(Vec<OwedAnswer>),
@@ -3148,6 +3222,9 @@ fn panel_json(state: &PanelState, price: &lib::Price, reopened: Reopened) -> Val
         "p3_stands": panel.p3_stands,
         "left_behind": addresses_json(&state.left_behind),
     });
+    if let Some(unsettled) = &state.unsettled {
+        v["unsettled"] = unsettled.clone();
+    }
     if let Some(standing) = &state.standing {
         put_standing(&mut v, standing);
     }

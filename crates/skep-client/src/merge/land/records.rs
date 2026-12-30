@@ -17,6 +17,7 @@ use skep_address::Address;
 use crate::address::parse_address;
 use crate::board::{acked_addr, frames, Rejection};
 use crate::halt::Halt;
+use crate::merge::compose::{Gap, ResolvedBy};
 use crate::merge::journal::{self, Unfound};
 use crate::merge::reads::{feed_rows, Merged, Refusal, Role};
 use crate::merge::record::{
@@ -233,8 +234,15 @@ impl Newest {
     /// another draft since makes another record the newest, so that landing
     /// answers by the record standing for it in its own draft
     /// ([`Newest::standing_in`]), never by this.
-    pub(super) fn naming(&self, landed: &RecordLanding) -> Option<&Address> {
+    ///
+    /// **Other choices, another record.** `gaps` are the gaps as this landing leaves
+    /// them. A record that says another choice of one, or another merger, is not this
+    /// landing's: the landing writes its own, in place of that one.
+    pub(super) fn naming(&self, landed: &RecordLanding, gaps: &[Gap]) -> Option<&Address> {
         let (link, record) = self.newest.as_ref()?;
+        if record.gaps != gaps {
+            return None;
+        }
         let same = match (record.landed.as_ref()?, landed) {
             (RecordLanding::Member { member: a, .. }, RecordLanding::Member { member: b, .. }) => {
                 a == b
@@ -390,7 +398,10 @@ impl Writer<'_> {
     /// leaves no landing standing, whatever the record names. A mark whose
     /// landing placed another list than M is another composition's of the
     /// same key — the key holds no choice — and is no landing of this one,
-    /// whose merger's choices it would drop unsaid. A landing that cannot
+    /// whose merger's choices it would drop unsaid. A composition with no
+    /// choice of the merger's drops none: where no draft holds its own list, it
+    /// is answered with the newest landing of the key that stands, the choices
+    /// laid there since on that landing's record. A landing that cannot
     /// be judged is never made a second time: a draft whose mark cannot be
     /// read, the walk of its rows needing a past state the board has
     /// reclaimed, is answered at the position its record names, and one
@@ -409,6 +420,8 @@ impl Writer<'_> {
         merged: &Merged,
         newest: &Newest,
     ) -> Result<Option<Landed>, Refusal> {
+        let chosen = merged.record.gaps.iter().any(|gap| !matches!(gap.resolved_by, None | Some(ResolvedBy::Rule)));
+        let mut answered_since = None;
         for recorded in &newest.drafts {
             let meta = self.reader.metadata(&recorded.draft, None)?;
             let at = match self.landing_mark(merged, &recorded.draft, &meta) {
@@ -424,11 +437,12 @@ impl Writer<'_> {
                 Ok(true) | Err(Refusal::HistoryReclaimed { .. }) => {
                     return Ok(Some(recorded.found(at)))
                 }
+                Ok(false) if !chosen && answered_since.is_none() => answered_since = Some(recorded.found(at)),
                 Ok(false) => {}
                 Err(e) => return Err(e),
             }
         }
-        Ok(None)
+        Ok(answered_since)
     }
 
     /// Checks that no landing of the merge stands begun in a draft and

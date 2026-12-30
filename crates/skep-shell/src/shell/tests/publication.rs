@@ -395,6 +395,8 @@ fn no_panel_cancel_is_idempotent_and_the_rows_read_their_members_first() {
 ///
 /// The merge family's suite (`tests/merge.rs`) stands on the same ground.
 pub(super) struct Ground {
+    /// The position of the newest report of a merge's gaps that each session was told.
+    reported: Mutex<std::collections::BTreeMap<String, u64>>,
     pub(super) shell: Shell,
     pub(super) seen: Arc<Mutex<Vec<Event>>>,
     pub(super) board: String,
@@ -552,7 +554,7 @@ fn open_ground_at(origin: &str, store: &Path, arm: ArmConfig, principal: u64) ->
     let _answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), Arc::clone(&seen));
     let board = shell.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
     let session = shell.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
-    Ground { shell, seen, board, session, said: Mutex::default() }
+    Ground { reported: Mutex::default(), shell, seen, board, session, said: Mutex::default() }
 }
 
 impl Ground {
@@ -588,7 +590,7 @@ impl Ground {
     /// a `publication.confirm` whose arguments hold no `statement` is given the
     /// newest that a call of this ground was answered with, where its publication
     /// still stands. One that is to name none, or another, says so.
-    pub(super) fn call(&self, name: &str, mut args: Value) -> Result<Value, Refusal> {
+    pub(super) fn call_once(&self, name: &str, mut args: Value) -> Result<Value, Refusal> {
         let session = args["session"].as_str().unwrap_or_default().to_string();
         if name == "publication.confirm" && args.get("statement").is_none() {
             if let Some(statement) = self.said.lock().unwrap().get(&session) {
@@ -650,6 +652,39 @@ impl Ground {
             assert!(Instant::now() < deadline, "the index never listed {docs:?}: {places}");
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Makes the call as [`Ground::call_once`] does. A merger who is asked about a gap
+    /// takes it as it reads: a landing or a confirm that is stopped for one, and that
+    /// names no `resolutions`, is made again with that answer at each gap that the refusal
+    /// tells. A test of the gaps themselves names `resolutions`, if only `{}`. Answers that
+    /// name no report are given the newest one.
+    pub(super) fn call(&self, name: &str, args: Value) -> Result<Value, Refusal> {
+        let answers = matches!(name, "merge.land" | "publication.confirm" | "merge.compose");
+        let asked = answers && args.get("resolutions").is_none();
+        let mut args = args;
+        let session = args["session"].as_str().unwrap_or_default().to_string();
+        if answers && !asked && args.get("as_of").is_none() && args["resolutions"].as_object().is_some_and(|answers| !answers.is_empty()) {
+            args["as_of"] = json!(self.reported.lock().unwrap().get(&session));
+        }
+        let answer = self.call_once(name, args.clone())?;
+        let report = if answer["arm"].is_string() { &answer } else { &answer["unsettled"] };
+        if let Some(as_of) = report["as_of"].as_u64().filter(|_| report["gaps"].is_array()) {
+            self.reported.lock().unwrap().insert(session, as_of);
+        } else if let Some(as_of) = answer["as_of"].as_u64().filter(|_| name == "merge.compose") {
+            self.reported.lock().unwrap().insert(session, as_of);
+        }
+        if !asked || answer["arm"] != "unsettled_gaps" {
+            return Ok(answer);
+        }
+        let as_it_reads = |gap: &Value| {
+            let choices = gap["choices"].as_array().unwrap();
+            let kept = choices.iter().find(|choice| choice["answer"] == "as_it_reads").or_else(|| choices.iter().find(|choice| choice["reads"] == gap["now"]));
+            kept.unwrap()["answer"].clone()
+        };
+        args["resolutions"] = answer["gaps"].as_array().unwrap().iter().map(|gap| (gap["gap"].as_str().unwrap().to_string(), as_it_reads(gap))).collect::<serde_json::Map<_, _>>().into();
+        args["as_of"] = answer["as_of"].clone();
+        self.call_once(name, args)
     }
 }
 

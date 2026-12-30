@@ -48,6 +48,10 @@
 //! refused [`Refusal::HeadHolds`] before its values are read, nothing sent:
 //! it would mint a version identical to the head for good, as a merge
 //! composed again on the head its own lost-acknowledged shot minted would.
+//! A shot is refused where a gap is open, of this merge or of one that a draft
+//! side holds, so nobody publishes a choice that nobody made
+//! ([`Refusal::UnsettledGaps`], CHANGE-SETS-1070), and where it cannot be told
+//! ([`Refusal::GapsUnknown`]).
 //! The draft side's words, which the shot makes public, are looked through for
 //! secrets, with the words they will stand among, before the request is written
 //! out: at a match, and at anything the check could not judge, the shot is
@@ -384,7 +388,7 @@ use skep_address::Address;
 use crate::board::{Board, Token};
 
 use super::compose::Ispan;
-use super::reads::{fence, ispans_of, version_components, Merged, OnEnd, Reader, Refusal};
+use super::reads::{fence, ispans_of, Merged, OnEnd, Reader, Refusal};
 use super::record::{PartAnswer, RecordLanding};
 
 use standing::walk;
@@ -509,9 +513,13 @@ pub const SHOT_BODY_BUDGET: usize = 8 * 1024 * 1024;
 ///   `H.1`, before the shot, with nothing sent; and the `H.1` and `/health`
 ///   reads' halts (SP-14);
 /// - the shot's: the skip reads' refusals at the daughters, then
+///   [`Refusal::UnsettledGaps`] where a draft side brings an open gap of a
+///   merge of its own and [`Refusal::GapsUnknown`] where that cannot be told,
+///   nothing sent, then
 ///   [`Refusal::HeadHolds`] where no daughter is left and the head holds the
-///   answered list whole, nothing sent, then the value
-///   reads', [`Refusal::BodyOverBudget`] where the body their bytes compose
+///   answered list whole, nothing sent, then
+///   [`Refusal::UnsettledGaps`] where a gap of the merge is open,
+///   nothing sent, then the value reads', [`Refusal::BodyOverBudget`] where the body their bytes compose
 ///   passes [`SHOT_BODY_BUDGET`], nothing sent,
 ///   [`Refusal::LeakGate`] where the check for secrets stops the draft side's
 ///   words, nothing sent,
@@ -651,6 +659,8 @@ pub fn resume(
 /// publication family from the draft the merge was landed in and carrying
 /// the daughters as its `supersede`, or any shot of the merger's that
 /// minted the member — and `merged` the composition the record describes.
+/// The member is a version of the merged document, or of a page of its own
+/// that the draft was published as.
 /// No shot is sent: the claims are read at the daughters as the landing
 /// reads them after its own shot (`Writer::claims_standing`), the
 /// merger's newest record for the key is read, and the record is written
@@ -666,10 +676,8 @@ pub fn resume(
 ///
 /// # Errors
 ///
-/// A member outside `merged`'s document's chain, as the library's own fault
-/// ([`Refusal::Halt`]), nothing read; then as [`land`]'s from the claims'
-/// reads on — the record is this call's first write, so a journal named is
-/// met at the record alone: the claims' and the record's reads' refusals, a
+/// As [`land`]'s from the claims' reads on — the record is this call's
+/// first write, so a journal named is met at the record alone: the claims' and the record's reads' refusals, a
 /// journal this merger may not read or this board does not register, or
 /// one named that is another account's or published, faced as the landing
 /// standing with its record unwritten, and the record's writes'.
@@ -690,17 +698,11 @@ pub fn record_published(
     journal: Option<&Address>,
     answers: &[PartAnswer],
 ) -> Result<Landed, Refusal> {
-    if version_components(&merged.inputs.doc, member).is_none() {
-        return Err(own_fault_face(
-            "the member is no version of the merged document",
-            format!("{member} lies outside the chain of {}", merged.inputs.doc),
-        ));
-    }
     let writer = Writer::new(board, merger, OnEnd::Rerun);
     let claims = writer.claims_standing(merged, member)?;
     let landed = RecordLanding::Member { member: member.clone(), position };
     let records = writer.records_of_the_merge(merged)?;
-    let record = match records.key.naming(&landed).or_else(|| records.recording(member)) {
+    let record = match records.key.naming(&landed, &merged.record.gaps).or_else(|| records.recording(member)) {
         Some(link) => link.clone(),
         None => {
             let stem = Stem::of(&merged.key.text());
@@ -771,6 +773,26 @@ pub fn replaced(
     into: &Address,
     merged: &Merged,
 ) -> Result<Vec<Replaced>, Refusal> {
+    replaced_beside(board, token, into, merged, &[])
+}
+
+/// Returns each stretch of `into` that landing `merged` there puts aside, where no
+/// landing of the merge stands in it: words that the merge knows nothing of.
+///
+/// They are [`replaced`]'s but for the words that the base or a side has. A draft staged
+/// from the head holds those too, and where the merge took them out, a side did.
+///
+/// # Errors
+///
+/// As [`replaced`]'s.
+pub fn put_aside(board: &Board, token: Option<&Token>, into: &Address, merged: &Merged) -> Result<Vec<Replaced>, Refusal> {
+    let known = [merged.base_ispans()?, merged.side_ispans()?.concat()].concat();
+    replaced_beside(board, token, into, merged, &known)
+}
+
+/// Returns each stretch of `into` whose content neither the merged list nor `known`
+/// carries ([`replaced`]).
+fn replaced_beside(board: &Board, token: Option<&Token>, into: &Address, merged: &Merged, known: &[Ispan]) -> Result<Vec<Replaced>, Refusal> {
     let reader = Reader::new(board, token, OnEnd::Rerun);
     let (before, _) = fence(&reader, into)?;
     if before.at.is_some_and(|minted| minted > merged.as_of) {
@@ -783,7 +805,7 @@ pub fn replaced(
         return Err(Refusal::SideMoved { side: into.clone(), at: merged.as_of, before, after });
     }
     let held = ispans_of(&image.ispans)?;
-    let m: Vec<Ispan> = merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect();
+    let m: Vec<Ispan> = merged.composed.ispans.iter().map(|p| p.ispan.clone()).chain(known.iter().cloned()).collect();
     Ok(replaced_stretches(&held, &m, &mut |_| {}))
 }
 

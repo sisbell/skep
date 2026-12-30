@@ -181,9 +181,9 @@ impl Name {
     /// no answer the caller did not give (the merge record's §1.5), so it
     /// publishes nothing and names every part that needs one, each part's
     /// words, its pair, its origin and owner, the sides showing it as a
-    /// placeholder and the answers it admits, beside the answers given and
-    /// each default taken — `shapes`' `WindowPartsOwedRefusal`. It is the
-    /// same refusal `skep merge --publish` prints, final in meaning.
+    /// placeholder and the answers it admits, beside the answers given —
+    /// `shapes`' `WindowPartsOwedRefusal`. It is the same refusal
+    /// `skep merge --publish` prints, final in meaning.
     pub const WINDOW_PARTS_OWED: Name = Name("window_parts_owed");
     /// A `publication.count` or `publication.confirm` with no panel standing.
     ///
@@ -587,6 +587,13 @@ impl Name {
     /// written). The page reads the twenty-two with their members off one
     /// declaration (`shapes`' `MergeRefusal`).
     pub const MERGE_REFUSED: Name = Name("merge_refused");
+    /// A publication of which it cannot be told whether it holds an open gap of a
+    /// merge (CHANGE-SETS-1070).
+    ///
+    /// Nothing is sent. The halt says why it cannot be told — a read that the board
+    /// refused or did not answer, a row or a past state that it no longer holds, a
+    /// side that may not be read — and what gets on from there.
+    pub const GAPS_UNKNOWN: Name = Name("gaps_unknown");
 
     // ── The halts' armed names: `Refusal::named`, `Refusal::of_named` ────
 

@@ -9,10 +9,13 @@
 
 use skep_address::Address;
 
-use crate::merge::compose::{Composed, Options};
+use crate::merge::compose::{Composed, Ispan, Options, PlacedIspan, Placement, Resolution, ResolvedBy, SideIx};
 use crate::merge::record::{Record, RecordKey};
 
+use super::addresses::ispans_of;
 use super::reader::Imaged;
+use super::readings::{family_of, Held};
+use super::refusal::Refusal;
 
 // ── the inputs ────────────────────────────────────────────────────────────
 
@@ -289,6 +292,11 @@ pub struct Merged {
     ///
     /// The landing reads the shot's values through them.
     pub(in crate::merge) maps: Vec<Imaged>,
+    /// The base's image.
+    pub(in crate::merge) base_image: Imaged,
+    /// What the composition asked of the sides' values, which another choice of the
+    /// merger's is composed from ([`Merged::chosen`]).
+    pub(in crate::merge) held: Held,
     /// The position the head was minted at, off its fence's `doc_metadata`
     /// at a composition at the head; `None` at one named at a position,
     /// which fences nothing, and where the board serves none.
@@ -297,4 +305,119 @@ pub struct Merged {
     /// the lookups of the records of the key and of the merge
     /// (`RecordKey::floor`); the landing reads it again where it is `None`.
     pub(in crate::merge) head_minted: Option<u64>,
+}
+
+impl Merged {
+    /// Returns the base's text.
+    ///
+    /// # Errors
+    ///
+    /// An ispan of the image that is no content I-address: the board's fault, faced.
+    pub(in crate::merge) fn base_ispans(&self) -> Result<Vec<Ispan>, Refusal> {
+        Ok(ispans_of(&self.base_image.ispans)?)
+    }
+
+    /// Returns the head's text and each side's, in side order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Merged::base_ispans`]'s.
+    pub(in crate::merge) fn side_ispans(&self) -> Result<Vec<Vec<Ispan>>, Refusal> {
+        self.maps.iter().map(|map| Ok(ispans_of(&map.ispans)?)).collect()
+    }
+
+    /// Settles the gap `ix` as `placed`, chosen by `by`, in the report and in the
+    /// record that the landing writes.
+    pub fn settle(&mut self, ix: usize, placed: &Placement, by: &ResolvedBy) {
+        for gaps in [&mut self.record.gaps, &mut self.composed.gaps] {
+            if let Some(gap) = gaps.get_mut(ix) {
+                gap.placed = placed.clone();
+                gap.settled = true;
+                gap.resolved_by = Some(by.clone());
+            }
+        }
+    }
+
+    /// Returns the merge with `resolutions` behind the merger's choices that it carries,
+    /// composed from what this one read: what [`compose`](super::compose) would answer
+    /// with them.
+    ///
+    /// # Errors
+    ///
+    /// An ispan of an image that is no content I-address: the board's fault, faced.
+    pub fn answered(&self, resolutions: Vec<Resolution>) -> Result<Merged, Refusal> {
+        let composed = self.chosen(resolutions.clone())?;
+        let mut merged = self.clone();
+        merged.families = composed.ispans.iter().map(|p| family_of(&p.ispan.origin, &self.inputs.doc, &self.inputs.sides)).collect();
+        merged.record.ispans = composed.counts;
+        merged.record.gaps.clone_from(&composed.gaps);
+        merged.record.values = composed.values.clone();
+        merged.inputs.options.resolutions.extend(resolutions);
+        merged.composed = composed;
+        Ok(merged)
+    }
+
+    /// Returns whether the head stood by the position `at`.
+    pub fn head_minted_by(&self, at: u64) -> bool {
+        self.head_minted.is_none_or(|minted| minted <= at)
+    }
+
+    /// Takes `text` for the merged text, in place of the composed one.
+    pub(in crate::merge) fn lay(&mut self, text: Vec<Ispan>) {
+        self.families = text.iter().map(|r| family_of(&r.origin, &self.inputs.doc, &self.inputs.sides)).collect();
+        self.composed.counts.m = text.len();
+        self.record.ispans.m = text.len();
+        self.composed.ispans = text.into_iter().map(|ispan| PlacedIspan { ispan, side: None }).collect();
+    }
+
+    /// Composes the same sides again with the merger's `resolutions` behind those that
+    /// the inputs carry, asking the board nothing.
+    ///
+    /// # Errors
+    ///
+    /// An ispan of an image that is no content I-address: the board's fault, faced.
+    pub(in crate::merge) fn chosen(&self, resolutions: Vec<Resolution>) -> Result<Composed, Refusal> {
+        let sides: Vec<(SideIx, Vec<Ispan>)> = (0..=u8::MAX).map(SideIx).zip(self.side_ispans()?).collect();
+        let resolutions = self.inputs.options.resolutions.iter().cloned().chain(resolutions).collect();
+        let options = Options { resolutions, ..self.inputs.options.clone() };
+        Ok(self.held.composed(&self.base_ispans()?, &self.inputs.doc, &sides, &options))
+    }
+
+    /// Returns the composition of `texts` over `base`, the head's text first, with
+    /// what `spelled` says stands at each position, for a test that has no board.
+    #[cfg(test)]
+    pub(in crate::merge) fn of_texts(doc: &Address, base: &[Ispan], texts: &[Vec<Ispan>], dedup: bool, spelled: &dyn Fn(&Ispan) -> Vec<crate::merge::Item>) -> Merged {
+        use crate::merge::compose::LineRead;
+        use crate::merge::record::{self, SideAt};
+        let sides: Vec<(SideIx, Vec<Ispan>)> = (0..=u8::MAX).map(SideIx).zip(texts.iter().cloned()).collect();
+        let kept = std::cell::RefCell::new(Held::default());
+        let values = |side: SideIx, ispan: &Ispan| {
+            kept.borrow_mut().keep_values(side, ispan, spelled(ispan));
+            Some(spelled(ispan))
+        };
+        let lines = |side: SideIx, ispan: &Ispan, _: &crate::merge::compose::LinePair| {
+            let read = LineRead::of(&spelled(ispan), ispan.width);
+            kept.borrow_mut().keep_lines(side, ispan, read.clone());
+            Some(read)
+        };
+        let options = Options { dedup, ..Options::default() };
+        let composed = crate::merge::compose::compose_asking(base, doc, &sides, None, &options, &values, &lines);
+        let imaged = |doc: Address, text: &[Ispan]| {
+            let mut at = 1;
+            let ispans = text.iter().map(|r| {
+                let ordinal = at;
+                at += r.width;
+                crate::board::answers::ImageIspan { ordinal, prefix: super::content_prefix(&r.origin), first: r.i_start, width: r.width }
+            });
+            let ispans: Vec<_> = ispans.collect();
+            Imaged { doc, own: false, at: None, extent: at - 1, ispans, as_of: None }
+        };
+        let member = |k: usize| crate::address::parse_address(&format!("{doc}.{k}")).expect("a member");
+        let names: Vec<SideAt> = (0..texts.len()).map(|k| SideAt::Member { at: member(k + 2), role: if k == 0 { Role::Head } else { Role::Alternative } }).collect();
+        let record = Record { doc: doc.clone(), base: member(1), sides: names, landed: None, claims: Vec::new(), ispans: composed.counts, retries: 0, gaps: composed.gaps.clone(), values: composed.values.clone(), answers: Vec::new(), replaces: None, by: record::by(), link: None };
+        let inputs = Inputs { doc: doc.clone(), head: member(2), base: None, sides: (1..texts.len()).map(|k| Side::Member(member(k + 2))).collect(), options, kind: doc.clone() };
+        let families = vec![Family::Own; composed.ispans.len()];
+        let maps = texts.iter().enumerate().map(|(k, text)| imaged(member(k + 2), text)).collect();
+        Merged { inputs, composed, families, key: record.key(), cap: super::SHOT_ISPAN_CAP, record, as_of: 1, prior: None, head_extent: 0, maps, base_image: imaged(member(1), base), held: kept.into_inner(), head_minted: None }
+    }
 }

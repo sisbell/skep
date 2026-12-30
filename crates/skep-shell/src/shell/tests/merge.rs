@@ -45,19 +45,19 @@
 //! the sides' reordered — and the landing recording that choice whether or
 //! not the draft was composed again since, an edit that is none of a gap's
 //! choices settling nothing, and the re-open's reading standing no choice,
-//! so `keep_both` asks the default (skep #1148); a quote two sides placed
+//! so `keep_both` asks for both (skep #1148); a quote two sides placed
 //! apart, a `moves` gap with spots (CM-I33) — a choice the draft does not
 //! hold refused, the words moved to the side's place read as its placement
 //! taken and composed again with the gap they meet there, words moved
 //! since the composition refusing the landing `gap_edited` until composed
-//! again, and the default landed naming both places, each record verifying
-//! `Equal`; a `line` gap a removal meets crossing with its `removed`, its
-//! default too (skep #1176); words both
+//! again, and it is asked at both places before it is published, each record
+//! verifying `Equal`; a `line` gap a removal meets crossing with its
+//! `removed` (skep #1176); words both
 //! sides added alike at one spot kept once, named in the report's and the
 //! landing's `deduped`, the record keeping the rule's placement;
 //! `resolutions` refused where they name no gap, a gap twice, a gap the
-//! rules settled — an `anchor` gap or one kept once — or a spine's `moves`
-//! gap, or no choice the gap admits, nothing landed, and refused where the
+//! rules settled — an `anchor` gap or one kept once — or no choice the gap
+//! admits, nothing landed, and not taken where the
 //! words the shot publishes do not hold them — the draft as landed or
 //! edited, the words of a selection the page passed, the draft as it
 //! stands under a panel opened before the compose, and a choice a
@@ -152,7 +152,7 @@ use skep_client::halt::Halt;
 use skep_client::merge::{Inputs, Merged, RecordLanding, Refusal as Library, Side};
 use skep_client::store::{FileStore, KeyId, KeyStore};
 
-use super::publication::{agent_seat, bare, ground, ground_under, other_account, register, second_device, signed_facts, written, Ground, Other};
+use super::publication::{agent_seat, bare, ground, ground_under, other_account, register, relayed_ground, second_device, signed_facts, written, Ground, Other};
 use super::*;
 use crate::sessions::Facts;
 
@@ -492,7 +492,9 @@ fn next_refusal(refusal: Option<&Library>) -> Option<Library> {
         Some(R::NotPast { .. }) => R::SupersedeRefused { index: 0, cause: SupersedeCause::HeadMoved { head: Some(head) } },
         Some(R::SupersedeRefused { .. }) => R::AlreadyPublished { draft, member: head },
         Some(R::AlreadyPublished { .. }) => R::HeadHolds { head },
-        Some(R::HeadHolds { .. }) => R::LandingBegun { draft, position: 13 },
+        Some(R::HeadHolds { .. }) => R::UnsettledGaps { own: vec![skep_client::merge::GapId(1)], brought: Vec::new() },
+        Some(R::UnsettledGaps { .. }) => R::GapsUnknown(Box::new(skep_client::merge::gate::Unsure::Lost("a row".to_string()))),
+        Some(R::GapsUnknown(_)) => R::LandingBegun { draft, position: 13 },
         Some(R::LandingBegun { .. }) => R::WindowPartsOwed { parts: Vec::new(), misfits: Vec::new(), given: Vec::new() },
         Some(R::WindowPartsOwed { .. }) => R::Halt(face()),
         Some(R::Halt(_)) => R::OfAProject(face()),
@@ -2333,6 +2335,18 @@ fn merge_undo_is_typed_at_the_editors_own_last_arrangement_write_and_refused_pas
     refused("after the editor's own link, the composition standing");
 }
 
+/// Lands with `resolutions` where the words do not hold one of them: nothing is sent, and
+/// the answer says which was not taken.
+#[track_caller]
+fn not_held(g: &Ground, resolutions: Value, why: &str) {
+    let before = g.position();
+    let answer = g.call("merge.land", json!({"session": g.session, "resolutions": resolutions})).unwrap_or_else(|r| panic!("{why}: {r}"));
+    crate::shapes::assert_declared("PublicationRefused", &answer);
+    let named: Vec<&String> = resolutions.as_object().unwrap().keys().collect();
+    assert_eq!((answer["arm"].as_str(), answer["not_taken"].clone()), (Some("unsettled_gaps"), json!([{"gap": named[0], "why": "not_held"}])), "{why}: {answer}");
+    assert_eq!(g.position(), before, "{why}: nothing sent");
+}
+
 /// Checks the re-open, the resolutions and the landing on the trunk against
 /// the daemon.
 ///
@@ -2526,7 +2540,7 @@ fn a_landing_reads_an_edit_off_the_words_it_publishes_with_no_compose_between() 
 ///
 /// L1 takes the merge of E.2 with E.1.1 and both additions are deleted: the
 /// re-open reads the gap `omitted`, and `keep_both` — the default kept — is
-/// refused `malformed_args` naming `resolutions`, nothing sent, L1 holding
+/// refused with the gap in `not_taken`, nothing sent, L1 holding
 /// neither side's words. L2 takes it and loses the first position of the
 /// head's " jumps" alone: the re-open reads the gap unsettled at `[0, 1]`,
 /// an edit inside an ispan's words settling nothing. L3 takes it and its
@@ -2551,8 +2565,7 @@ fn the_re_opens_reading_of_an_edit_stands_no_choice_with_the_composition() {
     let omitted = compose(&l1);
     assert_eq!(read(&omitted), reopened(true, json!("person"), json!("omitted")), "{omitted}");
     let before = g.position();
-    let refused = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "keep_both"}})).unwrap_err().to_value();
-    assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "keep_both is the default: {refused}");
+    not_held(&g, json!({gap.to_string(): "keep_both"}), "keep_both is the default");
     assert_eq!(g.position(), before, "nothing sent");
     // L2: an edit inside an ispan's words.
     let (l2, _) = merged_into_l(&g, &f);
@@ -2567,13 +2580,13 @@ fn the_re_opens_reading_of_an_edit_stands_no_choice_with_the_composition() {
     assert_eq!(read(&swapped), reopened(true, json!("person"), json!([1, 0])), "{swapped}");
     swap(&l3);
     assert_eq!(g.text(&l3, 19), "the fox jumps today", "the premise: swapped back");
-    let published = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let stopped = g.call("merge.land", json!({"session": g.session, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((stopped["arm"].as_str(), stopped["gaps"][0]["gap"].as_str()), (Some("unsettled_gaps"), Some(gap.to_string().as_str())), "the gap is open again: {stopped}");
+    let published = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "keep_both"}})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", f.edition);
-    assert_eq!((published["outcome"].as_str(), published["member"].as_str()), (Some("landed"), Some(e3.as_str())), "{published}");
-    let defaults = published["defaults"].as_array().unwrap();
-    assert_eq!((defaults.len(), defaults[0]["id"].as_u64(), &defaults[0]["placed"]), (1, Some(gap), &json!([0, 1])), "the gap at its default: {published}");
+    assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 19), "the fox jumps today");
-    assert_recorded_by(&g, &landed, gap, json!([0, 1]), Value::Null);
+    assert_recorded(&g, &landed, gap, json!([0, 1]));
 }
 
 /// Checks that `merge.land` records only a choice the draft holds, against
@@ -2596,8 +2609,7 @@ fn a_choice_the_draft_does_not_hold_is_refused_and_one_it_holds_is_recorded() {
     assert_eq!((landed["gaps"][0]["kind"].as_str(), &landed["gaps"][0]["placed"]), (Some("order"), &json!([0, 1])), "{landed}");
     let before = g.position();
     for bad in [json!("omit"), json!({"keep_only": 1}), json!({"order": [0]}), json!({"order": [1, 0]})] {
-        let refused = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): bad}})).unwrap_err().to_value();
-        assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "{bad}: {refused}");
+        not_held(&g, json!({gap.to_string(): bad}), &bad.to_string());
     }
     assert_eq!(g.position(), before, "nothing sent");
     let published = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "keep_both"}})).unwrap_or_else(|r| panic!("{r}"));
@@ -2626,8 +2638,7 @@ fn a_choice_an_edit_of_the_draft_made_is_recorded_as_named() {
     g.op(json!({"op": "delete", "doc": l, "p": {"subspace": "1", "ordinal": "8"}, "width": "6", "as_of": g.position()}));
     assert_eq!(g.text(&l, 13), "the fox today");
     let before = g.position();
-    let refused = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): {"keep_only": 0}}})).unwrap_err().to_value();
-    assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "the head's words are gone: {refused}");
+    not_held(&g, json!({gap.to_string(): {"keep_only": 0}}), "the head's words are gone");
     assert_eq!(g.position(), before, "nothing sent");
     let published = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): {"keep_only": 1}}})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", f.edition);
@@ -2642,11 +2653,10 @@ fn a_choice_an_edit_of_the_draft_made_is_recorded_as_named() {
 /// L takes the merge of E.2 with E.1.1 and the page opens its panel over
 /// the whole of L. With the head's " jumps" deleted, L holds the side's
 /// words alone, and `merge.land` taking them is re-stated, the held ispan
-/// cut, nothing sent. " jumps" copied back by its identity, the next call,
-/// naming no choice, is refused `malformed_args` naming `resolutions`,
-/// nothing sent: the choice it carried no longer holds. Both sides' order,
-/// which L holds again, is re-stated once, the held ispan whole again, and
-/// the call after it lands E.3 "the fox jumps today", the record naming the
+/// cut, nothing sent. " jumps" copied back by its identity, the next call, naming no
+/// choice, tells the words that came back, and the one after it does not take the
+/// choice that was carried, nothing sent: the draft holds it no more. Both sides'
+/// order, which L holds again, lands E.3 "the fox jumps today", the record naming the
 /// gap placed `[0, 1]` by the person and verifying `Equal` (the mutant that
 /// reads only the choices a call names lands E.3 under the side's words
 /// alone).
@@ -2666,13 +2676,12 @@ fn a_choice_a_re_statement_carried_is_read_off_the_draft_again() {
     g.op(json!({"op": "copy", "doc": l, "at": {"subspace": "1", "ordinal": "8"}, "specs": [{"source": f.e2, "span": {"start": "1.8", "width": "0.6"}}], "as_of": g.position()}));
     assert_eq!(g.text(&l, 19), "the fox jumps today");
     let before = g.position();
-    let refused = g.call("merge.land", json!({"session": g.session})).unwrap_err().to_value();
-    assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "the carried choice read again: {refused}");
+    let told = g.call("merge.land", json!({"session": g.session, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((told["outcome"].as_str(), told.get("not_taken")), (Some("restated"), None), "the words that came back are told first: {told}");
+    let refused = g.call("merge.land", json!({"session": g.session, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((refused["arm"].as_str(), refused["not_taken"].clone()), (Some("unsettled_gaps"), json!([{"gap": gap.to_string(), "why": "not_held"}])), "the carried choice read again: {refused}");
     assert_eq!(g.position(), before, "nothing sent");
-    let again = land(json!({gap.to_string(): {"order": [0, 1]}}));
-    assert_eq!(again["outcome"].as_str(), Some("restated"), "the held ispan whole again: {again}");
-    assert_eq!(g.position(), before, "nothing sent");
-    let published = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let published = land(json!({gap.to_string(): {"order": [0, 1]}}));
     let e3 = format!("{}.3", f.edition);
     assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 19), "the fox jumps today");
@@ -2684,11 +2693,9 @@ fn a_choice_a_re_statement_carried_is_read_off_the_draft_again() {
 ///
 /// L, staged from E.1 and behind, has the page's panel over E's first seven
 /// positions, "the fox", and takes the merge of E.2 with E.1.1, so L reads
-/// "the fox jumps today" and the shot publishes "the fox". `keep_both` is
-/// refused `malformed_args` naming `resolutions`, nothing sent: the
-/// selection holds neither side's words. The next call, naming no choice,
-/// is the re-statement of the base the compose moved, nothing sent — the
-/// refused choice never stood. `omit`, which the selection's words hold,
+/// "the fox jumps today" and the shot publishes "the fox". The first call is the
+/// re-statement of the base the compose moved, nothing sent. `keep_both` is then not
+/// taken, nothing sent: the selection holds neither side's words. `omit`, which the selection's words hold,
 /// lands E.3 "the fox", the record naming the gap `omitted` by the person
 /// and verifying `Equal` (the mutants that read the whole draft, taking
 /// `keep_both` and refusing `omit`, and that stand a refused choice with
@@ -2706,10 +2713,9 @@ fn a_choice_is_read_off_the_words_a_selection_the_page_passed_publishes() {
     assert_eq!(g.text(&l, 19), "the fox jumps today", "the premise: M in L");
     let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
     let before = g.position();
-    let refused = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "keep_both"}})).unwrap_err().to_value();
-    assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "the selection holds neither side's words: {refused}");
-    let restated = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
-    assert_eq!((restated["outcome"].as_str(), restated["base"].as_str()), (Some("restated"), Some(f.e2.as_str())), "the refused choice never stood: {restated}");
+    let restated = g.call("merge.land", json!({"session": g.session, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!((restated["outcome"].as_str(), restated["base"].as_str()), (Some("restated"), Some(f.e2.as_str())), "the base the compose moved is told first: {restated}");
+    not_held(&g, json!({gap.to_string(): "keep_both"}), "the selection holds neither side's words");
     assert_eq!(g.position(), before, "nothing sent");
     let published = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "omit"}})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", f.edition);
@@ -2738,8 +2744,7 @@ fn a_choice_over_a_panel_of_the_whole_draft_opened_before_the_compose_is_read_of
     let landed = merged_into(&g, &f, &f.e11, &l);
     let gap = landed["gaps"][0]["id"].as_u64().expect("the order gap");
     let before = g.position();
-    let refused = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): {"keep_only": 0}}})).unwrap_err().to_value();
-    assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "L holds the side's words too: {refused}");
+    not_held(&g, json!({gap.to_string(): {"keep_only": 0}}), "L holds the side's words too");
     assert_eq!(g.position(), before, "nothing sent");
     let published = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "keep_both"}})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", f.edition);
@@ -2845,7 +2850,8 @@ fn words_both_sides_added_alike_are_kept_once_named_in_both_answers_and_take_no_
 /// the merge and gives it up to `merge.withdraw`, and after the agent's
 /// burst on L2 the withdrawal's undo is refused the same, typed at the
 /// withdrawal's position, L2 left unmarked. Both additions deleted whole
-/// from L, the re-open reads the gap settled `agent`, `omitted`;
+/// from L, the agent's own word stands where they stood: the re-open reads the gap settled
+/// `agent`, `own`;
 /// `merge.land` with a checked resolution lands E.3 with `supersede
 /// [E.1.1]`, and the merged arm reads the record's gap resolved `agent`
 /// (the mutants that type an agent's take-back at its own last ack,
@@ -2896,17 +2902,17 @@ fn with_no_person_present_a_take_back_is_typed_at_its_own_write_and_a_gap_is_the
     assert_report_declared(&settled);
     assert_eq!(
         (settled["outcome"].as_str(), settled["gaps"][0]["settled"].as_bool(), settled["gaps"][0]["resolved_by"].as_str(), settled["gaps"][0]["placed"].as_str()),
-        (Some("reopened"), Some(true), Some("agent"), Some("omitted")),
-        "{settled}"
+        (Some("reopened"), Some(true), Some("agent"), Some("own")),
+        "the agent's own word stands where both sides' stood: {settled}"
     );
-    let landed = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "omit"}})).unwrap_or_else(|r| panic!("{r}"));
+    let landed = g.call("merge.land", json!({"session": g.session, "resolutions": {gap.to_string(): "as_it_reads"}})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", f.edition);
     assert_eq!((landed["outcome"].as_str(), landed["member"].as_str(), landed["supersede"].clone()), (Some("landed"), Some(e3.as_str()), json!([f.e11])), "{landed}");
     let merged = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{r}"));
     let record_gap = merged["record"]["gaps"].as_array().unwrap().iter().find(|gp| gp["id"].as_u64() == Some(gap)).expect("the gap in the record");
     assert_eq!(
         (merged["outcome"].as_str(), record_gap["resolved_by"].as_str(), record_gap["placed"].as_str()),
-        (Some("merged"), Some("agent"), Some("omitted")),
+        (Some("merged"), Some("agent"), Some("own")),
         "the agent's resolution in the record: {merged}"
     );
     g.shell.shutdown();
@@ -2959,18 +2965,18 @@ fn quote(g: &Ground, z1: &str, doc: &str, at: u64) {
 /// Composed into L, the draft side's merge lands the head's place, "the
 /// quotefox!", and reports gap 1 alone, a `moves` gap with spots naming
 /// `E·4|E·5` for the head and after `E·7` for the side, unsettled.
-/// `merge.land` taking the side's place there, or `keep_both`, `omit` or
-/// both sides' order, is refused `malformed_args` naming `resolutions`,
-/// nothing sent: the draft holds the words where it holds them. The word
+/// `merge.land` taking the side's place there is not taken, nothing sent: the
+/// draft holds the words where it holds them; `keep_both`, `omit` or both
+/// sides' order is refused `malformed_args` naming `resolutions`. The word
 /// right after the quote deleted, the re-open reads the gap unsettled, the
 /// head's place left open by the anchor the draft no longer holds, and the
 /// word is put back by its identity. The person
 /// moves the quote to the end of L, after the head's "!": the re-open reads
 /// the side's place taken — gap 1 settled `person`, placed `[1]` — and
 /// composes again, so gap 2 stands, an `order` gap of the "!" and the quote
-/// at that spot, unsettled in the draft's order. Taking the side's place is
-/// then accepted, the landing's defaults naming gap 2 alone, and E.3's
-/// record, gap 1 placed `[1]` beside gap 2, verifies `Equal` (the mutants
+/// at that spot, unsettled in the draft's order. A landing that takes the side's
+/// place alone is stopped at gap 2, which it names and no other; one that answers
+/// both lands, and E.3's record, gap 1 placed `[1]` beside gap 2, verifies `Equal` (the mutants
 /// that read the move without composing again, take a choice the draft
 /// does not hold, or settle the gap where its default's place no longer
 /// holds the words, record no gap 2, a place E.3 lacks, or a settled gap 1
@@ -2996,7 +3002,10 @@ fn a_quote_two_sides_place_apart_is_settled_by_moving_it_and_recorded_with_the_g
     assert_eq!(gaps[0]["spots"], json!([{"side": 0, "after": at(4), "before": at(5)}, {"side": 1, "after": at(7), "before": null}]), "{landed}");
     // A choice the draft does not hold, refused with nothing sent.
     let before = g.position();
-    for bad in [json!({"1": {"order": [1]}}), json!({"1": {"keep_only": 1}}), json!({"1": "keep_both"}), json!({"1": "omit"}), json!({"1": {"order": [0, 1]}})] {
+    for side in [json!({"1": {"order": [1]}}), json!({"1": {"keep_only": 1}})] {
+        not_held(&g, side.clone(), &side.to_string());
+    }
+    for bad in [json!({"1": "keep_both"}), json!({"1": "omit"}), json!({"1": {"order": [0, 1]}})] {
         let refused = g.call("merge.land", json!({"session": g.session, "resolutions": bad})).unwrap_err().to_value();
         assert_eq!((refused["name"].as_str(), refused["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "{bad}: {refused}");
     }
@@ -3022,12 +3031,17 @@ fn a_quote_two_sides_place_apart_is_settled_by_moving_it_and_recorded_with_the_g
         (2, Some(2), Some("order"), json!([0, 1]), Some(false)),
         "the \"!\" and the quote at the side's place: {reopened}"
     );
-    // The side's place, confirmed: the landing, its record verified.
-    let published = g.call("merge.land", json!({"session": g.session, "resolutions": {"1": {"order": [1]}}})).unwrap_or_else(|r| panic!("{r}"));
+    // The side's place, confirmed: the gap that the words meet there is open, and no
+    // other. Answered too, the landing, its record verified.
+    let before = g.position();
+    let open = g.call("merge.land", json!({"session": g.session, "resolutions": {"1": {"order": [1]}}})).unwrap_or_else(|r| panic!("{r}"));
+    let named: Vec<&str> = open["gaps"].as_array().unwrap_or_else(|| panic!("{open}")).iter().map(|gap| gap["gap"].as_str().unwrap()).collect();
+    assert_eq!((open["arm"].as_str(), named, g.position()), (Some("unsettled_gaps"), vec!["2"], before), "{open}");
+    let published = g.call("merge.land", json!({"session": g.session, "resolutions": {"1": {"order": [1]}, "2": "keep_both"}})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("MergeLanded", &published);
     let e3 = format!("{}.3", a.edition);
     assert_eq!((published["outcome"].as_str(), published["member"].as_str()), (Some("landed"), Some(e3.as_str())), "{published}");
-    assert_eq!(published["defaults"], json!([{"id": 2, "kind": "order", "after": at(7), "before": null, "placed": [0, 1]}]), "{published}");
+    assert_eq!(published["defaults"], json!([]), "{published}");
     assert_eq!(g.text(&e3, 13), "the fox!quote");
     let key = Record::from_value(&reopened["record"]).expect("the report's record").key();
     let entry = g.shell.sessions.get(&g.session).unwrap();
@@ -3042,14 +3056,13 @@ fn a_quote_two_sides_place_apart_is_settled_by_moving_it_and_recorded_with_the_g
 ///
 /// Composed into L, the draft side's merge lands the head's place, "the
 /// quotefox!", gap 1 a `moves` gap with spots. The quote deleted, the
-/// re-open reads gap 1 unsettled at the head's placement — words gone
-/// stand at no place — and the quote is put back. Moved to the side's place
+/// re-open reads gap 1 settled by that edit, `omitted`, and the quote is put back. Moved to the side's place
 /// after "!" with no compose after, `merge.land` naming no resolution is
 /// refused `merge_refused` with `gap_edited` naming gap 1, nothing sent;
 /// composed again, the re-open reads the side's place taken, and with the
 /// quote moved back to the head's place since, the landing is refused the
-/// same; moved to the side's again, it lands E.3 "the fox!quote", gap 2
-/// alone in `defaults`, the record naming gap 1 placed `[1]` by the person
+/// same; moved to the side's again and gap 2 answered, it lands E.3 "the
+/// fox!quote", the record naming gap 1 placed `[1]` by the person
 /// and verifying `Equal` (the mutants that settle a gap with spots by its
 /// ispans' removal, land a move no compose read, or trust the re-open's
 /// placement once the words moved again).
@@ -3069,7 +3082,7 @@ fn a_quote_moved_since_its_composition_refuses_the_landing_until_composed_again(
     assert_eq!(g.text(&l, 8), "the fox!");
     let gone = compose();
     let gap = &gone["gaps"][0];
-    assert_eq!((gone["outcome"].as_str(), gap["settled"].as_bool(), &gap["resolved_by"], &gap["placed"]), (Some("reopened"), Some(false), &Value::Null, &json!([0])), "the quote gone: {gone}");
+    assert_eq!((gone["outcome"].as_str(), gap["settled"].as_bool(), &gap["resolved_by"], &gap["placed"]), (Some("reopened"), Some(true), &json!("person"), &json!("omitted")), "the quote gone: {gone}");
     quote(&g, &a.z1, &l, 5);
     assert_eq!(g.text(&l, 13), "the quotefox!");
     let refused_at = |when: &str| {
@@ -3096,8 +3109,7 @@ fn a_quote_moved_since_its_composition_refuses_the_landing_until_composed_again(
     let published = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", a.edition);
     assert_eq!((published["outcome"].as_str(), published["member"].as_str()), (Some("landed"), Some(e3.as_str())), "{published}");
-    let defaults = published["defaults"].as_array().unwrap();
-    assert_eq!((defaults.len(), defaults[0]["id"].as_u64()), (1, Some(2)), "gap 2 alone at its default: {published}");
+    assert_eq!(published["defaults"], json!([]), "gap 2 was answered: {published}");
     assert_eq!(g.text(&e3, 13), "the fox!quote");
     let key = Record::from_value(&reopened["record"]).expect("the report's record").key();
     let entry = g.shell.sessions.get(&g.session).unwrap();
@@ -3110,10 +3122,10 @@ fn a_quote_moved_since_its_composition_refuses_the_landing_until_composed_again(
 /// Returns the merged list a composition laid as `cells`.
 ///
 /// Each cell is an ispan, in order: its origin, its first ordinal, its width.
-fn laid(cells: &[(&Address, u64, u64)]) -> super::super::merge::MergedList {
+fn laid(cells: &[(&Address, u64, u64)]) -> skep_client::merge::held::MergedList {
     use skep_client::merge::{PlacedIspan, Ispan};
     let ispans: Vec<PlacedIspan> = cells.iter().map(|(origin, i, w)| PlacedIspan { ispan: Ispan::new((*origin).clone(), *i, *w), side: None }).collect();
-    super::super::merge::MergedList::of(&ispans)
+    skep_client::merge::held::MergedList::of(&ispans)
 }
 
 /// Checks the re-open's read of a `moves` gap with spots off a draft's
@@ -3153,7 +3165,7 @@ fn a_gap_with_spots_reads_moved_only_where_one_other_holders_place_alone_holds_i
     };
     let read = |gap: &Gap, image: &[(&Address, u64, u64)]| {
         let image: Vec<Held> = image.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect();
-        super::super::merge::holders_moved(std::slice::from_ref(gap), &image, &m, &ResolvedBy::Agent)
+        skep_client::merge::held::holders_moved(std::slice::from_ref(gap), &image, &m, &ResolvedBy::Agent)
     };
     let sides = vec![Resolution { gap: GapId(1), choice: Choice::Order(vec![SideIx(1)]), by: ResolvedBy::Agent }];
     assert_eq!(read(&gap, &[(&e, 1, 8), (&z, 1, 5)]), sides, "the quote at the end");
@@ -3203,23 +3215,23 @@ fn a_gap_with_spots_whose_default_is_a_cut_reads_at_its_default() {
     assert_eq!(kinds, vec![(GapKind::Moves, false), (GapKind::Cut, false)], "the premise: {:?}", c.gaps);
     assert_eq!(ispans(&c), side.to_vec(), "the premise: M lays the quote after `p`");
     assert_eq!(ispans(&compose(3, &head, &side, &side_first(c.gaps[0].id))), ispans(&c), "the premise: the side's placement lays the same M");
-    let m = super::super::merge::MergedList::of(&c.ispans);
+    let m = skep_client::merge::held::MergedList::of(&c.ispans);
     let draft = image(&c);
-    assert_eq!(super::super::merge::holders_moved(&c.gaps, &draft, &m, &ResolvedBy::Agent), vec![], "no holder moved");
-    assert!(super::super::merge::draft_holds(&c.gaps[0], &Placement::Order(vec![SideIx(0)]), &draft, &m), "the head's placement held");
-    assert_eq!(super::super::merge::spots_edited(&c.gaps, &BTreeMap::new(), &draft, &m), None, "no gap edited");
+    assert_eq!(skep_client::merge::held::holders_moved(&c.gaps, &draft, &m, &ResolvedBy::Agent), vec![], "no holder moved");
+    assert!(skep_client::merge::held::draft_holds(&c.gaps[0], &Placement::Order(vec![SideIx(0)]), &draft, &m), "the head's placement held");
+    assert_eq!(skep_client::merge::held::spots_edited(&c.gaps, &BTreeMap::new(), &draft, &m), None, "no gap edited");
     // "p q r s t": the side's quote after `s`, apart from where M lays the
     // head's.
     let head = [r(&e, 1, 1), r(&z, 1, 5), r(&e, 2, 4)];
     let side = [r(&e, 2, 1), r(&e, 1, 1), r(&e, 3, 2), r(&z, 1, 5), r(&e, 5, 1)];
     let c = compose(5, &head, &side, &Options::default());
     assert_eq!(ispans(&c), vec![r(&e, 2, 1), r(&e, 1, 1), r(&z, 1, 5), r(&e, 3, 3)], "the premise: M lays the quote after `p`");
-    let m = super::super::merge::MergedList::of(&c.ispans);
-    assert_eq!(super::super::merge::holders_moved(&c.gaps, &image(&c), &m, &ResolvedBy::Agent), vec![], "M at the default");
+    let m = skep_client::merge::held::MergedList::of(&c.ispans);
+    assert_eq!(skep_client::merge::held::holders_moved(&c.gaps, &image(&c), &m, &ResolvedBy::Agent), vec![], "M at the default");
     let moved = compose(5, &head, &side, &side_first(c.gaps[0].id));
     assert_eq!(ispans(&moved), side.to_vec(), "the premise: the side's placement lays the quote after `s`");
     assert_eq!(
-        super::super::merge::holders_moved(&c.gaps, &image(&moved), &m, &ResolvedBy::Agent),
+        skep_client::merge::held::holders_moved(&c.gaps, &image(&moved), &m, &ResolvedBy::Agent),
         vec![Resolution { gap: c.gaps[0].id, choice: Choice::Order(vec![SideIx(1)]), by: ResolvedBy::Agent }],
         "the quote after `s`: the side's placement"
     );
@@ -3250,7 +3262,7 @@ fn a_gap_with_spots_whose_default_is_a_cut_reads_at_its_default() {
 fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::super::merge::{draft_holds, edit_choice, holders_moved, spots_edited, MergedList};
+    use skep_client::merge::held::{draft_holds, edit_choice, holders_moved, spots_edited, MergedList};
     use skep_client::merge::{compose_ispans, Choice, Composed, GapKind, Options, Placement, Resolution, ResolvedBy, Ispan, SideIx};
     use skep_client::publication::Ispan as Held;
 
@@ -3291,7 +3303,7 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
     let choice_of = |placed: &Placement| match placed {
         Placement::Order(sides) => Choice::Order(sides.clone()),
         Placement::Omitted => Choice::Omit,
-        Placement::After | Placement::Before => unreachable!("an edit reads no move"),
+        Placement::After | Placement::Before | Placement::Whole(_) | Placement::Own => unreachable!("an edit reads no move"),
     };
     let mut rng = Rng(0x5EED_2026_1125);
     let (mut at_a_cut, mut choices, mut read_back, mut holders) = (0, 0, 0, 0);
@@ -3397,10 +3409,9 @@ fn the_re_open_reads_a_draft_as_its_composition_lays_it() {
 /// (skep #1176): over "ab\ncd\n", the head removing "b" and the side adding
 /// "x" right after line 1's break, the report's gap is a `line` gap whose
 /// `removed` names the head's removal between `E·1` and `E·3`, each a
-/// `GapRemoved`, and the default the landing lists names it too (the mutant
-/// that drops the member from either answer fails it).
+/// `GapRemoved` (the mutant that drops the member fails it).
 #[test]
-fn a_line_gap_a_removal_meets_crosses_naming_it_and_its_default_too() {
+fn a_line_gap_a_removal_meets_crosses_naming_it() {
     use skep_client::merge::{compose_ispans, Item, Options, Ispan, SideIx};
     let e = parse_address("1.0.1.0.1").unwrap();
     let at = |n: u64| format!("1.0.1.0.1.0.1.{n}");
@@ -3418,9 +3429,6 @@ fn a_line_gap_a_removal_meets_crosses_naming_it_and_its_default_too() {
     for removal in reported["removed"].as_array().unwrap() {
         crate::shapes::assert_declared("GapRemoved", removal);
     }
-    let default = super::super::merge::default_json(&composed.gaps[0]);
-    crate::shapes::assert_declared("MergeDefault", &default);
-    assert_eq!(default["removed"], removed, "{default}");
 }
 
 /// Checks the landing's reading of a choice off a draft's image, with no
@@ -3452,7 +3460,7 @@ fn a_choice_is_read_off_the_draft_by_its_ispans_their_order_and_their_spot() {
     let m = laid(&[(&e, 1, 4), (&z, 1, 5), (&e, 5, 4)]);
     let holds = |gap: &Gap, placed: &Placement, image: &[(&Address, u64, u64)]| {
         let image: Vec<Held> = image.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect();
-        super::super::merge::draft_holds(gap, placed, &image, &m)
+        skep_client::merge::held::draft_holds(gap, placed, &image, &m)
     };
     // The order gap: `a` the head's D·1..5, `b` the side's S·1..4, after E·7.
     let gap = Gap {
@@ -3554,7 +3562,7 @@ fn an_edits_choice_is_read_off_the_draft_only_where_it_holds_one_of_the_gaps() {
     let order = |sides: &[u8]| Placement::Order(sides.iter().map(|&s| SideIx(s)).collect());
     let read = |gap: &Gap, image: &[(&Address, u64, u64)]| {
         let image: Vec<Held> = image.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect();
-        super::super::merge::edit_choice(gap, &image)
+        skep_client::merge::held::edit_choice(gap, &image)
     };
     let gap = |kind: GapKind, ispans: Vec<(u8, Ispan)>, placed: Placement| Gap {
         id: GapId(1),
@@ -3636,8 +3644,8 @@ fn a_word_two_sides_placed_alike_is_read_once() {
     // The composition the gap with spots is one of laid y then q at the
     // head's place; the order gaps are read off the image alone.
     let m = laid(&[(&e, 1, 4), (&y, 1, 2), (&q, 1, 3), (&e, 5, 3)]);
-    let holds = |gap: &Gap, placed: &Placement, cells: &[(&Address, u64, u64)]| super::super::merge::draft_holds(gap, placed, &image(cells), &m);
-    let read = |gap: &Gap, cells: &[(&Address, u64, u64)]| super::super::merge::edit_choice(gap, &image(cells));
+    let holds = |gap: &Gap, placed: &Placement, cells: &[(&Address, u64, u64)]| skep_client::merge::held::draft_holds(gap, placed, &image(cells), &m);
+    let read = |gap: &Gap, cells: &[(&Address, u64, u64)]| skep_client::merge::held::edit_choice(gap, &image(cells));
     let gap = |ispans: Vec<(u8, Ispan)>| Gap {
         id: GapId(1),
         kind: GapKind::Order,
@@ -3748,7 +3756,7 @@ fn a_gap_with_spots_is_named_where_its_words_moved_since_the_composition() {
     let read = |quote: &Gap, chosen: &BTreeMap<usize, Placement>, image: &[(&Address, u64, u64)]| {
         let image: Vec<Held> = image.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect();
         let m = if quote.placed == Placement::Order(vec![SideIx(1)]) { &at_side } else { &at_head };
-        super::super::merge::spots_edited(&[order.clone(), quote.clone()], chosen, &image, m)
+        skep_client::merge::held::spots_edited(&[order.clone(), quote.clone()], chosen, &image, m)
     };
     let none = BTreeMap::new();
     assert_eq!(read(&quote, &none, &side_place), Some(GapId(2)), "unsettled, the quote at the side's place");
@@ -3760,22 +3768,23 @@ fn a_gap_with_spots_is_named_where_its_words_moved_since_the_composition() {
     assert_eq!(read(&quote, &BTreeMap::from([(1, Placement::Order(vec![SideIx(0)]))]), &side_place), None, "a gap a choice names");
 }
 
-/// Checks `merge.land`'s check of its resolutions against the composition's
-/// gaps, with no daemon behind it (skep #1147).
+/// Checks what each answer of a call is at a composition's gaps, with no daemon
+/// behind it (skep #1147; CHANGE-SETS-1137).
 ///
-/// At a spine's `moves` gap every choice is refused `malformed_args`
-/// naming `resolutions` — `keep_both`, either side's order, the head's
-/// alone and `omit` — since nothing the draft holds shows which order it
-/// holds; a gap named twice, as `"2"` and `"02"`, is refused the same. At
-/// an `order` gap `keep_both` asks the placement as composed and every
-/// other choice its own, by the gap's index (the mutants that let a spine's
-/// gap take a confirmation, let the later of two names win, or read
-/// `keep_both` as another placement than the one composed).
+/// At a spine's `moves` gap an answer names the side whose order is taken:
+/// `keep_both` and `omit` are none of its, since an order is one side's. A gap named
+/// twice, as `"2"` and `"02"`, is refused `malformed_args` naming `resolutions`, and
+/// answers that name no report naming `as_of`. At an `order` gap `keep_both` asks the
+/// placement as composed, one side the whole of what that side has there, and every
+/// other answer its own, by the gap's index (the mutants that let the later of two
+/// names win, or read `keep_both` as another placement than the one composed).
 #[test]
 fn the_resolutions_are_checked_against_the_composed_gaps() {
     use std::collections::BTreeMap;
 
-    use skep_client::merge::{Gap, GapId, GapKind, Placement, Ispan, SideIx};
+    use skep_client::merge::{Choice, Gap, GapId, GapKind, Placement, Ispan, SideIx};
+
+    use super::super::gaps::Given;
     let a = |s: &str| parse_address(s).unwrap();
     let (e, d, s) = (a("1.0.1.0.1"), a("1.0.1.0.2"), a("1.0.1.0.3"));
     let after = a("1.0.1.0.1.0.1.7");
@@ -3804,21 +3813,27 @@ fn the_resolutions_are_checked_against_the_composed_gaps() {
         removed: vec![],
     };
     let gaps = [spine, order];
-    let checked = |resolutions: Value| super::super::merge::checked_resolutions(&gaps, resolutions.as_object().unwrap());
-    let refused = |resolutions: Value| {
-        let refusal = checked(resolutions.clone()).expect_err("refused").to_value();
-        assert_eq!((refusal["name"].as_str(), refusal["what"].as_str()), (Some("malformed_args"), Some("resolutions")), "{resolutions}: {refusal}");
-    };
-    for choice in [json!("keep_both"), json!({"order": [0]}), json!({"order": [1]}), json!({"keep_only": 0}), json!("omit")] {
-        refused(json!({"1": choice}));
+    let given = |resolutions: Value| Given::of(&json!({"resolutions": resolutions, "as_of": 1}));
+    let checked = |resolutions: Value| given(resolutions).unwrap().choices(&gaps);
+    let one = |ix: usize, choice: Choice| BTreeMap::from([(ix, Some(choice))]);
+    for (answer, side) in [(json!({"order": [0]}), 0), (json!({"order": [1]}), 1), (json!({"keep_only": 0}), 0)] {
+        assert_eq!(checked(json!({"1": answer})), one(0, Choice::Order(vec![SideIx(side)])), "{answer}");
     }
-    refused(json!({"2": "omit", "02": {"keep_only": 1}}));
-    let placed = |sides: &[u8]| Placement::Order(sides.iter().map(|&s| SideIx(s)).collect());
-    assert_eq!(checked(json!({"2": "keep_both"})).unwrap(), BTreeMap::from([(1, placed(&[0, 1]))]), "keep_both: the placement as composed");
-    assert_eq!(checked(json!({"2": {"order": [1, 0]}})).unwrap(), BTreeMap::from([(1, placed(&[1, 0]))]));
-    assert_eq!(checked(json!({"2": {"keep_only": 1}})).unwrap(), BTreeMap::from([(1, placed(&[1]))]));
-    assert_eq!(checked(json!({"02": "omit"})).unwrap(), BTreeMap::from([(1, Placement::Omitted)]), "\"02\" names gap 2");
-    assert_eq!(checked(json!({"2": {"after": after.to_string()}})).unwrap(), BTreeMap::from([(1, Placement::After)]));
+    for answer in [json!("keep_both"), json!({"order": [1, 0]})] {
+        let choice = checked(json!({"1": answer}))[&0].clone();
+        assert!(choice.is_none_or(|choice| choice == Choice::Order(vec![SideIx(1), SideIx(0)])), "{answer}: no side's order");
+    }
+    let refused = |answer: Result<Given, Refusal>, what: &str| {
+        let refusal = answer.expect_err("refused").to_value();
+        assert_eq!((refusal["name"].as_str(), refusal["what"].as_str()), (Some("malformed_args"), Some(what)), "{refusal}");
+    };
+    refused(given(json!({"2": "omit", "02": {"keep_only": 1}})), "resolutions");
+    refused(Given::of(&json!({"resolutions": {"2": "omit"}})), "as_of");
+    assert_eq!(checked(json!({"2": "keep_both"})), one(1, Choice::KeepBoth), "keep_both: the placement as composed");
+    assert_eq!(checked(json!({"2": {"order": [1, 0]}})), one(1, Choice::Order(vec![SideIx(1), SideIx(0)])));
+    assert_eq!(checked(json!({"2": {"keep_only": 1}})), one(1, Choice::Whole(SideIx(1))));
+    assert_eq!(checked(json!({"02": "omit"})), one(1, Choice::Omit), "\"02\" names gap 2");
+    assert_eq!(checked(json!({"2": {"after": after.to_string()}})), one(1, Choice::KeepBoth), "its own anchor: as composed");
 }
 
 /// Checks that `keep_both` at a gap no group of two sides fills records a
@@ -3835,9 +3850,8 @@ fn the_resolutions_are_checked_against_the_composed_gaps() {
 /// settled).
 #[test]
 fn keep_both_records_a_placement_the_record_restates_as_itself() {
-    use std::collections::BTreeMap;
-
-    use skep_client::merge::{compose_ispans, GapKind, Options, Placement, Record, ResolvedBy, Role, Ispan, SideAt, SideIx};
+    use skep_client::merge::settle::Answer;
+    use skep_client::merge::{compose_ispans, GapKind, Options, Placement, Record, Resolution, ResolvedBy, Role, Ispan, SideAt, SideIx};
     let a = |s: &str| parse_address(s).unwrap();
     let d = a("1.0.1.0.1");
     let rd = |s: u64, w: u64| Ispan::new(d.clone(), s, w);
@@ -3857,9 +3871,10 @@ fn keep_both_records_a_placement_the_record_restates_as_itself() {
         let composed = compose_ispans(&base, &d, &sides, None, &Options::default(), &unread);
         let shape: Vec<_> = composed.gaps.iter().map(|g| (g.kind, g.after.is_some(), g.settled, g.placed.clone())).collect();
         assert_eq!(shape, vec![(kind, false, false, Placement::After)], "{composed:?}");
-        let checked = super::super::merge::checked_resolutions(&composed.gaps, json!({"1": "keep_both"}).as_object().unwrap()).unwrap();
+        let choice = Answer::Both.choice(&composed.gaps[0]).expect("a choice");
+        let kept = Options { resolutions: vec![Resolution { gap: composed.gaps[0].id, choice, by: ResolvedBy::Person }], ..Options::default() };
         let mut gaps = composed.gaps.clone();
-        gaps[0].placed = checked[&0].clone();
+        gaps[0].placed = compose_ispans(&base, &d, &sides, None, &kept, &unread).gaps[0].placed.clone();
         gaps[0].settled = true;
         gaps[0].resolved_by = Some(ResolvedBy::Person);
         let record = Record {
@@ -3878,8 +3893,8 @@ fn keep_both_records_a_placement_the_record_restates_as_itself() {
             link: None,
         };
         let again = compose_ispans(&base, &d, &sides, None, &record.options(), &unread);
+        assert_eq!(gaps[0].placed, want, "keep_both: the side's order, or nothing at a gap of none");
         assert_eq!((again.gaps, again.ispans), (gaps, composed.ispans), "re-stated as recorded, M the same");
-        assert_eq!(checked, BTreeMap::from([(0, want)]), "keep_both: the side's order, or nothing at a gap of none");
     }
 }
 
@@ -3899,25 +3914,25 @@ fn a_selections_words_read_in_the_drafts_order_cut_to_what_it_holds() {
     let (e, x) = (a("1.0.1.0.1"), a("1.0.1.0.2"));
     let ispans = |ispans: &[(&Address, u64, u64)]| -> Vec<Held> { ispans.iter().map(|(origin, i, w)| Held::new((*origin).clone(), *i, *w)).collect() };
     let draft = ispans(&[(&e, 1, 7), (&x, 1, 3), (&e, 8, 6)]);
-    let selected = |selection: &[(&Address, u64, u64)]| super::super::merge::selected_image(&draft, &ispans(selection));
+    let selected = |selection: &[(&Address, u64, u64)]| skep_client::merge::held::selected_image(&draft, &ispans(selection));
     assert_eq!(selected(&[(&e, 8, 6), (&e, 3, 3)]), ispans(&[(&e, 3, 3), (&e, 8, 6)]), "the draft's order, each ispan cut");
     assert_eq!(selected(&[(&e, 1, 4), (&e, 5, 3), (&e, 2, 2)]), ispans(&[(&e, 1, 7)]), "ispans that meet or overlap, read once");
     assert_eq!(selected(&[(&e, 1, 13)]), ispans(&[(&e, 1, 7), (&e, 8, 6)]), "an ispan the draft lays apart, X's words named by none");
     assert_eq!(selected(&[]), ispans(&[]), "nothing selected");
 }
 
-/// Checks that a quote two sides placed apart lands at its default naming
-/// both places, against the daemon (CM-I33).
+/// Checks that a quote two sides placed apart is asked for at both places before
+/// it is published, against the daemon (CM-I33; CHANGE-SETS-1070).
 ///
 /// S also writes "so " at its start, so M at the default is no head's
-/// text. Composed into L and published as it landed, the landing's first
-/// default is gap 1 with its spots, as the report named them, E.3 holding
-/// the head's place, and its record verifies `Equal`. S's "so " at the
-/// start of the one line and the head's quote inside it meet at the line's
-/// edge, so gaps 2 and 3 are `line` defaults at their own places (skep
-/// #1173), each as `MergeDefault` declares it.
+/// text. Composed into L and left as it landed, a landing without an answer is
+/// stopped, nothing sent, and tells three open gaps: gap 1, how the line reads with
+/// the quote at each side's place, and, since S's "so " at the start of the one line
+/// and the head's quote inside it meet at the line's edge, the `line` gaps 2 and 3 at
+/// their own places (skep #1173). With the three answered as they stand, E.3 holds the
+/// head's place, and its record verifies `Equal`.
 #[test]
-fn a_quote_two_sides_place_apart_lands_at_its_default_naming_both_places() {
+fn a_quote_two_sides_place_apart_is_asked_at_both_places_before_it_is_published() {
     use skep_client::merge::{current, verify, Record, Verdict};
     let g = daemon_ground();
     let a = quoted_apart(&g);
@@ -3925,25 +3940,31 @@ fn a_quote_two_sides_place_apart_lands_at_its_default_naming_both_places() {
     let l = g.addr(frames::stage(&a.e2, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": a.edition, "draft": a.s, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(g.text(&l, 16), "so the quotefox!", "M at the default, the head's place");
-    let published = g.call("merge.land", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
-    let e3 = format!("{}.3", a.edition);
-    assert_eq!((published["outcome"].as_str(), published["member"].as_str()), (Some("landed"), Some(e3.as_str())), "{published}");
-    let defaults = published["defaults"].as_array().unwrap();
-    let kinds: Vec<(Option<u64>, Option<&str>)> = defaults.iter().map(|d| (d["id"].as_u64(), d["kind"].as_str())).collect();
-    assert_eq!(kinds, [(Some(1), Some("moves")), (Some(2), Some("line")), (Some(3), Some("line"))], "{published}");
-    for default in defaults {
-        crate::shapes::assert_declared("MergeDefault", default);
+    let before = g.position();
+    let stopped = g.call("merge.land", json!({"session": g.session, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    crate::shapes::assert_declared("PublicationRefused", &stopped);
+    let open = stopped["gaps"].as_array().unwrap();
+    let kinds: Vec<(Option<&str>, Option<&str>)> = open.iter().map(|gap| (gap["gap"].as_str(), gap["kind"].as_str())).collect();
+    assert_eq!((stopped["arm"].as_str(), kinds, g.position()), (Some("unsettled_gaps"), vec![(Some("1"), Some("moves")), (Some("2"), Some("line")), (Some("3"), Some("line"))], before), "{stopped}");
+    for gap in open {
+        crate::shapes::assert_declared("OpenGap", gap);
     }
+    let reads = |gap: &Value| gap["choices"].as_array().unwrap().iter().map(|choice| choice["reads"]["text"].as_str().unwrap().to_string()).collect::<Vec<String>>();
+    assert_eq!(reads(&open[0]), ["so the quotefox!", "so the fox!quote"], "the quote at each side's place: {stopped}");
     let anchor = |n: u64| Value::from(format!("{}.0.1.{n}", a.edition));
+    let gaps = &landed["gaps"];
     assert_eq!(
-        (&defaults[1]["after"], &defaults[1]["before"], &defaults[2]["after"], &defaults[2]["before"]),
+        (&gaps[1]["after"], &gaps[1]["before"], &gaps[2]["after"], &gaps[2]["before"]),
         (&Value::Null, &anchor(1), &anchor(4), &anchor(5)),
-        "S's \"so \" at the start, the head's quote after \"the \": {published}"
+        "S's \"so \" at the start, the head's quote after \"the \": {landed}"
     );
-    for spot in defaults[0]["spots"].as_array().unwrap_or_else(|| panic!("the spots: {published}")) {
+    for spot in gaps[0]["spots"].as_array().unwrap_or_else(|| panic!("the spots: {landed}")) {
         crate::shapes::assert_declared("GapSpot", spot);
     }
-    assert_eq!((defaults[0]["kind"].as_str(), &defaults[0]["spots"]), (Some("moves"), &landed["gaps"][0]["spots"]), "{published}");
+    let answers = json!({"1": {"order": [0]}, "2": "keep_both", "3": "keep_both"});
+    let published = g.call("merge.land", json!({"session": g.session, "resolutions": answers})).unwrap_or_else(|r| panic!("{r}"));
+    let e3 = format!("{}.3", a.edition);
+    assert_eq!((published["outcome"].as_str(), published["member"].as_str(), &published["defaults"]), (Some("landed"), Some(e3.as_str()), &json!([])), "{published}");
     assert_eq!(g.text(&e3, 16), "so the quotefox!");
     let key = Record::from_value(&landed["record"]).expect("the report's record").key();
     let entry = g.shell.sessions.get(&g.session).unwrap();
@@ -5160,25 +5181,32 @@ fn a_part_no_record_names_is_asked_and_its_answer_composes_as_the_panels() {
 }
 
 /// Checks the merged arm's record written once where the page's own slot
-/// published the merge, against the daemon.
+/// published the merge and could not write it, against the daemon
+/// (CLIENT-2521, CLIENT-2528).
 ///
 /// L takes the merge of E.2 with E.1.1 (the landing's record names L);
 /// the page takes the publish slot itself — `publication.open` carrying the
-/// claim, `confirm` acknowledged E.3 — which writes no merge record of the
-/// member. `merge.compose` of the daughter then answers MERGED, naming E.3,
-/// and WRITES the missing record — its link new, the board's position
-/// moved by the record's two writes; a second `merge.compose` names the
-/// same record, nothing written (the mutants that re-land a merged
-/// daughter, skip the record, or write it again).
+/// claim, `confirm` acknowledged E.3 — and the board is out of reach as the
+/// record of the member is written: the version stands, and `unrecorded` says
+/// that its record does not. `merge.compose` of the daughter then answers
+/// MERGED, naming E.3, and WRITES the missing record — its link new, the board's
+/// position moved by the record's two writes; a second `merge.compose` names the
+/// same record, nothing written (the mutants that re-land a merged daughter, skip
+/// the record, or write it again).
 #[test]
 fn merged_names_the_member_and_writes_a_missing_record_once() {
-    let (g, f) = family_ground();
+    let dir = TempDir::new().unwrap();
+    let (_sd, g, relay) = relayed_ground(&dir);
+    let f = family(&g);
     let l = g.addr(skep_client::board::frames::stage(&f.e2, None));
     let landed = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11, "into": l})).unwrap_or_else(|r| panic!("{r}"));
     let landing_record = landed["record_link"].as_str().unwrap().to_string();
     let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(panel["count"]["supersede"], json!([f.e11]), "{panel}");
+    relay.meets("insert", || super::door::After::Lose);
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    relay.up();
+    assert!(acked["unrecorded"].is_object() && acked.get("record").is_none(), "the version stands, its record does not: {acked}");
     let e3 = format!("{}.3", f.edition);
     assert_eq!((acked["member"].as_str(), acked["supersede"].clone()), (Some(e3.as_str()), json!([f.e11])), "{acked}");
     let before = g.position();
@@ -5195,22 +5223,19 @@ fn merged_names_the_member_and_writes_a_missing_record_once() {
     assert_eq!((again["record"]["landed"]["member"].as_str(), g.position()), (Some(e3.as_str()), after), "the standing record, nothing written again: {again}");
 }
 
-/// Checks that the merged arm records the merge as the member holds it,
-/// and only where the member verifies, against the daemon.
+/// Checks that a publication's own confirm records the merge it published as the
+/// member holds it, and that the merged arm answers that record, against the daemon
+/// (CLIENT-2521).
 ///
-/// L takes the merge of E.2 with E.1.1, "the fox jumps today", and the page's
-/// own slot publishes L as E.3, which writes no merge record. In the first
-/// cell L's two additions were swapped first, "the fox today jumps":
-/// `merge.compose` of the daughter answers MERGED and writes the record
-/// with the gap read off E.3, `[1, 0]` by the person, verifying `Equal` (the
-/// mutant that reads the gaps at their defaults, `[0, 1]`, finds E.3 differs
-/// and writes no record). In the second, a word was written into L besides,
-/// which no gap's choice holds: the arm answers MERGED with no record —
-/// `record_link` null, `unrecorded` naming `merge_refused` `member_differs`
-/// — nothing written (the mutant that writes the record unverified writes
-/// one that verifies `Differs`).
+/// L takes the merge of E.2 with E.1.1, "the fox jumps today", its two additions are
+/// swapped, and the page's own slot publishes L as E.3. The confirm writes the record
+/// with the gap read off L, `[1, 0]` by the person, in the first cell, where it
+/// verifies `Equal`, and in the second, where a word was written into L besides: a
+/// record says what was chosen at each gap, whatever else the merger wrote.
+/// `merge.compose` of the daughter answers MERGED with that record and nothing
+/// written (the mutant that reads the gaps at their defaults records `[0, 1]`).
 #[test]
-fn merged_records_the_member_as_it_holds_the_merge_and_only_where_it_verifies() {
+fn a_confirm_records_the_merge_as_the_member_holds_it_and_the_merged_arm_answers_it() {
     let cell = |label: &str, word: bool| {
         let (g, f) = family_ground();
         let (l, landed) = merged_into_l(&g, &f);
@@ -5225,16 +5250,16 @@ fn merged_records_the_member_as_it_holds_the_merge_and_only_where_it_verifies() 
         let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{label}: {r}"));
         let e3 = format!("{}.3", f.edition);
         assert_eq!(acked["member"].as_str(), Some(e3.as_str()), "{label}: {acked}");
+        assert!(acked["record"].is_string() && acked.get("unrecorded").is_none(), "{label}: the record written: {acked}");
         let before = g.position();
         let merged = g.call("merge.compose", json!({"session": g.session, "doc": f.edition, "alternative": f.e11})).unwrap_or_else(|r| panic!("{label}: {r}"));
         assert_report_declared(&merged);
         assert_eq!((merged["outcome"].as_str(), merged["member"].as_str()), (Some("merged"), Some(e3.as_str())), "{label}: {merged}");
-        if word {
-            assert_eq!(merged["record_link"], Value::Null, "{label}: no record: {merged}");
-            assert_eq!((merged["unrecorded"]["name"].as_str(), merged["unrecorded"]["arm"].as_str()), (Some("merge_refused"), Some("member_differs")), "{label}: {merged}");
-            assert_eq!(g.position(), before, "{label}: nothing written");
-        } else {
-            assert!(merged["record_link"].is_string() && merged.get("unrecorded").is_none(), "{label}: the record written: {merged}");
+        assert_eq!((&merged["record_link"], merged.get("unrecorded"), g.position()), (&acked["record"], None, before), "{label}: that record, nothing written again: {merged}");
+        let recorded = &merged["record"]["gaps"][0];
+        assert_eq!((recorded["id"].as_u64(), &recorded["placed"], &recorded["resolved_by"]), (Some(gap), &json!([1, 0]), &json!("person")), "{label}: {merged}");
+        assert_eq!(merged["gaps"][0]["resolved_by"], json!("person"), "{label}: as the record says it: {merged}");
+        if !word {
             assert_recorded(&g, &landed, gap, json!([1, 0]));
         }
     };
@@ -5398,8 +5423,9 @@ fn another_accounts_record_naming_the_persons_draft_never_steers_the_landing_int
 /// Checks that the merged arm writes the person's own record of the member.
 ///
 /// Against the daemon: the claimant lands the merge of E.2 with E.1.1 in L by
-/// hand, writing no record, and publishes L as E.3 through the panel, the claim
-/// riding; another account writes a record of the claimant's kind naming E.3 as
+/// hand, writing no record, and publishes all of L but its first word as E.3
+/// through the panel, the claim riding and no record written, since a part is not
+/// the merge; another account writes a record of the claimant's kind naming E.3 as
 /// landed in, the composition's `prior`. `merge.compose` of the daughter
 /// answers merged, naming E.3, and writes the person's own record — its link
 /// homed in a private journal of the claimant's, never its doc 1, the board's
@@ -5408,16 +5434,20 @@ fn another_accounts_record_naming_the_persons_draft_never_steers_the_landing_int
 /// person's own answers the other account's record and writes none).
 #[test]
 fn merged_writes_the_persons_own_record_where_only_another_accounts_names_the_member() {
+    use skep_client::merge::held::MergedList;
     let (g, f) = family_ground();
     let other = other_account(&g);
     let merged = composed(&g, &f);
     let l = g.addr(frames::stage(&f.e2, None));
     mark(&g, &bare(&g, 1), &l, &merged, &f.e11);
-    let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
+    // All but the first word: of a part no record is written.
+    let laid = MergedList::of(&merged.composed.ispans);
+    let part: Vec<Value> = laid.list().iter().enumerate().map(|(k, r)| if k == 0 { (r.i_start + 4, r.width - 4, &r.origin) } else { (r.i_start, r.width, &r.origin) }).map(|(i, width, origin)| json!({"origin": origin.to_string(), "i_start": i, "width": width})).collect();
+    let panel = g.call("publication.open", json!({"session": g.session, "draft": l, "doc": f.edition, "selection": part, "readable_drafts": [l], "published": [f.edition]})).unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(panel["count"]["supersede"], json!([f.e11]), "{panel}");
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let e3 = format!("{}.3", f.edition);
-    assert_eq!((acked["member"].as_str(), acked["supersede"].clone()), (Some(e3.as_str()), json!([f.e11])), "{acked}");
+    assert_eq!((acked["member"].as_str(), acked["supersede"].clone(), acked.get("record")), (Some(e3.as_str()), json!([f.e11]), None), "{acked}");
     let landed = RecordLanding::Member { member: parse_address(&e3).unwrap(), position: acked["at"].as_u64().unwrap() };
     let theirs = record_of_the_kind(&g, &other, &merged, landed, &f.e11);
     assert_prior_is(&g, &f, &theirs);

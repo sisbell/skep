@@ -162,12 +162,16 @@
 //! and no switch keeps the line rule from its read.
 
 mod compose;
+pub mod gate;
+pub mod held;
 pub mod journal;
 pub(crate) mod land;
 mod landings;
 pub(crate) mod reads;
 pub mod record;
+pub mod settle;
 pub(crate) mod shared;
+pub mod told;
 pub(crate) mod undo;
 pub(crate) mod windows;
 
@@ -179,7 +183,8 @@ pub use compose::{
     PlacedIspan, Placement, Removed, ResolvedBy, Resolution, Ispan, IspanCounts, SideIx, Spot, ValueLog,
 };
 pub use land::{
-    land, record_published, replaced, resume, Landed, Landing, Merger, Replaced, SHOT_BODY_BUDGET,
+    land, put_aside, record_published, replaced, resume, Landed, Landing, Merger, Replaced,
+    SHOT_BODY_BUDGET,
 };
 pub use landings::baseless_landing;
 pub use windows::{given_parts, owed_parts, part_answers, Answers, Flag, Misfit, WindowPart};

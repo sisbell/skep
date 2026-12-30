@@ -10,12 +10,14 @@ use skep_address::Address;
 
 use crate::board::answers::{Metadata, Stretches};
 use crate::board::Board;
-use crate::merge::compose::Ispan;
+use crate::merge::compose::{GapId, Ispan};
+use crate::merge::gate;
 use crate::merge::reads::{
     daughter_of, first_difference, first_word_difference, is_trunk_member, next_trunk_member,
     position_of, ispans_of, Family, Merged, OnEnd, Reader, Refusal,
 };
-use crate::merge::record::RecordLanding;
+use crate::merge::record::{choices_text, RecordLanding};
+use crate::merge::told;
 use crate::merge::windows::{self, ShotParts};
 use crate::publication;
 use crate::publication::landed::{clipped, hulls, Positions, Stands};
@@ -97,7 +99,7 @@ pub(super) fn walk(
             let claims = writer.claims_standing(merged, &member)?;
             let landed = RecordLanding::Member { member: member.clone(), position };
             let records = writer.records_of_the_merge(merged)?;
-            let record = match records.key.naming(&landed).or_else(|| records.recording(&member)) {
+            let record = match records.key.naming(&landed, &merged.record.gaps).or_else(|| records.recording(&member)) {
                 Some(link) => link.clone(),
                 None => {
                     let stem = Stem::of(&shot.text(merged));
@@ -138,7 +140,7 @@ pub(super) fn walk(
                         windows::no_tree_record(&writer, [into])?;
                         check_journal()?;
                     }
-                    let text = format!("{}:{into}@{}", merged.key.text(), merged.as_of);
+                    let text = format!("{}:{into}@{}{}", merged.key.text(), merged.as_of, choices_text(&merged.record.gaps));
                     let text = match newest.follows(into) {
                         Some(link) => format!("{text}~{link}"),
                         None => text,
@@ -167,7 +169,7 @@ pub(super) fn walk(
                     writer.windows_readable(merged)?;
                     check_journal()?;
                     let (fresh, at) = writer.stage(merged, &records.key, &none_begun)?;
-                    let text = format!("{}:{fresh}@{at}", merged.key.text());
+                    let text = format!("{}:{fresh}@{at}{}", merged.key.text(), choices_text(&merged.record.gaps));
                     (records.key, fresh, at, text, true)
                 }
             };
@@ -182,7 +184,7 @@ pub(super) fn walk(
             // its draft (#790); a landing the walk found is the record's that
             // stands for it in its draft, whatever the newest names.
             let standing = if shoot {
-                newest.naming(&landed)
+                newest.naming(&landed, &merged.record.gaps)
             } else {
                 newest.standing_in(&into, position)
             };
@@ -230,6 +232,39 @@ enum Holds {
 }
 
 impl Writer<'_> {
+    /// Checks that no gap of the merge goes out open (CHANGE-SETS-1070).
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::UnsettledGaps`], nothing sent.
+    pub(super) fn check_settled(&self, merged: &Merged) -> Result<(), Refusal> {
+        let own: Vec<GapId> = merged.record.gaps.iter().filter(|gap| !gap.settled).map(|gap| gap.id).collect();
+        if own.is_empty() { Ok(()) } else { Err(Refusal::UnsettledGaps { own, brought: Vec::new() }) }
+    }
+
+    /// Checks that no private side of the merge brings an open gap of a merge that it holds
+    /// (CHANGE-SETS-1070). It is asked of a merge that the head holds too: what it reads as
+    /// is no answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::UnsettledGaps`], nothing sent, with the merge's own open gaps beside them;
+    /// [`Refusal::GapsUnknown`] where it cannot be told of a side.
+    pub(super) fn check_brought(&self, merged: &Merged) -> Result<(), Refusal> {
+        let mut brought = Vec::new();
+        for came in gate::brought_by_sides(&self.reader, self.merger.account, merged).map_err(gate::Unsure::refused)? {
+            let breaks = |text: &[Ispan]| told::has_a_break(self.board, Some(self.merger.token), &came, None, text);
+            if !came.open(&came.reading()?, &breaks)?.is_empty() {
+                brought.push(came);
+            }
+        }
+        if brought.is_empty() {
+            return Ok(());
+        }
+        let own = merged.record.gaps.iter().filter(|gap| !gap.settled).map(|gap| gap.id).collect();
+        Err(Refusal::UnsettledGaps { own, brought })
+    }
+
     /// Finds the member that already holds the answered list, the shot's
     /// read-first.
     ///

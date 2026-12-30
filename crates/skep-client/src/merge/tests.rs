@@ -3910,7 +3910,7 @@ fn a_choice_moves_its_gap_alone_and_a_record_restates_it() {
                     (Placement::After | Placement::Before, Some((side, _))) => {
                         Choice::Order(vec![*side])
                     }
-                    (Placement::After | Placement::Before | Placement::Omitted, _) => Choice::Omit,
+                    (Placement::After | Placement::Before | Placement::Omitted | Placement::Whole(_) | Placement::Own, _) => Choice::Omit,
                 };
                 Resolution { gap: g.id, choice, by: ResolvedBy::Person }
             })

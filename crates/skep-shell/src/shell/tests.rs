@@ -77,6 +77,7 @@ mod merge;
 mod modes;
 mod publication;
 mod text;
+mod unsettled;
 
 /// The daemon over `dir` at an ephemeral port.
 fn spawn(dir: &Path, local_trust: bool) -> Skepd {

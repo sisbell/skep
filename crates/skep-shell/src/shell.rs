@@ -210,6 +210,7 @@ use crate::Talk;
 
 mod ceremony;
 mod follow;
+mod gaps;
 mod publication;
 mod history;
 mod merge;

@@ -591,8 +591,8 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
     assert_eq!(ADAPTER_TOOLS.len(), 27);
     assert!(!names.contains(&"publish_cost"), "the price read is no tool of its own: `publication_price` serves it");
     for (name, tool, members) in [
-        ("merge_compose", Tool::MergeCompose, &["doc", "alternative", "draft", "fork", "into"][..]),
-        ("merge_land", Tool::MergeLand, &["resolutions", "answers"][..]),
+        ("merge_compose", Tool::MergeCompose, &["doc", "alternative", "draft", "fork", "into", "resolutions", "as_of"][..]),
+        ("merge_land", Tool::MergeLand, &["resolutions", "as_of", "into", "answers"][..]),
         ("merge_undo", Tool::MergeUndo, &["draft", "withdrawal"][..]),
         ("merge_withdraw", Tool::MergeWithdraw, &["draft"][..]),
     ] {
@@ -1765,10 +1765,10 @@ fn the_count_reference_says_its_price_is_one_read_of_the_board() {
 /// the shell's `GapKind` spells;
 /// `merge_land`'s schema takes `resolutions` as the shell's `MergeChoice`
 /// and `answers` as its `OriginAnswer` (SP-24). MERGING says what a merge
-/// takes, that a gap is settled by editing the draft — a `moves` gap with
-/// spots by moving its words to another side's spot, which the compose
-/// reference says beside the gap's `spots` and `merge_land`'s reference and
-/// card beside the one choice such a gap takes (CM-I33) — that the landing
+/// takes, that no merge is published with a gap that nobody settled, that a gap is
+/// settled by an answer that names its report or by editing the draft — a `moves`
+/// gap with spots by moving its words to another side's spot too, which the compose
+/// reference says beside the gap's `spots` (CM-I33) — that the landing
 /// answers no window part, that the composition lives with the session and
 /// that a merge's undo lands only over no change since, the agent's own
 /// included (R6 with P3, the undo's `as_of` per surface); PUBLISHING, the
@@ -1926,15 +1926,34 @@ fn the_merge_references_state_the_shells_shapes() {
     // the merger chooses (skep #1176).
     let removal = "or text it alone removed with no words of its own in their place, which the gap names in removed and which stands whatever you choose";
     assert!(merging.contains(removal), "MERGING says {removal:?}: {merging}");
-    // One set of words two sides placed apart: settled by moving them in
-    // the draft, the one choice at it the side the composition took.
+    // No gap goes out open, and what settles one (CHANGE-SETS-1070, CHANGE-SETS-1137).
+    for said in [
+        "NO MERGE IS PUBLISHED WITH A GAP THAT NOBODY SETTLED",
+        "as_it_reads keeps what stands",
+        "as_of names the report an answer was read from",
+        "which puts the draft back only until something else is written in it",
+    ] {
+        assert!(merging.contains(said), "MERGING says {said:?}: {merging}");
+    }
+    for (whose, said) in [("MERGING", merging), ("merge_compose", compose), ("merge_land", reference(&catalog, "merge_land"))] {
+        for gone in ["left at its default", "left at a default", "unsettled at its default"] {
+            assert!(!said.contains(gone), "{whose} says no more that a gap is {gone}: {said}");
+        }
+    }
+    // One set of words two sides placed apart: settled by an answer that takes a
+    // side's spot, or by moving them in the draft.
     let spots = "A moves gap with spots is one set of words both sides placed, each at a spot of its own, the default the head's";
     assert!(merging.contains(spots), "MERGING says {spots:?}: {merging}");
     let land = reference(&catalog, "merge_land");
-    let choice = "at a moves gap with spots the one choice is {order: [side]} or {keep_only: side} naming the side its placed names";
-    assert!(land.contains(choice), "merge_land's reference says {choice:?}: {land}");
+    let moved = "A moves gap with spots whose words into holds elsewhere than the composition placed them is refused merge_refused gap_edited {gap}";
+    assert!(land.contains(moved), "merge_land's reference says {moved:?}: {land}");
     let card = properties["resolutions"]["description"].as_str().expect("the resolutions member's description");
-    assert!(card.contains("At a moves gap with spots only {order: [side]} or {keep_only: side} naming the side its placed names is taken"), "{card}");
+    assert!(card.contains("one that would change the words is laid by merge_compose") && card.contains("Needs as_of"), "{card}");
+    // The three calls that take answers take them alike.
+    for name in ["merge_compose", "publication_confirm"] {
+        let schema = &catalog.tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("the {name} card"))["inputSchema"]["properties"];
+        assert_eq!((&schema["resolutions"]["additionalProperties"], &schema["as_of"]), (&properties["resolutions"]["additionalProperties"], &properties["as_of"]), "{name}");
+    }
 }
 
 /// The catalog tells an agent the edits' figures as the shell holds them.

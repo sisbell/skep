@@ -826,7 +826,7 @@ fn a_claim_minted_past_the_compositions_head_leaves_its_daughter_to_the_boards_r
     assert_eq!(swapped.key, defaults.key, "the premise: one key, which holds no choice");
     assert_ne!(m_ispans(&swapped), m_ispans(&defaults), "the premise: two lists");
     let d3 = format!("{D}.3");
-    let first = land(board, &defaults, shot(&session, &signer)).expect("the defaults landed");
+    let first = land(board, &keeping_both(defaults), shot(&session, &signer)).expect("the defaults landed");
     assert!(
         matches!(&first, Landed::Member { address, claims, .. } if address.to_string() == d3 && *claims == vec![a(&format!("{D}.0.2.1"))]),
         "the premise: D.3 claims D.1.2 superseded: {first:?}"
@@ -1172,12 +1172,12 @@ fn the_record_is_written_after_the_mergers_own_publication_and_never_a_second_sh
     dialer.clear();
     assert_eq!(resume(board, &merged, shot(&session, &signer)), Ok(None));
     assert!(!dialer.ops().iter().any(|o| o == "publish"), "{:?}", dialer.ops());
-    // A member outside the chain: the library's own fault, nothing read.
+    // The draft published as a page of its own: a record that names that page, and no
+    // claim, since no version of the document took the daughter's place by it.
     dialer.clear();
-    let err = record_published(board, &merged, merger(&session, &signer), &a(Z), at, None, &[])
-        .expect_err("own fault");
-    assert!(matches!(&err, Refusal::Halt(h) if h.exit_code() == 3), "{err}");
-    assert!(dialer.ops().is_empty(), "{:?}", dialer.ops());
+    let page = record_published(board, &merged, merger(&session, &signer), &a(Z), at, None, &[]).expect("recorded");
+    assert!(matches!(&page, Landed::Member { address, claims, .. } if *address == a(Z) && claims.is_empty()), "{page:?}");
+    assert_eq!(appended_record(&dialer)["landed"], json!({"member": Z, "position": at}));
 }
 
 /// A LANDING IS FOUND BY ITS MEMBER'S ARRANGEMENT, whatever stretches its

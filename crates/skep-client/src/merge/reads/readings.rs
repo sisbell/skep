@@ -204,6 +204,9 @@ pub(in crate::merge) enum Reading {
     /// Where its draft side names a position, every side that can change is
     /// read as of it instead, and every member that cannot at the head.
     Composing,
+    /// A composition's that was made and landed before: every side that can change
+    /// is read as of this position, and nothing is fenced.
+    Landed(u64),
     /// A verification's: every image and metadata read as of one position.
     ///
     /// It is the record's draft side's, else the position its first read
@@ -340,6 +343,8 @@ pub(in crate::merge) struct Readings {
     pub(in crate::merge) owner: String,
     /// The core's result.
     pub(in crate::merge) composed: Composed,
+    /// What the core asked the board, for it to be asked no more.
+    pub(in crate::merge) held: Held,
     /// Each ispan of M's family.
     pub(in crate::merge) families: Vec<Family>,
     /// Each side's `arranged_at` at P, in side order.
@@ -466,14 +471,17 @@ pub(in crate::merge) fn read_shape(
     let last = check_shape(doc, head, sides)?;
     // Step 1: the document, at the position a draft side names, else at
     // the head (skep #762).
-    let named = sides.iter().find_map(Side::position);
+    let named = match reading {
+        Reading::Landed(at) => Some(at),
+        Reading::Composing | Reading::Verifying => sides.iter().find_map(Side::position),
+    };
     let (meta, meta_as_of) = reader.metadata_read(doc, named)?;
     let positions = match (reading, named) {
-        (Reading::Composing, None) => {
+        (Reading::Composing | Reading::Landed(_), None) => {
             meta_as_of.ok_or_else(|| no_as_of(doc))?;
             Positions::Live
         }
-        (Reading::Composing, Some(at)) => Positions::Named(at),
+        (Reading::Composing | Reading::Landed(_), Some(at)) => Positions::Named(at),
         (Reading::Verifying, _) => {
             Positions::Recorded(named.or(meta_as_of).ok_or_else(|| no_as_of(doc))?)
         }
@@ -620,7 +628,7 @@ pub(in crate::merge) fn read_shape(
     for (ix, m) in (0..=last).zip(&maps) {
         side_ispans.push((SideIx(ix), ispans_of(&m.ispans)?));
     }
-    let composed = compose_with_values(reader, doc, &maps, &base_ispans, &side_ispans, options)?;
+    let (composed, held) = compose_with_values(reader, doc, &maps, &base_ispans, &side_ispans, options)?;
     // The closing fences: each side that can change, read again after its
     // image and its values, must stand as it stood before them.
     for fenced in &fences {
@@ -643,6 +651,7 @@ pub(in crate::merge) fn read_shape(
         head_extent,
         owner: meta.owner,
         composed,
+        held,
         families,
         arranged,
         head_minted,
@@ -698,11 +707,15 @@ fn compose_with_values(
     base: &[Ispan],
     sides: &[(SideIx, Vec<Ispan>)],
     options: &Options,
-) -> Result<Composed, Refusal> {
+) -> Result<(Composed, Held), Refusal> {
     let fault: RefCell<Option<Refusal>> = RefCell::new(None);
+    let kept: RefCell<Held> = RefCell::new(Held::default());
     let value_read = |side: SideIx, ispan: &Ispan| -> Option<Vec<Item>> {
         match values_for(reader, doc, maps, Some(side.0 as usize), ispan) {
-            Ok(items) => Some(items),
+            Ok(items) => {
+                kept.borrow_mut().values.insert((side, ispan.clone()), items.clone());
+                Some(items)
+            }
             Err(e) => {
                 fault.borrow_mut().get_or_insert(e);
                 None
@@ -711,7 +724,10 @@ fn compose_with_values(
     };
     let line_read = |side: SideIx, ispan: &Ispan, pair: &LinePair| -> Option<LineRead> {
         match lines_for(reader, doc, maps, Some(side.0 as usize), ispan) {
-            Ok(read) => Some(read),
+            Ok(read) => {
+                kept.borrow_mut().lines.insert((side, ispan.clone()), read.clone());
+                Some(read)
+            }
             Err(e) => {
                 fault.borrow_mut().get_or_insert(met_by(e, pair));
                 None
@@ -735,16 +751,16 @@ fn compose_with_values(
             first
         } else {
             match read_noted(reader, doc, maps, &noted) {
-                Ok(Held { values, lines }) => {
-                    let held_values = |side: SideIx, ispan: &Ispan| match values.get(&(side, ispan.clone())) {
-                        Some(items) => Some(items.clone()),
-                        None => value_read(side, ispan),
+                Ok(read) => {
+                    *kept.borrow_mut() = read;
+                    let held_values = |side: SideIx, ispan: &Ispan| {
+                        let held = kept.borrow().values.get(&(side, ispan.clone())).cloned();
+                        held.or_else(|| value_read(side, ispan))
                     };
-                    let held_lines =
-                        |side: SideIx, ispan: &Ispan, pair: &LinePair| match lines.get(&(side, ispan.clone())) {
-                            Some(read) => Some(read.clone()),
-                            None => line_read(side, ispan, pair),
-                        };
+                    let held_lines = |side: SideIx, ispan: &Ispan, pair: &LinePair| {
+                        let held = kept.borrow().lines.get(&(side, ispan.clone())).cloned();
+                        held.or_else(|| line_read(side, ispan, pair))
+                    };
                     compose_asking(base, doc, sides, None, options, &held_values, &held_lines)
                 }
                 Err(Refusal::Unreadable(_)) => {
@@ -758,7 +774,7 @@ fn compose_with_values(
     };
     match fault.into_inner() {
         Some(e) => Err(e),
-        None => Ok(composed),
+        None => Ok((composed, kept.into_inner())),
     }
 }
 
@@ -796,9 +812,36 @@ impl Noted {
 
 /// The ispans a walk noted, as read: the value rule's as their items, the
 /// line rule's as where their line breaks fall (`compose_with_values`).
-struct Held {
+///
+/// A composition keeps it, so that the same sides are composed again with other
+/// choices and the board asked nothing ([`Held::composed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(in crate::merge) struct Held {
     values: HashMap<(SideIx, Ispan), Vec<Item>>,
     lines: HashMap<(SideIx, Ispan), LineRead>,
+}
+
+impl Held {
+    #[cfg(test)]
+    pub(super) fn keep_values(&mut self, side: SideIx, ispan: &Ispan, items: Vec<Item>) {
+        self.values.insert((side, ispan.clone()), items);
+    }
+
+    #[cfg(test)]
+    pub(super) fn keep_lines(&mut self, side: SideIx, ispan: &Ispan, read: LineRead) {
+        self.lines.insert((side, ispan.clone()), read);
+    }
+
+    /// Composes `sides` over `base` again under `options`, from what was read.
+    ///
+    /// No choice makes the core ask what the composition without one did not ask,
+    /// but for a line rule read on past a holder that a choice moves: that rule
+    /// then leaves the pair unasked, as it does for text that it cannot read.
+    pub(in crate::merge) fn composed(&self, base: &[Ispan], doc: &Address, sides: &[(SideIx, Vec<Ispan>)], options: &Options) -> Composed {
+        let values = |side: SideIx, ispan: &Ispan| self.values.get(&(side, ispan.clone())).cloned();
+        let lines = |side: SideIx, ispan: &Ispan, _: &LinePair| self.lines.get(&(side, ispan.clone())).cloned();
+        compose_asking(base, doc, sides, None, options, &values, &lines)
+    }
 }
 
 /// Reads `noted` at the head in parts of at most `MAX_DELIVERY_ITEMS`
@@ -1160,7 +1203,7 @@ fn derived_base<'s>(head: &Address, sides: &'s [Side], ends: &'s [LineEnd]) -> D
 /// Returns an ispan's family by its origin.
 ///
 /// It is the trunk's own, a draft side's, or a window.
-fn family_of(origin: &Address, doc: &Address, sides: &[Side]) -> Family {
+pub(super) fn family_of(origin: &Address, doc: &Address, sides: &[Side]) -> Family {
     if origin == doc {
         Family::Own
     } else if sides.iter().any(|s| matches!(s, Side::Draft { at, .. } if at == origin)) {

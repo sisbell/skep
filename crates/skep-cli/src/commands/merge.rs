@@ -27,8 +27,10 @@
 //! itself — and the head where the feed walk should not supply it; the
 //! command composes the merge under the rules — every read at one board
 //! position, the report's `as_of` — and prints the `Merged` report as one
-//! JSON document on stdout, exit 0. With `--publish` it lands the merge as
-//! the document's next version with its record — every window part of the
+//! JSON document on stdout, exit 0, each gap that nobody settled told on
+//! stderr and under `unsettled` (**The gaps**). With `--publish` it lands
+//! the merge as the document's next version with its record, once no gap of
+//! it is open — every window part of the
 //! merged text answered by name first (`--window`, `--leave-out`,
 //! `--keep-private`), this command answering none for the person: with a
 //! part unanswered it publishes nothing and refuses, exit 1, every part and
@@ -49,8 +51,11 @@
 //! version the shot may have landed, `--head` naming the head this merge was
 //! composed on; with `--into` it sets a draft's whole text to the merged list
 //! as one `set_arrangement` typed against that position — what the draft held
-//! replaced, which `--undo` puts back while nothing else is written there;
-//! refused whole where the draft changed since; the draft's base re-recorded
+//! replaced and named, which `--undo` puts back while nothing else is written
+//! there, and `skep restore` after that; a draft that carries this very merge
+//! already is gone on from as it stands, what was written in it since and what
+//! it settled kept (`over_the_draft`); refused whole where the draft changed
+//! since the composition; the draft's base re-recorded
 //! on the head and the merge marked beside it where the board
 //! records a base for it; with `--new` it stages a fresh draft from the head
 //! and lands there — or, where the merger's own landing of this composition
@@ -59,35 +64,26 @@
 //! holding the merged list this run composed, reports that landing and
 //! stages nothing, its `fresh` false — a landing taken back, whatever its
 //! take-back's record says, standing no more, and a landing of the key with
-//! other `--resolve` choices no landing of this run's — and where a fork or
+//! other `--resolve` choices no landing of a run's that gives choices, while a
+//! run that gives none finds it, those choices kept — and where a fork or
 //! a draft side moved since the merger's own landing of the merge, so the
 //! key is another, lands in the draft the merger's newest record of the
 //! merge naming a draft landing names, no take-back of theirs replacing it,
 //! found with the states ignored (`landed_draft`), its `fresh` false — over
 //! whatever that draft holds now, that landing's words, edits made in it
 //! since or another merge landed there since, each stretch it replaces
-//! named under `landed.replaced` — and where the merge landed in a draft of
+//! named under `landed.replaced`, and what was settled there kept at each gap
+//! that is as it was — and where the merge landed in a draft of
 //! the merger's that no record of theirs names — a landing cut off before
 //! its record — lands nothing and stages nothing, refused `landing_begun`
 //! naming the draft, exit 1, for `--into` that draft in place of `--new` to
 //! land it with its record, or `--undo` it; and the report then carries the
 //! landing, naming a newer version published since where the board tells
-//! one. A `--resolve ⟨gap⟩=⟨choice⟩` settles a gap the rules
-//! left open — at a `moves` gap with spots, one set of words two sides
-//! placed at two places, `order:⟨side⟩` or `keep:⟨side⟩` takes that side's
-//! placement (CM-I33). Every choice names a gap by its number in the report
-//! printed with no `--resolve` for the same composition, which no choice
-//! renumbers: `order:⟨side⟩` at the spine's `moves` gap orders the merge by
-//! that side and leaves every other gap its number, and a choice naming a
-//! gap that order removes is applied nowhere and listed under `ignored`
-//! (skep #1155); a composition on another head numbers its gaps afresh, so
-//! where the head moved under a `--publish` that named a `--resolve`, the
-//! refusal (`supersede_refused`, `head_moved`) says to compose again on the
-//! new head with no `--publish` and no `--resolve` and give the choices by
-//! that report's numbers; `--journal`
+//! one. `--journal`
 //! names the merge journal (decision 7), `--kind` the record kind's type
 //! address (decision 9's row is interim and unpinned, so the caller names
-//! it). The board's refusal is exit 1, a halt exit 3. A `withheld` refusal —
+//! it). The board's refusal is exit 1; a halt, and a merge stopped at an open
+//! gap or at a choice that is not taken, exit 3 (SOURCE-CLIENT-1273). A `withheld` refusal —
 //! a document the merger may not read; a window onto one in the text the
 //! composition reads, under every switch, to tell whether two sides'
 //! changes meet at a line's edge (skep #1174, #1176); or an origin a
@@ -97,6 +93,34 @@
 //! the write sends, and the command says beside it what the run did:
 //! nothing composed; the merge composed, and nothing published or merged;
 //! nothing taken back or out.
+//!
+//! **The gaps.** A gap that neither the rules nor the merger settled is open,
+//! and nothing is published with one open (CHANGE-SETS-1070): `--publish` ends
+//! with 3, nothing sent, and tells each open gap (`gaps::say`): what stood
+//! there, what each side has and whose it is, how it reads merged, and each
+//! choice with what it would make of the place. Behind them stand whole lines
+//! to type, which hold in another folder and in a new terminal
+//! (`gaps::Typed`). The same is so of a gap in a merge that a private side of
+//! this one holds. A `--resolve ⟨gap⟩=⟨choice⟩` settles one: `keep:⟨side⟩`
+//! that side's whole reading, `both`, `order:⟨side⟩,⟨side⟩`, `omit`, and in a
+//! draft that carries the merge `as_it_reads`, what stands there now;
+//! `after:` and `before:` move the words to a place that no report has shown,
+//! so they land in a draft alone. At a `moves` gap with spots, one set of
+//! words two sides placed at two places, `order:⟨side⟩` or `keep:⟨side⟩`
+//! takes that side's placement (CM-I33). Every choice names a gap by its
+//! number in one report of the same composition, which no choice renumbers:
+//! `order:⟨side⟩` at the spine's `moves` gap orders the merge by that side and
+//! leaves every other gap its number, and a choice naming a gap that order
+//! removes is applied nowhere and listed under `ignored` (skep #1155). So a
+//! run that lands names that report by its position, `--as-of`
+//! (CHANGE-SETS-1136): where it names none, or the head or a side changed
+//! since, nothing is written and the gaps as they stand now are told; where
+//! the head moved under a `--publish`, by the board's own refusal too
+//! (`supersede_refused`, `head_moved`), the way on is the new head's report.
+//! Where the merge is public already, by a run whose answer was lost, the
+//! version is named, its record is written from what the version holds, and no
+//! gap is asked (`public_already`). Words of the merger's own are put at a gap
+//! with the tools of `skep-mcp`, in the draft that `--new` makes.
 //!
 //! **The journal.** A merge record is kept only in a private document: a
 //! journal is a private document of the merger's own, a published one is
@@ -196,7 +220,11 @@
 //! position the composition stands at, where every side that can change
 //! held the state it was read in — `landed`, and to
 //! each gap a `default` — its placement as this run composed it, in
-//! `--resolve`'s own spelling, so a merger copies it and varies it. A
+//! `--resolve`'s own spelling, so a merger copies it and varies it — and
+//! `unsettled`, where a gap is open: `as_of` and `gaps`, each open one whole
+//! (`skep_client::merge::told`) — and `brought`, where a private side was itself
+//! made by a merge with an open gap or quotes one: for each such merge the draft it
+//! was `landed_in` and those `gaps`. A
 //! `line` gap that another side's removal meets at a line's edge carries
 //! the record's `removed`, each removal `{side, after, before}` by the
 //! surviving positions either side of it, and the talk names each beside
@@ -208,13 +236,16 @@
 //! standing, made before this run's composition with nothing written now,
 //! is said in the talk as found and never as made: at `--new` a `landed`
 //! with `fresh` false and no `replaced`, at `--publish` one whose `position`
-//! is at or below `as_of` — and, where the
-//! landing goes into the draft of the merger's own earlier landing of the
-//! merge, a side having moved since it, `replaced`: each stretch of the
+//! is at or below `as_of` — and `replaced`, each stretch of the
 //! draft as it stood at the composition's position that the landing
-//! replaced, `{ordinal, width, origin, i_start}`, `[]` where the merge
-//! carries all it held, the talk naming them and the `--undo` that puts
-//! them back (the owner's ruling of 2026-11-20). For `--into` that is the
+//! replaced, `{ordinal, width, origin, i_start}`: where it goes into the
+//! draft of the merger's own earlier landing of the merge, a side having moved
+//! since it, `[]` where the merge
+//! carries all it held; and elsewhere where
+//! it puts aside words that no version and no side has. Its words stand
+//! under `put_aside`, the talk naming them, until when `--undo` puts
+//! them back, and the `skep restore` that does after that. The earlier landing
+//! is for `--into` the
 //! draft named, where the landing standing in it, read by the draft's mark —
 //! its marker, or with no recorded base the landing standing by its
 //! `set_arrangement` rows, which a restore or any other re-arrangement
@@ -223,19 +254,25 @@
 //! is the draft the merger's newest record of the merge naming a draft
 //! landing names, no take-back of theirs replacing it, whatever that draft
 //! holds now.
+//!
 //! `--json` is every command's flag and changes nothing here:
 //! the report is JSON always.
+
+use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 use skep_address::Address;
 use skep_client::address::parse_address;
-use skep_client::board::{Board, MergeMarker, Scope};
+use skep_client::board::{Board, MergeMarker, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
 use skep_client::halt::{Halt, Refused};
 use skep_client::leak_gate::{checked_json, OwnSecrets, Said};
+use skep_client::merge::gate::{self, Came, Open};
+use skep_client::merge::settle::{is_the_head, Reading, Recorded, State};
+use skep_client::merge::told::{self, Told};
 use skep_client::merge::{
-    baseless_landing, compose, head_of, journal, land, landed_draft, replaced, standing_landing,
+    baseless_landing, compose, head_of, journal, land, landed_draft, put_aside, record_published, replaced, standing_landing,
     undo, unwithdraw, withdraw, Answers, Choice, Family, Flag, Gap, GapId, GapKind, Inputs, Landed,
     Landing, Merged, Merger, Misfit, NoUndo, Options, Placement, Record, RecordLanding, Refusal,
     Replaced, Resolution, ResolvedBy, Side, SideIx, SideState, SupersedeCause, Undone, Unwithdrawn,
@@ -246,11 +283,15 @@ use skep_client::sheet::render_inert;
 use skep_client::sign::Signer;
 use skep_client::store::{KeySelector, KeyStore, Purpose};
 
-use super::{say_checked, 
+use super::{
     board_of, data_verbatim, has_terminal, journal_published, key_named, principal_or_bound,
-    refused, select_key, store_of, talk, Step, Stop,
+    refused, say_checked, select_key, store_of, talk, Step, Stop,
 };
 use crate::args::{CommandLine, Usage};
+
+mod gaps;
+
+use gaps::{Given, Telling, Typed};
 
 /// How the merge lands, where a landing flag is given.
 enum Land {
@@ -297,6 +338,10 @@ enum Act {
         base: Option<Address>,
         head: Option<Address>,
         options: Options,
+        /// The choices given at gaps (`gaps`).
+        given: Vec<Given>,
+        /// The position of the report that they were read from.
+        as_of: Option<u64>,
         landing: Option<Land>,
     },
     /// `--undo ⟨S⟩`: the draft back as it stood before the merge landed.
@@ -337,7 +382,8 @@ pub fn merge(c: &CommandLine) -> Result<(), Stop> {
         key_named(&key)
     ));
     let own = store.own_secrets();
-    let outcome = run(&board, &session, &*signer, &own, &asked);
+    let typed = Typed::of(c, &board, principal, &asked.kind);
+    let outcome = run(&board, &session, &*signer, &own, &asked, &typed, &by);
     // The session is closed on every exit (`skep session` alone leaves its
     // open, on purpose); a close the board refuses speaks only where the
     // run itself passed — the run's own stop is the one that matters.
@@ -366,10 +412,12 @@ fn run(
     signer: &dyn Signer,
     own: &OwnSecrets,
     asked: &Asked,
+    typed: &Typed,
+    by: &ResolvedBy,
 ) -> Result<(), Stop> {
     let token = session.token();
     let merger = Merger::new(token, session.account(), signer, own);
-    let Act::Merge { doc, side, base, head, options, landing } = &asked.act else {
+    let Act::Merge { doc, side, base, head: named_head, options, given, as_of, landing } = &asked.act else {
         let report = match &asked.act {
             Act::Undo(draft) => {
                 talk(format!("taking the merge back out of {draft} at {}", board.dialed()));
@@ -404,7 +452,7 @@ fn run(
         data_verbatim(report.to_string().as_bytes())?;
         return Ok(());
     };
-    let head = match head {
+    let head = match named_head {
         Some(h) => h.clone(),
         None => head_of(board, Some(token), doc).map_err(|r| refused(r, Step::Compose))?.ok_or_else(|| {
             Halt::face(
@@ -421,13 +469,25 @@ fn run(
     ));
     let inputs = Inputs {
         doc: doc.clone(),
-        head,
+        head: head.clone(),
         base: base.clone(),
         sides: vec![side.clone()],
         options: options.clone(),
         kind: asked.kind.clone(),
     };
-    let merged = compose(board, Some(token), &inputs).map_err(|r| refused(r, Step::Compose))?;
+    let composed = compose(board, Some(token), &inputs).map_err(|r| refused(r, Step::Compose))?;
+    let telling = Telling { board, token, own, account: session.account() };
+    // The merge as the choices of this line make it, from what the composition read.
+    let of_the_gap = |one: &Given| composed.composed.gaps.iter().find(|gap| gap.id == one.gap());
+    let choices: Vec<Resolution> = given
+        .iter()
+        .map(|one| match (of_the_gap(one), one) {
+            (Some(gap), _) => one.choice(gap, by),
+            (None, Given::Choice(resolution)) => resolution.clone(),
+            (None, Given::AsItReads(gap)) => Resolution { gap: *gap, choice: Choice::KeepBoth, by: by.clone() },
+        })
+        .collect();
+    let merged = if choices.is_empty() { composed.clone() } else { composed.answered(choices).map_err(|r| refused(r, Step::Compose))? };
     say_composed(&merged);
     // A published `--journal` said before any landing flag is acted on: the
     // landing's own check refuses it below, and a landing found standing
@@ -438,48 +498,106 @@ fn run(
             talk(format!("{} — landing this merge there is refused", journal_published(&journal)));
         }
     }
+    let line = |rest: &str| typed.line(doc, side, named_head.as_ref(), rest);
+    let open: Vec<usize> = merged.record.gaps.iter().enumerate().filter(|(_, gap)| !gap.settled).map(|(ix, _)| ix).collect();
+    if let Some(landing) = landing {
+        // An answer goes by the report it was read from, and a publication takes none
+        // that leaves a gap open (CHANGE-SETS-1070, CHANGE-SETS-1136).
+        let publishes = matches!(landing, Land::Publish(_));
+        let faced = |r| refused(r, Step::Compose);
+        // A head that the line names may be past: the newest one is asked for where a
+        // choice goes by a report, and where the publication would be told of a gap.
+        let newest = match &named_head {
+            Some(_) if !given.is_empty() || (publishes && !open.is_empty()) => head_of(board, Some(token), doc).map_err(faced)?.filter(|newest| *newest != head),
+            _ => None,
+        };
+        let moved_since = match (&newest, as_of) {
+            (Some(newest), Some(at)) => gate::head_moved_since(board, Some(token), &head, newest, *at).map_err(faced)?,
+            _ => false,
+        };
+        let unread = match as_of {
+            _ if given.is_empty() => None,
+            None => Some("no --as-of: a choice goes by a gap's number in one report, and --as-of names that report by its position".to_string()),
+            Some(at) if moved_since || !gaps::same_report(&composed, *at) => Some(format!("the report at position {at} was of another state: the head or a side has changed since, or no such report was made")),
+            Some(_) => None,
+        };
+        // A move puts words where no report showed them: they are read in a draft first.
+        let moved = given.iter().any(|one| of_the_gap(one).is_some_and(|gap| one.moves(gap)));
+        let ignored = !merged.composed.ignored.is_empty();
+        if unread.is_some() || (publishes && (!open.is_empty() || moved || ignored)) {
+            // Where this merge is public already, by a run whose answer nobody has, that
+            // is what is told, and its record is written. One that had no gap to ask and
+            // that the head holds is left to the landing, which says so of every merge.
+            let public = if publishes { found_public(board, token, asked, session.account(), &composed)? } else { None };
+            let asked_nothing = |public: &Public| public.member == head && public.came.merged.record.gaps.iter().all(|gap| gap.resolved_by == Some(ResolvedBy::Rule));
+            match public {
+                Some(public) if unread.is_none() && asked_nothing(&public) => {}
+                Some(public) => {
+                    let report = public_already(board, merger, asked, public, given, by)?;
+                    data_verbatim(report.to_string().as_bytes())?;
+                    return Ok(());
+                }
+                // The board refuses a claim on a version that was merged on an older head,
+                // so its gaps are not asked on that head: they are read on the newest.
+                None => match (&newest, side) {
+                    (Some(newest), Side::Member(_)) if publishes || moved_since => {
+                        let why = unread.unwrap_or_else(|| format!("a place of this merge is still open, and {head} is no longer the head"));
+                        return Err(gaps::stopped(vec![format!("nothing was {}: {why} — the head is {newest} now: run this again with --head {newest}, or with no --head to take the feed's, with no --publish, no --as-of and no --resolve, and read the gaps that run reports", if publishes { "published" } else { "merged into a draft" })]));
+                    }
+                    _ => return Err(stopped_at_gaps(&telling, &composed, &merged, unread, moved, publishes, &open, &line)?),
+                },
+            }
+        }
+    }
+    // The draft holding the merger's own earlier landing of the merge, the draft that the
+    // landing goes into, and what was settled there.
+    let earlier = match landing {
+        Some(landing) => earlier_landing(board, token, asked, landing, &composed, session.account())?,
+        None => None,
+    };
+    let into = match landing {
+        Some(Land::Into(into)) => Some(into.clone()),
+        Some(Land::New) => earlier.clone(),
+        Some(Land::Publish(_)) | None => None,
+    };
+    let mut kept = None;
+    if let Some(into) = &into {
+        if let Some(mark) = carried(board, token, into, &composed)? {
+            let stood = gate::stood(board, Some(token), session.account(), &asked.kind, into, &mark).map_err(unsure)?;
+            // A draft that carries this very merge is gone on from as it stands: what its
+            // words have settled and every other edit of it stay.
+            if stood.is_of(&composed) {
+                return over_the_draft(board, merger, asked, into, &stood, earlier.is_some(), given, &telling, typed, &line, by, report_of(&merged));
+            }
+            // Of one whose side changed since, what was settled at the gaps that are as they
+            // were is composed with, under the choices of this line.
+            let settled = stood.carried_into(board, Some(token), &composed, by).map_err(|r| refused(r, Step::Draft))?;
+            kept = Some(settled).filter(|kept| !kept.placed.is_empty());
+        }
+    }
+    let merged = match kept {
+        Some(kept) => with_what_was_settled(&composed, kept, given, by)?,
+        None => merged,
+    };
+    let open: Vec<usize> = merged.record.gaps.iter().enumerate().filter(|(_, gap)| !gap.settled).map(|(ix, _)| ix).collect();
     let mut report = report_of(&merged);
+    let mut told_in = None;
+    let mut standing = None;
     if let Some(landing) = landing {
         let journal = asked.journal.clone();
         let step = landing.step();
-        // The draft holding the merger's own earlier landing of the merge,
-        // its states ignored, where its record is of another key — a fork or
-        // a draft side moved since it. `--into` reads the landing standing
-        // in the draft it names, whatever the merge landed in since; `--new`
-        // the merger's newest record of the merge naming a draft landing no
-        // take-back of theirs replaces, and lands in its draft, never a fresh
-        // one. A landing there says what it replaces.
-        let earlier = match landing {
-            Land::Publish(_) => None,
-            Land::Into(into) => {
-                standing_landing(board, Some(token), &asked.kind, into, session.account())
-                    .map_err(|r| refused(r, step))?
-                    .filter(|record| {
-                        record.key() != merged.key
-                            && record.key().stateless() == merged.key.stateless()
-                    })
-                    .map(|_| into.clone())
-            }
-            Land::New => {
-                landed_draft(board, Some(token), &asked.kind, &merged.key, session.account())
-                    .map_err(|r| refused(r, step))?
-                    .filter(|record| record.key() != merged.key)
-                    .and_then(|record| match record.landed {
-                        Some(RecordLanding::Draft { draft, .. }) => Some(draft),
-                        _ => None,
-                    })
-            }
-        };
-        let into = match landing {
-            Land::Into(into) => Some(into.clone()),
-            Land::New => earlier.clone(),
-            Land::Publish(_) => None,
-        };
-        let stretches = earlier
+        // What the landing takes out of a draft that held something, the first time as
+        // well as again.
+        let stretches = into
             .as_ref()
-            .map(|draft| replaced(board, Some(token), draft, &merged))
+            .map(|draft| if earlier.is_some() { replaced(board, Some(token), draft, &merged) } else { put_aside(board, Some(token), draft, &merged) })
             .transpose()
-            .map_err(|r| refused(r, step))?;
+            .map_err(|r| refused(r, step))?
+            .filter(|stretches| earlier.is_some() || !stretches.is_empty());
+        let aside = match (&into, &stretches) {
+            (Some(draft), Some(stretches)) if !stretches.is_empty() => telling.stretches(&merged, draft, stretches).map_err(|r| refused(r, step))?,
+            _ => Vec::new(),
+        };
         // The fresh landing — no draft named, none of the merger's to land
         // over — whose answer unstaged is a landing found standing.
         let fresh = into.is_none() && !matches!(landing, Land::Publish(_));
@@ -516,7 +634,14 @@ fn run(
                 Refusal::WindowPartsOwed { parts, misfits, given } => {
                     Stop::Refusal(owed_block(&merged, &parts, &misfits, &given))
                 }
-                other => refused_landing(other, step, !options.resolutions.is_empty()),
+                // A side of this merge brings a gap of its own.
+                Refusal::UnsettledGaps { brought, .. } if !brought.is_empty() => match stopped_at_a_side(&telling, &merged, &brought, typed) {
+                    Ok(stop) | Err(stop) => stop,
+                },
+                Refusal::UnsettledGaps { .. } => match stopped_at_gaps(&telling, &composed, &merged, None, false, true, &open, &line) {
+                    Ok(stop) | Err(stop) => stop,
+                },
+                other => refused_landing(other, step, !given.is_empty()),
             }
         })?;
         // A landing made before this run's composition, found and not made:
@@ -528,11 +653,364 @@ fn run(
                 *position <= merged.as_of
             }
         };
-        say_landed(&merged, &landed, found, stretches.as_deref(), &asked.kind);
+        say_landed(&merged, &landed, found, stretches.as_deref());
+        if let Landed::Draft { into, .. } = &landed {
+            gaps::say_aside(into, merged.as_of, stretches.as_deref().unwrap_or_default(), &aside, typed);
+            told_in = Some(into.clone());
+            standing = found.then(|| into.clone());
+        }
         report["landed"] = landed_value(&merged, &landed, stretches.as_deref());
+        if !aside.is_empty() {
+            report["landed"]["put_aside"] = gaps::aside_value(stretches.as_deref().unwrap_or_default(), &aside);
+        }
+    }
+    // A landing that stood before this run is told as its draft holds it now.
+    if let Some(into) = &standing {
+        if let Some(mark) = carried(board, token, into, &composed)? {
+            let stood = gate::stood(board, Some(token), session.account(), &asked.kind, into, &mark).map_err(unsure)?;
+            let landed = report["landed"].take();
+            let placed = settled_there(&stood, &telling, into, by)?;
+            report = report_of(&stood.over_the_draft(stood.came.text().to_vec(), &placed));
+            report["landed"] = landed;
+            tell_the_draft(&stood.came, into, stood.as_of, &telling, &line, &mut report)?;
+            data_verbatim(report.to_string().as_bytes())?;
+            return Ok(());
+        }
+    }
+    // A private side can bring an open gap of another merge, which this one does not see.
+    let as_merged = Came::landed(composed.clone(), told_in.clone().unwrap_or_else(|| merged.inputs.head.clone()), merged.as_of);
+    match gate::with_brought(board, Some(token), session.account(), as_merged) {
+        Ok(came) => {
+            let brought = tell_brought(&telling, &merged, &came[1..], typed)?;
+            if !brought.is_empty() {
+                report["brought"] = Value::Array(brought);
+            }
+        }
+        Err(ended @ gate::Unsure::Unread(Refusal::SessionEnded(_))) => return Err(unsure(ended)),
+        // What was composed or landed stands all the same.
+        Err(unknown) => talk(format!("it cannot be told whether a side of this merge brings an open place of another merge, and nothing is published before it can: {unknown}")),
+    }
+    if !open.is_empty() {
+        let told = tell_open(&telling, &composed, &merged, &open, told_in.as_ref())?;
+        let rest = told_in.as_ref().map_or_else(|| " --publish".to_string(), |into| format!(" --into {into}"));
+        gaps::say(&told, &format!("{} is published with one left open", if told_in.is_some() { "the merge stands in the draft, and nothing" } else { "nothing" }));
+        gaps::say_ways(&told, &line, merged.as_of, &rest, told_in.is_some(), told_in.is_none() && is_the_head(&composed, &open));
+        report["unsettled"] = gaps::unsettled_value(merged.as_of, &told);
     }
     data_verbatim(report.to_string().as_bytes())?;
     Ok(())
+}
+
+/// Tells the gaps `open` of `merged`, `composed` with the choices of this line, in the
+/// draft `into` where it was landed in one.
+///
+/// # Errors
+///
+/// The reads' of the words, as this command says them.
+fn tell_open(telling: &Telling<'_>, composed: &Merged, merged: &Merged, open: &[usize], into: Option<&Address>) -> Result<Vec<Told>, Stop> {
+    let faced = |r| refused(r, Step::Compose);
+    let text = merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect();
+    let came = Came::landed(composed.clone(), into.unwrap_or(&merged.inputs.head).clone(), merged.as_of).with_text(text).as_chosen().map_err(faced)?;
+    let reading = came.reading().map_err(faced)?;
+    // An order that this line chose can raise a gap that the composition had not.
+    let at = |gap: GapId| reading.gaps().iter().position(|g| g.id == gap);
+    let open: Vec<Open<'_>> = open.iter().filter_map(|ix| at(merged.record.gaps[*ix].id)).map(|ix| Open::at(&reading, ix)).collect::<Result<_, _>>().map_err(faced)?;
+    telling.tell(&came, &reading, &open, into, told::share(open.len())).map_err(faced)
+}
+
+/// Returns the stop of a landing that takes no answer or would leave a gap open: nothing
+/// was sent, why, every open gap, and the lines that go on from there.
+///
+/// # Errors
+///
+/// [`tell_open`]'s.
+#[allow(clippy::too_many_arguments)]
+fn stopped_at_gaps(telling: &Telling<'_>, composed: &Merged, merged: &Merged, unread: Option<String>, moved: bool, publishes: bool, open: &[usize], line: &dyn Fn(&str) -> String) -> Result<Stop, Stop> {
+    let mut said = Vec::new();
+    let nothing = if publishes { "nothing was published" } else { "nothing was merged into a draft" };
+    if let Some(why) = &unread {
+        said.push(format!("{nothing}: {why}"));
+    } else if moved {
+        said.push(format!("{nothing}: a choice of this line moves words to a place that no report has shown — land the merge in a draft with --new in place of --publish, and read it there"));
+    }
+    let ignored: Vec<String> = merged.composed.ignored.iter().map(|res| res.gap.0.to_string()).collect();
+    if !ignored.is_empty() {
+        said.push(format!("{nothing}: the choice at gap {} was not taken — it names no gap of this report, one the rules settled, or a choice that the gap has none of", ignored.join(", ")));
+    }
+    // An answer that was not taken settles nothing: what is told is the merge without it.
+    let (merged, open) = if unread.is_some() { (composed, composed.record.gaps.iter().enumerate().filter(|(_, gap)| !gap.settled).map(|(ix, _)| ix).collect()) } else { (merged, open.to_vec()) };
+    if open.is_empty() {
+        return Ok(gaps::stopped(said));
+    }
+    let told = tell_open(telling, composed, merged, &open, None)?;
+    gaps::say(&told, "nobody has settled it, and nothing is published with a place left open");
+    let rest = if publishes { " --publish" } else { " --new" };
+    gaps::say_ways(&told, line, composed.as_of, rest, false, is_the_head(composed, &open));
+    if said.is_empty() {
+        said.push(format!("{nothing}: {} place{} still open", told.len(), if told.len() == 1 { " is" } else { "s are" }));
+    }
+    Ok(gaps::stopped(said))
+}
+
+/// Tells each open gap of a merge that a private side brings, `brought`, one after the
+/// other, with what settles it: where the merge stands in that side, the lines that settle
+/// it there, and where the side only quotes its words, that they are written anew there.
+/// Returns them as the report carries them.
+///
+/// # Errors
+///
+/// The reads' of the words.
+fn tell_brought(telling: &Telling<'_>, merged: &Merged, brought: &[Came], typed: &Typed) -> Result<Vec<Value>, Stop> {
+    let faced = |r| refused(r, Step::Compose);
+    let mut out = Vec::new();
+    for came in brought {
+        let reading = came.reading().map_err(faced)?;
+        let breaks = |text: &[skep_client::merge::Ispan]| told::has_a_break(telling.board, Some(telling.token), came, None, text);
+        let open = came.open(&reading, &breaks).map_err(faced)?;
+        if open.is_empty() {
+            continue;
+        }
+        let told = telling.tell(came, &reading, &open, None, told::share(open.len())).map_err(faced)?;
+        let inputs = &came.merged.inputs;
+        let of_the_side = merged.inputs.sides.iter().any(|side| *side.address() == came.into);
+        match inputs.sides.first() {
+            Some(side) if of_the_side => {
+                gaps::say(&told, &format!("it is open in the merge that was landed in {}, which this one takes in", came.into));
+                let line = |rest: &str| typed.line(&inputs.doc, side, Some(&inputs.head), rest);
+                gaps::say_ways(&told, &line, merged.as_of, &format!(" --into {}", came.into), true, false);
+            }
+            _ => {
+                let sides: Vec<String> = merged.inputs.sides.iter().filter(|side| !matches!(side, Side::Member(_))).map(|side| side.address().to_string()).collect();
+                let sides = sides.join(" and ");
+                gaps::say(&told, &format!("it is open in the merge that was landed in {}, whose words {sides} has", came.into));
+                talk(format!("to settle it, write in {sides} what is to stand there, with the tools of skep-mcp (replace_text): words that you type are your own. To keep what stands there as it reads, merge {sides} by those tools: merge_compose, then merge_land with that choice"));
+            }
+        }
+        out.push(json!({"landed_in": came.into.to_string(), "gaps": gaps::unsettled_value(merged.as_of, &told)["gaps"]}));
+    }
+    Ok(out)
+}
+
+/// Returns the stop of a publication whose side brings an open gap of a merge of its own.
+///
+/// # Errors
+///
+/// [`tell_brought`]'s.
+fn stopped_at_a_side(telling: &Telling<'_>, merged: &Merged, brought: &[Came], typed: &Typed) -> Result<Stop, Stop> {
+    tell_brought(telling, merged, brought, typed)?;
+    Ok(gaps::stopped(vec!["nothing was published: a side of this merge was itself made by a merge, or quotes one, with a place that nobody has settled. Settle it there as is said above, then run this again".to_string()]))
+}
+
+/// Returns the mark of `into` where it is the landing of this very merge: the same head
+/// and the same side.
+///
+/// # Errors
+///
+/// The draft's reads', as this command says them.
+fn carried(board: &Board, token: &Token, into: &Address, merged: &Merged) -> Result<Option<MergeMarker>, Stop> {
+    let mark = gate::mark_of(board, Some(token), into).map_err(unsure)?;
+    let sides: Vec<String> = merged.inputs.sides.iter().map(Side::address).filter(|side| *side != into).map(ToString::to_string).collect();
+    Ok(mark.filter(|mark| mark.head == merged.inputs.head.to_string() && mark.sides == sides))
+}
+
+/// Faces what stands in the way of telling whether a gap is open: nothing was sent.
+fn unsure(unsure: gate::Unsure) -> Stop {
+    match unsure {
+        gate::Unsure::Unread(ended @ Refusal::SessionEnded(_)) => refused(ended, Step::Compose),
+        other => refused(Refusal::GapsUnknown(Box::new(other)), Step::Compose),
+    }
+}
+
+/// Returns the draft holding the merger's own earlier landing of the merge, its states
+/// ignored, where its record is of another key: a fork or a draft side moved since it.
+///
+/// `--into` reads the landing standing in the draft it names, whatever the merge landed in
+/// since; `--new` the merger's newest record of the merge naming a draft landing no
+/// take-back of theirs replaces, and lands in its draft, never a fresh one. A landing there
+/// says what it replaces.
+///
+/// # Errors
+///
+/// The records' reads', as this command says them.
+fn earlier_landing(board: &Board, token: &Token, asked: &Asked, landing: &Land, merged: &Merged, account: &str) -> Result<Option<Address>, Stop> {
+    let faced = |r| refused(r, landing.step());
+    Ok(match landing {
+        Land::Publish(_) => None,
+        Land::Into(into) => standing_landing(board, Some(token), &asked.kind, into, account)
+            .map_err(faced)?
+            .filter(|record| record.key() != merged.key && record.key().stateless() == merged.key.stateless())
+            .map(|_| into.clone()),
+        Land::New => landed_draft(board, Some(token), &asked.kind, &merged.key, account).map_err(faced)?.filter(|record| record.key() != merged.key).and_then(|record| match record.landed {
+            Some(RecordLanding::Draft { draft, .. }) => Some(draft),
+            _ => None,
+        }),
+    })
+}
+
+/// Returns `composed` as it is landed with `kept`, what the merger had settled in the draft
+/// before a side changed, and with the choices of this line laid over it.
+///
+/// # Errors
+///
+/// The stop of a choice that is not taken, nothing written; the composition's, as this
+/// command says it.
+fn with_what_was_settled(composed: &Merged, mut kept: gate::Carried, given: &[Given], by: &ResolvedBy) -> Result<Merged, Stop> {
+    if given.is_empty() {
+        return Ok(kept.laid(composed));
+    }
+    let faced = |r| refused(r, Step::Draft);
+    let reading = Reading::of(composed, kept.text.clone(), &Recorded::default()).map_err(faced)?;
+    let (answers, not_taken) = gaps::answers(reading.gaps(), given);
+    let settled: BTreeMap<usize, Placement> = kept.placed.iter().map(|(ix, (at, _))| (*ix, at.clone())).collect();
+    match (reading.relaid(&settled, &answers).map_err(faced)?, not_taken.first()) {
+        (Ok(relaid), None) => {
+            kept.text = relaid.text;
+            kept.placed.extend(relaid.placed.into_iter().map(|(ix, at)| (ix, (at, by.clone()))));
+            Ok(kept.laid(composed))
+        }
+        (Err(gap), _) | (_, Some(&gap)) => Err(not_laid(gap)),
+    }
+}
+
+/// Returns the stop of a choice that a draft which carries the merge does not take.
+fn not_laid(gap: GapId) -> Stop {
+    gaps::stopped(vec![format!("nothing was written: the choice at gap {} was not taken — it names no gap of this report, one the rules settled, a move, which a draft that carries the merge takes none of, or a choice that the gap has none of", gap.0)])
+}
+
+/// Lands the merge over `into`, a draft that carries it as `stood` read it, with the choices
+/// of this line laid at their gaps: what its words had settled stays settled, and every
+/// other edit of it stays.
+///
+/// # Errors
+///
+/// The stop of an answer that is not taken, nothing written; the reads' and the
+/// landing's, as this command says them.
+#[allow(clippy::too_many_arguments)]
+fn over_the_draft(board: &Board, merger: Merger<'_>, asked: &Asked, into: &Address, stood: &gate::Stood, earlier: bool, given: &[Given], telling: &Telling<'_>, typed: &Typed, line: &dyn Fn(&str) -> String, by: &ResolvedBy, mut report: Value) -> Result<(), Stop> {
+    let faced = |r| refused(r, Step::Draft);
+    let reading = stood.came.reading().map_err(faced)?;
+    let (answers, not_taken) = gaps::answers(reading.gaps(), given);
+    let mut placed = settled_there(stood, telling, into, by)?;
+    let settled: BTreeMap<usize, Placement> = placed.iter().map(|(ix, (at, _))| (*ix, at.clone())).collect();
+    let relaid = reading.relaid(&settled, &answers).map_err(faced)?;
+    let relaid = match (relaid, not_taken.first()) {
+        (Ok(relaid), None) => relaid,
+        (Err(gap), _) | (_, Some(&gap)) => return Err(not_laid(gap)),
+    };
+    placed.extend(relaid.placed.iter().map(|(ix, at)| (*ix, (at.clone(), by.clone()))));
+    let merged = stood.over_the_draft(relaid.text.clone(), &placed);
+    let stretches = replaced(board, Some(merger.token), into, &merged).map_err(faced)?;
+    let aside = if stretches.is_empty() { Vec::new() } else { telling.stretches(&stood.came.merged, into, &stretches).map_err(faced)? };
+    let landed = land(board, &merged, Landing::Draft { merger, into: Some(into.clone()), journal: asked.journal.clone() }).map_err(|r| refused_landing(r, Step::Draft, !given.is_empty()))?;
+    let named = (earlier || !stretches.is_empty()).then_some(stretches.as_slice());
+    say_landed(&merged, &landed, false, named);
+    gaps::say_aside(into, stood.as_of, &stretches, &aside, typed);
+    report["landed"] = landed_value(&merged, &landed, named);
+    if !aside.is_empty() {
+        report["landed"]["put_aside"] = gaps::aside_value(&stretches, &aside);
+    }
+    report["gaps"] = merged.record.to_value()["gaps"].clone();
+    let Landed::Draft { position, .. } = &landed else { return Ok(data_verbatim(report.to_string().as_bytes())?) };
+    let came = stood.came.landed_again(*position, relaid.text, &placed).as_chosen().map_err(faced)?;
+    tell_the_draft(&came, into, stood.as_of, telling, line, &mut report)?;
+    data_verbatim(report.to_string().as_bytes())?;
+    Ok(())
+}
+
+/// Returns each gap that the draft `into` has settled, by its place among the
+/// composition's, `by` whom where its words alone show it.
+///
+/// # Errors
+///
+/// The reads', as this command says them.
+fn settled_there(stood: &gate::Stood, telling: &Telling<'_>, into: &Address, by: &ResolvedBy) -> Result<BTreeMap<usize, (Placement, ResolvedBy)>, Stop> {
+    let faced = |r| refused(r, Step::Draft);
+    let reading = stood.came.reading().map_err(faced)?;
+    let states = told::states(telling.board, Some(telling.token), &stood.came, &reading, Some(into)).map_err(faced)?;
+    let settled = |(ix, state)| match state {
+        State::Settled { placed, by: whom } => Some((ix, (placed, whom.unwrap_or_else(|| by.clone())))),
+        State::Rule | State::Open => None,
+    };
+    Ok(states.into_iter().enumerate().filter_map(settled).collect())
+}
+
+/// Tells the gaps that are open in the draft `into`, which carries the merge `came`, read
+/// at `as_of`, and puts them into `report`; or says that none is.
+///
+/// # Errors
+///
+/// The reads' of the words, as this command says them.
+fn tell_the_draft(came: &Came, into: &Address, as_of: u64, telling: &Telling<'_>, line: &dyn Fn(&str) -> String, report: &mut Value) -> Result<(), Stop> {
+    let faced = |r| refused(r, Step::Draft);
+    let reading = came.reading().map_err(faced)?;
+    let states = told::states(telling.board, Some(telling.token), came, &reading, Some(into)).map_err(faced)?;
+    let open: Vec<Open<'_>> = states.iter().enumerate().filter(|(_, state)| **state == State::Open).map(|(ix, _)| Open::at(&reading, ix)).collect::<Result<_, _>>().map_err(faced)?;
+    if open.is_empty() {
+        if !states.iter().all(|state| *state == State::Rule) {
+            talk("every place of this merge is settled in the draft".to_string());
+        }
+        return Ok(());
+    }
+    let told = telling.tell(came, &reading, &open, Some(into), told::share(open.len())).map_err(faced)?;
+    gaps::say(&told, "the merge stands in the draft, and nothing is published with one left open");
+    gaps::say_ways(&told, line, as_of, &format!(" --into {into}"), true, false);
+    report["unsettled"] = gaps::unsettled_value(as_of, &told);
+    Ok(())
+}
+
+/// A version that holds a merge already.
+struct Public {
+    member: Address,
+    /// The position that it was made at.
+    at: u64,
+    /// The merge, its text the version's.
+    came: Came,
+}
+
+/// Returns the version of the merger's own that holds the merge `composed` composes, `None`
+/// where none does.
+///
+/// # Errors
+///
+/// The reads', as this command says them.
+fn found_public(board: &Board, token: &Token, asked: &Asked, account: &str, composed: &Merged) -> Result<Option<Public>, Stop> {
+    let token = Some(token);
+    let Some(side) = composed.inputs.sides.first() else { return Ok(None) };
+    let doc = &composed.inputs.doc;
+    let member = match side {
+        Side::Member(daughter) => gate::superseded_by(board, token, account, daughter),
+        Side::Draft { at, .. } => gate::went_in(board, token, doc, at),
+        Side::Fork(_) => Ok(None),
+    };
+    let Some(member) = member.map_err(unsure)? else { return Ok(None) };
+    let found = gate::of_version(board, token, account, &asked.kind, doc, side, &member).map_err(unsure)?;
+    Ok(found.map(|(came, at)| Public { member, at, came }))
+}
+
+/// Returns the report of a merge that `public` holds already, where the answer to the run
+/// that published it was lost: the version, and the merge's record, found or written now
+/// from what the version holds.
+///
+/// # Errors
+///
+/// The reads' and the record's, as this command says them.
+fn public_already(board: &Board, merger: Merger<'_>, asked: &Asked, public: Public, given: &[Given], by: &ResolvedBy) -> Result<Value, Stop> {
+    let faced = |r| refused(r, Step::Publish);
+    let token = Some(merger.token);
+    let Public { member, at, came } = public;
+    let gaps = came.merged.record.gaps.clone();
+    let answers = given.iter().filter_map(|one| gaps.iter().find(|gap| gap.id == one.gap()).map(|gap| (gap.id, one.answer(gap)))).collect();
+    let (merged, not_held) = came.as_published(board, token, &answers, by, &ResolvedBy::Unknown).map_err(faced)?;
+    let landed = record_published(board, &merged, merger, &member, at, asked.journal.as_ref(), &[]).map_err(faced)?;
+    say_landed(&merged, &landed, true, None);
+    if !not_held.is_empty() {
+        let numbers: Vec<String> = not_held.iter().map(|gap| gap.0.to_string()).collect();
+        talk(format!("not taken: the choice at gap {} — {member} is public and holds another; what it holds is on the record, and a next version changes it", numbers.join(", ")));
+    }
+    let mut report = report_of(&merged);
+    report["landed"] = landed_value(&merged, &landed, None);
+    report["not_taken"] = not_held.iter().map(|gap| gap.0).collect();
+    Ok(report)
 }
 
 impl Asked {
@@ -609,15 +1087,22 @@ impl Asked {
                 n.parse::<u32>().map_err(|_| Usage(format!("--retries: '{n}' is not a count")))?
             }
         };
-        let resolutions = c
+        let given = c
             .values("--resolve")
             .iter()
-            .map(|text| resolution(text, by))
+            .map(|text| match text.strip_suffix("=as_it_reads").and_then(|gap| gap.parse().ok()) {
+                Some(gap) if gap >= 1 => Ok(Given::AsItReads(GapId(gap))),
+                _ => resolution(text, by).map(Given::Choice),
+            })
             .collect::<Result<Vec<_>, _>>()?;
+        let as_of = match c.value("--as-of") {
+            Some(at) => Some(at.parse::<u64>().map_err(|_| Usage(format!("--as-of takes a position, the `as_of` of the report that the choices were read from, not `{at}`")))?),
+            None => None,
+        };
         let options = Options {
             dedup: !c.switch("--no-dedup"),
             retype: c.switch("--retype"),
-            resolutions,
+            resolutions: Vec::new(),
             retries,
         };
         let answers = Answers {
@@ -631,7 +1116,7 @@ impl Asked {
             None if c.switch("--new") => Some(Land::New),
             None => None,
         };
-        Ok(Asked { act: Act::Merge { doc, side, base, head, options, landing }, kind, journal })
+        Ok(Asked { act: Act::Merge { doc, side, base, head, options, given, as_of, landing }, kind, journal })
     }
 }
 
@@ -669,7 +1154,7 @@ fn resolution(text: &str, by: &ResolvedBy) -> Result<Resolution, Usage> {
     let malformed = || {
         Usage(format!(
             "--resolve: '{text}' is not <gap>=<choice> — the gap's number as the report counts it, `=`, then one of order:<side>,<side>..., \
-             after:<address>, before:<address>, keep:<side>, both, omit"
+             after:<address>, before:<address>, keep:<side>, both, omit, as_it_reads"
         ))
     };
     let (gap, choice) = text.split_once('=').ok_or_else(malformed)?;
@@ -736,7 +1221,8 @@ fn said(code: &str, detail: String) -> Stop {
 /// list, names the `--head` an earlier run of the merge composed on — the
 /// version before the head, which no merge's shot minted where the head is
 /// version 1, so none is named there — which finds the head and writes its
-/// record; and `fork_base_moved`, a fork landed into itself on another head
+/// record, and where this run named a choice, says that the page reads so
+/// already; and `fork_base_moved`, a fork landed into itself on another head
 /// than its source, names `--new`, which stages a fresh draft from the head
 /// and lands the merge there. And where this run named a `--resolve`
 /// (`resolved`), `supersede_refused` at `head_moved` says to compose again
@@ -762,6 +1248,8 @@ fn refused_landing(r: Refusal, step: Step, resolved: bool) -> Stop {
         );
     }
     match r {
+        // The merger chose, by a report of this very head, what the head has.
+        Refusal::HeadHolds { head } if resolved => said("head_holds", format!("by the choices of this line the page stays as it is: {head} reads so already — nothing was published, and there is nothing to publish; what was merged in stands where it is")),
         Refusal::LandingBegun { draft, position } => said(
             "landing_begun",
             format!(
@@ -1031,7 +1519,7 @@ fn say_composed(merged: &Merged) {
             .first()
             .map_or_else(|| "the side".to_string(), |s| side_named(s, None));
         talk(format!(
-            "{} place{} a choice: {} — resolve each with --resolve <gap>=<choice>, or land nothing and {side} stands",
+            "{} place{} a choice: {} — each is told below; settle none, and {side} stands",
             unsettled.len(),
             if unsettled.len() == 1 { " needs" } else { "s need" },
             named.join("; ")
@@ -1067,16 +1555,15 @@ fn say_looked(said: Option<&Said>, at: &Address) {
 ///
 /// It says what landed, or the daughter and the run that merges it with the
 /// new head ([`daughter_way_on`]); at the shot, each window part's answer,
-/// every default taken, every place kept once and every ispan retyped (the
+/// every place kept once and every ispan retyped (the
 /// merge record's §1.5, the lines of §6), and the claims the shot filed by
 /// their addresses; at a draft landing,
 /// the draft — the fresh one staged where the library answers it `staged` —
 /// and, where the board told a newer head, that a newer version was
 /// published since the merge was composed and the merge landed against the
 /// head it composed on, so a merge composed again includes it; and, where
-/// the landing went into the draft of the merger's earlier landing of the
-/// merge, the stretches it replaced, `stretches`, and the `--undo` under
-/// `kind` that puts them back. A landing `found` — made before this run's
+/// the landing went over what a draft held, the stretches it replaced,
+/// `stretches`. A landing `found` — made before this run's
 /// composition and found standing, nothing written now — is said as found:
 /// the version that already holds the merge, or the draft it already stands
 /// in.
@@ -1085,7 +1572,6 @@ fn say_landed(
     landed: &Landed,
     found: bool,
     stretches: Option<&[Replaced]>,
-    kind: &Address,
 ) {
     let doc = &merged.inputs.doc;
     match landed {
@@ -1099,8 +1585,7 @@ fn say_landed(
             for part in answers {
                 talk(answered_line(part));
             }
-            let defaults = default_lines(merged).into_iter().chain(dedup_lines(&merged.record));
-            for line in defaults.chain(retype_lines(&merged.record)) {
+            for line in dedup_lines(&merged.record).into_iter().chain(retype_lines(&merged.record)) {
                 talk(line);
             }
             talk("no links were published with this version — the links on its words stay where they were made".to_string());
@@ -1155,7 +1640,7 @@ fn say_landed(
                 ));
             }
             if let Some(stretches) = stretches {
-                talk(replaced_line(into, merged.as_of, stretches, kind));
+                talk(replaced_line(into, merged.as_of, stretches));
             }
         }
     }
@@ -1163,11 +1648,11 @@ fn say_landed(
 
 /// Returns the line naming what a landing replaced in `draft`.
 ///
-/// The landing went into the draft of an earlier landing of the merge, over
-/// what the draft held at `as_of` — that landing's words, and whatever was
-/// written in it since: edits, or another merge landed there — and
-/// `stretches` are positions of `draft` as it stood then.
-fn replaced_line(draft: &Address, as_of: u64, stretches: &[Replaced], kind: &Address) -> String {
+/// The landing went over what the draft held at `as_of`: words written in it,
+/// or an earlier landing's. `stretches` are positions of `draft` as it stood
+/// then. The lines that bring them back are printed behind this one
+/// ([`gaps::say_aside`]).
+fn replaced_line(draft: &Address, as_of: u64, stretches: &[Replaced]) -> String {
     if stretches.is_empty() {
         return format!("this landing replaced nothing of {draft}: the merge carries all it held at position {as_of}");
     }
@@ -1180,7 +1665,7 @@ fn replaced_line(draft: &Address, as_of: u64, stretches: &[Replaced], kind: &Add
         .collect();
     let n = stretches.len();
     format!(
-        "this landing replaced {n} stretch{} of {draft} as it stood at position {as_of} — the earlier landing's words and whatever was written in it since: {}; skep merge --undo {draft} --kind {kind} puts them back",
+        "this landing replaced {n} stretch{} of {draft} as it stood at position {as_of}: {}",
         if n == 1 { "" } else { "es" },
         named.join(", ")
     )
@@ -1355,7 +1840,7 @@ fn landed_value(merged: &Merged, landed: &Landed, stretches: Option<&[Replaced]>
 /// part a record named after its answer was given, else the head and one
 /// line per part with its pair, its origin and its answers; one line per
 /// answer that fits nothing or names words another answers; then the
-/// answers that stand and the defaults taken, nothing being published.
+/// answers that stand, nothing being published.
 fn owed_block(merged: &Merged, parts: &[WindowPart], misfits: &[Misfit], given: &[WindowPart]) -> String {
     let mut lines: Vec<String> = Vec::new();
     lines.extend(parts.iter().filter(|p| p.named_since).map(named_since_line));
@@ -1371,7 +1856,6 @@ fn owed_block(merged: &Merged, parts: &[WindowPart], misfits: &[Misfit], given: 
     }
     lines.extend(misfits.iter().map(misfit_line));
     lines.extend(given.iter().map(standing_line).filter(|line| !line.is_empty()));
-    lines.extend(default_lines(merged));
     lines.join("\n")
 }
 
@@ -1464,25 +1948,6 @@ fn published_line(merged: &Merged, member: &Address, claims: usize) -> String {
         Some(side) if claims > 0 => format!("published version {version} of {doc}, with its claim that version {} is superseded by it", version_name(&doc.to_string(), side)),
         _ => format!("published version {version} of {doc}"),
     }
-}
-
-/// Returns the lines naming every default the merge takes (§1.5, as the
-/// reveal lists them: kind, where, as placed).
-fn default_lines(merged: &Merged) -> Vec<String> {
-    merged.composed.gaps.iter().filter(|g| !g.settled).map(default_line).collect()
-}
-
-/// Returns the line naming one gap's default: its kind, where it stands
-/// ([`place_of`]) — at a `line` gap a removal meets, beside that removal —
-/// as placed.
-fn default_line(g: &Gap) -> String {
-    format!(
-        "left at its default: gap {} ({}) {}, placed {}",
-        g.id.0,
-        kind_name(g.kind),
-        place_of(g),
-        default_of(g)
-    )
 }
 
 /// Returns one gap needing a choice as the composition's talk names it.
@@ -1726,7 +2191,8 @@ fn default_of(gap: &Gap) -> String {
     // anchor — the same place — else nothing.
     let (own, other) = match &gap.placed {
         Placement::Order(sides) => return order(sides),
-        Placement::Omitted => return "omit".to_string(),
+        Placement::Omitted | Placement::Own => return "omit".to_string(),
+        Placement::Whole(side) => return format!("keep:{}", side.0),
         Placement::After => (("after", &gap.after), ("before", &gap.before)),
         Placement::Before => (("before", &gap.before), ("after", &gap.after)),
     };

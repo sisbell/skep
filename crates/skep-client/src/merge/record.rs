@@ -796,7 +796,9 @@ impl Record {
     /// anchor, so a gap placed `after` gives its `After` last and one placed
     /// `before` its `Before`. A `moves` gap, which has no anchors, is
     /// re-stated by its order alone — at one with spots the holder whose
-    /// placement M took (CM-I33).
+    /// placement M took (CM-I33). A gap placed `own` is re-stated as left out: its
+    /// words are the merger's, and no composition has them, so a landing that holds
+    /// such words verifies [`Verdict::Differs`] at them.
     pub fn options(&self) -> Options {
         let mut resolutions = Vec::new();
         for gap in &self.gaps {
@@ -816,7 +818,10 @@ impl Record {
                 Placement::Order(sides) => {
                     places.into_iter().chain([Choice::Order(sides.clone())]).collect()
                 }
-                Placement::Omitted => places.into_iter().chain([Choice::Omit]).collect(),
+                // Words of the merger's own are in no composition: the place is
+                // left empty for them.
+                Placement::Omitted | Placement::Own => places.into_iter().chain([Choice::Omit]).collect(),
+                Placement::Whole(side) => places.into_iter().chain([Choice::Whole(*side)]).collect(),
                 Placement::After | Placement::Before => places,
             };
             resolutions.extend(
@@ -897,14 +902,30 @@ pub struct Deduped {
     pub dropped: Vec<(SideIx, Ispan)>,
 }
 
-/// Returns one gap as the record spells it (§4, `gaps`).
-///
-/// A `moves` gap with spots carries `spots`, each `{side, after, before}`
-/// (CM-I33), and a `line` gap a lone removal meets carries `removed`, each
-/// `{side, after, before}` too (skep #1176); every other gap carries
-/// neither.
-fn gap_to_value(g: &Gap) -> Value {
-    let kind = match g.kind {
+/// Returns the choices that a merger made at `gaps`, as the text that names a write
+/// carries them: `!` and each gap's number with what was placed there. Nothing where
+/// the rules alone settled them, so a merge without a choice spells what it did.
+pub(super) fn choices_text(gaps: &[Gap]) -> String {
+    let chosen = gaps.iter().filter(|gap| !matches!(gap.resolved_by, None | Some(ResolvedBy::Rule)));
+    let spelled: Vec<String> = chosen.map(|gap| format!("{}={}", gap.id.0, placed_value(&gap.placed))).collect();
+    if spelled.is_empty() { String::new() } else { format!("!{}", spelled.join(",")) }
+}
+
+/// Returns how a gap was placed as the record and the reports spell it.
+pub fn placed_value(placed: &Placement) -> Value {
+    match placed {
+        Placement::Order(sides) => Value::from(sides.iter().map(|s| s.0).collect::<Vec<u8>>()),
+        Placement::After => Value::from("after"),
+        Placement::Before => Value::from("before"),
+        Placement::Omitted => Value::from("omitted"),
+        Placement::Whole(side) => json!({"whole": side.0}),
+        Placement::Own => Value::from("own"),
+    }
+}
+
+/// Returns a kind of gap as the record spells it.
+pub fn gap_kind(kind: GapKind) -> &'static str {
+    match kind {
         GapKind::Order => "order",
         GapKind::Anchor => "anchor",
         GapKind::Corner => "corner",
@@ -912,19 +933,28 @@ fn gap_to_value(g: &Gap) -> Value {
         GapKind::Collision => "collision",
         GapKind::Moves => "moves",
         GapKind::Line => "line",
-    };
-    let placed = match &g.placed {
-        Placement::Order(sides) => Value::from(sides.iter().map(|s| s.0).collect::<Vec<u8>>()),
-        Placement::After => Value::from("after"),
-        Placement::Before => Value::from("before"),
-        Placement::Omitted => Value::from("omitted"),
-    };
+    }
+}
+
+/// Returns one gap as the record spells it (§4, `gaps`).
+///
+/// A `moves` gap with spots carries `spots`, each `{side, after, before}`
+/// (CM-I33), and a `line` gap a lone removal meets carries `removed`, each
+/// `{side, after, before}` too (skep #1176); every other gap carries
+/// neither. `placed` is the order of the sides, `after`, `before`, `omitted`,
+/// `{whole: side}` where the place reads as one side reads it with text that
+/// another had taken out, or `own` where it holds words of the merger's own. No
+/// words are quoted, neither a side's nor the merger's (CHANGE-SETS-1067).
+fn gap_to_value(g: &Gap) -> Value {
+    let kind = gap_kind(g.kind);
+    let placed = placed_value(&g.placed);
     let resolved_by = match &g.resolved_by {
         None => Value::Null,
         Some(ResolvedBy::Rule) => Value::from("rule"),
         Some(ResolvedBy::Person) => Value::from("person"),
         Some(ResolvedBy::Agent) => Value::from("agent"),
         Some(ResolvedBy::Answer(a)) => Value::from(format!("answer:{a}")),
+        Some(ResolvedBy::Unknown) => Value::from("unknown"),
     };
     let ispans: Vec<Value> = g.ispans.iter().map(|(side, ispan)| side_ispan_to_value(*side, ispan)).collect();
     let mut gap = json!({
@@ -1005,6 +1035,8 @@ fn gap_from_value(v: &Value) -> Option<Gap> {
         Value::String(s) if s == "after" => Placement::After,
         Value::String(s) if s == "before" => Placement::Before,
         Value::String(s) if s == "omitted" => Placement::Omitted,
+        Value::String(s) if s == "own" => Placement::Own,
+        Value::Object(o) => Placement::Whole(side_ix(o.get("whole")?)?),
         _ => return None,
     };
     let resolved_by = match &v["resolved_by"] {
@@ -1012,6 +1044,7 @@ fn gap_from_value(v: &Value) -> Option<Gap> {
         Value::String(s) if s == "rule" => Some(ResolvedBy::Rule),
         Value::String(s) if s == "person" => Some(ResolvedBy::Person),
         Value::String(s) if s == "agent" => Some(ResolvedBy::Agent),
+        Value::String(s) if s == "unknown" => Some(ResolvedBy::Unknown),
         Value::String(s) => Some(ResolvedBy::Answer(parse_address(s.strip_prefix("answer:")?)?)),
         _ => return None,
     };
@@ -1302,10 +1335,40 @@ pub fn landing_record(
     marker: &MergeMarker,
     account: &str,
 ) -> Result<Option<Record>, Refusal> {
-    let reader = Reader::new(board, token, OnEnd::Rerun);
-    let mut own = linked_to(&reader, kind, draft, account, &marker.head)?;
+    landing_record_through(&Reader::new(board, token, OnEnd::Rerun), kind, draft, marker, account)
+}
+
+/// Returns the record that [`landing_record`] does, read through `reader`.
+///
+/// # Errors
+///
+/// [`landing_record`]'s.
+pub(super) fn landing_record_through(
+    reader: &Reader<'_>,
+    kind: &Address,
+    draft: &Address,
+    marker: &MergeMarker,
+    account: &str,
+) -> Result<Option<Record>, Refusal> {
+    let mut own = linked_to(reader, kind, draft, account, &marker.head)?;
     let at = marker.at.unwrap_or(u64::MAX);
     Ok(standing_for(&mut own, draft, marker, at)?.map(|f| f.record))
+}
+
+/// Returns the record that `account` wrote of `marker`'s landing in `draft`, whether that
+/// landing stands or was taken back since: what the merge left open when it was made.
+///
+/// # Errors
+///
+/// As [`landing_record`]'s.
+pub(super) fn written_of(reader: &Reader<'_>, kind: &Address, draft: &Address, marker: &MergeMarker, account: &str) -> Result<Option<Record>, Refusal> {
+    let mut own = linked_to(reader, kind, draft, account, &marker.head)?;
+    while let Some(found) = own.next_found()? {
+        if of_the_landing(&found, draft, marker, marker.at.unwrap_or(u64::MAX)) {
+            return Ok(Some(found.record));
+        }
+    }
+    Ok(None)
 }
 
 /// Returns `account`'s own record of the merge landing standing in `draft`.
@@ -1422,6 +1485,45 @@ pub(super) fn linked_to<'r, 'a>(
         _ => None,
     };
     Ok(NewestFirst::new(reader, own, floor))
+}
+
+/// Returns `account`'s own records of `kind` that are linked to any of `drafts`, newest
+/// first: what [`linked_to`] finds for one, for many drafts by one find and one read of
+/// their journal.
+///
+/// # Errors
+///
+/// As [`linked_to`]'s and [`NewestFirst::rest`]'s.
+pub(super) fn linked_to_any(reader: &Reader<'_>, kind: &Address, drafts: &[Address], account: &str) -> Result<Vec<Found>, Refusal> {
+    let mut own: Vec<Address> = Vec::new();
+    for some in drafts.chunks(frames::MAX_WIRE_LIST) {
+        let to: Vec<String> = some.iter().map(ToString::to_string).collect();
+        let links = reader.addrs_in_pages(&some[0], |cur| frames::window_ftt_any(&kind.to_string(), &to, cur, RECORD_LINKS_PAGE))?;
+        own.extend(links.iter().filter(|link| owned_by(link, account)).filter_map(|link| parse_address(link)));
+    }
+    NewestFirst::new(reader, own, None).rest()
+}
+
+/// Returns the record that [`standing_for`] does, among `own`, read newest first.
+///
+/// `own` can hold the records of other drafts. One of the same merge's landing in another
+/// draft names this draft's in `replaces`, and leaves it standing here all the same.
+pub(super) fn standing_among<'f>(own: &'f [Found], draft: &Address, marker: &MergeMarker, at: u64) -> Option<&'f Record> {
+    let mut replaced: Vec<&Address> = Vec::new();
+    for found in own {
+        if of_the_landing(found, draft, marker, at) && !replaced.contains(&&found.link) {
+            return Some(&found.record);
+        }
+        let elsewhere = match &found.record.landed {
+            Some(RecordLanding::Draft { draft: landed_in, .. }) => landed_in != draft,
+            Some(RecordLanding::Member { .. }) => true,
+            None => false,
+        };
+        if !elsewhere {
+            replaced.extend(&found.record.replaces);
+        }
+    }
+    None
 }
 
 /// Returns the record standing for `marker`'s landing in `draft`.

@@ -92,8 +92,8 @@ use skep_client::board::{
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::halt::Halt;
 use skep_client::merge::{
-    compose, compose_ispans, current, head_of, land, landed_draft, record_published, replaced, resume, undo, unwithdraw, verify, withdraw, Answers, GapKind, Inputs, Landed, Landing, Merger, NoUndo, Options, Record,
-    RecordLanding, Refusal, Replaced, Role, Ispan, IspanCounts, Side, SideAt, SideIx, SideState, SupersedeCause, Verdict,
+    compose, compose_ispans, current, head_of, land, landed_draft, record_published, replaced, resume, settle, undo, unwithdraw, verify, withdraw, Answers, GapKind, Inputs, Landed, Landing, Merger, NoUndo, Options, Record,
+    RecordLanding, Refusal, Replaced, Role, Ispan, IspanCounts, Merged, Resolution, ResolvedBy, Side, SideAt, SideIx, SideState, SupersedeCause, Verdict,
 };
 use skep_client::publication;
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
@@ -427,6 +427,14 @@ fn race_on(board: &Board, session: &Session<'_>, device: &HybridSigner, bare: &T
 /// base derived, the options the defaults, `kind` the record kind.
 fn merge_of(doc: &Address, head: &Address, sides: Vec<Side>, kind: &Address) -> Inputs {
     Inputs { doc: doc.clone(), head: head.clone(), base: None, sides, options: Default::default(), kind: kind.clone() }
+}
+
+/// Returns `merged` with every open gap settled by the agent as the composition laid it,
+/// each side's words kept: a merge that a shot publishes (CHANGE-SETS-1070).
+fn keeping_both(merged: Merged) -> Merged {
+    let open = merged.composed.gaps.iter().filter(|gap| !gap.settled);
+    let choices = open.map(|gap| Resolution { gap: gap.id, choice: settle::Answer::Both.choice(gap).expect("both are kept"), by: ResolvedBy::Agent }).collect();
+    merged.answered(choices).expect("composed with the choices")
 }
 
 /// ONE WHOLE MERGE: the race shape of the record's §9 — the base "the cat
@@ -1378,7 +1386,7 @@ fn a_shot_over_a_draft_changed_since_its_composition_is_refused_whole_and_lands_
     assert_eq!(w.position(), before, "nothing committed");
     assert_eq!(image(&w.board, &w.bare_token, &w.draft, 15), held, "the draft as it stood");
 
-    let merged = compose(&w.board, Some(&w.bare_token), &w.inputs()).expect("composed again");
+    let merged = keeping_both(compose(&w.board, Some(&w.bare_token), &w.inputs()).expect("composed again"));
     let landed = w.land(&merged).expect("landed");
     let Landed::Member { address: member, .. } = landed else { panic!("{landed:?}") };
     assert_eq!(member.to_string(), format!("{d}.3"));
@@ -2465,7 +2473,7 @@ fn a_merge_of_many_daughters_lands_on_the_trunk_with_its_record() {
         .collect();
     let kind = addr(&mint(&rig.board, &rig.bare, ACCOUNT, false));
     let inputs = merge_of(&d, &head, daughters.iter().cloned().map(Side::Member).collect(), &kind);
-    let merged = compose(&rig.board, Some(&token), &inputs).expect("composed");
+    let merged = keeping_both(compose(&rig.board, Some(&token), &inputs).expect("composed"));
     assert!(merged.key.text().len() > 256, "the premise: the key's text alone passes the cap, {} bytes", merged.key.text().len());
     assert_eq!(m_of(&merged), vec![rd(&d, 1, 4), rd(&d, 12, 4), rd(&d, 5, 3)], "the big cat");
     let merger = merger(&rig, &session);
@@ -2663,7 +2671,7 @@ fn a_version_begun_before_version_1_merges_over_the_documents_own_arrangement() 
     let drafted = compose(board, Some(&token), &inputs(Side::Draft { at: c.clone(), position: None })).expect("composed");
     assert_eq!(drafted.key.base, x, "C's base moved to X.1.1, which the board recorded against X");
     let merger = Merger::new(session.token(), session.account(), &device, &NO_KEYS);
-    let landed = land(board, &merged, Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
+    let landed = land(board, &keeping_both(merged.clone()), Landing::Shot { merger, draft: None, answers: Answers::default(), journal: None }).expect("landed");
     let Landed::Member { address: member, .. } = &landed else { panic!("{landed:?}") };
     assert_eq!(member.to_string(), format!("{x}.2"), "the trunk's next member");
     assert_eq!(read(board, Some(&token), &frames::retrieve_v(&member.to_string(), 1, 6))["items"][0]["content"], "abwxyz");

@@ -184,14 +184,14 @@ pub use addresses::origin_of;
 pub(crate) use addresses::ispans_of;
 pub(super) use addresses::{
     comps, content_prefix, daughter_of, is_trunk_member, last_component, next_trunk_member,
-    version_components,
+    trunk_of, version_components,
 };
 pub use correspondence::{mapped, mapped_image};
 pub(crate) use correspondence::{owners_records, records_of};
 pub use inputs::{Family, Inputs, Merged, Role, Side};
 pub(super) use join::{check_join, first_difference, first_word_difference};
 pub(crate) use reader::{session_ended, LostTakeBack, OnEnd, Reader};
-use reader::unread_row;
+pub(super) use reader::unread_row;
 pub(super) use readings::{check_shape, fence, read_shape, readable_of, values_for, values_of, Reading};
 pub(super) use refusal::stretches;
 pub use refusal::{NoUndo, Refusal};
@@ -302,10 +302,25 @@ pub fn compose(board: &Board, token: Option<&Token>, inputs: &Inputs) -> Result<
             return Err(Refusal::ForkBaseNamed { fork: fork.clone(), base: base.clone() });
         }
     }
-    let reader = Reader::new(board, token, OnEnd::Rerun);
+    composed(&Reader::new(board, token, OnEnd::Rerun), inputs, Reading::Composing)
+}
+
+/// Composes a merge that was landed, as it was composed for the landing: as of the
+/// position `past` where one of its sides changed since, and else as it stands.
+///
+/// # Errors
+///
+/// [`compose`]'s; [`Refusal::HistoryReclaimed`] where the board no longer holds that
+/// past state.
+pub(super) fn compose_landed(reader: &Reader<'_>, inputs: &Inputs, past: Option<u64>) -> Result<Merged, Refusal> {
+    composed(reader, inputs, past.map_or(Reading::Composing, Reading::Landed))
+}
+
+/// Composes `inputs` through `reader`, its reads made as `reading` says.
+fn composed(reader: &Reader<'_>, inputs: &Inputs, reading: Reading) -> Result<Merged, Refusal> {
     let readings = read_shape(
-        &reader,
-        Reading::Composing,
+        reader,
+        reading,
         &inputs.doc,
         &inputs.head,
         inputs.base.clone(),
@@ -313,7 +328,7 @@ pub fn compose(board: &Board, token: Option<&Token>, inputs: &Inputs) -> Result<
         &inputs.options,
     )?;
     let Readings {
-        at, base, maps, head_extent, owner, composed, families, arranged, head_minted, ..
+        at, base, base_image, maps, head_extent, owner, composed, held, families, arranged, head_minted,
     } = readings;
     // The record's sides: the head, then each side — a draft at P, the one
     // position it was read at, and a fork and a draft with their states.
@@ -353,7 +368,7 @@ pub fn compose(board: &Board, token: Option<&Token>, inputs: &Inputs) -> Result<
     // every record of the key was linked: no read of an older record.
     let head = Some(&inputs.head);
     let floor = || Ok(key.floor(head_minted));
-    let prior = record::current_among(&reader, &inputs.kind, &key, Some(&owner), head, floor)?;
+    let prior = record::current_among(reader, &inputs.kind, &key, Some(&owner), head, floor)?;
     Ok(Merged {
         inputs: inputs.clone(),
         composed,
@@ -367,6 +382,8 @@ pub fn compose(board: &Board, token: Option<&Token>, inputs: &Inputs) -> Result<
         prior,
         head_extent,
         maps,
+        base_image,
+        held,
         head_minted,
     })
 }

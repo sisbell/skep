@@ -701,7 +701,7 @@ fn a_named_base_beside_member_sides_is_checked_against_the_recorded_bases() {
         Err(Refusal::NamedBaseDisagrees { named: by_address.clone(), served: a(D) })
     );
     assert!(imaged(&dialer).is_empty(), "nothing imaged: {:?}", dialer.ops());
-    let merged = compose(&board, Some(&token()), &named(D)).expect("composed");
+    let merged = keeping_both(compose(&board, Some(&token()), &named(D)).expect("composed"));
     assert_eq!(merged.key.base, a(D));
     let session = sign_in(&board, &signer);
     land(&board, &merged, shot(&session, &signer)).expect("landed");
@@ -1845,8 +1845,8 @@ fn a_line_edge_reads_the_base_text_in_one_read_through_the_head() {
             "dedup {dedup}: the composition read an ispan at a time"
         );
     }
-    let merged = compose(board, Some(session.token()), &race_inputs()).expect("composed");
-    land(board, &merged, shot(&session, &signer)).expect("landed at the defaults");
+    let merged = keeping_both(compose(board, Some(session.token()), &race_inputs()).expect("composed"));
+    land(board, &merged, shot(&session, &signer)).expect("landed as it was laid");
     let record = current_record(board, &merged.key, "the record");
     assert_eq!(
         record.gaps.iter().map(|g| g.kind).collect::<Vec<_>>(),

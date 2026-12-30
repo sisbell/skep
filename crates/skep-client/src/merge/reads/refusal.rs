@@ -12,6 +12,8 @@ use skep_address::Address;
 
 use crate::halt::Halt;
 use crate::leak_gate::Stopped;
+use crate::merge::compose::GapId;
+use crate::merge::gate::{Came, Unsure};
 use crate::merge::windows::{Misfit, WindowPart};
 use crate::publication::SupersedeCause;
 
@@ -523,6 +525,20 @@ pub enum Refusal {
         /// The member the board names them published into (`site.addr`).
         member: Address,
     },
+    /// The merge has gaps that nobody settled, or one that a side of it was made by
+    /// has (CHANGE-SETS-1070): nothing was sent.
+    ///
+    /// An answer at each settles it, given in the call that publishes; a gap that a
+    /// side brings is settled in the draft that the side's own merge was landed in.
+    UnsettledGaps {
+        /// The numbers of the merge's own open gaps.
+        own: Vec<GapId>,
+        /// Each merge that a private side brings with a gap that is open in the text.
+        brought: Vec<Came>,
+    },
+    /// It cannot be told whether a side of the merge brings a gap that nobody settled:
+    /// nothing was sent (SP-14).
+    GapsUnknown(Box<Unsure>),
     /// The shot would publish the head again, superseding no daughter.
     ///
     /// The head, as the composition imaged it, holds the whole list the shot
@@ -804,6 +820,13 @@ impl fmt::Display for Refusal {
                 SupersedeCause::Duplicate => write!(f, "the board refused the supersession claim at entry {index} (supersede_refused, duplicate): the side is named twice — nothing was published"),
             },
             Refusal::AlreadyPublished { draft, member } => write!(f, "the words of {draft} were published as {member} while this merge was being sent (already_published) — nothing was published; run the merge again, which sends words already published by reference"),
+            Refusal::UnsettledGaps { own, brought } => {
+                let numbers: Vec<String> = own.iter().map(|gap| gap.0.to_string()).collect();
+                let own = if numbers.is_empty() { String::new() } else { format!(" at gap {}", numbers.join(", ")) };
+                let brought: Vec<String> = brought.iter().map(|came| format!(" in the merge landed in {}, which a side of this one holds", came.into)).collect();
+                write!(f, "nobody has chosen{own}{} — nothing was published", brought.join(" and"))
+            }
+            Refusal::GapsUnknown(unsure) => write!(f, "it cannot be told whether a side of this merge holds a merge with a place that nobody has chosen at: {unsure} — nothing was published"),
             Refusal::HeadHolds { head } => write!(f, "{head} already holds this merge, and the merge supersedes no daughter left: publishing it would mint a version identical to {head} — nothing was published; a merge already published whose record is not written is resumed on the head it was composed on"),
             Refusal::LandingBegun { draft, position } => write!(f, "this merge already landed in {draft} at position {position}, and its record is not written — nothing was staged or written, so the merge does not land twice; to go on, compose the merge again and land it naming {draft} (the command's --into {draft}), which runs every check again, sets the merged list as {draft}'s whole text again, replacing any edit made in {draft} since, and writes its record, or resume naming {draft}, which writes the record alone, keeping any edit made in {draft} since — save where the board has reclaimed position {position} and {draft} as it stands no longer holds the merged list, where the landing cannot be judged and resume writes nothing; to give it up, undo it naming {draft} (the command's --undo {draft}), which refuses history_reclaimed where the board has reclaimed the state before the landing, or discard {draft}"),
             Refusal::WindowPartsOwed { parts, misfits, .. } => {

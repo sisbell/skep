@@ -262,6 +262,12 @@ impl Match {
         Match { kind, place, secret: Secret::default(), whole: file, at: 0 }
     }
 
+    /// Returns the bytes that were found: the whole secret where its end was seen, for
+    /// whoever tells the words around it to strike them out.
+    pub(crate) fn value(&self) -> &[u8] {
+        self.whole.as_ref().unwrap_or(&self.secret).bytes()
+    }
+
     /// Returns the whole secret, which the owner's line is made over.
     pub(crate) fn whole(&self) -> Option<&Secret> {
         self.whole.as_ref()

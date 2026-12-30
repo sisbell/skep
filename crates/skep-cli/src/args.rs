@@ -515,7 +515,7 @@ const GRAMMAR: [Row<Command>; 29] = [
     Row {
         command: Command::Merge,
         operands: &[],
-        once: &["--doc", "--alternative", "--draft", "--base", "--fork", "--head", "--kind", "--journal", "--into", "--retries", "--undo", "--withdraw", "--withdrawal"],
+        once: &["--doc", "--alternative", "--draft", "--base", "--fork", "--head", "--kind", "--journal", "--into", "--retries", "--as-of", "--undo", "--withdraw", "--withdrawal"],
         repeated: &["--resolve", "--window", "--leave-out", "--keep-private"],
         switches: &["--publish", "--new", "--no-dedup", "--retype"],
         forms: &[
@@ -526,6 +526,8 @@ const GRAMMAR: [Row<Command>; 29] = [
             Form::Apart("--publish", "--into"),
             Form::Apart("--publish", "--new"),
             Form::Apart("--into", "--new"),
+            // The report that the choices of a line were read from.
+            Form::Within("--as-of", "--resolve"),
             // The window parts' answers are the shot's alone.
             Form::Within("--window", "--publish"),
             Form::Within("--leave-out", "--publish"),
@@ -718,20 +720,22 @@ usage: skep <command> [flags]
                the head and the side read at one position, the merged
                list and its gaps composed under the rules and reported as
                one JSON document on stdout; --publish lands it as the next
-               version with its record, asking first at every window part
-               of the merged text (no answer given for you), --into sets
-               a draft's whole text to the merged text in one write —
-               what the draft held is replaced, and --undo <draft> puts it
-               back while nothing else is written there (refused whole
-               where the draft changed since) — --new in a fresh draft
-               staged from the head, or in the draft your landing of this
-               merge stands in; a newer version published since is told;
-               --undo puts a draft back as it stood before a merge landed
-               in it (with --withdrawal it puts back the merge a
-               withdrawal took out), --withdraw takes the merge out of a
-               draft and keeps the words; a draft of another account is
-               refused (another account's fork goes as --fork); no person
-               door
+               version with its record once every gap has a choice (while
+               one is open nothing is published), asking first at every
+               window part of the merged text (no answer given for you),
+               --into sets a draft's whole text to the merged text in one
+               write — what the draft held is replaced and named, and
+               --undo <draft> puts it back while nothing else is written
+               there (refused whole where the draft changed since; a draft
+               that carries this merge already keeps what was written in
+               it) — --new in a fresh draft staged from the head, or in
+               the draft your landing of this merge stands in; a newer
+               version published since is told; --undo puts a draft back
+               as it stood before a merge landed in it (with --withdrawal
+               it puts back the merge a withdrawal took out), --withdraw
+               takes the merge out of a draft and keeps the words; a draft
+               of another account is refused (another account's fork goes
+               as --fork); no person door
   share        share a draft (--doc <D>) or your whole account
                (--whole-account) with ONE account (--to <account>); or
                --privash one draft: open it to every account on this
@@ -1113,15 +1117,23 @@ flags (a flag beats its env variable; a variable set empty is unset):
             publication publishes a record; what a merge makes public
             is its version and, at a published daughter, the claim
             riding its shot)  [--resolve <gap>=<choice>]... (a gap
-            is its number in the report of the same head, which a new
-            head numbers afresh; a choice: order:<side>,<side>...
-            after:<address>  before:<address>  keep:<side>  both
-            omit; a side is its index as the report numbers it)
+            that nobody settled is told with every choice it has and how
+            each reads; nothing is published while one is open: that ends
+            3. A choice: keep:<side> (the whole of what that side has
+            there)  both  order:<side>,<side>...  omit  as_it_reads
+            (what a draft that carries the merge has there now)
+            after:<address>  before:<address> (into a draft alone); a
+            side is its index as the report numbers it; words of your own
+            are put there with the tools, in the draft that --new makes)
+            [--as-of <P>] (the position of the report the choices were
+            read from, its as_of: a line that lands needs it, and takes
+            no choice where the head or a side has changed since)
             [--no-dedup]  [--retype]
             [--retries <n>]  [--publish, or --into <draft> (the draft's
-            whole text set to the merged text, what it held replaced:
-            --undo <draft> puts it back while nothing else is written
-            there), or --new];
+            whole text set to the merged text, what it held replaced and
+            named: --undo <draft> puts it back while nothing else is
+            written there, and restore after that; one that carries this
+            merge already keeps what was written in it), or --new];
             with none it composes and prints; at --publish each window
             part of the merged text is answered by name, none for you
             (the refusal lists them and exits 1, publishing nothing):

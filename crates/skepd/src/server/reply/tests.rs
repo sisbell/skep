@@ -43,6 +43,7 @@ fn every_transport_error_pairs_its_documented_name_with_its_documented_status() 
         (TransportError::BeyondHead, "beyond_head", 400),
         (TransportError::NotAPosition, "not_a_position", 400),
         (TransportError::MalformedAt, "malformed_at", 400),
+        (TransportError::MalformedKept, "malformed_kept", 400),
         (TransportError::MalformedChanges, "malformed_changes", 400),
         (TransportError::MalformedHttp, "malformed_http", 400),
         (TransportError::NoSuchEndpoint, "no_such_endpoint", 404),

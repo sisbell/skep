@@ -18,9 +18,10 @@ use skep_address::{document_of, validate, Address};
 use skep_arrangement::{trunk_of, Caller, Deposit};
 use skep_engine::types::{
     t_approval, t_binding, t_consumption_marker, t_correspondence, t_endorse, t_file_metadata,
-    t_grant, t_journal_designation, t_policy_link, t_rail_record, t_replaces, t_reply_approved,
-    t_reply_denied, t_reply_refused, t_request_board_carries_on, t_request_fresh,
-    t_steward_classification, t_successor_of, t_takedown, t_tree_state, IDENTITY_TYPES,
+    t_grant, t_journal_designation, t_judgment, t_landing_link, t_policy_link, t_rail_record,
+    t_replaces, t_reply_approved, t_reply_denied, t_reply_refused, t_request_board_carries_on,
+    t_request_fresh, t_steward_classification, t_successor_of, t_takedown, t_tree_state,
+    IDENTITY_TYPES,
 };
 use skep_febe::Op;
 use skep_identity::{
@@ -47,9 +48,10 @@ use skep_engine::World;
 /// same three credential kinds (a clone of the engine's one frozen
 /// instance, so the fold and the write path cannot disagree about a
 /// credential), widened beside them by the grants class and PUB-6.64's
-/// members. Read by [`retraction_class_refusal`] alone — the target's
+/// members. Read by [`retraction_class_refusal`] — the target's
 /// class, and through [`old_is_the_makers_own`] the class of a supersession
-/// claim's `old`; the fold and `deposits_credential_link` read
+/// claim's `old` — and by [`keeps_in_public`], which tells a client that asks
+/// what that refusal does; the fold and `deposits_credential_link` read
 /// [`IDENTITY_TYPES`] (`kind_of`, the I2 rule, takes none of these classes —
 /// a class here is never a credential there).
 ///
@@ -81,7 +83,11 @@ use skep_engine::World;
 /// other class (none is `3.102`). A file tree's two classes sit at their
 /// families' parents, `3.31` and `3.27`, so a snapshot, a piece, and each kind
 /// of name is a member by prefix; the tree's designation `3.28` is under
-/// neither, and its retraction lands.
+/// neither, and its retraction lands. A judgment's class sits at the
+/// judgments' parent `3.63.8` and a landing's links' at theirs, `3.67`, so
+/// every kind beneath each, numbered now or later, is a member by prefix
+/// (CHANGE-SETS-1088, CHANGE-SETS-1298); `3.63`'s other kinds and the links
+/// that lead from a change, `3.66`, are under neither.
 ///
 /// Adding a member of PUB-6.64's class is one `AuditClass` arm and one
 /// address in this list, and the refusal that reads them takes no edit where
@@ -122,10 +128,30 @@ fn write_types() -> &'static WriteTypes {
                 (AuditClass::Registration, t_approval().clone()),
                 (AuditClass::TreeState, t_tree_state().clone()),
                 (AuditClass::TreeName, t_file_metadata().clone()),
+                (AuditClass::Judgment, t_judgment().clone()),
+                (AuditClass::LandingLink, t_landing_link().clone()),
             ],
         )
     });
     &TYPES
+}
+
+/// Returns whether this build refuses to take back any link typed `ty` alone
+/// that stands in a published document.
+///
+/// It is what the board tells a client that asks before it writes for good
+/// (CHANGE-SETS-1417, CHANGE-SETS-1298): `WriteTypes::keeps_in_public` over
+/// the input the refusal itself reads ([`write_types`]), so the answer is
+/// what [`retraction_class_refusal`] does and not a list beside it. It is a
+/// fact of the build and reads no board: the rows a board holds say nothing
+/// of it, since a board served by an older build keeps the rows and not the
+/// refusal.
+///
+/// # Panics
+///
+/// Panics as [`write_types`] does.
+pub fn keeps_in_public(ty: &Address) -> bool {
+    write_types().keeps_in_public(ty)
 }
 
 /// Returns the supersession class's type address, M7's reserved ghost
@@ -202,9 +228,13 @@ fn supersedes_type() -> Address {
 ///   by address, so one retracted would vanish from a state that still names
 ///   it, while the names of a tree that keeps no state are its owner's to
 ///   retract. Both are read under the active view; what a retraction would
-///   break is what later links rest on. The supersession claim (`assert_sup`'s and
-///   `edit_link`'s, typed M7's supersedes ghost) is a member only where the
-///   claim's `new` — its `to`, single-denoted by the Df-DISC(ii) schema
+///   break is what later links rest on. A judgment and a landing's links are
+///   members on the home's key alone, in a published home and not in a private
+///   one (CHANGE-SETS-1087, CHANGE-SETS-1088, CHANGE-SETS-1298). They too are
+///   read under the active view: a landing may have gone by a judgment, and
+///   what a landing did is read off its links. The supersession claim
+///   (`assert_sup`'s and `edit_link`'s, typed M7's supersedes ghost) is a
+///   member only where the claim's `new` — its `to`, single-denoted by the Df-DISC(ii) schema
 ///   every stored claim keeps — is homed in a PUBLISHED document (the
 ///   wire-lane decision 3, RES-207's shape on the other end) *and* its
 ///   `old` — its `from` — is the claim's maker's own: a credential-typed
@@ -573,11 +603,11 @@ fn retraction_class_refusal(
     // The class's own token, chosen before entitlement is consulted. The
     // arms carrying keys of their own are three, each read off the class's
     // answer. The home's (RES-207, `AuditClass::requires_published_home` —
-    // the classification link, a file tree's states and its names): the
-    // link's own home published. The snapshot's
-    // (`AuditClass::requires_snapshot_in_home` — a file tree's names alone):
-    // a snapshot held in that same home, looked for only once the home is
-    // known to be published, so a private home costs no look. And the
+    // the classification link, a file tree's states and its names, a
+    // judgment, a landing's links): the link's own home published. The
+    // snapshot's (`AuditClass::requires_snapshot_in_home` — a file tree's
+    // names alone): a snapshot held in that same home, looked for only once
+    // the home is known to be published, so a private home costs no look. And the
     // endpoints' (`AuditClass::requires_published_new` — the
     // supersession claim alone, PUB-6.64): the home of the link the claim's
     // `to` denotes published, and the link its `from` denotes the claim's

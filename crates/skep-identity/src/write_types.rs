@@ -5,15 +5,17 @@
 //! binding, the takedown record and the policy link with their subtype
 //! rows by prefix, and the registration's request rows, answer rows and
 //! approval link, each at its own row (REG-1.44, REG-1.46) — and by a file
-//! tree's two, its states and its names, for the one question the write path
-//! asks that the fold does not: which refusal a `nullify`'s target class
-//! earns. It reads the fold's recognition — [`TypeAddrs::kind_of`] and
-//! [`single_address`], in `crate::shape` — and changes none of it; nothing
-//! here is fold state.
+//! tree's two, its states and its names, and by a judgment and a landing's
+//! links, for the one question the write path asks that the fold does not:
+//! which refusal a `nullify`'s target class earns. A client's question of the
+//! board, whether it keeps a type, is answered off the same input
+//! ([`WriteTypes::keeps_in_public`]). It reads the fold's recognition —
+//! [`TypeAddrs::kind_of`] and [`single_address`], in `crate::shape` — and
+//! changes none of it; nothing here is fold state.
 
-use skep_address::{is_prefix, subtree_of, Address, Span};
+use skep_address::{classify_spans, is_prefix, subtree_of, Address, Span, SpanRel};
 
-use crate::shape::{single_address, sole_span, CredentialKind, TypeAddrs};
+use crate::shape::{single_address, CredentialKind, TypeAddrs};
 
 /// PUB-6.64's members, the classes of link a `nullify` is refused at.
 ///
@@ -21,19 +23,22 @@ use crate::shape::{single_address, sole_span, CredentialKind, TypeAddrs};
 /// class's honored state there, so a `nullify` of one clears nothing. The
 /// others are read under the active view and stand on a ground of their own,
 /// which each says at its arm: a fact of its maker's past act
-/// ([`AuditClass::Supersession`], [`AuditClass::Correspondence`]), and what
+/// ([`AuditClass::Supersession`], [`AuditClass::Correspondence`]), what
 /// a published file tree's later states rest on ([`AuditClass::TreeState`],
-/// [`AuditClass::TreeName`]).
+/// [`AuditClass::TreeName`]), and what others went by in public
+/// ([`AuditClass::Judgment`], [`AuditClass::LandingLink`]).
 ///
 /// The list is the members' list and never the boundary. The next class is
 /// one arm here, with its [`AuditClass::requires_published_home`],
 /// [`AuditClass::requires_published_new`] and
-/// [`AuditClass::requires_snapshot_in_home`] answers, which the compiler
+/// [`AuditClass::requires_snapshot_in_home`] and
+/// [`AuditClass::known_by_a_repeated_type`] answers, which the compiler
 /// demands, and its entry in this type's own list of classes, which it does
 /// not; and an address at [`WriteTypes::new`], one or more, which refuses a
 /// builder that gives a class none. The refusal that reads them takes no edit
 /// where it reads the class's keys already. A class with a key of its own
-/// brings one more answer here and, in the refusal, the read that answers it.
+/// brings one more answer here and, in the refusal, the read that answers it;
+/// and [`AuditClass::kept_wherever_public`] has to read that key too.
 /// Which type address each class sits at is the caller's to supply (the
 /// commons ledger's numbers, pinned in the engine; M7's own reserved tumbler
 /// for the supersession claim) — this crate is parametric over them exactly
@@ -197,6 +202,31 @@ pub enum AuditClass {
     /// state of which stands yet, and its owner may retract its names; so
     /// may a private tree's.
     TreeName,
+    /// A judgment: what an account says of a sealed change or of an issue.
+    ///
+    /// It is a member only where the link's own home is published:
+    /// [`AuditClass::requires_published_home`] answers `true`
+    /// (CHANGE-SETS-1087, CHANGE-SETS-1088). The class sits at the judgments'
+    /// parent, so accepted, declined, asked, a link typed at the bare parent
+    /// and any kind numbered later are members by prefix (PUB-2863). It is
+    /// read under the active view, and the ground is that others went by it:
+    /// a landing may have gone by an accept, which must not be missing
+    /// afterwards. A judgment is corrected by a later one that names it. In a
+    /// private home it decides nothing, and its writer may retract it.
+    Judgment,
+    /// A landing's link: one that leads from the record of a landing, of a
+    /// change sent back or of a commit that leaves a landed change out.
+    ///
+    /// It is a member only where the link's own home is published:
+    /// [`AuditClass::requires_published_home`] answers `true`
+    /// (CHANGE-SETS-1298). The class sits at the one parent of these links
+    /// (CODE-ORGANIZATION-1208), so every kind beneath it is a member by
+    /// prefix, those numbered later among them. It is read under the active
+    /// view, and the ground is that which change landed, was sent back or was
+    /// taken back is read off these links: with one gone the fact would still
+    /// hold and nothing would say it. No later link corrects one: what a
+    /// landing did is taken back by a later act on the project.
+    LandingLink,
 }
 
 impl AuditClass {
@@ -210,7 +240,7 @@ impl AuditClass {
     /// [`AuditClass::requires_snapshot_in_home`], whose exhaustive matches
     /// are where a new class first fails to compile, so the class joins it in
     /// that edit.
-    const ALL: [AuditClass; 15] = [
+    const ALL: [AuditClass; 17] = [
         AuditClass::SuccessorOf,
         AuditClass::DelegatorEndorsement,
         AuditClass::ConsumptionMarker,
@@ -226,6 +256,8 @@ impl AuditClass {
         AuditClass::Registration,
         AuditClass::TreeState,
         AuditClass::TreeName,
+        AuditClass::Judgment,
+        AuditClass::LandingLink,
     ];
 
     /// Returns whether membership needs the link's own home published.
@@ -240,9 +272,11 @@ impl AuditClass {
     /// membership waits on the link's home.
     pub fn requires_published_home(self) -> bool {
         match self {
-            AuditClass::StewardClassification | AuditClass::TreeState | AuditClass::TreeName => {
-                true
-            }
+            AuditClass::StewardClassification
+            | AuditClass::TreeState
+            | AuditClass::TreeName
+            | AuditClass::Judgment
+            | AuditClass::LandingLink => true,
             AuditClass::SuccessorOf
             | AuditClass::DelegatorEndorsement
             | AuditClass::ConsumptionMarker
@@ -296,7 +330,9 @@ impl AuditClass {
             | AuditClass::Correspondence
             | AuditClass::Registration
             | AuditClass::TreeState
-            | AuditClass::TreeName => false,
+            | AuditClass::TreeName
+            | AuditClass::Judgment
+            | AuditClass::LandingLink => false,
         }
     }
 
@@ -331,8 +367,52 @@ impl AuditClass {
             | AuditClass::Supersession
             | AuditClass::Correspondence
             | AuditClass::Registration
-            | AuditClass::TreeState => false,
+            | AuditClass::TreeState
+            | AuditClass::Judgment
+            | AuditClass::LandingLink => false,
         }
+    }
+
+    /// Returns whether a type slot that names one type of this class again and
+    /// again is the class's too.
+    ///
+    /// Such a slot names no other type, and a search by the type finds the
+    /// link, so whoever reads a judgment takes it for one. A judgment and a
+    /// landing's link answer `true`: were it an ordinary link, its writer could
+    /// have others go by it and then take it back (CHANGE-SETS-1088,
+    /// CHANGE-SETS-1298). Every other class is known by a slot of one span
+    /// alone. Matched exhaustively with no wildcard, so a new class does not
+    /// compile until it answers.
+    pub fn known_by_a_repeated_type(self) -> bool {
+        match self {
+            AuditClass::Judgment | AuditClass::LandingLink => true,
+            AuditClass::SuccessorOf
+            | AuditClass::DelegatorEndorsement
+            | AuditClass::ConsumptionMarker
+            | AuditClass::JournalDesignation
+            | AuditClass::RailRecord
+            | AuditClass::StewardClassification
+            | AuditClass::Replaces
+            | AuditClass::Binding
+            | AuditClass::TakedownRecord
+            | AuditClass::PolicyLink
+            | AuditClass::Supersession
+            | AuditClass::Correspondence
+            | AuditClass::Registration
+            | AuditClass::TreeState
+            | AuditClass::TreeName => false,
+        }
+    }
+
+    /// Returns whether a published home alone makes a link of this class a
+    /// member.
+    ///
+    /// It is so where the class has no key but its home's: one that waits on
+    /// the link's ends or on a snapshot beside it is kept in some published
+    /// homes and not in others, so nobody can be told ahead of the write that
+    /// such a link will be kept.
+    pub fn kept_wherever_public(self) -> bool {
+        !self.requires_published_new() && !self.requires_snapshot_in_home()
     }
 }
 
@@ -470,9 +550,11 @@ impl WriteTypes {
 
     /// Returns the class of the target link a type slot belongs to, if any.
     ///
-    /// `Some` iff `ty` is exactly one span recognized as a class — a
-    /// credential type by [`TypeAddrs::kind_of`]'s frozen rule (`Equal` to
-    /// the type's own subtree, no subtypes), else the grant or the audit-view
+    /// `Some` iff `ty` is exactly one span recognized as a class, or that span
+    /// repeated where the class is known by it so
+    /// ([`AuditClass::known_by_a_repeated_type`]) — a credential type by
+    /// [`TypeAddrs::kind_of`]'s frozen rule (`Equal` to the type's own
+    /// subtree, no subtypes), else the grant or the audit-view
     /// class that the one address the slot names is at or under: the class's
     /// own type, or a subtype of it, the rule L10 states (commons-map.md:
     /// "hierarchy is prefix — one subtree span matches a type and its
@@ -481,16 +563,31 @@ impl WriteTypes {
     /// own T4-valid start — so a span across a class's subtree, or one
     /// containing it, names no address and is no member. The classes are
     /// prefix-free, so an address is at or under at most one of them. Any
-    /// other arity, and any slot whose address is under no class, answers
-    /// `None`: an ordinary link.
+    /// other arity, a slot of two types among them, and any slot whose address
+    /// is under no class, answers `None`: an ordinary link.
     ///
     /// `ty` is a borrowed walk of the slot, as on [`TypeAddrs::kind_of`], and
-    /// is walked once.
+    /// is walked once: to its second span at most, but for a class known by a
+    /// repeated type.
     pub fn target_class<'s>(&self, ty: impl IntoIterator<Item = &'s Span>) -> Option<TargetClass> {
-        // Arity once: every class — credential or not — is a one-span slot,
-        // so any other arity is an ordinary link, and the one span is what
-        // both rules below are asked about.
-        let span = sole_span(ty)?;
+        // The first span's class, then the arity: a slot that names two
+        // things is an ordinary link. A second span ends the walk for every
+        // class but those known by a repeated type, whose slot is read on to
+        // the first span that names another thing.
+        let mut spans = ty.into_iter();
+        let span = spans.next()?;
+        let class = self.class_of_span(span)?;
+        let alone = match class {
+            TargetClass::AuditView(audit) if audit.known_by_a_repeated_type() => {
+                spans.all(|next| classify_spans(span, next) == SpanRel::Equal)
+            }
+            _ => spans.next().is_none(),
+        };
+        alone.then_some(class)
+    }
+
+    /// Returns the class of the type slot that is `span` alone, if any.
+    fn class_of_span(&self, span: &Span) -> Option<TargetClass> {
         if let Some(kind) = self.credential.kind_of([span]) {
             return Some(TargetClass::Credential(kind));
         }
@@ -507,5 +604,22 @@ impl WriteTypes {
             .iter()
             .find(|(_, class_addr)| at_or_under(class_addr))
             .map(|(class, _)| TargetClass::AuditView(*class))
+    }
+
+    /// Returns whether every link typed `ty` alone is kept from retraction
+    /// wherever its home is published.
+    ///
+    /// It is what a client is told that asks the board before it writes
+    /// (CHANGE-SETS-1417). The class is [`WriteTypes::target_class`]'s, the
+    /// answer the refusal itself goes by, so the two cannot part. A
+    /// credential and a grant are kept under refusals of their own. A class
+    /// with a key beside its home's ([`AuditClass::kept_wherever_public`]) and
+    /// a type of no class answer `false`.
+    pub fn keeps_in_public(&self, ty: &Address) -> bool {
+        match self.target_class([&subtree_of(ty.tumbler())]) {
+            Some(TargetClass::Credential(_) | TargetClass::Grant) => true,
+            Some(TargetClass::AuditView(class)) => class.kept_wherever_public(),
+            None => false,
+        }
     }
 }

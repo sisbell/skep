@@ -10,7 +10,8 @@
 //! ground that a published file tree's later states rest on them and not on
 //! the view they are read under, a tree's snapshots and pieces where their
 //! home is published, and the names it gives its files where that home holds
-//! a snapshot too). Each cell ×
+//! a snapshot too; a judgment and a landing's links, on a ground of their
+//! own, are `kept_links.rs`'s). Each cell ×
 //! the caller classes the pack names: the OWNER (signed), a STRANGER (signed,
 //! non-entitled), the GUEST, and the BARE OWNER on a published home — plus
 //! the negative cell (the edition claim's owner retraction ADMITTED) and the

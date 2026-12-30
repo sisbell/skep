@@ -45,8 +45,8 @@ mod upload;
 
 pub use credential::{op_shape_refusal, precheck, DepositSpans, RecordSig};
 pub use plain::{
-    plain_admission, publication_base, publication_read_refusal, retract_class_refusal,
-    PublicationReadRefusal, RetractClassRefusal, RetractList,
+    keeps_in_public, plain_admission, publication_base, publication_read_refusal,
+    retract_class_refusal, PublicationReadRefusal, RetractClassRefusal, RetractList,
 };
 pub use registry::{
     deposits_registry_link, genesis_seeding_check, registry_admission, RegistryRefusal,
@@ -326,7 +326,7 @@ pub enum CredentialRefusal {
     NullifyNotRevocation,
     /// The nullify class's audit-view cell (PUB-6.64).
     ///
-    /// The target is of one of three sorts, and one code answers for all.
+    /// The target is of one of four sorts, and one code answers for all.
     ///
     /// * A class whose honored state the spec reads under the audit view: the
     ///   succession pair, the consumption marker, the journal designation, the
@@ -340,6 +340,9 @@ pub enum CredentialRefusal {
     /// * What a published file tree's later states rest on: its snapshots and
     ///   their pieces, where the link's own home is published, and the names
     ///   it gives its files, where that home holds a snapshot too.
+    /// * What others went by in public: a judgment of a sealed change or of an
+    ///   issue, and a landing's links, where the link's own home is published
+    ///   (CHANGE-SETS-1088, CHANGE-SETS-1298).
     ///
     /// The client splits the face by the target's type, which the owner can
     /// read. Token `nullify_audit_view` — the wire's (wire.md §Credential

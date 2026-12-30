@@ -126,6 +126,7 @@ pub const TRANSPORT_ERRORS: &[&str] = &[
     "beyond_head",
     "not_a_position",
     "malformed_at",
+    "malformed_kept",
     "malformed_changes",
     "malformed_http",
     "payload_too_large",

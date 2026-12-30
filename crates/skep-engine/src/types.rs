@@ -65,9 +65,16 @@
 //! [`t_file_metadata`], over the names a tree gives its files. The daemon's
 //! write path reads both, as two classes a `nullify` is refused at, each
 //! taking the kinds beneath its parent by prefix; no engine index reads
-//! them. They stand last in [`pins_outside_the_registry`], in that order.
+//! them. They follow those in [`pins_outside_the_registry`], in that order.
 //! No kind of either family is a pin: one would sit under its parent's
 //! prefix.
+//!
+//! A judgment's type and a landing's links join as two pins more, each a
+//! parent: [`t_judgment`], beside the code-link family's kinds and a parent
+//! of its own, and [`t_landing_link`]. The daemon's write path reads both as
+//! classes a `nullify` is refused at, each taking the kinds beneath it by
+//! prefix, so no kind of either is a pin. The links that lead from a change,
+//! `3.66`, are no pin: their maker may take one back.
 //!
 //! The registry's rows (REG-1.14, REG-1.15; commons-map's table of them)
 //! are `skep-registry`'s table, read through readers here —
@@ -413,7 +420,8 @@ pub fn t_succession_policy() -> &'static Address {
 /// the correspondence and the held removal, then the source-control rows:
 /// `marks`, `fixes`, `concerns` and `found-while`, then a file tree's two
 /// families: its states and its files' metadata, then the owner's line past
-/// the check for secrets — and the list is
+/// the check for secrets, then a judgment and a landing's links — and the
+/// list is
 /// the parent's domain as the engine sees it (REG-1.31). A pin that joins
 /// stands last, so the place of every pin before it holds. The three
 /// credential types stand
@@ -425,7 +433,7 @@ pub fn t_succession_policy() -> &'static Address {
 /// suite holds every pin of this list, and the three, to be an entry of
 /// that domain. The ledger's tests hold this list to be exactly the pins
 /// outside the registry's table but those three.
-pub fn pins_outside_the_registry() -> [&'static Address; 18] {
+pub fn pins_outside_the_registry() -> [&'static Address; 20] {
     [
         t_grant(),
         t_edition(),
@@ -445,6 +453,8 @@ pub fn pins_outside_the_registry() -> [&'static Address; 18] {
         t_tree_state(),
         t_file_metadata(),
         t_allow_line(),
+        t_judgment(),
+        t_landing_link(),
     ]
 }
 
@@ -688,6 +698,34 @@ pub fn t_tree_state() -> &'static Address {
 /// kind, and none is a pin.
 pub fn t_file_metadata() -> &'static Address {
     static ADDR: LazyLock<Address> = LazyLock::new(|| commons_type(27));
+    &ADDR
+}
+
+// ── a judgment and a landing's links ───────────────────────────────────────
+
+/// Returns the judgments' parent: `1.1.0.1.0.1.0.3.63.8`.
+///
+/// What an account says of a sealed change or of an issue, each a kind
+/// beneath this one: accepted, declined, asked (CHANGE-SETS-1081,
+/// CHANGE-SETS-1082). A `nullify` of one is refused where the link's own home
+/// is published (CHANGE-SETS-1088). The class is recognized by this address
+/// as a prefix, so it takes every kind, those numbered later among them, and
+/// none is a pin.
+pub fn t_judgment() -> &'static Address {
+    static ADDR: LazyLock<Address> = LazyLock::new(|| commons_subtype(&[63, 8]));
+    &ADDR
+}
+
+/// Returns the parent of a landing's links: `1.1.0.1.0.1.0.3.67`.
+///
+/// The links that lead from the record of a landing, of a change sent back
+/// or of a commit that leaves a landed change out, each a kind beneath this
+/// one (CODE-ORGANIZATION-1207, CODE-ORGANIZATION-1208). A `nullify` of one
+/// is refused where the link's own home is published (CHANGE-SETS-1298). The
+/// class is recognized by this address as a prefix, so it takes every kind,
+/// those numbered later among them, and none is a pin.
+pub fn t_landing_link() -> &'static Address {
+    static ADDR: LazyLock<Address> = LazyLock::new(|| commons_type(67));
     &ADDR
 }
 

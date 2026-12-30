@@ -38,10 +38,15 @@
 //! in a tree (commons-map decision 11 (a)) — `3.63` its parent, written by
 //! nothing, with six kinds under it, `3.63.1` fixes, `3.63.2` concerns,
 //! `3.63.3` tests, `3.63.4` explains, `3.63.5` guides and `3.63.6`
-//! found-while; `3.64` allow-line, the owner's line past the check for
+//! found-while, and beside them `3.63.8` judgment, a parent of its own with
+//! `3.63.8.1` accepted, `3.63.8.2` declined and `3.63.8.3` asked; `3.64`
+//! allow-line, the owner's line past the check for
 //! secrets, which `allow_line.rs` spells; and the own-work family, where an
 //! account's own private work on a file tree stands — `3.65` its parent,
-//! written by nothing, with `3.65.1` stages-for and `3.65.2` works-on.
+//! written by nothing, with `3.65.1` stages-for and `3.65.2` works-on; the
+//! links that lead from a change — `3.66` change-link their parent, with
+//! `3.66.1` for-tree; and the links that lead from the record of a landing —
+//! `3.67` landing-link their parent, with `3.67.1` sealed-for.
 //!
 //! **What it does not.** The reserved ordinals of `3.22` to `3.29` and
 //! `3.46` to `3.49`
@@ -54,7 +59,17 @@
 //! Nor at the two the map allocates with their pins held (commons-map
 //! decision 11 (d), (h)): `3.26` run-of, a run's record, pinned once the
 //! prototype has tried a run's document, and `3.63.7` uses, the code-link
-//! family's seventh kind, pinned only if a tool stores its links.
+//! family's seventh kind, pinned only if a tool stores its links. Nor at the
+//! kinds of `3.66` and `3.67` that no code writes yet: the comment over those
+//! rows names them, and each is numbered with the code that first writes it.
+//!
+//! **A row says nothing that may turn out false.** A board keeps a row as it
+//! was first given (LINK-TYPES-1021), whatever build serves it later. So no
+//! row of a judgment or of a landing's link says that the board refuses to take
+//! it back: an older build that serves the same rows does not, and in a
+//! private document no build does. The rows of these kinds say instead that
+//! the type stands alone in the link's type slot, which is what the board
+//! knows such a link by.
 //!
 //! **The endsets are said by role** (the commons map's standing rule "THE
 //! ENDSETS, BY ROLE" — F5, the owner 2026-10-27; the `3.27` family's rule
@@ -142,6 +157,19 @@ struct Spelling {
     purpose: &'static str,
     endsets: &'static str,
 }
+
+/// What each end of an accepted or a declined judgment holds: the two rows'
+/// endsets, one text, since the two are read and corrected alike
+/// (CHANGE-SETS-1082).
+///
+/// The seal is named as CHANGE-SETS-1083 has it, the words that say why as
+/// CHANGE-SETS-1084, and what the judgment corrects as CHANGE-SETS-1089.
+const OF_A_SEAL_OR_AN_ISSUE: &str =
+    "from: the words that say why, by the positions at which they stand; to: what is judged, and \
+     beside it each earlier judgment of the same account that this one corrects, by that link's \
+     own address. What is judged is, of a sealed change, the version that is the seal, by that \
+     version's own address and never by the edition's; of an issue, the issue's own document, by \
+     its own address and never by a version's or by words in it.";
 
 /// The rows, in path order.
 const SPELLINGS: &[Spelling] = &[
@@ -940,7 +968,7 @@ const SPELLINGS: &[Spelling] = &[
         endsets: "from: the account whose seat passes; to: the account that succeeds it.",
     },
     // ── the agentic tier (3.60–3.69): the built ones — 3.63.7 is kept for
-    //    `uses` and holds no row ─────────────────────────────────────────
+    //    `uses` and holds no row, and nothing stands at 3.62, 3.68, 3.69 ──
     Spelling {
         ordinals: &[60],
         name: "rail-record",
@@ -1005,6 +1033,44 @@ const SPELLINGS: &[Spelling] = &[
         purpose: "An issue was found while this work was being done.",
         endsets: "from: the issue's words (what was being done, who); to: the work, or the tree.",
     },
+    // A judgment (CHANGE-SETS-1081, CHANGE-SETS-1082): one type for a sealed
+    // change and for an issue, its three values kinds beneath it
+    // (LINK-TYPES-1300). A row says what the writer says, and never that it
+    // counts or what it does.
+    Spelling {
+        ordinals: &[63, 8],
+        name: "judgment",
+        purpose: "The judgments' parent: what an account says of a sealed change or of an issue, \
+                  and why — that it accepts it, that it declines it or, of a sealed change \
+                  alone, that it asks for another seal — each a kind under this one; a judgment \
+                  is typed at its kind, never at this parent.",
+        endsets: "from and to: as the rows under it say.",
+    },
+    Spelling {
+        ordinals: &[63, 8, 1],
+        name: "accepted",
+        purpose: "An account says that it accepts a sealed change, or an issue; this type stands \
+                  alone in the link's type slot, and beside another it makes no judgment.",
+        endsets: OF_A_SEAL_OR_AN_ISSUE,
+    },
+    Spelling {
+        ordinals: &[63, 8, 2],
+        name: "declined",
+        purpose: "An account says that it declines a sealed change, or an issue; this type stands \
+                  alone in the link's type slot, and beside another it makes no judgment.",
+        endsets: OF_A_SEAL_OR_AN_ISSUE,
+    },
+    Spelling {
+        ordinals: &[63, 8, 3],
+        name: "asked",
+        purpose: "An account asks for another seal of a sealed change, never of an issue; this \
+                  type stands alone in the link's type slot, and beside another it makes no \
+                  judgment.",
+        endsets: "from: the words that say why, and what to alter, by the positions at which they \
+                  stand; to: the version that is the seal judged, by that version's own address \
+                  and never by the edition's, and beside it each earlier judgment of the same \
+                  account that this one corrects, by that link's own address.",
+    },
     Spelling {
         ordinals: &[64],
         name: "allow-line",
@@ -1037,6 +1103,55 @@ const SPELLINGS: &[Spelling] = &[
                   words for that tree.",
         endsets: "from: the change's document, by its own address; to: the tree, by its own \
                   address.",
+    },
+    // The links that lead from a change (CHANGE-SETS-1185, CHANGE-SETS-1188).
+    // Two kinds have no number yet, and get one with the code that first
+    // writes them: `for-issue`, to an issue that the change is for, and
+    // `waits-for`, to another change that it waits for.
+    Spelling {
+        ordinals: &[66],
+        name: "change-link",
+        purpose: "The change links' parent: the links that lead from a change to its project, to \
+                  an issue that it is for and to another change that it waits for, these three \
+                  alone, each a kind under this one; a link is typed at its kind, never at this \
+                  parent.",
+        endsets: "from and to: as the rows under it say.",
+    },
+    Spelling {
+        ordinals: &[66, 1],
+        name: "for-tree",
+        purpose: "A change is found from its project by this link; what the change is for is read \
+                  from the change itself, and never from this link.",
+        endsets: "from: the change's edition, the document whose versions are its seals; to: the \
+                  project, a file tree; each by its document's own address, and never by a \
+                  version's or by words in it.",
+    },
+    // The links that lead from the record of a landing, of a change sent back
+    // or of a commit that leaves a landed change out (CODE-ORGANIZATION-1207,
+    // CODE-ORGANIZATION-1208). Four kinds have no number yet, and get one with
+    // the code that first writes them: from a landing's record, to a landing
+    // or a commit that it takes back, which leads from a commit's record too,
+    // and to a link that it ends; from the record of a change sent back, to
+    // what was sealed, and to a judgment that the record goes by.
+    Spelling {
+        ordinals: &[67],
+        name: "landing-link",
+        purpose: "The landing links' parent: the links that lead from the record of a landing, of \
+                  a change sent back or of a commit that leaves a landed change out, each a kind \
+                  under this one that says what the record was made for or goes by, and never \
+                  that it was done; a link is typed at its kind, never at this parent.",
+        endsets: "from and to: as the rows under it say.",
+    },
+    Spelling {
+        ordinals: &[67, 1],
+        name: "sealed-for",
+        purpose: "The record of a landing names what was sealed for this landing, and never says \
+                  by this link that it landed; this type stands alone in the link's type slot, \
+                  and beside another it makes no landing's link.",
+        endsets: "from: the first position of the landing's record, and any words in that record \
+                  that say why it was made, by the positions at which they stand; to: the \
+                  version that was sealed, by that version's own address and never by the \
+                  edition's.",
     },
     // ── the presentation tier (3.70–3.79): layout (LM 4/54) ─────────────
     Spelling {

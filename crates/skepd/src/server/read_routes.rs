@@ -1,6 +1,7 @@
 //! The read endpoints and their parsers.
 //!
-//! The endpoints are `/op-at`, `/health`, `/chain`, `/changes` and `/dump`.
+//! The endpoints are `/op-at`, `/health`, `/chain`, `/kept`, `/changes` and
+//! `/dump`.
 
 use std::num::NonZeroUsize;
 
@@ -20,6 +21,7 @@ use super::request::{at_most_once, query_pairs, sole_param};
 use super::{Daemon, HistoryDamageLine, JournalDamageSite};
 use crate::history::Unavailable;
 use skep_core::auth::key_set_of;
+use skep_core::auth::policy::keeps_in_public;
 use skep_core::codec::{check_keys, doc_metadata_reply, key_set_reply, DaemonOp, EntryReply};
 use crate::limits::{DEFAULT_CHANGES_LIMIT, MAX_CHANGES_LIMIT};
 use skep_core::commits::{ChangesAnswer, ChangesQuery, FeedClass};
@@ -330,6 +332,38 @@ impl Daemon {
         }
     }
 
+    /// Answers `GET /kept?type=T`: whether this board keeps a link of a type.
+    ///
+    /// The answer, `{"kept_in_public": <bool>, "type": "<T>"}`, is `true`
+    /// where the board refuses every retraction of a link that names `T`
+    /// alone in its type slot and stands in a published document. Whoever is
+    /// about to write a link that has to stand for good asks it first
+    /// (CHANGE-SETS-1417, CHANGE-SETS-1298). A path of its own, because a
+    /// build that has no such refusal then answers `no_such_endpoint`, which
+    /// nobody takes for a yes.
+    ///
+    /// It is the refusal's own class table that answers
+    /// ([`keeps_in_public`]), a fact of the build: nothing of the board is
+    /// read and nothing is written, so it is token-blind and class-invariant,
+    /// and it answers alike before the claim and where the type's row is not
+    /// written yet. The type is named back, so that an answer says of itself
+    /// what was asked. No cache may store the answer: a yes kept past a
+    /// change of the build would be one that no board gives.
+    pub(super) fn get_kept(&self, query: Option<&str>) -> Reply {
+        let mut reply = match kept_type_param(query) {
+            Ok(ty) => Reply::json(
+                200,
+                obj(vec![
+                    ("kept_in_public", Value::Bool(keeps_in_public(&ty))),
+                    ("type", Value::String(ty.to_string())),
+                ]),
+            ),
+            Err(detail) => refuse(TransportError::MalformedKept, Some(&detail)),
+        };
+        reply.headers.push(("Cache-Control", "no-store"));
+        reply
+    }
+
     /// Answers `GET /changes`: the delta read.
     ///
     /// The route is `GET /changes?since=N[&limit=K][&under=P][&drafts=true]`
@@ -576,6 +610,19 @@ fn dump_at_param(query: Option<&str>) -> Result<Option<Seq>, String> {
 fn chain_at_param(query: Option<&str>) -> Result<Seq, String> {
     at_param(query)?
         .ok_or_else(|| String::from("missing parameter 'at'; the one /chain parameter is at=<position>"))
+}
+
+/// Parses the `/kept` query: exactly `type=<address>`, required.
+///
+/// # Errors
+///
+/// [`sole_param`]'s refusals, an absent `type`, and a value the codec's
+/// address grammar refuses.
+fn kept_type_param(query: Option<&str>) -> Result<skep_address::Address, String> {
+    let ty = sole_param(query, "type")?.ok_or_else(|| {
+        String::from("missing parameter 'type'; the one /kept parameter is type=<address>")
+    })?;
+    skep_core::codec::wire_address(ty).map_err(|e| format!("type: {e}"))
 }
 
 #[cfg(test)]

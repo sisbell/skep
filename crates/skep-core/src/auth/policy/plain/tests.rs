@@ -1121,6 +1121,126 @@ fn a_trees_states_are_kept_in_a_published_home_and_retracted_in_a_private_one() 
     }
 }
 
+/// Every type at which a judgment or a landing's link is kept: each kind, the
+/// parent itself, and a number beneath it that has no row yet.
+const JUDGMENTS_AND_LANDINGS_LINKS: [&str; 8] =
+    ["63.8", "63.8.1", "63.8.2", "63.8.3", "63.8.4", "67", "67.1", "67.2"];
+
+/// Checks that a judgment and a landing's link are permanent in a published
+/// home, and their writer's to retract in a private one.
+///
+/// Each kind is asked, the bare parent, and a kind that has no number yet
+/// (CHANGE-SETS-1087, CHANGE-SETS-1088, CHANGE-SETS-1298). Where the link
+/// stands in public its writer is refused wherever the retraction would stand:
+/// beside it, in another published document, in a private one. Where it stands
+/// in private nothing answers, a retraction filed in public among them. A
+/// stranger is answered nothing at either. The links that lead from a change
+/// and the kinds beside a judgment are ordinary links in both homes.
+#[test]
+fn a_judgment_and_a_landings_link_are_kept_in_public_and_retracted_in_private() {
+    let board = TwoAccounts::open();
+    board.claim();
+    let (maker, other) = (board.maker.0, board.other.0);
+    let elsewhere = board.mint(true);
+    for (path, kept) in JUDGMENTS_AND_LANDINGS_LINKS
+        .map(|path| (path, true))
+        .into_iter()
+        .chain(["66", "66.1", "66.2", "63", "63.1", "63.7", "63.9", "68"].map(|path| (path, false)))
+    {
+        for (home, public) in [(&board.home, true), (&board.draft, false)] {
+            let link = board.typed_link(home, path);
+            let answer = (kept && public).then_some(CredentialRefusal::NullifyAuditView);
+            for filed in [&board.home, &elsewhere, &board.draft] {
+                assert_eq!(
+                    board.nullify_answer(filed, &link, maker),
+                    answer,
+                    "3.{path} in {home}: its writer filing in {filed}"
+                );
+            }
+            for filed in [home, &board.other_home] {
+                assert_eq!(
+                    board.nullify_answer(filed, &link, other),
+                    None,
+                    "3.{path} in {home}: a stranger filing in {filed}"
+                );
+            }
+        }
+    }
+}
+
+/// Checks that a client is told of a type what the refusal does with it.
+///
+/// Each type is asked of [`keeps_in_public`] and, by its writer, of the
+/// refusal at a link of it in a published home: the two agree at a judgment
+/// and at a landing's links, at each kind, the parent and a kind with no
+/// number yet, and at the types beside them (CHANGE-SETS-1417).
+#[test]
+fn what_a_client_is_told_of_a_type_is_what_the_refusal_does() {
+    let board = TwoAccounts::open();
+    board.claim();
+    let ask = |path: &str| {
+        keeps_in_public(&crate::codec::wire_address(&format!("1.1.0.1.0.1.0.3.{path}")).expect("a type"))
+    };
+    for path in JUDGMENTS_AND_LANDINGS_LINKS {
+        assert!(ask(path), "3.{path} is kept");
+    }
+    for path in ["66", "66.1", "63", "63.1", "5", "14", "28", "56", "64", "65.1", "27.1"] {
+        assert!(!ask(path), "3.{path} is not");
+    }
+    for path in JUDGMENTS_AND_LANDINGS_LINKS.into_iter().chain(["66.1", "63.1", "5", "14", "28", "31.1", "42.2", "61", "27.1"]) {
+        let home = board.mint(true);
+        let link = board.typed_link(&home, path);
+        assert_eq!(
+            board.nullify_answer(&home, &link, board.maker.0).is_some(),
+            ask(path),
+            "3.{path}: the answer is the refusal's"
+        );
+    }
+    assert!(!keeps_in_public(&supersedes_type()), "a claim waits on its two ends");
+}
+
+/// Checks that a publication's two lists keep a published judgment and a
+/// published landing's link as a `nullify` does.
+///
+/// Each type is named behind an entry that passes, a link that leads from a
+/// change: in public it is refused `audit_view` at its own index in `retract`
+/// and in the rider, and in private it passes in both.
+#[test]
+fn a_publication_that_retracts_a_judgment_or_a_landings_link_is_refused_at_the_entry() {
+    use crate::auth::policy::{retract_class_refusal, RetractClassRefusal, RetractList};
+    use crate::auth::CredentialLock;
+
+    let board = TwoAccounts::open();
+    board.claim();
+    let lock = CredentialLock::new();
+    let judged = |retract: Vec<Address>, originals: Vec<Address>| {
+        let op = publication_retracting(retract, originals);
+        let snap = board.engine.kernel().snapshot();
+        retract_class_refusal(&lock.read(), snap.world(), &op, board.maker.0)
+    };
+    for published in [true, false] {
+        let home = board.mint(published);
+        let passes = board.typed_link(&home, "66.1");
+        for path in JUDGMENTS_AND_LANDINGS_LINKS {
+            let link = board.typed_link(&home, path);
+            let refused = |list: RetractList| {
+                published.then_some(RetractClassRefusal { list, index: 1, cause: "audit_view" })
+            };
+            let entries = || vec![passes.clone(), link.clone()];
+            assert_eq!(
+                judged(entries(), vec![]),
+                refused(RetractList::Retract),
+                "3.{path}, published {published}: `retract`"
+            );
+            assert_eq!(
+                judged(vec![], entries()),
+                refused(RetractList::Originals),
+                "3.{path}, published {published}: `originals`"
+            );
+        }
+    }
+}
+
 /// Checks that a tree's names are permanent where their published home holds
 /// a snapshot, and nowhere else.
 ///
@@ -1309,6 +1429,8 @@ fn the_write_path_input_recognizes_every_pinned_class() {
         (AuditClass::Correspondence, t_correspondence()),
         (AuditClass::TreeState, t_tree_state()),
         (AuditClass::TreeName, t_file_metadata()),
+        (AuditClass::Judgment, t_judgment()),
+        (AuditClass::LandingLink, t_landing_link()),
     ] {
         assert_eq!(
             types.target_class(&unit(addr)),

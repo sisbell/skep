@@ -44,7 +44,8 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   `plain_admission` and, behind it, `retract_class_refusal`
   (`RetractClassRefusal`, `RetractList` — the `retract` list's entries and
   the `originals` rider's, each judged as the `nullify` of its target would
-  be); `precheck` with `RecordSig`, `DepositSpans` (`of`,
+  be), with `keeps_in_public`, which tells of a type whether that refusal
+  keeps every published link of it; `precheck` with `RecordSig`, `DepositSpans` (`of`,
   `deposit`) and `op_shape_refusal`; `publication_read_refusal`
   (`PublicationReadRefusal`: the price's five read terms, their total and
   budget, the budget its homes × entries are held to alone, and the staged

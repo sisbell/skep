@@ -816,6 +816,27 @@ fn doc_shows_a_file_trees_links_and_names_the_two_kept_from_retraction() {
     assert!(!kept.contains("3.28`"), "and not in it");
 }
 
+/// Checks that the document lists a judgment and a landing's links among what
+/// is kept from retraction, and says what of them is not kept.
+///
+/// The `nullify` class's list names both parents. What stands outside it
+/// names both in a private home, the links that lead from a change, and a
+/// link whose type slot names two types.
+#[test]
+fn doc_names_a_judgment_and_a_landings_links_among_the_kept() {
+    use skep_engine::types::{t_judgment, t_landing_link};
+
+    let kept = prose("\n   * `nullify_audit_view`:", &["\n   OUTSIDE the list"]);
+    let outside = prose("\n   OUTSIDE the list", &["\n\n"]);
+    for class in [t_judgment(), t_landing_link()] {
+        assert!(kept.contains(&format!("`{class}`")), "the class's list names {class}");
+    }
+    assert!(!kept.contains("3.66"), "a change's links are not in it");
+    for words in ["a judgment or a landing's link in a private home", "`…3.66`", "names two types"] {
+        assert!(outside.contains(words), "outside the list stands {words:?}: {outside}");
+    }
+}
+
 /// The `new_id` bound is one number in two places, the `delegate` entry and
 /// the codec's parse. The first backticked number of two or more digits in
 /// the entry is read out, checked to be 2^53 − 1, and handed to the codec:

@@ -45,6 +45,7 @@ codes).
 | `POST /op-at`    | One **read** frame answered as of a committed position (§Reading history). |
 | `GET /health`    | Liveness, current log position, and the head commit's time. |
 | `GET /chain`     | The commit chain's value as of a committed position, `?at=N` (§Reading history). |
+| `GET /kept`      | Whether the board refuses to take back a published link of a type, `?type=T` (§The other endpoints). |
 | `GET /events`    | Server-sent stream of committed positions (§The commit stream). |
 | `GET /changes`   | The pull delta feed of committed writes, masked at the presented token's class (§The change feed). |
 | `POST /blob/upload` | Create a blob upload, the PUT, declaring its length, with or without its first bytes. `GET` on the same path is the deposit read (§Media). |
@@ -300,7 +301,8 @@ a handler that failed. This may change.
 The fetch's admitted answer carries two more still:
 `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`
 (§Media, THE FETCH). `GET /events` carries its own
-`Cache-Control: no-cache` (§The commit stream).
+`Cache-Control: no-cache` (§The commit stream), and `GET /kept` its own
+`Cache-Control: no-store` (§The other endpoints).
 
 `OPTIONS` on any known path answers the preflight, the session endpoints
 included:
@@ -700,6 +702,7 @@ own rejection document (§Media, THE FETCH):
 | 400    | `beyond_head`               | the position exceeds the committed head (carries `head`) |
 | 400    | `not_a_position`            | the number is not a committed position (carries `nearest`) |
 | 400    | `malformed_at`              | the `/dump` or `/chain` query isn't `at=<position>` (`/chain` requires it) |
+| 400    | `malformed_kept`            | the `/kept` query isn't `type=<address>` |
 | 400    | `malformed_changes`         | the `/changes` query isn't `since=<position>` with an optional in-range `limit`, an optional dotted-decimal `under`, and an optional `drafts=true|false`. Or its `limit` names a page that would pass the page byte budget; it carries `budget` and `fits` (§The change feed) |
 | 400    | `malformed_http`            | the request is not the HTTP subset skepd speaks (bad head, chunked body, a body cut short), or is not delivered within its deadlines (§Transport) |
 | 404    | `no_such_endpoint`          | unknown path (including `/dump` on a build without `observe` and `/` on a build without `client`) |
@@ -2972,12 +2975,15 @@ the actor resolves:
      and the target.
      <!-- design: asked LINK-TYPES supersedes-and-replaces D3 -->
    * `nullify_audit_view`: the target is of a class listed here. Each is
-     kept from retraction on one of three grounds. Most are read under the
+     kept from retraction on one of four grounds. Most are read under the
      AUDIT view, where a retraction would change nothing. A supersession
      claim and a correspondence record are facts of their owner's own past
      act. A published file tree's states and names are what its later
-     states rest on. The token reaches the owner of BOTH the record's home
-     and the target. The classes:
+     states rest on. A published judgment and a landing's links are for
+     good, since others go by them: a landing may have gone by the
+     judgment, and what a landing did is read off its links. The token
+     reaches the owner of BOTH the record's home and the target. The
+     classes:
      - the succession pair: `successor-of` `1.1.0.1.0.1.0.3.59` and the
        delegator endorsement (`endorse`, `1.1.0.1.0.1.0.3.42`);
      - the consumption marker (`1.1.0.1.0.1.0.3.91`) and the journal
@@ -3003,6 +3009,18 @@ the actor resolves:
        their subtype rows by prefix, where the LINK's OWN HOME is published
        and holds a snapshot. A home holds one where a link typed `…3.31` or
        `…3.31.1` is homed there, retracted or not. A piece alone is none;
+     - a judgment of a sealed change or of an issue
+       (`1.1.0.1.0.1.0.3.63.8`) with its subtype rows by prefix, accepted
+       `…3.63.8.1`, declined `…3.63.8.2` and asked `…3.63.8.3`, where the
+       LINK's OWN HOME is published. What corrects one is a later judgment
+       of the same account that names it, in its `to`, beside what is
+       judged;
+     - a landing's links (`1.1.0.1.0.1.0.3.67`), which lead from the record
+       of a landing, of a change sent back or of a commit that leaves a
+       landed change out, with their subtype rows by prefix, sealed-for
+       `…3.67.1`, where the LINK's OWN HOME is published. No later link
+       corrects one. What a landing did is taken back by a later act on the
+       project, as the landing of a revert, and the link stays;
      - the SUPERSESSION CLAIM, `assert_sup`'s and `edit_link`'s, typed
        `1.1.0.1.0.1.0.1.4`, where both of these hold:
        - its `new` (its `to`, one address) is homed in a PUBLISHED
@@ -3025,9 +3043,22 @@ the actor resolves:
    * a draft-homed classification link;
    * a snapshot, a piece or a name link in a private home, whatever that
      home holds;
+   * a judgment or a landing's link in a private home;
+   * the links that lead from a change (`…3.66`), for-tree `…3.66.1` among
+     them, in any home;
    * a name link in a home that holds no snapshot;
    * a file tree's designation (`…3.28`);
-   * any other supersession claim.
+   * any other supersession claim;
+   * a link whose type slot names two types or more, whichever they are.
+     The board knows a class by a slot of ONE address. So a link typed a
+     judgment AND another type is found by a search for either, and its
+     owner can take it back. Whoever writes a link that has to stay names
+     its type once and alone. A judgment or a landing's link whose slot
+     names its ONE type twice names no other, and is kept all the same.
+
+   A class whose rows are members by prefix takes a type beneath it that
+   has no row yet as well. `GET /kept` answers for one type, before
+   anything is written (§The other endpoints).
 
    ONE code covers the list; a client splits the face by the target's
    type, which the owner can read.
@@ -4938,6 +4969,9 @@ rows is refused `nullify_audit_view` (§Credential refusals):
 - the registration's records, each at its own address: `…3.54.1.1`,
   `…3.54.1.2`, `…3.54.2.1`, `…3.54.2.2`, `…3.54.2.3` and `…3.54.4`.
 
+The classes outside the registry's rows, a judgment and a landing's links
+among them, are listed there alone.
+
 The owner's line is not a member. Its owner's own `nullify` lands, and
 the line lets nothing pass from then on, nor does one that it replaced.
 The endpoint is not a member. Its org's own `nullify` lands, and the
@@ -4979,7 +5013,11 @@ Records that retraction does not end:
 
 - A `nullify` of a grant-typed link is refused `nullify_not_revocation`.
 - A `nullify` of a link of an audit-view class is refused
-  `nullify_audit_view`. §Credential refusals, item 5, lists the classes.
+  `nullify_audit_view`. §Credential refusals, item 5, lists the classes,
+  each with the homes it is kept in: the published judgments and the
+  published links of a landing are among them.
+- `GET /kept` says of a type, ahead of the write, whether a published link
+  of it can be taken back (§The other endpoints).
 - These two answer only the link's owner. Anyone else meets
   `not_owner`.
 - A `publish` `retract` entry naming a credential, grant or audit-view
@@ -6219,11 +6257,11 @@ Every event has this framing (`data` is compact JSON, the position alone):
 <!-- wire: sse commit_event -->
 ```
 event: commit
-data: {"log_position":481}
+data: {"log_position":505}
 ```
 
-A worked exchange on a board at 480, where a write elsewhere then commits
-at 481:
+A worked exchange on a board at 504, where a write elsewhere then commits
+at 505:
 
 ```
 GET /events HTTP/1.1
@@ -6237,12 +6275,12 @@ Content-Type: text/event-stream
 Cache-Control: no-cache
 
 event: commit
-data: {"log_position":480}
+data: {"log_position":504}
 
 :ka
 
 event: commit
-data: {"log_position":481}
+data: {"log_position":505}
 ```
 
 Rules:
@@ -6424,42 +6462,42 @@ mailbox, a draft, so the account holder's `drafts=true` page carries it.
 The two narrowings compose.
 
 The examples below are live daemon bytes; only the `time` values are
-illustrative. A fresh board stands at 457 before any client writes, and at
-480 once claimed:
+illustrative. A fresh board stands at 481 before any client writes, and at
+504 once claimed:
 
 - the link-type registry's seed (§Registry) inserts into the system
   account's staging draft at 3, masked at every class but the system's;
 - it publishes into `1.1.0.1.0.1` at 10, the row naming the member alone
   to every class but the system's;
-- one `defines` link per type follows, three records apart, to 457, each
+- one `defines` link per type follows, three records apart, to 481, each
   a public entry with `key: "system"`;
-- the claim ceremony's five commits (§A first board) stand at 459, 461,
-  464, 467 and 470;
-- the first head `H.1` (below) inserts into the staging draft at 473 and
-  publishes into `H` at 480, with `key: "system"`.
+- the claim ceremony's five commits (§A first board) stand at 483, 485,
+  488, 491 and 494;
+- the first head `H.1` (below) inserts into the staging draft at 497 and
+  publishes into `H` at 504, with `key: "system"`.
 
-The flow then runs from 480 in bare sessions on a CLAIMED-PERMISSIVE
+The flow then runs from 504 in bare sessions on a CLAIMED-PERMISSIVE
 board, so every `key` reads `"bare"` and no row carries `attest`:
 
-- `delegate` at 482, its row carrying the minted pair;
-- the home mint at 484, its row naming the home and then the mailbox;
-- a second, private document at 485;
-- a two-byte `insert` at 488;
-- `make_link` at 491, its row carrying the minted link's address.
+- `delegate` at 506, its row carrying the minted pair;
+- the home mint at 508, its row naming the home and then the mailbox;
+- a second, private document at 509;
+- a two-byte `insert` at 512;
+- `make_link` at 515, its row carrying the minted link's address.
 
-The feed past 480, `GET /changes?since=480`, read AS PRINCIPAL 1, the
+The feed past 504, `GET /changes?since=504`, read AS PRINCIPAL 1, the
 owner of the private documents:
 
 <!-- wire: changes feed -->
 ```json
-{"changes":[{"at":482,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":484,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":485,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":488,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":491,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":491,"more":false}
+{"changes":[{"at":506,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":508,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012},{"at":509,"docs":["1.0.2.0.64"],"key":"bare","op":"create_new_document","time":1786838400021},{"at":512,"docs":["1.0.2.0.64"],"key":"bare","op":"insert","time":1786838400033},{"at":515,"docs":["1.0.2.0.64"],"key":"bare","link":"1.0.2.0.64.0.2.1","op":"make_link","time":1786838400047}],"last":515,"more":false}
 ```
 
-The first page of the same feed, `GET /changes?since=480&limit=2`:
+The first page of the same feed, `GET /changes?since=504&limit=2`:
 
 <!-- wire: changes feed_page -->
 ```json
-{"changes":[{"at":482,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":484,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":484,"more":true}
+{"changes":[{"at":506,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":508,"docs":["1.0.2.0.1","1.0.2.0.2"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":508,"more":true}
 ```
 
 The same feed read as the GUEST, with no token. The home mint's row is
@@ -6468,7 +6506,7 @@ are masked, so `last` is the last visible position and `more` is false:
 
 <!-- wire: changes feed_guest -->
 ```json
-{"changes":[{"at":482,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":484,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":484,"more":false}
+{"changes":[{"at":506,"docs":[],"key":"bare","new_id":1,"new_prefix":"1.0.2","op":"delegate","time":1786838400000},{"at":508,"docs":["1.0.2.0.1"],"key":"bare","op":"create_new_document","time":1786838400012}],"last":508,"more":false}
 ```
 
 A SIGNED entry's row, for contrast: a grant link deposited into the
@@ -6667,6 +6705,61 @@ The hosted image (`README.md`, Running the hosted image) bakes
 its data directory `0700` and every file `0600`. Its proxy routes to it
 only while this endpoint answers `auth.claimant != null` and
 `auth.local_trust == false`.
+
+**`GET /kept?type=<address>`** → `200` with two members, `kept_in_public`
+and `type`:
+
+```json
+{"kept_in_public":true,"type":"1.1.0.1.0.1.0.3.63.8.1"}
+```
+
+It says whether this board keeps a PUBLISHED link of that type for good.
+Ask it before you write a link that must never be taken back, such as a
+judgment (`1.1.0.1.0.1.0.3.63.8`) or a landing's link
+(`1.1.0.1.0.1.0.3.67`). Name the type the link will have.
+
+- `kept_in_public` is a boolean. `true`: the board refuses every `nullify`
+  of a link that names this type ONCE and ALONE in its type slot and is
+  homed in a PUBLISHED document, whoever sends it. It refuses every `publish` whose
+  `retract` or `originals` names such a link. §Credential refusals, item 5,
+  says with which code.
+- `false`: the board makes no such promise for the type. A link of it can
+  be taken back in some published home, or in every one. A type that is
+  kept only under a further condition answers `false`: a supersession
+  claim, and the names a file tree gives its files.
+- `type` is the address asked about, in the daemon's own spelling, with no
+  leading zeros.
+- At `1.1.0.1.0.1.0.3.63.8` and at `1.1.0.1.0.1.0.3.67` the answer is the
+  same as at every type beneath them.
+- The answer says nothing of a private home. A judgment or a landing's
+  link there can be taken back.
+
+ONLY a whole answer of status `200`, whose body is a JSON object with
+`kept_in_public` the literal `true` and `type` the address you asked
+about, is a yes. Everything else is no yes:
+
+- `false`;
+- `404 no_such_endpoint`: the board's build is older than this question,
+  and may take such a link for an ordinary one;
+- any other status, no answer, a body shorter than its `Content-Length`,
+  and one that does not parse.
+
+What answers when:
+
+- It needs no session and no document, and is token-blind and
+  class-invariant, like `/health`. A board that is not claimed yet answers
+  too.
+- It writes nothing, and the board's position stays as it was.
+- It is a fact of the build that serves the board. The type's row in the
+  registry document is none: a board served by an older build again keeps
+  the row and not the refusal, and a newer build refuses before it has
+  written the row. So ask this and never look for the row. Ask again in
+  each run, since a board may be served by another build the next time.
+- Every answer carries `Cache-Control: no-store`. Go by no answer that was
+  stored.
+- A query that is absent, names another parameter, repeats `type`, or
+  whose value is no address is `400 {"error": "malformed_kept", "detail":
+  …}`.
 
 **The published head document** is `1.1.0.1.0.2`, the version-chain
 document `H`. The board's own daemon writes each head as a new published

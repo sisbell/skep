@@ -851,6 +851,7 @@ fn known_path(path: &str) -> Option<&'static str> {
         "/events" => "/events",
         "/changes" => "/changes",
         "/chain" => "/chain",
+        "/kept" => "/kept",
         "/dump" if cfg!(feature = "observe") => "/dump",
         "/" if cfg!(feature = "client") => "/",
         p if blob_routes::is_fetch_path(p) => "/blob",
@@ -2108,8 +2109,8 @@ impl Daemon {
     /// by hand because a stream is not a [`Reply`] — and the blob upload's
     /// family and the blob fetch, whose every method resolves its actor the
     /// same way inside `blob_route` and `fetch_route` and carries the signal
-    /// the same. `/health`, `/chain`, `/challenge`, `/session` and `/` are
-    /// token-blind by design.
+    /// the same. `/health`, `/chain`, `/kept`, `/challenge`, `/session` and `/`
+    /// are token-blind by design.
     fn reply(&self, req: &HttpRequest, parked: Option<BodySource<'static>>) -> Reply {
         match (req.method.as_str(), req.path.as_str()) {
             // The blob family's preflight names its own four methods, the
@@ -2149,6 +2150,9 @@ impl Daemon {
             // discloses no byte, so no class varies it and no cache header
             // rides it.
             ("GET", "/chain") => self.get_chain(req.query.as_deref()),
+            // Token-blind and class-invariant too: a fact of this build, asked
+            // by whoever is about to write and may hold no session yet.
+            ("GET", "/kept") => self.get_kept(req.query.as_deref()),
             ("GET", "/changes") => {
                 class_varying(self.token_route(req, |r| self.get_changes(r, req.query.as_deref())))
             }

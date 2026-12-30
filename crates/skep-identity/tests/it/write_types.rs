@@ -10,7 +10,7 @@
 use crate::common;
 
 use common::{addr, panics_past_two, tum, unit, width_at_last, T_CLAIM, T_ENROLL, T_RETIRE};
-use skep_address::Span;
+use skep_address::{subtree_of, Span};
 use skep_identity::{AuditClass, CredentialKind, TargetClass, TypeAddrs, WriteTypes};
 
 // Placeholder class addresses, prefix-free among themselves and distinct
@@ -55,12 +55,18 @@ const T_REGISTRATION_ROWS: [&[u32]; 6] = [
 const T_TREE_STATE: &[u32] = &[1, 1, 0, 1, 0, 1, 0, 2, 31];
 const T_FILE_METADATA: &[u32] = &[1, 1, 0, 1, 0, 1, 0, 2, 27];
 
+// A judgment's class sits at the judgments' parent, a subtype row's shape
+// (`3.63.8` under the code-link family), and a landing's links' at theirs
+// (`3.67`), so every kind beneath each is its member by prefix.
+const T_JUDGMENT: &[u32] = &[1, 1, 0, 1, 0, 1, 0, 2, 63, 8];
+const T_LANDING_LINK: &[u32] = &[1, 1, 0, 1, 0, 1, 0, 2, 67];
+
 fn credential() -> TypeAddrs {
     TypeAddrs::new(addr(T_ENROLL), addr(T_RETIRE), addr(T_CLAIM))
 }
 
 /// The list in PUB-6.64's order, then the registration class, one pair a
-/// leaf row, and a file tree's two last.
+/// leaf row, a file tree's two, and a judgment and a landing's links last.
 fn audit_list() -> Vec<(AuditClass, skep_address::Address)> {
     let mut list = vec![
         (AuditClass::SuccessorOf, addr(T_SUCCESSOR_OF)),
@@ -79,6 +85,8 @@ fn audit_list() -> Vec<(AuditClass, skep_address::Address)> {
     list.extend(T_REGISTRATION_ROWS.map(|row| (AuditClass::Registration, addr(row))));
     list.push((AuditClass::TreeState, addr(T_TREE_STATE)));
     list.push((AuditClass::TreeName, addr(T_FILE_METADATA)));
+    list.push((AuditClass::Judgment, addr(T_JUDGMENT)));
+    list.push((AuditClass::LandingLink, addr(T_LANDING_LINK)));
     list
 }
 
@@ -248,6 +256,8 @@ fn the_declared_order_of_the_classes_decides_nothing() {
         T_CORRESPONDENCE,
         T_TREE_STATE,
         T_FILE_METADATA,
+        T_JUDGMENT,
+        T_LANDING_LINK,
     ]
     .into_iter()
     .chain(T_REGISTRATION_ROWS)
@@ -262,17 +272,24 @@ fn the_declared_order_of_the_classes_decides_nothing() {
 }
 
 /// RES-207/PUB-6.64 — which classes are members only where the link's own
-/// home is published: the steward's classification link and a file tree's
-/// two, its states and its names, and no other. The whole table, so a flipped
+/// home is published: the steward's classification link, a file tree's
+/// two, its states and its names, a judgment and a landing's links, and no
+/// other. The whole table, so a flipped
 /// answer is discovered here rather than as a permanent refusal the spec does
 /// not make.
 #[test]
-fn the_classification_and_a_file_trees_two_classes_require_a_published_home() {
+fn the_classification_a_file_trees_two_a_judgment_and_a_landings_links_require_a_published_home() {
     for (class, _) in audit_list() {
         assert_eq!(
             class.requires_published_home(),
-            [AuditClass::StewardClassification, AuditClass::TreeState, AuditClass::TreeName]
-                .contains(&class),
+            [
+                AuditClass::StewardClassification,
+                AuditClass::TreeState,
+                AuditClass::TreeName,
+                AuditClass::Judgment,
+                AuditClass::LandingLink,
+            ]
+            .contains(&class),
             "{class:?}"
         );
     }
@@ -461,5 +478,66 @@ fn kind_of_is_unchanged_and_is_the_credential_arm() {
             Some(kind) => assert_eq!(t.target_class(&slot), Some(TargetClass::Credential(kind))),
             None => assert!(!matches!(t.target_class(&slot), Some(TargetClass::Credential(_)))),
         }
+    }
+}
+
+/// Checks that a slot that names one type twice is a member of two classes
+/// alone.
+///
+/// A judgment's and a landing's link's, at the parent and at a kind: such a
+/// slot names no other type. Every other class, a credential and a grant are
+/// known by one span alone. A slot of two kinds of one class, or of a kind
+/// and its parent, names two types and is in no class.
+#[test]
+fn a_type_named_twice_is_known_for_a_judgment_and_a_landings_link_alone() {
+    let t = write_types();
+    for (class, a) in audit_list() {
+        let own = [AuditClass::Judgment, AuditClass::LandingLink].contains(&class);
+        assert_eq!(class.known_by_a_repeated_type(), own, "{class:?}");
+        let span = subtree_of(a.tumbler());
+        let answer = own.then_some(TargetClass::AuditView(class));
+        assert_eq!(t.target_class(&[span.clone(), span.clone()]), answer, "{class:?} twice");
+        assert_eq!(t.target_class(&[span.clone(), span.clone(), span]), answer, "{class:?} thrice");
+    }
+    for ty in [T_GRANT, T_ENROLL] {
+        assert_eq!(t.target_class(&[unit(ty), unit(ty)]), None);
+    }
+    let kind = |n: u32| unit(&T_JUDGMENT.iter().copied().chain([n]).collect::<Vec<_>>());
+    assert_eq!(t.target_class(&[kind(1), kind(1)]), Some(TargetClass::AuditView(AuditClass::Judgment)));
+    assert_eq!(t.target_class(&[kind(1), kind(2)]), None);
+    assert_eq!(t.target_class(&[kind(1), unit(T_JUDGMENT)]), None);
+    assert_eq!(t.target_class(&[kind(1), kind(1), unit(T_LANDING_LINK)]), None);
+}
+
+/// Checks what a client that asks is told of each type.
+///
+/// A type is kept in public where a published home alone makes its link a
+/// member: a judgment and a landing's links, at the parent and at a type
+/// beneath it, a tree's state, the grant, and a credential, exactly at its own
+/// address. A class that waits on more than its home, the supersession claim
+/// and a tree's names, is not, and neither is a type of no class: one beside a
+/// judgment, one above it, and one beneath a credential.
+#[test]
+fn a_type_is_kept_in_public_only_where_a_published_home_alone_keeps_its_links() {
+    let t = write_types();
+    for (class, a) in audit_list() {
+        let conditional = [AuditClass::Supersession, AuditClass::TreeName].contains(&class);
+        assert_eq!(class.kept_wherever_public(), !conditional, "{class:?}");
+        assert_eq!(t.keeps_in_public(&a), !conditional, "{class:?} at {}", a.tumbler());
+    }
+    let beneath = |ty: &[u32], n: u32| addr(&ty.iter().copied().chain([n]).collect::<Vec<_>>());
+    for (kept, a) in [
+        (true, beneath(T_JUDGMENT, 1)),
+        (true, beneath(T_JUDGMENT, 9)),
+        (true, beneath(T_LANDING_LINK, 1)),
+        (true, addr(T_GRANT)),
+        (true, addr(T_ENROLL)),
+        (false, beneath(T_ENROLL, 1)),
+        (false, addr(&[1, 1, 0, 1, 0, 1, 0, 2, 63])),
+        (false, addr(&[1, 1, 0, 1, 0, 1, 0, 2, 63, 1])),
+        (false, addr(&[1, 1, 0, 1, 0, 1, 0, 2, 66, 1])),
+        (false, addr(&[1, 1, 0, 1, 0, 1, 0, 2])),
+    ] {
+        assert_eq!(t.keeps_in_public(&a), kept, "{}", a.tumbler());
     }
 }

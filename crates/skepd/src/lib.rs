@@ -71,7 +71,8 @@
 //!   `writes` object's halt flag),
 //!   `GET /chain?at=N` (the commit chain's value as of a committed
 //!   position, recomputed off the journal — what a saved head or `/health`
-//!   pair is checked against), `GET /events` (the server-sent commit
+//!   pair is checked against), `GET /kept?type=T` (whether the board refuses
+//!   to take back a published link of that type), `GET /events` (the server-sent commit
 //!   stream, wire v4), `GET /changes` (the pull delta feed of committed
 //!   writes, wire v6, fed by the daemon's own commit-metadata sidecar
 //!   `commits.log` and — wire v7.8 — masked at the presented token's class

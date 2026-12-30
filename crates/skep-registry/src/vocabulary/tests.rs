@@ -18,7 +18,8 @@ const PATHS: &[&str] = &[
     "50", "54", "54.1", "54.1.1", "54.1.2", "54.2", "54.2.1", "54.2.2", "54.2.3", "54.3", "54.4",
     "55", "56", "57", "57.1",
     "57.2", "58", "58.1", "58.2", "58.3", "58.4", "58.5", "59", "60", "61", "63", "63.1", "63.2",
-    "63.3", "63.4", "63.5", "63.6", "64", "65", "65.1", "65.2", "70", "71", "88", "89", "90", "91", "100", "101", "102", "102.1", "103", "104", "104.1", "105",
+    "63.3", "63.4", "63.5", "63.6", "63.8", "63.8.1", "63.8.2", "63.8.3", "64", "65", "65.1", "65.2",
+    "66", "66.1", "67", "67.1", "70", "71", "88", "89", "90", "91", "100", "101", "102", "102.1", "103", "104", "104.1", "105",
 ];
 
 /// The ordinals the table must not name.
@@ -31,8 +32,10 @@ const PATHS: &[&str] = &[
 /// is the registration kind's, and the reserve's others name nothing), the
 /// ordinals under the registration no row takes yet — past its approval, past
 /// the request's two kinds and past the reply's three answers — the code-link
-/// family's `3.63.7`, held for uses until its pin, the own-work family's next
-/// kind `3.65.3` and the ordinal after it, `3.66`, the proxy kind's `3.87`,
+/// family's `3.63.7`, held for uses until its pin, a judgment's fourth kind
+/// `3.63.8.4` and the code-link family's next, `3.63.9`, the own-work family's
+/// next kind `3.65.3`, the next kinds of a change's links and of a landing's,
+/// `3.66.2` and `3.67.2`, the tier's last two ordinals, the proxy kind's `3.87`,
 /// the test-only `3.90.1`, the file-metadata family's reserved `3.27.4`, the
 /// reader-state family's reserved `3.46.2`, the literary set's free `3.106`,
 /// and the unallocated ranges' first ordinals (`3.71` read-with now seeded
@@ -55,8 +58,13 @@ const NOT_SEEDED: &[&[u32]] = &[
     &[54, 2, 4],
     &[62],
     &[63, 7],
+    &[63, 8, 4],
+    &[63, 9],
     &[65, 3],
-    &[66],
+    &[66, 2],
+    &[67, 2],
+    &[68],
+    &[69],
     &[80],
     &[87],
     &[90, 1],
@@ -442,11 +450,25 @@ fn the_code_link_family_stands_at_3_63_with_its_words() {
         .iter()
         .map(|d| d.ordinals)
         .skip_while(|ordinals| *ordinals != [61])
-        .take(9)
+        .take(13)
         .collect();
     assert_eq!(
         around,
-        [&[61][..], &[63], &[63, 1], &[63, 2], &[63, 3], &[63, 4], &[63, 5], &[63, 6], &[64]],
+        [
+            &[61][..],
+            &[63],
+            &[63, 1],
+            &[63, 2],
+            &[63, 3],
+            &[63, 4],
+            &[63, 5],
+            &[63, 6],
+            &[63, 8],
+            &[63, 8, 1],
+            &[63, 8, 2],
+            &[63, 8, 3],
+            &[64],
+        ],
         "in path order, between the steward's classification and the owner's line"
     );
     assert_eq!(definition_at(&commons_type(&[63, 7])), None, "uses: its pin held");
@@ -486,6 +508,78 @@ fn the_own_work_family_stands_at_3_65_with_its_words() {
         assert_eq!((row.name, row.purpose, row.endsets), (name, purpose, endsets));
     }
     assert_eq!(vocabulary().iter().filter(|row| row.ordinals[0] == 65).count(), rows.len(), "the family is the rows held above");
+}
+
+/// Checks that a judgment, a change's links and a landing's links stand with
+/// their words.
+///
+/// A board keeps a row as it was first given (LINK-TYPES-1021), so each of the
+/// eight is held word for word. Each kind says what both its ends hold and by
+/// which address (CHANGE-SETS-1083, CHANGE-SETS-1084, CHANGE-SETS-1089,
+/// CHANGE-SETS-1377, CODE-ORGANIZATION-1403); what was sealed says that it was
+/// sealed for the landing, and never that it landed (CODE-ORGANIZATION-1209).
+#[test]
+fn a_judgment_a_changes_links_and_a_landings_links_stand_with_their_words() {
+    let of_a_seal_or_an_issue = "from: the words that say why, by the positions at which they stand; to: what is judged, and beside it each earlier judgment of the same account that this one corrects, by that link's own address. What is judged is, of a sealed change, the version that is the seal, by that version's own address and never by the edition's; of an issue, the issue's own document, by its own address and never by a version's or by words in it.";
+    let rows: [(&[u32], &str, &str, &str); 8] = [
+        (
+            &[63, 8],
+            "judgment",
+            "The judgments' parent: what an account says of a sealed change or of an issue, and why — that it accepts it, that it declines it or, of a sealed change alone, that it asks for another seal — each a kind under this one; a judgment is typed at its kind, never at this parent.",
+            "from and to: as the rows under it say.",
+        ),
+        (
+            &[63, 8, 1],
+            "accepted",
+            "An account says that it accepts a sealed change, or an issue; this type stands alone in the link's type slot, and beside another it makes no judgment.",
+            of_a_seal_or_an_issue,
+        ),
+        (
+            &[63, 8, 2],
+            "declined",
+            "An account says that it declines a sealed change, or an issue; this type stands alone in the link's type slot, and beside another it makes no judgment.",
+            of_a_seal_or_an_issue,
+        ),
+        (
+            &[63, 8, 3],
+            "asked",
+            "An account asks for another seal of a sealed change, never of an issue; this type stands alone in the link's type slot, and beside another it makes no judgment.",
+            "from: the words that say why, and what to alter, by the positions at which they stand; to: the version that is the seal judged, by that version's own address and never by the edition's, and beside it each earlier judgment of the same account that this one corrects, by that link's own address.",
+        ),
+        (
+            &[66],
+            "change-link",
+            "The change links' parent: the links that lead from a change to its project, to an issue that it is for and to another change that it waits for, these three alone, each a kind under this one; a link is typed at its kind, never at this parent.",
+            "from and to: as the rows under it say.",
+        ),
+        (
+            &[66, 1],
+            "for-tree",
+            "A change is found from its project by this link; what the change is for is read from the change itself, and never from this link.",
+            "from: the change's edition, the document whose versions are its seals; to: the project, a file tree; each by its document's own address, and never by a version's or by words in it.",
+        ),
+        (
+            &[67],
+            "landing-link",
+            "The landing links' parent: the links that lead from the record of a landing, of a change sent back or of a commit that leaves a landed change out, each a kind under this one that says what the record was made for or goes by, and never that it was done; a link is typed at its kind, never at this parent.",
+            "from and to: as the rows under it say.",
+        ),
+        (
+            &[67, 1],
+            "sealed-for",
+            "The record of a landing names what was sealed for this landing, and never says by this link that it landed; this type stands alone in the link's type slot, and beside another it makes no landing's link.",
+            "from: the first position of the landing's record, and any words in that record that say why it was made, by the positions at which they stand; to: the version that was sealed, by that version's own address and never by the edition's.",
+        ),
+    ];
+    for (ordinals, name, purpose, endsets) in rows {
+        let row = definition_at(&commons_type(ordinals)).unwrap_or_else(|| panic!("3.{ordinals:?}: a row"));
+        assert_eq!((row.name, row.purpose, row.endsets), (name, purpose, endsets));
+    }
+    let held = vocabulary()
+        .iter()
+        .filter(|row| row.ordinals.starts_with(&[63, 8]) || [66, 67].contains(&row.ordinals[0]))
+        .count();
+    assert_eq!(held, rows.len(), "the three families are the rows held above");
 }
 
 /// Checks that the tree-state family stands at `3.31` with its words.

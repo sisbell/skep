@@ -21,6 +21,7 @@ const ROUTES: &[&str] = &[
     "/op-at",
     "/health",
     "/chain",
+    "/kept",
     "/events",
     "/changes",
     "/blob",

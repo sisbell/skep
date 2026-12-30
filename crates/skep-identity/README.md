@@ -56,8 +56,10 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   grants and audit-view classes — the registry's binding, takedown
   record and policy link among them, each with its subtype rows by
   prefix, and the registration's request rows, answer rows and approval
-  link, each at its own row — for the daemon's `nullify` refusals;
-  recognition only, never fold state.
+  link, each at its own row, and a judgment and a landing's links, each
+  with every kind beneath it — for the daemon's `nullify` refusals, and
+  for its answer to a client that asks which types it keeps; recognition
+  only, never fold state.
 
 Pure enough for a mirror or an audit tool to embed directly. The
 engine seats the fold as its world's identity slice; skepd, the

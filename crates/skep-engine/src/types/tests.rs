@@ -59,6 +59,8 @@ const PINS: &[(Reader, &str)] = &[
     (t_tree_state, "31"),
     (t_file_metadata, "27"),
     (t_allow_line, "64"),
+    (t_judgment, "63.8"),
+    (t_landing_link, "67"),
 ];
 
 /// Whether `a` is a registry row — one of `skep-registry`'s table.

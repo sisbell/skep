@@ -124,23 +124,33 @@ back — is this crate:
   endsets. The credential kinds `3.1`–`3.3`, the core set the seeding plan
   curates (`3.5`–`3.21` with their subtypes, `3.30`, `3.40`–`3.45`), the
   reader-state family `3.46` with `3.46.1` and `3.46.3`–`3.46.5`,
-  `replaces` `3.12`, the designations `3.22`, `3.27` and `3.28`,
-  `marks` `3.25`, the link a mark of a draft carries, the tree-state family
-  `3.31`, a file tree's states, with its kinds `3.31.1` and `3.31.2`
-  (`snapshot`, `piece`), the
-  meta-type `defines` `3.50`, the registry's rows named as `rows` names
+  `replaces` `3.12`, the journal designation `3.22`, the file-metadata
+  family `3.27`, what a tree states about a document, with its kinds
+  `3.27.1`–`3.27.3` (`path`, `mode`, `symlink`) and mode's two values
+  `3.27.2.1` and `3.27.2.2`, the tree designation `3.28`, `marks` `3.25`,
+  the link a mark of a draft carries, the tree-state family `3.31`, a file
+  tree's states, with its kinds `3.31.1` and `3.31.2` (`snapshot`,
+  `piece`), the meta-type `defines` `3.50`, the registry's rows named as `rows` names
   them — the registration family's names, purposes and endsets
   commons-map's words — the rail record `3.60`, the steward's
   classification `3.61`, the code-link family `3.63`, the links on code
   held in a tree, with its six kinds `3.63.1`–`3.63.6` (`fixes`,
-  `concerns`, `tests`, `explains`, `guides`, `found-while`), the owner's
-  line past the check for secrets `3.64` (`allow-line`), the own-work
-  family `3.65`, where an account's own private work on a file tree
+  `concerns`, `tests`, `explains`, `guides`, `found-while`), and beside
+  them the judgment `3.63.8`, what an account says of a sealed change or of
+  an issue, with its kinds `3.63.8.1`–`3.63.8.3` (`accepted`, `declined`,
+  `asked`), the owner's line past the check for secrets `3.64`
+  (`allow-line`), the own-work family `3.65`, where an account's own private work on a file tree
   stands, with its kinds `3.65.1` and `3.65.2` (`stages-for`,
-  `works-on`), the two media cell kinds `3.88` and `3.89`, the grant `3.90` and the consumption marker
-  `3.91`; nothing at an ordinal nobody allocated, nor at `3.26` and
-  `3.63.7`, whose pins the commons map holds. The daemon writes one
-  section (`Definition::section`: the name alone on the first line, then
+  `works-on`), the links that lead from a change `3.66` (`change-link`),
+  with the kind `3.66.1` (`for-tree`), the links that lead from a landing's
+  record `3.67` (`landing-link`), with the kind `3.67.1` (`sealed-for`), the
+  two media cell kinds `3.88` and `3.89`, the grant `3.90` and the
+  consumption marker `3.91`; nothing at an ordinal nobody allocated, nor at `3.26` and
+  `3.63.7`, whose pins the commons map holds, nor at the later kinds of
+  `3.66` and `3.67`, each numbered with the code that first writes it. A row
+  does not bring a refusal with it: which links the daemon refuses to take
+  back is its write path's, and a client asks it by `GET /kept`. The
+  daemon writes one section (`Definition::section`: the name alone on the first line, then
   the address, the purpose and the endset shape) and one `defines` link
   per row into the registry document
   `1.1.0.1.0.1` at every open — all of them on a fresh board, the missing

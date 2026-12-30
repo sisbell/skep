@@ -363,6 +363,8 @@ pub(super) enum TransportError {
     /// `/dump?at` is served in observe builds and `/chain?at` in every build,
     /// so the variant is not `observe`-gated.
     MalformedAt,
+    /// The one-parameter `type=<address>` query of `/kept`.
+    MalformedKept,
     // Routing.
     NoSuchEndpoint,
     MethodNotAllowed,
@@ -499,6 +501,7 @@ impl TransportError {
             TransportError::MalformedOpAt => "malformed_op_at",
             TransportError::MalformedChanges => "malformed_changes",
             TransportError::MalformedAt => "malformed_at",
+            TransportError::MalformedKept => "malformed_kept",
             TransportError::NoSuchEndpoint => "no_such_endpoint",
             TransportError::MethodNotAllowed => "method_not_allowed",
             TransportError::WriteAtHistory => "write_at_history",
@@ -554,6 +557,7 @@ impl TransportError {
             | TransportError::NotAPosition
             | TransportError::MalformedHttp
             | TransportError::MalformedAt
+            | TransportError::MalformedKept
             | TransportError::MalformedBlob
             | TransportError::UploadLength => 400,
             TransportError::UploadRefused => 403,

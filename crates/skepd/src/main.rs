@@ -182,6 +182,18 @@ const SKEPD_TEST_WORKER_FAULT: &str = "SKEPD_TEST_WORKER_FAULT";
 #[cfg(feature = "test-hooks")]
 const SKEPD_TEST_FEED_WALK_HOLD: &str = "SKEPD_TEST_FEED_WALK_HOLD";
 
+/// The feed walk's progress cadence's variable: a test seam.
+///
+/// It is read by `test-hooks` builds alone. Its value is a count of
+/// boundaries, and the walk of this start says its `progress:` line once in
+/// so many (`Daemon::set_feed_walk_progress_cadence`), so a suite reads the
+/// line off the real binary over a board of a hundred positions, where the
+/// shipped cadence asks for a thousand. The walk is held from before the open
+/// until the cadence is set, and says that it was. A shipped build reads no
+/// such variable: the reads below it do not compile without the feature.
+#[cfg(feature = "test-hooks")]
+const SKEPD_TEST_FEED_WALK_PROGRESS: &str = "SKEPD_TEST_FEED_WALK_PROGRESS";
+
 /// The index walk fault's variable: a test seam.
 ///
 /// It is read by `test-hooks` builds alone. Set to anything,
@@ -521,7 +533,7 @@ const OTHER_PROGRAMS_VARIABLES: [&str; 1] = ["SKEPD_URL"];
 /// and a tool counts the daemon's own
 /// variables as known, so an image's baked settings never stop `skepd
 /// inventory`. A test build passes the `SKEPD_TEST_` seams (the worker and
-/// main faults, the feed walk's hold, the index walk's fault, the unit
+/// main faults, the feed walk's hold and its progress cadence, the index walk's fault, the unit
 /// suite's child markers); a shipped build reads none of them, and refuses
 /// them too.
 ///
@@ -1404,6 +1416,16 @@ fn main() {
     if std::env::var_os(SKEPD_TEST_FEED_WALK_HOLD).is_some() {
         Daemon::hold_the_feed_walk();
     }
+    // The feed walk's progress cadence (test seam, `test-hooks` builds alone):
+    // the walk held from before the open until the daemon that owns it stands.
+    #[cfg(feature = "test-hooks")]
+    let feed_walk_progress = std::env::var(SKEPD_TEST_FEED_WALK_PROGRESS)
+        .ok()
+        .map(|count| count.parse::<u64>().expect("the progress cadence is a count of boundaries"));
+    #[cfg(feature = "test-hooks")]
+    if feed_walk_progress.is_some() {
+        Daemon::hold_the_feed_walk();
+    }
     // The index walk's fault (test seam, `test-hooks` builds alone): armed
     // before the open, where the walk starts.
     #[cfg(feature = "test-hooks")]
@@ -1482,6 +1504,11 @@ fn main() {
         }
     };
     let seq = daemon.log_position();
+    #[cfg(feature = "test-hooks")]
+    if let Some(boundaries) = feed_walk_progress {
+        daemon.set_feed_walk_progress_cadence(boundaries, u64::MAX);
+        Daemon::release_the_feed_walk();
+    }
     // The main fault (test seam, `test-hooks` builds alone): a panic on
     // `main` with the open's lines queued, which the hook drains.
     #[cfg(feature = "test-hooks")]

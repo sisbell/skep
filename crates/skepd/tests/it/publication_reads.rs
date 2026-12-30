@@ -1529,7 +1529,53 @@ fn publish_cost_prices_a_change_by_its_ispans_and_a_member_end_counts_the_change
     sd.shutdown();
 }
 
-/// TYPED WORDS ARE PRICED AT THEIR PLACES, WHATEVER THEIR DRAFT HOLDS. Three
+/// The most ispans a frame places, which the drafts below hold.
+const LONGEST: u64 = 65_536;
+
+/// An edition whose first member holds one ispan fewer than [`LONGEST`], every
+/// second word of the edition's own.
+struct LongEdition {
+    _dir: tempfile::TempDir,
+    sd: skepd::Skepd,
+    port: u16,
+    signed: String,
+    bare: String,
+    edition: String,
+    first: String,
+}
+
+impl LongEdition {
+    fn new() -> LongEdition {
+        let (dir, sd, port, signed, bare) = claimant_sessions();
+        let edition = edition_with(port, &signed, &"x".repeat(2 * LONGEST as usize));
+        let windows: Vec<String> = (1..LONGEST).map(|k| window(&edition, k)).collect();
+        let first = shot(port, &signed, &edition, None, None, &windows);
+        LongEdition { _dir: dir, sd, port, signed, bare, edition, first }
+    }
+
+    /// What the price read answers of the publication `frame`.
+    fn priced(&self, frame: &Value) -> Value {
+        let mut asked = frame.clone();
+        asked["op"] = json!("publish_cost");
+        expect_resp(&op(self.port, Some(&self.bare), &asked.to_string()), "publish_cost").clone()
+    }
+}
+
+/// The `k`th window onto `edition`'s words, no two of them side by side.
+fn window(edition: &str, k: u64) -> String {
+    ispan(edition, &format!("{edition}.0.1.{}", 2 * k), 1)
+}
+
+fn figure(cost: &Value, member: &str) -> u64 {
+    cost[member].as_u64().unwrap_or_else(|| panic!("{member}: {cost}"))
+}
+
+/// The reads `cost` sums to.
+fn reads(cost: &Value) -> u64 {
+    figure(cost, "homes") * figure(cost, "entries") + figure(cost, "rewindow") + figure(cost, "fence") + figure(cost, "by_reference")
+}
+
+/// A TYPED WORD IS PRICED AT ITS PLACE, WHATEVER ITS DRAFT HOLDS. Three
 /// drafts hold one typed word among windows onto an edition's words: one
 /// ispan, 4,096 ispans and 65,536. Each publishes its word into the edition's
 /// first member, 65,535 ispans, by its change, the word's kept place beside
@@ -1539,123 +1585,120 @@ fn publish_cost_prices_a_change_by_its_ispans_and_a_member_end_counts_the_change
 /// for an ispan of the draft. So the longest draft's word is far inside the
 /// reads' budget, and its publication lands: the member one position longer
 /// than its base, the draft's word re-windowed onto the edition's identity.
-/// MANY WORDS, each a place apart among the windows of a draft of 65,536
-/// ispans, published whole: three hundred are priced at their three hundred
-/// places, 93 steps a word in a tree of four levels, their fence stabs
-/// and a lookup a window, and land; and so do 6,903, the most the reads'
-/// budget holds among so many windows, which the bound as it was first
-/// drawn — 247 steps a word — priced past it.
 #[test]
 fn a_typed_word_is_priced_at_its_place_whatever_its_draft_holds_and_its_publication_lands() {
-    let (_dir, sd, port, signed, bare) = claimant_sessions();
-    let longest = 65_536u64;
-    let e = edition_with(port, &signed, &"x".repeat(2 * longest as usize));
-    let window = |k: u64| ispan(&e, &format!("{e}.0.1.{}", 2 * k), 1);
-    let base_ispans: Vec<String> = (1..longest).map(window).collect();
-    let first = shot(port, &signed, &e, None, None, &base_ispans);
+    let long = LongEdition::new();
+    let (port, signed, bare, e) = (long.port, &long.signed, &long.bare, &long.edition);
     // A draft of `ispans` ispans: its typed word, with windows onto the
     // edition's words before it and after it. Answers the draft and the
     // word's place in it.
     let draft = |ispans: u64| -> (String, u64) {
-        let d = draft_with(port, &bare, "w");
+        let d = draft_with(port, bare, "w");
         let (windows, before) = (ispans - 1, (ispans - 1) / 2);
         if windows > 0 {
-            let placed = |from: u64, count: u64| (from..from + count).map(window).collect::<Vec<_>>().join(",");
+            let placed = |from: u64, count: u64| (from..from + count).map(|k| window(e, k)).collect::<Vec<_>>().join(",");
             let frame = format!(
                 r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"0","ispans":[{}]}},{{"at":{{"subspace":"1","ordinal":"2"}},"width":"0","ispans":[{}]}}],"as_of":{}}}"#,
                 placed(1, before),
                 placed(1 + before, windows - before),
                 head_position(port)
             );
-            expect_resp(&op(port, Some(&bare), &frame), "ack");
+            expect_resp(&op(port, Some(bare), &frame), "ack");
         }
-        assert_eq!(content_extent(port, Some(&bare), &d), ispans, "the premise: a position an ispan");
+        assert_eq!(content_extent(port, Some(bare), &d), ispans, "the premise: a position an ispan");
         (d, before + 1)
     };
     // The word's publication off the first member, by its change.
     let request = |d: &str, place: u64| -> Value {
         let word = ispan(d, &format!("{d}.0.1.1"), 1);
-        let mut frame: Value = serde_json::from_str(&publish_frame_by_stretches(&e, (&first, longest - 1), Some(d), &[(place.min(longest - 1), 0, 1)], &[word])).expect("a frame");
+        let mut frame: Value = serde_json::from_str(&publish_frame_by_stretches(e, (&long.first, LONGEST - 1), Some(d), &[(place.min(LONGEST - 1), 0, 1)], &[word])).expect("a frame");
         frame["places"] = json!([{"subspace": "1", "ordinal": place.to_string()}]);
         frame
     };
-    let priced = |frame: &Value| -> Value {
-        let mut asked = frame.clone();
-        asked["op"] = json!("publish_cost");
-        expect_resp(&op(port, Some(&bare), &asked.to_string()), "publish_cost").clone()
-    };
-    let figure = |cost: &Value, member: &str| cost[member].as_u64().unwrap_or_else(|| panic!("{member}: {cost}"));
-    let reads = |cost: &Value| figure(cost, "homes") * figure(cost, "entries") + figure(cost, "rewindow") + figure(cost, "fence") + figure(cost, "by_reference");
     let mut terms = Vec::new();
     let mut last = None;
-    for ispans in [1u64, 4_096, longest] {
+    for ispans in [1u64, 4_096, LONGEST] {
         let (d, place) = draft(ispans);
         let frame = request(&d, place);
-        let cost = priced(&frame);
+        let cost = long.priced(&frame);
         assert_eq!((figure(&cost, "homes") * figure(&cost, "entries"), figure(&cost, "fence"), figure(&cost, "by_reference")), (0, 1, 0), "{ispans} ispans: no entry, one fence stab, no ispan placed by reference: {cost}");
         terms.push(figure(&cost, "rewindow"));
         last = Some((d, place, frame, cost));
     }
     assert_eq!(terms, [60, 108, 115], "the place in a draft of one leaf, in one of 4,096 ispans and in one of 65,536, a level of the tree apart");
     let (d, place, frame, cost) = last.expect("the longest draft");
-    let budget = figure(&cost, "read_budget");
-    assert_eq!((budget, reads(&cost)), (skep_links::MAX_PUBLICATION_READS as u64, 115 + 1), "inside the reads' budget, at its place: {cost}");
-    let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &[b"w"]));
+    assert_eq!((figure(&cost, "read_budget"), reads(&cost)), (skep_links::MAX_PUBLICATION_READS as u64, 115 + 1), "inside the reads' budget, at its place: {cost}");
+    let member = acked_addr(&op_with_publish_values(port, signed, &frame.to_string(), &[b"w"]));
     assert_eq!(member, format!("{e}.2"));
-    assert_eq!(content_extent(port, Some(&signed), &member), longest, "the member: its base and the word");
-    assert_eq!(origin_of(&image_ispans(port, Some(&bare), &d, place, 1)[0].0), e, "the draft's word re-windowed onto the edition's identity");
+    assert_eq!(content_extent(port, Some(signed), &member), LONGEST, "the member: its base and the word");
+    assert_eq!(&origin_of(&image_ispans(port, Some(bare), &d, place, 1)[0].0), e, "the draft's word re-windowed onto the edition's identity");
+    long.sd.shutdown();
+}
 
-    // MANY TYPED WORDS: a draft of 65,536 ispans holding `own` of them, a
-    // word after every stretch of windows, published whole — every ispan of
-    // it sent, a kept place beside each word.
-    let many = |own: u64| -> (String, Value, Vec<u64>) {
-        let d = draft_with(port, &bare, &"w".repeat(own as usize));
-        let between = (longest - own) / own;
-        let (mut ispans, mut places, mut at_words) = (Vec::with_capacity(longest as usize), Vec::with_capacity(longest as usize), Vec::with_capacity(own as usize));
-        let mut windows = 0u64;
-        for word in 0..own {
-            let before = if word + 1 == own { longest - own - windows } else { between };
-            for k in windows..windows + before {
-                ispans.push(window(k + 1));
-                places.push(Value::Null);
-            }
-            windows += before;
-            ispans.push(ispan(&d, &format!("{d}.0.1.{}", word + 1), 1));
-            at_words.push(windows + word + 1);
-            places.push(json!({"subspace": "1", "ordinal": (windows + word + 1).to_string()}));
+/// MANY TYPED WORDS, each a place apart among the windows of a draft of 65,536
+/// ispans, published whole — every ispan of it sent, a kept place beside each
+/// word. `own` words are priced at their `own` places, 93 steps a word in a
+/// tree of four levels, their fence stabs and a lookup a window; and the
+/// publication lands. Answers the price.
+fn many_words_are_priced_at_their_places_and_land(own: u64) -> Value {
+    let long = LongEdition::new();
+    let (port, signed, bare, e) = (long.port, &long.signed, &long.bare, &long.edition);
+    let d = draft_with(port, bare, &"w".repeat(own as usize));
+    let between = (LONGEST - own) / own;
+    let (mut ispans, mut places, mut at_words) = (Vec::with_capacity(LONGEST as usize), Vec::with_capacity(LONGEST as usize), Vec::with_capacity(own as usize));
+    let mut windows = 0u64;
+    for word in 0..own {
+        let before = if word + 1 == own { LONGEST - own - windows } else { between };
+        for k in windows..windows + before {
+            ispans.push(window(e, k + 1));
+            places.push(Value::Null);
         }
-        let arranged = format!(
-            r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"{own}","ispans":[{}]}}],"as_of":{}}}"#,
-            ispans.join(","),
-            head_position(port)
-        );
-        expect_resp(&op(port, Some(&bare), &arranged), "ack");
-        assert_eq!(content_extent(port, Some(&bare), &d), longest, "the premise: a position an ispan");
-        let mut frame: Value = serde_json::from_str(&publish_frame(&e, Some((&first, longest - 1)), Some(&d), &ispans)).expect("a frame");
-        frame["places"] = Value::Array(places);
-        (d, frame, at_words)
-    };
-    for own in [300u64, 6_903] {
-        let (d, frame, at_words) = many(own);
-        let cost = priced(&frame);
-        // A place a word, each apart from the one before it, in a tree of
-        // four levels; a fence stab a word; a lookup a window.
-        let at_the_places = 93 * own + own.div_ceil(7) + 21;
-        assert_eq!((figure(&cost, "rewindow"), figure(&cost, "fence"), figure(&cost, "by_reference")), (at_the_places, own, longest - own), "{own} words: {cost}");
-        assert!(reads(&cost) <= budget, "{own} words: inside the reads' budget: {cost}");
-        if own == 6_903 {
-            assert!(budget - reads(&cost) < 93, "the most the budget holds: one word more is past it: {cost}");
-            let as_first_drawn = own * (14 * 4 + 183) + 12 * 4 + 162 + 8 * own;
-            assert!(as_first_drawn + own + (longest - own) > budget, "the bound as it was first drawn priced them past the budget: {as_first_drawn}");
-        }
-        let words: Vec<&[u8]> = frame["ispans"].as_array().expect("ispans").iter().map(|ispan| if ispan["origin"] == d.as_str() { &b"w"[..] } else { &b"x"[..] }).collect();
-        let member = acked_addr(&op_with_publish_values(port, &signed, &frame.to_string(), &words));
-        assert_eq!(content_extent(port, Some(&signed), &member), longest, "{own} words: the member is the draft's whole arrangement");
-        for at in [at_words[0], at_words[own as usize / 2], at_words[own as usize - 1]] {
-            assert_eq!(origin_of(&image_ispans(port, Some(&bare), &d, at, 1)[0].0), e, "{own} words: the word at {at} re-windowed onto the edition's identity");
-        }
+        windows += before;
+        ispans.push(ispan(&d, &format!("{d}.0.1.{}", word + 1), 1));
+        at_words.push(windows + word + 1);
+        places.push(json!({"subspace": "1", "ordinal": (windows + word + 1).to_string()}));
     }
-    sd.shutdown();
+    let arranged = format!(
+        r#"{{"op":"set_arrangement","doc":"{d}","changes":[{{"at":{{"subspace":"1","ordinal":"1"}},"width":"{own}","ispans":[{}]}}],"as_of":{}}}"#,
+        ispans.join(","),
+        head_position(port)
+    );
+    expect_resp(&op(port, Some(bare), &arranged), "ack");
+    assert_eq!(content_extent(port, Some(bare), &d), LONGEST, "the premise: a position an ispan");
+    let mut frame: Value = serde_json::from_str(&publish_frame(e, Some((&long.first, LONGEST - 1)), Some(&d), &ispans)).expect("a frame");
+    frame["places"] = Value::Array(places);
+
+    let cost = long.priced(&frame);
+    // A place a word, each apart from the one before it, in a tree of
+    // four levels; a fence stab a word; a lookup a window.
+    let at_the_places = 93 * own + own.div_ceil(7) + 21;
+    assert_eq!((figure(&cost, "rewindow"), figure(&cost, "fence"), figure(&cost, "by_reference")), (at_the_places, own, LONGEST - own), "{own} words: {cost}");
+    assert!(reads(&cost) <= figure(&cost, "read_budget"), "{own} words: inside the reads' budget: {cost}");
+    let words: Vec<&[u8]> = frame["ispans"].as_array().expect("ispans").iter().map(|ispan| if ispan["origin"] == d.as_str() { &b"w"[..] } else { &b"x"[..] }).collect();
+    let member = acked_addr(&op_with_publish_values(port, signed, &frame.to_string(), &words));
+    assert_eq!(content_extent(port, Some(signed), &member), LONGEST, "{own} words: the member is the draft's whole arrangement");
+    for at in [at_words[0], at_words[own as usize / 2], at_words[own as usize - 1]] {
+        assert_eq!(&origin_of(&image_ispans(port, Some(bare), &d, at, 1)[0].0), e, "{own} words: the word at {at} re-windowed onto the edition's identity");
+    }
+    long.sd.shutdown();
+    cost
+}
+
+#[test]
+fn three_hundred_typed_words_are_priced_at_their_places_and_their_publication_lands() {
+    many_words_are_priced_at_their_places_and_land(300);
+}
+
+/// 6,903 are the most the reads' budget holds among so many windows, which the
+/// bound as it was first drawn — 247 steps a word — priced past it.
+#[test]
+fn the_most_typed_words_the_reads_budget_holds_are_priced_at_their_places_and_land() {
+    let own = 6_903;
+    let cost = many_words_are_priced_at_their_places_and_land(own);
+    let budget = figure(&cost, "read_budget");
+    assert!(budget - reads(&cost) < 93, "the most the budget holds: one word more is past it: {cost}");
+    let as_first_drawn = own * (14 * 4 + 183) + 12 * 4 + 162 + 8 * own;
+    assert!(as_first_drawn + own + (LONGEST - own) > budget, "the bound as it was first drawn priced them past the budget: {as_first_drawn}");
 }
 
 /// MANY DOCUMENTS' METADATA, COUNTED: the requests a reader sends for the

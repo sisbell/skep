@@ -42,6 +42,7 @@ use skepd::{
 
 pub mod docs;
 mod ops;
+pub mod seeded;
 mod signer;
 mod tls_front;
 
@@ -995,6 +996,7 @@ pub fn deposit_grant(
 /// port it bound, so the loopback origin the suites dial names the port the
 /// daemon serves on.
 pub fn spawn_configured(dir: &Path, local_trust: bool) -> Skepd {
+    seeded::lay(dir);
     spawn_with_blocked_prefixes(dir, local_trust, None, None)
 }
 
@@ -1394,6 +1396,36 @@ pub fn issue_blocked_list_bytes(path: &Path, bytes: &[u8]) {
     std::fs::rename(&beside, path).expect("rename the issue over the list");
 }
 
+/// [`spawn`] over a board that shares nothing with another's: made here, from
+/// the empty directory, where [`spawn`] copies one ([`lay_claimed`]).
+pub fn spawn_a_board_of_its_own(dir: &Path) -> Skepd {
+    let sd = spawn_with_blocked_prefixes(dir, true, None, None);
+    claim_board(sd.port());
+    sd
+}
+
+/// Lays a claimed board at `dir` where nothing stands there yet: a copy of
+/// the one that [`a_claimed_board_keeps_its_claim`] made ([`seeded`]).
+fn lay_claimed(dir: &Path) {
+    seeded::lay_made_by("common::a_claimed_board_keeps_its_claim", dir);
+}
+
+/// A claimed board started again stands claimed, with its first head.
+///
+/// It is also the test that makes the board of [`lay_claimed`].
+#[test]
+fn a_claimed_board_keeps_its_claim() {
+    if let Some(at) = seeded::made_at() {
+        let sd = spawn_configured(&at, true);
+        claim_board(sd.port());
+        sd.shutdown();
+        return;
+    }
+    let (_dir, sd, port) = claimed_board();
+    assert!(claimed(port) && board_term(port).is_some(), "claimed, and its H.1 written");
+    sd.shutdown();
+}
+
 /// Spawn a daemon and CLAIM its board: under the pre-claim admission gate
 /// (RES-27) an unclaimed daemon runs nothing but the ceremony, so every
 /// suite about ordinary op semantics runs post-claim (CLAIMED-PERMISSIVE —
@@ -1405,6 +1437,7 @@ pub fn issue_blocked_list_bytes(path: &Path, bytes: &[u8]) {
 /// The registry's and the resolver's walks spawn [`spawn_enforcing`], where
 /// no bare session binds.
 pub fn spawn(dir: &Path) -> Skepd {
+    lay_claimed(dir);
     let sd = spawn_configured(dir, true);
     claim_board(sd.port());
     sd
@@ -1417,6 +1450,19 @@ pub fn claimed_board() -> (tempfile::TempDir, Skepd, u16) {
     let sd = spawn(dir.path());
     let port = sd.port();
     (dir, sd, port)
+}
+
+/// Waits until `sd` has made the pruner's pass that it makes by itself, as soon as
+/// its cell index stands.
+///
+/// A test that lapses a lease or prunes by hand waits for it first: behind other
+/// work that pass comes late, and would then do what the test's own pass is to do.
+pub fn its_own_first_pass_has_ended(sd: &Skepd) {
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while sd.daemon().prune_passes_completed() == 0 {
+        assert!(Instant::now() < deadline, "the cadence's first pass did not complete");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// [`claimed_board`] and the claimant's SIGNED session, opened with the
@@ -1448,6 +1494,7 @@ pub fn claimant_sessions() -> (tempfile::TempDir, Skepd, u16, String, String) {
 /// ([`signed_bootstrap_delegate`]); a cell pins that its board is this one
 /// with [`assert_enforcing`].
 pub fn spawn_enforcing(dir: &Path) -> Skepd {
+    lay_claimed(dir);
     let sd = spawn_configured(dir, false);
     claim_board(sd.port());
     sd
@@ -1513,6 +1560,7 @@ pub fn spawn_uploads_closed(dir: &Path) -> Skepd {
     let _unheld = WalkUnheld::take();
     let mut media = MediaOptions::default();
     media.uploads = false;
+    lay_claimed(dir);
     let sd = embed(dir, 0, unconfigured, media, DEFAULT_WORKERS)
         .unwrap_or_else(|e| panic!("daemon start (genesis or recover) at {}: {e}", dir.display()));
     forget_port(sd.port());
@@ -1531,6 +1579,7 @@ pub fn spawn_uploads_closed(dir: &Path) -> Skepd {
 pub fn spawn_with_workers(dir: &Path, workers: usize) -> Skepd {
     // The walk's fence, from before the open until the index is ready.
     let _unheld = WalkUnheld::take();
+    lay_claimed(dir);
     let sd = embed(dir, 0, unconfigured, MediaOptions::default(), workers)
         .unwrap_or_else(|e| panic!("daemon start (genesis or recover) at {}: {e}", dir.display()));
     forget_port(sd.port());
@@ -1614,9 +1663,11 @@ pub fn spawn_unclaimed(dir: &Path) -> Skepd {
 
 /// Client-side socket timeout: a daemon that wedges must fail the exchange
 /// loudly (panic with context) rather than hang the whole gate, whose log
-/// would then carry no failure name at all. Generous — a healthy op is
-/// milliseconds even under fsync.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// would then carry no failure name at all. It bounds a hang and nothing else:
+/// an answer is read as it comes, and a frame of megabytes at a store's budget
+/// takes a build with no optimisation the better part of a minute on a machine
+/// with other work.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// One HTTP exchange; returns (status, headers, body bytes).
 pub fn http_full(

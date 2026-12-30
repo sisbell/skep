@@ -95,6 +95,7 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use skep_util::notice::{Class, Moment};
 use skepd::tools::{self, HoleCheck};
 
@@ -2455,21 +2456,23 @@ fn epoch_millis_of(line: &str) -> u64 {
 
 /// THE WALK THREAD's THREE LINES FOR A LOST INDEX (`operations.md` §1.1 m15;
 /// #461, the owner's D8 (a)), off the REAL BINARY's stderr, in RUNBOOK's
-/// order (§5 step 3): a board of a thousand one-record commits, its
-/// `commits.log` rewritten as a walk's landing writes it — every position
-/// the owner's feed shows, as a bare line — and its `feed-index.log` lost.
+/// order (§5 step 3): a board of a hundred and fifty one-record commits, their
+/// lines in `commits.log` rewritten as a walk's landing writes them, bare, and
+/// its `feed-index.log` lost.
 /// The binary serves at once: its serving line read, `/health` answers 200
 /// at a moment before the sort's `landing:` line is written, by the stream's
 /// own clock. Its stderr carries, in order, `open: feed-index.log covers to
 /// position 0: {n} bare positions are classified from the journal behind the
 /// listener, {r} world reconstructions in all` — `{n}` every bare entry of
-/// the log, past a thousand, `{r}` the same, one run to the head — a
+/// the log, `{r}` the same, one run to the head — a
 /// `progress:` line at the cadence, its `{i} of {n}` within the count, and
 /// `landing: feed-index.log: {n} of {n} bare positions classified from the
 /// journal, {k} world reconstructions, in {ms} ms; the landing held the
-/// change feed's lock {ms} ms` — each under the class the door spells. A
-/// sort of a thousand positions runs a minute or two on this machine, so
-/// the landing is waited for under a bound of its own.
+/// change feed's lock {ms} ms` — each under the class the door spells. The
+/// cadence is one line in fifty positions here (`SKEPD_TEST_FEED_WALK_PROGRESS`):
+/// each position is a world reconstructed, and the shipped thousand of them
+/// takes minutes. That the shipped figures drive the walk is `feed_walk.rs`'s
+/// (`the_three_lines_come_at_the_cadence`).
 #[test]
 fn a_lost_index_says_the_walks_three_lines_in_order_and_the_binary_serves_first() {
     // The board's directory is the kernel's to create, owner-only: the
@@ -2477,40 +2480,30 @@ fn a_lost_index_says_the_walks_three_lines_in_order_and_the_binary_serves_first(
     let base = tempfile::tempdir().expect("tempdir");
     let dir = base.path().join("board");
     let dir = dir.as_path();
-    let positions: Vec<u64> = {
+    let made: Vec<u64> = {
         let sd = spawn(dir);
         let port = sd.port();
         let owner = open_session(port, CLAIMANT_PRINCIPAL);
         let mint = format!(r#"{{"op":"create_new_document","account":"{CLAIMANT_ACCOUNT}"}}"#);
-        for _ in 0..1_000 {
-            acked_at(&op(port, Some(&owner), &mint));
-        }
-        let (st, body) =
-            crate::common::http(port, "GET", "/changes?since=0&limit=4096", Some(&owner), b"");
-        assert_eq!(st, 200);
-        let positions = json(&body)["changes"]
-            .as_array()
-            .expect("rows")
-            .iter()
-            .map(|row| row["at"].as_u64().expect("at"))
-            .collect();
+        let made = (0..150).map(|_| acked_at(&op(port, Some(&owner), &mint))).collect();
         sd.shutdown();
-        positions
+        made
     };
+    // Each line from the first of these commits on bare — as a walk's landing
+    // writes it, the head writer's own among them — and the index lost.
+    let log: Vec<Value> = fs::read_to_string(dir.join("commits.log")).expect("the log").lines().map(|line| json(line.as_bytes())).collect();
+    let is_bared = |line: &Value| line["at"].as_u64().is_some_and(|at| at >= made[0]);
+    let positions: Vec<u64> = log.iter().filter(|line| is_bared(line)).filter_map(|line| line["at"].as_u64()).collect();
     let bare = positions.len();
-    assert!(bare > 1_000, "every position bare, past the cadence's thousand: {bare}");
-    // Every position bare — the log as a walk's landing writes it, each
-    // owner-visible position a bare line — and the index lost.
-    let mut log = String::from("{\"min_since\":0}\n");
-    for at in &positions {
-        log.push_str(&format!("{{\"at\":{at}}}\n"));
-    }
-    fs::write(dir.join("commits.log"), log).expect("the bare log");
+    assert!(bare >= 150, "each commit's line bare: {bare}");
+    let bared: String = log.iter().map(|line| if is_bared(line) { format!("{{\"at\":{}}}\n", line["at"]) } else { format!("{line}\n") }).collect();
+    fs::write(dir.join("commits.log"), bared).expect("the bare log");
     fs::remove_file(dir.join("feed-index.log")).expect("lose the index");
     wait_for_the_lock(dir);
 
     let workers = skepd::MIN_WORKERS.to_string();
     let mut cmd = skepd(dir, &["--port", "0", "--workers", &workers]);
+    cmd.env("SKEPD_TEST_FEED_WALK_PROGRESS", "50");
     let mut child = Spawned::launch(&mut cmd);
     let mut stderr = Stderr::of(&mut child.child);
     // The feed's open line first: a refused open closes the stream, and

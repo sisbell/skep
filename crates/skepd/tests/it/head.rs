@@ -29,8 +29,9 @@ use common::{
     ceremony_before_the_claim, claim_frame, claimed, claimed_board, clock_origin, commit,
     copy_board, create_frame, device_key, doc_entry, expect_resp, get, head_position, health, http,
     json, nth_document, op, op_as_written, open_session, open_signed_session, read_link, region,
-    spawn, spawn_seeded, spawn_unclaimed, system_accounts_first_mint, typed_link_frame, verdict,
-    Sse, CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, SEED_HEAD, T_GRANT,
+    spawn, spawn_a_board_of_its_own, spawn_seeded, spawn_unclaimed, system_accounts_first_mint,
+    typed_link_frame, verdict, Sse, CLAIMANT_ACCOUNT, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL, SEED_HEAD,
+    T_GRANT,
 };
 use serde_json::Value;
 use skep_kernel::Step;
@@ -1924,7 +1925,7 @@ struct Board {
 fn board_under(dir: &Path, seed: Option<u64>, origin: u64) -> Board {
     let sd = match seed {
         Some(seed) => spawn_seeded(dir, seed),
-        None => spawn(dir),
+        None => spawn_a_board_of_its_own(dir),
     };
     let port = sd.port();
     let owner = open_session(port, CLAIMANT_PRINCIPAL);

@@ -26,7 +26,7 @@
 //! * K5 — the mirror: a walk of `/changes` from 0 after the board reclaimed
 //!   reaches the head and reads the rows it read before, and the resolver's
 //!   own mirror opens cold at that age.
-//! * K6 — a lost index on a board of three thousand bare positions is
+//! * K6 — a lost index on a board past the resident window, its tail bare, is
 //!   sorted behind the listener and landed, and nothing compacts after it.
 //!
 //! The walk's hold is PROCESS-WIDE (`feed_walk.rs`'s module doc): under
@@ -52,7 +52,7 @@ use crate::common::{
 /// The window K2 and K3 set for their boards, in positions.
 const SMALL_WINDOW: u64 = 64;
 
-/// The lines K6 bares at the tail of its three-thousand-position board.
+/// The lines K6 bares at the tail of its board.
 const BARED: usize = 256;
 
 /// One committing write as `session`: a fresh private draft under the
@@ -624,26 +624,23 @@ fn k5_a_mirror_begins_from_genesis_after_the_board_reclaimed() {
     sd.shutdown();
 }
 
-/// K6 — THE D8 SET UNCHANGED, AT SIZE: a lost index on a board of three
-/// thousand positions, its tail of `BARED` lines bare, is sorted behind the
+/// K6 — THE D8 SET UNCHANGED, AT SIZE: a lost index on a board of more
+/// positions than the feed keeps resident, its tail of `BARED` lines bare, is sorted behind the
 /// listener and landed — every bare position classified from the journal,
 /// the recorded ones re-derived from their lines, the owner's rows and the
 /// guest's the sets they were — and nothing compacts after it:
 /// `commits.log` holds the lines it held, no fence written. (`feed_walk.rs`
 /// holds the set's own cases, F1–F10, as landed.)
 #[test]
-fn k6_a_lost_index_on_a_three_thousand_position_board_is_sorted_and_nothing_compacts() {
+fn k6_a_lost_index_on_a_board_past_the_resident_window_is_sorted_and_nothing_compacts() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (head, owner_ats, guest_ats) = {
         let sd = spawn(dir.path());
         let port = sd.port();
         let owner = open_session(port, CLAIMANT_PRINCIPAL);
-        let seed_lines = log_lines(dir.path()).len();
         let mut head = 0;
-        while log_lines(dir.path()).len() < seed_lines + 3_000 {
-            for _ in 0..100 {
-                head = mint(port, &owner);
-            }
+        while head <= skep_core::limits::FEED_RESIDENT_WINDOW + BARED as u64 {
+            head = mint(port, &owner);
         }
         let ats = |token: Option<&str>| -> Vec<u64> {
             rows_through(port, token, head)
@@ -669,7 +666,7 @@ fn k6_a_lost_index_on_a_three_thousand_position_board_is_sorted_and_nothing_comp
             _ => line.clone(),
         })
         .collect();
-    assert!(head >= 3_000, "three thousand positions: {head}");
+    assert!(head > skep_core::limits::FEED_RESIDENT_WINDOW + BARED as u64, "past the window by the bared tail and more: {head}");
     std::fs::write(dir.path().join("commits.log"), format!("{}\n", bare.join("\n")))
         .expect("the bare log");
     std::fs::remove_file(dir.path().join("feed-index.log")).expect("lose the index");

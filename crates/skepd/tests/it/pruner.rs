@@ -87,6 +87,7 @@ fn a_pass_unlinks_the_lapsed_unreferenced_files_alone() {
     let draft = owner_draft(port, &token);
     assert_eq!(insert_cell(port, &token, &draft, &referenced, 3_000), "ok");
     assert_eq!(usage_of(port, &token), (3_000, 4_000), "the named hash in the base, the other lease pending");
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(LEASE_MS);
     put_whole(port, &token, &live);
     assert_eq!(usage_of(port, &token), (3_000, 5_000), "the lapsed lease counts nothing; the live one pends");
@@ -127,6 +128,7 @@ fn a_pass_removes_the_expired_partials_and_keeps_the_standing_ones() {
     assert_eq!(st, 200);
     let expiring = json(&resp)["upload"].as_str().unwrap().to_string();
     sd.daemon().install_media_limits(None, None, None, None, None).expect("installs");
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(2_000);
     let blobs = blobs_dir(dir.path());
     assert!(blobs.join(format!(".upload-{expiring}")).is_file(), "stands until a pass");
@@ -163,6 +165,7 @@ fn a_foreign_designation_directory_halts_the_unlink_pass_and_the_partials_still_
     sd.daemon().install_media_limits(None, None, None, None, None).expect("installs");
     let foreign = dir.path().join("blobs").join("sha256-tree");
     fs::create_dir_all(&foreign).expect("the planted directory");
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(LEASE_MS);
     let pass = sd.daemon().prune_now().expect("the index is ready");
     let why = pass.halted.clone().expect("halted on the foreign directory");
@@ -210,6 +213,7 @@ fn a_value_naming_the_kind_under_no_schema_halts_the_unlink_pass() {
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     assert_eq!(sd.daemon().index_counts(), (1, 1, 1), "one cell, one hash, one halt mark");
     assert_eq!(usage_of(port, &token), (2_600, 2_500), "a halt mark counts in no base");
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(LEASE_MS);
     let pass = sd.daemon().prune_now().expect("the index is ready");
     let why = pass.halted.clone().expect("halted on the halt mark");
@@ -239,6 +243,7 @@ fn a_retirement_commits_while_a_pass_drains() {
     for bytes in &tail {
         put_whole(port, &bare, bytes);
     }
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(LEASE_MS);
     let daemon = sd.daemon();
     let (pass, retirement, inserts) = thread::scope(|s| {
@@ -300,6 +305,7 @@ fn a_pass_sweeps_an_aside_the_deferred_step_did_not_reach() {
         assert!(Instant::now() < deadline, "the transport's deferred step did not unlink the aside");
         thread::sleep(Duration::from_millis(10));
     }
+    its_own_first_pass_has_ended(&sd);
     // An aside the deferred step did not reach.
     fs::write(blobs.join(format!(".retired-{hex}-99")), b"the wrong bytes under the right name").unwrap();
     assert!(aside_stands());
@@ -337,6 +343,7 @@ fn a_pass_compacts_a_log_past_its_trigger_and_leaves_a_small_one_alone() {
         let sd = spawn(dir.path());
         let port = sd.port();
         let token = open_session(port, CLAIMANT_PRINCIPAL);
+        its_own_first_pass_has_ended(&sd);
         let mut standing = Vec::new();
         for _ in 0..3 {
             let (st, _, resp) = blob_create(port, Some(&token), 10, b"");
@@ -507,11 +514,7 @@ fn a_failed_step_never_skips_the_compaction_that_lifts_a_stop() {
     // The cadence's first pass, run as the index readied, has ended: the
     // clock moves only after it, so the passes below are the ones that judge
     // the lapsed deposit.
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while sd.daemon().prune_passes_completed() == 0 {
-        assert!(Instant::now() < deadline, "the cadence's first pass did not complete");
-        thread::sleep(Duration::from_millis(20));
-    }
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(2_000);
     // THE STOP: one pass with the directory unreadable.
     let stopping = {
@@ -728,8 +731,8 @@ fn the_halt_is_said_in_one_line_on_the_stream() {
 
 /// Checks that the binary serves past an expired partial it cannot remove.
 ///
-/// An upload created on a one-second interval expires while the board is
-/// stopped, and a directory holding a file stands at its partial's name. The
+/// An upload's expiry is set into the past in the record of it while the board
+/// is stopped, and a directory holding a file stands at its partial's name. The
 /// binary's open says the leftover once, as a failure naming the partial by its
 /// directory and counting it, and serves; its first pass fails at step (a) on
 /// the same partial, its one failure counted, having removed none. In-process
@@ -745,7 +748,6 @@ fn the_board_serves_past_an_expired_partial_its_open_cannot_remove() {
         let sd = spawn(&data);
         let port = sd.port();
         let token = open_session(port, CLAIMANT_PRINCIPAL);
-        sd.daemon().install_media_limits(None, None, Some(1_000), None, None).expect("installs");
         let (st, _, resp) = blob_create(port, Some(&token), 10, b"hello");
         assert_eq!(st, 200, "{}", String::from_utf8_lossy(&resp));
         let id = json(&resp)["upload"].as_str().expect("upload").to_string();
@@ -753,12 +755,25 @@ fn the_board_serves_past_an_expired_partial_its_open_cannot_remove() {
         id
     };
     wait_for_the_lock(&data);
+    // The record as an interval that ran out long ago would have left it.
+    let log = data.join("blobs").join("uploads.log");
+    let records = fs::read_to_string(&log).expect("the records' log");
+    let expired: Vec<String> = records
+        .lines()
+        .map(|line| {
+            let mut record = json(line.as_bytes());
+            if record["expires"].is_u64() {
+                record["expires"] = 1_000.into();
+            }
+            format!("{record}\n")
+        })
+        .collect();
+    assert_ne!(expired.concat(), records, "the premise: the upload's record names its expiry: {records}");
+    fs::write(&log, expired.concat()).expect("the records' log");
     let partial = blobs_dir(&data).join(format!(".upload-{id}"));
     fs::remove_file(&partial).expect("the partial stood");
     fs::create_dir(&partial).expect("a directory at its name");
     fs::write(partial.join("held"), b"held").expect("a file inside it");
-    // Past the one-second interval by the wall clock, the binary's.
-    thread::sleep(Duration::from_millis(1_500));
     let workers = skepd::MIN_WORKERS.to_string();
     let mut cmd = skepd(&data, &["--port", "0", "--workers", workers.as_str()]);
     let mut child = Spawned::launch(&mut cmd);
@@ -800,11 +815,7 @@ fn the_board_serves_past_an_expired_partial_its_open_cannot_remove() {
     let token = open_session(port, CLAIMANT_PRINCIPAL);
     // The cadence's first pass, run as the index readied, has met the
     // partial: the directory goes only after it, so the pass below takes it.
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while sd.daemon().prune_passes_completed() == 0 {
-        assert!(Instant::now() < deadline, "the cadence's first pass did not complete");
-        thread::sleep(Duration::from_millis(20));
-    }
+    its_own_first_pass_has_ended(&sd);
     let (st, _, resp) = blob_progress(port, Some(&token), &id);
     assert_eq!((st, json(&resp)["error"].as_str()), (404, Some("no_upload")), "expired, its partial standing");
     fs::remove_dir_all(&partial).expect("the cause cleared");
@@ -890,11 +901,7 @@ fn pruner_drain_keeps_plain_writes_and_a_retirement_inside_e2() {
         // The cadence's first pass walks the seeded tail under live leases
         // and keeps every file; the clock moves only once it has ended, so
         // the timed pass below is the one pass over the lapsed tail.
-        let deadline = Instant::now() + Duration::from_secs(300);
-        while sd.daemon().prune_passes_completed() == 0 {
-            assert!(Instant::now() < deadline, "the cadence's first pass did not complete");
-            thread::sleep(Duration::from_millis(20));
-        }
+        its_own_first_pass_has_ended(&sd);
         sd.daemon().advance_media_clock_ms(2 * 3_600_000);
         let daemon = sd.daemon();
         let done = AtomicBool::new(false);

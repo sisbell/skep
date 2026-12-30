@@ -19,7 +19,8 @@ use skep_registry::{commons_type, definition_at, vocabulary};
 use crate::common::{
     acked_addr, addrs_of, claim_board, claimant_sessions, draft_with, expect_resp, get, head_position, header, http, http_full,
     json as parsed, nullify_frame, op, open_signed_session, owner_draft, device_key,
-    publish_frame, published_edition, spawn, spawn_unclaimed, typed_link, CLAIMANT_DOC1, CLAIMANT_PRINCIPAL,
+    publish_frame, published_edition, spawn, spawn_a_board_of_its_own, spawn_unclaimed, typed_link, CLAIMANT_DOC1,
+    CLAIMANT_PRINCIPAL,
 };
 
 /// The commons' type subspace: a type is this and its path.
@@ -373,7 +374,7 @@ fn a_start_refused_at_any_of_the_eight_rows_keeps_these_links_and_the_next_write
         let dir = tempfile::tempdir().expect("tempdir");
         refuse_the_seeds_commit_once(dir.path(), 4 + place);
         {
-            let sd = spawn(dir.path());
+            let sd = spawn_a_board_of_its_own(dir.path());
             let port = sd.port();
             let said = sd.daemon().lines_said();
             assert!(
@@ -411,7 +412,7 @@ fn a_board_seeded_before_the_eight_rows_gains_them_and_keeps_what_stood_there_ea
     for ordinals in ROWS {
         hide_a_type_from_the_seed(dir.path(), commons_type(ordinals));
     }
-    let sd = spawn(dir.path());
+    let sd = spawn_a_board_of_its_own(dir.path());
     let port = sd.port();
     let signed = open_signed_session(port, CLAIMANT_PRINCIPAL, &device_key());
     let early: Vec<(&str, String)> = ["63.8.2", "67.1", "66.1"]

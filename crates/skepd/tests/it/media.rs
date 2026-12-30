@@ -792,6 +792,7 @@ fn a_cell_inserted_during_the_walk_joins_the_one_copy_and_keeps_its_file() {
     assert_eq!(sd.daemon().index_counts(), (2, 2, 0), "the walk's entry joined it, nothing installed in its place");
     let usage = json(&blob_deposit_read(port, Some(&bare)).2);
     assert_eq!(usage["base"].as_u64(), Some((walked.len() + during.len()) as u64), "{usage}");
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(LEASE_MS);
     let pass = sd.daemon().prune_now().expect("ready");
     assert_eq!((pass.unlinked, pass.kept), (0, 2), "{pass:?}");

@@ -41,7 +41,7 @@
 //!     (PUB-1.32 as amended: excluded by name).
 //!
 //! Budget: 24 sequences of 60–120 ops (`PROPS_EXHAUSTIVE=1` scales to 96 of
-//! 120–240), designed to stay under ~90 s total. Failure seeds persist to
+//! 120–240), by [`TESTS`] tests of [`RUNNERS`] side by side. Failure seeds persist to
 //! `properties.proptest-regressions` BESIDE this file — pinned by name in
 //! [`config`], since proptest's default resolution walks up to this binary's
 //! `main.rs` and would read and write `tests/proptest-regressions/` instead,
@@ -55,7 +55,7 @@ use crate::common;
 
 use common::*;
 use proptest::prelude::*;
-use proptest::test_runner::FileFailurePersistence;
+use proptest::test_runner::{FailurePersistence, FileFailurePersistence, PersistedSeed, TestRunner};
 use serde_json::{json, Value};
 use skep_address::{Address, Nat, Tumbler};
 use skep_identity::{
@@ -1235,6 +1235,13 @@ fn run_case(plan: &[PlanOp]) {
     };
     let mut shadow = setup(state.port);
     state.head = health_pos(state.port);
+    // A checkpoint under the plan: each reading of history below stands on it
+    // and folds the plan's own records alone, not the registry's hundreds
+    // under them once more for every read. A plan in four has none, so what is
+    // read and recovered from genesis is held to the same oracles.
+    if !plan.len().is_multiple_of(4) {
+        srv.daemon().checkpoint_now();
+    }
 
     for (op_index, planned) in plan.iter().enumerate() {
         let writes_before = state.n_writes;
@@ -1318,9 +1325,46 @@ fn run_case(plan: &[PlanOp]) {
     );
 }
 
-fn config() -> ProptestConfig {
+/// How many runners share a test's sequences, each on boards of its own: most of
+/// a sequence is one request waiting for its answer after another.
+const RUNNERS: u32 = 4;
+/// How many tests share the sequences, so that none is long.
+const TESTS: u32 = 3;
+
+/// The seed file, for a runner that replays none of the tracked pins, since
+/// another does, and saves its own failures there all the same.
+#[derive(Debug, Clone, PartialEq)]
+struct SavesAlone(FileFailurePersistence);
+
+impl FailurePersistence for SavesAlone {
+    fn load_persisted_failures2(&self, _: Option<&'static str>) -> Vec<PersistedSeed> {
+        Vec::new()
+    }
+
+    fn save_persisted_failure2(&mut self, source: Option<&'static str>, seed: PersistedSeed, shrunk: &dyn std::fmt::Debug) {
+        self.0.save_persisted_failure2(source, seed, shrunk);
+    }
+
+    fn box_clone(&self) -> Box<dyn FailurePersistence> {
+        Box::new(self.clone())
+    }
+
+    fn eq(&self, other: &dyn FailurePersistence) -> bool {
+        other.as_any().downcast_ref::<Self>() == Some(self)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The configuration of the `nth` runner, whose first replays the tracked pins.
+fn config(nth: u32) -> ProptestConfig {
+    let seeds = FileFailurePersistence::WithSource("proptest-regressions");
     ProptestConfig {
-        cases: cases(),
+        cases: cases() / (TESTS * RUNNERS),
+        source_file: Some(file!()),
+        test_name: Some(concat!(module_path!(), "::random_valid_op_sequences_hold_the_invariants")),
         // Shrinking re-runs whole cases (~1–2 s each); bound the budget so
         // a failing run still reports its shrunk plan within minutes.
         max_shrink_iters: 200,
@@ -1330,20 +1374,42 @@ fn config() -> ProptestConfig {
         // `main.rs`, which this one-binary layout puts at `tests/it/`, to
         // `tests/proptest-regressions/properties.txt` — a file the tracked
         // seeds never lived in (the chain's open items, item 1).
-        failure_persistence: Some(Box::new(FileFailurePersistence::WithSource(
-            "proptest-regressions",
-        ))),
+        failure_persistence: Some(if nth == 0 { Box::new(seeds) } else { Box::new(SavesAlone(seeds)) }),
         ..ProptestConfig::default()
     }
 }
 
-proptest! {
-    #![proptest_config(config())]
+#[test]
+fn random_valid_op_sequences_hold_the_invariants() {
+    a_share_of_the_sequences_holds(0);
+}
 
-    #[test]
-    fn random_valid_op_sequences_hold_the_invariants(plan in plan_strategy()) {
-        run_case(&plan);
-    }
+#[test]
+fn a_second_share_of_random_valid_op_sequences_holds_the_invariants() {
+    a_share_of_the_sequences_holds(1);
+}
+
+#[test]
+fn a_third_share_of_random_valid_op_sequences_holds_the_invariants() {
+    a_share_of_the_sequences_holds(2);
+}
+
+/// What the runners of one of the [`TESTS`] draw.
+fn a_share_of_the_sequences_holds(test: u32) {
+    std::thread::scope(|scope| {
+        for nth in test * RUNNERS..(test + 1) * RUNNERS {
+            scope.spawn(move || {
+                let mut runner = TestRunner::new(config(nth));
+                let held = runner.run(&plan_strategy(), |plan| {
+                    run_case(&plan);
+                    Ok(())
+                });
+                if let Err(failed) = held {
+                    panic!("{failed}\n{runner}");
+                }
+            });
+        }
+    });
 }
 
 // ── SO-I1 — EVERY AXIS BOUND: the entry grade's proptest ────────────────────
@@ -1409,7 +1475,7 @@ fn address(s: &str) -> Address {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, ..config() })]
+    #![proptest_config(ProptestConfig { cases: 48, ..config(0) })]
 
     /// SO-I1 — EVERY AXIS BOUND (the register's *Test:* line: "altering any
     /// one member of a composed frame fails verification under every key of

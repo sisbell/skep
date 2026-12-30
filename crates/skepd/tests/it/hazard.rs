@@ -80,15 +80,15 @@ impl SplitMix64 {
 
 // ── plumbing: the real binary, a non-panicking client, socket-free judges ──
 
-/// Spawn the real `skepd` binary on an ephemeral port (`--port 0`); the
-/// bound port is parsed from its startup line.
+/// Spawn the real `skepd` binary on an ephemeral port (`--port 0`), over a
+/// seeded board where none stands at `dir` yet; the bound port is parsed from
+/// its startup line.
 pub(crate) fn spawn_skepd(dir: &Path) -> (Child, u16) {
+    crate::common::seeded::lay(dir);
     let mut child = Command::new(env!("CARGO_BIN_EXE_skepd"))
         .arg("--data-dir")
         .arg(dir)
         .args(["--port", "0", "--workers", &skepd::DEFAULT_WORKERS.to_string()])
-        // A fresh directory: the binary begins a board under `--create` alone.
-        .arg("--create")
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
@@ -292,13 +292,15 @@ fn changes_entries(d: &Daemon) -> Vec<(u64, Value)> {
 #[test]
 fn e_acked_writes_survive_sigkill() {
     let trials: u64 = if exhaustive("HAZARD_EXHAUSTIVE") { 36 } else { 12 };
-    let mut total_acked = 0usize;
-    let mut lost_ack_commits = 0usize;
-    for trial in 0..trials {
-        let (acked, lost) = e_trial(trial);
-        total_acked += acked;
-        lost_ack_commits += lost;
-    }
+    // Each trial is a board and a process of its own, and most of one is
+    // waiting for the disk: three go side by side.
+    let (total_acked, lost_ack_commits) = thread::scope(|scope| {
+        let hands: Vec<_> = (0..3).map(|hand| scope.spawn(move || (hand..trials).step_by(3).map(e_trial).collect::<Vec<_>>())).collect();
+        hands
+            .into_iter()
+            .flat_map(|hand| hand.join().unwrap_or_else(|failed| std::panic::resume_unwind(failed)))
+            .fold((0usize, 0usize), |(acked, lost), trial| (acked + trial.0, lost + trial.1))
+    });
     println!(
         "E: {trials} SIGKILL trials (seeds 0xE000+trial), {total_acked} acked writes verified \
          durable, {lost_ack_commits} committed-but-unacked in-flight writes (the SAFE(b)(iii) \

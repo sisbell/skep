@@ -342,6 +342,7 @@ fn run_vector(vector: &Value) {
             let (st, _, resp) = blob_end(port, token, &id);
             judge(step, &at, &mut scene, st, &resp, &[]);
         } else if let Some(ms) = step.get("clock") {
+            its_own_first_pass_has_ended(&sd);
             sd.daemon().advance_media_clock_ms(ms.as_u64().expect("ms"));
         } else if let Some(l) = step.get("limits") {
             // Installed WHOLE, as the channel installs a record: a member
@@ -781,7 +782,9 @@ fn a_replace_with_no_fault_writes_no_line_and_its_aside_goes_after_the_reply() {
 /// SIGNED session; the lines it writes during them are NONE — no request
 /// line is written for the family at all — and its whole stderr carries
 /// neither the session's token nor an upload's identifier, nor the
-/// principal's number as a word of its own.
+/// principal's number as a word of its own: the moment that heads each line
+/// and the figures of time in it are no word of anybody's, and may hold the
+/// same digits.
 #[test]
 fn the_upload_familys_log_names_no_principal_no_token_and_no_upload() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -867,8 +870,18 @@ fn the_upload_familys_log_names_no_principal_no_token_and_no_upload() {
     assert!(!whole.contains(&signed), "FINDING (D9): the token is in the log");
     assert!(!whole.contains(&created) && !whole.contains(&ended), "FINDING (D9): an upload's identifier is in the log");
     let principal = CLAIMANT_PRINCIPAL.to_string();
+    let names_the_principal = |line: &String| {
+        // `skepd: <the moment> <the line>`.
+        let said = line.strip_prefix("skepd: ").and_then(|rest| rest.split_once(' ')).map_or(line.as_str(), |(_, said)| said);
+        said.match_indices(&principal).any(|(at, _)| {
+            let (before, after) = (&said[..at], &said[at + principal.len()..]);
+            !before.ends_with(|c: char| c.is_ascii_digit())
+                && !after.starts_with(|c: char| c.is_ascii_digit())
+                && !after.starts_with(" ms")
+        })
+    };
     assert!(
-        !whole.split(|c: char| !c.is_ascii_digit()).any(|word| word == principal),
+        !lines.iter().any(names_the_principal),
         "FINDING (D9): the principal's number is in the log as a word of its own: {whole}"
     );
 }

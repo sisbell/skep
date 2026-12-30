@@ -483,6 +483,7 @@ fn an_edit_mints_a_cell_through_the_media_door_and_its_commit_enters_the_cell_in
     put_whole(port, &token, &unnamed);
     assert_eq!(verdict(&op(port, Some(&token), &frame(&named))), "ok", "bound by the principal's own lease");
     assert_eq!(own_count(port, &token, &draft), 9, "the caption's eight bytes and the cell's one position");
+    its_own_first_pass_has_ended(&sd);
     sd.daemon().advance_media_clock_ms(LEASE_MS);
     let pass = sd.daemon().prune_now().expect("the index is ready");
     assert_eq!((pass.unlinked, pass.kept, pass.halted.as_deref()), (1, 1, None), "{pass:?}");

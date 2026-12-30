@@ -1810,22 +1810,14 @@ fn measure_n10_k8() {
     measure(10, 8, false);
 }
 
-#[test]
-fn measure_n1000_k0() {
-    measure(1_000, 0, false);
-}
-
-#[test]
-fn measure_n1000_k2() {
-    measure(1_000, 2, false);
-}
-
 /// The cells too heavy for the gate, run ALONE by their own command:
 /// `SKEP_RESOLVE_MEASURE_ALONE=1 cargo nextest run -p skepd --profile full
 /// -E 'test(/^resolve::measure_alone_/)'`. Without the variable each passes
 /// at once, saying so. An `#[ignore]` would not keep them out: the gate of
 /// record runs with `--run-ignored all`, and the `full` profile caps a test
-/// at 600 s — N = 1,000 at eight key acts is daemon-bound at eight minutes
+/// at 600 s — N = 1,000 takes five to ten minutes beside other tests whatever
+/// its key acts, and asserts nothing that N = 10 does not; at eight key acts it
+/// is daemon-bound at eight minutes
 /// alone on this Mac, N = 100,000's generation is hours, and the chain walk
 /// at N = 1,000 pays a position read — three `/op-at` reconstructions over a
 /// twenty-thousand-position journal — for each of the thousand hires' enroll
@@ -1843,6 +1835,20 @@ fn alone() -> bool {
 fn measure_alone_n1000_k0_chain_walk() {
     if alone() {
         measure(1_000, 0, true);
+    }
+}
+
+#[test]
+fn measure_alone_n1000_k0() {
+    if alone() {
+        measure(1_000, 0, false);
+    }
+}
+
+#[test]
+fn measure_alone_n1000_k2() {
+    if alone() {
+        measure(1_000, 2, false);
     }
 }
 

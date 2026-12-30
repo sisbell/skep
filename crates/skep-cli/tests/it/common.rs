@@ -492,11 +492,15 @@ fn text_envs<'a>(envs: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a OsStr)> {
     envs.iter().map(|(k, v)| (*k, OsStr::new(*v))).collect()
 }
 
-/// `stdin` fed to the run, then closed — EOF; closed at once where `None`.
+/// `stdin` fed to the run, then closed — EOF; closed at once where `None`. A run that
+/// ended before it read any, as one that refuses its line does, takes none.
 fn feed(child: &mut Child, stdin: Option<&[u8]>) {
     let mut pipe = child.stdin.take().expect("stdin");
     if let Some(bytes) = stdin {
-        pipe.write_all(bytes).expect("feed stdin");
+        match pipe.write_all(bytes) {
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+            fed => fed.expect("feed stdin"),
+        }
     }
 }
 

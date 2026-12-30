@@ -199,7 +199,11 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   A gap that nobody settled is open, and nothing publishes a merge with
   one: not `merge_land`, and not `publication_confirm` of the draft, of a
   part of it or of another draft that its words were brought into, wherever
-  they were quoted there; nor does a merge whose private side brings it. Each
+  they were quoted there; nor does a merge whose private side brings it. A
+  quoted place is open where the two changes stand together as the merge alone
+  has them, words that a side took out among them. One side's own line that is
+  quoted to where the other's change is not beside it goes out, and so do a line
+  that both sides left alone and a place that was settled before. Each
   answer that meets one tells it whole under `unsettled`, so that the agent
   can decide by that alone: what stood there before, what each side has and
   whose it is, how it reads merged, each choice with what it would make of

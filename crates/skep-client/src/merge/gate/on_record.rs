@@ -168,6 +168,14 @@ impl OnRecord {
         from.zip(to).is_some_and(|(from, to)| clipped(text, from, to) == clipped(&pieces, 1, width(&pieces) + 1))
     }
 
+    /// Returns whether `text` has the words around each removal that meets the gap's words.
+    /// Where one of them is gone, or the removal lay at an end of the merge, the lines that
+    /// are left do not tell what it meets.
+    fn has_its_removals(&self, text: &[Ispan]) -> bool {
+        let ended = self.gap.removed.iter().all(|removed| removed.after.is_some() && removed.before.is_some());
+        self.gap.removed.is_empty() || (ended && self.others.iter().all(|word| !ordinals_of(text, std::slice::from_ref(word)).is_empty()))
+    }
+
     /// Returns whether `version` has the place as `text` reads.
     fn stands_so_in(&self, text: &[Ispan], version: &[Ispan]) -> bool {
         let mut frame = self.words();
@@ -252,7 +260,7 @@ fn is_closed(of: &OnRecord, now: &Now) -> bool {
         return true;
     }
     // Whether moved lines stand so as the page's own is not told by their order alone.
-    let base = now.base.iter().filter(|_| !now.stands && gap.kind != GapKind::Moves);
+    let base = now.base.iter().filter(|_| !now.stands && gap.kind != GapKind::Moves && of.has_its_removals(text));
     now.since.iter().chain(base).any(|version| of.stands_so_in(text, version)) || now.public.as_ref().is_some_and(|version| of.is_no_nearer_than_in(text, version))
 }
 

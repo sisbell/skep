@@ -365,8 +365,8 @@ impl Shell {
         for came in came {
             let reading = came.reading()?;
             let states = told::states(&session.board, Some(&session.token), came, &reading, Some(draft))?;
-            let breaks = |text: &[lib::Ispan]| told::has_a_break(&session.board, Some(&session.token), came, Some(draft), text);
-            let open = came.open(&reading, &breaks)?;
+            let sorts = |text: &[lib::Ispan]| told::sorts(&session.board, Some(&session.token), came, Some(draft), text);
+            let open = came.open(&reading, &sorts)?;
             out.push(Asked { came, reading, states, open });
         }
         Ok(out)

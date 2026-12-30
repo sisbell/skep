@@ -1121,4 +1121,4 @@ fn nearest_behind(composed: &[Ispan], behind: u64, text: &[Ispan]) -> Option<u64
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

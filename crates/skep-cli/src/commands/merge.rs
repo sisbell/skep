@@ -765,8 +765,8 @@ fn tell_brought(telling: &Telling<'_>, merged: &Merged, brought: &[Came], typed:
     let mut out = Vec::new();
     for came in brought {
         let reading = came.reading().map_err(faced)?;
-        let breaks = |text: &[skep_client::merge::Ispan]| told::has_a_break(telling.board, Some(telling.token), came, None, text);
-        let open = came.open(&reading, &breaks).map_err(faced)?;
+        let sorts = |text: &[skep_client::merge::Ispan]| told::sorts(telling.board, Some(telling.token), came, None, text);
+        let open = came.open(&reading, &sorts).map_err(faced)?;
         if open.is_empty() {
             continue;
         }

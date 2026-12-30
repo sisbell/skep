@@ -253,8 +253,8 @@ impl Writer<'_> {
     pub(super) fn check_brought(&self, merged: &Merged) -> Result<(), Refusal> {
         let mut brought = Vec::new();
         for came in gate::brought_by_sides(&self.reader, self.merger.account, merged).map_err(gate::Unsure::refused)? {
-            let breaks = |text: &[Ispan]| told::has_a_break(self.board, Some(self.merger.token), &came, None, text);
-            if !came.open(&came.reading()?, &breaks)?.is_empty() {
+            let sorts = |text: &[Ispan]| told::sorts(self.board, Some(self.merger.token), &came, None, text);
+            if !came.open(&came.reading()?, &sorts)?.is_empty() {
                 brought.push(came);
             }
         }

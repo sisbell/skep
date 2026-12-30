@@ -1167,6 +1167,350 @@ fn a_gap_is_told_so_that_the_merger_can_decide_by_the_answer_alone() {
     }
 }
 
+/// A page of short lines, for a side that takes one out.
+const NUMBERS: &str = "One.\nTwo here.\nThree.\nFour.\n";
+
+/// Takes `width` words out of `doc` at `at`.
+fn take_out(g: &Ground, doc: &str, at: usize, width: usize) {
+    g.op(json!({"op": "delete", "doc": doc, "p": {"subspace": "1", "ordinal": at.to_string()}, "width": width.to_string(), "as_of": g.position()}));
+}
+
+/// Quotes the lines of `source` from the one that has `first` up to the one that has `last`,
+/// in `doc` at `at`.
+fn quote_lines(g: &Ground, doc: &str, at: usize, source: &str, (first, last): (&str, &str)) {
+    let text = words(g, source);
+    let from = text[..text.find(first).unwrap()].rfind('\n').map_or(0, |n| n + 1);
+    let to = text.find(last).map(|at| at + text[at..].find('\n').unwrap() + 1).unwrap();
+    quote(g, doc, at, source, from + 1, to - from);
+}
+
+/// A draft of `m`'s page with all of `source` quoted in the place of its own text.
+fn quoted_whole(g: &Ground, m: &Meeting, source: &str) -> String {
+    let draft = stage(g, &m.head);
+    take_out(g, &draft, 1, words(g, &draft).len());
+    quote(g, &draft, 1, source, 1, words(g, source).len());
+    draft
+}
+
+/// One side took `out` out of the page, a line or words of one, and the other put `with` in
+/// the place of `old` right beside that; the head is the first of the two where `first`. The
+/// two are merged, and the gap between them lies open in the draft that is named beside them.
+fn taken_out(g: &Ground, out: &'static str, (old, with): (&'static str, &'static str), first: bool) -> (Meeting, String) {
+    let (removes, writes) = (|d: &str| write(g, d, out, ""), |d: &str| write(g, d, old, with));
+    let m = if first { meeting(g, NUMBERS, removes, writes) } else { meeting(g, NUMBERS, writes, removes) };
+    let report = m.compose(g, json!({}));
+    let gaps = &report["unsettled"]["gaps"];
+    assert_eq!((gaps.as_array().map(Vec::len), gaps[0]["kind"].as_str()), (Some(1), Some("line")), "the premise: {gaps}");
+    let into = report["into"].as_str().unwrap().to_string();
+    (m, into)
+}
+
+/// The line below taken out beside words at the end of a line, words of a line taken out
+/// beside a new line, and the page's last line.
+const TAKEN_OUT: [(&str, (&str, &str)); 3] = [("Three.\n", ("Two here.", "Two here. Or never.")), (" here", ("Three.", "A half more.\nThree.")), ("Four.\n", ("Three.", "Three. Or never."))];
+
+/// Asserts that the publication of `draft` in `form` is told one gap at its opening and
+/// stopped for it, that nothing went out, and that the answer it offers publishes the draft
+/// as it stands.
+fn stopped_and_then_out(g: &Ground, way: &str, draft: &str, form: Value) {
+    let (before, stands) = (g.position(), words(g, draft));
+    let panel = open(g, draft, form);
+    assert_eq!(panel["unsettled"]["gaps"].as_array().map(Vec::len), Some(1), "{way}: the opening tells it: {stands:?} {panel}");
+    let stopped = confirm(g);
+    assert_eq!((stopped["arm"].as_str(), stopped["gaps"].as_array().map(Vec::len)), (Some("unsettled_gaps"), Some(1)), "{way}: {stands:?} {stopped}");
+    assert!(versions(g, before).is_empty(), "{way}: {stands:?} went out");
+    let gap = &stopped["gaps"][0];
+    let answer = json!({gap["gap"].as_str().unwrap(): gap["choices"][0]["answer"]});
+    let out = g.call("publication.confirm", json!({"session": g.session, "resolutions": answer, "as_of": stopped["as_of"]})).unwrap_or_else(|r| panic!("{way}: {r}"));
+    assert_eq!(out["outcome"], "acknowledged", "{way}: {out}");
+    assert_eq!(words(g, out["member"].as_str().unwrap()), stands, "{way}");
+}
+
+/// One side takes a line out, or words of a line, and the other writes right beside that. The
+/// merge leaves the place to a choice, though one side alone has words there. Quoted out of
+/// the merged draft it goes out by no way until somebody chooses, and then as it stands.
+#[test]
+fn what_a_side_took_out_is_asked_wherever_the_place_was_quoted() {
+    let (g, _) = published_ground();
+    for (out, writes) in TAKEN_OUT {
+        for first in [true, false] {
+            let (m, into) = taken_out(&g, out, writes, first);
+            let what = format!("{out:?} taken out by the {}", if first { "head" } else { "other" });
+            let page = g.addr(json!({"op": "create_new_document", "account": OWN}));
+            quote(&g, &page, 1, &into, 1, words(&g, &into).len());
+            stopped_and_then_out(&g, &format!("{what}, on a page of its own"), &page, json!({"mint": OWN}));
+            let draft = quoted_whole(&g, &m, &into);
+            let copy = stage(&g, &draft);
+            g.call("merge.withdraw", json!({"session": g.session, "draft": into})).unwrap_or_else(|r| panic!("{r}"));
+            for (way, draft) in [("in the page's place, the merge withdrawn", &draft), ("in a copy", &copy)] {
+                stopped_and_then_out(&g, &format!("{what}, {way}"), draft, json!({"mint": OWN}));
+            }
+        }
+    }
+}
+
+/// However little of the place is quoted, or however it is written on in, it is asked: the
+/// words alone, put into the page's own line; the line in that line's place, taken from the
+/// side that wrote it; lines of it at the top of the page and at its end. A letter gone, a
+/// word more and an empty line decide nothing. A draft that quotes the place is asked as the
+/// side of another merge too.
+#[test]
+fn what_a_side_took_out_is_asked_however_little_of_the_place_was_quoted() {
+    let (g, _) = published_ground();
+    let (out, writes) = TAKEN_OUT[0];
+    type Way<'w> = (&'static str, Box<dyn Fn(&Meeting, &str, &str) + 'w>);
+    let ways: Vec<Way> = vec![
+        ("the words alone", Box::new(|_, into, d| {
+            let at = |doc: &str, what: &str| words(&g, doc).find(what).unwrap();
+            quote(&g, d, at(d, "here.") + 6, into, at(into, " Or never.") + 1, 10);
+        })),
+        ("the line from its own version", Box::new(|m, _, d| {
+            take_out(&g, d, 6, 10);
+            quote_lines(&g, d, 6, &m.alternative, ("Two", "Two"));
+        })),
+        ("at the top", Box::new(|_, into, d| quote_lines(&g, d, 1, into, ("Two", "Four")))),
+        ("at the end", Box::new(|_, into, d| quote_lines(&g, d, words(&g, d).len() + 1, into, ("One", "Four")))),
+        ("a letter gone", Box::new(|_, into, d| {
+            quote_lines(&g, d, 1, into, ("Two", "Four"));
+            write(&g, d, "never.\nF", "never.\n");
+        })),
+        ("a word more and an empty line", Box::new(|_, into, d| {
+            quote_lines(&g, d, 1, into, ("Two", "Four"));
+            write(&g, d, "never.\n", "never. Really.\n\n");
+        })),
+    ];
+    for (way, quotes) in &ways {
+        let (m, into) = taken_out(&g, out, writes, true);
+        let draft = stage(&g, &m.head);
+        quotes(&m, &into, &draft);
+        stopped_and_then_out(&g, way, &draft, json!({"doc": m.doc}));
+    }
+    // The page has the line that the other took out. The merge is undone in a draft of it, and
+    // that is put back to how it stood: no hand took the line out there.
+    let (m, _) = taken_out(&g, out, writes, false);
+    let draft = m.landed(&g, None, false);
+    let landed_at = g.position();
+    g.call("merge.undo", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(words(&g, &draft), words(&g, &m.head), "the premise");
+    g.call("history.restore", json!({"session": g.session, "draft": draft, "at": landed_at, "as_of": g.position()})).unwrap_or_else(|r| panic!("{r}"));
+    stopped_and_then_out(&g, "undone and brought back", &draft, json!({"doc": m.doc}));
+    // The draft that quotes it is the side of another merge.
+    let (m, into) = taken_out(&g, out, writes, true);
+    let side = quoted_whole(&g, &m, &into);
+    let newer = stage(&g, &m.head);
+    write(&g, &newer, "One.", "Number one.");
+    publish(&g, &newer, json!({"doc": m.doc}));
+    let before = g.position();
+    let report = g.call("merge.compose", json!({"session": g.session, "doc": m.doc, "draft": side, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(report["unsettled"]["gaps"].as_array().map(Vec::len), Some(1), "{report}");
+    let stopped = g.call("merge.land", json!({"session": g.session, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    assert!(stopped["arm"] == "unsettled_gaps" && versions(&g, before).is_empty(), "{stopped}");
+}
+
+/// Both sides took lines out, and what is left meets as neither has it. Nobody has a word
+/// there, so nothing of the place is in the draft but the words around it: quoted, it is
+/// asked, also where the first letter behind it was written anew or taken out, or the last one
+/// before it too. The end of a line written anew does not hide a place either.
+#[test]
+fn a_place_where_nobody_has_a_word_is_asked_however_the_words_around_it_were_edited() {
+    let (g, _) = published_ground();
+    let page = |source: &str| {
+        let draft = g.addr(json!({"op": "create_new_document", "account": OWN}));
+        quote(&g, &draft, 1, source, 1, words(&g, source).len());
+        draft
+    };
+    for (old, new, in_the_page) in [("Five", "Five", false), ("Five", "Hive", false), ("Five", "ive", true), ("One.\nFive", "One.ive", false), ("One.\nFive", "One.ive", true)] {
+        // What went out once is public, so each is a merge of its own.
+        let m = meeting(&g, "One.\nTwo.\nThree.\nFour.\nFive.\n", |d| write(&g, d, "Two.\nThree.\n", ""), |d| write(&g, d, "Three.\nFour.\n", ""));
+        let into = m.landed(&g, None, false);
+        assert_eq!(words(&g, &into), "One.\nFive.\n", "the premise");
+        let draft = if in_the_page { quoted_whole(&g, &m, &into) } else { page(&into) };
+        if old != new {
+            write(&g, &draft, old, new);
+        }
+        stopped_and_then_out(&g, &format!("{old:?} written {new:?}"), &draft, if in_the_page { json!({"doc": m.doc}) } else { json!({"mint": OWN}) });
+    }
+    // Each passage that is left stands so in the newest version, which wrote the line.
+    let (_, into) = taken_out(&g, TAKEN_OUT[0].0, TAKEN_OUT[0].1, false);
+    let draft = page(&into);
+    let end = words(&g, &draft).find("\nFour").unwrap() + 1;
+    take_out(&g, &draft, end, 1);
+    insert(&g, &draft, end, " So.\n");
+    stopped_and_then_out(&g, "the line's end written anew", &draft, json!({"mint": OWN}));
+}
+
+/// The side was a private draft when it was merged and is public now, so its words have other
+/// addresses in the version than in the merge. Quoted from there into a draft of that version,
+/// in the place of the lines that the other side took out, they are the merge's place all the
+/// same.
+#[test]
+fn words_that_were_published_since_the_merge_are_met_where_they_are_quoted() {
+    let (g, _) = published_ground();
+    let first = publish(&g, &g.draft("One.\nTwo.\nThree.\nFour.\n"), json!({"mint": OWN}));
+    let doc = first.rsplit_once('.').unwrap().0;
+    let (head, side) = (stage(&g, &first), stage(&g, &first));
+    write(&g, &head, "Two.\nThree.\n", "");
+    write(&g, &side, "Three.", "Half.\nThree.");
+    publish(&g, &head, json!({"doc": doc}));
+    let report = g.call("merge.compose", json!({"session": g.session, "doc": doc, "draft": side, "resolutions": {}})).unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(report["unsettled"]["gaps"][0]["kind"], "corner", "the premise: {report}");
+    let version = publish(&g, &side, json!({"doc": doc}));
+    let draft = stage(&g, &version);
+    take_out(&g, &draft, 6, "Two.\nHalf.\nThree.\n".len());
+    quote_lines(&g, &draft, 6, &version, ("Half", "Half"));
+    assert_eq!(words(&g, &draft), "One.\nHalf.\nFour.\n");
+    stopped_and_then_out(&g, "quoted from the version", &draft, json!({"doc": doc}));
+}
+
+/// An answer in the merged draft counts for whoever quotes the place after it, a letter
+/// mended there included. Once it was taken back, by a withdrawal or an undo, it counts for
+/// nothing. Of two open gaps the one that is not decided is asked, and that one alone.
+#[test]
+fn an_answer_beside_what_was_taken_out_counts_until_it_is_taken_back() {
+    let (g, _) = published_ground();
+    let (out, writes) = TAKEN_OUT[0];
+    for back in [None, Some("merge.withdraw"), Some("merge.undo")] {
+        let (m, into) = taken_out(&g, out, writes, true);
+        let asked = m.compose(&g, json!({"into": into}));
+        let answered = m.compose(&g, json!({"into": into, "resolutions": {"1": "keep_both"}, "as_of": asked["unsettled"]["as_of"]}));
+        assert!(answered["outcome"] == "landed" && answered.get("unsettled").is_none(), "{answered}");
+        if let Some(call) = back {
+            let mut args = json!({"session": g.session});
+            if call == "merge.withdraw" {
+                args["draft"] = json!(into);
+            }
+            g.call(call, args).unwrap_or_else(|r| panic!("{call}: {r}"));
+        }
+        let draft = quoted_whole(&g, &m, &into);
+        if back.is_some() {
+            stopped_and_then_out(&g, &format!("{back:?}"), &draft, json!({"doc": m.doc}));
+        } else {
+            write(&g, &draft, "never.", "ever.");
+            publish(&g, &draft, json!({"doc": m.doc}));
+        }
+    }
+    let m = meeting(&g, NUMBERS, |d| (write(&g, d, out, ""), write(&g, d, "One.", "First.")).1, |d| (write(&g, d, writes.0, writes.1), write(&g, d, "One.", "Number 1.")).1);
+    let into = m.landed(&g, None, false);
+    let asked = m.compose(&g, json!({"into": into}))["unsettled"].clone();
+    let collision = asked["gaps"].as_array().unwrap().iter().find(|gap| gap["kind"] == "collision").unwrap_or_else(|| panic!("{asked}"));
+    m.compose(&g, json!({"into": into, "resolutions": {collision["gap"].as_str().unwrap(): "keep_both"}, "as_of": asked["as_of"]}));
+    stopped_and_then_out(&g, "one of two decided", &quoted_whole(&g, &m, &into), json!({"doc": m.doc}));
+}
+
+/// Where the two changes do not stand together nobody is asked: a line that both sides left
+/// alone, one side's own line at the top of a page, at its end and on a page of its own, a
+/// line that the owner of the draft took out by hand, and words of the owner's own in that
+/// place or between the two. The merge lies open all the while.
+#[test]
+fn a_quotation_with_nothing_undecided_in_it_goes_out() {
+    let (g, _) = published_ground();
+    let (out, writes) = TAKEN_OUT[0];
+    let other = publish(&g, &g.draft("Of another page.\n"), json!({"mint": OWN}));
+    type Way<'w> = (&'static str, bool, Box<dyn Fn(&Meeting, &str, &str) + 'w>);
+    let ways: Vec<Way> = vec![
+        ("a line left alone", true, Box::new(|_, into, d| quote_lines(&g, d, 1, into, ("One", "One")))),
+        ("one side's line at the top", true, Box::new(|_, into, d| quote_lines(&g, d, 1, into, ("Two", "Two")))),
+        ("one side's line at the end", true, Box::new(|_, into, d| quote_lines(&g, d, words(&g, d).len() + 1, into, ("Two", "Two")))),
+        ("a line taken out by hand, another page quoted", false, Box::new(|_, _, d| {
+            write(&g, d, out, "");
+            quote(&g, d, 1, &other, 1, 17);
+        })),
+        ("the page's own line put back, the one below taken out by hand", false, Box::new(|m, _, d| {
+            take_out(&g, d, 6, 20);
+            quote_lines(&g, d, 6, &m.head, ("Two", "Two"));
+            write(&g, d, out, "");
+        })),
+        ("the one below taken out first", false, Box::new(|_, into, d| {
+            write(&g, d, out, "");
+            take_out(&g, d, 6, 20);
+            quote_lines(&g, d, 6, into, ("Two", "Two"));
+        })),
+        ("a line of the owner's own in that place", true, Box::new(|_, into, d| {
+            quote_lines(&g, d, 1, into, ("Two", "Four"));
+            write(&g, d, "Two here. Or never.", "Count to three.");
+        })),
+        ("a line of the owner's own between", true, Box::new(|_, into, d| {
+            quote_lines(&g, d, 1, into, ("Two", "Four"));
+            write(&g, d, "never.\n", "never.\nThree and a half.\n");
+        })),
+    ];
+    for (way, removed_by_the_head, quotes) in &ways {
+        let (m, into) = taken_out(&g, out, writes, *removed_by_the_head);
+        let draft = stage(&g, &m.head);
+        quotes(&m, &into, &draft);
+        let panel = open(&g, &draft, json!({"doc": m.doc}));
+        let answer = confirm(&g);
+        assert!(panel.get("unsettled").is_none() && answer["outcome"] == "acknowledged", "{way}: {:?} {answer}", words(&g, &draft));
+    }
+    // A draft whose owner took the line out by hand, and a copy of it, each as the page's next
+    // version and as a page of its own. What went out once is public, so each has its own page.
+    for (copied, as_a_page) in [(false, true), (true, false), (true, true)] {
+        let (m, _) = taken_out(&g, out, writes, false);
+        let mut draft = stage(&g, &m.head);
+        write(&g, &draft, out, "");
+        quote(&g, &draft, 1, &other, 1, 17);
+        if copied {
+            draft = stage(&g, &draft);
+        }
+        publish(&g, &draft, if as_a_page { json!({"mint": OWN}) } else { json!({"doc": m.doc}) });
+    }
+    // A part that takes one side's line and not what it meets.
+    let (m, into) = taken_out(&g, out, writes, true);
+    let draft = quoted_whole(&g, &m, &into);
+    let version = publish(&g, &draft, json!({"mint": OWN, "selection": line_with(&g, &draft, "Two")}));
+    assert_eq!(words(&g, &version), "Two here. Or never.\n");
+    let page = g.draft("It says:\n");
+    quote_lines(&g, &page, 10, &into, ("Two", "Two"));
+    publish(&g, &page, json!({"mint": OWN}));
+    // The other version gone on from, a line of it taken out by hand and one of the newest
+    // version quoted: the page went on meanwhile, and the two were merged once more.
+    let newer = stage(&g, &m.head);
+    insert(&g, &newer, 1, "Notice.\n");
+    publish(&g, &newer, json!({"doc": m.doc}));
+    m.compose(&g, json!({}));
+    let draft = stage(&g, &m.alternative);
+    write(&g, &draft, out, "");
+    quote_lines(&g, &draft, 1, &newer, ("Notice", "Notice"));
+    publish(&g, &draft, json!({"doc": m.doc}));
+}
+
+/// Several who quote harmless lines out of a merge with an open gap publish at one moment.
+/// The board can be too busy for one of them; none is told that a gap is open, or that this
+/// cannot be told.
+#[test]
+fn many_who_quote_harmless_lines_at_one_moment_are_not_stopped_by_the_gate() {
+    let (g, _) = published_ground();
+    let (out, writes) = TAKEN_OUT[0];
+    let work: Vec<(String, Vec<String>)> = (0..6).map(|_| {
+        let (_, into) = taken_out(&g, out, writes, true);
+        let drafts = [("One", "One"), ("Two", "Two"), ("Four", "Four")].map(|lines| {
+            let draft = g.draft("It says:\n");
+            quote_lines(&g, &draft, 10, &into, lines);
+            draft
+        });
+        (g.call("session", json!({"board": g.board})).unwrap()["session"].as_str().unwrap().to_string(), drafts.to_vec())
+    }).collect();
+    let (ground, start) = (&*g, std::sync::Barrier::new(work.len()));
+    let answers: Vec<Value> = thread::scope(|scope| {
+        let hands: Vec<_> = work.iter().map(|(session, drafts)| {
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                drafts.iter().map(|draft| {
+                    let form = json!({"session": session, "draft": draft, "mint": OWN, "readable_drafts": [], "published": []});
+                    let said = ground.call("publication.open", form).and_then(|_| ground.call("publication.confirm", json!({"session": session, "resolutions": {}})));
+                    said.unwrap_or_else(|refused| refused.to_value())
+                }).collect::<Vec<_>>()
+            })
+        }).collect();
+        hands.into_iter().flat_map(|hand| hand.join().unwrap()).collect()
+    });
+    for answer in &answers {
+        assert!(!["unsettled_gaps", "gaps_unknown"].iter().any(|name| answer["arm"] == *name || answer["name"] == *name), "{answer}");
+    }
+    assert!(answers.iter().filter(|answer| answer["outcome"] == "acknowledged").count() > answers.len() / 2, "{answers:?}");
+}
+
 /// Has the board go on until it gives up every state from before now.
 fn gives_up_the_past(g: &super::OverDaemon<Ground>) {
     let (now, other) = (g.position(), g.draft("x"));
@@ -1241,7 +1585,40 @@ fn a_board_that_gave_up_its_past_states_stops_open_gaps_alone() {
         insert(&g, side, 1, "The side is written on.\n");
     }
 
+    // Two public versions, one of which took out a line that the other wrote beside: the place
+    // is quoted before the past is gone, and what is harmless too.
+    let quoting: Vec<(&str, Meeting, String)> = [("the place", true), ("the place", false), ("one side's own line", true), ("a line taken out by hand", false)].map(|(what, first)| {
+        let (m, into) = taken_out(&g, TAKEN_OUT[0].0, TAKEN_OUT[0].1, first);
+        let draft = if what == "the place" { quoted_whole(&g, &m, &into) } else { stage(&g, &m.head) };
+        match what {
+            "one side's own line" => quote_lines(&g, &draft, 1, &into, ("Two", "Two")),
+            "a line taken out by hand" => {
+                write(&g, &draft, TAKEN_OUT[0].0, "");
+                quote_lines(&g, &draft, 1, &into, ("One", "One"));
+            }
+            _ => {}
+        }
+        (what, m, draft)
+    }).into();
+    // What was quoted before the two were ever merged can be of no merge of them.
+    let (out, (old, new)) = TAKEN_OUT[0];
+    let m = meeting(&g, NUMBERS, |d| write(&g, d, old, new), |d| write(&g, d, out, ""));
+    let early = stage(&g, &m.head);
+    quote(&g, &early, 1, &version, 1, 8);
+    take_out(&g, &early, 1, 8);
+    write(&g, &early, out, "");
+    m.compose(&g, json!({}));
+    quote_lines(&g, &early, 1, &m.head, ("One", "One"));
+
     gives_up_the_past(&g);
+    publish(&g, &early, json!({"doc": m.doc}));
+    for (what, m, draft) in &quoting {
+        if *what == "the place" {
+            stopped_and_then_out(&g, what, draft, json!({"doc": m.doc}));
+        } else {
+            publish(&g, draft, json!({"doc": m.doc}));
+        }
+    }
     let since = g.position();
     for draft in [&open_draft, &brought] {
         let form = json!({"session": g.session, "draft": draft, "doc": open_doc, "readable_drafts": [], "published": []});

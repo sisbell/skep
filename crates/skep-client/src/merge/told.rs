@@ -651,17 +651,44 @@ pub fn states(board: &Board, token: Option<&Token>, came: &Came, reading: &Readi
     Ok(states)
 }
 
-/// Returns whether words of `text` that were typed between two sides' have a line's
-/// end in them.
+/// What one word is to the lines of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    /// It ends a line.
+    Break,
+    /// It is a space.
+    Blank,
+    /// It is a letter or a digit, of whatever writing.
+    Word,
+    /// It is any other: a stop, a dash, a picture.
+    Mark,
+    /// The reader may not read it.
+    Withheld,
+}
+
+impl Sort {
+    /// Returns what `item` is, `None` one that was withheld.
+    pub(super) fn of(item: Option<&Item>) -> Sort {
+        match item {
+            None => Sort::Withheld,
+            Some(item) if item.as_slice() == b"\n" => Sort::Break,
+            Some(item) if item.iter().all(u8::is_ascii_whitespace) => Sort::Blank,
+            Some(item) if std::str::from_utf8(item).is_ok_and(|item| item.chars().all(char::is_alphanumeric)) => Sort::Word,
+            Some(_) => Sort::Mark,
+        }
+    }
+}
+
+/// Returns what each word of `text` is to its lines: words of the merge, or those that
+/// somebody typed between two sides'.
 ///
 /// # Errors
 ///
 /// The read's.
-pub fn has_a_break(board: &Board, token: Option<&Token>, came: &Came, draft: Option<&Address>, text: &[Ispan]) -> Result<bool, Refusal> {
+pub fn sorts(board: &Board, token: Option<&Token>, came: &Came, draft: Option<&Address>, text: &[Ispan]) -> Result<Vec<Sort>, Refusal> {
     let reader = Reader::new(board, token, OnEnd::Rerun);
     let words = Words::read(&reader, &came.merged, draft, text)?;
-    let broken = words.over(text).any(|(_, item)| item.is_none_or(|item| item.as_slice() == b"\n"));
-    Ok(broken)
+    Ok(words.over(text).map(|(_, item)| Sort::of(item)).collect())
 }
 
 /// Reads the words of each stretch of `draft` that a landing takes out of it, `share`

@@ -9,34 +9,39 @@ use crate::address::parse_address;
 use crate::merge::gate::Came;
 use crate::merge::reads::Merged;
 
-fn addr(text: &str) -> Address {
+pub(in crate::merge) fn addr(text: &str) -> Address {
     parse_address(text).expect("an address")
 }
 
 /// The page, and the drafts that the head, the side and the merger typed in.
-const PAGE: &str = "1.1.0.1.0.2";
-const HEAD: &str = "1.1.0.1.0.3";
-const SIDE: &str = "1.1.0.1.0.4";
-const HAND: &str = "1.1.0.1.0.5";
+pub(in crate::merge) const PAGE: &str = "1.1.0.1.0.2";
+pub(in crate::merge) const HEAD: &str = "1.1.0.1.0.3";
+pub(in crate::merge) const SIDE: &str = "1.1.0.1.0.4";
+pub(in crate::merge) const HAND: &str = "1.1.0.1.0.5";
 
 /// Texts whose every word is known by its address.
-struct Texts {
+pub(in crate::merge) struct Texts {
     words: BTreeMap<String, String>,
 }
 
 impl Texts {
-    fn of(page: &str) -> (Texts, Vec<Ispan>) {
+    pub(in crate::merge) fn of(page: &str) -> (Texts, Vec<Ispan>) {
         let words = BTreeMap::from([(PAGE.to_string(), page.to_string())]);
         (Texts { words }, vec![Ispan::new(addr(PAGE), 1, page.len() as u64)])
     }
 
-    fn spell(&self, text: &[Ispan]) -> String {
+    /// Has the document `by` read `words`.
+    pub(in crate::merge) fn know(&mut self, by: &str, words: &str) {
+        self.words.insert(by.to_string(), words.to_string());
+    }
+
+    pub(in crate::merge) fn spell(&self, text: &[Ispan]) -> String {
         text.iter().map(|r| &self.words[&r.origin.to_string()][r.i_start as usize - 1..r.reach() as usize - 1]).collect()
     }
 
     /// Writes `new` over `old` in `text` as the tools do: what the two begin and end
     /// with alike stays.
-    fn write(&mut self, text: &[Ispan], by: &str, old: &str, new: &str) -> Vec<Ispan> {
+    pub(in crate::merge) fn write(&mut self, text: &[Ispan], by: &str, old: &str, new: &str) -> Vec<Ispan> {
         let whole = self.spell(text);
         let at = whole.find(old).unwrap_or_else(|| panic!("{old:?} in {whole:?}"));
         let same = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
@@ -51,7 +56,7 @@ impl Texts {
     }
 
     /// Puts the lines `first` to `last` of `text` before the line `before`.
-    fn put_lines(&self, text: &[Ispan], first: usize, last: usize, before: usize) -> Vec<Ispan> {
+    pub(in crate::merge) fn put_lines(&self, text: &[Ispan], first: usize, last: usize, before: usize) -> Vec<Ispan> {
         let whole = self.spell(text);
         let starts: Vec<u64> = std::iter::once(1).chain(whole.match_indices('\n').map(|(at, _)| at as u64 + 2)).collect();
         let (from, to, at) = (starts[first - 1], starts[last], starts[before - 1]);
@@ -64,12 +69,12 @@ impl Texts {
         out
     }
 
-    fn merged(&self, base: &[Ispan], head: Vec<Ispan>, side: Vec<Ispan>, dedup: bool) -> Merged {
+    pub(in crate::merge) fn merged(&self, base: &[Ispan], head: Vec<Ispan>, side: Vec<Ispan>, dedup: bool) -> Merged {
         let spelled = |ispan: &Ispan| self.spell(std::slice::from_ref(ispan)).bytes().map(|b| vec![b]).collect();
         Merged::of_texts(&addr(PAGE), base, &[head, side], dedup, &spelled)
     }
 
-    fn laid(&self, merged: &Merged) -> Vec<Ispan> {
+    pub(in crate::merge) fn laid(&self, merged: &Merged) -> Vec<Ispan> {
         merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect()
     }
 

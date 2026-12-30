@@ -28,7 +28,10 @@
 //! back, or whose words are only quoted, is asked for the places alone that still
 //! read as nobody but the merge wrote them ([`Came::open`]). A place that is public as
 //! the merge wrote it is asked no more, whatever is typed beside it: what a version has
-//! so already, only a new mixture of two sides' words is open. An order of moved lines
+//! so already, only a new mixture of two sides' words is open. One side's words at a gap
+//! are asked by the lines as they stand, since what the other side took out there shows
+//! nothing of itself: whether the two still meet as no side and no version has them
+//! (`meeting`). An order of moved lines
 //! that is only quoted is asked though a version has it too, since until somebody
 //! chooses the merge has the head's own; the page's own lines are not asked for it. A
 //! place that stands in the text several times is asked at each. Of a chosen part, the
@@ -52,7 +55,9 @@
 //! out and into which nothing was ever merged. A draft that quotes costs the rows of
 //! its account's drafts, one find and one read of the records of the merges that were
 //! made of the document it quotes, a `read_link` for each of them, and the first and the
-//! last version that has the passage. A merge that came in costs its record's reads and
+//! last version that has the passage. Where two words meet that somebody may have brought
+//! together by hand, the draft's past is read, before and after each write that quoted into
+//! it, sixteen of them at the most. A merge that came in costs its record's reads and
 //! those of a composition; where it was published since and its record says that the rules
 //! left no gap, those of the rows of its private sides instead. So does each earlier
 //! landing that is asked beside it.
@@ -77,7 +82,11 @@ use crate::board::{frames, Board, ChangesAnswer, ChangesQuery, Token};
 use crate::halt::Halt;
 use crate::publication::{self, Publisher};
 
+mod meeting;
 mod on_record;
+
+use meeting::{breaks, History, Put};
+pub use meeting::Sorts;
 
 /// The rows a walk asks each page for: the wire's most.
 const PAGE: u64 = 1 << 12;
@@ -177,9 +186,9 @@ pub struct Came {
     /// The gaps that another merge has too, one that stands in what goes out, by their place
     /// among the composition's: they are asked of that one.
     shared: Vec<usize>,
-    /// Of a merge that was only quoted, the words that were put into the draft by their
-    /// address, where that is known.
-    put_in: Option<Vec<Ispan>>,
+    /// Of a merge that does not stand in the draft, how the words came into that, where
+    /// something at a gap goes by it.
+    history: History,
 }
 
 /// A gap that is open in what goes out.
@@ -219,7 +228,7 @@ impl Came {
     /// `into` at `at`, its text whole there.
     pub fn landed(merged: Merged, into: Address, at: u64) -> Came {
         let text = merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect();
-        Came { merged, into, at, recorded: Recorded::default(), stands: true, since: Vec::new(), base: None, text, part: None, supersedes: false, shared: Vec::new(), put_in: None }
+        Came { merged, into, at, recorded: Recorded::default(), stands: true, since: Vec::new(), base: None, text, part: None, supersedes: false, shared: Vec::new(), history: History::Unasked }
     }
 
     /// Returns the merge as it stands once it was landed again at `at` with `text` for
@@ -335,13 +344,13 @@ impl Came {
     }
 
     /// Returns each gap that is open in what goes out, with every place at which it is.
-    /// `breaks` says whether words that somebody typed between two sides' have a line's
-    /// end in them.
+    /// `sorts` says of each word that it is given whether it ends a line.
     ///
     /// # Errors
     ///
-    /// [`Reading::state`]'s, and `breaks`'.
-    pub fn open<'c>(&self, reading: &Reading<'c>, breaks: &dyn Fn(&[Ispan]) -> Result<bool, Refusal>) -> Result<Vec<Open<'c>>, Refusal> {
+    /// [`Reading::state`]'s, `sorts`', and [`Refusal::HistoryBusy`] where the board does not
+    /// say now whether somebody took words out by hand.
+    pub fn open<'c>(&self, reading: &Reading<'c>, sorts: &Sorts<'_>) -> Result<Vec<Open<'c>>, Refusal> {
         let mut open = Vec::new();
         for ix in (0..reading.gaps().len()).filter(|ix| !self.shared.contains(ix)) {
             let (all, mut sites) = (reading.sites(ix), Vec::new());
@@ -350,7 +359,7 @@ impl Came {
             let of_the_page = |site: &Site<'_>| self.base.as_ref().map_or(0, |base| width(&shared(site.reading.text(), base)));
             let page = all.iter().map(of_the_page).enumerate().max_by_key(|(at, words)| (*words, std::cmp::Reverse(*at))).map(|(at, _)| at);
             for (at, site) in all.into_iter().enumerate() {
-                if self.is_open(&site.reading, ix, page == Some(at), breaks)? {
+                if self.is_open(&site, ix, page == Some(at), sorts)? {
                     sites.push(site);
                 }
             }
@@ -361,16 +370,22 @@ impl Came {
         Ok(open)
     }
 
-    /// Returns whether the gap `ix` is open in `reading`, a passage that has it once; `page`
-    /// says that it is the page's own.
-    fn is_open(&self, reading: &Reading<'_>, ix: usize, page: bool, breaks: &dyn Fn(&[Ispan]) -> Result<bool, Refusal>) -> Result<bool, Refusal> {
+    /// Returns whether the gap `ix` is open at `site`, a passage that has it once; `page` says
+    /// that it is the page's own.
+    fn is_open(&self, site: &Site<'_>, ix: usize, page: bool, sorts: &Sorts<'_>) -> Result<bool, Refusal> {
+        let reading = &site.reading;
         if reading.state_here(ix)? != State::Open || !(self.supersedes || self.taken(reading, ix)) {
             return Ok(false);
+        }
+        // What one side wrote and what the other took out beside it can meet in words that
+        // each stand in some version: whether anybody has the two together is asked.
+        if !self.stands && self.meets_still(reading, ix, site, sorts)? {
+            return Ok(true);
         }
         // Words that are public as the merge wrote them ask nobody any more, whatever
         // is typed beside them; and neither do words that were only quoted, or whose
         // merge was taken back, while no line mixes them.
-        if (!self.stands || self.went_out(reading, ix)) && !self.mixed(reading, ix, page, breaks)? {
+        if (!self.stands || self.went_out(reading, ix)) && !self.mixed(reading, ix, page, sorts)? {
             return Ok(false);
         }
         Ok(!self.is_public(reading, ix))
@@ -408,7 +423,7 @@ impl Came {
     /// words of two sides in one line or beside each other, or two words side by side
     /// that no side has so, and that no version made since has so either. Moved lines read
     /// so where they stand in the order that the merge gave them.
-    fn mixed(&self, reading: &Reading<'_>, ix: usize, page: bool, breaks: &dyn Fn(&[Ispan]) -> Result<bool, Refusal>) -> Result<bool, Refusal> {
+    fn mixed(&self, reading: &Reading<'_>, ix: usize, page: bool, sorts: &Sorts<'_>) -> Result<bool, Refusal> {
         let gap = &reading.gaps()[ix];
         if gap.kind == GapKind::Moves {
             let now = reading.reads(ix);
@@ -438,8 +453,8 @@ impl Came {
         let composed: Vec<Ispan> = self.merged.composed.ispans.iter().map(|p| p.ispan.clone()).collect();
         for pair in typed.windows(2).filter(|pair| pair[0].2 != pair[1].2) {
             let between = clipped(text, pair[0].1, pair[1].0);
-            let one_line = between.is_empty() || (shared(&between, &composed).is_empty() && !breaks(&between)?);
-            if one_line && !self.beside_in_a_version(text, (pair[0].1, pair[1].0), &composed, breaks)? {
+            let one_line = between.is_empty() || (shared(&between, &composed).is_empty() && !breaks(sorts, &between)?);
+            if one_line && !self.beside_in_a_version(text, (pair[0].1, pair[1].0), &composed, sorts)? {
                 return Ok(true);
             }
         }
@@ -456,10 +471,8 @@ impl Came {
     /// took out between them: both are the page's own, in its order, and neither was put
     /// into the draft from elsewhere.
     fn by_hand(&self, pair: &[Ispan; 2]) -> bool {
-        let (Some(put_in), Some(base)) = (&self.put_in, &self.base) else { return false };
-        let place = |word: &Ispan| ordinals_of(base, std::slice::from_ref(word)).into_iter().next();
-        let in_order = place(&pair[0]).zip(place(&pair[1])).is_some_and(|(first, then)| first < then);
-        in_order && hull(put_in, pair).is_none()
+        let History::Told { puts, only_quoted: true, .. } = &self.history else { return false };
+        self.in_its_order(pair) && puts.iter().all(|put| hull(&put.words(), pair).is_none())
     }
 
     /// Returns whether the lines at the gap `ix` stand there as `version`'s own: in the run
@@ -499,7 +512,7 @@ impl Came {
     /// Returns whether a version has the word of `text` before the ordinal `pair.0` and the
     /// one at `pair.1` as they stand here: side by side where they do so here, or in one
     /// line with nothing of the merge between them.
-    fn beside_in_a_version(&self, text: &[Ispan], pair: (u64, u64), composed: &[Ispan], breaks: &dyn Fn(&[Ispan]) -> Result<bool, Refusal>) -> Result<bool, Refusal> {
+    fn beside_in_a_version(&self, text: &[Ispan], pair: (u64, u64), composed: &[Ispan], sorts: &Sorts<'_>) -> Result<bool, Refusal> {
         let (first, second) = (clipped(text, pair.0 - 1, pair.0), clipped(text, pair.1, pair.1 + 1));
         for version in self.versions() {
             let seconds = ordinals_of(version, &second);
@@ -510,7 +523,7 @@ impl Came {
                     return Ok(true);
                 }
                 let between = clipped(version, behind, next);
-                if pair.0 < pair.1 && shared(&between, composed).is_empty() && !breaks(&between)? {
+                if pair.0 < pair.1 && shared(&between, composed).is_empty() && !breaks(sorts, &between)? {
                     return Ok(true);
                 }
             }
@@ -1152,6 +1165,16 @@ fn rows_of(reader: &Reader<'_>, under: &str) -> Result<Rows, Unsure> {
 
 // ── the merges ────────────────────────────────────────────────────────────
 
+/// Whether the passages that a draft quotes each stand so in a version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quotes {
+    No,
+    /// They do, and whole lines of the draft's own part them.
+    OnLines,
+    /// They do, and what parts two of them has a line's end and no line of its own.
+    Loosely,
+}
+
 /// Words whose merges are looked for: those that go out, or those of a private side as it
 /// was merged.
 #[derive(Clone, Copy)]
@@ -1226,9 +1249,38 @@ struct Walk<'a, 'r> {
     of: Vec<(Address, u64)>,
     /// The rows read, by what they lie under.
     rows: RefCell<BTreeMap<String, Rc<Rows>>>,
-    /// The words that were put into the draft looked at now by their address, where that is
-    /// known ([`Walk::put_into`]).
-    put_in: Option<Vec<Ispan>>,
+    /// The draft whose words are looked at now, where they were quoted.
+    quoting: Option<Quoting>,
+}
+
+/// The writes that put words into a draft, each with whether it set the whole of it and the
+/// draft that it was made in.
+type Writes = Vec<(u64, bool, Address)>;
+
+/// What was read of a draft's past.
+#[derive(Clone)]
+struct Read {
+    /// It, then each private draft that it was copied from.
+    drafts: Vec<Address>,
+    /// The words of the version that the first of them was made from. A publication on a page
+    /// of its own goes on from none, and its draft had the words of this one all the same.
+    made_of: Option<Vec<Ispan>>,
+    writes: Writes,
+    /// The draft before and after each write; `None` where the board gave one of them up.
+    puts: Result<Option<Vec<Put>>, Refusal>,
+}
+
+/// The draft that a merge is looked for in, as [`Walk::history`] asks of it.
+#[derive(Clone)]
+struct Quoting {
+    draft: Address,
+    /// The position that its words stood so at, where it is not only now.
+    until: Option<u64>,
+    /// Whether it goes on from a version.
+    goes_on: bool,
+    /// Its history as the board has it, once it was read. Each landing that is asked reads it
+    /// under the addresses that it knows the words by.
+    told: Rc<RefCell<Option<Read>>>,
 }
 
 /// Returns each merge that came into what goes out, for `account`, whose own records
@@ -1254,7 +1306,7 @@ pub(super) fn came_in_through(reader: &Reader<'_>, account: &str, kind: &Address
 
 impl<'a, 'r> Walk<'a, 'r> {
     fn of(reader: &'r Reader<'a>, kind: &'r Address, account: &'r str, going: Going<'r>) -> Walk<'a, 'r> {
-        Walk { reader, kind, account, going, came: Vec::new(), passed: Vec::new(), seen: Vec::new(), of: Vec::new(), rows: RefCell::default(), put_in: None }
+        Walk { reader, kind, account, going, came: Vec::new(), passed: Vec::new(), seen: Vec::new(), of: Vec::new(), rows: RefCell::default(), quoting: None }
     }
 
     /// Reads the rows under `under`, once.
@@ -1276,7 +1328,6 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Of merges that were only quoted, the one is asked whose answer the text holds, and
     /// else the first.
     fn share(&mut self) -> Result<(), Unsure> {
-        let same = |a: &Gap, b: &Gap| (a.kind, &a.ispans) == (b.kind, &b.ispans) && !a.ispans.is_empty();
         let mut answered: Vec<Vec<usize>> = Vec::new();
         for came in &self.came {
             answered.push(if came.stands { Vec::new() } else { came.answered()? });
@@ -1293,7 +1344,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let gap = |(k, ix): (usize, usize)| &self.came[k].merged.composed.gaps[ix];
         let mut shared: Vec<Vec<usize>> = vec![Vec::new(); self.came.len()];
         for one in order {
-            if asked.iter().any(|other| other.0 != one.0 && same(gap(*other), gap(one))) {
+            if asked.iter().any(|other| other.0 != one.0 && meeting::is_the_same(gap(*other), gap(one))) {
                 shared[one.0].push(one.1);
             } else {
                 asked.push(one);
@@ -1308,7 +1359,10 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Finds the merges that came into `words`.
     fn run(&mut self, words: &Words<'_>, back: usize) -> Result<(), Unsure> {
         let outer = std::mem::take(&mut self.of);
+        let quoting = words.drafts.first().map(|draft| Quoting { draft: draft.clone(), until: words.until, goes_on: words.base.is_some(), told: Rc::default() });
+        let asked = std::mem::replace(&mut self.quoting, quoting);
         let found = self.found_in(words, back);
+        self.quoting = asked;
         self.of.splice(0..0, outer);
         found
     }
@@ -1568,7 +1622,6 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
         }
         let records = record::linked_to_any(self.reader, self.kind, &drafts, self.account)?;
-        self.put_in = if words.base.is_some() && !inherited { self.put_into(draft, &rows, words)? } else { None };
         let mut public = None;
         for (k, landing) in asked.iter().copied().enumerate() {
             // One merge landed again in a draft is asked as it was landed last.
@@ -1589,14 +1642,14 @@ impl<'a, 'r> Walk<'a, 'r> {
                         Some(public) => public,
                         None => *public.insert(self.quotes_versions(words)?),
                     };
-                    if public {
+                    let hidden = |loose: bool| meeting::may_hide(words.text, record, loose);
+                    if matches!(public, Quotes::OnLines if !hidden(false)) || matches!(public, Quotes::Loosely if !hidden(true)) {
                         continue;
                     }
                 }
             }
             self.take_by(landing, on_record.cloned(), false, &rows.publications, back)?;
         }
-        self.put_in = None;
         let mut quoted: Vec<(usize, Came)> = Vec::new();
         for came in self.came.split_off(own) {
             // The merge that stands in the draft is asked wherever its words do.
@@ -1614,45 +1667,107 @@ impl<'a, 'r> Walk<'a, 'r> {
         Ok(rows.lost)
     }
 
-    /// Returns the words that were put into `draft` by their address since it was made, those
-    /// of each copy and of each removal that was taken back; `None` where the states that
-    /// would tell are gone or too many, or where the whole of it was set at once.
-    fn put_into(&self, draft: &Address, rows: &Rows, words: &Words<'_>) -> Result<Option<Vec<Ispan>>, Unsure> {
+    /// Returns how the words of the draft that is looked at now came into it, `merged` among
+    /// them: each write that put some in by their address or set the whole of it, since it was
+    /// made and in each private draft that it was copied from.
+    fn history(&self, merged: &Merged) -> Result<History, Unsure> {
+        let Some(quoting) = &self.quoting else { return Ok(History::Unasked) };
+        let told = quoting.told.borrow().clone();
+        let read = match told {
+            Some(read) => read,
+            None => quoting.told.borrow_mut().insert(self.past_of(quoting)?).clone(),
+        };
+        // What stands around a removal was public before the two sides were: it has one address.
+        let made_of = read.made_of;
+        let puts = match read.puts {
+            Ok(Some(puts)) => puts,
+            Ok(None) => {
+                let account = self.rows_under(&format!("{}.0", self.account))?;
+                let since = self.first_like(merged, &account)?;
+                let later: Vec<_> = read.writes.iter().filter(|(at, _, _)| since.is_none_or(|since| *at > since)).collect();
+                let quotations = later.iter().all(|(_, whole, _)| !whole).then_some(later.len());
+                return Ok(History::Gone { quotations, drafts: read.drafts, made_of });
+            }
+            Err(busy) => return Ok(History::Unread { busy, made_of }),
+        };
+        let only_quoted = quoting.goes_on && read.drafts.len() == 1 && puts.iter().all(|put| !put.whole);
+        let known = |put: Put| -> Result<Put, Unsure> { Ok(Put { before: self.as_merged(merged, &put.before)?, then: self.as_merged(merged, &put.then)?, whole: put.whole }) };
+        Ok(History::Told { puts: puts.into_iter().map(known).collect::<Result<_, _>>()?, only_quoted, made_of })
+    }
+
+    /// Reads the writes that put words into the draft of `quoting`, and the draft before and
+    /// after each: of a few, each of them two reads of a past state.
+    fn past_of(&self, quoting: &Quoting) -> Result<Read, Unsure> {
         const WRITES: usize = 16;
-        let of_it = |d: &Address, at: u64| d == draft && words.stood_by(at);
-        let set = rows.plain.iter().any(|(d, at)| of_it(d, *at)) || rows.landings.iter().any(|l| of_it(&l.draft, l.row));
-        let writes: Vec<u64> = rows.copied.iter().filter(|(d, at)| of_it(d, *at)).map(|(_, at)| *at).collect();
-        if set || writes.len() > WRITES {
-            return Ok(None);
+        let account = self.rows_under(&format!("{}.0", self.account))?;
+        let mut drafts = vec![(quoting.draft.clone(), quoting.until)];
+        drafts.extend(self.copies_of(&quoting.draft, &account)?.into_iter().map(|(source, at)| (source, Some(at))));
+        let mut writes: Writes = Vec::new();
+        for (draft, until) in &drafts {
+            let rows = self.rows_under(&draft.to_string())?;
+            let of_it = |(d, at): &&(Address, u64)| d == draft && until.is_none_or(|until| *at <= until);
+            writes.extend(rows.copied.iter().filter(of_it).map(|(_, at)| (*at, false, draft.clone())));
+            writes.extend(rows.plain.iter().filter(of_it).map(|(_, at)| (*at, true, draft.clone())));
+            writes.extend(rows.landings.iter().filter(|l| l.draft == *draft && until.is_none_or(|until| l.row <= until)).map(|l| (l.row, true, draft.clone())));
         }
-        let stood = |at: u64| -> Result<Option<Vec<Ispan>>, Unsure> {
+        writes.sort_by_key(|(at, _, _)| *at);
+        let made_of = self.made_of(&drafts[drafts.len() - 1].0)?;
+        let puts = match if writes.len() > WRITES { Ok(None) } else { self.puts(&writes) } {
+            Ok(puts) => Ok(puts),
+            Err(Unsure::Unread(busy @ Refusal::HistoryBusy)) => Err(busy),
+            Err(other) => return Err(other),
+        };
+        Ok(Read { drafts: drafts.into_iter().map(|(draft, _)| draft).collect(), made_of, writes, puts })
+    }
+
+    /// Reads the words of the version that `draft` was made from, `None` where it was made
+    /// from none that this reader can read.
+    fn made_of(&self, draft: &Address) -> Result<Option<Vec<Ispan>>, Unsure> {
+        let source = self.reader.metadata(draft, None)?.source.as_deref().and_then(parse_address);
+        let Some(version) = source.filter(|source| reads::trunk_of(source).is_some_and(|trunk| trunk != *source)) else { return Ok(None) };
+        match self.going.base {
+            Some((base, words)) if *base == version => Ok(Some(words.to_vec())),
+            _ => match self.reader.imaged(&version, None) {
+                Ok(image) => Ok(Some(ispans_of(&image.ispans)?)),
+                Err(Refusal::Unreadable(_)) => Ok(None),
+                Err(other) => Err(other.into()),
+            },
+        }
+    }
+
+    /// Reads the draft before and after each of `writes`; `None` where the board gave one of
+    /// those states up.
+    fn puts(&self, writes: &Writes) -> Result<Option<Vec<Put>>, Unsure> {
+        let stood = |draft: &Address, at: u64| -> Result<Option<Vec<Ispan>>, Unsure> {
             match self.reader.imaged(draft, Some(at)) {
                 Ok(image) => Ok(Some(ispans_of(&image.ispans)?)),
                 Err(Refusal::HistoryReclaimed { .. }) => Ok(None),
                 Err(other) => Err(other.into()),
             }
         };
-        let mut out = Vec::new();
-        for at in writes {
-            let before = match self.position_before(draft, at) {
-                Ok(before) => stood(before)?,
+        let mut puts = Vec::new();
+        for (at, whole, draft) in writes {
+            let before = match self.position_before(draft, *at) {
+                Ok(before) => stood(draft, before)?,
                 Err(Unsure::Lost(_)) => None,
                 Err(other) => return Err(other),
             };
-            let (Some(before), Some(then)) = (before, stood(at)?) else { return Ok(None) };
-            // What was put in stands behind all that the two states begin with alike.
-            let more = width(&then).saturating_sub(width(&before));
-            let mut alike = 0;
-            for (a, b) in clipped(&before, 1, width(&before) + 1).iter().zip(&clipped(&then, 1, width(&then) + 1)) {
-                let same = if a.origin == b.origin && a.i_start == b.i_start { a.width.min(b.width) } else { 0 };
-                alike += same;
-                if same == 0 || a.width != b.width {
-                    break;
-                }
-            }
-            out.extend(clipped(&then, alike + 1, alike + 1 + more));
+            let (Some(before), Some(then)) = (before, stood(draft, *at)?) else { return Ok(None) };
+            puts.push(Put { before, then, whole: *whole });
         }
-        Ok(Some(out))
+        Ok(Some(puts))
+    }
+
+    /// Returns the position of the first landing that can have the words of `merged` meet as
+    /// that has them: the first one in `rows`, the account's, since its head and its sides
+    /// were made. `None` where nothing says when.
+    fn first_like(&self, merged: &Merged, rows: &Rows) -> Result<Option<u64>, Unsure> {
+        let mut made = 0;
+        for version in std::iter::once(&merged.inputs.head).chain(merged.inputs.sides.iter().map(Side::address)) {
+            let Some(at) = self.reader.metadata(version, None)?.at else { return Ok(None) };
+            made = made.max(at);
+        }
+        Ok(rows.landings.iter().map(|l| l.at).filter(|at| *at > made).min())
     }
 
     /// Returns each private draft that `draft` was copied from, and from that one its
@@ -1676,9 +1791,9 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// word for word, each on lines of its own among the draft's own words: whatever the
     /// passage says, it is public as it reads. A few passages are looked for, in the first
     /// and the last of the versions that have them.
-    fn quotes_versions(&self, words: &Words<'_>) -> Result<bool, Unsure> {
+    fn quotes_versions(&self, words: &Words<'_>) -> Result<Quotes, Unsure> {
         const PASSAGES: usize = 8;
-        let (text, Some(draft)) = (words.text, words.drafts.first().filter(|_| words.as_it_stands)) else { return Ok(false) };
+        let (text, Some(draft)) = (words.text, words.drafts.first().filter(|_| words.as_it_stands)) else { return Ok(Quotes::No) };
         let mut passages: Vec<(u64, u64)> = Vec::new();
         let mut at = 1u64;
         for r in text {
@@ -1692,13 +1807,14 @@ impl<'a, 'r> Walk<'a, 'r> {
             at = to;
         }
         if passages.is_empty() || passages.len() > PASSAGES {
-            return Ok(false);
+            return Ok(Quotes::No);
         }
         let between: Vec<(u64, u64)> = passages.windows(2).map(|pair| (pair[0].1, pair[1].0 - pair[0].1)).collect();
         let words = if between.is_empty() { Vec::new() } else { self.reader.values_by_ordinal(draft, &between)? };
         if words.iter().any(|words| !words.iter().any(|word| word.as_slice() == b"\n")) {
-            return Ok(false);
+            return Ok(Quotes::No);
         }
+        let on_lines = words.iter().all(|words| meeting::has_a_line(&words.iter().map(|word| told::Sort::of(Some(word))).collect::<Vec<_>>(), false, false));
         let mut read: Vec<(Address, Vec<Ispan>)> = Vec::new();
         for (from, to) in passages {
             let passage = clipped(text, from, to);
@@ -1718,10 +1834,10 @@ impl<'a, 'r> Walk<'a, 'r> {
                 found |= stands_in(&passage, words);
             }
             if !found {
-                return Ok(false);
+                return Ok(Quotes::No);
             }
         }
-        Ok(true)
+        Ok(if on_lines { Quotes::OnLines } else { Quotes::Loosely })
     }
 
     /// Returns what stands on record of `landing`.
@@ -1780,7 +1896,6 @@ impl<'a, 'r> Walk<'a, 'r> {
         }
         self.seen.push(landing.clone());
         let before = (self.came.len(), self.passed.len(), self.seen.len());
-        let put_in = self.put_in.clone();
         let ended = |unsure: &Unsure| matches!(unsure, Unsure::Unread(Refusal::SessionEnded(_)));
         if let Some(record) = on_record.as_ref().filter(|record| self.has_no_gap(landing, record, publications)) {
             match self.brought(landing, record, back) {
@@ -1789,14 +1904,14 @@ impl<'a, 'r> Walk<'a, 'r> {
                     return Ok(());
                 }
                 Err(unsure) if ended(&unsure) => return Err(unsure),
-                Err(_) => self.back_to(before, &put_in),
+                Err(_) => self.back_to(before),
             }
         }
         let Err(unsure) = self.compose(landing, on_record.clone(), stands, publications, back) else { return Ok(()) };
         if ended(&unsure) {
             return Err(unsure);
         }
-        self.back_to(before, &put_in);
+        self.back_to(before);
         let told = on_record.map_or_else(|| self.record_written(landing), |record| Ok(Some(record))).and_then(|written| {
             let known = self.told_by_record(landing, written.as_ref(), stands, publications, back)?;
             Ok(known.then_some(written))
@@ -1813,8 +1928,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// Forgets what was taken up since `before`: a part of what could not be told whole.
-    fn back_to(&mut self, before: (usize, usize, usize), put_in: &Option<Vec<Ispan>>) {
-        self.put_in.clone_from(put_in);
+    fn back_to(&mut self, before: (usize, usize, usize)) {
         self.came.truncate(before.0);
         self.passed.truncate(before.1);
         self.seen.truncate(before.2);
@@ -1842,9 +1956,14 @@ impl<'a, 'r> Walk<'a, 'r> {
         let (text, part) = self.under_merged_addresses(&merged, open)?;
         let (since, base) = if open { (self.versions_since(&merged, landing, publications)?, self.gone_on_from(&merged)?) } else { (Vec::new(), None) };
         let supersedes = self.going.supersedes && stands;
-        let put_in = self.put_in.as_ref().filter(|_| open && !stands).map(|words| self.as_merged(&merged, words)).transpose()?;
-        let came = Came { merged: merged.clone(), into: landing.draft.clone(), at: landing.at, recorded, stands, since, base, text, part, supersedes, shared: Vec::new(), put_in };
-        self.came.push(came.as_chosen()?);
+        let came = Came { merged: merged.clone(), into: landing.draft.clone(), at: landing.at, recorded, stands, since, base, text, part, supersedes, shared: Vec::new(), history: History::Unasked };
+        let mut came = came.as_chosen()?;
+        // The past of the draft is read where a gap goes by it and nowhere else: the board
+        // makes few such reads at once.
+        if open && !stands && came.asks_its_history()? {
+            came.history = self.history(&merged)?;
+        }
+        self.came.push(came);
         self.sides(&merged, Some(&landing.draft), landing.at, back)
     }
 
@@ -2060,7 +2179,8 @@ fn copied_into(draft: &Address, rows: &Rows, words: &Words<'_>) -> bool {
 }
 
 /// Returns whether a place that `record`, a landing's, left to a choice is among the
-/// words of `text`: a word of it, or the two words that an empty one lies between.
+/// words of `text`: a word of it, or the two words that one lies between. One that has no
+/// words can always be.
 ///
 /// Of a merge with a private side it says so always: that side's words have another
 /// address once they are published.
@@ -2070,7 +2190,10 @@ fn touches(text: &[Ispan], record: &Record) -> bool {
     private
         || record.gaps.iter().filter(|gap| gap.resolved_by != Some(ResolvedBy::Rule)).any(|gap| {
             let words: Vec<Ispan> = gap.ispans.iter().map(|(_, ispan)| ispan.clone()).collect();
-            meets(text, &words, &word(&gap.after), &word(&gap.before))
+            let (after, before) = (word(&gap.after), word(&gap.before));
+            // Where nobody has a word, the two can have been written on since: the merge says
+            // more of them than its record does.
+            words.is_empty() || meets(text, &words, &after, &before)
         })
 }
 

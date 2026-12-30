@@ -117,3 +117,20 @@ fn words_that_were_published_are_the_same_words() {
     assert!(is_closed(&gap, &now(text(&[of(0, 101, 5)]))));
     assert_eq!(typed.of(&[of(0, 99, 10)]), [of(0, 99, 2), of(2, 1, 5), of(0, 106, 3)]);
 }
+
+/// What a side took out is told by the words around it. Where one of them is gone from what
+/// goes out, or it lay at the merge's own end, a version that has the lines that are left
+/// does not show that nobody has to choose.
+#[test]
+fn a_removal_is_told_closed_by_a_version_only_where_both_its_ends_stand() {
+    let side = of(2, 1, 5);
+    let removed = |before: Option<Address>| crate::merge::compose::Removed { side: SideIx(0), after: anchor(11), before };
+    let gap = |before: Option<Address>| Gap { kind: GapKind::Line, ispans: vec![(SideIx(1), side.clone())], placed: Placement::After, removed: vec![removed(before)], ..collision() };
+    let merged = vec![of(0, 1, 10), side.clone(), of(0, 11, 1), of(0, 16, 5)];
+    let quoted = |text: Vec<Ispan>, base: Vec<Ispan>| Now { text, base: Some(base), ..Now::default() };
+    assert!(closed(&gap(anchor(16)), &quoted(merged.clone(), merged.clone())));
+    let written_on = vec![of(0, 1, 10), side.clone(), of(0, 11, 1), of(0, 17, 4)];
+    let writer = vec![of(0, 1, 10), side.clone(), of(0, 11, 10)];
+    assert!(!closed(&gap(anchor(16)), &quoted(written_on, writer.clone())), "a letter behind it is gone");
+    assert!(!closed(&gap(None), &quoted(vec![of(0, 1, 10), side.clone(), of(0, 11, 1)], writer)), "it lay at the end");
+}

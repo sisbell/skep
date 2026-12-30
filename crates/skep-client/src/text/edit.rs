@@ -5,7 +5,9 @@
 //! (skep #1079, #1082). It is the one plan of an edit: the shell's `text.edit`,
 //! which the agents' tool calls, and the `skep edit-text` command both make
 //! theirs by [`edit`], over [`draft`](super::draft)'s read, find, write and
-//! what settles a lost answer.
+//! what settles a lost answer. An edit of a project's file in a change is
+//! planned by it too ([`prepare`]), and written by `change::edit`, which quotes
+//! the new words from the maker's staging draft ([`Prepared::quoted`]).
 //!
 //! **Checked first** ([`plan`]). The draft's text is read once. Each pair's
 //! `old` is then found in the text as the pairs before it leave it — the
@@ -391,12 +393,97 @@ fn read_back(calls: &impl Calls, doc: &str, before: &Text, after: &Text) -> Read
     }
 }
 
+/// An edit that is planned, checked and not written yet.
+#[derive(Debug)]
+pub struct Prepared<'a> {
+    /// The text as it was read; `None` for a call, which is answered without it.
+    before: Option<Text>,
+    /// The text as the edit leaves it.
+    text: Text,
+    plan: Plan<'a>,
+    net: Vec<Net>,
+    /// The position that the text was read at, which the write is typed against.
+    pub as_of: u64,
+}
+
+impl Prepared<'_> {
+    /// Returns the text as the edit leaves it.
+    pub fn after(&self) -> &Text {
+        &self.text
+    }
+
+    /// Returns every new byte of the edit, in the order of its changes.
+    pub fn minted(&self) -> Vec<u8> {
+        self.net.iter().flat_map(|change| self.text.bytes_at(change.new.start, change.new.end)).copied().collect()
+    }
+
+    /// Returns the edit as the changes of a `set_arrangement`, its new bytes quoted
+    /// from content position `first` of the document `origin` on, where
+    /// [`Prepared::minted`] stands.
+    pub fn quoted(&self, origin: &str, first: u64) -> Vec<Value> {
+        let mut at = first;
+        let quote = |change: &Net| {
+            let from = at;
+            at += change.minted();
+            let ispans = if change.minted() == 0 { Vec::new() } else { vec![frames::shot_ispan(origin, &format!("{origin}.0.1.{from}"), change.minted())] };
+            frames::placed(change.at, change.width, &ispans)
+        };
+        self.net.iter().map(quote).collect()
+    }
+
+    /// Returns the edit as the rows of a comparison, and whether a line is masked in
+    /// them; `None` for a call.
+    pub fn rows(&self) -> Option<(Vec<String>, bool)> {
+        compared(self.before.as_ref()?, &self.text, &self.plan.pieces)
+    }
+}
+
+/// Plans the edits `pairs` of the text that `read` holds, of the draft `doc`, and
+/// checks them, answered to `to`. It sends nothing.
+///
+/// # Errors
+///
+/// The edit's own answer, where there is nothing to write: [`plan`]'s refusals;
+/// `unchanged`; `too_large` naming `new` where the new bytes together pass
+/// [`MAX_NEW_BYTES`], and naming `changes` where the net changes are more than one
+/// frame lists ([`MAX_WIRE_LIST`]); and, to a person, `stands_already`.
+pub fn prepare<'a>(doc: &str, read: Read, pairs: &[Pair<'a>], to: To) -> Result<Prepared<'a>, Answer> {
+    let Read { mut text, as_of } = read;
+    let before = (to == To::Person).then(|| text.clone());
+    let plan = match plan(doc, &mut text, as_of, pairs) {
+        Ok(plan) => plan,
+        Err(mut answer) => {
+            // `text` is as the pairs before the one that failed leave it.
+            if let (Some(pair), "not_found", To::Person) = (answer.value["pair"].as_u64().and_then(|k| pairs.get(k as usize)), answer.value["cause"].as_str().unwrap_or_default(), to) {
+                answer.value["new_at"] = json!(lines_with(&text, pair.new));
+            }
+            return Err(answer);
+        }
+    };
+    let net = net(&plan.pieces);
+    if net.is_empty() {
+        return Err(Answer::data(json!({"outcome": "unchanged", "doc": doc, "as_of": as_of})));
+    }
+    if net.len() > MAX_WIRE_LIST {
+        return Err(refused(doc, "too_large", json!({"what": "changes", "changes": net.len().to_string(), "cap": MAX_WIRE_LIST.to_string()})));
+    }
+    let bytes = net.iter().fold(0u64, |sum, change| sum.saturating_add(change.minted()));
+    if bytes > MAX_NEW_BYTES as u64 {
+        return Err(refused(doc, "too_large", json!({"what": "new", "bytes": bytes.to_string(), "cap": MAX_NEW_BYTES.to_string()})));
+    }
+    if before.as_ref().is_some_and(|before| has_it(doc, before, &text, &net, pairs)) {
+        let places: Vec<u64> = net.iter().map(|change| before.as_ref().map_or(0, |before| line_of(before, change.at))).take(5).collect();
+        return Err(refused(doc, "stands_already", json!({"as_of": as_of, "new_at": places})));
+    }
+    Ok(Prepared { before, text, plan, net, as_of })
+}
+
 /// Makes the edits `pairs` of the draft `doc` through `calls`, answered to `to`.
 ///
 /// In order: the draft's text is read, a published document refused before
-/// any of its text is (`read_draft`); every pair is checked and the changes
-/// planned ([`plan`]); the call's net changes are cut (`net`) and held to
-/// the frame's two caps; and they are written, one `edit` frame typed
+/// any of its text is (`read_draft`); every pair is checked, the changes
+/// planned and the call's net changes held to the frame's two caps
+/// ([`prepare`]); and they are written, one `edit` frame typed
 /// against the read (`send_edit`), a call that lands answered with the rows
 /// of the planned text (`rows::rows`). Nothing is written before every
 /// refusal a read alone decides (SP-8), and a call whose pairs leave the
@@ -406,41 +493,17 @@ fn read_back(calls: &impl Calls, doc: &str, before: &Text, after: &Text) -> Read
 ///
 /// The board's verdict on a read, or the caller's refusal of it; and the
 /// caller's refusal of the write, nothing written (`send_edit`). Every other
-/// outcome is an [`Answer`], nothing written where it is `refused`: [`plan`]'s;
-/// `too_large` naming `new` where the call's new bytes together pass
-/// [`MAX_NEW_BYTES`], and naming `changes` where its net changes are more than
-/// one frame lists ([`MAX_WIRE_LIST`]); and, to a person, `stands_already`.
+/// outcome is an [`Answer`], nothing written where it is `refused`:
+/// [`prepare`]'s among them.
 pub fn edit<C: Calls>(calls: &C, doc: &str, pairs: &[Pair<'_>], to: To) -> Result<Answer, C::Refusal> {
-    let Read { mut text, as_of } = match read_draft(calls, doc)? {
+    let read = match read_draft(calls, doc)? {
         Ok(read) => read,
         Err(answer) => return Ok(answer),
     };
-    let before = (to == To::Person).then(|| text.clone());
-    let plan = match plan(doc, &mut text, as_of, pairs) {
-        Ok(plan) => plan,
-        Err(mut answer) => {
-            // `text` is as the pairs before the one that failed leave it.
-            if let (Some(pair), "not_found", To::Person) = (answer.value["pair"].as_u64().and_then(|k| pairs.get(k as usize)), answer.value["cause"].as_str().unwrap_or_default(), to) {
-                answer.value["new_at"] = json!(lines_with(&text, pair.new));
-            }
-            return Ok(answer);
-        }
+    let Prepared { before, text, plan, net, as_of } = match prepare(doc, read, pairs, to) {
+        Ok(prepared) => prepared,
+        Err(answer) => return Ok(answer),
     };
-    let net = net(&plan.pieces);
-    if net.is_empty() {
-        return Ok(Answer::data(json!({"outcome": "unchanged", "doc": doc, "as_of": as_of})));
-    }
-    if net.len() > MAX_WIRE_LIST {
-        return Ok(refused(doc, "too_large", json!({"what": "changes", "changes": net.len().to_string(), "cap": MAX_WIRE_LIST.to_string()})));
-    }
-    let bytes = net.iter().fold(0u64, |sum, change| sum.saturating_add(change.minted()));
-    if bytes > MAX_NEW_BYTES as u64 {
-        return Ok(refused(doc, "too_large", json!({"what": "new", "bytes": bytes.to_string(), "cap": MAX_NEW_BYTES.to_string()})));
-    }
-    if before.as_ref().is_some_and(|before| has_it(doc, before, &text, &net, pairs)) {
-        let places: Vec<u64> = net.iter().map(|change| before.as_ref().map_or(0, |before| line_of(before, change.at))).take(5).collect();
-        return Ok(refused(doc, "stands_already", json!({"as_of": as_of, "new_at": places})));
-    }
     let changes: Vec<Value> = net.iter().map(|change| change.frame(&text)).collect();
     let landing = send_edit(calls, doc, &changes, as_of)?;
     // A person's lost answer is settled by what the draft reads.

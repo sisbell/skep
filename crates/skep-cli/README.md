@@ -567,7 +567,8 @@ position it was read at, and has a row a path beneath it: `file`, `runs` or
 with the file and its version, and gives a row a line: the number, a tab, and the
 words. `--lines 12` or `12-14` gives those alone. A line ends at a line feed and
 at nothing else, so the lines put together are the file, byte for byte. In the
-path's place the address of a version, or of a draft, needs no project.
+path's place the address of a version, or of a draft, needs no project. With
+`--change <change>` a path is read as that change has it, below.
 
 Typed in the folder of a project, one that an export wrote or that an import
 brought in, or beneath it, both mean that project, and a path is typed and
@@ -631,6 +632,42 @@ write, the same request goes out once more under the same `id`, which is said, a
 then the draft is read: the edit is told as in only where the draft reads so, and
 else as not known, exit 4. A line that is typed again puts nothing in twice.
 
+**In a change of a project** a path stands in the draft's place, for these two and for
+`read-lines`. `--change <change>` names the change by the address that `change new`
+gave; in a folder whose record names one it can be left out. The change says its
+project and its state, so outside of a folder `--tree` is needed by nobody, and one
+that names another project is refused.
+
+`skep edit-text <path> --change <change> --old <words> --new <words>` takes the file
+from the state that the change is over (CODE-ORGANIZATION-1119), also where the folder
+shows another, and a second edit goes on from the first. Its first edit makes a private
+draft of the file, in which every word that was left alone is still the project's own
+(CODE-ORGANIZATION-1118); the new ones are typed into the maker's staging draft and
+quoted from there (CODE-ORGANIZATION-1129). The project stays as it is, nothing is
+public, and no file in the folder is touched. It is refused where that state has no such
+path, where the change is another account's, and where none is named, with the line of
+`change new`; and nothing is written in a change that holds something this build does
+not know (CODE-ORGANIZATION-1128).
+
+A change is whole while its document counts every edit (CODE-ORGANIZATION-1125). A line
+that is stopped half way leaves it not whole: each of the three commands then says so,
+with the file, and the same line typed again finishes the edit and puts nothing in
+twice. Of two lines that were stopped in one file the first is typed first. Where two
+runs edit one file at one moment, each plans over what stands. An edit that is in the
+file's draft and that the change does not count yet, or behind which another run has
+written since, ends 3, and says so.
+
+`skep diff --change <change>` shows every file that the change edited against the state
+that it is over, and `skep diff <path> --change <change>` one of them. It says that it
+tells nothing of files edited in a folder by hand, and, where the project has a later
+state by then, that it has, and which of the files shown are another there
+(CODE-ORGANIZATION-1141). `skep read-lines <path> --change <change>` gives a file as the
+change has it, and says whether the change edited it. These two are given to whom the
+board gives the drafts. With `--json` each of the three has `change`, `state`, `whole`,
+and `not_whole`, a list of the files in doubt; `edit-text` has `outcome`, `draft`, `at`,
+`rows`, `counted`, `was_stopped` and `back`, the line that takes the edit out again; and
+`diff` has `files`, each with the members of a draft's comparison.
+
 `change new` begins a change of a project, in private (SOURCE-CLIENT-1139). `skep
 change new --hidden -m <title>` is typed in the project's folder, or with `--tree
 <project>`; the title is one line. `--hidden` is required: a change that everybody
@@ -645,7 +682,7 @@ a share of the whole account reaches; and that this build can neither seal nor l
 one. Where there is such a share it waits for a yes, the word `begin` typed at a
 terminal or `--yes=<digest>` (CHANGE-SETS-1361). It is refused in a private look, on a
 project that follows a git branch by the record of its current state, and on one whose
-import has not ended.
+import has not ended. Once it is begun it gives the line for a first edit.
 
 Stdout is `begun` and the address of the change, which names it to later commands
 (SOURCE-CLIENT-1721); with `--json` one document, whose `outcome` is `begun`,
@@ -846,7 +883,7 @@ variable the source reads to a row here.
 | `--json` | — | off | — | `verify`, `health`, `fingerprint`, `resolve`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `export`; at `merge`, `share`, `restore` and `allow` the answer is one JSON document always, and the flag changes nothing; at `hint` the answer is the one line always | one JSON document on stdout |
 | `--root-hint` | `SKEP_ROOT_HINT` | none: required at `resolve` (the hint a build ships with is decided at launch, REG-3.72) | one root-hint line as the resolver reads it — one or more canonical origins, `realm:<64 hex>`, and on a forked lineage `fork:<address>` — before any socket opens and before the mirror's directory is made | `resolve` | the registry an address is resolved through: its roots in the order they are tried, and its realm (REG-3.2); the line `skep hint` prints |
 | `--kind` | `SKEP_MERGE_KIND` | none: required at `merge` | an address, as the command reads it, before any socket opens | `merge` | the merge record kind's type address — the kind's commons row is interim and unpinned (the merge record's decision 9), so the caller names it |
-| — | `SKEP_TREE` | none | a tree's address | `export`, `list-tree`, `change`, and `read-lines` at a path, where neither the line nor a working folder names a tree | the tree that is written out, read, or changed |
+| — | `SKEP_TREE` | none | a tree's address | `export`, `list-tree`, `change`, and `read-lines`, `edit-text` and `diff` at a path, where neither the line nor a working folder names a tree | the tree that is written out, read, or changed |
 | — | `SKEP_SESSION` | none | a session token, 32 lowercase hex | `session --close -` alone; never at `merge`, `share`, `restore`, `import`, `trees`, `list-tree`, `read-lines`, `edit-text`, `diff`, `change`, `export` or `allow`, whose sessions are their own — a token cannot sign the shot or the grant, nor name the account the restore's reads judge by | the token to end; stdin is then not read |
 | — | `HOME`, else `USERPROFILE` | — | an absolute path | where `--dir` and `SKEP_KEYSTORE` are absent | where the default store lives |
 | — | `COMPUTERNAME`, `HOSTNAME` | `this-machine` | — | at an anchor's name box | the box's default name, beside today's date: the first that answers of the two, `/etc/hostname` and `hostname` on `PATH`, cut at its first dot and lowercased |

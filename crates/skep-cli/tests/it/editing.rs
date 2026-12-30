@@ -39,13 +39,13 @@ fn asked(board: &Board, token: &Token, frame: &Value) -> Value {
 }
 
 /// What the document `doc` reads.
-fn text(board: &Board, token: &Token, doc: &str) -> String {
+pub fn text(board: &Board, token: &Token, doc: &str) -> String {
     let answer = asked(board, token, &frames::retrieve_v(doc, 1, 1 << 17));
     answer["items"].as_array().unwrap().iter().map(|item| item["content"].as_str().unwrap()).collect()
 }
 
 /// The address of each byte of `doc`, `width` of them.
-fn addresses(board: &Board, token: &Token, doc: &str, width: usize) -> Vec<String> {
+pub fn addresses(board: &Board, token: &Token, doc: &str, width: usize) -> Vec<String> {
     let image = asked(board, token, &frames::image(doc, 1, width as u64));
     let each = |ispan: &Value| {
         let (prefix, first) = ispan["i_start"].as_str().unwrap().rsplit_once('.').map(|(prefix, first)| (prefix.to_string(), first.parse::<u64>().unwrap())).unwrap();
@@ -201,7 +201,7 @@ fn an_edit_goes_where_it_was_meant_or_nowhere() {
     // Nobody is asked as a guest for a draft.
     let guest = edit(&rig.origin, &dir.path().join("nobody"), &draft, "a dog", "x");
     assert!(guest.code == 3 && guest.err.contains("a draft is given to nobody who does not sign in"), "{guest:?}");
-    for (args, words) in [(&["edit-text"][..], "<draft> is required"), (&["edit-text", "src/main.rs", "--old", "a", "--new", "b"], "is not taken by its path yet"), (&["edit-text", &draft], "the words to replace are required"), (&["edit-text", &draft, "--old", "a"], "`--old` needs `--new` beside it"), (&["edit-text", &draft, "--old", "", "--new", "b"], "--old: an empty value names nothing"), (&["diff", &draft, "--since", "x"], "is no address of a version")] {
+    for (args, words) in [(&["edit-text"][..], "<draft> is required"), (&["edit-text", "src/main.rs", "--old", "a", "--new", "b"], "no change is named, and a file of a project is edited in one"), (&["edit-text", &draft], "the words to replace are required"), (&["edit-text", &draft, "--old", "a"], "`--old` needs `--new` beside it"), (&["edit-text", &draft, "--old", "", "--new", "b"], "--old: an empty value names nothing"), (&["diff", &draft, "--since", "x"], "is no address of a version")] {
         let wrong = run(&rig.origin, &rig.store, args);
         assert!(wrong.code == 2 && wrong.err.contains(words), "{words}: {wrong:?}");
     }

@@ -2,6 +2,9 @@
 //! `skep_client::text::edit`: exact words of a private draft put in the place of
 //! others (SOURCE-CLIENT-1160).
 //!
+//! In the draft's place a path names a file of a project, which is edited in a change
+//! of it (`in_change`); what follows here is of a draft.
+//!
 //! **Which words.** One pair by `--old` and `--new`, or a list of them by
 //! `--edits`, in the form of the agents' tool: a JSON list of `{"old": …,
 //! "new": …}`. The pairs go in their order, each on the text that those before it
@@ -38,9 +41,10 @@ use skep_client::text::edit::{edit, Pair, To};
 use skep_client::tree::home::of_a_look;
 use skep_client::tree::read::Reader;
 
+use super::in_change;
 use super::reading::{document_text, ended, joined, named, On, Reading, Unread};
 use super::restore::in_a_look;
-use super::texting::{cause_of, draft_of, rows_of, said_otherwise, Under, MASKED};
+use super::texting::{cause_of, draft_of, path_of, rows_of, said_otherwise, Under, MASKED};
 use super::{clipped, data_verbatim, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
@@ -70,6 +74,9 @@ pub fn edit_text(c: &CommandLine) -> Result<(), Stop> {
 }
 
 fn edits(c: &CommandLine) -> Result<(), Unread> {
+    if let Some(path) = path_of(c, FORM)? {
+        return in_change::edits(c, path, &pairs_of(c)?);
+    }
     let draft = draft_of(c, FORM)?;
     let pairs = pairs_of(c)?;
     let reading = Reading::of(c, On::Address, UNDONE)?;
@@ -179,12 +186,13 @@ fn makes(c: &CommandLine, reading: &Reading, under: &Under<'_>, draft: &str, pai
             let words = reading.settings.words();
             Err(Unread::not_known(format!("whether the edit is in is not known: no answer came that says so ({}). {so_far} `skep diff {draft}{words}` shows how the draft stands. The same line can be typed again: it does not put the same words in twice.", answer["cause"].as_str().unwrap_or_default())).knowing(answer))
         }
-        _ => Err(refused(draft, pairs, &answer).knowing(answer)),
+        _ => Err(refused(draft, pairs, &answer, NOTHING).knowing(answer)),
     }
 }
 
-/// Returns the refusal that `answer` is, nothing written.
-fn refused(draft: &str, pairs: &[(String, String)], answer: &Value) -> Unread {
+/// Returns the refusal that `answer` is, of the text called `draft`; `nothing` says
+/// what was written.
+pub(super) fn refused(draft: &str, pairs: &[(String, String)], answer: &Value, nothing: &str) -> Unread {
     let k = answer["pair"].as_u64().unwrap_or_default() as usize;
     let of = if pairs.len() > 1 && answer["pair"].is_u64() { format!("pair {} of {}: ", k + 1, pairs.len()) } else { String::new() };
     let old = pairs.get(k).map_or_else(String::new, |(old, _)| quoted(old));
@@ -194,23 +202,23 @@ fn refused(draft: &str, pairs: &[(String, String)], answer: &Value) -> Unread {
     if !answer["refusal"].is_null() {
         let code = answer["cause"].as_str().unwrap_or_default();
         return Unread::by_the_board(match code {
-            "arrangement_moved" => format!("{draft} was changed by somebody else between the read and the write, so the board refused the edit ({code}). {NOTHING} The same line can be typed again: it goes by the draft as it then stands."),
-            "not_owner" => format!("{draft} is another account's draft, and nobody else writes in it: the board refused the edit ({code}). {NOTHING}"),
-            code => format!("the board refused the edit: {}{}. {NOTHING}", named(code.as_bytes()), answer["refusal"]["detail"].as_str().map(|detail| format!(", {}", named(clipped(detail).as_bytes()))).unwrap_or_default()),
+            "arrangement_moved" => format!("{draft} was changed by somebody else between the read and the write, so the board refused the edit ({code}). {nothing} The same line can be typed again: it goes by the draft as it then stands."),
+            "not_owner" => format!("{draft} is another account's draft, and nobody else writes in it: the board refused the edit ({code}). {nothing}"),
+            code => format!("the board refused the edit: {}{}. {nothing}", named(code.as_bytes()), answer["refusal"]["detail"].as_str().map(|detail| format!(", {}", named(clipped(detail).as_bytes()))).unwrap_or_default()),
         });
     }
     Unread::refused(match answer["cause"].as_str().unwrap_or_default() {
-        "published" => format!("{draft} is published, and what is published stays as it is, for good: an edit is of a private draft. {NOTHING}"),
+        "published" => format!("{draft} is published, and what is published stays as it is, for good: an edit is of a private draft. {nothing}"),
         "not_found" => {
             let new_at = lines("new_at");
             let there = if new_at.is_empty() { String::new() } else { format!(" The new words stand there already, at {}: where this line was typed before, it is in.", at(&new_at)) };
-            format!("{of}the old words stand 0 times in {draft}{now}: {old}. {NOTHING}{there}")
+            format!("{of}the old words stand 0 times in {draft}{now}: {old}. {nothing}{there}")
         }
-        "not_unique" => format!("{of}the old words stand {} times in {draft}{now}, and are to stand once: {old}. {NOTHING} Give more of the words around the one that is meant.", answer["count"]),
-        "crosses_atom" => format!("{of}the old words stand in {draft}{now} only across something that is no text, at position {}: {old}. {NOTHING}", answer["ordinal"].as_str().unwrap_or("?")),
-        "stands_already" => format!("{draft} reads already as this edit leaves it, at {}: where this line was typed before, it is in. {NOTHING} Where the words are to go in once more, give more of the words around them.", at(&lines("new_at"))),
-        "arrangement_moved" => format!("{}. {NOTHING} The same line can be typed again.", cause_of(answer)),
-        _ => format!("{}. {NOTHING}", cause_of(answer)),
+        "not_unique" => format!("{of}the old words stand {} times in {draft}{now}, and are to stand once: {old}. {nothing} Give more of the words around the one that is meant.", answer["count"]),
+        "crosses_atom" => format!("{of}the old words stand in {draft}{now} only across something that is no text, at position {}: {old}. {nothing}", answer["ordinal"].as_str().unwrap_or("?")),
+        "stands_already" => format!("{draft} reads already as this edit leaves it, at {}: where this line was typed before, it is in. {nothing} Where the words are to go in once more, give more of the words around them.", at(&lines("new_at"))),
+        "arrangement_moved" => format!("{}. {nothing} The same line can be typed again.", cause_of(answer)),
+        _ => format!("{}. {nothing}", cause_of(answer)),
     })
 }
 
@@ -246,7 +254,7 @@ fn tells(c: &CommandLine, reading: &Reading, under: &Under<'_>, draft: &str, ans
 }
 
 /// Returns how many lines are new and how many are gone.
-fn counted(new: usize, gone: usize) -> String {
+pub(super) fn counted(new: usize, gone: usize) -> String {
     let lines = |n: usize| if n == 1 { "1 line".to_string() } else { format!("{n} lines") };
     format!("{} new, {gone} gone", lines(new))
 }

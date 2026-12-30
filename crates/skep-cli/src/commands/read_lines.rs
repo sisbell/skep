@@ -12,6 +12,9 @@
 //! text: where only its case or its last name fits, that is said, and nothing is
 //! read (TREE-RECORD-1341).
 //!
+//! **In a change.** Where `--change` names one, or the folder's record does and no
+//! state is named by `--at`, the file is given as the change has it (`in_change`).
+//!
 //! **What a line is.** What stands up to a line feed, and the rest behind the
 //! last one, counted from 1: as `--lines` counts them at `allow`
 //! (SOURCE-CLIENT-1691). A file in UTF-16 is cut at the same byte, and that is
@@ -62,6 +65,7 @@ use skep_client::tree::names::{Entry, Names};
 use skep_client::tree::read::{Came, FileRead, Found, Lacks, Notice, Refusal, TextAt};
 use skep_client::tree::source::class::is_text;
 
+use super::in_change;
 use super::reading::{a_tree, as_of, document_text, ended, facts, inert, is_an_address, joined, named, of_the_state, position, prints, text_or_hex, At, Inside, On, Reading, Unread};
 use super::{clipped, lines_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
@@ -101,7 +105,7 @@ fn range(text: &str) -> Result<(u64, u64), Usage> {
 // ── by an address ─────────────────────────────────────────────────────────
 
 fn at_an_address(c: &CommandLine, address: &str, asked: Option<(u64, u64)>) -> Result<(), Unread> {
-    for flag in ["--tree", "--at"] {
+    for flag in ["--tree", "--at", "--change"] {
         if c.value(flag).is_some() {
             return Err(Usage(format!("`{address}` reads as an address, which names one text by itself, and `{flag}` belongs to a path: type `./{address}` for the file that is called so, or leave out `{flag}` for what stands at the address")).into());
         }
@@ -155,7 +159,12 @@ fn at_a_path(c: &CommandLine, what: &str, asked: Option<(u64, u64)>) -> Result<(
     let named_tree = c.value("--tree").map(a_tree).transpose()?;
     let at = At::of(c)?;
     let parts = parts(what)?;
+    let change = in_change::asked(c)?;
     let reading = Reading::of(c, On::Project(named_tree), UNDONE)?;
+    // A state that the line names is read as it is, in a change's folder too.
+    if let Some(change) = change.or_else(|| in_change::of_the_folder(&reading).filter(|_| c.value("--at").is_none())) {
+        return in_change::reads(c, &reading, &change, &parts, asked).map_err(|unread| unread.after(&reading.said));
+    }
     file_at(c, &reading, &at, &parts, asked).map_err(|unread| unread.after(&reading.said))
 }
 
@@ -195,11 +204,7 @@ fn file_at(c: &CommandLine, reading: &Reading, at: &At, parts: &[&str], asked: O
         said.insert(0, format!("{} is a private look: these are the words as they stand now, and it keeps no earlier ones.{since}", found.acted.tree.address));
     }
     let address = file.version.as_deref().unwrap_or(&file.document);
-    let in_the_folder = reading.inside.as_ref().map(|inside| match &came.read {
-        FileRead::Whole(bytes) => Some(on_the_disk(&inside.root, &path, bytes)),
-        _ => None,
-    });
-    let here = in_the_folder.flatten();
+    let here = reading.inside.as_ref().zip(whole_of(&came)).map(|(inside, bytes)| on_the_disk(&inside.root, &path, bytes));
     said.extend(here.as_ref().and_then(|here| here.said(&named(reading.typed(&path).as_bytes()))));
     let mut folder = reading.of_the_folder();
     if let Some(here) = &here {
@@ -218,7 +223,7 @@ fn file_at(c: &CommandLine, reading: &Reading, at: &At, parts: &[&str], asked: O
 
 /// Returns the names of a path as it is typed; a slash at its end is left to
 /// whoever looks what stands there.
-fn parts(what: &str) -> Result<Vec<&str>, Usage> {
+pub(super) fn parts(what: &str) -> Result<Vec<&str>, Usage> {
     if what.starts_with('/') {
         return Err(Usage(format!("{} opens with `/`: a path is given from the project's root, or, in the project's folder, from where you stand", named(what.as_bytes()))));
     }
@@ -231,7 +236,7 @@ fn parts(what: &str) -> Result<Vec<&str>, Usage> {
 
 /// Returns the path from the project's root that `parts` lead to: from where
 /// the line is typed, where that is in the project's folder.
-fn resolved(parts: &[&str], inside: Option<&Inside>) -> Result<String, Unread> {
+pub(super) fn resolved(parts: &[&str], inside: Option<&Inside>) -> Result<String, Unread> {
     let mut path: Vec<&str> = inside.map(|inside| inside.within.iter().map(String::as_str).collect()).unwrap_or_default();
     for part in parts {
         match *part {
@@ -254,7 +259,7 @@ fn resolved(parts: &[&str], inside: Option<&Inside>) -> Result<String, Unread> {
 ///
 /// What else stands there, a folder or a symlink; and where nothing does, the
 /// paths that come near.
-fn stands_at<'f>(reading: &Reading, found: &'f Found, path: &str, slash: bool) -> Result<&'f Entry, Unread> {
+pub(super) fn stands_at<'f>(reading: &Reading, found: &'f Found, path: &str, slash: bool) -> Result<&'f Entry, Unread> {
     let (names, state) = (found.state.names(), &found.acted.snapshot);
     let shown = named(path.as_bytes());
     match names.at(path) {
@@ -289,7 +294,7 @@ fn near<'n>(names: &'n Names, path: &str) -> Vec<&'n str> {
 // ── the file in the folder ────────────────────────────────────────────────
 
 /// What stands in the project's folder at the path that was read.
-enum Here {
+pub(super) enum Here {
     Same,
     Differs,
     Missing,
@@ -299,7 +304,7 @@ enum Here {
 }
 
 impl Here {
-    fn word(&self) -> &'static str {
+    pub(super) fn word(&self) -> &'static str {
         match self {
             Here::Same => "same",
             Here::Differs => "differs",
@@ -310,7 +315,7 @@ impl Here {
     }
 
     /// Returns what is said of it, `path` the path as it is typed here.
-    fn said(&self, path: &str) -> Option<String> {
+    pub(super) fn said(&self, path: &str) -> Option<String> {
         const HELD: &str = "This answer is of what skep holds.";
         Some(match self {
             Here::Same => return None,
@@ -322,9 +327,14 @@ impl Here {
     }
 }
 
+/// Returns the bytes of a file that came whole.
+pub(super) fn whole_of(came: &Came) -> Option<&[u8]> {
+    if let FileRead::Whole(bytes) = &came.read { Some(bytes) } else { None }
+}
+
 /// Looks whether the folder at `root` holds `bytes` at `path`. No symlink is
 /// followed, and nothing but a plain file of their size is opened.
-fn on_the_disk(root: &Path, path: &str, bytes: &[u8]) -> Here {
+pub(super) fn on_the_disk(root: &Path, path: &str, bytes: &[u8]) -> Here {
     let failed = |e: io::Error| match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Here::Missing,
         _ => Here::Unread(e.to_string()),
@@ -355,21 +365,21 @@ fn on_the_disk(root: &Path, path: &str, bytes: &[u8]) -> Here {
 // ── the answer ────────────────────────────────────────────────────────────
 
 /// What was read, as the answer names it.
-struct Of {
+pub(super) struct Of {
     /// How the first line of stdout opens.
-    opens: String,
+    pub(super) opens: String,
     /// What a sentence calls it.
-    name: String,
+    pub(super) name: String,
     /// Its members of the document.
-    facts: Value,
+    pub(super) facts: Value,
     /// What is said beside it.
-    said: Vec<String>,
+    pub(super) said: Vec<String>,
     /// How a file that is no text is had.
-    written_out: String,
+    pub(super) written_out: String,
 }
 
 /// Prints the lines that were asked for.
-fn gives(c: &CommandLine, reading: &Reading, of: Of, came: Came, asked: Option<(u64, u64)>) -> Result<(), Unread> {
+pub(super) fn gives(c: &CommandLine, reading: &Reading, of: Of, came: Came, asked: Option<(u64, u64)>) -> Result<(), Unread> {
     let Of { opens, name, facts, mut said, written_out } = of;
     // Whatever is refused of a file is refused of this one, as it was read.
     let bytes = whole(came.read, &name, &written_out).map_err(|unread| unread.of(&opens, &said).knowing(facts.clone()))?;

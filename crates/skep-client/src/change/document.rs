@@ -24,7 +24,7 @@
 //! | `type` | string | `file` ([`ENTRY`]) |
 //! | `file` | string | the file's own document in the project, by its address |
 //! | `draft` | string | the private draft that holds the file as the change has it |
-//! | `position` | number | the position of the board at which that draft stood |
+//! | `position` | number | the position of the board at which that draft stood: the last write in it that the change counts |
 //!
 //! No file has two entries, and no draft stands in two.
 //!

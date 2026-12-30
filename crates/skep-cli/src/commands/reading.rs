@@ -1,5 +1,5 @@
 //! What `list-tree` and `read-lines` share, `edit-text` and `diff` with
-//! them (`texting`), and `change new`: which project, on which board and
+//! them (`texting`, `in_change`), and `change new`: which project, on which board and
 //! as whom; which state of it; how a name and a word of a file are printed; and
 //! how a read ends that got no answer.
 //!
@@ -215,7 +215,7 @@ impl At {
 }
 
 /// Returns whether `text` is a document's own address, as it is spelled.
-fn is_a_document(text: &str) -> bool {
+pub(super) fn is_a_document(text: &str) -> bool {
     is_address_text(text) && parse_address(text).is_some() && document_of(text).as_deref() == Some(text)
 }
 
@@ -362,6 +362,11 @@ impl Reading {
     /// listed.
     pub(super) fn tree(&self, form: &str) -> Result<String, Usage> {
         self.tree.clone().ok_or_else(|| Usage(format!("no project is named, and none is picked: name one by its address, `{form}`, or type the line in the project's folder, or set {TREE_VARIABLE}. `skep trees{}` lists your projects", self.settings.words())))
+    }
+
+    /// Returns the project that the line is on, where anything names one.
+    pub(super) fn tree_named(&self) -> Option<&str> {
+        self.tree.as_deref()
     }
 
     /// Opens a session where a key is named, has `act` read, and closes it.

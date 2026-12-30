@@ -72,6 +72,7 @@ mod health;
 mod hint;
 mod hire;
 mod import;
+mod in_change;
 mod keygen;
 mod list_tree;
 mod merge;

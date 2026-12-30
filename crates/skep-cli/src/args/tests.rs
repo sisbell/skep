@@ -166,6 +166,10 @@ fn an_edit_takes_an_empty_new_and_no_other_flag_an_empty_value() {
     }
     let Parsed::CommandLine(c) = parse(argv(&["diff", draft, "--since", "1.0.1.0.65.1"])).unwrap() else { panic!() };
     assert_eq!((c.command, c.operand(), c.value("--since")), (Command::Diff, Some(draft), Some("1.0.1.0.65.1")));
+    // A path stands in the draft's place, in a change, which no state is named beside.
+    let Parsed::CommandLine(c) = parse(argv(&["diff", "--change", draft, "--tree", "1.0.1.0.65"])).unwrap() else { panic!() };
+    assert_eq!((c.operand(), c.value("--change"), c.value("--tree")), (None, Some(draft), Some("1.0.1.0.65")));
+    assert!(refusal(&["read-lines", "a.txt", "--change", draft, "--at", "9"]).contains("belong to two forms of `read-lines`"));
     assert!(refusal(&["diff", draft, "--at", "9"]).contains("`--since <address>` names what the draft is compared with"));
 }
 

@@ -1,6 +1,9 @@
 //! `skep diff`, the thirty-third command, over `skep_client::text::compare`: all
 //! that a draft changed (SOURCE-CLIENT-1154).
 //!
+//! A path in the draft's place, or none with a change named, asks what a change did
+//! (`in_change`); what follows here is of a draft.
+//!
 //! **Against what.** The version that the draft was made from, as the board
 //! records it (SOURCE-CLIENT-1174), or what `--since` names: a version, a mark, a
 //! draft. A draft that was made from nothing has no such version, and one that was
@@ -32,8 +35,9 @@ use skep_client::text::draft::Calls;
 use skep_client::text::rows::Bounds;
 use skep_client::tree::read::{Reader, Refusal};
 
+use super::in_change;
 use super::reading::{document_text, ended, is_an_address, joined, prints, On, Reading, Unread};
-use super::texting::{cause_of, draft_of, lines, rows_of, said_otherwise, Under, MASKED};
+use super::texting::{cause_of, draft_of, lines, path_of, rows_of, said_otherwise, Under, MASKED};
 use super::{clipped, talk, Stop};
 use crate::args::{CommandLine, Usage};
 
@@ -56,6 +60,10 @@ pub fn diff(c: &CommandLine) -> Result<(), Stop> {
 }
 
 fn compares(c: &CommandLine) -> Result<(), Unread> {
+    let path = path_of(c, FORM)?;
+    if path.is_some() || c.operand().is_none() {
+        return in_change::compares(c, path);
+    }
     let draft = draft_of(c, FORM)?;
     let since = match c.value("--since") {
         Some(since) if is_address_text(since) && is_an_address(since) && since.split('.').filter(|part| *part == "0").count() == 2 => Some(since),
@@ -83,13 +91,41 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, draft: &str, sin
     let about = json!({"doc": draft, "since": since});
     let asked = Asked { now: NowSide::Doc(draft), since: &since, stat: false, hunk: 1 };
     let answer = compare(under, &asked, &|before, now| mapped(under, before, now), Bounds::NONE).map_err(|halt| reading.no_answer(halt).knowing(about))?.into_value();
+    let sides = Sides { is: format!("{is} {draft}"), now: draft, since: &since };
+    let Some((first, rows, said)) = drawn(reading, c.switch("--json"), &sides, &answer) else {
+        return Err(Unread::refused(format!("{UNDONE}: {}. The same line can be typed again.", cause_of(&answer))).knowing(answer));
+    };
+    if c.switch("--json") {
+        let all: Vec<String> = reading.said.iter().chain(under.said.borrow().iter()).chain(&said).cloned().collect();
+        prints(&document_text(&joined(answer, json!({"said": all, "ending": "done"}))))?;
+    } else {
+        prints(&format!("{first}\n{rows}"))?;
+    }
+    said.iter().for_each(talk);
+    Ok(())
+}
+
+/// The two texts of a comparison, as its answer names them.
+pub(super) struct Sides<'s> {
+    /// How the first line names the text as it stands now.
+    pub(super) is: String,
+    /// The draft that holds it.
+    pub(super) now: &'s str,
+    /// What it is compared with.
+    pub(super) since: &'s str,
+}
+
+/// Returns a comparison as it is told: its first line, its rows, and what is said beside
+/// them; `None` where `answer` compares nothing.
+pub(super) fn drawn(reading: &Reading, is_json: bool, sides: &Sides<'_>, answer: &Value) -> Option<(String, String, Vec<String>)> {
+    let Sides { is, now, since } = sides;
     let position = answer["as_of"].to_string();
-    let (first, rows, mut said) = match answer["outcome"].as_str() {
-        Some("unchanged") => (format!("{is} {draft}, as of position {position}, against {since}: nothing changed"), String::new(), Vec::new()),
+    Some(match answer["outcome"].as_str() {
+        Some("unchanged") => (format!("{is}, as of position {position}, against {since}: nothing changed"), String::new(), Vec::new()),
         Some("diffed") if answer["rows"].is_null() => {
             let words = reading.settings.words();
-            let said = format!("Not one word of {draft} is a word of {since}, so no line of the two is shown beside another. `skep read-lines {draft}{words}` gives the one, and `skep read-lines {since}{words}` the other.");
-            (format!("{is} {draft}, as of position {position}, against {since}: all of it is new, {} bytes, and all {} of the other are gone", text(&answer["bytes"]["new"]), text(&answer["bytes"]["gone"])), String::new(), vec![said])
+            let said = format!("Not one word of {now} is a word of {since}, so no line of the two is shown beside another. `skep read-lines {now}{words}` gives the one, and `skep read-lines {since}{words}` the other.");
+            (format!("{is}, as of position {position}, against {since}: all of it is new, {} bytes, and all {} of the other are gone", text(&answer["bytes"]["new"]), text(&answer["bytes"]["gone"])), String::new(), vec![said])
         }
         Some("diffed") => {
             let (rows, otherwise) = rows_of(&answer["rows"]);
@@ -99,26 +135,18 @@ fn shows(c: &CommandLine, reading: &Reading, under: &Under<'_>, draft: &str, sin
             } else {
                 format!("{} new, {} gone, {} moved", lines(&count["added"]), text(&count["removed"]), text(&count["moved"]))
             };
-            let mut said: Vec<String> = answer["notes"].as_array().into_iter().flatten().filter_map(|note| noted(note, &since)).collect();
+            let mut said: Vec<String> = answer["notes"].as_array().into_iter().flatten().filter_map(|note| noted(note, since)).collect();
             if rows.is_empty() && said.is_empty() {
-                said.push(format!("Words were typed again as they stood: {} bytes of {draft} are new ones that read as the {} that went. A link on those does not lead here.", text(&answer["bytes"]["new"]), text(&answer["bytes"]["gone"])));
+                said.push(format!("Words were typed again as they stood: {} bytes of {now} are new ones that read as the {} that went. A link on those does not lead here.", text(&answer["bytes"]["new"]), text(&answer["bytes"]["gone"])));
             }
             said.extend((answer["masked"] == true).then(|| MASKED.to_string()));
-            if !c.switch("--json") {
+            if !is_json {
                 said.extend(said_otherwise(otherwise));
             }
-            (format!("{is} {draft}, as of position {position}, against {since}: {counts}"), rows, said)
+            (format!("{is}, as of position {position}, against {since}: {counts}"), rows, said)
         }
-        _ => return Err(Unread::refused(format!("{UNDONE}: {}. The same line can be typed again.", cause_of(&answer))).knowing(answer)),
-    };
-    if c.switch("--json") {
-        let all: Vec<String> = reading.said.iter().chain(under.said.borrow().iter()).chain(&said).cloned().collect();
-        prints(&document_text(&joined(answer, json!({"said": all, "ending": "done"}))))?;
-    } else {
-        prints(&format!("{first}\n{rows}"))?;
-    }
-    said.drain(..).for_each(talk);
-    Ok(())
+        _ => return None,
+    })
 }
 
 /// Returns what the board says of the document at `address`.
@@ -165,7 +193,7 @@ fn base(reading: &Reading, under: &Under<'_>, draft: &str, of: &Value) -> Result
 
 /// Returns the two images mapped through what the publications left, so that a
 /// word that was published meanwhile is the one it was.
-fn mapped(under: &Under<'_>, before: &Image, now: &Image) -> Result<(Image, Image), Halt> {
+pub(super) fn mapped(under: &Under<'_>, before: &Image, now: &Image) -> Result<(Image, Image), Halt> {
     let left = under.with(|session| records(under.board(), session.token(), &[before, now])).map_err(|refusal| match refusal {
         Unmapped::Halt(halt) | Unmapped::SessionEnded(halt) | Unmapped::OfAProject(halt) => halt,
         other => Halt::face("which words were published meanwhile was not read", other.to_string(), "type the same line again"),

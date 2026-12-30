@@ -32,16 +32,31 @@ use crate::args::{CommandLine, Usage};
 ///
 /// # Errors
 ///
-/// Where it names none, and where what it names is no address of a document: a
-/// file of a project by its path among them, which this build does not take.
+/// Where it names none, and where what it names is no address of a document.
 pub(super) fn draft_of<'c>(c: &'c CommandLine, form: &str) -> Result<&'c str, Usage> {
-    let Some(draft) = c.operand() else { return Err(Usage(format!("<draft> is required, by its address: `{form}`"))) };
+    let Some(draft) = c.operand() else { return Err(Usage(format!("<path>, or <draft> is required, a draft by its address: `{form}`"))) };
     let is_a_text = is_an_address(draft) && draft.split('.').filter(|part| *part == "0").count() == 2;
     if is_a_text {
         return Ok(draft);
     }
-    let is = if is_an_address(draft) { "is the address of something in a document, and not of one" } else { "is no address of a document" };
-    Err(Usage(format!("{} {is}: `{form}` takes a draft by its address, as 1.0.1.0.64. A file of a project is not taken by its path yet", named(clipped(draft).as_bytes()))))
+    Err(Usage(format!("{} is the address of something in a document, and not of one: `{form}` takes a draft by its address, as 1.0.1.0.64", named(clipped(draft).as_bytes()))))
+}
+
+/// Returns the path that the line names in a draft's place, `form` how the line is typed:
+/// what does not read as an address. `None` where it names an address, or nothing.
+///
+/// # Errors
+///
+/// An address beside a flag that belongs to a path.
+pub(super) fn path_of<'c>(c: &'c CommandLine, form: &str) -> Result<Option<&'c str>, Usage> {
+    let Some(what) = c.operand() else { return Ok(None) };
+    if !is_an_address(what) {
+        return Ok(Some(what));
+    }
+    match ["--change", "--tree"].iter().find(|flag| c.value(flag).is_some()) {
+        Some(flag) => Err(Usage(format!("`{what}` reads as an address, which names one text by itself, and `{flag}` belongs to a path: type `./{what}` for the file that is called so, or leave out `{flag}`, as in `{form}`"))),
+        None => Ok(None),
+    }
 }
 
 /// The calls of one line, under the session it opened.

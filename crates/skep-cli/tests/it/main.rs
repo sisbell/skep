@@ -70,12 +70,17 @@
 //! before its answer; `change` drives the thirty-fourth, `skep change new` — a
 //! change begun and found again, what everybody else can see of it, who is said to
 //! read it, each refusal with the board as it was, and a start that is cut off at
-//! each of its writes; `tidy` reads the crate's own source for the
+//! each of its writes; `changing` drives `edit-text`, `diff` and `read-lines` on a
+//! project's file in a change — what the edits left of the project's own words, who
+//! else sees them, each refusal with the board as it was, a state that came later, an
+//! edit cut off at each of its writes and finished by its own line, two programs at
+//! one moment, and a change in a stranger's form; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
 mod ceremonies;
 mod change;
+mod changing;
 mod cli;
 mod common;
 mod console;

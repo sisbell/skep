@@ -30,7 +30,7 @@ use crate::share::Rig;
 const FILES: [(&str, &[u8]); 2] = [("a.txt", b"one\n"), ("src/b.txt", b"two\n")];
 
 /// Publishes `folder` on the board at `at`: the project's address.
-fn publishes(at: &str, store: &Path, args: &[&str]) -> String {
+pub fn publishes(at: &str, store: &Path, args: &[&str]) -> String {
     let run = |more: &[&str]| skep(&[&["import"], args, &["--published", "--board", at, "--dir", s(store)], more].concat(), &NO_GIT_SETTINGS, None);
     let landed = run(&[&format!("--yes={}", digest_of(&run(&[])))]);
     assert_eq!(landed.code, 0, "{landed:?}");
@@ -38,7 +38,7 @@ fn publishes(at: &str, store: &Path, args: &[&str]) -> String {
 }
 
 /// A board with a project published of a folder, which follows no branch.
-fn project() -> (Stand, PathBuf, String) {
+pub fn project() -> (Stand, PathBuf, String) {
     let stand = Stand::new();
     let folder = stand.folder("project", &FILES);
     let project = publishes(&stand.at, &stand.store, &[s(&folder)]);
@@ -46,17 +46,17 @@ fn project() -> (Stand, PathBuf, String) {
 }
 
 /// Runs `skep change new` with `args`, the board and the store named by flags.
-fn new(stand: &Stand, args: &[&str]) -> Run {
+pub fn new(stand: &Stand, args: &[&str]) -> Run {
     skep(&[&["change", "new"], args, &["--board", &stand.at, "--dir", s(&stand.store)]].concat(), &[], None)
 }
 
-fn head(stand: &Stand) -> u64 {
+pub fn head(stand: &Stand) -> u64 {
     stand.asked(|board, _| board.health().unwrap().log_position())
 }
 
 /// The address of the change that a run began.
 #[track_caller]
-fn begun(run: &Run) -> String {
+pub fn begun(run: &Run) -> String {
     assert!(run.code == 0 && run.out.lines().count() == 1, "{run:?}");
     run.out.trim_end().strip_prefix("begun ").unwrap_or_else(|| panic!("{run:?}")).to_string()
 }
@@ -78,7 +78,7 @@ fn begins_nothing(run: &Run, code: i32, words: &str) {
 }
 
 /// The lines that an answer gives to be typed.
-fn lines_of(said: &str) -> Vec<String> {
+pub fn lines_of(said: &str) -> Vec<String> {
     said.split('`').filter(|words| words.starts_with("skep ") && !words.contains('<') && words.contains(" --")).map(str::to_string).collect()
 }
 
@@ -100,7 +100,7 @@ fn a_change_is_begun_and_found_again_and_the_folder_is_left() {
     let first = skep_in(&folder, &["change", "new", "--hidden", "-m", "  Mend the red door ", "--dir", s(&stand.store)], &[], None);
     let one = begun(&first);
     assert_eq!(seen(), was);
-    for words in ["title:    Mend the red door\n", &format!("over its current state, {state}"), "account:  1.0.1, principal 1, whose name the change bears: the record of this folder says so", "no account stands above it", "whoever runs this board.", "can neither seal a change", "This build can edit nothing in it yet.", "This folder is not in the change"] {
+    for words in ["title:    Mend the red door\n", &format!("over its current state, {state}"), "account:  1.0.1, principal 1, whose name the change bears: the record of this folder says so", "no account stands above it", "whoever runs this board.", "can neither seal a change", &format!("To edit a file of the project in it: `skep edit-text <path> --change {one} --old <words> --new <words>"), "This folder is not in the change"] {
         assert!(first.err.contains(words), "`{words}`: {}", first.err);
     }
     assert!(!first.err.contains("open on this project already") && !first.err.contains("shows an older state"), "{}", first.err);
@@ -135,16 +135,16 @@ fn a_change_is_begun_and_found_again_and_the_folder_is_left() {
 
     // Each line that the answers give works, and the folder is exported as before.
     let lines: Vec<String> = [&first, &second].iter().flat_map(|run| lines_of(&run.err)).collect();
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 4, "{lines:?}");
     for line in lines {
         let run = typed(&line, stand.dir.path(), &[]);
-        assert!(run.code == 0 && run.out.contains("src/b.txt"), "{line}: {run:?}");
+        assert!(run.code == 0 && run.out.contains(if line.starts_with("skep diff") { "it edits no file" } else { "src/b.txt" }), "{line}: {run:?}");
     }
     let last_export = export();
     assert_eq!((last_export.code, &last_export.out), (first_export.code, &first_export.out), "{first_export:?} {last_export:?}");
 }
 
-fn asked(board: &Board, token: Option<&Token>, frame: &Value) -> Value {
+pub fn asked(board: &Board, token: Option<&Token>, frame: &Value) -> Value {
     let Answer::Document(answer) = board.op(token, frame).unwrap() else { panic!("the session ended") };
     assert_ne!(answer["resp"], "rejected", "{answer}");
     answer
@@ -232,7 +232,7 @@ fn nobody_else_learns_of_a_change() {
 }
 
 /// An account of nobody's kin, `1.0.2`, and a session of it.
-fn stranger(rig: &Rig) -> Token {
+pub fn stranger(rig: &Rig) -> Token {
     let bare = |principal: u64| match rig.board.session_open(SessionBody::Bare { principal }).unwrap() {
         Opened::Token(token) => token,
         other => panic!("{other:?}"),
@@ -300,13 +300,13 @@ fn a_person_begins_a_change_that_another_reads_by_a_typed_word() {
 fn signed_grant(stand: &Stand, board: &Board, token: &Token) {
     let slots = ["1.0.1", frames::T_GRANT].map(|address| [unit_span(&skep_client::address::parse_address(address).unwrap())]);
     let body = skep_identity::entry_body_make_link(LinkSlots { from: EntrySlot(&slots[0]), to: EntrySlot(&[]), ty: EntrySlot(&slots[1]) });
-    signed(stand, board, token, frames::make_link("1.0.1.0.1", &["1.0.1"], &[], frames::T_GRANT, None), "1.0.1.0.1", &body);
+    signed(&stand.store, board, token, frames::make_link("1.0.1.0.1", &["1.0.1"], &[], frames::T_GRANT, None), "1.0.1.0.1", &body);
 }
 
 /// Sends `frame`, a write into the claimant's published document `doc`, signed over
 /// `body`.
-fn signed(stand: &Stand, board: &Board, token: &Token, mut frame: Value, doc: &str, body: &skep_identity::EntryBody) -> Value {
-    let store = FileStore::open(&stand.store);
+fn signed(store: &Path, board: &Board, token: &Token, mut frame: Value, doc: &str, body: &skep_identity::EntryBody) -> Value {
+    let store = FileStore::open(store);
     let key = store.device_keys().unwrap().remove(0);
     let signer = store.load(&store.key_path(&key.fingerprint)).unwrap().signer();
     let of = |address: &str| skep_client::address::parse_address(address).unwrap();
@@ -316,36 +316,43 @@ fn signed(stand: &Stand, board: &Board, token: &Token, mut frame: Value, doc: &s
     asked(board, Some(token), &frame)
 }
 
+/// Gives the claimant's `project` a later state, of the same names and versions but for
+/// `swap`, a version and the one that takes its place: the state that was current, and
+/// the later one.
+pub fn later_state(store: &Path, board: &Board, token: &Token, project: &str, swap: Option<(&str, &str)>) -> (String, String) {
+    let first = Reader::new(board, Some(token)).current(project).unwrap().acted.snapshot;
+    let value = link_value(sole_entry(&asked(board, Some(token), &frames::read_link(&[&first]))).unwrap()).unwrap().unwrap();
+    let of = |address: &str| skep_client::address::parse_address(address).unwrap();
+    let another = |address: &str| swap.filter(|(old, _)| *old == address).map_or(address, |(_, new)| new).to_string();
+    let to: Vec<String> = value.to.iter().map(|span| another(&span.start)).collect();
+    assert!(swap.is_none_or(|(_, new)| to.iter().any(|address| address == new)), "{to:?}");
+    let to_spans: Vec<_> = to.iter().map(|address| unit_span(&of(address))).collect();
+    let ty = [unit_span(&of(T_SNAPSHOT))];
+    // The same words made it, by where they were written.
+    let words: Vec<_> = value.from.iter().map(|span| (span.start.clone(), span.count().unwrap())).collect();
+    let from: Vec<_> = words.iter().map(|(start, width)| frames::end_span(start, *width)).collect();
+    let from_spans: Vec<_> = words
+        .iter()
+        .map(|(start, width)| {
+            let start = of(start).tumbler().clone();
+            let zeros = std::iter::repeat_n(skep_address::Nat::from(0u32), start.len() - 1);
+            let width = skep_address::Tumbler::new(zeros.chain([skep_address::Nat::from(*width)]).collect::<Vec<_>>()).unwrap();
+            skep_address::Span::new(start, width).unwrap()
+        })
+        .collect();
+    let body = entry_body_make_link_replacing(LinkSlots { from: EntrySlot(&from_spans), to: EntrySlot(&to_spans), ty: EntrySlot(&ty) }, &of(&first));
+    let mut frame = frames::make_link_ends(project, frames::spans_end(&from), frames::addrs_end(&to.iter().map(String::as_str).collect::<Vec<_>>()), T_SNAPSHOT, None);
+    frame["replaces"] = json!(first);
+    let later = signed(store, board, token, frame, project, &body);
+    (first, acked_addr(&later).unwrap().to_string())
+}
+
 /// Where the project has a later state than the folder shows, the change is over the
 /// later one, and the folder is said to show an older.
 #[test]
 fn a_change_is_over_the_current_state_where_the_folder_shows_an_older() {
     let (stand, folder, project) = project();
-    let (first, later) = stand.asked(|board, token| {
-        let first = Reader::new(board, Some(token)).current(&project).unwrap().acted.snapshot;
-        let value = link_value(sole_entry(&asked(board, Some(token), &frames::read_link(&[&first]))).unwrap()).unwrap().unwrap();
-        let of = |address: &str| skep_client::address::parse_address(address).unwrap();
-        let to: Vec<String> = value.to.iter().map(|span| span.start.clone()).collect();
-        let to_spans: Vec<_> = to.iter().map(|address| unit_span(&of(address))).collect();
-        let ty = [unit_span(&of(T_SNAPSHOT))];
-        // The same words made it, by where they were written.
-        let words: Vec<_> = value.from.iter().map(|span| (span.start.clone(), span.count().unwrap())).collect();
-        let from: Vec<_> = words.iter().map(|(start, width)| frames::end_span(start, *width)).collect();
-        let from_spans: Vec<_> = words
-            .iter()
-            .map(|(start, width)| {
-                let start = of(start).tumbler().clone();
-                let zeros = std::iter::repeat_n(skep_address::Nat::from(0u32), start.len() - 1);
-                let width = skep_address::Tumbler::new(zeros.chain([skep_address::Nat::from(*width)]).collect::<Vec<_>>()).unwrap();
-                skep_address::Span::new(start, width).unwrap()
-            })
-            .collect();
-        let body = entry_body_make_link_replacing(LinkSlots { from: EntrySlot(&from_spans), to: EntrySlot(&to_spans), ty: EntrySlot(&ty) }, &of(&first));
-        let mut frame = frames::make_link_ends(&project, frames::spans_end(&from), frames::addrs_end(&to.iter().map(String::as_str).collect::<Vec<_>>()), T_SNAPSHOT, None);
-        frame["replaces"] = json!(first);
-        let later = signed(&stand, board, token, frame, &project, &body);
-        (first, acked_addr(&later).unwrap().to_string())
-    });
+    let (first, later) = stand.asked(|board, token| later_state(&stand.store, board, token, &project, None));
     let run = skep_in(&folder, &["change", "new", "--hidden", "-m", "x", "--dir", s(&stand.store), "--json"], &[], None);
     let document = document_of(&run);
     assert_eq!((&document["state"]["address"], &document["folder_shows"]), (&json!(later), &json!(first)), "{document}");

@@ -1,8 +1,8 @@
 //! A change of a project: begun in private, and found again from the project.
 //!
 //! A change is one piece of work on a project's files, its maker's alone until it is
-//! sealed (`one-change.md`). In this build one is begun, hidden, and has a place for
-//! the edits that later builds put into it; nothing here publishes a word.
+//! sealed (`one-change.md`). In this build one is begun, hidden, and its files are
+//! edited by exact words (the module `edit`); nothing here publishes a word.
 //!
 //! **What a change stands in.** Three things, each a private one of its maker's:
 //!
@@ -38,6 +38,11 @@
 //! value ([`Kept::enter`]), which nothing else makes. So no write goes into a change
 //! of which anything was not known.
 //!
+//! **Whole, or not** ([`doubts`]). A change is whole while each draft that its document
+//! names stands as it did at the position that the document gives for it
+//! (CODE-ORGANIZATION-1125). A draft that has changed since holds what a stopped run
+//! left, or what another run is writing.
+//!
 //! **What is refused** ([`plan`]). No change is begun in a private look, which takes no
 //! act, nor on a project that follows a git branch (CODE-ORGANIZATION-1111). Whether it
 //! follows one is read off the record of its current state: an earlier state's may
@@ -64,11 +69,14 @@ use crate::meta::{self, own_document, End, Form, FormFault};
 use crate::publication::StoredIspan;
 use crate::share::{issued, GrantState, Grantee};
 use crate::sign::fresh_bytes;
+use crate::tree::names;
 use crate::tree::plan::digest::{Digest, BEGINS_A_CHANGE};
 use crate::tree::read::{home_of, too_large, Asked, Found, Reader, Refusal};
 use crate::tree::state::order;
 
 pub mod document;
+#[cfg(feature = "merge")]
+pub mod edit;
 
 use document::{Document, Fault, File};
 
@@ -201,7 +209,7 @@ pub fn read(reader: &Reader<'_>, address: &str) -> Result<Kept, Unread> {
 fn stands(reader: &Reader<'_>, address: &str) -> Result<(u64, u64), Refusal> {
     let answer = reader.op(&frames::doc_metadata(&[address]))?;
     if let Some(rejection) = Rejection::of_one(&answer) {
-        return Err(Refusal::of(&rejection, address, &answer));
+        return Err(if rejection.code() == "doc_not_registered" { Refusal::NoDocument { address: address.to_string() } } else { Refusal::of(&rejection, address, &answer) });
     }
     let count = answers::sole_entry(&answer).and_then(answers::metadata).and_then(|meta| meta.own_count);
     count.zip(answer["as_of"].as_u64()).ok_or_else(|| Refusal::shape("doc_metadata"))
@@ -216,7 +224,54 @@ fn atom_of(item: &Value) -> Option<Vec<u8>> {
     }
 }
 
+/// A file of a change whose draft has changed since the position that the change's
+/// document gives for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doubt {
+    /// The file, as the document names it.
+    pub file: File,
+    /// The position at which its draft last changed; `None` where the board does not
+    /// say.
+    pub changed_at: Option<u64>,
+}
+
+/// Returns the files that keep the change `kept` from being whole, in the order of its
+/// document: none where it is whole (CODE-ORGANIZATION-1125).
+///
+/// **Cost.** One `doc_metadata` for each 4,096 files.
+///
+/// # Errors
+///
+/// What fails of a read.
+pub fn doubts(reader: &Reader<'_>, kept: &Kept) -> Result<Vec<Doubt>, Refusal> {
+    let files = &kept.document.files;
+    let draft = |file: &File| names::File { path: String::new(), link: String::new(), document: file.draft.clone(), version: None, executable: None };
+    let drafts: Vec<names::File> = files.iter().map(draft).collect();
+    let changed = reader.changed_at(&drafts.iter().collect::<Vec<_>>())?;
+    let doubt = |(file, changed_at): (&File, Option<u64>)| changed_at.is_none_or(|at| at > file.position).then(|| Doubt { file: file.clone(), changed_at });
+    Ok(files.iter().zip(changed).filter_map(doubt).collect())
+}
+
+/// Returns whether the change `kept`, of `account`, is listed among those of its
+/// project: whether its start was ended (CODE-ORGANIZATION-1142).
+///
+/// **Cost.** One query.
+///
+/// # Errors
+///
+/// What fails of a read.
+pub fn is_listed(reader: &Reader<'_>, account: &str, kept: &Kept) -> Result<bool, Refusal> {
+    let Some(tree) = kept.tree() else { return Ok(false) };
+    let home = kept.document.title.document();
+    Ok(own_links(reader, account, tree, Some(&kept.address), T_WORKS_ON)?.iter().any(|(own, document)| Some(own) == home.as_ref() && *document == kept.address))
+}
+
 impl Kept {
+    /// Returns the project that the change is of, by the state that it is over.
+    pub fn tree(&self) -> Option<&str> {
+        home_of(&self.document.state)
+    }
+
     /// Returns the address of the change's document, by which the change is named
     /// until it is sealed (SOURCE-CLIENT-1721).
     pub fn address(&self) -> &str {
@@ -594,20 +649,29 @@ fn staged_title(board: &Board, token: &Token, reader: &Reader<'_>, plan: &Plan, 
             draft
         }
     };
+    types(board, token, reader, &draft, plan.title.as_bytes(), left)
+}
+
+/// Puts `words` behind what stands in the staging draft `draft`, and returns where they
+/// stand (CODE-ORGANIZATION-1129).
+///
+/// The write is made again where another run of the account wrote there first.
+fn types(board: &Board, token: &Token, reader: &Reader<'_>, draft: &str, words: &[u8], left: &mut bool) -> Result<StoredIspan, Unwritten> {
+    let words_are = std::str::from_utf8(words).map_or(Content::Bytes(words), Content::Text);
     let mut tries = 0;
     loop {
-        let (count, as_of) = stands(reader, &draft).map_err(|refusal| match refusal {
+        let (count, as_of) = stands(reader, draft).map_err(|refusal| match refusal {
             Refusal::SessionEnded => Unwritten::SessionEnded,
             Refusal::Halt(halt) => Unwritten::Failed(halt),
             refusal => Unwritten::Failed(Halt::face("the draft for new words was not read", refusal.to_string(), "type the same line again")),
         })?;
         tries += 1;
-        match write(board, token, &frames::insert_text(&draft, count + 1, &plan.title, as_of, Some(&id()))) {
+        match write(board, token, &frames::insert_values(draft, count + 1, std::slice::from_ref(&words_are), as_of, Some(&id()))) {
             Ok(answer) => {
                 *left = true;
                 let first = acked_addr(&answer).and_then(|address| address.rsplit_once('.')).and_then(|(chain, first)| Some((chain.to_string(), first.parse().ok()?)));
                 let (chain, first) = first.ok_or_else(|| Unwritten::Unknown("its answer names no address".to_string()))?;
-                return Ok(StoredIspan { chain, first, width: plan.title.len() as u64 });
+                return Ok(StoredIspan { chain, first, width: words.len() as u64 });
             }
             // Another run of this account wrote there between the read and the write.
             Err(Unwritten::Refused(rejection, _)) if rejection.code() == "arrangement_moved" && tries < TRIES => {}

@@ -24,7 +24,8 @@
 //! typed word all of it is read again, and said again where it is another by then.
 //!
 //! **What it prints.** On stdout `begun` and the address of the change; or with
-//! `--json` one document. On stderr, behind it, what a person needs next. A refusal
+//! `--json` one document. On stderr, behind it, what a person needs next: the line for
+//! a first edit among it (`in_change`). A refusal
 //! says that nothing was written, and ends 1 where it is the board's and 3 where it is
 //! skep's. Where the last write got no answer and the look for it does not find it,
 //! whether the change stands is said not to be known: exit 4.
@@ -259,8 +260,9 @@ fn readers(plan: &Plan) -> Vec<String> {
 fn after(reading: &Reading, plan: &Plan, begun: &Begun) -> Vec<String> {
     let Plan { tree, state, .. } = plan;
     let mut said = vec![
-        format!("The change {} is begun, over the state {state} of {tree}. That address names it to the commands that come with later builds: keep it. `skep change new` names it too, before it begins another.", begun.address),
-        "This build can edit nothing in it yet.".to_string(),
+        format!("The change {} is begun, over the state {state} of {tree}. That address names it to every command that works in it: keep it. `skep change new` names it too, before it begins another.", begun.address),
+        format!("To edit a file of the project in it: `skep edit-text <path> --change {}{} --old <words> --new <words>{}`", begun.address, if reading.inside.is_some() { String::new() } else { format!(" --tree {tree}") }, reading.settings.words()),
+        format!("To see what it did so far: `skep diff --change {}{}`", begun.address, reading.settings.words()),
         format!("The files that it is over: `skep list-tree {tree} --at {state}{}`", reading.settings.words()),
     ];
     if reading.inside.is_some() {

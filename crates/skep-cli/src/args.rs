@@ -176,9 +176,9 @@ fn clipped(text: &str) -> &str {
 /// exact value let past the check for secrets by its owner, or stopped again),
 /// `list-tree`, the thirtieth (SOURCE-CLIENT-1159: the paths of a tree),
 /// `read-lines`, the thirty-first (SOURCE-CLIENT-1155: the lines of a file),
-/// `edit-text`, the thirty-second (SOURCE-CLIENT-1160: exact words of a draft put
-/// in the place of others), `diff`, the thirty-third (SOURCE-CLIENT-1154: what
-/// a draft changed), and `change`, the thirty-fourth (SOURCE-CLIENT-1139: a change
+/// `edit-text`, the thirty-second (SOURCE-CLIENT-1160: exact words of a draft, or of
+/// a project's file in a change, put in the place of others), `diff`, the
+/// thirty-third (SOURCE-CLIENT-1154: what a draft or a change changed), and `change`, the thirty-fourth (SOURCE-CLIENT-1139: a change
 /// of a project begun).
 /// A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
@@ -294,6 +294,10 @@ const FOLDER: &str = "<folder>";
 /// The operand that is the path of a file in a project, which may be called
 /// anything.
 const PATH: &str = "<path>";
+
+/// The operand that is the path of a file in a change of its project, or a draft's
+/// address.
+const PATH_OR_DRAFT: &str = "<path|draft>";
 
 /// The arguments that may be a path which is no text, at a command whose
 /// operand is a folder: a disk like Linux's keeps such names, and a line that
@@ -479,9 +483,11 @@ const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one
 /// is its two operands, the tree and the folder, and `--at` and `--commit`,
 /// once each and apart: which state is written; `list-tree`'s is its operand,
 /// the project, and `--at`; and `read-lines`' is its operand, the path or an
-/// address, and `--tree`, `--at` and `--lines`, once each; `edit-text`'s is its operand, the draft, and
+/// address, and `--tree`, `--at` and `--lines`, once each, with `--change`, apart from
+/// `--at`; `edit-text`'s is its operand, a path or a draft, and
 /// `--old` with `--new`, whose value alone of all may be empty, apart from
-/// `--edits`; `diff`'s is its operand, the draft, and `--since`; and `change`'s is its
+/// `--edits`, with `--tree` and `--change`; `diff`'s is its operand, a path or a draft,
+/// and `--since`, `--tree` and `--change`; and `change`'s is its
 /// operand, what is done, and `-m`, the title, `--tree`, `--for`, `--yes` and
 /// `--hidden`. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
@@ -719,23 +725,23 @@ const GRAMMAR: [Row<Command>; 34] = [
     Row {
         command: Command::ReadLines,
         operands: &[PATH],
-        once: &["--tree", "--at", "--lines"],
+        once: &["--tree", "--at", "--lines", "--change"],
         repeated: &[],
         switches: &[],
-        forms: &[Form::Instead("--commit", NO_COMMIT), Form::Instead("--git", NO_COMMIT), Form::Instead("--label", NO_LABEL)],
+        forms: &[Form::Apart("--at", "--change"), Form::Instead("--commit", NO_COMMIT), Form::Instead("--git", NO_COMMIT), Form::Instead("--label", NO_LABEL)],
     },
     Row {
         command: Command::EditText,
-        operands: &["<draft>"],
-        once: &["--old", "--new", "--edits"],
+        operands: &[PATH_OR_DRAFT],
+        once: &["--old", "--new", "--edits", "--tree", "--change"],
         repeated: &[],
         switches: &[],
         forms: &[Form::Apart("--edits", "--old"), Form::Apart("--edits", "--new"), Form::MayBeEmpty("--new"), Form::Instead("--draft", "the draft is typed as the first argument"), Form::Instead("--label", NO_LABEL)],
     },
     Row {
         command: Command::Diff,
-        operands: &["<draft>"],
-        once: &["--since"],
+        operands: &[PATH_OR_DRAFT],
+        once: &["--since", "--tree", "--change"],
         repeated: &[],
         switches: &[],
         forms: &[Form::Instead("--draft", "the draft is typed as the first argument"), Form::Instead("--at", "`--since <address>` names what the draft is compared with"), Form::Instead("--label", NO_LABEL)],
@@ -1146,6 +1152,10 @@ usage: skep <command> [flags]
                stand; or skep read-lines <address>, by the address of a
                version or of a draft, with no project named; --lines gives
                some of them, and --at reads the file as it stood
+               With --change <change> the file is given as that change of
+               yours has it, edited or not, and it says which; that needs a
+               key. It says too where the change is not whole, and where the
+               project has a later state than the change is over
                First comes a line that names the file, the project, the
                state, the version and the position that it was read at; then
                a row a line, its number, a tab and its words. A line ends at
@@ -1178,13 +1188,16 @@ usage: skep <command> [flags]
                answer came
                A published project is read with no key; it writes nothing;
                no person door
-  edit-text    put exact words of a private draft in the place of others: skep
-               edit-text <draft> --old <words> --new <words>, the draft by its
-               address. The old words stand exactly once in it, or nothing is
-               written, and how often they stand is said. Give enough of the
-               words around them; they may run over several lines. An empty
-               --new takes the old words out. Words that are spelled as a flag
-               of skep's are joined by a =, as --old=--json
+  edit-text    put exact words in the place of others, in a file of a project or
+               in a private draft: skep edit-text <path> --change <change> --old
+               <words> --new <words>, in the project's folder from where you
+               stand, or with --tree <project> from its root; or skep edit-text
+               <draft> --old <words> --new <words>, the draft by its address. The
+               old words stand exactly once in it, or nothing is written, and how
+               often they stand is said. Give enough of the words around them;
+               they may run over several lines. An empty --new takes the old
+               words out. Words that are spelled as a flag of skep's are joined
+               by a =, as --old=--json
                --edits <file> makes a list of such edits, or --edits - one from
                standard input: in their order, each on what those before it
                leave, and all of them in one write or none. A list is JSON,
@@ -1194,32 +1207,56 @@ usage: skep <command> [flags]
                 {\"old\": \" and a bell\", \"new\": \"\"}]
                What nobody changed keeps its place and its address, and each
                link on it leads there still, the words between two edits too
+               A file of a project is edited in a change alone, one of yours that
+               skep change new began; where the record of the folder names it,
+               --change can be left out. The project stays as it is, for
+               everybody, nothing of the edit is public, and the file in your
+               folder is not touched. The file is the one of the state that the
+               change is over, also where your folder shows another, and a
+               second edit goes on from the first. Where a line was stopped half
+               way the change is not whole: it says so, with the file, and the
+               same line typed again finishes it. Where another run wrote in the
+               same file meanwhile and the change does not count this edit yet,
+               it says that and ends 3. Nothing is written in a change that holds
+               something this build does not know
                It shows the lines that changed as diff does, and the line that
-               puts the draft back. Nothing is written into what is published,
-               into another account's draft, into a private look, or where
-               the draft changed between the read and the write
-               What it reads: six requests to open and close a session, some
-               five that tell whether the draft is a look's, and the draft,
-               131072 bytes a request; and it writes once. A board that is
-               busy, which it says by a 503 of any name but index_failed, is
-               asked again at every request, three times, after 200, 500 and
-               1000 milliseconds. Where no answer comes to the write, the same
-               request goes out once more, which is said: the board takes it
-               once at most
+               puts a draft back, or takes an edit out of a change. Nothing is
+               written into what is published, into another account's draft, into
+               a private look, or where the draft changed between the read and
+               the write
+               What it reads: six requests to open and close a session, some five
+               that tell whether the draft is a look's, and the draft, 131072
+               bytes a request; and it writes once. In a change it reads the
+               project's state and the change's document too, some twenty
+               requests, and writes three times, at a file's first edit five. A
+               board that is busy, which it says by a 503 of any name but
+               index_failed, is asked again at every request, three times, after
+               200, 500 and 1000 milliseconds. Where no answer comes to the
+               write, the same request goes out once more, which is said: the
+               board takes it once at most
                It ends 0 where the edit is in, or the new words are the old
                ones; 1 where the board refuses, as another account's draft or
-               one that changed meanwhile; 2 where the line is wrong; 3 where
-               skep refuses, and where the edit is in and whoever reads the
-               output goes away; 4 where no answer came: it says that nothing
+               one that changed meanwhile; 2 where the line is wrong; 3 where it
+               is refused by skep, where the edit is in and whoever reads the
+               output goes away, and where it is in a file's draft and the
+               change does not count it yet; 4 where no answer came: it says that nothing
                was written, or that this is not known. The same line can be
                typed again: where its edit is in, nothing is written, it says
                so and ends 3
                It publishes nothing and asks for no yes; no person door
-  diff         show all that a draft changed: skep diff <draft>, by its
-               address, against the version that it was made from, or with
-               --since <address> against another version, a mark or a draft.
-               A draft that was made from nothing has no such version: --since
-               is then asked for, and nothing is picked
+  diff         show all that a change did, or that a draft changed: skep diff
+               --change <change>, every file of that change against the state
+               that it is over, and skep diff <path> --change <change> one of
+               them, in the project's folder from where you stand, or with
+               --tree <project> from its root. Where the record of the folder
+               names the change, --change can be left out. It tells nothing of
+               files that were edited in a folder by hand. It says where the
+               change is not whole, and where the project has a later state by
+               now
+               Or skep diff <draft>, by its address, against the version that it
+               was made from, or with --since <address> against another version,
+               a mark or a draft. A draft that was made from nothing has no such
+               version: --since is then asked for, and nothing is picked
                First comes a line that names the two, the position and how
                many lines are new, gone and moved. Beneath it each part that
                changed stands under a line that opens with @@, with two lines
@@ -1267,9 +1304,10 @@ usage: skep <command> [flags]
                you shared your whole account with. Where there is one of those it
                waits for the word begin, typed at a terminal, or for
                --yes=<digest>, the digest that it gives
-               What it cannot do yet: this build edits nothing in a change,
-               shows none, seals none and lands none. Until a later build does,
-               it stays a private draft
+               Its files are edited by edit-text, and shown by diff and
+               read-lines, each given the address of the change; the answer has
+               the line for a first edit. What it cannot do yet: this build seals no change and lands none. Until a later
+               build does, it stays private
                It is refused in a private look, where the project follows a git
                branch, and where its import has not ended
                What it prints is begun and the address of the change, by which
@@ -1513,13 +1551,20 @@ flags (a flag beats its env variable; a variable set empty is unset):
             you stand), or an address  [--tree <project>] (in its folder the
             folder's own; else env SKEP_TREE)  [--at <state>] (as at
             list-tree)  [--lines <n> | <n>-<m>] (those lines alone, counted
-            from 1)  [--board <origin>]  [--principal <n>]  [--key <path>]
-  edit-text: <draft> (its address)  --old <words>  --new <words> (empty takes
-            the old ones out), or --edits <file|-> (a list of such pairs)
+            from 1)  [--change <change>] (as that change has it, not beside
+            --at)  [--board <origin>]  [--principal <n>]  [--key <path>]
+  edit-text: <path|draft> (a path as at read-lines, or a draft's address)
+            [--change <change>] (at a path: its address, as change new gave
+            it; else the one that the folder's record names)
+            [--tree <project>] (at a path)  --old <words>
+            --new <words> (empty takes the old ones out), or --edits <file|->
+            (a list of such pairs)
             [--board <origin>] (in a project's folder the board its record
             names)  [--principal <n>]  [--key <path>]
-  diff:     <draft> (its address)  [--since <address>] (a version, a mark or a
-            draft; else the version that the draft was made from)
+  diff:     <path|draft> (as at edit-text; with a change it can be left out,
+            for every file of it)  [--change <change>]  [--tree <project>]
+            [--since <address>] (at a draft: a version, a mark or a draft;
+            else the version that the draft was made from)
             [--board <origin>] (as at edit-text)  [--principal <n>]
             [--key <path>]
   change:   new  --hidden  -m <title> (one line)  [--tree <project>] (its address,

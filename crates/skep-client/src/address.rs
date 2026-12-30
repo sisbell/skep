@@ -16,7 +16,7 @@
 //! a board-named account is held to before its first read. Pure functions
 //! of their text, in every build.
 
-use skep_address::{validate, Address, Nat, Tumbler};
+use skep_address::{validate, Address, Level, Nat, Tumbler};
 
 /// `skep-namespace`'s `MAX_PRINCIPAL_COMPONENTS`, reproduced.
 ///
@@ -181,6 +181,14 @@ pub fn document_of(addr: &str) -> Option<String> {
     let mut zeros = comps.iter().enumerate().filter(|(_, c)| **c == "0").map(|(i, _)| i);
     let (_first, second) = (zeros.next()?, zeros.next()?);
     (second + 1 < comps.len()).then(|| comps[..=second + 1].join("."))
+}
+
+/// Returns `addr` where it is a document's own address, in its one spelling:
+/// the document field one number, so no version of it.
+#[cfg_attr(not(feature = "acting"), allow(dead_code))]
+pub(crate) fn own_document(addr: &str) -> Option<String> {
+    let parsed = parse_address(addr)?;
+    (parsed.level() == Level::Document && parsed.document_field()?.len() == 1).then(|| parsed.to_string())
 }
 
 /// Returns whether `s` is an address in its one spelling.

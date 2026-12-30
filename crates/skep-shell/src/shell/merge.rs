@@ -479,7 +479,7 @@ use skep_client::sheet::render_inert;
 use super::gaps::{Doing, Given, Reports, Settled, Sources};
 use super::history::marker_json;
 use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, put_checked, put_lacks, put_not_chosen, via_name, Confirmation, OpenArgs, Signed};
-use super::{optional, Shell, Write, Writer};
+use super::{of_a_change, optional, Shell, Write, Writer};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
 use crate::wire::bounded_address;
@@ -1319,6 +1319,7 @@ impl Shell {
             R::WindowPartsOwed { parts, misfits, given } => Refusal::shell(Name::WINDOW_PARTS_OWED, owed_detail(&parts, &given, &misfits, json!([]))),
             R::SessionEnded(_) => self.died(session),
             R::Halt(h) | R::OfAProject(h) => Refusal::from(h),
+            R::OfAChange(kept) => of_a_change(&kept, R::OfAChange(kept.clone()).to_string()),
         }
     }
 

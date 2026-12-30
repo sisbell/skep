@@ -74,7 +74,10 @@
 //! project's file in a change — what the edits left of the project's own words, who
 //! else sees them, each refusal with the board as it was, a state that came later, an
 //! edit cut off at each of its writes and finished by its own line, two programs at
-//! one moment, and a change in a stranger's form; `tidy` reads the crate's own source for the
+//! one moment, and a change in a stranger's form; `unsealed` drives the lines that would
+//! let out something of a change that is not handed in — a share of the draft of its new
+//! words, a merge that would publish a passage of it — and types the lines that are
+//! given in their place; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
@@ -104,3 +107,4 @@ mod serve;
 mod share;
 mod tidy;
 mod trees;
+mod unsealed;

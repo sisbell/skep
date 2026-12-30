@@ -64,7 +64,8 @@ use std::process::{Output, Stdio};
 use skep_cell::Cell;
 use skep_git::Repository;
 
-use crate::sheet::{render_inert, shell_path};
+pub use crate::sheet::shown;
+use crate::sheet::shell_path;
 use class::{Format, IgnoredBy, LeftOut, Reading};
 use commit::NamedBy;
 
@@ -526,20 +527,6 @@ struct Names<'p>(&'p [Vec<u8>]);
 impl fmt::Display for Names<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0.iter().map(|path| shown(path)).collect::<Vec<String>>().join(", "))
-    }
-}
-
-/// Returns a path as a person is shown it: its text, or, where it is no UTF-8
-/// or holds a control or a bidi character, every byte past ASCII's printable
-/// ones escaped.
-///
-/// A person goes by these rows to say what may be published, and either kind
-/// of character could make one row look like another.
-pub fn shown(path: &[u8]) -> String {
-    match std::str::from_utf8(path) {
-        Ok("") => ".".to_string(),
-        Ok(text) if !text.contains(char::is_control) && render_inert(text) == text => text.to_string(),
-        _ => path.escape_ascii().to_string(),
     }
 }
 

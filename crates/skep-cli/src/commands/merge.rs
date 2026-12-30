@@ -272,8 +272,8 @@ use skep_client::merge::gate::{self, Came, Open};
 use skep_client::merge::settle::{is_the_head, Reading, Recorded, State};
 use skep_client::merge::told::{self, Told};
 use skep_client::merge::{
-    baseless_landing, compose, head_of, journal, land, landed_draft, put_aside, record_published, replaced, standing_landing,
-    undo, unwithdraw, withdraw, Answers, Choice, Family, Flag, Gap, GapId, GapKind, Inputs, Landed,
+    baseless_landing, compose, head_of, journal, land, landed_draft, publishes_no_change, put_aside, record_published,
+    replaced, side_of_no_change, standing_landing, undo, unwithdraw, withdraw, Answers, Choice, Family, Flag, Gap, GapId, GapKind, Inputs, Landed,
     Landing, Merged, Merger, Misfit, NoUndo, Options, Placement, Record, RecordLanding, Refusal,
     Replaced, Resolution, ResolvedBy, Side, SideIx, SideState, SupersedeCause, Undone, Unwithdrawn,
     WindowPart, Withdrawn,
@@ -467,6 +467,11 @@ fn run(
         side_named(side, base.as_ref()),
         board.dialed()
     ));
+    // Nothing of a change that is not handed in goes out by a merge, and that is told
+    // before anything is composed or asked (CHANGE-SETS-1363).
+    if let Some(Land::Publish(_)) = landing {
+        side_of_no_change(board, merger, doc, side).map_err(|r| refused(r, Step::Publish))?;
+    }
     let inputs = Inputs {
         doc: doc.clone(),
         head: head.clone(),
@@ -488,6 +493,11 @@ fn run(
         })
         .collect();
     let merged = if choices.is_empty() { composed.clone() } else { composed.answered(choices).map_err(|r| refused(r, Step::Compose))? };
+    // So is a passage of one that the merge would bring in, ahead of each place it has to
+    // ask about.
+    if let Some(Land::Publish(answers)) = landing {
+        publishes_no_change(board, &merged, merger, answers).map_err(|r| of_a_change(r, answers))?;
+    }
     say_composed(&merged);
     // A published `--journal` said before any landing flag is acted on: the
     // landing's own check refuses it below, and a landing found standing
@@ -619,6 +629,10 @@ fn run(
             ),
             (_, None) => "where the stop came after the landing's write, the merge stands in a fresh draft of yours with its record unwritten: run this again with --new, which names that draft (landing_begun), then with --into that draft in place of --new, which lands the merged list there again and writes its record".to_string(),
         };
+        let answers = match landing {
+            Land::Publish(answers) => (**answers).clone(),
+            Land::Into(_) | Land::New => Answers::default(),
+        };
         let landing = match landing {
             Land::Publish(answers) => Landing::Shot { merger, draft: None, answers: (**answers).clone(), journal },
             Land::Into(_) | Land::New => Landing::Draft { merger, into, journal },
@@ -641,6 +655,7 @@ fn run(
                 Refusal::UnsettledGaps { .. } => match stopped_at_gaps(&telling, &composed, &merged, None, false, true, &open, &line) {
                     Ok(stop) | Err(stop) => stop,
                 },
+                Refusal::OfAChange(_) => of_a_change(r, &answers),
                 other => refused_landing(other, step, !given.is_empty()),
             }
         })?;
@@ -1206,6 +1221,24 @@ fn said(code: &str, detail: String) -> Stop {
         op: None,
         body: Value::Null,
     }))
+}
+
+/// Returns the stop of a merge that would publish something of a change that is not
+/// handed in, with the flag that leaves a quoted passage out, beside the `answers` that
+/// the line gave.
+fn of_a_change(r: Refusal, answers: &Answers) -> Stop {
+    let way_on = match &r {
+        Refusal::OfAChange(kept) if kept.quoted.is_some() => {
+            let origin = &kept.document;
+            let instead = if answers.keep_private.contains(origin) { format!(" in the place of `--keep-private {origin}`") } else { String::new() };
+            format!(". Type the same line again with `--leave-out {origin}`{instead}: the words stay where they are")
+        }
+        _ => String::new(),
+    };
+    match refused(r, Step::Publish) {
+        Stop::Ended { said, code } => Stop::Ended { said: format!("{said}{way_on}"), code },
+        stop => stop,
+    }
 }
 
 /// Returns the stop a landing's refusal comes to (§2.3's exit 1).

@@ -40,13 +40,14 @@ use skep_signature::HybridSigner;
 
 use crate::address::parse_address;
 use crate::board::answers::LinkSpan;
-use crate::board::frames::{T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_READ_WITH, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
+use crate::board::frames::{T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_READ_WITH, T_SNAPSHOT, T_STAGES_FOR, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION, T_WORKS_ON};
 use crate::board::{Board, Token, HEAD_MEMBER_1, T_RETRACTION, T_SUPERSEDES};
 use crate::dial::{DialError, Dialer, Headers, Request as DialRequest, RequestHead, Response, StreamedResponse};
 use crate::leak_gate::tests::{harmless_runs, throwaway_key, KEYS};
 use crate::leak_gate::{look, Matter, OwnSecrets, Passage, Place, Stopped, Unanswered, Unjudged, Unlooked};
 use crate::origin::Origin;
 use crate::sign::Signer;
+use crate::unsealed::{Of, Unknown};
 
 use super::base::Base as DraftBase;
 use super::enumerate::{disjoint_places, joined, merged, place_selection, RecordWalk, T_ALLOW_LINE};
@@ -596,7 +597,7 @@ impl World {
                         let members = self.docs.keys().filter_map(|other| other.strip_prefix(&format!("{trunk}.")).filter(|k| !k.contains('.')).and_then(|k| k.parse::<u64>().ok()));
                         members.max().map(|k| format!("{trunk}.{k}"))
                     });
-                    let mut told = json!({"head": head, "doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "at": d.at});
+                    let mut told = json!({"head": head, "doc": trunk_of(doc), "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": d.base, "base_copied": d.base_copied.map(|c| c.to_string()), "own_count": d.ispans.iter().map(|r| r.width).sum::<u64>().to_string(), "at": d.at});
                     match self.odd_stretches.get(doc) {
                         Some(Some(list)) => told["stretches"] = list.clone(),
                         Some(None) => drop(told.as_object_mut().expect("an entry").remove("stretches")),
@@ -731,9 +732,23 @@ impl World {
                 let spans = |slot: &Value| -> Option<Vec<(String, String)>> { slot.as_array().map(|s| s.iter().map(|x| (x["start"].as_str().unwrap().to_string(), x["width"].as_str().unwrap().to_string())).collect()) };
                 let (home, from, to, ty) = (spans(&q["home"]), spans(&q["from"]), spans(&q["to"]), spans(&q["ty"]));
                 assert!(home.is_some() || from.is_some() || to.is_some(), "a class scan: {q}");
+                // A span wider than one address: every document of an account.
+                let numbers = |text: &str| -> Vec<u64> { text.split('.').map(|n| n.parse().unwrap()).collect() };
+                let ranges = |q: &(String, String), at: &str| -> Option<bool> {
+                    let (start, width) = (numbers(&q.0), numbers(&q.1));
+                    let last = width.len() - 1;
+                    (width.len() < start.len()).then(|| {
+                        let mut reach = start[..=last].to_vec();
+                        reach[last] += width[last];
+                        (start..reach).contains(&numbers(at))
+                    })
+                };
                 let overlaps = |stored: &[(String, String)], asked: &[(String, String)]| -> bool {
                     stored.iter().any(|s| {
                         asked.iter().any(|q| {
+                            if let Some(within) = ranges(q, &s.0) {
+                                return within;
+                            }
                             let (sa, qa) = (addresses(s), addresses(q));
                             if sa.is_empty() || qa.is_empty() {
                                 // A unit span: the address under the other's.
@@ -747,7 +762,7 @@ impl World {
                     .links
                     .iter()
                     .filter(|l| !l.retracted && self.readable(&l.home))
-                    .filter(|l| home.as_ref().is_none_or(|h| h.iter().any(|(start, _)| l.home == *start || l.home.starts_with(&format!("{start}.")))))
+                    .filter(|l| home.as_ref().is_none_or(|h| h.iter().any(|q| ranges(q, &l.home).unwrap_or_else(|| l.home == q.0 || l.home.starts_with(&format!("{}.", q.0))))))
                     .filter(|l| from.as_ref().is_none_or(|f| overlaps(&l.from, f)))
                     .filter(|l| to.as_ref().is_none_or(|t| overlaps(&l.to, t)))
                     .filter(|l| ty.as_ref().is_none_or(|t| overlaps(&l.ty, t)))
@@ -1604,18 +1619,19 @@ fn the_enumeration_reads_in_order_and_keeps_the_owned_homes_links_on_the_words()
     let (dialer, _, _, _, p) = publisher_over(world);
     let e = enumerate(&p, &inputs()).expect("enumerated");
     let steps: Vec<&str> = e.frames.iter().map(|(s, _)| *s).collect();
-    assert_eq!(steps, ["image", "merge_records", "windows", "tree_record", "project_file", "twins", "find_links_v", "links", "records", "read_through", "claims", "base"], "no named part and no stray words: the counterparts step sends nothing");
+    assert_eq!(steps, ["image", "merge_records", "windows", "tree_record", "project_file", "of_a_change", "twins", "find_links_v", "links", "records", "read_through", "claims", "base"], "no named part and no stray words: the counterparts step sends nothing");
     assert_eq!(e.frames[0], ("image", 2), "the extent and one image");
     assert_eq!(e.frames[1], ("merge_records", 1), "the atoms of the draft's own ispan, one read; the edition's words and the window's none");
     assert_eq!(e.frames[2], ("windows", 2), "the window's origin's state and one four-set over the records homed in O, which finds none");
     assert_eq!(e.frames[3], ("tree_record", 2), "one search for a title link leading from the draft, the edition or the window's origin, which finds none, and one read of the first word of each");
     assert_eq!(e.frames[4], ("project_file", 1), "one search for a path link leading to the edition, which finds none");
-    assert_eq!(e.frames[5], ("twins", 1), "one four-set over D's records from its own ispan, D's alone: no record names those words");
+    assert_eq!(e.frames[5], ("of_a_change", 1), "one search for a link that marks a document of the account's as a change's, which finds none");
+    assert_eq!(e.frames[6], ("twins", 1), "one four-set over D's records from its own ispan, D's alone: no record names those words");
     assert!(e.twins.is_empty(), "{:?}", e.twins);
-    assert_eq!(e.frames[6], ("find_links_v", 1), "ONE region read");
-    assert_eq!(e.frames[8], ("records", 1), "the records read; the record's own read_link was cached when the region read answered it");
-    assert_eq!(e.frames[9].1, 4, "two batched reads, the link's read_link and its home's metadata");
-    assert_eq!(e.frames[11], ("base", 2), "version ⟨k⟩, `E.1`: its position and one image of the positions the copy took");
+    assert_eq!(e.frames[7], ("find_links_v", 1), "ONE region read");
+    assert_eq!(e.frames[9], ("records", 1), "the records read; the record's own read_link was cached when the region read answered it");
+    assert_eq!(e.frames[10].1, 4, "two batched reads, the link's read_link and its home's metadata");
+    assert_eq!(e.frames[12], ("base", 2), "version ⟨k⟩, `E.1`: its position and one image of the positions the copy took");
     let base = e.base.as_ref().expect("`E.1` is a version member");
     assert_eq!((base.member.to_string(), base.extent, base.at, base.image.len()), (format!("{E}.1"), 19, Some(dialer.world().docs[&format!("{E}.1")].at), 1), "the member, its extent, its position, its one ispan");
     assert_eq!(e.merge_atoms, vec![Vec::<u64>::new(); 3], "no merge record");
@@ -1975,7 +1991,174 @@ fn no_file_of_a_project_is_published_by_itself() {
         assert!(said.contains(E) && said.contains(TREE) && said.contains("nothing was published"), "{said}");
     }
     assert!(branch.contains("refs/heads/main") && branch.contains("a commit") && branch.contains(&format!("`skep sync {TREE}`")) && branch.contains("end the following"), "{branch}");
-    assert!(none.contains("a change of the project") && none.contains("cannot begin one yet") && !none.contains("skep sync"), "{none}");
+    assert!(none.contains("a change of the project") && none.contains("`skep change new`") && none.contains("cannot hand one in yet") && !none.contains("skep sync"), "{none}");
+}
+
+/// The base world in which `home`, a draft of the account's, is marked by one of the two
+/// links of a change: of `ty`, homed in `home` and leading from `from` to [`TREE`].
+fn marked(home: &str, from: &str, ty: &str) -> World {
+    let (mut world, _) = World::base();
+    world.typed(home, vec![unit(from)], vec![unit(TREE)], ty);
+    world
+}
+
+/// The document of a change, which says that `draft` holds the file `E` as the change
+/// has it, with what `more` puts into its head.
+fn a_change(world: &mut World, document: &str, staging: &str, draft: &str, more: &str) {
+    let title = format!("{staging}.0.1.1");
+    world.atom(document, 1, &format!(r#"{{"type":"works-on","schema":1,{more}"state":"{TREE}.0.2.9","title":{{"address":"{title}","width":3}}}}"#));
+    world.atom(document, 2, &format!(r#"{{"type":"file","file":"{E}","draft":"{draft}","position":7}}"#));
+    world.doc(document, false, ACCOUNT, vec![ispan(document, 1, 2)]);
+    if !world.docs.contains_key(staging) {
+        world.text(staging, 1, "words");
+        world.doc(staging, false, ACCOUNT, vec![ispan(staging, 1, 5)]);
+    }
+    world.typed(staging, vec![unit(document)], vec![unit(TREE)], T_WORKS_ON);
+}
+
+/// What an opening answers of `world`, by what the document is and whether a passage
+/// quotes it; and how much was read past the look, or published.
+fn opened(world: World) -> (Result<(), (String, Of, Option<Vec<(u64, u64)>>)>, usize) {
+    let (dialer, _, _, _, p) = publisher_over(world);
+    let answer = match enumerate(&p, &inputs()) {
+        Ok(_) => Ok(()),
+        Err(Fault::OfAChange(kept)) => Err((kept.document.to_string(), kept.of, kept.quoted.map(|quoted| quoted.places))),
+        Err(fault) => panic!("{fault}"),
+    };
+    (answer, dialer.frames("find_links_v").len() + dialer.frames("publish").len())
+}
+
+/// Nothing of a change that is not handed in is published by hand (CHANGE-SETS-1363,
+/// CHANGE-SETS-1006, CHANGE-SETS-1011).
+///
+/// `D`, the draft that would go out, quotes a passage of `O`, a draft of the same
+/// account's. Whichever of the two belongs to a change, as its staging draft, its own
+/// document or its draft of a file, the opening is refused, naming that one and, at a
+/// quotation, where the passage stands; and nothing is read past the look.
+#[test]
+fn nothing_of_a_change_is_published_by_hand() {
+    let staging = || Of::Staging { projects: vec![TREE.to_string()] };
+    let quoted = || Some(vec![(30, 5)]);
+    let refused = |document: &str, of: Of, places| (Err((document.to_string(), of, places)), 0);
+    assert_eq!(opened(marked(D, D, T_STAGES_FOR)), refused(D, staging(), None), "the draft of the new words");
+    assert_eq!(opened(marked(O, O, T_STAGES_FOR)), refused(O, staging(), quoted()), "a passage from it");
+    // The draft's own link was taken back, and a change keeps to it still.
+    assert_eq!(opened(marked(O, N, T_WORKS_ON)), refused(O, staging(), quoted()));
+    let change = || Of::Change { project: TREE.to_string() };
+    for (document, places) in [(D, None), (O, quoted())] {
+        let (mut world, _) = World::base();
+        world.text(A, 1, A_TEXT);
+        world.doc(A, false, ACCOUNT, vec![ispan(A, 1, 5)]);
+        world.typed(A, vec![unit(document)], vec![unit(TREE)], T_WORKS_ON);
+        assert_eq!(opened(world), refused(document, change(), places), "the change's own document");
+
+        let (mut world, _) = World::base();
+        world.docs.get_mut(document).unwrap().base = Some(format!("{E}.1"));
+        a_change(&mut world, J, A, document, "");
+        let file = Of::File { file: E.to_string(), change: J.to_string(), project: TREE.to_string(), copied_from: None };
+        assert_eq!(opened(world), refused(document, file, if document == D { None } else { quoted() }), "the change's draft of a file");
+    }
+}
+
+/// Each later read asks again (CHANGE-SETS-1363): a draft that was marked since the
+/// opening is refused at a read again, at the build over the enumeration that was read
+/// before, and at the windows read alone; and so is one that only the request names.
+#[test]
+fn a_draft_that_became_a_changes_since_the_opening_is_refused_at_each_later_read() {
+    for marked in [D, O] {
+        let (world, _) = World::base();
+        let (dialer, _, _, _, p) = publisher_over(world);
+        let (e, first) = enumeration_and_panel(&p, &inputs());
+        dialer.world().typed(marked, vec![unit(marked)], vec![unit(TREE)], T_STAGES_FOR);
+        let confirmed = Confirmed { answers: BTreeMap::from([(part(2, 0), OriginAnswer::KeepPrivate)]), ..switched(None) };
+        let faults = [reread(&p, &inputs(), &e, &first).unwrap_err(), build(&p, &inputs(), &e, &first, &confirmed).unwrap_err(), windows(&p, &inputs()).unwrap_err()];
+        for (at, fault) in ["read again", "at the build", "at the windows read alone"].iter().zip(faults) {
+            assert!(matches!(&fault, Fault::OfAChange(kept) if kept.document == a(marked) && kept.quoted.is_none() == (marked == D)), "{marked}, {at}: {fault}");
+        }
+        assert!(dialer.frames("publish").is_empty());
+    }
+    let (mut world, _) = World::base();
+    world.text(A, 1, A_TEXT);
+    world.doc(A, false, ACCOUNT, vec![ispan(A, 1, 5)]);
+    world.typed(A, vec![unit(A)], vec![unit(TREE)], T_STAGES_FOR);
+    let (_, _, _, _, p) = publisher_over(world);
+    let (e, first) = enumeration_and_panel(&p, &inputs());
+    let beside = Inputs { also: vec![a(A)], ..inputs() };
+    assert!(matches!(build(&p, &beside, &e, &first, &switched(None)).unwrap_err(), Fault::OfAChange(kept) if kept.document == a(A)));
+}
+
+/// A link that is switched on and leads to a document of a change goes out no more than a
+/// passage of it does, whether it names the document or words of it: a reader of the link
+/// would see which draft that is. Switched off, the page goes out.
+#[test]
+fn no_link_to_a_document_of_a_change_goes_out() {
+    for to in [iextent(Z, 1, 3), unit(Z)] {
+        let (mut world, _) = World::base();
+        let link = world.typed(N, vec![iextent(D, 1, 2)], vec![to.clone()], T_CITATION);
+        let (dialer, _, _, _, p) = publisher_over(world);
+        let (e, first) = enumeration_and_panel(&p, &inputs());
+        let answers = BTreeMap::from([(part(2, 0), OriginAnswer::Drop)]);
+        let on = Confirmed { answers: answers.clone(), ..switched(None) };
+        let on = Confirmed { switches: Switches { on: BTreeSet::from([a(N)]), ..on.switches.clone() }, ..on };
+        let off = Confirmed { answers, ..Confirmed::default() };
+        build(&p, &inputs(), &e, &first, &on).unwrap_or_else(|fault| panic!("no change's: {fault}"));
+        dialer.world().typed(Z, vec![unit(Z)], vec![unit(TREE)], T_STAGES_FOR);
+        let fault = build(&p, &inputs(), &e, &first, &on).unwrap_err();
+        let Fault::OfAChange(kept) = &fault else { panic!("{fault}") };
+        assert_eq!((kept.document.to_string(), kept.link.is_some(), kept.quoted.is_none()), (Z.to_string(), true, true), "{link}");
+        assert!(fault.to_string().contains("Leave the link out"), "{fault}");
+        build(&p, &inputs(), &e, &first, &off).unwrap_or_else(|fault| panic!("switched off, {to:?}: {fault}"));
+    }
+}
+
+/// What belongs to no change goes out as before (CHANGE-SETS-1363): beside a change of
+/// the same account that has another draft for the same file, or of which not everything
+/// is known; where another account's link marks the draft; where the draft that a passage
+/// comes from holds a link that leads from another one; and where a record names the
+/// passage as published, so that no answer of its lets out more than those words.
+#[test]
+fn what_is_no_changes_goes_out_as_before() {
+    let passes = |what: &str, world: World| assert!(opened(world).0.is_ok(), "{what}");
+    let (mut world, _) = World::base();
+    world.docs.get_mut(D).unwrap().base = Some(format!("{E}.1"));
+    a_change(&mut world, J, A, X, "");
+    passes("staged by hand from a file that a change edits too", world);
+    let (mut world, _) = World::base();
+    world.docs.get_mut(D).unwrap().base = Some(format!("{E}.1"));
+    a_change(&mut world, J, A, X, r#""more":1,"#);
+    passes("a page of no project beside a change that is not known", world);
+    for ty in [T_STAGES_FOR, T_WORKS_ON] {
+        for marked in [D, O] {
+            let (mut world, _) = World::base();
+            world.typed(OTHER, vec![unit(marked)], vec![unit(TREE)], ty);
+            world.typed(SUB, vec![unit(marked)], vec![unit(TREE)], ty);
+            passes("marked by another account", world);
+        }
+    }
+    passes("the link leads from another draft", marked(O, N, T_STAGES_FOR));
+    let (mut world, _) = World::base();
+    world.typed(O, vec![unit(O)], vec![unit(TREE)], T_STAGES_FOR);
+    world.typed(O, vec![iextent(O, 1, 5)], vec![iextent(E, 1, 5)], T_CORRESPONDENCE);
+    passes("the words are published already", world);
+}
+
+/// A draft of a file of a project, of which a change holds something that this build does
+/// not know, is not published, and the change is named (CODE-ORGANIZATION-1128): whether
+/// it is that change's is said not to be known.
+#[test]
+fn a_draft_of_a_file_beside_a_change_that_is_not_known_is_kept_in_and_the_change_is_named() {
+    let (mut world, _) = World::base();
+    world.docs.get_mut(D).unwrap().base = Some(format!("{E}.1"));
+    a_change(&mut world, J, A, X, r#""more":1,"#);
+    world.doc(TREE, true, ACCOUNT, Vec::new());
+    world.typed(TREE, vec![iextent(N, 1, 1)], vec![unit(E)], T_PATH);
+    let (_, _, _, _, p) = publisher_over(world);
+    let fault = enumerate(&p, &inputs()).unwrap_err();
+    let Fault::OfAChange(kept) = &fault else { panic!("{fault}") };
+    assert_eq!((kept.document.to_string(), &kept.of), (D.to_string(), &Of::NotKnown { change: J.to_string(), project: TREE.to_string() }));
+    assert_eq!(kept.unknown, [Unknown { change: J.to_string(), met: "it has a member `more`, at position 1".to_string() }]);
+    let said = fault.to_string();
+    assert!(said.contains(J) && said.contains("is not known") && said.contains("a build that knows it can go on"), "{said}");
 }
 
 /// What is no file of a published project of one's own stops nothing
@@ -2455,7 +2638,7 @@ fn a_busy_region_read_is_reissued_and_halts_past_the_bound() {
     let (dialer, _, _, _, p) = publisher_over(world);
     dialer.world().busy = 2;
     let e = enumerate(&p, &inputs()).expect("reissued");
-    assert_eq!(e.frames[6], ("find_links_v", 3), "two refusals and the answer");
+    assert_eq!(e.frames[7], ("find_links_v", 3), "two refusals and the answer");
     dialer.world().busy = SCAN_BUSY_REISSUES as usize + 1;
     assert_eq!(enumerate(&p, &inputs()).unwrap_err(), Fault::Busy);
     // `history_busy` at the same door: the panel's first metadata read
@@ -8403,7 +8586,7 @@ fn the_lines_around_new_words_cost_a_build_one_read() {
         let (e, panel) = enumeration_and_panel(&p, &inputs);
         let door = Door::new(p.board, p.token);
         let Built::Request(_) = request::build_with(&door, &p, &inputs, &e, &panel, &Confirmed::default()).expect("built") else { panic!("built") };
-        assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 2), ("project_file", 1), ("lines", 1), ("price", 1)], "{n} new stretches");
+        assert_eq!(door.counts(), [("twin_precheck", 1), ("base", 1), ("values", n as usize), ("tree_record", 2), ("project_file", 1), ("of_a_change", 1), ("lines", 1), ("price", 1)], "{n} new stretches");
     }
 }
 

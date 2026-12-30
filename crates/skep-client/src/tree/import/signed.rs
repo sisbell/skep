@@ -176,7 +176,7 @@ impl Run<'_> {
         let starts = words.iter().map(|span| address(&format!("{}.{}", span.chain, span.first))).collect::<Result<Vec<Address>, Stop>>()?;
         let windows = starts.iter().zip(words).filter_map(|(start, span)| Some(ShotSegmentPiece::Window { start, width: NonZeroU64::new(span.width)? }));
         // The words of the path, as the board stores a link's end.
-        let named = path.iter().map(crate::meta::stored).collect::<Option<Vec<Span>>>().ok_or_else(|| Stop::Failed("the words of a path have no address".to_string()))?;
+        let named = path.iter().map(crate::publication::stored).collect::<Option<Vec<Span>>>().ok_or_else(|| Stop::Failed("the words of a path have no address".to_string()))?;
         let (path_type, run_type) = (unit_span(&address(T_PATH)?), unit_span(&address(T_EXECUTABLE)?));
         let to = || DepositSlot::Stored(vec![SlotElement::Edition]);
         let row = |ty, from| DepositRow { home: DepositHome::Address(&home), kind: DepositKind::Copy, ty: DepositSlot::Stored(vec![SlotElement::Span(ty)]), from: DepositSlot::Stored(from), to: to() };

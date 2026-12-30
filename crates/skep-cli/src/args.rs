@@ -839,7 +839,10 @@ usage: skep <command> [flags]
                board, never a guest, until you revoke; --revoke <grant>
                withdraws a share (the reader keeps what it fetched);
                --list what you shared, what is shared with you and what
-               is privashed here; the statement before the act, then a
+               is privashed here. The draft that holds the new words of
+               your changes of a project is shared with nobody by itself:
+               it says why, and names each file's own draft, which can be;
+               the statement before the act, then a
                typed confirmation at a terminal — --yes stands for it
                elsewhere; one JSON document on stdout; no person door
   restore      put a draft back as it stood at an earlier position: the
@@ -1321,7 +1324,8 @@ usage: skep <command> [flags]
                line of skep export too that writes the change into that folder,
                to be built and tested there
                What it cannot do yet: this build seals no change and lands none.
-               Until a later build does, it stays private
+               Until a later build does, it stays private: no publication, no merge
+               and no share by itself lets out its title or its new words
                It is refused in a private look, where the project follows a git
                branch, and where its import has not ended
                What it prints is begun and the address of the change, by which
@@ -1464,7 +1468,9 @@ flags (a flag beats its env variable; a variable set empty is unset):
             [--window <E.j>]... windows words a record names as
             published in <E.j>, [--leave-out <E.j or origin>]... leaves
             words out, [--keep-private <origin>]... keeps words behind a
-            placeholder; or --undo <S>  --kind
+            placeholder. A passage of a change that is not handed in is
+            published by no answer: --leave-out leaves it out (without it
+            the merge ends 3, publishing nothing); or --undo <S>  --kind
             <address>  [--journal <J>] without them (the draft back as it
             stood before the merge landed, its base restored, the merge
             taken out — refused where the draft changed since); or

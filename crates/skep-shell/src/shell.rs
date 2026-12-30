@@ -182,7 +182,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use serde_json::{json, Value};
-use skep_address::Address;
+use skep_address::{Address, Level};
 use skep_client::address::{account_of, is_address_text, parse_address};
 use skep_client::board::frames::T_GRANT;
 use skep_client::board::{AtAnswer, Board, Rejection};
@@ -192,6 +192,7 @@ use skep_client::halt::Halt;
 use skep_client::search::{QueryTooLong, SearchOpts, QUERY_BOUND};
 use skep_client::sheet::render_inert;
 use skep_client::store::{FileStore, KeyFacts};
+use skep_client::unsealed::{no_staging_draft, said_not_known, KeptIn, NoShare, Of, Unknown};
 use skep_client::Origin;
 
 use crate::dev_arm::DevArm;
@@ -2051,7 +2052,10 @@ impl Shell {
     /// publication crosses as `publication.confirm`, composed by the shell from
     /// the panel it holds, never as a frame the page composed (§4b.1's `op`
     /// row, decision 1 (b)); a grant of a whole account to every account
-    /// refused `whole_account_to_everyone` without a dial (PUB-2853); for a
+    /// refused `whole_account_to_everyone` without a dial (PUB-2853); a share by
+    /// itself of the draft that holds the new words of one's changes refused
+    /// `of_a_change`, or `change_not_known` where that was not read, with no write
+    /// dialed; for a
     /// follower, the follow's answer ([`Shell::follow`]) — `not_followed`,
     /// `no_such_burst`, `malformed_args` naming a place whose piece its burst
     /// cannot name or `frame.doc` where a delete's anchors name words of a
@@ -2123,12 +2127,16 @@ impl Shell {
     /// `publication.confirm`, composed by the shell from the panel it holds,
     /// never as a frame the page composed (§4b.1's `op` row, decision 1 (b)).
     /// A link that would open a whole account to every account is refused too
-    /// ([`whole_account_opened`]), as `skep share` refuses it.
+    /// ([`whole_account_opened`]), as `skep share` refuses it, and so is one that would
+    /// open the draft that holds the new words of one's changes
+    /// ([`Shell::no_staging_draft_opened`]). Only for a link that would share a document
+    /// is anything read.
     ///
     /// # Errors
     ///
     /// Returns the write door's refusals, then `publish_is_a_call`, then
-    /// `whole_account_to_everyone`.
+    /// `whole_account_to_everyone`, then `of_a_change` or `change_not_known`, then
+    /// `session_died`.
     fn admit_frame(&self, session: &SessionEntry, frame: &Value, follower: bool) -> Result<(), Refusal> {
         let op = frame["op"].as_str().unwrap_or("");
         if WRITE_KINDS.contains(&op) {
@@ -2150,7 +2158,30 @@ impl Shell {
         if let Some(account) = whole_account_opened(frame) {
             return Err(Refusal::shell(Name::WHOLE_ACCOUNT_TO_EVERYONE, json!({"op": op, "account": account})));
         }
+        for document in documents_opened(frame) {
+            self.no_staging_draft_opened(session, op, &document)?;
+        }
         Ok(())
+    }
+
+    /// Refuses a link that would share `document` by itself where that is the draft into
+    /// which its account types the new words of its changes (CHANGE-SETS-1363), as
+    /// `skep share` refuses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `of_a_change`, `change_not_known`, and `session_died` where the read met
+    /// the death signal.
+    fn no_staging_draft_opened(&self, session: &SessionEntry, op: &str, document: &Address) -> Result<(), Refusal> {
+        no_staging_draft(&session.board, &session.token, document).map_err(|refused| match refused {
+            NoShare::Staging(refused) => {
+                let drafts = refused.drafts.as_ref().map(|drafts| drafts.iter().map(|one| json!({"change": one.change, "file": one.file, "path": one.path, "draft": one.draft})).collect::<Vec<_>>());
+                let why = refused.said(&|draft| format!("the same {op} with {draft} in its `from`"));
+                Refusal::shell(Name::OF_A_CHANGE, json!({"op": op, "doc": document.to_string(), "is": "staging", "drafts": drafts, "unknown": unknown_json(&refused.unknown), "why": why}))
+            }
+            NoShare::NotKnown { document, why } => Refusal::shell(Name::CHANGE_NOT_KNOWN, json!({"op": op, "doc": document.to_string(), "why": said_not_known(&document, &why, "nothing was shared by this")})),
+            NoShare::SessionEnded => self.died(session),
+        })
     }
 
     /// Sends a session-form frame of no `/op-at` form, and answers it.
@@ -2811,6 +2842,61 @@ fn whole_account_opened(frame: &Value) -> Option<String> {
         return None;
     }
     named(&link["from"]).into_iter().find(|from| account_of(from).as_deref() == Some(from))
+}
+
+/// Returns the documents that a write would open by themselves, to one account or to every
+/// one: each that the `from` of a link typed as a grant names by its address, in whichever
+/// form the slot is given, and whoever its `to` names.
+///
+/// A grant opens only what belongs to the account in whose document it is homed, so a
+/// document of another's is left out: a link onto that opens nothing. So is a `from` that
+/// names another record, which is a grant taken back. A `from` that names a passage, by
+/// positions, opens nothing either.
+fn documents_opened(frame: &Value) -> Vec<Address> {
+    let link = match frame["op"].as_str() {
+        Some("make_link" | "emit") => frame,
+        Some("edit_link") => &frame["successor"],
+        _ => return Vec::new(),
+    };
+    if !named_in(&link["ty"]).iter().any(|ty| ty.to_string() == T_GRANT) {
+        return Vec::new();
+    }
+    let home = [&link["home"], &frame["home"]].into_iter().find_map(Value::as_str).and_then(account_of);
+    let mut out: Vec<Address> = Vec::new();
+    for from in named_in(&link["from"]) {
+        let whose = account_of(&from.to_string());
+        if from.level() == Level::Document && (home.is_none() || whose == home) && !out.contains(&from) {
+            out.push(from);
+        }
+    }
+    out
+}
+
+/// Returns the addresses that an end of a link names, in each form an end is given in: a
+/// list of addresses, a list of spans by their starts, under its name or bare, or one
+/// address alone.
+fn named_in(end: &Value) -> Vec<Address> {
+    let lists = [end, &end["addrs"], &end["spans"]].into_iter().filter_map(Value::as_array).flatten();
+    lists.chain(std::iter::once(end)).filter_map(|one| one.as_str().or_else(|| one["start"].as_str())).filter_map(parse_address).collect()
+}
+
+/// Returns the refusal of what would go out of a change that is not handed in, `why` the
+/// words that say it.
+pub(super) fn of_a_change(kept: &KeptIn, why: String) -> Refusal {
+    let is = match kept.of {
+        Of::Staging { .. } => "staging",
+        Of::Change { .. } => "change",
+        Of::File { .. } => "file",
+        Of::NotKnown { .. } => "not_known",
+    };
+    let passages: Vec<Value> = kept.quoted.iter().flat_map(|quoted| &quoted.places).map(|(ordinal, width)| json!({"ordinal": ordinal, "width": width})).collect();
+    let draft = kept.quoted.as_ref().map(|quoted| quoted.draft.to_string());
+    Refusal::shell(Name::OF_A_CHANGE, json!({"doc": kept.document.to_string(), "is": is, "owner": kept.owner, "draft": draft, "passages": passages, "link": kept.link.as_ref().map(ToString::to_string), "unknown": unknown_json(&kept.unknown), "why": why}))
+}
+
+/// Returns the changes that are not known whole as an answer names them.
+fn unknown_json(unknown: &[Unknown]) -> Value {
+    unknown.iter().map(|one| json!({"change": one.change, "met": one.met})).collect()
 }
 
 /// Returns an `/op-at` refusal as the board's verdict.

@@ -2,7 +2,8 @@
 //!
 //! A change is one piece of work on a project's files, its maker's alone until it is
 //! sealed (`one-change.md`). In this build one is begun, hidden, and its files are
-//! edited by exact words (the module `edit`); nothing here publishes a word.
+//! edited by exact words (the module `edit`); nothing here publishes a word, and what
+//! is asked for by hand lets none of it out ([`unsealed`](crate::unsealed)).
 //!
 //! **What a change stands in.** Three things, each a private one of its maker's:
 //!
@@ -63,8 +64,7 @@ use serde_json::Value;
 use crate::address::{account_of, parent_account};
 use crate::board::answers;
 use crate::board::frames::{self, Content, T_STAGES_FOR, T_WORKS_ON};
-use crate::board::parts::{cut, positions, read_parts};
-use crate::board::{acked_addr, acked_at, send_write, Answer, Board, LinkSpan, Rejection, Token};
+use crate::board::{acked_addr, acked_at, send_write, Answer, Board, Rejection, Token};
 use crate::derive::{agent_space_of, hirer_of};
 use crate::halt::Halt;
 use crate::hex;
@@ -76,8 +76,10 @@ use crate::tree::names;
 use crate::tree::plan::digest::{Digest, BEGINS_A_CHANGE};
 use crate::tree::read::{home_of, too_large, Asked, Found, Reader, Refusal};
 use crate::tree::state::order;
+use crate::unsealed::{one_document, values_of};
 
-pub mod document;
+pub use crate::unsealed::document;
+
 #[cfg(feature = "merge")]
 pub mod edit;
 pub mod whole;
@@ -118,14 +120,6 @@ pub fn stages_for(draft: &str, tree: &str, id: Option<&str>) -> Result<Form, For
 pub fn works_on(draft: &str, document: &str, tree: &str, id: Option<&str>) -> Result<Form, FormFault> {
     let home = own_document(draft).ok_or_else(|| FormFault::Home(draft.to_string()))?;
     Ok(meta::form(&home, End::document(document)?, End::document(tree)?, T_WORKS_ON, id))
-}
-
-/// Returns the one document that a slot names by its own address.
-fn one_document(slot: &[LinkSpan]) -> Option<String> {
-    match slot {
-        [span] if span.is_unit() => own_document(&span.start),
-        _ => None,
-    }
 }
 
 /// Reads the links of the type `ty` that `account` keeps in its own documents and
@@ -192,19 +186,7 @@ impl From<Refusal> for Unread {
 /// (CODE-ORGANIZATION-1128); what fails of a read.
 pub fn read(reader: &Reader<'_>, address: &str) -> Result<Kept, Unread> {
     let (count, as_of) = stands(reader, address)?;
-    let mut values: Vec<Option<Vec<u8>>> = Vec::new();
-    read_parts::<Refusal, Refusal>(
-        cut(&[count], |_| 0),
-        |part| frames::retrieve_v(address, part[0].into + 1, positions(part)),
-        |_| address.to_string(),
-        |frame| reader.op(frame),
-        too_large,
-        |_, answer| {
-            let Some(items) = answer["items"].as_array() else { return Ok(false) };
-            values.extend(items.iter().map(atom_of));
-            Ok(true)
-        },
-    )?;
+    let values = values_of::<Refusal, Refusal>(address, count, |frame| reader.op(frame), too_large)?;
     Ok(Kept { address: address.to_string(), as_of, document: Document::of(&values).map_err(Unread::Unknown)? })
 }
 
@@ -217,15 +199,6 @@ fn stands(reader: &Reader<'_>, address: &str) -> Result<(u64, u64), Refusal> {
     }
     let count = answers::sole_entry(&answer).and_then(answers::metadata).and_then(|meta| meta.own_count);
     count.zip(answer["as_of"].as_u64()).ok_or_else(|| Refusal::shape("doc_metadata"))
-}
-
-/// Returns the bytes of a delivery's item where it is one composite value.
-fn atom_of(item: &Value) -> Option<Vec<u8>> {
-    match (item["atom"].as_str(), item["atom_hex"].as_str()) {
-        (Some(text), _) => Some(text.as_bytes().to_vec()),
-        (None, Some(bytes)) => hex::decode(bytes),
-        _ => None,
-    }
 }
 
 /// A file of a change whose draft has changed since the position that the change's

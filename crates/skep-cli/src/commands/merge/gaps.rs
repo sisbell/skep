@@ -28,7 +28,7 @@ use skep_client::merge::told::{self, kind_in_words, Shown, Told};
 use skep_client::merge::{Replaced, Choice, Gap, GapId, GapKind, Merged, Refusal, Resolution, ResolvedBy, Role, Side, SideAt, SideIx, SideState};
 use skep_client::sheet::{render_inert, shell_word};
 
-use super::super::{talk, Stop};
+use super::super::{known_flags, talk, Stop};
 use crate::args::CommandLine;
 
 /// The characters of one stretch that was put aside.
@@ -128,18 +128,9 @@ pub(super) struct Typed {
 impl Typed {
     /// Reads them off this run's own line and what it settled on.
     pub(super) fn of(c: &CommandLine, board: &Board, principal: u64, kind: &Address) -> Typed {
-        let mut words = vec!["--board".to_string(), shell_word(&board.dialed().to_string())];
-        let absolute = |path: &std::path::Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        if let Ok(Some(dir)) = c.store_dir_if_any() {
-            words.extend(["--dir".to_string(), shell_word(&absolute(&dir).display().to_string())]);
-        }
-        if let Ok(Some(key)) = c.key_file() {
-            words.extend(["--key".to_string(), shell_word(&absolute(&key).display().to_string())]);
-        }
-        words.push(format!("--principal {principal}"));
         let journal = c.value("--journal").map(|journal| format!(" --journal {}", shell_word(journal))).unwrap_or_default();
         let switches: Vec<String> = ["--no-dedup", "--retype"].into_iter().filter(|switch| c.switch(switch)).map(|switch| format!(" {switch}")).collect();
-        Typed { known: words.join(" "), record: format!("--kind {kind}{journal}"), switches: switches.concat() }
+        Typed { known: known_flags(c, board, principal), record: format!("--kind {kind}{journal}"), switches: switches.concat() }
     }
 
     /// Returns the line that takes the landing in `draft` back.

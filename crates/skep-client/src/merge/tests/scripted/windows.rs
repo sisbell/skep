@@ -14,6 +14,8 @@
 //! its parts' words together.
 
 use super::*;
+use crate::board::frames::T_STAGES_FOR;
+use crate::unsealed::Of;
 
 /// A shot under no answers; a landing over `answers`.
 fn answered<'s>(session: &'s Session<'_>, signer: &'s HybridSigner, answers: Answers) -> Landing<'s> {
@@ -606,4 +608,62 @@ fn a_window_origins_records_are_read_once_and_its_parts_words_together() {
         );
         nothing_sent(&dialer);
     }
+}
+
+/// The link by which `O`, the origin of the passage that the merge asks about, is the
+/// draft that its account stages the new words of its changes in.
+fn stages() -> LinkRow {
+    LinkRow { addr: format!("{O}.0.2.7"), home: O.to_string(), from: vec![O.to_string()], width: 1, at: None, to: vec![TREE.to_string()], ty: T_STAGES_FOR.to_string() }
+}
+
+/// The project that the changes are of.
+const TREE: &str = "1.0.1.0.95";
+
+/// No merge publishes a passage of a change that is not handed in (CHANGE-SETS-1363).
+///
+/// The merged text has a passage of `O`, which holds the new words of its account's
+/// changes. Unanswered, and kept private, the shot is refused naming `O` and where the
+/// passage stands, with nothing sent, and before any answer is asked; so is a shot whose
+/// passage came to be one between its answer and its send. Left out, the rest is
+/// published. The look alone, which a caller makes before it asks anything, says the same.
+#[test]
+fn no_merge_publishes_a_passage_of_a_change_that_is_not_handed_in() {
+    let kept = || Answers { keep_private: vec![a(O)], ..Answers::default() };
+    let left_out = || Answers { leave_out: vec![a(O)], ..Answers::default() };
+    let is_refused = |refused: Refusal| {
+        let Refusal::OfAChange(kept) = &refused else { panic!("{refused}") };
+        assert_eq!((kept.document.clone(), &kept.of), (a(O), &Of::Staging { projects: vec![TREE.to_string()] }));
+        assert_eq!(kept.quoted.as_ref().map(|quoted| quoted.places.clone()), Some(vec![(5, 5)]));
+        let said = refused.to_string();
+        assert!(said.contains("Nothing was published by this") && said.contains("Leave the passage out"), "{said}");
+    };
+    for answers in [Answers::default(), kept()] {
+        let mut world = World::windowed();
+        world.links.push(stages());
+        let (dialer, board, signer, session) = signed_in(world);
+        let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+        is_refused(publishes_no_change(board, &merged, merger(&session, &signer), &answers).expect_err("before anything is asked"));
+        is_refused(land(board, &merged, answered(&session, &signer, answers)).expect_err("a passage of a change"));
+        nothing_sent(&dialer);
+    }
+
+    let mut world = World::windowed();
+    world.links.push(stages());
+    let (dialer, board, signer, session) = signed_in(world);
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    publishes_no_change(board, &merged, merger(&session, &signer), &left_out()).expect("left out");
+    land(board, &merged, answered(&session, &signer, left_out())).expect("left out");
+    assert_eq!(dialer.frames("publish").len(), 1, "sent");
+
+    // Marked between the answer and the send, ahead of the last search before that.
+    let (dialer, board, signer, session) = signed_in(World::windowed());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    land(board, &merged, answered(&session, &signer, kept())).expect("no change's");
+    let last = dialer.ops().iter().take_while(|op| *op != "publish").filter(|op| *op == "find_links_ftt").count();
+    let (_, row) = o_record(1, 5, 40);
+    let (dialer, board, signer, session) = signed_in(World::windowed());
+    let merged = composed_then_cleared(&dialer, board, &session, &race_inputs());
+    dialer.world().link_before = Some((last, stages(), row));
+    is_refused(land(board, &merged, answered(&session, &signer, kept())).expect_err("marked meanwhile"));
+    nothing_sent(&dialer);
 }

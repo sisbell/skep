@@ -498,7 +498,15 @@ fn next_refusal(refusal: Option<&Library>) -> Option<Library> {
         Some(R::LandingBegun { .. }) => R::WindowPartsOwed { parts: Vec::new(), misfits: Vec::new(), given: Vec::new() },
         Some(R::WindowPartsOwed { .. }) => R::Halt(face()),
         Some(R::Halt(_)) => R::OfAProject(face()),
-        Some(R::OfAProject(_)) => R::SessionEnded(face()),
+        Some(R::OfAProject(_)) => R::OfAChange(Box::new(skep_client::unsealed::KeptIn {
+            document: draft,
+            owner: Some("1.0.2".to_string()),
+            of: skep_client::unsealed::Of::Staging { projects: vec!["1.0.1.0.64".to_string()] },
+            quoted: Some(skep_client::unsealed::Quoted { draft: fork, places: vec![(1, 5)], words: Some("a word".to_string()) }),
+            link: None,
+            unknown: vec![skep_client::unsealed::Unknown { change: "1.0.1.0.70".to_string(), met: "it is empty".to_string() }],
+        })),
+        Some(R::OfAChange(_)) => R::SessionEnded(face()),
         Some(R::SessionEnded(_)) => return None,
     })
 }

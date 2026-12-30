@@ -48,7 +48,10 @@
 //! holds publish-first is no answer (`tree_records`); and `project_file` —
 //! whether the document it adds a version to is a file of a published project
 //! of its own account, which goes out with the project alone
-//! ([`Fault::FileOfAProject`]); (4) `twins` — THE TWINS
+//! ([`Fault::FileOfAProject`]); and `of_a_change` — whether a draft named, or
+//! the document that a passage it carries was written in, belongs to a change of
+//! a project that is not handed in, of which nothing goes out by hand
+//! ([`Fault::OfAChange`]; `unsealed`); (4) `twins` — THE TWINS
 //! (the link-sets design §5.1, the stray words; §5.5): each named draft's
 //! correspondence records whose `from` the selection's carried pieces hold —
 //! words an earlier shot published, shown as a draft's own again by an act the
@@ -236,6 +239,7 @@ use crate::address::{account_of, parse_address};
 use crate::board::answers::{self, ImageIspan, LinkValue};
 use crate::board::frames::{self, Slot, REGISTRY_DOCUMENT, T_CONCERNS, T_CORRESPONDENCE, T_EDITION, T_EXECUTABLE, T_FIXES, T_FOUND_WHILE, T_GRANT, T_HELD_REMOVAL, T_MARKS, T_PATH, T_PIECE, T_REPLACES, T_SNAPSHOT, T_SYMLINK, T_TITLE, T_TREE_DESIGNATION};
 use crate::board::{T_CLAIM, T_ENROLL, T_RETIRE, T_RETRACTION, T_SUPERSEDES};
+use crate::unsealed::{refuse, Goes, Passage};
 
 use super::landed::{recompose, twin_records};
 use super::parts::{self, compose_part, first_origins, in_tree_records, origin_state, parts_of, window_records, Answer, OriginState, Part, PartComposition, PartKey, Window};
@@ -1641,8 +1645,10 @@ pub fn glance(p: &Publisher<'_>, inputs: &Inputs) -> Result<(Vec<ImageIspan>, Ve
     door.step("image");
     let extent = door.extent(&d)?;
     let image = door.image(&d, 1, extent)?;
-    let mut windows = windows_with(&door, p, inputs, &place_selection(&image, &inputs.selection))?;
+    let placed = place_selection(&image, &inputs.selection);
+    let mut windows = windows_with(&door, p, inputs, &placed)?;
     ask_tree_records(&door, inputs, &mut windows)?;
+    nothing_of_a_change(&door, p, inputs, &placed, &windows)?;
     Ok((image, windows))
 }
 
@@ -1667,6 +1673,38 @@ fn ask_tree_records(door: &Door<'_>, inputs: &Inputs, windows: &mut [Window]) ->
     in_tree_records(windows, &records);
     // A file of a published project goes out with it, and never by itself.
     inputs.doc.as_ref().map_or(Ok(()), |doc| no_file_of_a_project(door, doc))
+}
+
+/// Refuses the publication where it takes anything of a change that is not handed in:
+/// a draft that it names is one of a change's, or a passage that it carries was written
+/// in one (CHANGE-SETS-1363). It is asked before any answer is, so whichever answer a
+/// passage would have been given lets nothing by.
+///
+/// A part of a window that a record names as published is passed over: no answer of its
+/// lets out more than the published words ([`Part::admits`]). A passage of another
+/// account's draft is none of the windows, but at a merge, and is asked about here all
+/// the same.
+///
+/// [`Part::admits`]: super::parts::Part::admits
+///
+/// # Errors
+///
+/// [`Fault::OfAChange`], [`Fault::ChangeNotKnown`], [`Fault::SessionEnded`].
+fn nothing_of_a_change(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, placed: &[Placement], windows: &[Window]) -> Result<(), Fault> {
+    let drafts: Vec<Address> = inputs.named_drafts().cloned().collect();
+    let mut passages = Vec::new();
+    for (i, ispan) in inputs.selection.iter().enumerate() {
+        if inputs.is_named_draft(&ispan.origin) || inputs.doc.as_ref() == Some(&ispan.origin) {
+            continue;
+        }
+        if let Some(window) = windows.iter().find(|window| window.ispan == i) {
+            passages.extend(window.parts.iter().filter(|part| !part.named()).map(|part| Passage { origin: ispan.origin.clone(), first: part.span.first, at: part.ordinal, width: part.span.width }));
+        } else if !owned_by(&ispan.origin.to_string(), p.account) {
+            let pieces = placed.get(i).map_or_else(Vec::new, |placement| carried(ispan, placement, &[]));
+            passages.extend(pieces.into_iter().map(|(piece, at)| Passage { origin: piece.origin, first: piece.i_start, at, width: piece.width }));
+        }
+    }
+    refuse(door, p.account, p.own, Goes { into: &inputs.draft, drafts: &drafts, passages: &passages, links: &[] })
 }
 
 /// Reads the windows through `door`, over the held ispans as `placed` places
@@ -1837,7 +1875,10 @@ fn ispan_spans(ispans: &[Ispan]) -> Vec<Value> {
 /// a merge record, nothing further read — the re-read's answer too, over
 /// what the draft still arranges of it; the windows' reads' faults; then
 /// [`Fault::TreeRecord`] where a draft named, or the document the request adds
-/// a version to, is a file tree's record; then the other reads' faults. A
+/// a version to, is a file tree's record; then [`Fault::FileOfAProject`]; then
+/// [`Fault::OfAChange`] where a draft named, or a passage's own, belongs to a
+/// change that is not handed in, and [`Fault::ChangeNotKnown`] where that was
+/// not read; then the other reads' faults. A
 /// read's faults are `withheld` and `doc_not_registered` on the draft or on
 /// a draft `also` names (each is imaged for its own kept places), the death
 /// signal, `scan_busy` past the reissues, a shape this client cannot read,
@@ -1948,6 +1989,7 @@ pub(crate) fn enumerate_over(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs
 
     let mut windows = windows_with(door, p, inputs, &placed)?;
     ask_tree_records(door, inputs, &mut windows)?;
+    nothing_of_a_change(door, p, inputs, &placed, &windows)?;
 
     // THE TWINS: the records whose `from` the named drafts' carried pieces
     // hold, read as the twin pre-check reads them, and the stray words they

@@ -138,7 +138,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
-use skep_address::Address;
+use skep_address::{Address, Nat, Span, Tumbler};
 
 use crate::address::{account_of, document_of, parse_address};
 use crate::board::frames::{Slot, T_PATH, T_PIECE, T_SNAPSHOT, T_TITLE, T_TREE_DESIGNATION};
@@ -147,6 +147,7 @@ use crate::board::{frames, Answer, AtAnswer, Board, Rejection, Token};
 use crate::halt::Halt;
 use crate::leak_gate::{self, OwnSecrets, Stopped, Unanswered};
 use crate::sign::Signer;
+use crate::unsealed::{said_not_known, Goes, KeptIn};
 
 pub(crate) mod around;
 pub mod base;
@@ -335,6 +336,18 @@ impl StoredIspan {
     pub fn wire(&self) -> Value {
         frames::i_span(&format!("{}.{}", self.chain, self.first), self.width)
     }
+}
+
+/// Returns the span the board stores for `words`, or `None` where they start
+/// at no content position or hold none.
+pub(crate) fn stored(words: &StoredIspan) -> Option<Span> {
+    let start = parse_address(&format!("{}.{}", words.chain, words.first))?;
+    if words.width == 0 || start.element_field()?.len() != 2 || start.subspace() != Some(&skep_address::content_subspace()) {
+        return None;
+    }
+    let depth = start.tumbler().len();
+    let width: Vec<Nat> = std::iter::repeat_n(Nat::from(0u32), depth - 1).chain([Nat::from(words.width)]).collect();
+    Span::new(start.tumbler().clone(), Tumbler::new(width).ok()?).ok()
 }
 
 /// Returns the document a link address is homed in: the text before its
@@ -541,6 +554,18 @@ pub enum Fault {
         /// The branch that the project follows, where it follows one.
         follows: Option<String>,
     },
+    /// What was to go out is, or quotes, a document of a change that is not handed in,
+    /// of which nothing goes out by hand: nothing was sent (CHANGE-SETS-1363,
+    /// CHANGE-SETS-1006, CHANGE-SETS-1011). `unsealed` says how one is told.
+    OfAChange(Box<KeptIn>),
+    /// Whether it holds anything of a change that is not handed in is not known, since
+    /// the board did not say: nothing was sent (SP-14).
+    ChangeNotKnown {
+        /// The rendering draft, or the document a merge makes a version of.
+        document: Address,
+        /// Why.
+        why: String,
+    },
     /// The board answered a document this client cannot read as the frame's
     /// answer; `op` the frame, `body` the answer, clipped, or what of it does
     /// not read.
@@ -584,9 +609,11 @@ impl fmt::Display for Fault {
                 write!(f, "{document} is a file of your published project {project}, and no file of a project is published by itself: the project's state would not have it, and whoever reads the file alone would. ")?;
                 match follows {
                     Some(branch) => write!(f, "The project follows {branch}, so make the change there by a commit, and bring that in by `skep sync {project}`; or end the following first, and make it in skep. Neither act stands in this build yet, and there is nothing to do for either but to wait; nothing was published"),
-                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build cannot begin one yet, and there is nothing to do for it but to wait; nothing was published"),
+                    None => f.write_str("It goes out as a change of the project, which is begun, sealed and landed. This build begins one (`skep change new`) and edits the project's files in it (`skep edit-text`), but cannot hand one in yet, and there is nothing to do for that but to wait; nothing was published"),
                 }
             }
+            Fault::OfAChange(kept) => kept.fmt(f),
+            Fault::ChangeNotKnown { document, why } => f.write_str(&said_not_known(document, why, "nothing was published by this")),
             Fault::Shape { op, body } => write!(f, "`{op}` answered a document this client cannot read: {body}"),
             Fault::Unanswered(unanswered) => write!(f, "{unanswered}; nothing was published"),
             Fault::Halt(h) => h.fmt(f),
@@ -740,6 +767,17 @@ pub(crate) fn no_file_of_a_project(door: &Door<'_>, document: &Address) -> Resul
     let Some((project, follows)) = file_of_a_project(door, &trunk)? else { return Ok(()) };
     let parsed = |text: &str| parse_address(text).ok_or_else(|| Fault::Shape { op: "find_links_ftt".to_string(), body: format!("{text} is no address") });
     Err(Fault::FileOfAProject { document: parsed(&trunk)?, project: parsed(&project)?, follows })
+}
+
+/// Refuses `draft` where it is a document of a change that is not handed in, whatever
+/// else would keep it from being published: a caller that finds first that the board
+/// records no base for it asks this, so that its maker is told the reason that stands.
+///
+/// # Errors
+///
+/// [`Fault::OfAChange`], [`Fault::ChangeNotKnown`], [`Fault::SessionEnded`].
+pub fn no_draft_of_a_change(p: &Publisher<'_>, draft: &Address) -> Result<(), Fault> {
+    crate::unsealed::refuse(&Door::new(p.board, p.token), p.account, p.own, Goes { into: draft, drafts: std::slice::from_ref(draft), passages: &[], links: &[] })
 }
 
 /// Returns the published project of the same account that `document` is a file of,
@@ -1009,7 +1047,7 @@ impl<'a> Door<'a> {
     /// Maps the fault of a read of many addresses as the same fault of a
     /// list of one is mapped: the read's own as it stands, the board's
     /// refusal by [`Door::refuse`], an answer of another shape faced.
-    fn list_fault(&self, fault: ListFault<Fault>) -> Fault {
+    pub(crate) fn list_fault(&self, fault: ListFault<Fault>) -> Fault {
         match fault {
             ListFault::Read(fault) => fault,
             ListFault::Refused { about, rejection, answer } => self.refuse(&about, &rejection, &answer),

@@ -188,6 +188,11 @@
 //!   past that check, read off their first document: whose lines count for an
 //!   account, which one counts for a value, and what a thing they point to holds
 //!   for them to pick from. `ceremony::allow_line` writes one and takes it back.
+//! * [`unsealed`] — what belongs to a change of a project that is not handed in,
+//!   of which nothing goes out by hand (CHANGE-SETS-1363): which documents
+//!   those are, told by the links in their own account's private documents;
+//!   the refusals that `publication`, `merge` and `share` come to, with what
+//!   gets on; and `unsealed::document`, the form of a change's document.
 //!
 //! Behind the default-off `search` feature — the shell's half of search
 //! (`client.md` §4e; the index itself is `skep-search`'s):
@@ -310,6 +315,8 @@ pub mod sheet;
 pub mod sign;
 #[cfg(feature = "acting")]
 pub mod store;
+#[cfg(feature = "acting")]
+pub mod unsealed;
 #[cfg(feature = "acting")]
 pub mod verify;
 

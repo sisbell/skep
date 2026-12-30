@@ -235,11 +235,16 @@ fn nobody_else_learns_of_a_change() {
 
 /// An account of nobody's kin, `1.0.2`, and a session of it.
 pub fn stranger(rig: &Rig) -> Token {
-    let bare = |principal: u64| match rig.board.session_open(SessionBody::Bare { principal }).unwrap() {
+    stranger_on(&rig.board)
+}
+
+/// [`stranger`], on a board that another rig has.
+pub fn stranger_on(board: &Board) -> Token {
+    let bare = |principal: u64| match board.session_open(SessionBody::Bare { principal }).unwrap() {
         Opened::Token(token) => token,
         other => panic!("{other:?}"),
     };
-    asked(&rig.board, Some(&bare(0)), &frames::delegate("1.0.2", 904, None));
+    asked(board, Some(&bare(0)), &frames::delegate("1.0.2", 904, None));
     bare(904)
 }
 

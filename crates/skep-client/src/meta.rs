@@ -28,14 +28,15 @@
 //! nothing.
 
 use serde_json::Value;
-use skep_address::{Level, Nat, Span, Tumbler};
+use skep_address::Span;
 use skep_identity::{entry_body_make_link, unit_span, EntryBody, EntrySlot, LinkSlots};
 
+pub(crate) use crate::address::own_document;
 use crate::address::parse_address;
 use crate::board::answers::{self, LinkSpan, LinkValue, ListFault};
 use crate::board::frames;
 use crate::board::parts::{cut, positions, read_parts, Stretch};
-use crate::publication::StoredIspan;
+use crate::publication::{stored, StoredIspan};
 
 pub use crate::board::frames::{T_EXECUTABLE, T_PATH, T_SYMLINK};
 
@@ -179,28 +180,9 @@ pub(crate) fn form(home: &str, from: End, to: End, ty: &str, id: Option<&str>) -
     Form { frame: frames::make_link_ends(home, from.wire, to.wire, ty, id), body }
 }
 
-/// Returns the span the board stores for `words`, or `None` where they start
-/// at no content position or hold none.
-pub(crate) fn stored(words: &StoredIspan) -> Option<Span> {
-    let start = parse_address(&start_of(words, 0))?;
-    if words.width == 0 || start.element_field()?.len() != 2 || start.subspace() != Some(&skep_address::content_subspace()) {
-        return None;
-    }
-    let depth = start.tumbler().len();
-    let width: Vec<Nat> = std::iter::repeat_n(Nat::from(0u32), depth - 1).chain([Nat::from(words.width)]).collect();
-    Span::new(start.tumbler().clone(), Tumbler::new(width).ok()?).ok()
-}
-
 /// Returns the address `into` positions into `words`.
 fn start_of(words: &StoredIspan, into: u64) -> String {
     format!("{}.{}", words.chain, words.first.saturating_add(into))
-}
-
-/// Returns `addr` where it is a document's own address, in its one spelling:
-/// the document field one number, so no version of it.
-pub(crate) fn own_document(addr: &str) -> Option<String> {
-    let parsed = parse_address(addr)?;
-    (parsed.level() == Level::Document && parsed.document_field()?.len() == 1).then(|| parsed.to_string())
 }
 
 // ── a stored link, recognized ─────────────────────────────────────────────

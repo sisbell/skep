@@ -41,11 +41,9 @@ use std::fmt;
 
 use serde_json::{json, Value};
 
-use crate::address::{document_of, parse_address};
-use crate::meta::{own_document, stored};
-use crate::publication::StoredIspan;
-use crate::tree::read::home_of;
-use crate::tree::source::shown;
+use crate::address::{document_of, own_document, parse_address};
+use crate::publication::{home_of_link, stored, StoredIspan};
+use crate::sheet::shown;
 
 /// The `type` of the head: the kind of the link that leads from the document.
 pub const TYPE: &str = "works-on";
@@ -190,7 +188,7 @@ fn head_of(value: Option<&[u8]>) -> Result<Document, Met> {
 
 impl File {
     /// Returns the entry as the document holds it.
-    pub(super) fn value(&self) -> String {
+    pub(crate) fn value(&self) -> String {
         format!(r#"{{"type":{},"file":{},"draft":{},"position":{}}}"#, json!(ENTRY), json!(self.file), json!(self.draft), self.position)
     }
 
@@ -238,5 +236,5 @@ fn title_of(value: &Value) -> Option<StoredIspan> {
 
 /// Returns whether `text` is the address of a link of a document's own.
 fn is_a_link(text: &str) -> bool {
-    parse_address(text).is_some_and(|address| address.to_string() == text) && home_of(text).is_some_and(|home| own_document(home).as_deref() == Some(home) && document_of(text).as_deref() == Some(home))
+    parse_address(text).is_some_and(|address| address.to_string() == text) && home_of_link(text).is_some_and(|home| own_document(home).as_deref() == Some(home) && document_of(text).as_deref() == Some(home))
 }

@@ -401,7 +401,7 @@ use skep_client::sign::Signer;
 use super::gaps::{Doing, Gate, Given, Settled};
 use super::history::marker_json;
 use super::merge::{is_daughter, is_trunk_member, next_trunk_member};
-use super::{optional, Shell, Write, Writer};
+use super::{of_a_change, optional, Shell, Write, Writer};
 use crate::events::EventBus;
 use crate::feed::Searcher;
 use crate::refusal::{Name, Refusal};
@@ -1112,6 +1112,8 @@ impl Shell {
             Fault::OnlyMergeRecords { draft } => Refusal::shell(Name::ONLY_MERGE_RECORDS, json!({"draft": draft.to_string()})),
             Fault::TreeRecord { draft, tree } => Refusal::shell(Name::TREE_RECORD, json!({"draft": draft.to_string(), "tree": tree.map(|tree| tree.to_string())})),
             Fault::FileOfAProject { ref document, ref project, ref follows } => Refusal::shell(Name::PROJECT_FILE, json!({"doc": document.to_string(), "project": project.to_string(), "follows": follows, "why": fault.to_string()})),
+            Fault::OfAChange(kept) => of_a_change(&kept, kept.to_string()),
+            Fault::ChangeNotKnown { ref document, .. } => Refusal::shell(Name::CHANGE_NOT_KNOWN, json!({"doc": document.to_string(), "why": fault.to_string()})),
             Fault::Shape { op, body } => Refusal::shell(Name::SHAPE, json!({"op": op, "body": body})),
             Fault::Halt(h) => Refusal::from(h),
             // A request that is not the one judged is the library's own fault.
@@ -1141,6 +1143,21 @@ impl Shell {
         };
         let standing = lib::standing(p, doc, &base).map_err(fault)?;
         Ok(((base, copied), standing))
+    }
+
+    /// Returns [`Shell::typed_base`]'s for a publication that is opened. A draft of a
+    /// change's that is not handed in is told as that, and not as one with no base, which
+    /// would send its maker to stage it anew.
+    ///
+    /// # Errors
+    ///
+    /// [`Shell::typed_base`]'s; in the place of `base_unrecorded` `of_a_change` where the
+    /// draft is one of a change's, and `change_not_known` where that was not read.
+    fn typed_base_to_publish(&self, session: &SessionEntry, p: &Publisher<'_>, call: &str, doc: &Address, draft: &Address) -> Result<((Address, u64), Standing), Refusal> {
+        self.typed_base(session, p, call, doc, draft).map_err(|refusal| match &refusal {
+            Refusal::Shell { name, .. } if *name == Name::BASE_UNRECORDED => lib::no_draft_of_a_change(p, draft).map_or_else(|fault| self.fault(session, call, fault), |()| refusal),
+            _ => refusal,
+        })
     }
 
     /// Returns the draft's base and its standing read again for a panel that
@@ -1313,7 +1330,9 @@ impl Shell {
     ///    `unreadable` naming `doc` or the draft, `busy`, `session_died`,
     ///    `shape`, the board's own verdicts verbatim, `unreachable` — then
     ///    `base_unrecorded` naming the draft, `doc` and the `reason` where
-    ///    the board records no base for the draft in `doc`'s chain; then the
+    ///    the board records no base for the draft in `doc`'s chain, or in its
+    ///    place `of_a_change` where the draft is one of a change's that is not
+    ///    handed in; then the
     ///    standing's probe's, as the base read's — the standing itself is
     ///    told, whichever it is, a draft begun from the bare document whose
     ///    first member now stands told `superseded_first` and landing beside
@@ -1328,7 +1347,9 @@ impl Shell {
     ///    selection holds a merge record, `tree_record` naming the draft and
     ///    the tree where the draft is a file tree's record, `project_file`
     ///    naming `doc` and the project where that is a file of a published
-    ///    project of the same account, `shape`, the board's own verdicts
+    ///    project of the same account, `of_a_change` where a draft named, or
+    ///    the document that a passage was written in, belongs to a change that
+    ///    is not handed in, `change_not_known` where that was not read, `shape`, the board's own verdicts
     ///    verbatim, `unreachable`, and `session_died` where a read met the
     ///    death signal; and at the mint form, ahead of the enumeration's,
     ///    `gone_out_unknown` where it cannot be told whether the draft went out, and
@@ -1564,7 +1585,7 @@ impl Shell {
                 state.whole = state.whole && args.selection.is_none();
                 let mut based = true;
                 if let Some(trunk) = &state.inputs.doc {
-                    let (base, standing) = self.typed_base(session, &p, "publication.open", trunk, &args.draft)?;
+                    let (base, standing) = self.typed_base_to_publish(session, &p, "publication.open", trunk, &args.draft)?;
                     based = Some(&base) == state.inputs.base.as_ref();
                     state.standing = Some(standing);
                     let marker = self.draft_marker(session, &args.draft)?;
@@ -1627,7 +1648,7 @@ impl Shell {
         // marker's head is the trunk's head (the module doc, **The claim**).
         let (base, standing, supersede, merge_landing, marker) = match &doc {
             Some(trunk) => {
-                let (base, standing) = self.typed_base(session, &p, call, trunk, &draft)?;
+                let (base, standing) = self.typed_base_to_publish(session, &p, call, trunk, &draft)?;
                 let marker = self.draft_marker(session, &draft)?;
                 let supersede = self.marker_claim(session, trunk, marker.as_ref())?;
                 (Some(base), Some(standing), supersede, merge_landing || marker.is_some(), marker)

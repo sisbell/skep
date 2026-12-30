@@ -1203,7 +1203,8 @@ impl World {
             "find_links_ftt" | "window_ftt" => {
                 let q = &frame["q"];
                 let start = |slot: &Value| slot.as_array().and_then(|s| s.first()).and_then(|s| s["start"].as_str()).map(str::to_string);
-                let (ty, to, home) = (start(&q["ty"]), start(&q["to"]), start(&q["home"]));
+                let (to, home) = (start(&q["to"]), start(&q["home"]));
+                let ty: Option<Vec<&str>> = q["ty"].as_array().map(|types| types.iter().filter_map(|ty| ty["start"].as_str()).collect());
                 // The `from` slot's spans, each `(chain, first, width)`: a
                 // link's `from` touches the slot where one of its starts, its
                 // `width` positions on, overlaps one of them on its chain.
@@ -1212,7 +1213,10 @@ impl World {
                         .iter()
                         .filter_map(|span| {
                             let (chain, first) = span["start"].as_str()?.rsplit_once('.')?;
-                            let width = span["width"].as_str()?.rsplit('.').next()?.parse().ok()?;
+                            let width = span["width"].as_str()?;
+                            // A span of an account's every document is wider than one.
+                            let whole = width.split('.').count() < span["start"].as_str()?.split('.').count();
+                            let width = if whole { u64::MAX / 2 } else { width.rsplit('.').next()?.parse().ok()? };
                             Some((chain.to_string(), first.parse().ok()?, width))
                         })
                         .collect()
@@ -1250,7 +1254,7 @@ impl World {
                     .links
                     .iter()
                     .filter(|l| {
-                        ty.as_ref().is_none_or(|t| &l.ty == t)
+                        ty.as_ref().is_none_or(|t| t.contains(&l.ty.as_str()))
                             && to.as_ref().is_none_or(|t| l.to.contains(t))
                             && home.as_ref().is_none_or(|h| under(l, h))
                             && from.as_ref().is_none_or(|spans| touches(l, spans))

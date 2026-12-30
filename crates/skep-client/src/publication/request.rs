@@ -122,6 +122,7 @@ use crate::board::frames::{self, AlsoPlacesFrame, PriceFrame, PublishFrame, Publ
 use crate::board::{Rejection, T_RETRACTION, T_SUPERSEDES};
 use crate::allow::Lines;
 use crate::leak_gate::{self, Judged, Matter, Unanswered};
+use crate::unsealed::{refuse, Goes, Leads, Passage};
 
 use super::around;
 use super::base::Standing;
@@ -132,7 +133,7 @@ use super::panel::{count, panel_with, Count, Destination, Panel, Removal, RowKin
 use super::price::{self, Price, Shape};
 use super::send::Refusal;
 use super::since::DraftStretch;
-use super::{fresh_id, no_file_of_a_project, no_tree_record, own_claim_names, shape, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
+use super::{fresh_id, no_file_of_a_project, no_tree_record, own_claim_names, shape, trunk_of, Door, Fault, StoredIspan, Inputs, MemberImage, Publisher, Ispan};
 
 /// What the caller confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1216,8 +1217,9 @@ enum Composed {
 /// empty member is built, no read sent; then the reads' faults, the twin
 /// pre-check, the values, the base's image; then, where a request stands,
 /// [`Fault::TreeRecord`] where a draft it names, or the document it adds a
-/// version to, is a file tree's record; then those of the read of the lines
-/// its new words stand on.
+/// version to, is a file tree's record; then [`Fault::FileOfAProject`]; then
+/// [`Fault::OfAChange`] and [`Fault::ChangeNotKnown`], as the enumeration's;
+/// then those of the read of the lines its new words stand on.
 pub fn build(p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
     let door = Door::new(p.board, p.token);
     build_with(&door, p, inputs, e, panel, confirmed)
@@ -1284,7 +1286,8 @@ pub(crate) fn price_with(door: &Door<'_>, request: &Request) -> Result<Price, Fa
 /// Where the check stops it nothing is priced and no request is handed out.
 ///
 /// Whether a document it draws on is a file tree's record, and whether the one
-/// it adds a version to is a file of a published project, is asked again here,
+/// it adds a version to is a file of a published project, and whether anything of it
+/// is a change's that is not handed in, is asked again here,
 /// once a request stands and before its price is, whatever the enumeration it
 /// is built over answered: this is the request that is sent.
 pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, panel: &Panel, confirmed: &Confirmed) -> Result<Built, Fault> {
@@ -1295,6 +1298,7 @@ pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
             if let Some(doc) = &inputs.doc {
                 no_file_of_a_project(door, doc)?;
             }
+            nothing_of_a_change(door, p, inputs, e, &request, &at)?;
             door.step("lines");
             match judge(door, p, inputs, &request, &at)? {
                 Ok(answer) => request.answer = Some(answer),
@@ -1306,6 +1310,26 @@ pub(crate) fn build_with(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e:
         }
         Composed::Inert(inert) => Built::Inert(inert),
     })
+}
+
+/// Refuses `request` where it takes anything of a change that is not handed in, as the
+/// enumeration does ([`refuse`]): asked of the version as it would stand, each ispan at
+/// its place in the draft, `at`. Here the links that are switched on are known, and a link
+/// that leads to such a document goes out no more than a passage of it does.
+fn nothing_of_a_change(door: &Door<'_>, p: &Publisher<'_>, inputs: &Inputs, e: &Enumeration, request: &Request, at: &[Option<u64>]) -> Result<(), Fault> {
+    let drafts: Vec<Address> = inputs.named_drafts().cloned().collect();
+    let quotes = |ispan: &Ispan| !inputs.is_named_draft(&ispan.origin) && inputs.doc.as_ref() != Some(&ispan.origin);
+    let passages: Vec<Passage> = request.version.iter().zip(at).filter(|(ispan, _)| quotes(ispan)).map(|(ispan, at)| Passage { origin: ispan.origin.clone(), first: ispan.i_start, at: at.unwrap_or_default(), width: ispan.width }).collect();
+    let led_to = |end: &End| -> Vec<Address> {
+        match end {
+            End::Addrs(list) => list.iter().filter_map(|address| trunk_of(address)).filter_map(|document| parse_address(&document)).collect(),
+            End::Spans(spans) => spans.iter().filter_map(StoredIspan::document).filter_map(|document| parse_address(&document)).collect(),
+            End::Member(_) => Vec::new(),
+        }
+    };
+    let leads = |entry: &Entry| Leads { link: e.candidates[entry.candidate].link.clone(), documents: [&entry.from, &entry.to].into_iter().flat_map(led_to).filter(|document| inputs.doc.as_ref() != Some(document)).collect() };
+    let links: Vec<Leads> = request.entries.iter().map(leads).collect();
+    refuse(door, p.account, p.own, Goes { into: &inputs.draft, drafts: &drafts, passages: &passages, links: &links })
 }
 
 /// Asks the check for secrets of the version `request` would leave standing,

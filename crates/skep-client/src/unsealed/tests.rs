@@ -1,0 +1,366 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use super::*;
+use crate::board::fake::{self, Fake};
+use crate::dial::DialError;
+
+const HERS: &str = "1.0.1";
+const STAGING: &str = "1.0.1.0.69";
+const CHANGE: &str = "1.0.1.0.70";
+const DRAFT: &str = "1.0.1.0.71";
+const PAGE: &str = "1.0.1.0.72";
+const TREE: &str = "1.0.1.0.65";
+const FILE: &str = "1.0.1.0.68";
+const AGENTS: &str = "1.0.1.1.1.0.64";
+
+/// A document as the scripted board has it.
+#[derive(Clone, Default)]
+struct Doc {
+    published: bool,
+    withheld: bool,
+    base: Option<String>,
+    source: Option<&'static str>,
+    values: Vec<String>,
+}
+
+/// What a scripted board has: its documents, and its links by their address, each with
+/// what it leads from, what it leads to and its type.
+#[derive(Clone, Default)]
+struct World {
+    docs: BTreeMap<String, Doc>,
+    links: Vec<(String, String, String, &'static str)>,
+    /// The op of which each request is cut off.
+    lost: Option<&'static str>,
+    /// The most links that one search answers.
+    most: Option<usize>,
+    /// The words of the staging draft, where they are others than `hole`.
+    words: Option<String>,
+}
+
+fn numbers(address: &str) -> Vec<u64> {
+    address.split('.').map(|number| number.parse().unwrap()).collect()
+}
+
+/// Whether the span `asked` holds the address `at`, as the board reads a span: from its
+/// start to where its width carries that.
+fn holds(asked: &Value, at: &str) -> bool {
+    let (start, width) = (numbers(asked["start"].as_str().unwrap()), numbers(asked["width"].as_str().unwrap()));
+    let mut reach = start[..width.len()].to_vec();
+    *reach.last_mut().unwrap() += width.last().unwrap();
+    (start..reach).contains(&numbers(at))
+}
+
+impl World {
+    /// Her project with one file, a change of it with its draft of that file, and a page
+    /// that belongs to nothing.
+    fn new() -> World {
+        let title = format!(r#"{{"type":"works-on","schema":1,"state":"{TREE}.0.2.9","title":{{"address":"{STAGING}.0.1.1","width":5}}}}"#);
+        let entry = format!(r#"{{"type":"file","file":"{FILE}","draft":"{DRAFT}","position":7}}"#);
+        let mut world = World::default();
+        world.docs.insert(STAGING.to_string(), Doc::default());
+        world.docs.insert(CHANGE.to_string(), Doc { values: vec![title, entry], ..Doc::default() });
+        world.docs.insert(DRAFT.to_string(), Doc { base: Some(format!("{FILE}.1")), ..Doc::default() });
+        world.docs.insert(PAGE.to_string(), Doc::default());
+        world.link(STAGING, STAGING, TREE, T_STAGES_FOR);
+        world.link(STAGING, CHANGE, TREE, T_WORKS_ON);
+        world.link(TREE, PAGE, FILE, T_PATH);
+        world
+    }
+
+    fn link(&mut self, home: &str, from: &str, to: &str, ty: &'static str) {
+        let n = self.links.iter().filter(|(at, ..)| at.starts_with(&format!("{home}.0.2."))).count() + 1;
+        self.links.push((format!("{home}.0.2.{n}"), from.to_string(), to.to_string(), ty));
+    }
+
+    fn answer(&self, frame: &Value) -> Value {
+        match frame["op"].as_str().unwrap() {
+            "doc_metadata" => {
+                let entry = |doc: &Value| match self.docs.get(doc.as_str().unwrap()) {
+                    None => json!({"code": "doc_not_registered", "disposition": "reorder"}),
+                    Some(one) if one.withheld => json!({"code": "withheld", "disposition": "reorder", "site": {"addr": doc}}),
+                    Some(one) => json!({"doc": doc, "published": one.published, "owner": account_of(doc.as_str().unwrap()), "base": one.base, "source": one.source, "source_copied": one.source.map(|_| "3"), "base_copied": one.base.as_ref().map(|_| "3"), "own_count": one.values.len().to_string()}),
+                };
+                json!({"resp": "doc_metadata", "as_of": 9, "docs": frame["docs"].as_array().unwrap().iter().map(entry).collect::<Vec<_>>()})
+            }
+            "find_links_ftt" => {
+                let is_in = |slot: &str, at: &str| frame["q"][slot].as_array().is_none_or(|spans| spans.iter().any(|span| holds(span, at)));
+                let found: Vec<&String> = self.links.iter().filter(|(at, from, to, ty)| is_in("home", home_of_link(at).unwrap()) && is_in("from", from) && is_in("to", to) && is_in("ty", ty)).map(|(at, ..)| at).collect();
+                if self.most.is_some_and(|most| found.len() > most) {
+                    return json!({"resp": "rejected", "code": "too_many_items", "disposition": "permanent", "op": "find_links_ftt"});
+                }
+                json!({"resp": "addrs", "as_of": 9, "addrs": found})
+            }
+            "read_link" => {
+                let entry = |link: &Value| {
+                    let (_, from, to, ty) = self.links.iter().find(|(at, ..)| link == at).unwrap();
+                    json!({"at": 3, "link": {"slots": [frames::unit_span(from), frames::unit_span(to), frames::unit_span(ty)]}, "retracted_at": null})
+                };
+                json!({"resp": "link_value", "as_of": 9, "links": frame["links"].as_array().unwrap().iter().map(entry).collect::<Vec<_>>()})
+            }
+            "retrieve_v" => json!({"resp": "delivery", "as_of": 9, "items": self.docs[frame["specs"][0]["doc"].as_str().unwrap()].values.iter().map(|value| json!({"atom": value})).collect::<Vec<_>>()}),
+            "retrieve_i" => {
+                let words = self.words.as_deref().unwrap_or("hole");
+                json!({"resp": "i_delivery", "as_of": 9, "items": [{"start": frame["spans"][0]["start"], "width": words.len().to_string(), "value": {"content": words}}]})
+            }
+            op => panic!("the look sent an op this board does not answer: {op}"),
+        }
+    }
+
+    fn board(self) -> Arc<Fake> {
+        Fake::failing(move |req| {
+            let frame = fake::frame(req);
+            if frame["op"].as_str() == self.lost {
+                return Err(DialError::Io("the line was cut".to_string()));
+            }
+            Ok(fake::json(200, self.answer(&frame)))
+        })
+    }
+}
+
+fn a(text: &str) -> Address {
+    parse_address(text).unwrap()
+}
+
+/// What `who` is answered who would publish `draft`, which quotes the first four
+/// positions of `origin` where one is given; and how many requests it took.
+fn asked(world: World, who: &str, draft: &str, origin: Option<&str>) -> (Result<(), Fault>, usize) {
+    let fake = world.board();
+    let (board, token) = (fake::board(&fake), Token::parse(&"9f".repeat(16)).unwrap());
+    let door = Door::new(&board, &token);
+    let passages: Vec<Passage> = origin.iter().map(|origin| Passage { origin: a(origin), first: 1, at: 6, width: 4 }).collect();
+    let answer = refuse(&door, who, &OwnSecrets::none(), Goes { into: &a(draft), drafts: &[a(draft)], passages: &passages, links: &[] });
+    let took = fake.sent.lock().unwrap().len();
+    (answer, took)
+}
+
+fn kept(world: World, who: &str, draft: &str, origin: Option<&str>) -> KeptIn {
+    match asked(world, who, draft, origin).0 {
+        Err(Fault::OfAChange(kept)) => *kept,
+        other => panic!("{draft}, quoting {origin:?}: {other:?}"),
+    }
+}
+
+/// Each document of a change is known for what it is, by itself and where a page quotes
+/// it, and the refusal says where the passage stands and nothing that is not so.
+#[test]
+fn each_document_of_a_change_is_known_for_what_it_is() {
+    let project = || TREE.to_string();
+    let file = Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: project(), copied_from: None };
+    for (document, of) in [(STAGING, Of::Staging { projects: vec![project()] }), (CHANGE, Of::Change { project: project() }), (DRAFT, file)] {
+        let itself = kept(World::new(), HERS, document, None);
+        assert_eq!((itself.document.to_string(), &itself.of, &itself.quoted, &itself.owner), (document.to_string(), &of, &None, &None));
+        let said = itself.to_string();
+        assert!(said.starts_with(&format!("Nothing was published by this: {document} belongs to a change that is not handed in.")) && said.contains("cannot do yet"), "{said}");
+        let quoted = kept(World::new(), HERS, PAGE, Some(document));
+        assert_eq!((quoted.document.to_string(), &quoted.of), (document.to_string(), &of));
+        assert_eq!(quoted.quoted, Some(Quoted { draft: a(PAGE), places: vec![(6, 4)], words: Some("hole".to_string()) }));
+        let said = quoted.to_string();
+        assert!(said.contains("positions 6 to 9 of it (“hole”)") && said.contains(&format!("Take the passage out of {PAGE}")), "{said}");
+        assert!(!said.contains("not public"), "whether the words are public is not said: {said}");
+    }
+}
+
+/// A copy that was staged from a change's draft of a file shows the file as the change has
+/// it, and is kept in as that draft is, also at a second hand; one staged from the file
+/// itself goes out, and so does a page that quotes what was typed into the copy.
+#[test]
+fn a_copy_of_a_changes_draft_is_kept_in_as_the_draft_is() {
+    let (copy, second, by_hand) = ("1.0.1.0.75", "1.0.1.0.76", "1.0.1.0.77");
+    let mut world = World::new();
+    for (draft, source) in [(copy, Some(DRAFT)), (second, Some(copy)), (by_hand, None)] {
+        world.docs.insert(draft.to_string(), Doc { base: Some(format!("{FILE}.1")), source, ..Doc::default() });
+    }
+    for draft in [copy, second] {
+        let refused = kept(world.clone(), HERS, draft, None);
+        assert_eq!(refused.of, Of::File { file: FILE.to_string(), change: CHANGE.to_string(), project: TREE.to_string(), copied_from: Some(DRAFT.to_string()) }, "{draft}");
+        assert!(refused.to_string().contains(&format!("a copy of {DRAFT}")) && refused.to_string().contains(&format!("staged from {FILE} itself")), "{refused}");
+    }
+    assert_eq!(asked(world.clone(), HERS, by_hand, None).0, Ok(()));
+    assert_eq!(asked(world, HERS, PAGE, Some(copy)).0, Ok(()));
+}
+
+/// The first words of a passage are shown, and where the check for secrets stops anything
+/// in it none are: it is told by its place alone.
+#[test]
+fn a_quoted_passage_shows_its_first_words_and_never_a_secret() {
+    let shown = |words: &str| kept(World { words: Some(words.to_string()), ..World::new() }, HERS, PAGE, Some(STAGING));
+    let long = "a door that nobody has closed since the day before yesterday, and another behind it";
+    assert_eq!(shown(long).quoted.unwrap().words.as_deref(), Some("a door that nobody has closed since the day before yesterday …"));
+    // Made here, so that no file holds what reads as a token.
+    let token = format!("ghp{}{}", '_', "q7Zk2Vw9RtB4xLm8NcY3sHd6JfP1gKa5TeUo");
+    let refused = shown(&format!("a key: {token}"));
+    assert_eq!(refused.quoted.as_ref().unwrap().words, None);
+    assert!(!refused.to_string().contains("ghp_") && refused.to_string().contains("positions 6 to 9 of it, and"), "{refused}");
+}
+
+/// A second staging draft is known as the first is, and so is one whose own link was
+/// taken back while a change keeps to it; with neither link it is a draft like another.
+#[test]
+fn a_staging_draft_is_known_by_either_link_that_stands_in_it() {
+    let mut world = World::new();
+    world.link(PAGE, PAGE, TREE, T_STAGES_FOR);
+    assert!(matches!(kept(world, HERS, PAGE, None).of, Of::Staging { .. }), "a second");
+    let mut world = World::new();
+    world.links.remove(0);
+    assert!(matches!(kept(world.clone(), HERS, STAGING, None).of, Of::Staging { .. }), "a change keeps to it");
+    world.links.remove(0);
+    assert_eq!(asked(world, HERS, STAGING, None).0, Ok(()));
+}
+
+/// Only what stands in the owner's own private documents marks a draft
+/// (CHANGE-SETS-1363): a link of another account's, an agent's beneath her or a
+/// stranger's, marks nothing, and neither does one of hers in a published document.
+/// Where others wrote so many that the board lists none of them, her own are found
+/// still, and a page of hers goes out.
+#[test]
+fn only_the_owners_own_private_documents_mark_a_draft() {
+    for home in ["1.0.1.1.1.0.64", "1.0.2.0.64"] {
+        for ty in [T_STAGES_FOR, T_WORKS_ON] {
+            let mut world = World::new();
+            for _ in 0..9 {
+                world.link(home, PAGE, TREE, ty);
+            }
+            assert_eq!(asked(world.clone(), HERS, PAGE, None).0, Ok(()), "{home}, {ty}");
+            // The nine and her own two are more than one search answers.
+            world.most = Some(4);
+            assert_eq!(asked(world.clone(), HERS, PAGE, None).0, Ok(()), "{home}, {ty}, too many");
+            assert!(matches!(kept(world, HERS, STAGING, None).of, Of::Staging { .. }), "{home}, {ty}, too many");
+        }
+    }
+    let mut world = World::new();
+    world.docs.insert("1.0.1.0.80".to_string(), Doc { published: true, ..Doc::default() });
+    world.link("1.0.1.0.80", PAGE, TREE, T_WORKS_ON);
+    assert_eq!(asked(world, HERS, PAGE, None).0, Ok(()), "homed in a published document");
+}
+
+/// A passage of another account's draft is asked about where the publisher may read that
+/// draft, and the refusal says whose it is; of one that they may not read nothing is
+/// said, and it goes out as a window does.
+#[test]
+fn a_passage_of_anothers_staging_draft_is_kept_in_where_it_can_be_read() {
+    let mut world = World::new();
+    world.docs.insert(AGENTS.to_string(), Doc::default());
+    world.link(AGENTS, AGENTS, TREE, T_STAGES_FOR);
+    let refused = kept(world.clone(), HERS, PAGE, Some(AGENTS));
+    assert_eq!((refused.owner.as_deref(), &refused.of), (Some("1.0.1.1.1"), &Of::Staging { projects: vec![TREE.to_string()] }));
+    assert!(refused.to_string().contains("the account 1.0.1.1.1 keeps"), "{refused}");
+    // The agent's page that quotes hers.
+    world.docs.insert("1.0.1.1.1.0.66".to_string(), Doc::default());
+    assert_eq!(kept(world.clone(), "1.0.1.1.1", "1.0.1.1.1.0.66", Some(STAGING)).owner.as_deref(), Some(HERS));
+    world.docs.get_mut(AGENTS).unwrap().withheld = true;
+    assert_eq!(asked(world, HERS, PAGE, Some(AGENTS)).0, Ok(()));
+}
+
+/// A look that failed says that it is not known, whichever of its requests is lost, and
+/// nothing else (SP-14).
+#[test]
+fn a_look_that_fails_is_no_answer() {
+    for lost in ["find_links_ftt", "read_link", "doc_metadata", "retrieve_v"] {
+        for draft in [STAGING, DRAFT, PAGE] {
+            let world = World { lost: Some(lost), ..World::new() };
+            match asked(world, HERS, draft, None).0 {
+                Err(fault @ Fault::ChangeNotKnown { .. }) => {
+                    let said = fault.to_string();
+                    assert!(said.contains(&format!("whether {draft} holds anything of a change that is not handed in is not known")) && said.contains("nothing was published by this"), "{said}");
+                }
+                // What a change's document says is asked of a draft of a file alone.
+                Err(Fault::OfAChange(_)) => assert!(lost == "retrieve_v" && draft == STAGING, "{lost}, {draft}"),
+                other => assert!(lost == "retrieve_v" && draft == PAGE, "{lost}, {draft}: {other:?}"),
+            }
+        }
+    }
+    // A board that is busy for a moment is asked again, and one that stays busy says nothing.
+    let busy = Arc::new(AtomicUsize::new(0));
+    for (times, known) in [(2, true), (100, false)] {
+        busy.store(times, Ordering::SeqCst);
+        let (left, world) = (Arc::clone(&busy), World::new());
+        let fake = Fake::new(move |req| {
+            if left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok() {
+                return fake::json(503, json!({"error": "scan_busy", "detail": "retry shortly", "op": "find_links_ftt"}));
+            }
+            fake::json(200, world.answer(&fake::frame(req)))
+        });
+        let (board, token) = (fake::board(&fake), Token::parse(&"9f".repeat(16)).unwrap());
+        let answer = refuse(&Door::new(&board, &token), HERS, &OwnSecrets::none(), Goes { into: &a(STAGING), drafts: &[a(STAGING)], passages: &[], links: &[] });
+        assert!(matches!(&answer, Err(Fault::OfAChange(_))) == known && matches!(&answer, Err(Fault::ChangeNotKnown { .. })) != known, "{times}: {answer:?}");
+    }
+}
+
+/// A change that holds something this build does not know (CODE-ORGANIZATION-1128) keeps
+/// in a draft that was made from a file of its project, and names itself there, at its
+/// own document and at the words that it stages. A page, and a draft made from a page
+/// that the project has not, go out.
+#[test]
+fn a_change_that_is_not_known_keeps_in_what_may_be_its_own_and_is_named() {
+    let mut world = World::new();
+    let values = &mut world.docs.get_mut(CHANGE).unwrap().values;
+    values[0] = values[0].replacen(r#""schema":1,"#, r#""schema":1,"more":true,"#, 1);
+    let unknown = [Unknown { change: CHANGE.to_string(), met: "it has a member `more`, at position 1".to_string() }];
+    let by_hand = "1.0.1.0.75";
+    world.docs.insert(by_hand.to_string(), Doc { base: Some(format!("{FILE}.1")), ..Doc::default() });
+    world.docs.insert("1.0.1.0.76".to_string(), Doc { base: Some("1.0.1.0.77.1".to_string()), ..Doc::default() });
+    for (document, of) in [(DRAFT, None), (by_hand, None), (CHANGE, Some(Of::Change { project: TREE.to_string() })), (STAGING, Some(Of::Staging { projects: vec![TREE.to_string()] }))] {
+        let not_known = Of::NotKnown { change: CHANGE.to_string(), project: TREE.to_string() };
+        let kept = kept(world.clone(), HERS, document, None);
+        assert_eq!((&kept.of, &kept.unknown[..]), (&of.unwrap_or(not_known), &unknown[..]), "{document}");
+        assert!(kept.to_string().contains(&format!("The change {CHANGE} holds something that this build of skep does not know")), "{kept}");
+    }
+    assert!(kept(world.clone(), HERS, DRAFT, None).to_string().contains(&format!("whether {DRAFT} belongs to a change that is not handed in is not known")));
+    for page in [PAGE, "1.0.1.0.76"] {
+        assert_eq!(asked(world.clone(), HERS, page, None).0, Ok(()), "{page}");
+    }
+    // The project has the file no more: the change's draft is known by its name there.
+    world.links.retain(|(.., ty)| *ty != T_PATH);
+    assert!(matches!(kept(world.clone(), HERS, DRAFT, None).of, Of::NotKnown { .. }));
+    assert_eq!(asked(world, HERS, by_hand, None).0, Ok(()));
+}
+
+/// Whoever has begun no change is asked one request, and with changes a page of theirs
+/// three: the links, what they say, and what the board says of the page.
+#[test]
+fn a_look_costs_whoever_has_no_change_one_request() {
+    let mut world = World::new();
+    let took = |world: World| asked(world, HERS, PAGE, None);
+    assert_eq!(took(world.clone()), (Ok(()), 3));
+    world.links.clear();
+    assert_eq!(took(world), (Ok(()), 1));
+}
+
+/// A draft that quotes one document at thousands of places is asked about as one that
+/// quotes it once.
+#[test]
+fn a_document_that_is_quoted_at_many_places_is_asked_about_once() {
+    let mut world = World::new();
+    world.docs.insert("1.0.2.0.64".to_string(), Doc::default());
+    let fake = world.board();
+    let (board, token, own) = (fake::board(&fake), Token::parse(&"9f".repeat(16)).unwrap(), OwnSecrets::none());
+    let took = |places: u64| {
+        fake.sent.lock().unwrap().clear();
+        let passages: Vec<Passage> = (0..places).map(|k| Passage { origin: a("1.0.2.0.64"), first: 1 + 2 * k, at: 1 + 2 * k, width: 1 }).collect();
+        let answer = refuse(&Door::new(&board, &token), HERS, &own, Goes { into: &a(PAGE), drafts: &[a(PAGE)], passages: &passages, links: &[] });
+        assert_eq!(answer, Ok(()));
+        fake.sent.lock().unwrap().len()
+    };
+    assert_eq!(took(60_000), took(1));
+}
+
+/// A share that is refused names each file's draft by its path, spelled in the caller's
+/// own act; and where they were not read it says so, and not that there are none.
+#[test]
+fn a_share_that_is_refused_names_each_files_own_draft() {
+    let shared = |world: World| {
+        let fake = world.board();
+        no_staging_draft(&fake::board(&fake), &Token::parse(&"9f".repeat(16)).unwrap(), &a(STAGING))
+    };
+    let Err(NoShare::Staging(refused)) = shared(World::new()) else { panic!("a staging draft") };
+    let Some([one]) = refused.drafts.as_deref() else { panic!("{refused:?}") };
+    assert_eq!((one.change.as_str(), one.file.as_str(), one.draft.as_str()), (CHANGE, FILE, DRAFT));
+    let said = refused.said(&|draft| format!("share --doc {draft}"));
+    assert!(said.contains(&format!("in the change {CHANGE}: share --doc {DRAFT}")) && said.contains("but not the new words"), "{said}");
+    let Err(NoShare::Staging(refused)) = shared(World { lost: Some("retrieve_v"), ..World::new() }) else { panic!("known all the same") };
+    assert_eq!(refused.drafts, None);
+    assert!(refused.to_string().contains("was not read now") && !refused.to_string().contains("None of these"), "{refused}");
+    assert!(matches!(shared(World { lost: Some("find_links_ftt"), ..World::new() }), Err(NoShare::NotKnown { .. })));
+}

@@ -126,6 +126,20 @@ pub fn render_inert(label: &str) -> String {
     out
 }
 
+/// Returns a path as a person is shown it: its text, or, where it is no UTF-8
+/// or holds a control or a bidi character, every byte past ASCII's printable
+/// ones escaped.
+///
+/// A person goes by these rows to say what may be published, and either kind
+/// of character could make one row look like another.
+pub fn shown(path: &[u8]) -> String {
+    match std::str::from_utf8(path) {
+        Ok("") => ".".to_string(),
+        Ok(text) if !text.contains(char::is_control) && render_inert(text) == text => text.to_string(),
+        _ => path.escape_ascii().to_string(),
+    }
+}
+
 /// Returns `text` as one word of a shell's line.
 ///
 /// What a terminal would be shown another way than it stands is written by its

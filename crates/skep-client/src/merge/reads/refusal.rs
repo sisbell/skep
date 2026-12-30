@@ -16,6 +16,7 @@ use crate::merge::compose::GapId;
 use crate::merge::gate::{Came, Unsure};
 use crate::merge::windows::{Misfit, WindowPart};
 use crate::publication::SupersedeCause;
+use crate::unsealed::KeptIn;
 
 use super::inputs::Side;
 
@@ -632,8 +633,14 @@ pub enum Refusal {
     /// The merge would write into a file of a published project, or into the draft that
     /// a project's words are gathered in, which no hand does by itself
     /// (CHANGE-SETS-1218). It is met before the merge sends anything, so nothing of it
-    /// can have landed.
+    /// can have landed. Where it is not known whether the merge would publish anything of
+    /// a change that is not handed in, it is said here too.
     OfAProject(Halt),
+    /// The merge would publish something of a change that is not handed in, of which
+    /// nothing goes out by hand (CHANGE-SETS-1363): one of its sides is a document of
+    /// the change, or a passage of the merged text was written in one. It is met before
+    /// the merge sends anything.
+    OfAChange(Box<KeptIn>),
 }
 
 /// Why an undo has nothing to take back ([`Refusal::NothingToUndo`]).
@@ -837,6 +844,7 @@ impl fmt::Display for Refusal {
                 Ok(())
             }
             Refusal::SessionEnded(h) | Refusal::Halt(h) | Refusal::OfAProject(h) => h.fmt(f),
+            Refusal::OfAChange(kept) => f.write_str(&kept.said_of_a_merge()),
         }
     }
 }

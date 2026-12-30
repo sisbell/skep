@@ -140,11 +140,11 @@ use skep_client::derive::{principal_of, Walk};
 use skep_client::halt::{Halt, Refused};
 use skep_client::leak_gate::{Paths, Said, Stopped};
 use skep_client::merge::{Refusal, SupersedeCause};
-use skep_client::sheet::{render_inert, Facts};
+use skep_client::sheet::{render_inert, shell_word, Facts};
 use skep_client::store::{Binding, FileStore, KeyFacts, KeySelector, Purpose};
 use skep_identity::{Fingerprint, LabelError, PublicKey, MAX_RECORD_BYTES};
 
-use crate::args::{help_of, Command, HELP};
+use crate::args::{help_of, Command, CommandLine, HELP};
 use crate::shared::{
     self, act_beside, board_of, clipped, data, data_verbatim, key_named, principal_or_bound,
     require_no_key_file, select_key, store_of, Program, Stop,
@@ -719,7 +719,7 @@ fn refused(r: Refusal, step: Step) -> Stop {
         Refusal::AlreadyPublished { .. } => "already_published",
         Refusal::HeadHolds { .. } => "head_holds",
         // The client's own refusals, the board having refused nothing: they end 3.
-        Refusal::UnsettledGaps { .. } | Refusal::GapsUnknown(_) => return Stop::Ended { said: r.to_string(), code: 3 },
+        Refusal::UnsettledGaps { .. } | Refusal::GapsUnknown(_) | Refusal::OfAChange(_) => return Stop::Ended { said: r.to_string(), code: 3 },
         Refusal::LandingBegun { .. } => "landing_begun",
         Refusal::WindowPartsOwed { .. } => "window_parts_owed",
     };
@@ -752,6 +752,22 @@ fn refused(r: Refusal, step: Step) -> Stop {
             }))
         }
     }
+}
+
+/// Returns the flags that a line to be typed carries of this run's own, which a new
+/// terminal in another folder does not know: the board, the key store, the key and the
+/// principal.
+fn known_flags(c: &CommandLine, board: &Board, principal: u64) -> String {
+    let mut words = vec!["--board".to_string(), shell_word(&board.dialed().to_string())];
+    let absolute = |path: &std::path::Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Ok(Some(dir)) = c.store_dir_if_any() {
+        words.extend(["--dir".to_string(), shell_word(&absolute(&dir).display().to_string())]);
+    }
+    if let Ok(Some(key)) = c.key_file() {
+        words.extend(["--key".to_string(), shell_word(&absolute(&key).display().to_string())]);
+    }
+    words.push(format!("--principal {principal}"));
+    words.join(" ")
 }
 
 #[cfg(test)]

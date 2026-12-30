@@ -104,6 +104,7 @@ use crate::board::answers::{SlotAlone, SlotStarts};
 use crate::board::{acked_addr, answers, frames, Answer, Board, BoardHead, ListFault, Rejection, Token};
 use crate::halt::Halt;
 use crate::sign::{sig_hex, Signer};
+use crate::unsealed::{self, no_staging_draft, NoShare, NotShared};
 
 pub use crate::board::frames::{T_GRANT, T_REPLACES};
 
@@ -309,6 +310,9 @@ pub enum Refusal {
     ///
     /// There is nothing to revoke there.
     NotStanding(Address),
+    /// The document is the draft that the account types the new words of its changes
+    /// into, which is shared with nobody by itself (CHANGE-SETS-1363).
+    OfAChange(Box<NotShared>),
     /// `signed_session_required`: the session is bare.
     NeedsSignedSession,
     /// Every other refusal and halt.
@@ -354,6 +358,7 @@ impl fmt::Display for Refusal {
             }
             Refusal::AlreadyRevoked { grant, by } => write!(f, "{grant} is revoked already, by the record at {by}; nothing was written"),
             Refusal::NotStanding(a) => write!(f, "{a} was honoured for nothing — a duplicate of a share that stands, or a re-share a later record passed — so there is nothing to revoke there; revoke the grant that stands for its key"),
+            Refusal::OfAChange(refused) => refused.fmt(f),
             Refusal::NeedsSignedSession => f.write_str("a signed session is needed to share on a claimed board (signed_session_required)"),
             Refusal::Halt(h) => h.fmt(f),
         }
@@ -824,6 +829,26 @@ pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Vec<Privashed>,
 
 // ── the writes ───────────────────────────────────────────────────────────
 
+/// Refuses a share of `document` by itself where that is the draft that its account
+/// types the new words of its changes into (CHANGE-SETS-1363): with one account as with
+/// every one.
+///
+/// [`share`] and [`privash`] ask it of themselves. A caller that says anything, or asks
+/// anything, before it calls either asks it first. A share of the whole account is not
+/// asked about: `change new` tells who reads by one.
+///
+/// # Errors
+///
+/// [`Refusal::OfAChange`]; [`Refusal::Halt`] where it is not known, and at the death
+/// signal under `token`.
+pub fn may_be_shared(board: &Board, token: &Token, document: &Address) -> Result<(), Refusal> {
+    no_staging_draft(board, token, document).map_err(|refused| match refused {
+        NoShare::Staging(refused) => Refusal::OfAChange(refused),
+        NoShare::NotKnown { document, why } => Refusal::Halt(Halt::face(unsealed::said_not_known(&document, &why, "nothing was shared by this"), "the board did not say it", "run this again")),
+        NoShare::SessionEnded => Refusal::Halt(closed("sharing")),
+    })
+}
+
 /// Shares `prefix` with `grantee`, one account (PUB-5.1, PUB-5.5).
 ///
 /// `prefix` is one document, or one account with every document the issuer
@@ -840,7 +865,7 @@ pub fn privashed(board: &Board, token: Option<&Token>) -> Result<Vec<Privashed>,
 ///
 /// In this order: [`Refusal::NoSuchAccount`], [`Refusal::ToYourself`];
 /// [`Refusal::NotAPrefix`], [`Refusal::NoSuchDocument`],
-/// [`Refusal::NotOwner`]; [`Refusal::AlreadyShared`]; a claimed board
+/// [`Refusal::NotOwner`]; [`Refusal::AlreadyShared`]; [`may_be_shared`]'s; a claimed board
 /// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
 /// past the read before the frame or before its signed re-send;
 /// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
@@ -891,7 +916,7 @@ pub fn share(board: &Board, issuer: &Issuer<'_>, prefix: &Address, grantee: &Add
 ///
 /// In this order: [`Refusal::NotADocument`], [`Refusal::NotAPrefix`];
 /// [`Refusal::NoSuchDocument`], [`Refusal::NotOwner`],
-/// [`Refusal::NotADraft`]; [`Refusal::AlreadyShared`]; a claimed board
+/// [`Refusal::NotADraft`]; [`Refusal::AlreadyShared`]; [`may_be_shared`]'s; a claimed board
 /// serving no head record, as [`Refusal::Halt`] naming `H.1`, nothing sent
 /// past the read before the frame or before its signed re-send;
 /// the board's [`Refusal::NeedsSignedSession`]; every other refusal and
@@ -972,8 +997,8 @@ pub fn revoke(board: &Board, issuer: &Issuer<'_>, grant: &Address) -> Result<Rev
 /// # Errors
 ///
 /// [`Refusal::AlreadyShared`] where a live grant stands for the key, before
-/// anything is written; a claimed board serving no head record, faced,
-/// with nothing sent, before the frame or before its signed re-send; the
+/// anything is written; [`may_be_shared`]'s of a document; a claimed board
+/// serving no head record, faced, with nothing sent, before the frame or before its signed re-send; the
 /// write's refusal as `refused_write` dispatches it; a lost acknowledgement
 /// whose read-back finds no grant standing with the `replaces` it sent, and
 /// the death signal, each faced; every halt of the reads and of the write
@@ -984,6 +1009,9 @@ fn grant(board: &Board, issuer: &Issuer<'_>, account: &Address, prefix: &Address
         KeyState::Revoked(r) => Some(r.at),
         KeyState::Empty => None,
     };
+    if prefix.level() == Level::Document {
+        may_be_shared(board, issuer.token, prefix)?;
+    }
     let home = home_of(account);
     let (frame, body) = grant_frame(&home, prefix, &grantee, replaces.as_ref());
     let standing = |at: Address| Grant { at, issuer: account.clone(), prefix: prefix.clone(), grantee: grantee.clone(), replaces: replaces.clone() };

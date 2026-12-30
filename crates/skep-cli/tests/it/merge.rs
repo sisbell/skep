@@ -111,8 +111,8 @@ use skep_client::sign::{sig_hex, Signer};
 use skep_client::store::{FileStore, KeyStore};
 use skep_client::Origin;
 use skep_identity::{
-    entry_body_empty, entry_body_publish, entry_frame, ContentFreeOp, DocTerm, Enrollment,
-    EntryBody, Fingerprint, ShotBase, ShotSegmentPiece,
+    entry_body_empty, entry_body_make_link, entry_body_publish, entry_frame, unit_span, ContentFreeOp, DocTerm,
+    Enrollment, EntryBody, EntrySlot, Fingerprint, LinkSlots, ShotBase, ShotSegmentPiece,
 };
 use skep_signature::HybridSigner;
 use skepd::Skepd;
@@ -244,6 +244,18 @@ impl Rig {
         let alg = Signer::public_key(&self.device).alg();
         let frame = entry_frame(alg, term, &addr(ACCOUNT), DocTerm::One(doc), body);
         json!({"alg": alg, "sig": sig_hex(&Signer::sign(&self.device, &frame))})
+    }
+
+    /// Writes `frame`, a grant of `document` to `reader` homed in the claimant's doc 1, by
+    /// no command of skep's: its address.
+    pub(crate) fn signed_link(&self, mut frame: Value, document: &str, reader: &str) -> String {
+        let slots = [document, reader, frames::T_GRANT].map(|address| [unit_span(&addr(address))]);
+        let body = entry_body_make_link(LinkSlots { from: EntrySlot(&slots[0]), to: EntrySlot(&slots[1]), ty: EntrySlot(&slots[2]) });
+        frame["attest"] = self.attest(&addr("1.0.1.0.1"), &body);
+        let session = self.session();
+        let made = Rig::acked(session.op(&frame));
+        session.close().unwrap();
+        acked_addr(&made).expect("the grant").to_string()
     }
 
     /// A read's document under `token`, never a rejection.

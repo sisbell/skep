@@ -1337,6 +1337,79 @@ fn a_projects_file_is_refused_by_name_at_the_open_and_at_the_confirm() {
     assert_eq!(g.position(), before, "nothing was published");
 }
 
+/// Checks that nothing of a change that is not handed in is published by hand
+/// (CHANGE-SETS-1363), at the door that the editor and an agent's tools ask.
+///
+/// A panel stands over a page that quotes a passage of another draft. Once a link marks
+/// that draft as the one that the account stages the new words of its changes in, the
+/// standing panel's confirm and a new opening are refused `of_a_change`, naming the draft
+/// and where the passage stands, before any answer to it is asked. The draft itself is
+/// refused so as a page of its own, and as the next version of one too, for which the
+/// board records no base: its maker is told the reason that stands, and not to stage it
+/// anew. Nothing is published, and with the passage taken out the page goes out.
+#[test]
+fn nothing_of_a_change_is_published_at_the_open_or_at_the_confirm() {
+    let (g, edition, staged) = staged_ground("words of a page");
+    let words = g.draft("the hidden words");
+    let page = g.draft("It says: ");
+    let quotes = |frame: Value| assert!(g.op(frame.clone())["resp"] == "ack", "{frame}");
+    let at = g.op(frames::doc_metadata(&[&page]))["as_of"].clone();
+    quotes(json!({"op": "copy", "doc": page, "at": {"subspace": "1", "ordinal": "10"}, "specs": [{"source": words, "span": {"start": "1.5", "width": "0.6"}}], "as_of": at}));
+    let open = |draft: &str, how: &str, of: &str| g.call("publication.open", json!({"session": g.session, "draft": draft, how: of, "readable_drafts": [draft], "published": [edition]}));
+    open(&page, "mint", "1.0.1").unwrap_or_else(|r| panic!("nothing marks the draft yet: {r}"));
+    let base = open(&words, "doc", &edition).expect_err("no base");
+    assert_eq!(base.name(), "base_unrecorded", "of a draft that is no change's: {base}");
+    let tree = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    g.addr(frames::make_link(&words, &[&words], &[&tree], frames::T_STAGES_FOR, None));
+    let before = g.position();
+    for refused in [g.call("publication.confirm", json!({"session": g.session, "answers": {"1.0": "keep_private"}})), open(&page, "mint", "1.0.1")] {
+        let v = refused.expect_err("a passage of a change").to_value();
+        assert_eq!((v["name"].as_str(), v["kind"].as_str(), v["is"].as_str(), v["doc"].as_str(), v["draft"].as_str()), (Some("of_a_change"), Some("shell"), Some("staging"), Some(words.as_str()), Some(page.as_str())), "{v}");
+        assert_eq!(v["passages"], json!([{"ordinal": 10, "width": 6}]), "{v}");
+        assert!(v["why"].as_str().is_some_and(|why| why.contains("“hidden”") && why.contains(&format!("Take the passage out of {page}"))), "{v}");
+    }
+    for (how, of) in [("mint", "1.0.1"), ("doc", edition.as_str())] {
+        let v = open(&words, how, of).expect_err("the draft of the new words").to_value();
+        assert_eq!((v["name"].as_str(), v["is"].as_str(), v["draft"].is_null(), v["passages"].as_array().map(Vec::len)), (Some("of_a_change"), Some("staging"), true, Some(0)), "{how}: {v}");
+    }
+    assert_eq!(g.position(), before, "nothing was written");
+    open(&staged, "doc", &edition).unwrap_or_else(|r| panic!("a draft of no change's: {r}"));
+    let at = g.op(frames::doc_metadata(&[&page]))["as_of"].clone();
+    quotes(json!({"op": "delete", "doc": page, "p": {"subspace": "1", "ordinal": "10"}, "width": "6", "as_of": at}));
+    open(&page, "mint", "1.0.1").unwrap_or_else(|r| panic!("with the passage taken out: {r}"));
+}
+
+/// Checks that the draft of the new words of an account's changes is shared by no link
+/// that shares it by itself (CHANGE-SETS-1363).
+///
+/// The link is refused `of_a_change` in each form that the board takes for a share of the
+/// draft, with one account and with every one, and nothing is written. A share of another
+/// draft of the account's goes through, and so does the withdrawal of a share that stood
+/// before the draft was marked.
+#[test]
+fn no_link_shares_the_draft_of_the_new_words_by_itself() {
+    let g = over_daemon(ground);
+    let (words, other) = (g.draft("the hidden words"), g.draft("a plain draft"));
+    let share = |from: Value, to: Value, ty: Value| g.call("op", json!({"session": g.session, "frame": {"op": "make_link", "home": "1.0.1.0.1", "from": from, "to": to, "ty": ty}}));
+    let grants = || json!({"addrs": [frames::T_GRANT]});
+    let stood = share(json!({"addrs": [words]}), json!({"addrs": []}), grants()).unwrap_or_else(|r| panic!("nothing marks it yet: {r}"));
+    let tree = g.addr(json!({"op": "create_new_document", "account": "1.0.1", "published": true}));
+    g.addr(frames::make_link(&words, &[&words], &[&tree], frames::T_STAGES_FOR, None));
+    let before = g.position();
+    let nobody = [json!({"addrs": []}), json!({"spans": []}), json!([]), json!([{"source": words, "span": {"start": "1.9000", "width": "0.1"}}])];
+    for to in nobody.into_iter().chain([json!({"addrs": ["1.0.1.1.1"]})]) {
+        for from in [json!({"addrs": [words]}), json!({"addrs": [words, words]})] {
+            let v = share(from.clone(), to.clone(), grants()).expect_err("the draft of the new words").to_value();
+            assert_eq!((v["name"].as_str(), v["op"].as_str(), v["doc"].as_str(), v["drafts"].as_array().map(Vec::len)), (Some("of_a_change"), Some("make_link"), Some(words.as_str()), Some(0)), "{from}, {to}: {v}");
+        }
+    }
+    let spans = json!({"spans": [{"start": frames::T_GRANT, "width": "1"}]});
+    assert_eq!(share(json!({"addrs": [words]}), json!({"addrs": []}), spans).expect_err("the type as a span").name(), "of_a_change");
+    assert_eq!(g.position(), before, "nothing was written");
+    share(json!({"addrs": [other]}), json!({"addrs": []}), grants()).unwrap_or_else(|r| panic!("another draft: {r}"));
+    share(json!({"addrs": [stood["addr"]]}), json!({"addrs": []}), grants()).unwrap_or_else(|r| panic!("taken back: {r}"));
+}
+
 /// Checks the refused answers that name a draft, as `confirm` composes
 /// them and as the declaration spells them (skep #739): `kept_place_moved
 /// {index, draft, race}` — `draft` the draft that no longer honours the

@@ -1092,9 +1092,11 @@ fn a_bare_sessions_write_is_refused_before_any_dial() {
 /// written. It is refused `whole_account_to_everyone` naming the account and
 /// the op, with nothing dialed: under `op` and in its `/op-at` form, at each
 /// of the three writes that deposit a link, and however its empty end is
-/// spelled. A grant of the account to one account, a grant of one draft to
-/// everyone, and the withdrawal of a grant are each dialed (the mutant that
-/// reads the type and not the two ends refuses all three).
+/// spelled. A grant of the account to one account and the withdrawal of a
+/// grant are each dialed (the mutant that reads the type and not the two ends
+/// refuses both). Of a grant of one draft it is asked first whether that holds the
+/// new words of its account's changes: where the board does not say, it is refused
+/// `change_not_known`, and the link is not sent (CHANGE-SETS-1363).
 #[test]
 fn no_page_opens_a_whole_account_to_everyone() {
     let dir = TempDir::new().unwrap();
@@ -1123,12 +1125,17 @@ fn no_page_opens_a_whole_account_to_everyone() {
     }
     let dialed = frames.lock().unwrap()[standing..].to_vec();
     assert!(dialed.is_empty(), "nothing of a grant refused is dialed: {dialed:?}");
-    for frame in [grant("1.0.2", json!({"addrs": ["1.0.1"]})), grant("1.0.2.0.64", nobody.clone()), grant("1.0.2.0.1.0.2.7", nobody.clone())] {
+    for frame in [grant("1.0.2", json!({"addrs": ["1.0.1"]})), grant("1.0.2.0.1.0.2.7", nobody.clone())] {
         let standing = frames.lock().unwrap().len();
         let unanswered = shell.call("op", &json!({"session": session, "frame": frame})).unwrap_err();
         assert_eq!(unanswered.name(), "unreachable", "{frame}: dialed, and the board answers nothing: {unanswered}");
         assert!(frames.lock().unwrap().len() > standing, "{frame}: reached the board");
     }
+    let standing = frames.lock().unwrap().len();
+    let unknown = shell.call("op", &json!({"session": session, "frame": grant("1.0.2.0.64", nobody.clone())})).unwrap_err();
+    assert_eq!((unknown.name(), unknown.to_value()["doc"].as_str()), ("change_not_known", Some("1.0.2.0.64")), "{unknown}");
+    let dialed = frames.lock().unwrap()[standing..].to_vec();
+    assert!(!dialed.is_empty() && dialed.iter().all(|frame| !format!("{frame:?}").contains("make_link")), "asked about, and not sent: {dialed:?}");
 }
 
 /// Checks that a burst's `id` of the dial ids' prefix is refused undialed.

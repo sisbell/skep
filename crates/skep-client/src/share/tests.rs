@@ -5,8 +5,9 @@ use serde_json::json;
 
 use super::*;
 use crate::board::fake::{self, Fake};
+use crate::board::frames::T_STAGES_FOR;
 use crate::board::HEAD_MEMBER_1;
-use crate::dial::{Request as DialRequest, Response};
+use crate::dial::{DialError, Request as DialRequest, Response};
 
 /// The issuer `1.0.1`, whose doc 1 is `1.0.1.0.1`; its link subspace mints
 /// `1.0.1.0.1.0.2.k`.
@@ -621,5 +622,72 @@ fn an_address_longer_than_this_client_holds_ends_no_read_of_what_another_wrote()
     for damaged in [json!({"prefix": 7, "issuers": [ISSUER]}), json!({"prefix": DOC}), row("1.0.0.7", &[ISSUER]), row(DOC, &["x"])] {
         let halt = universal(vec![row(DOC, &[ISSUER]), damaged.clone()]).expect_err("a row that does not read");
         assert!(halt.to_string().contains("`universal_grants` answered a document this client cannot read"), "{damaged}: {halt}");
+    }
+}
+
+/// Returns a board on which `DOC` is the issuer's draft, or is published where
+/// `published`, and holds one link of the type stages-for that leads from `from` to a
+/// project; every request of the op `lost` is cut off.
+fn staging_board(from: &'static str, published: bool, lost: Option<&'static str>) -> Arc<Fake> {
+    Fake::failing(move |req| {
+        let frame = fake::frame(req);
+        let op = frame["op"].as_str().unwrap_or("?");
+        if lost == Some(op) && op != "find_links_ftt" || lost == Some("find_links_ftt") && frame["q"]["ty"][0]["start"] == T_STAGES_FOR {
+            return Err(DialError::Io("the line was cut".to_string()));
+        }
+        let unit = |at: &str| json!([{"start": at, "width": format!("{}1", "0.".repeat(at.split('.').count() - 1))}]);
+        let answer = match op {
+            "doc_metadata" => json!({"resp": "doc_metadata", "as_of": 9, "docs": [{"doc": DOC, "published": published, "owner": ISSUER}]}),
+            "effective_owner" => json!({"resp": "owner", "as_of": 9, "prefix": if frame["addr"] == GRANTEE { GRANTEE } else { ISSUER }, "principal": 4}),
+            "find_links_ftt" if frame["q"]["ty"][0]["start"] == T_STAGES_FOR => {
+                assert_eq!(frame["q"]["home"], unit(DOC), "asked for by its home alone, where nobody else's is");
+                json!({"resp": "addrs", "as_of": 9, "addrs": [format!("{DOC}.0.2.1")]})
+            }
+            "find_links_ftt" => json!({"resp": "addrs", "as_of": 9, "addrs": []}),
+            "read_link" => json!({"resp": "link_value", "as_of": 9, "links": [{"at": 3, "link": {"slots": [unit(from), unit("1.0.1.0.70"), unit(T_STAGES_FOR)]}}]}),
+            "retrieve_v" => json!({"resp": "delivery", "as_of": 9, "items": []}),
+            "make_link" => json!({"resp": "ack_addr", "addr": at(40).to_string(), "at": 10}),
+            _ if req.path == "/health" => json!({"auth": {"claimant": null, "local_trust": false, "origins": [], "signed_origins": []}, "log_position": 9}),
+            op => panic!("the share sent an op this board does not answer: {op}"),
+        };
+        Ok(fake::json(200, answer))
+    })
+}
+
+/// THE DRAFT OF THE NEW WORDS IS SHARED WITH NOBODY BY ITSELF (CHANGE-SETS-1363): neither
+/// with one account nor with every one, and nothing is written. It is one by its own
+/// link: one that leads from another document marks nothing, and nothing is refused of a
+/// published document. Where the board cannot say it, nothing is shared either, and it is
+/// said not to be known.
+#[test]
+fn the_draft_of_the_new_words_is_shared_with_nobody_by_itself() {
+    let token = Token::parse(TOKEN).expect("a token");
+    let signer = crate::sign::signer_from_seed(&[42; 32]);
+    let issuer = Issuer { token: &token, account: ISSUER, signer: &signer };
+    let shares = |fake: &Arc<Fake>| {
+        let board = fake::board(fake);
+        [share(&board, &issuer, &a(DOC), &a(GRANTEE)), privash(&board, &issuer, &a(DOC))]
+    };
+    let fake = staging_board(DOC, false, None);
+    for answer in shares(&fake) {
+        let Err(Refusal::OfAChange(refused)) = answer else { panic!("{answer:?}") };
+        assert_eq!((refused.document.clone(), refused.projects.clone(), refused.drafts.clone()), (a(DOC), vec!["1.0.1.0.70".to_string()], Some(Vec::new())));
+        let said = refused.to_string();
+        assert!(said.contains("Nothing was shared by this") && said.contains("None of these changes has edited a file yet"), "{said}");
+    }
+    assert!(links(&fake).is_empty(), "nothing written: {:?}", fake.log());
+    for lost in ["find_links_ftt", "read_link"] {
+        let fake = staging_board(DOC, false, Some(lost));
+        for answer in shares(&fake) {
+            let Err(Refusal::Halt(halt)) = answer else { panic!("{lost}: {answer:?}") };
+            let said = halt.to_string();
+            assert!(said.contains(&format!("whether {DOC} holds anything of a change that is not handed in is not known")), "{lost}: {said}");
+        }
+        assert!(links(&fake).is_empty(), "{lost}: nothing written: {:?}", fake.log());
+    }
+    for (what, fake) in [("another draft's link", staging_board(OTHER_DOC, false, None)), ("a published document", staging_board(DOC, true, None))] {
+        let board = fake::board(&fake);
+        share(&board, &issuer, &a(DOC), &a(GRANTEE)).unwrap_or_else(|refused| panic!("{what}: {refused}"));
+        assert_eq!(links(&fake).len(), 1, "{what}");
     }
 }

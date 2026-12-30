@@ -187,7 +187,7 @@ pub use land::{
     SHOT_BODY_BUDGET,
 };
 pub use landings::baseless_landing;
-pub use windows::{given_parts, owed_parts, part_answers, Answers, Flag, Misfit, WindowPart};
+pub use windows::{given_parts, owed_parts, part_answers, publishes_no_change, side_of_no_change, Answers, Flag, Misfit, WindowPart};
 pub use reads::{
     compose, head_of, origin_of, Family, Inputs, Merged, NoUndo, Refusal, Role, Side,
     SHOT_ISPAN_CAP,

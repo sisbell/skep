@@ -9,7 +9,9 @@ touches content: it composes the merge and prints the report as one JSON
 document, `--publish` lands it as the next version with its record, every
 window part of the merged text answered by name first (`--window`,
 `--leave-out`, `--keep-private` — it answers none for you, and refuses,
-exit 1, naming every part where one is owed, publishing nothing), the
+exit 1, naming every part where one is owed, publishing nothing), a passage
+of a change that is not handed in published by no answer (exit 3 before
+anything is asked, naming the `--leave-out` that lets the rest go out), the
 draft side's words looked through first for secrets, on this machine: at a
 match, or where something could not be judged, a damaged file among the keys
 of the store among such things, it ends with exit 3 and publishes nothing,
@@ -58,7 +60,11 @@ term: opened to every account on the board and never a guest, until
 revoked); a share revoked (`--revoke`, the reader keeping what it
 fetched); a share made again after a revoke, naming the revocation it
 follows; and `--list`, what you shared, what is shared with you and what
-is privashed on the board. The share gesture's statement is said on stderr
+is privashed on the board. The draft that holds the titles and the new words of
+one's changes of a project, those not handed in, is shared with nobody by itself
+(CHANGE-SETS-1363): the command says why ahead of any statement and any question, prints
+this same share for each file's own draft, whose reader finds the new words withheld, and
+ends with exit 3, nothing written. The share gesture's statement is said on stderr
 before the act — what the grant reaches, its history, that skep has not
 looked through the draft for secrets, nor through its past, what revoking
 will not take back, what the reader can disclose, that only you can revoke it

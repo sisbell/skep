@@ -48,6 +48,14 @@
 //! for every write: a share, a privash and a revoke. No person door: the
 //! command runs without a terminal under `--yes`.
 //!
+//! **The draft that holds the new words of one's changes** is shared with nobody by
+//! itself (CHANGE-SETS-1363): it holds those of every change of the project that is not
+//! handed in, a hidden one's among them. The command says so ahead of any statement and
+//! of any question, and prints this same share for each file's own draft, whose reader
+//! sees the file as the change has it and finds the new words withheld. Nothing is
+//! written, and it ends 3. A share that stood before is listed and revoked as any is, and
+//! a share of the whole account goes as before, since `skep change new` tells of it.
+//!
 //! **One file's draft of a private tree** holds its words by reference, and a
 //! grant on it alone opens none of them (TREE-RECORD-1753, TREE-RECORD-1754).
 //! Ahead of a share's or a privash's statement the command says so, and names
@@ -63,7 +71,7 @@
 
 use serde_json::{json, Value};
 use skep_address::Address;
-use skep_client::address::parse_address;
+use skep_client::address::{account_of, parse_address};
 use skep_client::board::{Board, Scope, Token};
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::plaintext_non_loopback_warning;
@@ -75,7 +83,7 @@ use skep_client::store::{KeySelector, KeyStore, Purpose};
 use skep_client::tree::home;
 use skep_client::tree::read::{Reader, Refusal as Unread};
 
-use super::{board_of, data_verbatim, has_terminal, key_named, principal_or_bound, select_key, store_of, talk, Stop};
+use super::{board_of, data_verbatim, has_terminal, key_named, known_flags, principal_or_bound, select_key, store_of, talk, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::Terminal;
 
@@ -136,7 +144,8 @@ pub fn share(c: &CommandLine) -> Result<(), Stop> {
     // link write under this key, never a credential act.
     let session = handshake(&board, Scope::Content, &*signer, principal, Site::Session)?;
     talk(format!("acting as principal {principal} at account {} with key {}", session.account(), key_named(&key)));
-    let outcome = run(&board, &session, &*signer, &asked);
+    let known = known_flags(c, &board, principal);
+    let outcome = run(&board, &session, &*signer, &asked, &known);
     // The session is closed on every exit; a close the board refuses speaks
     // only where the run itself passed.
     match session.close() {
@@ -227,17 +236,32 @@ fn address(flag: &str, text: &str) -> Result<Address, Usage> {
 ///
 /// # Errors
 ///
-/// Returns a halt where the session's account cannot be spelled; a library
+/// Returns the refusal of a document that is not shared by itself ([`of_a_change`]), or
+/// of which that is not known, ahead of the statement;
+/// a halt where the session's account cannot be spelled; a library
 /// refusal ([`refused`]) where the key is already shared, the grant to
 /// revoke is none, another's, revoked or not standing, or the library
 /// refuses the act; the decline or the abandonment of the confirmation
 /// ([`confirm`]); and the halt a read, or a write stdout refuses, comes to.
-fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked) -> Result<(), Stop> {
+fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked, known: &str) -> Result<(), Stop> {
     let token = session.token();
     let account = parse_address(session.account()).ok_or_else(|| {
         Halt::face("the session's account cannot be spelled", session.account().to_string(), "this is a fault in the board's answer, not in your act; nothing was written")
     })?;
     let issuer = Issuer { token, account: session.account(), signer };
+    // A document that is refused by itself is told before anything is said or asked, with
+    // the line of this very share for what can be shared in its place. One of another
+    // account's is no draft of these changes, and the share itself says whose it is.
+    let may_be_shared = |document: &Address, reader: &str| -> Result<(), Stop> {
+        if account_of(&document.to_string()).as_deref() != Some(session.account()) {
+            return Ok(());
+        }
+        let yes = if asked.consent { " --yes" } else { "" };
+        share::may_be_shared(board, token, document).map_err(|refusal| match refusal {
+            Refusal::OfAChange(refused) => of_a_change(refused.said(&|draft| format!("skep share {known} --doc {draft} {reader}{yes}"))),
+            other => refused(other),
+        })
+    };
     match &asked.act {
         Act::List => list(board, token, &account),
         Act::Share { reach, grantee } => {
@@ -250,6 +274,7 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked)
                 return Err(refused(Refusal::AlreadyShared(Box::new(g))));
             }
             if let Reach::Document(document) = reach {
+                may_be_shared(document, &format!("--to {grantee}"))?;
                 say_where_its_words_stand(board, token, document)?;
             }
             say_share(reach, &prefix, grantee, &before);
@@ -264,6 +289,7 @@ fn run(board: &Board, session: &Session<'_>, signer: &dyn Signer, asked: &Asked)
             if let KeyState::Live(g) = before {
                 return Err(refused(Refusal::AlreadyShared(Box::new(g))));
             }
+            may_be_shared(document, "--privash")?;
             say_where_its_words_stand(board, token, document)?;
             say_privash(document, &before);
             confirm(asked.consent, &format!("the privash of {document}"), &document.to_string(), "privash")?;
@@ -508,6 +534,14 @@ fn declined(act: &str) -> Stop {
     Stop::Halt(Halt::face(format!("the {act} was declined: nothing was written"), "the typed answer was `no`", "run it again when ready"))
 }
 
+/// Returns the stop of a share of the draft that holds the new words of changes that are
+/// not handed in, `said` in this command's own lines (CHANGE-SETS-1363).
+///
+/// It is this client's own refusal, the board having refused nothing: it ends 3.
+fn of_a_change(said: String) -> Stop {
+    Stop::Ended { said, code: 3 }
+}
+
 /// Returns the stop a library refusal comes to (§2.3's exit 1).
 ///
 /// The exit is "the board refused": a halt the library faced keeps its own
@@ -516,6 +550,7 @@ fn declined(act: &str) -> Stop {
 fn refused(r: Refusal) -> Stop {
     let code = match &r {
         Refusal::Halt(_) => "",
+        Refusal::OfAChange(refused) => return of_a_change(refused.to_string()),
         Refusal::AlreadyShared(_) => "already_shared",
         Refusal::NotAPrefix(_) => "not_a_prefix",
         Refusal::NotADocument(_) => "not_a_document",

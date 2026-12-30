@@ -485,7 +485,7 @@ use skep_client::publication::{Ispan as SelectionIspan, Standing};
 use skep_client::sheet::render_inert;
 
 use super::history::marker_json;
-use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, put_checked, put_not_chosen, via_name, Confirmation, OpenArgs, Signed};
+use super::publication::{address_arg, answer_json, clipped, stored_ispan_json, leak_gate_json, left_private_json, put_checked, put_lacks, put_not_chosen, via_name, Confirmation, OpenArgs, Signed};
 use super::{optional, Shell, Write, Writer};
 use crate::refusal::{Name, Refusal};
 use crate::sessions::SessionEntry;
@@ -2185,7 +2185,7 @@ impl Shell {
         let defaults: Vec<Value> = composition.merged.record.gaps.iter().filter(|g| !g.settled).map(default_json).collect();
         let deduped = deduped_json(&composition.merged.record);
         match self.confirm_standing(&session, &key, &state, switches, answers, "merge.land")? {
-            Confirmation::Acknowledged { session: current, ack, said, not_chosen } => {
+            Confirmation::Acknowledged { session: current, ack, said, not_chosen, lacks } => {
                 // The record's two writes go into a private journal and sign
                 // nothing, so the call's own hand, taken at its door, serves:
                 // nothing is read past the acknowledgment that could answer
@@ -2213,6 +2213,7 @@ impl Shell {
                 });
                 put_checked(&mut v, said.as_ref());
                 put_not_chosen(&mut v, not_chosen.as_deref());
+                put_lacks(&mut v, &lacks);
                 match recorded {
                     Ok(lib::Landed::Member { record, claims, retries, .. }) => {
                         v["record"] = json!(record.to_string());

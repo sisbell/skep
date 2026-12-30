@@ -191,6 +191,27 @@ impl Name {
     /// cancelled, or it went with its session: the act is `publication.open`
     /// (§4b.1's `count` row); the detail names the `session`.
     pub const NO_PANEL: Name = Name("no_panel");
+    /// A `publication.count` that names a statement which is not the newest of
+    /// its draft (CLIENT-2950).
+    ///
+    /// Nothing is counted. The detail names the `statement`, what `became` of it
+    /// and its `draft`, with the version it was published as where it was; a
+    /// `publication.confirm` says the same as its arm of that name.
+    pub const OTHER_STATEMENT: Name = Name("other_statement");
+    /// A publication as a new page of a part of a draft that went out as one
+    /// before, none of the words chosen standing in the draft any more
+    /// (PUB-1988).
+    ///
+    /// The detail is what `already_published` says on a panel (`shapes`'
+    /// `AlreadyPublished`), which none stands here to carry.
+    pub const ALREADY_PUBLISHED: Name = Name("already_published");
+    /// A publication as a new page of a draft of which it cannot be told whether
+    /// it went out before (PUB-1782, PUB-1988).
+    ///
+    /// Nothing is sent. The halt says why it cannot be told — a read that the
+    /// board refused or did not answer, or a row that it lost — and what gets on
+    /// from there.
+    pub const GONE_OUT_UNKNOWN: Name = Name("gone_out_unknown");
     /// A `publication.open` at the document form for a draft with no base.
     ///
     /// The board records no base for the draft in `doc`'s chain — its

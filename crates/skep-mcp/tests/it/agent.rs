@@ -332,11 +332,16 @@ fn a3_the_price_with_no_panel_answers_the_opens_price_and_a_frames_with_nothing_
     assert_eq!(mcp.call_error("publication_count", json!({}))["name"], "no_panel", "the price stood no panel");
     let panel = mcp.call_json("publication_open", members.clone());
     assert_eq!(priced["price"], panel["price"], "the price publication_open answers for the same members");
-    let counted = mcp.call_json("publication_count", json!({}));
+    let count = |mcp: &mut Mcp| {
+        let mut counted = mcp.call_json("publication_count", json!({}));
+        counted["statement"].take().as_str().expect("each count has a name of its own");
+        counted
+    };
+    let counted = count(&mut mcp);
     let first = minted["addr"].as_str().and_then(|addr| addr.rsplit('.').next()).and_then(|n| n.parse::<u64>().ok()).expect("the first byte's ordinal");
     let part = mcp.call_json("publication_price", json!({"draft": draft, "doc": edition, "selection": [{"origin": draft, "i_start": first, "width": 3}]}));
     assert_eq!((part["price"]["values"].as_u64(), priced["price"]["values"].as_u64()), (Some(3), Some(7)), "a part priced beside the panel: {part}");
-    assert_eq!(mcp.call_json("publication_count", json!({})), counted, "the standing panel answers its next count as before");
+    assert_eq!(count(&mut mcp), counted, "the standing panel answers its next count as before");
     let acked = mcp.call_json("publication_confirm", json!({}));
     assert_eq!(acked["outcome"], "acknowledged", "{acked}");
 
@@ -431,8 +436,9 @@ fn a3_a_publications_panel_dies_with_the_session_and_nothing_is_sent_twice() {
     let panel = mcp.call_json("publication_open", open.clone());
     assert_eq!(panel["rows"], json!([]), "premise: a panel stands: {panel}");
     fixture.restart();
-    let gone = mcp.call_error("publication_confirm", json!({}));
-    assert_eq!(gone["name"], "no_panel", "the panel died with its session: {gone}\n{}", mcp.log());
+    let gone = mcp.call_json("publication_confirm", json!({}));
+    assert_eq!((gone["arm"].as_str(), gone["became"].as_str(), gone["draft"].as_str()), (Some("other_statement"), Some("given_up"), Some(draft.as_str())), "the panel died with its session, and the yes to it is told so: {gone}\n{}", mcp.log());
+    assert_eq!(mcp.call_error("publication_count", json!({}))["name"], "no_panel");
     let member = format!("{edition}.1");
     let unminted = mcp.call_json("doc_metadata", json!({"docs": [member]}));
     assert_eq!(unminted["docs"][0]["code"].as_str(), Some("doc_not_registered"), "nothing was published, the member refused in its place: {unminted}");

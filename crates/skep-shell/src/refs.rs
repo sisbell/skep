@@ -19,12 +19,14 @@
 //! shell that restarted under a page can tell a reference of its earlier
 //! run from one it never issued ([`session_run`]; skep #625). A board
 //! reference and a moment id carry no run: `b-` or `m-` and twenty-four
-//! hex. The three kinds wear different prefixes, so a session reference
+//! hex. A publication's statement has a name of the session reference's form,
+//! `st-`, its run and twenty-four hex ([`statement_reference`]). The kinds wear
+//! different prefixes, so a session reference
 //! handed where a board's is expected matches nothing either. A board
 //! reference names one board, its [`BoardEntry`]: minted with the entry,
 //! and read beside its board whole.
 //!
-//! A fourth name never crosses the bridge: a held line's dial id
+//! Another name never crosses the bridge: a held line's dial id
 //! ([`DialId`]), `shell:` and twenty-four hex, the envelope `id` the hold
 //! resends the line under (skep #971). Unlike the three it outlives the
 //! process, kept with its line in the held file, since a resend after a
@@ -94,6 +96,15 @@ pub fn run_id() -> String {
 /// hex, `-`, and twenty-four lowercase hex.
 pub fn session_reference(run: &str) -> String {
     format!("s-{run}-{}", hex(&fresh_bytes(REFERENCE_BYTES)))
+}
+
+/// Returns a fresh name for a publication's statement under `run`: `st-`, the
+/// run's eight hex, `-`, and twenty-four lowercase hex.
+///
+/// It is what a `publication.confirm` says its yes is to (CLIENT-2950), and no
+/// other statement ever has it.
+pub fn statement_reference(run: &str) -> String {
+    format!("st-{run}-{}", hex(&fresh_bytes(REFERENCE_BYTES)))
 }
 
 /// Returns the run a well-formed session reference names.

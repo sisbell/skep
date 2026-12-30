@@ -231,9 +231,25 @@ Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substr
   words. The confirm after that publishes. A part chosen by `selection` goes out
   as it was chosen, and `not_chosen` in each answer names the words of the draft
   that are not in it. `merge_land` tells what was put into the draft beside the
-  merge, or what a part leaves of the merge, before it lands. A first publication
-  whose answer was lost is never made twice by the same panel: the next confirm
-  is `refused`, arm `already_published`, with the version it became.
+  merge, or what a part leaves of the merge, before it lands.
+- **A draft makes one page**, but in two cases, both of a draft with nothing typed
+  in it, which only quotes: two requests for it on their way at one time, and one
+  that only another draft's publication named beside its own, of which the board
+  keeps nothing. Every other that went out, by this session, another or
+  another program, is not made into another page, whatever was done to it since.
+  Opened with `mint` its panel carries `already_published`, and its confirm is
+  `refused` by that arm: the page and the version that hold its words, each
+  stretch of the draft that they lack, and `ways`, the calls by which what is new
+  goes out as the page's next version or, for a text that holds no word of it, gets
+  a page of its own. Where the board cannot tell whether a draft went out, the
+  opening or the confirm is refused `gone_out_unknown` (`isError`), nothing sent.
+- **A yes names what it is to.** Each opening, each count and each `restated`
+  answer carries `statement`, a name no other ever has, and `draft`.
+  `publication_confirm {statement}` publishes that draft and no other, whichever
+  panel stands. A name that is not its draft's newest, or none, publishes nothing:
+  `refused`, arm `other_statement`, with what became of it. After an answer that was
+  lost, the same confirm looks for the version first and gives its address where it
+  landed, with `lacks`, each stretch that the draft has gained since; while the board shows none, the answer says that it may still land.
 - **A secret in the words is reported, not published.** What
   `publication_confirm` and `merge_land` would publish is looked through on
   this machine first. Where it holds a private key, a service's token, an

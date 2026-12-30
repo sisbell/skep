@@ -41,9 +41,9 @@
 //!
 //! **Put out by another publication.** Where words of the draft have a new
 //! address since, some publication put them out, this draft's own or one that
-//! named the draft beside its own ([`Look::put_out`]). [`published_since`] and
-//! [`member_of`] say which version that is, and [`Beyond`] what the draft holds
-//! beyond it.
+//! named the draft beside its own ([`Look::put_out`]). [`member_of`] says which
+//! version that is, and [`Beyond`] what the draft holds beyond it. Whether the
+//! draft itself has gone out is the `gone_out` module's to say.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -121,22 +121,22 @@ pub struct Look {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Same {
     /// Where it stood.
-    told: u64,
+    pub(super) told: u64,
     /// Where it stands.
-    now: u64,
+    pub(super) now: u64,
     /// Its positions.
-    width: u64,
+    pub(super) width: u64,
 }
 
 /// Two images of a draft, paired.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Paired {
     /// The words both arrange, by where they stand now.
-    same: Vec<Same>,
+    pub(super) same: Vec<Same>,
     /// V-spans of the later one that the earlier has not.
-    added: Vec<(u64, u64)>,
+    pub(super) added: Vec<(u64, u64)>,
     /// V-spans of the earlier one that the later has not.
-    gone: Vec<(u64, u64)>,
+    pub(super) gone: Vec<(u64, u64)>,
 }
 
 /// One run of an image, its chain a number.
@@ -376,7 +376,7 @@ fn less(spans: &[(u64, u64)], cut: &[(u64, u64)]) -> Vec<(u64, u64)> {
 }
 
 /// Returns what `image` arranges over `spans`, each ispan at its own ordinal.
-fn over(image: &[ImageIspan], spans: &[(u64, u64)]) -> Vec<ImageIspan> {
+pub(super) fn over(image: &[ImageIspan], spans: &[(u64, u64)]) -> Vec<ImageIspan> {
     let mut out = Vec::new();
     for &span in spans {
         let from = image.partition_point(|r| r.ordinal + r.width <= span.0);
@@ -391,7 +391,7 @@ fn over(image: &[ImageIspan], spans: &[(u64, u64)]) -> Vec<ImageIspan> {
 
 /// Returns `spans` of `image` as they are told: each run of one document's words,
 /// where it stands and that document.
-fn stretches(image: &[ImageIspan], spans: &[(u64, u64)]) -> Vec<DraftStretch> {
+pub(super) fn stretches(image: &[ImageIspan], spans: &[(u64, u64)]) -> Vec<DraftStretch> {
     let mut out: Vec<DraftStretch> = Vec::new();
     for r in over(image, spans) {
         let Some(origin) = document_of(&format!("{}.{}", r.prefix, r.first)).and_then(|d| parse_address(&d)) else { continue };
@@ -405,7 +405,7 @@ fn stretches(image: &[ImageIspan], spans: &[(u64, u64)]) -> Vec<DraftStretch> {
 
 /// Returns `image` with every word that one of `records` names under the address
 /// it was published at, each where it stands.
-fn as_published(image: &[ImageIspan], records: &[Record]) -> Vec<ImageIspan> {
+pub(super) fn as_published(image: &[ImageIspan], records: &[Record]) -> Vec<ImageIspan> {
     let mut by_chain: BTreeMap<&str, Vec<&Record>> = BTreeMap::new();
     for record in records {
         by_chain.entry(record.from.chain.as_str()).or_default().push(record);
@@ -490,6 +490,12 @@ fn spans_of(ispan: &Ispan, placement: &Placement) -> Vec<(u64, u64)> {
 /// as what it is.
 pub fn not_chosen(inputs: &Inputs, e: &Enumeration) -> Vec<DraftStretch> {
     stretches(&e.image, &less(&whole_span(&e.image), &standing_at(&inputs.selection, &e.placed)))
+}
+
+/// Returns where the chosen words stand in the draft, as `e` read it: V-spans in
+/// order, none over another.
+pub fn chosen_spans(inputs: &Inputs, e: &Enumeration) -> Vec<(u64, u64)> {
+    standing_at(&inputs.selection, &e.placed)
 }
 
 /// Returns the one V-span an image covers.
@@ -817,24 +823,6 @@ pub fn member_of(p: &Publisher<'_>, record: &Record) -> Result<Option<Address>, 
     let door = Door::new(p.board, p.token);
     let (Some(at), Some(document)) = (record.at, record.to.document()) else { return Ok(None) };
     member_at(&door, p, &document, at)
-}
-
-/// Returns the version that `draft`'s own newest publication made, where it was
-/// made past the position `since`.
-///
-/// It is the draft's recorded base, which each of its publications moves to the
-/// version it made (CLIENT-2289), so a first publication whose answer was lost is
-/// found whatever became of the draft's words.
-///
-/// # Errors
-///
-/// The reads' faults.
-pub fn published_since(p: &Publisher<'_>, draft: &Address, since: u64) -> Result<Option<Address>, Fault> {
-    let door = Door::new(p.board, p.token);
-    door.step("since");
-    let Some(base) = door.metadata(&draft.to_string())?.base else { return Ok(None) };
-    let made = door.metadata(&base)?.at;
-    Ok(parse_address(&base).filter(|_| made.is_some_and(|made| made > since)))
 }
 
 /// A version held against a draft: what the draft holds beyond it.

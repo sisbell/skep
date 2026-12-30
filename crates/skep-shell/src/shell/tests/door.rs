@@ -485,7 +485,7 @@ fn every_declared_optional_argument_is_read_in_its_form() {
             asked += 1;
         }
     }
-    assert_eq!(asked, 44, "the optional members of the eighteen rows of one form that declare any: the publication family's thirteen and the merge family's six among them, `publication.open`'s and `publication.standing`'s `also`, `merge.compose`'s `fork` and `into`, `merge.land`'s `answers`, `close`'s `after` and `frames` and `text.move`'s `last` and `before` included");
+    assert_eq!(asked, 46, "the optional members of the eighteen rows of one form that declare any: the publication family's fifteen and the merge family's six among them, `publication.open`'s and `publication.standing`'s `also`, `merge.compose`'s `fork` and `into`, `merge.land`'s `answers`, `close`'s `after` and `frames` and `text.move`'s `last` and `before` included");
 }
 
 /// Checks that a close's list of another form is refused, nothing sent.
@@ -908,6 +908,8 @@ pub(super) enum After {
     /// It is passed on and its answer is lost, the daemon out of reach from then
     /// until [`Relay::up`].
     Lose,
+    /// It never arrives, the daemon out of reach from then until [`Relay::up`].
+    Cut,
 }
 
 impl Relay {
@@ -918,7 +920,9 @@ impl Relay {
         Relay { listener: Some(listener), origin, asked: Arc::new(Mutex::new(Vec::new())), meets: Arc::new(Mutex::new(None)), down: Arc::new(AtomicBool::new(false)) }
     }
 
-    /// Does `act` as the next `op` arrives, before it is passed on.
+    /// Does `act` as the next `op` arrives, before it is passed on: a board op by
+    /// its name, or, where it begins with a `/`, a request whose path holds all of
+    /// its parts, which a `*` parts.
     pub(super) fn meets(&self, op: &'static str, act: impl FnOnce() -> After + Send + 'static) {
         *self.meets.lock().unwrap() = Some((op, Box::new(act)));
     }
@@ -959,7 +963,7 @@ impl Relay {
                 let (asked, meets, down) = (Arc::clone(&asked), Arc::clone(&meets), Arc::clone(&down));
                 let (mut client, mut daemon) = (client, daemon);
                 thread::spawn(move || {
-                    let (mut seen, mut chunk) = (Vec::new(), [0u8; 16 * 1024]);
+                    let (mut seen, mut chunk, mut cut) = (Vec::new(), [0u8; 16 * 1024], false);
                     loop {
                         let read = match client.read(&mut chunk) {
                             Ok(read) if read > 0 => read,
@@ -978,10 +982,13 @@ impl Relay {
                             }
                             let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
                             let body = serde_json::from_slice::<Value>(&seen[head_end..head_end + declared]).unwrap_or(Value::Null);
-                            let met = meets.lock().unwrap().take_if(|(op, _)| body["op"] == *op);
+                            let is = |op: &str| if op.starts_with('/') { op.split('*').all(|part| path.contains(part)) } else { body["op"] == op };
+                            let met = meets.lock().unwrap().take_if(|(op, _)| is(op));
                             asked.lock().unwrap().push((path, body));
                             seen.drain(..head_end + declared);
-                            if met.is_some_and(|(_, act)| act() == After::Lose) {
+                            let after = met.map_or(After::Pass, |(_, act)| act());
+                            if after != After::Pass {
+                                cut = after == After::Cut;
                                 lost.store(true, Ordering::SeqCst);
                                 down.store(true, Ordering::SeqCst);
                             }
@@ -989,7 +996,7 @@ impl Relay {
                         // Passed on only once it is kept: an answer in the
                         // caller's hands is then always one whose request
                         // [`Relay::frames`] already holds.
-                        if std::io::Write::write_all(&mut daemon, &chunk[..read]).is_err() {
+                        if cut || std::io::Write::write_all(&mut daemon, &chunk[..read]).is_err() {
                             break;
                         }
                     }

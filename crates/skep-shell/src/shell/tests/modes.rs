@@ -311,10 +311,10 @@ fn the_signed_mode_composes_the_attest_a_publish_class_write_needs() {
     signed.call("op", &json!({"session": session, "frame": {"op": "insert", "doc": draft, "at": {"subspace": "1", "ordinal": "1"}, "values": ["abc"], "as_of": staged["at"]}})).unwrap();
     let through_op = signed.call("op", &json!({"session": session, "frame": {"op": "publish", "doc": doc, "draft": draft, "ispans": []}})).unwrap_err();
     assert_eq!(through_op.name(), "publish_is_a_call", "{through_op}");
-    signed
+    let opened = signed
         .call("publication.open", &json!({"session": session, "draft": draft, "doc": doc, "readable_drafts": [draft], "published": [doc]}))
         .unwrap_or_else(|r| panic!("{r}\n{}", lines.lock().unwrap().join("\n")));
-    let shot = signed.call("publication.confirm", &json!({"session": session})).unwrap_or_else(|r| panic!("{r}\n{}", lines.lock().unwrap().join("\n")));
+    let shot = signed.call("publication.confirm", &json!({"session": session, "statement": opened["statement"]})).unwrap_or_else(|r| panic!("{r}\n{}", lines.lock().unwrap().join("\n")));
     assert_eq!(shot["outcome"], "acknowledged", "{shot}");
     let member = shot["member"].as_str().unwrap();
     let read = signed.call("op", &json!({"guest": true, "board": board, "frame": skep_client::board::frames::retrieve_v(member, 1, 3)})).unwrap();

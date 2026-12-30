@@ -151,6 +151,7 @@ use crate::sign::Signer;
 pub(crate) mod around;
 pub mod base;
 pub mod enumerate;
+pub mod gone_out;
 pub mod landed;
 pub mod panel;
 pub mod parts;
@@ -164,13 +165,14 @@ mod tests;
 
 pub use base::{draft_base, left_behind, standing, Standing, Unrecorded};
 pub use enumerate::{enumerate, enumerate_again, glance, is_formatting, is_formatting_type, is_merge_record, region_links, region_parts, windows, AlsoImage, BaseImage, Candidate, Enumeration, Placement, Record, RegionBound, Successor, Via, MAX_WIRE_LIST, MAX_WIRE_ISPANS, MERGE_RECORD_TYPE};
+pub use gone_out::{followed_through, gone_out, lacked_by, outings, GoneOut, How, Named, Outing, Outings, Step, Unsure, Ways};
 pub use landed::{landed, twin_precheck, Base, Missing, Recomposed, Verdict};
 pub use parts::{answers_onto, compose_part, parts_of, renamed, Answer as OriginAnswer, OwedAnswer, Part, PartComposition, PartKey, Window};
 pub use panel::{count, inherited, panel, Count, Destination, FoldCounts, Formatting, Inherited, LineCounts, MergeRecords, Original, Panel, PartCounts, Removal, Row, RowKind, Switches, TypeFold};
 pub use price::{Budgets, Price, Shape, Term};
 pub use request::{build, build_unpriced, originals_of, price, reread, AlsoPlaces, Built, Confirmed, End, Entry, EntryHome, Inert, OriginalEntry, Piece, Reread, Request, Restatement, Stretch, Unspellable, WHOLE_FORM_EVERY};
 pub use send::{send, Ack, AckVia, LineageCause, OwnFault, RaceKey, Refusal, Sent, SupersedeCause};
-pub use since::{enumerate_whole, look_again, member_of, not_chosen, published_since, Asked, Beyond, DraftStretch, Look};
+pub use since::{chosen_spans, enumerate_whole, look_again, member_of, not_chosen, Asked, Beyond, DraftStretch, Look};
 
 /// One ispan of permanent content I-addresses — the selection's unit, and a
 /// request's.

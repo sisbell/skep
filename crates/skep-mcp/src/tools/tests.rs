@@ -646,7 +646,8 @@ fn the_dispatch_has_two_kinds_and_is_counted() {
     assert_eq!(Tool::named("publication_price"), Some(Tool::PublicationPrice));
     let price: BTreeSet<&str> = Tool::named("publication_price").and_then(Tool::members).expect("the price's members").iter().copied().collect();
     let open: BTreeSet<&str> = Tool::named("publication_open").and_then(Tool::members).expect("the open's").iter().copied().collect();
-    let count: BTreeSet<&str> = Tool::named("publication_count").and_then(Tool::members).expect("the count's").iter().copied().collect();
+    // A count names the panel it is of; a price has none.
+    let count: BTreeSet<&str> = Tool::named("publication_count").and_then(Tool::members).expect("the count's").iter().copied().filter(|member| *member != "statement").collect();
     assert!(open.is_subset(&price) && count.is_subset(&price), "the price takes the open's members and the count's: {price:?}");
     let frame: BTreeSet<&str> = price.difference(&open.union(&count).copied().collect()).copied().collect();
     assert_eq!(

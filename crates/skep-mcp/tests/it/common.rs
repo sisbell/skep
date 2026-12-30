@@ -915,7 +915,7 @@ impl Launch {
                 }
             });
         }
-        Mcp { child, stdin: Some(stdin), stdout, log, next_id: 0 }
+        Mcp { child, stdin: Some(stdin), stdout, log, next_id: 0, said: None }
     }
 
     /// The adapter run to completion with stdin empty: its output.
@@ -946,9 +946,34 @@ pub struct Mcp {
     /// The adapter's log so far, where the launch was `logged`.
     log: Arc<Mutex<String>>,
     next_id: u64,
+    /// The newest statement of a publication that an answer carried
+    /// ([`Mcp::a_yes`]).
+    said: Option<String>,
 }
 
 impl Mcp {
+    /// A yes is to what the agent was last told: a `publication_confirm` whose
+    /// arguments hold no `statement` is given the newest, where its publication
+    /// still stands. One that is to name none, or another, says so.
+    fn a_yes(&self, tool: &str, mut args: Value) -> Value {
+        if tool == "publication_confirm" && args.get("statement").is_none() {
+            if let Some(statement) = &self.said {
+                args["statement"] = json!(statement);
+            }
+        }
+        args
+    }
+
+    /// Keeps the statement that `answer` carries for the next yes.
+    fn told(&mut self, answer: Value) -> Value {
+        if answer["outcome"] == "acknowledged" {
+            self.said = None;
+        } else if let Some(statement) = answer["statement"].as_str().filter(|_| answer["arm"] != "other_statement") {
+            self.said = Some(statement.to_string());
+        }
+        answer
+    }
+
     pub fn send_line(&mut self, line: &str) {
         let stdin = self.stdin.as_mut().expect("stdin open");
         stdin.write_all(line.as_bytes()).expect("write to adapter");
@@ -1023,15 +1048,18 @@ impl Mcp {
     /// response document, a `refused` refusal, or an apparatus
     /// answer.
     pub fn call_json(&mut self, tool: &str, args: Value) -> Value {
+        let args = self.a_yes(tool, args);
         let (is_error, text) = self.call(tool, args);
         assert!(!is_error, "{tool}: unexpected isError: {text}\n{}", self.log());
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("tool result's text is not JSON ({e}): {text}"))
+        let answer = serde_json::from_str(&text).unwrap_or_else(|e| panic!("tool result's text is not JSON ({e}): {text}"));
+        self.told(answer)
     }
 
     /// tools/call of a publication that the check for secrets stops: what the
     /// agent is told first, in a block of its own, and the answer's JSON, in
     /// the one after it. It is data, as every refusal of a publication is.
     pub fn call_stopped(&mut self, tool: &str, args: Value) -> (String, Value) {
+        let args = self.a_yes(tool, args);
         let v = self.request("tools/call", json!({"name": tool, "arguments": args}));
         let result = &v["result"];
         assert_eq!((result["isError"].as_bool(), result["content"].as_array().map(Vec::len)), (Some(false), Some(2)), "{tool}: data, in two blocks: {v}");

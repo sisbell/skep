@@ -197,11 +197,11 @@ pub enum Tool {
     /// The session is supplied; the shell runs a publication's first steps
     /// and holds its panel.
     PublicationOpen,
-    /// `publication.count(session, switches?, answers?)`, the shell's.
+    /// `publication.count(session, statement?, switches?, answers?)`, the shell's.
     ///
     /// The session is supplied.
     PublicationCount,
-    /// `publication.confirm(session, switches?, answers?)`, the shell's.
+    /// `publication.confirm(session, statement?, switches?, answers?)`, the shell's.
     ///
     /// The session is supplied; the shell composes the one request off the
     /// panel, signs and sends it.
@@ -318,8 +318,8 @@ const ADAPTER_TOOLS: &[(&str, Tool, &[&str])] = &[
     ("held", Tool::Held, &[]),
     ("resolve", Tool::Resolve, &["held", "act"]),
     ("publication_open", Tool::PublicationOpen, &["draft", "also", "doc", "mint", "claim", "selection", "notes", "readable_drafts", "published"]),
-    ("publication_count", Tool::PublicationCount, &["switches", "answers"]),
-    ("publication_confirm", Tool::PublicationConfirm, &["switches", "answers"]),
+    ("publication_count", Tool::PublicationCount, &["statement", "switches", "answers"]),
+    ("publication_confirm", Tool::PublicationConfirm, &["statement", "switches", "answers"]),
     ("publication_cancel", Tool::PublicationCancel, &[]),
     ("publication_standing", Tool::PublicationStanding, &["draft", "doc", "also"]),
     (

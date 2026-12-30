@@ -399,6 +399,9 @@ pub(super) struct Ground {
     pub(super) seen: Arc<Mutex<Vec<Event>>>,
     pub(super) board: String,
     pub(super) session: String,
+    /// The newest statement of a publication that each session was told
+    /// ([`Ground::call`]).
+    said: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 pub(super) fn ground(dir: &TempDir, sd: &Skepd) -> Ground {
@@ -472,6 +475,16 @@ fn copied_store(dir: &TempDir, name: &str) -> PathBuf {
     copy
 }
 
+/// Returns an answer that a statement goes by without its two names, each held to
+/// be there: for a test that holds all the rest of it.
+fn but_its_names(answer: &Value) -> Value {
+    let mut rest = answer.clone();
+    for name in ["statement", "draft"] {
+        assert!(rest.as_object_mut().and_then(|members| members.remove(name)).is_some_and(|name| name.is_string()), "`{name}`: {answer}");
+    }
+    rest
+}
+
 /// Returns `shell`'s log beside the feed thread's `/health` reads.
 ///
 /// A signed session's probe reads `/health` on a clock of its own (skep
@@ -539,7 +552,7 @@ fn open_ground_at(origin: &str, store: &Path, arm: ArmConfig, principal: u64) ->
     let _answerer = answer_moments(shell.subscribe(), Arc::clone(&shell.pending), Arc::clone(&seen));
     let board = shell.call("boards", &json!({})).unwrap()[0]["board"].as_str().unwrap().to_string();
     let session = shell.call("session", &json!({"board": board})).unwrap()["session"].as_str().unwrap().to_string();
-    Ground { shell, seen, board, session }
+    Ground { shell, seen, board, session, said: Mutex::default() }
 }
 
 impl Ground {
@@ -571,8 +584,25 @@ impl Ground {
         d
     }
 
-    pub(super) fn call(&self, name: &str, args: Value) -> Result<Value, Refusal> {
-        self.shell.call(name, &args)
+    /// Makes the call. A yes is to what its session was last told, as a page's is:
+    /// a `publication.confirm` whose arguments hold no `statement` is given the
+    /// newest that a call of this ground was answered with, where its publication
+    /// still stands. One that is to name none, or another, says so.
+    pub(super) fn call(&self, name: &str, mut args: Value) -> Result<Value, Refusal> {
+        let session = args["session"].as_str().unwrap_or_default().to_string();
+        if name == "publication.confirm" && args.get("statement").is_none() {
+            if let Some(statement) = self.said.lock().unwrap().get(&session) {
+                args["statement"] = json!(statement);
+            }
+        }
+        let answer = self.shell.call(name, &args)?;
+        let mut said = self.said.lock().unwrap();
+        if name == "publication.cancel" || answer["outcome"] == "acknowledged" || (name == "merge.land" && answer["outcome"] == "landed") {
+            said.remove(&session);
+        } else if let Some(statement) = answer["statement"].as_str().filter(|_| answer["arm"] != "other_statement") {
+            said.insert(session, statement.to_string());
+        }
+        Ok(answer)
     }
 
     /// The `publication` events seen so far, their states in order.
@@ -785,7 +815,7 @@ fn the_family_publishes_a_drafts_links_and_answers_as_data() {
     assert_eq!((again["windows"].clone(), again.get("hold")), (json!([]), None), "{again}");
     let inert = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("PublicationRefused", &inert);
-    assert_eq!(inert, json!({"outcome": "refused", "arm": "inert", "inert": "unchanged"}));
+    assert_eq!(inert, json!({"outcome": "refused", "arm": "inert", "inert": "unchanged", "member": member, "doc": edition}), "the version that holds it all is named");
     assert_eq!(g.states_once(3).last().map(String::as_str), Some("refused"));
     // The cancel, twice.
     assert_eq!(g.call("publication.cancel", json!({"session": g.session})).unwrap(), json!({}));
@@ -1670,7 +1700,7 @@ fn version_one_landing_between_a_first_drafts_open_and_its_confirm_is_restated_a
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("re-stated, never refused: {r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "standing": "superseded_first"}), "the standing moved alone");
+    assert_eq!(but_its_names(&restated), json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "standing": "superseded_first"}), "the standing moved alone");
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.states_once(1), ["restated"], "{:?}", g.states());
     let daughter = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -1712,7 +1742,7 @@ fn a_siblings_shot_between_the_open_and_the_confirm_is_restated_and_nothing_land
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "standing": "behind", "head": format!("{edition}.2")}), "the standing moved alone, the head it stands behind named");
+    assert_eq!(but_its_names(&restated), json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "standing": "behind", "head": format!("{edition}.2")}), "the standing moved alone, the head it stands behind named");
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.states_once(3), ["sent", "acknowledged", "restated"], "{:?}", g.states());
     let daughter = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -1791,7 +1821,7 @@ fn the_standing_is_read_alone_and_names_the_head() {
     let before = g.position();
     let restated = confirm(&g);
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "standing": "behind", "head": e3}), "the head moved alone, re-stated");
+    assert_eq!(but_its_names(&restated), json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "standing": "behind", "head": e3}), "the head moved alone, re-stated");
     assert_eq!(g.position(), before, "nothing sent");
     let daughter = confirm(&g);
     let e11 = format!("{e1}.1");
@@ -1925,7 +1955,7 @@ fn a_moved_base_at_an_unmoved_standing_is_restated_and_the_next_confirm_sends_ag
     let confirm = || g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let restated = confirm();
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "base": e2, "not_chosen": [{"ordinal": 1, "width": 6, "origin": edition}, {"ordinal": 13, "width": 19, "origin": edition}]}), "the base moved alone, at_head both times, and a part was chosen");
+    assert_eq!(but_its_names(&restated), json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "base": e2, "not_chosen": [{"ordinal": 1, "width": 6, "origin": edition}, {"ordinal": 13, "width": 19, "origin": edition}]}), "the base moved alone, at_head both times, and a part was chosen");
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.states_once(3), ["sent", "acknowledged", "restated"], "{:?}", g.states());
     // Confirmed again: sent against the base the re-read named.
@@ -1969,7 +1999,7 @@ fn a_base_moved_by_its_extent_alone_is_re_stated() {
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "base": e1}), "the extent moved alone: the same member, the record's new count");
+    assert_eq!(but_its_names(&restated), json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [], "base": e1}), "the extent moved alone: the same member, the record's new count");
     assert_eq!(g.position(), before, "nothing sent");
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
     let e2 = format!("{edition}.2");
@@ -2043,7 +2073,7 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     let before = g.position();
     let first = confirm(&g);
     crate::shapes::assert_declared("Restated", &first);
-    assert_eq!(first, restated(&e1, Some("at_head")), "the base moved, the standing typed against it");
+    assert_eq!(but_its_names(&first), restated(&e1, Some("at_head")), "the base moved, the standing typed against it");
     assert_eq!(g.position(), before, "nothing sent");
     unchanged(confirm(&g));
     assert_eq!(g.position(), before, "nothing sent");
@@ -2057,7 +2087,7 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     assert_eq!(confirm(&second)["member"].as_str(), Some(e2.as_str()), "the second device publishes D's whole draft again");
     let before = g.position();
     let later = confirm(&g);
-    assert_eq!(later, restated(&e2, None), "the standing at_head both times, the base moved alone");
+    assert_eq!(but_its_names(&later), restated(&e2, None), "the standing at_head both times, the base moved alone");
     assert_eq!(g.position(), before, "nothing sent");
     unchanged(confirm(&g));
     assert_eq!(g.position(), before, "nothing sent");
@@ -2076,7 +2106,7 @@ fn a_whole_draft_panel_re_takes_the_draft_when_its_base_moves() {
     second.shell.shutdown();
     let before = g.position();
     let part = confirm(&g);
-    assert_eq!(part, restated(&e3, None), "at_head both times; the re-take's ispans read as no placement difference");
+    assert_eq!(but_its_names(&part), restated(&e3, None), "at_head both times; the re-take's ispans read as no placement difference");
     assert_eq!(g.position(), before, "nothing sent");
     let acked = confirm(&g);
     let e4 = format!("{edition}.4");
@@ -2124,7 +2154,7 @@ fn a_held_selection_the_draft_has_wholly_left_is_re_stated_and_then_refused() {
     let before = g.position();
     let restated = confirm(&g).unwrap_or_else(|r| panic!("{r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": "absent"}], "base": e2, "not_chosen": [{"ordinal": 1, "width": 25, "origin": edition}]}), "the held ispan gone, its base moved, the standing at_head both times, and a part was chosen");
+    assert_eq!(but_its_names(&restated), json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": "absent"}], "base": e2, "not_chosen": [{"ordinal": 1, "width": 25, "origin": edition}]}), "the held ispan gone, its base moved, the standing at_head both times, and a part was chosen");
     assert_eq!(g.position(), before, "nothing sent");
     let refused = confirm(&g).unwrap_err();
     assert_eq!((refused.name(), refused.to_value()["index"].as_u64()), ("selection_not_arranged", Some(0)), "{refused}");
@@ -2288,7 +2318,7 @@ fn an_ispan_arranged_at_a_second_place_since_the_panel_is_re_stated_and_lands_at
     let before = g.position();
     let restated = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("re-stated, never refused: {r}"));
     crate::shapes::assert_declared("Restated", &restated);
-    assert_eq!(restated, json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": {"places": [1, 5]}}], "added": [{"ordinal": 5, "width": 4, "origin": draft}]}), "the ispan re-stated at both places, the second told as added");
+    assert_eq!(but_its_names(&restated), json!({"outcome": "restated", "left": [], "superseded": [], "came": [], "removals_undone": [], "removals_came": [], "selection": [{"ispan": 0, "placement": {"places": [1, 5]}}], "added": [{"ordinal": 5, "width": 4, "origin": draft}]}), "the ispan re-stated at both places, the second told as added");
     assert_eq!(g.position(), before, "nothing sent");
     assert_eq!(g.states_once(1), ["restated"], "{:?}", g.states());
     let acked = g.call("publication.confirm", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
@@ -2876,6 +2906,7 @@ fn a_price_with_no_panel_keys_as_the_count_does_and_leaves_every_panel_as_it_sto
         args["session"] = json!(g.session);
         g.call("publication.count", args).unwrap_or_else(|r| panic!("{r}"))
     };
+    let count = || but_its_names(&count());
     let counted = count();
     assert_eq!(under["price"], counted["price"], "under the switches and the answers, the count's price");
     assert_eq!((under["price"]["lists"][2].as_u64(), counted["count"]["l"].as_u64()), (Some(1), Some(1)), "the premise: the note's link priced and counted: {counted}");
@@ -2890,10 +2921,11 @@ fn a_price_with_no_panel_keys_as_the_count_does_and_leaves_every_panel_as_it_sto
     // Held behind another draft's panel: as it stood there too.
     let other = g.draft("another module");
     g.call("publication.open", json!({"session": g.session, "draft": other, "mint": "1.0.1", "readable_drafts": [other], "published": []})).unwrap_or_else(|r| panic!("{r}"));
-    let standing = g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}"));
+    let unkeyed_count = || but_its_names(&g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}")));
+    let standing = unkeyed_count();
     price(with(json!({"selection": part})));
     price(with(keyed.clone()));
-    assert_eq!(g.call("publication.count", json!({"session": g.session})).unwrap_or_else(|r| panic!("{r}")), standing, "the panel standing before the held one answers as before");
+    assert_eq!(unkeyed_count(), standing, "the panel standing before the held one answers as before");
     let reopened = g.call("publication.open", inputs.clone()).unwrap_or_else(|r| panic!("{r}"));
     assert!(reopened["hold"]["since"].is_u64(), "the held panel re-opened as held, never composed afresh: {reopened}");
     assert!(reopened["rows"].as_array().unwrap().iter().any(|row| row["home"] == notes), "its answers kept, the counterpart still offering the note's row: {}", reopened["rows"]);

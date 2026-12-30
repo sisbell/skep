@@ -70,6 +70,7 @@ mod changes;
 mod classes;
 mod door;
 mod follow;
+mod gone_out;
 mod held;
 mod history;
 mod merge;

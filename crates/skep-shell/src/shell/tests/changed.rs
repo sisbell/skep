@@ -16,31 +16,31 @@ use super::publication::{a_token, another_hand, published_ground, relayed_ground
 use super::*;
 
 /// The account every draft here is of.
-const OWN: &str = "1.0.1";
+pub(super) const OWN: &str = "1.0.1";
 
 /// Returns every word of a document, in order, `?` for one that is withheld.
-fn words(g: &Ground, doc: &str) -> String {
+pub(super) fn words(g: &Ground, doc: &str) -> String {
     let read = g.op(frames::retrieve_v(doc, 1, 1_000));
     read["items"].as_array().into_iter().flatten().map(|i| i["content"].as_str().unwrap_or("?")).collect()
 }
 
-fn insert(g: &Ground, doc: &str, at: usize, text: &str) {
+pub(super) fn insert(g: &Ground, doc: &str, at: usize, text: &str) {
     g.op(json!({"op": "insert", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "values": [text], "as_of": g.position()}));
 }
 
-fn delete(g: &Ground, doc: &str, at: usize, width: usize) {
+pub(super) fn delete(g: &Ground, doc: &str, at: usize, width: usize) {
     g.op(json!({"op": "delete", "doc": doc, "p": {"subspace": "1", "ordinal": at.to_string()}, "width": width.to_string(), "as_of": g.position()}));
 }
 
 /// Puts `width` words of `source`, from `from` on, into `doc` at `at`, as they are
 /// quoted: by their own addresses.
-fn copy(g: &Ground, doc: &str, at: usize, source: &str, from: usize, width: usize) {
+pub(super) fn copy(g: &Ground, doc: &str, at: usize, source: &str, from: usize, width: usize) {
     g.op(json!({"op": "copy", "doc": doc, "at": {"subspace": "1", "ordinal": at.to_string()}, "specs": [{"source": source, "span": {"start": format!("1.{from}"), "width": format!("0.{width}")}}], "as_of": g.position()}));
 }
 
 /// Opens the publication of `draft` in `form`, `doc` or `mint` with a `selection`
 /// where one is chosen.
-fn open(g: &Ground, draft: &str, form: Value) -> Value {
+pub(super) fn open(g: &Ground, draft: &str, form: Value) -> Value {
     let mut args = json!({"session": g.session, "draft": draft, "readable_drafts": [], "published": []});
     args.as_object_mut().unwrap().extend(form.as_object().unwrap().clone());
     let panel = g.call("publication.open", args).unwrap_or_else(|r| panic!("{r}"));
@@ -51,12 +51,12 @@ fn open(g: &Ground, draft: &str, form: Value) -> Value {
     panel
 }
 
-fn confirm(g: &Ground) -> Value {
+pub(super) fn confirm(g: &Ground) -> Value {
     answered(g, json!({}))
 }
 
 /// Confirms the standing publication with `answers`, the answer held to its shape.
-fn answered(g: &Ground, answers: Value) -> Value {
+pub(super) fn answered(g: &Ground, answers: Value) -> Value {
     let answer = g.call("publication.confirm", json!({"session": g.session, "answers": answers})).unwrap_or_else(|r| panic!("{r}"));
     let shape = match answer["outcome"].as_str() {
         Some("acknowledged") => "Acknowledged",
@@ -69,7 +69,7 @@ fn answered(g: &Ground, answers: Value) -> Value {
 
 /// Confirms where the answer has to be a re-statement, nothing sent.
 #[track_caller]
-fn restated(g: &Ground, answers: Value) -> Value {
+pub(super) fn restated(g: &Ground, answers: Value) -> Value {
     let before = g.position();
     let answer = answered(g, answers);
     assert_eq!((answer["outcome"].as_str(), g.position()), (Some("restated"), before), "told, and nothing sent: {answer}");
@@ -78,7 +78,7 @@ fn restated(g: &Ground, answers: Value) -> Value {
 
 /// Confirms where the answer has to be the acknowledgment, and answers it.
 #[track_caller]
-fn published(g: &Ground) -> Value {
+pub(super) fn published(g: &Ground) -> Value {
     let answer = confirm(g);
     assert_eq!(answer["outcome"].as_str(), Some("acknowledged"), "{answer}");
     answer
@@ -86,7 +86,7 @@ fn published(g: &Ground) -> Value {
 
 /// The stretches that `member` of an answer names, each by its place and its width;
 /// none where the answer has no such member.
-fn told(answer: &Value, member: &str) -> Vec<(u64, u64)> {
+pub(super) fn told(answer: &Value, member: &str) -> Vec<(u64, u64)> {
     for stretch in answer[member].as_array().into_iter().flatten() {
         crate::shapes::assert_declared("DraftStretch", stretch);
     }
@@ -94,7 +94,7 @@ fn told(answer: &Value, member: &str) -> Vec<(u64, u64)> {
 }
 
 /// The versions published from the draft `d`, by the board's own feed.
-fn publications(g: &Ground, d: &str) -> usize {
+pub(super) fn publications(g: &Ground, d: &str) -> usize {
     let entry = g.shell.sessions.get(&g.session).unwrap();
     changes_under(&entry.board, &entry.token, d, 0).iter().filter(|row| row["op"] == "publish").count()
 }
@@ -292,9 +292,10 @@ fn an_answer_at_a_quoted_passage_is_taken_for_no_other() {
 
 /// A first publication whose answer was lost, of a draft's own words and of one that
 /// holds nothing but a quotation, whose words the publication gives no new address:
-/// the next confirm finds it, names it, and makes no second page, nor does any later
-/// one, whatever the draft gained or lost since. What it gained goes out as the next
-/// version, by an opening that names the document.
+/// the next confirm finds it and names it, as its own acknowledgment where the words
+/// have a record and else as the page that the draft went out as. No later opening
+/// makes a second page, whatever the draft gained or lost since. What it gained goes
+/// out as the next version, by an opening that names the document.
 #[test]
 fn a_first_publication_whose_answer_was_lost_is_never_made_twice() {
     let dir = TempDir::new().unwrap();
@@ -312,10 +313,18 @@ fn a_first_publication_whose_answer_was_lost_is_never_made_twice() {
         let lost = g.call("publication.confirm", json!({"session": g.session})).unwrap_err();
         assert_eq!(lost.name(), "unreachable", "{lost}");
         relay.up();
+        let first = confirm(&g);
+        let found = (first["outcome"].as_str(), first["via"].as_str(), first["arm"].as_str());
+        assert_eq!(found, if quoted { (Some("refused"), None, Some("already_published")) } else { (Some("acknowledged"), Some("records"), None) }, "quoted {quoted}: {first}");
+        let page = first["member"].clone();
+        if !quoted {
+            open(&g, &d, json!({"mint": OWN}));
+        }
         let found = |lacks: &[(u64, u64)]| {
             let refused = confirm(&g);
+            assert_eq!(refused["member"], page, "quoted {quoted}: {refused}");
             assert_eq!((refused["arm"].as_str(), refused["own"].as_bool(), told(&refused, "lacks")), (Some("already_published"), Some(true), lacks.to_vec()), "quoted {quoted}: {refused}");
-            crate::shapes::assert_declared("AlreadyPublished", &json!({"member": refused["member"], "doc": refused["doc"], "own": refused["own"], "lacks": refused["lacks"]}));
+            crate::shapes::assert_declared("AlreadyPublished", &json!({"member": refused["member"], "doc": refused["doc"], "own": refused["own"], "lacks": refused["lacks"], "ways": refused["ways"]}));
             refused["doc"].as_str().unwrap().to_string()
         };
         found(&[]);

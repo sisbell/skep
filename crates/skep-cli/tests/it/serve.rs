@@ -144,6 +144,9 @@ struct Provider {
     port: u16,
     secret: String,
     talk: Arc<Mutex<String>>,
+    /// The newest statement of a publication that an answer carried
+    /// ([`Provider::call`]).
+    said: Mutex<Option<String>>,
 }
 
 impl Provider {
@@ -198,7 +201,7 @@ impl Provider {
                 }
                 panic!("skep-dev serve stopped before serving (exit {status}):\n{said}");
             }
-            let provider = Provider { child, stdin, port, secret, talk };
+            let provider = Provider { child, stdin, port, secret, talk, said: Mutex::default() };
             let deadline = Instant::now() + Duration::from_secs(30);
             while provider.get("/bridge/log").0 != 200 {
                 assert!(Instant::now() < deadline, "the provider's port did not answer:\n{}", provider.talk());
@@ -227,7 +230,27 @@ impl Provider {
     }
 
     /// `POST /bridge/<call>` with the admission headers: the answer object.
-    fn call(&self, name: &str, args: Value) -> Value {
+    ///
+    /// A page's yes is to what it was last told: a `publication.confirm` whose
+    /// arguments hold no `statement` is given the newest that an answer carried,
+    /// where its publication still stands.
+    fn call(&self, name: &str, mut args: Value) -> Value {
+        if name == "publication.confirm" && args.get("statement").is_none() {
+            if let Some(statement) = &*self.said.lock().unwrap() {
+                args["statement"] = json!(statement);
+            }
+        }
+        let answer = self.post(name, args);
+        let said = &answer["result"];
+        if name == "publication.cancel" || said["outcome"] == "acknowledged" {
+            *self.said.lock().unwrap() = None;
+        } else if let Some(statement) = said["statement"].as_str().filter(|_| said["arm"] != "other_statement") {
+            *self.said.lock().unwrap() = Some(statement.to_string());
+        }
+        answer
+    }
+
+    fn post(&self, name: &str, args: Value) -> Value {
         let (status, _, body) = self.request("POST", &format!("/bridge/{name}"), &self.headers(), args.to_string().as_bytes());
         assert_eq!(status, 200, "{name}: {}", String::from_utf8_lossy(&body));
         serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{name}: not JSON ({e}): {}", String::from_utf8_lossy(&body)))
@@ -1110,7 +1133,7 @@ fn f5b_the_publication_family_over_the_bridge() {
     let again = signed.result("publication.open", inputs);
     assert_eq!(again["windows"], json!([]), "{again}");
     let inert = signed.result("publication.confirm", json!({"session": session}));
-    assert_eq!(inert, json!({"outcome": "refused", "arm": "inert", "inert": "unchanged"}));
+    assert_eq!(inert, json!({"outcome": "refused", "arm": "inert", "inert": "unchanged", "member": member, "doc": edition}));
     // The cancel, twice; then no panel.
     assert_eq!(signed.result("publication.cancel", json!({"session": session})), json!({}));
     assert_eq!(signed.result("publication.cancel", json!({"session": session})), json!({}));

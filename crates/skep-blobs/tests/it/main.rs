@@ -28,6 +28,11 @@ pub const HORIZON_MS: u64 = 7 * INTERVAL_MS;
 pub const INTERVAL: Duration = Duration::from_millis(INTERVAL_MS);
 pub const HORIZON: Duration = Duration::from_millis(HORIZON_MS);
 
+/// How long an act that must not wait is waited for. The wait ends with the
+/// act's answer, so only an act that hangs reaches the bound; a disk with other
+/// work takes seconds over one fsync, and is no hang.
+pub const A_HANG: Duration = Duration::from_secs(120);
+
 /// A fresh store at `root`, opened at `now`.
 pub fn open(root: &Path, now: u64) -> Store {
     Store::open(root, HORIZON, now).expect("the store opens")

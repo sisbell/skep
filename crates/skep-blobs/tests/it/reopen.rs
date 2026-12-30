@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use skep_blobs::{BlobError, ExpiryFailed, HashFunction, LeaseState, Step, Store, UploadId};
 
-use crate::{every_deposit_unplaced, hex_of, open, put_whole, standing, HORIZON, HORIZON_MS, INTERVAL, INTERVAL_MS};
+use crate::{every_deposit_unplaced, hex_of, open, put_whole, standing, HORIZON, HORIZON_MS, INTERVAL, INTERVAL_MS, A_HANG};
 
 /// THE INSPECTION READS THE STORES AS THEY STAND (M-I5 (e); `Store::inspect`:
 /// "reconciles nothing, compacts nothing, sweeps nothing, fsyncs nothing,
@@ -1131,7 +1131,7 @@ fn the_inspection_refuses_what_the_open_refuses_and_never_hangs() {
     std::thread::spawn(move || {
         let _ = tx.send(Store::inspect(&root).map(drop).map_err(|e| (e.kind(), e.to_string())));
     });
-    let inspected = rx.recv_timeout(Duration::from_secs(5)).expect("the inspection answers inside a bounded wait");
+    let inspected = rx.recv_timeout(A_HANG).expect("the inspection answers inside a bounded wait");
     let (kind, message) = inspected.expect_err("a FIFO refuses the inspection");
     assert_eq!(kind, std::io::ErrorKind::InvalidData, "{message}");
     assert!(message.contains("blobs/leases.log is a special file"), "named: {message}");
@@ -1157,7 +1157,7 @@ fn a_special_file_at_a_name_open_acts_on_fails_the_open_and_never_hangs_it() {
     std::thread::spawn(move || {
         let _ = tx.send(Store::open(&root, HORIZON, 1).map(drop).map_err(|e| (e.kind(), e.to_string())));
     });
-    let opened = rx.recv_timeout(Duration::from_secs(5)).expect("the open answers inside a bounded wait");
+    let opened = rx.recv_timeout(A_HANG).expect("the open answers inside a bounded wait");
     let (kind, message) = opened.expect_err("a FIFO fails the open");
     assert_eq!(kind, std::io::ErrorKind::InvalidData, "{message}");
     assert!(message.contains("blobs/leases.log is a special file"), "named: {message}");
@@ -1183,7 +1183,7 @@ fn the_upload_logs_door_walks_before_it_reads_and_never_hangs() {
     std::thread::spawn(move || {
         let _ = tx.send(Store::refuse_uploads_of_another_function(&root).map_err(|e| (e.kind(), e.to_string())));
     });
-    let answered = rx.recv_timeout(Duration::from_secs(5)).expect("the door answers inside a bounded wait");
+    let answered = rx.recv_timeout(A_HANG).expect("the door answers inside a bounded wait");
     let (kind, message) = answered.expect_err("a FIFO refuses the door");
     assert_eq!(kind, std::io::ErrorKind::InvalidData, "{message}");
     assert!(message.contains("blobs/uploads.log is a special file"), "named: {message}");

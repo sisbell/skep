@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use skep_blobs::{BlobError, HashFunction, LeaseState, Step, Stream};
 
-use crate::{every_deposit_unplaced, hex_of, open, panic_message, put_whole, standing, INTERVAL, INTERVAL_MS};
+use crate::{every_deposit_unplaced, hex_of, open, panic_message, put_whole, standing, INTERVAL, INTERVAL_MS, A_HANG};
 
 /// THE ORDER, STEP BY STEP (M-I5 (a)): for every step of the finish, a
 /// finish that FAILS at that step — the seeded injection, one trial per
@@ -247,7 +247,7 @@ fn a_hold_parks_its_own_finish_and_nothing_else() {
         s.spawn(move || tx.send(store.unlink_asides().map_err(|e| e.to_string())));
         // No assertion while the finish is held: a failed one would leave it
         // parked, the scope waiting on it.
-        let unlinked = rx.recv_timeout(Duration::from_secs(5));
+        let unlinked = rx.recv_timeout(A_HANG);
         resumed.wait();
         (unlinked, finishing.join())
     });
@@ -293,7 +293,7 @@ fn a_held_finish_keeps_no_other_uploads_acts_waiting() {
         });
         // No assertion while the finish is held: a failed one would leave it
         // parked, the scope waiting on it.
-        let others = rx.recv_timeout(Duration::from_secs(5));
+        let others = rx.recv_timeout(A_HANG);
         resumed.wait();
         (others, finishing.join())
     });

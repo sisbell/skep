@@ -40,10 +40,10 @@ use skep_identity::{Enrollment, Fingerprint};
 use skepd::MediaOptions;
 
 use super::*;
-use crate::common::{bare, board, claim, keyed_sub_account, keygen, origin_of, spawn_with, wire_delegate, wire_enroll, wire_home, wire_session, Shared};
+use crate::common::{bare, board, claimed_dir, claimed_dir_of_its_own, keyed_sub_account, origin_of, spawn_with, wire_delegate, wire_enroll, wire_home, wire_session, Shared};
 
 mod answers;
-mod beside;
+pub(super) mod beside;
 mod keys;
 mod public;
 mod told;
@@ -211,12 +211,18 @@ impl Bench {
     }
 
     pub(super) fn taking(media: MediaOptions) -> Bench {
-        let dir = tempfile::tempdir().expect("a temp dir");
+        Bench::over(claimed_dir(), media)
+    }
+
+    /// A bench over a board that shares nothing with another's: two copies of
+    /// one share its term, and with it what tells one board from another.
+    pub(super) fn of_its_own() -> Bench {
+        Bench::over(claimed_dir_of_its_own(), MediaOptions::default())
+    }
+
+    fn over((dir, store, fp): (TempDir, FileStore, Fingerprint), media: MediaOptions) -> Bench {
         let daemon = spawn_with(&dir.path().join("board"), true, media);
         let plain = board(daemon.port());
-        let store = FileStore::open(dir.path().join("store"));
-        let fp = keygen(&store, "notebook");
-        claim(&plain, &store, &dir.path().join("anchors"));
         let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
         let bare = bare(&plain, 1);
         Bench { device, fp, bare, daemon: Some(daemon), dir }
@@ -240,13 +246,13 @@ impl Bench {
     }
 
     pub(super) fn board(&self) -> Board {
-        Board::new(self.origin(), PlainHttp::new())
+        Board::new(self.origin(), PlainHttp::patient())
     }
 
     /// Returns a board over a wire that `judge` judges, with what goes over it.
     pub(super) fn wired(&self, judge: Judge) -> (Board, Shared<Went>) {
         let went: Shared<Went> = Shared::default();
-        (Board::new(self.origin(), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(judge), garbled: Default::default() }), went)
+        (Board::new(self.origin(), Wire { inner: PlainHttp::patient(), went: went.clone(), judge: Mutex::new(judge), garbled: Default::default() }), went)
     }
 
     /// Makes a folder of these files beside the board.
@@ -828,7 +834,7 @@ fn an_import_that_a_check_refuses_sends_nothing_and_leaves_the_folder_as_it_was(
     let unclaimed = tempfile::tempdir().expect("a temp dir");
     let daemon = spawn_with(unclaimed.path(), true, MediaOptions::default());
     let went: Shared<Went> = Shared::default();
-    let board = Board::new(origin_of(daemon.port()), Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
+    let board = Board::new(origin_of(daemon.port()), Wire { inner: PlainHttp::patient(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
     // With what a claim needs ahead of it, both by the store that the line names.
     let by_a_store = Wanted { settings: Settings { dir: Some("/keys".into()), ..Settings::default() }, ..wanted.clone() };
     let claims = format!("`skep claim --board {} --dir /keys` claims it, once a key stands in your key store: `skep keygen --dir /keys` makes one", origin_of(daemon.port()));
@@ -1091,7 +1097,7 @@ fn a_second_run_in_a_folder_waits_for_the_first_and_writes_nothing_till_then() {
             });
             at_work.1.recv().expect("the first run writes");
             let went: Shared<Went> = Shared::default();
-            let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
+            let two = Board::new(origin, Wire { inner: PlainHttp::patient(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
             let go_on = go_on.0;
             let mut waited = Waits { hand: Hand::holding(device, 1), go_on: Some(go_on), went: went.clone(), then: 0, meanwhile: None };
             let second = import(Some(&two), &wanted, &mut WaitsAt { waits: &mut waited, board: &two, session: None }, &System);
@@ -1239,7 +1245,7 @@ fn a_plan_made_again_after_a_wait_is_shown_again_where_it_differs() {
             });
             at_work_rx.recv().expect("the first run writes");
             let went: Shared<Went> = Shared::default();
-            let two = Board::new(origin, Wire { inner: PlainHttp::new(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
+            let two = Board::new(origin, Wire { inner: PlainHttp::patient(), went: went.clone(), judge: Mutex::new(passes()), garbled: Default::default() });
             let at = folder.join("a.txt");
             let text = format!("one\n{token}\n");
             // The first run ends, and only then is the file another one.
@@ -1830,7 +1836,7 @@ fn a_file_that_is_not_read_back_in_time_stops_the_import_to_be_gone_on_with() {
     let bench = Bench::new();
     let folder = bench.folder("slow", &[("a.txt", b"one\n"), ("x.bin", &binary(300, 7))]);
     let runs = |wanted: &Wanted, gives: Gives| {
-        let board = Board::new(bench.origin(), Reads(PlainHttp::new(), gives, Mutex::new(0)));
+        let board = Board::new(bench.origin(), Reads(PlainHttp::patient(), gives, Mutex::new(0)));
         let mut hand = Hand::of(&bench);
         let answer = import(Some(&board), wanted, &mut hand.at(&board), &System);
         answer
@@ -2273,7 +2279,7 @@ fn one_folder_is_given_the_same_state_on_two_boards() {
     let (holds, statement) = (one.holds(first.tree.as_deref().expect("a tree")), said(&one, &first));
     assert!(statement.to_string().contains("first_import"), "{statement}");
     // Its record is of the first board, and a folder is one tree's.
-    let two = Bench::new();
+    let two = Bench::of_its_own();
     let (refused, went) = two.made(&look_at(&folder));
     assert!(refused.ending == Ending::Refused && refused.said[0].contains("on another board"), "{:?}", refused.said);
     sent_nothing(&refused, &went);

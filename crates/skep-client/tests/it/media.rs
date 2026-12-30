@@ -521,7 +521,14 @@ fn play(vector: &Value, pins: &Value) {
                 let whole = scene.sent[&upload].clone();
                 scene.judge(step, &at, default_limit, answer(stream), &whole);
             }
-            "clock" => hooks.advance_media_clock_ms(s.as_u64().expect("milliseconds")),
+            "clock" => {
+                // The pass that the daemon makes by itself as it starts judges the
+                // leases by the clock it started at.
+                while hooks.prune_passes_completed() == 0 {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                hooks.advance_media_clock_ms(s.as_u64().expect("milliseconds"))
+            }
             "limits" => hooks
                 .install_media_limits(s["per_account"].as_u64(), s["venue_total"].as_u64(), s["lease_interval_ms"].as_u64(), s["per_file_cap"].as_u64(), s["address"].as_str().map(str::to_string))
                 .unwrap_or_else(|refused| panic!("{at}: {refused}")),

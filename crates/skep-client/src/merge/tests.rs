@@ -809,6 +809,14 @@ fn three_sides_moves_fold_in_the_order_listed() {
     );
 }
 
+/// How long this thread has computed so far: what a bound on an algorithm's
+/// steps is held to, which the machine's other work moves far less than the
+/// time on the wall.
+fn computed() -> std::time::Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+
 /// Two reorders into one slot compose in time quadratic in the survivors
 /// they move (§2 R4 (iii)).
 ///
@@ -828,9 +836,9 @@ fn two_reorders_into_one_slot_compose_in_quadratic_time() {
     head.push(base[N - 1].clone());
     let mut daughter = vec![base[N - 1].clone()];
     daughter.extend(base[..N - 1].iter().cloned());
-    let began = std::time::Instant::now();
+    let began = computed();
     let c = compose(&base, &two(head, daughter));
-    let took = began.elapsed();
+    let took = computed() - began;
     assert_eq!(ispans(&c), base.iter().rev().cloned().collect::<Vec<_>>(), "the base reversed");
     assert_eq!(kinds(&c), vec![]);
     assert!(took < std::time::Duration::from_secs(2), "composed in {took:?}");
@@ -839,7 +847,7 @@ fn two_reorders_into_one_slot_compose_in_quadratic_time() {
 /// A quote both sides hold at one spot composes in time about linear in
 /// its words: both sides place the same 6,000 one-position ispans of `Z`
 /// between `D·1` and `D·2`, and the quote is kept once with no gap, in a
-/// debug build well inside 2 s. What each shared word's keeping reads of
+/// debug build well inside 2 s of computing. What each shared word's keeping reads of
 /// its stretches and its spot is read once for them all (the mutant that
 /// asks again, for every word, whether each holder orders the spot's words
 /// otherwise, and where in its stretch the word stands, reads every word
@@ -849,9 +857,9 @@ fn a_quote_both_sides_hold_at_one_spot_composes_in_linear_time() {
     const W: u64 = 6000;
     let quote = (0..W).map(|i| Ispan::new(z(), 2 * i + 1, 1));
     let side: Vec<Ispan> = std::iter::once(rd(1, 1)).chain(quote).chain([rd(2, 1)]).collect();
-    let began = std::time::Instant::now();
+    let began = computed();
     let c = compose(&[rd(1, 2)], &two(side.clone(), side.clone()));
-    let took = began.elapsed();
+    let took = computed() - began;
     assert_eq!(ispans(&c), side, "the quote kept once");
     assert_eq!(kinds(&c), vec![]);
     assert!(took < std::time::Duration::from_secs(2), "composed in {took:?}");

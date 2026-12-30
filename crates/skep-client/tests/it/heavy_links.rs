@@ -2,11 +2,20 @@
 //! SP-14), against the real daemon. Any account on a board may write, in a
 //! published document of its own, a link that a search for another account's
 //! credential records answers and whose value no answer carries. Each walk
-//! that reads those records runs to its end beside three of them: the
+//! that reads those records runs to its end beside one or two of them: the
 //! recovery on its lost and its stolen arm, a retirement, a rotation, a
 //! handoff under the giver's anchor and a hire in the place of an agent. And
 //! so do the two walks that read a supersession trail, beside such a claim
 //! from the old enrollment's link.
+//!
+//! Such a link is of one of three kinds, by the types that a search finds it by
+//! (`types_beside_a_credentials`), and is a frame of megabytes to sign, to
+//! judge and to weigh. The walks read an account's records by one function, so
+//! each kind stands beside some walk and none beside all: beneath the
+//! enrollment's type and beneath the retirement's, beside the recovery, which
+//! asks both searches; the enrollment's beside another, beside the retirement
+//! and the rotation; and beneath the enrollment's, beside the handoff and the
+//! hire.
 
 use std::path::PathBuf;
 
@@ -25,7 +34,7 @@ use skep_client::store::FileStore;
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{anchor_file, assert_too_heavy, board, claim, entry_of, fp_of, key_file, keygen, long_addresses, patient_board, plant_heavy_links, spawn, types_beside_a_credentials, wire_enroll, wire_link, wire_session};
+use crate::common::{anchor_file, assert_too_heavy, board, claimed_in, entry_of, fp_of, key_file, keygen, long_addresses, patient_board, plant_heavy_links, types_beside_a_credentials, wire_enroll, wire_link, wire_session};
 
 /// The person's account, and its home.
 const ACCOUNT: &str = "1.0.1";
@@ -44,11 +53,8 @@ struct Rig {
 impl Rig {
     fn new() -> Rig {
         let dir = tempfile::tempdir().expect("tempdir");
-        let sd = spawn(&dir.path().join("board"), false);
-        let store = FileStore::open(dir.path().join("store"));
-        let device = keygen(&store, "notebook");
+        let (sd, store, device) = claimed_in(dir.path(), false);
         let anchors = dir.path().join("anchors");
-        claim(&board(sd.port()), &store, &anchors);
         Rig { dir, sd, store, device, anchors }
     }
 
@@ -90,7 +96,8 @@ fn another_accounts_oversized_link_stops_no_recovery() {
     let walked = rig.walked();
     let before = credential_records(&walked, ACCOUNT, &[]).expect("the records").records;
     assert!(before.len() == 1 && before[0].enrolled.len() == 3, "the premise: the genesis alone: {before:?}");
-    plant_heavy_links(&plain, &rig.anchors, &rig.device(), 2, ACCOUNT, &types_beside_a_credentials());
+    let [beneath_the_enrollments, _, beneath_the_retirements] = types_beside_a_credentials();
+    plant_heavy_links(&plain, &rig.anchors, &rig.device(), 2, ACCOUNT, &[beneath_the_enrollments, beneath_the_retirements]);
     let after = credential_records(&walked, ACCOUNT, &[]).unwrap_or_else(|halt| panic!("the read halted: {halt}")).records;
     assert_eq!(after, before, "the records that stood without them");
 
@@ -122,7 +129,7 @@ fn another_accounts_oversized_link_stops_no_retirement_and_no_rotation() {
     let entry = Enrollment::new(HybridSigner::public_key(&phone).clone(), false, Some("phone".into())).expect("a label");
     wire_enroll(&plain, &token, &rig.device(), HOME, ACCOUNT, &[entry]).expect("the second device");
     plain.session_close(&token).expect("the close");
-    plant_heavy_links(&plain, &rig.anchors, &rig.device(), 2, ACCOUNT, &types_beside_a_credentials());
+    plant_heavy_links(&plain, &rig.anchors, &rig.device(), 2, ACCOUNT, &types_beside_a_credentials()[1..2]);
 
     let walked = rig.walked();
     let mut person = Scripted::new(vec![Script::Confirm(true)]);
@@ -140,7 +147,7 @@ fn another_accounts_oversized_link_stops_no_retirement_and_no_rotation() {
 fn another_accounts_oversized_link_stops_no_handoff_and_no_hire() {
     let rig = Rig::new();
     let plain = patient_board(rig.sd.port(), true);
-    plant_heavy_links(&plain, &rig.anchors, &rig.device(), 2, ACCOUNT, &types_beside_a_credentials());
+    plant_heavy_links(&plain, &rig.anchors, &rig.device(), 2, ACCOUNT, &types_beside_a_credentials()[..1]);
     let walked = rig.walked();
     let giving = |payload: Option<Vec<u8>>, anchor: Option<PathBuf>| HandoffOptions { principal: 1, account: "1.0.1.3".into(), payload, anchor };
     let mut person = Scripted::new(vec![]);
@@ -177,15 +184,12 @@ fn another_accounts_oversized_link_stops_no_handoff_and_no_hire() {
 }
 
 /// A CLAIM ANOTHER ACCOUNT WROTE FROM THE OLD ENROLLMENT'S LINK, TOO HEAVY TO
-/// READ, IS NO TRAIL, AND A HEAVY LINK IN THE ACCOUNT'S OWN HOME IS NO
-/// ENROLLMENT OF IT. The claim is typed beneath the supersession's and names
+/// READ, IS NO TRAIL. The claim is typed beneath the supersession's and names
 /// thousands of long addresses, so the search for the trail answers it: the
 /// rotation writes its own trail beside it, and the arm of a lost anchor,
-/// whose fresh pair is enrolled by then, goes on to retire the lost paper. A
-/// hand holding the stolen device key writes the other into the account's home
-/// before the stolen arm's recovery read, which is made all the same.
+/// whose fresh pair is enrolled by then, goes on to retire the lost paper.
 #[test]
-fn a_heavy_claim_or_a_heavy_link_at_home_stops_no_walk() {
+fn a_heavy_claim_from_the_old_enrollment_is_no_trail_and_stops_no_walk() {
     let rig = Rig::new();
     let plain = patient_board(rig.sd.port(), true);
     let genesis = credential_records(&plain, ACCOUNT, &[]).expect("the records").genesis().expect("the genesis").link.clone();
@@ -212,18 +216,25 @@ fn a_heavy_claim_or_a_heavy_link_at_home_stops_no_walk() {
     let losing = RecoverOptions { lost: vec![lost.fingerprint.to_hex()[..8].into()], anchor_lost: true, anchor_out: vec![rig.dir.path().join("fresh-a"), rig.dir.path().join("fresh-b")], ..recovering(surviving.clone(), false) };
     let done = ended("the arm of a lost anchor", recover(&walked, &rig.store, &mut person, &losing), &person);
     assert!(done.retired == [lost.fingerprint] && person.said("the supersession trail is written"), "{}", person.transcript.join("\n"));
+}
 
-    // The rotated device is stolen, and its holder writes into the home.
-    let thief = key_file(&rig.store, &rotated.new).signer();
+/// A HEAVY LINK IN THE ACCOUNT'S OWN HOME IS NO ENROLLMENT OF IT. A hand
+/// holding the stolen device key writes it there before the stolen arm's
+/// recovery read, which is made all the same.
+#[test]
+fn a_heavy_link_at_home_stops_no_recovery_from_a_stolen_device() {
+    let rig = Rig::new();
+    let plain = patient_board(rig.sd.port(), true);
+    let thief = rig.device();
     let token = wire_session(&plain, 1, &thief);
     let (planted, _) = wire_link(&plain, &token, &thief, ACCOUNT, HOME, &long_addresses(), &["1.0.9".to_string()], &[format!("{T_ENROLL}.1")]).expect("the thief's link");
     plain.session_close(&token).expect("the close");
     assert_too_heavy(&plain, &planted);
-    std::fs::remove_file(rig.store.key_path(&rotated.new)).expect("the stolen device");
-    std::fs::remove_file(rig.store.key_path(&rig.device)).expect("the retired key's file");
+    let (surviving, _) = rig.anchor("a");
+    std::fs::remove_file(rig.store.key_path(&rig.device)).expect("the stolen device");
     let next = keygen(&rig.store, "a new notebook");
     let mut person = Scripted::new(vec![Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(true), Script::Confirm(true), Script::Confirm(true), Script::Answer("1.0.1.2".into())]);
-    let done = ended("the stolen arm", recover(&walked, &rig.store, &mut person, &recovering(surviving, true)), &person);
-    assert_eq!((done.enrolled, done.retired), (vec![next], vec![rotated.new]));
+    let done = ended("the stolen arm", recover(&rig.walked(), &rig.store, &mut person, &recovering(surviving, true)), &person);
+    assert_eq!((done.enrolled, done.retired), (vec![next], vec![rig.device]));
     assert!(!done.recovery_read.is_empty(), "the recovery read ran");
 }

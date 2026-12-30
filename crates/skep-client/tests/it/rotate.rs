@@ -18,7 +18,7 @@ use skep_client::store::{Binding, FileStore, KeyStore};
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{anchor_file, board, claim, entry_of, fp_of, key_file, keygen, recording_board, spawn, wire_delegate, wire_enroll, wire_home, wire_retire, wire_session, Hooked};
+use crate::common::{anchor_file, board, claim, claimed_in, entry_of, fp_of, key_file, keygen, recording_board, spawn, wire_delegate, wire_enroll, wire_home, wire_retire, wire_session, Hooked};
 use crate::common::sole;
 
 fn opts(label: Option<&str>, payload: Option<&str>) -> RotateOptions {
@@ -34,11 +34,8 @@ fn claims_from(board: &skep_client::board::Board, old: &str) -> Vec<String> {
 #[test]
 fn rotate_runs_t0_to_t5_and_a_re_run_after_t3_writes_no_second_trail() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, old_fp) = claimed_in(dir.path(), false);
     let plain = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let old_fp = keygen(&store, "notebook");
-    claim(&plain, &store, &dir.path().join("anchors"));
     let genesis_link = credential_records(&plain, "1.0.1", &[]).unwrap().genesis().unwrap().link.clone();
     let (rb, log) = recording_board(plain.dialed().clone());
     let mut person = Scripted::new(vec![Script::LabelDefault, Script::Confirm(true)]);
@@ -108,11 +105,8 @@ fn rotate_runs_t0_to_t5_and_a_re_run_after_t3_writes_no_second_trail() {
 #[test]
 fn the_payload_arm_appends_no_binding_and_the_reach_names_an_admitted_account() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, old_fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let old_fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let old = key_file(&store, &old_fp).signer();
     // A subdivision handed off beneath (anchor-grade), whose holder then
     // enrolled the OLD key there as a co-holder: the closure admits it.
@@ -155,11 +149,8 @@ fn the_payload_arm_appends_no_binding_and_the_reach_names_an_admitted_account() 
 #[test]
 fn a_closed_before_t4_names_the_other_hand() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, old_fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let old_fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let old = key_file(&store, &old_fp).signer();
     // Another device of the person's, enrolled.
     let other = HybridSigner::from_seed(1, &[77; 32]).unwrap();
@@ -192,11 +183,8 @@ fn a_closed_before_t4_names_the_other_hand() {
 #[test]
 fn the_reach_names_every_level_of_the_closure() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, old_fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let old_fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let old = key_file(&store, &old_fp).signer();
     let old_entry = || Enrollment::new(HybridSigner::public_key(&old).clone(), false, Some("the giver's old key".into())).unwrap();
     let entry = |s: &HybridSigner, label: &str| Enrollment::new(HybridSigner::public_key(s).clone(), false, Some(label.into())).unwrap();

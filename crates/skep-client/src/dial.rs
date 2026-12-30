@@ -674,6 +674,18 @@ impl PlainHttp {
         PlainHttp { io_timeout, exchange_bound: exchange_bound(io_timeout, answer_cap), answer_cap, ..PlainHttp::default() }
     }
 
+    /// Returns the arm a suite dials a daemon of its own test build with.
+    ///
+    /// It waits four minutes where [`PlainHttp::new`]'s waits
+    /// [`IO_TIMEOUT`]: a build with no optimisation takes past ten seconds
+    /// over a large frame, or over a small one behind the disk of a machine
+    /// with other work, and an answer that comes late is no fault. A board that
+    /// never answers is still told as one that does not.
+    #[cfg(feature = "test-hooks")]
+    pub fn patient() -> PlainHttp {
+        PlainHttp::bounded(Duration::from_secs(240), MAX_ANSWER_BYTES)
+    }
+
     fn fail(origin: &Origin, what: &str, e: impl fmt::Display) -> String {
         format!("skepd at {origin}: {what}: {e}")
     }

@@ -270,7 +270,7 @@ fn hire_agent_account_holds_its_mailbox() {
 fn the_genesis_is_the_owners_composition_written_from_the_delegates_session() {
     let rig = rig();
     let seen: Ops = Arc::new(Mutex::new(Vec::new()));
-    let tapped = Board::new(origin_of(rig.sd.port()), Tokens { inner: PlainHttp::new(), seen: seen.clone() });
+    let tapped = Board::new(origin_of(rig.sd.port()), Tokens { inner: PlainHttp::patient(), seen: seen.clone() });
     let agent = rig.agent("scribe-host", "scribe");
     let (done, _) = hired(&tapped, &rig, &agent, 1);
     let board = rig.board();
@@ -606,7 +606,7 @@ fn a_run_killed_between_the_genesis_and_the_mint_stops_the_re_run() {
     let rig = rig();
     let agent = rig.agent("scribe-host", "scribe");
     // The second challenge is the custody anchor's session: the run dies there.
-    let dying = Board::new(origin_of(rig.sd.port()), DiesAt { inner: PlainHttp::new(), challenges: AtomicUsize::new(0), at: 2 });
+    let dying = Board::new(origin_of(rig.sd.port()), DiesAt { inner: PlainHttp::patient(), challenges: AtomicUsize::new(0), at: 2 });
     let mut person = Scripted::new(anchored());
     let killed = hire(&dying, &rig.owner, &mut person, &options(&agent.payload, &rig.custody(1))).expect_err("killed at step 5");
     assert_eq!(killed.exit_code(), 4, "the kill is a transport fault: {killed}");

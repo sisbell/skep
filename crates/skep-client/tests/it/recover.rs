@@ -28,7 +28,7 @@ use skep_client::Origin;
 use skep_identity::{encode_enroll, Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{anchor_file, board, claim, entry_of, fill_to_the_cap, fp_of, key_file, keygen, recording_board, spawn, wire_delegate, wire_enroll, wire_retire, wire_session, Hooked};
+use crate::common::{anchor_file, board, claim, claimed_in, entry_of, fill_to_the_cap, fp_of, key_file, keygen, recording_board, spawn, wire_delegate, wire_enroll, wire_retire, wire_session, Hooked};
 
 fn options(anchor: Option<std::path::PathBuf>, stolen: Option<bool>) -> RecoverOptions {
     RecoverOptions { principal: 1, anchor, lost: vec![], stolen, anchor_lost: false, anchor_out: vec![], paper: false, host_name: "testhost".into(), date: "2026-10-04".into() }
@@ -48,12 +48,8 @@ struct Loss {
 
 fn lose_the_device() -> Loss {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
-    let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let old_fp = keygen(&store, "notebook");
+    let (sd, store, old_fp) = claimed_in(dir.path(), false);
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let old = key_file(&store, &old_fp);
     std::fs::remove_file(store.key_path(&old_fp)).unwrap();
     let new_fp = keygen(&store, "notebook again");
@@ -295,7 +291,7 @@ fn hired(working: &[HybridSigner]) -> (tempfile::TempDir, skepd::Skepd, Board, F
     let HostedOutcome::Claimed(_) = hosted(&board, encode_enroll(&entries).as_bytes(), 1).unwrap() else { panic!() };
     let sheet = dir.path().join("custody-a.skep-key");
     std::fs::write(&sheet, anchors[0].to_json()).unwrap();
-    let board = Board::new(board.dialed().clone(), NoPast(PlainHttp::new()));
+    let board = Board::new(board.dialed().clone(), NoPast(PlainHttp::patient()));
     let store = FileStore::open(dir.path().join("owner"));
     keygen(&store, "owner laptop");
     (dir, sd, board, store, sheet, anchors)
@@ -372,7 +368,7 @@ fn a_recovery_of_many_keys_searches_for_each_records_position_once() {
     let working: Vec<HybridSigner> = (0..14).map(|k| signer_from_seed(&[60 + k; 32])).collect();
     let (_dir, _sd, board, store, sheet, _) = hired(&working);
     let asked = Arc::new(Mutex::new(Vec::new()));
-    let board = Board::new(board.dialed().clone(), Counting { http: PlainHttp::new(), past: Mutex::default(), asked: Arc::clone(&asked) });
+    let board = Board::new(board.dialed().clone(), Counting { http: PlainHttp::patient(), past: Mutex::default(), asked: Arc::clone(&asked) });
     let mut person = Scripted::new(containing(14));
     let done = recover(&board, &store, &mut person, &options(Some(sheet), Some(false))).unwrap_or_else(|h| panic!("{h}\n{}", person.transcript.join("\n")));
     assert!(done.retired.len() == 14 && done.warnings.is_empty(), "contained: {:?}", done.warnings);
@@ -392,7 +388,7 @@ fn a_recovery_of_many_keys_searches_for_each_records_position_once() {
 #[test]
 fn a_stolen_accounts_recovery_that_stops_names_the_keys_that_still_stand() {
     let l = lose_the_device();
-    let board = Board::new(crate::common::origin_of(l.sd.port()), NoPast(PlainHttp::new()));
+    let board = Board::new(crate::common::origin_of(l.sd.port()), NoPast(PlainHttp::patient()));
     let (kept, _) = anchor_file(&l.anchors, "a");
     let (_, other) = anchor_file(&l.anchors, "b");
     let (hand, theirs) = (other.signer(), board_of(&l));
@@ -460,29 +456,33 @@ fn a_seed_typed_for_a_files_path_is_never_shown() {
     let (a_file, sealed, folders) = (l.dir.path().join("a-file"), l.dir.path().join("sealed"), l.dir.path().join("folders"));
     std::fs::write(&a_file, "no key file").unwrap();
     std::fs::create_dir(&sealed).unwrap();
-    for seed in [GROUPS.concat(), GROUPS.join(" ")] {
+    // Each path is given both ways, typed and by the flag, the seed whole the one
+    // way and in its groups the other; the next path has them changed about.
+    for (turn, seed) in [GROUPS.concat(), GROUPS.join(" ")].into_iter().enumerate() {
         std::fs::create_dir_all(folders.join(&seed)).unwrap();
-        for (what, path, state) in [
+        for (k, (what, path, state)) in [
             ("a name in the folder the command runs in", std::path::PathBuf::from(&seed), "the path typed names no file"),
             ("a name in the key store", l.store.root().join(&seed), "the path typed names no file"),
             ("a name beneath a file", a_file.join(&seed), "the path typed names no file"),
             ("a name in a folder that may not be searched", sealed.join(&seed), "the path typed could not be looked up"),
             ("a folder's name", folders.join(&seed), "the path typed names a folder, not a file"),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
-            for flag in [false, true] {
-                let mut script = vec![Script::YesNo(true)];
-                if !flag {
-                    script.push(Script::ImportFile(path.clone()));
-                }
-                let mut person = Scripted::new(script);
-                let halt = recover(&board, &l.store, &mut person, &options(flag.then(|| path.clone()), Some(false))).expect_err(what);
-                for shown in [halt.to_string(), format!("{halt:?}"), person.transcript.join("\n")] {
-                    assert!(!GROUPS.iter().any(|group| shown.contains(group)), "{what}, by `--anchor`: {flag}: {shown}");
-                }
-                assert!(halt.to_string().contains(state), "{what}: {halt}");
-                assert!(!person.said("kept-or-placed"), "{what}: nothing is asked of it: {:?}", person.transcript);
+            let flag = (turn + k) % 2 == 1;
+            let mut script = vec![Script::YesNo(true)];
+            if !flag {
+                script.push(Script::ImportFile(path.clone()));
             }
+            let mut person = Scripted::new(script);
+            let halt = recover(&board, &l.store, &mut person, &options(flag.then(|| path.clone()), Some(false))).expect_err(what);
+            for shown in [halt.to_string(), format!("{halt:?}"), person.transcript.join("\n")] {
+                assert!(!GROUPS.iter().any(|group| shown.contains(group)), "{what}, by `--anchor`: {flag}: {shown}");
+            }
+            assert!(halt.to_string().contains(state), "{what}: {halt}");
+            assert!(!person.said("kept-or-placed"), "{what}: nothing is asked of it: {:?}", person.transcript);
             std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
     }

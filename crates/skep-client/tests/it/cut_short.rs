@@ -10,9 +10,8 @@ use skep_client::ceremony::recover::{recover, RecoverOptions};
 use skep_client::halt::Halt;
 use skep_client::person::scripted::{Script, Scripted};
 use skep_client::person::KeptOrPlaced;
-use skep_client::store::FileStore;
 
-use crate::common::{anchor_file, board, claim, keygen, spawn};
+use crate::common::{anchor_file, board, claimed_in};
 
 /// §4.2; AUTH-5.67 — A CUT-SHORT ANCHOR FILE at `--anchor` is faced as the
 /// export that did not finish, naming the path beside its words (§4b.3), the
@@ -23,12 +22,9 @@ use crate::common::{anchor_file, board, claim, keygen, spawn};
 #[test]
 fn a_cut_short_anchor_file_is_faced_as_the_export_that_did_not_finish() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, _) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let (kept, _) = anchor_file(&anchors, "a");
     let (_, lost) = anchor_file(&anchors, "b");
     let whole = fs::read(&kept).unwrap();

@@ -16,9 +16,8 @@ use std::path::{Path, PathBuf};
 use skep_client::ceremony::recover::{recover, RecoverOptions};
 use skep_client::person::scripted::Script;
 use skep_client::person::KeptOrPlaced;
-use skep_client::store::FileStore;
 
-use crate::common::{anchor_file, board, claim, files_in, keygen, spawn, Hooked};
+use crate::common::{anchor_file, board, claimed_in, files_in, Hooked};
 
 fn options(anchor: PathBuf, lost: &str, out: &Path) -> RecoverOptions {
     RecoverOptions {
@@ -62,12 +61,9 @@ fn standing_line<'a>(transcript: &'a [String], path: &Path) -> &'a str {
 #[test]
 fn a_placed_copy_the_close_cannot_destroy_is_said_standing() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, _) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let (kept, _) = anchor_file(&anchors, "a");
     let (_, lost) = anchor_file(&anchors, "b");
     let placed_dir = dir.path().join("placed");
@@ -98,12 +94,9 @@ fn a_placed_copy_the_close_cannot_destroy_is_said_standing() {
 #[test]
 fn a_placed_copy_a_halt_cannot_destroy_is_said_standing() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, _) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let (kept, paper) = anchor_file(&anchors, "a");
     let placed_dir = dir.path().join("placed");
     fs::create_dir(&placed_dir).unwrap();
@@ -132,12 +125,9 @@ fn a_placed_copy_a_halt_cannot_destroy_is_said_standing() {
 #[test]
 fn a_dead_pairs_file_the_unlink_refuses_is_said_standing() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, _) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let (surviving_path, _) = anchor_file(&anchors, "a");
     let (_, lost) = anchor_file(&anchors, "b");
     let script = vec![

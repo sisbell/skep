@@ -40,7 +40,7 @@ use skep_client::sign::{sig_hex, Signer};
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_body_publish, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots, ShotSegmentPiece};
 use skep_signature::HybridSigner;
 
-use crate::common::{bare, board, claim, claimed_and_signed_in, insert_text, judged, keygen, mint, sole, spawn, wire_delegate, wire_session, NO_KEYS};
+use crate::common::{bare, board, claimed_in, claimed_and_signed_in, insert_text, judged, mint, sole, wire_delegate, wire_session, NO_KEYS};
 
 const ACCOUNT: &str = "1.0.1";
 const PRINCIPAL: u64 = 1;
@@ -1026,11 +1026,8 @@ fn cost_of_the_enumeration_and_the_panel_over_many_links() {
     let large = std::env::var("SKEP_COST_LARGE").is_ok();
     let n_links: u64 = if large { 10_000 } else { 1_000 };
     let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), true);
+    let (sd, store, fp) = claimed_in(dir.path(), true);
     let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
     let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session).expect("a content session");
     let token = session.token().clone();

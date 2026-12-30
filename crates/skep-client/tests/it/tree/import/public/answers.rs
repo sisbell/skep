@@ -3,6 +3,7 @@
 //! turn, held against what a stranger then reads, and against what the line that
 //! the answer names does.
 
+use super::super::beside::is_of_the_act;
 use super::*;
 
 /// What becomes of one request, and of those after it.
@@ -26,34 +27,46 @@ enum Of {
     TheSameLine,
 }
 
-/// Runs each act with its `n`th request going wrong, for every `n` there is.
-fn at_each_request(wrong: Wrong) {
-    at_each_request_of(wrong, &[Of::AStart, Of::AContinue, Of::AGivingUp]);
+/// Runs the act with its `n`th request going wrong, for the `n` that is `first`
+/// and each `apart` on from there.
+fn at_each_request(wrong: Wrong, of: Of, (first, apart): (usize, usize)) {
+    let cases = each(|case| at_the_request(wrong, of, first + (case - 1) * apart));
+    assert!(cases * apart >= if wrong.writes { if of == Of::AGivingUp { 1 } else { 6 } } else { 12 }, "{of:?} made {cases} requests");
 }
 
-fn at_each_request_of(wrong: Wrong, acts: &[Of]) {
-    for of in acts.iter().copied() {
-        let cases = each(|n| at_the_request(wrong, of, n));
-        assert!(cases >= if wrong.writes { if of == Of::AGivingUp { 1 } else { 6 } } else { 12 }, "{of:?} made {cases} requests");
+/// Brings `bench` to where the act begins and does it over a wire that `judge`
+/// judges: its answer, with its folder and the position before it.
+fn done(bench: &Bench, of: Of, judge: Judge) -> (Ended, PathBuf, u64) {
+    let (folder, _) = little_project(bench, "a-project");
+    let wanted = publishes(&folder, "main");
+    let since = head(bench);
+    if of != Of::AStart {
+        agreed(bench, &wanted, ended_after(WORDS + 2));
     }
+    let wanted = if of == Of::AContinue { going_on(&wanted) } else { wanted };
+    let answer = match of {
+        Of::AStart | Of::AContinue => agreed(bench, &wanted, judge).0,
+        Of::TheSameLine => bench.made_as(&wanted, judge, &mut owner(bench)).0,
+        Of::AGivingUp => {
+            let (which, plain) = (Stopped::Of(wanted.source.clone()), bench.board());
+            let yes = abandon(&plain, &which, None, &Settings::default(), &mut owner(bench).at(&plain)).digest.expect("a digest");
+            let (board, _) = bench.wired(judge);
+            let answer = abandon(&board, &which, Some(&yes), &Settings::default(), &mut owner(bench).at(&board));
+            answer
+        }
+    };
+    (answer, folder, since)
 }
 
 /// Runs an act on a board of its own with its `n`th request going wrong; `false`
 /// where it makes no such request.
 fn at_the_request(wrong: Wrong, of: Of, n: usize) -> bool {
     let bench = Bench::new();
-    let (folder, _) = little_project(&bench, "a-project");
-    let wanted = publishes(&folder, "main");
-    let since = head(&bench);
-    if of != Of::AStart {
-        agreed(&bench, &wanted, ended_after(WORDS + 2));
-    }
-    let wanted = if of == Of::AContinue { going_on(&wanted) } else { wanted };
     let (mut count, met) = (0, Arc::new(Mutex::new(None)));
     let kept = met.clone();
     let judge: Judge = Box::new(move |line, frame| {
         // How the session is opened and closed is no request of the act's.
-        if ["/challenge", "/session"].iter().any(|path| line.contains(path)) || wrong.writes && count < n && !is_a_write(frame) {
+        if !is_of_the_act(line) || wrong.writes && count < n && !is_a_write(frame) {
             return Fate::Passes;
         }
         count += 1;
@@ -63,17 +76,7 @@ fn at_the_request(wrong: Wrong, of: Of, n: usize) -> bool {
         }
         if count > n && wrong.cut { Fate::NotSent } else { Fate::Passes }
     });
-    let answer = match of {
-        Of::AStart | Of::AContinue => agreed(&bench, &wanted, judge).0,
-        Of::TheSameLine => bench.made_as(&wanted, judge, &mut owner(&bench)).0,
-        Of::AGivingUp => {
-            let (which, plain) = (Stopped::Of(wanted.source.clone()), bench.board());
-            let yes = abandon(&plain, &which, None, &Settings::default(), &mut owner(&bench).at(&plain)).digest.expect("a digest");
-            let (board, _) = bench.wired(judge);
-            let answer = abandon(&board, &which, Some(&yes), &Settings::default(), &mut owner(&bench).at(&board));
-            answer
-        }
-    };
+    let (answer, folder, since) = done(&bench, of, judge);
     let Some((line, frame)) = met.lock().unwrap().clone() else { return false };
     let what = format!("{of:?}, request {n}, {line}: {:?} {:#?}", answer.ending, answer.said);
     is_so(&bench, of, &answer, since, &frame, &what);
@@ -144,64 +147,55 @@ fn follows(bench: &Bench, folder: &Path, of: Of, answer: &Ended, since: u64, wha
     assert_eq!(with_words, 1, "{typed:?}: each word is public once: {what}");
 }
 
-/// The line is cut before a request arrives, and stays so.
-#[test]
-fn a_public_line_that_is_cut_before_a_request_is_told_as_it_is() {
-    alone_of(module_path!(), "a_public_line_that_is_cut_before_a_request_is_told_as_it_is", || at_each_request(Wrong { fate: || Fate::NotSent, cut: true, writes: false }));
-}
-
 /// The one request alone is lost.
 const LOST_ALONE: Wrong = Wrong { fate: || Fate::NotSent, cut: false, writes: false };
 
-/// ONE READ THAT IS LOST LEAVES NO WORD UNTOLD THAT IS PUBLIC. What a continue has not
-/// read by then it looks for once more, so none of its answers says that nothing is.
-#[test]
-fn a_continue_that_loses_one_read_tells_what_is_public() {
-    alone_of(module_path!(), "a_continue_that_loses_one_read_tells_what_is_public", || at_each_request_of(LOST_ALONE, &[Of::AContinue]));
+/// Every request of an act: the first to go wrong, and how far on the next one is.
+/// Where a test each has a share of them, it begins at its own and passes over the
+/// others'.
+const EVERY: (usize, usize) = (1, 1);
+
+/// A test for each act named, by the name of what goes wrong in it: each is to
+/// take no longer than a test may.
+macro_rules! told_as_it_is {
+    ($($(#[$doc:meta])* $name:ident: $wrong:expr, $($act:ident of $of:ident at $which:expr),+;)+) => {
+        $($(#[$doc])* mod $name {
+            use super::*;
+
+            $(#[test]
+            fn $act() {
+                alone_of(module_path!(), stringify!($act), || at_each_request($wrong, Of::$of, $which));
+            })+
+        })+
+    };
 }
 
-/// The same of a giving up.
-#[test]
-fn a_giving_up_that_loses_one_read_tells_what_is_public() {
-    alone_of(module_path!(), "a_giving_up_that_loses_one_read_tells_what_is_public", || at_each_request_of(LOST_ALONE, &[Of::AGivingUp]));
-}
-
-/// The same of the line that began the import, typed again; and where no later read
-/// arrives either it says that it was not read.
-#[test]
-fn the_same_line_that_loses_a_read_tells_what_is_public_or_that_it_was_not_read() {
-    alone_of(module_path!(), "the_same_line_that_loses_a_read_tells_what_is_public_or_that_it_was_not_read", || {
-        at_each_request_of(LOST_ALONE, &[Of::TheSameLine]);
-        at_each_request_of(Wrong { cut: true, ..LOST_ALONE }, &[Of::TheSameLine]);
-    });
-}
-
-/// It is cut once the request was carried out.
-#[test]
-fn a_public_line_that_is_cut_behind_a_write_is_told_as_it_is() {
-    alone_of(module_path!(), "a_public_line_that_is_cut_behind_a_write_is_told_as_it_is", || at_each_request(Wrong { fate: || Fate::AnswerLost, cut: true, writes: true }));
-}
-
-/// One answer is lost, and the second asking tells.
-#[test]
-fn a_public_write_whose_answer_is_lost_once_leaves_one_copy() {
-    alone_of(module_path!(), "a_public_write_whose_answer_is_lost_once_leaves_one_copy", || at_each_request(Wrong { fate: || Fate::AnswerLost, cut: false, writes: true }));
-}
-
-/// The board's own fault, with the write taken and not taken.
-#[test]
-fn a_fault_of_the_boards_at_a_public_write_is_told_as_it_is() {
-    alone_of(module_path!(), "a_fault_of_the_boards_at_a_public_write_is_told_as_it_is", || {
-        at_each_request(Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: true }, cut: false, writes: true });
-        at_each_request(Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: false }, cut: false, writes: true });
-    });
-}
-
-/// A gateway's answers, with the write taken and not taken.
-#[test]
-fn a_gateways_answer_at_a_public_write_is_told_as_it_is() {
-    alone_of(module_path!(), "a_gateways_answer_at_a_public_write_is_told_as_it_is", || {
-        at_each_request(Wrong { fate: || Fate::Instead { status: 504, name: None, taken: true }, cut: true, writes: true });
-        at_each_request(Wrong { fate: || Fate::Instead { status: 503, name: None, taken: false }, cut: false, writes: true });
-    });
+told_as_it_is! {
+    /// The line is cut before a request arrives, and stays so.
+    a_public_line_that_is_cut_before_a_request_is_told_as_it_is:
+        Wrong { fate: || Fate::NotSent, cut: true, writes: false }, of_a_start_from_the_first_request of AStart at (1, 3), of_a_start_from_the_second_request of AStart at (2, 3), of_a_start_from_the_third_request of AStart at (3, 3), of_a_continue_from_the_first_request of AContinue at (1, 4), of_a_continue_from_the_second_request of AContinue at (2, 4), of_a_continue_from_the_third_request of AContinue at (3, 4), of_a_continue_from_the_fourth_request of AContinue at (4, 4), of_a_giving_up_from_the_first_request of AGivingUp at (1, 2), of_a_giving_up_from_the_second_request of AGivingUp at (2, 2);
+    /// ONE READ THAT IS LOST LEAVES NO WORD UNTOLD THAT IS PUBLIC. What a continue or a
+    /// giving up has not read by then it looks for once more, so none of its answers says
+    /// that nothing is; the same of the line that began the import, typed again.
+    one_lost_read_leaves_no_public_word_untold:
+        LOST_ALONE, of_a_continue_from_the_first_request of AContinue at (1, 4), of_a_continue_from_the_second_request of AContinue at (2, 4), of_a_continue_from_the_third_request of AContinue at (3, 4), of_a_continue_from_the_fourth_request of AContinue at (4, 4), of_a_giving_up_from_the_first_request of AGivingUp at (1, 2), of_a_giving_up_from_the_second_request of AGivingUp at (2, 2), of_the_same_line of TheSameLine at EVERY;
+    /// And where no later read arrives either, that line says that it was not read.
+    the_same_line_that_loses_every_read_says_that_it_was_not_read:
+        Wrong { cut: true, ..LOST_ALONE }, of_the_same_line of TheSameLine at EVERY;
+    /// It is cut once the request was carried out.
+    a_public_line_that_is_cut_behind_a_write_is_told_as_it_is:
+        Wrong { fate: || Fate::AnswerLost, cut: true, writes: true }, of_a_start of AStart at EVERY, of_a_continue of AContinue at EVERY, of_a_giving_up of AGivingUp at EVERY;
+    /// One answer is lost, and the second asking tells.
+    a_public_write_whose_answer_is_lost_once_leaves_one_copy:
+        Wrong { fate: || Fate::AnswerLost, cut: false, writes: true }, of_a_start of AStart at EVERY, of_a_continue of AContinue at EVERY, of_a_giving_up of AGivingUp at EVERY;
+    /// The board's own fault, with the write taken and not taken.
+    a_fault_of_the_boards_behind_a_public_write_is_told_as_it_is:
+        Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: true }, cut: false, writes: true }, of_a_start of AStart at EVERY, of_a_continue of AContinue at EVERY, of_a_giving_up of AGivingUp at EVERY;
+    a_fault_of_the_boards_before_a_public_write_is_told_as_it_is:
+        Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: false }, cut: false, writes: true }, of_a_start of AStart at EVERY, of_a_continue of AContinue at EVERY, of_a_giving_up of AGivingUp at EVERY;
+    /// A gateway's answers, with the write taken and not taken.
+    a_gateways_answer_behind_a_public_write_is_told_as_it_is:
+        Wrong { fate: || Fate::Instead { status: 504, name: None, taken: true }, cut: true, writes: true }, of_a_start of AStart at EVERY, of_a_continue of AContinue at EVERY, of_a_giving_up of AGivingUp at EVERY;
+    a_gateways_answer_before_a_public_write_is_told_as_it_is:
+        Wrong { fate: || Fate::Instead { status: 503, name: None, taken: false }, cut: false, writes: true }, of_a_start of AStart at EVERY, of_a_continue of AContinue at EVERY, of_a_giving_up of AGivingUp at EVERY;
 }

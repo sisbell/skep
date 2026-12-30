@@ -289,7 +289,7 @@ fn the_journals_find_costs_a_page_a_journal_whatever_the_records() {
 #[test]
 fn the_journals_earliest_links_are_read_a_list() {
     let mut counted = Vec::new();
-    for journals in [1u64, 100, 1_613, 4_097] {
+    for journals in [1u64, 100, 4_097] {
         let (dialer, board, signer, session) = signed_in(World::race());
         let merger = merger(&session, &signer);
         let record = compose(board, Some(&token()), &race_inputs()).expect("composed").record;

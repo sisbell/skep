@@ -26,6 +26,10 @@ use skep_identity::Fingerprint;
 use skepd::{embed, AuthOptions, MediaOptions, Skepd, DEFAULT_WORKERS};
 use tempfile::TempDir;
 
+/// The daemon suite's own: a fresh board whose registry is seeded already.
+#[path = "../../../skepd/tests/it/common/seeded.rs"]
+pub mod seeded;
+
 /// Spawn a daemon over `dir` with ONE configured origin — its own loopback
 /// port — and `local_trust` as given: `false` flips the board into ENFORCING
 /// at the claim, `true` into CLAIMED-PERMISSIVE. The daemon's own start
@@ -44,6 +48,7 @@ pub fn spawn_with_no_origin(dir: &Path) -> Skepd {
         opts.configured = Vec::new();
         opts
     };
+    seeded::lay(dir);
     let sd = embed(dir, 0, own, MediaOptions::default(), DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
     sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     sd
@@ -58,6 +63,7 @@ pub fn spawn_with(dir: &Path, local_trust: bool, media: MediaOptions) -> Skepd {
         opts.configured = vec![skepd::Origin::parse(&format!("http://127.0.0.1:{port}")).expect("a canonical loopback origin")];
         opts
     };
+    seeded::lay(dir);
     let sd = embed(dir, 0, own, media, DEFAULT_WORKERS).unwrap_or_else(|e| panic!("daemon start at {}: {e}", dir.display()));
     sd.wait_for_the_index(Duration::from_secs(60)).unwrap_or_else(|e| panic!("{e}"));
     sd
@@ -91,7 +97,7 @@ pub fn sole(v: &Value) -> Value {
 
 /// A board over the plain dialer.
 pub fn board(port: u16) -> Board {
-    Board::new(origin_of(port), PlainHttp::new())
+    Board::new(origin_of(port), PlainHttp::patient())
 }
 
 /// THE RECORDING DIALER: every exchange logged as `METHOD path[ op]`, the
@@ -125,7 +131,7 @@ impl Dialer for Recording {
 /// A board over the recording dialer, and its log.
 pub fn recording_board(origin: Origin) -> (Board, Arc<Mutex<Vec<String>>>) {
     let log = Arc::new(Mutex::new(Vec::new()));
-    let board = Board::new(origin, Recording { inner: PlainHttp::new(), log: log.clone() });
+    let board = Board::new(origin, Recording { inner: PlainHttp::patient(), log: log.clone() });
     (board, log)
 }
 
@@ -173,7 +179,7 @@ impl Dialer for Traced {
 /// A board over the tracing dialer, and its traces.
 pub fn traced_board(origin: Origin) -> (Board, Arc<Mutex<Vec<Trace>>>) {
     let traces = Arc::new(Mutex::new(Vec::new()));
-    let board = Board::new(origin, Traced { inner: PlainHttp::new(), traces: traces.clone() });
+    let board = Board::new(origin, Traced { inner: PlainHttp::patient(), traces: traces.clone() });
     (board, traces)
 }
 
@@ -267,7 +273,7 @@ pub type Shared<T> = Arc<Mutex<Vec<T>>>;
 /// A board over the watching dialer, with its log and the cuts to come.
 pub fn watched_board(origin: Origin) -> (Board, Shared<Exchange>, Shared<Cut>) {
     let (log, cuts) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-    let board = Board::new(origin, Watched { inner: PlainHttp::new(), log: log.clone(), cuts: cuts.clone() });
+    let board = Board::new(origin, Watched { inner: PlainHttp::patient(), log: log.clone(), cuts: cuts.clone() });
     (board, log, cuts)
 }
 
@@ -282,7 +288,7 @@ pub struct Redirect {
 
 impl Redirect {
     pub fn to(to: Origin) -> Redirect {
-        Redirect { to, inner: PlainHttp::new() }
+        Redirect { to, inner: PlainHttp::patient() }
     }
 }
 
@@ -552,6 +558,85 @@ pub fn bare(board: &Board, principal: u64) -> Token {
     }
 }
 
+/// A new directory, in memory where the system has a folder there, else where any
+/// other test has its own.
+///
+/// An export and an import have the disk hold each step before the next, some
+/// hundred steps a run, and a test makes a run stop at every one of them: behind
+/// other work on the disk that was minutes a test. What the tests ask is which
+/// step comes before which and what is left where a run stops, and that is the
+/// same wherever the folder stands.
+fn folder_in_memory() -> TempDir {
+    let memory = Path::new("/dev/shm");
+    let made = if memory.is_dir() { tempfile::tempdir_in(memory) } else { tempfile::tempdir() };
+    made.expect("tempdir")
+}
+
+/// A directory with a claimed board in it (`board`), no daemon at work over
+/// it yet, the store whose device key claimed it (`store`) and the claim's
+/// anchors (`anchors`), with that key's fingerprint.
+///
+/// It is a copy of one that [`a_claimed_board_is_started_again`] made
+/// ([`seeded`]).
+pub fn claimed_dir() -> (TempDir, FileStore, Fingerprint) {
+    let dir = folder_in_memory();
+    seeded::lay_made_by("common::a_claimed_board_is_started_again", dir.path());
+    claimed_at(dir)
+}
+
+/// [`claimed_dir`] with a claim of its own, for a test that sets two boards
+/// against each other.
+pub fn claimed_dir_of_its_own() -> (TempDir, FileStore, Fingerprint) {
+    let dir = folder_in_memory();
+    claim_at(dir.path());
+    claimed_at(dir)
+}
+
+/// Claims a board in `at`, which is to hold what [`claimed_dir`] answers.
+fn claim_at(at: &Path) {
+    let sd = spawn(&at.join("board"), true);
+    let store = FileStore::open(at.join("store"));
+    keygen(&store, "notebook");
+    claim(&board(sd.port()), &store, &at.join("anchors"));
+    seeded::note_where_it_was_claimed(at, &origin_of(sd.port()).to_string());
+    sd.shutdown();
+}
+
+/// Starts a daemon over a claimed board laid in `dir`, a directory that holds
+/// nothing yet, under `local_trust`: the daemon over its `board`, the store that
+/// claimed it (`store`), said to have done so where it is served now, and that
+/// store's key. The claim's anchors stand under `anchors`.
+pub fn claimed_in(dir: &Path, local_trust: bool) -> (Skepd, FileStore, Fingerprint) {
+    seeded::lay_made_by("common::a_claimed_board_is_started_again", dir);
+    let sd = spawn(&dir.join("board"), local_trust);
+    seeded::claimed_at(dir, &dir.join("store"), &dir.join("anchors"), &origin_of(sd.port()).to_string());
+    let store = FileStore::open(dir.join("store"));
+    let fp = store.load(&store.list().expect("the store's keys")[0].path).expect("the device key").fingerprint;
+    (sd, store, fp)
+}
+
+fn claimed_at(dir: TempDir) -> (TempDir, FileStore, Fingerprint) {
+    let store = FileStore::open(dir.path().join("store"));
+    let keys = store.list().expect("the store's keys");
+    assert_eq!(keys.len(), 1, "the one key that claimed the board");
+    let fp = store.load(&keys[0].path).expect("the device key").fingerprint;
+    (dir, store, fp)
+}
+
+/// A claimed board is started again, at another port, and its key opens a
+/// session there.
+///
+/// It is also the test that makes the board of [`claimed_dir`].
+#[test]
+fn a_claimed_board_is_started_again() {
+    if let Some(at) = seeded::made_at() {
+        return claim_at(&at);
+    }
+    let (_dir, _sd, board, _, session, token, _) = claimed_and_signed_in(1);
+    assert!(matches!(board.op(Some(&token), &frames::span_set("1.0.1.0.1")), Ok(Answer::Document(_))));
+    session.close().expect("it closes");
+}
+
 /// A claimed permissive board over a fresh directory, the device key's
 /// content session open on it as `principal`, that session's token and the
 /// claimant's bare token, made in that order.
@@ -560,12 +645,9 @@ pub fn bare(board: &Board, principal: u64) -> Token {
 /// the test. Bound in the order answered, the session closes first, then
 /// the daemon stops, and the directory goes last.
 pub fn claimed_and_signed_in(principal: u64) -> (TempDir, Skepd, &'static Board, HybridSigner, Session<'static>, Token, Token) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let (dir, store, fp) = claimed_dir();
     let sd = spawn(&dir.path().join("board"), true);
     let board: &'static Board = Box::leak(Box::new(board(sd.port())));
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(board, &store, &dir.path().join("anchors"));
     let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
     let session = handshake(board, Scope::Content, &device, principal, Site::Session).expect("a content session");
     let token = session.token().clone();
@@ -736,13 +818,19 @@ pub fn plant_heavy_links(board: &Board, anchors: &Path, owner: &HybridSigner, n:
     let token = wire_session(board, id, &stranger);
     let home = wire_home(board, &token, &stranger, &account).expect("the other account's own home");
     let from = long_addresses();
-    for (searched, ty) in types {
-        let (link, sent) = wire_link(board, &token, &stranger, &account, &home, &from, &[subject.to_string()], ty).unwrap_or_else(|refused| panic!("the board takes no link typed {ty:?}: {refused}"));
-        let found = board.guest(&frames::find_links_ftt(searched, subject)).expect("the search");
-        assert!(found["addrs"].as_array().is_some_and(|addrs| addrs.iter().any(|a| *a == link)), "the premise: a search for {subject}'s records finds {link}: {found}");
-        assert_too_heavy(board, &link);
-        println!("MEASURE a link typed {ty:?}: {sent} bytes sent, its `from` {} bytes of an answer", value_bytes(&from));
-    }
+    // Each is signed and judged over megabytes, so they go side by side.
+    std::thread::scope(|scope| {
+        let (token, stranger, account, home, from) = (&token, &stranger, &account, &home, &from);
+        for (searched, ty) in types {
+            scope.spawn(move || {
+                let (link, sent) = wire_link(board, token, stranger, account, home, from, &[subject.to_string()], ty).unwrap_or_else(|refused| panic!("the board takes no link typed {ty:?}: {refused}"));
+                let found = board.guest(&frames::find_links_ftt(searched, subject)).expect("the search");
+                assert!(found["addrs"].as_array().is_some_and(|addrs| addrs.iter().any(|a| *a == link)), "the premise: a search for {subject}'s records finds {link}: {found}");
+                assert_too_heavy(board, &link);
+                println!("MEASURE a link typed {ty:?}: {sent} bytes sent, its `from` {} bytes of an answer", value_bytes(from));
+            });
+        }
+    });
     board.session_close(&token).expect("the close");
 }
 

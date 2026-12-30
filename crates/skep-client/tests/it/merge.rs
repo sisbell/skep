@@ -104,8 +104,8 @@ use skep_identity::{
 use skep_signature::HybridSigner;
 
 use crate::common::{
-    bare, board, claim, claimed_and_signed_in, insert_text, keyed_sub_account, keygen, mint,
-    judged, recording_board, sole, spawn, typed_at, wire_delegate, wire_session, NO_KEYS,
+    bare, board, claimed_in, claimed_and_signed_in, insert_text, keyed_sub_account, mint,
+    judged, recording_board, sole, typed_at, wire_delegate, wire_session, NO_KEYS,
 };
 
 // The binary's counting allocator, which the heap cells measure a
@@ -1145,11 +1145,8 @@ pub(crate) struct DraftShot {
 }
 
 pub(crate) fn draft_shot(dir: &std::path::Path, base_text: &str, head_list: &[Staged<'_>]) -> DraftShot {
-    let sd = spawn(&dir.join("board"), true);
+    let (sd, store, fp) = claimed_in(dir, true);
     let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.join("anchors"));
     let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
     let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
         .expect("a content session");
@@ -1595,12 +1592,9 @@ pub(crate) struct Rig {
 impl Rig {
     pub(crate) fn new() -> Rig {
         let dir = tempfile::tempdir().expect("tempdir");
-        let sd = spawn(&dir.path().join("board"), true);
+        let (sd, store, fp) = claimed_in(dir.path(), true);
         let board = board(sd.port());
-        let store = skep_client::store::FileStore::open(dir.path().join("store"));
-        let fp = keygen(&store, "notebook");
         let anchors = dir.path().join("anchors");
-        claim(&board, &store, &anchors);
         let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
         let bare = bare(&board, PRINCIPAL);
         Rig { sd, _dir: dir, board, device, bare, anchors }
@@ -2597,11 +2591,8 @@ fn the_record_call_after_a_publication_through_the_publication_library_writes_it
 #[test]
 fn a_frame_refused_for_want_of_its_signature_leaves_its_id_to_the_signed_send() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), true);
+    let (sd, store, fp) = claimed_in(dir.path(), true);
     let board = board(sd.port());
-    let store = skep_client::store::FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let device = store.load(&store.key_path(&fp)).expect("the device key").signer();
     let session = handshake(&board, Scope::Content, &device, PRINCIPAL, Site::Session)
         .expect("a content session");

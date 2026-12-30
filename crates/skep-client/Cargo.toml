@@ -39,7 +39,8 @@ tls = ["dep:rustls", "dep:rustls-platform-verifier"]
 # (`ceremony/console.rs`'s `hooks`): where `SKEP_TEST_HOLD_APPROVAL` names a
 # directory, a console's approval waits there between its mint and its
 # binding, so a suite can send the unattended hand a signal with an approval
-# under way; without this feature the variable is never read. DEFAULT-OFF,
+# under way; without this feature the variable is never read. And the dialer
+# that waits for a test build's daemon (`PlainHttp::patient`). DEFAULT-OFF,
 # and no shipped build enables
 # it: this crate's own tests turn it on through the self dev-dependency
 # below, and skep-cli's and skepd's tests on their `skep-client` lines, so a
@@ -216,6 +217,9 @@ skepd = { path = "../skepd", features = ["test-hooks"] }
 # shipped build.
 skep-blobs = { path = "../skep-blobs" }
 tempfile.workspace = true
+# The time a thread has computed, which the merge's bounds on its steps are held
+# to: the wall's moves with the machine's other work.
+rustix = { version = "1", features = ["time"] }
 # The suite signs attests of its own to judge against the reader's verifier.
 skep-signature = { path = "../skep-signature", features = ["sign"] }
 # The namespace's own principal-depth bound, which `ceremony::enumerate`

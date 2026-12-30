@@ -33,7 +33,7 @@ use skep_signature::HybridSigner;
 use skepd::Skepd;
 use tempfile::TempDir;
 
-use crate::common::{bare, board, claim, insert_text, keygen, mint, spawn};
+use crate::common::{bare, board, claimed_in, insert_text, mint};
 
 /// The claimant's account on a notebook.
 pub const CLAIMANT: &str = "1.0.1";
@@ -57,12 +57,9 @@ impl Fixture {
     /// Spawned, keyed and claimed; the search directory under `data`.
     pub fn claimed() -> Fixture {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let sd = spawn(&tmp.path().join("board"), true);
+        let (sd, store, fp) = claimed_in(tmp.path(), true);
         let board = board(sd.port());
-        let store = FileStore::open(tmp.path().join("store"));
-        let fp = keygen(&store, "notebook");
         let anchors = tmp.path().join("anchors");
-        claim(&board, &store, &anchors);
         let data = tmp.path().join("data");
         Fixture { sd, board, store, fp, anchors, data, _tmp: tmp }
     }

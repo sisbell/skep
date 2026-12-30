@@ -32,6 +32,7 @@ mod killed;
 mod outside;
 mod steps;
 
+use super::import::beside::each;
 use super::import::{all_of, look_at, may_run, no_uploads, of_the_project, passes, project, put, recorded, Bench, Fate, Hand};
 use super::*;
 
@@ -659,18 +660,17 @@ fn a_copy_is_kept_once_and_what_was_kept_with_it_goes_after_it() {
 // ── a run that was killed ─────────────────────────────────────────────────
 
 /// Kills an export of the `k`th state into a copy of `from` at each of its
-/// steps, runs `then` of the same folder, and hands the folder over.
-fn at_each_step(states: &States, k: usize, from: Option<&Path>, then: usize, judged: impl Fn(&str, &Path, &Ended)) -> BTreeSet<String> {
-    let mut met = BTreeSet::new();
-    for step in 0.. {
+/// steps, some side by side, runs `then` of the same folder, and hands the
+/// folder over.
+fn at_each_step(states: &States, k: usize, from: Option<&Path>, then: usize, judged: impl Fn(&str, &Path, &Ended) + Sync) -> BTreeSet<String> {
+    let met = Mutex::new(BTreeSet::new());
+    let steps = each(|n| {
+        let step = n - 1;
         let folder = states.folder(&format!("killed-{k}-{then}-{step}"));
         if let Some(from) = from {
             copied(from, &folder);
         }
-        let Some((doing, path)) = killed_at(step, states.rig.board, None, &states.at(k, &folder)) else {
-            assert!(step > 0);
-            return met;
-        };
+        let Some((doing, path)) = killed_at(step, states.rig.board, None, &states.at(k, &folder)) else { return false };
         let what = format!("killed before step {step}, {doing:?} {}", path.display());
         // From the first write to the last the record names the state it goes
         // to, beside the one it was at, which it stays at till then.
@@ -682,15 +682,17 @@ fn at_each_step(states: &States, k: usize, from: Option<&Path>, then: usize, jud
         } else {
             assert!(on_disk(&folder).is_empty(), "{what}: no file stands in a folder with no record");
         }
-        met.insert(format!("{doing:?}"));
+        met.lock().expect("no case failed").insert(format!("{doing:?}"));
         let answer = states.exports(then, &folder);
         assert!(matches!(answer.ending, Ending::Done | Ending::Unchanged), "{what}: {:?}", answer.said);
         settled(&folder, &states.snapshots[then]);
         assert_eq!(empty_folders(&folder), Vec::<PathBuf>::new(), "{what}");
         judged(&what, &folder, &answer);
         fs::remove_dir_all(&folder).expect("the test's own");
-    }
-    met
+        true
+    });
+    assert!(steps > 0);
+    met.into_inner().expect("no case failed")
 }
 
 /// A first export that is killed anywhere is finished by the same line, which
@@ -911,7 +913,7 @@ fn a_second_export_waits_for_the_first() {
     let holds = Hooked::by(|_, doing, _: &Path| {
         if doing == Doing::Place && runs.is_none() {
             let (origin, second, waits) = (origin.clone(), second.clone(), waits.clone());
-            runs = Some(std::thread::spawn(move || export(&Board::new(origin, PlainHttp::new()), None, &second, &mut Waits(waits), &System)));
+            runs = Some(std::thread::spawn(move || export(&Board::new(origin, PlainHttp::patient()), None, &second, &mut Waits(waits), &System)));
             waited.recv().expect("the second says that it waits");
         }
         Ok(())
@@ -1123,7 +1125,7 @@ fn no_folder_is_written_where_the_boards_chain_is_not_known() {
             self.0.stream(origin, head, body, on_interim)
         }
     }
-    let exports = |lost: bool| export(&Board::new(states.rig.board.dialed().clone(), Asked(PlainHttp::new(), lost)), None, &states.at(0, &folder), &mut Unattended, &System);
+    let exports = |lost: bool| export(&Board::new(states.rig.board.dialed().clone(), Asked(PlainHttp::patient(), lost)), None, &states.at(0, &folder), &mut Unattended, &System);
     let answer = exports(true);
     assert_eq!((answer.ending, answer.exit_code()), (Ending::Stopped, 4), "{:?}", answer.said);
     let answer = refused("none", &folder, || exports(false));
@@ -1279,7 +1281,7 @@ struct Alters {
 
 impl Alters {
     fn board(origin: &Origin, alters: impl Fn(&str, &Value, Value) -> Value + Send + Sync + 'static, streams: impl Fn(usize) -> Option<Result<Response, DialError>> + Send + Sync + 'static) -> Board {
-        Board::new(origin.clone(), Alters { inner: PlainHttp::new(), alters: Box::new(alters), streams: Box::new(streams), streamed: Mutex::new(0) })
+        Board::new(origin.clone(), Alters { inner: PlainHttp::patient(), alters: Box::new(alters), streams: Box::new(streams), streamed: Mutex::new(0) })
     }
 }
 
@@ -1623,7 +1625,7 @@ fn a_board_that_stays_busy_stops_the_export() {
     }
     let states = States::of(&[FIRST]);
     let folder = states.folder("out");
-    let exports = |times: usize| export(&Board::new(states.rig.board.dialed().clone(), Busy(PlainHttp::new(), Mutex::new(0), times)), None, &states.at(0, &folder), &mut Unattended, &System);
+    let exports = |times: usize| export(&Board::new(states.rig.board.dialed().clone(), Busy(PlainHttp::patient(), Mutex::new(0), times)), None, &states.at(0, &folder), &mut Unattended, &System);
     let answer = exports(usize::MAX);
     assert_eq!((answer.ending, answer.exit_code(), &answer.next, folder.exists()), (Ending::Stopped, 3, &Some(Next::Same), false), "{:?}", answer.said);
     assert_eq!(exports(2).ending, Ending::Done);

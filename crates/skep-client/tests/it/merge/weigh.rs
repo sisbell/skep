@@ -193,12 +193,12 @@ fn the_reader_reports_what_it_holds_to_read_a_list() {
     let origin = rig.board.dialed().clone();
     let request = |links: &[String]| Request::post("/op", frames::read_link(links).to_string().into_bytes()).header("Skepd-Session", rig.bare.as_str());
     // The exchange alone, of the list it reads and of the one it refuses.
-    let (answer, heap) = heap::measured(|| PlainHttp::new().exchange(&origin, &request(&inside.links)));
+    let (answer, heap) = heap::measured(|| PlainHttp::patient().exchange(&origin, &request(&inside.links)));
     let answer = answer.expect("the list is read");
     println!("S-MEASURE the exchange of a list of {} B: asks {} B and holds {} B", answer.body.len(), heap.requested, heap.peak);
     // The list past the client's cap is the board's to refuse: its answer
     // is the refusal, and the dialer reads no answer past its cap of it.
-    let (refused, heap) = heap::measured(|| PlainHttp::new().exchange(&origin, &request(&past.links)));
+    let (refused, heap) = heap::measured(|| PlainHttp::patient().exchange(&origin, &request(&past.links)));
     let refused = refused.expect("the board answers its refusal");
     assert!(String::from_utf8_lossy(&refused.body).contains("too_many_items"), "the list past the cap is refused by the board: {}", String::from_utf8_lossy(&refused.body));
     println!("S-MEASURE the exchange of a list past the cap, refused by the board: an answer of {} B, asks {} B and holds {} B", refused.body.len(), heap.requested, heap.peak);
@@ -367,23 +367,23 @@ fn the_reader_holds_an_answer_once_and_never_the_whole_answers_tree() {
     let request = || Request::post("/op", frames::read_link(&addresses).to_string().into_bytes());
     let cap = MAX_ANSWER_BYTES as u64;
     // The exchange of an answer that declares its length.
-    let (answer, heap) = heap::measured(|| PlainHttp::new().exchange(&origin, &request()));
+    let (answer, heap) = heap::measured(|| PlainHttp::patient().exchange(&origin, &request()));
     assert_eq!(answer.expect("the answer is read").body, body, "the body, whole");
     println!("S-MEASURE the exchange of an answer of {size} B: asks {} B and holds {} B", heap.requested, heap.peak);
     assert!(heap.peak < size + size / 4 && heap.requested < size + size / 2, "one buffer of the answer's size: asks {} B and holds {} B for {size} B", heap.requested, heap.peak);
     // An answer past the cap: refused at its head where it declares its
     // length, and within twice the cap where it declares none.
-    let (refused, heap) = heap::measured(|| PlainHttp::new().exchange(&origin, &request()));
+    let (refused, heap) = heap::measured(|| PlainHttp::patient().exchange(&origin, &request()));
     assert!(matches!(refused, Err(DialError::TooLarge { .. })), "{refused:?}");
     println!("S-MEASURE the exchange of an answer past the cap, its length declared, refused: asks {} B and holds {} B", heap.requested, heap.peak);
     assert!(heap.peak < 256 * 1024, "refused at its head, holding the head: {} B", heap.peak);
-    let (refused, heap) = heap::measured(|| PlainHttp::new().exchange(&origin, &request()));
+    let (refused, heap) = heap::measured(|| PlainHttp::patient().exchange(&origin, &request()));
     assert!(matches!(refused, Err(DialError::TooLarge { .. })), "{refused:?}");
     println!("S-MEASURE the exchange of an answer past the cap, no length declared, refused: asks {} B and holds {} B", heap.requested, heap.peak);
     assert!(heap.peak < 2 * cap, "the buffer never grows past the cap: holds {} B of a cap of {cap} B", heap.peak);
     // The read and the decode of the list, an entry at a time; and beside
     // it the same list parsed whole, the answer the same.
-    let board = Board::new(origin, Arc::new(PlainHttp::new()));
+    let board = Board::new(origin, Arc::new(PlainHttp::patient()));
     let (values, heap) = heap::measured(|| link_values(&addresses, |frame| board.guest_list(frame), answer_too_large).expect("the list is read"));
     println!("S-MEASURE the read and decode of that list, an entry at a time: {} values, asks {} B and holds {} B", values.len(), heap.requested, heap.peak);
     assert!(heap.peak < 4 * size, "the bytes and the values, never the answer's tree: holds {} B for {size} B", heap.peak);

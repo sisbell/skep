@@ -138,9 +138,17 @@ fn touched(before: &BTreeMap<PathBuf, (u64, i64, i64)>, folder: &Path) -> Vec<St
     times(folder).iter().filter(|(path, figures)| before.get(*path) != Some(figures)).map(|(path, _)| name(path)).collect()
 }
 
-/// Everything of a folder, and what skep's record in it says.
+/// Everything of a folder, and what skep's record in it says, but for when each
+/// file was looked at: one that was written in the same tick of the clock as it was
+/// looked at is read once more by the next run, which then says so.
 fn as_it_stands(folder: &Path) -> (BTreeMap<PathBuf, (u64, i64, i64)>, BTreeMap<String, (String, Vec<u8>)>, record::Record, Vec<Vec<u8>>) {
-    (times(folder), on_disk(folder), recorded(folder), aside(folder))
+    let mut record = recorded(folder);
+    for file in record.files.iter_mut().flatten() {
+        if let Some((stat, looked)) = &mut file.stat {
+            *looked = stat.changed;
+        }
+    }
+    (times(folder), on_disk(folder), record, aside(folder))
 }
 
 /// A folder that shows the change's state, an older one or a later one comes to the

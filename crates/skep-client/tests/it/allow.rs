@@ -401,7 +401,7 @@ impl Dialer for Meddled {
 
 fn meddled(origin: Origin, says: impl FnMut(&Json) -> Meddle + Send + 'static) -> (Board, Arc<Mutex<Says>>) {
     let says: Arc<Mutex<Says>> = Arc::new(Mutex::new(Box::new(says)));
-    (Board::new(origin, Meddled { inner: PlainHttp::new(), says: says.clone() }), says)
+    (Board::new(origin, Meddled { inner: PlainHttp::patient(), says: says.clone() }), says)
 }
 
 fn is_write(frame: &Json) -> bool {
@@ -435,7 +435,7 @@ fn a_line_taken_back_stops_a_publication_that_is_under_way() {
                     return Meddle::Pass;
                 }
                 *count.lock().expect("a count") += 1;
-                let board = Board::new(origin.clone(), PlainHttp::new());
+                let board = Board::new(origin.clone(), PlainHttp::patient());
                 wire_nullify(&board, &token, &hand, ACCOUNT, HOME, &first.to_string()).expect("taken back");
                 Meddle::Refuse
             });
@@ -489,7 +489,7 @@ fn a_line_taken_back_while_the_lines_are_read_lets_nothing_pass() {
     assert_eq!(requests.last().map(String::as_str), Some("read_link"), "{requests:?}");
     for n in 0..requests.len() {
         let (origin, token, hand, gone) = (origin_of(sd.port()), signed.clone(), hand(), line.to_string());
-        let taken = move || drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &token, &hand, ACCOUNT, HOME, &gone).expect("taken back"));
+        let taken = move || drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::patient()), &token, &hand, ACCOUNT, HOME, &gone).expect("taken back"));
         assert_eq!(read(n, Box::new(taken)), None, "ahead of request {n} of {requests:?}");
         line = line_of(let_pass(board, &session, &device, &draft, 0).unwrap_or_else(|e| panic!("{e}")));
     }
@@ -500,7 +500,7 @@ fn a_line_taken_back_while_the_lines_are_read_lets_nothing_pass() {
     let newer = a_line(&value, key, &key_draft(board, &signed, ACCOUNT, key), Some(&line));
     let (origin, token, hand) = (origin_of(sd.port()), signed.clone(), hand());
     let replaced = move || {
-        let board = Board::new(origin.clone(), PlainHttp::new());
+        let board = Board::new(origin.clone(), PlainHttp::patient());
         let newer = wire_line(&board, &token, &hand, HOME, &newer).expect("written");
         wire_nullify(&board, &token, &hand, ACCOUNT, HOME, &newer).expect("taken back");
     };
@@ -535,7 +535,7 @@ fn a_publication_whose_answer_was_lost_says_what_it_gave_out() {
             let Some(n) = &mut since else { return Meddle::Pass };
             *n += 1;
             match (*n, taken_back) {
-                (1, true) => drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &session_token, &hand, ACCOUNT, HOME, &gone).expect("taken back")),
+                (1, true) => drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::patient()), &session_token, &hand, ACCOUNT, HOME, &gone).expect("taken back")),
                 (1, false) => return Meddle::Refuse,
                 _ => {}
             }
@@ -616,7 +616,7 @@ fn a_policy_whose_answer_was_lost_says_what_it_gave_out() {
                 return Meddle::Pass;
             }
             if taken_back && !lands {
-                wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &token, &hand, ACCOUNT, HOME, &gone).expect("taken back");
+                wire_nullify(&Board::new(origin.clone(), PlainHttp::patient()), &token, &hand, ACCOUNT, HOME, &gone).expect("taken back");
             }
             if lands { Meddle::Lose } else { Meddle::Refuse }
         });
@@ -665,7 +665,7 @@ fn a_line_taken_back_stops_a_merge_that_is_under_way() {
         let taken = line.to_string();
         let mut answer_lost = false;
         *says.lock().expect("the word") = Box::new(move |frame| {
-            let taken_back = || drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::new()), &token, &hand, ACCOUNT, HOME, &taken).expect("taken back"));
+            let taken_back = || drop(wire_nullify(&Board::new(origin.clone(), PlainHttp::patient()), &token, &hand, ACCOUNT, HOME, &taken).expect("taken back"));
             if std::mem::take(&mut answer_lost) {
                 taken_back();
             }

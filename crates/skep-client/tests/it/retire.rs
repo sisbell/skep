@@ -15,7 +15,7 @@ use skep_client::person::scripted::{Script, Scripted};
 use skep_client::store::{Binding, FileStore, KeyStore};
 use skep_identity::{encode_enroll, Enrollment};
 
-use crate::common::{board, claim, entry_of, key_file, keygen, recording_board, spawn};
+use crate::common::{board, claimed_in, entry_of, key_file, keygen, recording_board, spawn};
 
 fn opts(prefix: &str) -> RetireOptions {
     RetireOptions { principal: 1, fingerprint_prefix: prefix.into() }
@@ -28,11 +28,8 @@ fn store_snapshot(store: &FileStore) -> (usize, usize) {
 #[test]
 fn retire_another_devices_key_then_the_sessions_own_without_a_close() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, fp) = claimed_in(dir.path(), false);
     let plain = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&plain, &store, &dir.path().join("anchors"));
     let a = key_file(&store, &fp).signer();
     // A second device's key, enrolled from A's session (the hop's shape).
     let store_b = FileStore::open(dir.path().join("b"));
@@ -104,11 +101,8 @@ fn retire_another_devices_key_then_the_sessions_own_without_a_close() {
 #[test]
 fn the_own_key_fork_names_session_where_another_key_is_held_and_an_anchorless_account_takes_no_confirmation() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let a = key_file(&store, &fp).signer();
     let fp2 = keygen(&store, "second laptop");
     let full = handshake(&board, Scope::Full, &a, 1, Site::Session).unwrap();
@@ -146,11 +140,8 @@ fn the_own_key_fork_names_session_where_another_key_is_held_and_an_anchorless_ac
 #[test]
 fn a_retirement_sent_again_after_its_commit_is_reconciled() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let a = key_file(&store, &fp).signer();
     let store_b = FileStore::open(dir.path().join("b"));
     let fp_b = keygen(&store_b, "phone");
@@ -174,11 +165,8 @@ fn a_retirement_sent_again_after_its_commit_is_reconciled() {
 #[test]
 fn a_retirement_from_an_account_that_opens_by_reference_is_made_at_the_set_account() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let a = key_file(&store, &fp).signer();
     let store_b = FileStore::open(dir.path().join("b"));
     let fp_b = keygen(&store_b, "phone");

@@ -16,8 +16,9 @@ use super::*;
 const WORKERS: usize = 4;
 
 /// Runs `case` for each number from 1, some side by side, until it answers that
-/// there is no such case.
-pub(super) fn each(case: impl Fn(usize) -> bool + Sync) -> usize {
+/// there is no such case; how many there are. Most of a case is waiting for the
+/// disk.
+pub(in crate::tree) fn each(case: impl Fn(usize) -> bool + Sync) -> usize {
     let (next, last) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
     std::thread::scope(|scope| {
         for _ in 0..WORKERS {
@@ -33,6 +34,17 @@ pub(super) fn each(case: impl Fn(usize) -> bool + Sync) -> usize {
         }
     });
     last.into_inner() - 1
+}
+
+/// Whether a request leaves something on the board where it is taken.
+pub(super) fn leaves_something(line: &str, frame: &Value) -> bool {
+    is_a_write(frame) || line.starts_with("POST /blob") || line.starts_with("PATCH /blob")
+}
+
+/// Whether a request is of the act that is tried: how a session is opened and
+/// closed is none.
+pub(super) fn is_of_the_act(line: &str) -> bool {
+    !["/challenge", "/session"].iter().any(|path| line.contains(path))
 }
 
 /// Whether a request brings words in. A file's draft is filled by a `reinstate`

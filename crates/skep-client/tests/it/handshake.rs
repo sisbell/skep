@@ -9,12 +9,11 @@ use skep_client::ceremony::handshake::{handshake, key_face, Site};
 use skep_client::derive::records::{credential_records, Hand, Kind};
 use skep_client::derive::{precheck, KeyDiagnosis};
 use skep_client::sign::signer_from_seed;
-use skep_client::store::FileStore;
 use skep_client::Origin;
 use skep_identity::{Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{board, claim, keygen, recording_board, spawn, token_dead};
+use crate::common::{board, claimed_in, recording_board, token_dead};
 
 /// AUTH-5.65: the pre-check's two reads run AHEAD of the `/challenge`, and a
 /// key in neither list — or an origin the signed list lacks — fetches NO
@@ -24,11 +23,8 @@ use crate::common::{board, claim, keygen, recording_board, spawn, token_dead};
 #[test]
 fn the_pre_check_runs_ahead_of_every_challenge_and_a_failing_arm_spends_no_nonce() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, fp) = claimed_in(dir.path(), false);
     let plain = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&plain, &store, &dir.path().join("anchors"));
     let device = store.load(&store.key_path(&fp)).unwrap().signer();
 
     // The enrolled key: health, principal_prefix, key_set, THEN the challenge.
@@ -76,11 +72,8 @@ fn the_pre_check_runs_ahead_of_every_challenge_and_a_failing_arm_spends_no_nonce
 #[test]
 fn a_retired_key_is_diagnosed_with_its_hand_read_from_the_records() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&board, &store, &dir.path().join("anchors"));
     let file = store.load(&store.key_path(&fp)).unwrap();
     let device = file.signer();
     let second = signer_from_seed(&[5; 32]);
@@ -153,11 +146,8 @@ fn a_retired_key_is_diagnosed_with_its_hand_read_from_the_records() {
 #[test]
 fn a_session_closes_on_its_drop_and_never_where_it_was_handed_out_or_ended_by_its_commit() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, fp) = claimed_in(dir.path(), false);
     let plain = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let fp = keygen(&store, "notebook");
-    claim(&plain, &store, &dir.path().join("anchors"));
     let device = store.load(&store.key_path(&fp)).unwrap().signer();
     let (rb, log) = recording_board(plain.dialed().clone());
     let closes = || log.lock().unwrap().iter().filter(|l| *l == "POST /session/close").count();

@@ -509,10 +509,12 @@ fn a_streamed_head_is_waited_for_by_what_the_board_reads_first() {
         for _ in 0..2 {
             let (mut s, _) = listener.accept().unwrap();
             read_request(&mut s);
+            // Set while the client is there: macOS takes no timeout on a
+            // connection that its other end has closed.
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             thread::sleep(Duration::from_millis(900));
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel");
             // Silent until the client gives up and closes.
-            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             let _ = s.read(&mut [0u8; 1]);
         }
     });

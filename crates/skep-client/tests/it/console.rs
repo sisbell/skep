@@ -121,7 +121,7 @@ struct Probed {
 
 fn probed(port: u16) -> Probed {
     let (log, rule, rewrite) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
-    let board = Board::new(origin_of(port), Probe { inner: PlainHttp::new(), log: log.clone(), rule: rule.clone(), rewrite: rewrite.clone() });
+    let board = Board::new(origin_of(port), Probe { inner: PlainHttp::patient(), log: log.clone(), rule: rule.clone(), rewrite: rewrite.clone() });
     Probed { board, log, rule, rewrite }
 }
 
@@ -172,7 +172,7 @@ fn rig() -> Rig {
     let anchors = dir.path().join("anchors");
     let board = board(sd.port());
     claim(&board, &store, &anchors);
-    let dialer: Arc<dyn Dialer> = Arc::new(PlainHttp::new());
+    let dialer: Arc<dyn Dialer> = Arc::new(PlainHttp::patient());
     let door = Door::read(&board, dialer.clone()).expect("the door");
     Rig { device: key_file(&store, &fp).signer(), dir, sd, board, store, fp, anchors, door, dialer }
 }

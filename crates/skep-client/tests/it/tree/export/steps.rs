@@ -339,7 +339,7 @@ fn exports_that_make_one_new_folder_at_once_all_end_well() {
             let runs: Vec<_> = (0..6)
                 .map(|_| {
                     scope.spawn(|| {
-                        let board = Board::new(origin.clone(), PlainHttp::new());
+                        let board = Board::new(origin.clone(), PlainHttp::patient());
                         begin.wait();
                         let answer = export(&board, None, &wanted, &mut Unattended, &System);
                         (answer.ending, answer.said)
@@ -493,7 +493,7 @@ fn a_stopped_run_names_what_it_did() {
 /// made of them.
 #[test]
 fn a_run_that_the_board_never_answered_has_its_tree_and_its_folder() {
-    let board = Board::new("http://127.0.0.1:1".parse().expect("an origin"), PlainHttp::new());
+    let board = Board::new("http://127.0.0.1:1".parse().expect("an origin"), PlainHttp::patient());
     let wanted = Wanted { tree: Some("1.0.1.0.64".into()), at: At::Current, change: None, into: Where::Folder("wanted/there".into()), settings: Settings::default() };
     let whole = std::path::absolute("wanted/there").expect("a path");
     let halt = board.board_term().expect_err("nobody listens");

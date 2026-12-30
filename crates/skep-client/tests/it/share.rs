@@ -28,13 +28,12 @@ use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::dial::{DialError, Dialer, Headers, PlainHttp, Request, RequestHead, Response, StreamedResponse};
 use skep_client::share::{held, issued, privash, privashed, revoke, share, GrantState, Grantee, Issuer, Refusal, T_GRANT, T_REPLACES};
 use skep_client::sign::{sig_hex, signer_from_seed, Signer};
-use skep_client::store::FileStore;
 use skep_client::Origin;
 use skep_identity::{entry_body_empty, entry_body_make_link, entry_frame, unit_span, ContentFreeOp, DocTerm, EntryBody, EntrySlot, LinkSlots};
 use skep_signature::HybridSigner;
 use skepd::Skepd;
 
-use crate::common::{board, claim, keygen, keyed_sub_account, spawn};
+use crate::common::{board, claimed_in, keyed_sub_account};
 use crate::common::sole;
 
 fn addr(text: &str) -> Address {
@@ -60,12 +59,9 @@ struct Rig {
 
 impl Rig {
     fn new(dir: &std::path::Path) -> Rig {
-        let sd = spawn(&dir.join("board"), true);
+        let (sd, store, fp) = claimed_in(dir, true);
         let board = board(sd.port());
-        let store = FileStore::open(dir.join("store"));
-        let fp = keygen(&store, "notebook");
         let anchors = dir.join("anchors");
-        claim(&board, &store, &anchors);
         let owner = store.load(&store.key_path(&fp)).expect("the device key").signer();
         let mut siblings = Vec::new();
         for (n, seed, label) in [(2u64, 52u8, "a"), (3, 53, "b"), (4, 54, "c")] {
@@ -355,7 +351,7 @@ fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
     let (a, b) = (rig.session(&rig.a), rig.session(&rig.b));
     let b_account = addr(&rig.b.account);
     let d = rig.draft(&a);
-    let dropping = Arc::new(Dropping { inner: PlainHttp::new(), to_drop: AtomicUsize::new(1), grant_writes: AtomicUsize::new(0) });
+    let dropping = Arc::new(Dropping { inner: PlainHttp::patient(), to_drop: AtomicUsize::new(1), grant_writes: AtomicUsize::new(0) });
     let lossy = Board::new(rig.board.dialed().clone(), dropping.clone());
     let issuer_a = Issuer { token: a.token(), account: a.account(), signer: &rig.a.signer };
     let g = share(&lossy, &issuer_a, &d, &b_account).expect("the grant read back as standing");
@@ -379,10 +375,10 @@ fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
             if req.path == "/op" && body["op"].as_str() == Some("make_link") {
                 return Err(DialError::Connect("refused".into()));
             }
-            PlainHttp::new().exchange(origin, req)
+            PlainHttp::patient().exchange(origin, req)
         }
         fn stream(&self, origin: &Origin, head: &RequestHead, body: &mut dyn Read, on_interim: &mut dyn FnMut(&Headers)) -> Result<StreamedResponse, DialError> {
-            PlainHttp::new().stream(origin, head, body, on_interim)
+            PlainHttp::patient().stream(origin, head, body, on_interim)
         }
     }
     let refusing = Board::new(rig.board.dialed().clone(), Refusing);

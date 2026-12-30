@@ -17,11 +17,10 @@ use skep_client::person::scripted::{Script, Scripted};
 use skep_client::person::KeptOrPlaced;
 use skep_client::sheet::KeyFile;
 use skep_client::sign::signer_from_seed;
-use skep_client::store::FileStore;
 use skep_identity::{Enrollment, Fingerprint};
 use skep_signature::HybridSigner;
 
-use crate::common::{anchor_file, board, claim, files_in, fp_of, key_file, keygen, origin_of, spawn, wire_enroll, wire_retire, wire_session, Hooked};
+use crate::common::{anchor_file, board, claimed_in, files_in, fp_of, key_file, origin_of, wire_enroll, wire_retire, wire_session, Hooked};
 use crate::common::sole;
 use crate::recover::NoPast;
 
@@ -43,12 +42,9 @@ fn options(anchor: std::path::PathBuf, lost: &str, out: &std::path::Path) -> Rec
 #[test]
 fn the_loss_arm_enrolls_a_fresh_pair_as_one_record_writes_the_trail_and_retires_the_lost_paper() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, device_fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let device_fp = keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let (surviving_path, surviving) = anchor_file(&anchors, "a");
     let (_, lost) = anchor_file(&anchors, "b");
     let records_before = credential_records(&board, "1.0.1", &[]).unwrap();
@@ -126,15 +122,12 @@ fn the_race_arm_that_stops_names_the_keys_that_still_stand() {
     // eighth's confirmation.
     for (plants, last_is_anchor) in [(9usize, false), (9, true), (3, false)] {
         let dir = tempfile::tempdir().unwrap();
-        let sd = spawn(&dir.path().join("board"), false);
+        let (sd, store, _) = claimed_in(dir.path(), false);
         let plain = board(sd.port());
-        let store = FileStore::open(dir.path().join("store"));
-        keygen(&store, "notebook");
         let anchors = dir.path().join("anchors");
-        claim(&plain, &store, &anchors);
         let (surviving_path, surviving) = anchor_file(&anchors, "a");
         let (_, lost) = anchor_file(&anchors, "b");
-        let walked = Board::new(origin_of(sd.port()), NoPast(PlainHttp::new()));
+        let walked = Board::new(origin_of(sd.port()), NoPast(PlainHttp::patient()));
         let hand = surviving.signer();
         let planted = |k: usize| signer_from_seed(&[150 + k as u8; 32]);
         let mut script = vec![Script::YesNo(true), Script::LabelDefault, Script::LabelDefault, Script::YesNo(true), Script::KeptOrPlaced(KeptOrPlaced::Kept), Script::YesNo(false)];
@@ -187,12 +180,9 @@ fn the_race_arm_that_stops_names_the_keys_that_still_stand() {
 #[test]
 fn a_fresh_anchor_that_does_not_read_back_is_retired_and_the_pair_re_run() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, _) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let (surviving_path, surviving) = anchor_file(&anchors, "a");
     let (_, lost) = anchor_file(&anchors, "b");
     let script = vec![
@@ -262,12 +252,9 @@ fn a_fresh_anchor_that_does_not_read_back_is_retired_and_the_pair_re_run() {
 #[test]
 fn a_placed_copy_is_destroyed_where_the_walk_halts_after_the_import() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, _) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     let (kept, paper) = anchor_file(&anchors, "a");
     let placed = dir.path().join("placed.skep-key");
     std::fs::copy(&kept, &placed).unwrap();
@@ -292,12 +279,9 @@ fn a_placed_copy_is_destroyed_where_the_walk_halts_after_the_import() {
 #[test]
 fn the_closed_face_names_the_key_that_opened_the_session() {
     let dir = tempfile::tempdir().unwrap();
-    let sd = spawn(&dir.path().join("board"), false);
+    let (sd, store, device_fp) = claimed_in(dir.path(), false);
     let board = board(sd.port());
-    let store = FileStore::open(dir.path().join("store"));
-    let device_fp = keygen(&store, "notebook");
     let anchors = dir.path().join("anchors");
-    claim(&board, &store, &anchors);
     // The LOST paper is the one whose fingerprint sorts first.
     let (mut lost, mut surviving) = (anchor_file(&anchors, "a"), anchor_file(&anchors, "b"));
     if surviving.1.fingerprint.to_hex() < lost.1.fingerprint.to_hex() {

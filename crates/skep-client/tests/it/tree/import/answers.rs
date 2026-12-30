@@ -3,8 +3,7 @@
 //! and of a giving up in turn, held against what then stands on the board and
 //! in the folder.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
+use super::beside::{each, is_of_the_act, leaves_something};
 use super::*;
 
 /// What becomes of one request, and of those after it.
@@ -14,6 +13,11 @@ struct Wrong {
     fate: fn() -> Fate,
     /// Whether no later one arrives either: the line is cut there.
     cut: bool,
+    /// Whether a request that writes alone goes wrong, or each in turn. A read
+    /// leaves nothing on the board whether it was taken or not, so where two
+    /// tests answer the same words and differ in that alone, one of them tries
+    /// the reads.
+    writes: bool,
 }
 
 /// Which act a case is of.
@@ -24,29 +28,11 @@ enum Of {
     AGivingUp,
 }
 
-/// How many cases run side by side, each on a board of its own.
-const WORKERS: usize = 4;
-
-/// Runs each act with its `n`th request going wrong, for every `n` there is,
-/// and holds what is said to what stands.
-fn at_each_request(wrong: Wrong) {
-    for of in [Of::AStart, Of::AContinue, Of::AGivingUp] {
-        let (next, last) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
-        std::thread::scope(|scope| {
-            for _ in 0..WORKERS {
-                scope.spawn(|| loop {
-                    let n = next.fetch_add(1, Ordering::Relaxed);
-                    if n > last.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    if !at_the_request(wrong, of, n) {
-                        last.fetch_min(n, Ordering::Relaxed);
-                    }
-                });
-            }
-        });
-        assert!(last.into_inner() > 6, "{of:?} made requests");
-    }
+/// Runs the act with its `n`th request going wrong, for every `n` there is, and
+/// holds what is said to what stands.
+fn at_each_request(wrong: Wrong, of: Of) {
+    let cases = each(|n| at_the_request(wrong, of, n));
+    assert!(cases >= if wrong.writes && of == Of::AGivingUp { 1 } else { 6 }, "{of:?} made {cases} such requests");
 }
 
 /// Runs an act on a board of its own with its `n`th request going wrong;
@@ -62,7 +48,7 @@ fn at_the_request(wrong: Wrong, of: Of, n: usize) -> bool {
     let kept = met.clone();
     let judge: Judge = Box::new(move |line, frame| {
         // How the session is opened and closed is no request of the act's.
-        if ["/challenge", "/session"].iter().any(|path| line.contains(path)) {
+        if !is_of_the_act(line) || wrong.writes && count < n && !leaves_something(line, frame) {
             return Fate::Passes;
         }
         count += 1;
@@ -167,73 +153,86 @@ fn follows(bench: &Bench, folder: &Path, answer: &Ended, what: &str) {
     }
 }
 
-/// The line is cut before a request arrives, and stays so.
-#[test]
-fn a_line_that_is_cut_before_a_request_is_told_as_it_is() {
-    at_each_request(Wrong { fate: || Fate::NotSent, cut: true });
-}
+/// A test for each act, by the name of what goes wrong in it: each is to take no
+/// longer than a test may.
+macro_rules! told_as_it_is {
+    ($($(#[$doc:meta])* $name:ident: $wrong:expr;)+) => {
+        $($(#[$doc])* mod $name {
+            use super::*;
 
-/// It is cut once the request was carried out.
-#[test]
-fn a_line_that_is_cut_behind_a_request_is_told_as_it_is() {
-    at_each_request(Wrong { fate: || Fate::AnswerLost, cut: true });
-}
-
-/// The board's own fault, with the write taken and not taken.
-#[test]
-fn a_fault_of_the_boards_is_told_as_it_is() {
-    at_each_request(Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: true }, cut: false });
-}
-
-#[test]
-fn a_fault_of_the_boards_before_it_took_anything_is_told_as_it_is() {
-    at_each_request(Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: false }, cut: false });
-}
-
-/// A gateway's answers, with the write taken and not taken, once and for good.
-#[test]
-fn a_gateways_answer_behind_a_write_is_told_as_it_is() {
-    at_each_request(Wrong { fate: || Fate::Instead { status: 504, name: None, taken: true }, cut: true });
-}
-
-#[test]
-fn a_gateways_answer_before_a_write_is_told_as_it_is() {
-    at_each_request(Wrong { fate: || Fate::Instead { status: 503, name: None, taken: false }, cut: false });
-}
-
-#[test]
-fn a_gateways_busy_answer_behind_a_write_is_told_as_it_is() {
-    at_each_request(Wrong { fate: || Fate::Instead { status: 503, name: None, taken: true }, cut: true });
-}
-
-/// A busy board once, at each request: nothing of the act is lost by it.
-#[test]
-fn a_board_that_is_busy_once_is_asked_again() {
-    let bench = Bench::new();
-    for of in [Of::AStart, Of::AContinue, Of::AGivingUp] {
-        for n in (1..).step_by(3) {
-            let folder = little(&bench, &format!("{of:?}-{n}"), 1);
-            if of != Of::AStart {
-                bench.made_as(&look_at(&folder), ended_after(TITLED + 4), &mut Hand::of(&bench));
+            #[test]
+            fn of_a_start() {
+                at_each_request($wrong, Of::AStart);
             }
-            let (mut count, met) = (0, Arc::new(Mutex::new(None)));
-            let kept = met.clone();
-            let judge: Judge = Box::new(move |line, _| {
-                count += 1;
-                if count == n {
-                    *kept.lock().unwrap() = Some(line.to_string());
-                    let name = if line.starts_with("GET /blob?") { "fetch_busy" } else if line.contains("/blob/upload") { "upload_busy" } else if line.contains("/op") { "write_busy" } else { "index_rebuilding" };
-                    return Fate::Instead { status: 503, name: Some(name), taken: false };
-                }
-                Fate::Passes
-            });
-            let ending = act(&bench, &folder, of, judge);
-            let Some(line) = met.lock().unwrap().clone() else { break };
-            let well = if of == Of::AGivingUp { Ending::Done } else { Ending::Landed };
-            // The end of a session is asked once, and lapses by itself.
-            assert_eq!(ending.ending, well, "{of:?}, {line}: {:?}", ending.said);
+
+            #[test]
+            fn of_a_continue() {
+                at_each_request($wrong, Of::AContinue);
+            }
+
+            #[test]
+            fn of_a_giving_up() {
+                at_each_request($wrong, Of::AGivingUp);
+            }
+        })+
+    };
+}
+
+told_as_it_is! {
+    /// The line is cut before a request arrives, and stays so.
+    a_line_that_is_cut_before_a_request_is_told_as_it_is: Wrong { fate: || Fate::NotSent, cut: true, writes: false };
+    /// It is cut once the request was carried out.
+    a_line_that_is_cut_behind_a_request_is_told_as_it_is: Wrong { fate: || Fate::AnswerLost, cut: true, writes: false };
+    /// The board's own fault, with the write taken and not taken.
+    a_fault_of_the_boards_is_told_as_it_is: Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: true }, cut: false, writes: false };
+    a_fault_of_the_boards_before_it_took_anything_is_told_as_it_is: Wrong { fate: || Fate::Instead { status: 500, name: Some("internal_panic"), taken: false }, cut: false, writes: true };
+    /// A gateway's answers, with the write taken and not taken, once and for good.
+    a_gateways_answer_behind_a_write_is_told_as_it_is: Wrong { fate: || Fate::Instead { status: 504, name: None, taken: true }, cut: true, writes: false };
+    a_gateways_answer_before_a_write_is_told_as_it_is: Wrong { fate: || Fate::Instead { status: 503, name: None, taken: false }, cut: false, writes: false };
+    a_gateways_busy_answer_behind_a_write_is_told_as_it_is: Wrong { fate: || Fate::Instead { status: 503, name: None, taken: true }, cut: true, writes: true };
+}
+
+/// A busy board once, at every third request of the act: nothing of the act is
+/// lost by it.
+fn busy_once(of: Of) {
+    let bench = Bench::new();
+    for n in (1..).step_by(3) {
+        let folder = little(&bench, &format!("{of:?}-{n}"), 1);
+        if of != Of::AStart {
+            bench.made_as(&look_at(&folder), ended_after(TITLED + 4), &mut Hand::of(&bench));
         }
+        let (mut count, met) = (0, Arc::new(Mutex::new(None)));
+        let kept = met.clone();
+        let judge: Judge = Box::new(move |line, _| {
+            count += 1;
+            if count == n {
+                *kept.lock().unwrap() = Some(line.to_string());
+                let name = if line.starts_with("GET /blob?") { "fetch_busy" } else if line.contains("/blob/upload") { "upload_busy" } else if line.contains("/op") { "write_busy" } else { "index_rebuilding" };
+                return Fate::Instead { status: 503, name: Some(name), taken: false };
+            }
+            Fate::Passes
+        });
+        let ending = act(&bench, &folder, of, judge);
+        let Some(line) = met.lock().unwrap().clone() else { break };
+        let well = if of == Of::AGivingUp { Ending::Done } else { Ending::Landed };
+        // The end of a session is asked once, and lapses by itself.
+        assert_eq!(ending.ending, well, "{of:?}, {line}: {:?}", ending.said);
     }
+}
+
+#[test]
+fn a_board_that_is_busy_once_is_asked_again_by_a_start() {
+    busy_once(Of::AStart);
+}
+
+#[test]
+fn a_board_that_is_busy_once_is_asked_again_by_a_continue() {
+    busy_once(Of::AContinue);
+}
+
+#[test]
+fn a_board_that_is_busy_once_is_asked_again_by_a_giving_up() {
+    busy_once(Of::AGivingUp);
 }
 
 /// A board that stays busy is asked four times in all, at whichever request,

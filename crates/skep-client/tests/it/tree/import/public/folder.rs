@@ -123,53 +123,74 @@ fn answer_of_the_record(board: &Board, record: &str) -> Vec<Value> {
 /// Until the first write another plan ends `restated`; while words are gathered, a file
 /// whose own are still to come stops the import, which names it and what stays of it, and
 /// whose next line is the one that began it; and one that changes later alters nothing.
-#[test]
-fn a_file_that_changes_at_any_moment_goes_out_as_the_yes_had_it_or_nothing_does() {
-    type Change = (&'static str, fn(&Path));
-    let changes: [Change; 3] = [("z.txt", |at| put(&at.join("z.txt"), b"saved meanwhile\n")), ("m.txt", |at| fs::remove_file(at.join("m.txt")).expect("the test's own")), ("new.txt", |at| put(&at.join("new.txt"), b"new\n"))];
+///
+/// The endings met, of `path` changed by `change` at the request `first` and at each
+/// `apart` requests on from there.
+fn changed_at_requests(path: &str, change: fn(&Path), first: usize, apart: usize) -> Vec<&'static str> {
     let seen = Mutex::new(std::collections::BTreeSet::new());
-    for (path, change) in changes {
-        // The one at every request; the two others at every third.
-        let apart = if path == "z.txt" { 1 } else { 3 };
-        let cases = each(|case| {
-            let n = (case - 1) * apart;
-            let bench = Bench::new();
-            let folder = a_folder(&bench, "made");
-            let files = files_of(&folder);
-            let yes = yes_to(&bench, &publishes_folder(&folder));
-            let since = head(&bench);
-            let (at, mut asked) = (folder.clone(), 0);
-            let judge: Judge = Box::new(move |_, _| {
-                if asked == n {
-                    change(&at);
-                }
-                asked += 1;
-                Fate::Passes
-            });
-            let (answer, went) = bench.made_as(&yes, in_parts(judge), &mut owner(&bench));
-            let what = format!("{path} at request {n}: {:?} {:?}", answer.ending, answer.said);
-            if answer.ending == Ending::Landed {
-                assert_eq!(a_stranger_reads(&bench, answer.tree.as_deref().expect("a tree")), files, "{what}");
-            } else {
-                assert_eq!((public_positions(&bench, since), listed(&bench).len()), (0, 0), "{what}");
-                assert!(!folder.join(".skep-folder").exists(), "the folder is as it was: {what}");
+    let cases = each(|case| {
+        let n = first + (case - 1) * apart;
+        let bench = Bench::new();
+        let folder = a_folder(&bench, "made");
+        let files = files_of(&folder);
+        let yes = yes_to(&bench, &publishes_folder(&folder));
+        let since = head(&bench);
+        let (at, mut asked) = (folder.clone(), 0);
+        let judge: Judge = Box::new(move |_, _| {
+            if asked == n {
+                change(&at);
             }
-            match answer.ending {
-                Ending::Landed | Ending::Restated => {}
-                Ending::Stopped => {
-                    let said = answer.said.join("\n");
-                    assert!(said.contains(path) && said.contains("no word of it is public") && said.contains("stays on this board for good, private"), "{what}");
-                    assert_eq!((&answer.next, answer.next_line().is_some_and(|line| line.contains("--published") && !line.contains("--yes"))), (&Some(Next::Begin), true), "{what}");
-                }
-                _ => panic!("{what}"),
-            }
-            seen.lock().unwrap().insert((path, answer.ending.word()));
-            n + apart < went.len()
+            asked += 1;
+            Fate::Passes
         });
-        assert!(cases * apart > 15, "{path}: {cases}");
-    }
-    let seen = seen.into_inner().unwrap();
-    assert_eq!(seen, [("m.txt", "landed"), ("m.txt", "restated"), ("m.txt", "stopped"), ("new.txt", "landed"), ("new.txt", "restated"), ("z.txt", "landed"), ("z.txt", "restated"), ("z.txt", "stopped")].into_iter().collect());
+        let (answer, went) = bench.made_as(&yes, in_parts(judge), &mut owner(&bench));
+        let what = format!("{path} at request {n}: {:?} {:?}", answer.ending, answer.said);
+        if answer.ending == Ending::Landed {
+            assert_eq!(a_stranger_reads(&bench, answer.tree.as_deref().expect("a tree")), files, "{what}");
+        } else {
+            assert_eq!((public_positions(&bench, since), listed(&bench).len()), (0, 0), "{what}");
+            assert!(!folder.join(".skep-folder").exists(), "the folder is as it was: {what}");
+        }
+        match answer.ending {
+            Ending::Landed | Ending::Restated => {}
+            Ending::Stopped => {
+                let said = answer.said.join("\n");
+                assert!(said.contains(path) && said.contains("no word of it is public") && said.contains("stays on this board for good, private"), "{what}");
+                assert_eq!((&answer.next, answer.next_line().is_some_and(|line| line.contains("--published") && !line.contains("--yes"))), (&Some(Next::Begin), true), "{what}");
+            }
+            _ => panic!("{what}"),
+        }
+        seen.lock().unwrap().insert(answer.ending.word());
+        n + apart < went.len()
+    });
+    assert!(cases * apart > 15, "{path}: {cases}");
+    seen.into_inner().unwrap().into_iter().collect()
+}
+
+/// A text saved again at every request, the odd ones and the even ones a test each.
+#[test]
+fn a_file_saved_at_any_even_request_goes_out_as_the_yes_had_it_or_nothing_does() {
+    let ended = changed_at_requests("z.txt", |at| put(&at.join("z.txt"), b"saved meanwhile\n"), 0, 2);
+    assert_eq!(ended, ["landed", "restated", "stopped"]);
+}
+
+#[test]
+fn a_file_saved_at_any_odd_request_goes_out_as_the_yes_had_it_or_nothing_does() {
+    let ended = changed_at_requests("z.txt", |at| put(&at.join("z.txt"), b"saved meanwhile\n"), 1, 2);
+    assert_eq!(ended, ["landed", "restated", "stopped"]);
+}
+
+/// One taken away, and one that comes, at every third.
+#[test]
+fn a_file_taken_away_at_any_moment_goes_out_as_the_yes_had_it_or_nothing_does() {
+    let ended = changed_at_requests("m.txt", |at| fs::remove_file(at.join("m.txt")).expect("the test's own"), 0, 3);
+    assert_eq!(ended, ["landed", "restated", "stopped"]);
+}
+
+#[test]
+fn a_file_that_comes_at_any_moment_goes_out_with_no_yes() {
+    let ended = changed_at_requests("new.txt", |at| put(&at.join("new.txt"), b"new\n"), 0, 3);
+    assert_eq!(ended, ["landed", "restated"]);
 }
 
 /// WHEREVER THE IMPORT OF A FOLDER STOPS, one project stands in the end, no word of it
@@ -550,21 +571,19 @@ fn a_yes_given_before_a_wait_answers_no_other_plan() {
     let wanted = publishes_folder(&folder);
     let yes = with_yes(&wanted, &digest(&bench, &wanted));
     let held = record::take(&folder, &mut || {}).expect("the lock");
-    let (since, at) = (head(&bench), folder.clone());
-    std::thread::scope(|scope| {
-        let (bench, yes) = (&bench, &yes);
-        let second = scope.spawn(move || bench.made_as(yes, passes(), &mut owner(bench)));
-        while !second.is_finished() && !fs::exists(at.join("new.txt")).expect("it is asked") {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            put(&at.join("new.txt"), b"new\n");
-        }
-        assert!(!second.is_finished(), "it waits");
+    let since = head(&bench);
+    // The file comes, and the folder is let go, once the run says that it waits.
+    let meanwhile = || {
+        put(&folder.join("new.txt"), b"new\n");
         held.leave();
-        let (answer, went) = second.join().expect("the second run");
-        assert_eq!((answer.ending, answer.exit_code(), head(bench)), (Ending::Restated, 3, since), "{:?}", answer.said);
-        sent_nothing(&answer, &went);
-        assert!(answer.plan.as_ref().expect("the plan again").source.entries.iter().any(|entry| entry.path == "new.txt"));
-    });
+    };
+    let (board, went) = bench.wired(passes());
+    let mut waited = Waits { hand: owner(&bench), go_on: None, went: went.clone(), then: 0, meanwhile: Some(Box::new(meanwhile)) };
+    let answer = import(Some(&board), &yes, &mut WaitsAt { waits: &mut waited, board: &board, session: None }, &System);
+    assert!(waited.then > 0, "it waits: {:?}", answer.said);
+    assert_eq!((answer.ending, answer.exit_code(), head(&bench)), (Ending::Restated, 3, since), "{:?}", answer.said);
+    sent_nothing(&answer, &went.lock().unwrap());
+    assert!(answer.plan.as_ref().expect("the plan again").source.entries.iter().any(|entry| entry.path == "new.txt"));
 }
 
 /// A RUN THAT WAITED FOR THE FOLDER TAKES ITSELF FOR NO OTHER RUN. The one that it waited
@@ -700,7 +719,7 @@ fn a_continue_in_a_renamed_folder_says_how_the_import_is_found() {
 /// board, and no count is told that was not read.
 #[test]
 fn a_folder_of_another_tree_is_told_with_what_is_public_of_it() {
-    let (bench, other) = (Bench::new(), Bench::new());
+    let (bench, other) = (Bench::new(), Bench::of_its_own());
     let folder = a_folder(&bench, "made");
     let (first, _) = published(&bench, &publishes_folder(&folder));
     let (tree, out) = (first.tree.clone().expect("a tree"), bench.dir.path().join("written-out"));

@@ -533,12 +533,27 @@ of what was written since, so it is left as it is. A run that was killed at any
 moment, and however many after it, is finished by the same line, and what
 somebody moved away meanwhile and put back since is looked for by it.
 
+`skep export --change <change>`, typed in a folder of the project, writes a change of
+the caller's own into it, so that it can be built and tested there. The files come to
+the state that the change is made over, whatever state the folder showed and however
+far the project has come, and those that the change edits to the change's text. Only
+what differs is written. From then on the folder is in that change: `.skep-folder/`
+names it, and `skep export` alone writes there what the change did since. The answer
+names the change by its title and its address, the state beneath it, and a later state
+of the project where there is one. Nothing is written of a change that is not whole
+(TREE-RECORD-1885), as where an edit of it was stopped, or is at work while the export
+reads: the file is named, and that edit's own line finishes it. Nor is one that holds
+something which this build does not know. An edit made in the folder by hand is kept as
+at any other export. A folder is in one change: another one, another state, or the
+project without the change goes into a new folder, which is written out first.
+
 A board that is busy is asked again; how often and for how long the command's
 help says. A file that goes on changing on the board, and a stored file that does
 not come in the time that its fetch is given, end the run as `stopped`, the file
 named, and the same line may bring them.
 
-Stdout opens with `done` or `unchanged` and the state's address, exit 0, and a
+Stdout opens with `done` or `unchanged` and the state's address, behind it that of the
+change where the folder is in one, exit 0, and a
 row for each path set aside, left, removed or written, spelled from where the
 line was typed; or with `refused`, exit 3, and `stopped`, exit 3, but for the
 board's own refusal, exit 1, and a board out of reach before the folder was
@@ -673,7 +688,8 @@ change new --hidden -m <title>` is typed in the project's folder, or with `--tre
 <project>`; the title is one line. `--hidden` is required: a change that everybody
 sees from its start is not built yet, nor one that names its issue by `--for`, and
 each is refused with the line that works. The change is over the project's current
-state, also where the folder shows an older one, and the folder is left as it is.
+state, also where the folder shows an older one, and the folder is left as it is:
+typed in one, it gives the line that writes the change there, `skep export --change`.
 
 Before it writes it says the title, the project and the account whose name the change
 bears; the changes that this account has open there; who can read it all the same,

@@ -787,7 +787,7 @@ fn a_looks_record_names_no_file_and_nothing_else_of_the_folder_moves() {
     fs::remove_file(folder.join("a.txt")).expect("it goes");
     put(&folder.join("run.sh"), b"#!/bin/sh\nexec false\n");
     let before = all_of(&folder);
-    let wanted = ExportWanted { tree: None, at: State::Current, into: Where::Folder(folder.clone()), settings: Settings::default() };
+    let wanted = ExportWanted { tree: None, at: State::Current, change: None, into: Where::Folder(folder.clone()), settings: Settings::default() };
     let answer = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1, account: ACCOUNT.to_string() }), &wanted, &mut Unattended, &System);
     assert_eq!(answer.exit_code(), 3, "{:?}", answer.said);
     let said = answer.said.join("\n");
@@ -980,7 +980,7 @@ fn an_import_stops_where_the_folders_record_could_not_be_told_or_is_half_written
     fs::write(&config, going).expect("it is written");
     // A copy that the stopped export set aside is told of by whoever comes next.
     put(&folder.join(".skep-folder/aside/1/a.txt"), b"mine\n");
-    let next = Some(Next::Export { tree: LISTING.to_string(), folder: folder.clone(), at: "1.0.1.0.1.0.2.12".to_string() });
+    let next = Some(Next::Export { tree: LISTING.to_string(), folder: folder.clone(), at: Some("1.0.1.0.1.0.2.12".to_string()) });
     for act in [Act::Make, Act::Plan] {
         let (answer, went) = bench.made(&Wanted { act, ..look_at(&folder) });
         assert_eq!((answer.ending, &answer.next), (Ending::Refused, &next), "{act:?}: {:?}", answer.said);

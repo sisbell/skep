@@ -345,6 +345,12 @@ impl Typed {
         format!("skep export --at {}{}", shell_word(at), self.settings.words())
     }
 
+    /// Returns the line that brings the folder that it is typed in into the change at
+    /// `change`.
+    pub fn exports_change(&self, change: &str) -> String {
+        format!("skep export --change {}{}", shell_word(change), self.settings.words())
+    }
+
     /// Returns the line that exports `tree` into the folder at `into`, at the
     /// snapshot `at` where one is named.
     pub fn exports(&self, tree: &str, into: &Path, at: Option<&str>) -> String {

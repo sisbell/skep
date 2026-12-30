@@ -374,7 +374,7 @@ impl Run<'_> {
         }
         let (address, at) = self.mint(&frame)?;
         // Taken by the board, and no state till a reader finds it.
-        self.answer.snapshot = Some(Base { snapshot: address.clone(), position: Some(at) });
+        self.answer.snapshot = Some(Base { snapshot: address.clone(), position: Some(at), change: None });
         if proof.is_some() {
             // A giving up that landed while the state was on its way kept nothing
             // back: the project is whole, on no list, and is said to be so.
@@ -404,7 +404,7 @@ impl Run<'_> {
     /// where it is not `own`, the one that this run wrote.
     fn current(&mut self, tree: &str, own: Option<&str>, plan: &Plan, words: &Stood) -> Result<Option<String>, Stop> {
         let found = self.reader().with_budget(self.bounds.addresses).current(tree)?;
-        let base = Base { snapshot: found.acted.snapshot.clone(), position: found.state.at() };
+        let base = Base { snapshot: found.acted.snapshot.clone(), position: found.state.at(), change: None };
         let others = own != Some(&base.snapshot);
         if others {
             self.hold_state(&found.state, plan, words, None, false).map_err(|stop| match stop {

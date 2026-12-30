@@ -133,9 +133,11 @@ fn a_change_is_begun_and_found_again_and_the_folder_is_left() {
         }
     });
 
-    // Each line that the answers give works, and the folder is exported as before.
-    let lines: Vec<String> = [&first, &second].iter().flat_map(|run| lines_of(&run.err)).collect();
-    assert_eq!(lines.len(), 4, "{lines:?}");
+    // Each line that the answers give works, and the folder is exported as before: the
+    // one that writes the change is for the folder alone, and is typed in it below.
+    let (enters, lines): (Vec<String>, Vec<String>) = [&first, &second].iter().flat_map(|run| lines_of(&run.err)).partition(|line| line.starts_with("skep export "));
+    assert_eq!((lines.len(), enters.len()), (4, 1), "{lines:?} {enters:?}");
+    assert!(enters[0].starts_with(&format!("skep export --change {one} ")), "{enters:?}");
     for line in lines {
         let run = typed(&line, stand.dir.path(), &[]);
         assert!(run.code == 0 && run.out.contains(if line.starts_with("skep diff") { "it edits no file" } else { "src/b.txt" }), "{line}: {run:?}");
@@ -562,4 +564,105 @@ fn a_document_in_a_strangers_form_is_named_and_not_written() {
         put(at, own);
     }
     same(&read(&reader, &change).unwrap(), &two);
+}
+
+/// Puts `new` in the place of `old` in the project's file at `path`, in `change`.
+#[track_caller]
+fn edits(stand: &Stand, change: &str, path: &str, old: &str, new: &str) {
+    let run = skep(&["edit-text", path, "--change", change, "--old", old, "--new", new, "--board", &stand.at, "--dir", s(&stand.store)], &[], None);
+    assert_eq!(run.code, 0, "{run:?}");
+}
+
+/// The line that `change new` gives in a project's folder writes the change into it, and
+/// `skep export` alone goes on with it from beneath the root. The answer and the folder's
+/// record name the change and its state, and another change is sent to a new folder, where
+/// the lines that say so bring it.
+#[test]
+fn the_folder_shows_the_change_by_the_line_that_begins_it_gives() {
+    let (stand, folder, project) = project();
+    let within = |at: &Path, args: &[&str]| skep_in(at, &[args, &["--dir", s(&stand.store)]].concat(), &[], None);
+    let first = within(&folder, &["change", "new", "--hidden", "-m", "Mend the red door"]);
+    let change = begun(&first);
+    let state = stand.asked(|board, token| read(&Reader::new(board, Some(token)), &change).unwrap().document().state.clone());
+    edits(&stand, &change, "src/b.txt", "two", "two, mended");
+    let line = lines_of(&first.err).into_iter().find(|line| line.starts_with("skep export ")).expect("the line");
+    let a_time = || fs::metadata(folder.join("a.txt")).unwrap().modified().unwrap();
+    let before = a_time();
+    let entered = typed(&line, &folder, &[]);
+    assert_eq!((entered.code, entered.out.as_str()), (0, format!("done {state} {change}\nwritten    src/b.txt\n").as_str()), "{entered:?}");
+    assert!(entered.err.contains(&format!("holds the change \"Mend the red door\" ({change}), laid over the state {state} of the published tree {project}.")), "{}", entered.err);
+    assert_eq!((fs::read_to_string(folder.join("src/b.txt")).unwrap(), a_time()), ("two, mended\n".to_string(), before));
+    let config: Value = serde_json::from_slice(&fs::read(folder.join(".skep-folder/config")).unwrap()).unwrap();
+    assert_eq!((&config["change"], &config["base"]["address"], &config["going"]), (&json!(change), &json!(state), &Value::Null));
+
+    // From beneath the root, with nothing more, in words and as a document.
+    let src = folder.join("src");
+    assert_eq!(within(&src, &["export"]).out, format!("unchanged {state} {change}\n"));
+    edits(&stand, &change, "a.txt", "one", "one, mended");
+    let document = document_of(&within(&src, &["export", "--json"]));
+    assert_eq!((&document["outcome"], &document["written"], &document["change"]), (&json!("done"), &json!(["a.txt"]), &json!({"address": change, "title": "Mend the red door"})), "{document}");
+    assert_eq!((&document["snapshot"]["address"], &document["snapshot"]["change"]), (&json!(state), &json!(change)));
+    let listed = within(&src, &["list-tree"]);
+    assert!(listed.code == 0 && listed.err.contains(&format!("This folder shows the change {change} too, laid over its state.")), "{listed:?}");
+
+    // Another one begun here is said to go elsewhere, and does by those lines.
+    let second = within(&folder, &["change", "new", "--hidden", "-m", "The blue one"]);
+    let other = begun(&second);
+    assert!(second.err.contains(&format!("It is in the change {change}, and a folder is in one change.")), "{}", second.err);
+    let refused = within(&folder, &["export", "--change", &other]);
+    assert!(refused.code == 3 && refused.out == "refused\n" && refused.err.contains("write the project into a new folder") && refused.err.contains("No file of the folder was changed."), "{refused:?}");
+    for (k, said) in [&second.err, &refused.err].into_iter().enumerate() {
+        let into = stand.dir.path().join(format!("another {k}"));
+        let lines: Vec<&str> = said.split('`').filter(|words| words.starts_with("skep export ")).collect();
+        let anew = lines.iter().find(|line| line.contains("<a new folder>")).expect("a new folder's line").replace("<a new folder>", &format!("'{}'", s(&into)));
+        assert_eq!(typed(&anew, stand.dir.path(), &[]).code, 0, "{anew}");
+        let enters = lines.iter().find(|line| line.contains(&format!("--change {other}"))).expect("the change's line");
+        assert_eq!(typed(enters, &into, &[]).out, format!("done {state} {other}\n"), "{enters}");
+    }
+    // Outside of any folder there is none to write it into.
+    let nowhere = stand.folder("nowhere", &[]);
+    let run = skep_in(&nowhere, &["export", "--change", &change, "--board", &stand.at, "--dir", s(&stand.store)], &[], None);
+    assert!(run.code == 3 && run.err.contains("So write the project out first") && fs::read_dir(&nowhere).unwrap().count() == 0, "{run:?}");
+}
+
+/// A change of one project is not written into the folder of another, and a line that is
+/// spelled wrong is refused before a board is asked.
+#[test]
+fn a_change_goes_into_no_folder_of_another_project() {
+    let (stand, _, project) = project();
+    let other = stand.folder("other", &[("c.txt", b"three\n")]);
+    publishes(&stand.at, &stand.store, &[s(&other)]);
+    let change = begun(&new(&stand, &["--hidden", "-m", "x", "--tree", &project]));
+    let was = tree(&other);
+    let run = skep_in(&other, &["export", "--change", &change, "--dir", s(&stand.store)], &[], None);
+    assert!(run.code == 3 && run.err.contains(&format!("is a change of the project {project}, and this folder is one of")), "{run:?}");
+    assert_eq!(tree(&other), was);
+    for (args, words) in [(&["--change", "door"][..], "'door' is no change's address"), (&["--change", &change, "--at", "9"], "`--change` and `--at` belong to two forms of `export`"), (&["--change", &change, "--commit", "abcd"], "`--change` and `--commit` belong to two forms of `export`")] {
+        let run = skep_in(&other, &[&["export"], args].concat(), &[], None);
+        assert!(run.code == 2 && run.err.contains(words) && run.out.is_empty(), "{run:?}");
+    }
+}
+
+/// An import of a folder whose export of a change has not ended is refused with the
+/// line that finishes it, and that line does.
+#[test]
+fn an_import_of_a_folder_half_way_into_a_change_names_the_line_that_finishes_it() {
+    let (stand, folder, _) = project();
+    let within = |args: &[&str]| skep_in(&folder, &[args, &["--dir", s(&stand.store)]].concat(), &[], None);
+    let change = begun(&within(&["change", "new", "--hidden", "-m", "x"]));
+    edits(&stand, &change, "src/b.txt", "two", "two, mended");
+    assert_eq!(within(&["export", "--change", &change]).code, 0);
+    // As a kill leaves it among its writes.
+    let at = folder.join(".skep-folder/config");
+    let mut config: Value = serde_json::from_slice(&fs::read(&at).unwrap()).unwrap();
+    config["going"] = config["base"].clone();
+    config["going"]["change"] = config["change"].take();
+    fs::write(&at, config.to_string()).unwrap();
+    let list = within(&["list-tree"]);
+    assert!(list.err.contains("the files here may be of two states") && !list.err.contains("shows the change"), "{}", list.err);
+    let run = stand.import(&[s(&folder), "--private"]);
+    let next = run.err.lines().find_map(|line| line.trim().strip_prefix("next: ")).unwrap_or_else(|| panic!("{run:?}"));
+    assert!(run.code == 3 && !next.contains("--at"), "{run:?}");
+    let run = typed(next, stand.dir.path(), &[]);
+    assert!(run.code == 0 && run.out.contains(&change), "{run:?}");
 }

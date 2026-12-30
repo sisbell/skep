@@ -10,6 +10,10 @@
 //! that one, found from any folder beneath it (SOURCE-CLIENT-1069); or a new
 //! one here, called what the tree is (SOURCE-CLIENT-1333).
 //!
+//! **A change of the project** is written by `--change`, into a folder that shows the
+//! project already: that folder is in the change from then on, and the line alone
+//! writes it again (TREE-RECORD-1885).
+//!
 //! **Which tree, which board and as whom.** What the line says holds first;
 //! then what the folder's own record says; then the variables, and of the
 //! principal last the store's one binding (SOURCE-CLIENT-1002 to
@@ -24,7 +28,7 @@
 //! the line named: the board is asked as a guest then too, and that is said.
 //!
 //! **What it prints.** On stdout one line, the ending's word and the state's
-//! address, and beneath it a row for each path that was set aside, left,
+//! address, with the change's behind it where one is laid over the state, and beneath it a row for each path that was set aside, left,
 //! removed or written, spelled from where the line was typed
 //! (SOURCE-CLIENT-1590); or with `--json` the one document, at every ending. On
 //! stderr what is said, the files set aside and left first; and a count while
@@ -95,6 +99,15 @@ fn state(c: &CommandLine) -> Result<At, Usage> {
     })
 }
 
+/// Returns the change that the line names.
+fn change(c: &CommandLine) -> Result<Option<String>, Usage> {
+    let Some(change) = c.value("--change") else { return Ok(None) };
+    if document_of(change).as_deref() != Some(change) {
+        return Err(Usage(format!("--change: '{}' is no change's address: it has the form 1.0.1.0.72, and `skep change new` gives it as it begins the change", clipped(change))));
+    }
+    Ok(Some(change.to_string()))
+}
+
 impl Asked {
     /// Reads the line whole, and the record of the folder it is on.
     ///
@@ -104,11 +117,11 @@ impl Asked {
     ///
     /// # Errors
     ///
-    /// In this order: a tree, a state or a setting given badly, exit 2; a folder
+    /// In this order: a tree, a state, a change or a setting given badly, exit 2; a folder
     /// that cannot be told, exit 3; the board named nowhere, exit 2.
     fn of(c: &CommandLine) -> Result<Line, Stop> {
         let (tree, folder) = operands(c)?;
-        let at = state(c)?;
+        let (at, change) = (state(c)?, change(c)?);
         let (given, principal) = (c.origin_given()?, c.principal()?);
         let mut settings = behind(c, principal)?;
         settings.besides.board = given.as_ref().filter(|_| settings.board.is_none()).map(ToString::to_string);
@@ -116,7 +129,7 @@ impl Asked {
         let by_the_line = settings.clone();
         let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
         let ends = |folder: PathBuf, answer: &dyn Fn(&Wanted) -> Answer| {
-            let wanted = Wanted { tree: tree.clone(), at: at.clone(), into: Where::Folder(folder), settings: by_the_line.clone() };
+            let wanted = Wanted { tree: tree.clone(), at: at.clone(), change: change.clone(), into: Where::Folder(folder), settings: by_the_line.clone() };
             Ok(Line::Ends(Box::new(answer(&wanted)), wanted))
         };
 
@@ -189,7 +202,7 @@ impl Asked {
             (None, None) => Where::NamedIn(here),
         };
         let asking = Asking::at(c, Board::new(origin, PlainHttp::new()), who)?;
-        Ok(Line::Asks(Box::new(Asked { wanted: Wanted { tree: named, at, into, settings }, asking, recorded })))
+        Ok(Line::Asks(Box::new(Asked { wanted: Wanted { tree: named, at, change, into, settings }, asking, recorded })))
     }
 }
 
@@ -262,7 +275,10 @@ fn prints(c: &CommandLine, answer: &Answer, next: Option<&str>) -> Result<(), Ha
         return data_verbatim(answer.document(next).to_string().as_bytes());
     }
     data(match &answer.snapshot {
-        Some(state) if answer.exit_code() == 0 => format!("{} {}", answer.ending.word(), state.snapshot),
+        Some(state) if answer.exit_code() == 0 => {
+            let change = answer.change.as_ref().map_or_else(String::new, |change| format!(" {}", change.address));
+            format!("{} {}{change}", answer.ending.word(), state.snapshot)
+        }
         _ => answer.ending.word().to_string(),
     })?;
     let from = answer.folder.as_deref().and_then(from_here);
@@ -306,7 +322,7 @@ fn line(c: &CommandLine, answer: &Answer, wanted: &Wanted) -> String {
         words.push(shell_word(tree));
         words.extend(answer.folder.as_deref().map(shell_path));
     }
-    for flag in ["--at", "--commit", "--board", "--principal"] {
+    for flag in ["--at", "--commit", "--change", "--board", "--principal"] {
         words.extend(c.value(flag).into_iter().flat_map(|value| [flag.to_string(), shell_word(value)]));
     }
     for flag in ["--dir", "--key"] {

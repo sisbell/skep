@@ -15,6 +15,11 @@
 //! (TREE-RECORD-1811). In a look no act that writes is named
 //! (TREE-RECORD-1805).
 //!
+//! **In a folder of a change** the change is named with the state it is laid over, by
+//! its title and its address, and a later state of the project is told of and not
+//! brought. What an answer says of no change, and its document, are as if there were
+//! none in skep.
+//!
 //! **A base of another board is none here.** What a copy was made from is told
 //! by an address, which can name another thing on each board
 //! (SOURCE-CLIENT-1655). So the base is held to the first value of the board's
@@ -220,7 +225,7 @@ impl Row {
                 let mut from = match (&made.entry.kind, made.entry.version.as_ref(), made.entry.document.as_ref()) {
                     (Kind::Symlink { target }, ..) => format!(". It stood in the place of a symlink to {}", shown(target)),
                     (_, Some(version), _) => format!(". It was made from {}", word(version)),
-                    (_, None, Some(document)) => format!(". It was made from {}{}", word(document), made.entry.at.map_or_else(String::new, |at| format!(" as it was at position {at}"))),
+                    (_, None, Some(document)) => format!(". It was made from {}{}{}", word(document), made.entry.at.map_or_else(String::new, |at| format!(" as it was at position {at}")), made.entry.change.as_ref().map_or_else(String::new, |change| format!(", the text of the change {}", word(change)))),
                     (_, None, None) => String::new(),
                 };
                 if self.of_this_board.is_none() && !from.is_empty() {
@@ -246,7 +251,11 @@ impl Row {
                 Kind::Symlink { target } => text_or_hex(target),
                 Kind::File { .. } => Value::Null,
             };
-            json!({"document": made.entry.document, "version": made.entry.version, "position": made.entry.at, "target": target, "origin": made.board.0, "chain": made.board.1, "of_this_board": self.of_this_board})
+            let mut base = json!({"document": made.entry.document, "version": made.entry.version, "position": made.entry.at, "target": target, "origin": made.board.0, "chain": made.board.1, "of_this_board": self.of_this_board});
+            if let Some(change) = &made.entry.change {
+                base["change"] = json!(change);
+            }
+            base
         });
         json!({"path": copy.path, "copy": copy.at, "base": base, "unknown": copy.unknown, "earlier": self.earlier, "acts": self.acts.iter().map(Act::value).collect::<Vec<Value>>(), "note": self.note})
     }
@@ -435,7 +444,7 @@ impl Answer {
         for file in &self.not_rendered {
             said.push(format!("Left out: {} holds {}, which this build of skep does not know, so it is not written here. A newer build can write it.", shown(file.path.as_bytes()), kinds_of(file)));
         }
-        said.extend(found.acted.notices.iter().filter_map(|notice| notice_line(notice, &found.acted.tree.address)));
+        said.extend(found.acted.notices.iter().filter_map(|notice| self.later_line(notice, &found.acted.notices).or_else(|| notice_line(notice, &found.acted.tree.address))));
         if !found.others.is_empty() {
             said.push(format!("Other states of the same commit: {}.", found.others.join(", ")));
         }
@@ -474,7 +483,8 @@ impl Answer {
             1 => ", but for the one file named above".to_string(),
             n => format!(", but for the {n} files named above"),
         };
-        let mut line = format!("{folder} holds the state {state} of {kind} {tree}{but}.");
+        let what = self.change.as_ref().map_or_else(String::new, |change| format!("{}, laid over ", change.named()));
+        let mut line = format!("{folder} holds {what}the state {state} of {kind} {tree}{but}.");
         if self.ending == Ending::Unchanged {
             return line + " Nothing was to be written.";
         }
@@ -484,12 +494,32 @@ impl Answer {
             line += &format!(", {again} of them again, since {} gone here", if again == 1 { "it was" } else { "they were" });
         }
         line += &format!(". Removed: {}.", several(self.removed.len(), "path", "paths"));
+        if self.change.is_some() {
+            match &self.before {
+                Some(before) if before.snapshot != state => line += &format!(" It was at {} before.", before.snapshot),
+                Some(_) => {}
+                None => line += " It was at no state before: its first export had not ended.",
+            }
+            if self.before.as_ref().is_none_or(|before| before.change.is_none()) {
+                line += &format!(" From here on the folder is in the change: `skep export` in it, with nothing more, writes what the change has by then. The project without the change goes into a new folder: `{}`.", self.typed.exports_anew(tree, ""));
+            }
+            return line;
+        }
         match &self.before {
             Some(before) if before.snapshot != state => line += &format!(" It was at {} before; to go back: `{}` in this folder.", before.snapshot, self.typed.exports_here(&before.snapshot)),
             None if !first => line += " It was at no state before: its first export had not ended.",
             _ => {}
         }
         line
+    }
+
+    /// Says in a folder of a change that the project has come to a later state, where
+    /// `notice` says so and nothing else is said of the one that the change is over.
+    fn later_line(&self, notice: &Notice, all: &[Notice]) -> Option<String> {
+        let (Some(_), Notice::NotCurrent { current: Some(current) }) = (&self.change, notice) else { return None };
+        let state = self.snapshot.as_ref().map_or("", |state| state.snapshot.as_str());
+        let is_older = !all.iter().any(|notice| matches!(notice, Notice::NeverCurrent | Notice::TakenBack { .. }));
+        is_older.then(|| format!("The project has a later state, {current}. The change is made over {state}, so nothing of the later one is in this folder."))
     }
 
     /// Says what the folder is, and what changes the tree
@@ -584,7 +614,7 @@ impl Answer {
             })
             .collect();
         let not_known = self.left_out.unsaid.as_ref().map(|(snapshot, why)| json!({"state": snapshot, "why": why}));
-        json!({
+        let mut document = json!({
             "outcome": self.ending.word(),
             "ending": self.ending.word(),
             "next": next.map(|command| json!({"command": command, "same": self.next == Some(Next::Same)})),
@@ -607,7 +637,11 @@ impl Answer {
             "not_rendered": self.not_rendered.iter().map(|file| json!({"path": file.path, "kinds": file.kinds})).collect::<Vec<Value>>(),
             "refused_paths": self.refused_paths.iter().map(RefusedPath::value).collect::<Vec<Value>>(),
             "said": self.said,
-        })
+        });
+        if let Some(change) = &self.change {
+            document["change"] = json!({"address": change.address, "title": change.title.as_deref().map(text_or_hex)});
+        }
+        document
     }
 }
 

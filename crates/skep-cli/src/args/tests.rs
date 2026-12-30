@@ -115,6 +115,11 @@ fn export_takes_its_tree_and_its_folder_and_one_state() {
     assert_eq!(refusal(&["export", "1.0.1.0.7", "out", "more"]), "`export` takes <tree> and <folder> and no more: `more` is one too many");
     assert_eq!(refusal(&["export", "1.0.1.0.7", ""]), "<folder>: an empty value names nothing");
     assert_eq!(refusal(&["export", "--at", "9", "--commit", "abcd"]), "`--at` and `--commit` belong to two forms of `export`: give one");
+    let Parsed::CommandLine(c) = parse(argv(&["export", "--change", "1.0.1.0.72"])).unwrap() else { panic!() };
+    assert_eq!((c.value("--change"), c.operands().len()), (Some("1.0.1.0.72"), 0));
+    for state in ["--at", "--commit"] {
+        assert_eq!(refusal(&["export", "--change", "1.0.1.0.72", state, "9"]), format!("`--change` and `{state}` belong to two forms of `export`: give one"));
+    }
     assert_eq!(refusal(&["export", "--git", "HEAD"]), "`--git` is not a flag of `export`: `--commit <id>` names a state by the commit it came from");
     assert_eq!(refusal(&["export", "--tree", "1.0.1.0.7"]), "`--tree` is not a flag of `export`: the tree is typed as the first argument");
 }

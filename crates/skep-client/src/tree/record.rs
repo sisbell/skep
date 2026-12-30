@@ -31,6 +31,12 @@
 //!
 //! It holds numbers and names and the text of no file (SOURCE-CLIENT-1046).
 //!
+//! **A folder that shows a change** is told of by members that no other record has
+//! ([`Config::change`], [`Base::change`], [`File::change`]). A state that a run is
+//! bringing the folder to stands with the change that is laid over it, and the
+//! folder is in that change only once the run has ended
+//! (SOURCE-CLIENT-1044): a stopped one leaves a record that says so of neither text.
+//!
 //! **A look's folder has [`CONFIG`] alone** ([`Held::write_alone`]), with no
 //! base in it and no list. The folder a look was made of stays the person's
 //! own, who works on in it: a list of it would only grow untrue, and with no
@@ -155,8 +161,9 @@ pub struct Config {
     pub tree: String,
     /// The principal that made the record; `None` where a guest did.
     pub principal: Option<u64>,
-    /// The open change that the folder holds the text of; `None` where it
-    /// holds none.
+    /// The open change that the folder holds the text of, laid over `base`, by the
+    /// address of its document; `None` where it holds none, and while a run is
+    /// still bringing it into one.
     pub change: Option<String>,
     /// The sealed change laid over the tree there, by its seal.
     pub sealed: Option<String>,
@@ -182,6 +189,9 @@ pub struct Base {
     pub snapshot: String,
     /// Its position on the board, where the board gives one.
     pub position: Option<u64>,
+    /// The change that is laid over it, by the address of its document. The base in
+    /// a folder's [`Config`] names none: [`Config::change`] does.
+    pub change: Option<String>,
 }
 
 /// Which act made a folder a working folder: no later act changes it
@@ -216,6 +226,9 @@ pub struct File {
     pub version: Option<String>,
     /// The position its text was read at, where no version names it.
     pub at: Option<u64>,
+    /// The change whose text it is, where it is a change's: `document` is then the
+    /// change's draft of the file.
+    pub change: Option<String>,
     /// What it is.
     pub kind: Kind,
     /// The size and the times it had, and the moment they were looked at;
@@ -780,17 +793,41 @@ fn natural(value: &Value) -> Option<Option<u64>> {
     if value.is_null() { Some(None) } else { value.as_u64().map(Some) }
 }
 
+/// Returns whether `address` is a document's own, as a change's is.
+fn is_a_document(address: &str) -> bool {
+    is_address_text(address) && document_of(address).as_deref() == Some(address)
+}
+
+/// Returns `value` with the member that names `change`, where there is one: what is in
+/// no change is spelled as if there were no such member.
+fn with_change(mut value: Value, change: Option<&String>) -> Value {
+    if let Some(change) = change {
+        value["change"] = json!(change);
+    }
+    value
+}
+
+/// Reads that member: `None` within where it is not there, and without where it names
+/// no change.
+fn change_of(members: &Map<String, Value>) -> Option<Option<String>> {
+    match members.get("change") {
+        None => Some(None),
+        Some(change) => change.as_str().filter(|change| is_a_document(change)).map(|change| Some(change.to_string())),
+    }
+}
+
 impl Base {
     /// Returns the state as a document gives it.
     pub fn value(&self) -> Value {
-        json!({"address": self.snapshot, "position": self.position})
+        with_change(json!({"address": self.snapshot, "position": self.position}), self.change.as_ref())
     }
 
     /// Reads one, `None` within for a null.
     fn of(value: &Value) -> Option<Option<Base>> {
         let Value::Object(members) = value else { return value.is_null().then_some(None) };
-        let snapshot = members.get("address").filter(|_| members.len() == 2)?.as_str().filter(|address| is_address_text(address) && document_of(address).is_some())?.to_string();
-        Some(Some(Base { snapshot, position: natural(members.get("position")?)? }))
+        let change = change_of(members)?;
+        let snapshot = members.get("address").filter(|_| members.len() == 2 + usize::from(change.is_some()))?.as_str().filter(|address| is_address_text(address) && document_of(address).is_some())?.to_string();
+        Some(Some(Base { snapshot, position: natural(members.get("position")?)?, change }))
     }
 }
 
@@ -827,6 +864,25 @@ impl Entered {
 }
 
 impl Config {
+    /// Returns the state that the folder shows, with the change that is laid over it;
+    /// `None` where it shows none yet. Where [`Config::going`] stands, its files may be
+    /// of that one too.
+    pub fn shows(&self) -> Option<Base> {
+        self.base.clone().map(|base| Base { change: self.change.clone(), ..base })
+    }
+
+    /// Returns the change that the folder is in, or that a run which has not ended was
+    /// bringing it into.
+    pub fn in_change(&self) -> Option<&str> {
+        self.change.as_deref().or_else(|| self.going.as_ref()?.change.as_deref())
+    }
+
+    /// Returns the record of the folder once it has come to where it was going.
+    pub(in crate::tree) fn arrived(&self) -> Config {
+        let change = self.going.as_ref().and_then(|going| going.change.clone());
+        Config { base: self.going.clone().map(|going| Base { change: None, ..going }), change, going: None, passed: Vec::new(), ..self.clone() }
+    }
+
     fn read(bytes: &[u8]) -> Result<Config, Unread> {
         // The version is read ahead of the rest, whose members are its own.
         if let Some(version) = serde_json::from_slice::<Value>(bytes).ok().and_then(|value| value["version"].as_u64()).filter(|version| *version > VERSION) {
@@ -856,7 +912,7 @@ impl Config {
             chain: text("chain").and_then(|chain| if chain.len() == 64 && chain.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(chain) } else { Err(bad("chain")) })?,
             tree: text("tree").and_then(|tree| if is_address_text(&tree) && document_of(&tree).as_ref() == Some(&tree) { Ok(tree) } else { Err(bad("tree")) })?,
             principal: natural(&object["principal"]).ok_or_else(|| bad("principal"))?,
-            change: either("change")?,
+            change: either("change").and_then(|change| if change.as_deref().is_none_or(is_a_document) { Ok(change) } else { Err(bad("change")) })?,
             sealed: either("sealed")?,
             base: state("base")?,
             going: state("going")?,
@@ -891,7 +947,11 @@ impl File {
     /// Reads what [`File::value`] gave.
     pub(in crate::tree) fn of(value: &Value) -> Option<File> {
         const MEMBERS: [&str; 12] = ["path", "document", "version", "at", "executable", "target_hex", "size", "modified", "changed", "looked", "hash", "unknown"];
-        let object = value.as_object().filter(|object| object.len() == MEMBERS.len() && MEMBERS.iter().all(|name| object.contains_key(*name)))?;
+        let object = value.as_object()?;
+        let change = change_of(object)?;
+        if object.len() != MEMBERS.len() + usize::from(change.is_some()) || !MEMBERS.iter().all(|name| object.contains_key(*name)) {
+            return None;
+        }
         let path = object["path"].as_str().filter(|path| is_a_trees(path))?.to_string();
         let kind = match (&object["executable"], maybe(&object["target_hex"])?) {
             (Value::Bool(executable), None) => Kind::File { executable: *executable },
@@ -907,7 +967,7 @@ impl File {
             [(function, digest)] => Hash { function: function.clone(), digest: digest.as_str()?.to_string() },
             _ => return None,
         };
-        Some(File { path, document: maybe(&object["document"])?, version: maybe(&object["version"])?, at: natural(&object["at"])?, kind, stat, hash, unknown: object["unknown"].as_bool()? })
+        Some(File { path, document: maybe(&object["document"])?, version: maybe(&object["version"])?, at: natural(&object["at"])?, change, kind, stat, hash, unknown: object["unknown"].as_bool()? })
     }
 
     /// Returns it as an object.
@@ -917,7 +977,7 @@ impl File {
             Kind::Symlink { target } => (None, Some(crate::hex::encode(target))),
         };
         let stat = self.stat.as_ref().map(|(stat, _)| stat);
-        json!({
+        let value = json!({
             "path": self.path,
             "document": self.document,
             "version": self.version,
@@ -930,7 +990,8 @@ impl File {
             "looked": self.stat.as_ref().map(|(_, looked)| *looked),
             "hash": {(self.hash.function.as_str()): self.hash.digest},
             "unknown": self.unknown,
-        })
+        });
+        with_change(value, self.change.as_ref())
     }
 }
 

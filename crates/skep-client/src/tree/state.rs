@@ -722,6 +722,12 @@ impl State {
         &self.tree
     }
 
+    /// Returns the same state with each file whose document `drafts` names read from the
+    /// draft beside it ([`Names::laid_over`]).
+    pub(super) fn laid_over(self, drafts: &BTreeMap<String, String>) -> State {
+        State { names: self.names.laid_over(drafts), ..self }
+    }
+
     /// Returns the address of the snapshot the state is named by.
     pub fn snapshot(&self) -> &str {
         &self.snapshot

@@ -572,6 +572,9 @@ impl Reading {
         } else if let Some(base) = config.base.as_ref().filter(|base| base.snapshot != *state) {
             said.push(format!("This folder holds another state than the one that was read: {}, by its record. `--at {}` reads that one.", base.snapshot, base.snapshot));
         }
+        if let (Some(change), None) = (&config.change, &config.going) {
+            said.push(format!("This folder shows the change {change} too, laid over its state. This answer is of the project, and has nothing of the change."));
+        }
         said
     }
 

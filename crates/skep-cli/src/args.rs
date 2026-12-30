@@ -704,11 +704,13 @@ const GRAMMAR: [Row<Command>; 34] = [
     Row {
         command: Command::Export,
         operands: &["<tree>", "<folder>"],
-        once: &["--at", "--commit"],
+        once: &["--at", "--commit", "--change"],
         repeated: &[],
         switches: &[],
         forms: &[
             Form::Apart("--at", "--commit"),
+            Form::Apart("--change", "--at"),
+            Form::Apart("--change", "--commit"),
             Form::Instead("--git", "`--commit <id>` names a state by the commit it came from"),
             Form::Instead("--tree", "the tree is typed as the first argument"),
             Form::Instead("--label", "a label is a key's byline, and the folder's name is typed as the second argument"),
@@ -1097,7 +1099,14 @@ usage: skep <command> [flags]
                .skep-folder/aside with the version it was made from, and
                named first, and out of its way it is left and named; whatever keeps the folder from being
                brought to the state whole is found and said before any of it
-               is touched; a run that was stopped is finished by the same
+               is touched; with --change <change>, in a folder of the project,
+               it writes a change of yours, laid over the state that the change
+               is over: the folder is in that change from then on, so that skep
+               export alone writes there what the change has by then, and no
+               later state of the project; a change of which an edit was
+               stopped, or is at work, is not written, and the file is named; a
+               folder is in one change, and another one, or the project without
+               it, goes into a new folder; a run that was stopped is finished by the same
                line; a board that is busy, which it says by a 503 of any name
                but index_failed, is asked again at every read of the tree,
                three times, after 200, 500 and 1000 milliseconds; at a stored
@@ -1306,8 +1315,11 @@ usage: skep <command> [flags]
                --yes=<digest>, the digest that it gives
                Its files are edited by edit-text, and shown by diff and
                read-lines, each given the address of the change; the answer has
-               the line for a first edit. What it cannot do yet: this build seals no change and lands none. Until a later
-               build does, it stays private
+               the line for a first edit. In the project's folder it gives the
+               line of skep export too that writes the change into that folder,
+               to be built and tested there
+               What it cannot do yet: this build seals no change and lands none.
+               Until a later build does, it stays private
                It is refused in a private look, where the project follows a git
                branch, and where its import has not ended
                What it prints is begun and the address of the change, by which
@@ -1539,8 +1551,10 @@ flags (a flag beats its env variable; a variable set empty is unset):
             folder that one, else a new one here)  [--at <state>] (a state's
             address, or a position of the board, whose state then it was), or
             [--commit <id>] (the state that came from that git commit, by its
-            id or the first digits of it)  [--board <origin>] (in a working
-            folder the board its record names)  [--principal <n>]  [--key
+            id or the first digits of it), or [--change <change>] (its address,
+            as change new gives it; in a folder of its project, over its own
+            state; else the one that the folder is in)  [--board <origin>] (in a
+            working folder the board its record names)  [--principal <n>]  [--key
             <path>]
   list-tree: <project> (its address, as trees lists it; in its folder the
             folder's own; else env SKEP_TREE)  [--at <state>] (a state's

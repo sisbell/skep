@@ -15,9 +15,9 @@ fn config() -> Config {
         principal: Some(3),
         change: None,
         sealed: None,
-        base: Some(Base { snapshot: format!("{TREE}.0.2.7"), position: Some(410) }),
+        base: Some(Base { snapshot: format!("{TREE}.0.2.7"), position: Some(410), change: None }),
         going: None,
-        passed: vec![Base { snapshot: format!("{TREE}.0.2.8"), position: None }],
+        passed: vec![Base { snapshot: format!("{TREE}.0.2.8"), position: None, change: None }],
         made_by: MadeBy::Import,
     }
 }
@@ -26,7 +26,7 @@ fn config() -> Config {
 /// target is not text.
 fn files() -> Vec<File> {
     let stat = Stat { size: 3, modified: (1_700_000_000, 5), changed: (1_700_000_001, 999_999_999) };
-    let file = |path: &str, kind: Kind, stat| File { path: path.into(), document: matches!(kind, Kind::File { .. }).then(|| "1.0.1.0.11".into()), version: None, at: Some(410), kind, stat, hash: Hash::of(path.as_bytes()), unknown: false };
+    let file = |path: &str, kind: Kind, stat| File { path: path.into(), document: matches!(kind, Kind::File { .. }).then(|| "1.0.1.0.11".into()), version: None, at: Some(410), change: None, kind, stat, hash: Hash::of(path.as_bytes()), unknown: false };
     vec![
         file("a b/é.txt", Kind::File { executable: true }, Some((stat, (1_700_000_002, 0)))),
         file("b", Kind::File { executable: false }, None),
@@ -196,7 +196,7 @@ fn a_folder_within_says_which_act_made_it() {
     assert_eq!(within(tmp.path()), Within::Open);
     let held = take(tmp.path(), &mut || {}).expect("the lock");
     assert_eq!(within(tmp.path()), Within::Open, "the lock's folder alone");
-    let going = Some(Base { snapshot: format!("{TREE}.0.2.9"), position: Some(500) });
+    let going = Some(Base { snapshot: format!("{TREE}.0.2.9"), position: Some(500), change: None });
     for (config, says) in [
         (config(), Within::Open),
         (Config { made_by: MadeBy::Export, ..config() }, Within::Exported),
@@ -313,4 +313,37 @@ fn a_folder_is_tried_before_it_is_counted_on() {
     fs::remove_dir_all(tmp.path().join(FOLDER)).expect("the test's own");
     take(tmp.path(), &mut || {}).expect("the lock").leave();
     assert_eq!(look(tmp.path()), Ok(Standing::Nothing));
+}
+
+/// A change stands in the record only where there is one, and reads back; and a member
+/// that names none is no form of the record's.
+#[test]
+fn a_change_is_recorded_beside_what_it_is_laid_over_and_nowhere_else() {
+    const CHANGE: &str = "1.0.1.0.72";
+    let tmp = recorded();
+    let texts = || [CONFIG, FILES].map(|name| fs::read_to_string(tmp.path().join(FOLDER).join(name)).expect("it reads"));
+    let [config_as_ever, files_as_ever] = texts();
+    assert_eq!((config_as_ever.matches("\"change\"").count(), files_as_ever.contains("\"change\"")), (1, false), "the member it always had");
+
+    let state = |change: Option<&str>| Base { snapshot: format!("{TREE}.0.2.9"), position: Some(500), change: change.map(str::to_string) };
+    let going = Config { going: Some(state(Some(CHANGE))), ..config() };
+    assert_eq!((going.in_change(), going.shows()), (Some(CHANGE), config().base), "on its way there");
+    let arrived = going.arrived();
+    assert_eq!((arrived.change.as_deref(), &arrived.base, &arrived.going, arrived.passed.len()), (Some(CHANGE), &Some(state(None)), &None, 0));
+    assert_eq!((arrived.in_change(), arrived.shows()), (Some(CHANGE), Some(state(Some(CHANGE)))));
+    let entries: Vec<File> = files().into_iter().map(|file| File { change: Some(CHANGE.into()), ..file }).collect();
+    for config in [going, arrived] {
+        take(tmp.path(), &mut || panic!("nobody holds it")).expect("the lock").write(&config, &entries).expect("it is written");
+        assert_eq!(record_of(tmp.path()), Record { config, files: Some(entries.clone()) });
+    }
+    let [config, files] = texts();
+    for (name, text) in [(CONFIG, &config), (FILES, &files)] {
+        let at = tmp.path().join(FOLDER).join(name);
+        fs::write(&at, text.replace(&format!("\"{CHANGE}\""), "\"a door\"")).expect("another's");
+        match name {
+            CONFIG => assert!(matches!(look(tmp.path()), Err(Fault::Config { .. }))),
+            _ => assert_eq!(record_of(tmp.path()).files, None, "it is made again"),
+        }
+        fs::write(&at, text).expect("as it was");
+    }
 }

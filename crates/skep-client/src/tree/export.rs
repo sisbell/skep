@@ -23,6 +23,10 @@
 //! symlink; what stands in its `.skep-folder` is held to its form before anything goes
 //! by it.
 //!
+//! **A change of the project may be laid over the state** ([`Wanted::change`],
+//! CODE-ORGANIZATION-1120): the files that it edits are then read from its drafts, and
+//! the folder's record names it (`change`).
+//!
 //! **The order of the act.** Whatever can stop it is met while the folder is
 //! still as it was (TREE-RECORD-1603, TREE-RECORD-1604):
 //!
@@ -40,7 +44,8 @@
 //!    filesystem (`keeps`), and all that keeps the act from being done is said
 //!    at once;
 //! 5. every file that differs is read of the board and staged, the files the
-//!    board keeps whole among them, each held to its cell;
+//!    board keeps whole among them, each held to its cell; and a change that is laid
+//!    over the state is asked once more whether it is as it was read;
 //! 6. the state the folder goes to is entered beside the one it was at;
 //! 7. what goes is taken out, the deepest first; what comes is put in its place,
 //!    the shallowest first and under the state's own spelling (`spell`), a batch
@@ -71,6 +76,7 @@
 //! would meet that one again.
 
 mod aside;
+mod change;
 mod disk;
 mod install;
 mod keeps;
@@ -110,12 +116,14 @@ use crate::tree::state::State;
 use crate::tree::typed::{for_another, Settings, Typed};
 
 use aside::Aside;
+use change::Laid;
 use disk::Seen;
 use install::Installer;
 use plan::{brought, Plan, Recorded, Want};
 use stage::{whole, Staged, Staging};
 
 pub use aside::{Kept, Made};
+pub use change::Change;
 pub use said::{Act, Pair, Row};
 
 /// Returns the row of each file set aside in the folder at `folder`, for an act
@@ -170,8 +178,11 @@ pub enum Where {
 pub struct Wanted {
     /// The tree; `None` where it is the one that the folder's record names.
     pub tree: Option<String>,
-    /// The state.
+    /// The state; [`At::Current`] beside a change, which names the one that it is over.
     pub at: At,
+    /// The change to be laid over its own state, by the address of its document; `None`
+    /// where it is the one that the folder's record names, or none.
+    pub change: Option<String>,
     /// The folder.
     pub into: Where,
     /// What stands behind each line that the answer gives to be typed: what a flag of
@@ -313,6 +324,8 @@ pub struct Answer {
     pub snapshot: Option<Base>,
     /// The state the folder was at before.
     pub before: Option<Base>,
+    /// The change that is laid over the state; `None` where the folder is in none.
+    pub change: Option<Change>,
     /// Every path written, those of `again` among them.
     pub written: Vec<String>,
     /// Every path removed.
@@ -367,6 +380,7 @@ impl Answer {
             folder: None,
             snapshot: None,
             before: None,
+            change: None,
             written: Vec::new(),
             removed: Vec::new(),
             again: Vec::new(),
@@ -692,6 +706,15 @@ struct Wants<'w> {
     state: &'w State,
     /// The git commit that the state came from, where its record names one.
     commit: Option<String>,
+    /// The change that is laid over it.
+    laid: Option<&'w Laid>,
+}
+
+impl Wants<'_> {
+    /// Returns the address of the change that is laid over the state.
+    fn change(&self) -> Option<&str> {
+        self.laid.map(|laid| laid.kept.address())
+    }
 }
 
 /// Returns what a tree called `label` is written to where no folder is named, a new one
@@ -813,7 +836,7 @@ impl Run<'_> {
         match (&standing, chain) {
             (Standing::Others { holds }, _) => Err(Stop::refused(format!("The `{FOLDER}` in {at} is no record of a working folder: it holds {holds}. It is left as it is. Export into a new folder, or an empty one."))),
             (Standing::Record(record), Some(chain)) => {
-                let Config { origin, chain: theirs, tree: own, change, sealed, base, going, .. } = &record.config;
+                let Config { origin, chain: theirs, tree: own, sealed, base, going, .. } = &record.config;
                 // A folder whose files git writes: a project that follows a branch was
                 // made of it, and that is what the record of no state says here too
                 // (TREE-RECORD-1948).
@@ -844,8 +867,8 @@ impl Run<'_> {
                 if let Some(tree) = tree.filter(|tree| tree != own) {
                     return Err(Stop::refused(format!("{at} is the working folder of the tree {own}, and the line names {tree}. One folder is one tree's: export {tree} into a new folder.")));
                 }
-                if let Some(change) = change.as_ref().or(sealed.as_ref()) {
-                    return Err(Stop::refused(format!("{at} holds the change {}, laid over the tree, and this build writes no change into a folder. Export the tree into a new folder.", shown(change.as_bytes()))));
+                if let Some(sealed) = sealed {
+                    return Err(Stop::refused(format!("{at} holds the sealed change {}, laid over the tree, and this build writes no sealed change into a folder. Export the tree into a new folder.", shown(sealed.as_bytes()))));
                 }
                 Ok(standing)
             }
@@ -923,6 +946,10 @@ impl Run<'_> {
         self.answer.folder = wanted.folder();
         let chain = self.chain()?;
         self.chain = Some(chain.clone());
+        if wanted.tree.is_none() && matches!(wanted.into, Where::NamedIn(_)) {
+            // Where nothing names a project either, a change is what the line is of.
+            self.change_of(wanted, None, None)?;
+        }
         let folder = self.folder_of(wanted)?;
         self.answer.folder = Some(std::path::absolute(&folder).unwrap_or_else(|_| folder.clone()));
         let taken = self.taken(&folder, wanted.tree.as_deref(), Some(&chain))?;
@@ -971,25 +998,34 @@ impl Run<'_> {
     fn go_on_in(&mut self, wanted: &Wanted, chain: &str, taken: &Taken) -> Result<Ending, Stop> {
         let tree = wanted.tree.clone().or_else(|| taken.record.as_ref().map(|record| record.config.tree.clone())).ok_or_else(|| no_tree(&self.answer.typed))?;
         self.answer.tree = Some(tree.clone());
-        self.answer.before = taken.record.as_ref().and_then(|record| record.config.base.clone());
+        self.answer.before = taken.record.as_ref().and_then(|record| record.config.shows());
         self.answer.halfway = taken.record.as_ref().is_some_and(|record| record.config.going.is_some());
+        let change = self.change_of(wanted, Some(&tree), taken.record.as_ref().map(|record| &record.config))?;
         let mut reader = Reader::new(self.board, self.token);
-        let found = match self.finds(&mut reader, &tree, &wanted.at)? {
+        let (sought, laid) = match &change {
+            None => (self.finds(&mut reader, &tree, &wanted.at)?.map_err(|(stop, refusal)| (stop, may_lack(&refusal))), None),
+            Some(change) => match self.laid(change, &tree, &mut reader) {
+                Ok(laid) => (Ok(laid.found.clone()), Some(laid)),
+                Err(stop) => (Err(stop), None),
+            },
+        };
+        let found = match sought {
             Ok(found) => found,
-            Err((stop, refusal)) => {
+            Err((stop, may_lack)) => {
                 // A board that was put back may lack the tree itself, or the
-                // state asked for: it is said so where the record tells it.
-                if let (Some(record), false) = (&taken.record, matches!(refusal, Refusal::Halt(_) | Refusal::SessionEnded | Refusal::Withheld { .. })) {
+                // state or the change asked for: it is said so where the record
+                // tells it.
+                if let (Some(record), true) = (&taken.record, may_lack) {
                     self.holds_what_is_recorded(record, &taken.held, None, &BTreeMap::new(), &mut reader)?;
                 }
                 return Err(stop);
             }
         };
-        let drafts = self.drafts(found.state.names(), !found.acted.tree.published)?;
+        let drafts = self.drafts(found.state.names())?;
         if let Some(record) = &taken.record {
             self.holds_what_is_recorded(record, &taken.held, Some(found.state.names()), &drafts, &mut reader)?;
         }
-        let target = Base { snapshot: found.acted.snapshot.clone(), position: found.state.at() };
+        let target = Base { snapshot: found.acted.snapshot.clone(), position: found.state.at(), change: change.clone() };
         self.answer.published = Some(found.acted.tree.published);
         self.answer.snapshot = Some(target.clone());
         let (left_out, statement) = reader.left_out(&found)?;
@@ -1001,20 +1037,22 @@ impl Run<'_> {
         // Where a file of a state that an earlier run did not come to the end of
         // may stand still.
         let stopped = old.into_iter().flat_map(|old| old.passed.iter().chain(&old.going));
-        let passed: Vec<Base> = stopped.filter(|state| **state != target && old.is_none_or(|old| old.base.as_ref() != Some(*state))).cloned().collect();
+        let shown = old.and_then(Config::shows);
+        let passed: Vec<Base> = stopped.filter(|state| **state != target && shown.as_ref() != Some(*state)).cloned().collect();
         let config = Config {
             origin: self.board.dialed().to_string(),
             chain: chain.to_string(),
             tree,
             principal: self.principal.or_else(|| old.and_then(|old| old.principal)),
-            change: None,
+            // It is in the change once it has come to it, and is said so then.
+            change: old.and_then(|old| old.change.clone()),
             sealed: None,
             base: old.and_then(|old| old.base.clone()),
             going: Some(target),
             passed,
             made_by: old.map_or(MadeBy::Export, |old| old.made_by),
         };
-        let wants = Wants { state: &found.state, commit: statement.and_then(|statement| statement.commit) };
+        let wants = Wants { state: &found.state, commit: statement.and_then(|statement| statement.commit), laid: laid.as_ref() };
         let ended = self.written(&wants, taken, Some(&config), &drafts, &mut reader);
         self.tells_of_every_copy(Some((found.state.names(), !found.acted.tree.published)));
         let ending = ended?;
@@ -1032,8 +1070,8 @@ impl Run<'_> {
         self.answer.published = Some(home.published);
         let taken = self.taken(folder, Some(tree), None)?;
         let ended = read_back(&mut reader, &home, names).map_err(Stop::from).and_then(|state| {
-            let drafts = self.drafts(state.names(), !home.published)?;
-            self.written(&Wants { state: &state, commit: None }, &taken, None, &drafts, &mut reader)
+            let drafts = self.drafts(state.names())?;
+            self.written(&Wants { state: &state, commit: None, laid: None }, &taken, None, &drafts, &mut reader)
         });
         if ended.is_ok() {
             // No record is left, so nothing of the folder says that it is one
@@ -1078,7 +1116,7 @@ impl Run<'_> {
         let now = held.moment()?;
         let mut entries = match listed {
             Some(entries) => entries,
-            None => self.listed_again(own, taken, reader, now)?,
+            None => self.listed_again(wants, own, taken, reader, now)?,
         };
         // What a stopped run took out, and what of skep's stands at its path all
         // the same: it came back since, and is planned for as any other. So is an
@@ -1126,7 +1164,7 @@ impl Run<'_> {
         // A path that the system keeps as it is stops nothing where it holds
         // its text already, which the board alone tells.
         let refused = refused.map_err(Stop::from).and_then(|(kept_not, mut refused, mut doubtful)| {
-            let moved = self.to_be_moved(&plan, &recorded, doubtful.keys().cloned().collect(), held, now)?;
+            let moved = self.to_be_moved(wants, &plan, &recorded, doubtful.keys().cloned().collect(), held, now)?;
             refused.extend(moved.iter().filter_map(|path| doubtful.remove(path)));
             Ok((kept_not, refused))
         });
@@ -1144,7 +1182,10 @@ impl Run<'_> {
         }
 
         // Every file in hand, before anything of the folder is touched.
-        let staged = self.staged(wants, &mut plan, &recorded, &mut staging, held, now);
+        let staged = self.staged(wants, &mut plan, &recorded, &mut staging, held, now).and_then(|staged| {
+            wants.laid.map_or(Ok(()), |laid| self.is_as_read(laid))?;
+            Ok(staged)
+        });
         let (staged, mut held_already) = match staged {
             Ok(staged) => staged,
             Err(stop) => {
@@ -1172,26 +1213,32 @@ impl Run<'_> {
 
     /// Makes the folder's list again, by comparing each file that stands with
     /// its text in the state the folder was at, or, where runs stopped, in each
-    /// that one was going to (SOURCE-CLIENT-1066).
+    /// that one was going to (SOURCE-CLIENT-1066). In a folder of a change each file
+    /// that the change edits is compared with its draft first.
     ///
     /// The files that are neither have an entry that gives the first of the two
     /// texts and says so: whether they were edited cannot be told, by this run
     /// or by a later one ([`File::unknown`]).
-    fn listed_again(&mut self, own: Option<&Config>, taken: &Taken, reader: &mut Reader<'_>, now: record::Time) -> Result<Vec<File>, Stop> {
+    fn listed_again(&mut self, wants: &Wants<'_>, own: Option<&Config>, taken: &Taken, reader: &mut Reader<'_>, now: record::Time) -> Result<Vec<File>, Stop> {
         let held = &taken.held;
         let mut entries: BTreeMap<String, File> = BTreeMap::new();
         let mut unknown: BTreeMap<String, File> = BTreeMap::new();
         let mut not_known = |text: File| {
             unknown.entry(text.path.clone()).or_insert(File { stat: None, unknown: true, ..text });
         };
-        for state in own.iter().flat_map(|own| own.base.iter().chain(&own.going).chain(&own.passed)) {
-            let found = reader.at_address(&state.snapshot).map_err(|refusal| match refusal {
+        let laid = own.and_then(Config::in_change).and(wants.change());
+        let states = own.iter().flat_map(|own| own.base.iter().chain(&own.going).chain(&own.passed));
+        for state in laid.map(|_| None).into_iter().chain(states.map(Some)) {
+            let found = state.map(|state| reader.at_address(&state.snapshot).map_err(|refusal| match refusal {
                 Refusal::Halt(_) | Refusal::SessionEnded => Stop::from(refusal),
                 refusal => Stop::refused(format!("The list of what stands in this folder is lost, and the state it was at, {}, does not read, so it cannot be made again: {refusal}. Export into a new folder.", state.snapshot)),
-            })?;
-            let names = found.state.names();
+            })).transpose()?;
+            // The change's own files stand at no version.
+            let names = found.as_ref().map_or(wants.state.names(), |found| found.state.names());
+            let is_asked = |entry: &&Entry| state.is_some() || file_of(entry).is_some_and(|file| file.version.is_none());
+            let change = laid.filter(|_| state.is_none());
             let mut files: Vec<&Named> = Vec::new();
-            for entry in names.iter() {
+            for entry in names.iter().filter(is_asked) {
                 if entries.contains_key(entry.path()) {
                     continue;
                 }
@@ -1207,7 +1254,7 @@ impl Run<'_> {
                     }
                     // The folder had it, and lacks it now.
                     (Entry::Symlink(symlink), Seen::Nothing) => drop(entries.insert(symlink.path.clone(), of_symlink(symlink))),
-                    (Entry::File(file), Seen::Nothing) => drop(entries.insert(file.path.clone(), brought(file, None, Hash::of(b"")))),
+                    (Entry::File(file), Seen::Nothing) => drop(entries.insert(file.path.clone(), brought(file, None, Hash::of(b""), change))),
                     _ => {}
                 }
             }
@@ -1219,7 +1266,7 @@ impl Run<'_> {
                 };
                 // One that the board does not give is not known either.
                 let none = || Hash { function: "none".to_string(), digest: String::new() };
-                let (read, holds) = disk::entry_of(held, &brought(files[k], at, hash.unwrap_or_else(none)), now)?;
+                let (read, holds) = disk::entry_of(held, &brought(files[k], at, hash.unwrap_or_else(none), change), now)?;
                 if holds {
                     entries.insert(read.path.clone(), read);
                 } else {
@@ -1240,7 +1287,7 @@ impl Run<'_> {
     /// system will not let be moved, do not hold what the state gives them.
     /// Where the board does not say what that is, the path is none of them: what
     /// keeps the file from coming is said by the read of it.
-    fn to_be_moved(&self, plan: &Plan<'_>, recorded: &Recorded, paths: BTreeSet<String>, folder: &Held, now: record::Time) -> Result<Vec<String>, Stop> {
+    fn to_be_moved(&self, wants_of: &Wants<'_>, plan: &Plan<'_>, recorded: &Recorded, paths: BTreeSet<String>, folder: &Held, now: record::Time) -> Result<Vec<String>, Stop> {
         let wants: Vec<&Want<'_>> = plan.wants.iter().filter(|want| paths.contains(want.entry.path())).collect();
         let mut moved: Vec<String> = Vec::new();
         let mut files: Vec<(&Want<'_>, &Named)> = Vec::new();
@@ -1266,7 +1313,7 @@ impl Run<'_> {
                 }
                 FileRead::Short(_) | FileRead::Refused(_) => return Ok(()),
             };
-            if stands_already(folder, want, &brought(file, at, hash), now)?.is_none() {
+            if stands_already(folder, want, &brought(file, at, hash, wants_of.change()), now)?.is_none() {
                 moved.push(file.path.clone());
             }
             Ok(())
@@ -1350,13 +1397,13 @@ impl Run<'_> {
         })
     }
 
-    /// Asks when the text of each draft last changed, in a private tree
-    /// (TREE-RECORD-1582).
-    fn drafts(&self, names: &Names, look: bool) -> Result<BTreeMap<String, u64>, Stop> {
-        if !look {
+    /// Asks when the text of each draft last changed: of every file in a private
+    /// tree, and of each that a change edits (TREE-RECORD-1582).
+    fn drafts(&self, names: &Names) -> Result<BTreeMap<String, u64>, Stop> {
+        let files: Vec<&Named> = names.iter().filter_map(file_of).filter(|file| file.version.is_none()).collect();
+        if files.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let files: Vec<&Named> = names.iter().filter_map(file_of).collect();
         let changed = self.reader().changed_at(&files)?;
         Ok(files.iter().zip(changed).filter_map(|(file, at)| Some((file.document.clone(), at?))).collect())
     }
@@ -1401,7 +1448,7 @@ impl Run<'_> {
             let want = &plan.wants[k];
             match read {
                 FileRead::Whole(bytes) if refused.is_empty() && moving.is_empty() => {
-                    let brings = brought(file, at, Hash::of(&bytes));
+                    let brings = brought(file, at, Hash::of(&bytes), wants.change());
                     match held(want, &brings)? {
                         Some(entry) => stands.push(entry),
                         None => {
@@ -1430,7 +1477,7 @@ impl Run<'_> {
         for (k, at, cell, address) in stored {
             let want = &plan.wants[k];
             let Some(file) = file_of(want.entry) else { continue };
-            let brings = brought(file, at, Hash::blake3(&cell.hash));
+            let brings = brought(file, at, Hash::blake3(&cell.hash), wants.change());
             let lost = match held(want, &brings)? {
                 Some(entry) => {
                     stands.push(entry);
@@ -1567,7 +1614,8 @@ impl Run<'_> {
     fn write(&mut self, taken: &Taken, config: Option<&Config>, plan: Plan<'_>, recorded: &Recorded, mut staged: Vec<Staged>, stood: &mut Vec<File>, watched: stage::Texts, mut staging: Staging<'_>, aside: Aside, finishes: bool, names: &Names, look: bool) -> Result<Ending, Stop> {
         let held = &taken.held;
         let was = taken.record.as_ref().map(|record| &record.config);
-        let same_base = config.is_some_and(|config| was.is_some_and(|was| was.base == config.going && was.going.is_none() && was.origin == config.origin));
+        let same_base = config.is_some_and(|config| was.is_some_and(|was| was.shows() == config.going && was.going.is_none() && was.origin == config.origin));
+        let enters = config.is_some_and(|config| config.going.as_ref().is_some_and(|going| going.change != config.change));
         let chain = self.chain.clone();
         let nothing = plan.out.is_empty() && staged.is_empty() && plan.gone.is_empty() && plan.alias.is_empty() && stood.is_empty();
         if let (Some(config), false) = (config, nothing && same_base) {
@@ -1626,7 +1674,7 @@ impl Run<'_> {
             if let (Some(config), false) = (config, nothing && same_base) {
                 // The base moves last (SOURCE-CLIENT-1077).
                 self.filesystem.before(Doing::Configure, held.folder()).map_err(record::disk(held.folder(), "written"))?;
-                held.configure(&Config { base: config.going.clone(), going: None, passed: Vec::new(), ..config.clone() })?;
+                held.configure(&config.arrived())?;
                 self.answer.halfway = false;
             }
             installer.delete_old()?;
@@ -1655,7 +1703,7 @@ impl Run<'_> {
         self.answer.again = self.answer.written.iter().filter(|path| lacked.contains(path.as_str())).cloned().collect();
         done?;
         let touched = installer.touched || !installer.kept.is_empty();
-        Ok(if touched || finishes || taken.record.is_none() { Ending::Done } else { Ending::Unchanged })
+        Ok(if touched || finishes || enters || taken.record.is_none() { Ending::Done } else { Ending::Unchanged })
     }
 }
 
@@ -1770,6 +1818,12 @@ fn no_tree(typed: &Typed) -> Stop {
     Stop::refused(format!("No tree is named: no folder here has a record of one. `{}` writes one out, and `{}` lists yours.", typed.exports_one_anew("the tree's address"), typed.trees()))
 }
 
+/// Returns whether a board that was put back to an older copy could be why a read was
+/// refused: one that lacks what was asked for.
+fn may_lack(refusal: &Refusal) -> bool {
+    !matches!(refusal, Refusal::Halt(_) | Refusal::SessionEnded | Refusal::Withheld { .. })
+}
+
 /// Returns the refusal of a state that was not found, with what a guest may do
 /// about one that is not theirs to read.
 fn not_found(refusal: &Refusal, guest: bool) -> Stop {
@@ -1807,7 +1861,7 @@ fn file_of(entry: &Entry) -> Option<&Named> {
 
 /// Returns the entry of a symlink of the state, with no figures yet.
 fn of_symlink(symlink: &crate::tree::names::Symlink) -> File {
-    File { path: symlink.path.clone(), document: None, version: None, at: None, kind: Kind::Symlink { target: symlink.target.clone() }, stat: None, hash: Hash::of(&symlink.target), unknown: false }
+    File { path: symlink.path.clone(), document: None, version: None, at: None, change: None, kind: Kind::Symlink { target: symlink.target.clone() }, stat: None, hash: Hash::of(&symlink.target), unknown: false }
 }
 
 /// Returns whether a path's entry names the text that a state gives the path

@@ -476,8 +476,9 @@ pub enum Next {
         /// The folder.
         folder: PathBuf,
         /// The state that it was bringing the folder to, which need not be the
-        /// current one.
-        at: String,
+        /// current one; `None` where it was bringing the folder into a change, whose
+        /// state the folder's record then names.
+        at: Option<String>,
     },
 }
 
@@ -779,7 +780,7 @@ impl Answer {
             Next::Bind { account, principal } => Some(typed.binds(account, *principal)),
             Next::Claim => Some(typed.claims()),
             Next::Look(at) => Some(typed.looks_at(at)),
-            Next::Export { tree, folder, at } => Some(typed.exports(tree, folder, Some(at))),
+            Next::Export { tree, folder, at } => Some(typed.exports(tree, folder, at.as_deref())),
         }
     }
 
@@ -1467,7 +1468,7 @@ impl Run<'_> {
         self.answer.ending = Ending::Unchanged;
         self.answer.tree = Some(look.tree.address.clone());
         self.answer.record.clone_from(&look.record);
-        self.answer.snapshot = look.came.snapshot().map(|(snapshot, position)| Base { snapshot: snapshot.to_string(), position });
+        self.answer.snapshot = look.came.snapshot().map(|(snapshot, position)| Base { snapshot: snapshot.to_string(), position, change: None });
         self.answer.trees = vec![look.clone()];
     }
 

@@ -149,7 +149,7 @@ fn each_stop_ends_by_whether_anything_was_written_and_says_what_comes_next() {
     let changed = || Stop::Changed(vec!["a".into()]);
     let differs = |stands| Stop::Mismatched { files: vec!["a".into()], stands };
     let gives_up = Some(Next::Abandon { tree: TREE.into() });
-    let named = |answer: Answer| Answer { snapshot: Some(Base { snapshot: format!("{TREE}.0.2.9"), position: Some(9) }), ..answer };
+    let named = |answer: Answer| Answer { snapshot: Some(Base { snapshot: format!("{TREE}.0.2.9"), position: Some(9), change: None }), ..answer };
     let stood = || came(true, true, true, false);
     let whole = || came(true, true, true, true);
     let table = [
@@ -382,7 +382,7 @@ fn a_look_is_refused_by_name_by_whatever_would_write_in_it() {
         principal: Some(3),
         change: None,
         sealed: None,
-        base: Some(Base { snapshot: format!("{TREE}.0.2.7"), position: Some(7) }),
+        base: Some(Base { snapshot: format!("{TREE}.0.2.7"), position: Some(7), change: None }),
         going: None,
         passed: Vec::new(),
         made_by: record::MadeBy::Import,

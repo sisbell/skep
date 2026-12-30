@@ -247,7 +247,7 @@ impl Run<'_> {
         if owes {
             if let Some(held) = held {
                 let follows = statement.reference.is_some();
-                let holds = if follows { None } else { Some((Base { snapshot, position }, self.files_of(&address, &took, &source, &at)?)) };
+                let holds = if follows { None } else { Some((Base { snapshot, position, change: None }, self.files_of(&address, &took, &source, &at)?)) };
                 self.writes_the_record(&address, &standing, held, holds)?;
             }
             said.push(format!(
@@ -411,7 +411,7 @@ pub(super) enum Look {
 /// (SOURCE-CLIENT-1108).
 fn entered(path: &str, kind: Kind, hash: Hash, version: Option<String>) -> File {
     let document = version.as_deref().and_then(document_of);
-    File { path: path.to_string(), document, version, at: None, kind, stat: None, hash, unknown: false }
+    File { path: path.to_string(), document, version, at: None, change: None, kind, stat: None, hash, unknown: false }
 }
 
 /// Names what a folder holds otherwise than its project, each kind of difference by

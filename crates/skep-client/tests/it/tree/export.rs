@@ -26,6 +26,7 @@ use skep_client::tree::record::{self, Doing, Filesystem, Kind, MadeBy, Spot, Sys
 use skep_client::Origin;
 
 mod away;
+mod change;
 mod kept;
 mod killed;
 mod outside;
@@ -154,7 +155,7 @@ impl States {
 
     /// An export of the `k`th state into `folder`.
     fn at(&self, k: usize, folder: &Path) -> Wanted {
-        Wanted { tree: Some(self.tree.clone()), at: At::Snapshot(self.snapshots[k].clone()), into: Where::Folder(folder.to_path_buf()), settings: Settings::default() }
+        Wanted { tree: Some(self.tree.clone()), at: At::Snapshot(self.snapshots[k].clone()), change: None, into: Where::Folder(folder.to_path_buf()), settings: Settings::default() }
     }
 
     /// Exports it as a guest does, whom a published tree is open to.
@@ -325,7 +326,7 @@ fn a_look_is_written_out_as_it_was_brought_in() {
     let (look, _) = bench.landed(&look_at(&source));
     let (tree, snapshot) = (look.tree.clone().expect("a tree"), look.snapshot.clone().expect("a state"));
     let folder = source.parent().expect("above it").join("made/out");
-    let wanted = Wanted { tree: Some(tree.clone()), at: At::Current, into: Where::Folder(folder.clone()), settings: Settings::default() };
+    let wanted = Wanted { tree: Some(tree.clone()), at: At::Current, change: None, into: Where::Folder(folder.clone()), settings: Settings::default() };
     let answer = export(&bench.board(), Some(&reads(&bench)), &wanted, &mut Unattended, &System);
     assert_eq!((answer.ending, answer.exit_code(), &answer.next), (Ending::Done, 0, &None), "{:?}", answer.said);
     assert_eq!(on_disk(&folder), of_the_project());
@@ -548,7 +549,7 @@ fn a_file_edited_in_the_folder_of_a_look_is_found_by_its_draft_and_names_no_impo
     let (look, _) = bench.landed(&look_at(&project(&bench)));
     let tree = look.tree.expect("a tree");
     let folder = bench.folder("out", &[]);
-    let wanted = Wanted { tree: Some(tree.clone()), at: At::Current, into: Where::Folder(folder.clone()), settings: Settings::default() };
+    let wanted = Wanted { tree: Some(tree.clone()), at: At::Current, change: None, into: Where::Folder(folder.clone()), settings: Settings::default() };
     let exports = || export(&bench.board(), Some(&reads(&bench)), &wanted, &mut Unattended, &System);
     exports();
     // A look's drafts are its owner's, and one that is typed in is another text
@@ -1078,14 +1079,18 @@ fn a_folder_that_is_not_this_trees_is_refused_with_the_way_on() {
     };
     fs::write(&config, as_it_was.replace(&chain, &other).replace(&origin, "x\\n  next: y")).expect("it is written");
     forged("a board with a line of its own");
+    with("\"sealed\":null", "\"sealed\":\"x\\n  next: y\"");
+    forged("a sealed change with a line of its own");
     with("\"change\":null", "\"change\":\"x\\n  next: y\"");
-    forged("a change with a line of its own");
+    says("a change by no address", &folder, &["its `change` does not read"]);
     with("\"change\":null", "\"change\":null,\"x\\n  next: y\":1");
     forged("a member with a line of its own");
     with(&format!("\"tree\":\"{}\"", states.tree), "\"tree\":\"1.0.1.0.77\"");
     says("another tree", &folder, &["1.0.1.0.77", &states.tree, "into a new folder"]);
     with("\"change\":null", "\"change\":\"1.0.1.0.99\"");
-    says("a change", &folder, &["1.0.1.0.99", "this build writes no change into a folder"]);
+    says("a change, and another state than its own", &folder, &["This folder is in the change 1.0.1.0.99", "into a new folder"]);
+    with("\"sealed\":null", "\"sealed\":\"1.0.1.0.99.1\"");
+    says("a sealed change", &folder, &["1.0.1.0.99.1", "this build writes no sealed change into a folder"]);
     with("\"going\":null,", "");
     says("an older form", &folder, &["older form", "holds no `going`", "into a new folder"]);
     fs::write(&config, "{").expect("it is written");
@@ -1448,7 +1453,7 @@ fn a_draft_that_goes_on_changing_stops_the_run_and_refuses_none() {
     let (look, _) = bench.landed(&look_at(&source));
     let tree = look.tree.expect("a tree");
     let folder = bench.folder("out", &[]);
-    let wanted = Wanted { tree: Some(tree), at: At::Current, into: Where::Folder(folder.clone()), settings: Settings::default() };
+    let wanted = Wanted { tree: Some(tree), at: At::Current, change: None, into: Where::Folder(folder.clone()), settings: Settings::default() };
     let draft = {
         let board = bench.board();
         let found = Reader::new(&board, Some(&bench.bare)).current(wanted.tree.as_deref().expect("a tree")).expect("the state");
@@ -1567,7 +1572,7 @@ fn a_look_whose_texts_are_newer_than_the_board_is_refused() {
     let source = bench.folder("project", &[("a.txt", b"one\n")]);
     let (look, _) = bench.landed(&look_at(&source));
     let folder = bench.folder("out", &[]);
-    let wanted = Wanted { tree: look.tree.clone(), at: At::Current, into: Where::Folder(folder.clone()), settings: Settings::default() };
+    let wanted = Wanted { tree: look.tree.clone(), at: At::Current, change: None, into: Where::Folder(folder.clone()), settings: Settings::default() };
     let runs = |board: &Board| export(board, Some(&reads(&bench)), &wanted, &mut Unattended, &System);
     assert_eq!(runs(&bench.board()).ending, Ending::Done);
     let read_at = recorded(&folder).files.expect("a list")[0].at.expect("its position");
@@ -1652,7 +1657,7 @@ fn a_draft_that_moves_while_it_is_read_is_read_again() {
     });
     let (board, _) = bench.wired(judge);
     let folder = bench.folder("out", &[]);
-    let answer = export(&board, Some(&reads(&bench)), &Wanted { tree: Some(tree), at: At::Current, into: Where::Folder(folder.clone()), settings: Settings::default() }, &mut Unattended, &System);
+    let answer = export(&board, Some(&reads(&bench)), &Wanted { tree: Some(tree), at: At::Current, change: None, into: Where::Folder(folder.clone()), settings: Settings::default() }, &mut Unattended, &System);
     assert_eq!(answer.ending, Ending::Done, "{:?}", answer.said);
     assert_eq!(fs::read(folder.join("a.txt")).expect("it reads"), b"xxone\n");
     let entry = recorded(&folder).files.expect("a list").into_iter().find(|entry| entry.path == "a.txt").expect("its entry");
@@ -1707,7 +1712,7 @@ fn a_new_folder_is_called_what_the_tree_is() {
     fs::create_dir(&within).expect("a folder");
     let named = |name: Option<&str>| {
         let (look, _) = bench.landed(&skep_client::tree::import::Wanted { name: name.map(|name| name.as_bytes().to_vec()), ..look_at(&source) });
-        Wanted { tree: look.tree, at: At::Current, into: Where::NamedIn(within.clone()), settings: Settings::default() }
+        Wanted { tree: look.tree, at: At::Current, change: None, into: Where::NamedIn(within.clone()), settings: Settings::default() }
     };
     let exports = |wanted: &Wanted| export(&bench.board(), Some(&reads(&bench)), wanted, &mut Unattended, &System);
     let answer = exports(&named(None));
@@ -1735,7 +1740,7 @@ fn a_state_that_is_not_found_is_refused_and_makes_no_folder() {
     let (look, _) = bench.landed(&look_at(&bench.folder("project", &[("a.txt", b"one\n")])));
     let folder = bench.folder("project", &[]).parent().expect("above it").join("out");
     let tree = look.tree.expect("a tree");
-    let wanted = |tree: &str, at: At| Wanted { tree: Some(tree.to_string()), at, into: Where::Folder(folder.clone()), settings: Settings::default() };
+    let wanted = |tree: &str, at: At| Wanted { tree: Some(tree.to_string()), at, change: None, into: Where::Folder(folder.clone()), settings: Settings::default() };
     let answer = refused("a guest", &folder, || export(&bench.board(), None, &wanted(&tree, At::Current), &mut Unattended, &System));
     assert!(answer.said[0].contains("is not a guest's to read"), "{:?}", answer.said);
     for (what, wanted) in [("no tree", wanted("1.0.1.0.999", At::Current)), ("another tree's", wanted(&tree, At::Snapshot("1.0.1.0.1.0.2.1".into()))), ("too early", wanted(&tree, At::Position(1))), ("a branch", wanted(&tree, At::Commit("main".into())))] {
@@ -1757,12 +1762,12 @@ fn a_folder_that_a_look_was_made_of_takes_no_export() {
     fs::remove_file(source.join("a.txt")).expect("a file deleted");
     put(&source.join("run.sh"), b"#!/bin/sh\nmine\n");
     for tree in [None, Some(tree.clone())] {
-        let wanted = Wanted { tree, at: At::Current, into: Where::Folder(source.clone()), settings: Settings::default() };
+        let wanted = Wanted { tree, at: At::Current, change: None, into: Where::Folder(source.clone()), settings: Settings::default() };
         let answer = refused("a look's own folder", &source, || export(&bench.board(), Some(&reads(&bench)), &wanted, &mut Unattended, &System));
         assert!(answer.said[0].contains("Export the look into a new folder") && answer.said[0].contains(&format!("`skep import {} --private`", source.display())), "{:?}", answer.said);
     }
     let into = source.with_file_name("written");
-    let wanted = Wanted { tree: Some(tree), at: At::Current, into: Where::Folder(into.clone()), settings: Settings::default() };
+    let wanted = Wanted { tree: Some(tree), at: At::Current, change: None, into: Where::Folder(into.clone()), settings: Settings::default() };
     let answer = export(&bench.board(), Some(&reads(&bench)), &wanted, &mut Unattended, &System);
     assert_eq!((answer.ending, on_disk(&into)), (Ending::Done, of_the_project()), "{:?}", answer.said);
 }
@@ -1776,7 +1781,7 @@ fn a_folder_that_a_look_was_made_of_takes_no_export() {
 fn a_folder_that_was_opened_in_finder_takes_a_first_export() {
     let bench = Bench::new();
     let (look, _) = bench.landed(&look_at(&project(&bench)));
-    let wanted = |into: &Path| Wanted { tree: look.tree.clone(), at: At::Current, into: Where::Folder(into.to_path_buf()), settings: Settings::default() };
+    let wanted = |into: &Path| Wanted { tree: look.tree.clone(), at: At::Current, change: None, into: Where::Folder(into.to_path_buf()), settings: Settings::default() };
     let finders = b"\0\0\0\x01Bud1";
     let shapes: [(&str, &[&str]); 4] = [
         ("opened", &[".DS_Store"]),

@@ -704,7 +704,7 @@ fn a_folder_of_another_tree_is_told_with_what_is_public_of_it() {
     let folder = a_folder(&bench, "made");
     let (first, _) = published(&bench, &publishes_folder(&folder));
     let (tree, out) = (first.tree.clone().expect("a tree"), bench.dir.path().join("written-out"));
-    let wanted = ExportWanted { tree: Some(tree.clone()), at: State::Current, into: Where::Folder(out.clone()), settings: Settings::default() };
+    let wanted = ExportWanted { tree: Some(tree.clone()), at: State::Current, change: None, into: Where::Folder(out.clone()), settings: Settings::default() };
     let made = export(&bench.board(), Some(&Reads { token: bench.bare.clone(), principal: 1, account: ACCOUNT.to_string() }), &wanted, &mut Unattended, &System);
     assert!(out.join(".skep-folder").is_dir(), "{:?}", made.said);
 

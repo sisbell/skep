@@ -377,7 +377,7 @@ fn finished(at: &Path, config: &Config) -> Result<(), Stop> {
             shown(at.as_os_str().as_encoded_bytes()),
             going.snapshot
         ),
-        Next::Export { tree: tree.clone(), folder: at.to_path_buf(), at: going.snapshot.clone() },
+        Next::Export { tree: tree.clone(), folder: at.to_path_buf(), at: going.change.is_none().then(|| going.snapshot.clone()) },
     ))
 }
 
@@ -435,7 +435,8 @@ fn published(reader: &Reader<'_>, at: &Path, config: &Config) -> Result<bool, St
 pub(super) fn into_a_tree(at: &Path, config: &Config, typed: &Typed) -> Stop {
     let tree = &config.tree;
     let exports = if config.base.is_some() || config.going.is_some() {
-        format!(" `{}` brings the folder to the tree's state, and loses nothing that was edited here.", typed.exports(tree, at, None))
+        let to = config.in_change().map_or_else(|| "the tree's state".to_string(), |change| format!("the change {change}, which it is in"));
+        format!(" `{}` brings the folder to {to}, and loses nothing that was edited here.", typed.exports(tree, at, None))
     } else {
         String::new()
     };

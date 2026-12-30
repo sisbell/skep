@@ -9,7 +9,8 @@
 //! **Which project.** The one that `--tree` names; else the one whose folder the line
 //! is typed in; else the one that `SKEP_TREE` names (`reading`). The change is over the
 //! project's current state, whichever one a folder shows. The folder is not touched,
-//! nor skep's record in it: no export of this build can write a change.
+//! nor skep's record in it: `skep export --change` is what writes the change there, and
+//! the answer gives that line (`into_the_folder`).
 //!
 //! **What its maker is told first** (CHANGE-SETS-1007, CHANGE-SETS-1361,
 //! CODE-ORGANIZATION-1143): the title, the project and its state, the account that the
@@ -265,10 +266,30 @@ fn after(reading: &Reading, plan: &Plan, begun: &Begun) -> Vec<String> {
         format!("To see what it did so far: `skep diff --change {}{}`", begun.address, reading.settings.words()),
         format!("The files that it is over: `skep list-tree {tree} --at {state}{}`", reading.settings.words()),
     ];
-    if reading.inside.is_some() {
-        said.push("This folder is not in the change: its files and its record are as they were, since no export of this build can write a change.".to_string());
+    if let Some(inside) = &reading.inside {
+        said.push("This folder is not in the change: its files and its record are as they were.".to_string());
+        said.push(match (into_the_folder(reading, begun), inside.config.in_change()) {
+            (Some(line), _) => format!("What comes next is to write the change into this folder, to build and to test it: `{line}`. From then on the folder shows the change over {state}, and an edit that was made there by hand is kept."),
+            (None, held) => {
+                let why = held.map_or_else(|| "No export writes into this folder".to_string(), |held| format!("It is in the change {held}, and a folder is in one change"));
+                format!("{why}. To build and to test the change, write the project into a new folder, `skep export {tree} <a new folder>{settings}`, and then type `{}` in that one.", writes_it(reading, begun), settings = reading.settings.words())
+            }
+        });
     }
     said
+}
+
+/// Returns the line that brings the folder that it is typed in into the change.
+fn writes_it(reading: &Reading, begun: &Begun) -> String {
+    format!("skep export --change {}{}", begun.address, reading.settings.words())
+}
+
+/// Returns that line where the folder that this one was typed in takes it: an export
+/// writes there, and it is in no change yet.
+fn into_the_folder(reading: &Reading, begun: &Begun) -> Option<String> {
+    let config = &reading.inside.as_ref()?.config;
+    let takes_it = config.in_change().is_none() && config.sealed.is_none() && (config.base.is_some() || config.going.is_some());
+    takes_it.then(|| writes_it(reading, begun))
 }
 
 /// Tells a change that was begun.
@@ -304,6 +325,7 @@ fn tells_it(c: &CommandLine, reading: &Reading, found: &Found, plan: &Plan, whos
             "shared_with": plan.readers.iter().map(Grantee::text).collect::<Vec<_>>(),
             "folder_shows": shows.map(|base| &base.snapshot),
             "folder_in_the_change": false,
+            "next": into_the_folder(reading, begun).map(|command| json!({"command": command, "same": false})),
             "outcome": "begun",
             "ending": "done",
             "said": all,

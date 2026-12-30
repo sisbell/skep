@@ -558,13 +558,15 @@ fn is_of_its_kind(one: &One, entry: &Entry) -> bool {
 }
 
 /// Returns the entry of a file of the state, its text's hash given, with no
-/// figures yet.
-pub(super) fn brought(file: &Named, at: Option<u64>, hash: Hash) -> File {
+/// figures yet. `change` is the one that is laid over the state, whose text a file
+/// with no version then is.
+pub(super) fn brought(file: &Named, at: Option<u64>, hash: Hash, change: Option<&str>) -> File {
     File {
         path: file.path.clone(),
         document: Some(file.document.clone()),
         version: file.version.clone(),
         at,
+        change: change.filter(|_| file.version.is_none()).map(str::to_string),
         kind: Kind::File { executable: file.executable.is_some() },
         stat: None,
         hash,

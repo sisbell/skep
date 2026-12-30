@@ -104,6 +104,22 @@ impl Names {
         names
     }
 
+    /// Returns the same names with a change laid over them: each file whose document
+    /// `drafts` names is read from the draft beside it, at no version. Its path and its
+    /// mode stay as they are, and it is found by either document.
+    pub(super) fn laid_over(&self, drafts: &BTreeMap<String, String>) -> Names {
+        let mut names = self.clone();
+        for (document, draft) in drafts {
+            let Some(path) = names.documents.get(document).cloned() else { continue };
+            if let Some(Entry::File(file)) = names.entries.get_mut(&path) {
+                file.document.clone_from(draft);
+                file.version = None;
+                names.documents.insert(draft.clone(), path);
+            }
+        }
+        names
+    }
+
     /// Returns what stands at `path`, or `None` where the state names nothing
     /// so.
     pub fn at(&self, path: &str) -> Option<&Entry> {

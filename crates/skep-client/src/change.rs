@@ -33,6 +33,9 @@
 //! accounts above it and beneath it too, and can write in none of them, so a link in
 //! another's document is passed over.
 //!
+//! **Whole, or not written out** ([`whole`]). A draft that has changed since the position
+//! that the document gives for it holds an edit that was stopped, or is at work.
+//!
 //! **What is not known stops it** (CODE-ORGANIZATION-1128). [`read`] answers a [`Kept`]
 //! only of a document that this build knows whole, and a write into one asks for that
 //! value ([`Kept::enter`]), which nothing else makes. So no write goes into a change
@@ -77,6 +80,7 @@ use crate::tree::state::order;
 pub mod document;
 #[cfg(feature = "merge")]
 pub mod edit;
+pub mod whole;
 
 use document::{Document, Fault, File};
 

@@ -1,4 +1,4 @@
-//! The twenty-nine commands, one file each beneath this one, and what they
+//! The thirty-one commands, one file each beneath this one, and what they
 //! share.
 //!
 //! The commands are `client.md` §2.2's thirteen, each exactly as it writes
@@ -19,9 +19,11 @@
 //! twenty-sixth, a project brought in as a private tree or published from a
 //! git commit, or the plan of either (SOURCE-CLIENT-1126), `trees`, the
 //! twenty-seventh, the trees an account holds (SOURCE-CLIENT-1129), `export`,
-//! the twenty-eighth, a tree written into a folder (SOURCE-CLIENT-1127), and
+//! the twenty-eighth, a tree written into a folder (SOURCE-CLIENT-1127),
 //! `allow`, the twenty-ninth, one exact value let past the check for secrets
-//! by its owner, or stopped again (SOURCE-CLIENT-1687) — each a `pub fn` that
+//! by its owner, or stopped again (SOURCE-CLIENT-1687), `list-tree`, the
+//! thirtieth, the paths of a tree (SOURCE-CLIENT-1159), and `read-lines`, the
+//! thirty-first, the lines of one file (SOURCE-CLIENT-1155) — each a `pub fn` that
 //! `main` dispatches to and that answers `Ok` or the [`Stop`] it came to,
 //! every walk a library call. What they share among themselves alone is
 //! private here and so visible to each of them: `require_terminal`, the person
@@ -38,8 +40,9 @@
 //! published journal is refused on (`journal_published`), which `merge`'s
 //! composition talk says too; the registrar's principal read off the board
 //! (`registrar_principal`), which `approve`, `deny` and `set-policy` share;
-//! and a day as the calendar names it (`civil_date`), which the anchor
-//! boxes' default, `review`'s times and `allow`'s share. What the dev binary shares with
+//! a day as the calendar names it (`civil_date`), which the anchor boxes'
+//! default, `review`'s times and `allow`'s share; and what `--lines` names
+//! (`lines_of`), which `allow` and `read-lines` share. What the dev binary shares with
 //! them — the two streams, the stops and their exit codes, the plumbing
 //! from the flags to a board, a store, a principal and a key — is
 //! `shared.rs`'s, taken here and handed down to the command files — the one
@@ -63,7 +66,10 @@ mod hint;
 mod hire;
 mod import;
 mod keygen;
+mod list_tree;
 mod merge;
+mod read_lines;
+mod reading;
 mod recover;
 mod register;
 mod resolve;
@@ -94,7 +100,9 @@ pub use hint::hint;
 pub use hire::hire;
 pub use import::import;
 pub use keygen::keygen;
+pub use list_tree::list_tree;
 pub use merge::merge;
+pub use read_lines::read_lines;
 pub use recover::recover;
 pub use register::register;
 pub use resolve::resolve;
@@ -298,6 +306,13 @@ fn host_name_of(text: String) -> Option<String> {
     let line = text.lines().next().unwrap_or_default().trim();
     let name = line.split_once('.').map_or(line, |(name, _)| name).to_lowercase();
     Some(name).filter(|name| !name.is_empty())
+}
+
+/// Returns the lines that `12` or `12-14` names.
+fn lines_of(text: &str) -> Option<(u64, u64)> {
+    let (from, upto) = text.split_once('-').unwrap_or((text, text));
+    let (from, upto) = (from.parse().ok()?, upto.parse().ok()?);
+    (0 < from && from <= upto).then_some((from, upto))
 }
 
 /// Returns `yyyy-mm-dd` from unix seconds (Howard Hinnant's civil-from-days).

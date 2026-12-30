@@ -68,8 +68,9 @@ its whole plan and waits for a yes to exactly that. With `--private`
 it brings a project's files, from a folder or a commit, onto a board as a
 private tree, a look to read and not to work in. `--dry-run` shows first what
 would come in, what would be left out and who could read it; `skep trees`
-lists the trees an account holds; and
-`skep export <tree> <folder>` writes a tree's files out again, for a build or
+lists the trees an account holds; `skep list-tree <project>` gives a project's
+paths, and `skep read-lines <path> --tree <project>` the lines of one file, with
+their numbers; and `skep export <tree> <folder>` writes a tree's files out again, for a build or
 a test, and later brings the folder up to date. `skep help` lists every
 command, and `skep help <command>` says what one does and which flags it has.
 

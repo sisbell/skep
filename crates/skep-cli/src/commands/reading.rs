@@ -1,0 +1,611 @@
+//! What `list-tree` and `read-lines` share: which project, on which board and
+//! as whom; which state of it; how a name and a word of a file are printed; and
+//! how a read ends that got no answer.
+//!
+//! **Which project.** The one that the line names; else the one whose folder the
+//! line is typed in, found upward (SOURCE-CLIENT-1069); else the one that
+//! `SKEP_TREE` names. With none of them nothing is read, and none is picked.
+//!
+//! **In its folder or outside of it.** A line is in the folder where neither its
+//! project nor its board is another than the folder's: a path is then typed and
+//! printed from where one stands. Else it is outside, its paths are from the
+//! project's root, and that is said. The board and the person come from the
+//! folder's record all the same where the line names none (`settled`), and a
+//! board that the record alone names, and that the store knows nothing of, is
+//! read as a guest (SOURCE-CLIENT-1745).
+//!
+//! **Which state.** The current one, or the one that `--at` names, by its
+//! address or by a position of the board (SOURCE-CLIENT-1224). A position that
+//! the board had not come to when it was asked is refused, since what will stand
+//! then is not known.
+//!
+//! **What a file's writer chose passes for nothing of skep's.** A name, and a
+//! symlink's target, is printed as one word of a shell's line ([`named`]): as it
+//! stands where it is plain, in quotes where a shell needs them, and by its bytes
+//! where it holds a sign that a terminal acts on or does not show. No two names
+//! come out alike. A name that would be taken for an address or a flag has `./`
+//! before it ([`as_typed`]). In a file's words such a sign is written as its
+//! number ([`inert`]).
+//!
+//! **A read changes nothing**, so what is said where no answer came is that, and
+//! that the same line can be typed again. A board that is busy is asked again at
+//! every request ([`Board::patiently`]); one that stays so ends the read by 3,
+//! and no answer by 4.
+
+use std::path::{Component, PathBuf};
+
+use serde_json::{json, Map, Value};
+use skep_client::address::{account_of, document_of, is_address_text, parse_address};
+use skep_client::board::{Board, PAUSES};
+use skep_client::dial::{plaintext_non_loopback_warning, PlainHttp};
+use skep_client::halt::Halt;
+use skep_client::sheet::{by_its_bytes, shell_word};
+use skep_client::tree::read::{Found, Notice, Reader, Refusal};
+use skep_client::tree::record::{self, Config};
+use skep_client::tree::source::shown;
+use skep_client::tree::typed::Settings;
+
+use super::export::{same_board, spelled};
+use super::import::Asking;
+use super::settled::{told_apart, Settled};
+use super::{clipped, data_verbatim, store_of, talk, Stop};
+use crate::args::{CommandLine, Usage, TREE_VARIABLE};
+
+// ── how a read ends that gives nothing, or not all ────────────────────────
+
+/// Why a read did not give what was asked for.
+pub(super) struct Unread {
+    stop: Box<Stop>,
+    /// What is known all the same, for the document.
+    facts: Value,
+    /// What was said of the line's settings before it, for the document to have
+    /// too.
+    before: Vec<String>,
+    /// Whether the answer is printed already: a part of what was asked.
+    printed: bool,
+}
+
+impl From<Stop> for Unread {
+    fn from(stop: Stop) -> Unread {
+        Unread { stop: Box::new(stop), facts: json!({}), before: Vec::new(), printed: false }
+    }
+}
+
+impl From<Usage> for Unread {
+    fn from(usage: Usage) -> Unread {
+        Stop::from(usage).into()
+    }
+}
+
+impl From<Halt> for Unread {
+    fn from(halt: Halt) -> Unread {
+        Stop::from(halt).into()
+    }
+}
+
+impl Unread {
+    /// Returns a refusal of skep's own, which ends 3.
+    pub(super) fn refused(said: impl Into<String>) -> Unread {
+        Stop::Ended { said: said.into(), code: 3 }.into()
+    }
+
+    /// Returns a refusal of the board's, which ends 1.
+    pub(super) fn by_the_board(said: impl Into<String>) -> Unread {
+        Stop::Ended { said: said.into(), code: 1 }.into()
+    }
+
+    /// Returns the end of an answer that is printed, and lacks something.
+    pub(super) fn in_part(said: impl Into<String>) -> Unread {
+        Unread { printed: true, ..Unread::refused(said) }
+    }
+
+    /// Returns the same with each of `more` said beneath it, a line each, where
+    /// nothing is printed yet that says it.
+    pub(super) fn also<'m>(mut self, more: impl IntoIterator<Item = &'m String>) -> Unread {
+        if let (Stop::Ended { said, .. }, false) = (&mut *self.stop, self.printed) {
+            more.into_iter().for_each(|more| said.push_str(&format!("\n  {more}")));
+        }
+        self
+    }
+
+    /// Returns the refusal of something that was read: beneath it stands of what,
+    /// `read` naming it as the first line of an answer does, and then `beside`,
+    /// what an answer says beside it (TREE-RECORD-1330).
+    pub(super) fn of(self, read: &str, beside: &[String]) -> Unread {
+        self.also([&format!("Read: {read}.")]).also(beside)
+    }
+
+    /// Returns the same, `before` having been said ahead of it.
+    pub(super) fn after(self, before: &[String]) -> Unread {
+        Unread { before: before.to_vec(), ..self }
+    }
+
+    /// Returns the same with `facts` beside it.
+    pub(super) fn knowing(self, facts: Value) -> Unread {
+        Unread { facts: joined(self.facts, facts), ..self }
+    }
+}
+
+/// Returns the members of `one` and those of `other`, which come last.
+pub(super) fn joined(one: Value, other: Value) -> Value {
+    let members = |value: Value| if let Value::Object(members) = value { members } else { Map::new() };
+    let mut all = members(one);
+    all.extend(members(other));
+    Value::Object(all)
+}
+
+/// Ends a command: where nothing was given under `--json`, the document says so
+/// too, by its `ending`.
+pub(super) fn ended(c: &CommandLine, came: Result<(), Unread>) -> Result<(), Stop> {
+    let Err(Unread { stop, facts, before, printed }) = came else { return Ok(()) };
+    if c.switch("--json") && !printed {
+        let (word, said) = match &*stop {
+            Stop::Usage(usage) => ("usage", usage.to_string()),
+            Stop::Halt(halt) => ("refused", halt.to_string()),
+            Stop::Refusal(said) => ("refused", said.clone()),
+            Stop::Ended { said, code: 4 } => ("no_answer", said.clone()),
+            Stop::Ended { said, .. } => ("refused", said.clone()),
+        };
+        let document = joined(facts, json!({"outcome": word, "ending": word, "said": before.iter().map(String::as_str).chain(said.lines().map(str::trim)).collect::<Vec<&str>>()}));
+        prints(&document_text(&document))?;
+    }
+    Err(*stop)
+}
+
+/// Prints an answer on stdout, whole.
+///
+/// # Errors
+///
+/// Where stdout does not take all of it: what it took is no whole answer.
+pub(super) fn prints(text: &str) -> Result<(), Stop> {
+    data_verbatim(text.as_bytes()).map_err(|halt| {
+        let cause = if let Halt::Halt(face) = &halt { face.cause.clone() } else { String::new() };
+        Stop::Ended { said: format!("whoever reads this output took no more of it, so what was printed is not the whole answer ({cause}). Nothing was changed: the same line can be typed again."), code: 3 }
+    })
+}
+
+/// Returns a document as its text, in which each sign that a terminal acts on
+/// or does not show stands by its number, which reads back as the sign.
+pub(super) fn document_text(document: &Value) -> String {
+    let mut text = String::new();
+    for c in document.to_string().chars() {
+        if is_unseen(c) {
+            c.encode_utf16(&mut [0; 2]).iter().for_each(|unit| text.push_str(&format!("\\u{unit:04x}")));
+        } else {
+            text.push(c);
+        }
+    }
+    text
+}
+
+// ── what the line names ───────────────────────────────────────────────────
+
+/// The state that a line names.
+pub(super) enum At {
+    Current,
+    State(String),
+    Position(u64),
+}
+
+impl At {
+    /// Reads `--at`.
+    ///
+    /// # Errors
+    ///
+    /// A value that is neither a state's address nor a position.
+    pub(super) fn of(c: &CommandLine) -> Result<At, Usage> {
+        let Some(at) = c.value("--at") else { return Ok(At::Current) };
+        let neither = || Usage(format!("--at: '{}' is neither a state's address nor a position of the board", clipped(at)));
+        if at.bytes().all(|b| b.is_ascii_digit()) {
+            return at.parse().map(At::Position).map_err(|_| neither());
+        }
+        let is_a_links = at.rsplit_once(".0.2.").is_some_and(|(home, _)| is_a_document(home));
+        if is_a_links && is_address_text(at) { Ok(At::State(at.to_string())) } else { Err(neither()) }
+    }
+}
+
+/// Returns whether `text` is a document's own address, as it is spelled.
+fn is_a_document(text: &str) -> bool {
+    is_address_text(text) && parse_address(text).is_some() && document_of(text).as_deref() == Some(text)
+}
+
+/// Returns whether `text` reads as the address of a document or of something in
+/// one: what is typed in the place of a path and is taken for no path.
+pub(super) fn is_an_address(text: &str) -> bool {
+    is_address_text(text) && parse_address(text).is_some() && document_of(text).is_some()
+}
+
+/// Returns `tree`, where it is a project's address in its one spelling.
+///
+/// # Errors
+///
+/// What it is not, with the line that takes what it seems to be.
+pub(super) fn a_tree(tree: &str) -> Result<String, Usage> {
+    if is_a_document(tree) {
+        return Ok(tree.to_string());
+    }
+    let instead = match document_of(tree) {
+        Some(document) if is_an_address(tree) && tree.contains(".0.2.") => format!(": a state of a project is listed by `skep list-tree {document} --at {tree}`, with the board and the key as on this line"),
+        None if account_of(tree).as_deref() == Some(tree) => format!(": the projects of an account are listed by `skep trees {tree}`, with the board and the key as on this line"),
+        _ => ": it has the form 1.0.1.0.64, and `skep trees`, with the board and the key as on this line, lists those of your account".to_string(),
+    };
+    Err(Usage(format!("'{}' is no project's address{instead}", clipped(tree))))
+}
+
+/// The folder of the project that a line is typed in.
+pub(super) struct Inside {
+    /// Its root.
+    pub(super) root: PathBuf,
+    /// What its record says.
+    pub(super) config: Config,
+    /// The names from its root to where the line is typed.
+    pub(super) within: Vec<String>,
+}
+
+/// What a line is on.
+pub(super) enum On {
+    /// An address, which needs no project.
+    Address,
+    /// A project: the one that the line names, where it names one.
+    Project(Option<String>),
+}
+
+/// What a line reads of, and as whom.
+pub(super) struct Reading {
+    asking: Asking,
+    /// What stands behind each line that is handed on.
+    pub(super) settings: Settings,
+    /// The project; `None` where nothing names one.
+    tree: Option<String>,
+    /// The project's folder, where the line is typed in it.
+    pub(super) inside: Option<Inside>,
+    /// Whether the line is typed in the folder of any project.
+    pub(super) in_a_folder: bool,
+    /// Why the board is asked as a guest, where it is.
+    guest: Option<String>,
+    /// What was said of these settings as they were read, for the document to
+    /// have too.
+    pub(super) said: Vec<String>,
+    /// What a read of this line that fails leaves undone, as a sentence opens.
+    undone: &'static str,
+}
+
+impl Reading {
+    /// Settles the line of `c`, `undone` saying what does not come of it where a
+    /// read fails.
+    ///
+    /// # Errors
+    ///
+    /// In this order: a folder that cannot be told, and a folder's record that
+    /// does not read; a setting given badly, exit 2; a board that is not told
+    /// from the folder's; and the board named nowhere, exit 2.
+    pub(super) fn of(c: &CommandLine, on: On, undone: &'static str) -> Result<Reading, Unread> {
+        let here = std::env::current_dir().map_err(|e| Halt::face("where this runs is not known", e.to_string(), "run it in a folder that stands"))?;
+        let mut folder = record::nearest(&here).map_err(|fault| Halt::face("the record of this folder does not read", fault.to_string(), "nothing was read of the board: run the line in another folder"))?;
+        let mut said = Vec::new();
+        if let (Some((_, config)), Some(_), Some(origin)) = (&folder, c.value("--board"), c.origin_given()?) {
+            if config.origin != origin.to_string() {
+                let board = Board::new(origin.clone(), PlainHttp::new());
+                let _patiently = board.patiently();
+                if !same_board(&board, config).map_err(|halt| no_answer(halt, undone, &origin.to_string()))? {
+                    said.push(format!("This folder is that of {}, on another board, {}, so this line is read as outside of it.", config.tree, shown(config.origin.as_bytes())));
+                    folder = None;
+                }
+            }
+        }
+        said.iter().for_each(talk);
+        let settled = Settled::of(c, folder.as_ref().map(|(_, config)| config))?;
+        said.extend(settled.told.iter().cloned());
+        let tree = match (on, &folder) {
+            (On::Address, _) => None,
+            (On::Project(Some(tree)), _) => Some(tree),
+            (On::Project(None), Some((_, config))) => {
+                if c.tree_named()?.is_some_and(|tree| tree != config.tree) {
+                    said.push(told_apart(TREE_VARIABLE, "tree", &config.tree));
+                }
+                Some(config.tree.clone())
+            }
+            (On::Project(None), None) => c.tree_named()?.map(|tree| a_tree(&tree).map_err(|Usage(said)| Usage(format!("{TREE_VARIABLE}: {said}")))).transpose()?,
+        };
+        let in_a_folder = folder.is_some();
+        let inside = folder.filter(|(_, config)| tree.as_ref() == Some(&config.tree)).map(|(root, config)| {
+            let within = here.strip_prefix(&root).map(|within| within.components().filter_map(|part| if let Component::Normal(name) = part { Some(name.to_string_lossy().into_owned()) } else { None }).collect()).unwrap_or_default();
+            Inside { root, config, within }
+        });
+        // It holds for a path, whose root is then another.
+        if let (Some(tree), None, true, true) = (&tree, &inside, in_a_folder, c.operands().first() != tree.as_ref()) {
+            let line = format!("This folder is that of another project than {tree}, so this line is read as outside of it, its path from the root of {tree}.");
+            talk(&line);
+            said.push(line);
+        }
+        let store = store_of(c)?;
+        let unknown = settled.unknown_board(Some(&store))?.is_some();
+        let mut settings = settled.settings;
+        let Some(origin) = settled.origin else { return Err(Usage("--board (or SKEP_BOARD) is required".into()).into()) };
+        let by_the_line = ["--key", "--principal"].iter().any(|flag| c.value(flag).is_some());
+        let asking = Asking::at(c, Board::new(origin, PlainHttp::new()), settled.principal)?;
+        let mut more: Vec<String> = plaintext_non_loopback_warning(asking.board.dialed()).into_iter().collect();
+        // A person whom the folder or a variable names, and whose key is not
+        // here, is none that this line asked to be.
+        let absent = !by_the_line && c.key_file()?.is_none() && settled.principal.is_some() && !asking.has_a_key();
+        let guest = if unknown {
+            Some("this folder's record alone names the board, and this key store has never signed in there: name the board with `--board` to sign in".to_string())
+        } else if absent {
+            // Nor is a line that is handed on to ask for that key.
+            settings.principal = None;
+            Some(format!("the key of principal {} is not in this key store", settled.principal.unwrap_or_default()))
+        } else {
+            (!asking.names_a_key()?).then(|| NO_KEY.to_string())
+        };
+        more.extend(guest.iter().filter(|why| *why != NO_KEY).map(|why| format!("The board is asked as a guest: {why}.")));
+        more.iter().for_each(talk);
+        said.extend(more);
+        Ok(Reading { asking, settings, tree, inside, in_a_folder, guest, said, undone })
+    }
+
+    /// Returns the project that the line is on.
+    ///
+    /// # Errors
+    ///
+    /// Where nothing names one: how one is named, by `form`, and how they are
+    /// listed.
+    pub(super) fn tree(&self, form: &str) -> Result<String, Usage> {
+        self.tree.clone().ok_or_else(|| Usage(format!("no project is named, and none is picked: name one by its address, `{form}`, or type the line in the project's folder, or set {TREE_VARIABLE}. `skep trees{}` lists your projects", self.settings.words())))
+    }
+
+    /// Opens a session where a key is named, has `act` read, and closes it.
+    ///
+    /// # Errors
+    ///
+    /// What the session comes to; `act`'s.
+    pub(super) fn asks<T>(&self, act: impl FnOnce(&mut Reader<'_>) -> Result<T, Unread>) -> Result<T, Unread> {
+        let _patiently = self.asking.board.patiently();
+        let session = match self.guest {
+            Some(_) => None,
+            None => Some(self.asking.session().map_err(|halt| self.no_answer(halt))?),
+        };
+        let read = act(&mut Reader::new(&self.asking.board, session.as_ref().map(|session| session.token())));
+        // One that the board did not close lapses by itself, and the read stands.
+        let _ = session.map(|session| session.close());
+        read
+    }
+
+    fn no_answer(&self, halt: Halt) -> Unread {
+        no_answer(halt, self.undone, &self.asking.board.dialed().to_string())
+    }
+
+    /// Finds the state of `tree` that `at` names.
+    ///
+    /// # Errors
+    ///
+    /// A state of another project, before a read; the refusal of the read; and a
+    /// position that the board had not come to.
+    pub(super) fn found(&self, reader: &mut Reader<'_>, tree: &str, at: &At) -> Result<Found, Unread> {
+        let about = json!({"tree": tree});
+        let found = match at {
+            At::Current => reader.current(tree),
+            At::State(state) => match document_of(state).filter(|other| other != tree) {
+                Some(other) => return Err(Unread::refused(format!("{state} is no state of {tree}: it is of {other}.")).knowing(about)),
+                None => reader.at_address(state),
+            },
+            At::Position(position) => reader.at_position(tree, *position),
+        };
+        let found = found.map_err(|refusal| self.refused(reader, refusal).knowing(about.clone()))?;
+        // The first read says how far the board had come: a state that landed
+        // after it is then none that the chain could lack.
+        let come = reader.oldest();
+        match at {
+            At::Position(position) if come.is_none_or(|come| *position > come) => {
+                let was = come.map_or_else(|| "it did not say how far it has come".to_string(), |come| format!("it was at {come} when it was asked"));
+                Err(Unread::refused(format!("the board has not come to position {position} yet: {was}. Without `--at` the current state is read.")).knowing(about))
+            }
+            _ => Ok(found),
+        }
+    }
+
+    /// Returns what a refusal of the reader's comes to.
+    pub(super) fn refused(&self, reader: &Reader<'_>, refusal: Refusal) -> Unread {
+        let undone = self.undone;
+        match refusal {
+            Refusal::Halt(halt) => self.no_answer(halt),
+            Refusal::SessionEnded => Unread::refused(format!("{undone}: the board ended the session meanwhile. Nothing was changed: the same line can be typed again.")),
+            Refusal::Withheld { address } => Unread::by_the_board(match &self.guest {
+                Some(why) => format!("the board does not let a guest read {address}, and says nothing of what is in it. It was asked as a guest: {why}. An account that may read it is named by its key, with `--dir` or `--key`."),
+                None => format!("the board does not let you read {address}, and says nothing of what is in it."),
+            }),
+            // Whether it is nothing or something else is one read more.
+            Refusal::NoTree { address } => match reader.stands(&address) {
+                Ok(true) => Unread::refused(format!("what stands at {address} is no project: `skep trees{}` lists your projects.", self.settings.words())),
+                Ok(false) => Unread::refused(format!("nothing stands at {address}.")),
+                Err(refusal) => self.refused(reader, refusal),
+            },
+            Refusal::NoDocument { address } => Unread::refused(format!("nothing stands at {address}.")),
+            Refusal::NotASnapshot { address } => Unread::refused(format!("no state of a project stands at {address}.")),
+            Refusal::NoState { tree, reached } if reached.stopped().is_some() => {
+                let account = account_of(&tree).unwrap_or_default();
+                Unread::refused(format!("{tree} has no state yet, so it has no paths and no files: its import stopped {}, or still goes on. `skep trees {account}{}` tells its owner how to go on with it, or to give it up.", reached.stopped().unwrap_or_default(), self.settings.words()))
+            }
+            refusal => Unread::refused(format!("{undone}: {refusal}.")),
+        }
+    }
+}
+
+/// Why the board is asked as a guest where nothing names a key: it is said only
+/// where that keeps something back.
+const NO_KEY: &str = "neither the line nor the key store names a key for this board";
+
+/// Returns how a read ends that `halt` stopped, `undone` what did not come of
+/// it: nothing is changed, whatever the board did with the request.
+fn no_answer(halt: Halt, undone: &str, origin: &str) -> Unread {
+    const AGAIN: &str = "Nothing was changed: the same line can be typed again.";
+    let (why, code) = match &halt {
+        Halt::Refused(refused) if refused.is_busy() && refused.is_the_boards() => (format!("the board is busy. It was asked again {} times, to the same end", PAUSES.len()), 3),
+        Halt::Refused(refused) if refused.status >= 500 => (halt.in_a_line(), 4),
+        Halt::Refused(_) => (halt.in_a_line(), 1),
+        Halt::Dial(fault) if fault.reached() => (format!("no whole answer came from {origin} ({fault})"), 4),
+        Halt::Dial(fault) => (format!("{origin} was not reached ({fault})"), 4),
+        Halt::Halt(_) | Halt::Blocked(_) => return halt.into(),
+    };
+    let is = if code == 3 { json!({"is": "busy"}) } else { json!({}) };
+    Unread::from(Stop::Ended { said: format!("{undone}: {why}. {AGAIN}"), code }).knowing(is)
+}
+
+// ── what an answer says of the state ──────────────────────────────────────
+
+/// Returns the position that an answer over `found` is of: the first that a
+/// read of it was answered at, or the later one that the state, or the words of
+/// a draft that last changed at `changed`, were made at.
+pub(super) fn position(reader: &Reader<'_>, found: &Found, changed: Option<u64>) -> Option<u64> {
+    reader.oldest().map(|come| come.max(found.state.at().unwrap_or_default()).max(changed.unwrap_or_default()))
+}
+
+/// Returns a position's words.
+pub(super) fn as_of(position: Option<u64>) -> String {
+    position.map_or_else(|| "as of a position that the board did not say".to_string(), |at| format!("as of position {at}"))
+}
+
+/// Returns the project and the state that an answer is of, as its first line
+/// names them.
+pub(super) fn of_the_state(found: &Found) -> String {
+    let kind = if found.acted.tree.published { "project" } else { "private look" };
+    let current = found.acted.notices.iter().find_map(|notice| if let Notice::NotCurrent { current } = notice { Some(current) } else { None });
+    let which = match current {
+        None => String::new(),
+        Some(current) => {
+            let is = found.acted.notices.iter().find_map(|notice| match notice {
+                Notice::NeverCurrent => Some("which never was the current one"),
+                Notice::TakenBack { .. } => Some("which its owner took back"),
+                _ => None,
+            });
+            format!(", {} ({})", is.unwrap_or("an earlier one"), current.as_ref().map_or_else(|| "it has no current one".to_string(), |current| format!("the current one is {current}")))
+        }
+    };
+    format!("{kind} {}, state {}{which}", found.acted.tree.address, found.acted.snapshot)
+}
+
+/// Returns the members of a document that say which state it is of.
+pub(super) fn facts(found: &Found, position: Option<u64>) -> Value {
+    let notices = &found.acted.notices;
+    let older = notices.iter().find_map(|notice| if let Notice::NotCurrent { current } = notice { Some(current.clone()) } else { None });
+    let is_current = older.is_none();
+    json!({
+        "tree": found.acted.tree.address,
+        "published": found.acted.tree.published,
+        "state": {
+            "address": found.acted.snapshot,
+            "position": found.state.at(),
+            "is_current": is_current,
+            "never_was_current": notices.contains(&Notice::NeverCurrent),
+            "taken_back": notices.iter().any(|notice| matches!(notice, Notice::TakenBack { .. })),
+            "current": older.unwrap_or_else(|| Some(found.acted.snapshot.clone())),
+        },
+        "is_listed": !notices.contains(&Notice::OffTheListing),
+        "as_of": position,
+    })
+}
+
+impl Reading {
+    /// Returns what is still to be said of the state beside the answer: that it is not the
+    /// current one, that the project is off its owner's list, and what the
+    /// folder that the line is typed in holds instead.
+    pub(super) fn beside(&self, found: &Found) -> Vec<String> {
+        let (tree, state) = (&found.acted.tree.address, &found.acted.snapshot);
+        let mut said = Vec::new();
+        for notice in &found.acted.notices {
+            said.extend(match notice {
+                Notice::NotCurrent { current: Some(current) } if found.acted.notices.contains(&Notice::NeverCurrent) => Some(format!("This state never was the current one of {tree}. The current one is {current}.")),
+                Notice::NotCurrent { current: Some(current) } => Some(format!("This is an earlier state of {tree}. The current one is {current}.")),
+                Notice::NotCurrent { current: None } => Some(format!("{tree} has no current state.")),
+                Notice::TakenBack { .. } => Some("Its owner took this state back.".to_string()),
+                Notice::OffTheListing => Some(format!("The owner of {tree} has taken it off their list.")),
+                _ => None,
+            });
+        }
+        let Some(Inside { config, .. }) = &self.inside else { return said };
+        if let Some(going) = config.going.as_ref() {
+            said.push(format!("An export into this folder was stopped, or still goes on: it was bringing the folder to {}, so the files here may be of two states. This answer is of what skep holds at {state}.", going.snapshot));
+        } else if let Some(base) = config.base.as_ref().filter(|base| base.snapshot != *state) {
+            said.push(format!("This folder holds another state than the one that was read: {}, by its record. `--at {}` reads that one.", base.snapshot, base.snapshot));
+        }
+        said
+    }
+
+    /// Returns the members of a document that say what the folder holds.
+    pub(super) fn of_the_folder(&self) -> Value {
+        let Some(Inside { root, config, .. }) = &self.inside else { return json!({"folder": null}) };
+        json!({"folder": {
+            "root": root.to_string_lossy(),
+            "holds": config.base.as_ref().map(|base| &base.snapshot),
+            "going_to": config.going.as_ref().map(|going| &going.snapshot),
+        }})
+    }
+
+    /// Returns `path`, from the project's root, as it is typed where this line
+    /// was.
+    pub(super) fn typed(&self, path: &str) -> String {
+        as_typed(self.inside.as_ref().map_or_else(|| path.to_string(), |inside| spelled(&inside.within, path)))
+    }
+}
+
+// ── what a file's writer chose ────────────────────────────────────────────
+
+/// Returns `path` with `./` before it where it would else be taken for a flag
+/// or an address.
+pub(super) fn as_typed(path: String) -> String {
+    if path.starts_with('-') || is_an_address(&path) { format!("./{path}") } else { path }
+}
+
+/// Returns whether a terminal acts on `c`, or shows nothing where it stands: a
+/// control, a line's or a paragraph's end of Unicode's, a sign that turns the
+/// reading direction, and one that has no shape of its own.
+fn is_unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(u32::from(c),
+            0xAD | 0x034F | 0x061C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F
+            | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0x2800 | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0
+            | 0xFFF0..=0xFFFB | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+}
+
+/// Returns a name, or a symlink's target, as one word of a shell's line.
+///
+/// Beside what [`is_unseen`] tells, a sign that joins the letter before it and a
+/// space that is not ASCII's have it written by its bytes: two names that differ
+/// by such a one look alike.
+pub(super) fn named(name: &[u8]) -> String {
+    let alike = |c: char| is_unseen(c) || matches!(u32::from(c), 0x0300..=0x036F) || (c.is_whitespace() && c != ' ');
+    match std::str::from_utf8(name) {
+        Ok(text) if !text.contains(alike) => shell_word(text),
+        _ => by_its_bytes(name),
+    }
+}
+
+/// Returns words of a file as they may be printed, and whether that is
+/// otherwise than they stand: each sign that [`is_unseen`] tells, but the tab,
+/// as `<U+001B>`, and each byte that is no UTF-8 as `<0xE9>`.
+pub(super) fn inert(words: &[u8]) -> (String, bool) {
+    let (mut text, mut otherwise) = (String::with_capacity(words.len()), false);
+    for chunk in words.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if c != '\t' && is_unseen(c) {
+                text.push_str(&format!("<U+{:04X}>", u32::from(c)));
+                otherwise = true;
+            } else {
+                text.push(c);
+            }
+        }
+        for byte in chunk.invalid() {
+            text.push_str(&format!("<0x{byte:02X}>"));
+            otherwise = true;
+        }
+    }
+    (text, otherwise)
+}
+
+/// Returns `bytes` as the member `name` of a document, or, where they are no
+/// UTF-8, as its twin (SOURCE-CLIENT-1239).
+pub(super) fn text_or_hex(name: &str, bytes: &[u8]) -> (String, Value) {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => (name.to_string(), json!(text)),
+        Err(_) => (format!("{name}_hex"), json!(bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())),
+    }
+}

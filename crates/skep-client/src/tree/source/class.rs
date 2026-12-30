@@ -284,7 +284,7 @@ fn is_lfs_pointer(bytes: &[u8]) -> bool {
 
 /// Returns whether a file whose first bytes are `opening` is a text, by the test
 /// an import classes one by (TREE-RECORD-1077, TREE-RECORD-1078).
-pub(in crate::tree) fn is_text(opening: &[u8]) -> bool {
+pub fn is_text(opening: &[u8]) -> bool {
     form_of(opening) != Form::Binary
 }
 

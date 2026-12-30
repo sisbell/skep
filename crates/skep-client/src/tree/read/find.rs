@@ -1294,6 +1294,29 @@ impl Reader<'_> {
         self.any(own, |link, value| home_of(link) == Some(tree.address.as_str()) && value.typed_exactly(T_TREE_DESIGNATION) && names_exactly(&value.to, &tree.address))
     }
 
+    /// Asks whether the document at `address` is a tree: whether a snapshot, a
+    /// piece, a path or a title of one stands in it, or a designation names it
+    /// or did.
+    ///
+    /// Such a document holds links and no words, so a read of its text alone
+    /// would take it for an empty file.
+    ///
+    /// **Cost.** One `doc_metadata` and one query where it is one that has a
+    /// title; two or three queries more where it has none, and where it is no
+    /// tree.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::NoTree`] where no document is there; [`Refusal::Withheld`]
+    /// where it is not the reader's to read; what fails of a read.
+    pub fn is_a_tree(&mut self, address: &str) -> Result<bool, Refusal> {
+        const OWN: [&str; 4] = [T_SNAPSHOT, T_PIECE, T_PATH, T_TITLE];
+        let tree = self.tree(address)?;
+        let home = tree.address.as_str();
+        let own = Asked { home: Some(home), ty: &OWN, ..Asked::default() };
+        Ok(self.any(own, |link, value| home_of(link) == Some(home) && OWN.iter().any(|ty| value.typed_exactly(ty)))? || self.is_named_a_tree(&tree)? || self.was_named_a_tree(&tree)?)
+    }
+
     /// Asks whether a designation that was taken back since named `tree`.
     fn was_named_a_tree(&self, tree: &Tree) -> Result<bool, Refusal> {
         let home = if tree.published { doc_1_of(&tree.owner) } else { tree.address.clone() };

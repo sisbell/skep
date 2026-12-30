@@ -75,6 +75,10 @@ fn a_tree_made_by_hand_is_read_back_whole_however_its_states_are_asked_for() {
     assert_eq!((current.acted.snapshot.as_str(), current.acted.notices.as_slice()), (snapshots[2].as_str(), [].as_slice()));
     assert_eq!(told(&reader, &current), holds(2));
 
+    // Its own document is told from one that holds words, and from a page.
+    let home = skep_client::address::doc_1_of(ACCOUNT);
+    assert_eq!([tree, &project.readme, &home].map(|address| reader.is_a_tree(address).expect("what it is")), [true, false, false]);
+
     // Both ends of the tree's line, and a prefix two of its commits share.
     let before = reader.at_position(tree, ats[0] - 1).unwrap_err();
     assert_eq!(before, Refusal::NoStateAt { tree: tree.into(), position: ats[0] - 1, first: snapshots[0].clone(), first_at: ats[0] });

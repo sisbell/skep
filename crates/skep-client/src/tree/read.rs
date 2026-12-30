@@ -59,7 +59,8 @@
 //!
 //! **Many files at once** are read by [`Reader::each_file`], a request for as
 //! many as a delivery holds, each answered by itself: whole, or with every
-//! stretch of it that did not come.
+//! stretch of it that did not come. The text at one address, in no state, is
+//! read by [`Reader::text_at`].
 
 mod bytes;
 mod find;
@@ -92,7 +93,7 @@ use super::record::Base;
 use super::state::{check, honored, order, walk, Fault, Member, State, Stopped, Text, Tree};
 
 pub use bytes::{ExtentFault, FileBytes, FileCell};
-pub use many::{Came, FileRead, Lacks, Short};
+pub use many::{Came, FileRead, Lacks, Short, TextAt};
 pub(in crate::tree) use bytes::extent;
 pub(in crate::tree) use find::{next_link, record_of};
 pub use find::{Acted, Act, Author, Authors, Found, InTree, Label, LeftOutBy, LeftOutOf, Made, Name, NamesOf, Notice, Options, OutsideKey, PathAt, Standing, Start, Statement, StatementFault, Unheld, Where};

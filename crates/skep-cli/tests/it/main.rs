@@ -58,7 +58,12 @@
 //! and of a board, then an owner who was stopped at a pseudo-terminal, with one
 //! value and with twelve of one kind, the line taken back by its address and by
 //! what holds the value, a path in a commit, and what an import and a policy
-//! say of a value let pass; `tidy` reads the crate's own source for the
+//! say of a value let pass; `reading` drives the thirtieth and the
+//! thirty-first, `skep list-tree` and `skep read-lines` — a project's paths and
+//! its files' lines held to what an export of it writes, an earlier state, a
+//! look that changes under a read, what is no text and what is not there, names
+//! and words that try to pass for skep's own, and a board that is busy or does
+//! not answer; `tidy` reads the crate's own source for the
 //! arrangement `src/main.rs` states.
 
 mod allow;
@@ -77,6 +82,7 @@ mod interrupts;
 mod lines;
 mod merge;
 mod publish;
+mod reading;
 mod register;
 mod resolve;
 mod restore;

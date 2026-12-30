@@ -12,7 +12,9 @@
 //! twenty-sixth (TREE-RECORD-1708), or `trees`, the twenty-seventh
 //! (SOURCE-CLIENT-1129), or `allow`, the twenty-ninth
 //! (SOURCE-CLIENT-1687), or `export`, the twenty-eighth
-//! (SOURCE-CLIENT-1127), and is judged against
+//! (SOURCE-CLIENT-1127), or `list-tree`, the thirtieth
+//! (SOURCE-CLIENT-1159), or `read-lines`, the thirty-first
+//! (SOURCE-CLIENT-1155), and is judged against
 //! `GRAMMAR`, one
 //! row per command beside `HELP`, the text that documents it: a flag in no
 //! row, a flag of another command's, a missing value, a value that is
@@ -37,8 +39,8 @@
 //! `SKEP_KEY`, `SKEP_PRINCIPAL`, `SKEP_SESSION` — read here and nowhere
 //! else in the crate, `SKEP_SESSION` by `session_env` alone, the one
 //! setting no flag carries (`tests/it/tidy.rs`) — and beside them
-//! `merge`'s `SKEP_MERGE_KIND` (`Line::merge_kind`), `export`'s
-//! `SKEP_TREE` (`Line::tree_named`), `resolve`'s
+//! `merge`'s `SKEP_MERGE_KIND` (`Line::merge_kind`), the `SKEP_TREE` of
+//! `export`, `list-tree` and `read-lines` (`Line::tree_named`), `resolve`'s
 //! `SKEP_ROOT_HINT` (`Line::root_hint`) and the dev binary's
 //! `SKEP_SEARCH_CORPUS`, each read here by the same rule ([`dev`]). The
 //! crate's README tables every setting both programs read — its flag, its
@@ -62,6 +64,7 @@ use std::path::PathBuf;
 
 use skep_client::board::Token;
 use skep_client::resolve::RootHint;
+use skep_client::sheet::shell_word;
 use skep_client::Origin;
 
 // By its own path, since the dev binary's root loads this file by one.
@@ -144,9 +147,9 @@ fn clipped(text: &str) -> &str {
     text.char_indices().nth(64).map_or(text, |(at, _)| &text[..at])
 }
 
-/// One of the twenty-nine commands: the verb a command line opens with.
+/// One of the thirty-one commands: the verb a command line opens with.
 ///
-/// The twenty-nine are `client.md` §2.1's thirteen, `merge`, the fourteenth
+/// The thirty-one are `client.md` §2.1's thirteen, `merge`, the fourteenth
 /// (the merge record's §6), `share`, the fifteenth (PUB-5.29; PUB-5.108),
 /// `restore`, the sixteenth (B3-S7; `client.md` §4b.1's `history.restore`
 /// row), `hint`, the seventeenth (REG-3.2: a registry's root hint, read
@@ -167,8 +170,10 @@ fn clipped(text: &str) -> &str {
 /// private tree, a commit published as a project, or the plan of either),
 /// `trees`, the twenty-seventh (SOURCE-CLIENT-1129: the trees an account
 /// holds), `export`, the twenty-eighth (SOURCE-CLIENT-1127: a tree written
-/// into a folder), and `allow`, the twenty-ninth (SOURCE-CLIENT-1687: one
-/// exact value let past the check for secrets by its owner, or stopped again).
+/// into a folder), `allow`, the twenty-ninth (SOURCE-CLIENT-1687: one
+/// exact value let past the check for secrets by its owner, or stopped again),
+/// `list-tree`, the thirtieth (SOURCE-CLIENT-1159: the paths of a tree), and
+/// `read-lines`, the thirty-first (SOURCE-CLIENT-1155: the lines of a file).
 /// A command is
 /// what `GRAMMAR`'s rows are keyed by, and what `main` dispatches on, one
 /// arm each, which the compiler holds exhaustive.
@@ -203,6 +208,8 @@ pub enum Command {
     Trees,
     Export,
     Allow,
+    ListTree,
+    ReadLines,
 }
 
 impl Command {
@@ -238,6 +245,8 @@ impl Command {
             Command::Trees => "trees",
             Command::Export => "export",
             Command::Allow => "allow",
+            Command::ListTree => "list-tree",
+            Command::ReadLines => "read-lines",
         }
     }
 }
@@ -270,12 +279,16 @@ pub struct Line<C> {
 /// The operand that is a folder's path.
 const FOLDER: &str = "<folder>";
 
+/// The operand that is the path of a file in a project, which may be called
+/// anything.
+const PATH: &str = "<path>";
+
 /// The arguments that may be a path which is no text, at a command whose
 /// operand is a folder: a disk like Linux's keeps such names, and a line that
 /// this program prints over such a folder has to be one that it reads.
 const PATHS: [&str; 4] = [FOLDER, "--dir", "--key", "--proof"];
 
-/// The `skep` command's line: one of the twenty-nine, and its flags.
+/// The `skep` command's line: one of the thirty-one, and its flags.
 pub type CommandLine = Line<Command>;
 
 /// The flags every command takes, each taking one value.
@@ -385,11 +398,18 @@ impl Form {
     }
 }
 
-/// The grammar: the twenty-nine commands, each with its flags and its forms.
+/// What says which state a read is of, where a commit was given.
+const NO_COMMIT: &str = "`--at <state>` names a state, by its address or by a position of the board";
+
+/// What a label is, where nothing takes one.
+const NO_LABEL: &str = "a label is a key's byline, and nothing here is given one";
+
+/// The grammar: the thirty-one commands, each with its flags and its forms.
 ///
 /// The commands are `client.md` §2.1's in set, `merge`, `share`, `restore`,
 /// `hint`, `resolve`, `deposit`, `hire`, `register`, `review`, `approve`,
-/// `deny`, `set-policy`, `import`, `trees` and `export`, each with the flags
+/// `deny`, `set-policy`, `import`, `trees`, `export`, `allow`, `list-tree`
+/// and `read-lines`, each with the flags
 /// §2.2 gives it and `HELP` documents, and the rules its forms hold them to —
 /// the forms the record's synopses draw: `keygen --anchors` (§2.2), `claim`'s
 /// notebook walk or `--hosted` (§4.5), `enroll`'s walk or `--reply`,
@@ -440,7 +460,9 @@ impl Form {
 /// `--abandon`, which takes none of them and, inside it, `--tree`, an address
 /// in the place of the folder; `trees`' is its operand, the account; `export`'s
 /// is its two operands, the tree and the folder, and `--at` and `--commit`,
-/// once each and apart: which state is written. An operand is the one argument
+/// once each and apart: which state is written; `list-tree`'s is its operand,
+/// the project, and `--at`; and `read-lines`' is its operand, the path or an
+/// address, and `--tree`, `--at` and `--lines`, once each. An operand is the one argument
 /// a command takes with no flag before it: the thing its verb acts on, read
 /// where a row names one and refused a second. That a side and `--doc` are
 /// required at `merge`, a reader at `share`, both flags at `restore`, the board
@@ -450,7 +472,7 @@ impl Form {
 /// file at `set-policy`, and the folder at an `import` that makes a tree, is
 /// the command's judgment, as `retire` judges its `--fingerprint`: no form says
 /// "one of".
-const GRAMMAR: [Row<Command>; 29] = [
+const GRAMMAR: [Row<Command>; 31] = [
     Row {
         command: Command::Keygen,
         operands: &[],
@@ -665,6 +687,22 @@ const GRAMMAR: [Row<Command>; 29] = [
             Form::Instead("--label", "a label is a key's byline, and the folder's name is typed as the second argument"),
         ],
     },
+    Row {
+        command: Command::ListTree,
+        operands: &["<project>"],
+        once: &["--at"],
+        repeated: &[],
+        switches: &[],
+        forms: &[Form::Instead("--tree", "the project is typed as the first argument"), Form::Instead("--commit", NO_COMMIT), Form::Instead("--git", NO_COMMIT), Form::Instead("--label", NO_LABEL)],
+    },
+    Row {
+        command: Command::ReadLines,
+        operands: &[PATH],
+        once: &["--tree", "--at", "--lines"],
+        repeated: &[],
+        switches: &[],
+        forms: &[Form::Instead("--commit", NO_COMMIT), Form::Instead("--git", NO_COMMIT), Form::Instead("--label", NO_LABEL)],
+    },
     // No `--yes`: it would be a word an agent gives itself (SOURCE-CLIENT-1689).
     Row {
         command: Command::Allow,
@@ -676,7 +714,7 @@ const GRAMMAR: [Row<Command>; 29] = [
     },
 ];
 
-/// The help text: the twenty-nine commands and the flags each takes.
+/// The help text: the thirty-one commands and the flags each takes.
 ///
 /// Each command is as the design writes it, and the text is the grammar
 /// above, documented beside it.
@@ -1020,6 +1058,75 @@ usage: skep <command> [flags]
                is it says, and what changes it: a published one is changed
                through skep, and a private one is a look, in which nothing is;
                it writes nothing on the board; no person door
+  list-tree    give every path of a project: skep list-tree <project>, its
+               address as trees lists it, as it stands now, or with --at as
+               it stood; a line that names the project, the state and the
+               position that it was read at, and a row a path: file, runs
+               (a file that may be run) or symlink, and then the path as a
+               shell takes it, of a symlink with what it leads to
+               What it reads: the project, its states, the links and names
+               of the one, and whether its owner lists it, each kind by
+               lists of up to 4096; so some ten requests for a few thousand
+               paths, and never one a path; and with a key the six that
+               open and close a session
+               In the project's folder, which export or import made, and
+               beneath it, no project need be named, and each path is
+               spelled from where you stand; the board and the person are
+               then the folder's where the line names none. A line that
+               names another project or another board is read as outside of
+               the folder
+               A board that is busy, which it says by a 503 of any name but
+               index_failed, is asked again at every request, three times,
+               after 200, 500 and 1000 milliseconds; no other answer is
+               asked for again, and one that does not come ends the read
+               It ends 0 where the whole list is given, one of no path among
+               them; 1 where the board refuses, a project that you may not
+               read among it; 2 where the line is wrong or names no project;
+               3 where skep refuses, as at an import that stopped, at a
+               state of another project or at a position that the board has
+               not reached, where the board stays busy, and where whoever
+               reads the output goes away; 4 where no answer came. No part
+               of a list is given but where the output was cut
+               A published project is read with no key; it writes nothing;
+               no person door
+  read-lines   give the lines of one file with their numbers, as skep holds
+               it: skep read-lines <path> --tree <project>, or in the
+               project's folder skep read-lines <path>, from where you
+               stand; or skep read-lines <address>, by the address of a
+               version or of a draft, with no project named; --lines gives
+               some of them, and --at reads the file as it stood
+               First comes a line that names the file, the project, the
+               state, the version and the position that it was read at; then
+               a row a line, its number, a tab and its words. A line ends at
+               a line feed alone. A sign that a terminal acts on or does not
+               show is written by its number, as <U+001B>, with * before the
+               line's number; --json has the words themselves, in text, or
+               in text_hex where they are no UTF-8
+               What reads as an address is taken for one, and what opens
+               with a dash for a flag: a file called so is typed with ./
+               before it, as ./1.0.1.0.9 or ./-n
+               What it reads: what list-tree does, which an address needs
+               nothing of; and of the one file how long it is, and its words
+               131072 bytes a request. The words of a private look are read
+               as they stand now, and again where they changed meanwhile,
+               five times at most; it keeps no earlier ones
+               Where the file in your folder is not what is given, or is not
+               there, it says so
+               A board that is busy, which it says by a 503 of any name but
+               index_failed, is asked again at every request, three times,
+               after 200, 500 and 1000 milliseconds; no other answer is
+               asked for again, and one that does not come ends the read
+               It ends 0 where all that was asked for is given; 1 where the
+               board refuses, what you may not read among it; 2 where the
+               line is wrong or names no project; 3 where skep refuses: a
+               path with nothing at it, a folder, a symlink, a file that is
+               no text, a project's own address, lines that the file does not have, those that it has
+               being given first, a state of another project or a position
+               that the board has not reached; and 3 too where the board
+               stays busy or whoever reads the output goes away; 4 where no
+               answer came
+               A published project is read with no key; it writes nothing;
+               no person door
   allow        let ONE exact value past the check for secrets, where it is
                no secret or is a dead one (a person door): skep allow
                <draft>, or a file's or a folder's path; you never type the
@@ -1046,7 +1153,8 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         SKEP_KEY): read at session, verify, bind,
                         fingerprint, merge, share, restore, deposit,
                         register, approve, deny, set-policy, import,
-                        trees, export, allow and accept --reprint, an anchor file
+                        trees, list-tree, read-lines, export, allow and
+                        accept --reprint, an anchor file
                         refused where the key signs; at register it names
                         the device key, where the store holds several; at
                         approve --auto it names the registrar's labeled
@@ -1056,8 +1164,9 @@ flags (a flag beats its env variable; a variable set empty is unset):
   --principal <n>       the principal (env SKEP_PRINCIPAL), read at
                         session, verify, enroll, recover, retire, rotate,
                         handoff, hire, merge, share, restore, import,
-                        trees, allow and export (at an import's plan beside a board
-                        alone; at export in a working folder, the one its
+                        trees, list-tree, read-lines, allow and export (at an
+                        import's plan beside a board alone; at export,
+                        list-tree and read-lines in a working folder, the one its
                         record names where omitted) — where omitted, the store's one binding at the
                         board (a store that has hired holds its agents'
                         lines too, and then names its own); at bind, the
@@ -1071,10 +1180,11 @@ flags (a flag beats its env variable; a variable set empty is unset):
                         the device key it makes, refused where the store
                         already holds one; refused at import, where --name
                         names the tree, and refused at export, whose folder
-                        is typed)
+                        is typed; refused at list-tree and
+                        refused at read-lines, which name nothing)
   --json                one JSON document on stdout (verify, health,
-                        fingerprint, resolve, import, trees, export; merge, share,
-                        restore and allow print one always, so the flag
+                        fingerprint, resolve, import, trees, list-tree,
+                        read-lines, export; merge, share, restore and allow print one always, so the flag
                         changes nothing there)
   --version             this program's version and the commit it was
                         built from, the one that a record it writes names;
@@ -1232,6 +1342,16 @@ flags (a flag beats its env variable; a variable set empty is unset):
             id or the first digits of it)  [--board <origin>] (in a working
             folder the board its record names)  [--principal <n>]  [--key
             <path>]
+  list-tree: <project> (its address, as trees lists it; in its folder the
+            folder's own; else env SKEP_TREE)  [--at <state>] (a state's
+            address, or a position of the board, whose state then it was)
+            [--board <origin>] (in a project's folder the board its record
+            names)  [--principal <n>]  [--key <path>]
+  read-lines: <path> (from the project's root, or in its folder from where
+            you stand), or an address  [--tree <project>] (in its folder the
+            folder's own; else env SKEP_TREE)  [--at <state>] (as at
+            list-tree)  [--lines <n> | <n>-<m>] (those lines alone, counted
+            from 1)  [--board <origin>]  [--principal <n>]  [--key <path>]
   allow:    <draft> (its address), or <path> (a file or a folder here), or
             <path> --git <revision> (as that commit stores it, from the
             repository's root)  [--lines <n> | <n>-<m>] (the values that
@@ -1421,7 +1541,7 @@ fn parse_under<C: Copy + fmt::Display>(
                 return Err(Usage(format!("`{arg}` needs its value joined to it: {words}")));
             }
             let Some(value) = joined.or_else(|| argv.next()) else {
-                return Err(Usage(format!("{arg} needs a value")));
+                return Err(Usage(format!("{arg} needs a value{}", or_a_path(row.operands, &arg))));
             };
             let value = path(&arg, value)?;
             if value.is_empty() {
@@ -1441,7 +1561,7 @@ fn parse_under<C: Copy + fmt::Display>(
                 Form::Instead(other, words) if other == flag => Some(format!(": {words}")),
                 _ => None,
             });
-            return Err(Usage(format!("`{arg}` is not a flag of `{}`{}", row.command, instead.unwrap_or_default())));
+            return Err(Usage(format!("`{}` is not a flag of `{}`{}{}", echoed(row.operands, &arg), row.command, instead.unwrap_or_default(), or_a_path(row.operands, &arg))));
         }
         // An operand: an argument that opens with no dash, where the
         // command's row takes one more.
@@ -1452,20 +1572,33 @@ fn parse_under<C: Copy + fmt::Display>(
             }
             if line.operands.len() == row.operands.len() {
                 return Err(Usage(match &line.operands[..] {
-                    [first] => format!("`{}` takes one {name}: `{first}` is given, and `{arg}` is a second", row.command),
+                    [first] => format!("`{}` takes one {name}: `{}` is given, and `{}` is a second", row.command, echoed(row.operands, first), echoed(row.operands, &arg)),
                     _ => format!("`{}` takes {} and no more: `{arg}` is one too many", row.command, row.operands.join(" and ")),
                 }));
             }
             line.operands.push(arg);
             continue;
         }
-        return Err(Usage(format!("unknown argument `{arg}`")));
+        return Err(Usage(format!("unknown argument `{}`{}", echoed(row.operands, &arg), or_a_path(row.operands, &arg))));
     }
     line.paths = paths;
     match row.forms.iter().find_map(|form| form.refusal(&line)) {
         Some(refusal) => Err(refusal),
         None => Ok(Parsed::CommandLine(line)),
     }
+}
+
+/// Returns `arg` as a refusal repeats it: at a command whose operand is a file's
+/// path as one word of a shell's line, since the name may be another's and hold
+/// a line end, by which it would pass for a line of skep's.
+fn echoed(operands: &[&str], arg: &str) -> String {
+    if operands.contains(&PATH) { shell_word(arg) } else { arg.to_string() }
+}
+
+/// Returns how a file is typed that is called `arg`, an argument that opens with
+/// a dash, at a command whose operand is a file's path; nothing at any other.
+fn or_a_path(operands: &[&str], arg: &str) -> String {
+    if operands.contains(&PATH) && arg.starts_with('-') { format!(". A file called so is typed `{}`", shell_word(&format!("./{arg}"))) } else { String::new() }
 }
 
 /// Parts an argument that opens as a flag does at its first `=`, where it has one.
@@ -1489,7 +1622,7 @@ impl<C> Line<C> {
     ///
     /// It is the argument typed after the verb with no flag before it —
     /// `approve`'s and `deny`'s request, `set-policy`'s file, `import`'s
-    /// folder. That a command requires it is the command's judgment.
+    /// folder, `read-lines`' path. That a command requires it is the command's judgment.
     pub fn operand(&self) -> Option<&str> {
         self.operands.first().map(String::as_str)
     }

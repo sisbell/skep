@@ -149,8 +149,9 @@ pub fn shell_path(path: &std::path::Path) -> String {
     path.to_str().map_or_else(|| by_its_bytes(path.as_os_str().as_encoded_bytes()), shell_word)
 }
 
-/// Returns `bytes` as a word that a shell reads back byte for byte.
-fn by_its_bytes(bytes: &[u8]) -> String {
+/// Returns `bytes` as a word that a shell reads back byte for byte, each byte
+/// but ASCII's printable ones spelled by its number.
+pub fn by_its_bytes(bytes: &[u8]) -> String {
     let mut word = "$'".to_string();
     for &byte in bytes {
         match byte {

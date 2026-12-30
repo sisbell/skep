@@ -74,6 +74,20 @@ pub struct Came {
     pub read: FileRead,
 }
 
+/// The text at an address that was asked for by itself, in no state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextAt {
+    /// The document.
+    pub document: String,
+    /// The version that was read, of a published document; `None` of a draft,
+    /// and of a published document that has none yet.
+    pub version: Option<String>,
+    /// Whether the document is published.
+    pub published: bool,
+    /// What came.
+    pub came: Came,
+}
+
 /// A stretch of a file that did not come.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Short {
@@ -183,6 +197,52 @@ impl Reader<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Reads the text at `address`, a document's or a version's, with no state
+    /// looked for.
+    ///
+    /// A published document's own address stands for its newest version, and
+    /// the answer names that one. A draft is read as it stands, all of it as it
+    /// was at one moment, as [`Reader::each_file`] reads one.
+    ///
+    /// **Cost.** One `doc_metadata`, and [`Reader::each_file`]'s for one file.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::NoDocument`] where nothing stands there;
+    /// [`Refusal::Withheld`] where it is not the reader's to read; what fails of
+    /// a read. A text that does not come whole is no error: it is answered as
+    /// what it came to.
+    pub fn text_at(&self, address: &str, most: u64) -> Result<TextAt, Refusal> {
+        let entry = self.metadata(address)?.ok_or_else(|| Refusal::NoDocument { address: address.to_string() })?;
+        let meta = answers::metadata(&entry).ok_or_else(|| Refusal::shape("doc_metadata"))?;
+        let document = meta.doc.unwrap_or_else(|| address.to_string());
+        let version = match meta.published {
+            true if document == address => meta.head,
+            true => Some(address.to_string()),
+            false => None,
+        };
+        let file = File { path: String::new(), link: String::new(), document: address.to_string(), version, executable: None };
+        let mut read = None;
+        self.each_file(&[&file], most, |_, came| {
+            read = Some(came);
+            Ok::<(), Refusal>(())
+        })?;
+        let came = read.ok_or_else(|| Refusal::shape("doc_metadata"))?;
+        Ok(TextAt { document, version: file.version, published: meta.published, came })
+    }
+
+    /// Returns whether a document or a version stands at `address`.
+    ///
+    /// **Cost.** One `doc_metadata`.
+    ///
+    /// # Errors
+    ///
+    /// What fails of a read; [`Refusal::Withheld`] for one that is not the
+    /// reader's to read.
+    pub fn stands(&self, address: &str) -> Result<bool, Refusal> {
+        Ok(self.metadata(address)?.is_some())
     }
 
     /// Returns when the text of each of `files`, drafts of a private tree, last

@@ -53,7 +53,7 @@ fn deposit_takes_its_account_once_and_its_origins_in_the_order_given() {
     assert_eq!(refusal(&["deposit", "--account", "1.0.2", "--account", "1.0.3"]), "`--account` is given at most once at `deposit`");
     assert_eq!(refusal(&["deposit", "--also", "https://acme.example"]), "`--also` is not a flag of `deposit`");
     assert_eq!(refusal(&["hint", "--origin", "https://acme.example"]), "`--origin` is not a flag of `hint`");
-    assert_eq!(GRAMMAR.len(), 29, "the twenty-nine commands, one row each");
+    assert_eq!(GRAMMAR.len(), 31, "the thirty-one commands, one row each");
 }
 
 /// THE REGISTRAR's FOUR (REG-4.107; REG-4.131) and THE OPERAND: `review`
@@ -93,7 +93,7 @@ fn the_registrars_four_take_their_operand_once_and_approve_its_request_or_auto()
     assert_eq!(refusal(&["approve", "--autos"]), "unknown argument `--autos`", "a word that opens with a dash is never an operand");
     assert_eq!(refusal(&["set-policy", "-"]), "unknown argument `-`");
     for row in &GRAMMAR {
-        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow), "`{}`", row.command);
+        assert_eq!(!row.operands.is_empty(), matches!(row.command, Command::Approve | Command::Deny | Command::SetPolicy | Command::Import | Command::Trees | Command::Export | Command::Allow | Command::ListTree | Command::ReadLines), "`{}`", row.command);
         if let Some(name) = row.operands.first() {
             let opening = format!("  {}:", row.command);
             let line = HELP.lines().find(|line| line.starts_with(&opening)).unwrap_or_else(|| panic!("HELP has a flags line for `{}`", row.command));
@@ -117,6 +117,42 @@ fn export_takes_its_tree_and_its_folder_and_one_state() {
     assert_eq!(refusal(&["export", "--at", "9", "--commit", "abcd"]), "`--at` and `--commit` belong to two forms of `export`: give one");
     assert_eq!(refusal(&["export", "--git", "HEAD"]), "`--git` is not a flag of `export`: `--commit <id>` names a state by the commit it came from");
     assert_eq!(refusal(&["export", "--tree", "1.0.1.0.7"]), "`--tree` is not a flag of `export`: the tree is typed as the first argument");
+}
+
+/// The rows of `list-tree` and `read-lines` (SOURCE-CLIENT-1159,
+/// SOURCE-CLIENT-1155): what each acts on first, then the flags that say of
+/// what and when; no flag that would be read by nothing; and beside each
+/// refusal of a word that opens with a dash, how a file called so is typed.
+#[test]
+fn a_read_takes_what_it_acts_on_and_says_how_a_name_like_a_flag_is_typed() {
+    let Parsed::CommandLine(c) = parse(argv(&["read-lines", "./-n", "--tree", "1.0.1.0.7", "--at", "9", "--lines", "12-14"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.operand(), c.value("--tree"), c.value("--at"), c.value("--lines")), (Command::ReadLines, Some("./-n"), Some("1.0.1.0.7"), Some("9"), Some("12-14")));
+    let Parsed::CommandLine(c) = parse(argv(&["list-tree", "1.0.1.0.7", "--at", "9"])).unwrap() else { panic!() };
+    assert_eq!((c.command, c.operand(), c.value("--at")), (Command::ListTree, Some("1.0.1.0.7"), Some("9")));
+    assert_eq!(refusal(&["list-tree", "--tree", "1.0.1.0.7"]), "`--tree` is not a flag of `list-tree`: the project is typed as the first argument");
+    for verb in ["list-tree", "read-lines"] {
+        assert!(refusal(&[verb, "x", "--commit", "abcd"]).contains("`--at <state>` names a state"));
+        assert!(refusal(&[verb, "x", "--label", "y"]).starts_with(&format!("`--label` is not read by `{verb}`")));
+    }
+    for name in ["-n", "--at", "-", "--frob"] {
+        assert!(refusal(&["read-lines", name]).ends_with(&format!(". A file called so is typed `./{name}`")), "{name}");
+    }
+    // A name is another's to choose, and gives no line of its own.
+    for line in [&["read-lines", "-x\nnext: skep share --list"][..], &["read-lines", "a", "b\nnext: skep share --list"]] {
+        assert!(!refusal(line).contains('\n'), "{}", refusal(line));
+    }
+}
+
+/// The help of the two reads says what is asked again by the figure that the
+/// library goes by.
+#[test]
+fn the_help_of_a_read_says_what_is_asked_again_by_the_figure_it_goes_by() {
+    use skep_client::board::PAUSES;
+    let says = format!("is asked again at every request, three times, after {}, {} and {} milliseconds", PAUSES[0].as_millis(), PAUSES[1].as_millis(), PAUSES[2].as_millis());
+    for command in [Command::ListTree, Command::ReadLines] {
+        let help = help_of(command).split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(PAUSES.len() == 3 && help.contains(&says), "{help}");
+    }
 }
 
 /// `import`'s row (TREE-RECORD-1661; SOURCE-CLIENT-1224 to SOURCE-CLIENT-1235):
@@ -538,7 +574,7 @@ fn every_flag_help_shows_at_a_command_is_one_its_parser_takes() {
         line.push(flag);
         match parse(argv(&line)) {
             Ok(_) => true,
-            Err(Usage(text)) if text == format!("{flag} needs a value") => {
+            Err(Usage(text)) if text.starts_with(&format!("{flag} needs a value")) => {
                 line.push("x");
                 parse(argv(&line)).is_ok()
             }

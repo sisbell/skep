@@ -52,7 +52,7 @@ use skep_client::tree::typed::{for_another, Settings, Typed};
 use skep_registry::Day;
 
 use super::settled::Settled;
-use super::{board_of, civil_date, clipped, data_verbatim, has_terminal, key_named, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
+use super::{board_of, civil_date, clipped, data_verbatim, has_terminal, key_named, lines_of, principal_or_bound, require_terminal, select_key, store_of, talk, Door, Stop};
 use crate::args::{CommandLine, Usage};
 use crate::terminal::{answer, Terminal};
 
@@ -127,13 +127,6 @@ impl Asked {
         };
         Ok(Asked { thing, lines, undo, dead_since, typed })
     }
-}
-
-/// Returns the lines that `12` or `12-14` names.
-fn lines_of(text: &str) -> Option<(u64, u64)> {
-    let (from, upto) = text.split_once('-').unwrap_or((text, text));
-    let (from, upto) = (from.parse().ok()?, upto.parse().ok()?);
-    (0 < from && from <= upto).then_some((from, upto))
 }
 
 /// Returns the day `text` spells, which is no day to come. A day has begun

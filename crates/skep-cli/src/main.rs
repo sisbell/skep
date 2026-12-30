@@ -6,7 +6,7 @@
 //! library walk with the terminal as its `Person`; `bind` and `keygen`
 //! sequence the library's compositions themselves.
 //!
-//! **The twenty-nine commands.** `keygen`, `claim`, `session`, `fingerprint`,
+//! **The thirty-one commands.** `keygen`, `claim`, `session`, `fingerprint`,
 //! `verify`, `health`, `bind` — the ceremonies over the library's seams:
 //! `enroll`, `recover`, `retire`, `rotate`, `handoff`, `accept` — `merge`,
 //! the editor's act on a daughter over `skep_client::merge` (the merge
@@ -43,9 +43,11 @@
 //! a folder or a git commit brought in as a private tree, or a commit published
 //! as a project, each read back against its files, or the plan of either printed
 //! and nothing written (TREE-RECORD-1708),
-//! `trees`, the trees an account holds (SOURCE-CLIENT-1129), and `export`, a
+//! `trees`, the trees an account holds (SOURCE-CLIENT-1129), `export`, a
 //! tree written into a folder and the folder brought up to date
-//! (SOURCE-CLIENT-1127).
+//! (SOURCE-CLIENT-1127), `list-tree`, the paths of a tree
+//! (SOURCE-CLIENT-1159), and `read-lines`, the lines of one file of it
+//! (SOURCE-CLIENT-1155).
 //!
 //! The modules are declared in dependency order, each naming only those
 //! above it (`tests/it/tidy.rs`). The crate's second binary, `skep-dev`
@@ -54,7 +56,7 @@
 
 #![forbid(unsafe_code)]
 
-// The twenty-nine `Command`s and the grammar — each command's flags and
+// The thirty-one `Command`s and the grammar — each command's flags and
 // switches and the rules its forms hold them to, one row per command —
 // beside `HELP`, and the settings, each flag beating its environment
 // variable; and, in its `dev` module, the dev binary's grammar over the
@@ -69,7 +71,7 @@ mod terminal;
 // `finish`), data's two writers, and the plumbing from the flags to a
 // board, a store, a principal and a key.
 mod shared;
-// The twenty-nine commands, one file each beneath it, and what they share
+// The thirty-one commands, one file each beneath it, and what they share
 // among themselves alone: the person doors' check, the payload's read, the
 // anchor boxes' default, the three facts' spelling, the whole-set compare,
 // the registrar's principal.
@@ -119,6 +121,8 @@ fn main() {
         Command::SetPolicy => commands::set_policy(&line),
         Command::Import => commands::import(&line),
         Command::Trees => commands::trees(&line),
+        Command::ListTree => commands::list_tree(&line),
+        Command::ReadLines => commands::read_lines(&line),
         Command::Export => commands::export(&line),
         Command::Allow => commands::allow(&line),
     };

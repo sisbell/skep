@@ -136,7 +136,7 @@ impl Asked {
         if let (Some((at, config)), None, Some(_), Some(origin)) = (&own, &folder, c.value("--board"), &given) {
             let same = match config.origin == origin.to_string() {
                 true => Ok(true),
-                false => same_board(origin, config),
+                false => same_board(&Board::new(origin.clone(), PlainHttp::new()), config),
             };
             let same = match same {
                 Ok(same) => same,
@@ -193,10 +193,10 @@ impl Asked {
     }
 }
 
-/// Returns whether the board at `origin` is the one that a folder's record
+/// Returns whether `board` is the one that a folder's record
 /// names, by the first value of its chain.
-fn same_board(origin: &Origin, config: &Config) -> Result<bool, Halt> {
-    let term = Board::new(origin.clone(), PlainHttp::new()).board_term()?;
+pub(super) fn same_board(board: &Board, config: &Config) -> Result<bool, Halt> {
+    let term = board.board_term()?;
     Ok(term.is_some_and(|term| term.chain.iter().map(|b| format!("{b:02x}")).collect::<String>() == config.chain))
 }
 
@@ -292,7 +292,7 @@ fn from_here(folder: &Path) -> Option<Vec<String>> {
 
 /// Returns `path`, from a folder's root, as it is typed in the folder that
 /// `from` leads to.
-fn spelled(from: &[String], path: &str) -> String {
+pub(super) fn spelled(from: &[String], path: &str) -> String {
     let names: Vec<&str> = path.split('/').collect();
     let shared = from.iter().zip(&names[..names.len() - 1]).take_while(|(from, name)| from.as_str() == **name).count();
     std::iter::repeat_n("..", from.len() - shared).chain(names[shared..].iter().copied()).collect::<Vec<&str>>().join("/")

@@ -495,9 +495,9 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
         "a base the trunk has moved past yields the base's own DAUGHTER"
     );
     assert_eq!(
-        head_of(board, Some(&token), &d).expect("the feed walk"),
+        head_of(board, Some(&token), &d).expect("the read"),
         Some(head.clone()),
-        "the head member off the feed"
+        "the newest version"
     );
 
     // The kind: a document of the account standing as the record kind's type.
@@ -645,7 +645,7 @@ fn one_whole_merge_lands_on_the_trunk_with_its_record() {
     assert_eq!(second, as_found(&landed), "the same landing, read back");
     assert_eq!(board.health().unwrap().log_position(), position_before, "nothing written twice");
     assert_eq!(
-        head_of(board, Some(&token), &d).expect("the feed walk"),
+        head_of(board, Some(&token), &d).expect("the read"),
         Some(member),
         "the trunk's head is the merge"
     );

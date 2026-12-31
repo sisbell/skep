@@ -874,6 +874,15 @@ impl World {
         reply(200, json!({"changes": page, "last": last, "more": visible.len() > page.len()}))
     }
 
+    /// Returns the member `D.k` of the greatest `k` that stood at `position`
+    /// in the chain `address` lies in.
+    fn newest_version(&self, address: &str, position: u64) -> Option<String> {
+        let trunk = crate::address::document_of(address)?;
+        let stood = |d: &DocState| d.minted.is_none_or(|minted| minted <= position);
+        let version = |(name, d): (&String, &DocState)| name.strip_prefix(&format!("{trunk}.")).and_then(|k| k.parse::<u64>().ok()).filter(|_| stood(d));
+        self.docs.iter().filter_map(version).max().map(|k| format!("{trunk}.{k}"))
+    }
+
     fn op(&mut self, frame: &Value, at: Option<u64>) -> Result<Response, DialError> {
         let op = frame["op"].as_str().unwrap_or("?").to_string();
         // Every answer names where it sits: `at` on `/op-at`, the head
@@ -943,6 +952,9 @@ impl World {
                     // response envelope, `arranged_at`).
                     let arranged_at = d.history.range(..=position).next_back().map(|(at, _)| *at).filter(|at| *at > 0);
                     let mut answer = json!({"doc": doc, "published": d.published, "owner": d.owner, "placed": d.placed.map(|p| p.to_string()), "base_extent": d.base_extent.map(|e| e.to_string()), "shot_base": d.shot_base, "stretches": (!d.stretches.is_empty()).then(|| d.stretches.iter().map(|(start, width, placed)| json!({"start": start.to_string(), "width": width.to_string(), "placed": placed.to_string()})).collect::<Vec<_>>()), "chain_depth": d.placed.map(|_| d.chain_depth), "source": d.source, "base": staged.map(|(b, _)| b.clone()), "base_copied": staged.map(|(_, c)| c.to_string()), "merge": merge, "at": d.minted.or_else(|| d.history.keys().next().copied()), "arranged_at": arranged_at});
+                    // The newest member of the trunk's chain, whichever of its
+                    // addresses is named.
+                    answer["head"] = json!(self.newest_version(doc, position));
                     match self.odd_stretches.get(doc) {
                         Some(Some(list)) => answer["stretches"] = list.clone(),
                         Some(None) => drop(answer.as_object_mut().expect("an object").remove("stretches")),

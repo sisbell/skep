@@ -72,7 +72,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::answers::{ImageIspan, LinkValue, Stretches};
+use crate::board::answers::{self, ImageIspan, LinkValue, Stretches};
 use crate::board::frames::{self, Slot, T_CORRESPONDENCE, T_EDITION};
 use crate::board::{ChangesAnswer, ChangesQuery};
 
@@ -452,12 +452,21 @@ fn next_member(trunk: &Address, base: &Address) -> Option<Address> {
     parse_address(&format!("{trunk}.{}", k + 1))
 }
 
-/// Returns the member the publish row at `at` under `trunk` names first,
-/// off one page of the feed.
+/// Returns the version of `trunk` that the commit at `at` made, off one page
+/// of the feed.
+///
+/// It is the version that the row of a publication names first, and of the
+/// versions that a landing's row names, the one of `trunk`
+/// (`answers::versions_made`). `None` where the feed says neither.
 pub(crate) fn member_at(door: &Door<'_>, p: &Publisher<'_>, trunk: &str, at: u64) -> Result<Option<Address>, Fault> {
     let query = ChangesQuery { since: at.saturating_sub(1), under: Some(trunk), drafts: false, limit: Some(1) };
     match p.board.changes(Some(p.token), &query)? {
-        ChangesAnswer::Page(page) => Ok(page.changes.iter().find(|row| row["at"].as_u64() == Some(at) && row["op"].as_str() == Some("publish")).and_then(|row| row["docs"][0].as_str()).and_then(parse_address)),
+        ChangesAnswer::Page(page) => {
+            let made = page.changes.iter().find(|row| row["at"].as_u64() == Some(at)).map(answers::versions_made).unwrap_or_default();
+            let of_trunk = |version: &&&str| version.strip_prefix(trunk).is_some_and(|rest| rest.starts_with('.'));
+            let version = if let [one] = made[..] { Some(one) } else { made.iter().find(of_trunk).copied() };
+            Ok(version.and_then(parse_address))
+        }
         ChangesAnswer::Closed => Err(Fault::SessionEnded),
         _ => {
             let _ = door;

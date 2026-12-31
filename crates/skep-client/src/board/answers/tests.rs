@@ -591,3 +591,22 @@ fn an_item_of_another_kind_holds_the_width_its_kind_carries() {
         assert_eq!((atoms.last(), atoms.iter().flatten().count()), (Some(&Some(b"after".to_vec())), 1), "{item}: the item after it at its own position");
     }
 }
+
+/// THE VERSIONS A ROW SAYS ITS COMMIT MADE: a publication's first document,
+/// and of a landing's row each version behind the tree, up to the other
+/// documents that it wrote (CHANGE-SETS-1179). A row of an operation that
+/// nobody knows, and one that lost its record, say none.
+#[test]
+fn the_versions_a_row_says_its_commit_made() {
+    const D: &str = "1.0.1.0.64";
+    let made = |op: Value, docs: Value| -> Vec<String> { versions_made(&json!({"at": 9, "op": op, "docs": docs})).into_iter().map(str::to_string).collect() };
+    let none: [&str; 0] = [];
+    assert_eq!(made(json!("publish"), json!(["1.0.1.0.64.2", D, "1.0.1.0.70", "1.0.1.0.65.3"])), ["1.0.1.0.64.2"]);
+    assert_eq!(made(json!("version"), json!(["1.0.1.0.64.3"])), ["1.0.1.0.64.3"]);
+    assert_eq!(made(json!("version"), json!([D])), none, "another account's `version` makes a document of its own");
+    let row = json!(["1.0.1.0.60", "1.0.1.0.64.2", "1.0.1.0.65.7", "1.0.1.0.66.1", "1.0.1.0.61", "1.0.1.0.64.1"]);
+    assert_eq!(made(json!("land"), row.clone()), ["1.0.1.0.64.2", "1.0.1.0.65.7", "1.0.1.0.66.1"]);
+    for (op, docs) in [(json!("transmute"), row.clone()), (json!("insert"), row), (json!("land"), Value::Null), (Value::Null, Value::Null), (json!("publish"), json!([7]))] {
+        assert_eq!(made(op.clone(), docs), none, "{op}");
+    }
+}

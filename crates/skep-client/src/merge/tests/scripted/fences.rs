@@ -1,12 +1,13 @@
 //! The fences the merge module keeps, over the scripted board.
 //!
 //! The suite checks that the one class scan the module sends is the
-//! journal's find, that `head_of` walks the feed to the last trunk
-//! publish, that a composition and a landing read nothing at a
+//! journal's find, that `head_of` is one read of the document and finds a
+//! version whatever row tells of it, that a composition and a landing read nothing at a
 //! position, so a busy history pool stops neither, and that a walk of the
 //! drafts supplement asks the wire's whole page.
 
 use super::*;
+use crate::merge::reads::position_of;
 
 /// A COMPOSITION AND A LANDING REBUILD NO PAST STATE (skep #1144; the
 /// owner's ruling of 2026-11-22): the race shape composed and landed by a
@@ -157,37 +158,112 @@ fn the_one_class_scan_the_module_sends_is_the_journals_find() {
     }
 }
 
-/// THE HEAD-MEMBER FALLBACK: `head_of` walks the document's feed rows
-/// to the last `publish` row naming a TRUNK member — a daughter's row
-/// after it does not move the head — and follows the trunk after a
-/// shot; `None` for a document with no member.
+/// THE HEAD IS THE NEWEST VERSION THE BOARD NAMES: `head_of` is one read of
+/// the document and no walk of its feed. A daughter made later does not move
+/// it, a shot does, and a document with no version, public or private, has
+/// none.
 #[test]
-fn head_of_walks_the_feed_to_the_last_trunk_publish() {
-    let (dialer, board, signer) = open(World::race());
-    assert_eq!(
-        head_of(&board, Some(&token()), &a(D)).expect("walked"),
-        Some(a(&format!("{D}.2"))),
-        "the daughter's later row does not move the head"
-    );
-    assert_eq!(head_of(&board, Some(&token()), &a(Z)).expect("walked"), None);
+fn head_of_reads_the_newest_version_off_the_document() {
+    let mut w = World::race();
+    w.doc(E, true, ACCOUNT, vec![ispan(E, 1, 3)]);
+    let (dialer, board, signer) = open(w);
+    let head = |doc: &str| head_of(&board, Some(&token()), &a(doc)).expect("read");
+    assert_eq!(head(D), Some(a(&format!("{D}.2"))), "the daughter's later row does not move the head");
+    assert_eq!(head(E), None, "a public document with no version");
+    assert_eq!(head(K), None, "a private one");
+    assert_eq!(head(&format!("{D}.1")), None, "a version has none of its own");
+    assert_eq!(dialer.ops(), ["doc_metadata"; 4], "one read each, and no page of the feed");
     let session = sign_in(&board, &signer);
     let merged = compose(&board, Some(session.token()), &race_inputs()).expect("composed");
     land(&board, &merged, shot(&session, &signer)).expect("landed");
-    assert_eq!(
-        head_of(&board, Some(&token()), &a(D)).expect("walked"),
-        Some(a(&format!("{D}.3")))
-    );
-    let under: Vec<String> =
-        dialer.ops().into_iter().filter(|o| o.starts_with("GET /changes?")).collect();
-    assert!(
-        under.iter().all(|u| u.contains("&under=")),
-        "every walk is narrowed to its document: {under:?}"
-    );
-    assert_eq!(
-        under.iter().filter(|u| u.ends_with(&format!("under={D}"))).count(),
-        2,
-        "{under:?}"
-    );
+    assert_eq!(head(D), Some(a(&format!("{D}.3"))));
+}
+
+/// Returns the race's world with the version `D.3` made since, "the cat sat"
+/// with "big " in it and its last word gone, as a row of `op` naming `docs`
+/// tells of it; as no row under `D` does, where `op` is `None`.
+fn made_since(op: Option<&'static str>, docs: &[&str]) -> World {
+    let mut w = World::race();
+    w.member(&format!("{D}.3"), vec![ispan(D, 1, 4), ispan(D, 12, 4), ispan(D, 5, 3)], Some(15));
+    let row = w.rows.last_mut().expect("the version's row");
+    match op {
+        Some(op) => {
+            row.op = op;
+            row.docs = docs.iter().map(ToString::to_string).collect();
+        }
+        // A publication's row that lost its record names no document, so none
+        // tells of a version of `D`.
+        None => drop(w.rows.pop()),
+    }
+    w
+}
+
+/// A MERGE GOES OVER THE NEWEST VERSION, WHATEVER ROW TELLS OF IT
+/// (CHANGE-SETS-1393, CHANGE-SETS-1394): the row of a landing, which names
+/// the tree first; that of a `version`; one of an operation nobody knows; and
+/// none at all, the publication's row having lost its record. The composition
+/// over the head read so names it, and holds its words.
+#[test]
+fn a_merge_goes_over_the_newest_version_whatever_row_tells_of_it() {
+    let newest = format!("{D}.3");
+    let other = format!("{E}.4");
+    let cells: [(&str, Option<&'static str>, Vec<&str>); 4] = [
+        ("a landing", Some("land"), vec![Z, &other, &newest, S]),
+        ("a version", Some("version"), vec![&newest]),
+        ("an operation nobody knows", Some("transmute"), vec![Z, &newest]),
+        ("a row that lost its record", None, vec![]),
+    ];
+    for (cell, op, docs) in cells {
+        let (_, board, _, session) = signed_in(made_since(op, &docs));
+        let head = head_of(board, Some(session.token()), &a(D)).expect("read").expect("a head");
+        assert_eq!(head, a(&newest), "{cell}");
+        let merged = compose(board, Some(session.token()), &Inputs { head: head.clone(), ..race_inputs() }).unwrap_or_else(|e| panic!("{cell}: {e:?}"));
+        assert_eq!(merged.record.sides[0], SideAt::Member { at: head, role: Role::Head }, "{cell}: the record names the head");
+        assert_eq!(merged.head_extent, 11, "{cell}: the newest version's words");
+    }
+}
+
+/// AN ANSWER THAT NAMES NO HEAD IS A FAULT AND NEVER A DOCUMENT WITH NO
+/// VERSION (SP-14), and so is a document that is not there or is not the
+/// reader's.
+#[test]
+fn a_head_that_does_not_read_is_never_no_version() {
+    for odd in [json!(7), json!("no address"), json!({"at": D})] {
+        let mut w = World::race();
+        w.damaged = vec![("doc_metadata", "/docs/0/head", odd.clone())];
+        let (_, board, _) = open(w);
+        let got = head_of(&board, Some(&token()), &a(D));
+        assert!(matches!(got, Err(Refusal::Halt(_))), "{odd}: {got:?}");
+    }
+    let mut w = World::race();
+    w.damaged = vec![("doc_metadata", "/docs/0", json!({"doc": D, "published": true, "owner": ACCOUNT}))];
+    let (_, board, _) = open(w);
+    let got = head_of(&board, Some(&token()), &a(D));
+    assert!(matches!(got, Err(Refusal::Halt(_))), "no head at all: {got:?}");
+    let mut w = World::race();
+    w.withheld.insert(D.to_string());
+    let (_, board, _) = open(w);
+    assert_eq!(head_of(&board, Some(&token()), &a(D)), Err(Refusal::Unreadable(a(D))));
+    assert_eq!(head_of(&board, Some(&token()), &a("1.0.1.0.99")), Err(Refusal::NoSuchDocument(a("1.0.1.0.99"))));
+}
+
+/// THE COMMIT THAT MADE A VERSION is found by a landing's row as by a
+/// publication's, and by no row of an operation nobody knows.
+#[test]
+fn the_position_of_a_version_is_read_off_a_landings_row_too() {
+    let newest = format!("{D}.3");
+    let at = |w: World| {
+        let made = w.position;
+        let (_, board, _) = open(w);
+        let token = token();
+        let found = position_of(&Reader::new(&board, Some(&token), OnEnd::Rerun), &a(&newest)).expect("walked");
+        (found, made)
+    };
+    for (op, docs) in [("publish", vec![newest.as_str(), S]), ("version", vec![&newest]), ("land", vec![Z, &newest, S])] {
+        let (found, made) = at(made_since(Some(op), &docs));
+        assert_eq!(found, Some(made), "{op}");
+    }
+    assert_eq!(at(made_since(Some("transmute"), &[Z, &newest])).0, None, "never taken for a publication");
 }
 
 /// A WALK OF THE DRAFTS SUPPLEMENT ASKS THE WIRE'S WHOLE PAGE: a draft's own

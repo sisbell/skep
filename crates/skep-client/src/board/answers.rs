@@ -1898,6 +1898,31 @@ pub(crate) fn row_docs(row: &Value) -> Option<Vec<&str>> {
     }
 }
 
+/// Returns the versions that a `/changes` row says its commit made, by their
+/// own addresses.
+///
+/// Three operations make one, and each row names them at its own place:
+///
+/// - a `publish` and a `version` name the one they made first (wire.md §The
+///   change feed);
+/// - a `land`, the operation that puts a finished change into its tree, names
+///   the tree first, then each version that its commit made, and then every
+///   other document that it wrote (CHANGE-SETS-1179, CHANGE-SETS-1393).
+///
+/// None for every other row: one of a write that makes no version, one that
+/// lost its record and so names no document, and one whose operation this
+/// client does not know, which is never taken for a publication.
+#[cfg_attr(not(feature = "merge"), allow(dead_code))]
+pub(crate) fn versions_made(row: &Value) -> Vec<&str> {
+    let docs = row_docs(row).unwrap_or_default();
+    let is_version = |doc: &&str| crate::address::document_of(doc).is_some_and(|document| document != **doc);
+    match row["op"].as_str() {
+        Some("publish" | "version") => docs.into_iter().take(1).filter(is_version).collect(),
+        Some("land") => docs.into_iter().skip_while(|doc| !is_version(doc)).take_while(is_version).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Returns what is said of `address` where its marker's sides do not read.
 ///
 /// It is the cause the fault of such an answer names, whichever caller's.

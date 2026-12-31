@@ -4,7 +4,7 @@
 //! the base and every side as ispan lists, composes them through the core and
 //! writes nothing; the conversion of an `image` answer's ispans to the core's,
 //! each origin the bare document ([`origin_of`]); [`head_of`], the
-//! feed-walk fallback for a bare document's head member; the read of the
+//! newest version of a document as the board names it; the read of the
 //! correspondence records of every origin among a past state's ispans, each
 //! in its owner's own account, which a comparison by identity maps both its
 //! texts through too (`history::records`), and [`mapped_image`], a state's
@@ -166,7 +166,7 @@ use serde_json::Value;
 use skep_address::Address;
 
 use crate::address::parse_address;
-use crate::board::{answers, Board, ChangesAnswer, ChangesQuery, Token};
+use crate::board::{answers, frames, Board, ChangesAnswer, ChangesQuery, Token};
 
 use super::record::{self, Record, SideAt};
 
@@ -388,53 +388,47 @@ fn composed(reader: &Reader<'_>, inputs: &Inputs, reading: Reading) -> Result<Me
     })
 }
 
-// ── the feed-walk fallback ────────────────────────────────────────────────
+// ── the newest version ────────────────────────────────────────────────────
 
-/// Returns the head member of bare document `doc` by walking its change feed.
+/// Returns the newest version of the document `doc`, as the board names it.
 ///
-/// The walk is the fallback the merge record's §1.3 step 1 describes, "read
-/// backwards to the last `publish` row": no single read answers a bare
-/// document's head member (unverified-here 7), so the last `publish` row
-/// under `doc` whose minted member is a trunk member names it; a daughter's
-/// row never does. `None` for a document with no member, or one whose head
-/// member's `publish` row is below the feed's retention floor.
-///
-/// The walk is paged from the floor up under `under=doc`, so its cost is the
-/// document's own rows; an embedder that knows the head names it instead.
+/// It is the `head` that one `doc_metadata` of `doc` answers: the newest
+/// member of its trunk (wire.md §The response envelope), whatever write made
+/// it and whether or not the row of that write is still whole on the change
+/// feed. So a version that a landing made is found (CHANGE-SETS-1393), and so
+/// is one whose row lost its record (CHANGE-SETS-1394); a daughter is never
+/// the head. `None` for a document that has no version, a draft among them,
+/// and for an address that is itself a version.
 ///
 /// # Errors
 ///
-/// The feed walk's: a transport fault, [`Refusal::Halt`]; the death signal
-/// under the token, [`Refusal::SessionEnded`], the walk run again on a new
-/// session.
+/// The read's, each as itself (SP-14): [`Refusal::NoSuchDocument`] and
+/// [`Refusal::Unreadable`] for a document that is not there or not this
+/// reader's to read; a transport fault, [`Refusal::Halt`]; the death signal
+/// under the token, [`Refusal::SessionEnded`]; and an answer that names no
+/// head, or one that is no address, faced and never read as no version.
 pub fn head_of(
     board: &Board,
     token: Option<&Token>,
     doc: &Address,
 ) -> Result<Option<Address>, Refusal> {
-    let mut head: Option<Address> = None;
-    feed_rows(&Reader::new(board, token, OnEnd::Rerun), &doc.to_string(), false, 0, |row| {
-        if row["op"].as_str() != Some("publish") {
-            return;
-        }
-        if let Some(member) = row["docs"]
-            .as_array()
-            .and_then(|d| d.first())
-            .and_then(Value::as_str)
-            .and_then(parse_address)
-        {
-            if is_trunk_member(doc, &member) {
-                head = Some(member);
-            }
-        }
-    })?;
-    Ok(head)
+    let reader = Reader::new(board, token, OnEnd::Rerun);
+    let answer = reader.answered(doc, &frames::doc_metadata(&[doc.to_string()]), None)?;
+    let head = answers::sole_entry(&answer).and_then(|entry| entry.get("head"));
+    let head = match head {
+        Some(Value::Null) => return Ok(None),
+        Some(head) => head.as_str().and_then(parse_address),
+        None => None,
+    };
+    let head = head.ok_or_else(|| reader::shape("doc_metadata", &answer))?;
+    Ok(Some(head).filter(|head| is_trunk_member(doc, head)))
 }
 
-/// Returns the commit position of the `publish` row that minted `member`.
+/// Returns the position of the commit that made the version `member`.
 ///
-/// It is read off the member's own rows of the feed, through `reader`;
-/// `None` where the feed no longer holds it.
+/// It is the position of the row that says so, a landing's among them
+/// (`answers::versions_made`), read off the version's own rows of the feed
+/// through `reader`; `None` where the feed no longer holds it.
 ///
 /// # Errors
 ///
@@ -443,11 +437,7 @@ pub(super) fn position_of(reader: &Reader<'_>, member: &Address) -> Result<Optio
     let mut at = None;
     let text = member.to_string();
     feed_rows(reader, &text, false, 0, |row| {
-        if at.is_none()
-            && row["op"].as_str() == Some("publish")
-            && row["docs"].as_array().and_then(|d| d.first()).and_then(Value::as_str)
-                == Some(text.as_str())
-        {
+        if at.is_none() && answers::versions_made(row).contains(&text.as_str()) {
             at = row["at"].as_u64();
         }
     })?;
@@ -470,8 +460,8 @@ const DRAFTS_PAGE: u64 = 1 << 12;
 /// supplement's, `drafts=true` — the rows naming a draft the token's class
 /// may read, which is where a draft's own `set_arrangement` rows are
 /// (wire.md §The change feed, Narrowings) — asked [`DRAFTS_PAGE`] rows a
-/// page; without it the published stream's, the member rows a head or a
-/// mint position is read off, whose signed rows the wire's default page
+/// page; without it the published stream's, the member rows a mint
+/// position is read off, whose signed rows the wire's default page
 /// holds. The pages are read through `reader`'s board under its token.
 ///
 /// # Errors
@@ -480,8 +470,8 @@ const DRAFTS_PAGE: u64 = 1 << 12;
 /// signal on a walk that presents no token, the board's fault; the death
 /// signal under the token, [`Refusal::SessionEnded`], faced for `reader`'s
 /// act; and a row whose `docs` or whose `merge`'s sides do not all read,
-/// faced, `each` never handed it: passed over, it could be the head, a
-/// publication or a landing the walk looks for (SP-14).
+/// faced, `each` never handed it: passed over, it could be the
+/// publication or the landing the walk looks for (SP-14).
 pub(super) fn feed_rows(
     reader: &Reader<'_>,
     under: &str,

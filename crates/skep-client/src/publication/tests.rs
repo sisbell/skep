@@ -8764,3 +8764,31 @@ fn one_read_carries_what_stands_around_new_words_at_every_place_of_a_page() {
         assert!(read.contains(&format!("{places} of new words")), "{read}");
     }
 }
+
+/// THE VERSION THAT A COMMIT MADE of a document, which a record of words put
+/// out by it leads to: a publication's row names it first, whatever document
+/// is asked about, and of the versions that a landing's row names it is that
+/// document's (CHANGE-SETS-1179, CHANGE-SETS-1393). A row of an operation
+/// that nobody knows, and one that lost its record, say none.
+#[test]
+fn the_version_a_commit_made_is_read_off_a_landings_row_too() {
+    use crate::board::fake;
+    let signer = crate::sign::signer_from_seed(&[42; 32]);
+    let own = crate::leak_gate::OwnSecrets::none();
+    let token = crate::board::Token::parse(&"9f".repeat(16)).unwrap();
+    let of = |op: Value, docs: Value, trunk: &str| {
+        let row = json!({"at": 20, "op": op, "docs": docs});
+        let fake = fake::Fake::new(move |_| fake::json(200, json!({"changes": [row], "last": 20, "more": false})));
+        let board = fake::board(&fake);
+        let p = Publisher::new(&board, &token, "1.0.1", &signer, &own);
+        landed::member_at(&Door::new(&board, &token), &p, trunk, 20).expect("read").map(|version| version.to_string())
+    };
+    let (tree, one, other) = ("1.0.1.0.60", "1.0.1.0.64", "1.0.1.0.65");
+    let landing = json!([tree, "1.0.1.0.64.2", "1.0.1.0.65.7", "1.0.1.0.61"]);
+    assert_eq!(of(json!("publish"), json!(["1.0.1.0.64.2", "1.0.1.0.70"]), one).as_deref(), Some("1.0.1.0.64.2"));
+    assert_eq!(of(json!("land"), landing.clone(), one).as_deref(), Some("1.0.1.0.64.2"));
+    assert_eq!(of(json!("land"), landing.clone(), other).as_deref(), Some("1.0.1.0.65.7"));
+    assert_eq!(of(json!("land"), landing.clone(), "1.0.1.0.6"), None, "another document's");
+    assert_eq!(of(json!("transmute"), landing, one), None);
+    assert_eq!(of(Value::Null, Value::Null, one), None);
+}

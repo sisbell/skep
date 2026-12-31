@@ -656,13 +656,13 @@ fn the_whole_walk_composes_prints_publishes_once_and_resolves_a_gap_as_the_agent
     let (d_s, daughter_s, head_s) = (d.to_string(), daughter.to_string(), head.to_string());
     let position = || rig.board.health().unwrap().log_position();
 
-    // COMPOSE AND PRINT, no landing flag: the head off the feed walk, the
+    // COMPOSE AND PRINT, no landing flag: the newest version for the head, the
     // report one JSON document, nothing written.
     let before = position();
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind_s]);
     let v = report(&r);
     assert_eq!(v["doc"].as_str(), Some(d_s.as_str()));
-    assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the head off the feed walk");
+    assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the newest version");
     assert_eq!(v["base"].as_str(), Some(base.to_string().as_str()), "the base derived from the bases the board recorded");
     assert_eq!(ispans_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the big cat");
     assert_eq!(v["ispans"][1]["side"], json!(0), "the head's fresh ispan carries its side");
@@ -1202,7 +1202,7 @@ fn a_moved_head_is_refused_with_the_head_to_run_again_on_and_never_retried() {
     // the count kept in the record, the claim marking the daughter.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter_s, "--kind", &kind, "--retries", "1", "--publish"]);
     let v = report(&r);
-    assert_eq!(v["head"].as_str(), Some(format!("{d}.3").as_str()), "the new head off the feed");
+    assert_eq!(v["head"].as_str(), Some(format!("{d}.3").as_str()), "the new head");
     assert_eq!(v["landed"]["member"].as_str(), Some(format!("{d}.4").as_str()));
     assert_eq!(v["landed"]["retries"], json!(1));
     assert_eq!(v["record"]["retries"], json!(1), "the contention number, kept in the record");
@@ -1316,7 +1316,7 @@ fn a_draft_side_landed_as_a_daughter_names_the_daughter_to_merge_next() {
     // FOLLOWED: the daughter merged with the new head.
     let r = rig.merge(&["--doc", &d_s, "--alternative", &daughter, "--kind", &kind, "--retries", "1", "--publish"]);
     let v = report(&r);
-    assert_eq!(v["head"].as_str(), Some(third.to_string().as_str()), "the new head off the feed");
+    assert_eq!(v["head"].as_str(), Some(third.to_string().as_str()), "the new head");
     assert_eq!(v["gaps"], json!([]), "only the new head's words meet this merge's: no gap");
     assert_eq!(v["landed"]["member"].as_str(), Some(format!("{d}.4").as_str()), "{}", v["landed"]);
     assert_eq!(v["record"]["retries"], json!(1), "the retry kept in the record");
@@ -1477,6 +1477,77 @@ fn a_fresh_landing_stopped_before_its_record_is_named_by_new_and_landed_again_by
     session.close().expect("close");
 }
 
+/// A VERSION WHOSE ROW LOST ITS RECORD IS STILL THE NEWEST: the board lost the
+/// file of its change feed and made it again from its journal, where no row
+/// names a document. A merge that names no head goes over the document's newest
+/// version all the same, and says so.
+#[test]
+fn a_merge_goes_over_the_newest_version_once_the_board_lost_its_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let session = rig.session();
+    let kind = rig.draft().to_string();
+    let d = rig.document(&session);
+    let first = rig.shot(&session, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
+    let draft = rig.stage(&first).to_string();
+    let second = rig.shot(&session, &d, Some((&first, 11)), &[Staged::Own { from: 1, text: "the cat" }]);
+    session.close().expect("closed");
+    let Rig { _daemon: daemon, store, .. } = rig;
+    drop(daemon);
+    std::fs::remove_file(dir.path().join("board/commits.log")).expect("the feed's file");
+    let daemon = spawn(&dir.path().join("board"), true);
+    let at = origin(daemon.port());
+    let board = Board::new(Origin::parse(&at).unwrap(), PlainHttp::new());
+    let d_s = d.to_string();
+    // The feed is made again behind the listener: two minutes at the most.
+    let rows = (0..2400).find_map(|_| match board.changes(None, &ChangesQuery { under: Some(&d_s), ..ChangesQuery::default() }) {
+        Ok(ChangesAnswer::Page(page)) => Some(page.changes),
+        _ => {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            None
+        }
+    });
+    let rows = rows.expect("the feed is answered again");
+    assert!(rows.iter().all(|row| row["docs"].is_null()), "the premise: no row names a document: {rows:?}");
+    let run = skep(&["merge", "--board", &at, "--dir", s(&store), "--principal", "1", "--doc", &d_s, "--draft", &draft, "--kind", &kind], &[], None);
+    assert_eq!(report(&run)["head"], second.to_string(), "{run:?}");
+    assert!(run.err.contains(&format!("with {second}, the head of {d}")), "{}", run.err);
+}
+
+/// THE NEWEST VERSION, WHATEVER WROTE IT: the account's own `version` of its
+/// document makes the trunk's next one, and its row is no publication's. A
+/// merge that names no head goes over it and says so; a document that has no
+/// version is refused, and nothing is written.
+#[test]
+fn a_merge_with_no_head_named_goes_over_a_version_that_no_publication_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path());
+    let session = rig.session();
+    let kind = rig.draft().to_string();
+    let d = rig.document(&session);
+    let first = rig.shot(&session, &d, None, &[Staged::Fresh { text: "the cat sat" }]);
+    let draft = rig.stage(&first);
+    let mut frame = json!({"op": "version", "d_src": d.to_string()});
+    frame["attest"] = rig.attest(&addr(ACCOUNT), &entry_body_empty(ContentFreeOp::Version));
+    let made = Rig::acked(session.op(&frame));
+    assert_eq!(acked_addr(&made), Some(format!("{d}.2").as_str()), "the premise: {made}");
+    let (d_s, draft_s) = (d.to_string(), draft.to_string());
+    let ChangesAnswer::Page(page) = rig.board.changes(None, &ChangesQuery { under: Some(&d_s), ..ChangesQuery::default() }).expect("the feed") else { panic!("a page") };
+    let newest = page.changes.last().map(|row| (row["op"].clone(), row["docs"].clone()));
+    assert_eq!(newest, Some((json!("version"), json!([format!("{d}.2")]))), "the premise: the row of the newest version");
+    let run = rig.merge(&["--doc", &d_s, "--draft", &draft_s, "--kind", &kind]);
+    assert_eq!(report(&run)["head"], format!("{d}.2"), "{run:?}");
+    assert!(run.err.contains(&format!("with {d}.2, the head of {d}")), "{}", run.err);
+
+    let bare = rig.document(&session).to_string();
+    let before = rig.board.health().unwrap().log_position();
+    let run = rig.merge(&["--doc", &bare, "--draft", &draft_s, "--kind", &kind]);
+    assert_eq!((run.code, run.out.as_str()), (3, ""), "{run:?}");
+    assert!(run.err.contains(&format!("{bare} has no version to merge into")), "{}", run.err);
+    assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
+    session.close().expect("closed");
+}
+
 /// `--fork` IS ADMITTED (the fork-source design record's arm A; the merge
 /// record's case (j)): the forker's account, delegated under the claimant's,
 /// forks the base version `D.1` privately and removes " sat"; the command
@@ -1510,7 +1581,7 @@ fn a_fork_of_a_published_version_is_merged_from_its_served_source() {
     let before = rig.board.health().unwrap().log_position();
     let r = rig.merge(&["--doc", &d_s, "--fork", &fork_s, "--kind", &kind]);
     let v = report(&r);
-    assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the head off the feed walk");
+    assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the newest version");
     assert_eq!(v["base"].as_str(), Some(base.to_string().as_str()), "the fork's served source");
     assert_eq!(ispans_of(&v), vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "3".into())], "the big cat");
     assert_eq!(v["sides"], json!([{"at": head_s, "role": "head"}, {"at": fork_s, "role": "fork", "arranged": deleted_at}]), "the fork with its state, the forker's delete");
@@ -1545,10 +1616,10 @@ fn a_fork_of_a_published_version_is_merged_from_its_served_source() {
     let before = rig.board.health().unwrap().log_position();
     let r = rig.merge(&["--doc", &d2.to_string(), "--fork", &bare_fork.to_string(), "--kind", &kind]);
     let v = report(&r);
-    assert_eq!((v["base"].as_str(), v["head"].as_str()), (Some(d2.to_string().as_str()), Some(base2.to_string().as_str())), "the document itself, the head off the feed: {v}");
+    assert_eq!((v["base"].as_str(), v["head"].as_str()), (Some(d2.to_string().as_str()), Some(base2.to_string().as_str())), "the document itself, its newest version: {v}");
     assert_eq!(ispans_of(&v), rig.image(&token, &base2, 11), "the head's words, the fork adding none");
     assert_eq!(v["gaps"], json!([]));
-    assert!(r.err.contains(&format!("merging the fork {bare_fork} with {base2}, the head of {d2}")), "the entry line, the head off the feed: {}", r.err);
+    assert!(r.err.contains(&format!("merging the fork {bare_fork} with {base2}, the head of {d2}")), "the entry line: {}", r.err);
     assert!(r.err.contains(&format!("composed over the base {d2}: ")), "{}", r.err);
     assert_eq!(rig.board.health().unwrap().log_position(), before, "nothing written");
     session.close().expect("close");
@@ -2073,11 +2144,11 @@ fn a_draft_is_merged_over_the_base_the_board_records_and_a_disagreeing_base_is_r
     let (d_s, staged_s, base_s, head_s) = (d.to_string(), staged.to_string(), base.to_string(), head.to_string());
     let expected = vec![(format!("{d}.0.1.1"), "4".into()), (format!("{d}.0.1.12"), "4".into()), (format!("{d}.0.1.5"), "7".into()), (format!("{staged}.0.1.1"), "3".into())];
 
-    // COMPOSE with no --base: the base off the board, the head off the feed.
+    // COMPOSE with no --base: the base and the head off the board.
     let before = rig.board.health().unwrap().log_position();
     let r = rig.merge(&["--doc", &d_s, "--draft", &staged_s, "--kind", &kind]);
     let v = report(&r);
-    assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the head off the feed walk");
+    assert_eq!(v["head"].as_str(), Some(head_s.as_str()), "the newest version");
     assert_eq!(v["base"].as_str(), Some(base_s.as_str()), "the base the board records for the draft, never named");
     assert_eq!(ispans_of(&v), expected, "the big cat sat!!!");
     assert_eq!((v["ispans"][3]["family"].clone(), v["ispans"][3]["side"].clone()), (json!("draft"), json!(1)), "the draft's fresh ispan, its own family");

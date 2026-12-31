@@ -2,12 +2,12 @@
 //! "the one crate that links the signature libraries", read off the
 //! workspace's resolved graph; the verify-only build a daemon links
 //! (AUTH-2.89, I1: "skepd's source has no signing capability"), read off
-//! this crate's manifest; the crates each frozen rule runs, read off the
-//! lock at the versions its tag froze; and the test hooks, as the one list
+//! this crate's manifest; every crate a verify runs, read off the lock at
+//! the version it is held at; and the test hooks, as the one list
 //! `src/hooks.rs` keeps names them, read off the source's `TEST HOOK`
 //! markers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// THE ONE CRATE THAT LINKS `ed25519-dalek`, read off the workspace's
@@ -99,47 +99,209 @@ fn the_verify_only_build_links_the_verifys_four_and_no_signer_library() {
     assert_eq!(skep, ["skep-identity"], "the one skep crate this crate names");
 }
 
-/// THE EXACT PINS REACH THE CODE THEY FREEZE — the manifest's "PINNED
-/// EXACTLY … a version bump is a rule change that ships as a NEW tag", read
-/// off `Cargo.lock`: every crate a tag's rule runs resolves to the one
-/// version its tag froze — `ml-dsa` 0.1.1 under tag 1; under tag 3, `fn-dsa`
-/// 0.4.0 and the four crates that ARE its code, `fn-dsa-comm`, `-kgen`,
-/// `-sign` and `-vrfy`, which the facade asks for as `0.4`, so that
-/// `fn-dsa = "=0.4.0"` holds them at nothing and a `cargo update` moves them
-/// within 0.4.x. A move that changes a key or a signature fails a golden;
-/// one that changes only what verifies can fail nothing but this.
+/// Every crate with a part in whether a signature verifies, at its one version.
+///
+/// Each stands with the versions `Cargo.lock` resolves it at beneath the
+/// three libraries the verify links: those three first, then what each runs
+/// on. A crate two of them run on, at a version each, stands once with both.
+const HELD: [(&str, &[&str]); 28] = [
+    // Tag 1's post-quantum half: `ml-dsa`; its polynomials and their packing;
+    // the comparisons its bounds are checked by; its hash.
+    ("ml-dsa", &["0.1.3"]),
+    ("module-lattice", &["0.2.7"]),
+    ("ctutils", &["0.4.9"]),
+    ("cmov", &["0.5.4"]),
+    ("shake", &["0.1.0"]),
+    ("keccak", &["0.2.2"]),
+    ("sponge-cursor", &["0.1.0"]),
+    ("hybrid-array", &["0.4.15"]),
+    ("num-traits", &["0.2.19"]),
+    // Both tags' Ed25519 half: `ed25519-dalek`; the curve, with its field
+    // backends and the macro that builds one per processor; the signature's
+    // encoding; its hash.
+    ("ed25519-dalek", &["2.2.0"]),
+    ("curve25519-dalek", &["4.1.3"]),
+    ("curve25519-dalek-derive", &["0.1.1"]),
+    ("fiat-crypto", &["0.2.9"]),
+    ("ed25519", &["2.2.3"]),
+    ("subtle", &["2.6.1"]),
+    ("sha2", &["0.10.9"]),
+    ("generic-array", &["0.14.7"]),
+    // Tag 3's post-quantum half: `fn-dsa` and the four crates that are its
+    // code, which the facade asks for as `0.4`.
+    ("fn-dsa", &["0.4.0"]),
+    ("fn-dsa-comm", &["0.4.0"]),
+    ("fn-dsa-kgen", &["0.4.0"]),
+    ("fn-dsa-sign", &["0.4.0"]),
+    ("fn-dsa-vrfy", &["0.4.0"]),
+    // What more than one of them runs on: the hashes' frame and its buffer
+    // (`shake` asks for the second `block-buffer` only as an option no build
+    // turns on), the widths and bounds as types, and the choice of a backend
+    // by the processor.
+    ("digest", &["0.10.7", "0.11.3"]),
+    ("block-buffer", &["0.10.4", "0.12.3"]),
+    ("typenum", &["1.20.1"]),
+    ("cpufeatures", &["0.2.17", "0.3.1"]),
+    // The traits and types that the hashes and the verifiers are written
+    // against.
+    ("crypto-common", &["0.1.7", "0.2.2"]),
+    ("signature", &["2.2.0", "3.0.0"]),
+];
+
+/// Every other crate the lock lists beneath those libraries, by name alone.
+///
+/// None has a part in whether a signature verifies, so each may move.
+const NO_PART: [&str; 23] = [
+    // Overwrites a dropped key.
+    "zeroize",
+    "zeroize_derive",
+    // Draws for a signer or a keygen.
+    "getrandom",
+    "rand_core",
+    "wasi",
+    // Key files and certificates, which no build here reads.
+    "base64ct",
+    "const-oid",
+    "der",
+    "pkcs8",
+    "spki",
+    "serde",
+    "serde_core",
+    "serde_derive",
+    // The build's own: what writes a derive, asks which compiler this is, or
+    // picks a line by the target; and the system's calls.
+    "autocfg",
+    "cfg-if",
+    "libc",
+    "proc-macro2",
+    "quote",
+    "rustc_version",
+    "semver",
+    "syn",
+    "unicode-ident",
+    "version_check",
+];
+
+/// THE PINS REACH EVERY CRATE A VERIFY RUNS, read off `Cargo.lock`: the
+/// manifest pins `ml-dsa` and `fn-dsa` exactly and holds nothing beneath
+/// them, and `ed25519-dalek` only within `2`, so a `cargo update` moves the
+/// rest by itself. Every crate the lock lists beneath the three libraries is
+/// in [`HELD`] at the versions the lock has, or in [`NO_PART`]; and each row
+/// of either is still there. A move that changes a key or a signature fails
+/// a golden; one that changes only what verifies can fail nothing but this.
+///
+/// A red here is no verdict on the move, it asks for one: the crate's root
+/// doc says when a moved library is a new tag, and what to run first.
 #[test]
-fn every_crate_a_frozen_rule_runs_resolves_to_the_version_it_froze() {
+fn every_crate_a_verify_runs_is_held_at_the_version_the_lock_has() {
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
         .expect("the workspace's Cargo.lock");
-    for (name, frozen) in [
-        ("ml-dsa", "0.1.1"),
-        ("fn-dsa", "0.4.0"),
-        ("fn-dsa-comm", "0.4.0"),
-        ("fn-dsa-kgen", "0.4.0"),
-        ("fn-dsa-sign", "0.4.0"),
-        ("fn-dsa-vrfy", "0.4.0"),
-    ] {
-        assert_eq!(
-            resolved_versions(&lock, name),
-            [frozen],
-            "`{name}` as the lock resolves it: a tag's rule runs {name} {frozen}, so any other \
-             version is a NEW tag, never an edit (`cargo update -p {name} --precise {frozen}` \
-             restores the lock)"
-        );
-    }
+    let faults = held_faults(&lock);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// The versions `Cargo.lock` resolves the package `name` at, one per entry.
-fn resolved_versions<'l>(lock: &'l str, name: &str) -> Vec<&'l str> {
-    let name_line = format!("name = \"{name}\"");
-    lock.split("[[package]]")
+/// THE HOLD NAMES WHAT MOVED: a lock with one held crate at another version
+/// has one fault, which names that crate and the version, for each version
+/// [`HELD`] lists; and a lock that lists a crate neither table knows beneath
+/// `ml-dsa` has one that names it. Without this a walk that lost its way
+/// down the lock would pass every lock.
+#[test]
+fn a_held_crate_moved_in_the_lock_is_named() {
+    let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
+        .expect("the workspace's Cargo.lock");
+    for (name, versions) in HELD {
+        for version in versions {
+            let entry = format!("name = \"{name}\"\nversion = \"{version}\"\n");
+            assert_eq!(lock.matches(&entry).count(), 1, "the premise: one `{name}` {version}");
+            // The entry, and each dependency line that tells it from another
+            // version of the same crate.
+            let moved = lock
+                .replace(&entry, &format!("name = \"{name}\"\nversion = \"99.0.0\"\n"))
+                .replace(&format!("\"{name} {version}\""), &format!("\"{name} 99.0.0\""));
+            let faults = held_faults(&moved);
+            assert!(
+                faults.len() == 1
+                    && faults[0].starts_with(&format!("`{name}` "))
+                    && faults[0].contains("99.0.0"),
+                "`{name}` {version} moved: {faults:?}"
+            );
+        }
+    }
+    let brought = lock.replace(" \"module-lattice\",\n", " \"module-lattice\",\n \"brought\",\n")
+        + "\n[[package]]\nname = \"brought\"\nversion = \"1.0.0\"\n";
+    let faults = held_faults(&brought);
+    assert!(faults.len() == 1 && faults[0].starts_with("`brought` "), "{faults:?}");
+}
+
+/// What `lock` lists beneath the verify's three libraries, against [`HELD`]
+/// and [`NO_PART`]: one line for each crate that differs, its name first.
+fn held_faults(lock: &str) -> Vec<String> {
+    let beneath = beneath_the_verify(lock);
+    let mut faults = Vec::new();
+    for (name, held) in HELD {
+        let found: Vec<&str> = beneath.get(name).into_iter().flatten().copied().collect();
+        if found != held {
+            faults.push(format!(
+                "`{name}` has a part in whether a signature verifies: the lock has it at \
+                 {found:?}, and it is held at {held:?}. The crate's root doc says when a moved \
+                 library is a new tag; `cargo update -p {name} --precise <version>` moves it back"
+            ));
+        }
+    }
+    for name in NO_PART {
+        if !beneath.contains_key(name) {
+            faults.push(format!("`{name}` is in `NO_PART`, and the lock has none beneath a verify"));
+        }
+    }
+    for (name, versions) in &beneath {
+        if !NO_PART.contains(name) && !HELD.iter().any(|(held, _)| held == name) {
+            faults.push(format!(
+                "`{name}` {versions:?} stands beneath a verify, and neither `HELD` nor `NO_PART` \
+                 says whether it has a part in what verifies"
+            ));
+        }
+    }
+    faults
+}
+
+/// Every crate `lock` lists beneath `ml-dsa`, `ed25519-dalek` and `fn-dsa`,
+/// those three among them, with the versions it lists.
+///
+/// The lock tells no feature and no target apart, so what only another
+/// target or an unused option asks for is here too.
+fn beneath_the_verify(lock: &str) -> BTreeMap<&str, BTreeSet<&str>> {
+    fn quoted<'l>(package: &'l str, key: &str) -> Option<&'l str> {
+        package.lines().find_map(|line| line.strip_prefix(key)?.strip_suffix('"'))
+    }
+    let packages: Vec<(&str, &str, Vec<&str>)> = lock
+        .split("[[package]]")
         .skip(1)
-        .filter(|package| package.lines().any(|line| line == name_line))
-        .filter_map(|package| {
-            package.lines().find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
+        .map(|package| {
+            let dependencies = package
+                .lines()
+                .filter_map(|line| line.strip_prefix(" \"")?.strip_suffix("\","))
+                .collect();
+            let name = quoted(package, "name = \"").expect("every package has a name");
+            let version = quoted(package, "version = \"").expect("every package has a version");
+            (name, version, dependencies)
         })
-        .collect()
+        .collect();
+    let mut beneath: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut asked = vec!["ml-dsa", "ed25519-dalek", "fn-dsa"];
+    while let Some(dependency) = asked.pop() {
+        // `name`, or `name version` where the lock has more than one of it.
+        let mut words = dependency.split(' ');
+        let (named, at) = (words.next(), words.next());
+        for (name, version, dependencies) in &packages {
+            if named == Some(name)
+                && at.is_none_or(|at| at == *version)
+                && beneath.entry(name).or_default().insert(version)
+            {
+                asked.extend(dependencies);
+            }
+        }
+    }
+    beneath
 }
 
 /// The dependency a manifest line names, where it names one: the key ahead

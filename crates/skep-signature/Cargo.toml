@@ -45,10 +45,14 @@ ed25519-dalek = "2"
 # THE POST-QUANTUM HALVES OF THE HYBRID SIGNATURE (signed ops, the seam build
 # 2026-09-25; the PQ crate investigation §8.1, §8.4 (5), §8.5 (ii)):
 # both sit HERE beside `ed25519-dalek`, never in skep-identity (AUTH-2.1),
-# and both are PINNED EXACTLY — an algorithm tag names one exact, frozen
-# verification rule and one exact keygen-from-seed rule (the design record
-# §1's algorithm row; the frozen-tag rule), so a version bump is a rule
-# change that ships as a NEW tag, never as an edit to an old one.
+# and both are PINNED EXACTLY, so that no version moves unseen: an algorithm
+# tag names one exact verification rule and one exact keygen-from-seed rule
+# (the design record §1's algorithm row; the frozen-tag rule), and a bump may
+# change either. Until skep has users a version may be changed freely; from
+# then on a bump that changes which signatures verify, or what a seed
+# derives, is a NEW tag, and one that changes neither is none (`src/lib.rs`,
+# "When a change is a new tag"). The crates beneath them, and `ed25519-dalek`
+# with its own, are held by the lock and `tests/it/tidy.rs`.
 # Tag 1 (PRODUCTION): ML-DSA-65 + Ed25519 — RustCrypto `ml-dsa`, pure Rust,
 # final FIPS 204 with the seed entry point `SigningKey::from_seed`. Built
 # WITH its `zeroize` feature, so a dropped signing key overwrites ξ and the
@@ -56,10 +60,11 @@ ed25519-dalek = "2"
 # dropped signer wipes, and the signer's
 # `a_dropped_signer_wipes_both_keys_and_the_half_seeds_but_not_the_kdf_state`
 # holds that doc to this line.
-ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "zeroize"] }
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "zeroize"] }
 # Tag 3 (PREVIEW): FN-DSA-512 + Ed25519 — Thomas Pornin's pure-Rust `fn-dsa`,
-# a "best guess" at the FN-DSA draft; its 0.4.0 keygen and format ARE tag 3's
-# frozen rule (the final FIPS 206 is a later tag; tag 2 stays free for it).
+# a "best guess" at the FN-DSA draft, so tag 3's rule is read off its 0.4.0
+# keygen and format (the final FIPS 206 is a later tag; tag 2 stays free for
+# it).
 # Its code is four crates the facade asks for as `0.4` — `fn-dsa-comm`,
 # `-kgen`, `-sign`, `-vrfy` — which `=0.4.0` holds at nothing: the lock holds
 # them at 0.4.0, and `tests/it/tidy.rs` holds the lock.
@@ -110,4 +115,4 @@ sha2.workspace = true
 # checks `ml-dsa`'s keys-from-seed and signatures byte-equal against — the
 # gate every future bump of the pinned crate must pass. `tests/it/wire_doc.rs`
 # builds tag 1's post-quantum half of a blob with it, without the signer.
-fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
+fips204 = { version = "=0.5.2", default-features = false, features = ["ml-dsa-65"] }

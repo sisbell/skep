@@ -36,6 +36,16 @@ fn bytes32(hex: &str) -> [u8; 32] {
     std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex digits"))
 }
 
+/// Returns whether `fips204`, a second implementation of FIPS 204, verifies
+/// `field` over `msg` under tag 1's `key`: what the refusals below are held
+/// to, so that a refused field is one the standard refuses.
+fn fips204_verifies(key: &PublicKey, msg: &[u8], field: &[u8]) -> bool {
+    use fips204::traits::{SerDes, Verifier as _};
+    fips204::ml_dsa_65::PublicKey::try_from_bytes(key.pq_half().try_into().expect("its width"))
+        .expect("an ML-DSA-65 key decodes at its length")
+        .verify(msg, field.try_into().expect("its width"), &[])
+}
+
 /// The post-quantum half's decode, alone: a derived key of either tag
 /// decodes; a tag-3 key whose FN-DSA header byte is any of the 255 but
 /// `0x09` does not (the fault the precheck's `undecodable_key` names on that
@@ -454,6 +464,11 @@ fn the_pq_half_refuses_a_second_encoding_of_a_genuine_field() {
     }
     assert!(!half.verify(msg, &swapped), "tag 1: two of a polynomial's hint indices swapped");
     assert!(!half.verify(msg, &repeated), "tag 1: a polynomial's first hint index repeated");
+    let key = signer1.public_key();
+    assert!(fips204_verifies(key, msg, &field), "the premise: `fips204` verifies the field");
+    for second in [&swapped, &repeated] {
+        assert!(!fips204_verifies(key, msg, second), "`fips204` refuses the second encoding");
+    }
 
     // Tag 3: the first stream that signs with a zero coefficient and ends
     // mid-byte.
@@ -505,7 +520,7 @@ fn the_pq_half_refuses_every_fn_dsa_signature_header_byte_but_0x39() {
 
 /// ML-DSA-65's `z`, AT THE BOUND THE POST-QUANTUM HALF'S UNFORGEABILITY
 /// RESTS ON — FIPS 204 Verify's ‖z‖∞ < γ1 − β, γ1 = 2^19 and β = τ·η = 196,
-/// which `ml-dsa` 0.1.1 checks in its sigDecode — and at the ends of its
+/// which `ml-dsa` 0.1.3 checks in its sigDecode — and at the ends of its
 /// 20-bit range: a genuine tag-1 field with its first or its last `z`
 /// coefficient re-encoded at γ1 − β − 1 still decodes, and at γ1 − β does
 /// not, on the positive side and the negative alike; re-encoded as 0
@@ -516,9 +531,9 @@ fn the_pq_half_refuses_every_fn_dsa_signature_header_byte_but_0x39() {
 /// it at the arithmetic. Every other field the suite hands this decoder
 /// keeps the genuine `z`, and every golden, round trip and differential
 /// signs within the bound, so nothing else holds this edge: a bump of
-/// `ml-dsa` that loosened or moved the bound, or a semver move of the
+/// `ml-dsa` that loosened or moved the bound, or a move of the
 /// `module-lattice` (the unpack's mask) or `ctutils` (the bound's
-/// comparison) it floats on, fails here — or panics here, rather than in a
+/// comparison) it runs on, fails here — or panics here, rather than in a
 /// key holder's session request.
 #[test]
 fn the_pq_half_refuses_an_ml_dsa_z_at_its_bound_and_its_range_ends() {
@@ -564,6 +579,7 @@ fn the_pq_half_refuses_an_ml_dsa_z_at_its_bound_and_its_range_ends() {
                 "z[{i}] = {what}"
             );
             assert!(!half.verify(msg, &field), "z[{i}] = {what}");
+            assert!(!fips204_verifies(key, msg, &field), "`fips204`, z[{i}] = {what}");
             let blob = [&field[..], &genuine[pq_sig_len..]].concat();
             assert_eq!(
                 verify(TAG_MLDSA65_ED25519, key, msg, &blob),

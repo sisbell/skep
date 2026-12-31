@@ -187,7 +187,7 @@ pub fn key_decodes(key: &PublicKey) -> bool {
 /// so a caller establishes nothing first, and every fault a stranger's bytes
 /// can carry is a [`HybridFault`]. A key holder chooses the post-quantum
 /// field behind their own passing Ed25519 half, so this is a promise about
-/// the two pinned decoders, and the crates they float on, as much as about
+/// the two pinned decoders, and the crates they run on, as much as about
 /// this function; the suite hands each decoder, behind a genuine Ed25519
 /// half, the fields that would trip its bounds checks
 /// (`a_hostile_post_quantum_field_behind_a_genuine_ed25519_half_answers_signature`)

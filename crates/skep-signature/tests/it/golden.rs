@@ -52,27 +52,35 @@ const GOLDEN_STREAM_SEED: [u8; 32] = GOLDEN_SEED;
 /// WHAT MAY MOVE A PIN — the frozen-tag rule, as a failing golden reads it.
 /// The pins on the key are what the seed derives under the tag — through the
 /// KDF, the keygen and THE KEY PIN's half order — and the fingerprint of
-/// that key `docs/wire.md` publishes (`wire_doc.rs`). None is ever
-/// re-pinned: a moved key is a changed rule, which ships as a NEW tag, and a
-/// moved fingerprint renames every key a board has enrolled. A SIGNATURE pin
-/// is a function of the key, its fixed frame and, under tag 3, the fixtures'
-/// stream (`GOLDEN_STREAM_SEED`), and is re-pinned only in the change that
-/// moves one of those: a frame that changes — skep-identity's entry frame,
-/// changed in place under `skep-entry-v1` (l6-A3), or a fixed instance in
-/// `frames.rs` — moves that frame's own preimage pin, the row under the same
-/// name in `the_frame_preimage_per_op_cell_is_pinned`, in the same change,
-/// and a change to `SeededRng06` moves every tag-3 signature at once. A
-/// signature that moves while its frame's preimage pin and, under tag 3, the
-/// stream stand is a change to what the tag signs or verifies: a NEW tag,
-/// never a re-pin. Made to the signer and the verifier alike, such a change
-/// passes every round trip in this crate; two tests see it whatever these
-/// pins are re-pinned beside — `wire_doc.rs`'s
+/// that key `docs/wire.md` publishes (`wire_doc.rs`). A moved key is a
+/// changed rule, and a moved fingerprint renames every key a board has
+/// enrolled: once skep has users none is ever re-pinned, and such a change
+/// ships as a NEW tag. A SIGNATURE pin is a function of the key, its fixed
+/// frame and, under tag 3, the fixtures' stream (`GOLDEN_STREAM_SEED`), and
+/// is re-pinned in the change that moves one of those: a frame that changes
+/// — skep-identity's entry frame, changed in place under `skep-entry-v1`
+/// (l6-A3), or a fixed instance in `frames.rs` — moves that frame's own
+/// preimage pin, the row under the same name in
+/// `the_frame_preimage_per_op_cell_is_pinned`, in the same change, and a
+/// change to `SeededRng06` moves every tag-3 signature at once. A signature
+/// that moves while its frame's preimage pin and, under tag 3, the stream
+/// stand is a change to what the tag signs, and may be one to what it
+/// verifies: once skep has users, a change of what verifies is a NEW tag,
+/// never a re-pin.
+///
+/// Until skep has users a library may be moved freely, and a pin that moves
+/// with it is re-pinned in the same change — for tag 1 only where
+/// `differential.rs` bears the new bytes out.
+///
+/// Made to the signer and the verifier alike, a changed rule passes every
+/// round trip in this crate; two tests see it whatever these pins are
+/// re-pinned beside — `wire_doc.rs`'s
 /// `the_key_and_the_blob_are_wire_mds_layout_built_without_the_signer`,
 /// which signs no fixed frame and draws one stream on both sides, for a
 /// change to this crate's code, and `tidy.rs`'s
-/// `every_crate_a_frozen_rule_runs_resolves_to_the_version_it_froze` for a
-/// pinned library that moved — so a moved signature is re-pinned only with
-/// both green. Which pins have moved, and under which ruling, is this file's
+/// `every_crate_a_verify_runs_is_held_at_the_version_the_lock_has` for a
+/// library that moved — so a moved signature is re-pinned only with both
+/// green. Which pins have moved, and under which ruling, is this file's
 /// history.
 struct TagGolden {
     tag: u8,
@@ -126,17 +134,20 @@ fn check_golden(g: &TagGolden) {
         g.tag,
         sigs.join(" ")
     );
-    assert_eq!(pq, g.pq_pk, "the PQ public half moved — a keygen change is a NEW tag\n{report}");
+    assert_eq!(
+        pq, g.pq_pk,
+        "the PQ public half moved — the keygen changed: a NEW tag once skep has users\n{report}"
+    );
     assert_eq!(ed, g.ed_pk, "the Ed25519 half moved — the KDF is a frozen pin\n{report}");
     assert_eq!(
         raw, g.raw_key,
-        "the raw key moved with both halves standing — the KEY PIN's order is frozen: a NEW \
-         tag\n{report}"
+        "the raw key moved with both halves standing — the KEY PIN's order changed: a NEW \
+         tag once skep has users\n{report}"
     );
     assert_eq!(
         fp, g.fingerprint,
         "the fingerprint moved with the key standing — that renames every enrolled key and moves \
-         wire.md's published vectors: never a re-pin here\n{report}"
+         wire.md's published vectors: never a re-pin once skep has users\n{report}"
     );
     for (i, SignedFrame { name, .. }) in signed.iter().enumerate() {
         assert_eq!(
@@ -144,7 +155,8 @@ fn check_golden(g: &TagGolden) {
             "the signature over `{name}` moved under tag {} — re-pinned only beside a moved \
              preimage pin under the same name in `the_frame_preimage_per_op_cell_is_pinned` (or, \
              under tag 3, a changed fixture stream) and with the two tests `TagGolden` names \
-             green; otherwise the rule moved: a NEW tag\n{report}",
+             green, or with a library moved before skep has users; otherwise the rule moved: a \
+             NEW tag\n{report}",
             g.tag
         );
     }
@@ -183,8 +195,8 @@ fn golden_tag_1_mldsa65_ed25519() {
 }
 
 /// TAG 3's GOLDEN (the PREVIEW): the KEY-DERIVATION golden — `fn-dsa`
-/// 0.4.0's keygen from the KDF's PQ half seed IS the tag's frozen keygen
-/// rule — and the fifteen signatures under the fixtures' seeded stream
+/// 0.4.0's keygen from the KDF's PQ half seed is the tag's keygen rule —
+/// and the fifteen signatures under the fixtures' seeded stream
 /// (FN-DSA signing is randomized by the draft's own rule; what the tag
 /// freezes is the key, the frame and the verify, and that stream makes the
 /// bytes reproducible here).
@@ -451,7 +463,7 @@ fn sizes_and_timings_per_tag() {
             median(&mut verify_us)
         );
     }
-    // `ml-dsa` 0.1.1's ML-DSA-65 — FIPS 204's verifying key, signature and
+    // `ml-dsa` 0.1.3's ML-DSA-65 — FIPS 204's verifying key, signature and
     // expanded signing key — read off the crate by `pq_widths` and pinned here
     // by hand.
     assert_eq!(

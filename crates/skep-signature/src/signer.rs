@@ -26,10 +26,11 @@ use crate::Rule;
 ///
 /// It is what `fn-dsa` 0.4.0's keygen is fed, so that its one 32-byte draw is
 /// the KDF's PQ half seed. A longer draw would be a keygen this build did not
-/// pin, and under the frozen-tag rule a new tag; refusing it makes the rule
-/// loud. It borrows the bytes: this crate makes no copy of the KDF's half
-/// seed to feed the keygen — the copy the keygen takes of its draw is its
-/// own, and [`HybridSigner`]'s doc names it.
+/// pin, which derives another key from the same seed; refusing it makes that
+/// loud, and the crate's root doc says when it is a new tag. It borrows the
+/// bytes: this crate makes no copy of the KDF's half seed to feed the keygen
+/// — the copy the keygen takes of its draw is its own, and [`HybridSigner`]'s
+/// doc names it.
 struct ExactBytes<'a> {
     bytes: &'a [u8],
     drawn: usize,
@@ -47,7 +48,8 @@ impl rand_core_06::RngCore for ExactBytes<'_> {
         assert!(
             end <= self.bytes.len(),
             "fn-dsa 0.4.0's keygen draws exactly {} bytes; a longer draw ({} so far) is a keygen \
-             this build did not pin — a NEW tag under the frozen-tag rule",
+             this build did not pin, and another key from the same seed: the crate's root doc \
+             says when that is a new tag",
             self.bytes.len(),
             end
         );
@@ -202,9 +204,11 @@ impl PqSigner {
 ///
 /// **What is not wiped.** It is what the KDF and the three key libraries
 /// compute from a secret inside a call, which each releases without
-/// overwriting and this crate cannot reach — a library's `zeroize` feature
-/// wipes the keys it holds, never what its calls compute from them. By name,
-/// the parts that matter:
+/// overwriting and this crate cannot reach. A library's `zeroize` feature
+/// wipes the keys it holds; of what its calls compute from them, `ml-dsa`'s
+/// wipes the SHAKE states it hashes in and the bytes it samples the secret
+/// vectors from, and leaves what it squeezes otherwise. By name, the parts
+/// that matter:
 ///
 /// * At keygen, all released before `from_seed` returns. The KDF's working
 ///   state, released before either half's keygen runs — `hkdf` 0.12's, and
@@ -214,9 +218,9 @@ impl PqSigner {
 ///   holding a copy of the seed, it tells no more than the seed does. Then
 ///   `ed25519-dalek`'s SHA-512 output over the Ed25519 half seed — the 64
 ///   bytes its expanded key is cut from, the expanded key itself wiping;
-///   `ml-dsa`'s SHAKE state over ξ and the seed ρ′ it squeezes for the key's
-///   secret vectors; and the copy `fn-dsa`'s keygen takes of its one 32-byte
-///   draw — the PQ half seed itself — with the stream it seeds.
+///   the seed ρ′ `ml-dsa` squeezes from ξ for the key's secret vectors; and
+///   the copy `fn-dsa`'s keygen takes of its one 32-byte draw — the PQ half
+///   seed itself — with the stream it seeds.
 /// * At every signature, released as the call returns. `ed25519-dalek`'s
 ///   SHA-512 output again, re-derived from the Ed25519 key for each
 ///   signature and as good as that key, and the signature's nonce, which
@@ -230,9 +234,8 @@ impl PqSigner {
 /// signer's wiping test holds the keys, the half seeds and the KDF's state to
 /// the build, type by type; the libraries' own residue lives in their call
 /// frames, read off their source at the versions the lock holds —
-/// `ed25519-dalek` 2.2.0, which the manifest lets float within `2`, and
-/// `ml-dsa` 0.1.1 and `fn-dsa` 0.4.0, which `tests/it/tidy.rs` holds there —
-/// and moves with them.
+/// `ml-dsa` 0.1.3, `ed25519-dalek` 2.2.0 and `fn-dsa` 0.4.0, which
+/// `tests/it/tidy.rs` holds there — and moves with them.
 pub struct HybridSigner {
     ed: EdSigningKey,
     pq: PqSigner,

@@ -10,7 +10,7 @@
 //! **The tags.** Each is one exact rule held whole (the design record §1's
 //! algorithm row, the frozen-tag rule, which extends to keygen):
 //!
-//! * Tag 1 — ML-DSA-65 + Ed25519, production: RustCrypto `ml-dsa` `=0.1.1`
+//! * Tag 1 — ML-DSA-65 + Ed25519, production: RustCrypto `ml-dsa` `=0.1.3`
 //!   (final FIPS 204; `SigningKey::from_seed` is `ML-DSA.KeyGen_internal(ξ)`,
 //!   Algorithm 6) and `ed25519-dalek` 2 (`verify_strict`). The signature is
 //!   FIPS 204's deterministic variant (`rnd` = 0) with an empty context
@@ -23,14 +23,28 @@
 //!   empty `ctx`.
 //! * Tag 3 — FN-DSA-512 + Ed25519, preview: Thomas Pornin's `fn-dsa`
 //!   `=0.4.0` — its 2026-07-22 "best guess" at the FN-DSA draft, which the
-//!   crate itself says will change before 1.0 — so the exact version is the
-//!   rule: its keygen from the 32-byte half seed (the one RNG draw
-//!   `keygen_inner` makes, and nothing else), its key and signature
-//!   encodings, its `verify` with `DOMAIN_NONE` and `HASH_ID_RAW` (the ctx
-//!   pin again). FN-DSA signing is randomized (the draft "only allows
-//!   randomized signing"), so a tag-3 signature's bytes depend on the
-//!   signer's RNG and only the key and the verify are byte-stable; a seeded
-//!   RNG makes a fixture reproducible.
+//!   crate itself says will change before 1.0. No final standard states this
+//!   rule, so it is read off that version: its keygen from the 32-byte half
+//!   seed (the one RNG draw `keygen_inner` makes, and nothing else), its key
+//!   and signature encodings, its `verify` with `DOMAIN_NONE` and
+//!   `HASH_ID_RAW` (the ctx pin again). FN-DSA signing is randomized (the
+//!   draft "only allows randomized signing"), so a tag-3 signature's bytes
+//!   depend on the signer's RNG and only the key and the verify are
+//!   byte-stable; a seeded RNG makes a fixture reproducible.
+//!
+//! **When a change is a new tag.** What a tag promises is which signatures
+//! verify under it and what a seed derives under it, never the number of a
+//! library's version. Until skep has users no signature and no key has to
+//! last, and a library may be moved freely, whatever that changes. From then
+//! on a change of which signatures verify, or of what a seed derives, is a
+//! new tag, and a version that changes neither is none; nor is a fix that
+//! refuses only what the tag's rule refuses already. Every library is held at
+//! one version all the same, with each crate beneath it that has a part in
+//! what verifies (`tests/it/tidy.rs`), so that none moves unseen. What tells
+//! whether a move changed anything is the goldens (`tests/it/golden.rs`), the
+//! comparison of tag 1 with a second implementation of FIPS 204
+//! (`tests/it/differential.rs`) and the fields a verifier must refuse
+//! (`src/verifier/tests.rs`).
 //!
 //! **The KDF pin.** `docs/wire.md`'s keygen-from-seed rule (the design
 //! record §5.2 (ii)'s three inputs: the KDF, the domain-separation bytes, the

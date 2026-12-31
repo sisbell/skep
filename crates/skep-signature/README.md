@@ -6,9 +6,11 @@ rules, held once for every signer and every verifier.
 Part of [skep](https://github.com/sisbell/skep), an open-source hypertext substrate in the Project Xanadu lineage.
 
 - **Two tags, each one exact rule** — tag 1, ML-DSA-65 + Ed25519 (the
-  production pair), and tag 3, the FN-DSA-512 preview + Ed25519. Each
-  pinned library's exact version is part of its tag's rule: a change to
-  what verifies, or to what a seed derives, is a new tag.
+  production pair), and tag 3, the FN-DSA-512 preview + Ed25519. Once
+  skep has users, a change to what verifies, or to what a seed derives,
+  is a new tag; a new version of a library that changes neither is none.
+  Until then a version may be changed freely. Every library is held at
+  one version, with the crates beneath it, so that none moves unseen.
 - **The verify** — both halves over the same bytes, either failing
   fails; and the all-halves decode an enrollment's key is checked by.
   Always compiled: this is what a daemon links.

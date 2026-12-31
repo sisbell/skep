@@ -693,7 +693,7 @@ impl Secrets {
         let commit = if let Origin::Commit(read) = &source.origin { Some(read.commit.clone()) } else { None };
         let in_a_folder = commit.is_none();
         for (n, entry) in source.entries.iter().enumerate() {
-            let of_it = format!("file {} of those that come in", n + 1);
+            let of_it = nth_file(n);
             let told_before = secrets.matches.len() + secrets.failed.len();
             // A path that holds a secret is not spelled, wherever it is told.
             let named = if secrets.name(own, entry.path.as_bytes(), format!("{THE_PATH}{of_it}")) { shown(entry.path.as_bytes()) } else { format!("{of_it}{UNSPELLED}") };
@@ -733,6 +733,16 @@ impl Secrets {
         }
         false
     }
+}
+
+/// Returns what the `n`th file that comes in is told as where its path is not spelled.
+fn nth_file(n: usize) -> String {
+    format!("file {} of those that come in", n + 1)
+}
+
+/// Returns the entry of `source` whose file a place tells as `told`.
+pub(super) fn entry_told<'s>(source: &'s Source, told: &str) -> Option<&'s Entry> {
+    source.entries.iter().enumerate().find(|(n, entry)| shown(entry.path.as_bytes()) == told || format!("{}{UNSPELLED}", nth_file(*n)) == told).map(|(_, entry)| entry)
 }
 
 /// What a match in the path of a file that comes in is told by, ahead of which file

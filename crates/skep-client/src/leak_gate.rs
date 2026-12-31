@@ -46,6 +46,9 @@
 //! of it, or how its kind is recognized. The words stand here once, and each
 //! surface says them in its own frame (`PATTERNS.md`, SP-10).
 //!
+//! One reader is shown more: the owner who picks a value that may pass, at their own
+//! terminal, sees the words around each, with every value left out (the `near` module).
+//!
 //! **What goes by unseen**, beside a secret of a kind that is not on the list,
 //! and one split in two or written in another code, such as a private key in
 //! .NET's XML, in a JWK or, with no opening line before it, in base64 once more:
@@ -114,12 +117,14 @@ use crate::sheet::shell_word;
 
 mod filler;
 pub mod kinds;
+pub(crate) mod near;
 pub(crate) mod over_lines;
 pub mod own_keys;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub use kinds::{Kind, LIST, LOOKED_FOR};
+pub use near::WordsAround;
 #[cfg(any(feature = "tree", test))]
 pub(crate) use own_keys::NO_SECRETS;
 pub use own_keys::{Own, OwnSecrets, UnreadKey};

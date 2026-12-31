@@ -866,7 +866,14 @@ address, or `skep allow <path>`, a file or a folder here, or with `--git
 through what is named and lists each value that the check finds in it: by its
 kind and every place it stands at, never by itself, several of a kind on one
 line each by its number there from the left, and each text that could not be
-judged by its place. What a folder or a commit leaves out, as an import would, is
+judged by its place. The words around each place are shown with it, at that terminal
+and nowhere else: the nearest line above, the line itself and the nearest below, with
+a mark (`███ this value ███`) in the place of the value and one in that of every other
+that the check finds, one let pass already among them. Nothing is shown behind a value
+whose end was not seen, nor what is joined to an address with no space. Where the words
+around two are alike, or none stand there, that is said, with what parts them; and where
+an address may have a longer password than skep reads, that another one which begins
+like it would pass too. What a folder or a commit leaves out, as an import would, is
 named and not looked through. `--lines 12` or `12-14` leaves the values that start
 there. The owner
 picks one by its number, is told all that follows for good, and types `allow`;
@@ -889,7 +896,7 @@ value again at every act after it and in one under way: it takes back the line
 that counts for it now, a newer one where one took the place of the line named,
 and names it. It asks no yes and needs no terminal. With what holds the value in
 the line's place it takes back the line of the one value let pass there and names
-it; where there are several a person picks one, and with no terminal none is taken
+it; where there are several a person picks one from the same list, and with no terminal none is taken
 back, exit 3, and each one's own command is given. Stdout carries one JSON
 document: `outcome` `done` or `unchanged`, the `line` with its `kind`, `places`,
 `replaces` and `undo`; or `taken_back` with `kind` and `places`, `named` the line

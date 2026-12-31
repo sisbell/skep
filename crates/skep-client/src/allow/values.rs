@@ -13,6 +13,10 @@
 //! are listed: a number that stood for another one would have its owner let the
 //! wrong secret out for good.
 //!
+//! And its owner is shown the words around each place ([`Spot::words`]), with every
+//! value left out of them, since a place alone does not say whose key it is. They are
+//! for the owner's own terminal and go into no document, no log and no answer.
+//!
 //! What was left out, and so not looked through, is named too ([`Values::left_out`]).
 //!
 //! A value whose end was not seen has none to make a line over. It is told with
@@ -29,7 +33,8 @@ use crate::address::{document_of, parse_address};
 use crate::board::{Board, Token};
 use crate::halt::Halt;
 use crate::leak_gate::kinds::Secret;
-use crate::leak_gate::{values_in, InThing, Kind, LinesRead, Matter, OwnSecrets, Passage, Place, Unjudged, Unlooked};
+use crate::leak_gate::near::{Near, Stretch};
+use crate::leak_gate::{values_in, InThing, Kind, LinesRead, Matter, OwnSecrets, Passage, Place, Unjudged, Unlooked, WordsAround};
 use crate::publication::{Door, Fault, Ispan};
 
 /// One place that a value stands at, and which one it is there.
@@ -40,6 +45,10 @@ pub struct Spot {
     /// Which of those of its kind at that very place it is, from the left, and how
     /// many they are; nothing where it is the only one.
     pub nth: Option<(usize, usize)>,
+    /// The words around it, with every value left out, for its owner's own terminal
+    /// alone (PUB-3009); nothing where it stands in a name, or where what holds it
+    /// could not be read again as it was.
+    pub words: Option<WordsAround>,
     /// How far into the text it stands.
     at: u64,
 }
@@ -134,7 +143,7 @@ impl Values {
         let let_pass = found.let_pass.into_iter().map(|one| (one.kind, Some(one.whole().clone()), one.at(), one.place));
         let failed = found.failed.into_iter().map(|(place, text)| (None, text, 0, place));
         for (kind, secret, at, place) in matches.chain(let_pass).chain(failed) {
-            let spot = Spot { place, nth: None, at };
+            let spot = Spot { place, nth: None, words: None, at };
             let known = all.values.iter_mut().find(|value| secret.is_some() && value.secret == secret);
             match known {
                 Some(value) => {
@@ -153,6 +162,22 @@ impl Values {
         all.numbered();
         all.values.sort_by_key(|value| value.places.first().map(order));
         all
+    }
+
+    /// Puts the words around each place that `near` has the text of.
+    pub(crate) fn with_words<'n>(mut self, near: impl Fn(&Place) -> Option<&'n Near>) -> Values {
+        for value in &mut self.values {
+            let secret = value.secret.as_ref().map(Secret::bytes);
+            for spot in &mut value.places {
+                let position = match &spot.place {
+                    Place::Draft { position, .. } => *position,
+                    Place::File { line: Some(_), .. } => Some(0),
+                    Place::File { line: None, .. } | Place::Text { .. } | Place::Between { .. } | Place::Thing(_) => None,
+                };
+                spot.words = position.and_then(|position| near(&spot.place)?.around(position, spot.at, secret));
+            }
+        }
+        self
     }
 
     /// Numbers those that look alike at one and the same place, as they stand there
@@ -208,13 +233,13 @@ fn order(spot: &Spot) -> (String, u64, u64) {
 pub fn in_document(board: &Board, token: &Token, document: &Address, own: &OwnSecrets, lines: &Lines) -> Result<Values, Halt> {
     let door = Door::new(board, token);
     let name = document.to_string();
-    let read = || -> Result<Vec<Passage>, Fault> {
+    let read = || -> Result<(Vec<Passage>, Vec<Stretch>), Fault> {
         let extent = door.extent(&name)?;
         if extent == 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let mut values = door.readable(&name, &[(1, extent)])?.into_iter();
-        let mut passages = Vec::new();
+        let (mut passages, mut stretches) = (Vec::new(), Vec::new());
         for ispan in door.image(&name, 1, extent)? {
             let mut held = values.by_ref().take(ispan.width as usize).peekable();
             let mut from = 0;
@@ -223,27 +248,41 @@ pub fn in_document(board: &Board, token: &Token, document: &Address, own: &OwnSe
                 let part: Vec<Option<Vec<u8>>> = std::iter::from_fn(|| held.next_if(|value| value.is_some() == shown)).collect();
                 let width = part.len() as u64;
                 if shown {
-                    passages.push(Passage::in_place(ispan.ordinal + from, &part.into_iter().flatten().collect::<Vec<_>>()));
+                    let part: Vec<Vec<u8>> = part.into_iter().flatten().collect();
+                    passages.push(Passage::in_place(ispan.ordinal + from, &part));
+                    stretches.extend(Stretch::of(ispan.ordinal + from, part));
                 } else if let Some(origin) = document_of(&format!("{}.{}", ispan.prefix, ispan.first)).and_then(|origin| parse_address(&origin)) {
+                    stretches.push(Stretch::Other(format!("words of document {origin}, which you may not read")));
                     passages.push(Passage::withheld(Ispan::new(origin, ispan.first + from, width)));
                 }
                 from += width;
             }
         }
-        Ok(passages)
+        Ok((passages, stretches))
     };
-    let passages = read().map_err(|fault| match fault {
+    let (passages, stretches) = read().map_err(|fault| match fault {
         Fault::Halt(halt) => halt,
         Fault::NoSuchDocument(_) | Fault::Unreadable(_) => Halt::face(format!("the document {name} could not be looked through"), fault.to_string(), "check the address, and that this account may read it; nothing was written"),
         other => Halt::face(format!("the document {name} could not be looked through"), other.to_string(), "nothing was written; run the same line again"),
     })?;
     let mut found = values_in(Matter::of_version(document, passages, own, token), lines);
     door.on_lines_of(&name, &mut found);
-    Ok(Values::of(found, lines))
+    let found = Values::of(found, lines);
+    if found.values.is_empty() {
+        return Ok(found);
+    }
+    let near = Near::of_document(own.beside(Some(token)), &stretches);
+    Ok(found.with_words(|_| Some(&near)))
 }
 
 /// Looks through the bytes of a file that is told as `path`.
 pub fn in_file(path: &str, commit: Option<&str>, bytes: &[u8], made_for_keys: bool, own: &OwnSecrets, token: &Token, lines: &Lines) -> Values {
     let place = |line: Option<u64>| Place::File { path: path.to_string(), line, commit: commit.map(str::to_string) };
-    Values::of(crate::leak_gate::in_a_file(bytes, made_for_keys, own.beside(Some(token)), place, lines), lines)
+    let own = own.beside(Some(token));
+    let found = Values::of(crate::leak_gate::in_a_file(bytes, made_for_keys, own, place, lines), lines);
+    if found.values.is_empty() {
+        return found;
+    }
+    let near = Near::of_file(own, bytes);
+    found.with_words(|_| Some(&near))
 }

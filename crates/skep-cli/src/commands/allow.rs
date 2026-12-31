@@ -17,6 +17,13 @@
 //! writes nothing, and no flag stands for that word. `--dead-since` says that the
 //! secret was made useless, and since which day.
 //!
+//! **The words around each value are shown** at that terminal and nowhere else
+//! (PUB-3009, PUB-3010): the nearest line above, the line it stands on and the nearest
+//! below, with every value that the check finds left out of them, since a kind and a
+//! line number do not say whose key it is. They go to no document, and a run with no
+//! terminal has none of them. Where the words around two values are alike, or none stand
+//! there, that is said, with what parts the two.
+//!
 //! **`--undo` is no door** (SOURCE-CLIENT-1697). It asks for no yes. Given a line's
 //! own address it stops the value again that the line is for: where a newer line
 //! took its place, that one counts, and is taken back and named. Given a thing, it
@@ -42,7 +49,7 @@ use skep_client::ceremony::allow_line::{a_line_of, take_back, write, Before, Nam
 use skep_client::ceremony::handshake::{handshake, Session, Site};
 use skep_client::derive::{makes_the_home, MakesTheHome};
 use skep_client::dial::plaintext_non_loopback_warning;
-use skep_client::leak_gate::{none_found, OwnSecrets};
+use skep_client::leak_gate::{none_found, OwnSecrets, Place as Shown, WordsAround};
 use skep_client::media::MAX_FILE_BYTES;
 use skep_client::person::{Confirmation, Consent, Person};
 use skep_client::sign::Signer;
@@ -284,7 +291,7 @@ impl Act<'_> {
             1 => "The check for secrets finds one value there:".to_string(),
             n => format!("The check for secrets finds {n} values there:"),
         });
-        say_list(&found.values, true);
+        say_list(&found.values, true, true);
         let picked = &found.values[pick(found.values.len(), "Which one may pass?")?];
         if !picked.can_pass() {
             return Err(refused(format!("no line can let that one pass: a line is made over a whole value, and {NO_WHOLE}. Take it out, or leave its file out. Nothing was written")));
@@ -357,7 +364,7 @@ impl Act<'_> {
             [one] => one,
             several => {
                 talk(format!("{} values are let pass there, and one line is taken back at a time:", several.len()));
-                say_list(several, false);
+                say_list(several, false, has_terminal());
                 let undo_line = |value: &Value| value.by.as_ref().map(|line| self.undoes(line)).unwrap_or_default();
                 if !has_terminal() {
                     let each: Vec<Json> = several.iter().map(|value| json!({"kind": value.told(), "places": places(value), "by": by(value), "undo": undo_line(value)})).collect();
@@ -475,8 +482,12 @@ fn but_left_out(found: &Values) -> String {
 
 /// Says each value by its number, its kind and every place it stands at, and
 /// never a part of it. Where several of one kind stand at one and the same place,
-/// each says which of them it is there.
-fn say_list(values: &[Value], all: bool) {
+/// each says which of them it is there. The words around each place follow it
+/// `at_a_terminal` and nowhere else.
+fn say_list(values: &[Value], all: bool, at_a_terminal: bool) {
+    if at_a_terminal {
+        talk("The words around each are shown at this terminal alone, with every value that the check finds left out of them: a mark, ███ … ███, stands in its place.");
+    }
     for (n, value) in values.iter().enumerate() {
         // At one place alone it is said with the kind, where the eye goes first.
         let which = match value.places.as_slice() {
@@ -492,8 +503,76 @@ fn say_list(values: &[Value], all: bool) {
         talk(format!("  {}. {}{which}{passes}", n + 1, value.told()));
         for spot in &value.places {
             talk(if which.is_empty() { format!("       at {spot}") } else { format!("       at {}", spot.place) });
+            if at_a_terminal {
+                words_around(spot).into_iter().for_each(talk);
+            }
         }
     }
+    if at_a_terminal {
+        alike(values).into_iter().for_each(talk);
+    }
+}
+
+/// Returns what is said of the words around one place of a value, a line each.
+fn words_around(spot: &Spot) -> Vec<String> {
+    let line = |what: &str, words: &str| format!("         {what} | {words}");
+    let Some(words) = &spot.words else {
+        let why = match &spot.place {
+            Shown::File { line: Some(_), .. } | Shown::Draft { .. } => "what stands there could not be read again as it was looked through",
+            Shown::File { line: None, .. } => "the whole file is taken for a secret, or could not be judged",
+            _ => "it stands in no text of its own",
+        };
+        return vec![format!("         no words are shown around it: {why}")];
+    };
+    if words.bare {
+        return vec!["         no word stands around it there: its place is all that tells it".to_string()];
+    }
+    let mut said: Vec<String> = words.above.iter().map(|above| line("above", above)).collect();
+    said.push(line("there", &words.line));
+    said.extend(words.below.iter().map(|below| line("below", below)));
+    if words.goes_on {
+        said.push(format!("         {GOES_ON}"));
+    }
+    said
+}
+
+/// What is said of an address whose password may hold more than its value does
+/// (PUB-3017).
+const GOES_ON: &str = "what is joined behind it is left out too, since it may be the rest of the password: skep reads such an address as far as the first server's name behind an `@`, so another password that begins like this one is the same value to it";
+
+/// Returns whether nothing in the words around two places parts them: one that has no
+/// line above, or none below, where the other has one is not told from it by that.
+fn do_not_part(one: Option<&WordsAround>, other: Option<&WordsAround>) -> bool {
+    let near = |one: &Option<String>, other: &Option<String>| one.is_none() || other.is_none() || one == other;
+    match (one, other) {
+        (Some(one), Some(other)) => one.line == other.line && near(&one.above, &other.above) && near(&one.below, &other.below),
+        (one, other) => one.is_none() && other.is_none(),
+    }
+}
+
+/// The places that have the same words around them, or none, each with the number of its
+/// value in the list.
+type Alike<'v> = (Option<&'v WordsAround>, Vec<(usize, &'v Spot)>);
+
+/// Returns, for each set of values whose words are alike at a place, that they do not
+/// tell which is which, and what does.
+fn alike(values: &[Value]) -> Vec<String> {
+    let mut sets: Vec<Alike<'_>> = Vec::new();
+    for (n, spot) in values.iter().enumerate().flat_map(|(n, value)| value.places.iter().map(move |spot| (n, spot))) {
+        let words = spot.words.as_ref().filter(|words| !words.bare);
+        match sets.iter_mut().find(|(others, _)| do_not_part(*others, words)) {
+            Some((_, set)) if set.iter().any(|(other, _)| *other == n) => {}
+            Some((_, set)) => set.push((n, spot)),
+            None => sets.push((words, vec![(n, spot)])),
+        }
+    }
+    let told = |(words, set): Alike<'_>| {
+        let numbers: Vec<String> = set.iter().map(|(n, _)| (n + 1).to_string()).collect();
+        let parted: Vec<String> = set.iter().map(|(n, spot)| format!("{} stands at {spot}", n + 1)).collect();
+        let how = if words.is_some() { "have no words around them that part them, as far as they are shown" } else { "have no words around them" };
+        format!("LOOK TWICE: {} {how}. Their places alone part them: {}. If you cannot tell by that which one you mean, answer `no`.", numbers.join(" and "), parted.join("; "))
+    };
+    sets.into_iter().filter(|(_, set)| set.len() > 1).map(told).collect()
 }
 
 /// Asks which of `n` values is meant; one alone is it.
@@ -512,6 +591,9 @@ fn pick(n: usize, question: &str) -> Result<usize, Stop> {
 fn say_what_follows(value: &Value, place: &Place, before: &Before, readers: &Result<Readers, String>, dead_since: Option<&Day>, key: &str) {
     talk(format!("This lets one exact value past skep's check for secrets: {}, at {}.", value.told(), places(value).join(" and at ")));
     talk("From then on you, and every agent of yours, can publish that value for good, wherever it stands, or open it to every account on this board. No other value passes by it.");
+    if value.places.iter().filter_map(|spot| spot.words.as_ref()).any(|words| words.goes_on) {
+        talk("But two passwords can be one value to it. This one stands in an address, and more is joined behind the server's name that skep reads it to, which may be the rest of the password. Another password that begins like it, and differs behind that name alone, passes by this line too.");
+    }
     talk(format!("It is a public record, signed by you with key {key}, in your document {}, and it stands there for good.", place.document()));
     let mut tells = vec!["that you let a value pass".to_string()];
     tells.push(match &before.key {

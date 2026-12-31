@@ -28,6 +28,7 @@ use super::ignore::{Decision, Ignores, Name, folders_above};
 use super::{Capped, Content, Entry, Git, Idle, Origin, Place, Refused, Source, Unreached, repository_of};
 use crate::leak_gate::kinds::holds_keys_by_name;
 use crate::leak_gate::{Own, NO_SECRETS};
+use crate::media::MAX_FILE_BYTES;
 use crate::tree::state::name_form;
 
 /// The most bytes of one object that are held at a time.
@@ -186,6 +187,17 @@ pub(in crate::tree) fn read_within(folder: &Path, revision: &str, rule: &Rule, o
     let idle = if within.is_empty() { idle_of(&lists, &entries, &left_out, used) } else { Idle::default() };
     let origin = Origin::Commit(Committed { root, commit, reference, named_by, git_version, skepignore, gitignore });
     Ok(Source { entries, left_out: left_out.into_values().collect(), capped, idle, format: Some(format), origin })
+}
+
+/// Returns the bytes of the file whose id is `id` in the repository that `folder`
+/// stands in; nothing where they could not be read, or are more than one file may have.
+pub(in crate::tree) fn bytes_of(folder: &Path, id: &str) -> Option<Vec<u8>> {
+    let git = opened(folder).ok()?.git;
+    let mut answers = git.repository.objects(vec![id.to_string()], MAX_FILE_BYTES).ok()?;
+    match answers.next()?.ok()? {
+        Answer::Object(object) => Some(object.bytes),
+        _ => None,
+    }
 }
 
 /// A repository whose commits may be asked for.

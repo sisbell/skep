@@ -586,6 +586,27 @@ fn a_servers_name(text: &[u8], at: usize, upto: usize) -> Option<usize> {
     (named && labels > 1 && matches!(text.get(end), Some(b'/' | b':' | b'?' | b'#'))).then_some(end)
 }
 
+/// Returns how far all goes that is written of the address at `met`, its path and
+/// what stands behind it with no space among it, and whether `text` was read as far
+/// as that takes.
+fn address_written(text: &[u8], met: &Range<usize>) -> (usize, bool) {
+    let opened = Opened::before(text, met.start);
+    let widest = text.len().min(met.end + WIDEST_PASSWORD);
+    let closes = |at: usize| opened.as_ref().is_some_and(|opened| opened.closes(text, met.end, at));
+    let upto = (met.end..widest).find(|at| text[*at].is_ascii_whitespace() || closes(*at)).unwrap_or(widest);
+    // Whether a mark at the very end closes, only what follows tells.
+    let seen = upto + 1 < text.len() || text.get(upto).is_some_and(u8::is_ascii_whitespace);
+    (another_address(&text[met.end..upto]).map_or(upto, |at| met.end + at), seen)
+}
+
+/// Returns whether the address at `met`, whose value ends at `end`, may have a longer
+/// password than its value holds: another `@` stands behind the server's name that it
+/// was ended at (PUB-3017). Another password that begins like it would then pass by
+/// the same line.
+pub(super) fn may_go_on(text: &[u8], met: &Range<usize>, end: usize) -> bool {
+    text.get(end..address_written(text, met).0).is_some_and(|rest| rest.contains(&b'@'))
+}
+
 /// Returns where the address ends that stands at `met` in `text` from its scheme to
 /// its first `@`, and whether `text` was read as far as that takes.
 ///
@@ -601,15 +622,7 @@ fn a_servers_name(text: &[u8], at: usize, upto: usize) -> Option<usize> {
 /// that too, and nobody can tell the two apart: so two passwords that differ only
 /// behind such a name share a value.
 pub(super) fn address_end(text: &[u8], met: &Range<usize>) -> (usize, bool) {
-    let opened = Opened::before(text, met.start);
-    let widest = text.len().min(met.end + WIDEST_PASSWORD);
-    let closes = |at: usize| opened.as_ref().is_some_and(|opened| opened.closes(text, met.end, at));
-    let mut upto = (met.end..widest).find(|at| text[*at].is_ascii_whitespace() || closes(*at)).unwrap_or(widest);
-    // Whether a mark at the very end closes, only what follows tells.
-    let seen = upto + 1 < text.len() || text.get(upto).is_some_and(u8::is_ascii_whitespace);
-    if let Some(at) = another_address(&text[met.end..upto]) {
-        upto = met.end + at;
-    }
+    let (upto, seen) = address_written(text, met);
     let first = text[met.start..met.end].iter().rposition(|byte| *byte == b'@').map_or(met.end, |at| met.start + at);
     let signs = |from: usize| text[from..upto].iter().enumerate().filter(|(_, byte)| **byte == b'@').map(move |(at, _)| from + at + 1);
     if let Some(end) = signs(first.min(upto)).find_map(|at| a_servers_name(text, at, upto)) {

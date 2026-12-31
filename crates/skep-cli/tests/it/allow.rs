@@ -229,6 +229,70 @@ fn answer_of(rig: &Rig, draft: &str) -> String {
     document(&out)["line"].as_str().expect("a line").to_string()
 }
 
+/// THE WORDS AROUND EACH VALUE say which it is, before the word is typed, with every
+/// value left out of them: two keys of one kind, one of them let pass already; and two
+/// that nothing but their place parts, which is said. They stand at the terminal and in
+/// no document, and with no terminal nothing of them is said.
+#[test]
+fn an_owner_is_shown_the_words_around_each_value_and_no_part_of_one() {
+    let rig = Rig::new();
+    let secrets = [token(41), token(42), token(43)];
+    let draft = rig.draft(&format!("Set up.\n\nThe key for the test box, gone on Friday:\n{}\n\nThe shop's, in use: {} # ask Ana\nthe end\n", secrets[0], secrets[1]));
+    let shown = ["above | The key for the test box, gone on Friday:", "there | ███ this value ███", "there | The shop's, in use: ███ this value ███ # ask Ana", "below | the end"];
+    let (exit, out, seen) = rig.allow(&[&draft], "1\nallow\n");
+    assert_eq!(exit, 0, "{seen}");
+    let picked = seen.find("Which one may pass?").expect("the question");
+    for words in shown {
+        assert!(seen.find(words).is_some_and(|at| at < picked), "{words}: {seen}");
+        assert!(!out.contains(words.split_once("| ").unwrap().1), "{out}");
+    }
+    assert!(!seen.contains("LOOK TWICE"), "{seen}");
+    rig.keeps(&seen, &secrets);
+    // The one alone, and beside the one that passes already.
+    let (_, _, alone) = rig.allow(&[&draft, "--lines", "6"], "no\n");
+    assert!(alone.contains("finds one value there") && alone.contains(shown[2]), "{alone}");
+    let (exit, _, seen) = rig.allow(&[&draft], "2\nallow\n");
+    assert!(exit == 0 && seen.contains("let pass already") && seen.contains(shown[0]), "{seen}");
+    // Which line to take back is asked by the same list; with no terminal none of it is said.
+    let (exit, _, seen) = rig.allow(&[&draft, "--undo"], "no\n");
+    assert!(exit == 3 && shown.iter().all(|words| seen.contains(words)), "{seen}");
+    let piped = rig.piped(&[&draft, "--undo"]);
+    assert!(piped.code == 3 && !piped.err.contains("test box") && !piped.out.contains("test box") && !piped.err.contains("███"), "{piped:?}");
+    // Alike but for their place.
+    let alike = rig.draft(&format!("key: {}\n\nkey: {}\n", secrets[0], secrets[2]));
+    let (_, _, seen) = rig.allow(&[&alike], "no\n");
+    assert!(seen.contains("LOOK TWICE: 1 and 2") && seen.contains("line 1, position 6; 2 stands at"), "{seen}");
+    let folder = rig.dir.path().join("two");
+    std::fs::create_dir(&folder).unwrap();
+    for (name, secret) in [("a.txt", &secrets[0]), ("b.txt", &secrets[2])] {
+        std::fs::write(folder.join(name), format!("key: {secret}\n")).unwrap();
+    }
+    let (_, _, seen) = rig.allow(&[s(&folder)], "no\n");
+    assert!(seen.contains("LOOK TWICE: 1 and 2 have no words around them that part them") && seen.contains("1 stands at a.txt, line 1; 2 stands at b.txt, line 1"), "{seen}");
+    rig.keeps(&seen, &secrets);
+}
+
+/// TWO PASSWORDS THAT ARE ONE VALUE to a line: the owner is told, at the list and
+/// before the word, that both would pass (PUB-2889, PUB-3017).
+#[test]
+fn an_owner_is_told_where_another_password_would_pass_too() {
+    let rig = Rig::new();
+    let address = |rest: &str| ["postgres", "://admin:hunter@20.ab/", rest, "@db.example.net/app"].concat();
+    let draft = rig.draft(&format!("The box for tests:\n{}\nThe shop, in use:\n{}\n", address("cd24"), address("zz99Xk")));
+    let (_, _, seen) = rig.allow(&[&draft], "no\n");
+    let asked = seen.find("Let this one value pass").expect("the question");
+    for said in ["finds one value there", "above | The box for tests:", "above | The shop, in use:", "is the same value to it", "But two passwords can be one value to it"] {
+        assert!(seen.find(said).is_some_and(|at| at < asked), "{said}: {seen}");
+    }
+    assert!(["hunter", "cd24", "zz99"].iter().all(|part| !seen.contains(part)), "{seen}");
+    let plain = rig.draft("db ").to_string();
+    let ends = ["postgres", "://admin:hunter2024@db.example.net/app"].concat();
+    let frame = json!({"op": "insert", "doc": plain, "at": {"subspace": "1", "ordinal": "4"}, "values": [ends], "as_of": rig.head()});
+    Ground::acked(rig.ground.board.op(Some(&rig.ground.bare), &frame));
+    let (_, _, seen) = rig.allow(&[&plain], "no\n");
+    assert!(seen.contains("there | db ███ this value ███") && !seen.contains("two passwords"), "{seen}");
+}
+
 /// SEVERAL ON ONE LINE are told by where each stands there, from the left, after one
 /// of them was let pass as before it; and the one that is picked by that number is
 /// the one that passes. What git leaves out of the folder is named, since nobody

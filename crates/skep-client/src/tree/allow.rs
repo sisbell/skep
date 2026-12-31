@@ -9,17 +9,21 @@
 //! that an export made is looked through all the same, though an import leaves
 //! it out.
 
+use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::Path;
 
-use super::plan::values_of;
+use super::plan::{entry_told, values_of};
 use super::source::class::{LeftOut, Rule};
 use super::source::folder::Recorded;
-use super::source::{commit, folder, shown, Refused, Source};
+use super::source::{commit, folder, shown, Entry, Refused, Source};
 use crate::allow::values::Values;
 use crate::allow::Lines;
 use crate::board::Token;
 use crate::leak_gate::kinds::holds_keys_by_name;
-use crate::leak_gate::{look_at_name, Own, OwnSecrets};
+use crate::leak_gate::near::Near;
+use crate::leak_gate::{look_at_name, Own, OwnSecrets, Place};
+use crate::media::MAX_FILE_BYTES;
 
 /// Looks through the files of the folder `at`, each told by its path in it.
 ///
@@ -28,11 +32,31 @@ use crate::leak_gate::{look_at_name, Own, OwnSecrets};
 /// The folder's reader's.
 pub fn in_folder(at: &Path, own: &OwnSecrets, token: &Token, lines: &Lines) -> Result<Values, Refused> {
     let own = own.beside(Some(token));
-    Ok(looked_through(&folder::read_recorded(at, &Rule::default(), &Recorded::default(), own)?, own, lines))
+    let read = |entry: &Entry| {
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(at.join(&entry.path)).ok()?;
+        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        (bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes)
+    };
+    Ok(looked_through(&folder::read_recorded(at, &Rule::default(), &Recorded::default(), own)?, own, lines, &read))
 }
 
-fn looked_through(source: &Source, own: Own<'_>, lines: &Lines) -> Values {
-    Values { left_out: source.left_out.iter().map(|left| named(left, own)).collect(), ..values_of(source, own, lines) }
+/// Returns what was found in `source`, each value with the words around it. A file was
+/// looked through as it was read and held by nobody, so `read` reads each that a value
+/// stands in once more.
+fn looked_through(source: &Source, own: Own<'_>, lines: &Lines, read: &dyn Fn(&Entry) -> Option<Vec<u8>>) -> Values {
+    let found = values_of(source, own, lines);
+    let mut files: BTreeMap<String, Near> = BTreeMap::new();
+    for spot in found.values.iter().flat_map(|value| &value.places) {
+        let Place::File { path, line: Some(_), .. } = &spot.place else { continue };
+        if !files.contains_key(path) {
+            if let Some(bytes) = entry_told(source, path).and_then(read) {
+                files.insert(path.clone(), Near::of_file(own, &bytes));
+            }
+        }
+    }
+    let found = found.with_words(|place| if let Place::File { path, .. } = place { files.get(path) } else { None });
+    Values { left_out: source.left_out.iter().map(|left| named(left, own)).collect(), ..found }
 }
 
 /// Returns a path that was left out, and why; neither where one of them holds what
@@ -57,7 +81,8 @@ pub fn in_commit(beside: &Path, revision: &str, within: &str, own: &OwnSecrets, 
     let own = own.beside(Some(token));
     let source = commit::read_within(beside, revision, &Rule::default(), own, within.as_bytes())?;
     let holds_it = !(source.entries.is_empty() && source.left_out.is_empty());
-    Ok(holds_it.then(|| looked_through(&source, own, lines)))
+    let read = |entry: &Entry| commit::bytes_of(beside, entry.id.as_deref()?);
+    Ok(holds_it.then(|| looked_through(&source, own, lines, &read)))
 }
 
 /// Returns whether a file of a working folder is by its name one made to hold

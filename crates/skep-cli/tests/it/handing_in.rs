@@ -569,7 +569,16 @@ fn what_an_owner_lets_pass_no_more_goes_out_by_no_seal() {
         let made = Made::new();
         let (stand, change, token) = (&made.stand, made.change.clone(), a_token());
         made.edit("a.txt", "red", &token);
-        let staging = made.kept(&change).document().title.document().unwrap();
+        let kept = made.kept(&change);
+        if !on_its_way {
+            // The line that the statement gives shows the words of the file around the value.
+            let draft = &kept.document().files[0].draft;
+            let told = made.seals(&change, SAYS, &["--dry-run"]);
+            assert!(told.out.contains(&format!("skep allow {draft}")) && !told.out.contains(&token), "{told:?}");
+            let (code, _, seen) = at_a_terminal(stand, &["allow", draft], "no\n");
+            assert!(code == 3 && seen.contains("there | one ███ this value ███ door") && !seen.contains(&token), "{seen}");
+        }
+        let staging = kept.document().title.document().unwrap();
         let (code, out, seen) = at_a_terminal(stand, &["allow", &staging], "allow\n");
         assert_eq!(code, 0, "{seen}");
         let line = serde_json::from_str::<serde_json::Value>(&out).unwrap()["line"].as_str().unwrap().to_string();

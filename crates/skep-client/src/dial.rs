@@ -61,9 +61,11 @@
 //! handshake over it, run to their end first. So a connect or a handshake
 //! that fails — refused, unreachable, broken off or past its bound — is
 //! [`DialError::Connect`], or [`DialError::Tls`] where the TLS layer
-//! refused the peer: nothing left, and a write its caller holds is held
-//! `sent: false` (`client.md` §3c.2, §3c.4). [`DialError::Timeout`] is a
-//! read or a write past its bound once the connection stands.
+//! refused the peer, or [`DialError::NotQuantumSafe`] where the peer cannot
+//! make the one key exchange this dialer takes: nothing left, and a write its
+//! caller holds is held `sent: false` (`client.md` §3c.2, §3c.4).
+//! [`DialError::Timeout`] is a read or a write past its bound once the
+//! connection stands.
 //!
 //! **Answered apart from unanswered** (`client.md` §7). A request the board
 //! never answered ([`DialError::unanswered`]) is reported apart from any
@@ -79,6 +81,15 @@
 //! The request target and the headers are written as given, so each is
 //! checked first for what would end the request line or a header early —
 //! refused as [`DialError::Request`] before any connection opens.
+//!
+//! **Quantum-safe, or no connection.** Every `https://` connection is made by
+//! X25519 with ML-KEM-768 over TLS 1.3 and by nothing else. What is recorded of
+//! a connection made by an older exchange can be opened once a quantum computer
+//! stands, a private draft among it, and both ends are skep's, so nothing older
+//! has to be reached. A server that cannot make it is refused in the handshake,
+//! before a byte of the request is written, and no flag, no variable and no
+//! second try goes round that. The `tls` module's `EXCHANGES` is the one place
+//! that says which exchanges are taken, and `tests/it/tidy.rs` holds it there.
 //!
 //! `https://` is the `tls` feature's arm — rustls with the platform verifier
 //! (§9 item 12) — off in the library and on in the `skep` binary; without
@@ -414,6 +425,13 @@ pub enum DialError {
     /// alert, bytes that are no TLS — which ends before a byte of the request
     /// is written: a request the board never answered.
     Tls(String),
+    /// The server cannot make a quantum-safe connection, the one kind made.
+    ///
+    /// It takes neither X25519 with ML-KEM-768 nor, where it is older still,
+    /// TLS 1.3, and says so in the handshake, which ends before a byte of the
+    /// request is written: a request the board never answered. The text is the
+    /// origin and the server's own refusal; what mends it is the `Display`'s.
+    NotQuantumSafe(String),
     /// The request was refused before any connection opened.
     ///
     /// Its target or a header holds what would end the request line or a
@@ -439,6 +457,7 @@ impl DialError {
             | DialError::Io(_)
             | DialError::Truncated { .. }
             | DialError::Tls(_)
+            | DialError::NotQuantumSafe(_)
             | DialError::Request(_) => false,
         }
     }
@@ -447,7 +466,8 @@ impl DialError {
     ///
     /// It is true for the name unresolved ([`DialError::Resolve`]), a
     /// connection never made or a handshake not completed
-    /// ([`DialError::Connect`], [`DialError::Tls`]), a read past its bound
+    /// ([`DialError::Connect`], [`DialError::Tls`],
+    /// [`DialError::NotQuantumSafe`]), a read past its bound
     /// ([`DialError::Timeout`]) and a connection closed before its answer was
     /// whole ([`DialError::Io`], [`DialError::Truncated`]). It is false for an
     /// answer the board gave ([`DialError::answered`]) and for a request
@@ -460,7 +480,8 @@ impl DialError {
             | DialError::Timeout(_)
             | DialError::Io(_)
             | DialError::Truncated { .. }
-            | DialError::Tls(_) => true,
+            | DialError::Tls(_)
+            | DialError::NotQuantumSafe(_) => true,
             DialError::NotHeld(_) | DialError::Response(_) | DialError::TooLarge { .. } | DialError::Request(_) => false,
         }
     }
@@ -469,12 +490,17 @@ impl DialError {
     ///
     /// It is false where no byte of it was written, no connection standing to
     /// carry it ([`DialError::Resolve`], [`DialError::Connect`],
-    /// [`DialError::Tls`]) or the request refused before one opened
-    /// ([`DialError::NotHeld`], [`DialError::Request`]). What a write then did
-    /// is known: nothing.
+    /// [`DialError::Tls`], [`DialError::NotQuantumSafe`]) or the request
+    /// refused before one opened ([`DialError::NotHeld`],
+    /// [`DialError::Request`]). What a write then did is known: nothing.
     pub fn reached(&self) -> bool {
         match self {
-            DialError::Resolve(_) | DialError::Connect(_) | DialError::Tls(_) | DialError::NotHeld(_) | DialError::Request(_) => false,
+            DialError::Resolve(_)
+            | DialError::Connect(_)
+            | DialError::Tls(_)
+            | DialError::NotQuantumSafe(_)
+            | DialError::NotHeld(_)
+            | DialError::Request(_) => false,
             DialError::Timeout(_) | DialError::Io(_) | DialError::Truncated { .. } | DialError::Response(_) | DialError::TooLarge { .. } => true,
         }
     }
@@ -498,6 +524,11 @@ impl fmt::Display for DialError {
             }
             DialError::TooLarge { cap } => write!(f, "the answer runs past {cap} bytes, the most read of one"),
             DialError::Tls(e) => write!(f, "tls: {e}"),
+            DialError::NotQuantumSafe(e) => write!(
+                f,
+                "this server cannot make a quantum-safe connection, the only kind that skep makes (X25519MLKEM768 over TLS 1.3): {e}; \
+                 nothing of this request was sent; whoever runs the server updates what serves https there, Caddy to 2.10.0 or later"
+            ),
         }
     }
 }
@@ -753,9 +784,10 @@ impl PlainHttp {
     ///
     /// `tcp`'s errors; for an `https://` origin, [`DialError::NotHeld`]
     /// where the build holds no TLS arm, [`DialError::Tls`] where the TLS
-    /// layer refuses the server name, its configuration or the peer, and
-    /// [`DialError::Connect`] where the handshake breaks off or runs past its
-    /// bound.
+    /// layer refuses the server name, its configuration or the peer,
+    /// [`DialError::NotQuantumSafe`] where the peer cannot make the one key
+    /// exchange taken, and [`DialError::Connect`] where the handshake breaks
+    /// off or runs past its bound.
     fn connect(&self, origin: &Origin, read_timeout: Duration, budget: Option<Duration>) -> Result<Box<dyn Conn>, DialError> {
         if origin.is_https() {
             return tls::connect(self, origin, read_timeout, budget);
@@ -1201,8 +1233,10 @@ mod tls {
     //!
     //! The server's certificate is judged by the platform's own trust store
     //! (`rustls-platform-verifier`; §9 item 12). The crypto provider is
-    //! `ring`, named explicitly so the build's provider never depends on
-    //! which features another crate turned on. Under `test-hooks` a suite's
+    //! `aws-lc-rs`, named explicitly so the build's provider never depends on
+    //! which features another crate turned on, and cut to `EXCHANGES`; `begun`
+    //! is where every configuration starts, a suite's among them, so none is
+    //! made under another exchange or version. Under `test-hooks` a suite's
     //! dialer is judged by the one root it was handed instead, the `test_root`
     //! module's whole; a build without the feature compiles none of it.
 
@@ -1210,8 +1244,9 @@ mod tls {
     use std::sync::{Arc, OnceLock};
     use std::time::Duration;
 
+    use rustls::crypto::{aws_lc_rs, CryptoProvider, SupportedKxGroup};
     use rustls::pki_types::ServerName;
-    use rustls::{ClientConfig, ClientConnection, StreamOwned};
+    use rustls::{AlertDescription, ClientConfig, ClientConnection, ConfigBuilder, PeerIncompatible, PeerMisbehaved, StreamOwned, SupportedProtocolVersion, WantsVerifier};
     use rustls_platform_verifier::BuilderVerifierExt;
 
     use super::{Conn, DialError, Origin, PlainHttp, Socket};
@@ -1220,6 +1255,26 @@ mod tls {
         fn bound_reads(&mut self, bound: Duration, within: Option<Duration>) -> io::Result<()> {
             self.sock.bound_reads(bound, within)
         }
+    }
+
+    /// The key exchanges a connection may be made by: the one place that says.
+    ///
+    /// It is X25519 with ML-KEM-768 alone, so what is recorded of a connection
+    /// stays closed as long as either of the two holds.
+    const EXCHANGES: [&dyn SupportedKxGroup; 1] = [aws_lc_rs::kx_group::X25519MLKEM768];
+
+    /// The versions a connection may be made over: TLS 1.3, the one that has
+    /// the exchange.
+    const VERSIONS: [&SupportedProtocolVersion; 1] = [&rustls::version::TLS13];
+
+    /// Begins a configuration under `EXCHANGES` and `VERSIONS`.
+    ///
+    /// # Errors
+    ///
+    /// rustls's, where the provider holds no cipher suite for the versions.
+    fn begun() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, rustls::Error> {
+        let provider = CryptoProvider { kx_groups: EXCHANGES.to_vec(), ..aws_lc_rs::default_provider() };
+        ClientConfig::builder_with_provider(Arc::new(provider)).with_protocol_versions(&VERSIONS)
     }
 
     /// Returns the configuration every shipped dial handshakes under.
@@ -1234,11 +1289,8 @@ mod tls {
         static CONFIG: OnceLock<Result<Arc<ClientConfig>, String>> = OnceLock::new();
         CONFIG
             .get_or_init(|| {
-                let provider = Arc::new(rustls::crypto::ring::default_provider());
-                ClientConfig::builder_with_provider(provider)
-                    .with_safe_default_protocol_versions()
-                    .map_err(|e| e.to_string())?
-                    .with_platform_verifier()
+                begun()
+                    .and_then(|begun| begun.with_platform_verifier())
                     .map_err(|e| e.to_string())
                     .map(|b| Arc::new(b.with_no_client_auth()))
             })
@@ -1291,12 +1343,15 @@ mod tls {
     /// Returns the fault of a TLS handshake that did not finish.
     ///
     /// No byte of the request was written, so it is a connection never made:
-    /// [`DialError::Tls`] where the TLS layer refused the peer (`InvalidData`
-    /// — an untrusted certificate, an alert, bytes that are no TLS), and
-    /// [`DialError::Connect`] where the peer stalled past the bound or broke
-    /// the connection off.
+    /// [`DialError::NotQuantumSafe`] where the peer cannot make the exchange
+    /// (`lacks_the_exchange`), [`DialError::Tls`] where the TLS layer refused
+    /// the peer for another cause (`InvalidData` — an untrusted certificate, an
+    /// alert, bytes that are no TLS), and [`DialError::Connect`] where the peer
+    /// stalled past the bound or broke the connection off.
     fn handshake_fault(origin: &Origin, e: io::Error) -> DialError {
+        let refusal = e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
         match e.kind() {
+            _ if refusal.is_some_and(lacks_the_exchange) => DialError::NotQuantumSafe(PlainHttp::fail(origin, "tls handshake", e)),
             io::ErrorKind::InvalidData => {
                 DialError::Tls(PlainHttp::fail(origin, "tls handshake", e))
             }
@@ -1305,6 +1360,25 @@ mod tls {
             }
             _ => DialError::Connect(PlainHttp::fail(origin, "tls handshake", e)),
         }
+    }
+
+    /// Returns whether the peer refused for want of the exchange or its version.
+    ///
+    /// A server with no exchange in common says `handshake_failure` or
+    /// `insufficient_security`, and one of an older TLS `protocol_version`, or
+    /// answers in its own version. One that asks for, or takes, an exchange it
+    /// was not offered lacks this one too. `handshake_failure` is also what a
+    /// server says that shares no cipher or no signature with its client; every
+    /// server of TLS 1.3 has a cipher this dialer offers, and a signature that
+    /// it does not is as much the server's to mend.
+    fn lacks_the_exchange(refusal: &rustls::Error) -> bool {
+        use rustls::Error::{AlertReceived, PeerIncompatible as Incompatible, PeerMisbehaved as Misbehaved};
+        matches!(
+            refusal,
+            AlertReceived(AlertDescription::HandshakeFailure | AlertDescription::InsufficientSecurity | AlertDescription::ProtocolVersion)
+                | Incompatible(PeerIncompatible::ServerTlsVersionIsDisabledByOurConfig | PeerIncompatible::ServerDoesNotSupportTls12Or13)
+                | Misbehaved(PeerMisbehaved::IllegalHelloRetryRequestWithUnofferedNamedGroup | PeerMisbehaved::WrongGroupForKeyShare)
+        )
     }
 
     /// The test trust root: one root a suite's dialer trusts.
@@ -1330,6 +1404,7 @@ mod tls {
         use rustls::pki_types::CertificateDer;
         use rustls::{ClientConfig, RootCertStore};
 
+        use super::begun;
         use crate::dial::{DialError, PlainHttp};
 
         /// One root, and the configuration that trusts it alone.
@@ -1342,8 +1417,8 @@ mod tls {
         impl TestRoot {
             /// Returns the configuration that trusts `der` alone.
             ///
-            /// `der` is one certificate. The provider and the protocol
-            /// versions are the shipped configuration's; the judge is
+            /// `der` is one certificate. The exchange and the protocol
+            /// version are the shipped configuration's; the judge is
             /// rustls's own verifier over a store of that one root.
             ///
             /// # Errors
@@ -1355,9 +1430,7 @@ mod tls {
                 roots
                     .add(CertificateDer::from(der.to_vec()))
                     .map_err(|e| DialError::Tls(format!("the test root: {e}")))?;
-                let provider = Arc::new(rustls::crypto::ring::default_provider());
-                let config = ClientConfig::builder_with_provider(provider)
-                    .with_safe_default_protocol_versions()
+                let config = begun()
                     .map_err(|e| DialError::Tls(e.to_string()))?
                     .with_root_certificates(roots)
                     .with_no_client_auth();

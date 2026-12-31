@@ -564,6 +564,70 @@ fn an_awaited_head_that_trickles_comes_to_an_end() {
     assert_eq!(came.len(), 20);
 }
 
+/// A server that has no exchange or no version in common is told from one that
+/// refuses for another cause, by what each sends back to the client's hello.
+///
+/// The answers are the bytes that servers send: an alert, a `ServerHello` of
+/// TLS 1.2, which names no other version, and a request to begin again by
+/// X25519, which the hello did not offer.
+#[cfg(feature = "tls")]
+#[test]
+fn a_server_without_the_exchange_is_told_from_one_that_refuses_for_another_cause() {
+    let alert = |code: u8| vec![0x15, 3, 3, 0, 2, 2, code];
+    let hello = |random: [u8; 32], session: &[u8], suite: [u8; 2], extensions: &[u8]| {
+        let mut body = vec![3, 3];
+        body.extend(random);
+        body.push(session.len() as u8);
+        body.extend(session);
+        body.extend(suite);
+        body.push(0);
+        body.extend((extensions.len() as u16).to_be_bytes());
+        body.extend(extensions);
+        let mut record = vec![0x16, 3, 3];
+        record.extend((body.len() as u16 + 4).to_be_bytes());
+        record.extend([2, 0]);
+        record.extend((body.len() as u16).to_be_bytes());
+        record.extend(body);
+        record
+    };
+    // RFC 8446 §4.1.3: the `random` by which a hello asks to begin again.
+    let again: [u8; 32] = [
+        0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+    ];
+    type Answer = Box<dyn Fn(&[u8]) -> Vec<u8> + Send>;
+    let cells: [(&str, bool, Answer); 8] = [
+        ("handshake_failure", true, Box::new(move |_| alert(40))),
+        ("protocol_version", true, Box::new(move |_| alert(70))),
+        ("insufficient_security", true, Box::new(move |_| alert(71))),
+        ("a hello of TLS 1.2", true, Box::new(move |_| hello([7; 32], &[], [0xc0, 0x2f], &[]))),
+        ("X25519 asked for", true, Box::new(move |session| hello(again, session, [0x13, 0x01], &[0, 43, 0, 2, 3, 4, 0, 51, 0, 2, 0, 0x1d]))),
+        ("internal_error", false, Box::new(move |_| alert(80))),
+        ("unrecognized_name", false, Box::new(move |_| alert(112))),
+        ("no TLS", false, Box::new(|_| b"HTTP/1.1 400 Bad Request\r\n\r\n".to_vec())),
+    ];
+    for (cell, lacks_the_exchange, answer) in cells {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = Origin::parse(&format!("https://127.0.0.1:{}", listener.local_addr().unwrap().port())).unwrap();
+        let server = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut got = vec![0u8; 5];
+            s.read_exact(&mut got).unwrap();
+            let mut rest = vec![0u8; usize::from(u16::from_be_bytes([got[3], got[4]]))];
+            s.read_exact(&mut rest).unwrap();
+            // The hello's session id, which a server of TLS 1.3 gives back.
+            let session = &rest[39..39 + usize::from(rest[38])];
+            s.write_all(&answer(session)).unwrap();
+            let _ = s.read_to_end(&mut Vec::new());
+        });
+        let refused = PlainHttp::new().exchange(&origin, &Request::get("/health")).unwrap_err();
+        server.join().unwrap();
+        assert_eq!(matches!(refused, DialError::NotQuantumSafe(_)), lacks_the_exchange, "{cell}: {refused:?}");
+        assert!(lacks_the_exchange || matches!(refused, DialError::Tls(_)), "{cell}: {refused:?}");
+        assert!(!refused.reached(), "{cell}: {refused:?}");
+    }
+}
+
 /// A host that is silent, or sends a byte now and then, before the secure
 /// connection stands is given up as soon at a fetch, whatever its file's size,
 /// and at an upload as at a request that is neither.
@@ -654,6 +718,7 @@ fn every_dial_error_is_an_answer_a_request_unanswered_or_neither() {
         (DialError::Truncated { declared: 5, got: 2 }, false, true, true),
         (DialError::TooLarge { cap: 1 }, true, false, true),
         (DialError::Tls("x".into()), false, true, false),
+        (DialError::NotQuantumSafe("x".into()), false, true, false),
         (DialError::Request("x".into()), false, false, false),
     ];
     for (err, answered, unanswered, reached) in cells {

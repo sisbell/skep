@@ -287,6 +287,12 @@ fn transport_act(d: &DialError) -> String {
              fingerprint`, `skep verify`, or the ceremony's own reads when it runs again (client.md §4.4) — before acting again"
                 .to_string()
         }
+        // What mends it is in the dialer's own words, above this line.
+        DialError::NotQuantumSafe(_) => format!(
+            "nothing was sent, and no flag, variable or setting goes round this: on a board you run, update the server in front of it — \
+             Caddy makes this connection by itself from 2.10.0 on, where its Caddyfile names no `curves` and no `protocols` (RUNBOOK.md §10, \
+             step 1) — and on another's, tell its operator; then run this again. Check too {WHICH_BOARD}"
+        ),
         DialError::Tls(_) => {
             "check that the origin serves https under a certificate this machine trusts; where the exchange broke after the request \
              was written, the board may have taken it: read back what it did before acting again"

@@ -46,6 +46,7 @@ fn a_write_counts_unless_the_board_refused_it_or_never_had_it() {
         (Err(DialError::Timeout("read".into())), false, true),
         (Err(DialError::Response("no answer of a board's".into())), false, true),
         (Err(DialError::Connect("refused".into())), true, false),
+        (Err(DialError::NotQuantumSafe("refused".into())), true, false),
         (failed(503, json!({"error": "write_busy"})), true, false),
         (failed(502, json!({})), false, true),
         (failed(500, json!({"error": "internal_panic"})), false, true),
@@ -68,7 +69,7 @@ fn a_lost_answer_is_settled_by_the_same_request_alone() {
     assert!(!settled(acked()).is_in_doubt() && !settled(acked()).is_nothing());
     assert_eq!(settled(acked()).lines(), ["written by this run before it stopped, and standing: what was written in 1.0.1.0.64, at position 9"]);
     assert!(settled(rejected("not_owner")).is_nothing());
-    for again in [lost(), Err(DialError::Connect("refused".into())), Ok(answer(503, json!({"error": "write_busy"}))), Ok(answer(401, json!({"error": "session_rejected"})))] {
+    for again in [lost(), Err(DialError::Connect("refused".into())), Err(DialError::NotQuantumSafe("refused".into())), Ok(answer(503, json!({"error": "write_busy"}))), Ok(answer(401, json!({"error": "session_rejected"})))] {
         assert!(settled(again.clone()).is_in_doubt(), "{again:?}");
     }
     let doubt = after(vec![(write("a"), lost()), (write("b"), rejected("not_owner"))]);

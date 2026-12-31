@@ -382,7 +382,7 @@ fn a_share_whose_acknowledgement_is_lost_is_read_back_and_never_resent() {
             PlainHttp::patient().stream(origin, head, body, on_interim)
         }
     }
-    for (fault, code, said) in [(DialError::Connect("refused".into()), 4, "transport: connect: refused"), (DialError::Io("cut".into()), 3, "whether the grant stands is not known: the board's answer to it was lost")] {
+    for (fault, code, said) in [(DialError::Connect("refused".into()), 4, "transport: connect: refused"), (DialError::NotQuantumSafe("refused".into()), 4, "nothing of this request was sent"), (DialError::Io("cut".into()), 3, "whether the grant stands is not known: the board's answer to it was lost")] {
         let refusing = Board::new(rig.board.dialed().clone(), Refusing(fault));
         match share(&refusing, &issuer_a, &d, &b_account) {
             Err(Refusal::Halt(h)) => {

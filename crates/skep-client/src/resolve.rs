@@ -167,6 +167,8 @@ impl Transport for DialerTransport {
 ///   request left — refused, unreachable or past the connect bound, a TLS
 ///   handshake broken off or past its bound, or a peer the TLS layer
 ///   refused, an untrusted certificate among them, its text led by `tls:`.
+/// - [`DialError::NotQuantumSafe`] is [`TransportError::Connect`] too, its text
+///   the whole of what the dialer says: what is the matter and what mends it.
 /// - [`DialError::Timeout`], [`DialError::Io`], [`DialError::Truncated`] and
 ///   [`DialError::Request`] are [`TransportError::Io`], the request not
 ///   written or the response not read whole: a read or a write past its
@@ -186,6 +188,7 @@ fn transport_error(e: DialError) -> TransportError {
         DialError::Resolve(text) => TransportError::Resolve(text),
         DialError::Connect(text) => TransportError::Connect(text),
         DialError::Tls(text) => TransportError::Connect(format!("tls: {text}")),
+        unreached @ DialError::NotQuantumSafe(_) => TransportError::Connect(unreached.to_string()),
         DialError::Timeout(text) => TransportError::Io(format!("timed out: {text}")),
         DialError::Io(text) => TransportError::Io(text),
         truncated @ DialError::Truncated { .. } => TransportError::Io(truncated.to_string()),

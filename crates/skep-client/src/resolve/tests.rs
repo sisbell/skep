@@ -93,6 +93,7 @@ fn every_class_of_a_failed_dial_is_the_resolvers_class_of_the_same_side() {
         DialError::Request(_) => 7,
         DialError::Response(_) => 8,
         DialError::TooLarge { .. } => 9,
+        DialError::NotQuantumSafe(_) => 10,
     };
     let cells = [
         (DialError::NotHeld("https".into()), TransportError::NotHeld("https".into())),
@@ -105,8 +106,9 @@ fn every_class_of_a_failed_dial_is_the_resolvers_class_of_the_same_side() {
         (DialError::Request("q".into()), TransportError::Io("malformed request: q".into())),
         (DialError::Response("p".into()), TransportError::Response("p".into())),
         (DialError::TooLarge { cap: 7 }, TransportError::TooLarge { cap: 7 }),
+        (DialError::NotQuantumSafe("n".into()), TransportError::Connect(DialError::NotQuantumSafe("n".into()).to_string())),
     ];
-    assert_eq!(cells.iter().map(|(dialed, _)| row(dialed)).collect::<Vec<_>>(), (0..10).collect::<Vec<_>>());
+    assert_eq!(cells.iter().map(|(dialed, _)| row(dialed)).collect::<Vec<_>>(), (0..11).collect::<Vec<_>>());
     let origin = Origin::parse("https://registry.example").unwrap();
     for (dialed, expected) in cells {
         let transport = DialerTransport::new(Arc::new(Refusing(dialed.clone())), origin.clone());

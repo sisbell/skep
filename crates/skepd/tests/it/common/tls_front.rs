@@ -14,6 +14,11 @@
 //! [`TlsFront::refused`] count the two outcomes, for the cells that pin
 //! which one a dial met.
 //!
+//! A front takes one key exchange over one version of TLS, [`Takes`]: a hosted
+//! board's proxy as it has to be, or one of the older servers that the client
+//! refuses. Each connection that finished its handshake is asked what it was
+//! made by, and [`TlsFront::made`] says it.
+//!
 //! It runs on threads, one accepting and two per connection carried, over
 //! `rustls`'s server side; no runtime is added.
 
@@ -26,7 +31,9 @@ use std::time::{Duration, Instant};
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{ServerConfig, ServerConnection};
+use rustls::crypto::aws_lc_rs::{self, kx_group};
+use rustls::crypto::{CryptoProvider, SupportedKxGroup};
+use rustls::{NamedGroup, ProtocolVersion, ServerConfig, ServerConnection, SupportedProtocolVersion};
 
 /// The fixture certificate, the one the front serves.
 const CERTIFICATE_PEM: &[u8] = include_bytes!("../../fixtures/tls-front-test-cert.pem");
@@ -48,6 +55,31 @@ pub fn tls_front_test_root() -> Vec<u8> {
     CertificateDer::from_pem_slice(CERTIFICATE_PEM).expect("the fixture certificate reads").as_ref().to_vec()
 }
 
+/// What a front takes: one key exchange, over one version of TLS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    /// X25519 with ML-KEM-768 over TLS 1.3, and nothing else.
+    QuantumSafe,
+    /// X25519 alone, over TLS 1.3.
+    X25519,
+    /// P-256 alone, over TLS 1.3.
+    P256,
+    /// TLS 1.2, with the exchanges of its day.
+    Tls12,
+}
+
+impl Takes {
+    /// Returns the exchanges and the version.
+    fn terms(self) -> (Vec<&'static dyn SupportedKxGroup>, &'static SupportedProtocolVersion) {
+        match self {
+            Takes::QuantumSafe => (vec![kx_group::X25519MLKEM768], &rustls::version::TLS13),
+            Takes::X25519 => (vec![kx_group::X25519], &rustls::version::TLS13),
+            Takes::P256 => (vec![kx_group::SECP256R1], &rustls::version::TLS13),
+            Takes::Tls12 => (vec![kx_group::X25519, kx_group::SECP256R1], &rustls::version::TLS12),
+        }
+    }
+}
+
 /// A TLS end on a loopback port before one daemon.
 ///
 /// Dropped, it stops accepting; a connection it is carrying ends with its
@@ -65,19 +97,29 @@ struct Counts {
     accepted: AtomicU64,
     carried: AtomicU64,
     refused: AtomicU64,
+    made: Mutex<Vec<(ProtocolVersion, NamedGroup)>>,
 }
 
 impl TlsFront {
-    /// Stands a front before the daemon at `daemon_port`.
+    /// Stands a quantum-safe front before the daemon at `daemon_port`.
+    ///
+    /// # Panics
+    ///
+    /// As [`TlsFront::taking`]'s.
+    pub fn before(daemon_port: u16) -> TlsFront {
+        TlsFront::taking(Takes::QuantumSafe, daemon_port)
+    }
+
+    /// Stands a front that takes `takes` before the daemon at `daemon_port`.
     ///
     /// # Panics
     ///
     /// Panics where no loopback port binds or the fixture pair does not
     /// read as a server's certificate and key.
-    pub fn before(daemon_port: u16) -> TlsFront {
+    pub fn taking(takes: Takes, daemon_port: u16) -> TlsFront {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port for the TLS front");
         let port = listener.local_addr().expect("the front's address").port();
-        let config = server_config();
+        let config = server_config(takes);
         let counts = Arc::new(Counts::default());
         let stopped = Arc::new(AtomicBool::new(false));
         let accepting = thread::spawn({
@@ -124,6 +166,13 @@ impl TlsFront {
         self.counts.refused.load(Ordering::SeqCst)
     }
 
+    /// Returns what each handshake that finished was made by, in order.
+    ///
+    /// Each connection was asked itself, once its handshake was done.
+    pub fn made(&self) -> Vec<(ProtocolVersion, NamedGroup)> {
+        self.counts.made.lock().unwrap().clone()
+    }
+
     /// Waits until every connection accepted so far is carried or refused.
     ///
     /// A dial has returned by the time a cell asks, but the front's own
@@ -160,13 +209,14 @@ impl Drop for TlsFront {
 }
 
 /// Returns the front's TLS configuration: the fixture pair, no client asked
-/// for a certificate, the provider the client's dialer names.
-fn server_config() -> Arc<ServerConfig> {
+/// for a certificate, what `takes` names and nothing else.
+fn server_config(takes: Takes) -> Arc<ServerConfig> {
     let certificate = CertificateDer::from_pem_slice(CERTIFICATE_PEM).expect("the fixture certificate reads");
     let key = PrivateKeyDer::from_pem_slice(TEST_KEY_PEM).expect("the fixture key reads");
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let (kx_groups, version) = takes.terms();
+    let provider = Arc::new(CryptoProvider { kx_groups, ..aws_lc_rs::default_provider() });
     let config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(&[version])
         .expect("the provider's protocol versions")
         .with_no_client_auth()
         .with_single_cert(vec![certificate], key)
@@ -193,6 +243,9 @@ fn carry(client: &TcpStream, config: Arc<ServerConfig>, daemon_port: u16, counts
         counts.refused.fetch_add(1, Ordering::SeqCst);
         return;
     };
+    if let (Some(version), Some(group)) = (tls.protocol_version(), tls.negotiated_key_exchange_group()) {
+        counts.made.lock().unwrap().push((version, group.name()));
+    }
     let daemon = TcpStream::connect(("127.0.0.1", daemon_port)).and_then(|daemon| {
         daemon.set_read_timeout(Some(FRONT_TIMEOUT))?;
         daemon.set_write_timeout(Some(FRONT_TIMEOUT))?;

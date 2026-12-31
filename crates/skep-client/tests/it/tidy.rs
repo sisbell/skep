@@ -33,26 +33,32 @@
 //! on for a build that ships — so no shipped dialer can trust a root the
 //! platform does not — the sixth test below.
 //!
+//! ONE EXCHANGE, SAID ONCE: `dial.rs`'s `tls` arm has one list of the key
+//! exchanges taken and one of the versions, each of one member, and one place
+//! where a configuration begins; no other code of the workspace names the TLS
+//! library or another, and the dialer reads no variable — so there is no way
+//! round it — the seventh test below.
+//!
 //! THE APPROVAL'S HOLD, GATED: the console's one test seam, the hold inside
 //! an approval that a suite sends a signal at (`ceremony/console.rs`'s
 //! `hooks`), compiles only under `test-hooks`, its module and its one call
-//! each under the gate, and nothing else names it — the seventh test below.
+//! each under the gate, and nothing else names it — the eighth test below.
 //!
 //! THE RESTORE OVER THE MERGE, ONE WAY: no file of `merge` names `history`
 //! in code, so what the two share — the reader, the records' read, the
 //! mapping of an image and the spelling and the judgement of the one write
 //! — is the merge's, which `history` names through `merge/shared.rs` — the
-//! eighth test below.
+//! ninth test below.
 //!
 //! THE FILE TREE, GATED: `meta` and `tree` compile only under the `tree`
 //! feature — OFF by default and turned on by no other feature, so the
-//! default build reads no project's names and no file — the ninth test
+//! default build reads no project's names and no file — the tenth test
 //! below.
 //!
 //! THE FORMS UNDER THE TREE, ONE WAY: no file of `meta` names `tree` in
 //! code, so the links that say what a file is called stand without a
 //! snapshot, a piece or a state, for an arrangement that has none — the
-//! tenth test below.
+//! eleventh test below.
 //!
 //! ONE START OF GIT: no code of the crate starts a process, so a project's
 //! files are read through `skep-git` alone, whose start is the one that lets
@@ -342,6 +348,59 @@ fn the_test_trust_root_compiles_only_under_tls_and_test_hooks() {
     }
     assert!(dev_lines >= 2, "{dev_lines} `[dev-dependencies]` lines name `skep-client` with `test-hooks`: this crate's own and a suite's are the least this check reads");
     assert!(shipped.is_empty(), "a build that ships turns `skep-client`'s `test-hooks` on:\n{}", shipped.join("\n"));
+}
+
+/// Checks that the exchanges a connection may be made by are said in one place.
+///
+/// The dialer's `tls` arm holds `EXCHANGES`, X25519 with ML-KEM-768 alone, and
+/// `VERSIONS`, TLS 1.3 alone, and one line each at which a configuration is
+/// begun, its exchanges are set and its versions are set. Each is counted, so a
+/// second configuration, a fallback or a wider list is a red test. No other
+/// code line under any crate's `src/` names the TLS library, or another one, the
+/// dialer reads no variable, and the workspace's manifest asks for neither
+/// TLS 1.2 nor a second provider. Each part finds the lines that it reads
+/// (SP-29).
+#[test]
+fn the_key_exchanges_taken_are_said_in_one_place_and_nothing_goes_round_it() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dial = root.join("src/dial.rs");
+    let text = std::fs::read_to_string(&dial).unwrap();
+    let naming = |what: &str| code_lines(&text).filter(|(_, l)| l.contains(what)).map(|(_, l)| l.trim().to_string()).collect::<Vec<_>>();
+    assert_eq!(naming("kx_group::"), ["const EXCHANGES: [&dyn SupportedKxGroup; 1] = [aws_lc_rs::kx_group::X25519MLKEM768];"]);
+    assert_eq!(naming("rustls::version::"), ["const VERSIONS: [&SupportedProtocolVersion; 1] = [&rustls::version::TLS13];"]);
+    for once in ["kx_groups", "default_provider()", "ClientConfig::builder", "with_protocol_versions("] {
+        assert_eq!(naming(once).len(), 1, "src/dial.rs: `{once}` stands once, where a configuration begins: {:?}", naming(once));
+    }
+    assert_eq!(naming("EXCHANGES").len(), 2, "the list, and its one reader: {:?}", naming("EXCHANGES"));
+    assert_eq!(naming("VERSIONS").len(), 2, "the list, and its one reader: {:?}", naming("VERSIONS"));
+    for never in ["with_safe_default_protocol_versions", "install_default", "get_default", "TLS12", "env::", "option_env!"] {
+        assert_eq!(naming(never), Vec::<String>::new(), "src/dial.rs: a way round the one exchange");
+    }
+
+    let crates = root.parent().expect("the workspace's crates directory");
+    let (mut read, mut faults) = (0, Vec::new());
+    for entry in std::fs::read_dir(crates).unwrap() {
+        let src = entry.unwrap().path().join("src");
+        let mut files = Vec::new();
+        if src.is_dir() {
+            rust_files(&src, &mut files);
+        }
+        for file in files.iter().filter(|file| **file != dial) {
+            read += 1;
+            let source = std::fs::read_to_string(file).unwrap();
+            for (n, line) in code_lines(&source) {
+                if ["rustls::", "aws_lc_rs", "native_tls", "openssl::", "reqwest::", "ureq::", "hyper::"].iter().any(|tls| line.contains(tls)) {
+                    faults.push(format!("{}:{n}: `{}`", file.display(), line.trim()));
+                }
+            }
+        }
+    }
+    assert!(read > 100, "the workspace's sources have moved: {read} files read");
+    assert!(faults.is_empty(), "a TLS library named beside the one dialer:\n{}", faults.join("\n"));
+
+    let manifest = std::fs::read_to_string(crates.parent().expect("the workspace").join("Cargo.toml")).unwrap();
+    let asked: Vec<&str> = manifest.lines().filter(|l| l.starts_with("rustls = ")).collect();
+    assert_eq!(asked, [r#"rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }"#]);
 }
 
 /// Checks that the hold inside an approval compiles only under `test-hooks`.

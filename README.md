@@ -23,7 +23,10 @@ Conventions: shared metadata and external-dependency versions live in
 `[workspace.package]` / `[workspace.dependencies]` (crates add features,
 never different versions); one lockstep version for the family; the
 toolchain is pinned in `rust-toolchain.toml` and bumped only with a full
-gate run. Release binaries are `skepd`, `skep`, `skep-mcp` and `skep-provision`; library crates
+gate run. A build asks a machine for that toolchain and a C compiler (`cc`:
+Apple's command line tools on macOS, `gcc` or `clang` on Linux), and for no
+other tool or library: the C and assembly that some dependencies are built
+from come with them. Release binaries are `skepd`, `skep`, `skep-mcp` and `skep-provision`; library crates
 publish to crates.io as they stabilize (`skep-address` first). The wire contract clients build against is
 `docs/wire.md` — the contract as it stands; versioning begins at the first
 release, independent of crate versions. License: MIT OR Apache-2.0 (dual, the Rust convention).
@@ -319,7 +322,10 @@ The sidecar prints `claimant 1.0.1`, then `account 1.0.1`, `principal 1`,
 to the person. On a claimed board it prints `claimed by 1.0.1` and exits
 0. From then on `GET /health` answers `auth.claimant` `"1.0.1"` and
 `auth.local_trust` `false`, and the proxy admits the route only while it
-does, on this start and every restart. The proxy's configuration, its
+does, on this start and every restart. The proxy has to make a
+quantum-safe connection, X25519MLKEM768 over TLS 1.3, for `skep` reaches a
+board over `https` by that or not at all: Caddy does by itself from 2.10.0
+on. The proxy's configuration, its
 health-conditioned route and the sign-up flow around the claim are each
 deployment's own, not this file's. The sign-up behind the proxy, which runs
 these steps for each person, is `skep-provision`'s

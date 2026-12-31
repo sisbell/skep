@@ -229,6 +229,7 @@ fn a_sessions_open_is_refused_with_no_answers_text_in_it() {
         DialError::Truncated { declared: 64, got: 7 },
         DialError::TooLarge { cap: 8 },
         DialError::Tls("the server name was refused".into()),
+        DialError::NotQuantumSafe("received fatal alert: HandshakeFailure".into()),
         DialError::Request("a header holds a line break".into()),
     ] {
         let refused = Refusal::Unreachable(fault);

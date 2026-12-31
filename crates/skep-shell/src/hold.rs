@@ -1220,7 +1220,7 @@ fn classify(outcome: DialOutcome<'_>, given: &Reissues) -> Decision {
             DialError::NotHeld(_) | DialError::Request(_) => Decision::Neither,
             // No connection was made — the write did not leave, and the board
             // gave it no answer.
-            DialError::Connect(_) | DialError::Resolve(_) | DialError::Tls(_) => Decision::Unanswered { sent: false },
+            DialError::Connect(_) | DialError::Resolve(_) | DialError::Tls(_) | DialError::NotQuantumSafe(_) => Decision::Unanswered { sent: false },
             // The request left and the board gave it no answer — a read past
             // its bound, a connection closed before any answer, and a later
             // transport error the library reads so (the enum is

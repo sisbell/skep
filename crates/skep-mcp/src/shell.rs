@@ -507,6 +507,7 @@ fn unquoted(refusal: Refusal) -> Refusal {
             | DialError::Truncated { .. }
             | DialError::TooLarge { .. }
             | DialError::Tls(_)
+            | DialError::NotQuantumSafe(_)
             | DialError::Request(_) => dial,
             _ => DialError::Response(UNQUOTED.to_string()),
         }),

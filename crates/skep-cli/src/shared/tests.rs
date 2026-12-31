@@ -55,6 +55,7 @@ fn a_stop_behind_a_write_ends_three_and_says_what_stands() {
     };
     let refused = || Stop::Halt(Halt::Refused(skep_client::Refused { status: 200, code: "not_owner".into(), detail: None, op: None, body: serde_json::Value::Null }));
     let lost = || Stop::Halt(Halt::Dial(DialError::Connect("refused".into())));
+    let too_old = || Stop::Halt(Halt::Dial(DialError::NotQuantumSafe("refused".into())));
     let told = |stop: Stop, sent: &Sent| {
         let End { said, code, outcome } = end_of(stop, sent);
         (code, outcome, said)
@@ -62,9 +63,11 @@ fn a_stop_behind_a_write_ends_three_and_says_what_stands() {
     let nothing = Sent::default();
     assert_eq!((told(refused(), &nothing).0, told(refused(), &nothing).1), (1, "refused"));
     assert_eq!((told(lost(), &nothing).0, told(lost(), &nothing).1), (4, "stopped"));
+    let (code, outcome, said) = told(too_old(), &nothing);
+    assert!((code, outcome) == (4, "stopped") && said.contains("act: nothing was sent"), "{said}");
     let stands = after(r#"{"resp":"ack_addr","addr":"1.0.1.0.64","at":7}"#);
     let in_doubt = after("");
-    for stop in [refused, lost] {
+    for stop in [refused, lost, too_old] {
         let (code, outcome, said) = told(stop(), &stands);
         assert_eq!((code, outcome), (3, "stopped"), "{said}");
         assert!(said.contains("standing: a private draft, 1.0.1.0.64, at position 7") && !said.contains("nothing was sent"), "{said}");
@@ -72,6 +75,7 @@ fn a_stop_behind_a_write_ends_three_and_says_what_stands() {
         assert_eq!((code, outcome), (3, "unknown"), "{said}");
         assert!(said.contains("so it may stand: a private draft, of 1.0.1") && said.contains("no proof"), "{said}");
     }
+    assert!(told(too_old(), &stands).2.contains("cannot make a quantum-safe connection"));
     let face = Halt::face("a state", "a cause", "an act; nothing was written");
     assert!(told(face.clone().into(), &nothing).2.contains("nothing was written"));
     assert!(!told(face.into(), &stands).2.contains("nothing was written"));
@@ -88,6 +92,11 @@ fn a_stop_behind_a_write_ends_three_and_says_what_stands() {
 fn a_transport_halt_and_a_busy_board_name_their_act() {
     let act =
         |d: DialError| act_beside(&Halt::Dial(d)).expect("every transport halt carries an act");
+    let quantum = act(DialError::NotQuantumSafe("refused".into()));
+    assert!(
+        quantum.starts_with("nothing was sent") && quantum.contains("no flag, variable or setting goes round this") && quantum.contains("RUNBOOK.md §10"),
+        "{quantum}"
+    );
     for unsent in [DialError::Connect("refused".into()), DialError::Resolve("no addresses".into())]
     {
         let a = act(unsent);

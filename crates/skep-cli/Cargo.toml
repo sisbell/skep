@@ -165,6 +165,10 @@ skep-client = { path = "../skep-client", features = ["test-hooks"] }
 # built `skep` binary through its argv, stdin and stdout.
 skepd = { path = "../skepd", features = ["test-hooks"] }
 tempfile.workspace = true
+# rustls's server side, for the daemon suite's TLS front, which
+# `tests/it/secure.rs` takes from it: the servers that the built `skep` has to
+# refuse. `tls12` is for the oldest of them.
+rustls = { workspace = true, features = ["tls12"] }
 skep-signature = { path = "../skep-signature", features = ["sign"] }
 # The verifying mirror, the reader the deposit suite holds a deposited
 # endpoint current by: every record judged under its home's key set as of

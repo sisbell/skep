@@ -140,7 +140,7 @@ fn retry(code: &str) -> Value {
 fn every_outcome_classifies_to_exactly_its_row() {
     // No connection made — the board gave the burst no answer, and it did
     // not leave (`sent: false`).
-    for e in [DialError::Connect("x".into()), DialError::Resolve("x".into()), DialError::Tls("x".into())] {
+    for e in [DialError::Connect("x".into()), DialError::Resolve("x".into()), DialError::Tls("x".into()), DialError::NotQuantumSafe("x".into())] {
         assert_eq!(classify(DialOutcome::Dial(&e), &Reissues::default()), Decision::Unanswered { sent: false }, "{e}");
     }
     // The request left and the board gave it no answer — it MAY have landed
@@ -216,7 +216,7 @@ fn a_faced_refusal_says_whether_its_write_may_have_landed() {
     for e in [DialError::Timeout("x".into()), DialError::Io("x".into()), DialError::Truncated { declared: 9, got: 1 }, DialError::Response("x".into()), DialError::TooLarge { cap: 1 }] {
         assert!(may_have_landed(&Refusal::Unreachable(e.clone())), "{e}");
     }
-    for e in [DialError::Connect("x".into()), DialError::Resolve("x".into()), DialError::Tls("x".into()), DialError::NotHeld("https".into()), DialError::Request("x".into())] {
+    for e in [DialError::Connect("x".into()), DialError::Resolve("x".into()), DialError::Tls("x".into()), DialError::NotQuantumSafe("x".into()), DialError::NotHeld("https".into()), DialError::Request("x".into())] {
         assert!(!may_have_landed(&Refusal::Unreachable(e.clone())), "{e}");
     }
     assert!(may_have_landed(&rejected("poisoned", None, "halt")));

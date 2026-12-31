@@ -1274,7 +1274,10 @@ it stands, and the Dockerfile's builder sets it from its `REVISION` build argume
 (`build.rs`). `tls` is on by
 default; the sidecar image builds `--no-default-features --bin skep`
 without it, and an `https://` board is then a transport halt that names
-the feature.
+the feature. An `https://` board is reached by a quantum-safe key exchange
+(`X25519MLKEM768` over TLS 1.3) or not at all: a server that cannot make it is
+a transport halt, exit 4, with nothing sent, that names what to update, and no
+flag and no variable goes round it.
 
 ### `skep-dev`
 

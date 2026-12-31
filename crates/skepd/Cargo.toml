@@ -212,8 +212,9 @@ skep-client = { path = "../skep-client", features = ["tls", "test-hooks", "tree"
 # rustls's server side, for the suite's TLS front (tests/it/common/
 # tls_front.rs): a TLS end on loopback before a spawned daemon, as a hosted
 # board's proxy stands before it. Already in the graph through skep-client's
-# `tls`; the daemon links no TLS library.
-rustls.workspace = true
+# `tls`; the daemon links no TLS library. `tls12` is the front's alone, for the
+# old server that the client has to refuse.
+rustls = { workspace = true, features = ["tls12"] }
 # The content, arrangement, retrieval and link value types the suites build
 # their fixtures and read their answers with; the daemon's own sources name
 # none of them (the codec that round-trips them is the core's).

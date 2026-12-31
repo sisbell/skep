@@ -66,6 +66,7 @@ mod properties;
 mod pruner;
 mod publication_reads;
 mod publish;
+mod quantum_safe;
 mod read_surface;
 mod reads_page;
 mod readme_doc;

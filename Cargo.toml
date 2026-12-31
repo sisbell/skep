@@ -85,10 +85,13 @@ proptest = "1"
 # and skep-signature name the same version on their own lines.
 getrandom = "0.3"
 # rustls + the platform verifier — the `https://` arm of the client's one
-# dialer behind its `tls` feature (client.md §9 item 12): pure Rust, the OS
-# trust store on each platform, no OpenSSL. `ring` is the one crypto
-# provider; aws-lc-rs, rustls's default, is left off (a C build).
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# dialer behind its `tls` feature (client.md §9 item 12): the OS trust store
+# on each platform, no OpenSSL. `aws_lc_rs` is the one crypto provider, since
+# it holds the one key exchange the dialer takes, X25519 with ML-KEM-768,
+# which `ring` does not. It is built from C and assembly by the C compiler
+# that `ring` and `blake3` ask for too, and asks a machine for nothing more.
+# `tls12` is left off: the dialer speaks TLS 1.3 alone.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 rustls-platform-verifier = "0.7"
 # unicode-segmentation — the search index's UAX #29 word boundaries
 # (skep-search; the design's `search.md` §1.3, §2.3; sx-D1): pure Rust,

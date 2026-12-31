@@ -214,7 +214,7 @@ impl Retries {
 /// unresolved, a connection never made (refused, past its bound, or its TLS
 /// handshake broken off), a request this client refuses to write.
 fn may_have_sent(d: &DialError) -> bool {
-    !matches!(d, DialError::NotHeld(_) | DialError::Resolve(_) | DialError::Connect(_) | DialError::Request(_))
+    !matches!(d, DialError::NotHeld(_) | DialError::Resolve(_) | DialError::Connect(_) | DialError::NotQuantumSafe(_) | DialError::Request(_))
 }
 
 /// A write frame in flight: sent, and its fate unread.
